@@ -8,7 +8,8 @@ type SnapshotState<T> = { connected: false; reason: string } | ({ connected: tru
 export interface WorkThread { id: string; title: string; state: string; resolved: boolean }
 export interface WorkItem { id: string; kind: string; title: string; state: string; layer: string; workstream: string; owners: WorkThread[]; nextStep: string; gates: string[] }
 export interface WorkFinding { kind: string; node: string; what: string; fix: string }
-export interface WorkGraph { generatedAt: string; snapshotReadAt: string; ageSeconds: number; stale: boolean; findings: WorkFinding[]; items: WorkItem[]; gates: { id: string; card: string }[] }
+export interface WorkTask { id: string; title: string; project: string; state: string; owner: string; updated: string; landed: string }
+export interface WorkGraph { generatedAt: string; snapshotReadAt: string; ageSeconds: number; stale: boolean; findings: WorkFinding[]; items: WorkItem[]; gates: { id: string; card: string }[]; tasks: WorkTask[] }
 
 /** The graph says its own snapshot is stale after 35 minutes (the notebook's rule); the page does the same. */
 export const WORK_STALE_AFTER_SECONDS = 35 * 60
@@ -28,9 +29,10 @@ export function parseWork(raw: string, now: number = Date.now()): SnapshotState<
     nextStep: text(r.nextStep, 160), gates: Array.isArray(r.gates) ? r.gates.map((g) => text(g, 80)) : [],
   }))
   const findings: WorkFinding[] = list(o.findings).map((r) => ({ kind: text(r.kind, 30), node: text(r.node, 80), what: text(r.what, 240), fix: text(r.fix, 200) }))
+  const tasks: WorkTask[] = list(o.tasks).map((r) => ({ id: text(r.id, 20), title: text(r.title, 140), project: text(r.project, 40), state: text(r.state, 12), owner: text(r.owner, 40), updated: text(r.updated, 10), landed: text(r.landed, 120) }))
   const gates = list(o.gates).map((r) => ({ id: text(r.id, 80), card: text(r.card, 300) }))
   const ageSeconds = Math.max(0, Math.round((now - t) / 1000))
-  return { connected: true, graph: { generatedAt: text(o.generatedAt, 30), snapshotReadAt: new Date(t).toISOString(), ageSeconds, stale: ageSeconds > WORK_STALE_AFTER_SECONDS, findings, items, gates } }
+  return { connected: true, graph: { generatedAt: text(o.generatedAt, 30), snapshotReadAt: new Date(t).toISOString(), ageSeconds, stale: ageSeconds > WORK_STALE_AFTER_SECONDS, findings, items, gates, tasks } }
 }
 
 export function getWork(now: number = Date.now()): SnapshotState<{ graph: WorkGraph }> {

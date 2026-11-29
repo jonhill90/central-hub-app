@@ -26,8 +26,9 @@ function Table({ rows }: { rows: WorkItem[] }) {
   )
 }
 
-export default async function Work() {
+export default async function Work({ searchParams }: { searchParams: Promise<{ project?: string }> }) {
   const w = await hub().work()
+  const project = ((await searchParams).project ?? '').slice(0, 40)
   return (
     <>
       <p><Link href="/">Hub</Link></p>
@@ -49,6 +50,23 @@ export default async function Work() {
               </table>
             ) : <p>No stuck work found in this graph.</p>}
             {g.gates.length > 0 && (<><h2>Waiting on a person</h2><ul>{g.gates.map((x) => (<li key={x.id}>{x.card}</li>))}</ul></>)}
+            <h2>Tasks{project ? ` of ${project}` : ' by project'}</h2>
+            {(() => {
+              const all = g.tasks ?? []
+              const projects = [...new Set(all.map((t) => t.project))].sort()
+              const rows = (project ? all.filter((t) => t.project === project) : all).sort((a, b) => a.project.localeCompare(b.project) || a.id.localeCompare(b.id))
+              return (
+                <>
+                  <p>Projects: <Link href="/work">all</Link> {projects.map((p) => (<span key={p}> · <Link href={`/work?project=${encodeURIComponent(p)}`}>{p}</Link></span>))}</p>
+                  {rows.length ? (
+                    <table className="sys-table">
+                      <thead><tr><th>Task</th><th>Project</th><th>State</th><th>Owner</th><th>Landed</th></tr></thead>
+                      <tbody>{rows.map((t) => (<tr key={t.id + t.project}><td>{t.title}<br /><small>{t.id}</small></td><td>{t.project}</td><td><span className="pill">{t.state}</span></td><td>{t.owner}</td><td>{t.landed}</td></tr>))}</tbody>
+                    </table>
+                  ) : <p>No open tasks{project ? ` for ${project}` : ''} in this graph.</p>}
+                </>
+              )
+            })()}
             <h2>Plan, in order: harness, loops, graphs, ontology</h2>
             {steps.length ? <Table rows={steps} /> : <p>No open plan steps.</p>}
             <h2>Open asks</h2>

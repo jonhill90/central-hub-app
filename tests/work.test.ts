@@ -13,7 +13,8 @@ const file = (extra: object = {}) => JSON.stringify({
     { id: 'L1.1', kind: 'plan step', title: 'Harness', state: 'open', layer: 'L1', workstream: '', owners: [], nextStep: '', gates: [] },
     'not an item',
   ],
-  gates: [{ id: 'jon:a', card: 'Tap a' }], ...extra })
+  gates: [{ id: 'jon:a', card: 'Tap a' }],
+  tasks: [{ id: 'TASK-0900', title: 'Do a thing', project: 'harness-lab', state: 'doing', owner: 'lab worker', updated: '2026-11-29', landed: '', token: 'sk-secret' }, 'nope'], ...extra })
 
 describe('work graph view (spec 0012)', () => {
   afterEach(() => { delete process.env.HUB_NOTEBOOK_DIR; delete process.env.HUB_WORK_FILE; delete process.env.HUB_ALLOW_OPEN_DATA; delete process.env.HUB_AUTH })
@@ -23,6 +24,7 @@ describe('work graph view (spec 0012)', () => {
     expect(r.graph.items.map((i) => i.id)).toEqual(['C001', 'L1.1'])
     expect(r.graph.items[0].owners).toEqual([{ id: 'cmsg_x', title: 'Clean up memory', state: 'done', resolved: false }])
     expect(r.graph.findings[0]).toEqual({ kind: 'stalled', node: 'cmsg_x', what: 'done for 800 min while it holds 8 open item(s)', fix: 'coordinator: reassign' })
+    expect(r.graph.tasks).toEqual([{ id: 'TASK-0900', title: 'Do a thing', project: 'harness-lab', state: 'doing', owner: 'lab worker', updated: '2026-11-29', landed: '' }])
     expect(JSON.stringify(r)).not.toContain('sk-secret')
   })
   it('says how old the snapshot is and when it is old', () => {

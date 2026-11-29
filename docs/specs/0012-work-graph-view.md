@@ -16,6 +16,7 @@ The notebook's agents build the graph from a live read of the threads and pull r
 | 4 | While sign-in is off the view is closed | `tests/work.test.ts` "reads the file from the notebook folder, and is closed while sign-in is off" |
 | 5 | Only `src/lib/work.ts` reads the file, and pages reach it only through `src/lib/hub.ts` | `tests/seam.test.ts` |
 | 6 | `/api/v1/work` is in `openapi/hub-api.yaml` and read-only | `contract/openapi.test.ts` |
+| 7 | Tasks of every project show with their project and state, from claim to done, and `/work?project=<name>` shows one project's | `tests/work.test.ts` "keeps only known fields…" (tasks) |
 
 ## Not in this spec
 

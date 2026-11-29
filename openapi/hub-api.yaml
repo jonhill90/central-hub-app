@@ -315,7 +315,7 @@ components:
             graph:
               type: object
               additionalProperties: false
-              required: [generatedAt, snapshotReadAt, ageSeconds, stale, findings, items, gates]
+              required: [generatedAt, snapshotReadAt, ageSeconds, stale, findings, items, gates, tasks]
               properties:
                 generatedAt: {type: string}
                 snapshotReadAt: {type: string}
@@ -324,6 +324,7 @@ components:
                 findings: {type: array, items: {type: object}}
                 items: {type: array, items: {type: object}}
                 gates: {type: array, items: {type: object}}
+                tasks: {type: array, items: {type: object}}
         - type: object
           additionalProperties: false
           required: [connected, reason]

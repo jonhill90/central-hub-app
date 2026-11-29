@@ -16,7 +16,7 @@ export type { FolderView, NoteMeta, NoteView, NotebookState }
 export { NotebookError } from './notebook'
 export const taskNotes = (folder: string): { path: string; props: Record<string, string> }[] => nb.folderProperties(folder)
 export type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './systems'
-export type { WorkGraph, WorkItem, WorkFinding, WorkThread } from './work'
+export type { WorkGraph, WorkItem, WorkFinding, WorkThread, WorkTask } from './work'
 
 export interface HubApi {
   getCatalog(): Promise<Catalog>

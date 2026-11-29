@@ -2,7 +2,7 @@
 
 Status: proposed. Date: 2026-11-29. Decider: Jon (an agent pick until he says otherwise).
 
-**Decision.** The loop that wakes the agents' pickup workers runs in this app (spec 0012), not as a timer on the agent box. The owner said the box is the agents' machine, not a scheduler, and that the app is what this work is for.
+**Decision.** The loop that wakes the agents' pickup workers runs in this app (spec 0013), not as a timer on the agent box. The owner said the box is the agents' machine, not a scheduler, and that the app is what this work is for.
 
 **Why not the box.** A box timer works, but it makes the box a service host. The app is already the place that shows the lab and reads the notebook.
 

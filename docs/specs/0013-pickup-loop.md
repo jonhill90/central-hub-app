@@ -1,4 +1,4 @@
-# Spec 0012: the pickup loop
+# Spec 0013: the pickup loop
 
 The app keeps the agents' pickup loop moving. It reads the notebook's task board and wakes a project's worker through that worker's API trigger. It runs inside the app, not on the agent box. It is off unless `HUB_LOOP=on` and sign-in is on.
 

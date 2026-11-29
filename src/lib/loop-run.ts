@@ -1,4 +1,4 @@
-// The pickup loop's runner (spec 0012): every two minutes it reads the task board, asks loop.ts what to wake, and wakes
+// The pickup loop's runner (spec 0013): every two minutes it reads the task board, asks loop.ts what to wake, and wakes
 // each project's worker through that worker's API trigger. Off unless HUB_LOOP=on and sign-in is on. It writes only its
 // own memory file. Trigger addresses and tokens are files the platform mounts; the app holds none of its own.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'

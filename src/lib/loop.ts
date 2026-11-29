@@ -1,4 +1,4 @@
-// The pickup loop's decisions (spec 0012). Pure: it takes the board and its own memory and says which project's
+// The pickup loop's decisions (spec 0013). Pure: it takes the board and its own memory and says which project's
 // worker to wake. It reads no file and makes no call; src/lib/loop-run.ts does that around it.
 export interface Task { label: string; state: string; pickup: string; doneWhen: boolean; jonAction: boolean; waitsOn: string[]; planOrder: number | null; doingSince: string }
 export interface Ring { step: 'claim' | 'work'; label: string; opened: string; fires: string[]; shown: string | null }

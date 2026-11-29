@@ -15,7 +15,9 @@ const TRIGGER = /^trig_[A-Za-z0-9]{10,60}$/
 export const enabled = (): boolean => process.env.HUB_LOOP === 'on' && process.env.HUB_AUTH === 'oidc'
 
 export function tasks(): Task[] {
-  return taskNotes().filter((n) => n.props.state && /^TASK-\d+/.test(n.props.label ?? '')).map(({ props: p }) => ({
+  const folder = process.env.HUB_LOOP_TASK_DIR ?? ''   // the notebook folder that holds the task notes, set by the platform
+  if (!folder) return []
+  return taskNotes(folder).filter((n) => n.props.state && /^TASK-\d+/.test(n.props.label ?? '')).map(({ props: p }) => ({
     label: p.label, state: p.state, pickup: p.pickup ?? '', doneWhen: !!p['done-when'], jonAction: !!p['jon-action'],
     waitsOn: (p['waits-on'] ?? '').split(',').map((x) => x.trim()).filter(Boolean), planOrder: /^\d+$/.test(p['plan-order'] ?? '') ? Number(p['plan-order']) : null, doingSince: p['doing-since'] ?? '',
   }))

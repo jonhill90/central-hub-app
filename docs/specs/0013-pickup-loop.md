@@ -14,7 +14,7 @@ The worker decides its step itself from the board; the wake carries no text. The
 
 ## Settings
 
-`HUB_LOOP_DIR` (default `/var/run/hub/loop`): `projects.json` as `{"projects": {"<name>": {"trigger": "trig_..."}}}`, and one file `token-<name>` per project. The platform mounts these; the app holds no token of its own and prints none. `HUB_LOOP_STATE_DIR` (default `/tmp/hub-loop`): its memory, so a restart forgets the rings and starts them again.
+`HUB_LOOP_DIR` (default `/var/run/hub/loop`): `projects.json` as `{"projects": {"<name>": {"trigger": "trig_..."}}}`, and one file `token-<name>` per project. The platform mounts these; the app holds no token of its own and prints none. `HUB_LOOP_TASK_DIR`: the notebook folder that holds the task notes (no default; empty means no tasks). `HUB_LOOP_STATE_DIR` (default `/tmp/hub-loop`): its memory, so a restart forgets the rings and starts them again.
 
 ## Requirements
 

@@ -13,9 +13,9 @@ beforeEach(() => {
   writeFileSync(path.join(cfg, 'projects.json'), JSON.stringify({ projects: { demo: { trigger: 'trig_01ABCDEFGHJKLMNOP' } } }))
   writeFileSync(path.join(cfg, 'token-demo'), 'sk-ant-oat01-' + 'x'.repeat(30) + '\n')
   process.env.HUB_LOOP_DIR = cfg; process.env.HUB_LOOP_STATE_DIR = memd
-  process.env.HUB_NOTEBOOK_DIR = path.resolve('tests/fixtures/loop-board'); process.env.HUB_ALLOW_OPEN_DATA = 'yes'
+  process.env.HUB_NOTEBOOK_DIR = path.resolve('tests/fixtures/loop-board'); process.env.HUB_ALLOW_OPEN_DATA = 'yes'; process.env.HUB_LOOP_TASK_DIR = 'tasks'
 })
-afterEach(() => { for (const k of ['HUB_LOOP_DIR', 'HUB_LOOP_STATE_DIR', 'HUB_NOTEBOOK_DIR', 'HUB_ALLOW_OPEN_DATA', 'HUB_LOOP', 'HUB_AUTH']) delete process.env[k] })
+afterEach(() => { for (const k of ['HUB_LOOP_DIR', 'HUB_LOOP_STATE_DIR', 'HUB_NOTEBOOK_DIR', 'HUB_ALLOW_OPEN_DATA', 'HUB_LOOP', 'HUB_AUTH', 'HUB_LOOP_TASK_DIR']) delete process.env[k] })
 
 describe('the loop runner', () => {
   it('is off unless HUB_LOOP=on and sign-in is on', async () => {

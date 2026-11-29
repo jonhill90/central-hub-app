@@ -13,6 +13,7 @@ import type { FolderView, NoteMeta, NoteView, NotebookState } from './notebook'
 
 export type { FolderView, NoteMeta, NoteView, NotebookState }
 export { NotebookError } from './notebook'
+export const taskNotes = (): { path: string; props: Record<string, string> }[] => nb.folderProperties('01-notes/01t-tasks')
 export type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './systems'
 
 export interface HubApi {

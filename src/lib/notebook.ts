@@ -153,3 +153,15 @@ export function search(q: string, limit = 40): NoteMeta[] {
 }
 
 export const connected = (): boolean => !!root() && existsSync(root())
+
+/** Front matter of every note in a folder, as strings, with no rendering: the pickup loop reads the task board with it (spec 0012). */
+export function folderProperties(rel: string): { path: string; props: Record<string, string> }[] {
+  const { abs, rel: r } = safe(rel, 'dir')
+  const out: { path: string; props: Record<string, string> }[] = []
+  for (const e of readdirSync(abs, { withFileTypes: true })) {
+    if (!e.isFile() || !e.name.endsWith('.md') || e.name.startsWith('.')) continue
+    const { fm } = split(readFileSync(path.join(abs, e.name), 'utf8').slice(0, 8192))
+    out.push({ path: `${r}/${e.name}`, props: Object.fromEntries(Object.entries(fm).map(([k, v]) => [k, str(v)])) })
+  }
+  return out
+}

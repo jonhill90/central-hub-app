@@ -1,6 +1,6 @@
-// The work graph view (spec 0012). The agents' notebook builds the graph and writes one JSON file into itself
-// (99-meta/tools/vocabulary/data/work-graph.json); the app reads that file from the notebook checkout the pod already has
-// (HUB_NOTEBOOK_DIR) and says how old it is. Nothing here calls a network, builds the graph or changes a task.
+// The work graph view (spec 0012). The notebook's agents build the graph and write one JSON file into the notebook;
+// the app reads that file, named by HUB_WORK_FILE (a path inside the notebook checkout the pod already has, HUB_NOTEBOOK_DIR),
+// and says how old it is. Nothing here calls a network, builds the graph or changes a task.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 type SnapshotState<T> = { connected: false; reason: string } | ({ connected: true } & T)
@@ -12,7 +12,6 @@ export interface WorkGraph { generatedAt: string; snapshotReadAt: string; ageSec
 
 /** The graph says its own snapshot is stale after 35 minutes (the notebook's rule); the page does the same. */
 export const WORK_STALE_AFTER_SECONDS = 35 * 60
-const WORK_FILE = ['99-meta', 'tools', 'vocabulary', 'data', 'work-graph.json']
 const text = (v: unknown, max = 200): string => (typeof v === 'string' ? v.slice(0, max) : '')
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : [])
 
@@ -38,7 +37,11 @@ export function getWork(now: number = Date.now()): SnapshotState<{ graph: WorkGr
   if (!(process.env.HUB_AUTH === 'oidc' || process.env.HUB_ALLOW_OPEN_DATA === 'yes')) return { connected: false, reason: 'the work view is closed: sign-in is off' }
   const dir = process.env.HUB_NOTEBOOK_DIR
   if (!dir) return { connected: false, reason: 'no notebook is connected, so there is no work graph' }
+  const rel = process.env.HUB_WORK_FILE
+  if (!rel) return { connected: false, reason: 'no work graph file is configured (HUB_WORK_FILE)' }
+  const file = path.resolve(dir, rel)
+  if (!file.startsWith(path.resolve(dir) + path.sep) || !file.endsWith('.json')) return { connected: false, reason: 'the work graph file must be a .json file inside the notebook folder' }
   let raw = ''
-  try { raw = readFileSync(path.join(dir, ...WORK_FILE), 'utf8') } catch { return { connected: false, reason: 'the notebook has no work graph file yet' } }
+  try { raw = readFileSync(file, 'utf8') } catch { return { connected: false, reason: 'the notebook has no work graph file yet' } }
   return parseWork(raw, now)
 }

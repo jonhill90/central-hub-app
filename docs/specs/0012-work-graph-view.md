@@ -4,7 +4,7 @@ The app shows every open task and plan step the agents' notebook tracks, who own
 
 ## How the data arrives
 
-The notebook (`jonhill90/agent-notebook`) builds the graph (`99-meta/tools/vocabulary/orch_graph.py export`) from a live read of the threads and pull requests, and writes `99-meta/tools/vocabulary/data/work-graph.json` into itself. The pod already holds a copy of the notebook (`HUB_NOTEBOOK_DIR`, pulled every `feed.syncSeconds`), so no new feed, token or timer is needed. The app reads that one file and keeps only the fields the page shows. Like the notebook and systems views it is closed while `HUB_AUTH` is not `oidc` (`HUB_ALLOW_OPEN_DATA=yes` for tests).
+The notebook's agents build the graph from a live read of the threads and pull requests and write it as one JSON file into the notebook. The pod already holds a copy of the notebook (`HUB_NOTEBOOK_DIR`, pulled every `feed.syncSeconds`), so no new feed, token or timer is needed. `HUB_WORK_FILE` names the file, as a `.json` path inside that folder; a path that leaves the folder is refused. The app keeps only the fields the page shows. Like the notebook and systems views it is closed while `HUB_AUTH` is not `oidc` (`HUB_ALLOW_OPEN_DATA=yes` for tests).
 
 ## Requirements
 

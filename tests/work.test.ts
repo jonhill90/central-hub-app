@@ -16,7 +16,7 @@ const file = (extra: object = {}) => JSON.stringify({
   gates: [{ id: 'jon:a', card: 'Tap a' }], ...extra })
 
 describe('work graph view (spec 0012)', () => {
-  afterEach(() => { delete process.env.HUB_NOTEBOOK_DIR; delete process.env.HUB_ALLOW_OPEN_DATA; delete process.env.HUB_AUTH })
+  afterEach(() => { delete process.env.HUB_NOTEBOOK_DIR; delete process.env.HUB_WORK_FILE; delete process.env.HUB_ALLOW_OPEN_DATA; delete process.env.HUB_AUTH })
   it('keeps only known fields with checked types, and drops records that are not items', () => {
     const r = parseWork(file(), NOW)
     if (!r.connected) throw new Error('expected connected')
@@ -36,9 +36,9 @@ describe('work graph view (spec 0012)', () => {
     expect(parseWork('{"items":[]}', NOW)).toEqual({ connected: false, reason: expect.stringContaining('no items or snapshot time') })
   })
   it('reads the file from the notebook folder, and is closed while sign-in is off', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'nb-')); const d = path.join(dir, '99-meta', 'tools', 'vocabulary', 'data'); mkdirSync(d, { recursive: true })
+    const dir = mkdtempSync(path.join(tmpdir(), 'nb-')); const d = path.join(dir, 'data'); mkdirSync(d, { recursive: true })
     writeFileSync(path.join(d, 'work-graph.json'), file())
-    process.env.HUB_NOTEBOOK_DIR = dir
+    process.env.HUB_NOTEBOOK_DIR = dir; process.env.HUB_WORK_FILE = 'data/work-graph.json'
     expect(getWork(NOW)).toEqual({ connected: false, reason: expect.stringContaining('sign-in is off') })
     process.env.HUB_AUTH = 'oidc'
     expect(getWork(NOW).connected).toBe(true)
@@ -46,5 +46,9 @@ describe('work graph view (spec 0012)', () => {
     expect(getWork(NOW)).toEqual({ connected: false, reason: expect.stringContaining('no work graph file') })
     delete process.env.HUB_NOTEBOOK_DIR
     expect(getWork(NOW)).toEqual({ connected: false, reason: expect.stringContaining('no notebook is connected') })
+    process.env.HUB_NOTEBOOK_DIR = dir; process.env.HUB_WORK_FILE = '../outside.json'
+    expect(getWork(NOW)).toEqual({ connected: false, reason: expect.stringContaining('inside the notebook folder') })
+    delete process.env.HUB_WORK_FILE
+    expect(getWork(NOW)).toEqual({ connected: false, reason: expect.stringContaining('HUB_WORK_FILE') })
   })
 })

@@ -12,7 +12,8 @@ const API = 'https://api.anthropic.com/v1/claude_code/routines/%s/fire'
 const NAME = /^[a-z][a-z0-9-]{0,40}$/
 const TRIGGER = /^trig_[A-Za-z0-9]{10,60}$/
 
-export const enabled = (): boolean => process.env.HUB_LOOP === 'on' && process.env.HUB_AUTH === 'oidc'
+export const enabled = (): boolean => (process.env.HUB_LOOP === 'on' || process.env.HUB_LOOP === 'dry-run') && process.env.HUB_AUTH === 'oidc'
+const dry = (): boolean => process.env.HUB_LOOP === 'dry-run'   // decide and log, wake nothing, remember nothing
 
 export function tasks(): Task[] {
   const folder = process.env.HUB_LOOP_TASK_DIR ?? ''   // the notebook folder that holds the task notes, set by the platform
@@ -54,11 +55,13 @@ export async function tick(now: Date = new Date(), f: typeof fetch = fetch): Pro
     const cfg = config()
     const projects = Object.keys(cfg)
     if (!projects.length) return ['loop: no project has a trigger and a token']
-    const d = decide(tasks(), projects, load(), now)
+    const d = decide(tasks(), projects, dry() ? { rings: {}, fires: {} } : load(), now)
     const log: string[] = d.unanswered.map((p) => `loop: ${p} unanswered after 3 wakes; restarts in 60 minutes`)
     let s = d.state
-    for (const w of d.wakes as Wake[]) { s = fired(s, w, now); save(s); const ok = await fire(cfg[w.project].trigger, cfg[w.project].token, f); log.push(`loop: woke ${w.project} for ${w.step} ${w.label}${w.restart ? ' (restart)' : ''}: ${ok ? 'sent' : 'refused or no answer'}`) }
-    save(s)
+    for (const w of d.wakes as Wake[]) {
+      if (dry()) { log.push(`loop: dry-run: would wake ${w.project} for ${w.step} ${w.label}${w.restart ? ' (restart)' : ''}`); continue }
+      s = fired(s, w, now); save(s); const ok = await fire(cfg[w.project].trigger, cfg[w.project].token, f); log.push(`loop: woke ${w.project} for ${w.step} ${w.label}${w.restart ? ' (restart)' : ''}: ${ok ? 'sent' : 'refused or no answer'}`) }
+    if (!dry()) save(s)
     return log
   } finally { busy = false }
 }

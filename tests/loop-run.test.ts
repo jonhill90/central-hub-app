@@ -38,6 +38,14 @@ describe('the loop runner', () => {
     expect((await m.tick(at(30), f))[0]).toContain('woke demo')
     expect(JSON.parse(readFileSync(path.join(memd, 'loop.json'), 'utf8')).rings.demo.fires.length).toBe(2)
   })
+  it('in dry-run it logs what it would wake, calls nothing and writes no memory', async () => {
+    process.env.HUB_LOOP = 'dry-run'; process.env.HUB_AUTH = 'oidc'
+    const m = await import('../src/lib/loop-run')
+    expect(m.enabled()).toBe(true)
+    const f = (async () => { throw new Error('called') }) as unknown as typeof fetch
+    expect(await m.tick(t0, f)).toEqual(['loop: dry-run: would wake demo for claim TASK-9001'])
+    expect(() => readFileSync(path.join(memd, 'loop.json'), 'utf8')).toThrow()
+  })
   it('a refused wake is logged and still counts as a try; a project with no token is not woken', async () => {
     const m = await import('../src/lib/loop-run')
     const f = (async () => ({ ok: false })) as unknown as typeof fetch

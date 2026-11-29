@@ -9,17 +9,20 @@ import type { Catalog } from './types'
 import type { AgentView } from './sheet'
 import * as nb from './notebook'
 import { getProxmox, type ProxmoxSnapshot, type SnapshotState } from './systems'
+import { getWork, type WorkGraph } from './work'
 import type { FolderView, NoteMeta, NoteView, NotebookState } from './notebook'
 
 export type { FolderView, NoteMeta, NoteView, NotebookState }
 export { NotebookError } from './notebook'
 export const taskNotes = (folder: string): { path: string; props: Record<string, string> }[] => nb.folderProperties(folder)
 export type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './systems'
+export type { WorkGraph, WorkItem, WorkFinding, WorkThread } from './work'
 
 export interface HubApi {
   getCatalog(): Promise<Catalog>
   getAgents(): Promise<AgentView[]>
   systems: { proxmox(): Promise<SnapshotState<{ snapshot: ProxmoxSnapshot }>> }
+  work(): Promise<SnapshotState<{ graph: WorkGraph }>>
   notebook: {
     state(): Promise<NotebookState>
     folder(path: string): Promise<FolderView>
@@ -32,6 +35,7 @@ export const localHub: HubApi = {
   getCatalog: async () => readCatalog(),
   getAgents: async () => readAgents(),
   systems: { proxmox: async () => getProxmox() },
+  work: async () => getWork(),
   notebook: {
     state: async () => nb.state(),
     folder: async (p) => nb.getFolder(p),
@@ -51,6 +55,7 @@ export function httpHub(baseUrl: string, fetchFn: typeof fetch = fetch): HubApi 
     getCatalog: () => get<Catalog>('/api/v1/catalog'),
     getAgents: async () => (await get<{ agents: AgentView[] }>('/api/v1/agents')).agents,
     systems: { proxmox: () => get<SnapshotState<{ snapshot: ProxmoxSnapshot }>>('/api/v1/systems/proxmox') },
+    work: () => get<SnapshotState<{ graph: WorkGraph }>>('/api/v1/work'),
     notebook: {
       state: () => get<NotebookState>('/api/v1/notebook'),
       folder: (p) => get<FolderView>('/api/v1/notebook/folder?path=' + encodeURIComponent(p)),

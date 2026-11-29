@@ -99,6 +99,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProxmoxState'
+  /api/v1/work:
+    get:
+      operationId: getWork
+      summary: The work graph the agents' notebook built (open tasks, owners, stalls), or why there is none
+      responses:
+        '200':
+          description: The graph, or connected false with a reason
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkState'
 components:
   schemas:
     Status:
@@ -288,6 +299,31 @@ components:
                 resources:
                   type: array
                   items: {$ref: '#/components/schemas/ProxmoxResource'}
+        - type: object
+          additionalProperties: false
+          required: [connected, reason]
+          properties:
+            connected: {const: false}
+            reason: {type: string, minLength: 1}
+    WorkState:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [connected, graph]
+          properties:
+            connected: {const: true}
+            graph:
+              type: object
+              additionalProperties: false
+              required: [generatedAt, snapshotReadAt, ageSeconds, stale, findings, items, gates]
+              properties:
+                generatedAt: {type: string}
+                snapshotReadAt: {type: string}
+                ageSeconds: {type: integer, minimum: 0}
+                stale: {type: boolean}
+                findings: {type: array, items: {type: object}}
+                items: {type: array, items: {type: object}}
+                gates: {type: array, items: {type: object}}
         - type: object
           additionalProperties: false
           required: [connected, reason]

@@ -28,6 +28,23 @@ The worker decides its step itself from the board; the wake carries no text. The
 | 6 | Off unless `HUB_LOOP=on` and `HUB_AUTH=oidc`; the token goes only as a header and is never logged | `tests/loop-run.test.ts` |
 | 7 | Only `src/lib/loop-run.ts` writes the memory file; pages never import it | `tests/seam.test.ts` |
 
+## Projects covered
+
+The app's loop reads its project list from `HUB_LOOP_DIR/projects.json`, which the platform builds from the chart's `loop.projects` values. A project is only woken when it is listed there with a trigger and has a token file.
+
+| Project | In the app's loop | Source |
+|---|---|---|
+| agent-notebook | Yes, trigger listed; no token stored | `hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml` lines 55-64 in `jonhill90/central-hub` (`loop.projects.agent-notebook`, `tokens: false`) |
+| central-hub | Not in the app's loop. It is in the agent box's pickup scan only | `hosts/ansible/roles/agent_box/defaults/main.yml` lines 482-485 in `jonhill90/central-hub` (`agent_box_pickup_projects`) |
+| hub | Not in the app's loop. It is in the agent box's pickup scan only | same file and lines |
+| hill90-app | Not found. Two board tasks carry `pickup: hill90-app`, but no loop configuration lists it | `01-notes/01t-tasks/` in `jonhill90/agent-notebook` (`grep "^pickup:"`) |
+
+The agent box's pickup scan is a separate runner with its own list (`agent_box_pickup_projects`: agent-notebook, hub, central-hub). Its wake (`agent_box_hub_fire_mode`) is `off` and `agent_box_hub_fire_projects` is empty (same file, lines 491-492).
+
+## Proven live?
+
+No. The app's loop is `loop.mode: dry-run` with `tokens: false`, so it logs what it would wake and calls nothing (`values.yaml` lines 56-61, and `docs/runbooks/run-the-central-hub-app-on-c1.md`, "The pickup loop in the app"). Going to wakes needs each project's token in the secrets store and `loop.mode: "on"`, by pull request. Decision 0008 also says "Not proven. A live run against the real routines." Tests 1 to 7 above prove the decisions, not a live wake.
+
 ## Not in this spec
 
 Pull-request state (the box's scan also reads open pull requests, so a `doing` task with a work pull request is still woken every hour; the worker stops cheaply), the `close` and `repair` steps as separate wakes, and the notebook's stale-claim reset (the worker does it). Not proven live: see the pull request.

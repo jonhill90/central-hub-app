@@ -1,5 +1,5 @@
 // The ONE client pages use for data. Two implementations behind one interface:
-//   local: reads through catalog.ts and agents.ts (the default)
+//   local: reads through catalog.ts, agents.ts and the other readers in src/lib/ (the default)
 //   http:  calls a backend described by the OpenAPI file in openapi/, at HUB_API_URL
 // Swapping the backend means setting HUB_API_MODE=http and HUB_API_URL; the
 // backend must pass `npm run contract`.
@@ -11,18 +11,23 @@ import * as nb from './notebook'
 import { getProxmox, type ProxmoxSnapshot, type SnapshotState } from './systems'
 import { getWork, type WorkGraph } from './work'
 import type { FolderView, NoteMeta, NoteView, NotebookState } from './notebook'
+import * as factGraph from './facts'
+import { FactsError, type FactAnswer, type FactQuery, type FactStats } from './facts'
 
 export type { FolderView, NoteMeta, NoteView, NotebookState }
 export { NotebookError } from './notebook'
 export const taskNotes = (folder: string): { path: string; props: Record<string, string> }[] => nb.folderProperties(folder)
 export type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './systems'
 export type { WorkGraph, WorkItem, WorkFinding, WorkThread, WorkTask } from './work'
+export { FactsError, parseFactQuery, TRUST_GRADES } from './facts'
+export type { Evidence, Fact, FactAnswer, FactQuery, FactStats, TrustGrade } from './facts'
 
 export interface HubApi {
   getCatalog(): Promise<Catalog>
   getAgents(): Promise<AgentView[]>
   systems: { proxmox(): Promise<SnapshotState<{ snapshot: ProxmoxSnapshot }>> }
   work(): Promise<SnapshotState<{ graph: WorkGraph }>>
+  facts: { query(q: FactQuery): Promise<FactAnswer>; stats(): Promise<FactStats> }
   notebook: {
     state(): Promise<NotebookState>
     folder(path: string): Promise<FolderView>
@@ -36,6 +41,7 @@ export const localHub: HubApi = {
   getAgents: async () => readAgents(),
   systems: { proxmox: async () => getProxmox() },
   work: async () => getWork(),
+  facts: { query: (q) => factGraph.query(q), stats: () => factGraph.stats() },
   notebook: {
     state: async () => nb.state(),
     folder: async (p) => nb.getFolder(p),
@@ -51,11 +57,29 @@ export function httpHub(baseUrl: string, fetchFn: typeof fetch = fetch): HubApi 
     if (!res.ok) throw new Error(`Hub API ${path} answered ${res.status}`)
     return (await res.json()) as T
   }
+  // A refused parameter (400) or an unreadable graph (500) comes back as the same FactsError the local reader throws.
+  async function getFacts<T>(path: string): Promise<T> {
+    const res = await fetchFn(base + path, { cache: 'no-store' })
+    if (res.status === 400 || res.status === 500) {
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null
+      throw new FactsError(res.status, typeof body?.error === 'string' ? body.error : `Hub API ${path} answered ${res.status}`)
+    }
+    if (!res.ok) throw new Error(`Hub API ${path} answered ${res.status}`)
+    return (await res.json()) as T
+  }
   return {
     getCatalog: () => get<Catalog>('/api/v1/catalog'),
     getAgents: async () => (await get<{ agents: AgentView[] }>('/api/v1/agents')).agents,
     systems: { proxmox: () => get<SnapshotState<{ snapshot: ProxmoxSnapshot }>>('/api/v1/systems/proxmox') },
     work: () => get<SnapshotState<{ graph: WorkGraph }>>('/api/v1/work'),
+    facts: {
+      query: (q) => {
+        const p = new URLSearchParams()
+        for (const [k, v] of Object.entries(q)) if (v !== null) p.set(k, String(v))
+        return getFacts<FactAnswer>('/api/v1/facts?' + p.toString())
+      },
+      stats: () => getFacts<FactStats>('/api/v1/facts/stats'),
+    },
     notebook: {
       state: () => get<NotebookState>('/api/v1/notebook'),
       folder: (p) => get<FolderView>('/api/v1/notebook/folder?path=' + encodeURIComponent(p)),

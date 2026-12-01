@@ -15,6 +15,9 @@ describe('nav builder', () => {
   it('has the Agents link', () => {
     expect(buildNav(c).top.map((l) => l.href)).toContain('/agents')
   })
+  it('has the Facts link', () => {
+    expect(buildNav(c).top.map((l) => l.href)).toContain('/facts')
+  })
   it('a room missing from the catalog is not in the menu', () => {
     const fewer = { areas: c.areas, rooms: c.rooms.filter((r) => r.id !== 'keycloak') }
     const ids = buildNav(fewer).areas.flatMap((a) => a.children.map((l) => l.id))

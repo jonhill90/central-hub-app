@@ -23,6 +23,23 @@ jobs:
           if grep -RIEn --exclude-dir=.git --exclude-dir=node_modules --exclude=ci.yml --exclude=package-lock.json '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' . ; then echo "private-looking text found"; exit 1; fi
   app:
     runs-on: ubuntu-latest
+    # Spec 0015: a throwaway PostgreSQL 16 server for the reader's server tests, the platform's image pinned by digest.
+    # Its password is a fixed test value for this job's loopback server, not a secret.
+    services:
+      postgres:
+        image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
+        env:
+          POSTGRES_PASSWORD: ci-throwaway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      HUB_FACTS_TEST_DSN: postgresql://postgres@127.0.0.1:5432/postgres?sslmode=disable
+      PGPASSWORD: ci-throwaway
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0

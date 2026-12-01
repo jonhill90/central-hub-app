@@ -17,8 +17,10 @@ CREATE TABLE facts (
 export const EV1 = { evidence_id: 'ev1', source_kind: 'receipt', source_ref: 'run-a/receipt.json', content_sha256: 'a'.repeat(64), observed_at: '2026-11-01T00:00:00Z', notes: 'delegate.sh receipt.json' }
 export const EV2 = { evidence_id: 'ev2', source_kind: 'receipt', source_ref: 'run-b/receipt.json', content_sha256: null, observed_at: '2026-11-02T00:00:00Z', notes: null }
 
+export const ENTITIES_SQL = "INSERT INTO entities VALUES ('run:a', 'run', 'Run A', '2026-11-01T00:00:00Z'), ('run:b', 'run', 'Run B', '2026-11-02T00:00:00Z')"
+
 // f1 held from 11-01 to 11-10 and was superseded by f2 at 11-10 (G3); f6's evidence row is missing (G4).
-const FACTS: (string | null)[][] = [
+export const FACTS: (string | null)[][] = [
   ['f1', 'run:a', 'status', 'old', 'measured_live', 'ev1', '2026-11-01T00:00:00Z', '2026-11-10T00:00:00Z', '2026-11-01T00:00:00Z', '2026-11-10T00:00:00Z', 'f2'],
   ['f2', 'run:a', 'status', 'new', 'measured_live', 'ev1', '2026-11-10T00:00:00Z', null, '2026-11-10T00:00:00Z', null, null],
   ['f3', 'run:a', 'owner', 'builder', 'sourced', 'ev2', '2026-11-01T00:00:00Z', null, '2026-11-01T00:00:00Z', null, null],
@@ -36,7 +38,7 @@ export function makeGraph(dir: string = tmp(), sql: string = SCHEMA_SQL, rows = 
   const db = new DatabaseSync(file, { enableForeignKeyConstraints: false })
   db.exec(sql)
   if (rows) {
-    db.exec("INSERT INTO entities VALUES ('run:a', 'run', 'Run A', '2026-11-01T00:00:00Z'), ('run:b', 'run', 'Run B', '2026-11-02T00:00:00Z')")
+    db.exec(ENTITIES_SQL)
     const ev = db.prepare('INSERT INTO evidence VALUES (?, ?, ?, ?, ?, ?)')
     for (const e of [EV1, EV2]) ev.run(...Object.values(e))
     const f = db.prepare('INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')

@@ -13,6 +13,7 @@ export function buildNav(c: Catalog): Nav {
       { id: 'notebook', label: 'Notebook', href: '/notebook' },
       { id: 'systems', label: 'Systems', href: '/systems' },
       { id: 'work', label: 'Work', href: '/work' },
+      { id: 'facts', label: 'Facts', href: '/facts' },
     ],
     areas: c.areas.map((a) => ({
       id: a.id,

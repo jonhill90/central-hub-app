@@ -30,8 +30,8 @@ describe('facts view (spec 0014)', () => {
     expect((await stats()).available).toBe(true)
     for (const v of [undefined, '', '   ']) {
       if (v === undefined) delete process.env.HUB_FACTS_DB; else process.env.HUB_FACTS_DB = v
-      expect(await query(Q())).toEqual({ available: false, reason: expect.stringContaining('HUB_FACTS_DB is not set') })
-      expect(await stats()).toEqual({ available: false, reason: expect.stringContaining('HUB_FACTS_DB is not set') })
+      expect(await query(Q())).toEqual({ available: false, reason: expect.stringContaining('neither HUB_FACTS_DSN nor HUB_FACTS_DB is set') })
+      expect(await stats()).toEqual({ available: false, reason: expect.stringContaining('neither HUB_FACTS_DSN nor HUB_FACTS_DB is set') })
     }
     for (const missing of [path.join(tmp(), 'none.sqlite'), path.join(db, 'under-a-file')]) {
       process.env.HUB_FACTS_DB = missing

@@ -17,19 +17,32 @@ describe('the data seam', () => {
   })
 
   it('only src/lib/catalog.ts and src/lib/agents.ts import node:fs or read the catalog folders', () => {
-    // config.ts reads the sign-in files the platform mounts (spec 0007); it never touches the catalog.
-    const readers = [path.join('src', 'lib', 'catalog.ts'), path.join('src', 'lib', 'agents.ts'), path.join('src', 'lib', 'notebook.ts'), path.join('src', 'lib', 'systems.ts'), path.join('src', 'lib', 'work.ts'), path.join('src', 'lib', 'loop-run.ts'), path.join('src', 'lib', 'facts.ts'), path.join('src', 'lib', 'auth', 'config.ts')]
+    // config.ts reads the sign-in files the platform mounts (spec 0007); it never touches the catalog. facts-pg.ts reads
+    // the libpq password file named in PGPASSFILE (spec 0015).
+    const readers = [path.join('src', 'lib', 'catalog.ts'), path.join('src', 'lib', 'agents.ts'), path.join('src', 'lib', 'notebook.ts'), path.join('src', 'lib', 'systems.ts'), path.join('src', 'lib', 'work.ts'), path.join('src', 'lib', 'loop-run.ts'), path.join('src', 'lib', 'facts.ts'), path.join('src', 'lib', 'facts-pg.ts'), path.join('src', 'lib', 'auth', 'config.ts')]
     const offenders = files.filter((f) => !readers.includes(f))
       .filter((f) => /from ['"](node:)?fs['"]|from ['"](node:)?fs\/promises['"]|catalog\/|\.yaml/.test(readFileSync(f, 'utf8')))
     expect(offenders).toEqual([])
   })
   it('no component imports fs, a database driver or uses a server action', () => {
     const offenders = files.filter((f) => f.includes(path.join('src', 'components')))
-      .filter((f) => /['"]use server['"]|from ['"](node:)?fs|from ['"](pg|mysql2?|sqlite3|better-sqlite3|mongodb)['"]|node:sqlite/.test(readFileSync(f, 'utf8')))
+      .filter((f) => /['"]use server['"]|from ['"](node:)?fs|from ['"](pg|postgres|mysql2?|sqlite3|better-sqlite3|mongodb)['"]|node:sqlite/.test(readFileSync(f, 'utf8')))
     expect(offenders).toEqual([])
   })
   it('only src/lib/facts.ts opens a database (node:sqlite, spec 0014)', () => {
     const openers = files.filter((f) => /['"](node:)?sqlite['"]|sqlite3|DatabaseSync/.test(readFileSync(f, 'utf8')))
     expect(openers).toEqual([path.join('src', 'lib', 'facts.ts')])
+  })
+  it('only src/lib/facts-pg.ts imports pg, and only facts.ts imports it', () => {
+    // Spec 0015 row 10: static, dynamic and require forms all count.
+    const pgRe = /(from|import|require)\s*\(?\s*['"]pg(\/[^'"]*)?['"]/
+    expect(files.filter((f) => pgRe.test(readFileSync(f, 'utf8')))).toEqual([path.join('src', 'lib', 'facts-pg.ts')])
+    const readerRe = /['"](\.\/|@\/lib\/)facts-pg['"]/
+    expect(files.filter((f) => readerRe.test(readFileSync(f, 'utf8')))).toEqual([path.join('src', 'lib', 'facts.ts')])
+    // Nothing in src/app/ or src/components/ imports a database driver.
+    const driverRe = /['"](pg|postgres|pg-native|mysql2?|sqlite3|better-sqlite3|mongodb|node:sqlite)(\/[^'"]*)?['"]/
+    const ui = files.filter((f) => f.startsWith(path.join('src', 'app') + path.sep) || f.startsWith(path.join('src', 'components') + path.sep))
+    expect(ui.length).toBeGreaterThan(0)
+    expect(ui.filter((f) => driverRe.test(readFileSync(f, 'utf8')))).toEqual([])
   })
 })

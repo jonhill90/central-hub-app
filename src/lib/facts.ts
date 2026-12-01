@@ -1,8 +1,11 @@
-// The facts view (spec 0014). Reads the agents' bi-temporal fact graph, one SQLite file named by HUB_FACTS_DB,
-// with the same filters, bounds and answer shape as hub-mcp's graph_query and graph_stats. Read-only: each call opens
-// its own connection with readOnly, query_only and trusted_schema off, and closes it. Every caller value is a bound
-// parameter. No message names the file's path. The only module in src/ that imports node:sqlite.
+// The facts view (spec 0014). Reads the agents' bi-temporal fact graph, one SQLite file named by HUB_FACTS_DB or a
+// PostgreSQL 16 database named by HUB_FACTS_DSN (spec 0015, src/lib/facts-pg.ts), with the same filters, bounds and
+// answer shape as hub-mcp's graph_query and graph_stats. Read-only: each SQLite call opens its own connection with
+// readOnly, query_only and trusted_schema off, and closes it. Every caller value is a bound parameter. No message names
+// the file's path or any part of the DSN. The only module in src/ that imports node:sqlite, and the only one that
+// imports the PostgreSQL reader.
 import { statSync } from 'node:fs'
+import { PgFactsError, pgFacts, pgStats } from './facts-pg'
 
 // Highest first: measured_live > sourced > inferred > not_tested (G5).
 export const TRUST_GRADES = ['measured_live', 'sourced', 'inferred', 'not_tested'] as const
@@ -14,7 +17,7 @@ export const STRING_MAX = 256
 const ENTITY_COLUMNS = ['entity_id', 'kind', 'label', 'created_at'] as const
 const EVIDENCE_COLUMNS = ['evidence_id', 'source_kind', 'source_ref', 'content_sha256', 'observed_at', 'notes'] as const
 const FACT_COLUMNS = ['fact_id', 'subject_id', 'predicate', 'object_value', 'trust_grade', 'evidence_id', 'valid_from', 'valid_to', 'recorded_at', 'superseded_at', 'superseded_by'] as const
-const SCHEMA: Record<string, readonly string[]> = { entities: ENTITY_COLUMNS, evidence: EVIDENCE_COLUMNS, facts: FACT_COLUMNS }
+const SCHEMA = { entities: ENTITY_COLUMNS, evidence: EVIDENCE_COLUMNS, facts: FACT_COLUMNS }
 
 export interface Evidence { evidence_id: string; source_kind: string; source_ref: string; content_sha256: string | null; observed_at: string; notes: string | null }
 export interface Fact {
@@ -108,11 +111,17 @@ function checkLimit(limit: number) {
   if (!Number.isInteger(limit) || limit < 1 || limit > LIMIT_MAX) refuse(`limit must be a whole number from 1 to ${LIMIT_MAX}`)
 }
 
-/** { path } for a regular file, or the absent answer; FactsError(500) when the path is there but not a regular file. */
-function graphPath(): { path: string } | Unavailable {
+/**
+ * The store for this call (spec 0015): closed while sign-in is off; both variables set is a 500 naming neither value;
+ * { dsn } for HUB_FACTS_DSN alone; { path } for a regular file in HUB_FACTS_DB alone; the absent answer otherwise.
+ */
+function store(): { path: string } | { dsn: string } | Unavailable {
   if (!(process.env.HUB_AUTH === 'oidc' || process.env.HUB_ALLOW_OPEN_DATA === 'yes')) return { available: false, reason: 'the facts view is closed: sign-in is off' }
+  const dsn = process.env.HUB_FACTS_DSN ?? ''
   const value = process.env.HUB_FACTS_DB ?? ''
-  if (!value.trim()) return { available: false, reason: 'no fact graph is configured (HUB_FACTS_DB is not set)' }
+  if (dsn.trim() && value.trim()) return broken('set HUB_FACTS_DSN or HUB_FACTS_DB, not both')
+  if (dsn.trim()) return { dsn }
+  if (!value.trim()) return { available: false, reason: 'no fact graph is configured (neither HUB_FACTS_DSN nor HUB_FACTS_DB is set)' }
   let st
   // The path is the deployer's, read at run time: tell the bundler not to trace it into the build output.
   try { st = statSync(/*turbopackIgnore: true*/ value) } catch (e) {
@@ -147,18 +156,16 @@ function checkSchema(db: Db) {
       return new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map((r) => String(r.name)))
     } catch { return broken('the fact graph file is not a SQLite database') }
   }
-  for (const [table, columns] of Object.entries(SCHEMA)) {
+  for (const [table, columns] of Object.entries(SCHEMA) as [string, readonly string[]][]) {
     const cols = have(table)
     if (cols.size === 0) broken(`the fact graph has no table ${table}`)
     for (const c of columns) if (!cols.has(c)) broken(`the fact graph's table ${table} has no column ${c}`)
   }
 }
 
-/** Run fn on a fresh read-only connection, or return the absent answer. SQLite's own error text never holds a path. */
-async function read<T>(fn: (db: Db) => T): Promise<T | Unavailable> {
-  const where = graphPath()
-  if (!('path' in where)) return where
-  const db = await openGraph(where.path)
+/** Run fn on a fresh read-only SQLite connection. SQLite's own error text never holds a path. */
+async function read<T>(path: string, fn: (db: Db) => T): Promise<T> {
+  const db = await openGraph(path)
   try {
     checkSchema(db)
     return fn(db)
@@ -174,29 +181,55 @@ async function read<T>(fn: (db: Db) => T): Promise<T | Unavailable> {
 const str = (v: unknown): string => String(v)
 const opt = (v: unknown): string | null => (v === null || v === undefined ? null : String(v))
 
+/** The PostgreSQL reader's own 500s carry its fixed text; they become this module's 500. */
+async function fromPg<T>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn() } catch (e) {
+    if (e instanceof PgFactsError) broken(e.message)
+    throw e
+  }
+}
+
+/** One row, aliased f_<column> and e_<column> by either reader, as the API's fact with its evidence. */
+function toFact(r: Record<string, unknown>): Fact {
+  return {
+    fact_id: str(r.f_fact_id), subject_id: str(r.f_subject_id), predicate: str(r.f_predicate), object_value: str(r.f_object_value),
+    trust_grade: str(r.f_trust_grade) as TrustGrade, evidence_id: str(r.f_evidence_id), valid_from: str(r.f_valid_from), valid_to: opt(r.f_valid_to),
+    recorded_at: str(r.f_recorded_at), superseded_at: opt(r.f_superseded_at), superseded_by: opt(r.f_superseded_by),
+    evidence: { evidence_id: str(r.e_evidence_id), source_kind: str(r.e_source_kind), source_ref: str(r.e_source_ref), content_sha256: opt(r.e_content_sha256), observed_at: str(r.e_observed_at), notes: opt(r.e_notes) },
+  }
+}
+
 export async function query(q: FactQuery): Promise<FactAnswer> {
   checkLimit(q.limit)
   const recordedAt = q.valid_at === null && q.recorded_at === null ? fmtUtc(new Date()) : q.recorded_at
   const maxRank = q.min_trust === null ? TRUST_GRADES.length - 1 : TRUST_GRADES.indexOf(q.min_trust)
-  const params = [q.subject, q.subject, q.predicate, q.predicate, q.valid_at, q.valid_at, q.valid_at, recordedAt, recordedAt, recordedAt, ...TRUST_GRADES, maxRank, ...TRUST_GRADES, q.limit + 1]
-  return read((db) => {
-    const rows = db.prepare(QUERY_SQL).all(...params)
-    const facts: Fact[] = rows.slice(0, q.limit).map((r) => ({
-      fact_id: str(r.f_fact_id), subject_id: str(r.f_subject_id), predicate: str(r.f_predicate), object_value: str(r.f_object_value),
-      trust_grade: str(r.f_trust_grade) as TrustGrade, evidence_id: str(r.f_evidence_id), valid_from: str(r.f_valid_from), valid_to: opt(r.f_valid_to),
-      recorded_at: str(r.f_recorded_at), superseded_at: opt(r.f_superseded_at), superseded_by: opt(r.f_superseded_by),
-      evidence: { evidence_id: str(r.e_evidence_id), source_kind: str(r.e_source_kind), source_ref: str(r.e_source_ref), content_sha256: opt(r.e_content_sha256), observed_at: str(r.e_observed_at), notes: opt(r.e_notes) },
-    }))
-    return {
-      available: true as const,
-      filters: { subject: q.subject, predicate: q.predicate, valid_at: q.valid_at, recorded_at: recordedAt, min_trust: q.min_trust },
-      limit: q.limit, count: facts.length, truncated: rows.length > q.limit, facts,
-    }
-  })
+  const where = store()
+  if (!('path' in where || 'dsn' in where)) return where
+  let rows: Record<string, unknown>[]
+  if ('dsn' in where) {
+    const dsn = where.dsn
+    rows = await fromPg(() => pgFacts(dsn, SCHEMA, TRUST_GRADES, { subject: q.subject, predicate: q.predicate, valid_at: q.valid_at, recorded_at: recordedAt, maxRank, fetch: q.limit + 1 }))
+  } else {
+    const params = [q.subject, q.subject, q.predicate, q.predicate, q.valid_at, q.valid_at, q.valid_at, recordedAt, recordedAt, recordedAt, ...TRUST_GRADES, maxRank, ...TRUST_GRADES, q.limit + 1]
+    rows = await read(where.path, (db) => db.prepare(QUERY_SQL).all(...params))
+  }
+  const facts = rows.slice(0, q.limit).map(toFact)
+  return {
+    available: true as const,
+    filters: { subject: q.subject, predicate: q.predicate, valid_at: q.valid_at, recorded_at: recordedAt, min_trust: q.min_trust },
+    limit: q.limit, count: facts.length, truncated: rows.length > q.limit, facts,
+  }
 }
 
 export async function stats(): Promise<FactStats> {
-  return read((db) => {
+  const where = store()
+  if (!('path' in where || 'dsn' in where)) return where
+  if ('dsn' in where) {
+    const dsn = where.dsn
+    const { by_grade, ...n } = await fromPg(() => pgStats(dsn, SCHEMA, TRUST_GRADES))
+    return { available: true as const, ...n, by_trust: Object.fromEntries(TRUST_GRADES.map((g, i) => [g, by_grade[i]])) as Record<TrustGrade, number> }
+  }
+  return read(where.path, (db) => {
     const count = (sql: string) => Number(db.prepare(sql).get()?.n ?? 0)
     const by_trust = Object.fromEntries(TRUST_GRADES.map((g) => [g, 0])) as Record<TrustGrade, number>
     for (const r of db.prepare('SELECT trust_grade AS g, COUNT(*) AS n FROM facts GROUP BY trust_grade').all()) {

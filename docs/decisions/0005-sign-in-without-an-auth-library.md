@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: not recorded in this repository; the record says a reviewer pass is required
   approval-names: not recorded in this repository
   check: "taken from the record's own status line (accepted by the agents, reviewer pass required) when it moved to this template on 2026-12-01; no approval message was re-read"
-  merged: "first on main in commit 304d0d4 (2026-11-20, the commit's own date)"
+  merged: "first on main in commit 304d0d4 (2026-11-21T01:43Z)"
 revisit-when: the hand-written flow gets an outside review that finds a fault, or a move to an auth library is wanted (the record calls that cheap and acceptable); the owner can change this agent pick
 ---
 

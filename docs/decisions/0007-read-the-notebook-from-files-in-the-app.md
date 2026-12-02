@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: not recorded in this repository
   approval-names: not recorded in this repository
   check: "taken from the record's own status line (accepted by the agents on 2026-11-23) when it moved to this template on 2026-12-01; no approval message was re-read"
-  merged: "first on main in commit 7241b50 (2026-11-22, the commit's own date)"
+  merged: "first on main in commit 7241b50 (2026-11-23T01:07Z)"
 revisit-when: the platform decides how the checkout reaches the pod in a way that is not a folder of files, or the notebook stops being a folder of markdown notes
 ---
 

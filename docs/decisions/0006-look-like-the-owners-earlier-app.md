@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: not recorded in this repository; the record says a reviewer pass is required
   approval-names: not recorded in this repository
   check: "taken from the record's own status line (accepted by the agents, reviewer pass required) when it moved to this template on 2026-12-01; no approval message was re-read"
-  merged: "first on main in commit 5677a13 (2026-11-21)"
+  merged: "first on main in commit 5677a13 (2026-11-21T06:09Z)"
 revisit-when: the owner changes this agent pick or asks for a different look
 ---
 

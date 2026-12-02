@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: not recorded in this repository
   approval-names: not recorded in this repository
   check: "taken from the record's own status line (accepted, decider the owner) when it moved to this template on 2026-12-01; no approval message was re-read"
-  merged: "first on main in commit dc55043 (2026-12-01); the folder rename to services/mcp followed in 2d06286"
+  merged: "first on main in commit dc55043 (2026-12-02T02:03Z); the folder rename to services/mcp followed in 2d06286"
 revisit-when: a service leaves for a repository of its own, or the repository goes back to one app at the root
 ---
 

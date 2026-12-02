@@ -8,6 +8,7 @@ group. Tokens are never logged or echoed back.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -219,10 +220,12 @@ def _origin_or_none(scheme: str, host: str) -> str | None:
     """`scheme://host[:port]` when host is a plain host and the scheme is https, or http on loopback; else None."""
     if scheme not in ("https", "http") or len(host) > 260 or not _HOST_RE.fullmatch(host):
         return None
-    parsed = urlparse(f"{scheme}://{host}")
     try:
+        parsed = urlparse(f"{scheme}://{host}")
         port = parsed.port
-    except ValueError:
+        if host.startswith("["):
+            ipaddress.IPv6Address(parsed.hostname or "")
+    except ValueError:  # a bad port, or brackets around something that is not an IPv6 address
         return None
     if port == 0 or not parsed.hostname:
         return None

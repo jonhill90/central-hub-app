@@ -172,6 +172,9 @@ def middleware():
     [(b"host", b"mcp.example.com"), (b"x-forwarded-proto", b"https\r\nX: y")],
     [(b"host", b"mcp.example.com")],  # plain http, not loopback
     [(b"host", b"192.0.2.7:8080")],  # plain http, not loopback
+    [(b"host", b"[::::]")],  # brackets around something that is not an IPv6 address
+    [(b"host", b"[1.2.3.4]:8080")],
+    [(b"host", b"[abc:]")],
 ])
 def test_bad_host_or_proto_gives_no_origin(middleware, headers):
     status, out, body = _call(middleware, headers)
@@ -201,6 +204,7 @@ def test_good_host_gives_origin(middleware, headers, scheme, origin):
     "http://mcp.example.com", "https://mcp.example.com/mcp", "https://user@mcp.example.com",
     "https://mcp.example.com?x=1", "https://mcp.example.com#x", "mcp.example.com", "ftp://mcp.example.com",
     "https://mcp.example.com\r\nX: y", "https://", "https://mcp.example.com:99999",
+    "https://[::::]", "https://[1.2.3.4]",
 ])
 def test_public_url_refuses_anything_but_an_origin(value):
     with pytest.raises(auth.StartupError):

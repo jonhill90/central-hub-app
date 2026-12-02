@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Required files exist
         run: |
-          for f in AGENTS.md README.md docs/README.md docs/PRD.md docs/glossary.md docs/reference/web-app.md docs/standards/components.md docs/specs/0001-screen-shell-and-catalog.md docs/decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md services/web/package.json services/hub-mcp/pyproject.toml; do
+          for f in AGENTS.md README.md docs/README.md docs/PRD.md docs/glossary.md docs/reference/web-app.md docs/standards/components.md docs/specs/0001-screen-shell-and-catalog.md docs/decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md services/web/package.json services/mcp/pyproject.toml; do
             test -f "$f" || { echo "missing $f"; exit 1; }
           done
       - name: Relative links in markdown resolve
@@ -145,7 +145,7 @@ jobs:
           --health-retries 30
     defaults:
       run:
-        working-directory: services/hub-mcp
+        working-directory: services/mcp
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

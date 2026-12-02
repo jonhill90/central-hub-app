@@ -2,7 +2,7 @@
 
 *(`CLAUDE.md` is a symlink to this file.)*
 
-This repository holds the Central Hub's own services: the web app in `services/web/` and the read-only MCP server `hub-mcp` in `services/hub-mcp/` (decision 0009). It follows the rules of the Central Hub platform repository (`jonhill90/central-hub`): its pillars, and above all that every part can be swapped.
+This repository holds the Central Hub's own services: the web app in `services/web/` and the read-only MCP server `hub-mcp` in `services/mcp/` (decision 0009). It follows the rules of the Central Hub platform repository (`jonhill90/central-hub`): its pillars, and above all that every part can be swapped.
 
 ## Docs or notebook?
 

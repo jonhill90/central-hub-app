@@ -7,7 +7,7 @@ The Central Hub's own services: the web app that shows the lab as a map of areas
 | Service | What it is | Stack |
 |---|---|---|
 | [`services/web`](services/web) | The web app: pages and the read-only `/api/v1` | Next.js, Node 22 |
-| [`services/hub-mcp`](services/hub-mcp/README.md) | `hub-mcp`, a read-only MCP server for agents | Python 3.11+, uv |
+| [`services/mcp`](services/mcp/README.md) | `hub-mcp`, a read-only MCP server for agents | Python 3.11+, uv |
 
 ## Run it
 
@@ -19,7 +19,7 @@ npm run dev        # http://localhost:3000
 ```
 
 ```
-cd services/hub-mcp
+cd services/mcp
 uv run pytest
 ```
 
@@ -28,7 +28,7 @@ uv run pytest
 | Kind of thing | Home |
 |---|---|
 | Web app code, catalog, contract, tests | `services/web/` (`src/`, `catalog/`, `contract/`, `tests/`) |
-| hub-mcp code and tests | `services/hub-mcp/` (`src/hub_mcp/`, `tests/`) |
+| hub-mcp code and tests | `services/mcp/` (`src/hub_mcp/`, `tests/`) |
 | A new runnable service | `services/<name>/`, with its own manifest, tests and CI job |
 | Why something is the way it is | `docs/decisions/` |
 | A change to build, with its acceptance tests | `docs/specs/` |
@@ -42,7 +42,7 @@ uv run pytest
 - What the app is for: [`docs/PRD.md`](docs/PRD.md)
 - How the docs are sorted: [`docs/README.md`](docs/README.md)
 - The web app's settings, stores, image and API: [`docs/reference/web-app.md`](docs/reference/web-app.md)
-- hub-mcp's tools and settings: [`services/hub-mcp/README.md`](services/hub-mcp/README.md)
+- hub-mcp's tools and settings: [`services/mcp/README.md`](services/mcp/README.md)
 - Why things are the way they are: [`docs/decisions/`](docs/decisions)
 - Changes built or in progress: [`docs/specs/`](docs/specs)
 - Words used here: [`docs/glossary.md`](docs/glossary.md)

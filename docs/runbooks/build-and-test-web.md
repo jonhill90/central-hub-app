@@ -5,21 +5,24 @@ kind: manual
 trigger: before opening a pull request that touches services/web, or when CI's app or image job fails and you want to see it locally
 runner: anyone with a checkout, the owner or an agent lane
 outcome: the web app is installed from its lock, audited, type-checked, unit-tested (with the PostgreSQL 16 cases), built, contract-tested, checked for sign-in and its menu and, with Docker, built and contract-tested as an image, the same checks as CI's app and image jobs
-needs: Node 22 and npm; a throwaway PostgreSQL 16 server for step 5 (Docker is the simplest way); Docker for steps 10 and 11
+needs: Node 22 and npm; Docker for step 5's throwaway PostgreSQL 16 server and for steps 10 and 11
 private-values: []
 files: [services/web/package.json, services/web/package-lock.json, services/web/Dockerfile, services/web/vitest.config.ts, services/web/vitest.contract.config.ts, .github/workflows/ci.yml]
-last-tested: "2026-12-01, builder lane, steps 1 to 9 on a macOS checkout with Node 26 and a Homebrew PostgreSQL 16.16 server; steps 10 and 11 not run locally (no Docker daemon), CI's image job runs them on every pull request"
+last-tested: "2026-12-01, builder lane, steps 1 to 9 on a macOS checkout with Node 26; step 5's tests ran against a Homebrew PostgreSQL 16.16 server in place of the container, with a stand-in for docker; steps 10 and 11 ran only with a stand-in for docker (no Docker daemon), and CI's image job runs them for real on every pull request"
 superseded-by:
 ---
 
 # Build and test the web app
 
-The web app is a Next.js app in `services/web/`. It builds and tests from that folder and reads no other service's files ([AGENTS.md](../../AGENTS.md) rule 9). Its settings, stores, image and API are in [the web app reference](../reference/web-app.md). Steps 1 to 9 are the checks of CI's `app` job and steps 10 and 11 those of its `image` job ([`ci.yml`](../../.github/workflows/ci.yml)), in the same order; `ci.yml` stays the full list, with a few more sign-in cases than step 8 shows.
+The web app is a Next.js app in `services/web/`. It builds and tests from that folder and reads no other service's files ([AGENTS.md](../../AGENTS.md) rule 9). Its settings, stores, image and API are in [the web app reference](../reference/web-app.md). Steps 1 to 9 are the checks of CI's `app` job and steps 10 and 11 those of its `image` job ([`ci.yml`](../../.github/workflows/ci.yml)), in the same order.
+
+Every step with more than one command is one block in a subshell with `set -e`: the block stops at the first failed check, prints why, stops or removes what it started, and ends with an `ok` line only when every check passed. Paste each block whole.
 
 ## Before you start
 
 - `node --version` prints `v22` (CI and the image use Node 22; a newer one has worked, but 22 is what is checked).
 - Every command below runs in `services/web/`: `cd services/web`.
+- Host ports 3000 to 3003 are free, and 5432 too for step 5 (`lsof -iTCP:5432 -sTCP:LISTEN` prints nothing), or change the port in that block.
 - Nothing here needs a secret. Sign-in is off by default (`HUB_AUTH=off`); step 8 turns it on with made-up values and never reaches a provider.
 
 ## Steps
@@ -44,18 +47,23 @@ The web app is a Next.js app in `services/web/`. It builds and tests from that f
 
 5. Run the PostgreSQL 16 cases against a throwaway server.
    ```
-   docker run -d --name hub-pg -e POSTGRES_PASSWORD=local-throwaway -p 127.0.0.1:5432:5432 docker.io/library/postgres:16.10-bookworm
-   HUB_FACTS_TEST_DSN='postgresql://postgres@127.0.0.1:5432/postgres?sslmode=disable' PGPASSWORD=local-throwaway npm test
+   (
+     set -e
+     docker run -d --name hub-pg -e POSTGRES_PASSWORD=local-throwaway -p 127.0.0.1:5432:5432 docker.io/library/postgres:16.10-bookworm >/dev/null
+     trap 'docker rm -f hub-pg >/dev/null' EXIT
+     for i in $(seq 30); do docker exec hub-pg pg_isready -h 127.0.0.1 -U postgres -q && break; sleep 1; done
+     docker exec hub-pg pg_isready -h 127.0.0.1 -U postgres
+     HUB_FACTS_TEST_DSN='postgresql://postgres@127.0.0.1:5432/postgres?sslmode=disable' PGPASSWORD=local-throwaway npm test
+     echo "postgres ok"
+   )
    ```
-   why: the facts view's PostgreSQL reader ([spec 0015](../specs/0015-facts-postgres-reader.md)) is only proven against a real server. Each run makes and drops its own database and role, so use a server that holds nothing else. CI pins the same image by digest.
+   why: the facts view's PostgreSQL reader ([spec 0015](../specs/0015-facts-postgres-reader.md)) is only proven against a real server. Each run makes and drops its own database and role, so the server is a container made for this block and removed when it ends, pass or fail. The readiness check uses TCP, which the image opens only once its first-start setup is done. CI pins the same image by digest.
    ※ same tests as step 4, now with the skipped cases on.
-   expect: every test passes and none is skipped. Remove the server afterwards: `docker rm -f hub-pg`.
+   expect: every test passes and none is skipped, then `postgres ok`; the container is gone either way.
 
 6. Build: `npm run build`.
    why: `next build` with `output: standalone` writes the server that steps 7 to 9 and the image all run.
    expect: the route list, then `.next/standalone/server.js`.
-
-Steps 7 to 11 each run as one block in a subshell with `set -e`: the block stops at the first failed check, prints why, stops what it started, and ends with an `ok` line only when every check passed. Paste each block whole.
 
 7. Run the contract tests against the built app.
    ```
@@ -158,7 +166,7 @@ Steps 7 to 11 each run as one block in a subshell with `set -e`: the block stops
 
 - Step 1 fails on the lock: `package.json` changed without `package-lock.json`. Run `npm install` to update the lock, check any new part against [the component register](../standards/components.md), and commit both.
 - Step 2 reports a vulnerability: move the package to a fixed version that is at least 14 days old ([AGENTS.md](../../AGENTS.md) rule 6), or tell the owner if there is none.
-- Step 5 fails to connect: the server is not ready yet (wait for `docker logs hub-pg` to say it accepts connections), or port 5432 is taken by another server; use another host port and change it in `HUB_FACTS_TEST_DSN`.
+- Step 5 fails at `docker run` with the port already in use, or the tests fail to sign in: port 5432 belongs to another PostgreSQL server. Change `127.0.0.1:5432:5432` and the port in `HUB_FACTS_TEST_DSN` to a free host port.
 - Step 7, 8, 9 or 11 fails with a refused connection or `000`: the server took longer than the block's wait to start; run the block again. Each block stops its own server, so a rerun starts clean.
 - A failure in CI that you cannot reproduce here: compare Node versions first (step "Before you start").
 

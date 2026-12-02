@@ -237,9 +237,9 @@ def _origin_or_none(scheme: str, host: str) -> str | None:
 def load_public_url(env: Mapping[str, str] | None = None) -> str | None:
     """HUB_MCP_PUBLIC_URL as a bare origin (https, or http on loopback), None if unset, StartupError if invalid."""
     env = os.environ if env is None else env
-    raw = env.get("HUB_MCP_PUBLIC_URL", "").strip()
+    raw = env.get("HUB_MCP_PUBLIC_URL", "")
     if not raw:
-        return None
+        return None  # no stripping below: surrounding whitespace or CR/LF is refused, not trimmed
     scheme, sep, rest = raw.partition("://")
     origin = _origin_or_none(scheme.lower(), rest.rstrip("/")) if sep else None
     if origin is None:
@@ -271,7 +271,7 @@ class ProtectedResource:
             headers.setdefault(name.lower(), value)
         try:
             host = headers.get(b"host", b"").decode("ascii")
-            proto = headers.get(b"x-forwarded-proto", b"").decode("ascii").strip().lower()
+            proto = headers.get(b"x-forwarded-proto", b"").decode("ascii").lower()
         except UnicodeDecodeError:
             return None
         if proto and proto not in ("https", "http"):

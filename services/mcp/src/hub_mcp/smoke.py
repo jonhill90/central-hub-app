@@ -29,7 +29,7 @@ ORIENT_BUDGET_BYTES = 6000
 PROTOCOL_VERSION = "2025-06-18"
 MAX_BODY_BYTES = 1024 * 1024
 TIMEOUT_SECONDS = 30
-STATS_KEYS = frozenset({"entities", "evidence", "facts", "active_facts", "by_trust_grade"})
+STATS_KEYS = frozenset({"entities", "evidence", "facts", "active_facts", "superseded_facts", "by_trust"})
 
 
 class CheckFailed(Exception):

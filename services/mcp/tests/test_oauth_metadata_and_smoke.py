@@ -6,7 +6,8 @@ import os
 
 import pytest
 
-from hub_mcp import auth, server, smoke
+from hub_mcp import auth, graph, server, smoke
+from test_graph_read import db  # noqa: F401  (shared SQLite graph fixture)
 from test_http_auth import INIT_BODY, ISSUER, KEY, MCP_HEADERS, OTHER_KEY, _config, _http, _token, _Uvicorn
 from test_hub_mcp import nb  # noqa: F401  (shared notebook fixture)
 
@@ -38,6 +39,17 @@ def oidc_server(nb, quiet_backends):
 def open_server(nb, quiet_backends):
     with _Uvicorn(server.build_http_app()) as base:
         yield base
+
+
+@pytest.fixture
+def graph_server(nb, quiet_backends, db):  # noqa: F811
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv(graph.GRAPH_DB_ENV, str(db))  # after quiet_backends, whatever the fixture order
+    try:
+        with _Uvicorn(server.build_http_app()) as base:
+            yield base
+    finally:
+        monkeypatch.undo()
 
 
 # ---------- the metadata document ----------
@@ -309,6 +321,17 @@ def test_smoke_passes_against_unauth_loopback(open_server, capsys):
     assert code == 0
     _, steps = _receipt(out)
     assert [steps[s] for s in ALL_STEPS] == ["PASS", "SKIP", "SKIP", "PASS", "PASS", "PASS", "PASS"]
+
+
+def test_smoke_passes_graph_stats_against_a_configured_graph(graph_server, capsys):
+    # graph_stats with available: true: the smoke client must accept the keys graph.stats() really returns.
+    assert smoke.STATS_KEYS <= set(graph.stats())
+    code, out = _smoke(capsys, "--url", graph_server, "--allow-unauth", "--json")
+    assert code == 0
+    _, steps = _receipt(out)
+    assert [steps[s] for s in ALL_STEPS] == ["PASS", "SKIP", "SKIP", "PASS", "PASS", "PASS", "PASS"]
+    details = {s["step"]: s["detail"] for s in json.loads(out)["steps"]}
+    assert details["graph_stats"] == "6 facts, 5 active"
 
 
 def test_smoke_expecting_oidc_fails_on_an_open_server(open_server, capsys):

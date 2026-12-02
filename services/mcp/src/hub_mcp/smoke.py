@@ -18,8 +18,9 @@ import urllib.request
 from collections.abc import Callable
 from urllib.parse import urlparse
 
-from hub_mcp.auth import LOOPBACK_HOSTS, METADATA_PATH
-
+# Copies of auth.py's values (kept equal by a test): importing auth would pull in jwt and anyio.
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+METADATA_PATH = "/.well-known/oauth-protected-resource"
 EXPECTED_TOOLS = frozenset(
     {"hub_orient", "graph_stats", "graph_query", "notebook_search", "notebook_read", "c1_read", "github_read"}
 )

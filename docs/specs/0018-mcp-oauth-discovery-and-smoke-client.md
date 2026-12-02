@@ -32,7 +32,7 @@ Only when OIDC is configured (`HUB_MCP_OIDC_ISSUER` and `HUB_MCP_OIDC_AUDIENCE`)
   with `Cache-Control: no-store`. Any other method is `405`. No other path under `/.well-known/` is opened; each still needs a token.
 - The document holds the issuer only: never the JWKS URL (which may be a cluster Service name), the CA bundle path, the audience's allowed groups or any secret.
 - `<origin>` is `HUB_MCP_PUBLIC_URL` when set. That setting must be a bare origin, `https://host[:port]` (or `http://` on a loopback host), with no path, query, fragment or user; anything else stops the server at start. Unset, the origin is built from the request: the scheme from `X-Forwarded-Proto` when present (only `https` or `http` are accepted), else the connection's, and the `Host` header, which must be a plain DNS name, IPv4 address or bracketed IPv6 address with an optional port 1 to 65535. Plain `http` is accepted only for a loopback host. A request that fails any of this gets `400 {"error": "bad host"}` from the metadata paths, and a challenge without `resource_metadata`; header text never reaches a response unless it passed the pattern, so a `CR`/`LF`, quote, space, path, user or non-ASCII byte cannot be injected.
-- Every challenge from `BearerAuthMiddleware` (the `401` for no token or a bad one, and the `403` for a missing group) is `Bearer realm="hub-mcp"`, then `error="..."` as before when there is one, then `resource_metadata="<origin>/.well-known/oauth-protected-resource<path>"`. Bodies are unchanged: `{"error": "unauthorized"}` and `{"error": "forbidden"}`.
+- Every challenge from `BearerAuthMiddleware` (the `401` for no token or a bad one, and the `403` for a missing group) is `Bearer realm="hub-mcp"`, then `error="..."` as before when there is one, then `resource_metadata="<origin>/.well-known/oauth-protected-resource<path>"` whenever the origin is known (always, with `HUB_MCP_PUBLIC_URL` set). When the request's `Host` or `X-Forwarded-Proto` is refused as above, the challenge leaves `resource_metadata` out rather than name a URL built from rejected text; the request is still refused. Bodies are unchanged: `{"error": "unauthorized"}` and `{"error": "forbidden"}`.
 - `--path` may not be under `/.well-known/`.
 
 ## The smoke client
@@ -49,7 +49,7 @@ Only when OIDC is configured (`HUB_MCP_OIDC_ISSUER` and `HUB_MCP_OIDC_AUDIENCE`)
 
 ## Seam and read-only
 
-- No new dependency: `smoke.py` uses the standard library and imports only `LOOPBACK_HOSTS` and `METADATA_PATH` from `auth.py`. `requirements.txt` and `uv.lock` are unchanged.
+- No new dependency: `smoke.py` imports the standard library only, not even `auth.py` (which loads PyJWT and anyio); it keeps its own copies of `LOOPBACK_HOSTS` and `METADATA_PATH`, which a test holds equal to `auth.py`'s. `requirements.txt` and `uv.lock` are unchanged.
 - The smoke client sends only `GET` and the MCP reads above; every tool it calls is read-only.
 
 ## Acceptance criteria
@@ -65,7 +65,7 @@ All in `services/mcp/tests/test_oauth_metadata_and_smoke.py`, run by CI's `hub-m
 - [ ] `HUB_MCP_PUBLIC_URL` accepts only an origin: `test_public_url_refuses_anything_but_an_origin` (10 cases), `test_public_url_accepts_an_origin` (4 cases), and a bad one stops the server: `test_main_refuses_a_bad_public_url`; `--path` under `/.well-known/` is refused: `test_build_http_app_refuses_a_well_known_path`.
 - [ ] Against a live loopback `hub-mcp` with OIDC and an RSA-signed test token, every smoke step passes and the token is not printed: `test_smoke_passes_against_oidc_server_with_a_token`, `test_smoke_table_receipt`, `test_smoke_module_runs_as_a_script`; without a token only the first three run: `test_smoke_without_a_token_checks_only_the_door`; a token signed by another key, expired, without a group or not a JWT fails with exit 1: `test_smoke_fails_on_a_bad_token` (4 cases).
 - [ ] Against an unauthenticated loopback `hub-mcp`, `--allow-unauth` passes the session: `test_smoke_passes_against_unauth_loopback`; expecting OIDC there fails: `test_smoke_expecting_oidc_fails_on_an_open_server`; a dead server fails: `test_smoke_reports_a_dead_server`.
-- [ ] Usage errors exit 2: http off loopback, a user, query or other scheme in `--url`, `--allow-unauth` off loopback or with a token, an unset token variable, a `--token` option, a missing CA bundle, a relative `--path`, no `--url`: `test_smoke_usage_errors_exit_2` (11 cases); defaults: `test_smoke_expect_oidc_defaults_on_for_https_only`; SSE replies: `test_smoke_reads_sse_replies`.
+- [ ] Usage errors exit 2: http off loopback, a user, query or other scheme in `--url`, `--allow-unauth` off loopback or with a token, an unset token variable, a `--token` option, a missing CA bundle, a relative `--path`, no `--url`: `test_smoke_usage_errors_exit_2` (11 cases); defaults: `test_smoke_expect_oidc_defaults_on_for_https_only`; SSE replies: `test_smoke_reads_sse_replies`; importing it loads no third-party package, and its copied constants equal `auth.py`'s: `test_smoke_uses_only_the_standard_library`.
 
 ### Manual (what the owner checks)
 

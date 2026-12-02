@@ -10,7 +10,7 @@ from hub_mcp import auth, server, smoke
 from test_http_auth import INIT_BODY, ISSUER, KEY, MCP_HEADERS, OTHER_KEY, _config, _http, _token, _Uvicorn
 from test_hub_mcp import nb  # noqa: F401  (shared notebook fixture)
 
-JWKS_URL = "http://sso-service.identity.svc:8080/realms/lab/protocol/openid-connect/certs"
+JWKS_URL = "http://sso.example.svc:8080/realms/lab/protocol/openid-connect/certs"
 CA_BUNDLE = "/etc/hub-mcp/private-ca/ca.pem"
 
 
@@ -354,6 +354,21 @@ def test_smoke_reads_sse_replies():
     assert smoke._jsonrpc_reply("text/event-stream", raw, 7)["result"] == {"ok": True}
     with pytest.raises(smoke.CheckFailed):
         smoke._jsonrpc_reply("text/event-stream", raw, 8)
+
+
+def test_smoke_uses_only_the_standard_library():
+    import subprocess
+    import sys
+
+    # In a fresh interpreter, importing smoke loads no third-party package, and its copied values equal auth's.
+    code = (
+        "import sys, hub_mcp.smoke; "
+        "bad = sorted(m for m in sys.modules if m.split('.')[0] in {'jwt', 'anyio', 'starlette', 'uvicorn', 'mcp', "
+        "'httpx', 'httpx2', 'cryptography', 'psycopg', 'pydantic'}); print(bad)"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True).stdout
+    assert out.strip() == "[]"
+    assert smoke.LOOPBACK_HOSTS == auth.LOOPBACK_HOSTS and smoke.METADATA_PATH == auth.METADATA_PATH
 
 
 def test_smoke_module_runs_as_a_script(oidc_server):

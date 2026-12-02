@@ -8,7 +8,7 @@ outcome: hub-mcp's lock is checked, its tests pass (with the PostgreSQL 16 cases
 needs: uv 0.10.10 (CI's version) and Python 3.11 or later; Docker for step 3's throwaway PostgreSQL 16 server
 private-values: []
 files: [services/mcp/pyproject.toml, services/mcp/uv.lock, services/mcp/requirements.txt, services/mcp/tests/, .github/workflows/ci.yml, docs/standards/components.md]
-last-tested: "2026-12-01, builder lane, steps 1 to 4 on a macOS checkout with uv 0.10.10 and Python 3.14; step 3's tests ran against a Homebrew PostgreSQL 16.16 server (password sign-in, en_US.UTF-8) in place of the container, with a stand-in for docker; the lock refresh not run, as no dependency changed"
+last-tested: "2026-12-02, builder lane, steps 1 to 4 on a macOS checkout with uv 0.10.10 and Python 3.14, with spec 0017's hub_orient; step 3's tests ran against a Homebrew PostgreSQL 16 server (password sign-in, en_US.UTF-8, started with LC_ALL=en_US.UTF-8) in place of the container; the lock refresh not run, as no dependency changed"
 superseded-by:
 ---
 
@@ -80,7 +80,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    )
    ```
    why: over HTTP the server refuses to start without an issuer and audience; `--allow-insecure-local` is the one way round that, and works only on a loopback address. `HUB_MCP_C1_MODE=disabled` keeps `c1_read` from reaching for a jumpbox. For a local agent, `uv run hub-mcp` speaks stdio instead.
-   expect: `{"status":"ok","mode":"read-only"}`, then `server ok`. To keep it running for an agent, run the `uv run hub-mcp ...` line on its own; the MCP endpoint is `http://127.0.0.1:8080/mcp`.
+   expect: `{"status":"ok","mode":"read-only"}`, then `server ok`. To keep it running for an agent, run the `uv run hub-mcp ...` line on its own; the MCP endpoint is `http://127.0.0.1:8080/mcp`, and an agent's first call there can be `hub_orient` ([spec 0017](../specs/0017-hub-mcp-orient-tool.md)), which with nothing configured answers each part `available: false`.
 
 ## Refresh the lock (a dependency changes)
 
@@ -111,6 +111,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 - Step 3 fails at `docker run` with the port already in use, or the tests fail with `role "postgres" does not exist` or another sign-in error: port 5432 belongs to another PostgreSQL server. Change `127.0.0.1:5432:5432` and `port=5432` in the block to a free host port.
 - Step 3 fails on a wrong password being accepted, or with the test saying it needs a non-C locale: the tests reached a server other than the container (one that lets anyone in, or uses the `C` locale). Check the port, as above.
 - Step 3 fails on a hash: `requirements.txt` and the lock differ, or a download was cut short; run step 1, then run step 3 again.
+- `tests/test_orient.py` fails on the size budget: a change made `hub_orient`'s fixed parts (contract, tool hints, folder lists) or its caps bigger; the budget is 6,000 bytes of the indented JSON the SDK sends ([spec 0017](../specs/0017-hub-mcp-orient-tool.md)).
 - Step 4 refuses to start: `--allow-insecure-local` was given with a host that is not loopback, or left out; or port 8080 is taken (change `--port` and the two URLs).
 
 ## Afterwards

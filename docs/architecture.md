@@ -21,7 +21,7 @@ flowchart LR
   end
 
   subgraph mcp["services/mcp: hub-mcp, Python"]
-    tools["Tools: notebook · c1_read<br/>github_read · graph"]
+    tools["Tools: hub_orient · notebook<br/>c1_read · github_read · graph"]
   end
 
   subgraph le["services/loop-engine: Python, standard library"]
@@ -54,7 +54,7 @@ flowchart LR
   validator --> graphs
 ```
 
-*In words:* a person's browser asks the web app's pages, which get every piece of data through one client. The client reads through one reader module per store, either in the same process (`local`) or over the read-only `/api/v1` described by the OpenAPI file (`http`), so a backend that passes the contract tests can replace the readers. With `HUB_AUTH=oidc` the app signs people in against an OIDC provider and opens the private views (notebook, work, systems, facts). `hub-mcp` gives agents read-only tools over the same notebook and fact graph, plus c1 and GitHub; over HTTP it refuses any request without a token from that provider. loop-engine's validator reads only the graph files it is given and answers valid, or invalid with coded problems; it reaches no network, model or database ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md)). No service reads another's files.
+*In words:* a person's browser asks the web app's pages, which get every piece of data through one client. The client reads through one reader module per store, either in the same process (`local`) or over the read-only `/api/v1` described by the OpenAPI file (`http`), so a backend that passes the contract tests can replace the readers. With `HUB_AUTH=oidc` the app signs people in against an OIDC provider and opens the private views (notebook, work, systems, facts). `hub-mcp` gives agents read-only tools over the same notebook and fact graph, plus c1 and GitHub, and `hub_orient`, one bounded summary of all of them for a session's first call ([spec 0017](specs/0017-hub-mcp-orient-tool.md)); over HTTP it refuses any request without a token from that provider. loop-engine's validator reads only the graph files it is given and answers valid, or invalid with coded problems; it reaches no network, model or database ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md)). No service reads another's files.
 
 ## Parts
 

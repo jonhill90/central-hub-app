@@ -372,6 +372,26 @@ def test_stats_on_empty_graph_lists_every_grade(tmp_path, monkeypatch):
     assert graph.stats()["by_trust"] == dict.fromkeys(graph.TRUST_GRADES, 0)
 
 
+def test_overview_counts_kinds_and_newest_active_facts(db):
+    view = graph.overview(8)
+    assert {k: view[k] for k in ("entities", "facts", "active_facts", "by_trust")} == {
+        "entities": 4, "facts": 6, "active_facts": 5,
+        "by_trust": {"measured_live": 3, "sourced": 1, "inferred": 1, "not_tested": 1},
+    }
+    assert view["by_kind"] == {"task": 4}
+    # Newest recorded first, then fact_id; the superseded f1 (G3) and the orphan (G4) are not there.
+    assert [(f["subject_id"], f["object_value"], f["recorded_at"]) for f in view["recent_facts"]] == [
+        ("task:a", "done", T1), ("task:b", "done", T0), ("task:c", "done", T0), ("task:d", "done", T0)]
+    assert set(view["recent_facts"][0]) == set(graph.RECENT_COLUMNS)
+    assert len(graph.overview(2)["recent_facts"]) == 2
+
+
+@pytest.mark.parametrize("recent", [-1, graph.RECENT_MAX + 1, "8", 2.0, True])
+def test_overview_refuses_a_bad_count(db, recent):
+    with pytest.raises(ValueError, match="recent must be"):
+        graph.overview(recent)
+
+
 # ---------- MCP server ----------
 
 def test_server_registers_graph_tools(db):
@@ -380,7 +400,7 @@ def test_server_registers_graph_tools(db):
     async def run():
         names = {t.name for t in await server.mcp.list_tools()}
         assert {"graph_query", "graph_stats"} <= names
-        assert len(names) == 6
+        assert len(names) == 7
         res = await server.mcp.call_tool("graph_stats", {})
         text = "".join(c.text for c in res.content if c.type == "text")
         assert json.loads(text)["facts"] == 6

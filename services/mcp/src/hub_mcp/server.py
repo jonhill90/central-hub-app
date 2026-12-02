@@ -15,12 +15,23 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import auth, c1, graph, notebook, remote
+from hub_mcp import auth, c1, graph, notebook, orient, remote
 
 mcp = MCPServer("hub-mcp")
 
 TRANSPORTS = ("stdio", "streamable-http")
 HEALTH_PATH = "/healthz"
+
+
+@mcp.tool()
+def hub_orient() -> dict:
+    """Call this first in a new session: a compact read-only summary of the hub, at most 6,000 bytes as JSON.
+
+    The notebook's HEAD and which folders are authoritative or frozen; the fact graph's counts and its 8 newest
+    active facts; c1's Argo CD applications; the working contract; and when to use each tool. A backend that is
+    off or failing shows available false with a reason; the call itself does not fail.
+    """
+    return orient.orient()
 
 
 @mcp.tool()

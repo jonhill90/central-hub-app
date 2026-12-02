@@ -238,6 +238,20 @@ def test_connects_read_only_with_timeouts_then_rolls_back_and_closes(fake_pg):
     assert all(p.startswith("::text") for p in pieces)
 
 
+def test_overview_is_three_fixed_statements_in_one_read_only_transaction(fake_pg):
+    answer = graph.overview(8)
+    assert (answer["by_kind"], answer["recent_facts"]) == ({}, [])
+    con, = fake_pg["cons"]
+    assert con.calls == [(graph_pg.COLUMNS_SQL, ("entities", "evidence", "facts")),
+                         (graph_pg.STATS_SQL, graph.TRUST_GRADES),
+                         (graph_pg.KINDS_SQL, None),
+                         (graph_pg.RECENT_SQL, (*graph.TRUST_GRADES, 8))]
+    assert (con.read_only, con.rolled_back, con.closed) == (True, True, True)
+    pieces = graph_pg.RECENT_SQL.split("%s")[1:]
+    assert len(pieces) == 5 and all(p.startswith(("::text", "::integer")) for p in pieces)
+    assert "%s" not in graph_pg.KINDS_SQL and "?" not in graph_pg.RECENT_SQL + graph_pg.KINDS_SQL
+
+
 # 192.0.2.7 is an RFC 5737 documentation address.
 DRIVER_TEXT = ('connection to server at "db.internal.example" (192.0.2.7), port 6543 failed: FATAL: password '
                'authentication failed for user "secret_user" password=hunter2 passfile=/run/secrets/pgpass')
@@ -482,6 +496,31 @@ def test_pg_stats_equal_sqlite(pg, sqlite_twin, clean_env):
         "available": True, "entities": 6, "evidence": 2, "facts": 8, "active_facts": 7, "superseded_facts": 1,
         "by_trust": {"measured_live": 5, "sourced": 1, "inferred": 1, "not_tested": 1},
     }
+
+
+@pytest.mark.parametrize("recent", [0, 1, 3, 8, 50])
+def test_pg_overview_equals_sqlite(pg, sqlite_twin, clean_env, recent):
+    from_sqlite, from_pg = _both(clean_env, sqlite_twin, pg.dsn(), lambda: graph.overview(recent))
+    assert from_pg == from_sqlite
+    assert from_pg["by_kind"] == {"task": 6}
+    # Newest first, then fact_id by bytes ("fa" < "fz"); not the superseded f1 nor the orphan.
+    assert [f["subject_id"] for f in from_pg["recent_facts"]] == [
+        "task:a", "task:b", "task:c", "task:d", "task:alpha", "task:Zed"][:recent]
+
+
+def test_pg_hub_orient_through_the_mcp_server(pg):
+    from hub_mcp import orient, server
+
+    async def run():
+        res = await server.mcp.call_tool("hub_orient", {})
+        return json.loads("".join(c.text for c in res.content if c.type == "text"))
+
+    answer = asyncio.run(run())
+    assert answer["graph"]["store"] == "postgres"
+    assert answer["graph"]["stats"]["facts"] == 8 and answer["graph"]["stats"]["active_facts"] == 7
+    assert len(answer["graph"]["recent_facts"]) == 6
+    assert orient.rendered_size(answer) <= orient.BUDGET_BYTES
+    assert pg.db not in json.dumps(answer) and "facts_reader" not in json.dumps(answer)
 
 
 def test_pg_g3_g4_g5_answers(pg):

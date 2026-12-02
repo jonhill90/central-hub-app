@@ -50,6 +50,18 @@ _QUERY_SQL = (
     + " ORDER BY " + _RANK + ", f.subject_id, f.predicate, f.valid_from, f.recorded_at, f.fact_id"
     + " LIMIT ?"
 )
+# hub_orient's overview (spec 0017): entities per kind, and the most recently recorded active facts. Active is what
+# graph_stats counts as active (superseded_at IS NULL); the inner join (G4) and the four grades (G5) hold here too.
+RECENT_MAX = 50
+RECENT_COLUMNS = ("subject_id", "predicate", "object_value", "trust_grade", "valid_from", "recorded_at")
+_KINDS_SQL = "SELECT kind, COUNT(*) FROM entities GROUP BY kind ORDER BY kind"
+_RECENT_SQL = (
+    "SELECT " + ", ".join("f." + c for c in RECENT_COLUMNS)
+    + " FROM facts AS f INNER JOIN evidence AS e ON e.evidence_id = f.evidence_id"
+    + " WHERE f.superseded_at IS NULL AND f.trust_grade IN (?, ?, ?, ?)"
+    + " ORDER BY f.recorded_at DESC, f.fact_id"
+    + " LIMIT ?"
+)
 
 
 def _absent(reason: str) -> dict:
@@ -153,7 +165,8 @@ def _read(fn):
     """Run fn(con, statements) on a fresh read-only connection to the configured store, or return the absent answer.
 
     statements["query"] is graph_query's statement in that store's placeholders, with the same parameters in the
-    same order in both stores; PostgreSQL's also has "stats", graph_stats in one statement (graph_pg.STATS_SQL).
+    same order in both stores, as are "kinds" and "recent" (overview); PostgreSQL's also has "stats", graph_stats in
+    one statement (graph_pg.STATS_SQL).
     """
     dsn = graph_dsn()
     if dsn is not None:
@@ -166,7 +179,7 @@ def _read(fn):
     con = connect(path)
     try:
         check_schema(con)
-        return fn(con, {"query": _QUERY_SQL})
+        return fn(con, {"query": _QUERY_SQL, "kinds": _KINDS_SQL, "recent": _RECENT_SQL})
     except sqlite3.Error as exc:
         raise ValueError(f"the graph could not be read ({exc})") from None
     finally:
@@ -220,33 +233,50 @@ def query(
     return _read(run)
 
 
-def stats() -> dict:
-    def run(con, statements: dict) -> dict:
-        if "stats" in statements:  # PostgreSQL: one fixed statement, the grades bound as parameters
-            entities, evidence, facts, active, superseded, *grades = con.execute(
-                statements["stats"], TRUST_GRADES).fetchone()
-            by_trust = dict(zip(TRUST_GRADES, grades))
-        else:
-            def count(sql: str) -> int:
-                return con.execute(sql).fetchone()[0]
+def _stats(con, statements: dict) -> dict:
+    if "stats" in statements:  # PostgreSQL: one fixed statement, the grades bound as parameters
+        entities, evidence, facts, active, superseded, *grades = con.execute(
+            statements["stats"], TRUST_GRADES).fetchone()
+        by_trust = dict(zip(TRUST_GRADES, grades))
+    else:
+        def count(sql: str) -> int:
+            return con.execute(sql).fetchone()[0]
 
-            by_trust = dict.fromkeys(TRUST_GRADES, 0)
-            for grade, n in con.execute("SELECT trust_grade, COUNT(*) FROM facts GROUP BY trust_grade"):
-                if grade in by_trust:
-                    by_trust[grade] = n
-            entities = count("SELECT COUNT(*) FROM entities")
-            evidence = count("SELECT COUNT(*) FROM evidence")
-            facts = count("SELECT COUNT(*) FROM facts")
-            active = count("SELECT COUNT(*) FROM facts WHERE superseded_at IS NULL")
-            superseded = count("SELECT COUNT(*) FROM facts WHERE superseded_at IS NOT NULL")
-        return {
-            "available": True,
-            "entities": entities,
-            "evidence": evidence,
-            "facts": facts,
-            "active_facts": active,
-            "superseded_facts": superseded,
-            "by_trust": by_trust,
-        }
+        by_trust = dict.fromkeys(TRUST_GRADES, 0)
+        for grade, n in con.execute("SELECT trust_grade, COUNT(*) FROM facts GROUP BY trust_grade"):
+            if grade in by_trust:
+                by_trust[grade] = n
+        entities = count("SELECT COUNT(*) FROM entities")
+        evidence = count("SELECT COUNT(*) FROM evidence")
+        facts = count("SELECT COUNT(*) FROM facts")
+        active = count("SELECT COUNT(*) FROM facts WHERE superseded_at IS NULL")
+        superseded = count("SELECT COUNT(*) FROM facts WHERE superseded_at IS NOT NULL")
+    return {
+        "available": True,
+        "entities": entities,
+        "evidence": evidence,
+        "facts": facts,
+        "active_facts": active,
+        "superseded_facts": superseded,
+        "by_trust": by_trust,
+    }
+
+
+def stats() -> dict:
+    return _read(_stats)
+
+
+def overview(recent: int = 8) -> dict:
+    """graph_stats' counts plus entities per kind (by_kind) and the `recent` most recently recorded active facts
+    with evidence (recent_facts, newest first), read on one connection. For hub_orient (spec 0017)."""
+    if type(recent) is not int or not 0 <= recent <= RECENT_MAX:
+        raise ValueError(f"recent must be an integer from 0 to {RECENT_MAX}")
+
+    def run(con, statements: dict) -> dict:
+        out = _stats(con, statements)
+        out["by_kind"] = {kind: n for kind, n in con.execute(statements["kinds"])}
+        rows = con.execute(statements["recent"], (*TRUST_GRADES, recent)).fetchall()
+        out["recent_facts"] = [dict(zip(RECENT_COLUMNS, row)) for row in rows]
+        return out
 
     return _read(run)

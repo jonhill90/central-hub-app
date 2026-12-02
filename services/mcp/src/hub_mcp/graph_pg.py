@@ -3,7 +3,7 @@
 Spec (in jonhill90/central-hub): docs/specs/2026-12-c1-facts-graph-postgres-and-delivery.md, Track A. The only module that imports psycopg.
 graph.py checks every argument and picks the store; this module opens one connection per call with the session
 options default_transaction_read_only=on and statement_timeout=5000 and a 5-second connect_timeout, runs the
-one-statement schema check and the tool's one fixed statement in a BEGIN READ ONLY transaction, rolls it back and
+one-statement schema check and the tool's fixed statements in a BEGIN READ ONLY transaction, rolls it back and
 closes the connection. No error carries the DSN or the driver's own text, which can name the server's address,
 port, user or password file.
 """
@@ -60,7 +60,17 @@ COLUMNS_SQL = (
     "SELECT table_name::text, column_name::text FROM information_schema.columns"
     " WHERE table_schema = current_schema() AND table_name IN (%s::text, %s::text, %s::text)"
 )
-STATEMENTS = {"query": QUERY_SQL, "stats": STATS_SQL}
+# hub_orient's overview (spec 0017): graph.py's two statements, sorted by bytes as SQLite sorts them.
+KINDS_SQL = 'SELECT kind::text, COUNT(*) FROM entities GROUP BY kind ORDER BY kind' + _C
+RECENT_SQL = (
+    "SELECT " + ", ".join("f." + c for c in graph.RECENT_COLUMNS)
+    + " FROM facts AS f INNER JOIN evidence AS e ON e.evidence_id" + _C + " = f.evidence_id"
+    + " WHERE f.superseded_at IS NULL AND f.trust_grade" + _C
+    + " IN (%s::text, %s::text, %s::text, %s::text)"
+    + " ORDER BY f.recorded_at" + _C + " DESC, f.fact_id" + _C
+    + " LIMIT %s::integer"
+)
+STATEMENTS = {"query": QUERY_SQL, "stats": STATS_SQL, "kinds": KINDS_SQL, "recent": RECENT_SQL}
 
 
 def check_dsn(dsn: str) -> None:
@@ -122,7 +132,8 @@ def _close(con: psycopg.Connection) -> None:
 def read(dsn: str, fn):
     """Run graph.py's fn(con, STATEMENTS) on a new read-only connection, then roll back and close it.
 
-    Each tool runs one fixed statement of STATEMENTS, after the one schema-check statement."""
+    Each tool runs fixed statements of STATEMENTS (one, or three for hub_orient's overview), after the one
+    schema-check statement, all in the same read-only transaction."""
     con = connect(dsn)
     try:
         check_schema(con)

@@ -349,7 +349,7 @@ def test_mcp_stdio_initialize_list_call(nb):
                 init = await session.initialize()
                 assert _attr(init, "server_info", "serverInfo").name == "hub-mcp"
                 tools = {t.name for t in (await session.list_tools()).tools}
-                assert tools == {"notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats"}
+                assert tools == {"hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats"}
 
                 res = await session.call_tool("notebook_search", {"query": "zebra", "limit": 25})
                 assert not _is_error(res)

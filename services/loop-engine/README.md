@@ -17,7 +17,7 @@ uv run loop-engine validate --json graphs/pr-review-loop.json
 
 ```
 graphs/broken.json: invalid, 1 problem(s)
-  V05 /edges/4 [node tests] [edge 4]: tests -> fix: unbounded cycle fix -> tests -> fix: set max_rounds and on_exhausted on its loop-back edge
+  V05 /edges/3 [node tests] [edge 3]: tests -> build: unbounded cycle build -> tests -> build: every cycle needs an edge with max_rounds, and an on_exhausted that does not lead back around it
 ```
 
 The full steps, as CI runs them, are in [the runbook](../../docs/runbooks/run-and-test-loop-engine.md).
@@ -52,7 +52,7 @@ Every node also takes `id`, `kind` and an optional `description`. A `runner` is 
 
 A **panel** is `{"id", "judges": [2 to 16 judge ids], "join": "all" | "quorum", "quorum": n}` (`quorum` only with `"join": "quorum"`, `1 <= n <= judges`). Edges go to and from the panel, never its members, and a panel routes the same verdicts as a judge.
 
-An **edge** is `{"from", "to", "on", "max_rounds", "on_exhausted"}`. `on` names the verdict it routes; `OTHERWISE` takes every verdict a judge, panel or script has no edge of its own for (`PASS` always needs its own). `max_rounds` (1 to 10) and `on_exhausted` come together, on the edge that closes a loop: the edge is taken at most `max_rounds` times in a run, and after that the run goes to `on_exhausted`, which must lie outside the loop.
+An **edge** is `{"from", "to", "on", "max_rounds", "on_exhausted"}`. `on` names the verdict it routes; `OTHERWISE` takes every verdict a judge, panel or script has no edge of its own for (`PASS` always needs its own). `max_rounds` (1 to 10) and `on_exhausted` come together, on the edge that closes a loop: the edge is taken at most `max_rounds` times in a run, and after that the run goes to `on_exhausted` instead. Every cycle must pass through at least one such bounded edge, counting the `on_exhausted` routes as unbounded edges, so an escape that leads straight back around the same loop is refused.
 
 ## The checks
 
@@ -62,7 +62,7 @@ An **edge** is `{"from", "to", "on", "max_rounds", "on_exhausted"}`. `on` names 
 | V02 | The entry, every edge end, panel member and runner connection exists |
 | V03 | Everything is reachable from the entry |
 | V04 | Everything can reach a `deliver` or an `abort` |
-| V05 | Every cycle is bounded by `max_rounds` with an escape outside it |
+| V05 | Every cycle, `on_exhausted` routes included, passes an edge with `max_rounds` |
 | V06 | Every verdict is routed, once; quorums are valid |
 | V07 | A worker reaches `deliver` only through a judge, panel or script, and no judge shares a worker's runner |
 | V08 | No secret-looking literal anywhere |
@@ -92,4 +92,4 @@ What each refuses, with examples: [spec 0016, "The checks"](../../docs/specs/001
 | `src/loop_engine/cli.py` | `loop-engine validate` and `loop-engine schema` |
 | `schemas/graph.schema.json` | The published JSON Schema, draft 2020-12, generated |
 | `graphs/` | The starter graphs |
-| `tests/` | pytest: the checks, the schema's agreement with jsonschema, and the command line |
+| `tests/` | pytest: the checks, the schema's agreement with jsonschema, the command line, and a termination property over random graphs |

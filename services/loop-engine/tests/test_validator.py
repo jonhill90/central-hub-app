@@ -221,9 +221,59 @@ def test_v05_bound_on_only_one_of_two_cycles():
 
 
 def test_v05_escape_inside_the_cycle():
-    assert codes(mutate("bugfix-reproduce-loop", lambda d: edge(d, "tests", "FAIL").update(on_exhausted="fix"))) == {
-        "V05"
-    }
+    # Escaping back to the loop's own start goes round again with no bound: fix -> tests -> fix, forever.
+    errors = validate_graph(
+        mutate("bugfix-reproduce-loop", lambda d: edge(d, "tests", "FAIL").update(on_exhausted="fix"))
+    )
+    assert [(e.code, e.path) for e in errors] == [("V05", "/edges/4/on_exhausted")]
+    assert "(through on_exhausted)" in errors[0].message
+
+
+def test_v05_bounded_retry_chain_is_valid():
+    # Each escape lands in the same strongly connected component, but every cycle, escapes included, still passes a
+    # bounded edge, so the run is finite: FAIL retries once, then asks; YES retries once more, then stops.
+    data = minimal(
+        [
+            worker("work"),
+            {"id": "check", "kind": "script", "check": "tests"},
+            {"id": "ask", "kind": "ask", "question": "Try once more?"},
+            {"id": "done", "kind": "deliver", "action": "ship"},
+            {"id": "stop", "kind": "abort", "reason": "failed"},
+        ],
+        [
+            {"from": "work", "to": "check"},
+            {"from": "check", "on": "PASS", "to": "done"},
+            {"from": "check", "on": "FAIL", "to": "work", "max_rounds": 1, "on_exhausted": "ask"},
+            {"from": "check", "on": "BLOCKED", "to": "ask"},
+            {"from": "ask", "on": "YES", "to": "work", "max_rounds": 1, "on_exhausted": "stop"},
+            {"from": "ask", "on": "NO", "to": "stop"},
+        ],
+        entry="work",
+    )
+    assert validate_graph(data) == []
+
+
+def test_v05_escapes_that_chase_each_other():
+    # Two bounded edges whose escapes lead to each other's source: once both are spent the run would alternate
+    # between the two escapes for ever, so the cycle of escapes is refused.
+    data = minimal(
+        [
+            worker("work"),
+            {"id": "a", "kind": "script", "check": "a"},
+            {"id": "b", "kind": "script", "check": "b"},
+            {"id": "done", "kind": "deliver", "action": "ship"},
+        ],
+        [
+            {"from": "work", "to": "a"},
+            {"from": "a", "on": "PASS", "to": "done"},
+            {"from": "a", "on": "OTHERWISE", "to": "work", "max_rounds": 1, "on_exhausted": "b"},
+            {"from": "b", "on": "PASS", "to": "done"},
+            {"from": "b", "on": "OTHERWISE", "to": "work", "max_rounds": 1, "on_exhausted": "a"},
+        ],
+        entry="work",
+    )
+    errors = validate_graph(data)
+    assert [e.code for e in errors] == ["V05"] and "(through on_exhausted)" in errors[0].message
 
 
 def test_v05_bound_on_an_edge_that_closes_no_cycle():

@@ -7,7 +7,7 @@ code (spec 0016):
     V02  references: the entry, every edge end, every panel member and every runner connection names something real
     V03  every node and panel is reachable from the entry
     V04  every node can reach a deliver or an abort (no dead ends)
-    V05  every cycle is bounded by an edge with max_rounds and has an escape (on_exhausted) outside the cycle
+    V05  every cycle, on_exhausted routes included, passes an edge with max_rounds, so every run is finite
     V06  verdicts are routed exhaustively, once each; joins and quorums are valid
     V07  no self-verification: a worker reaches a deliver only through a judge or script gate, never judged by itself
     V08  no secret-looking literal anywhere in the file
@@ -395,13 +395,13 @@ def _components(succ: dict[str, list[str]]) -> list[set[str]]:
     return result
 
 
-def _find_cycle(order: list[str], vertices: set[str], edges: list[Edge]) -> list[str] | None:
+def _find_cycle(order: list[str], vertices: set[str], edges: list[tuple[str, str]]) -> list[str] | None:
     """One cycle among `edges` inside `vertices`, or None when they are acyclic. The search starts from the vertex
     met first in `order` (run order from the entry) and follows edges in file order, so the cycle's last step is the
     loop-back edge as the graph's author wrote it."""
     succ: dict[str, list[str]] = {v: [] for v in vertices}
-    for e in edges:
-        succ[e.source].append(e.target)
+    for source, target in edges:
+        succ[source].append(target)
     state: dict[str, int] = {}
     for root in (v for v in order if v in vertices):
         if root in state:
@@ -425,6 +425,10 @@ def _find_cycle(order: list[str], vertices: set[str], edges: list[Edge]) -> list
 
 
 def _bounded_cycles(graph: Graph, succ: dict[str, list[str]]) -> list[ValidationError]:
+    """Every cycle must pass through at least one edge with max_rounds, counting each on_exhausted route as an
+    unbounded edge (it can be taken any number of times). This is what makes a run finite: a bounded edge is taken
+    at most max_rounds times, so once the bounds are spent a run could only go on forever around a cycle of unbounded
+    edges and escape routes, and there is none."""
     errors = []
     component_of: dict[str, int] = {}
     cyclic: list[set[str]] = []
@@ -437,31 +441,26 @@ def _bounded_cycles(graph: Graph, succ: dict[str, list[str]]) -> list[Validation
     # Run order: breadth-first from the entry, then anything unreachable, so cycles are reported as a run meets them.
     order = list(dict.fromkeys([*_reach_order(graph.entry, succ), *sorted(succ)]))
     for edge in graph.edges:
-        if edge.max_rounds is None:
-            continue
-        group = component_of[edge.source]
-        if group < 0 or component_of[edge.target] != group:
+        if edge.max_rounds is not None and (
+            component_of[edge.source] < 0 or component_of[edge.target] != component_of[edge.source]
+        ):
             errors.append(_edge_error("V05", edge, "max_rounds is set on an edge that closes no cycle", "max_rounds"))
-        elif component_of[edge.on_exhausted] == group:
+    # The unbounded moves: every edge without max_rounds, and every bounded edge's escape to its on_exhausted.
+    moves = [(e, e.target, "") for e in graph.edges if e.max_rounds is None]
+    moves += [(e, e.on_exhausted, "on_exhausted") for e in graph.edges if e.max_rounds is not None]
+    for i, component in enumerate(cyclic):
+        inside = [m for m in moves if component_of[m[0].source] == i and component_of[m[1]] == i]
+        cycle = _find_cycle(order, component, [(m[0].source, m[1]) for m in inside])
+        if cycle:
+            edge, _, field = next(m for m in inside if m[0].source == cycle[-2] and m[1] == cycle[-1])
+            how = " (through on_exhausted)" if field else ""
             errors.append(
                 _edge_error(
                     "V05",
                     edge,
-                    f"on_exhausted {edge.on_exhausted!r} is inside the same cycle, so it is no escape",
-                    "on_exhausted",
-                )
-            )
-    for i, component in enumerate(cyclic):
-        inside = [e for e in graph.edges if component_of[e.source] == i and component_of[e.target] == i]
-        unbounded = [e for e in inside if e.max_rounds is None]
-        cycle = _find_cycle(order, component, unbounded)
-        if cycle:
-            closing = next(e for e in unbounded if e.source == cycle[-2] and e.target == cycle[-1])
-            errors.append(
-                _edge_error(
-                    "V05",
-                    closing,
-                    "unbounded cycle " + " -> ".join(cycle) + ": set max_rounds and on_exhausted on its loop-back edge",
+                    "unbounded cycle " + " -> ".join(cycle) + how + ": every cycle needs an edge with max_rounds, "
+                    "and an on_exhausted that does not lead back around it",
+                    field,
                 )
             )
     return errors

@@ -9,7 +9,7 @@ The docs are sorted by kind of document, as in the platform repository's D-0012.
 | [`glossary.md`](glossary.md) | Words used here | Kept current |
 | [`decisions/`](decisions/README.md) | Why something is the way it is, one numbered record each, indexed in its README | Records; superseded, not deleted |
 | [`runbooks/`](runbooks/README.md) | How to do one job, step by step: build and test each service | Kept current |
-| [`specs/`](specs) | A change to build, its rules and the tests that prove them | Records once built |
+| [`specs/`](specs) | A change to build, its rules and the tests that prove them; the newest, [0017](specs/0017-hub-mcp-orient-tool.md), is hub-mcp's `hub_orient` boot tool | Records once built |
 | [`standards/`](standards) | Rules every change follows: [parts](standards/components.md), [theme](standards/slate-theme.md) | Kept current |
 | [`reference/`](reference) | Facts you look up: [the web app](reference/web-app.md); hub-mcp's are in [its README](../services/mcp/README.md), loop-engine's graph format in [its README](../services/loop-engine/README.md) | Kept current |
 

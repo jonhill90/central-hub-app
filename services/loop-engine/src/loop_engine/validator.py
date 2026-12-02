@@ -137,7 +137,8 @@ def parse_graph(text: str) -> tuple[Any, list[ValidationError]]:
     try:
         return json.loads(text, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constant), []
     except ValueError as exc:  # json.JSONDecodeError is a ValueError
-        return None, [ValidationError("V01", "/", f"not valid JSON: {exc}")]
+        # A duplicate field's name is in the message, so it is redacted like every other diagnostic.
+        return None, [_redacted(ValidationError("V01", "/", f"not valid JSON: {exc}"))]
 
 
 def load_file(path: str | Path) -> tuple[Any, list[ValidationError]]:

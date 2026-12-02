@@ -392,6 +392,12 @@ def test_no_diagnostic_prints_a_secret(where):
         assert SECRET not in f"{e.message} {e.path} {e.node}", e
 
 
+def test_duplicate_secret_field_is_not_echoed():
+    data, errors = parse_graph('{"%s": 1, "%s": 2}' % (SECRET, SECRET))
+    assert data is None and [e.code for e in errors] == ["V01"]
+    assert "duplicate field" in errors[0].message and SECRET not in errors[0].message
+
+
 def test_plain_words_are_not_secrets():
     text = "The token budget and the secret store are bound at run time; a password manager is out of scope."
     assert codes(mutate("pr-review-loop", lambda d: node(d, "build").update(description=text))) == set()

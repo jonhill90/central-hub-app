@@ -23,6 +23,8 @@ cd services/mcp
 uv run pytest
 ```
 
+The full steps, with the PostgreSQL 16 tests, the contract tests and the image, are in [the runbooks](docs/runbooks/README.md).
+
 ## Where new things go
 
 | Kind of thing | Home |
@@ -34,16 +36,20 @@ uv run pytest
 | A change to build, with its acceptance tests | `docs/specs/` |
 | Rules every change follows (parts, theme) | `docs/standards/` |
 | Settings, stores and APIs you look up | `docs/reference/` |
+| How to do one job, step by step | `docs/runbooks/` |
+| How the parts fit today | `docs/architecture.md` |
 | A script for the whole repository | `scripts/`; a script for one service lives in that service |
 | CI | `.github/workflows/ci.yml`, one job per service plus `docs` |
 
 ## Start here
 
 - What the app is for: [`docs/PRD.md`](docs/PRD.md)
+- How the parts fit today: [`docs/architecture.md`](docs/architecture.md)
 - How the docs are sorted: [`docs/README.md`](docs/README.md)
 - The web app's settings, stores, image and API: [`docs/reference/web-app.md`](docs/reference/web-app.md)
 - hub-mcp's tools and settings: [`services/mcp/README.md`](services/mcp/README.md)
-- Why things are the way they are: [`docs/decisions/`](docs/decisions)
+- Why things are the way they are: [`docs/decisions/README.md`](docs/decisions/README.md)
 - Changes built or in progress: [`docs/specs/`](docs/specs)
+- How to do one job, step by step: [`docs/runbooks/README.md`](docs/runbooks/README.md)
 - Words used here: [`docs/glossary.md`](docs/glossary.md)
 - Rules for agents: [`AGENTS.md`](AGENTS.md)

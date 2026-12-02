@@ -1,0 +1,101 @@
+# Architecture
+
+How the parts fit today. This file is living: it changes with each pull request that changes how the parts fit. It holds no "why" (see [`decisions/`](decisions/README.md)) and no steps (see [`runbooks/`](runbooks/README.md)). Settings and stores are in [the web app reference](reference/web-app.md) and [hub-mcp's README](../services/mcp/README.md).
+
+Status: the code on `main` as of 2026-12-01. Two services, both read-only apart from the web app's pickup loop; the platform repository, `jonhill90/central-hub`, deploys them.
+
+## The two services
+
+```mermaid
+flowchart LR
+  person(["Person, in a browser"])
+  agent(["Agent, an MCP client"])
+  idp["OIDC provider<br/>(the platform's Keycloak)"]
+
+  subgraph web["services/web: Next.js"]
+    pages["Pages"] --> client["One client<br/>src/lib/hub.ts"]
+    client -->|"local mode"| readers["Readers, one module each<br/>catalog · agents · notebook<br/>work · systems · facts"]
+    client -.->|"http mode"| api["/api/v1, read-only<br/>openapi/hub-api.yaml"]
+    api --> readers
+    pickup["Pickup loop<br/>off unless HUB_LOOP=on"]
+  end
+
+  subgraph mcp["services/mcp: hub-mcp, Python"]
+    tools["Tools: notebook · c1_read<br/>github_read · graph"]
+  end
+
+  subgraph data["Read-only data, given by the platform"]
+    catalog[("catalog/ files")]
+    notebook[("Notebook checkout")]
+    feed[("Proxmox snapshot file")]
+    facts[("Fact graph<br/>SQLite file or PostgreSQL 16")]
+  end
+
+  person -->|"HTTPS"| pages
+  pages -.->|"sign-in, HUB_AUTH=oidc"| idp
+  agent -->|"streamable HTTP + bearer token"| tools
+  tools -.->|"token check"| idp
+  readers --> catalog
+  readers --> notebook
+  readers --> feed
+  readers --> facts
+  tools --> notebook
+  tools --> facts
+  tools --> c1api["c1 API, get and list only"]
+  tools --> gh["GitHub, read"]
+  pickup --> notebook
+  pickup -->|"wake, with a mounted token"| routines["Agent routine API"]
+```
+
+*In words:* a person's browser asks the web app's pages, which get every piece of data through one client. The client reads through one reader module per store, either in the same process (`local`) or over the read-only `/api/v1` described by the OpenAPI file (`http`), so a backend that passes the contract tests can replace the readers. With `HUB_AUTH=oidc` the app signs people in against an OIDC provider and opens the private views (notebook, work, systems, facts). `hub-mcp` gives agents read-only tools over the same notebook and fact graph, plus c1 and GitHub; over HTTP it refuses any request without a token from that provider. Neither service reads the other's files.
+
+## Parts
+
+| Part | Code | Reads | Replaceable by |
+|---|---|---|---|
+| Pages | `services/web/src/app/`, `src/components/` | the client only, never files or databases ([seam test](../services/web/tests/seam.test.ts)) | any front end that calls the same API |
+| Client and API | `services/web/src/lib/hub.ts`, `src/app/api/v1/`, `openapi/hub-api.yaml` | the readers | any backend that passes `npm run contract` ([D-0003](decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md)) |
+| Catalog and agent sheets | `src/lib/catalog.ts`, `src/lib/agents.ts` | `catalog/`, shipped with the app | an API client ([D-0001](decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md), [D-0002](decisions/0002-show-agent-sheets-from-files-and-reject-secrets.md)) |
+| Notebook and work views | `src/lib/notebook.ts`, `src/lib/work.ts` | the notebook checkout in `HUB_NOTEBOOK_DIR` | any reader of the same API paths ([D-0007](decisions/0007-read-the-notebook-from-files-in-the-app.md)) |
+| Systems view | `src/lib/systems.ts` | the Proxmox snapshot in `HUB_FEED_DIR` | another snapshot file |
+| Facts view | `src/lib/facts.ts` (SQLite), `src/lib/facts-pg.ts` (PostgreSQL 16) | `HUB_FACTS_DB` or `HUB_FACTS_DSN`, never both, read-only | another store behind the same two readers ([spec 0015](specs/0015-facts-postgres-reader.md)) |
+| Sign-in | `src/proxy.ts`, `src/lib/auth/`, `src/app/auth/` | the provider's settings, from mounted files | an auth library behind the same guard ([D-0005](decisions/0005-sign-in-without-an-auth-library.md)) |
+| Pickup loop | `src/lib/loop.ts`, `src/lib/loop-run.ts` | the notebook's task notes | another runner of the same pure decisions ([D-0008](decisions/0008-run-the-pickup-loop-in-the-app.md)) |
+| hub-mcp | `services/mcp/src/hub_mcp/` | the notebook, the fact graph (`HUB_MCP_GRAPH_DB` or `HUB_MCP_GRAPH_DSN`), c1, GitHub | another MCP server with the same tools ([D-0009](decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md)) |
+
+## How the platform runs them on c1
+
+```mermaid
+flowchart LR
+  subgraph app_repo["central-hub-app, here"]
+    sweb["services/web"]
+    smcp["services/mcp"]
+  end
+  subgraph platform["jonhill90/central-hub"]
+    values["Chart values<br/>source.commit, a full sha<br/>source.path"]
+  end
+  subgraph c1["Cluster c1"]
+    argo["Argo CD, reads central-hub main"]
+    podweb["central-hub-app pod<br/>init: git fetch, npm ci, npm run build"]
+    podmcp["hub-mcp pod<br/>init: git fetch, pip --require-hashes"]
+    db[("facts-db<br/>PostgreSQL 16")]
+    gw["Gateway<br/>names hub and mcp"]
+  end
+
+  values --> argo
+  argo --> podweb
+  argo --> podmcp
+  sweb -.->|"pinned sha"| podweb
+  smcp -.->|"pinned sha"| podmcp
+  podweb -->|"read-only role"| db
+  podmcp -->|"read-only role"| db
+  gw --> podweb
+  gw --> podmcp
+```
+
+*In words:* nothing is pushed from here and no image is published ([D-0004](decisions/0004-where-the-app-image-is-stored.md)). The platform repository pins one commit of this repository per service by its full sha, by reviewed pull request. On c1, Argo CD applies the platform's charts. Each pod's init container fetches its service's folder at that commit: the web app's runs `npm ci` and `npm run build`, and hub-mcp's installs `requirements.txt` with `pip --require-hashes`. The Gateway serves them on their own names. The fact graph's PostgreSQL 16 database, `facts-db`, is the platform's, reached by both pods with a read-only role. Which of these are switched on (hub-mcp, `facts-db`, sign-in, the loop) is set in the platform's chart values, and how to run each is in the platform's runbooks, for example `docs/runbooks/run-the-central-hub-app-on-c1.md` there.
+
+## What checks what
+
+- CI runs four jobs on every pull request ([`ci.yml`](../.github/workflows/ci.yml)): `app` and `image` for `services/web`, `hub-mcp` for `services/mcp`, and `docs` for the whole repository. The steps to run the same checks locally are in [the runbooks](runbooks/README.md).
+- The platform's own CI checks that hub-mcp's ClusterRole on c1 equals its own allowlist of kinds, kept by hand in step with `INCLUSTER_RESOURCES` in `services/mcp/src/hub_mcp/c1.py` here. That check does not read this repository, so a new kind is added in both ([hub-mcp's README](../services/mcp/README.md), "Change it").

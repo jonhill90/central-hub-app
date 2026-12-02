@@ -1,0 +1,91 @@
+"""The command line, run as a real process the way CI and a person run it."""
+
+import json
+import os
+import subprocess
+import sys
+
+from conftest import GRAPHS, SERVICE, edge, mutate
+
+
+def run(*args: str) -> subprocess.CompletedProcess:
+    env = {**os.environ, "PYTHONPATH": str(SERVICE / "src")}
+    return subprocess.run(
+        [sys.executable, "-B", "-m", "loop_engine", *args], capture_output=True, text=True, env=env, cwd=SERVICE
+    )
+
+
+def test_starter_graphs_exit_0():
+    result = run("validate", *map(str, GRAPHS))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count(": valid ") == 3
+
+
+def test_validate_only_flag_is_accepted():
+    result = run("validate", "--validate-only", "graphs/pr-review-loop.json")
+    assert result.returncode == 0
+    assert "valid pr-review-loop/v1 (10 nodes, 2 panels, 14 edges, 3 bounded loop-back edges)" in result.stdout
+
+
+def test_json_output_for_valid_graphs():
+    result = run("validate", "--json", *map(str, GRAPHS))
+    assert result.returncode == 0
+    out = json.loads(result.stdout)
+    assert out["valid"] is True
+    assert [r["graph"] for r in out["results"]] == [
+        "bugfix-reproduce-loop/v1",
+        "pr-review-loop/v1",
+        "scheduled-eval-loop/v1",
+    ]
+    assert all(r["errors"] == [] for r in out["results"])
+    assert out["results"][1]["summary"] == {
+        "nodes": 10,
+        "panels": 2,
+        "edges": 14,
+        "bounded_edges": 3,
+        "max_rounds_total": 6,
+    }
+
+
+def test_invalid_graph_exits_1_with_code_and_location(tmp_path):
+    def change(d):
+        e = edge(d, "tests", "FAIL")
+        del e["max_rounds"], e["on_exhausted"]
+
+    bad = tmp_path / "unbounded.json"
+    bad.write_text(json.dumps(mutate("bugfix-reproduce-loop", change)))
+    result = run("validate", str(bad))
+    assert result.returncode == 1
+    assert "invalid, 1 problem(s)" in result.stdout
+    assert "V05 /edges/4 [node tests] [edge 4]: tests -> fix: unbounded cycle" in result.stdout
+
+    out = json.loads(run("validate", "--json", str(bad)).stdout)
+    assert out["valid"] is False
+    [error] = out["results"][0]["errors"]
+    assert error["code"] == "V05" and error["path"] == "/edges/4" and error["node"] == "tests" and error["edge"] == 4
+
+
+def test_one_invalid_file_fails_the_run(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text("{")
+    result = run("validate", str(GRAPHS[0]), str(bad))
+    assert result.returncode == 1
+    assert ": valid " in result.stdout and "V01 /: not valid JSON" in result.stdout
+
+
+def test_missing_file_is_reported_not_raised(tmp_path):
+    result = run("validate", "--json", str(tmp_path / "none.json"))
+    assert result.returncode == 1
+    assert json.loads(result.stdout)["results"][0]["errors"][0]["code"] == "V01"
+    assert "Traceback" not in result.stderr
+
+
+def test_schema_command_prints_the_published_schema():
+    result = run("schema")
+    assert result.returncode == 0
+    assert result.stdout == (SERVICE / "schemas" / "graph.schema.json").read_text(encoding="utf-8")
+
+
+def test_usage_error_exits_2():
+    assert run("validate").returncode == 2
+    assert run("run", "graphs/pr-review-loop.json").returncode == 2

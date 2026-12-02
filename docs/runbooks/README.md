@@ -10,3 +10,4 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 |---|---|---|---|
 | [Build and test the web app](build-and-test-web.md) | `services/web` | manual | draft |
 | [Run and test hub-mcp](run-and-test-mcp.md) | `services/mcp` | manual | draft |
+| [Run and test loop-engine](run-and-test-loop-engine.md) | `services/loop-engine` | manual | draft |

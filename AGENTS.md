@@ -2,7 +2,7 @@
 
 *(`CLAUDE.md` is a symlink to this file.)*
 
-This repository holds the Central Hub's own services: the web app in `services/web/` and the read-only MCP server `hub-mcp` in `services/mcp/` (D-0009). How they fit: `docs/architecture.md`. It follows the rules of the Central Hub platform repository (`jonhill90/central-hub`): its pillars, and above all that every part can be swapped.
+This repository holds the Central Hub's own services: the web app in `services/web/`, the read-only MCP server `hub-mcp` in `services/mcp/` (D-0009), and `loop-engine`, the agents' declarative loop graphs and their validator, in `services/loop-engine/` (spec 0016). How they fit: `docs/architecture.md`. It follows the rules of the Central Hub platform repository (`jonhill90/central-hub`): its pillars, and above all that every part can be swapped.
 
 ## Docs or notebook?
 
@@ -18,7 +18,7 @@ Before saving, ask: is it about this app, saying why it is so, what it is, or ho
 3. This repository is public: no secrets, hostnames, private network names or personal details.
 4. Build every piece so it can be replaced. Each record in `docs/decisions/` names its exit path, follows the front matter and sections in `docs/decisions/README.md`, and has a row in that index.
 5. Only `services/web/src/lib/catalog.ts` reads the catalog; components never touch files or databases (spec 0001 line 4, proved by `services/web/tests/seam.test.ts`).
-6. Free and open-source parts only, each listed in `docs/standards/components.md`, versions pinned and at least 14 days old. hub-mcp's are pinned in its `uv.lock`; `requirements.txt` is the lock's export.
+6. Free and open-source parts only, each listed in `docs/standards/components.md`, versions pinned and at least 14 days old. Each Python service's are pinned in its `uv.lock` (hub-mcp, loop-engine); `requirements.txt` is the lock's export.
 7. A spec's acceptance line names the test that proves it.
 8. A change that alters how to run or change something updates its doc in the same pull request.
-9. Each service builds and tests from its own folder and has its own CI job; neither reads the other's files. A new service gets `services/<name>/`, a job and a build-and-test runbook in `docs/runbooks/`.
+9. Each service builds and tests from its own folder and has its own CI job; no service reads another's files. A new service gets `services/<name>/`, a job and a build-and-test runbook in `docs/runbooks/`.

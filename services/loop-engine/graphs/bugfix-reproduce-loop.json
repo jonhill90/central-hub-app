@@ -1,0 +1,92 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "bugfix-reproduce-loop/v1",
+  "description": "Reproduce a reported bug first; stop if it cannot be reproduced. Otherwise fix it, run the tests, review the fix with a parallel panel, then deliver, retry within bounds, or ask a person.",
+  "entry": "reproduce",
+  "connections": {
+    "omniroute": {
+      "adapter": "openai-compatible",
+      "description": "The model routing layer. Its endpoint and credential are bound by the runner at run time, never written here."
+    }
+  },
+  "nodes": [
+    {
+      "id": "reproduce",
+      "kind": "script",
+      "description": "Run the report's reproduction against the base commit. PASS means the bug showed itself.",
+      "check": "reproduce_report"
+    },
+    {
+      "id": "fix",
+      "kind": "worker",
+      "description": "Fix the bug and add a test that fails before the fix and passes after it.",
+      "runner": {"connection": "omniroute", "model": "builder"}
+    },
+    {
+      "id": "tests",
+      "kind": "script",
+      "description": "The repository's tests, with the new regression test.",
+      "check": "repo_gate"
+    },
+    {
+      "id": "acceptance",
+      "kind": "judge",
+      "description": "Is the reported bug gone, and does the new test prove it?",
+      "runner": {"connection": "omniroute", "model": "judge-acceptance"},
+      "criteria": "acceptance"
+    },
+    {
+      "id": "code_review",
+      "kind": "judge",
+      "description": "Correctness and clarity, on a model family other than the builder's.",
+      "runner": {"connection": "omniroute", "model": "judge-code-review"},
+      "criteria": "code_review"
+    },
+    {
+      "id": "escalate",
+      "kind": "ask",
+      "description": "A person decides when the fix cannot pass on its own.",
+      "question": "The fix did not pass its tests or review within its rounds, or a judge escalated. Approve it for delivery as it is?",
+      "deadline_days": 7
+    },
+    {
+      "id": "deliver_fix",
+      "kind": "deliver",
+      "description": "Mark the fix's pull request ready for its owner's merge.",
+      "action": "ready_pull_request"
+    },
+    {
+      "id": "cannot_reproduce",
+      "kind": "abort",
+      "description": "The bug did not show itself, or the reproduction could not run.",
+      "reason": "cannot_reproduce"
+    },
+    {
+      "id": "rejected",
+      "kind": "abort",
+      "description": "A person declined the fix.",
+      "reason": "rejected_by_person"
+    }
+  ],
+  "panels": [
+    {
+      "id": "review_panel",
+      "description": "Acceptance and code review, in parallel; both must pass.",
+      "judges": ["acceptance", "code_review"],
+      "join": "all"
+    }
+  ],
+  "edges": [
+    {"from": "reproduce", "on": "PASS", "to": "fix"},
+    {"from": "reproduce", "on": "OTHERWISE", "to": "cannot_reproduce"},
+    {"from": "fix", "to": "tests"},
+    {"from": "tests", "on": "PASS", "to": "review_panel"},
+    {"from": "tests", "on": "FAIL", "to": "fix", "max_rounds": 3, "on_exhausted": "escalate"},
+    {"from": "tests", "on": "BLOCKED", "to": "escalate"},
+    {"from": "review_panel", "on": "PASS", "to": "deliver_fix"},
+    {"from": "review_panel", "on": "FAIL", "to": "fix", "max_rounds": 2, "on_exhausted": "escalate"},
+    {"from": "review_panel", "on": "OTHERWISE", "to": "escalate"},
+    {"from": "escalate", "on": "YES", "to": "deliver_fix"},
+    {"from": "escalate", "on": "NO", "to": "rejected"}
+  ]
+}

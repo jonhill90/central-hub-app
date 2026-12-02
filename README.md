@@ -1,13 +1,14 @@
 # central-hub-app
 
-The Central Hub's own services: the web app that shows the lab as a map of areas and rooms, and the read-only MCP server agents use to read the notebook, c1, GitHub and the fact graph.
+The Central Hub's own services: the web app that shows the lab as a map of areas and rooms, the read-only MCP server agents use to read the notebook, c1, GitHub and the fact graph, and the start of `loop-engine`, the agents' declarative work loops.
 
-**Status: first slice.** Both only read, with one exception: the web app's pickup loop (spec 0013, off unless `HUB_LOOP=on`) wakes agent workers and keeps one state file. Nothing is published from here yet; their deploy files live in the platform repository, `jonhill90/central-hub`.
+**Status: first slice.** The web app and hub-mcp only read, with one exception: the web app's pickup loop (spec 0013, off unless `HUB_LOOP=on`) wakes agent workers and keeps one state file. loop-engine's first slice only validates graph files and runs nothing. Nothing is published from here yet; their deploy files live in the platform repository, `jonhill90/central-hub`.
 
 | Service | What it is | Stack |
 |---|---|---|
 | [`services/web`](services/web) | The web app: pages and the read-only `/api/v1` | Next.js, Node 22 |
 | [`services/mcp`](services/mcp/README.md) | `hub-mcp`, a read-only MCP server for agents | Python 3.11+, uv |
+| [`services/loop-engine`](services/loop-engine/README.md) | `loop-engine`: declarative loop graphs and their static validator (slice 1, validate only) | Python 3.11+ standard library, uv |
 
 ## Run it
 
@@ -23,6 +24,12 @@ cd services/mcp
 uv run pytest
 ```
 
+```
+cd services/loop-engine
+uv run pytest
+uv run loop-engine validate --validate-only graphs/*.json
+```
+
 The full steps, with the PostgreSQL 16 tests, the contract tests and the image, are in [the runbooks](docs/runbooks/README.md).
 
 ## Where new things go
@@ -31,6 +38,7 @@ The full steps, with the PostgreSQL 16 tests, the contract tests and the image, 
 |---|---|
 | Web app code, catalog, contract, tests | `services/web/` (`src/`, `catalog/`, `contract/`, `tests/`) |
 | hub-mcp code and tests | `services/mcp/` (`src/hub_mcp/`, `tests/`) |
+| loop-engine code, graphs and tests | `services/loop-engine/` (`src/loop_engine/`, `graphs/`, `schemas/`, `tests/`) |
 | A new runnable service | `services/<name>/`, with its own manifest, tests and CI job |
 | Why something is the way it is | `docs/decisions/` |
 | A change to build, with its acceptance tests | `docs/specs/` |
@@ -48,6 +56,7 @@ The full steps, with the PostgreSQL 16 tests, the contract tests and the image, 
 - How the docs are sorted: [`docs/README.md`](docs/README.md)
 - The web app's settings, stores, image and API: [`docs/reference/web-app.md`](docs/reference/web-app.md)
 - hub-mcp's tools and settings: [`services/mcp/README.md`](services/mcp/README.md)
+- loop-engine's graph format and checks: [`services/loop-engine/README.md`](services/loop-engine/README.md)
 - Why things are the way they are: [`docs/decisions/README.md`](docs/decisions/README.md)
 - Changes built or in progress: [`docs/specs/`](docs/specs)
 - How to do one job, step by step: [`docs/runbooks/README.md`](docs/runbooks/README.md)

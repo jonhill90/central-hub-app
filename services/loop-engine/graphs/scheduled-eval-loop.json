@@ -1,0 +1,64 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "scheduled-eval-loop/v1",
+  "description": "The scheduled pass^k regression check: run the eval suite k times per task, judge the result against the kept baseline (KEEP_BASE), then ingest the result as facts or alert a person.",
+  "trigger": {"schedule": "0 6 * * 1"},
+  "entry": "run_suite",
+  "connections": {
+    "omniroute": {
+      "adapter": "openai-compatible",
+      "description": "The model routing layer. Its endpoint and credential are bound by the runner at run time, never written here."
+    }
+  },
+  "nodes": [
+    {
+      "id": "run_suite",
+      "kind": "script",
+      "description": "Run every eval task k times and write the pass^k receipt. FAIL means some trials failed; the judge still compares.",
+      "check": "eval_passk"
+    },
+    {
+      "id": "keep_base",
+      "kind": "judge",
+      "description": "KEEP_BASE: PASS when pass^k is no worse than the kept baseline on every task, FAIL on any regression.",
+      "runner": {"connection": "omniroute", "model": "judge-eval"},
+      "criteria": "keep_base"
+    },
+    {
+      "id": "alert",
+      "kind": "ask",
+      "description": "Tell a person through the alert path and wait for an answer.",
+      "question": "pass^k regressed against the kept baseline, or the check could not finish. Record the result as facts and open a fix task?",
+      "deadline_days": 7
+    },
+    {
+      "id": "ingest",
+      "kind": "deliver",
+      "description": "Write the pass^k result as facts, each with its sha256-backed evidence.",
+      "action": "ingest_facts"
+    },
+    {
+      "id": "suite_blocked",
+      "kind": "abort",
+      "description": "The suite could not run three times in a row.",
+      "reason": "eval_suite_blocked"
+    },
+    {
+      "id": "dismissed",
+      "kind": "abort",
+      "description": "A person dismissed the alert.",
+      "reason": "regression_dismissed"
+    }
+  ],
+  "edges": [
+    {"from": "run_suite", "on": "PASS", "to": "keep_base"},
+    {"from": "run_suite", "on": "FAIL", "to": "keep_base"},
+    {"from": "run_suite", "on": "BLOCKED", "to": "run_suite", "max_rounds": 2, "on_exhausted": "suite_blocked"},
+    {"from": "keep_base", "on": "PASS", "to": "ingest"},
+    {"from": "keep_base", "on": "FAIL", "to": "alert"},
+    {"from": "keep_base", "on": "ESCALATE", "to": "alert"},
+    {"from": "keep_base", "on": "BLOCKED", "to": "run_suite", "max_rounds": 1, "on_exhausted": "alert"},
+    {"from": "alert", "on": "YES", "to": "ingest"},
+    {"from": "alert", "on": "NO", "to": "dismissed"}
+  ]
+}

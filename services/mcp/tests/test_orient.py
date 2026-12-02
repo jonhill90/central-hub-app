@@ -87,7 +87,19 @@ def _check(payload):
     assert {"notebook", "graph", "c1", "working_contract", "tools"} <= set(payload)
     assert json.loads(json.dumps(payload)) == payload
     assert orient.size(payload) <= orient.rendered_size(payload) <= orient.BUDGET_BYTES
+    for key in ("notebook", "graph", "c1"):
+        section = payload[key].get("stats", payload[key]) if key == "graph" else payload[key]
+        assert section.get("reason") in orient.REASONS | {None}
     return payload
+
+
+def _refuse_processes(monkeypatch):
+    import subprocess
+
+    def refuse(*a, **k):
+        raise AssertionError("a process was started")
+    monkeypatch.setattr(subprocess, "run", refuse)
+    monkeypatch.setattr(subprocess, "Popen", refuse)
 
 
 def _mcp_text():
@@ -140,21 +152,22 @@ def test_answer_is_deterministic(nb, db, incluster):
     assert json.dumps(orient.orient()) == json.dumps(orient.orient())
 
 
-def test_jumpbox_table_is_parsed_and_stderr_never_passed_on(env):
-    for name in ("HUB_MCP_JUMPBOX_HOST", "HUB_MCP_SSH_KEY", "HUB_MCP_KNOWN_HOSTS"):
-        env.setenv(name, "jump.internal.example" if name.endswith("HOST") else "/keys/x")
+@pytest.mark.parametrize("configured", [True, False])
+def test_jumpbox_mode_is_skipped_and_starts_no_process(env, configured):
+    if configured:
+        for name in ("HUB_MCP_JUMPBOX_HOST", "HUB_MCP_SSH_KEY", "HUB_MCP_KNOWN_HOSTS"):
+            env.setenv(name, "jump.internal.example" if name.endswith("HOST") else "/keys/x")
     env.setenv("HUB_MCP_C1_MODE", "jumpbox")
-    table = ("NAMESPACE   NAME   SYNC STATUS   HEALTH STATUS\n"
-             "argocd      web    Synced        Healthy\n"
-             "argocd      db     OutOfSync     Progressing\n")
-    env.setattr(remote, "_run", lambda argv: {"exit_code": 0, "stdout": table, "stderr": "warn jump.internal.example"})
-    c1_out = _check(orient.orient())["c1"]
-    assert c1_out["apps"] == [{"name": "db", "sync": "OutOfSync", "health": "Progressing", "revision": None},
-                              {"name": "web", "sync": "Synced", "health": "Healthy", "revision": None}]
-    env.setattr(remote, "_run", lambda argv: {"exit_code": 255, "stdout": "", "stderr": "ssh: jump.internal.example"})
+    _refuse_processes(env)
+
+    def refuse(*a, **k):
+        raise AssertionError("the jumpbox was read")
+    env.setattr(remote, "_run", refuse)
+    env.setattr(remote, "c1_read", refuse)
+    env.setattr(c1, "c1_read", refuse)
     p = _check(orient.orient())
-    assert p["c1"] == {"configured": True, "mode": "jumpbox", "available": False,
-                       "note": "the read through the jumpbox failed"}
+    assert p["c1"] == {"configured": configured, "mode": "jumpbox", "available": False,
+                       "reason": "jumpbox_mode_skipped"}
     assert "internal" not in json.dumps(p) and "/keys" not in json.dumps(p)
 
 
@@ -195,12 +208,7 @@ def test_head_sha_without_git_or_with_an_oversized_head(tmp_path):
 
 
 def test_head_sha_starts_no_process(nb, monkeypatch):
-    import subprocess
-
-    def refuse(*a, **k):
-        raise AssertionError("a process was started")
-    monkeypatch.setattr(subprocess, "run", refuse)
-    monkeypatch.setattr(subprocess, "Popen", refuse)
+    _refuse_processes(monkeypatch)
     assert orient.orient()["notebook"]["head_sha"] == SHA[:12]
 
 
@@ -209,17 +217,17 @@ def test_head_sha_starts_no_process(nb, monkeypatch):
 def test_nothing_configured(env):
     p = _check(orient.orient())
     assert p["notebook"]["configured"] is False and p["notebook"]["head_sha"] is None
-    assert p["graph"] == {"configured": False, "store": "none", "recent_facts": [], "stats": {
-        "available": False,
-        "error": "the graph is not configured (neither HUB_MCP_GRAPH_DB nor HUB_MCP_GRAPH_DSN is set)"}}
-    assert p["c1"] == {"configured": False, "mode": "disabled", "available": False,
-                       "note": "c1_read is not configured here (HUB_MCP_C1_MODE=disabled)"}
+    assert p["notebook"]["reason"] == "not_configured"
+    assert p["graph"] == {"configured": False, "store": "none", "recent_facts": [],
+                          "stats": {"available": False, "reason": "not_configured"}}
+    assert p["c1"] == {"configured": False, "mode": "disabled", "available": False, "reason": "not_configured"}
 
 
 def test_missing_notebook_dir_names_no_path(tmp_path, env):
     env.setenv("HUB_MCP_NOTEBOOK_DIR", str(tmp_path / "private-place"))
     p = _check(orient.orient())
     assert (p["notebook"]["configured"], p["notebook"]["available"]) == (True, False)
+    assert p["notebook"]["reason"] == "notebook_unavailable"
     assert "private-place" not in json.dumps(p)
 
 
@@ -227,8 +235,7 @@ def test_graph_path_that_is_a_directory_names_no_path(tmp_path, env):
     (tmp_path / "private-dir").mkdir()
     env.setenv(graph.GRAPH_DB_ENV, str(tmp_path / "private-dir"))
     p = _check(orient.orient())
-    assert p["graph"]["stats"] == {"available": False,
-                                   "error": "the graph path in HUB_MCP_GRAPH_DB is not a regular file"}
+    assert p["graph"]["stats"] == {"available": False, "reason": "graph_unavailable"}
     assert "private-dir" not in json.dumps(p)
 
 
@@ -236,7 +243,7 @@ def test_both_graph_variables_set(tmp_path, env, db):
     env.setenv(graph.GRAPH_DSN_ENV, FAKE_DSN)
     p = _check(orient.orient())
     assert p["graph"]["store"] == "both" and p["graph"]["stats"]["available"] is False
-    assert "set only one" in p["graph"]["stats"]["error"]
+    assert p["graph"]["stats"]["reason"] == "graph_misconfigured"
     assert not [s for s in LEAKS if s in json.dumps(p)]
 
 
@@ -265,26 +272,42 @@ def test_broken_postgres_leaks_no_dsn_host_user_or_password(env, where):
     env.setattr(graph_pg.psycopg, "connect", connect)
     p = _check(orient.orient())
     assert p["graph"]["store"] == "postgres" and p["graph"]["stats"]["available"] is False
-    assert p["graph"]["stats"]["error"] in (graph_pg.UNREACHABLE, "the graph database refused the query")
+    assert p["graph"]["stats"] == {"available": False, "reason": "graph_unavailable"}
     text = json.dumps(p)
     assert not [s for s in LEAKS if s in text]
 
 
-def test_unexpected_graph_error_is_reduced_to_its_type(env, db):
+SECRET_TEXT = "password=hunter2 driver-says: near secret_table_xyz at /srv/private/graph.sqlite"
+
+
+@pytest.mark.parametrize("exc", [RuntimeError, ValueError, OSError])
+def test_unexpected_graph_error_text_never_appears(env, db, exc):
     def boom(recent):
-        raise RuntimeError(f"password=hunter2 {FAKE_DSN}")
+        raise exc(f"{SECRET_TEXT} {FAKE_DSN}")
     env.setattr(graph, "overview", boom)
     p = _check(orient.orient())
-    assert p["graph"]["stats"] == {"available": False, "error": "the graph could not be read (RuntimeError)"}
+    assert p["graph"]["stats"] == {"available": False, "reason": "graph_unavailable"}
+    assert exc.__name__ not in json.dumps(p)
 
 
-def test_a_value_error_naming_the_dsn_is_replaced(env):
-    env.setenv(graph.GRAPH_DSN_ENV, FAKE_DSN)
+def test_sqlite_driver_error_text_never_appears(env, db):
+    import sqlite3
 
-    def leaky(recent):
-        raise ValueError(f"bad {FAKE_DSN}")
-    env.setattr(graph, "overview", leaky)
-    assert _check(orient.orient())["graph"]["stats"]["error"] == "the graph could not be read"
+    class Leaky:
+        def execute(self, *a, **k):
+            raise sqlite3.OperationalError(SECRET_TEXT)
+
+        def close(self):
+            pass
+    env.setattr(graph, "connect", lambda path: Leaky())
+    env.setattr(graph, "check_schema", lambda con: None)
+    with pytest.raises(ValueError, match="hunter2"):  # graph.py itself passes the driver's text on
+        graph.overview(orient.RECENT_FACTS)
+    p = _check(orient.orient())
+    assert p["graph"]["stats"] == {"available": False, "reason": "graph_unavailable"}
+    text = json.dumps(p) + _mcp_text()
+    for fragment in ("hunter2", "driver-says", "secret_table_xyz", "/srv/private", "OperationalError", str(db)):
+        assert fragment not in text
 
 
 @pytest.mark.parametrize("failure", ["http", "raise"])
@@ -297,15 +320,16 @@ def test_c1_failing_is_a_note(env, failure):
         return {"exit_code": 403, "stdout": "", "stderr": "API server returned HTTP 403"}
     env.setattr(c1, "_api_get", fake)
     p = _check(orient.orient())
-    assert p["c1"]["available"] is False and p["c1"]["configured"] is True
+    assert p["c1"] == {"configured": True, "mode": "incluster", "available": False, "reason": "c1_unavailable"}
     assert "internal" not in json.dumps(p) and "token" not in json.dumps(p)
 
 
-@pytest.mark.parametrize("mode,want", [("jumpbox", "jumpbox"), ("bogus-private-name", "unknown")])
-def test_c1_not_configured_modes(env, mode, want):
+@pytest.mark.parametrize("mode,want,reason", [("jumpbox", "jumpbox", "jumpbox_mode_skipped"),
+                                              ("bogus-private-name", "unknown", "not_configured")])
+def test_c1_not_configured_modes(env, mode, want, reason):
     env.setenv("HUB_MCP_C1_MODE", mode)
     p = _check(orient.orient())
-    assert p["c1"]["configured"] is False and p["c1"]["mode"] == want
+    assert p["c1"]["configured"] is False and p["c1"]["mode"] == want and p["c1"]["reason"] == reason
     assert "bogus-private-name" not in json.dumps(p)
 
 
@@ -354,7 +378,26 @@ def test_budget_holds_even_when_the_fixed_parts_are_too_big(nb, db, incluster, e
     env.setattr(orient, "BUDGET_BYTES", 1100)
     p = orient.orient()
     assert orient.rendered_size(p) <= 1100 and p["trimmed"] is True
-    assert p["graph"] == {"configured": True, "available": False, "note": "cut to fit the size budget"}
+    assert p["graph"] == {"configured": True, "available": False, "reason": "cut_to_budget"}
+
+
+@pytest.mark.parametrize("budget", [6000, 900, 400])
+def test_final_answer_fits_both_measures_whatever_the_budget(nb, db, incluster, env, budget):
+    """Even with fixed parts far over the budget, both compact and indented UTF-8 sizes stay within it."""
+    env.setattr(orient, "WORKING_CONTRACT", ("é中" * 3000,))
+    env.setattr(orient, "TOOLS", {"hub_orient": "中" * 3000})
+    env.setattr(orient, "BUDGET_BYTES", budget)
+    p = orient.orient()
+    compact = json.dumps(p, separators=(",", ":")).encode("utf-8")
+    indented = json.dumps(p, indent=2).encode("utf-8")
+    assert len(compact) <= budget and len(indented) <= budget and p["trimmed"] is True
+    assert p["schema_version"] == "hub-orient/v1" and p["c1"]["reason"] == "cut_to_budget"
+
+
+def test_fit_refuses_rather_than_answer_over_budget(env):
+    env.setattr(orient, "BUDGET_BYTES", 10)
+    with pytest.raises(RuntimeError):
+        orient._fit({"graph": {}, "c1": {}, "notebook": {}})
 
 
 # ---------- the MCP server ----------

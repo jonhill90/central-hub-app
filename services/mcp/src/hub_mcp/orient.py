@@ -3,10 +3,11 @@
 It gathers what the other tools would tell a front end on its first call: the notebook's checkout and which folders
 are authoritative or frozen, the fact graph's counts and newest facts, c1's Argo CD applications, the working
 contract and the tool list. Each part fails on its own: an unconfigured or broken backend becomes a section with
-available false and a fixed reason, never an error for the whole call, and no reason carries a path, DSN, host or
-driver text. The answer is deterministic for the same state (no clock) and never more than BUDGET_BYTES, either as
-compact JSON or as the indented JSON text the MCP SDK sends; to fit, it drops recent facts first, then applications,
-then entity kinds.
+available false and a reason from a fixed set of codes (REASONS), never an error for the whole call; no exception's
+or driver's text ever reaches the answer. It starts no process: c1 is read only in pure-HTTP in-cluster mode, and
+jumpbox mode (SSH) is skipped. The answer is deterministic for the same state (no clock) and never more than
+BUDGET_BYTES, either as compact JSON or as the indented JSON text the MCP SDK sends; to fit, it drops recent facts
+first, then applications, then entity kinds.
 """
 
 from __future__ import annotations
@@ -24,7 +25,17 @@ RECENT_FACTS = 8
 APPS_MAX = 20
 KINDS_MAX = 20
 TEXT_MAX = 120
-ERROR_MAX = 200
+
+# The only reasons a section can give; each is a fixed code, never built from an exception or a setting.
+NOT_CONFIGURED = "not_configured"
+NOTEBOOK_UNAVAILABLE = "notebook_unavailable"
+GRAPH_MISCONFIGURED = "graph_misconfigured"
+GRAPH_UNAVAILABLE = "graph_unavailable"
+C1_UNAVAILABLE = "c1_unavailable"
+JUMPBOX_MODE_SKIPPED = "jumpbox_mode_skipped"
+CUT_TO_BUDGET = "cut_to_budget"
+REASONS = frozenset({NOT_CONFIGURED, NOTEBOOK_UNAVAILABLE, GRAPH_MISCONFIGURED, GRAPH_UNAVAILABLE, C1_UNAVAILABLE,
+                     JUMPBOX_MODE_SKIPPED, CUT_TO_BUDGET})
 
 AUTHORITATIVE_ROOTS = (
     "01-notes/01a-atomic/", "01-notes/01r-research/", "01-notes/01h-handbook/",
@@ -155,9 +166,9 @@ def notebook_section() -> dict:
             out["available"] = True
             out["head_sha"] = head_sha(root)
         else:
-            out["note"] = f"no directory exists at the path in {notebook.NOTEBOOK_DIR_ENV}"
+            out["reason"] = NOTEBOOK_UNAVAILABLE
     else:
-        out["note"] = f"{notebook.NOTEBOOK_DIR_ENV} is not set"
+        out["reason"] = NOT_CONFIGURED
     out["authoritative_roots"] = list(AUTHORITATIVE_ROOTS)
     out["frozen_roots"] = list(FROZEN_ROOTS)
     out["searchable_roots"] = sorted(s + "/" for s in notebook.ALLOWED_SUBTREES)
@@ -174,30 +185,23 @@ def _graph_store() -> str:
     return "postgres" if dsn else "sqlite" if db else "none"
 
 
-def _safe_error(exc: Exception) -> str:
-    """graph.py's and graph_pg.py's ValueErrors are fixed texts that name no value; anything else is reduced to its
-    type. As a second guard, a message holding either variable's value is replaced."""
-    if isinstance(exc, ValueError):
-        message = str(exc)
-        for name in (graph.GRAPH_DSN_ENV, graph.GRAPH_DB_ENV):
-            value = os.environ.get(name, "").strip()
-            if value and value in message:
-                return "the graph could not be read"
-        return str(_clip(message, ERROR_MAX))
-    return f"the graph could not be read ({type(exc).__name__})"
-
-
 def graph_section() -> dict:
+    """The graph's counts and newest facts. A failure's text (graph.py's, graph_pg.py's or the driver's, which can
+    hold a path, a DSN or a server's message) is never read: only the store setting picks the reason code."""
     store = _graph_store()
     out: dict = {"configured": store != "none", "store": store}
-    try:
-        view = graph.overview(RECENT_FACTS)
-    except Exception as exc:  # noqa: BLE001 - one backend never fails the whole call
-        out["stats"] = {"available": False, "error": _safe_error(exc)}
-        out["recent_facts"] = []
-        return out
-    if not view.get("available"):
-        out["stats"] = {"available": False, "error": str(_clip(view.get("reason", ""), ERROR_MAX))}
+    if store == "none":
+        reason = NOT_CONFIGURED
+    elif store == "both":
+        reason = GRAPH_MISCONFIGURED
+    else:
+        try:
+            view = graph.overview(RECENT_FACTS)
+        except Exception:  # noqa: BLE001 - one backend never fails the whole call
+            view = {"available": False}
+        reason = None if view.get("available") else GRAPH_UNAVAILABLE
+    if reason is not None:
+        out["stats"] = {"available": False, "reason": reason}
         out["recent_facts"] = []
         return out
     kinds = sorted(view["by_kind"].items(), key=lambda kv: (-kv[1], str(kv[0])))
@@ -226,6 +230,7 @@ def graph_section() -> dict:
 # ---------- c1 ----------
 
 def _c1_configured(mode: str) -> bool:
+    """Whether c1_read could answer here; hub_orient itself reads c1 only in incluster mode."""
     if mode == "incluster":
         return True
     if mode == "jumpbox":
@@ -243,11 +248,11 @@ def _app(name: object, sync: object, health: object, revision: str | None) -> di
             "health": _clip(str(health or ""), 40), "revision": revision}
 
 
-def _incluster_apps() -> list[dict] | str:
+def _incluster_apps() -> list[dict] | None:
     path = c1.build_incluster_path("get", "applications", "all")
     result = c1._api_get(path)
     if result.get("exit_code") != 0:
-        return "c1's API server did not answer the read"
+        return None
     apps = []
     for item in (result.get("data") or {}).get("items") or []:
         if not isinstance(item, dict):
@@ -260,33 +265,23 @@ def _incluster_apps() -> list[dict] | str:
     return apps
 
 
-def _jumpbox_apps() -> list[dict] | str:
-    """kubectl's table through the wrapper: NAMESPACE NAME SYNC STATUS HEALTH STATUS; it shows no revision.
-
-    Only parsed cells leave here; the wrapper's stderr, which can name the jumpbox, is never passed on."""
-    result = c1.c1_read("get", "applications", "all")
-    if result.get("exit_code") != 0:
-        return "the read through the jumpbox failed"
-    apps = []
-    for line in (result.get("stdout") or "").splitlines()[1:]:
-        cells = line.split()
-        if len(cells) >= 4:
-            apps.append(_app(cells[1], cells[2], cells[3], None))
-    return apps
-
-
 def c1_section() -> dict:
+    """c1's applications, read only in incluster mode (one HTTPS GET, no process). Jumpbox mode would start ssh, so
+    hub_orient skips it even when it is configured; c1_read still serves it."""
     mode = c1.c1_mode()
     out: dict = {"configured": _c1_configured(mode), "mode": mode if mode in c1.C1_MODES else "unknown"}
+    if mode == "jumpbox":
+        out.update(available=False, reason=JUMPBOX_MODE_SKIPPED)
+        return out
     if not out["configured"]:
-        out.update(available=False, note=f"c1_read is not configured here (HUB_MCP_C1_MODE={out['mode']})")
+        out.update(available=False, reason=NOT_CONFIGURED)
         return out
     try:
-        apps = _incluster_apps() if mode == "incluster" else _jumpbox_apps()
-    except Exception as exc:  # noqa: BLE001 - one backend never fails the whole call
-        apps = f"the read failed ({type(exc).__name__})"
-    if isinstance(apps, str):
-        out.update(available=False, note=apps)
+        apps = _incluster_apps()
+    except Exception:  # noqa: BLE001 - one backend never fails the whole call
+        apps = None
+    if apps is None:
+        out.update(available=False, reason=C1_UNAVAILABLE)
         return out
     apps.sort(key=lambda a: a["name"])
     out.update(available=True, total=len(apps), apps=apps[:APPS_MAX])
@@ -295,31 +290,47 @@ def c1_section() -> dict:
 
 # ---------- the answer ----------
 
+def _fits(payload: dict) -> bool:
+    """Both measures within the budget: compact JSON and the indented text the SDK sends."""
+    return size(payload) <= BUDGET_BYTES and rendered_size(payload) <= BUDGET_BYTES
+
+
+def _minimal() -> dict:
+    """The last resort: the fixed shape with nothing in it, a few hundred bytes."""
+    cut = {"available": False, "reason": CUT_TO_BUDGET}
+    return {"schema_version": SCHEMA_VERSION, "mode": "read-only", "trimmed": True,
+            "notebook": dict(cut), "graph": dict(cut), "c1": dict(cut), "working_contract": [], "tools": {}}
+
+
 def _fit(payload: dict) -> dict:
     """Drop the newest-facts list from its end, then applications, then entity kinds, until the payload fits.
 
-    If fixed parts alone were ever too big, each backend section is cut to its availability, so the bound holds."""
-    if rendered_size(payload) <= BUDGET_BYTES:
+    If fixed parts alone were ever too big, each backend section is cut to its availability; if even that does not
+    fit, the answer is _minimal(). The result is checked against both measures before it is returned."""
+    if _fits(payload):
         return payload
     payload["trimmed"] = True
     graph_out, c1_out = payload["graph"], payload["c1"]
-    while rendered_size(payload) > BUDGET_BYTES and graph_out.get("recent_facts"):
+    while not _fits(payload) and graph_out.get("recent_facts"):
         graph_out["recent_facts"].pop()
-    while rendered_size(payload) > BUDGET_BYTES and c1_out.get("apps"):
+    while not _fits(payload) and c1_out.get("apps"):
         c1_out["apps"].pop()
     kinds = graph_out.get("stats", {}).get("by_kind")
-    while rendered_size(payload) > BUDGET_BYTES and kinds:
+    while not _fits(payload) and kinds:
         kinds.popitem()
-    if rendered_size(payload) > BUDGET_BYTES:
+    if not _fits(payload):
         for key in ("notebook", "graph", "c1"):
             section = payload[key]
-            payload[key] = {"configured": section.get("configured"), "available": False,
-                            "note": "cut to fit the size budget"}
+            payload[key] = {"configured": section.get("configured"), "available": False, "reason": CUT_TO_BUDGET}
+    if not _fits(payload):
+        payload = _minimal()
+    if not _fits(payload):
+        raise RuntimeError("hub_orient's minimal answer exceeds its size budget")
     return payload
 
 
 def orient() -> dict:
-    """The hub_orient answer: never raises for a backend's failure, never over BUDGET_BYTES (rendered_size)."""
+    """The hub_orient answer: never raises for a backend's failure, never over BUDGET_BYTES (size and rendered_size)."""
     payload = {
         "schema_version": SCHEMA_VERSION,
         "mode": "read-only",

@@ -8,8 +8,8 @@ The docs are sorted by kind of document, as in the platform repository's D-0012.
 | [`architecture.md`](architecture.md) | How the services and their data fit today, and how the platform runs them | Kept current |
 | [`glossary.md`](glossary.md) | Words used here | Kept current |
 | [`decisions/`](decisions/README.md) | Why something is the way it is, one numbered record each, indexed in its README | Records; superseded, not deleted |
-| [`runbooks/`](runbooks/README.md) | How to do one job, step by step: build and test each service | Kept current |
-| [`specs/`](specs) | A change to build, its rules and the tests that prove them; the newest, [0017](specs/0017-hub-mcp-orient-tool.md), is hub-mcp's `hub_orient` boot tool | Records once built |
+| [`runbooks/`](runbooks/README.md) | How to do one job, step by step: build and test each service, [connect a front end to hub-mcp](runbooks/connect-harnesses-to-hub-mcp.md) | Kept current |
+| [`specs/`](specs) | A change to build, its rules and the tests that prove them; the newest, [0018](specs/0018-mcp-oauth-discovery-and-smoke-client.md), is hub-mcp's OAuth discovery and smoke client | Records once built |
 | [`standards/`](standards) | Rules every change follows: [parts](standards/components.md), [theme](standards/slate-theme.md) | Kept current |
 | [`reference/`](reference) | Facts you look up: [the web app](reference/web-app.md); hub-mcp's are in [its README](../services/mcp/README.md), loop-engine's graph format in [its README](../services/loop-engine/README.md) | Kept current |
 

@@ -8,7 +8,7 @@ outcome: hub-mcp's lock is checked, its tests pass (with the PostgreSQL 16 cases
 needs: uv 0.10.10 (CI's version) and Python 3.11 or later; Docker for step 3's throwaway PostgreSQL 16 server
 private-values: []
 files: [services/mcp/pyproject.toml, services/mcp/uv.lock, services/mcp/requirements.txt, services/mcp/tests/, .github/workflows/ci.yml, docs/standards/components.md]
-last-tested: "2026-12-02, builder lane, steps 1 to 4 on a macOS checkout with uv 0.10.10 and Python 3.14, with spec 0017's hub_orient; step 3's tests ran against a Homebrew PostgreSQL 16 server (password sign-in, en_US.UTF-8, started with LC_ALL=en_US.UTF-8) in place of the container; the lock refresh not run, as no dependency changed"
+last-tested: "2026-12-02, builder lane, steps 1 to 4 on a macOS checkout with uv 0.10.10 and Python 3.14, with spec 0018's OAuth metadata and smoke client; step 3's tests ran against a throwaway Homebrew PostgreSQL 16 cluster (initdb with password sign-in, en_US.UTF-8, on a spare port) in place of the container; the lock refresh not run, as no dependency changed"
 superseded-by:
 ---
 
@@ -76,11 +76,12 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      HUB_MCP_C1_MODE=disabled uv run hub-mcp --transport streamable-http --allow-insecure-local --port 8080 & pid=$!
      for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
      curl -sf http://127.0.0.1:8080/healthz | tee /dev/stderr | grep -q '"status":"ok"'
+     uv run python -m hub_mcp.smoke --url http://127.0.0.1:8080 --allow-unauth
      echo "server ok"
    )
    ```
-   why: over HTTP the server refuses to start without an issuer and audience; `--allow-insecure-local` is the one way round that, and works only on a loopback address. `HUB_MCP_C1_MODE=disabled` keeps `c1_read` from reaching for a jumpbox. For a local agent, `uv run hub-mcp` speaks stdio instead.
-   expect: `{"status":"ok","mode":"read-only"}`, then `server ok`. To keep it running for an agent, run the `uv run hub-mcp ...` line on its own; the MCP endpoint is `http://127.0.0.1:8080/mcp`, and an agent's first call there can be `hub_orient` ([spec 0017](../specs/0017-hub-mcp-orient-tool.md)), which with nothing configured answers each part `available: false`.
+   why: over HTTP the server refuses to start without an issuer and audience; `--allow-insecure-local` is the one way round that, and works only on a loopback address. `HUB_MCP_C1_MODE=disabled` keeps `c1_read` from reaching for a jumpbox. The smoke client ([spec 0018](../specs/0018-mcp-oauth-discovery-and-smoke-client.md)) then runs an MCP session against it; with no sign-in there is no OAuth metadata, so those two steps say `SKIP`. For a local agent, `uv run hub-mcp` speaks stdio instead.
+   expect: `{"status":"ok","mode":"read-only"}`, a receipt with five `PASS` and two `SKIP` lines and `verdict: PASS`, then `server ok`. To keep it running for an agent, run the `uv run hub-mcp ...` line on its own; the MCP endpoint is `http://127.0.0.1:8080/mcp`, and an agent's first call there can be `hub_orient` ([spec 0017](../specs/0017-hub-mcp-orient-tool.md)), which with nothing configured answers each part `available: false`.
 
 ## Refresh the lock (a dependency changes)
 
@@ -121,5 +122,6 @@ Nothing to record for a normal run. After a lock refresh, the pull request names
 ## Related
 
 - [hub-mcp's README](../../services/mcp/README.md): tools, settings, the PostgreSQL graph and how c1 runs it.
+- [Connect a harness to hub-mcp](connect-harnesses-to-hub-mcp.md): connecting front ends to the deployed server.
 - [D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md) (why hub-mcp is here).
 - [The component register](../standards/components.md).

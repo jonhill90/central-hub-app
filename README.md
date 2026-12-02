@@ -22,6 +22,7 @@ npm run dev        # http://localhost:3000
 ```
 cd services/mcp
 uv run pytest
+uv run python -m hub_mcp.smoke --url https://mcp.<zone>   # check a running server, read-only
 ```
 
 ```
@@ -56,6 +57,7 @@ The full steps, with the PostgreSQL 16 tests, the contract tests and the image, 
 - How the docs are sorted: [`docs/README.md`](docs/README.md)
 - The web app's settings, stores, image and API: [`docs/reference/web-app.md`](docs/reference/web-app.md)
 - hub-mcp's tools and settings: [`services/mcp/README.md`](services/mcp/README.md)
+- Connect an agent front end (Claude Code, Codex, VS Code and others) to hub-mcp and prove it reads: [`docs/runbooks/connect-harnesses-to-hub-mcp.md`](docs/runbooks/connect-harnesses-to-hub-mcp.md)
 - loop-engine's graph format and checks: [`services/loop-engine/README.md`](services/loop-engine/README.md)
 - Why things are the way they are: [`docs/decisions/README.md`](docs/decisions/README.md)
 - Changes built or in progress: [`docs/specs/`](docs/specs)

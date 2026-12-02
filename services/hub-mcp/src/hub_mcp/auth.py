@@ -1,0 +1,267 @@
+"""Fail-closed Keycloak OIDC bearer auth for the streamable-http transport.
+
+Every HTTP request except the exempt health path must carry
+`Authorization: Bearer <jwt>` signed by a key from the issuer's JWKS, with a
+valid exp/iss, our audience in `aud` (or as `azp`) and at least one allowed
+group. Tokens are never logged or echoed back.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import ssl
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlparse
+
+import anyio.to_thread
+import jwt
+
+log = logging.getLogger("hub_mcp.auth")
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+# A Kubernetes Service name: the JWKS may be fetched over plain http from inside the cluster (Keycloak's
+# internal Service, as central-hub-app does), never the issuer, which must match the tokens' https `iss`.
+CLUSTER_SERVICE_SUFFIXES = (".svc", ".svc.cluster.local")
+DEFAULT_ALLOWED_GROUPS = "lab-admins,lab-viewers"
+# Asymmetric only: never HS* (shared secret) or "none".
+ALLOWED_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"]
+LEEWAY_SECONDS = 30
+JWKS_CACHE_SECONDS = 300
+JWKS_TIMEOUT_SECONDS = 10
+JWKS_MAX_BYTES = 1024 * 1024
+
+KeyResolver = Callable[[str], Any]
+
+
+class StartupError(Exception):
+    """Configuration that must stop the server from starting."""
+
+
+class AuthError(Exception):
+    def __init__(self, status: int, reason: str):
+        super().__init__(reason)
+        self.status = status
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class OIDCConfig:
+    issuer: str
+    audience: str
+    allowed_groups: frozenset[str]
+    jwks_url: str
+    ca_bundle: str | None = None
+    groups_claim: str = "groups"
+
+
+def _require_https(label: str, url: str, allow_cluster_http: bool = False) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname:
+        return
+    if parsed.scheme == "http" and parsed.hostname in LOOPBACK_HOSTS:
+        return  # local test IdP only
+    if allow_cluster_http and parsed.scheme == "http" and (parsed.hostname or "").endswith(CLUSTER_SERVICE_SUFFIXES):
+        return  # in-cluster Service; the pod's egress policy allows only the identity namespace
+    allowed = "loopback or a cluster Service name" if allow_cluster_http else "loopback"
+    raise StartupError(f"{label} must be an https:// URL (http only allowed for {allowed})")
+
+
+def load_oidc_config(env: Mapping[str, str] | None = None) -> OIDCConfig | None:
+    """Return OIDC config from env, None if no OIDC vars are set, StartupError if partial/invalid."""
+    env = os.environ if env is None else env
+    issuer = env.get("HUB_MCP_OIDC_ISSUER", "").strip().rstrip("/")
+    audience = env.get("HUB_MCP_OIDC_AUDIENCE", "").strip()
+    jwks_url = env.get("HUB_MCP_OIDC_JWKS_URL", "").strip()
+    if not issuer and not audience and not jwks_url:
+        return None
+    if not issuer or not audience:
+        raise StartupError("HUB_MCP_OIDC_ISSUER and HUB_MCP_OIDC_AUDIENCE must both be set")
+    groups = frozenset(
+        g.strip().lstrip("/") for g in env.get("HUB_MCP_ALLOWED_GROUPS", DEFAULT_ALLOWED_GROUPS).split(",") if g.strip()
+    )
+    if not groups:
+        raise StartupError("HUB_MCP_ALLOWED_GROUPS must list at least one group")
+    jwks_url = jwks_url or f"{issuer}/protocol/openid-connect/certs"
+    _require_https("HUB_MCP_OIDC_ISSUER", issuer)
+    _require_https("HUB_MCP_OIDC_JWKS_URL", jwks_url, allow_cluster_http=True)
+    ca_bundle = env.get("HUB_MCP_OIDC_CA_BUNDLE", "").strip() or None
+    if ca_bundle and not os.path.isfile(ca_bundle):
+        raise StartupError("HUB_MCP_OIDC_CA_BUNDLE does not point to a file")
+    return OIDCConfig(
+        issuer=issuer,
+        audience=audience,
+        allowed_groups=groups,
+        jwks_url=jwks_url,
+        ca_bundle=ca_bundle,
+        groups_claim=env.get("HUB_MCP_OIDC_GROUPS_CLAIM", "groups").strip() or "groups",
+    )
+
+
+def resolve_auth(
+    transport: str, host: str, allow_insecure_local: bool, env: Mapping[str, str] | None = None
+) -> OIDCConfig | None:
+    """Decide the auth mode at startup. Raises StartupError instead of ever running open on a network."""
+    if transport == "stdio":
+        return None
+    config = load_oidc_config(env)
+    if config is not None:
+        return config
+    if allow_insecure_local:
+        if host not in LOOPBACK_HOSTS:
+            raise StartupError(f"--allow-insecure-local is only permitted on loopback {sorted(LOOPBACK_HOSTS)}, not {host!r}")
+        return None
+    raise StartupError(
+        "streamable-http requires HUB_MCP_OIDC_ISSUER + HUB_MCP_OIDC_AUDIENCE "
+        "(or --allow-insecure-local on a loopback host)"
+    )
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow 3xx: urlopen then raises HTTPError, so a JWKS URL can't send us to another host or scheme."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class _NoRedirectJWKClient(jwt.PyJWKClient):
+    """PyJWKClient whose fetch never follows a redirect (whatever the PyJWT version) and reads at most JWKS_MAX_BYTES."""
+
+    def fetch_data(self) -> Any:
+        handlers: list[Any] = [_NoRedirect()]
+        if self.ssl_context is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=self.ssl_context))
+        opener = urllib.request.build_opener(*handlers)
+        req = urllib.request.Request(url=self.uri, headers=self.headers, method="GET")
+        try:
+            with opener.open(req, timeout=self.timeout) as resp:
+                body = resp.read(JWKS_MAX_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            raise jwt.PyJWKClientConnectionError(f"JWKS endpoint returned HTTP {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise jwt.PyJWKClientConnectionError(f"JWKS fetch failed ({type(exc).__name__})") from None
+        if len(body) > JWKS_MAX_BYTES:
+            raise jwt.PyJWKClientConnectionError("JWKS response too large")
+        try:
+            jwk_set = json.loads(body)
+        except ValueError:
+            raise jwt.PyJWKClientError("JWKS endpoint did not return JSON") from None
+        if not isinstance(jwk_set, dict):
+            raise jwt.PyJWKClientError("JWKS endpoint did not return a JSON object")
+        # Cache only a successful fetch, as PyJWKClient itself does.
+        if self.jwk_set_cache is not None:
+            self.jwk_set_cache.put(jwk_set)
+        self._last_successful_fetch = time.monotonic()
+        return jwk_set
+
+
+def jwks_key_resolver(config: OIDCConfig) -> KeyResolver:
+    ctx = ssl.create_default_context(cafile=config.ca_bundle) if config.ca_bundle else ssl.create_default_context()
+    client = _NoRedirectJWKClient(
+        config.jwks_url, cache_keys=True, lifespan=JWKS_CACHE_SECONDS, timeout=JWKS_TIMEOUT_SECONDS, ssl_context=ctx
+    )
+    return lambda token: client.get_signing_key_from_jwt(token).key
+
+
+class JWTVerifier:
+    def __init__(self, config: OIDCConfig, key_resolver: KeyResolver | None = None):
+        self.config = config
+        self._resolve_key = key_resolver or jwks_key_resolver(config)
+
+    def verify(self, token: str) -> dict:
+        """Return claims, or raise AuthError(401) for a bad token / AuthError(403) for a missing group."""
+        try:
+            key = self._resolve_key(token)
+            claims = jwt.decode(
+                token,
+                key,
+                algorithms=ALLOWED_ALGORITHMS,
+                issuer=self.config.issuer,
+                leeway=LEEWAY_SECONDS,
+                options={"require": ["exp", "iss"], "verify_aud": False},
+            )
+        except jwt.ExpiredSignatureError:
+            raise AuthError(401, "token expired") from None
+        except (jwt.PyJWTError, ValueError, TypeError) as exc:
+            # Class name only: exception text can carry token fragments.
+            raise AuthError(401, f"invalid token ({type(exc).__name__})") from None
+
+        aud = claims.get("aud")
+        auds = [aud] if isinstance(aud, str) else list(aud or [])
+        if self.config.audience not in auds and claims.get("azp") != self.config.audience:
+            raise AuthError(401, "invalid token (audience)")
+
+        groups = claims.get(self.config.groups_claim)
+        if not isinstance(groups, list):
+            groups = []
+        if not {g.lstrip("/") for g in groups if isinstance(g, str)} & self.config.allowed_groups:
+            raise AuthError(403, "no allowed group")
+        return claims
+
+
+def _bearer_token(scope: dict) -> str | None:
+    for name, value in scope.get("headers") or []:
+        if name.lower() == b"authorization":
+            scheme, _, token = value.decode("latin-1").partition(" ")
+            token = token.strip()
+            if scheme.lower() == "bearer" and token:
+                return token
+            return None
+    return None
+
+
+def _log_safe(value: object) -> str:
+    # Request data in a log line: no CR/LF (no forged lines), bounded length.
+    return str(value).replace("\r", "").replace("\n", "")[:200]
+
+
+async def _send_json(send, status: int, body: dict, headers: list[tuple[bytes, bytes]]) -> None:
+    payload = json.dumps(body).encode()
+    await send({
+        "type": "http.response.start",
+        "status": status,
+        "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(payload)).encode()), *headers],
+    })
+    await send({"type": "http.response.body", "body": payload})
+
+
+class BearerAuthMiddleware:
+    """Pure ASGI middleware: every HTTP path except `exempt_paths` requires a verified bearer JWT."""
+
+    def __init__(self, app, verifier: JWTVerifier, exempt_paths: frozenset[str] = frozenset({"/healthz"})):
+        self.app = app
+        self.verifier = verifier
+        self.exempt_paths = exempt_paths
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("path") in self.exempt_paths:
+            await self.app(scope, receive, send)
+            return
+        token = _bearer_token(scope)
+        if token is None:
+            await _send_json(send, 401, {"error": "unauthorized"}, [(b"www-authenticate", b'Bearer realm="hub-mcp"')])
+            return
+        try:
+            claims = await anyio.to_thread.run_sync(self.verifier.verify, token)
+        except AuthError as exc:
+            log.warning("auth rejected %s %s: %s", _log_safe(scope.get("method")), _log_safe(scope.get("path")), exc.reason)
+            if exc.status == 403:
+                await _send_json(
+                    send, 403, {"error": "forbidden"},
+                    [(b"www-authenticate", b'Bearer realm="hub-mcp", error="insufficient_scope"')],
+                )
+            else:
+                await _send_json(
+                    send, 401, {"error": "unauthorized"},
+                    [(b"www-authenticate", b'Bearer realm="hub-mcp", error="invalid_token"')],
+                )
+            return
+        scope.setdefault("state", {})["hub_mcp_subject"] = claims.get("sub", "")
+        await self.app(scope, receive, send)

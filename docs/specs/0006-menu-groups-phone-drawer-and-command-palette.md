@@ -29,7 +29,7 @@ The first pieces taken from the owner's earlier app (`services/ui` in `jonhill90
 
 ## Not proven
 
-The drawer, focus handling and palette keyboard behaviour are checked by hand with screenshots in `docs/evidence` (a browser run), not by an automated test; there is no browser test in CI yet. A real phone is not tested.
+The drawer, focus handling and palette keyboard behaviour are checked by hand with screenshots in `docs/evidence` (a browser run; removed by decision 0009 and kept in git history), not by an automated test; there is no browser test in CI yet. A real phone is not tested.
 
 ## Exit path
 

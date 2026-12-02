@@ -8,7 +8,7 @@ Brings the shell and pages to the look of hill90-app, in the slate palette. Deci
 - The side menu gets an icon per item (`lucide-react`), a chevron per group, a tinted current item, and a collapse button (icons only, remembered in the browser; labels stay in the page for screen readers).
 - Rounded cards and tiles, icon boxes, and a filled primary button; the Hub page shows counts (areas, rooms, agents, parked) read from the catalog and the agent sheets, nothing invented.
 - Tokens `--accent-fill`, `--on-accent`, `--logo-light`, `--logo-dark`; `--radius` is `8px`.
-- Evidence screenshots in `docs/evidence` (`hill90-home-desktop.png` for the old look, `hill-look-*.png` for the new).
+- Evidence screenshots in `docs/evidence` (`hill90-home-desktop.png` for the old look, `hill-look-*.png` for the new; removed by decision 0009 and kept in git history).
 
 ## Rules
 
@@ -30,7 +30,7 @@ Brings the shell and pages to the look of hill90-app, in the slate palette. Deci
 
 ## Not proven
 
-Collapse, drawer and palette were driven once in a headless browser with screenshots (`docs/evidence/hill-look-collapsed.png`, `hill-look-phone-drawer.png`); no browser test runs in CI. The bell, theme toggle and avatar are not built. A real phone is not tested.
+Collapse, drawer and palette were driven once in a headless browser with screenshots (`docs/evidence/hill-look-collapsed.png`, `hill-look-phone-drawer.png`, removed by decision 0009 and kept in git history); no browser test runs in CI. The bell, theme toggle and avatar are not built. A real phone is not tested.
 
 ## Exit path
 

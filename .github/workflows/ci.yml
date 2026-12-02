@@ -10,17 +10,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Required files exist
         run: |
-          for f in AGENTS.md README.md docs/PRD.md docs/glossary.md docs/standards/components.md docs/specs/0001-screen-shell-and-catalog.md docs/decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md; do
+          for f in AGENTS.md README.md docs/README.md docs/PRD.md docs/glossary.md docs/reference/web-app.md docs/standards/components.md docs/specs/0001-screen-shell-and-catalog.md docs/decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md services/web/package.json services/hub-mcp/pyproject.toml; do
             test -f "$f" || { echo "missing $f"; exit 1; }
           done
-      - name: Evidence images come from the fixture notebook
-        run: scripts/check-evidence.sh .
+      - name: Relative links in markdown resolve
+        run: scripts/check-links.py
       - name: No owner quotes in the docs (owner requests are stated in neutral words)
         run: |
-          if grep -RInE --include='*.md' "(owner|Jon)(')?s? (own |typed )?(words?|line|message)[^.\"]{0,80}\"[^\"]{3,}\"|(owner|Jon|he|they) (wrote|said|typed|answered|replied|asked)[^.\"]{0,60}[:,]? *\"[^\"]{3,}\"|(Jon|the owner)[,:] [0-9-]+: *\"|Prompted by (Jon|the owner)[^.]{0,30}: *\"" docs README.md AGENTS.md; then echo "owner quote found: state the request in neutral words with a date"; exit 1; fi
+          if grep -RInE --include='*.md' "(owner|Jon)(')?s? (own |typed )?(words?|line|message)[^.\"]{0,80}\"[^\"]{3,}\"|(owner|Jon|he|they) (wrote|said|typed|answered|replied|asked)[^.\"]{0,60}[:,]? *\"[^\"]{3,}\"|(Jon|the owner)[,:] [0-9-]+: *\"|Prompted by (Jon|the owner)[^.]{0,30}: *\"" docs README.md AGENTS.md services/*/README.md; then echo "owner quote found: state the request in neutral words with a date"; exit 1; fi
       - name: Public hygiene (no private names or secrets)
         run: |
-          if grep -RIEn --exclude-dir=.git --exclude-dir=node_modules --exclude=ci.yml --exclude=package-lock.json '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' . ; then echo "private-looking text found"; exit 1; fi
+          if grep -RIEn --exclude-dir=.git --exclude-dir=node_modules --exclude=ci.yml --exclude=package-lock.json --exclude=uv.lock '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' . ; then echo "private-looking text found"; exit 1; fi
   app:
     runs-on: ubuntu-latest
     # Spec 0015: a throwaway PostgreSQL 16 server for the reader's server tests, the platform's image pinned by digest.
@@ -40,12 +40,16 @@ jobs:
     env:
       HUB_FACTS_TEST_DSN: postgresql://postgres@127.0.0.1:5432/postgres?sslmode=disable
       PGPASSWORD: ci-throwaway
+    defaults:
+      run:
+        working-directory: services/web
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: services/web/package-lock.json
       - run: npm ci
       - run: npm audit --omit=dev
       - run: npm run lint
@@ -99,15 +103,19 @@ jobs:
           test "$n" -ge 15
   image:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/web
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: services/web/package-lock.json
       - run: npm ci
       - name: Build the image (no push)
-        run: docker build -t hub-app:ci .
+        run: docker build -t hub-app:ci .   # context services/web, its own Dockerfile
       - name: Run it read-only as a non-root user
         run: |
           docker run -d --name hub --read-only --tmpfs /tmp -p 3000:3000 hub-app:ci
@@ -119,3 +127,50 @@ jobs:
         run: |
           mkdir -p /tmp/imgfiles && docker cp hub:/app /tmp/imgfiles/
           if grep -RIEn --exclude-dir=node_modules '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' /tmp/imgfiles ; then echo "private-looking text found"; exit 1; fi
+  hub-mcp:
+    runs-on: ubuntu-24.04
+    # A throwaway PostgreSQL 16 for tests/test_graph_pg.py, the same image and digest as the app job, loopback only.
+    # Its superuser password is a fixed test value for this job's server, not a secret.
+    services:
+      postgres:
+        image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
+        env:
+          POSTGRES_PASSWORD: hub-mcp-ci-throwaway
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    defaults:
+      run:
+        working-directory: services/hub-mcp
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.10.10
+          enable-cache: false
+      - name: uv.lock matches pyproject.toml, and requirements.txt matches the lock
+        run: |
+          uv lock --check
+          uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt | diff -u requirements.txt -
+      - name: Install the locked packages by hash (runtime, and the dev group's pytest)
+        run: |
+          uv export --frozen --only-group dev --no-emit-project --no-header --format requirements-txt > "$RUNNER_TEMP/dev.txt"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          # PyPI downloads can fail for a while, so the install is tried 5 times with a growing wait.
+          for try in 1 2 3 4 5; do
+            "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r requirements.txt -r "$RUNNER_TEMP/dev.txt" && break
+            [ "$try" = 5 ] && exit 1
+            sleep $((try * 15))
+          done
+      - name: pytest, the PostgreSQL tests against the service above
+        env:
+          # HUB_MCP_REQUIRE_PG makes the PostgreSQL tests fail, not skip, when the server is missing.
+          TEST_PG_DSN: host=127.0.0.1 port=5432 dbname=postgres user=postgres password=hub-mcp-ci-throwaway sslmode=disable
+          HUB_MCP_REQUIRE_PG: "1"
+        run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs

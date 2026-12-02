@@ -7,7 +7,7 @@ Gives the app its look, from `docs/standards/slate-theme.md`. Tokens and the rul
 - `src/styles/tokens.css`: dark slate as the default and light slate under `prefers-color-scheme: light`, with the token names of the standard (`--raised` replaces `--accent-bg`; `--warn` and `--warn-bg` stay for the parked badge, in slate colours).
 - `src/styles/app.css`: square corners through `--radius`; badges and the "needs" bar use neutral tokens, not the green; green appears only on links.
 - `tests/contrast.test.ts` and a new `tests/slate.test.ts`.
-- Two screenshots (dark and light) in `docs/evidence`.
+- Two screenshots (dark and light) in `docs/evidence` (removed by decision 0009 and kept in git history).
 
 ## Rules
 

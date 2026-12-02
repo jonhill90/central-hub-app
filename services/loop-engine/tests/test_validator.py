@@ -92,6 +92,15 @@ def test_v01_bad_json(text):
     assert {e.code for e in errors} == {"V01"}
 
 
+@pytest.mark.parametrize("depth", [65, 5_000, 200_000])
+@pytest.mark.parametrize("shape", ["array", "object field"])
+def test_v01_deep_nesting_is_refused_not_raised(depth, shape):
+    text = "[" * depth + "]" * depth if shape == "array" else '{"nodes": ' + '{"a": ' * depth + "1" + "}" * depth + "}"
+    data, errors = parse_graph(text)
+    errors = errors or validate_graph(data)
+    assert [e.code for e in errors] == ["V01"] and "nested deeper than 64 levels" in errors[0].message
+
+
 # --- V02: references -------------------------------------------------------------------------------------------------
 
 V02_CASES = {

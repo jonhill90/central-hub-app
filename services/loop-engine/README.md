@@ -58,7 +58,7 @@ An **edge** is `{"from", "to", "on", "max_rounds", "on_exhausted"}`. `on` names 
 
 | Code | Check |
 |---|---|
-| V01 | Schema, JSON syntax, unique ids, ceilings |
+| V01 | Schema, JSON syntax, unique ids, ceilings (including nesting at most 64 levels deep) |
 | V02 | The entry, every edge end, panel member and runner connection exists |
 | V03 | Everything is reachable from the entry |
 | V04 | Everything can reach a `deliver` or an `abort` |

@@ -39,7 +39,7 @@ A graph is one JSON file. Its JSON Schema (draft 2020-12) is published at [`serv
 
 | Code | Check | Refused, for example |
 |---|---|---|
-| V01 | Schema: JSON syntax (a duplicate field or `NaN` is refused), types, required and unknown fields, node kinds, ids unique across nodes and panels, ceilings (256 nodes, 1,024 edges, 16 judges a panel, `max_rounds` 1 to 10, `deadline_days` 1 to 30) | a `step` node; a worker with no runner; a connection with an `endpoint` field |
+| V01 | Schema: JSON syntax (a duplicate field or `NaN` is refused), types, required and unknown fields, node kinds, ids unique across nodes and panels, ceilings (256 nodes, 1,024 edges, 16 judges a panel, `max_rounds` 1 to 10, `deadline_days` 1 to 30, nesting 64 levels deep) | a `step` node; a worker with no runner; a connection with an `endpoint` field |
 | V02 | References: the entry names a node or panel that is not a terminal or a panel member; every edge's `from`, `to` and `on_exhausted`, every panel member (a judge) and every runner's connection exists | an edge to a node that does not exist |
 | V03 | Every node and panel is reachable from the entry | a branch nothing leads to |
 | V04 | Every node and panel can reach a `deliver` or an `abort` | a worker with no way on |
@@ -81,7 +81,7 @@ All in `services/loop-engine/`, run by CI's `loop-engine` job ([`ci.yml`](../../
 - [ ] The three starter graphs are valid, with no error: `tests/test_validator.py::test_starter_graphs_are_valid` and `test_there_are_three_starter_graphs`.
 - [ ] The validator reaches no network and starts no process: `tests/test_validator.py::test_validator_needs_no_network_and_starts_no_process`, and CI's `loop-engine` job runs `validate` again in a network namespace with only loopback.
 - [ ] Each check refuses its mutations with exactly its own code, so each code is proved on its own:
-  - V01 (bad schema): `tests/test_validator.py::test_v01_schema` (23 cases, including duplicate ids and a node kind that is a list or an object, refused rather than raised), `test_v01_names_the_path`, `test_v01_bad_json`;
+  - V01 (bad schema): `tests/test_validator.py::test_v01_schema` (23 cases, including duplicate ids and a node kind that is a list or an object, refused rather than raised), `test_v01_names_the_path`, `test_v01_bad_json`, `test_v01_deep_nesting_is_refused_not_raised` (up to 200,000 levels, refused as V01 rather than a recursion error);
   - V02 (missing references): `test_v02_references` (9 cases);
   - V03 (unreachable branch): `test_v03_unreachable_node`, `test_v03_unreachable_branch`, `test_v03_unreachable_panel`;
   - V04 (dead end): `test_v04_dead_end_node`, `test_v04_trap_with_no_way_out`;
@@ -103,7 +103,7 @@ All in `services/loop-engine/`, run by CI's `loop-engine` job ([`ci.yml`](../../
 - `[not tested]` No graph has been run: there is no runner in this slice. That the starter graphs describe the right loops is a reading, not a measurement.
 - `[not tested]` The diamond facts (`touches.*`) are names only; the engine that computes them from a diff is a later slice.
 - `[not tested]` V08's patterns catch the common credential shapes listed above; a secret of another shape, or one split across fields, would pass. The format's lack of any credential field is the first guard; V08 is the second.
-- `[not tested]` The ceilings (256 nodes, 10 rounds, 16 judges) are picks for small graphs, not measured limits.
+- `[not tested]` The ceilings (256 nodes, 10 rounds, 16 judges, 64 levels) are picks for small graphs, not measured limits.
 
 ## Exit path
 

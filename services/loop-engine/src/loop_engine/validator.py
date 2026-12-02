@@ -26,6 +26,7 @@ from typing import Any
 
 from .schema import (
     GATE_KINDS,
+    MAX_DEPTH,
     OTHERWISE,
     ROUTES,
     TERMINAL_KINDS,
@@ -136,6 +137,8 @@ def parse_graph(text: str) -> tuple[Any, list[ValidationError]]:
     """Parse JSON strictly: a duplicate field, NaN or Infinity is a V01 error, not a silent last-one-wins."""
     try:
         return json.loads(text, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constant), []
+    except RecursionError:
+        return None, [ValidationError("V01", "/", f"not valid JSON: nested deeper than {MAX_DEPTH} levels")]
     except ValueError as exc:  # json.JSONDecodeError is a ValueError
         # A duplicate field's name is in the message, so it is redacted like every other diagnostic.
         return None, [_redacted(ValidationError("V01", "/", f"not valid JSON: {exc}"))]
@@ -163,7 +166,21 @@ def validate_graph(data: Any) -> list[ValidationError]:
     return sorted(_redacted(e) for e in _run_checks(data))
 
 
+def _too_deep(data: Any) -> bool:
+    """True when containers nest deeper than MAX_DEPTH; walked without recursion, before any recursive check."""
+    stack = [(data, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if isinstance(value, (dict, list)):
+            if depth > MAX_DEPTH:
+                return True
+            stack += [(v, depth + 1) for v in (value.values() if isinstance(value, dict) else value)]
+    return False
+
+
 def _run_checks(data: Any) -> list[ValidationError]:
+    if _too_deep(data):
+        return [ValidationError("V01", "/", f"nested deeper than {MAX_DEPTH} levels")]
     errors = find_secrets(data)
     structural = [ValidationError("V01", where, message) for where, message in check_schema(data)]
     if not structural:

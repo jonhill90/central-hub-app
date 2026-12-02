@@ -48,6 +48,8 @@ MAX_NODES = 256
 MAX_EDGES = 1024
 MAX_ROUNDS = 10
 MAX_PANEL_JUDGES = 16
+# A graph nests about 5 levels; the ceiling keeps every recursive walk far below Python's recursion limit.
+MAX_DEPTH = 64
 
 ID = r"^[a-z][a-z0-9_]{0,63}$"
 NAME = r"^[a-z][a-z0-9-]{0,63}$"

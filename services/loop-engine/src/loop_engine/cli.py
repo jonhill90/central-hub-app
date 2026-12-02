@@ -1,20 +1,39 @@
-"""loop-engine's command line. Slice 1 has one command, `validate`, which only reads the files it is given.
+"""loop-engine's command line.
 
     python -m loop_engine validate [--validate-only] [--json] FILE...
     python -m loop_engine schema      # prints the graph JSON Schema, the source of schemas/graph.schema.json
+    python -m loop_engine run GRAPH [--dry-run] [--db FILE] [--run-id ID | --resume ID [--answer YES|NO] [--steer TEXT]]
+                                    [--input KEY=VALUE]... [--changed-file PATH]... [--checks FILE] [--repo DIR]
+                                    [--base REV] [--json]
 
 `validate` exits 0 when every file is a valid graph, 1 when any is not (each problem printed with its code and
-location), and 2 for a usage error.
+location), and 2 for a usage error. `run` validates first and runs nothing when the graph is invalid (exit 1); then it
+exits 0 when the run delivered, 1 when it aborted or failed, 3 when it paused for a person's answer, and 2 for a usage
+or configuration error (spec 0019).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 
+from .checkpoint import CheckpointError, CheckpointStore
+from .providers import (
+    GitDiffArtifact,
+    OmniRouteAdapter,
+    ProviderError,
+    ScriptExecutor,
+    StaticArtifact,
+    StubExecutor,
+)
+from .runner import Executors, GraphInvalid, ResumeError, run_graph
 from .schema import JSON_SCHEMA
 from .validator import load_file, summary, validate_graph
+
+EXIT_FOR_STATUS = {"DELIVERED": 0, "ABORTED": 1, "FAILED": 1, "PAUSED_ASK": 3}
+INPUT = re.compile(r"^([a-z][a-z0-9_]{0,63})=(.*)$", re.DOTALL)
 
 
 def _validate(path: str) -> dict:
@@ -48,6 +67,109 @@ def _print_text(result: dict) -> None:
         print(f"  {e['code']} {where}: {e['message']}")
 
 
+class _Usage(Exception):
+    pass
+
+
+def _inputs(pairs: list[str]) -> dict:
+    inputs = {}
+    for pair in pairs:
+        match = INPUT.match(pair)
+        if not match:
+            raise _Usage("--input takes KEY=VALUE, KEY in lower-case snake_case")
+        inputs[match.group(1)] = match.group(2)
+    return inputs
+
+
+def _checks(path: str | None) -> dict:
+    if path is None:
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            checks = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise _Usage(f"cannot read --checks: {exc.__class__.__name__}") from None
+    if not isinstance(checks, dict):
+        raise _Usage('--checks is a JSON object: {"<check id>": ["command", "arg", ...]}')
+    return checks
+
+
+def _bindings(args: argparse.Namespace) -> tuple[Executors, object]:
+    if args.dry_run:
+        stub = StubExecutor()
+        return Executors(stub, stub, stub), StaticArtifact(args.changed_file)
+    if args.changed_file:
+        raise _Usage("--changed-file is for --dry-run; a run reads its changes from git (--base)")
+    if not args.base:
+        raise _Usage("a run needs --base, the git revision the change is reviewed against")
+    adapter = OmniRouteAdapter.from_env()
+    script = ScriptExecutor(_checks(args.checks), cwd=args.repo, secrets=adapter.redaction_values())
+    executors = Executors(adapter, adapter, script, adapters=("openai-compatible",))
+    return executors, GitDiffArtifact(args.repo, args.base)
+
+
+def _print_receipt(path: str, receipt: dict, args: argparse.Namespace) -> None:
+    where = f"{receipt['status']} at {receipt['final_node']}"
+    if receipt.get("outcome"):
+        where += f" ({receipt['outcome']})"
+    print(f"{path}: run {receipt['run_id']} {where}")
+    if receipt.get("error"):
+        print(f"  error: {receipt['error']}")
+    print(
+        f"  {_count(len(receipt['steps']), 'step')}, tokens in {receipt['total_tokens_in']}, "
+        f"out {receipt['total_tokens_out']}"
+    )
+    for step in receipt["steps"]:
+        print(f"  {step['step_index']:>3} {step['node']} round {step['round']}: {step['verdict'] or step['status']}")
+    print(f"  receipt sha256 {receipt['receipt_sha256']}")
+    if receipt["status"] == "PAUSED_ASK":
+        print(f"  answer: loop-engine run {path} --resume {receipt['run_id']} --db {args.db} --answer YES|NO")
+
+
+def _run(args: argparse.Namespace) -> int:
+    data, errors = load_file(args.graph)
+    errors = errors or validate_graph(data)
+    if errors:
+        _print_text({"file": args.graph, "valid": False, "errors": [e.to_dict() for e in errors]})
+        print("not run: the graph is invalid, so no step started and no token was spent")
+        return 1
+    try:
+        if args.resume and args.run_id:
+            raise _Usage("give --run-id for a new run or --resume for an old one, not both")
+        if (args.answer or args.steer) and not args.resume:
+            raise _Usage("--answer and --steer go with --resume")
+        if not args.dry_run and not args.db:
+            raise _Usage("a run needs --db, the checkpoint file it can be resumed from")
+        if args.resume and not args.db:
+            raise _Usage("--resume needs the --db the run was checkpointed in")
+        executors, artifacts = _bindings(args)
+        with CheckpointStore(args.db or ":memory:") as store:
+            if args.steer:
+                store.enqueue_steer(args.resume, args.steer)
+            if args.answer:
+                store.answer_ask(args.resume, args.answer)
+            receipt = run_graph(
+                data,
+                store,
+                executors,
+                artifacts,  # type: ignore[arg-type]
+                run_id=args.resume or args.run_id,
+                inputs=_inputs(args.input),
+                resume=bool(args.resume),
+            )
+    except (_Usage, ProviderError) as exc:
+        print(f"loop-engine run: {exc}", file=sys.stderr)
+        return 2
+    except (CheckpointError, ResumeError, GraphInvalid) as exc:
+        print(f"loop-engine run: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        sys.stdout.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    else:
+        _print_receipt(args.graph, receipt, args)
+    return EXIT_FOR_STATUS.get(receipt.get("status", "FAILED"), 1)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="loop-engine", description="Declarative loop graphs, checked before any run.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -60,6 +182,22 @@ def main(argv: list[str] | None = None) -> int:
     validate.add_argument("--json", action="store_true", help="print one JSON document with every result")
     validate.add_argument("files", nargs="+", metavar="FILE", help="graph JSON files")
     commands.add_parser("schema", help="print the graph JSON Schema (draft 2020-12)")
+    run = commands.add_parser("run", help="validate a graph, then run it with checkpoints (spec 0019)")
+    run.add_argument("graph", metavar="GRAPH", help="a graph JSON file")
+    run.add_argument("--dry-run", action="store_true", help="stub executors: no model, no script, no token spent")
+    run.add_argument("--db", help="the SQLite checkpoint file (a dry run keeps it in memory when not given)")
+    run.add_argument("--run-id", help="the new run's id (default: a random one)")
+    run.add_argument("--resume", metavar="RUN_ID", help="continue a run from its recovery frontier")
+    run.add_argument("--answer", choices=("YES", "NO"), help="answer the run's waiting ask, then resume")
+    run.add_argument("--steer", help="leave a message for the run's next worker, then resume")
+    run.add_argument("--input", action="append", default=[], metavar="KEY=VALUE", help="a run input (repeatable)")
+    run.add_argument(
+        "--changed-file", action="append", default=[], metavar="PATH", help="dry run: a changed path (repeatable)"
+    )
+    run.add_argument("--checks", help='JSON file binding each script check: {"<check id>": ["cmd", "arg", ...]}')
+    run.add_argument("--repo", default=".", help="the checkout scripts run in and the diff is read from")
+    run.add_argument("--base", help="the git revision the change is reviewed against (git diff BASE..HEAD)")
+    run.add_argument("--json", action="store_true", help="print the receipt as JSON")
     args = parser.parse_args(argv)
     # A graph file may hold any text, even a lone surrogate, and a diagnostic may name it: print it escaped, never fail.
     if hasattr(sys.stdout, "reconfigure"):
@@ -67,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "schema":
         sys.stdout.write(json.dumps(JSON_SCHEMA, indent=2) + "\n")
         return 0
+    if args.command == "run":
+        return _run(args)
 
     results = [_validate(f) for f in args.files]
     valid = all(r["valid"] for r in results)

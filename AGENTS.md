@@ -2,7 +2,7 @@
 
 *(`CLAUDE.md` is a symlink to this file.)*
 
-This repository holds the Central Hub's own services: the web app in `services/web/`, the read-only MCP server `hub-mcp` in `services/mcp/` (D-0009), and `loop-engine`, the agents' declarative loop graphs and their validator, in `services/loop-engine/` (spec 0016). How they fit: `docs/architecture.md`. It follows the rules of the Central Hub platform repository (`jonhill90/central-hub`): its pillars, and above all that every part can be swapped.
+This repository holds the Central Hub's own services: the web app in `services/web/`, the read-only MCP server `hub-mcp` in `services/mcp/` (D-0009), and `loop-engine`, the agents' declarative loop graphs, their validator and their runner, in `services/loop-engine/` (specs 0016, 0019). How they fit: `docs/architecture.md`. It follows the rules of the Central Hub platform repository (`jonhill90/central-hub`): its pillars, and above all that every part can be swapped.
 
 ## Docs or notebook?
 

@@ -1,14 +1,14 @@
 # central-hub-app
 
-The Central Hub's own services: the web app that shows the lab as a map of areas and rooms, the read-only MCP server agents use to read the notebook, c1, GitHub and the fact graph, and the start of `loop-engine`, the agents' declarative work loops.
+The Central Hub's own services: the web app that shows the lab as a map of areas and rooms, the read-only MCP server agents use to read the notebook, c1, GitHub and the fact graph, and `loop-engine`, the agents' declarative work loops and the runner that executes them.
 
-**Status: first slice.** The web app and hub-mcp only read, with one exception: the web app's pickup loop (spec 0013, off unless `HUB_LOOP=on`) wakes agent workers and keeps one state file. loop-engine's first slice only validates graph files and runs nothing. Nothing is published from here yet; their deploy files live in the platform repository, `jonhill90/central-hub`.
+**Status: first slice.** The web app and hub-mcp only read, with one exception: the web app's pickup loop (spec 0013, off unless `HUB_LOOP=on`) wakes agent workers and keeps one state file. loop-engine validates graph files and runs them with checkpoints from a checkout or CI; it is not deployed. Nothing is published from here yet; their deploy files live in the platform repository, `jonhill90/central-hub`.
 
 | Service | What it is | Stack |
 |---|---|---|
 | [`services/web`](services/web) | The web app: pages and the read-only `/api/v1` | Next.js, Node 22 |
 | [`services/mcp`](services/mcp/README.md) | `hub-mcp`, a read-only MCP server for agents | Python 3.11+, uv |
-| [`services/loop-engine`](services/loop-engine/README.md) | `loop-engine`: declarative loop graphs and their static validator (slice 1, validate only) | Python 3.11+ standard library, uv |
+| [`services/loop-engine`](services/loop-engine/README.md) | `loop-engine`: declarative loop graphs, their static validator and their checkpointed runner (specs 0016, 0019) | Python 3.11+ standard library, uv |
 
 ## Run it
 
@@ -29,6 +29,7 @@ uv run python -m hub_mcp.smoke --url https://mcp.<zone>   # check a running serv
 cd services/loop-engine
 uv run pytest
 uv run loop-engine validate --validate-only graphs/*.json
+uv run loop-engine run --dry-run graphs/pr-review-loop.json   # walks the graph with stub executors, spends nothing
 ```
 
 The full steps, with the PostgreSQL 16 tests, the contract tests and the image, are in [the runbooks](docs/runbooks/README.md).
@@ -39,7 +40,7 @@ The full steps, with the PostgreSQL 16 tests, the contract tests and the image, 
 |---|---|
 | Web app code, catalog, contract, tests | `services/web/` (`src/`, `catalog/`, `contract/`, `tests/`) |
 | hub-mcp code and tests | `services/mcp/` (`src/hub_mcp/`, `tests/`) |
-| loop-engine code, graphs and tests | `services/loop-engine/` (`src/loop_engine/`, `graphs/`, `schemas/`, `tests/`) |
+| loop-engine code, graphs and tests | `services/loop-engine/` (`src/loop_engine/`, `graphs/`, `schemas/`, `sql/`, `tests/`) |
 | A new runnable service | `services/<name>/`, with its own manifest, tests and CI job |
 | Why something is the way it is | `docs/decisions/` |
 | A change to build, with its acceptance tests | `docs/specs/` |

@@ -2,7 +2,7 @@
 
 How the parts fit today. This file is living: it changes with each pull request that changes how the parts fit. It holds no "why" (see [`decisions/`](decisions/README.md)) and no steps (see [`runbooks/`](runbooks/README.md)). Settings and stores are in [the web app reference](reference/web-app.md) and [hub-mcp's README](../services/mcp/README.md).
 
-Status: the code on `main` as of 2026-12-02. Three services: the web app and hub-mcp, both read-only apart from the web app's pickup loop, which the platform repository, `jonhill90/central-hub`, deploys; and loop-engine's first slice, a validator for loop graphs that runs nothing and is not deployed.
+Status: the code on `main` as of 2026-12-02. Three services: the web app and hub-mcp, both read-only apart from the web app's pickup loop, which the platform repository, `jonhill90/central-hub`, deploys; and loop-engine, a validator for loop graphs and a runner that executes them with checkpoints, run from a checkout or CI and not deployed.
 
 ## The services
 
@@ -27,6 +27,8 @@ flowchart LR
   subgraph le["services/loop-engine: Python, standard library"]
     validator["validate --validate-only<br/>checks V01 to V08"]
     graphs[("graphs/*.json<br/>schemas/graph.schema.json")]
+    runner["run: pre-flight, walk,<br/>parallel judge panels,<br/>risk facts from the diff"]
+    checkpoints[("Checkpoints, append-only<br/>SQLite; sql/loop_schema.sql<br/>for PostgreSQL 16")]
   end
 
   subgraph data["Read-only data, given by the platform"]
@@ -52,9 +54,14 @@ flowchart LR
   pickup -->|"wake, with a mounted token"| routines["Agent routine API"]
   caller(["Person, agent or CI"]) -->|"loop-engine validate FILE"| validator
   validator --> graphs
+  caller -->|"loop-engine run GRAPH"| runner
+  runner -->|"validate first"| validator
+  runner --> checkpoints
+  runner -.->|"judges and workers,<br/>OpenAI-compatible, key from env"| omniroute["OmniRoute"]
+  runner -.->|"script checks, no shell;<br/>git diff BASE..HEAD"| checkout[("A git checkout")]
 ```
 
-*In words:* a person's browser asks the web app's pages, which get every piece of data through one client. The client reads through one reader module per store, either in the same process (`local`) or over the read-only `/api/v1` described by the OpenAPI file (`http`), so a backend that passes the contract tests can replace the readers. With `HUB_AUTH=oidc` the app signs people in against an OIDC provider and opens the private views (notebook, work, systems, facts). `hub-mcp` gives agents read-only tools over the same notebook and fact graph, plus c1 and GitHub, and `hub_orient`, one bounded summary of all of them for a session's first call ([spec 0017](specs/0017-hub-mcp-orient-tool.md)); over HTTP it refuses any request without a token from that provider, and its refusal names its OAuth metadata so a client can find that provider and sign in ([spec 0018](specs/0018-mcp-oauth-discovery-and-smoke-client.md)). loop-engine's validator reads only the graph files it is given and answers valid, or invalid with coded problems; it reaches no network, model or database ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md)). No service reads another's files.
+*In words:* a person's browser asks the web app's pages, which get every piece of data through one client. The client reads through one reader module per store, either in the same process (`local`) or over the read-only `/api/v1` described by the OpenAPI file (`http`), so a backend that passes the contract tests can replace the readers. With `HUB_AUTH=oidc` the app signs people in against an OIDC provider and opens the private views (notebook, work, systems, facts). `hub-mcp` gives agents read-only tools over the same notebook and fact graph, plus c1 and GitHub, and `hub_orient`, one bounded summary of all of them for a session's first call ([spec 0017](specs/0017-hub-mcp-orient-tool.md)); over HTTP it refuses any request without a token from that provider, and its refusal names its OAuth metadata so a client can find that provider and sign in ([spec 0018](specs/0018-mcp-oauth-discovery-and-smoke-client.md)). loop-engine's validator reads only the graph files it is given and answers valid, or invalid with coded problems; it reaches no network, model or database ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md)). Its runner validates a graph first and runs nothing when it is invalid; then it walks the graph, computes risk facts from the diff itself, runs each panel's judges in parallel through OmniRoute, runs script checks in a checkout, and writes every settled step to an append-only checkpoint store, so a stopped run resumes without repeating a step and ends with a sha256 receipt ([spec 0019](specs/0019-loop-engine-runtime-and-checkpoints.md)). No service reads another's files.
 
 ## Parts
 
@@ -69,11 +76,11 @@ flowchart LR
 | Sign-in | `src/proxy.ts`, `src/lib/auth/`, `src/app/auth/` | the provider's settings, from mounted files | an auth library behind the same guard ([D-0005](decisions/0005-sign-in-without-an-auth-library.md)) |
 | Pickup loop | `src/lib/loop.ts`, `src/lib/loop-run.ts` | the notebook's task notes | another runner of the same pure decisions ([D-0008](decisions/0008-run-the-pickup-loop-in-the-app.md)) |
 | hub-mcp | `services/mcp/src/hub_mcp/` | the notebook, the fact graph (`HUB_MCP_GRAPH_DB` or `HUB_MCP_GRAPH_DSN`), c1, GitHub | another MCP server with the same tools ([D-0009](decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md)) |
-| loop-engine | `services/loop-engine/src/loop_engine/`, `graphs/`, `schemas/graph.schema.json` | only the graph files named on its command line | any runner that reads the published JSON Schema; the graphs are plain JSON ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md)) |
+| loop-engine | `services/loop-engine/src/loop_engine/`, `graphs/`, `schemas/graph.schema.json`, `sql/loop_schema.sql` | `validate`: only the graph files named on its command line; `run`: the graph, its checkpoint file, a git checkout and, outside dry runs, OmniRoute from `LOOP_ENGINE_OMNIROUTE_*` | any runner that reads the published JSON Schema; the graphs are plain JSON and the checkpoints plain SQLite or PostgreSQL ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md), [spec 0019](specs/0019-loop-engine-runtime-and-checkpoints.md)) |
 
 ## How the platform runs them on c1
 
-This covers the web app and hub-mcp. loop-engine is not deployed: its first slice runs only in CI and on a checkout.
+This covers the web app and hub-mcp. loop-engine is not deployed: it runs only in CI and on a checkout, and its PostgreSQL schema has not been applied to any server but CI's throwaway one.
 
 ```mermaid
 flowchart LR

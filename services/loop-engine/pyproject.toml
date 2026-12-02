@@ -1,11 +1,11 @@
 [project]
 name = "loop-engine"
 version = "0.1.0"
-description = "Declarative loop graphs for Central Hub and their static pre-flight validator (slice 1: validate only)"
+description = "Declarative loop graphs for Central Hub, their static pre-flight validator and their checkpointed runner"
 license = "MIT"
 requires-python = ">=3.11"
-# Slice 1 runs on the Python standard library alone (spec 0016): no runtime dependency, so requirements.txt,
-# the lock's runtime export, is empty.
+# The validator (spec 0016) and the runner (spec 0019) use the Python standard library alone: no runtime dependency,
+# so requirements.txt, the lock's runtime export, is empty. PostgreSQL is reached only by psql, in tests.
 dependencies = []
 
 [project.scripts]

@@ -175,9 +175,23 @@ jobs:
           HUB_MCP_REQUIRE_PG: "1"
         run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs
   loop-engine:
-    # Spec 0016: the graph format and its static validator. Standard library only, so the runtime export is empty;
-    # the dev group (pytest, jsonschema) is installed by hash for the tests.
+    # Spec 0016: the graph format and its static validator; spec 0019: the runner and its checkpoints. Standard
+    # library only, so the runtime export is empty; the dev group (pytest, jsonschema) is installed by hash.
     runs-on: ubuntu-24.04
+    # A throwaway PostgreSQL 16 for tests/test_loop_schema_pg.py, the same image and digest as the app and hub-mcp
+    # jobs, loopback only. Its superuser password is a fixed test value for this job's server, not a secret.
+    services:
+      postgres:
+        image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
+        env:
+          POSTGRES_PASSWORD: loop-engine-ci-throwaway
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     defaults:
       run:
         working-directory: services/loop-engine
@@ -203,12 +217,23 @@ jobs:
             [ "$try" = 5 ] && exit 1
             sleep $((try * 15))
           done
-      - name: pytest
+      - name: psql is on the runner (the PostgreSQL tests' only client)
+        run: psql --version
+      - name: pytest, the PostgreSQL tests against the service above
+        env:
+          # LOOP_ENGINE_REQUIRE_PG makes the PostgreSQL tests fail, not skip, when the server is missing.
+          TEST_PG_DSN: host=127.0.0.1 port=5432 user=postgres password=loop-engine-ci-throwaway sslmode=disable
+          LOOP_ENGINE_REQUIRE_PG: "1"
         run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs
-      - name: Validate the starter graphs with no network (a namespace with only loopback)
+      - name: Validate and dry-run the starter graphs with no network (a namespace with only loopback)
         run: |
           sudo unshare --net -- sh -c '
             set -e
             ip -o link show | grep -v " lo:" && { echo "a network interface other than loopback is present"; exit 1; }
-            exec sudo -u "$SUDO_USER" env PYTHONPATH=src "$0" -B -m loop_engine validate --validate-only graphs/*.json
+            le() { sudo -u "$SUDO_USER" env PYTHONPATH=src "$0" -B -m loop_engine "$@"; }
+            le validate --validate-only graphs/*.json
+            for f in graphs/*.json; do
+              le run --dry-run "$f"
+              le run --dry-run "$f" --changed-file hosts/x.yaml
+            done
           ' "$RUNNER_TEMP/venv/bin/python"

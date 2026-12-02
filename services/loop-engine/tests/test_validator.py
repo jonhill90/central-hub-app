@@ -401,6 +401,19 @@ def test_no_diagnostic_prints_a_secret(where):
         assert SECRET not in f"{e.message} {e.path} {e.node}", e
 
 
+@pytest.mark.parametrize(
+    "secret",
+    ["https://user:" + "pw" + "@models.example.com", "https://user:" + "pw" + "@models.example.com/v1/x", SECRET],
+)
+def test_no_path_prints_a_secret_field_name(secret):
+    # A path escapes "/" as "~1"; redaction must still see the URL inside it.
+    errors = validate_graph(mutate("pr-review-loop", lambda d: node(d, "build").update({secret: 1})))
+    assert {e.code for e in errors} == {"V01", "V08"}
+    for e in errors:
+        assert e.path == "/nodes/0/[redacted]", e
+        assert "pw@" not in e.message and SECRET not in e.message, e
+
+
 def test_duplicate_secret_field_is_not_echoed():
     data, errors = parse_graph('{"%s": 1, "%s": 2}' % (SECRET, SECRET))
     assert data is None and [e.code for e in errors] == ["V01"]

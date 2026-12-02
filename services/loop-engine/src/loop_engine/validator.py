@@ -200,17 +200,20 @@ def _run_checks(data: Any) -> list[ValidationError]:
     return errors
 
 
+def _redact(text: str) -> str:
+    for _, pattern in SECRET_PATTERNS:
+        text = re.sub(pattern.pattern + r"\S*", "[redacted]", text)
+    return text
+
+
 def _redacted(error: ValidationError) -> ValidationError:
     """Messages and paths name ids and field names from the file; any of them that looks like a secret is replaced,
-    so a diagnostic never prints what V08 found."""
-    fields = {}
-    for name in ("message", "path", "node"):
-        text = getattr(error, name)
-        if text is not None:
-            for _, pattern in SECRET_PATTERNS:
-                text = re.sub(pattern.pattern + r"\S*", "[redacted]", text)
-            fields[name] = text
-    return replace(error, **fields)
+    so a diagnostic never prints what V08 found. A path is redacted one unescaped segment at a time, because its
+    escaping (`/` as `~1`) would hide a URL from the patterns."""
+    segments = [s.replace("~1", "/").replace("~0", "~") for s in error.path.split("/")]
+    path = "/".join(_redact(s).replace("~", "~0").replace("/", "~1") for s in segments)
+    node = None if error.node is None else _redact(error.node)
+    return replace(error, message=_redact(error.message), path=path, node=node)
 
 
 def _unique_ids(data: dict) -> list[ValidationError]:

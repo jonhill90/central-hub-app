@@ -84,26 +84,29 @@ The web app is a Next.js app in `services/web/`. It builds and tests from that f
 9. Check that the side menu is plain links.
    ```
    PORT=3001 HOSTNAME=127.0.0.1 node .next/standalone/server.js &
-   curl -sf http://127.0.0.1:3001/ | grep -o '<nav id="side".*</nav>' | grep -o '<a ' | wc -l
+   n=$(curl -sf http://127.0.0.1:3001/ | grep -o '<nav id="side".*</nav>' | grep -o '<a ' | wc -l)
    kill %1
+   echo "menu links: $n"; test "$n" -ge 15
    ```
    why: the menu must work without scripts, so it has to be in the server's HTML as links ([spec 0006](../specs/0006-menu-groups-phone-drawer-and-command-palette.md)).
-   expect: 15 or more.
+   expect: `menu links:` and a number of 15 or more; the `test` fails below 15.
 
 10. Build the image: `docker build -t hub-app .`
     why: the build context is `services/web` with its own `Dockerfile`; the base image is pinned by digest ([spec 0004](../specs/0004-container-image-and-test.md)). Nothing is pushed: where the image is stored is open ([D-0004](../decisions/0004-where-the-app-image-is-stored.md)).
     expect: an image tagged `hub-app`.
 
-11. Run the image read-only as a non-root user, and contract-test it.
+11. Run the image read-only as a non-root user, contract-test it, and scan what it ships.
     ```
     docker run -d --name hub --read-only --tmpfs /tmp -p 3000:3000 hub-app
     test "$(docker exec hub id -u)" != "0" && echo non-root
     HUB_API_URL=http://127.0.0.1:3000 npm run contract
-    docker rm -f hub
+    t=$(mktemp -d); docker cp hub:/app "$t/"
+    grep -RIEn --exclude-dir=node_modules '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' "$t" || echo "no private-looking text"
+    rm -rf "$t"; docker rm -f hub
     ```
-    why: the image must serve the same API as the built app in step 7, with a read-only root and no root user.
+    why: the image must serve the same API as the built app in step 7, with a read-only root and no root user, and the public repository's rule against keys and private addresses ([AGENTS.md](../../AGENTS.md) rule 3) holds for the app's own files in the image too (library code under `node_modules` is left out).
     ※ the same contract suite as step 7; stop the server from step 7 first, as both use port 3000.
-    expect: `non-root` (the `test` fails if the user is root), and every contract test passes.
+    expect: `non-root` (the `test` fails if the user is root), every contract test passes, and `no private-looking text`; any line the `grep` prints is a finding to fix before merging.
 
 ## Work on it locally
 

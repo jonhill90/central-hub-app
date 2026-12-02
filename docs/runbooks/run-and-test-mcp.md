@@ -44,20 +44,21 @@ superseded-by:
    ```
    why: the PostgreSQL graph reader (`graph_pg.py`) is only proven against a real server. The tests create and drop a database and the roles `facts_reader` and `facts_probe`, and turn TLS on, so use a server that holds nothing else. `HUB_MCP_REQUIRE_PG=1` makes them fail, not skip, when the server is missing. CI pins the same image by digest.
    ※ same tests as step 2, now with the PostgreSQL cases on.
-   expect: every test passes and none is skipped. Remove the server afterwards: `docker rm -f mcp-pg`.
+   expect: every test passes and none is skipped. Keep the server for step 4.
 
-4. Install by hash, as c1 does.
+4. Install by hash, as c1 does, and run the tests on that install, as CI does.
    ```
    t=$(mktemp -d)
    uv export --frozen --only-group dev --no-emit-project --no-header --format requirements-txt > "$t/dev.txt"
    python3 -m venv "$t/venv"
    "$t/venv/bin/pip" install --require-hashes -r requirements.txt -r "$t/dev.txt"
-   PYTHONPATH=src "$t/venv/bin/python" -B -m pytest -q -p no:cacheprovider
-   rm -rf "$t"
+   TEST_PG_DSN="host=127.0.0.1 port=5432 dbname=postgres user=postgres password=local-throwaway sslmode=disable" HUB_MCP_REQUIRE_PG=1 \
+     PYTHONPATH=src "$t/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs
+   rm -rf "$t"; docker rm -f mcp-pg
    ```
-   why: on c1 the platform's chart installs `requirements.txt` with `pip --require-hashes` on the stock Python image, not with uv; this proves that install works and the tests pass on it.
-   ※ `requirements.txt` was checked against the lock in step 1.
-   expect: pip installs with no hash error, and the tests pass with the PostgreSQL cases skipped.
+   why: on c1 the platform's chart installs `requirements.txt` with `pip --require-hashes` on the stock Python image, not with uv; CI's `hub-mcp` job runs its PostgreSQL tests on exactly this install. This proves the install works and the tests pass on it.
+   ※ `requirements.txt` was checked against the lock in step 1; the server is the one from step 3.
+   expect: pip installs with no hash error, and every test passes with none skipped.
 
 5. Run it locally over HTTP, without sign-in.
    ```

@@ -27,5 +27,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/hub_mcp"]
 
+[tool.uv]
+# Rule 6 of AGENTS.md: every pin at least 14 days old. uv lock resolves only releases uploaded before this time;
+# move it forward (to at most 14 days ago) when updating a dependency.
+exclude-newer = "2026-11-17T00:00:00Z"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

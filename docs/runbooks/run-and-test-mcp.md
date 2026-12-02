@@ -48,11 +48,12 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ```
    (
      set -e
+     n=mcp-pg-$$; t=""
+     trap 'docker rm -f "$n" >/dev/null 2>&1; [ -z "$t" ] || rm -rf "$t"' EXIT
      t=$(mktemp -d)
-     docker run -d --name mcp-pg -e POSTGRES_PASSWORD=local-throwaway -p 127.0.0.1:5432:5432 docker.io/library/postgres:16.10-bookworm >/dev/null
-     trap 'docker rm -f mcp-pg >/dev/null; rm -rf "$t"' EXIT
-     for i in $(seq 30); do docker exec mcp-pg pg_isready -h 127.0.0.1 -U postgres -q && break; sleep 1; done
-     docker exec mcp-pg pg_isready -h 127.0.0.1 -U postgres
+     docker run -d --name "$n" -e POSTGRES_PASSWORD=local-throwaway -p 127.0.0.1:5432:5432 docker.io/library/postgres:16.10-bookworm >/dev/null
+     for i in $(seq 30); do docker exec "$n" pg_isready -h 127.0.0.1 -U postgres -q && break; sleep 1; done
+     docker exec "$n" pg_isready -h 127.0.0.1 -U postgres
      export TEST_PG_DSN="host=127.0.0.1 port=5432 dbname=postgres user=postgres password=local-throwaway sslmode=disable" HUB_MCP_REQUIRE_PG=1
      uv run pytest -q -rs
      uv export --frozen --only-group dev --no-emit-project --no-header --format requirements-txt > "$t/dev.txt"
@@ -62,7 +63,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      echo "postgres and hash install ok"
    )
    ```
-   why: the PostgreSQL graph reader (`graph_pg.py`) is only proven against a real server. The tests create and drop a database and the roles `facts_reader` and `facts_probe`, and turn TLS on, so the server is a container made for this block and removed when it ends, pass or fail. `HUB_MCP_REQUIRE_PG=1` makes the tests fail, not skip, when the server is missing. The second run installs `requirements.txt` with `pip --require-hashes`, as the platform's chart does on c1 and as CI's `hub-mcp` job tests it. The readiness check uses TCP, which the image opens only once its first-start setup is done. CI pins the same image by digest.
+   why: the PostgreSQL graph reader (`graph_pg.py`) is only proven against a real server. The tests create and drop a database and the roles `facts_reader` and `facts_probe`, and turn TLS on, so the server is a container made for this block, named for this run (`mcp-pg-<shell pid>`) so no other container is touched, and removed when the block ends, pass or fail, even if `docker run` itself fails. `HUB_MCP_REQUIRE_PG=1` makes the tests fail, not skip, when the server is missing. The second run installs `requirements.txt` with `pip --require-hashes`, as the platform's chart does on c1 and as CI's `hub-mcp` job tests it. The readiness check uses TCP, which the image opens only once its first-start setup is done. CI pins the same image by digest.
    ※ same tests as step 2, now with the PostgreSQL cases on; `requirements.txt` was checked against the lock in step 1.
    expect: both runs pass with none skipped, pip reports no hash error, then `postgres and hash install ok`; the container is gone either way.
 
@@ -70,8 +71,9 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ```
    (
      set -e
-     HUB_MCP_C1_MODE=disabled uv run hub-mcp --transport streamable-http --allow-insecure-local --port 8080 & pid=$!
+     pid=""
      trap 'kill $pid 2>/dev/null' EXIT
+     HUB_MCP_C1_MODE=disabled uv run hub-mcp --transport streamable-http --allow-insecure-local --port 8080 & pid=$!
      for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
      curl -sf http://127.0.0.1:8080/healthz | tee /dev/stderr | grep -q '"status":"ok"'
      echo "server ok"

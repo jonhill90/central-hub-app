@@ -49,15 +49,16 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ```
    (
      set -e
-     docker run -d --name hub-pg -e POSTGRES_PASSWORD=local-throwaway -p 127.0.0.1:5432:5432 docker.io/library/postgres:16.10-bookworm >/dev/null
-     trap 'docker rm -f hub-pg >/dev/null' EXIT
-     for i in $(seq 30); do docker exec hub-pg pg_isready -h 127.0.0.1 -U postgres -q && break; sleep 1; done
-     docker exec hub-pg pg_isready -h 127.0.0.1 -U postgres
+     n=hub-pg-$$
+     trap 'docker rm -f "$n" >/dev/null 2>&1' EXIT
+     docker run -d --name "$n" -e POSTGRES_PASSWORD=local-throwaway -p 127.0.0.1:5432:5432 docker.io/library/postgres:16.10-bookworm >/dev/null
+     for i in $(seq 30); do docker exec "$n" pg_isready -h 127.0.0.1 -U postgres -q && break; sleep 1; done
+     docker exec "$n" pg_isready -h 127.0.0.1 -U postgres
      HUB_FACTS_TEST_DSN='postgresql://postgres@127.0.0.1:5432/postgres?sslmode=disable' PGPASSWORD=local-throwaway npm test
      echo "postgres ok"
    )
    ```
-   why: the facts view's PostgreSQL reader ([spec 0015](../specs/0015-facts-postgres-reader.md)) is only proven against a real server. Each run makes and drops its own database and role, so the server is a container made for this block and removed when it ends, pass or fail. The readiness check uses TCP, which the image opens only once its first-start setup is done. CI pins the same image by digest.
+   why: the facts view's PostgreSQL reader ([spec 0015](../specs/0015-facts-postgres-reader.md)) is only proven against a real server. Each run makes and drops its own database and role, so the server is a container made for this block, named for this run (`hub-pg-<shell pid>`) so no other container is touched, and removed when the block ends, pass or fail, even if `docker run` itself fails. The readiness check uses TCP, which the image opens only once its first-start setup is done. CI pins the same image by digest.
    ※ same tests as step 4, now with the skipped cases on.
    expect: every test passes and none is skipped, then `postgres ok`; the container is gone either way.
 
@@ -69,8 +70,9 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ```
    (
      set -e
-     PORT=3000 HOSTNAME=127.0.0.1 node .next/standalone/server.js & pid=$!
+     pid=""
      trap 'kill $pid 2>/dev/null' EXIT
+     PORT=3000 HOSTNAME=127.0.0.1 node .next/standalone/server.js & pid=$!
      for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf http://127.0.0.1:3000/api/v1/catalog >/dev/null && break; sleep 1; done
      HUB_API_URL=http://127.0.0.1:3000 npm run contract
      echo "contract ok"
@@ -84,13 +86,14 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ```
    (
      set -e
+     d=""; pid=""; pid2=""
+     trap 'kill $pid $pid2 2>/dev/null; [ -z "$d" ] || rm -rf "$d"' EXIT
      d=$(mktemp -d)
      printf '%s' https://sso.example.com/realms/lab > "$d/issuer"
      printf '%s' local-test-secret > "$d/client-secret"
      printf '%s\n' https://hub.example.com > "$d/public-urls"
      PORT=3002 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR="$d" node .next/standalone/server.js & pid=$!
      PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js & pid2=$!
-     trap 'kill $pid $pid2 2>/dev/null; rm -rf "$d"' EXIT
      for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:3002/api/v1/health && curl -s -o /dev/null http://127.0.0.1:3003/api/v1/health && break; sleep 1; done
      code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
      check() { [ "$1" = "$2" ] || { echo "FAIL: $3 answered $1, expected $2"; exit 1; }; }
@@ -120,8 +123,9 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ```
    (
      set -e
-     PORT=3001 HOSTNAME=127.0.0.1 node .next/standalone/server.js & pid=$!
+     pid=""
      trap 'kill $pid 2>/dev/null' EXIT
+     PORT=3001 HOSTNAME=127.0.0.1 node .next/standalone/server.js & pid=$!
      for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf http://127.0.0.1:3001/ >/dev/null && break; sleep 1; done
      n=$(curl -sf http://127.0.0.1:3001/ | grep -o '<nav id="side".*</nav>' | grep -o '<a ' | wc -l)
      echo "menu links: $n"
@@ -140,23 +144,28 @@ Every step with more than one command is one block in a subshell with `set -e`: 
     ```
     (
       set -e
+      n=hub-$$; t=""
+      trap 'docker rm -f "$n" >/dev/null 2>&1; [ -z "$t" ] || rm -rf "$t"' EXIT
       t=$(mktemp -d)
-      docker run -d --name hub --read-only --tmpfs /tmp -p 3000:3000 hub-app >/dev/null
-      trap 'docker rm -f hub >/dev/null; rm -rf "$t"' EXIT
+      docker run -d --name "$n" --read-only --tmpfs /tmp -p 3000:3000 hub-app >/dev/null
       for i in $(seq 15); do curl -sf http://127.0.0.1:3000/api/v1/catalog >/dev/null && break; sleep 1; done
-      uid=$(docker exec hub id -u)
+      uid=$(docker exec "$n" id -u)
       [ "$uid" != "0" ] || { echo "FAIL: the image runs as root"; exit 1; }
       HUB_API_URL=http://127.0.0.1:3000 npm run contract
-      docker cp hub:/app "$t/"
-      if grep -RIEn --exclude-dir=node_modules '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' "$t"; then
-        echo "FAIL: private-looking text in the image"; exit 1
-      fi
+      docker cp "$n:/app" "$t/"
+      rc=0
+      grep -RIEn --exclude-dir=node_modules '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' "$t" || rc=$?
+      case $rc in
+        1) ;;
+        0) echo "FAIL: private-looking text in the image"; exit 1 ;;
+        *) echo "FAIL: the scan itself failed (grep exit $rc)"; exit 1 ;;
+      esac
       echo "image ok (user $uid)"
     )
     ```
     why: the image must serve the same API as the built app in step 7, with a read-only root and no root user, and the public repository's rule against keys and private addresses ([AGENTS.md](../../AGENTS.md) rule 3) holds for the app's own files in the image too (library code under `node_modules` is left out), as CI's `image` job checks.
     ※ the same contract suite as step 7, on the same port 3000; step 7's block has stopped its server.
-    expect: every contract test passes, then `image ok` with a user other than 0; otherwise a `FAIL:` line, and the container is removed either way.
+    expect: every contract test passes, then `image ok` with a user other than 0; otherwise a `FAIL:` line. `grep` finding nothing (exit 1) is the only pass; a match or a scan error fails. The container (`hub-<shell pid>`) is removed either way.
 
 ## Work on it locally
 

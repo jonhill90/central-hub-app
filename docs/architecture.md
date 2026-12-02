@@ -98,4 +98,4 @@ flowchart LR
 ## What checks what
 
 - CI runs four jobs on every pull request ([`ci.yml`](../.github/workflows/ci.yml)): `app` and `image` for `services/web`, `hub-mcp` for `services/mcp`, and `docs` for the whole repository. The steps to run the same checks locally are in [the runbooks](runbooks/README.md).
-- The platform's own CI checks that hub-mcp's ClusterRole on c1 equals an allowlist of kinds that matches `INCLUSTER_RESOURCES` in `services/mcp/src/hub_mcp/c1.py` here.
+- The platform's own CI checks that hub-mcp's ClusterRole on c1 equals its own allowlist of kinds, kept by hand in step with `INCLUSTER_RESOURCES` in `services/mcp/src/hub_mcp/c1.py` here. That check does not read this repository, so a new kind is added in both ([hub-mcp's README](../services/mcp/README.md), "Change it").

@@ -55,41 +55,74 @@ The web app is a Next.js app in `services/web/`. It builds and tests from that f
    why: `next build` with `output: standalone` writes the server that steps 7 to 9 and the image all run.
    expect: the route list, then `.next/standalone/server.js`.
 
+Steps 7 to 11 each run as one block in a subshell with `set -e`: the block stops at the first failed check, prints why, stops what it started, and ends with an `ok` line only when every check passed. Paste each block whole.
+
 7. Run the contract tests against the built app.
    ```
-   PORT=3000 HOSTNAME=127.0.0.1 node .next/standalone/server.js &
-   HUB_API_URL=http://127.0.0.1:3000 npm run contract
-   kill %1
+   (
+     set -e
+     PORT=3000 HOSTNAME=127.0.0.1 node .next/standalone/server.js & pid=$!
+     trap 'kill $pid 2>/dev/null' EXIT
+     for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf http://127.0.0.1:3000/api/v1/catalog >/dev/null && break; sleep 1; done
+     HUB_API_URL=http://127.0.0.1:3000 npm run contract
+     echo "contract ok"
+   )
    ```
    why: the contract suite in `contract/` checks the running API against `openapi/hub-api.yaml` over HTTP only, the test any replacement backend must pass ([D-0003](../decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md)).
    ※ needs the build from step 6.
-   expect: every contract test passes.
+   expect: every contract test passes, then `contract ok`.
 
-8. Check that the built app enforces sign-in.
+8. Check that the built app enforces sign-in, with the same checks as CI's step "Sign-in is enforced by the built app".
    ```
-   d=$(mktemp -d)
-   printf '%s' https://sso.example.com/realms/lab > "$d/issuer"
-   printf '%s' local-test-secret > "$d/client-secret"
-   printf '%s\n' https://hub.example.com > "$d/public-urls"
-   PORT=3002 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR="$d" node .next/standalone/server.js &
-   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3002/api/v1/health
-   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3002/api/v1/catalog
-   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3002/
-   kill %1; rm -rf "$d"
+   (
+     set -e
+     d=$(mktemp -d)
+     printf '%s' https://sso.example.com/realms/lab > "$d/issuer"
+     printf '%s' local-test-secret > "$d/client-secret"
+     printf '%s\n' https://hub.example.com > "$d/public-urls"
+     PORT=3002 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR="$d" node .next/standalone/server.js & pid=$!
+     PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js & pid2=$!
+     trap 'kill $pid $pid2 2>/dev/null; rm -rf "$d"' EXIT
+     for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:3002/api/v1/health && curl -s -o /dev/null http://127.0.0.1:3003/api/v1/health && break; sleep 1; done
+     code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+     check() { [ "$1" = "$2" ] || { echo "FAIL: $3 answered $1, expected $2"; exit 1; }; }
+     check "$(code http://127.0.0.1:3002/api/v1/health)" 200 "health"
+     check "$(code http://127.0.0.1:3002/api/v1/catalog)" 401 "catalog without a session"
+     check "$(code http://127.0.0.1:3002/)" 307 "home without a session"
+     curl -s -D - -o /dev/null -H 'Host: hub.example.com' http://127.0.0.1:3002/areas/x | grep -qi '^location: https://hub.example.com/auth/login?next=%2Fareas%2Fx'
+     loc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | grep -i '^location:')
+     echo "$loc" | grep -q 'https://sso.example.com/realms/lab/protocol/openid-connect/auth?'
+     echo "$loc" | grep -q 'code_challenge_method=S256'
+     echo "$loc" | grep -q 'redirect_uri=https%3A%2F%2Fhub.example.com%2Fauth%2Fcallback'
+     lc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: hub_login=\([^;]*\);.*/\1/p')
+     test -n "$lc"
+     check "$(code -H "Cookie: hub_session=$lc" http://127.0.0.1:3002/api/v1/catalog)" 401 "catalog with the login cookie as a session"
+     check "$(code http://127.0.0.1:3003/api/v1/health)" 200 "health with no settings"
+     curl -sf http://127.0.0.1:3003/api/v1/health | grep -q 'not configured'
+     check "$(code http://127.0.0.1:3003/)" 503 "home with no settings"
+     check "$(code http://127.0.0.1:3003/api/v1/catalog)" 503 "catalog with no settings"
+     echo "sign-in ok"
+   )
    ```
-   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [D-0005](../decisions/0005-sign-in-without-an-auth-library.md)). The provider settings here are made up; nothing calls them until someone signs in. CI also checks the login redirect, that the login cookie does not open the app, and that a missing settings folder answers 503.
+   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check, the login goes to the provider with PKCE, the login cookie never opens the app, and missing settings close everything with 503 rather than falling back to open ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [D-0005](../decisions/0005-sign-in-without-an-auth-library.md)). The provider settings here are made up; nothing calls them until someone signs in.
    ※ the same build as step 7.
-   expect: `200`, `401`, `307` (the home page redirects to sign-in).
+   expect: `sign-in ok`; otherwise a `FAIL:` line naming the check, or the block stops at the failed `grep`.
 
 9. Check that the side menu is plain links.
    ```
-   PORT=3001 HOSTNAME=127.0.0.1 node .next/standalone/server.js &
-   n=$(curl -sf http://127.0.0.1:3001/ | grep -o '<nav id="side".*</nav>' | grep -o '<a ' | wc -l)
-   kill %1
-   echo "menu links: $n"; test "$n" -ge 15
+   (
+     set -e
+     PORT=3001 HOSTNAME=127.0.0.1 node .next/standalone/server.js & pid=$!
+     trap 'kill $pid 2>/dev/null' EXIT
+     for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf http://127.0.0.1:3001/ >/dev/null && break; sleep 1; done
+     n=$(curl -sf http://127.0.0.1:3001/ | grep -o '<nav id="side".*</nav>' | grep -o '<a ' | wc -l)
+     echo "menu links: $n"
+     test "$n" -ge 15
+     echo "menu ok"
+   )
    ```
    why: the menu must work without scripts, so it has to be in the server's HTML as links ([spec 0006](../specs/0006-menu-groups-phone-drawer-and-command-palette.md)).
-   expect: `menu links:` and a number of 15 or more; the `test` fails below 15.
+   expect: `menu links:` with 15 or more, then `menu ok`.
 
 10. Build the image: `docker build -t hub-app .`
     why: the build context is `services/web` with its own `Dockerfile`; the base image is pinned by digest ([spec 0004](../specs/0004-container-image-and-test.md)). Nothing is pushed: where the image is stored is open ([D-0004](../decisions/0004-where-the-app-image-is-stored.md)).
@@ -97,16 +130,25 @@ The web app is a Next.js app in `services/web/`. It builds and tests from that f
 
 11. Run the image read-only as a non-root user, contract-test it, and scan what it ships.
     ```
-    docker run -d --name hub --read-only --tmpfs /tmp -p 3000:3000 hub-app
-    test "$(docker exec hub id -u)" != "0" && echo non-root
-    HUB_API_URL=http://127.0.0.1:3000 npm run contract
-    t=$(mktemp -d); docker cp hub:/app "$t/"
-    grep -RIEn --exclude-dir=node_modules '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' "$t" || echo "no private-looking text"
-    rm -rf "$t"; docker rm -f hub
+    (
+      set -e
+      t=$(mktemp -d)
+      docker run -d --name hub --read-only --tmpfs /tmp -p 3000:3000 hub-app >/dev/null
+      trap 'docker rm -f hub >/dev/null; rm -rf "$t"' EXIT
+      for i in $(seq 15); do curl -sf http://127.0.0.1:3000/api/v1/catalog >/dev/null && break; sleep 1; done
+      uid=$(docker exec hub id -u)
+      [ "$uid" != "0" ] || { echo "FAIL: the image runs as root"; exit 1; }
+      HUB_API_URL=http://127.0.0.1:3000 npm run contract
+      docker cp hub:/app "$t/"
+      if grep -RIEn --exclude-dir=node_modules '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' "$t"; then
+        echo "FAIL: private-looking text in the image"; exit 1
+      fi
+      echo "image ok (user $uid)"
+    )
     ```
-    why: the image must serve the same API as the built app in step 7, with a read-only root and no root user, and the public repository's rule against keys and private addresses ([AGENTS.md](../../AGENTS.md) rule 3) holds for the app's own files in the image too (library code under `node_modules` is left out).
-    ※ the same contract suite as step 7; stop the server from step 7 first, as both use port 3000.
-    expect: `non-root` (the `test` fails if the user is root), every contract test passes, and `no private-looking text`; any line the `grep` prints is a finding to fix before merging.
+    why: the image must serve the same API as the built app in step 7, with a read-only root and no root user, and the public repository's rule against keys and private addresses ([AGENTS.md](../../AGENTS.md) rule 3) holds for the app's own files in the image too (library code under `node_modules` is left out), as CI's `image` job checks.
+    ※ the same contract suite as step 7, on the same port 3000; step 7's block has stopped its server.
+    expect: every contract test passes, then `image ok` with a user other than 0; otherwise a `FAIL:` line, and the container is removed either way.
 
 ## Work on it locally
 
@@ -117,7 +159,7 @@ The web app is a Next.js app in `services/web/`. It builds and tests from that f
 - Step 1 fails on the lock: `package.json` changed without `package-lock.json`. Run `npm install` to update the lock, check any new part against [the component register](../standards/components.md), and commit both.
 - Step 2 reports a vulnerability: move the package to a fixed version that is at least 14 days old ([AGENTS.md](../../AGENTS.md) rule 6), or tell the owner if there is none.
 - Step 5 fails to connect: the server is not ready yet (wait for `docker logs hub-pg` to say it accepts connections), or port 5432 is taken by another server; use another host port and change it in `HUB_FACTS_TEST_DSN`.
-- Step 7, 8, 9 or 11 fails with a refused connection or `000`: the server had not started yet; wait a second and run the check again.
+- Step 7, 8, 9 or 11 fails with a refused connection or `000`: the server took longer than the block's wait to start; run the block again. Each block stops its own server, so a rerun starts clean.
 - A failure in CI that you cannot reproduce here: compare Node versions first (step "Before you start").
 
 ## Afterwards

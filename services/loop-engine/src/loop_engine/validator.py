@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import re
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -159,23 +159,40 @@ def validate_file(path: str | Path) -> list[ValidationError]:
 
 def validate_graph(data: Any) -> list[ValidationError]:
     """Run every check on parsed graph data; an empty list means the graph is valid."""
+    return sorted(_redacted(e) for e in _run_checks(data))
+
+
+def _run_checks(data: Any) -> list[ValidationError]:
     errors = find_secrets(data)
     structural = [ValidationError("V01", where, message) for where, message in check_schema(data)]
     if not structural:
         structural = _unique_ids(data)
     if structural:
-        return sorted(errors + structural)
+        return errors + structural
     graph = Graph.from_data(data)
     references = _references(graph)
     if references:
-        return sorted(errors + references)
+        return errors + references
     succ = _successors(graph)
     errors += _reachable(graph, succ)
     errors += _terminates(graph, succ)
     errors += _bounded_cycles(graph, succ)
     errors += _routes(graph)
     errors += _no_self_verification(graph, succ)
-    return sorted(errors)
+    return errors
+
+
+def _redacted(error: ValidationError) -> ValidationError:
+    """Messages and paths name ids and field names from the file; any of them that looks like a secret is replaced,
+    so a diagnostic never prints what V08 found."""
+    fields = {}
+    for name in ("message", "path", "node"):
+        text = getattr(error, name)
+        if text is not None:
+            for _, pattern in SECRET_PATTERNS:
+                text = re.sub(pattern.pattern + r"\S*", "[redacted]", text)
+            fields[name] = text
+    return replace(error, **fields)
 
 
 def _unique_ids(data: dict) -> list[ValidationError]:

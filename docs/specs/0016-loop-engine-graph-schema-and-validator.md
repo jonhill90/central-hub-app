@@ -48,7 +48,7 @@ A graph is one JSON file. Its JSON Schema (draft 2020-12) is published at [`serv
 | V07 | No self-verification: from any worker, every route to a `deliver` passes a judge, a panel or a script (a diamond or an ask is not a gate), and no judge runs on the same connection and model as a worker | a worker whose edge leads straight to `deliver` |
 | V08 | No secret-looking literal in any field name or value: `sk-` keys, GitHub, GitLab and Slack tokens, AWS access keys, private keys, JSON web tokens, bearer tokens, `password=`-style assignments and credentials in a URL. The message names the place and the kind, never the value | an API key pasted into a description |
 
-V08 always runs. When V01 or V02 fails, V03 to V07 are skipped, because the graph is not well formed enough to walk.
+V08 always runs, and no diagnostic of any code repeats a value it refused: enum and kind errors name what is allowed, not what was written, and any secret-looking text in an id, field name or path is printed as `[redacted]`. When V01 or V02 fails, V03 to V07 are skipped, because the graph is not well formed enough to walk.
 
 **Relation to the proposal's draft codes.** The proposal sketched V01 to V10 for a YAML format with `step`, `panel`, `choice`, `loop`, `map`, `succeed` and `fail` nodes. This slice uses the owner's brief's seven kinds instead, with panels as their own list, and numbers its eight checks as above. Not built here, and left to the slice that needs them: YAML input; typed node inputs and outputs (draft V07); `map` ceilings (draft V08); binding slots to a runner file (draft V09; here a runner names its connection directly, and only "a judge differs from the builder" is checked, in V07); token budgets (draft V10); `choice` guard shadowing (draft V06; a diamond has exactly two outcomes, so it cannot shadow); and the dry run with stub runners.
 
@@ -81,14 +81,14 @@ All in `services/loop-engine/`, run by CI's `loop-engine` job ([`ci.yml`](../../
 - [ ] The three starter graphs are valid, with no error: `tests/test_validator.py::test_starter_graphs_are_valid` and `test_there_are_three_starter_graphs`.
 - [ ] The validator reaches no network and starts no process: `tests/test_validator.py::test_validator_needs_no_network_and_starts_no_process`, and CI's `loop-engine` job runs `validate` again in a network namespace with only loopback.
 - [ ] Each check refuses its mutations with exactly its own code, so each code is proved on its own:
-  - V01 (bad schema): `tests/test_validator.py::test_v01_schema` (20 cases, including duplicate ids), `test_v01_names_the_path`, `test_v01_bad_json`;
+  - V01 (bad schema): `tests/test_validator.py::test_v01_schema` (23 cases, including duplicate ids and a node kind that is a list or an object, refused rather than raised), `test_v01_names_the_path`, `test_v01_bad_json`;
   - V02 (missing references): `test_v02_references` (9 cases);
   - V03 (unreachable branch): `test_v03_unreachable_node`, `test_v03_unreachable_branch`, `test_v03_unreachable_panel`;
   - V04 (dead end): `test_v04_dead_end_node`, `test_v04_trap_with_no_way_out`;
   - V05 (unbounded loop): `test_v05_unbounded_loop` (names the loop-back edge), `test_v05_unbounded_self_loop`, `test_v05_bound_on_only_one_of_two_cycles`, `test_v05_escape_inside_the_cycle`, `test_v05_bound_on_an_edge_that_closes_no_cycle`;
   - V06 (missing verdict, invalid quorum): `test_v06_routes` (20 cases) and `test_v06_valid_quorum_passes`;
   - V07 (worker to deliver self-verification shortcut): `test_v07_worker_to_deliver_shortcut`, `test_v07_shortcut_through_a_diamond`, `test_v07_shortcut_through_an_ask`, `test_v07_judge_on_the_builders_model`;
-  - V08 (secret literal): `test_v08_secret_literal` (9 kinds, the value never echoed), `test_v08_runs_even_when_the_schema_fails`, `test_v08_secret_in_a_question`, and `test_plain_words_are_not_secrets`.
+  - V08 (secret literal): `test_v08_secret_literal` (9 kinds, the value never echoed), `test_v08_runs_even_when_the_schema_fails`, `test_v08_secret_in_a_question`, `test_no_diagnostic_prints_a_secret` (8 places: no message, path or node name repeats a secret-looking value, whichever check reports it), and `test_plain_words_are_not_secrets`.
 - [ ] The published schema is the generated one, is valid draft 2020-12, and agrees with V01: `tests/test_schema.py` (jsonschema accepts the starter graphs, rejects every V01 case a JSON Schema can express, and accepts the V02 and V06 cases, which are graph rules).
 - [ ] The command line exits 0 on valid graphs, 1 with codes and locations on invalid ones, and 2 on a usage error, in text and `--json`: `tests/test_cli.py`.
 - [ ] `uv.lock` matches `pyproject.toml`, `requirements.txt` is its export, and the tests pass on a `pip --require-hashes` install: CI's `loop-engine` job.

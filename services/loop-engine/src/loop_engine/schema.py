@@ -227,13 +227,14 @@ def _check(value: Any, schema: dict, path: tuple, root: dict) -> list[tuple[str,
         if not isinstance(value, dict):
             return [(where, "must be an object")]
         kind = value.get("kind")
-        if kind not in kinds:
-            return [(json_pointer(path + ("kind",)), f"kind must be one of {', '.join(kinds)}; got {kind!r}")]
+        if not isinstance(kind, str) or kind not in kinds:
+            # The value is not repeated: whatever was written there could be a pasted secret (V08).
+            return [(json_pointer(path + ("kind",)), f"kind must be one of {', '.join(kinds)}")]
         return _check(value, kinds[kind], path, root)
     if "const" in schema and value != schema["const"]:
         return [(where, f"must be {schema['const']!r}")]
     if "enum" in schema and value not in schema["enum"]:
-        return [(where, f"must be one of {', '.join(map(str, schema['enum']))}; got {value!r}")]
+        return [(where, f"must be one of {', '.join(map(str, schema['enum']))}")]
     kind = schema.get("type")
     if kind and not _TYPES[kind](value):
         return [(where, f"must be of type {kind}")]

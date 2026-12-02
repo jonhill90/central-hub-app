@@ -40,6 +40,9 @@ def test_validator_needs_no_network_and_starts_no_process(monkeypatch):
 V01_CASES = {
     "unknown top-level field": ("pr-review-loop", lambda d: d.update(extra=1)),
     "unknown node kind": ("pr-review-loop", lambda d: node(d, "build").update(kind="step")),
+    "node kind as a list": ("pr-review-loop", lambda d: node(d, "build").update(kind=[])),
+    "node kind as an object": ("pr-review-loop", lambda d: node(d, "build").update(kind={"a": 1})),
+    "node as a string": ("pr-review-loop", lambda d: d["nodes"].__setitem__(0, "build")),
     "worker without a runner": ("pr-review-loop", lambda d: node(d, "build").pop("runner")),
     "judge without criteria": ("pr-review-loop", lambda d: node(d, "security").pop("criteria")),
     "missing entry": ("pr-review-loop", lambda d: d.pop("entry")),
@@ -364,6 +367,29 @@ def test_v08_runs_even_when_the_schema_fails():
 def test_v08_secret_in_a_question():
     secret = "-----BEGIN " + "PRIVATE" + " KEY-----"
     assert codes(mutate("pr-review-loop", lambda d: node(d, "escalate").update(question=secret))) == {"V08"}
+
+
+SECRET = "ghp" + "_" + "a" * 36  # lower case, so it is also a well-formed id
+
+
+SECRET_PLACES = {
+    "node kind": lambda d: node(d, "build").update(kind=SECRET),
+    "edge verdict": lambda d: edge(d, "build").update(on=SECRET),
+    "unknown field name": lambda d: node(d, "build").update({SECRET: 1}),
+    "connection name": lambda d: d["connections"].update({SECRET: {"adapter": "codex"}}),
+    "entry": lambda d: d.update(entry=SECRET),
+    "edge target": lambda d: edge(d, "build").update(to=SECRET),
+    "node id": lambda d: node(d, "rejected").update(id=SECRET),
+    "adapter": lambda d: d["connections"]["omniroute"].update(adapter=SECRET),
+}
+
+
+@pytest.mark.parametrize("where", SECRET_PLACES)
+def test_no_diagnostic_prints_a_secret(where):
+    errors = validate_graph(mutate("pr-review-loop", SECRET_PLACES[where]))
+    assert "V08" in {e.code for e in errors}
+    for e in errors:
+        assert SECRET not in f"{e.message} {e.path} {e.node}", e
 
 
 def test_plain_words_are_not_secrets():

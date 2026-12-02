@@ -94,7 +94,8 @@ def find_secrets(data: Any, path: tuple = ()) -> list[ValidationError]:
     found: list[ValidationError] = []
     if isinstance(data, dict):
         for key, value in data.items():
-            found += _secret_in(key, path + (key,), "field name")
+            if isinstance(key, str):  # a key that is not a string (possible only from Python, not JSON) is V01's
+                found += _secret_in(key, path + (key,), "field name")
             found += find_secrets(value, path + (key,))
     elif isinstance(data, list):
         for i, value in enumerate(data):

@@ -8,8 +8,8 @@ import sys
 from conftest import GRAPHS, SERVICE, edge, mutate
 
 
-def run(*args: str) -> subprocess.CompletedProcess:
-    env = {**os.environ, "PYTHONPATH": str(SERVICE / "src")}
+def run(*args: str, **env_extra: str) -> subprocess.CompletedProcess:
+    env = {**os.environ, "PYTHONPATH": str(SERVICE / "src"), **env_extra}
     return subprocess.run(
         [sys.executable, "-B", "-m", "loop_engine", *args], capture_output=True, text=True, env=env, cwd=SERVICE
     )
@@ -78,6 +78,24 @@ def test_missing_file_is_reported_not_raised(tmp_path):
     assert result.returncode == 1
     assert json.loads(result.stdout)["results"][0]["errors"][0]["code"] == "V01"
     assert "Traceback" not in result.stderr
+
+
+def test_unencodable_text_in_a_graph_is_printed_escaped(tmp_path):
+    # A lone surrogate is valid JSON text but not UTF-8; the diagnostic that names it must still print.
+    bad = tmp_path / "surrogate.json"
+    bad.write_text(json.dumps(mutate("pr-review-loop", lambda d: d["nodes"][0].update({"\ud800": 1}))))
+    for args in (["validate", str(bad)], ["validate", "--json", str(bad)]):
+        result = run(*args, PYTHONIOENCODING="utf-8:strict")
+        assert result.returncode == 1 and "Traceback" not in result.stderr, result.stderr
+        assert "V01" in result.stdout
+
+
+def test_non_json_python_values_are_refused_not_raised():
+    # validate_graph is also an API: data that no JSON file could hold is a V01 error, never an exception.
+    from loop_engine import validate_graph
+
+    for data in ({1: "a"}, {"format": {None: 1}}, [float("nan")], {"nodes": {(1,): 2}}, b"{}", {"a": {3.5: []}}):
+        assert {e.code for e in validate_graph(data)} == {"V01"}, data
 
 
 def test_schema_command_prints_the_published_schema():

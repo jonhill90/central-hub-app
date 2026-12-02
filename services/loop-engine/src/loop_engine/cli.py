@@ -61,6 +61,9 @@ def main(argv: list[str] | None = None) -> int:
     validate.add_argument("files", nargs="+", metavar="FILE", help="graph JSON files")
     commands.add_parser("schema", help="print the graph JSON Schema (draft 2020-12)")
     args = parser.parse_args(argv)
+    # A graph file may hold any text, even a lone surrogate, and a diagnostic may name it: print it escaped, never fail.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     if args.command == "schema":
         sys.stdout.write(json.dumps(JSON_SCHEMA, indent=2) + "\n")
         return 0

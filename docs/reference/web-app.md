@@ -54,11 +54,11 @@ HUB_FACTS_TEST_DSN='postgresql://postgres@127.0.0.1:5432/postgres?sslmode=disabl
 ## The container image
 
 ```
-docker build -t hub-app services/web
+docker build -t hub-app .
 docker run --read-only --tmpfs /tmp -p 3000:3000 hub-app
 ```
 
-The build context is `services/web` and holds its own `Dockerfile` and `.dockerignore`. CI builds and tests this image on every pull request (the `image` job). Nothing is pushed anywhere yet: where the image is stored is open ([decision 0004](../decisions/0004-where-the-app-image-is-stored.md)).
+The build context is `services/web` (the folder these commands run in) and holds its own `Dockerfile` and `.dockerignore`. CI builds and tests this image on every pull request (the `image` job). Nothing is pushed anywhere yet: where the image is stored is open ([decision 0004](../decisions/0004-where-the-app-image-is-stored.md)).
 
 ## The API and its contract
 

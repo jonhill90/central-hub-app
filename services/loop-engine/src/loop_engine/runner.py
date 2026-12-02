@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import concurrent.futures
 import hashlib
-import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Sequence
@@ -184,6 +183,13 @@ class _Run:
         self.expected_sha: str | None = None
         self.paths: tuple[str, ...] | None = None
         self.reviewed_sha: str | None = None
+        # Values an executor knows to be secret (the model key): never written to a checkpoint or receipt.
+        self.secrets = tuple(
+            v
+            for ex in (self.executors.worker, self.executors.judge, self.executors.script)
+            for v in (getattr(ex, "redaction_values", lambda: ())() or ())
+            if isinstance(v, str) and v
+        )
 
     # The walk ---------------------------------------------------------------------------------------------------------
 
@@ -238,7 +244,7 @@ class _Run:
         self._record(index, node_id, round_num, outcome, nxt)
 
     def _record(self, index: int, node_id: str, round_num: int, outcome: _Outcome, nxt: str | None) -> None:
-        output = _scrub(outcome.output)
+        output = _scrub(outcome.output, self.secrets)
         row = {
             "run_id": self.run_id,
             "step_index": index,
@@ -482,7 +488,7 @@ class _Run:
             ],
         }
         if error is not None:
-            receipt["error"] = redact(error)
+            receipt["error"] = redact(error, self.secrets)
         receipt["receipt_sha256"] = sha256_hex(receipt)
         final = node_id if status != "FAILED" else None
         self.store.set_run_status(self.run_id, status, final, receipt, receipt["receipt_sha256"])
@@ -543,21 +549,17 @@ def _as_dict(value: Any) -> dict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-_SAFE_KEY = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
-
-
-def _scrub(value: Any) -> Any:
-    """What goes into a checkpoint: JSON values only, every string redacted (V08's patterns)."""
+def _scrub(value: Any, secrets: tuple[str, ...] = ()) -> Any:
+    """What goes into a checkpoint: JSON values only, every string and field name redacted (V08's patterns and the
+    executors' known secrets)."""
     if isinstance(value, dict):
-        return {
-            (k if isinstance(k, str) and _SAFE_KEY.match(k) else redact(str(k))): _scrub(v) for k, v in value.items()
-        }
+        return {redact(str(k), secrets): _scrub(v, secrets) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_scrub(v) for v in value]
+        return [_scrub(v, secrets) for v in value]
     if isinstance(value, str):
-        return redact(value)
+        return redact(value, secrets)
     if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):
         return value if value == value and value not in (float("inf"), float("-inf")) else None
-    return redact(str(value))
+    return redact(str(value), secrets)

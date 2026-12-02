@@ -6,7 +6,7 @@ import threading
 
 import pytest
 from conftest import GRAPHS, edge, minimal, mutate, node, starter, worker
-from fakes import DIFF_PATHS, CrashAfterStep, SimulatedCrash, artifact, fakes, judge_result
+from fakes import DIFF_PATHS, CrashAfterStep, Fake, SimulatedCrash, artifact, fakes, judge_result
 
 from loop_engine import cli
 from loop_engine.checkpoint import CheckpointStore
@@ -449,6 +449,22 @@ def test_no_secret_reaches_a_checkpoint():
     run(PR, ex, store=store)
     dump = "".join(json.dumps(s.output) for s in store.steps("r1"))
     assert "abc123" not in dump and "ghp_abcdefghijklmnop" not in dump
+
+
+def test_an_executors_known_secret_never_reaches_a_checkpoint_or_receipt():
+    secret = "opaque-key-4c9e1b7a"  # a fixed test value that matches no V08 pattern, so only the known value catches it
+
+    class Leaky(Fake):
+        def redaction_values(self):
+            return (secret,)
+
+    store = CheckpointStore()
+    judges = Leaky({"code_review": lambda r: judge_result("FAIL", r, findings=[{"evidence": secret}])})
+    workers = Leaky({"build": lambda r: NodeResult("ok", None, {"summary": secret, secret: 1})})
+    receipt = run(PR, Executors(workers, judges, Fake()), store=store)
+    dump = "".join(json.dumps(s.output) for s in store.steps("r1")) + json.dumps(receipt)
+    assert secret not in dump
+    assert "[redacted]" in dump
 
 
 # --- Command line -----------------------------------------------------------------------------------------------------

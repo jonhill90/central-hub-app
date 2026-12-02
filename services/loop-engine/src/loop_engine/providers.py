@@ -109,6 +109,17 @@ def redact(text: str, secrets: Sequence[str] = ()) -> str:
     return text
 
 
+def redact_tree(value: Any, secrets: Sequence[str] = ()) -> Any:
+    """`redact` applied to every string in a JSON value, field names included."""
+    if isinstance(value, dict):
+        return {redact(str(k), secrets): redact_tree(v, secrets) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact_tree(v, secrets) for v in value]
+    if isinstance(value, str):
+        return redact(value, secrets)
+    return value
+
+
 # --- Judge output ----------------------------------------------------------------------------------------------------
 
 
@@ -272,7 +283,8 @@ class OmniRouteAdapter:
                 return NodeResult(error[0], "BLOCKED", {"error": error[1]}, *spent)
             parsed, reason = parse_judge_reply(reply)
             if parsed is not None:
-                parsed["feedback_for_builder"] = self._clean(parsed["feedback_for_builder"])
+                for name in ("judge", "findings", "feedback_for_builder"):
+                    parsed[name] = redact_tree(parsed[name], (self._key,))
                 return NodeResult("ok", parsed["verdict"], parsed, *spent)
             if attempt == 1:
                 messages += [

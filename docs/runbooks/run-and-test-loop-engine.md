@@ -46,7 +46,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 2. Run the tests: `LOOP_ENGINE_REQUIRE_PG=1 uv run pytest -rs`.
    why: uv makes a virtual environment from the lock, with the `dev` group's pytest and jsonschema, and runs `tests/`: the validator, the runner on scripted executors, the OmniRoute adapter against a loopback mock server, and the checkpoint schema on PostgreSQL 16.
    ※ uses the lock checked in step 1, and the PostgreSQL server from "Before you start".
-   expect: every test passes, none skipped (389 on 2026-12-02); `ls -d /tmp/le-pg-*` then finds nothing.
+   expect: every test passes, none skipped (391 on 2026-12-02); `ls -d /tmp/le-pg-*` then finds nothing.
 
 3. Run the tests on a hash-checked install.
    ```

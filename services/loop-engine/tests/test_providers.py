@@ -237,6 +237,15 @@ def test_a_key_in_the_judges_feedback_is_redacted(mock):
     assert result.output["feedback_for_builder"] == "use [redacted] and [redacted]"
 
 
+def test_a_key_in_a_judges_findings_is_redacted(mock):
+    finding = {"severity": "high", "file": "a.py", "claim": f"uses {KEY}", "evidence": f"Authorization: {KEY}"}
+    server = mock((200, completion(verdict("FAIL", findings=[finding], judge=f"judge {KEY}"))))
+    result = OmniRouteAdapter(server.url, KEY).execute(judge_request())
+    assert result.verdict == "FAIL"
+    assert result.output["findings"][0]["claim"] == "uses [redacted]"
+    no_key_anywhere(result)
+
+
 def test_worker_returns_a_summary_with_feedback_and_steer_sent(mock):
     server = mock((200, completion("Changed page.tsx", 500, 200)))
     request = NodeRequest(

@@ -9,7 +9,7 @@ The docs are sorted by kind of document, as in the platform repository's D-0012.
 | [`decisions/`](decisions) | Why something is the way it is, one numbered record each | Records; superseded, not deleted |
 | [`specs/`](specs) | A change to build, its rules and the tests that prove them | Records once built |
 | [`standards/`](standards) | Rules every change follows: [parts](standards/components.md), [theme](standards/slate-theme.md) | Kept current |
-| [`reference/`](reference) | Facts you look up: [the web app](reference/web-app.md); hub-mcp's are in [its README](../services/hub-mcp/README.md) | Kept current |
+| [`reference/`](reference) | Facts you look up: [the web app](reference/web-app.md); hub-mcp's are in [its README](../services/mcp/README.md) | Kept current |
 
 Specs 0001 to 0015 and decisions 0001 to 0008 were written when the web app sat at the repository root. Since [decision 0009](decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md), the paths they name (`src/`, `tests/`, `catalog/`, `contract/`, `openapi/`, `Dockerfile`, `package.json`) are under `services/web/`.
 

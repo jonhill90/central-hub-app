@@ -1,0 +1,108 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "pr-review-loop/v1",
+  "description": "Build a change, pass the deterministic gate, route by risk to a two- or three-judge panel, then deliver, send it back to the builder at most twice, or ask a person.",
+  "entry": "build",
+  "connections": {
+    "omniroute": {
+      "adapter": "openai-compatible",
+      "description": "The model routing layer. Its endpoint and credential are bound by the runner at run time, never written here."
+    }
+  },
+  "nodes": [
+    {
+      "id": "build",
+      "kind": "worker",
+      "description": "Make the change the brief asks for and commit it on the task branch.",
+      "runner": {"connection": "omniroute", "model": "builder"}
+    },
+    {
+      "id": "gate",
+      "kind": "script",
+      "description": "The repository's own checks: lint, tests, link check and the public-hygiene grep.",
+      "check": "repo_gate"
+    },
+    {
+      "id": "risk",
+      "kind": "diamond",
+      "description": "Does the diff touch hosts/, secrets, .github/ or migrations? Computed from the diff, never by a model.",
+      "condition": {"any": ["touches.hosts", "touches.secrets", "touches.ci", "touches.migrations"]}
+    },
+    {
+      "id": "acceptance",
+      "kind": "judge",
+      "description": "Does the change meet the brief's acceptance criteria?",
+      "runner": {"connection": "omniroute", "model": "judge-acceptance"},
+      "criteria": "acceptance"
+    },
+    {
+      "id": "code_review",
+      "kind": "judge",
+      "description": "Correctness and clarity, on a model family other than the builder's.",
+      "runner": {"connection": "omniroute", "model": "judge-code-review"},
+      "criteria": "code_review"
+    },
+    {
+      "id": "security",
+      "kind": "judge",
+      "description": "Secrets, privilege and network policy; only for risky diffs.",
+      "runner": {"connection": "omniroute", "model": "judge-security"},
+      "criteria": "security"
+    },
+    {
+      "id": "escalate",
+      "kind": "ask",
+      "description": "A person decides when a judge escalates, a judge is blocked, or the rounds run out.",
+      "question": "The review could not finish on its own. Approve this change for delivery as it is?",
+      "deadline_days": 7
+    },
+    {
+      "id": "deliver_pr",
+      "kind": "deliver",
+      "description": "Mark the pull request ready for its owner's merge.",
+      "action": "ready_pull_request"
+    },
+    {
+      "id": "gate_failed",
+      "kind": "abort",
+      "description": "The deterministic gate still fails after two more builds.",
+      "reason": "gate_attempts_exhausted"
+    },
+    {
+      "id": "rejected",
+      "kind": "abort",
+      "description": "A person declined the change.",
+      "reason": "rejected_by_person"
+    }
+  ],
+  "panels": [
+    {
+      "id": "base_panel",
+      "description": "Every diff: acceptance and code review, in parallel.",
+      "judges": ["acceptance", "code_review"],
+      "join": "all"
+    },
+    {
+      "id": "full_panel",
+      "description": "Risky diffs: the base panel plus security, in parallel.",
+      "judges": ["acceptance", "code_review", "security"],
+      "join": "all"
+    }
+  ],
+  "edges": [
+    {"from": "build", "to": "gate"},
+    {"from": "gate", "on": "PASS", "to": "risk"},
+    {"from": "gate", "on": "FAIL", "to": "build", "max_rounds": 2, "on_exhausted": "gate_failed"},
+    {"from": "gate", "on": "BLOCKED", "to": "escalate"},
+    {"from": "risk", "on": "YES", "to": "full_panel"},
+    {"from": "risk", "on": "NO", "to": "base_panel"},
+    {"from": "base_panel", "on": "PASS", "to": "deliver_pr"},
+    {"from": "base_panel", "on": "FAIL", "to": "build", "max_rounds": 2, "on_exhausted": "escalate"},
+    {"from": "base_panel", "on": "OTHERWISE", "to": "escalate"},
+    {"from": "full_panel", "on": "PASS", "to": "deliver_pr"},
+    {"from": "full_panel", "on": "FAIL", "to": "build", "max_rounds": 2, "on_exhausted": "escalate"},
+    {"from": "full_panel", "on": "OTHERWISE", "to": "escalate"},
+    {"from": "escalate", "on": "YES", "to": "deliver_pr"},
+    {"from": "escalate", "on": "NO", "to": "rejected"}
+  ]
+}

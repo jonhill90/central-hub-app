@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Required files exist
         run: |
-          for f in AGENTS.md README.md docs/README.md docs/PRD.md docs/glossary.md docs/reference/web-app.md docs/standards/components.md docs/specs/0001-screen-shell-and-catalog.md docs/decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md services/web/package.json services/mcp/pyproject.toml; do
+          for f in AGENTS.md README.md docs/README.md docs/PRD.md docs/glossary.md docs/reference/web-app.md docs/standards/components.md docs/specs/0001-screen-shell-and-catalog.md docs/decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md services/web/package.json services/mcp/pyproject.toml services/loop-engine/pyproject.toml; do
             test -f "$f" || { echo "missing $f"; exit 1; }
           done
       - name: Relative links in markdown resolve
@@ -174,3 +174,41 @@ jobs:
           TEST_PG_DSN: host=127.0.0.1 port=5432 dbname=postgres user=postgres password=hub-mcp-ci-throwaway sslmode=disable
           HUB_MCP_REQUIRE_PG: "1"
         run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs
+  loop-engine:
+    # Spec 0016: the graph format and its static validator. Standard library only, so the runtime export is empty;
+    # the dev group (pytest, jsonschema) is installed by hash for the tests.
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: services/loop-engine
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.10.10
+          enable-cache: false
+      - name: uv.lock matches pyproject.toml, and requirements.txt matches the lock
+        run: |
+          uv lock --check
+          uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt | diff -u requirements.txt -
+      - name: Install the locked packages by hash (the dev group's pytest and jsonschema)
+        run: |
+          uv export --frozen --only-group dev --no-emit-project --no-header --format requirements-txt > "$RUNNER_TEMP/dev.txt"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          # PyPI downloads can fail for a while, so the install is tried 5 times with a growing wait.
+          for try in 1 2 3 4 5; do
+            "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r requirements.txt -r "$RUNNER_TEMP/dev.txt" && break
+            [ "$try" = 5 ] && exit 1
+            sleep $((try * 15))
+          done
+      - name: pytest
+        run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs
+      - name: Validate the starter graphs with no network (a namespace with only loopback)
+        run: |
+          sudo unshare --net -- sh -c '
+            set -e
+            ip -o link show | grep -v " lo:" && { echo "a network interface other than loopback is present"; exit 1; }
+            exec sudo -u "$SUDO_USER" env PYTHONPATH=src "$0" -B -m loop_engine validate --validate-only graphs/*.json
+          ' "$RUNNER_TEMP/venv/bin/python"

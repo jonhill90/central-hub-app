@@ -11,7 +11,7 @@ The docs are sorted by kind of document, as in the platform repository's D-0012.
 | [`runbooks/`](runbooks/README.md) | How to do one job, step by step: build and test each service | Kept current |
 | [`specs/`](specs) | A change to build, its rules and the tests that prove them | Records once built |
 | [`standards/`](standards) | Rules every change follows: [parts](standards/components.md), [theme](standards/slate-theme.md) | Kept current |
-| [`reference/`](reference) | Facts you look up: [the web app](reference/web-app.md); hub-mcp's are in [its README](../services/mcp/README.md) | Kept current |
+| [`reference/`](reference) | Facts you look up: [the web app](reference/web-app.md); hub-mcp's are in [its README](../services/mcp/README.md), loop-engine's graph format in [its README](../services/loop-engine/README.md) | Kept current |
 
 Specs 0001 to 0015 and decisions D-0001 to D-0008 were written when the web app sat at the repository root. Since [D-0009](decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md), the paths they name (`src/`, `tests/`, `catalog/`, `contract/`, `openapi/`, `Dockerfile`, `package.json`) are under `services/web/`.
 

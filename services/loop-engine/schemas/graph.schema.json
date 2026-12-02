@@ -1,0 +1,450 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "loop-engine graph, loop-engine-graph/v1",
+  "description": "A declarative workflow graph for loop-engine (spec 0016). Routes are data; nodes name runtime connections, never endpoints or credentials. Generated from services/loop-engine/src/loop_engine/schema.py.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "loop-engine-graph/v1"
+    },
+    "graph": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}/v[0-9]{1,3}$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "trigger": {
+      "type": "object",
+      "properties": {
+        "schedule": {
+          "type": "string",
+          "pattern": "^[0-9*/,-]+( [0-9*/,-]+){4}$"
+        }
+      },
+      "required": [
+        "schedule"
+      ],
+      "additionalProperties": false
+    },
+    "entry": {
+      "$ref": "#/$defs/id"
+    },
+    "connections": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,63}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/connection"
+      },
+      "minProperties": 1
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      },
+      "minItems": 1,
+      "maxItems": 256
+    },
+    "panels": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/panel"
+      },
+      "maxItems": 256
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      },
+      "maxItems": 1024
+    }
+  },
+  "required": [
+    "format",
+    "graph",
+    "entry",
+    "nodes",
+    "edges"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "connection": {
+      "type": "object",
+      "properties": {
+        "adapter": {
+          "enum": [
+            "openai-compatible",
+            "claude-code",
+            "codex",
+            "gemini"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "adapter"
+      ],
+      "additionalProperties": false
+    },
+    "runner": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
+        }
+      },
+      "required": [
+        "connection",
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "node": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/worker"
+        },
+        {
+          "$ref": "#/$defs/judge"
+        },
+        {
+          "$ref": "#/$defs/script"
+        },
+        {
+          "$ref": "#/$defs/diamond"
+        },
+        {
+          "$ref": "#/$defs/ask"
+        },
+        {
+          "$ref": "#/$defs/deliver"
+        },
+        {
+          "$ref": "#/$defs/abort"
+        }
+      ]
+    },
+    "worker": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "const": "worker"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "runner": {
+          "$ref": "#/$defs/runner"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "runner"
+      ],
+      "additionalProperties": false
+    },
+    "judge": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "const": "judge"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "runner": {
+          "$ref": "#/$defs/runner"
+        },
+        "criteria": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "runner",
+        "criteria"
+      ],
+      "additionalProperties": false
+    },
+    "script": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "const": "script"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "check": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "check"
+      ],
+      "additionalProperties": false
+    },
+    "diamond": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "const": "diamond"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "condition": {
+          "type": "object",
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "touches.hosts",
+                  "touches.secrets",
+                  "touches.ci",
+                  "touches.migrations",
+                  "touches.foss_register"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "all": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "touches.hosts",
+                  "touches.secrets",
+                  "touches.ci",
+                  "touches.migrations",
+                  "touches.foss_register"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "condition"
+      ],
+      "additionalProperties": false
+    },
+    "ask": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "const": "ask"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "deadline_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "question"
+      ],
+      "additionalProperties": false
+    },
+    "deliver": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "const": "deliver"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "action": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "abort": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "const": "abort"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "panel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "judges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 2,
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "join": {
+          "enum": [
+            "all",
+            "quorum"
+          ]
+        },
+        "quorum": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "judges",
+        "join"
+      ],
+      "additionalProperties": false
+    },
+    "edge": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/id"
+        },
+        "to": {
+          "$ref": "#/$defs/id"
+        },
+        "on": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "BLOCKED",
+            "ESCALATE",
+            "YES",
+            "NO",
+            "OTHERWISE"
+          ]
+        },
+        "max_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "on_exhausted": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "dependentRequired": {
+        "max_rounds": [
+          "on_exhausted"
+        ],
+        "on_exhausted": [
+          "max_rounds"
+        ]
+      },
+      "additionalProperties": false
+    }
+  }
+}

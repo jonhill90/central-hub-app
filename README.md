@@ -2,7 +2,7 @@
 
 The Central Hub's own services: the web app that shows the lab as a map of areas and rooms, and the read-only MCP server agents use to read the notebook, c1, GitHub and the fact graph.
 
-**Status: first slice.** Both are read-only. Nothing is published from here yet; their deploy files live in the platform repository, `jonhill90/central-hub`.
+**Status: first slice.** Both only read, with one exception: the web app's pickup loop (spec 0013, off unless `HUB_LOOP=on`) wakes agent workers and keeps one state file. Nothing is published from here yet; their deploy files live in the platform repository, `jonhill90/central-hub`.
 
 | Service | What it is | Stack |
 |---|---|---|

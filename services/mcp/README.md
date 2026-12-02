@@ -2,7 +2,13 @@
 
 A read-only MCP server for agents: it searches and reads the agent notebook, reads c1, reads pull requests, issues and commits on GitHub, and reads the agents' bi-temporal fact graph. It changes nothing. MIT licence (`pyproject.toml`).
 
-It speaks stdio by default, for a local agent, or streamable HTTP with `--transport streamable-http`. Over HTTP it refuses to start without a Keycloak issuer and audience, and every request but `/healthz` needs a bearer token from that issuer with the audience and one allowed group. The one exception is `--allow-insecure-local`, which works only on a loopback address.
+It speaks stdio by default, for a local agent, or streamable HTTP with `--transport streamable-http`. Over HTTP it refuses to start without a Keycloak issuer and audience, and every request but `/healthz` and the OAuth metadata needs a bearer token from that issuer with the audience and one allowed group. The one exception is `--allow-insecure-local`, which works only on a loopback address.
+
+With sign-in on, it serves RFC 9728 protected resource metadata at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` (the issuer, never the JWKS URL or CA path), and each `401` or `403` names it in `WWW-Authenticate` as `resource_metadata`, so an MCP client can find the issuer and sign in with PKCE by itself. Its public origin is `HUB_MCP_PUBLIC_URL`, or else `X-Forwarded-Proto` and `Host` when they are a plain https host (http only on loopback). Contract: [spec 0018](../../docs/specs/0018-mcp-oauth-discovery-and-smoke-client.md).
+
+## Smoke check
+
+`uv run python -m hub_mcp.smoke --url https://mcp.<zone>` checks a running server, read-only and with the standard library only: `/healthz`, the OAuth metadata, that `/mcp` refuses a request without a token, and, with `--token-env NAME` (a variable holding a token; a token is never taken on the command line) or `--allow-unauth` on loopback, `initialize`, `tools/list`, `hub_orient` (version and 6,000-byte budget) and `graph_stats`. It prints a `PASS`/`FAIL`/`SKIP` receipt (`--json` for JSON) and exits 0, 1 on a failed check, or 2 on a usage error. Connecting front ends with it: [the runbook](../../docs/runbooks/connect-harnesses-to-hub-mcp.md).
 
 ## Tools
 
@@ -31,6 +37,7 @@ Nothing private has a default here ([AGENTS.md](../../AGENTS.md) rule 3). Each v
 | `HUB_MCP_OIDC_ISSUER`, `HUB_MCP_OIDC_AUDIENCE` | The token issuer (https) and the audience | none: HTTP refuses to start |
 | `HUB_MCP_OIDC_JWKS_URL` | Where the signing keys are: https, or plain http to a cluster Service (`*.svc`) | the issuer's certs endpoint |
 | `HUB_MCP_ALLOWED_GROUPS` | Groups that may call it | `lab-admins,lab-viewers` |
+| `HUB_MCP_PUBLIC_URL` | The public origin named in the OAuth metadata, `https://host[:port]` with no path; anything else stops the server | none: from `X-Forwarded-Proto` and `Host` |
 
 ## The PostgreSQL graph
 

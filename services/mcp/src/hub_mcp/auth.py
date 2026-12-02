@@ -1,6 +1,6 @@
 """Fail-closed Keycloak OIDC bearer auth for the streamable-http transport.
 
-Every HTTP request except the exempt health path must carry
+Every HTTP request except the exempt health and RFC 9728 metadata paths must carry
 `Authorization: Bearer <jwt>` signed by a key from the issuer's JWKS, with a
 valid exp/iss, our audience in `aud` (or as `azp`) and at least one allowed
 group. Tokens are never logged or echoed back.
@@ -8,9 +8,11 @@ group. Tokens are never logged or echoed back.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
+import re
 import ssl
 import time
 import urllib.error
@@ -206,6 +208,88 @@ class JWTVerifier:
         return claims
 
 
+METADATA_PATH = "/.well-known/oauth-protected-resource"
+# RFC 9728 metadata for an OIDC sign-in: what a client may ask the issuer for. Never the JWKS URL or CA bundle.
+SCOPES_SUPPORTED = ("openid", "profile", "email")
+# A Host header value: a DNS name or IPv4 address, or a bracketed IPv6 address, and an optional port. Nothing else.
+_HOST_RE = re.compile(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*"
+                      r"|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?")
+
+
+def _origin_or_none(scheme: str, host: str) -> str | None:
+    """`scheme://host[:port]` when host is a plain host and the scheme is https, or http on loopback; else None."""
+    if scheme not in ("https", "http") or len(host) > 260 or not _HOST_RE.fullmatch(host):
+        return None
+    try:
+        parsed = urlparse(f"{scheme}://{host}")
+        port = parsed.port
+        if host.startswith("["):
+            ipaddress.IPv6Address(parsed.hostname or "")
+    except ValueError:  # a bad port, or brackets around something that is not an IPv6 address
+        return None
+    if port == 0 or not parsed.hostname:
+        return None
+    if scheme == "http" and parsed.hostname not in LOOPBACK_HOSTS:
+        return None
+    return f"{scheme}://{host.lower()}"
+
+
+def load_public_url(env: Mapping[str, str] | None = None) -> str | None:
+    """HUB_MCP_PUBLIC_URL as a bare origin (https, or http on loopback), None if unset, StartupError if invalid."""
+    env = os.environ if env is None else env
+    raw = env.get("HUB_MCP_PUBLIC_URL", "")
+    if not raw:
+        return None  # no stripping below: surrounding whitespace or CR/LF is refused, not trimmed
+    scheme, sep, rest = raw.partition("://")
+    origin = _origin_or_none(scheme.lower(), rest.rstrip("/")) if sep else None
+    if origin is None:
+        raise StartupError("HUB_MCP_PUBLIC_URL must be an origin like https://mcp.example.com (no path, query or user)")
+    return origin
+
+
+@dataclass(frozen=True)
+class ProtectedResource:
+    """RFC 9728 protected resource metadata for the MCP endpoint at `mcp_path`, signed in at `issuer`."""
+
+    issuer: str
+    mcp_path: str = "/mcp"
+    public_url: str | None = None
+
+    @property
+    def metadata_paths(self) -> frozenset[str]:
+        # RFC 9728 3.1: a resource with a path has its metadata at the well-known path with the resource's path
+        # appended; the bare well-known path is also served, for clients that look only there.
+        return frozenset({METADATA_PATH, METADATA_PATH + self.mcp_path})
+
+    def origin(self, scope: dict) -> str | None:
+        """The public origin: HUB_MCP_PUBLIC_URL, else X-Forwarded-Proto (or the request scheme) and Host,
+        accepted only when they are a plain https host or http on loopback. None when they are anything else."""
+        if self.public_url:
+            return self.public_url
+        headers: dict[bytes, bytes] = {}
+        for name, value in scope.get("headers") or []:
+            headers.setdefault(name.lower(), value)
+        try:
+            host = headers.get(b"host", b"").decode("ascii")
+            proto = headers.get(b"x-forwarded-proto", b"").decode("ascii").lower()
+        except UnicodeDecodeError:
+            return None
+        if proto and proto not in ("https", "http"):
+            return None
+        return _origin_or_none(proto or scope.get("scheme", ""), host)
+
+    def metadata_url(self, origin: str) -> str:
+        return origin + METADATA_PATH + self.mcp_path
+
+    def document(self, origin: str) -> dict:
+        return {
+            "resource": origin + self.mcp_path,
+            "authorization_servers": [self.issuer],
+            "bearer_methods_supported": ["header"],
+            "scopes_supported": list(SCOPES_SUPPORTED),
+        }
+
+
 def _bearer_token(scope: dict) -> str | None:
     for name, value in scope.get("headers") or []:
         if name.lower() == b"authorization":
@@ -233,35 +317,61 @@ async def _send_json(send, status: int, body: dict, headers: list[tuple[bytes, b
 
 
 class BearerAuthMiddleware:
-    """Pure ASGI middleware: every HTTP path except `exempt_paths` requires a verified bearer JWT."""
+    """Pure ASGI middleware: every HTTP path except `exempt_paths` requires a verified bearer JWT.
 
-    def __init__(self, app, verifier: JWTVerifier, exempt_paths: frozenset[str] = frozenset({"/healthz"})):
+    With `resource`, it also answers GET on the RFC 9728 metadata paths without a token, and each challenge
+    names that metadata in `resource_metadata`, so an MCP client can find the issuer and sign in by itself.
+    """
+
+    def __init__(
+        self, app, verifier: JWTVerifier, exempt_paths: frozenset[str] = frozenset({"/healthz"}),
+        resource: ProtectedResource | None = None,
+    ):
         self.app = app
         self.verifier = verifier
         self.exempt_paths = exempt_paths
+        self.resource = resource
+
+    def _challenge(self, scope: dict, error: str | None) -> list[tuple[bytes, bytes]]:
+        value = 'Bearer realm="hub-mcp"'
+        if error:
+            value += f', error="{error}"'
+        origin = self.resource.origin(scope) if self.resource else None
+        if origin:
+            value += f', resource_metadata="{self.resource.metadata_url(origin)}"'
+        return [(b"www-authenticate", value.encode("ascii"))]
+
+    async def _metadata(self, scope: dict, send) -> None:
+        if scope.get("method") not in ("GET", "HEAD"):
+            await _send_json(send, 405, {"error": "method not allowed"}, [(b"allow", b"GET, HEAD")])
+            return
+        origin = self.resource.origin(scope)
+        # Built from the request's headers unless HUB_MCP_PUBLIC_URL is set, so never stored by a cache.
+        nostore = [(b"cache-control", b"no-store")]
+        if origin is None:
+            await _send_json(send, 400, {"error": "bad host"}, nostore)
+            return
+        await _send_json(send, 200, self.resource.document(origin), nostore)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope.get("path") in self.exempt_paths:
             await self.app(scope, receive, send)
             return
+        if self.resource is not None and scope.get("path") in self.resource.metadata_paths:
+            await self._metadata(scope, send)
+            return
         token = _bearer_token(scope)
         if token is None:
-            await _send_json(send, 401, {"error": "unauthorized"}, [(b"www-authenticate", b'Bearer realm="hub-mcp"')])
+            await _send_json(send, 401, {"error": "unauthorized"}, self._challenge(scope, None))
             return
         try:
             claims = await anyio.to_thread.run_sync(self.verifier.verify, token)
         except AuthError as exc:
             log.warning("auth rejected %s %s: %s", _log_safe(scope.get("method")), _log_safe(scope.get("path")), exc.reason)
             if exc.status == 403:
-                await _send_json(
-                    send, 403, {"error": "forbidden"},
-                    [(b"www-authenticate", b'Bearer realm="hub-mcp", error="insufficient_scope"')],
-                )
+                await _send_json(send, 403, {"error": "forbidden"}, self._challenge(scope, "insufficient_scope"))
             else:
-                await _send_json(
-                    send, 401, {"error": "unauthorized"},
-                    [(b"www-authenticate", b'Bearer realm="hub-mcp", error="invalid_token"')],
-                )
+                await _send_json(send, 401, {"error": "unauthorized"}, self._challenge(scope, "invalid_token"))
             return
         scope.setdefault("state", {})["hub_mcp_subject"] = claims.get("sub", "")
         await self.app(scope, receive, send)

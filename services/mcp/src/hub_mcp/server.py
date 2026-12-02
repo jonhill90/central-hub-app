@@ -111,14 +111,17 @@ def build_http_app(
     host: str = "127.0.0.1",
     oidc: auth.OIDCConfig | None = None,
     key_resolver: auth.KeyResolver | None = None,
+    public_url: str | None = None,
 ):
-    """ASGI app for streamable-http. With oidc=None the app is unauthenticated (loopback-only, enforced by caller)."""
-    if path == HEALTH_PATH or not path.startswith("/"):
-        raise auth.StartupError(f"--path must start with '/' and not be {HEALTH_PATH}")
+    """ASGI app for streamable-http. With oidc=None the app is unauthenticated (loopback-only, enforced by caller)
+    and serves no OAuth metadata; with oidc it serves RFC 9728 metadata naming oidc.issuer (spec 0018)."""
+    if path == HEALTH_PATH or not path.startswith("/") or path.startswith("/.well-known/"):
+        raise auth.StartupError(f"--path must start with '/' and not be {HEALTH_PATH} or under /.well-known/")
     app = mcp.streamable_http_app(streamable_http_path=path, stateless_http=True, json_response=True, host=host)
     if oidc is None:
         return app
-    return auth.BearerAuthMiddleware(app, auth.JWTVerifier(oidc, key_resolver), frozenset({HEALTH_PATH}))
+    resource = auth.ProtectedResource(oidc.issuer, path, public_url)
+    return auth.BearerAuthMiddleware(app, auth.JWTVerifier(oidc, key_resolver), frozenset({HEALTH_PATH}), resource)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -147,7 +150,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         oidc = auth.resolve_auth(args.transport, args.host, args.allow_insecure_local)
-        app = build_http_app(args.path, args.host, oidc)
+        app = build_http_app(args.path, args.host, oidc, public_url=auth.load_public_url())
     except auth.StartupError as exc:
         print(f"hub-mcp: refusing to start: {exc}", file=sys.stderr)
         sys.exit(2)

@@ -1,0 +1,155 @@
+"""hub-mcp server. Read-only tools; stdio by default, optional OIDC-guarded streamable-http."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+
+try:  # mcp 2.x renamed FastMCP to MCPServer; same decorator/run API.
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as MCPServer
+
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+from hub_mcp import auth, c1, graph, notebook, remote
+
+mcp = MCPServer("hub-mcp")
+
+TRANSPORTS = ("stdio", "streamable-http")
+HEALTH_PATH = "/healthz"
+
+
+@mcp.tool()
+def notebook_search(query: str, folder: str | None = None, limit: int = 10) -> list[dict]:
+    """Search the clean notebook subtrees (research, handbook, areas, atomic, repo link-notes).
+
+    Frozen runtime/archive folders are never searched. Each hit carries path, title, id,
+    updated, status, source_kind ("authoritative-note" or "link-note-only") and a snippet.
+    limit is capped at 25.
+    """
+    return notebook.search(query, folder, limit)
+
+
+@mcp.tool()
+def notebook_read(rel_path: str, start_line: int = 1, end_line: int = 120) -> dict:
+    """Read a note (path relative to the notebook root) from an allowed subtree.
+
+    Returns frontmatter metadata plus numbered lines; at most 250 lines per call.
+    """
+    return notebook.read(rel_path, start_line, end_line)
+
+
+@mcp.tool()
+def c1_read(verb: str, resource: str, namespace: str | None = None, name: str | None = None) -> dict:
+    """Read-only kubectl on the c1 cluster (jumpbox wrapper, in-cluster ServiceAccount, or disabled).
+
+    verb: get | describe | top (in-cluster mode: get only). Secrets are never readable.
+    namespace "all" (or omitted) means all namespaces for namespaced resources.
+    """
+    return c1.c1_read(verb, resource, namespace, name)
+
+
+@mcp.tool()
+def github_read(repo: str, kind: str = "prs", state: str = "open", limit: int = 10) -> dict:
+    """Read PRs, issues or commits from an allowlisted repo (HUB_MCP_GITHUB_REPOS;
+    default jonhill90/central-hub, jonhill90/central-hub-app). limit capped at 20.
+    """
+    return remote.github_read(repo, kind, state, limit)
+
+
+@mcp.tool()
+def graph_query(
+    subject: str | None = None,
+    predicate: str | None = None,
+    valid_at: str | None = None,
+    recorded_at: str | None = None,
+    min_trust: str | None = None,
+    limit: int = 50,
+) -> dict:
+    """Facts from the bi-temporal fact graph, each with its evidence row. Read-only.
+
+    The graph is HUB_MCP_GRAPH_DB (SQLite) or HUB_MCP_GRAPH_DSN (PostgreSQL), never both.
+
+    subject, predicate: exact match. valid_at (world time) and recorded_at (system time): ISO 8601,
+    whole seconds, Z or +HH:MM; with neither, recorded_at is now. min_trust: measured_live > sourced >
+    inferred > not_tested. limit 1..200. Returns available false when no graph is configured.
+    """
+    return graph.query(subject, predicate, valid_at, recorded_at, min_trust, limit)
+
+
+@mcp.tool()
+def graph_stats() -> dict:
+    """Counts in the fact graph: entities, evidence, facts, active and superseded facts, facts per trust grade.
+
+    Returns available false when no graph is configured.
+    """
+    return graph.stats()
+
+
+@mcp.custom_route(HEALTH_PATH, methods=["GET"])
+async def healthz(request: Request) -> JSONResponse:
+    return JSONResponse({"status": "ok", "mode": "read-only"})
+
+
+def build_http_app(
+    path: str = "/mcp",
+    host: str = "127.0.0.1",
+    oidc: auth.OIDCConfig | None = None,
+    key_resolver: auth.KeyResolver | None = None,
+):
+    """ASGI app for streamable-http. With oidc=None the app is unauthenticated (loopback-only, enforced by caller)."""
+    if path == HEALTH_PATH or not path.startswith("/"):
+        raise auth.StartupError(f"--path must start with '/' and not be {HEALTH_PATH}")
+    app = mcp.streamable_http_app(streamable_http_path=path, stateless_http=True, json_response=True, host=host)
+    if oidc is None:
+        return app
+    return auth.BearerAuthMiddleware(app, auth.JWTVerifier(oidc, key_resolver), frozenset({HEALTH_PATH}))
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    env = os.environ
+    p = argparse.ArgumentParser(prog="hub-mcp", description="Read-only MCP server for the central hub.")
+    p.add_argument("--transport", choices=TRANSPORTS, default=env.get("HUB_MCP_TRANSPORT", "stdio"))
+    p.add_argument("--host", default=env.get("HUB_MCP_HOST", "127.0.0.1"))
+    p.add_argument("--port", type=int, default=int(env.get("HUB_MCP_PORT", "8080")))
+    p.add_argument("--path", default=env.get("HUB_MCP_PATH", "/mcp"))
+    p.add_argument(
+        "--allow-insecure-local", action="store_true",
+        help="run streamable-http without OIDC; refused unless --host is loopback",
+    )
+    args = p.parse_args(argv)
+    if args.transport not in TRANSPORTS:
+        p.error(f"transport must be one of {TRANSPORTS}")
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.transport == "stdio":
+        mcp.run(transport="stdio")
+        return
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        oidc = auth.resolve_auth(args.transport, args.host, args.allow_insecure_local)
+        app = build_http_app(args.path, args.host, oidc)
+    except auth.StartupError as exc:
+        print(f"hub-mcp: refusing to start: {exc}", file=sys.stderr)
+        sys.exit(2)
+    if oidc is None:
+        logging.warning("hub-mcp: streamable-http WITHOUT auth on loopback %s (--allow-insecure-local)", args.host)
+    else:
+        logging.info("hub-mcp: OIDC auth on (issuer=%s, groups=%s)", oidc.issuer, sorted(oidc.allowed_groups))
+    logging.info("hub-mcp: c1_read mode=%s", c1.c1_mode())
+
+    import uvicorn
+
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=True, server_header=False)
+
+
+if __name__ == "__main__":
+    main()

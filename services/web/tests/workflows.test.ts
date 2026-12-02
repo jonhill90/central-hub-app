@@ -27,7 +27,8 @@ export function dockerfileProblems(text: string): string[] {
   return out
 }
 
-const dir = path.join(process.cwd(), '.github', 'workflows')
+// The tests run from services/web; the workflows are at the repository root.
+const dir = path.join(process.cwd(), '..', '..', '.github', 'workflows')
 
 describe('workflow files', () => {
   for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.yml'))) {

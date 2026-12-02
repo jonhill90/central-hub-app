@@ -1,0 +1,36 @@
+[project]
+name = "hub-mcp"
+version = "0.1.0"
+description = "Read-only MCP server (stdio or OIDC-guarded streamable-http): notebook, c1 cluster reads, GitHub reads"
+license = "MIT"
+requires-python = ">=3.11"
+# All FOSS (STD-0006): mcp MIT, PyJWT MIT, cryptography Apache-2.0/BSD-3, starlette BSD-3, uvicorn BSD-3,
+# psycopg and psycopg-binary LGPL-3.0-only (the PostgreSQL graph reader, graph_pg.py).
+dependencies = [
+    "mcp>=2.3.0",
+    "psycopg[binary]==3.3.9",
+    "pyjwt[crypto]>=2.10.1",
+    "starlette>=0.48.0",
+    "uvicorn>=0.31.1",
+]
+
+[project.scripts]
+hub-mcp = "hub_mcp.server:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hub_mcp"]
+
+[tool.uv]
+# Rule 6 of AGENTS.md: every pin at least 14 days old. uv lock resolves only releases uploaded before this time;
+# move it forward (to at most 14 days ago) when updating a dependency.
+exclude-newer = "2026-11-17T00:00:00Z"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

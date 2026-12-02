@@ -24,7 +24,7 @@ Finishes the look of hill90-app (decision 0006, spec 0008): its top bar has a se
 
 ## Not proven
 
-Search typing, the bell panel and the toggle were driven once in a headless browser (screenshots in `docs/evidence/topbar-*.png`); no browser test runs in CI. The avatar shows no person until sign-in is on. A real phone is untried.
+Search typing, the bell panel and the toggle were driven once in a headless browser (screenshots in `docs/evidence/topbar-*.png`, removed by decision 0009 and kept in git history); no browser test runs in CI. The avatar shows no person until sign-in is on. A real phone is untried.
 
 ## Exit path
 

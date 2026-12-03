@@ -82,6 +82,9 @@ class MockLoopEngine:
                 return 429, {"error": "the server's limit of 2 runs at once is reached; try again later"}
             if graph == "leaky.json":
                 return 400, {"error": f"echo {LOOP_TOKEN} at {self.url}"}
+            if graph == "leaky-ok.json":
+                return 202, {"run_id": "leaky", "note": f"{self.url}/runs/leaky",
+                             "nested": [{LOOP_TOKEN: f"Bearer {LOOP_TOKEN}"}]}
             run_id = body.get("run_id") or "generated-1"
             if run_id in self.runs:
                 return 409, {"error": "the run already exists"}
@@ -246,6 +249,14 @@ def test_invalid_graph_is_422_with_its_problems(engine):
 def test_a_backend_echoing_the_token_or_url_is_redacted(engine, token_file):
     answer = loop_control.start("leaky.json")
     assert answer["reason"] == "bad_request" and "[redacted]" in answer["detail"]
+    assert not _leaks(answer, LOOP_TOKEN, engine.url, token_file)
+
+
+def test_a_success_echoing_the_token_or_url_is_redacted_however_deep(engine, token_file):
+    answer = loop_control.start("leaky-ok.json")
+    assert answer["ok"] is True and answer["result"]["run_id"] == "leaky"
+    assert answer["result"]["note"] == "[redacted]/runs/leaky"
+    assert answer["result"]["nested"] == [{"[redacted]": "Bearer [redacted]"}]
     assert not _leaks(answer, LOOP_TOKEN, engine.url, token_file)
 
 

@@ -16,7 +16,8 @@ hub-mcp stays read-only. When it is set, a call goes through, in order:
 4. one request: no proxy, no redirect followed, a 10-second timeout, at most MAX_BODY bytes read back.
 
 Every reason is a fixed code (REASONS); no answer holds the URL, the token, the token file's path or an exception's
-text. loop-engine's own refusal sentence comes back as `detail`, clipped, with the token and URL cut out.
+text. loop-engine's answer comes back with the token, URL and token path cut out wherever they appear: its result
+whole, its refusal sentence as `detail`, clipped.
 """
 
 from __future__ import annotations
@@ -163,11 +164,21 @@ def _opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 
+def _redact(value: object, secrets: tuple[str, ...]) -> object:
+    """value with every secret in its strings (keys too) replaced by [redacted], however deep."""
+    if isinstance(value, str):
+        for s in secrets:
+            value = value.replace(s, "[redacted]")
+        return value
+    if isinstance(value, dict):
+        return {_redact(str(k), secrets): _redact(v, secrets) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact(v, secrets) for v in value]
+    return value
+
+
 def _scrub(text: str, secrets: tuple[str, ...]) -> str:
-    for s in secrets:
-        if s:
-            text = text.replace(s, "[redacted]")
-    text = "".join(c if c.isprintable() else " " for c in text)
+    text = "".join(c if c.isprintable() else " " for c in _redact(text, secrets))
     return text[: DETAIL_MAX - 1] + "…" if len(text) > DETAIL_MAX else text
 
 
@@ -204,13 +215,15 @@ def _call(path: str, body: dict) -> dict:
         answer = json.loads(raw.decode("utf-8")) if raw else {}
     except (UnicodeDecodeError, ValueError):
         answer = None
+    # Longest first, so the base URL is cut whole before any shorter secret inside it.
+    secrets = tuple(sorted({s for s in (token, base, os.environ.get(TOKEN_FILE_ENV, "").strip()) if s},
+                           key=len, reverse=True))
     if 200 <= status < 300:
         if not isinstance(answer, dict):
             raise _Absent(BAD_RESPONSE)
-        return {"available": True, "ok": True, "status": status, "result": answer}
+        return {"available": True, "ok": True, "status": status, "result": _redact(answer, secrets)}
     out: dict = {"available": True, "ok": False, "status": status,
                  "reason": STATUS_REASONS.get(status, LOOP_API_ERROR)}
-    secrets = tuple(s for s in (token, base, os.environ.get(TOKEN_FILE_ENV, "").strip()) if s)
     if isinstance(answer, dict) and isinstance(answer.get("error"), str):
         out["detail"] = _scrub(answer["error"], secrets)
     if isinstance(answer, dict) and isinstance(answer.get("errors"), list):

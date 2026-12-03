@@ -8,7 +8,7 @@ outcome: hub-mcp's lock is checked, its tests pass (with the PostgreSQL 16 cases
 needs: uv 0.10.10 (CI's version) and Python 3.11 or later; Docker for step 3's throwaway PostgreSQL 16 server
 private-values: []
 files: [services/mcp/pyproject.toml, services/mcp/uv.lock, services/mcp/requirements.txt, services/mcp/tests/, .github/workflows/ci.yml, docs/standards/components.md]
-last-tested: "2026-12-03, builder lane, steps 1 to 3 on a macOS checkout with uv 0.10.10, with spec 0024's loop control tools (659 tests, none skipped); step 3's tests ran against a throwaway Homebrew PostgreSQL 16 cluster (initdb with password sign-in, en_US.UTF-8, on a spare port, LC_ALL set when starting it) in place of the container; step 4 not run this time; the lock refresh not run, as no dependency changed"
+last-tested: "2026-12-03, builder lane, steps 1 to 3 on a macOS checkout with uv 0.10.10, with spec 0024's loop control tools (660 tests, none skipped); step 3's tests ran against a throwaway Homebrew PostgreSQL 16 cluster (initdb with password sign-in, en_US.UTF-8, on a spare port, LC_ALL set when starting it) in place of the container; step 4 not run this time; the lock refresh not run, as no dependency changed"
 superseded-by:
 ---
 

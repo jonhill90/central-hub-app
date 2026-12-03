@@ -1,7 +1,11 @@
 ---
+id: RB-run-and-test-mcp
+kind: runbook
 title: Run and test hub-mcp
 status: draft
-kind: manual
+created: 2026-12-01
+updated: 2026-12-03
+mode: manual
 trigger: before opening a pull request that touches services/mcp, when CI's hub-mcp job fails, or when a dependency needs a new version
 runner: anyone with a checkout, the owner or an agent lane
 outcome: hub-mcp's lock is checked, its tests pass (with the PostgreSQL 16 cases, also on the hash-checked install c1 uses), and it answers locally; or its lock is refreshed with every pin at least 14 days old
@@ -18,7 +22,7 @@ superseded-by:
 
 Every step with more than one command is one block in a subshell with `set -e`: the block stops at the first failed check, stops or removes what it started, and ends with an `ok` line only when every check passed. Paste each block whole.
 
-## Before you start
+## Prerequisites
 
 - `uv --version` prints `0.10.10`; `python3 --version` is 3.11 or later.
 - Every command below runs in `services/mcp/`: `cd services/mcp`.
@@ -115,6 +119,10 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 - CI's `docs` job fails on "hub-mcp's copy of loop-engine's schema": `services/loop-engine/sql/loop_schema.sql` changed; copy it to `tests/loop_schema.sql` below its two-line header, and check that `loops.py` still reads columns that exist.
 - `tests/test_orient.py` fails on the size budget: a change made `hub_orient`'s fixed parts (contract, tool hints, folder lists) or its caps bigger; the budget is 6,000 bytes of the indented JSON the SDK sends ([spec 0017](../specs/0017-hub-mcp-orient-tool.md)).
 - Step 4 refuses to start: `--allow-insecure-local` was given with a host that is not loopback, or left out; or port 8080 is taken (change `--port` and the two URLs).
+
+## Cleanup
+
+Each step that starts a container or a server, or makes a temporary folder, removes it in its own `trap ... EXIT`, which runs when the step fails too. Nothing else is left behind.
 
 ## Afterwards
 

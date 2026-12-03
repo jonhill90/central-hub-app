@@ -1,8 +1,11 @@
 ---
 id: D-0002
+kind: adr
 title: Show agent sheets from files, read-only, and reject secrets
 status: proposed
 date: 2026-11-20
+created: 2026-11-19
+updated: 2026-12-01
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []

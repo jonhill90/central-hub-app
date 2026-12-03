@@ -1,7 +1,11 @@
 ---
+id: SPEC-0017
+kind: spec
 title: hub-mcp hub_orient, a compact read-only boot answer for any front end
 status: proposed
 date: 2026-12-02
+created: 2026-12-02
+updated: 2026-12-03
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -10,13 +14,17 @@ superseded-by:
 
 # Spec 0017: `hub_orient`, a compact read-only boot answer from hub-mcp
 
+## Context
+
 `hub-mcp` gets a seventh tool, `hub_orient()`, which takes no arguments and answers in one call what a new agent session needs before its first real step: which notebook commit it reads and which folders are authoritative or frozen, what the fact graph holds and its newest facts, what c1's Argo CD applications are doing, the working contract, and when to use each tool. It is read-only like every other tool, and it never fails because one backend is off or broken.
 
-## What and why
+### What and why
 
 Every front end (a CLI, a chat client, an agent harness) starts a session knowing nothing about the hub. Today it learns the basics by calling `graph_stats`, `graph_query`, `c1_read` and `notebook_search` one by one, and each front end does it differently or not at all. One fixed, small answer that any front end can make its first call gives every session the same grounded starting point, and costs the front end's context window a known, bounded amount.
 
-## The answer
+## Approach
+
+### The answer
 
 `hub_orient()` returns one JSON object, the same for the same state (it reads no clock):
 
@@ -31,21 +39,21 @@ Every front end (a CLI, a chat client, an agent harness) starts a session knowin
 | `tools` | Each of the seven tools with a one-line "when to use" (nine since [spec 0021](0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md) added `loop_runs` and `loop_run_detail`; the four loop control tools of [spec 0024](0024-hub-mcp-loop-control-tools.md) are listed only in mode `read+loop-control`) |
 | `trimmed` | Present and `true` only when the budget below removed something |
 
-### Where each part comes from
+#### Where each part comes from
 
 - **The notebook's HEAD** is read from git's own files in pure Python, with no process started: `.git/HEAD` (or the `gitdir:` file of a worktree or submodule, then its `commondir`), then the loose ref file, then `packed-refs`. A ref must look like `refs/...` with no `..` part, each file read is capped (4 KiB, `packed-refs` 4 MiB), and only a SHA that matches 40 or 64 hexadecimal characters is returned, so no file's text can leave.
 - **The graph** is one new read, `graph.overview(recent)`, on one connection to the same store `graph_stats` reads (SQLite opened read-only, or PostgreSQL through `graph_pg.py` in its `BEGIN READ ONLY` transaction): the `graph_stats` counts, then two more fixed statements with every value bound: entities per kind, and the newest facts with `superseded_at IS NULL`, joined to their evidence (G4) and in one of the four grades (G5), numbered within each subject by `recorded_at` descending then `fact_id` (`ROW_NUMBER() OVER (PARTITION BY subject_id ...)`), and ordered by that number, then `recorded_at` descending, then `fact_id`, so one subject with many new facts takes one slot per round. In PostgreSQL each text comparison and sort uses `COLLATE "C"`, so both stores give the same answer. `subject_id`, `predicate` and `object_value` are cut to 120 characters, ending in `…`.
 - **c1**: in mode `incluster`, the same in-cluster `get` on `applications` that `c1_read` makes; the summary is `c1._summarize`'s (status only, never the spec, so an Application's sources stay unread), plus `status.sync.revision` cut to 12 characters when it is a hexadecimal SHA. In mode `jumpbox` c1 is not read at all, because that read runs `ssh` as a process: the part is `available: false` with reason `jumpbox_mode_skipped`, and `configured` says whether the three jumpbox variables are set (`c1_read` itself still serves that mode). Mode `disabled` or an unknown mode (shown as `unknown`, never the value): `configured: false`, reason `not_configured`.
 
-### Fail closed, per part
+#### Fail closed, per part
 
 Each part is gathered on its own. An unset variable, a missing directory, an unreachable or refusing database, a failed API or SSH read, or any unexpected exception becomes that part's `available: false` with a `reason`; the call still answers. A reason is one of a fixed set of codes (`orient.REASONS`), chosen from which part failed and the settings, never from an exception: `not_configured`, `notebook_unavailable`, `graph_misconfigured` (both graph variables set), `graph_unavailable` (a missing file, a bad schema, an unreachable or refusing database, any exception), `c1_unavailable`, `jumpbox_mode_skipped` and `cut_to_budget`. No exception's message or type, and so no path, DSN, host, user, password or driver text, ever reaches the answer, even though `graph.py` passes SQLite's message on in its own errors.
 
-### The size budget
+#### The size budget
 
 The answer is never more than 6,000 bytes, measured two ways: as compact JSON (`json.dumps(payload, separators=(",", ":"))` in UTF-8), and as the text the MCP SDK sends the client, which is the same object indented by 2 (`pydantic_core.to_json(..., indent=2)`), about 40% larger. `orient.py` bounds the second, `rendered_size`, which is never smaller than the first. Over the budget, it drops `c1.apps` (names) from the end, then `recent_facts` from the end, then `by_kind` from the smallest, then `c1.attention` from the end, and sets `trimmed: true`; c1's counts and `core` are never dropped this way; if the fixed parts alone were ever too big, it cuts each backend part to its availability, and if that still does not fit, it answers a minimal object (the version, the mode, `trimmed`, and each part `available: false` with reason `cut_to_budget`). Before answering, it checks both measures against the budget, and raises rather than answer over it. On 2026-12-02, with 40 facts and 15 applications the answer was 3,996 bytes compact and 5,803 as sent, untrimmed; with 100 facts of 5,000 characters and 50 applications it kept 4 facts and 20 applications, 4,126 bytes compact and 5,939 as sent `[measured locally]`. On 2026-12-03, with the c1 summary, 27 applications (4 needing attention, the 3 core ones) and 12 subjects' facts: with short facts (`status`, `merged, CI green`) the answer kept all 8 facts and 27 names, untrimmed, 4,060 bytes compact and 5,624 as sent; with facts of about 100 characters it kept all 8 facts and 10 names, 4,545 compact and 5,994 as sent `[measured locally]`.
 
-## Seam and read-only
+### Seam and read-only
 
 - `orient.py` reads only through `graph.py` (which alone picks the store; `graph_pg.py` stays the only module that imports psycopg), `c1.py`'s in-cluster HTTPS read and `notebook.py`'s settings, plus git's files in the notebook checkout. It writes nothing and starts no process, in any c1 mode.
 - No new runtime dependency: the standard library and the modules already here.

@@ -1,7 +1,11 @@
 ---
+id: SPEC-0018
+kind: spec
 title: hub-mcp OAuth discovery (RFC 9728) and a standard-library smoke client
 status: proposed
 date: 2026-12-02
+created: 2026-12-02
+updated: 2026-12-03
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -10,13 +14,17 @@ superseded-by:
 
 # Spec 0018: hub-mcp OAuth discovery and a smoke client
 
+## Context
+
 Over HTTP with sign-in on, `hub-mcp` tells a client where to sign in: it serves RFC 9728 protected resource metadata naming the Keycloak issuer, and every `WWW-Authenticate` challenge points at that metadata. A new module, `hub_mcp.smoke`, checks a running server from outside, read-only and with the standard library only. A runbook, [Connect a harness to hub-mcp](../runbooks/connect-harnesses-to-hub-mcp.md), uses both to connect each front end and prove it can see the hub.
 
-## What and why
+### What and why
 
 MCP clients that sign in by themselves (Claude Code, Codex CLI, VS Code, and others following the MCP authorization spec) start from a `401`: they read `resource_metadata` from its `WWW-Authenticate` header, fetch that document, find the authorization server in it, and run an OAuth code flow with PKCE against it. Until now `hub-mcp` answered `401` with only `Bearer realm="hub-mcp"`, so every client had to be given a token by hand. Separately, there was no one command to say whether a deployed `hub-mcp` is up, fail-closed and answering tools; each person checked with ad hoc `curl` calls.
 
-## Protected resource metadata
+## Approach
+
+### Protected resource metadata
 
 Only when OIDC is configured (`HUB_MCP_OIDC_ISSUER` and `HUB_MCP_OIDC_AUDIENCE`); with `--allow-insecure-local` and no OIDC the paths do not exist (`404`).
 
@@ -35,7 +43,7 @@ Only when OIDC is configured (`HUB_MCP_OIDC_ISSUER` and `HUB_MCP_OIDC_AUDIENCE`)
 - Every challenge from `BearerAuthMiddleware` (the `401` for no token or a bad one, and the `403` for a missing group) is `Bearer realm="hub-mcp"`, then `error="..."` as before when there is one, then `resource_metadata="<origin>/.well-known/oauth-protected-resource<path>"` whenever the origin is known (always, with `HUB_MCP_PUBLIC_URL` set). When the request's `Host` or `X-Forwarded-Proto` is refused as above, the challenge leaves `resource_metadata` out rather than name a URL built from rejected text; the request is still refused. Bodies are unchanged: `{"error": "unauthorized"}` and `{"error": "forbidden"}`.
 - `--path` may not be under `/.well-known/`.
 
-## The smoke client
+### The smoke client
 
 `python -m hub_mcp.smoke --url URL [--path P] [--token-env NAME] [--ca-bundle PATH] [--expect-oidc | --no-expect-oidc] [--allow-unauth] [--json] [--timeout S]`, in `src/hub_mcp/smoke.py`, standard library only (`urllib.request`, `json`, `ssl`), following no redirect and reading at most 1 MiB per answer.
 
@@ -47,7 +55,7 @@ Only when OIDC is configured (`HUB_MCP_OIDC_ISSUER` and `HUB_MCP_OIDC_AUDIENCE`)
   4. With a token or `--allow-unauth`: `initialize` (server name `hub-mcp`, then `notifications/initialized`), `tools_list` (at least `hub_orient`, `graph_stats`, `graph_query`, `notebook_search`, `notebook_read`, `c1_read`, `github_read`), `hub_orient` (`schema_version` is `hub-orient/v1`, and both the text the server sent and the compact JSON are at most 6,000 bytes, [spec 0017](0017-hub-mcp-orient-tool.md)) and `graph_stats` (either `available: true` with the counts `graph_stats` returns, `entities`, `evidence`, `facts`, `active_facts`, `superseded_facts` and `by_trust`, or `available: false` with a reason). After a failed `initialize` the later session steps fail without being sent.
 - It prints a receipt, a table or with `--json` an object `{target, verdict, steps}`. A step's detail is the client's own words (an HTTP status, a JSON-RPC error code, an exception's class name), never a server's body or the token. Exit `0` when no step failed, `1` when one did, `2` on a usage error (argparse's code).
 
-## Seam and read-only
+### Seam and read-only
 
 - No new dependency: `smoke.py` imports the standard library only, not even `auth.py` (which loads PyJWT and anyio); it keeps its own copies of `LOOPBACK_HOSTS` and `METADATA_PATH`, which a test holds equal to `auth.py`'s. `requirements.txt` and `uv.lock` are unchanged.
 - The smoke client sends only `GET` and the MCP reads above; every tool it calls is read-only, and it never calls spec 0024's loop control tools.

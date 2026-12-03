@@ -1,7 +1,11 @@
 ---
+id: SPEC-0021
+kind: spec
 title: loop-engine slice 3b, an idempotent schema migration, a receipt-to-facts emitter, a read and control API, and hub-mcp's read-only loop tools
 status: proposed
 date: 2026-12-03
+created: 2026-12-03
+updated: 2026-12-03
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -10,9 +14,11 @@ superseded-by:
 
 # Spec 0021: loop-engine slice 3b, migrate, emit facts, a control API, and hub-mcp's loop reads
 
+## Context
+
 [Spec 0020](0020-loop-engine-pg-checkpoints-and-cli-builder.md) put a run's checkpoints in PostgreSQL's schema `loop`, but left the schema to be applied by hand, a finished run's receipt outside the fact graph, and a paused or running run reachable only through the command line on the controller's own machine. Its "Out of scope" named the facts evidence written from a receipt as slice 3b. This slice gives the building blocks a deployment needs, and still deploys nothing: no host changes, no chart, no role or grant on `facts-db`.
 
-## What and why
+### What and why
 
 Four pieces, each usable alone:
 
@@ -23,13 +29,15 @@ Four pieces, each usable alone:
 
 The owner's brief for this slice, on 2026-12-03, asked for these four with no new third-party package (the standard library's `http.server`, `urllib`, `json` and `hashlib`, plus the `pg` extra's psycopg already pinned), hub-mcp reading schema `loop` with its own SQL rather than importing loop-engine ([AGENTS.md](../../AGENTS.md) rule 9), and both services tested against a real PostgreSQL 16.
 
-## 1. The migration
+## Approach
+
+### 1. The migration
 
 `sql/loop_schema.sql` now creates only what is missing: `CREATE SCHEMA IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `CREATE OR REPLACE FUNCTION` and `CREATE OR REPLACE TRIGGER` (PostgreSQL 14 and later). It is one transaction (`BEGIN` ... `COMMIT`) that first takes `pg_advisory_xact_lock(1819242352)` (the bytes of `loop`), so two migrations at once take turns instead of racing on the catalog. Applying it again changes no table, index, function or trigger and drops no row. The tables, columns, checks and triggers are spec 0019's, unchanged.
 
 `loop-engine migrate [--pg-dsn-env [VAR]]` (default `LOOP_ENGINE_PG_DSN`, the `pg` extra) runs the file through psycopg with the same DSN rules as the store: no password in the DSN, no DSN or driver text in any message. It prints `schema loop ready (events, runs, steer_inbox, steps)` and exits 0; a database that refuses (a role that may not create the schema, say) exits 1 naming only the SQLSTATE, and since the file is one transaction nothing is left half-made; a usage error exits 2. The role in the DSN must own schema `loop` or be allowed to create it; the store's own role, which only reads and writes rows, never runs it. `psql -v ON_ERROR_STOP=1 -f sql/loop_schema.sql` stays an equal way.
 
-## 2. Receipts as facts
+### 2. Receipts as facts
 
 `src/loop_engine/facts_emit.py` (standard library only) reads a run from either store and, only when the run is `DELIVERED` or `ABORTED`, its receipt is `loop-engine-receipt/v1`, and the receipt's `receipt_sha256` is both the sha256 of its own canonical JSON and the run row's `receipt_sha256`, writes plain SQL for the fact graph's three tables, as `facts-db`'s `init.sql` in the platform repository defines them (every time column is `TEXT`, `YYYY-MM-DDTHH:MM:SSZ`):
 
@@ -43,7 +51,7 @@ The owner's brief for this slice, on 2026-12-03, asked for these four with no ne
 
 `loop-engine emit-facts RUN_ID (--db FILE | --pg-dsn-env [VAR])` prints that SQL and exits 0; a run that is missing, not finished, or whose receipt does not match its sha256 exits 1 and prints nothing to stdout; a usage error (neither store, both, or a `--db` file that does not exist, which is never created) exits 2. loop-engine writes no fact itself: the loader applies the text as a role allowed to insert into the three tables (`facts-db`'s `facts_loader`), for example `loop-engine emit-facts r1 --pg-dsn-env | psql -v ON_ERROR_STOP=1`.
 
-## 3. The read and control API
+### 3. The read and control API
 
 `src/loop_engine/api.py`, standard library only (`http.server.ThreadingHTTPServer`), started by `loop-engine serve (--db FILE | --pg-dsn-env [VAR]) [--host H] [--port P] [--bearer-token-env VAR]`:
 
@@ -59,7 +67,7 @@ It runs no step and resumes nothing: the steer waits in the run's inbox and the 
 
 **Fail closed.** It listens on `127.0.0.1:8090` by default. A host that is not loopback is refused at start (exit 2) unless `--bearer-token-env VAR` names a variable holding a token of at least 16 characters; with a token, every path but `/healthz` needs `Authorization: Bearer <token>`, compared in constant time, and anything else is `401` with `WWW-Authenticate: Bearer realm="loop-engine"`. The server speaks plain HTTP: off loopback it belongs behind a TLS-terminating proxy. Answers are JSON with fixed error texts; a store error is `503` "the checkpoint store is unavailable", anything unexpected `500` "internal error"; no answer, log line or start-up message holds the token, the DSN, a password, the driver's text or a stack trace. The access log is the request line and status only, never a header.
 
-## 4. hub-mcp's loop tools
+### 4. hub-mcp's loop tools
 
 `services/mcp/src/hub_mcp/loops.py` reads schema `loop` with its own fixed statements; it imports nothing of loop-engine, and the columns of `loop.runs`, `loop.steps` and `loop.events` are the contract. The store is the SQLite checkpoint file in `HUB_MCP_LOOP_DB` (opened `mode=ro`, `query_only`, `trusted_schema` off), or the PostgreSQL database in `HUB_MCP_GRAPH_DSN` through `graph_pg.py`'s read-only connection (`default_transaction_read_only`, a 5-second statement and connect timeout, `BEGIN READ ONLY`, rolled back and closed; `graph_pg.py` is still the only module that imports psycopg). Both set is `loop_store_misconfigured`. Every caller value is a bound parameter, and PostgreSQL sorts text with `COLLATE "C"`, so both stores give the same answer for the same rows.
 

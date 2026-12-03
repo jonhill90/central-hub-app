@@ -16,3 +16,15 @@ The docs are sorted by kind of document, as in the platform repository's D-0012.
 Specs 0001 to 0015 and decisions D-0001 to D-0008 were written when the web app sat at the repository root. Since [D-0009](decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md), the paths they name (`src/`, `tests/`, `catalog/`, `contract/`, `openapi/`, `Dockerfile`, `package.json`) are under `services/web/`.
 
 Screenshots are not kept in the repository; a spec says how a look was checked in its text.
+
+## The doc-standards check
+
+Every document above follows [`doc-standards`](https://github.com/jonhill90/skills/tree/f2c6b8ab9b8f33117630e45eb69e006648c9cf27/skills/doc-standards) from `jonhill90/skills`: a document's kind comes from its path, and it opens with front matter holding `id`, `kind`, `title`, `status`, `created` and `updated` (dates `YYYY-MM-DD`, `created` never changes), then the kind's required `##` sections. IDs here are `PRD`, `ARCH`, `GLOSSARY`, `D-NNNN` for decisions, `SPEC-NNNN` for specs, `RB-<name>` for runbooks, `REF-<name>` for reference pages and `STD-<name>` for standards. Required sections: specs `Context`, `Approach` and `Acceptance criteria` (a list, each item naming its test); decisions `Context and Problem Statement`, `Considered Options` and `Decision Outcome` (of the MADR sections [their README](decisions/README.md) lists); runbooks `Prerequisites`, `Steps`, `If it fails` and `Cleanup`; standards `Rule`, `Rationale` and `How it is checked`; the PRD `Problem`, `Goals`, `Non-goals` and `Success criteria`; the architecture page `Overview`, `Components` and `Data flow`; the glossary `Terms`. A kind's own fields (a decision's `decision-makers`, a runbook's `mode` and `last-tested`) stay beside them.
+
+[`scripts/check_docs.py`](../scripts/check_docs.py), a copy of that skill's checker, checks all of it, and that relative links under `docs/` resolve; CI's `docs` job runs it. From the repository root:
+
+```sh
+python3 scripts/check_docs.py              # expect: "N documents checked, 0 violations", exit 0
+python3 scripts/check_docs.py --write-index   # after adding a decision or changing its status: regenerates decisions/README.md's index
+python3 -m unittest discover -s scripts -p 'test_*.py'   # the checker's own tests
+```

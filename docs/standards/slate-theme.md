@@ -1,8 +1,18 @@
+---
+id: STD-slate-theme
+kind: standard
+title: "Standard: the slate theme"
+status: accepted
+created: 2026-11-20
+updated: 2026-12-03
+---
 # Standard: the slate theme
+
+## Rule
 
 The look of this app. A theme changes only tokens (colour, corner radius, font); layout, spacing and the meaning of status colours never change with it. Dark slate is the default; light slate follows the browser's light setting, and the sun/moon button in the top bar overrides both (saved in the browser, `data-theme` on the page).
 
-## Rules
+### Rules
 
 1. Cool greys on a blue-grey base. The four slate greys `#7a8e96`, `#60757d`, `#4c5a63`, `#3c4a52` anchor the palette (dark `--border` is the last one; light `--muted` is the third). The surfaces `--bg`, `--surface` and `--raised` are darker or lighter steps in the same hue, an agent pick, not values taken from those greys.
 2. Rounded corners through one token: `--radius` is `8px`. Nothing in `services/web/src/styles/` sets a border radius other than through `--radius` (or half of it, for a key cap), except status dots (`50%`) and status chips and the avatar (a pill, `999px`, and a circle).
@@ -11,7 +21,7 @@ The look of this app. A theme changes only tokens (colour, corner radius, font);
 5. The mountain mark sits at the top left, filled from `--logo-light` and `--logo-dark` (two of the four slate greys). No gradient across text, no glow, no neon.
 6. Every pair in the table below reaches 4.5:1 (WCAG 2.2 AA); a test checks it.
 
-## Tokens
+### Tokens
 
 | Token | Dark slate | Light slate | Used for |
 |---|---|---|---|
@@ -30,9 +40,15 @@ The look of this app. A theme changes only tokens (colour, corner radius, font);
 
 Measured contrast on `--surface` (dark): text 13.05, muted 6.79, link 6.27, link hover 7.85. Light: 15.76, 7.12, 5.75, 8.15. On `--raised`: muted 5.92 (dark) and 5.82 (light); link 5.46 and 4.7.
 
-## Where it comes from
+## Rationale
+
+### Where it comes from
 
 The navy surfaces and the green `#6db33a` are the palette of the owner's own earlier app (`services/ui/src/app/globals.css` in `jonhill90/hill90-app`, public), and its mountain mark is already drawn in these four slate greys. This app keeps that app's look (mark, top bar, icon menu, rounded cards, tiles, green primary button) on the slate surfaces. Until 2026-11-21 this standard asked for square corners, no logo and green on links only; the owner said the app did not look like his earlier one, and decision 0006 replaced those rules.
+
+## How it is checked
+
+`services/web/tests/slate.test.ts` checks that the token values equal the table above, that corners are rounded only through `--radius`, where `--accent` and `--accent-fill` may be used, and that no hex colour sits outside `tokens.css`. `services/web/tests/contrast.test.ts` checks the 4.5:1 contrast of rule 6. Both run in CI's `app` job.
 
 ## Exit path
 

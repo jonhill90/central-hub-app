@@ -1,8 +1,11 @@
 ---
 id: D-0004
+kind: adr
 title: Where the app image is stored (open; no registry chosen)
 status: proposed
 date: 2026-11-20
+created: 2026-11-19
+updated: 2026-12-01
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []

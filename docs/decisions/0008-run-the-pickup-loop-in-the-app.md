@@ -1,8 +1,11 @@
 ---
 id: D-0008
+kind: adr
 title: Run the pickup loop in the app
 status: proposed
 date: 2026-11-29
+created: 2026-11-29
+updated: 2026-12-01
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []

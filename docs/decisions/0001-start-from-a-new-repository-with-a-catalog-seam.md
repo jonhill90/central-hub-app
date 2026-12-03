@@ -1,8 +1,11 @@
 ---
 id: D-0001
+kind: adr
 title: Start from a new repository, with the catalog behind one module
 status: proposed
 date: 2026-11-19
+created: 2026-11-19
+updated: 2026-12-01
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []

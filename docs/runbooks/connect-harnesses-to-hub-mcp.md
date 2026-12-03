@@ -1,7 +1,11 @@
 ---
+id: RB-connect-harnesses-to-hub-mcp
+kind: runbook
 title: Connect a harness to hub-mcp
 status: draft
-kind: manual
+created: 2026-12-02
+updated: 2026-12-03
+mode: manual
 trigger: a new agent front end (CLI, editor, desktop or chat client, or an agent harness) should read the hub, or a connected one seems blind
 runner: the owner, on the machine the front end runs on
 outcome: the front end lists hub-mcp's thirteen tools, calls hub_orient first, and passes the FE-READ-PROOF checklist
@@ -25,7 +29,7 @@ Two ways to sign in, for every client:
 
 Never paste a token into a command line, a config file kept in git, or a chat; each config below reads it from `HUB_MCP_TOKEN` at run time.
 
-## Before you start
+## Prerequisites
 
 - The machine is on the tailnet, and the name resolves: `python3 -c "import socket; print(socket.getaddrinfo('mcp.<zone>', 443)[0][4][0])"` prints an address, not an error.
 - The realm has a public client `hub-mcp` with standard flow (PKCE `S256`) on, redirect URIs on loopback (`http://127.0.0.1/*`, `http://localhost/*`) for the CLIs, and, for step 1's token, the OAuth 2.0 device authorization grant on. Its tokens carry `azp` `hub-mcp` and a `groups` claim. How the realm is set up is in the platform repository's runbooks, `jonhill90/central-hub`, not here.
@@ -137,7 +141,7 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
 
 ## If it fails
 
-- Step 1, `healthz` fails with `request failed (URLError)`: the name does not resolve or the tailnet is down; check the first "Before you start" line. With `SSLCertVerificationError`, pass `--ca-bundle`.
+- Step 1, `healthz` fails with `request failed (URLError)`: the name does not resolve or the tailnet is down; check the first "Prerequisites" line. With `SSLCertVerificationError`, pass `--ca-bundle`.
 - Step 1, `oauth_metadata` fails with `HTTP 404`: the server runs without OIDC, or an older `hub-mcp` without spec 0018; the platform's chart pins `source.commit`, which must be a commit with spec 0018. With `HTTP 400`, the server could not tell its public origin from the request: set `HUB_MCP_PUBLIC_URL=https://mcp.<zone>` in the platform's chart values.
 - Step 1, `mcp_refuses_unauth` fails with `HTTP 200`: the server is open. Stop: that must never happen off loopback; tell the owner.
 - A front end signs in but every call is `403`: the account is in no allowed group (`HUB_MCP_ALLOWED_GROUPS`).
@@ -145,6 +149,10 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
 - A front end's browser sign-in ends with "invalid redirect URI": the client's loopback callback is not among the `hub-mcp` client's redirect URIs; that is fixed in the realm, through the platform repository.
 - Calls worked, then all fail with `401`: a header-form token expired; get a new one with step 1's function and restart the front end.
 - FE-READ-PROOF values differ: the front end did not call the tool, or called another server named `hub-mcp`; check its MCP list for duplicates.
+
+## Cleanup
+
+Run `unset HUB_MCP_TOKEN` in the shell of step 1 when you are done. A token pasted into Antigravity's config (step 6) stays in that file until it expires: remove it after use.
 
 ## Afterwards
 

@@ -1,4 +1,14 @@
+---
+id: STD-components
+kind: standard
+title: Component register
+status: accepted
+created: 2026-11-19
+updated: 2026-12-03
+---
 # Component register
+
+## Rule
 
 Every part, its licence and its pin. Licences are the fields in each package's `package.json` as installed (the Python packages': PyPI's metadata); confirm before release.
 
@@ -29,3 +39,13 @@ Next 16.3.0 was replaced by 16.4.5 on 2026-11-20 after `npm audit --omit=dev` re
 The base image's digest was read from the registry on 2026-11-20 by tag, and the tag `22.21.1-alpine` was last pushed 2025-12-18 (Docker Hub tag API), so the digest is well over 14 days old.
 
 Sign-in (spec 0007, decision 0005) adds no part: it uses `node:crypto` from the node runtime already listed.
+
+## Rationale
+
+[AGENTS.md](../../AGENTS.md) rule 6: free and open-source parts only, each listed here, versions pinned and at least 14 days old. Free parts are the PRD's cost pillar, and each part's exit path is how it stays replaceable ([PRD](../PRD.md)).
+
+## How it is checked
+
+- CI's `app` and `image` jobs install the web app from its lock (`npm ci`), and the `app` job runs `npm audit --omit=dev`.
+- CI's `hub-mcp` and `loop-engine` jobs check that each `uv.lock` matches its `pyproject.toml` (whose `exclude-newer` holds the 14-day rule) and that `requirements.txt` is the lock's export.
+- That this register lists every part, with its licence and age, is checked in review; an automatic check is planned ([PRD](../PRD.md), cost optimisation).

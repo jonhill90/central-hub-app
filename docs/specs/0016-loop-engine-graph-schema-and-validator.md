@@ -1,7 +1,11 @@
 ---
+id: SPEC-0016
+kind: spec
 title: loop-engine slice 1, a declarative JSON graph format and a static validate-only pre-flight validator
 status: proposed
 date: 2026-12-02
+created: 2026-12-02
+updated: 2026-12-02
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -10,9 +14,11 @@ superseded-by:
 
 # Spec 0016: loop-engine slice 1, a declarative graph format and a static pre-flight validator
 
+## Context
+
 A new service, `services/loop-engine/`, holds a declarative format for the agents' work loops (build, check, judge, ask, deliver) and a validator that proves a graph well formed before any agent starts. This slice runs nothing: it spends no model tokens, opens no network connection, touches no host and writes nothing but its own output. The runner, checkpoints and judge panels that will execute these graphs are later slices, each with its own spec.
 
-## What and why
+### What and why
 
 Today the agents' review loop is hard-coded in their harness: its bounds are command-line flags and its verdict is read from the last line of a reply. A loop written as data can be read, reviewed and checked like any other file, and a loop that is checked before it starts cannot spin forever, strand a run in a dead end, ship work no one verified, or carry a credential.
 
@@ -23,7 +29,9 @@ On 2026-12-02 the owner chose, for the agents' loop-engine proposal (working mat
 - **O4:** OmniRoute is the model routing layer for the runner's jobs, so graphs name a routing connection and a model alias per node, never a vendor endpoint.
 - **P4:** where the engine's code lives for good stays open. This spec writes no decision record fixing the repository's boundaries; the service follows [D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md)'s layout, whose exit path (its own repository) stays available.
 
-## The graph format
+## Approach
+
+### The graph format
 
 A graph is one JSON file. Its JSON Schema (draft 2020-12) is published at [`services/loop-engine/schemas/graph.schema.json`](../../services/loop-engine/schemas/graph.schema.json) and generated from `src/loop_engine/schema.py`, the one source of truth. Unknown fields are refused everywhere. The fields of each part are listed in [the service's README](../../services/loop-engine/README.md#the-graph-format); the rules are:
 
@@ -33,7 +41,7 @@ A graph is one JSON file. Its JSON Schema (draft 2020-12) is published at [`serv
 - **Loops** are bounded on the edge that goes back: `max_rounds` (1 to 10) is how many times the edge may be taken in one run, and `on_exhausted` names where the run goes instead once it is used up.
 - **Runners** are model-agnostic: a worker or judge names `{"connection": "<name>", "model": "<alias>"}`, and the graph declares each connection with its adapter (`openai-compatible`, `claude-code`, `codex`, `gemini`). The starter graphs use one connection, `omniroute`. No endpoint, address or credential field exists in the format; the runner binds them at run time in a later slice.
 
-## The checks
+### The checks
 
 `loop-engine validate --validate-only FILE...` (or `python -m loop_engine validate`) exits 0 when every file is valid and 1 otherwise, printing each problem with its code, its JSON pointer, and the node and edge it concerns; `--json` prints the same as one JSON document.
 
@@ -52,7 +60,7 @@ V08 always runs, and no diagnostic of any code repeats a value it refused: enum 
 
 **Relation to the proposal's draft codes.** The proposal sketched V01 to V10 for a YAML format with `step`, `panel`, `choice`, `loop`, `map`, `succeed` and `fail` nodes. This slice uses the owner's brief's seven kinds instead, with panels as their own list, and numbers its eight checks as above. Not built here, and left to the slice that needs them: YAML input; typed node inputs and outputs (draft V07); `map` ceilings (draft V08); binding slots to a runner file (draft V09; here a runner names its connection directly, and only "a judge differs from the builder" is checked, in V07); token budgets (draft V10); `choice` guard shadowing (draft V06; a diamond has exactly two outcomes, so it cannot shadow); and the dry run with stub runners.
 
-## Starter graphs
+### Starter graphs
 
 Each one passes with no error, and CI validates all three:
 

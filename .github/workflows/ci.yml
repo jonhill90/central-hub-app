@@ -15,6 +15,10 @@ jobs:
           done
       - name: Relative links in markdown resolve
         run: scripts/check-links.py
+      - name: Docs follow doc-standards (front matter, sections, decisions index; docs/README.md)
+        run: python3 scripts/check_docs.py
+      - name: The doc-standards checker's own tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: hub-mcp's copy of loop-engine's schema is the same file (spec 0021)
         run: tail -n +3 services/mcp/tests/loop_schema.sql | cmp - services/loop-engine/sql/loop_schema.sql
       - name: The web app's runs fixture uses only loop-engine's tables and columns (spec 0022)

@@ -1,7 +1,11 @@
 ---
+id: RB-run-and-test-loop-engine
+kind: runbook
 title: Run and test loop-engine
 status: draft
-kind: manual
+created: 2026-12-02
+updated: 2026-12-03
+mode: manual
 trigger: before opening a pull request that touches services/loop-engine, when CI's loop-engine job fails, or when a dependency needs a new version
 runner: anyone with a checkout, the owner or an agent lane
 outcome: loop-engine's lock is checked, its tests pass (also on a hash-checked install, and with its PostgreSQL 16 tests run, not skipped), and the starter graphs validate and dry-run without any package; or its lock is refreshed with every pin at least 14 days old
@@ -18,7 +22,7 @@ superseded-by:
 
 Every step with more than one command is one block in a subshell with `set -e`: the block stops at the first failed check, removes what it made, and ends with an `ok` line only when every check passed. Paste each block whole.
 
-## Before you start
+## Prerequisites
 
 - `uv --version` prints `0.10.10`; `python3 --version` is 3.11 or later.
 - Every command below runs in `services/loop-engine/`: `cd services/loop-engine`.
@@ -45,7 +49,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 
 2. Run the tests: `LOOP_ENGINE_REQUIRE_PG=1 uv run pytest -rs`.
    why: uv makes a virtual environment from the lock, with the `dev` group's pytest, jsonschema and psycopg, and runs `tests/`: the validator, the runner on scripted executors, the OmniRoute adapter against a loopback mock server, the checkpoint schema, the PostgreSQL store and its run lock on PostgreSQL 16, the CLI builder in real git worktrees, `loop-engine run` with the builder paused, killed and resumed in a new process, `migrate` run twice and `emit-facts` loaded into a copy of `facts-db`'s tables, and the API served on loopback with `POST /runs`.
-   ※ uses the lock checked in step 1, and the PostgreSQL server from "Before you start".
+   ※ uses the lock checked in step 1, and the PostgreSQL server from "Prerequisites".
    expect: every test passes, none skipped (504 on 2026-12-03); `ls -d /tmp/le-pg-* /tmp/le-pg16-*` then finds nothing.
 
 3. Run the tests on a hash-checked install.
@@ -120,6 +124,10 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 - Step 2 fails in `tests/test_migrate_and_facts_emit.py::test_migrate_runs_twice_on_postgres_16_and_keeps_every_row`: a statement of `sql/loop_schema.sql` is not safe to run again; give it `IF NOT EXISTS` or `OR REPLACE`.
 - CI's `docs` job fails on "hub-mcp's copy of loop-engine's schema": `sql/loop_schema.sql` changed; copy it to `services/mcp/tests/loop_schema.sql` below that file's two-line header.
 - Step 4 exits 1: a graph broke a check; the line names the code (V01 to V08), the JSON pointer and the node or edge. The codes are in [spec 0016](../specs/0016-loop-engine-graph-schema-and-validator.md#the-checks).
+
+## Cleanup
+
+The tests stop and remove their own throwaway PostgreSQL clusters, and each step's temporary folder is removed by its `trap ... EXIT`, which runs when the step fails too. A cluster left by a crashed run is removed as in [If it fails](#if-it-fails).
 
 ## Afterwards
 

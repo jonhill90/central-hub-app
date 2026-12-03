@@ -33,7 +33,7 @@ The server is the superuser key=value DSN in `E2E_PG_DSN` (CI's `postgres:16.10-
 
 - creates the roles `e2e_loop_engine` (loop-engine's own: `CREATE` on the database, for schema `loop`), `facts_loader` (`SELECT` and `INSERT` on the three tables) and `facts_reader` (`SELECT` on the three tables, and after `migrate` `USAGE` on schema `loop` and `SELECT` on `loop.runs`, `loop.steps` and `loop.events`, never `loop.steer_inbox`; every session read-only), as hub-mcp's README describes the reader;
 - applies `facts-db`'s three tables from `services/loop-engine/tests/facts_db_tables.sql`, the copy of the platform's `init.sql`;
-- signs every role in with a random password from a libpq password file, so no DSN holds one, as both services require.
+- signs every role in with a random password from a libpq password file, so no DSN a service is given holds one, as both services require. Only `E2E_PG_DSN`, the superuser's, may hold a password: CI's is the fixed test value of that job's loopback server, as `TEST_PG_DSN` is in the other jobs.
 
 Each process gets only the variables it needs. The script drops the database and the roles at the end, pass or fail.
 
@@ -64,8 +64,8 @@ Each line is one `ok N <name>` line of `scripts/e2e_loop_mcp_facts.py`, which ex
 3. **loop_graphs**: hub-mcp's `loop_graphs` returns the five files of `services/loop-engine/graphs/` from live `GET /graphs`, each valid.
 4. **dry run**: `loop_start(graph="pr-review-loop.json", dry_run=True)` answers `202`; `loop_run_detail`, read from PostgreSQL as `facts_reader`, reaches `DELIVERED` with a receipt that matches its sha256; `loop_runs(status="DELIVERED")` lists it.
 5. **pause and resume**: the high-risk audit run is `PAUSED_ASK` at `signoff` with an `ask` event and no `answer`; `loop_resume` before an answer is refused `conflict`; `loop_steer(run_id, "proceed with audit")`, `loop_approve(run_id, "YES")` and `loop_resume(run_id)` succeed; the run reaches `DELIVERED` with an `answer` event; `facts_reader` cannot read `loop.steer_inbox`.
-6. **facts**: `loop-engine emit-facts` for both runs, each loaded twice through `psql -v ON_ERROR_STOP=1` as `facts_loader`, gives 12 `measured_live` facts on 2 entities (the second load adds nothing); `graph_query(subject="loop_run:<id>", min_trust="measured_live")` returns the run's `status` `DELIVERED`, `final_node` and `steps_count`, each with evidence whose `content_sha256` is the run's `receipt_sha256`; `valid_at` at the fact's `valid_from` finds it and `recorded_at` a day earlier does not; `graph_stats` counts them.
-7. **mcp over http**: over hub-mcp's own streamable HTTP, `initialize`, `tools/list` (all 14 tools), `loop_graphs` (five), `loop_run_detail` (`DELIVERED`) and `graph_stats` (the same count).
+6. **facts**: `loop-engine emit-facts` for both runs, each loaded twice through `psql -v ON_ERROR_STOP=1` as `facts_loader`, gives exactly as many `measured_live` facts as the emitted SQL inserts (12 today) on 2 entities, so the second load added nothing; `graph_query(subject="loop_run:<id>", min_trust="measured_live")` returns the run's `status` `DELIVERED`, `final_node` and `steps_count`, each with evidence whose `content_sha256` is the run's `receipt_sha256`; `valid_at` at the fact's `valid_from` finds it and `recorded_at` a day earlier does not; `graph_stats` counts them.
+7. **mcp over http**: over hub-mcp's own streamable HTTP, `initialize`, `tools/list` (exactly hub-mcp's 14 tools), `loop_graphs` (five), `loop_run_detail` (`DELIVERED`) and `graph_stats` (the same count).
 8. **teardown**: `serve` and hub-mcp's HTTP server are stopped and their ports closed; the database and roles are dropped, and a cluster the script made is stopped and removed.
 9. Every doc passes `python3 scripts/check_docs.py` and `scripts/check-links.py` in CI's `docs` job.
 

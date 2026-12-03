@@ -97,9 +97,10 @@ def _pg_tool(name: str) -> str:
 
 @contextlib.contextmanager
 def pg_server():
-    """The superuser's conninfo dict: E2E_PG_DSN's, or a throwaway cluster's, stopped and removed afterwards."""
+    """(the superuser's conninfo dict, the cluster's folder or None): E2E_PG_DSN's server, or a throwaway cluster,
+    stopped and removed afterwards."""
     if os.environ.get(DSN_ENV, "").strip():
-        yield conninfo_to_dict(os.environ[DSN_ENV])
+        yield conninfo_to_dict(os.environ[DSN_ENV]), None
         return
     initdb, pg_ctl = _pg_tool("initdb"), _pg_tool("pg_ctl")
     base = Path(tempfile.mkdtemp(prefix="e2e-pg-", dir="/tmp"))  # short: a socket path has a length limit
@@ -113,7 +114,7 @@ def pg_server():
         subprocess.run([pg_ctl, "-D", str(base / "data"), "-l", str(base / "log"), "-w", "-o",
                         f"-k {base} -c listen_addresses=''", "start"], check=True, capture_output=True, env=env)
         try:
-            yield {"host": str(base), "port": "5432", "user": "postgres", "password": password}
+            yield {"host": str(base), "port": "5432", "user": "postgres", "password": password}, base
         finally:
             subprocess.run([pg_ctl, "-D", str(base / "data"), "-m", "immediate", "stop"], capture_output=True, env=env)
     finally:
@@ -178,6 +179,13 @@ class Database:
             con.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(self.name)))
             for role in ROLES:
                 con.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+
+    def gone(self) -> bool:
+        """Whether the database and the three roles are dropped."""
+        with self.connect_admin() as con:
+            dbs = con.execute("SELECT count(*) FROM pg_database WHERE datname = %s", (self.name,)).fetchone()[0]
+            roles = con.execute("SELECT count(*) FROM pg_roles WHERE rolname = ANY(%s)", (list(ROLES),)).fetchone()[0]
+        return dbs == 0 and roles == 0
 
 
 # --- loop-engine, as processes ---------------------------------------------------------------------------------------
@@ -438,15 +446,18 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         # 6. emit-facts into facts-db as facts_loader, twice, then read back through graph_query and graph_stats.
         before = server.graph_stats()
         expect(before.get("available") is True and before["facts"] == 0, f"graph_stats before: {before}")
+        emitted = 0
         for run_id in (pr_run, audit_run):
             text = le.run("emit-facts", run_id, "--pg-dsn-env", "LOOP_ENGINE_PG_DSN")
+            emitted += text.count("\nINSERT INTO public.facts ")
             load_facts(db, text, work)
             load_facts(db, text, work)  # append-only: the second load adds nothing
         stats = server.graph_stats()
         found = server.graph_query(subject=f"loop_run:{pr_run}", min_trust="measured_live", limit=50)
         expect(found.get("available") is True and found["count"] >= 5, f"graph_query found {found.get('count')}")
-        expect(stats["facts"] == stats["by_trust"]["measured_live"] == stats["active_facts"] > found["count"]
-               and stats["entities"] == stats["evidence"] == 2, f"graph_stats after: {stats}")
+        expect(stats["facts"] == stats["by_trust"]["measured_live"] == stats["active_facts"] == emitted
+               and emitted > found["count"] and stats["entities"] == stats["evidence"] == 2,
+               f"graph_stats after: {stats}, {emitted} facts emitted")
         values = {f["predicate"]: f["object_value"] for f in found["facts"]}
         expect(values.get("status") == "DELIVERED" and values.get("final_node") == pr["run"]["final_node"]
                and values.get("steps_count") == str(pr["receipt"]["steps"]), f"the run's facts are {values}")
@@ -471,23 +482,23 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         with hub_mcp_http(env) as (mcp_url, mcp_proc):
             client = smoke.Client(mcp_url, None, None)
             smoke.check_initialize(client, "/mcp")
-            smoke.check_tools_list(client, "/mcp")
+            listed_tools = client.rpc("/mcp", "tools/list", {}, 2).get("tools") or []
+            names = {t.get("name") for t in listed_tools if isinstance(t, dict)}
             g = mcp_tool(client, 10, "loop_graphs", {})
             d = mcp_tool(client, 11, "loop_run_detail", {"run_id": audit_run})
             s = mcp_tool(client, 12, "graph_stats", {})
+        expect(names == smoke.EXPECTED_TOOLS, f"tools/list over MCP: {sorted(names)}")
         expect(g.get("ok") is True and len(g["result"]["graphs"]) == 5, "loop_graphs over MCP")
         expect(d.get("run", {}).get("status") == "DELIVERED", "loop_run_detail over MCP")
         expect(s.get("facts") == stats["facts"], "graph_stats over MCP")
         n += 1
-        ok(str(n), "mcp over http", "initialize, tools/list, loop_graphs (5), loop_run_detail (DELIVERED), "
+        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (5), loop_run_detail (DELIVERED), "
            f"graph_stats ({s['facts']} facts) through hub-mcp's streamable HTTP")
 
-    # 8. Teardown: serve and hub-mcp's HTTP server are stopped and their ports closed.
+    # 8, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the rest).
     expect(proc.returncode is not None and not port_open(url), "serve is still listening")
     expect(mcp_proc.returncode is not None and not port_open(mcp_url), "hub-mcp is still listening")
-    n += 1
-    ok(str(n), "teardown", "serve and hub-mcp's HTTP server stopped, both ports closed")
-    return n
+    return n + 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -499,13 +510,18 @@ def main(argv: list[str] | None = None) -> int:
         print("e2e: psql is not on PATH (the loader's client)", file=sys.stderr)
         return 2
     try:
-        with tempfile.TemporaryDirectory(prefix="e2e-work-") as tmp, pg_server() as admin:
+        with tempfile.TemporaryDirectory(prefix="e2e-work-") as tmp, pg_server() as (admin, cluster):
             work = Path(tmp)
             db = Database(admin, work)
             try:
                 n = checks(LoopEngine(args.loop_engine_python, db, secrets.token_urlsafe(32)), db, work)
             finally:
                 db.drop()
+            expect(db.gone(), "the database or a role is still there")
+        # 8, second half: what was made is gone, and a cluster made here is stopped and removed.
+        expect(cluster is None or not cluster.exists(), "the throwaway cluster's folder is still there")
+        ok(str(n), "teardown", "serve and hub-mcp's HTTP server stopped, both ports closed; the database and roles "
+           "dropped" + ("; the cluster stopped and removed" if cluster else ""))
     except (Failed, smoke.CheckFailed) as exc:
         print(f"e2e: FAILED: {exc}", file=sys.stderr)
         return 1

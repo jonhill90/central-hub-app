@@ -22,7 +22,8 @@ from urllib.parse import urlparse
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 METADATA_PATH = "/.well-known/oauth-protected-resource"
 EXPECTED_TOOLS = frozenset(
-    {"hub_orient", "graph_stats", "graph_query", "notebook_search", "notebook_read", "c1_read", "github_read"}
+    {"hub_orient", "graph_stats", "graph_query", "notebook_search", "notebook_read", "c1_read", "github_read",
+     "loop_runs", "loop_run_detail"}
 )
 ORIENT_SCHEMA = "hub-orient/v1"
 ORIENT_BUDGET_BYTES = 6000

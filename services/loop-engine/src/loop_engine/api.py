@@ -1,0 +1,319 @@
+"""loop-engine's read and control API over HTTP (spec 0021). Standard library only (`http.server`).
+
+    GET  /healthz                 200 {"status": "ok"}; never needs a token
+    GET  /runs?limit=N&status=S   the newest runs (limit 1 to 50, default 20)
+    GET  /runs/<run id>           one run: status, steps, events, frontier, pending ask and receipt
+    POST /runs/<run id>/steer     {"message": "..."}: a note for the run's next worker (enqueue_steer)
+    POST /runs/<run id>/answer    {"answer": "YES" | "NO"}: the person's answer to a PAUSED_ASK run (answer_ask)
+
+It runs no step and resumes nothing: a steer waits in the run's inbox and an answer in its events until a
+controller resumes the run (`loop-engine run --resume`). Every request opens its own store from `store_factory`
+and closes it, so SQLite's one-thread connections and PostgreSQL's sessions are never shared between threads.
+
+Loopback by default. With `token` set, every path but /healthz needs `Authorization: Bearer <token>`, compared in
+constant time; `check_bind` refuses a host other than loopback without a token. No answer, log line or error holds
+the token, the DSN, a password, the driver's text or a stack trace: an unexpected failure is a fixed sentence.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hmac
+import ipaddress
+import json
+import sys
+import urllib.parse
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Callable
+
+from .checkpoint import (
+    FINAL_STATUSES,
+    LIST_MAX,
+    MAX_STEER,
+    RUN_ID,
+    RUN_STATUSES,
+    CheckpointError,
+    CheckpointStore,
+    RunLockedError,
+)
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8090
+MAX_BODY = 16 * 1024
+DETAIL_MAX = 200
+MIN_TOKEN = 16
+STORE_UNAVAILABLE = "the checkpoint store is unavailable"
+_PHRASES = frozenset(s.value for s in HTTPStatus)
+INTERNAL = "internal error"
+
+
+class StartupError(Exception):
+    """A setting the server refuses to start with; its text names no value."""
+
+
+def is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def check_bind(host: str, token: str | None) -> None:
+    """Fail closed: a host other than loopback needs a token, and a token is long enough to guess at no rate."""
+    if token is not None and len(token) < MIN_TOKEN:
+        raise StartupError(f"the bearer token must be at least {MIN_TOKEN} characters")
+    if not is_loopback(host) and not token:
+        raise StartupError("a host other than loopback needs --bearer-token-env; refusing to start")
+
+
+class _Refused(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+def _int(value: str, name: str, low: int, high: int) -> int:
+    if not value.isdigit() or not low <= int(value) <= high:
+        raise _Refused(400, f"{name} is an integer from {low} to {high}")
+    return int(value)
+
+
+def run_detail(store: CheckpointStore, run_id: str) -> dict | None:
+    """What GET /runs/<id> answers: the run (without its inputs), its last DETAIL_MAX steps (without their output)
+    and events, its frontier, its waiting question and its receipt."""
+    summary = store.run_summary(run_id)
+    if summary is None:
+        return None
+    run = store.get_run(run_id)
+    frontier = store.load_frontier(run_id)
+    steps = store.steps(run_id)
+    events = store.events(run_id)
+    ask = store.pending_ask(run_id)
+    return {
+        "run": {**summary, "graph_sha256": run.graph_sha256},  # type: ignore[union-attr]
+        "frontier": {
+            "settled_steps": len(frontier.completed),
+            "next_step_index": frontier.next_step_index,
+            "next_node": frontier.next_node,
+        },
+        "pending_ask": None
+        if ask is None
+        else {"node_id": ask["node_id"], "step_index": ask["step_index"], "question": ask["body"].get("question")},
+        "steps_total": len(steps),
+        "steps": [
+            {
+                "seq": s.seq,
+                "step_index": s.step_index,
+                "node_id": s.node_id,
+                "round": s.round_num,
+                "status": s.status,
+                "verdict": s.verdict,
+                "settled": s.settled,
+                "reviewed_diff_sha256": s.reviewed_diff_sha256,
+                "receipt_sha256": s.receipt_sha256,
+                "tokens_in": s.tokens_in,
+                "tokens_out": s.tokens_out,
+                "next_node": s.next_node,
+            }
+            for s in steps[-DETAIL_MAX:]
+        ],
+        "events_total": len(events),
+        "events": [dict(e) for e in events[-DETAIL_MAX:]],
+        "receipt": run.receipt,  # type: ignore[union-attr]
+    }
+
+
+def make_handler(store_factory: Callable[[], CheckpointStore], token: str | None, quiet: bool = False) -> type:
+    expected = None if token is None else f"Bearer {token}".encode("utf-8")
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "loop-engine"
+        sys_version = ""
+        protocol_version = "HTTP/1.1"
+
+        # --- plumbing ----------------------------------------------------------------------------------------------
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the base class's name
+            # The request line and status only (never a header, so never the token); the path is the client's own.
+            if not quiet:
+                sys.stderr.write("loop-engine serve: %s %s\n" % (self.address_string(), format % args))
+
+        def _send(self, status: int, body: dict, extra: dict | None = None) -> None:
+            data = (json.dumps(body, sort_keys=True, default=str) + "\n").encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for key, value in (extra or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+            # http.server's own refusals (a malformed request line, an unknown method) as JSON with fixed text.
+            self.close_connection = True
+            self._send(code, {"error": HTTPStatus(code).phrase.lower() if code in _PHRASES else INTERNAL})
+
+        def _authorized(self) -> bool:
+            if expected is None:
+                return True
+            given = self.headers.get("Authorization", "").encode("utf-8", errors="replace")
+            return hmac.compare_digest(given, expected)
+
+        def _body(self) -> dict:
+            if self.headers.get_content_type() != "application/json":
+                raise _Refused(415, "the body must be application/json")
+            length = self.headers.get("Content-Length", "")
+            if not length.isdigit():
+                raise _Refused(411, "Content-Length is required")
+            if int(length) > MAX_BODY:
+                raise _Refused(413, f"the body is at most {MAX_BODY} bytes")
+            raw = self.rfile.read(int(length))
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                raise _Refused(400, "the body is not JSON") from None
+            if not isinstance(body, dict):
+                raise _Refused(400, "the body must be a JSON object")
+            return body
+
+        def _dispatch(self, method: str) -> None:
+            url = urllib.parse.urlsplit(self.path)
+            parts = url.path.split("/")[1:]
+            if method == "GET" and url.path == "/healthz":
+                return self._send(200, {"status": "ok"})
+            if not self._authorized():
+                # Any body stays unread, so the connection closes after the answer.
+                self.close_connection = True
+                return self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": 'Bearer realm="loop-engine"'})
+            if parts[:1] != ["runs"] or len(parts) > 3 or (len(parts) >= 2 and not parts[1]):
+                raise _Refused(404, "not found")
+            if len(parts) >= 2 and not RUN_ID.match(urllib.parse.unquote(parts[1])):
+                raise _Refused(400, "a run id is 1 to 128 letters, digits, '.', '_' or '-'")
+            run_id = urllib.parse.unquote(parts[1]) if len(parts) >= 2 else None
+            action = parts[2] if len(parts) == 3 else None
+            if method == "GET" and run_id is None:
+                return self._list(urllib.parse.parse_qs(url.query, keep_blank_values=True))
+            if method == "GET" and action is None:
+                return self._detail(run_id)  # type: ignore[arg-type]
+            if method == "POST" and action == "steer":
+                return self._steer(run_id, self._body())  # type: ignore[arg-type]
+            if method == "POST" and action == "answer":
+                return self._answer(run_id, self._body())  # type: ignore[arg-type]
+            if action not in (None, "steer", "answer"):
+                raise _Refused(404, "not found")
+            raise _Refused(405, "method not allowed")
+
+        def _handle(self, method: str) -> None:
+            try:
+                self._dispatch(method)
+            except _Refused as exc:
+                self._send(exc.status, {"error": exc.message})
+            except RunLockedError:
+                self._send(409, {"error": "a controller holds the run now; answer again once it stops"})
+            except CheckpointError:
+                # The store's own text is DSN-free, but a fixed sentence keeps the server's state out of answers.
+                self._send(503, {"error": STORE_UNAVAILABLE})
+            except Exception:  # noqa: BLE001 - never a stack trace to the client
+                self.close_connection = True
+                self._send(500, {"error": INTERNAL})
+
+        def do_GET(self) -> None:  # noqa: N802 - http.server's names
+            self._handle("GET")
+
+        def do_POST(self) -> None:  # noqa: N802
+            self._handle("POST")
+
+        def do_PUT(self) -> None:  # noqa: N802
+            self._handle("PUT")
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            self._handle("DELETE")
+
+        def do_PATCH(self) -> None:  # noqa: N802
+            self._handle("PATCH")
+
+        # --- the routes ----------------------------------------------------------------------------------------------
+
+        def _list(self, query: dict) -> None:
+            unknown = set(query) - {"limit", "status"}
+            if unknown or any(len(v) != 1 for v in query.values()):
+                raise _Refused(400, "the query takes limit and status, once each")
+            limit = _int(query["limit"][0], "limit", 1, LIST_MAX) if "limit" in query else 20
+            status = query.get("status", [None])[0]
+            if status is not None and status not in RUN_STATUSES:
+                raise _Refused(400, f"status is one of {', '.join(RUN_STATUSES)}")
+            with contextlib.closing(store_factory()) as store:
+                runs = store.list_runs(limit, status)
+            self._send(200, {"limit": limit, "status": status, "count": len(runs), "runs": runs})
+
+        def _detail(self, run_id: str) -> None:
+            with contextlib.closing(store_factory()) as store:
+                detail = run_detail(store, run_id)
+            if detail is None:
+                raise _Refused(404, "no such run")
+            self._send(200, detail)
+
+        def _steer(self, run_id: str, body: dict) -> None:
+            message = body.get("message")
+            if set(body) != {"message"} or not isinstance(message, str):
+                raise _Refused(400, 'the body is {"message": "..."} and nothing else')
+            if not 1 <= len(message) <= MAX_STEER or "\x00" in message:
+                raise _Refused(400, f"a steer message is 1 to {MAX_STEER} characters with no NUL")
+            with contextlib.closing(store_factory()) as store:
+                summary = store.run_summary(run_id)
+                if summary is None:
+                    raise _Refused(404, "no such run")
+                if summary["status"] in FINAL_STATUSES:
+                    raise _Refused(409, f"the run is {summary['status']}, which is final; nothing to steer")
+                steer_id = store.enqueue_steer(run_id, message)
+            self._send(202, {"run_id": run_id, "steer_id": steer_id, "queued": True})
+
+        def _answer(self, run_id: str, body: dict) -> None:
+            answer = body.get("answer")
+            if set(body) != {"answer"} or answer not in ("YES", "NO"):
+                raise _Refused(400, 'the body is {"answer": "YES"} or {"answer": "NO"} and nothing else')
+            with contextlib.closing(store_factory()) as store:
+                summary = store.run_summary(run_id)
+                if summary is None:
+                    raise _Refused(404, "no such run")
+                if summary["status"] != "PAUSED_ASK" or store.pending_ask(run_id) is None:
+                    raise _Refused(409, f"the run is {summary['status']} with no question waiting for an answer")
+                # A paused run has no controller; holding its lock while answering keeps a resume from racing us.
+                store.lock_run(run_id)
+                try:
+                    if store.pending_ask(run_id) is None:
+                        raise _Refused(409, "the question was answered meanwhile")
+                    store.answer_ask(run_id, answer)
+                finally:
+                    store.unlock_run(run_id)
+            self._send(202, {"run_id": run_id, "answer": answer, "recorded": True})
+
+    return Handler
+
+
+def make_server(
+    store_factory: Callable[[], CheckpointStore],
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    token: str | None = None,
+    quiet: bool = False,
+) -> ThreadingHTTPServer:
+    """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
+    check_bind(host, token)
+    server_class = ThreadingHTTPServer
+    if ":" in host:
+        import socket
+
+        class _V6(ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+
+        server_class = _V6
+    server = server_class((host, port), make_handler(store_factory, token, quiet))
+    server.daemon_threads = True
+    return server

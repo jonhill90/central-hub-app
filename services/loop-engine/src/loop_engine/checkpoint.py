@@ -27,6 +27,8 @@ EVENT_KINDS = ("created", "resumed", "ask", "answer", "steer", "finished")
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_STEER = 4000
+LIST_MAX = 50
+SUMMARY_COLUMNS = ("run_id", "graph_id", "status", "final_node", "receipt_sha256", "created_at", "updated_at")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -108,6 +110,32 @@ def canonical_json(value: Any) -> str:
 
 def _utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")
+
+
+def iso_utc(value: Any) -> str | None:
+    """A stored time (SQLite's ISO 8601 text or PostgreSQL's timestamptz) as UTC ISO 8601 with microseconds, the
+    form `_utc_now` writes; None for a value that is not a time with an offset."""
+    if isinstance(value, str):
+        try:
+            value = datetime.datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime.datetime) or value.tzinfo is None:
+        return None
+    return value.astimezone(datetime.timezone.utc).isoformat(timespec="microseconds")
+
+
+def _summary(row: Any) -> dict:
+    out = {c: row[c] for c in SUMMARY_COLUMNS}
+    out["created_at"], out["updated_at"] = iso_utc(out["created_at"]), iso_utc(out["updated_at"])
+    return out
+
+
+def check_list(limit: Any, status: Any) -> None:
+    if type(limit) is not int or not 1 <= limit <= LIST_MAX:
+        raise CheckpointError(f"limit is an integer from 1 to {LIST_MAX}")
+    if status is not None and status not in RUN_STATUSES:
+        raise CheckpointError(f"status must be one of {', '.join(RUN_STATUSES)}")
 
 
 class CheckpointError(Exception):
@@ -231,6 +259,23 @@ class CheckpointStore:
             receipt=json.loads(row["receipt"]) if row["receipt"] else None,
             receipt_sha256=row["receipt_sha256"],
         )
+
+    def run_summary(self, run_id: str) -> dict | None:
+        """The run's status and times (`SUMMARY_COLUMNS`, times as UTC ISO 8601), or None (spec 0021)."""
+        row = self._db.execute(
+            f"SELECT {', '.join(SUMMARY_COLUMNS)} FROM runs WHERE run_id = ?", (run_id,)
+        ).fetchone()
+        return None if row is None else _summary(row)
+
+    def list_runs(self, limit: int = 20, status: str | None = None) -> list[dict]:
+        """Up to `limit` (1 to LIST_MAX) runs, last changed first, then by run id; only `status` when given."""
+        check_list(limit, status)
+        rows = self._db.execute(
+            f"SELECT {', '.join(SUMMARY_COLUMNS)} FROM runs WHERE (? IS NULL OR status = ?) "
+            "ORDER BY updated_at DESC, run_id LIMIT ?",
+            (status, status, limit),
+        ).fetchall()
+        return [_summary(r) for r in rows]
 
     def set_run_status(
         self,

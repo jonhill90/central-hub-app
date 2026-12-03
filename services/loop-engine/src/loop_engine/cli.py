@@ -6,6 +6,9 @@
                                     [--run-id ID | --resume ID [--answer YES|NO] [--steer TEXT]]
                                     [--input KEY=VALUE]... [--changed-file PATH]... [--checks FILE] [--repo DIR]
                                     [--base REV] [--json]
+    python -m loop_engine migrate [--pg-dsn-env [VAR]]
+    python -m loop_engine emit-facts RUN_ID (--db FILE | --pg-dsn-env [VAR])
+    python -m loop_engine serve (--db FILE | --pg-dsn-env [VAR]) [--host HOST] [--port PORT] [--bearer-token-env VAR]
 
 `validate` exits 0 when every file is a valid graph, 1 when any is not (each problem printed with its code and
 location), and 2 for a usage error. `run` validates first and runs nothing when the graph is invalid (exit 1); then it
@@ -14,6 +17,12 @@ controller holds the run (spec 0020), and 2 for a usage or configuration error (
 
 Checkpoints go to a SQLite file (`--db`) or, with `--pg-dsn-env`, to PostgreSQL's schema `loop` through the libpq
 connection string in the environment variable named (default LOOP_ENGINE_PG_DSN), which needs the `pg` extra.
+
+Spec 0021: `migrate` applies sql/loop_schema.sql, safe to run again (exit 0, or 1 when the database refuses);
+`emit-facts` prints a DELIVERED or ABORTED run's receipt as append-only SQL for the fact graph (exit 0, 1 when the
+run is missing, not finished or its receipt does not match its sha256); `serve` runs the read and control API on
+loopback (exit 2 when it refuses to start, for example on another host without a bearer token). Each exits 2 for a
+usage error.
 """
 
 from __future__ import annotations
@@ -23,6 +32,7 @@ import json
 import os
 import re
 import sys
+from typing import Callable
 
 from .checkpoint import CheckpointError, CheckpointStore, RunLockedError
 from .providers import (
@@ -116,24 +126,113 @@ def _bindings(args: argparse.Namespace) -> tuple[Executors, object]:
     return executors, GitDiffArtifact(args.repo, args.base)
 
 
-def _store(args: argparse.Namespace) -> CheckpointStore:
-    """The SQLite file of --db, or PostgreSQL through the DSN in the variable --pg-dsn-env names (spec 0020)."""
-    if not args.pg_dsn_env:
-        return CheckpointStore(args.db or ":memory:")
-    if not ENV_NAME.match(args.pg_dsn_env):
+def _pg_dsn(env_name: str) -> str:
+    """The checked DSN in the variable `env_name`, for --pg-dsn-env; a _Usage error never names its value."""
+    if not ENV_NAME.match(env_name):
         raise _Usage("--pg-dsn-env takes the name of an environment variable, not a connection string")
     try:
-        from .pg_checkpoint import PgCheckpointStore, check_dsn
+        from .pg_checkpoint import check_dsn
     except ImportError:
         raise _Usage("--pg-dsn-env needs the pg extra (psycopg): install loop-engine[pg]") from None
-    dsn = os.environ.get(args.pg_dsn_env, "")
+    dsn = os.environ.get(env_name, "")
     if not dsn:
-        raise _Usage(f"{args.pg_dsn_env} is not set")
+        raise _Usage(f"{env_name} is not set")
     try:
-        check_dsn(dsn, args.pg_dsn_env)
+        check_dsn(dsn, env_name)
     except CheckpointError as exc:
         raise _Usage(str(exc)) from None
-    return PgCheckpointStore(dsn, env_name=args.pg_dsn_env)
+    return dsn
+
+
+def _store_factory(args: argparse.Namespace) -> Callable[[], CheckpointStore]:
+    """Opens the store of --db or --pg-dsn-env (spec 0020), once per call; checks the settings first."""
+    if not args.pg_dsn_env:
+        path = args.db or ":memory:"
+        return lambda: CheckpointStore(path)
+    dsn = _pg_dsn(args.pg_dsn_env)
+    from .pg_checkpoint import PgCheckpointStore
+
+    return lambda: PgCheckpointStore(dsn, env_name=args.pg_dsn_env)
+
+
+def _store(args: argparse.Namespace) -> CheckpointStore:
+    """The SQLite file of --db, or PostgreSQL through the DSN in the variable --pg-dsn-env names (spec 0020)."""
+    return _store_factory(args)()
+
+
+def _existing_store(args: argparse.Namespace, command: str) -> Callable[[], CheckpointStore]:
+    """For emit-facts and serve: exactly one of --db (a file that exists, never created here) and --pg-dsn-env."""
+    if bool(args.db) == bool(args.pg_dsn_env):
+        raise _Usage(f"{command} needs --db FILE or --pg-dsn-env [VAR], one of them")
+    if args.db and not os.path.isfile(args.db):
+        raise _Usage("--db names no checkpoint file")
+    return _store_factory(args)
+
+
+def _migrate(args: argparse.Namespace) -> int:
+    try:
+        dsn = _pg_dsn(args.pg_dsn_env)
+        from .pg_checkpoint import migrate
+
+        tables = migrate(dsn, args.pg_dsn_env)
+    except _Usage as exc:
+        print(f"loop-engine migrate: {exc}", file=sys.stderr)
+        return 2
+    except CheckpointError as exc:
+        print(f"loop-engine migrate: {exc}", file=sys.stderr)
+        return 1
+    print(f"loop-engine migrate: schema loop ready ({', '.join(tables)})")
+    return 0
+
+
+def _emit_facts(args: argparse.Namespace) -> int:
+    from .facts_emit import facts_sql
+
+    try:
+        factory = _existing_store(args, "emit-facts")
+        with factory() as store:
+            text = facts_sql(store, args.run_id)
+    except _Usage as exc:
+        print(f"loop-engine emit-facts: {exc}", file=sys.stderr)
+        return 2
+    except CheckpointError as exc:
+        print(f"loop-engine emit-facts: {exc}", file=sys.stderr)
+        return 1
+    sys.stdout.write(text)
+    return 0
+
+
+def _serve(args: argparse.Namespace) -> int:
+    from .api import StartupError, check_bind, make_server
+
+    try:
+        token = None
+        if args.bearer_token_env is not None:
+            if not ENV_NAME.match(args.bearer_token_env):
+                raise _Usage("--bearer-token-env takes the name of an environment variable, not a token")
+            token = os.environ.get(args.bearer_token_env, "")
+            if not token:
+                raise _Usage(f"{args.bearer_token_env} is not set; refusing to start")
+        check_bind(args.host, token)  # before the store is opened: a refused host reaches nothing
+        factory = _existing_store(args, "serve")
+        factory().close()  # reach the store once now, so a bad setting stops the start, not the first request
+        server = make_server(factory, args.host, args.port, token)
+    except (_Usage, StartupError, CheckpointError) as exc:
+        print(f"loop-engine serve: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"loop-engine serve: cannot listen on {args.host}:{args.port} ({exc.strerror})", file=sys.stderr)
+        return 2
+    host, port = server.server_address[:2]
+    auth = "bearer token required" if token else "no token: loopback only"
+    print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
 
 
 def _where(args: argparse.Namespace) -> str:
@@ -243,6 +342,33 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--repo", default=".", help="the checkout scripts run in and the diff is read from")
     run.add_argument("--base", help="the git revision the change is reviewed against (git diff BASE..HEAD)")
     run.add_argument("--json", action="store_true", help="print the receipt as JSON")
+
+    def pg_option(command: argparse.ArgumentParser, default: str | None = None) -> None:
+        command.add_argument(
+            "--pg-dsn-env",
+            nargs="?",
+            const=PG_DSN_ENV,
+            default=default,
+            metavar="VAR",
+            help=f"PostgreSQL's schema loop, the DSN read from VAR (default {PG_DSN_ENV}); needs the pg extra",
+        )
+
+    migrate = commands.add_parser("migrate", help="apply sql/loop_schema.sql to PostgreSQL; safe to run again")
+    pg_option(migrate, default=PG_DSN_ENV)
+    emit = commands.add_parser("emit-facts", help="print a finished run's receipt as SQL for the fact graph")
+    emit.add_argument("run_id", metavar="RUN_ID", help="a DELIVERED or ABORTED run")
+    emit.add_argument("--db", help="the SQLite checkpoint file")
+    pg_option(emit)
+    serve = commands.add_parser("serve", help="the read and control API over HTTP, on loopback by default")
+    serve.add_argument("--db", help="the SQLite checkpoint file")
+    pg_option(serve)
+    serve.add_argument("--host", default="127.0.0.1", help="the address to listen on (default 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=8090, help="the port (default 8090; 0 picks a free one)")
+    serve.add_argument(
+        "--bearer-token-env",
+        metavar="VAR",
+        help="require 'Authorization: Bearer <token>', the token read from VAR; needed for a host other than loopback",
+    )
     args = parser.parse_args(argv)
     # A graph file may hold any text, even a lone surrogate, and a diagnostic may name it: print it escaped, never fail.
     if hasattr(sys.stdout, "reconfigure"):
@@ -252,6 +378,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "run":
         return _run(args)
+    if args.command == "migrate":
+        return _migrate(args)
+    if args.command == "emit-facts":
+        return _emit_facts(args)
+    if args.command == "serve":
+        return _serve(args)
 
     results = [_validate(f) for f in args.files]
     valid = all(r["valid"] for r in results)

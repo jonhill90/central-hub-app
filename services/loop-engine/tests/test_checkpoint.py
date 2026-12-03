@@ -196,7 +196,7 @@ def test_checkpoints_survive_reopening(tmp_path):
 def _pg_columns() -> dict[str, list[str]]:
     tables = {}
     text = PG_SCHEMA.read_text(encoding="utf-8")
-    for name, body in re.findall(r"CREATE TABLE loop\.(\w+) \((.*?)\n\);", text, re.DOTALL):
+    for name, body in re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?loop\.(\w+) \((.*?)\n\);", text, re.DOTALL):
         tables[name] = [m.group(1) for m in re.finditer(r"^\s+([a-z_0-9]+)\s+[A-Z]", body, re.MULTILINE)]
     return tables
 

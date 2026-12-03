@@ -15,6 +15,8 @@ jobs:
           done
       - name: Relative links in markdown resolve
         run: scripts/check-links.py
+      - name: hub-mcp's copy of loop-engine's schema is the same file (spec 0021)
+        run: tail -n +3 services/mcp/tests/loop_schema.sql | cmp - services/loop-engine/sql/loop_schema.sql
       - name: No owner quotes in the docs (owner requests are stated in neutral words)
         run: |
           if grep -RInE --include='*.md' "(owner|Jon)(')?s? (own |typed )?(words?|line|message)[^.\"]{0,80}\"[^\"]{3,}\"|(owner|Jon|he|they) (wrote|said|typed|answered|replied|asked)[^.\"]{0,60}[:,]? *\"[^\"]{3,}\"|(Jon|the owner)[,:] [0-9-]+: *\"|Prompted by (Jon|the owner)[^.]{0,30}: *\"" docs README.md AGENTS.md services/*/README.md; then echo "owner quote found: state the request in neutral words with a date"; exit 1; fi

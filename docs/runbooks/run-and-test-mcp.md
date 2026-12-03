@@ -8,7 +8,7 @@ outcome: hub-mcp's lock is checked, its tests pass (with the PostgreSQL 16 cases
 needs: uv 0.10.10 (CI's version) and Python 3.11 or later; Docker for step 3's throwaway PostgreSQL 16 server
 private-values: []
 files: [services/mcp/pyproject.toml, services/mcp/uv.lock, services/mcp/requirements.txt, services/mcp/tests/, .github/workflows/ci.yml, docs/standards/components.md]
-last-tested: "2026-12-03, builder lane, steps 1 to 4 on a macOS checkout with uv 0.10.10 and Python 3.14, with hub_orient's c1 summary, spread recent facts and notebook_search's ranking; step 3's tests ran against a throwaway Homebrew PostgreSQL 16 cluster (initdb with password sign-in, en_US.UTF-8, on a spare port, LC_ALL set when starting it) in place of the container, step 4 on a spare port; the lock refresh not run, as no dependency changed"
+last-tested: "2026-12-03, builder lane, steps 1 to 3 on a macOS checkout with uv 0.10.10, with spec 0021's loop_runs and loop_run_detail (573 tests, none skipped); step 3's tests ran against a throwaway Homebrew PostgreSQL 16 cluster (initdb with password sign-in, en_US.UTF-8, on a spare port, LC_ALL set when starting it) in place of the container; step 4 not run this time; the lock refresh not run, as no dependency changed"
 superseded-by:
 ---
 
@@ -42,7 +42,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 2. Run the tests: `uv run pytest`.
    why: uv makes a virtual environment from the lock, with the `dev` group's pytest, and runs `tests/`. With no PostgreSQL server named, the PostgreSQL cases are skipped.
    ※ uses the lock checked in step 1.
-   expect: every test passes, with the cases in `tests/test_graph_pg.py` skipped.
+   expect: every test passes, with the server cases in `tests/test_graph_pg.py` and `tests/test_loops_read.py` skipped.
 
 3. Run the PostgreSQL 16 cases against a throwaway server, with uv and then on a hash-checked install.
    ```
@@ -63,7 +63,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      echo "postgres and hash install ok"
    )
    ```
-   why: the PostgreSQL graph reader (`graph_pg.py`) is only proven against a real server. The tests create and drop a database and the roles `facts_reader` and `facts_probe`, and turn TLS on, so the server is a container made for this block, named for this run (`mcp-pg-<shell pid>`) so no other container is touched, and removed when the block ends, pass or fail, even if `docker run` itself fails. `HUB_MCP_REQUIRE_PG=1` makes the tests fail, not skip, when the server is missing. The second run installs `requirements.txt` with `pip --require-hashes`, as the platform's chart does on c1 and as CI's `hub-mcp` job tests it. The readiness check uses TCP, which the image opens only once its first-start setup is done. CI pins the same image by digest.
+   why: the PostgreSQL graph reader (`graph_pg.py`) and the loop tools' reads of schema `loop` (`loops.py`, [spec 0021](../specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md)) are only proven against a real server. The tests create and drop databases and the roles `facts_reader`, `facts_probe`, `loop_reader` and `loop_probe`, apply `tests/loop_schema.sql`, and turn TLS on, so the server is a container made for this block, named for this run (`mcp-pg-<shell pid>`) so no other container is touched, and removed when the block ends, pass or fail, even if `docker run` itself fails. `HUB_MCP_REQUIRE_PG=1` makes the tests fail, not skip, when the server is missing. The second run installs `requirements.txt` with `pip --require-hashes`, as the platform's chart does on c1 and as CI's `hub-mcp` job tests it. The readiness check uses TCP, which the image opens only once its first-start setup is done. CI pins the same image by digest.
    ※ same tests as step 2, now with the PostgreSQL cases on; `requirements.txt` was checked against the lock in step 1.
    expect: both runs pass with none skipped, pip reports no hash error, then `postgres and hash install ok`; the container is gone either way.
 
@@ -112,6 +112,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 - Step 3 fails at `docker run` with the port already in use, or the tests fail with `role "postgres" does not exist` or another sign-in error: port 5432 belongs to another PostgreSQL server. Change `127.0.0.1:5432:5432` and `port=5432` in the block to a free host port.
 - Step 3 fails on a wrong password being accepted, or with the test saying it needs a non-C locale: the tests reached a server other than the container (one that lets anyone in, or uses the `C` locale). Check the port, as above.
 - Step 3 fails on a hash: `requirements.txt` and the lock differ, or a download was cut short; run step 1, then run step 3 again.
+- CI's `docs` job fails on "hub-mcp's copy of loop-engine's schema": `services/loop-engine/sql/loop_schema.sql` changed; copy it to `tests/loop_schema.sql` below its two-line header, and check that `loops.py` still reads columns that exist.
 - `tests/test_orient.py` fails on the size budget: a change made `hub_orient`'s fixed parts (contract, tool hints, folder lists) or its caps bigger; the budget is 6,000 bytes of the indented JSON the SDK sends ([spec 0017](../specs/0017-hub-mcp-orient-tool.md)).
 - Step 4 refuses to start: `--allow-insecure-local` was given with a host that is not loopback, or left out; or port 8080 is taken (change `--port` and the two URLs).
 
@@ -121,7 +122,7 @@ Nothing to record for a normal run. After a lock refresh, the pull request names
 
 ## Related
 
-- [hub-mcp's README](../../services/mcp/README.md): tools, settings, the PostgreSQL graph and how c1 runs it.
+- [hub-mcp's README](../../services/mcp/README.md): tools, settings, the PostgreSQL graph, the loop tools and how c1 runs it.
 - [Connect a harness to hub-mcp](connect-harnesses-to-hub-mcp.md): connecting front ends to the deployed server.
 - [D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md) (why hub-mcp is here).
 - [The component register](../standards/components.md).

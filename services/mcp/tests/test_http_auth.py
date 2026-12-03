@@ -377,7 +377,8 @@ def test_live_streamable_http_mcp_session(oidc_server):
                     init = await session.initialize()
                     assert _attr(init, "server_info", "serverInfo").name == "hub-mcp"
                     tools = {t.name for t in (await session.list_tools()).tools}
-                    assert tools == {"hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats"}
+                    assert tools == {"hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats",
+                             "loop_runs", "loop_run_detail"}
                     res = await session.call_tool("notebook_search", {"query": "zebra", "limit": 25})
                     assert not _attr(res, "is_error", "isError")
                     text = "".join(c.text for c in res.content if c.type == "text")

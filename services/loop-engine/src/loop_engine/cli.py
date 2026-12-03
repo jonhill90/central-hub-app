@@ -419,6 +419,8 @@ def _run_with_builder(args: argparse.Namespace, data: dict) -> tuple[dict, Deliv
             raise ResumeError(f"no run {run_id!r} to resume")
         if not args.resume and known is not None:
             raise _Usage(f"run {run_id!r} already exists; continue it with --resume")
+        if known is not None and known.status == "ABORTED":
+            return dict(known.receipt or {}), None  # final, and its branch was deleted: nothing to open
         try:
             builder.open()
         except BuilderError as exc:

@@ -8,7 +8,7 @@ outcome: loop-engine's lock is checked, its tests pass (also on a hash-checked i
 needs: uv 0.10.10 (CI's version), Python 3.11 or later, git, and PostgreSQL 16's psql with either its initdb and pg_ctl or a throwaway server's DSN
 private-values: []
 files: [services/loop-engine/pyproject.toml, services/loop-engine/src/loop_engine/api.py, services/loop-engine/src/loop_engine/dispatch.py, services/loop-engine/src/loop_engine/cli_builder.py, services/loop-engine/src/loop_engine/facts_emit.py, services/loop-engine/uv.lock, services/loop-engine/requirements.txt, services/loop-engine/tests/, services/loop-engine/graphs/, services/loop-engine/sql/loop_schema.sql, .github/workflows/ci.yml, docs/standards/components.md]
-last-tested: "2026-12-03, builder lane, steps 1 to 4 on a macOS checkout with uv 0.10.10 and PostgreSQL 16 (the initdb cluster way), 501 tests, none skipped (spec 0023); the lock refresh (steps 5 to 7) last ran to add the pg extra"
+last-tested: "2026-12-03, builder lane, steps 1 to 4 on a macOS checkout with uv 0.10.10 and PostgreSQL 16 (the initdb cluster way), 502 tests, none skipped (spec 0023); the lock refresh (steps 5 to 7) last ran to add the pg extra"
 superseded-by:
 ---
 
@@ -46,7 +46,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 2. Run the tests: `LOOP_ENGINE_REQUIRE_PG=1 uv run pytest -rs`.
    why: uv makes a virtual environment from the lock, with the `dev` group's pytest, jsonschema and psycopg, and runs `tests/`: the validator, the runner on scripted executors, the OmniRoute adapter against a loopback mock server, the checkpoint schema, the PostgreSQL store and its run lock on PostgreSQL 16, the CLI builder in real git worktrees, `loop-engine run` with the builder paused, killed and resumed in a new process, `migrate` run twice and `emit-facts` loaded into a copy of `facts-db`'s tables, and the API served on loopback with `POST /runs`.
    ※ uses the lock checked in step 1, and the PostgreSQL server from "Before you start".
-   expect: every test passes, none skipped (501 on 2026-12-03); `ls -d /tmp/le-pg-* /tmp/le-pg16-*` then finds nothing.
+   expect: every test passes, none skipped (502 on 2026-12-03); `ls -d /tmp/le-pg-* /tmp/le-pg16-*` then finds nothing.
 
 3. Run the tests on a hash-checked install.
    ```

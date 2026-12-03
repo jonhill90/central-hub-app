@@ -207,8 +207,8 @@ class CliBuilder:
         worktree = os.path.join(scratch, "wt")
         self._git_in(self.repo, "worktree", "prune", check=False)  # forget worktrees whose folder is gone
         if not self._branch_exists():
-            if self.resume and os.path.exists(worktree):
-                raise BuilderError("the worktree's folder is there but its branch is not; nothing re-attached")
+            if self.resume:
+                raise BuilderError("the run's branch is gone, and with it its checkpoint commits; nothing re-attached")
             self.base = self._resolve_base()
             if os.path.exists(worktree):
                 raise BuilderError("the worktree's folder already exists; a builder starts a new one")

@@ -397,6 +397,30 @@ def test_a_resume_refuses_a_branch_held_elsewhere_or_a_stray_folder(repo, builde
     assert refused.returncode == 2 and "a folder git does not know" in refused.stderr
     assert pg_rows(pg_db, "SELECT status FROM loop.runs WHERE run_id = 'held-1'") == [("PAUSED_ASK",)]
     assert len(briefs(builder["log"])) == 1
+    # Answered NO, the run is ABORTED and its branch deleted; resuming it again gives its receipt, opening nothing.
+    (kept / "wt").rmdir()
+    aborted = cli(run_args(repo, builder, root, "held-1", resume=True), env, ["--answer", "NO"])
+    assert aborted.returncode == 1 and json.loads(aborted.stdout)["final_node"] == "rejected"
+    assert "loop/held-1" not in git(repo, "branch", "--format=%(refname:short)").split() and worktrees(repo) == 1
+    again = cli(run_args(repo, builder, root, "held-1", resume=True), env)
+    assert again.returncode == 1 and json.loads(again.stdout) == json.loads(aborted.stdout)
+
+
+def test_a_resume_refuses_a_branch_that_is_gone(repo, builder, judges, tmp_path, pg_db):
+    """A resume needs the run's branch and its checkpoint commits: with the branch deleted it is refused (exit 2),
+    never started again from --base-ref."""
+    env = cli_env(judges, pg_db)
+    root = tmp_path / "wt-root"
+    judges.verdicts["acceptance"] = "ESCALATE"
+    assert cli(run_args(repo, builder, root, "gone-1"), env).returncode == 3
+    shutil.rmtree(root)
+    git(repo, "worktree", "prune")
+    git(repo, "branch", "-D", "loop/gone-1")
+    refused = cli(run_args(repo, builder, root, "gone-1", resume=True), env, ["--answer", "YES"])
+    assert refused.returncode == 2 and "the run's branch is gone" in refused.stderr
+    assert "loop/gone-1" not in git(repo, "branch", "--format=%(refname:short)").split()
+    assert pg_rows(pg_db, "SELECT status FROM loop.runs WHERE run_id = 'gone-1'") == [("PAUSED_ASK",)]
+    assert len(briefs(builder["log"])) == 1
 
 
 # --- POST /runs on loop-engine serve -------------------------------------------------------------------------------------

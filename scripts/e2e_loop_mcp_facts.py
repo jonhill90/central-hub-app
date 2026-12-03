@@ -494,7 +494,8 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         expect(d.get("run", {}).get("status") == "DELIVERED", "loop_run_detail over MCP")
         expect(s.get("facts") == stats["facts"], "graph_stats over MCP")
         n += 1
-        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (5), loop_run_detail (DELIVERED), "
+        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (5), "
+           "loop_run_detail (DELIVERED), "
            f"graph_stats ({s['facts']} facts) through hub-mcp's streamable HTTP")
 
     # 8, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the rest).

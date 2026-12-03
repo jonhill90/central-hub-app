@@ -86,6 +86,18 @@ button:hover { background: var(--surface); }
 .run-FAILED { background: var(--warn-bg); color: var(--warn); font-weight: 700; border-color: var(--warn); }
 .facts-filter { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin: 0 0 16px; }
 .facts-filter label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); }
+/* Loop control on /runs and /runs/[runId] (spec 0025), shown to admins only: the filter form's layout, .btn.primary
+   for Approve, and the warn pair for a refusal. */
+.run-control { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; background: var(--surface); margin: 0 0 24px; }
+.run-control h2 { margin-top: 0; font-size: 16px; }
+.run-control .facts-filter { margin: 0; }
+.run-control .facts-filter label.grow { flex: 1 1 320px; }
+.run-control .facts-filter label.inline { flex-direction: row; align-items: center; color: var(--text); padding-bottom: 4px; }
+.run-control input:not([type=checkbox]) { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; }
+.run-control-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.run-control button:disabled, .run-control .btn:disabled { opacity: .6; cursor: default; }
+.run-control-note { margin: 8px 0 0; font-size: 14px; }
+.run-control-note.error { background: var(--warn-bg); color: var(--warn); border-radius: var(--radius); padding: 6px 10px; }
 dl { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; }
 dt { color: var(--muted); }
 .needs { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; background: var(--surface); margin: 0 0 24px; }

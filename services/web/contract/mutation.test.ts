@@ -40,3 +40,28 @@ describe('the schema check rejects wrong answers', () => {
     expect(stats({ available: false }).ok).toBe(false)
   })
 })
+
+describe('the schema check rejects wrong loop control answers (spec 0025)', () => {
+  const ok = validator('LoopControlResult'); const err = validator('LoopControlError')
+  it('accepts good answers', () => {
+    expect(ok({ ok: true, status: 202, result: { run_id: 'r-1' } }).ok).toBe(true)
+    expect(err({ error: 'loop control is off', reason: 'loop_control_not_configured' }).ok).toBe(true)
+    expect(err({ error: 'the graph is not valid', reason: 'invalid_graph', status: 422, errors: ['V01'] }).ok).toBe(true)
+  })
+  it('rejects an invented reason, a missing reason, a 4xx result, an extra field and too many problems', () => {
+    expect(err({ error: 'x', reason: 'made_up' }).ok).toBe(false)
+    expect(err({ error: 'x' }).ok).toBe(false)
+    expect(ok({ ok: true, status: 409, result: {} }).ok).toBe(false)
+    expect(ok({ ok: true, status: 202, result: {}, token: 't' }).ok).toBe(false)
+    expect(err({ error: 'x', reason: 'invalid_graph', errors: Array(21).fill('e') }).ok).toBe(false)
+  })
+  it('rejects bad request bodies', () => {
+    const start = validator('StartRunRequest')
+    expect(start({ graph: 'g.json' }).ok).toBe(true)
+    expect(start({ graph: '../g.json' }).ok).toBe(false)
+    expect(start({ graph: 'g.json', extra: 1 }).ok).toBe(false)
+    expect(validator('ApproveRequest')({ answer: 'yes' }).ok).toBe(false)
+    expect(validator('SteerRequest')({ message: '   ' }).ok).toBe(false)
+    expect(validator('ResumeRequest')({}).ok).toBe(true)
+  })
+})

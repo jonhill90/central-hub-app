@@ -3,8 +3,10 @@ info:
   title: Central Hub API
   version: 0.1.0
   description: >
-    Read-only API behind the Central Hub web app. This file, not the code, is the
-    source of truth for the shape of an answer. A replacement backend is acceptable
+    API behind the Central Hub web app: read-only, but for four POST operations
+    that start, steer, answer and resume loop-engine runs, off unless
+    LOOP_ENGINE_API_URL is set and open only to admins (spec 0025). This file,
+    not the code, is the source of truth for the shape of an answer. A replacement backend is acceptable
     when it passes the contract tests against its URL.
 servers:
   - url: /
@@ -183,6 +185,82 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+    post:
+      operationId: startRun
+      summary: Start a run of a graph in loop-engine's --graphs-dir, a dry run unless dry_run is false. Opt-in, admins only (spec 0025)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartRunRequest'
+      responses:
+        '202':
+          description: Accepted by loop-engine; its answer, with the token, URL and token path redacted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlResult'
+        '400':
+          description: A run id or body that is not allowed, or loop-engine refused it as one (reason bad_request); no call for the first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '401':
+          description: No valid session (reason sign_in_required); no call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '403':
+          description: A request not from this site (forbidden_cross_origin), a caller outside LOOP_ENGINE_ADMIN_GROUPS (forbidden_admin_required), both with no call, or loop-engine refused the action (loop_api_forbidden)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '404':
+          description: loop-engine has no such run or graph (reason not_found)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '409':
+          description: The run is not in a state for this action (reason conflict)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '422':
+          description: The graph is not valid (reason invalid_graph, with loop-engine's problems in errors)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '429':
+          description: loop-engine is running as many runs as it may (reason too_many_runs)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '502':
+          description: loop-engine could not be reached, redirected, answered badly, refused the token or failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '503':
+          description: Loop control is off (loop_control_not_configured, the default, no call) or misconfigured (loop_control_misconfigured, no call), or loop-engine is unavailable (loop_api_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '504':
+          description: loop-engine did not answer in 10 seconds (reason loop_api_timeout)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
   /api/v1/runs/{runId}:
     get:
       operationId: getRun
@@ -214,6 +292,225 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/runs/{runId}/steer:
+    post:
+      operationId: steerRun
+      summary: A steer note for the run's next worker (loop-engine POST /runs/<id>/steer). Opt-in, admins only (spec 0025)
+      parameters:
+        - {name: runId, in: path, required: true, schema: {$ref: '#/components/schemas/RunId'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SteerRequest'
+      responses:
+        '202':
+          description: Accepted by loop-engine; its answer, with the token, URL and token path redacted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlResult'
+        '400':
+          description: A run id or body that is not allowed, or loop-engine refused it as one (reason bad_request); no call for the first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '401':
+          description: No valid session (reason sign_in_required); no call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '403':
+          description: A request not from this site (forbidden_cross_origin), a caller outside LOOP_ENGINE_ADMIN_GROUPS (forbidden_admin_required), both with no call, or loop-engine refused the action (loop_api_forbidden)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '404':
+          description: loop-engine has no such run or graph (reason not_found)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '409':
+          description: The run is not in a state for this action (reason conflict)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '429':
+          description: loop-engine is running as many runs as it may (reason too_many_runs)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '502':
+          description: loop-engine could not be reached, redirected, answered badly, refused the token or failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '503':
+          description: Loop control is off (loop_control_not_configured, the default, no call) or misconfigured (loop_control_misconfigured, no call), or loop-engine is unavailable (loop_api_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '504':
+          description: loop-engine did not answer in 10 seconds (reason loop_api_timeout)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+  /api/v1/runs/{runId}/approve:
+    post:
+      operationId: approveRun
+      summary: YES or NO to a PAUSED_ASK run's question (loop-engine POST /runs/<id>/answer). Opt-in, admins only (spec 0025)
+      parameters:
+        - {name: runId, in: path, required: true, schema: {$ref: '#/components/schemas/RunId'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveRequest'
+      responses:
+        '202':
+          description: Accepted by loop-engine; its answer, with the token, URL and token path redacted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlResult'
+        '400':
+          description: A run id or body that is not allowed, or loop-engine refused it as one (reason bad_request); no call for the first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '401':
+          description: No valid session (reason sign_in_required); no call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '403':
+          description: A request not from this site (forbidden_cross_origin), a caller outside LOOP_ENGINE_ADMIN_GROUPS (forbidden_admin_required), both with no call, or loop-engine refused the action (loop_api_forbidden)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '404':
+          description: loop-engine has no such run or graph (reason not_found)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '409':
+          description: The run is not in a state for this action (reason conflict)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '429':
+          description: loop-engine is running as many runs as it may (reason too_many_runs)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '502':
+          description: loop-engine could not be reached, redirected, answered badly, refused the token or failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '503':
+          description: Loop control is off (loop_control_not_configured, the default, no call) or misconfigured (loop_control_misconfigured, no call), or loop-engine is unavailable (loop_api_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '504':
+          description: loop-engine did not answer in 10 seconds (reason loop_api_timeout)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+  /api/v1/runs/{runId}/resume:
+    post:
+      operationId: resumeRun
+      summary: Run an answered PAUSED_ASK or a FAILED run again, a dry run unless dry_run is false. Opt-in, admins only (spec 0025)
+      parameters:
+        - {name: runId, in: path, required: true, schema: {$ref: '#/components/schemas/RunId'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeRequest'
+      responses:
+        '202':
+          description: Accepted by loop-engine; its answer, with the token, URL and token path redacted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlResult'
+        '400':
+          description: A run id or body that is not allowed, or loop-engine refused it as one (reason bad_request); no call for the first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '401':
+          description: No valid session (reason sign_in_required); no call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '403':
+          description: A request not from this site (forbidden_cross_origin), a caller outside LOOP_ENGINE_ADMIN_GROUPS (forbidden_admin_required), both with no call, or loop-engine refused the action (loop_api_forbidden)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '404':
+          description: loop-engine has no such run or graph (reason not_found)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '409':
+          description: The run is not in a state for this action (reason conflict)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '429':
+          description: loop-engine is running as many runs as it may (reason too_many_runs)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '502':
+          description: loop-engine could not be reached, redirected, answered badly, refused the token or failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '503':
+          description: Loop control is off (loop_control_not_configured, the default, no call) or misconfigured (loop_control_misconfigured, no call), or loop-engine is unavailable (loop_api_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '504':
+          description: loop-engine did not answer in 10 seconds (reason loop_api_timeout)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
 components:
   schemas:
     Status:
@@ -622,3 +919,52 @@ components:
             events: {type: array, maxItems: 500, items: {$ref: '#/components/schemas/RunEvent'}}
             events_total: {type: integer, minimum: 0}
         - $ref: '#/components/schemas/RunsUnavailable'
+    StartRunRequest:
+      type: object
+      additionalProperties: false
+      required: [graph]
+      properties:
+        graph: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$', description: "a file in loop-engine's --graphs-dir; no '/' or '..'"}
+        run_id: {$ref: '#/components/schemas/RunId'}
+        inputs:
+          type: object
+          maxProperties: 32
+          propertyNames: {pattern: '^[a-z][a-z0-9_]{0,63}$'}
+          additionalProperties: {type: string, maxLength: 4000}
+        dry_run: {type: boolean, default: true}
+    SteerRequest:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        message: {type: string, minLength: 1, maxLength: 2000, pattern: '\S', description: 'not only spaces, no NUL'}
+    ApproveRequest:
+      type: object
+      additionalProperties: false
+      required: [answer]
+      properties:
+        answer: {enum: ['YES', 'NO']}
+    ResumeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        dry_run: {type: boolean, default: true}
+    LoopControlReason:
+      enum: [loop_control_not_configured, forbidden_cross_origin, sign_in_required, forbidden_admin_required, bad_request, loop_control_misconfigured, loop_api_unreachable, loop_api_timeout, loop_api_redirect_refused, loop_api_bad_response, loop_api_unauthorized, loop_api_forbidden, not_found, conflict, invalid_graph, too_many_runs, loop_api_unavailable, loop_api_error]
+    LoopControlResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {type: integer, minimum: 200, maximum: 299}
+        result: {type: object, description: "loop-engine's answer, with the token, URL and token file path replaced by [redacted]"}
+    LoopControlError:
+      type: object
+      additionalProperties: false
+      required: [error, reason]
+      properties:
+        error: {type: string, minLength: 1, maxLength: 300}
+        reason: {$ref: '#/components/schemas/LoopControlReason'}
+        status: {type: integer, minimum: 100, maximum: 599, description: "loop-engine's own status, when it answered"}
+        errors: {type: array, maxItems: 20, items: {type: string, maxLength: 300}}

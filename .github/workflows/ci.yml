@@ -101,6 +101,11 @@ jobs:
           test "$(code http://127.0.0.1:3002/api/v1/catalog)" = 401
           test "$(code http://127.0.0.1:3002/api/v1/runs)" = 401
           test "$(code http://127.0.0.1:3002/api/v1/runs/run-1)" = 401
+          # Spec 0025: with loop control off, its four POSTs answer 503 loop_control_not_configured, even without a session.
+          for p in /api/v1/runs /api/v1/runs/run-1/steer /api/v1/runs/run-1/approve /api/v1/runs/run-1/resume; do
+            test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3002$p")" = 503
+            curl -s -X POST "http://127.0.0.1:3002$p" | grep -q '"reason":"loop_control_not_configured"'
+          done
           test "$(code http://127.0.0.1:3002/)" = 307
           curl -s -D - -o /dev/null -H 'Host: hub.example.com' http://127.0.0.1:3002/areas/x | grep -i '^location: https://hub.example.com/auth/login?next=%2Fareas%2Fx'
           loc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | grep -i '^location:')
@@ -112,6 +117,14 @@ jobs:
           lc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: hub_login=\([^;]*\);.*/\1/p')
           test -n "$lc"
           test "$(code -H "Cookie: hub_session=$lc" http://127.0.0.1:3002/api/v1/catalog)" = 401
+          kill $pid
+          # Spec 0025: with loop control on (a closed loopback port; nothing is called), the POSTs need a session.
+          PORT=3004 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR="$d" LOOP_ENGINE_API_URL=http://127.0.0.1:9 node .next/standalone/server.js &
+          pid=$!
+          for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:3004/api/v1/health && break; sleep 1; done
+          for p in /api/v1/runs /api/v1/runs/run-1/steer /api/v1/runs/run-1/approve /api/v1/runs/run-1/resume; do
+            test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3004$p")" = 401
+          done
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!

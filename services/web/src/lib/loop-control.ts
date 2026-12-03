@@ -1,0 +1,348 @@
+// Opt-in, admin-only loop control from the web app (spec 0025): POST /api/v1/runs starts a run, and
+// /api/v1/runs/<id>/steer, /approve and /resume steer, answer and resume one. Each is one call to `loop-engine serve`'s
+// HTTP JSON API (specs 0021, 0023); this module never imports loop-engine (AGENTS.md rule 9): the routes and bodies are
+// the contract, as hub-mcp's loop_control.py has them (spec 0024). Off by default: with LOOP_ENGINE_API_URL unset every
+// route answers 503 `loop_control_not_configured` and makes no call, and the app stays read-only. When it is set, a
+// request goes through, in order:
+//
+// 1. the origin: the X-Central-Hub-Action: 1 header the app's own controls send, an Origin (if any) naming this site,
+//    and Sec-Fetch-Site (if any) `same-origin`; else 403 `forbidden_cross_origin`;
+// 2. the caller: a valid `hub_session` (sign-in on), else 401 `sign_in_required`; a group in LOOP_ENGINE_ADMIN_GROUPS
+//    (default lab-admins), else 403 `forbidden_admin_required`;
+// 3. the run id and body, checked here, else 400 `bad_request`;
+// 4. the setting: LOOP_ENGINE_API_URL is https, or http on loopback or to a cluster Service, with no user, password,
+//    query or fragment; LOOP_ENGINE_API_TOKEN_FILE holds the bearer token, needed for any host but loopback. Anything
+//    else is 503 `loop_control_misconfigured`;
+// 5. one request: no redirect followed, a 10-second timeout, at most MAX_BODY bytes read back.
+//
+// Every reason is a fixed code (REASONS); no answer holds the URL, the token or the token file's path: loop-engine's
+// answer comes back with them cut out wherever they appear, its result whole, its refusal sentence clipped.
+import { readFileSync } from 'node:fs'
+import { loadConfig } from './auth/config'
+import { deriveKey, unseal } from './auth/crypto'
+import { SESSION_COOKIE, type Session } from './auth/guard'
+
+export const URL_ENV = 'LOOP_ENGINE_API_URL'
+export const TOKEN_FILE_ENV = 'LOOP_ENGINE_API_TOKEN_FILE'
+export const ADMIN_GROUPS_ENV = 'LOOP_ENGINE_ADMIN_GROUPS'
+export const DEFAULT_ADMIN_GROUPS = 'lab-admins'
+export const ACTION_HEADER = 'x-central-hub-action'
+
+export const TIMEOUT_MS = 10_000
+export const MAX_BODY = 256 * 1024
+export const MAX_REQUEST = 16 * 1024
+const TOKEN_MAX = 4096
+const DETAIL_MAX = 300
+const ERRORS_MAX = 20
+
+export const GRAPH_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/
+export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const INPUT_KEY = /^[a-z][a-z0-9_]{0,63}$/
+const INPUTS_MAX = 32
+const INPUT_MAX = 4000
+export const MESSAGE_MAX = 2000
+export const ANSWERS = ['YES', 'NO'] as const
+const TOKEN_RE = /^[\x21-\x7e]+$/ // visible ASCII: nothing that could end or fold a header
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+const CLUSTER_SUFFIXES = ['.svc', '.svc.cluster.local']
+
+// loop-engine's status, as a code: what each refusal of spec 0021 and 0023 means (hub-mcp's STATUS_REASONS).
+const STATUS_REASONS: Record<number, string> = {
+  400: 'bad_request', 401: 'loop_api_unauthorized', 403: 'loop_api_forbidden', 404: 'not_found', 405: 'bad_request',
+  409: 'conflict', 411: 'bad_request', 413: 'bad_request', 415: 'bad_request', 422: 'invalid_graph',
+  429: 'too_many_runs', 503: 'loop_api_unavailable',
+}
+// The statuses of loop-engine's that this app answers as they are; any other (401, a 5xx) is the app's 502.
+const PASSED_ON = new Set([400, 403, 404, 409, 422, 429, 503])
+
+/** Every reason and its fixed sentence; no sentence is built from a URL, a path, a token or an exception. */
+export const REASONS = {
+  loop_control_not_configured: 'loop control is off: LOOP_ENGINE_API_URL is not set',
+  forbidden_cross_origin: 'this action is taken only from the app\'s own pages',
+  sign_in_required: 'sign in first',
+  forbidden_admin_required: 'only an admin may start, steer, answer or resume a run',
+  bad_request: 'the request is not allowed',
+  loop_control_misconfigured: 'loop control is misconfigured; the app\'s settings need a fix',
+  loop_api_unreachable: 'loop-engine could not be reached',
+  loop_api_timeout: 'loop-engine did not answer in time',
+  loop_api_redirect_refused: 'loop-engine answered with a redirect, which is never followed',
+  loop_api_bad_response: 'loop-engine\'s answer could not be read',
+  loop_api_unauthorized: 'loop-engine refused the app\'s token',
+  loop_api_forbidden: 'loop-engine refused the action',
+  not_found: 'no such run or graph',
+  conflict: 'the run is not in a state for this action',
+  invalid_graph: 'the graph is not valid',
+  too_many_runs: 'loop-engine is running as many runs as it may',
+  loop_api_unavailable: 'loop-engine is unavailable',
+  loop_api_error: 'loop-engine could not do the action',
+} as const
+export type Reason = keyof typeof REASONS
+
+export type Action = 'start' | 'steer' | 'approve' | 'resume'
+export type Env = Record<string, string | undefined>
+export interface Deps { env?: Env; fetchFn?: typeof fetch; readFile?: (f: string) => Buffer; timeoutMs?: number; now?: number }
+
+/** What a control route answers: its HTTP status and JSON body. */
+export interface Answer { status: number; body: Record<string, unknown> }
+
+class Refused extends Error {
+  constructor(public status: number, public reason: Reason, public detail?: string) { super(reason) }
+}
+const refuse = (status: number, reason: Reason, detail?: string): never => { throw new Refused(status, reason, detail) }
+
+/** Whether LOOP_ENGINE_API_URL is set: the app then offers loop control to admins. */
+export function configured(env: Env = process.env): boolean {
+  return Boolean((env[URL_ENV] ?? '').trim())
+}
+
+export function adminGroups(env: Env = process.env): Set<string> {
+  const raw = env[ADMIN_GROUPS_ENV] ?? DEFAULT_ADMIN_GROUPS
+  return new Set(raw.split(',').map((g) => g.trim().replace(/^\/+/, '')).filter(Boolean))
+}
+
+/** The signed-in caller from the session cookie's value, or null (sign-in off or broken, no cookie, a bad cookie). */
+export function sessionFrom(cookie: string | undefined, env: Env = process.env, now = Date.now()): Session | null {
+  const cfg = loadConfig(env)
+  if (cfg.mode !== 'oidc') return null
+  const s = unseal<Session>(cookie, deriveKey(cfg.secret, 'session'), now)
+  return s && typeof s.sub === 'string' && Array.isArray(s.groups) ? s : null
+}
+
+/** An empty LOOP_ENGINE_ADMIN_GROUPS admits nobody. Keycloak's leading '/' is dropped on both sides. */
+export function isAdmin(session: Session | null, env: Env = process.env): boolean {
+  if (!session) return false
+  const admins = adminGroups(env)
+  return session.groups.some((g) => typeof g === 'string' && admins.has(g.replace(/^\/+/, '')))
+}
+
+/** The setting, checked: base URL without a trailing '/', and whether its host is loopback. */
+export function baseUrl(env: Env = process.env): { base: string; loopback: boolean } {
+  const raw = (env[URL_ENV] ?? '').trim()
+  let u: URL
+  try { u = new URL(raw) } catch { return refuse(503, 'loop_control_misconfigured') }
+  const host = u.hostname.toLowerCase()
+  const authority = raw.replace(/^[a-z]+:\/\//i, '').split('/')[0]
+  if (!host || u.username || u.password || u.search || u.hash || raw.includes('?') || raw.includes('#') || authority.includes('@')) refuse(503, 'loop_control_misconfigured')
+  const loopback = LOOPBACK.has(host)
+  const ok = u.protocol === 'https:' || (u.protocol === 'http:' && (loopback || CLUSTER_SUFFIXES.some((s) => host.endsWith(s))))
+  if (!ok) refuse(503, 'loop_control_misconfigured')
+  return { base: `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`, loopback }
+}
+
+function readToken(loopback: boolean, env: Env, readFile: (f: string) => Buffer): string | null {
+  const file = (env[TOKEN_FILE_ENV] ?? '').trim()
+  if (!file) return loopback ? null : refuse(503, 'loop_control_misconfigured')
+  let data: Buffer
+  try { data = readFile(file) } catch { return refuse(503, 'loop_control_misconfigured') }
+  const token = data.toString('latin1').trim()
+  if (data.length > TOKEN_MAX || !TOKEN_RE.test(token)) refuse(503, 'loop_control_misconfigured')
+  return token
+}
+
+/** 'off' (unset), 'misconfigured' or 'on': whether the pages offer the controls at all. Reads the token file, never shows it. */
+export function controlState(env: Env = process.env, readFile: (f: string) => Buffer = readFileSync): 'off' | 'misconfigured' | 'on' {
+  if (!configured(env)) return 'off'
+  try { readToken(baseUrl(env).loopback, env, readFile); return 'on' } catch { return 'misconfigured' }
+}
+
+/** Whether a page should show this caller the controls: loop control on and the caller an admin. */
+export function canControl(cookie: string | undefined, env: Env = process.env): boolean {
+  return controlState(env) === 'on' && isAdmin(sessionFrom(cookie, env), env)
+}
+
+// --- the origin --------------------------------------------------------------------------------------------------------
+
+/** A request the app's own pages made: the action header, and no Origin or Sec-Fetch-Site saying another site. An
+ *  Origin is compared whole, scheme included: with sign-in on, to one of HUB_PUBLIC_URLS exactly; else to this
+ *  request's own scheme and host (X-Forwarded-Proto and -Host first). */
+export function sameOrigin(headers: Headers, url: string, env: Env = process.env): boolean {
+  if (headers.get(ACTION_HEADER) !== '1') return false
+  const site = headers.get('sec-fetch-site')
+  if (site !== null && site !== 'same-origin') return false
+  const origin = headers.get('origin')
+  if (origin === null) return true
+  let o: URL
+  try { o = new URL(origin) } catch { return false }
+  if (o.origin !== origin.replace(/\/$/, '')) return false
+  const cfg = loadConfig(env)
+  if (cfg.mode === 'oidc') return cfg.origins.some((x) => x.toLowerCase() === o.origin.toLowerCase())
+  const first = (v: string | null) => (v ?? '').split(',')[0].trim().toLowerCase()
+  const proto = first(headers.get('x-forwarded-proto')) || new URL(url).protocol.replace(/:$/, '')
+  const host = first(headers.get('x-forwarded-host')) || first(headers.get('host')) || new URL(url).host
+  return o.origin.toLowerCase() === `${proto}://${host}`
+}
+
+/** The four control POSTs (spec 0025), which the sign-in proxy lets through while loop control is off, so they answer 503. */
+export function isControlPost(method: string, pathname: string): boolean {
+  return method === 'POST' && (pathname === '/api/v1/runs' || /^\/api\/v1\/runs\/[^/]+\/(steer|approve|resume)$/.test(pathname))
+}
+
+function cookieValue(headers: Headers, name: string): string | undefined {
+  for (const part of (headers.get('cookie') ?? '').split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim()
+  }
+  return undefined
+}
+
+// --- the request -------------------------------------------------------------------------------------------------------
+
+type Json = Record<string, unknown>
+const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+async function readBody(req: Request): Promise<Json> {
+  const type = (req.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  if (type !== 'application/json') refuse(400, 'bad_request', 'the body must be application/json')
+  const raw = await req.text()
+  if (Buffer.byteLength(raw) > MAX_REQUEST) refuse(400, 'bad_request', `the body is at most ${MAX_REQUEST} bytes`)
+  let body: unknown
+  try { body = raw.trim() === '' ? {} : JSON.parse(raw) } catch { return refuse(400, 'bad_request', 'the body is not JSON') }
+  if (!isObj(body)) refuse(400, 'bad_request', 'the body must be a JSON object')
+  return body as Json
+}
+
+function onlyKeys(body: Json, allowed: string[], shape: string) {
+  if (Object.keys(body).some((k) => !allowed.includes(k))) refuse(400, 'bad_request', `the body is ${shape} and nothing else`)
+}
+
+export function checkRunId(runId: unknown): string {
+  if (typeof runId !== 'string' || !RUN_ID.test(runId)) refuse(400, 'bad_request', 'a run id is 1 to 128 letters, digits, \'.\', \'_\' or \'-\', starting with a letter or digit')
+  return runId as string
+}
+
+function checkDryRun(v: unknown): boolean {
+  if (v === undefined) return true
+  if (typeof v !== 'boolean') refuse(400, 'bad_request', 'dry_run is true or false')
+  return v as boolean
+}
+
+/** The checked body for loop-engine and its path, or a 400 naming what is wrong. */
+export function upstreamRequest(action: Action, runId: string | null, body: Json): { path: string; body: Json } {
+  if (action === 'start') {
+    onlyKeys(body, ['graph', 'run_id', 'inputs', 'dry_run'], '{"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?}')
+    const graph = body.graph
+    if (typeof graph !== 'string' || !GRAPH_FILE.test(graph) || graph.includes('..')) refuse(400, 'bad_request', 'graph is a file name ending .json: letters, digits, \'.\', \'_\' or \'-\', no \'/\' or \'..\'')
+    const out: Json = { graph, dry_run: checkDryRun(body.dry_run) }
+    if (body.run_id !== undefined && body.run_id !== null && body.run_id !== '') out.run_id = checkRunId(body.run_id)
+    if (body.inputs !== undefined && body.inputs !== null) {
+      const inputs = body.inputs
+      if (!isObj(inputs) || Object.keys(inputs).length > INPUTS_MAX) refuse(400, 'bad_request', `inputs is an object of at most ${INPUTS_MAX} entries`)
+      for (const [k, v] of Object.entries(inputs as Json)) {
+        if (!INPUT_KEY.test(k)) refuse(400, 'bad_request', 'an input\'s name is lower-case snake_case, 1 to 64 characters')
+        if (typeof v !== 'string' || v.length > INPUT_MAX || v.includes('\0')) refuse(400, 'bad_request', `an input's value is a string of at most ${INPUT_MAX} characters with no NUL`)
+      }
+      if (Object.keys(inputs as Json).length) out.inputs = { ...(inputs as Json) }
+    }
+    return { path: '/runs', body: out }
+  }
+  const id = checkRunId(runId)
+  const at = (a: string) => `/runs/${encodeURIComponent(id)}/${a}`
+  if (action === 'steer') {
+    onlyKeys(body, ['message'], '{"message": "..."}')
+    const m = body.message
+    if (typeof m !== 'string' || !m.trim() || m.length > MESSAGE_MAX || m.includes('\0')) refuse(400, 'bad_request', `message is 1 to ${MESSAGE_MAX} characters, not only spaces, with no NUL`)
+    return { path: at('steer'), body: { message: m } }
+  }
+  if (action === 'approve') {
+    onlyKeys(body, ['answer'], '{"answer": "YES" | "NO"}')
+    if (!(ANSWERS as readonly unknown[]).includes(body.answer)) refuse(400, 'bad_request', 'answer is YES or NO')
+    return { path: at('answer'), body: { answer: body.answer } }
+  }
+  onlyKeys(body, ['dry_run'], '{} or {"dry_run": true | false}')
+  return { path: at('resume'), body: { dry_run: checkDryRun(body.dry_run) } }
+}
+
+// --- redaction ---------------------------------------------------------------------------------------------------------
+
+/** value with every secret in its strings (keys too) replaced by [redacted], however deep. */
+export function redact(value: unknown, secrets: string[]): unknown {
+  if (typeof value === 'string') return secrets.reduce((s, x) => s.split(x).join('[redacted]'), value)
+  if (Array.isArray(value)) return value.map((v) => redact(v, secrets))
+  if (isObj(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [redact(k, secrets) as string, redact(v, secrets)]))
+  return value
+}
+
+function scrub(text: string, secrets: string[]): string {
+  // eslint-disable-next-line no-control-regex
+  const t = (redact(text, secrets) as string).replace(/[\x00-\x1f\x7f]/g, ' ')
+  return t.length > DETAIL_MAX ? t.slice(0, DETAIL_MAX - 1) + '…' : t
+}
+
+async function readCapped(res: Response): Promise<Buffer | null> {
+  if (!res.body) return Buffer.alloc(0)
+  const reader = res.body.getReader()
+  const chunks: Buffer[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > MAX_BODY) { await reader.cancel().catch(() => undefined); return null }
+    chunks.push(Buffer.from(value))
+  }
+  return Buffer.concat(chunks)
+}
+
+// --- the call ----------------------------------------------------------------------------------------------------------
+
+async function call(path: string, body: Json, deps: Required<Pick<Deps, 'env' | 'fetchFn' | 'readFile' | 'timeoutMs'>>): Promise<Answer> {
+  const { base, loopback } = baseUrl(deps.env)
+  const token = readToken(loopback, deps.env, deps.readFile)
+  const host = new URL(base).host
+  // Longest first, so the base URL is cut whole before any shorter secret inside it.
+  const secrets = [...new Set([token, base, new URL(base).origin, host, new URL(base).hostname, (deps.env[TOKEN_FILE_ENV] ?? '').trim()].filter((s): s is string => Boolean(s)))]
+    .sort((a, b) => b.length - a.length)
+  const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'central-hub-app' }
+  if (token) headers.authorization = `Bearer ${token}`
+  let res: Response
+  try {
+    res = await deps.fetchFn(base + path, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(deps.timeoutMs) })
+  } catch (e) {
+    const name = (e as { name?: string })?.name
+    return refuse(name === 'TimeoutError' || name === 'AbortError' ? 504 : 502, name === 'TimeoutError' || name === 'AbortError' ? 'loop_api_timeout' : 'loop_api_unreachable')
+  }
+  if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') {
+    await res.body?.cancel().catch(() => undefined)
+    refuse(502, 'loop_api_redirect_refused')
+  }
+  let raw: Buffer | null
+  try { raw = await readCapped(res) } catch (e) {
+    const name = (e as { name?: string })?.name
+    return refuse(name === 'TimeoutError' || name === 'AbortError' ? 504 : 502, name === 'TimeoutError' || name === 'AbortError' ? 'loop_api_timeout' : 'loop_api_bad_response')
+  }
+  if (raw === null) refuse(502, 'loop_api_bad_response')
+  let answer: unknown = null
+  try { answer = raw!.length ? JSON.parse(raw!.toString('utf8')) : {} } catch { answer = null }
+  if (res.status >= 200 && res.status < 300) {
+    if (!isObj(answer)) refuse(502, 'loop_api_bad_response')
+    return { status: res.status, body: { ok: true, status: res.status, result: redact(answer, secrets) } }
+  }
+  const reason = (STATUS_REASONS[res.status] ?? 'loop_api_error') as Reason
+  const out: Json = { error: REASONS[reason], reason, status: res.status }
+  if (isObj(answer) && typeof answer.error === 'string') out.error = scrub(answer.error, secrets) || REASONS[reason]
+  if (isObj(answer) && Array.isArray(answer.errors)) out.errors = answer.errors.slice(0, ERRORS_MAX).map((e) => scrub(String(e), secrets))
+  return { status: PASSED_ON.has(res.status) ? res.status : 502, body: out }
+}
+
+/** One control request, in the fixed order; never throws for a refusal, and makes no call before step 5. */
+export async function control(req: Request, action: Action, runId: string | null, deps: Deps = {}): Promise<Answer> {
+  const env = deps.env ?? process.env
+  try {
+    if (!configured(env)) refuse(503, 'loop_control_not_configured')
+    if (!sameOrigin(req.headers, req.url, env)) refuse(403, 'forbidden_cross_origin')
+    const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env, deps.now)
+    if (!session) refuse(401, 'sign_in_required')
+    if (!isAdmin(session, env)) refuse(403, 'forbidden_admin_required')
+    const up = upstreamRequest(action, runId, await readBody(req))
+    return await call(up.path, up.body, { env, fetchFn: deps.fetchFn ?? fetch, readFile: deps.readFile ?? readFileSync, timeoutMs: deps.timeoutMs ?? TIMEOUT_MS })
+  } catch (e) {
+    if (!(e instanceof Refused)) return { status: 502, body: { error: REASONS.loop_api_error, reason: 'loop_api_error' } }
+    return { status: e.status, body: { error: e.detail ?? REASONS[e.reason], reason: e.reason } }
+  }
+}
+
+/** A route handler's answer: the JSON body, never cached. */
+export async function respond(req: Request, action: Action, runId: string | null): Promise<Response> {
+  const a = await control(req, action, runId)
+  return Response.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
+}

@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation'
 import { Activity } from 'lucide-react'
 import { RunsError, hub, type RunDetail } from '@/lib/hub'
 import { RunPill, short, when } from '@/components/RunParts'
+import { RunActions } from '@/components/RunControls'
+import { controlAllowed, offers } from '../control'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +18,7 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
     if (e.status === 404) notFound()
     answer = { failed: true, status: e.status, error: e.message }
   }
+  const control = 'failed' in answer || !answer.available ? false : await controlAllowed()
   return (
     <>
       <p><Link href="/">Hub</Link> / <Link href="/runs">Runs</Link></p>
@@ -36,6 +39,7 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
                 <tr><th>Receipt</th><td>{answer.run.receipt_sha256 ? <code>sha256 {answer.run.receipt_sha256}</code> : <span className="muted">none yet</span>}</td></tr>
               </tbody>
             </table>
+            {control && <RunActions runId={answer.run.run_id} {...offers(answer.run.status, answer.events)} />}
             <h2>Steps</h2>
             {answer.steps_total > answer.steps.length && <p><strong>Showing the newest {answer.steps.length} of {answer.steps_total} steps.</strong></p>}
             {answer.steps.length ? (

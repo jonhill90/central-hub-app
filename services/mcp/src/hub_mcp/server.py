@@ -1,4 +1,5 @@
-"""hub-mcp server. Read-only tools; stdio by default, optional OIDC-guarded streamable-http."""
+"""hub-mcp server. Read-only tools, plus opt-in admin-only loop control (spec 0024); stdio by default, optional
+OIDC-guarded streamable-http."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import auth, c1, graph, loops, notebook, orient, remote
+from hub_mcp import auth, c1, graph, loop_control, loops, notebook, orient, remote
 
 mcp = MCPServer("hub-mcp")
 
@@ -123,9 +124,51 @@ def loop_run_detail(run_id: str) -> dict:
     return loops.run_detail(run_id)
 
 
+# The four loop control tools (spec 0024). Each is off unless HUB_MCP_LOOP_API_URL is set, and over HTTP with sign-in
+# needs a caller in HUB_MCP_ADMIN_GROUPS; loop_control.py makes the one call to loop-engine serve.
+
+@mcp.tool()
+def loop_start(graph: str, run_id: str | None = None, inputs: dict[str, str] | None = None, dry_run: bool = True) -> dict:
+    """Start a loop-engine run (POST /runs) of graph, a file name ending .json in loop-engine's --graphs-dir.
+
+    run_id: optional, 1 to 128 letters, digits, '.', '_' or '-'. inputs: up to 32 snake_case names to strings.
+    dry_run: true by default (stub executors, no model). Admin only, and off unless HUB_MCP_LOOP_API_URL is set:
+    available false with reason loop_control_not_configured or forbidden_admin_required, and no call. Otherwise ok
+    true with loop-engine's result, or ok false with its HTTP status and a reason (conflict, invalid_graph, ...).
+    """
+    return loop_control.start(graph, run_id, inputs, dry_run)
+
+
+@mcp.tool()
+def loop_steer(run_id: str, message: str) -> dict:
+    """Queue a note (1 to 2,000 characters) for a loop-engine run's next worker (POST /runs/<run_id>/steer).
+
+    Admin only and off by default, as loop_start.
+    """
+    return loop_control.steer(run_id, message)
+
+
+@mcp.tool()
+def loop_approve(run_id: str, answer: str) -> dict:
+    """Answer a PAUSED_ASK loop-engine run's question with YES or NO (POST /runs/<run_id>/answer).
+
+    Admin only and off by default, as loop_start.
+    """
+    return loop_control.approve(run_id, answer)
+
+
+@mcp.tool()
+def loop_resume(run_id: str) -> dict:
+    """Resume an answered PAUSED_ASK or a FAILED loop-engine run, as a dry run (POST /runs/<run_id>/resume).
+
+    Admin only and off by default, as loop_start.
+    """
+    return loop_control.resume(run_id)
+
+
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])
 async def healthz(request: Request) -> JSONResponse:
-    return JSONResponse({"status": "ok", "mode": "read-only"})
+    return JSONResponse({"status": "ok", "mode": orient.mode()})
 
 
 def build_http_app(
@@ -140,15 +183,16 @@ def build_http_app(
     if path == HEALTH_PATH or not path.startswith("/") or path.startswith("/.well-known/"):
         raise auth.StartupError(f"--path must start with '/' and not be {HEALTH_PATH} or under /.well-known/")
     app = mcp.streamable_http_app(streamable_http_path=path, stateless_http=True, json_response=True, host=host)
+    auth.mark_http_app_built()
     if oidc is None:
-        return app
+        return auth.LocalCallerMiddleware(app)
     resource = auth.ProtectedResource(oidc.issuer, path, public_url)
     return auth.BearerAuthMiddleware(app, auth.JWTVerifier(oidc, key_resolver), frozenset({HEALTH_PATH}), resource)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     env = os.environ
-    p = argparse.ArgumentParser(prog="hub-mcp", description="Read-only MCP server for the central hub.")
+    p = argparse.ArgumentParser(prog="hub-mcp", description="MCP server for the central hub: read-only, with opt-in loop control.")
     p.add_argument("--transport", choices=TRANSPORTS, default=env.get("HUB_MCP_TRANSPORT", "stdio"))
     p.add_argument("--host", default=env.get("HUB_MCP_HOST", "127.0.0.1"))
     p.add_argument("--port", type=int, default=int(env.get("HUB_MCP_PORT", "8080")))
@@ -180,7 +224,7 @@ def main(argv: list[str] | None = None) -> None:
         logging.warning("hub-mcp: streamable-http WITHOUT auth on loopback %s (--allow-insecure-local)", args.host)
     else:
         logging.info("hub-mcp: OIDC auth on (issuer=%s, groups=%s)", oidc.issuer, sorted(oidc.allowed_groups))
-    logging.info("hub-mcp: c1_read mode=%s", c1.c1_mode())
+    logging.info("hub-mcp: c1_read mode=%s, mode=%s", c1.c1_mode(), orient.mode())
 
     import uvicorn
 

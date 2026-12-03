@@ -304,8 +304,11 @@ def test_a_non_json_oversized_or_malformed_answer_is_bad_response(env, token_fil
         "big": b"HTTP/1.1 202 Accepted\r\nContent-Length: %d\r\n\r\n%s" % (len(big), big),
         "html": b"HTTP/1.1 202 Accepted\r\nContent-Length: 6\r\n\r\n<html>",
         "garbled": b"NOT HTTP\r\n\r\n",
-        "cut-chunked": b"HTTP/1.1 202 Accepted\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+        "bad-chunk-size": b"HTTP/1.1 202 Accepted\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+        "cut-chunked": b"HTTP/1.1 202 Accepted\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nshort",
     }
+    # A refusal whose body is cut off keeps its status's reason, with no detail.
+    cut_refusal = b"HTTP/1.1 409 Conflict\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nshort"
 
     class Bad(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
@@ -314,7 +317,7 @@ def test_a_non_json_oversized_or_malformed_answer_is_bad_response(env, token_fil
             self.rfile.read(int(self.headers.get("Content-Length", "0")))
             self.close_connection = True
             try:
-                self.wfile.write(replies[self.path.split("/")[2]])
+                self.wfile.write(replies.get(self.path.split("/")[2], cut_refusal))
             except (BrokenPipeError, ConnectionResetError):
                 pass  # the client stops after MAX_BODY + 1 bytes and may hang up before the rest is sent
 
@@ -327,6 +330,8 @@ def test_a_non_json_oversized_or_malformed_answer_is_bad_response(env, token_fil
         env.setenv(loop_control.URL_ENV, f"http://127.0.0.1:{httpd.server_address[1]}")
         for run_id in replies:
             assert loop_control.resume(run_id) == {"available": False, "reason": "loop_api_bad_response"}, run_id
+        assert loop_control.resume("cut-refusal") == {"available": True, "ok": False, "status": 409,
+                                                      "reason": "conflict"}
     finally:
         httpd.shutdown()
         httpd.server_close()

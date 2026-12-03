@@ -198,7 +198,7 @@ def _call(path: str, body: dict) -> dict:
         status = exc.code
         try:
             raw = exc.read(MAX_BODY + 1)
-        except OSError:
+        except (OSError, http.client.HTTPException):  # a refusal's body cut off: its status still decides
             raw = b""
         finally:
             exc.close()

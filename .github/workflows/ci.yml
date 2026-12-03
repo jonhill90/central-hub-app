@@ -17,6 +17,27 @@ jobs:
         run: scripts/check-links.py
       - name: hub-mcp's copy of loop-engine's schema is the same file (spec 0021)
         run: tail -n +3 services/mcp/tests/loop_schema.sql | cmp - services/loop-engine/sql/loop_schema.sql
+      - name: The web app's runs fixture uses only loop-engine's tables and columns (spec 0022)
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          def tables(text):
+              out = {}
+              for name, body in re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?loop\.(\w+) \((.*?)\);", text, re.S):
+                  parts, depth, cur = [], 0, ""
+                  for ch in body:
+                      depth += ch == "("; depth -= ch == ")"
+                      if ch == "," and depth == 0: parts.append(cur); cur = ""
+                      else: cur += ch
+                  parts.append(cur)
+                  out[name] = {p.split()[0] for p in parts if p.split() and p.split()[0] not in ("CHECK", "PRIMARY", "UNIQUE", "FOREIGN")}
+              return out
+          engine = tables(open("services/loop-engine/sql/loop_schema.sql").read())
+          web = tables(open("services/web/tests/runs-fixture.ts").read())
+          bad = [f"{t}.{c}" for t, cols in web.items() for c in cols if c not in engine.get(t, set())]
+          print("web fixture tables:", sorted(web), "missing in loop-engine:", bad or "none")
+          sys.exit(1 if bad or set(web) != {"runs", "steps", "events"} else 0)
+          PY
       - name: No owner quotes in the docs (owner requests are stated in neutral words)
         run: |
           if grep -RInE --include='*.md' "(owner|Jon)(')?s? (own |typed )?(words?|line|message)[^.\"]{0,80}\"[^\"]{3,}\"|(owner|Jon|he|they) (wrote|said|typed|answered|replied|asked)[^.\"]{0,60}[:,]? *\"[^\"]{3,}\"|(Jon|the owner)[,:] [0-9-]+: *\"|Prompted by (Jon|the owner)[^.]{0,30}: *\"" docs README.md AGENTS.md services/*/README.md; then echo "owner quote found: state the request in neutral words with a date"; exit 1; fi
@@ -74,6 +95,8 @@ jobs:
           code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
           test "$(code http://127.0.0.1:3002/api/v1/health)" = 200
           test "$(code http://127.0.0.1:3002/api/v1/catalog)" = 401
+          test "$(code http://127.0.0.1:3002/api/v1/runs)" = 401
+          test "$(code http://127.0.0.1:3002/api/v1/runs/run-1)" = 401
           test "$(code http://127.0.0.1:3002/)" = 307
           curl -s -D - -o /dev/null -H 'Host: hub.example.com' http://127.0.0.1:3002/areas/x | grep -i '^location: https://hub.example.com/auth/login?next=%2Fareas%2Fx'
           loc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | grep -i '^location:')

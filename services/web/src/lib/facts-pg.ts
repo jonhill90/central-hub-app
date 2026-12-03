@@ -4,12 +4,16 @@
 // grant on the database's role is the guard that holds even against a bug here. One Client per call, closed in a finally;
 // no pool. Every caller value and every grade name is a bound parameter. No message holds the DSN, the user, the
 // password, the host, the port, the database name or a file path. The only module in src/ that imports pg; facts.ts
-// is the only module that imports this one, and this one does not import facts.ts.
+// and the runs view's reader runs-pg.ts (spec 0022) are the only modules that import this one, and this one imports
+// neither.
 import { readFileSync } from 'node:fs'
 import pg from 'pg'
 
 /** A DSN that is refused, or a database that cannot be read (500). The message is fixed text and at most a code. */
-export class PgFactsError extends Error {}
+export class PgFactsError extends Error {
+  /** The SQLSTATE or Node code the message ends with, if any, so a caller can tell a missing schema from a fault. */
+  constructor(message: string, public code: string | null = null) { super(message) }
+}
 const broken = (message: string): never => { throw new PgFactsError(message) }
 
 export const STATEMENT_TIMEOUT_MS = 5000
@@ -85,10 +89,15 @@ export function passwordFromFile(p: { host?: string; port?: number; database?: s
   return pgpassLookup(text, { host, port: String(p.port ?? 5432), database: p.database ?? '', user: p.user ?? '' })
 }
 
-/** ` (CODE)` for a five-character SQLSTATE or a Node code such as ECONNREFUSED; nothing for anything else. */
-function codeOf(e: unknown): string {
+/** A five-character SQLSTATE or a Node code such as ECONNREFUSED; null for anything else. */
+function safeCode(e: unknown): string | null {
   const code = (e as { code?: unknown } | null)?.code
-  return typeof code === 'string' && /^(?:[0-9A-Z]{5}|E[A-Z0-9_]{2,})$/.test(code) ? ` (${code})` : ''
+  return typeof code === 'string' && /^(?:[0-9A-Z]{5}|E[A-Z0-9_]{2,})$/.test(code) ? code : null
+}
+/** ` (CODE)` for a safe code; nothing for anything else. */
+function codeOf(e: unknown): string {
+  const code = safeCode(e)
+  return code ? ` (${code})` : ''
 }
 
 /** A Client for the reader's DSN, not yet connected: read-only session, 5 second statement and connect timeouts. */
@@ -100,8 +109,11 @@ export function readerClient(dsn: string): pg.Client {
   return client
 }
 
-/** Run fn in one read-only transaction on a fresh connection, then roll back and close. Exported for the tests. */
-export async function withReader<T>(dsn: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
+/**
+ * Run fn in one read-only transaction on a fresh connection, then roll back and close. `what` names the database in
+ * the fixed message of a failure. Exported for the tests and for the runs view's reader.
+ */
+export async function withReader<T>(dsn: string, fn: (c: pg.Client) => Promise<T>, what = 'the fact graph database'): Promise<T> {
   const client = readerClient(dsn)
   // A dropped connection after connect is reported on the next query; the event alone must not crash the process.
   client.on('error', () => {})
@@ -112,7 +124,7 @@ export async function withReader<T>(dsn: string, fn: (c: pg.Client) => Promise<T
   } catch (e) {
     if (e instanceof PgFactsError) throw e
     // The driver's and the server's text can name the host or the user: pass on only the code.
-    return broken(`the fact graph database could not be read${codeOf(e)}`)
+    throw new PgFactsError(`${what} could not be read${codeOf(e)}`, safeCode(e))
   } finally {
     await client.end().catch(() => {})
   }

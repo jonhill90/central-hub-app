@@ -9,7 +9,9 @@ import { POST as steerRoute } from '@/app/api/v1/runs/[runId]/steer/route'
 import { POST as approveRoute } from '@/app/api/v1/runs/[runId]/approve/route'
 import { POST as resumeRoute } from '@/app/api/v1/runs/[runId]/resume/route'
 import { deriveKey, seal } from '@/lib/auth/crypto'
-import { REASONS, adminGroups, baseUrl, control, controlState, isAdmin, redact, sameOrigin, upstreamRequest } from '@/lib/loop-control'
+import { NextRequest } from 'next/server'
+import { proxy } from '@/proxy'
+import { REASONS, adminGroups, baseUrl, control, controlState, isAdmin, isControlPost, redact, sameOrigin, upstreamRequest } from '@/lib/loop-control'
 import { offers } from '@/app/runs/control'
 
 // Spec 0025: every requirement's test. A live loopback mock of `loop-engine serve` stands in for loop-engine.
@@ -275,6 +277,24 @@ describe('an admin against a live loop-engine mock (rules 5 and 6)', () => {
   })
 })
 
+describe('the sign-in proxy and the control POSTs (rule 1)', () => {
+  const at = (p: string, method = 'POST') => proxy(new NextRequest(SITE + p, { method }))
+  it('lets the four POSTs through to their 503 while loop control is off, and needs a session for them once it is on', async () => {
+    setEnv(false)
+    for (const p of ['/api/v1/runs', '/api/v1/runs/r-1/steer', '/api/v1/runs/r-1/approve', '/api/v1/runs/r-1/resume']) {
+      expect(at(p).headers.get('x-middleware-next'), p).toBe('1')
+      expect(isControlPost('POST', p)).toBe(true)
+    }
+    // Only those four: a GET, another path or another method still needs a session.
+    for (const [p, m] of [['/api/v1/runs', 'GET'], ['/api/v1/runs/r-1', 'POST'], ['/api/v1/runs/r-1/answer', 'POST'], ['/api/v1/runs/r-1/steer/x', 'POST'], ['/api/v1/facts', 'POST']]) {
+      expect(at(p, m).status, `${m} ${p}`).toBe(401)
+    }
+    process.env.LOOP_ENGINE_API_URL = BASE
+    for (const p of ['/api/v1/runs', '/api/v1/runs/r-1/steer']) expect(at(p).status, p).toBe(401)
+    expect(seen).toEqual([])
+  })
+})
+
 describe('the setting (rule 5)', () => {
   const read = () => Buffer.from(TOKEN)
   it('accepts https, loopback http and cluster Service http, and keeps a path prefix', () => {
@@ -316,8 +336,23 @@ describe('the setting (rule 5)', () => {
     expect(sameOrigin(h({}), 'http://hub.test:3000/api/v1/runs', env)).toBe(true)
     expect(sameOrigin(h({ origin: 'http://hub.test:3000' }), 'http://hub.test:3000/api/v1/runs', env)).toBe(true)
     expect(sameOrigin(h({ origin: 'http://hub.test:3001' }), 'http://hub.test:3000/api/v1/runs', env)).toBe(false)
-    expect(sameOrigin(h({ 'x-forwarded-host': 'hub.example.com', origin: 'https://hub.example.com' }), 'http://hub.test:3000/', env)).toBe(true)
+    expect(sameOrigin(h({ 'x-forwarded-host': 'hub.example.com', 'x-forwarded-proto': 'https', origin: 'https://hub.example.com' }), 'http://hub.test:3000/', env)).toBe(true)
     expect(sameOrigin(h({ 'sec-fetch-site': 'none' }), 'http://hub.test:3000/', env)).toBe(false)
+    // The scheme counts: the same host over another scheme is another origin.
+    expect(sameOrigin(h({ origin: 'https://hub.test:3000' }), 'http://hub.test:3000/api/v1/runs', env)).toBe(false)
+    expect(sameOrigin(h({ 'x-forwarded-host': 'hub.example.com', origin: 'https://hub.example.com' }), 'http://hub.test:3000/', env)).toBe(false)
+    expect(sameOrigin(h({ 'x-forwarded-host': 'hub.example.com', 'x-forwarded-proto': 'https', origin: 'http://hub.example.com' }), 'http://hub.test:3000/', env)).toBe(false)
+  })
+  it('with sign-in on, an Origin must be one of HUB_PUBLIC_URLS exactly, scheme included', async () => {
+    setEnv()
+    for (const origin of ['http://hub.example.com', 'https://hub.example.com:8443', 'https://other.example.com']) {
+      const r = await start({ graph: 'g.json' }, { headers: { origin } })
+      expect([r.status, (await r.json()).reason], origin).toEqual([403, 'forbidden_cross_origin'])
+    }
+    // The request's own Host is not enough while sign-in names the public URLs.
+    const own = await start({ graph: 'g.json' }, { headers: { origin: 'http://hub.example.com', host: 'hub.example.com', 'x-forwarded-proto': 'http' } })
+    expect(own.status).toBe(403)
+    expect(seen).toEqual([])
   })
 })
 

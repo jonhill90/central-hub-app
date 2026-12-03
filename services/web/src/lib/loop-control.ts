@@ -152,7 +152,9 @@ export function canControl(cookie: string | undefined, env: Env = process.env): 
 
 // --- the origin --------------------------------------------------------------------------------------------------------
 
-/** A request the app's own pages made: the action header, and no Origin or Sec-Fetch-Site saying another site. */
+/** A request the app's own pages made: the action header, and no Origin or Sec-Fetch-Site saying another site. An
+ *  Origin is compared whole, scheme included: with sign-in on, to one of HUB_PUBLIC_URLS exactly; else to this
+ *  request's own scheme and host (X-Forwarded-Proto and -Host first). */
 export function sameOrigin(headers: Headers, url: string, env: Env = process.env): boolean {
   if (headers.get(ACTION_HEADER) !== '1') return false
   const site = headers.get('sec-fetch-site')
@@ -163,9 +165,16 @@ export function sameOrigin(headers: Headers, url: string, env: Env = process.env
   try { o = new URL(origin) } catch { return false }
   if (o.origin !== origin.replace(/\/$/, '')) return false
   const cfg = loadConfig(env)
-  if (cfg.mode === 'oidc' && cfg.origins.some((x) => x.toLowerCase() === o.origin.toLowerCase())) return true
-  const host = (headers.get('x-forwarded-host') ?? headers.get('host') ?? new URL(url).host).split(',')[0].trim().toLowerCase()
-  return o.host.toLowerCase() === host
+  if (cfg.mode === 'oidc') return cfg.origins.some((x) => x.toLowerCase() === o.origin.toLowerCase())
+  const first = (v: string | null) => (v ?? '').split(',')[0].trim().toLowerCase()
+  const proto = first(headers.get('x-forwarded-proto')) || new URL(url).protocol.replace(/:$/, '')
+  const host = first(headers.get('x-forwarded-host')) || first(headers.get('host')) || new URL(url).host
+  return o.origin.toLowerCase() === `${proto}://${host}`
+}
+
+/** The four control POSTs (spec 0025), which the sign-in proxy lets through while loop control is off, so they answer 503. */
+export function isControlPost(method: string, pathname: string): boolean {
+  return method === 'POST' && (pathname === '/api/v1/runs' || /^\/api\/v1\/runs\/[^/]+\/(steer|approve|resume)$/.test(pathname))
 }
 
 function cookieValue(headers: Headers, name: string): string | undefined {

@@ -26,7 +26,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 
 - `node --version` prints `v22` (CI and the image use Node 22; a newer one has worked, but 22 is what is checked).
 - Every command below runs in `services/web/`: `cd services/web`.
-- Host ports 3000 to 3003 are free, and 5432 too for step 5 (`lsof -iTCP:5432 -sTCP:LISTEN` prints nothing), or change the port in that block.
+- Host ports 3000 to 3004 are free, and 5432 too for step 5 (`lsof -iTCP:5432 -sTCP:LISTEN` prints nothing), or change the port in that block.
 - Nothing here needs a secret. Sign-in is off by default (`HUB_AUTH=off`); step 8 turns it on with made-up values and never reaches a provider.
 
 ## Steps
@@ -90,22 +90,23 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ```
    (
      set -e
-     d=""; pid=""; pid2=""
-     trap 'kill $pid $pid2 2>/dev/null; [ -z "$d" ] || rm -rf "$d"' EXIT
+     d=""; pid=""; pid2=""; pid3=""
+     trap 'kill $pid $pid2 $pid3 2>/dev/null; [ -z "$d" ] || rm -rf "$d"' EXIT
      d=$(mktemp -d)
      printf '%s' https://sso.example.com/realms/lab > "$d/issuer"
      printf '%s' local-test-secret > "$d/client-secret"
      printf '%s\n' https://hub.example.com > "$d/public-urls"
      PORT=3002 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR="$d" node .next/standalone/server.js & pid=$!
      PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js & pid2=$!
-     for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:3002/api/v1/health && curl -s -o /dev/null http://127.0.0.1:3003/api/v1/health && break; sleep 1; done
+     PORT=3004 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR="$d" LOOP_ENGINE_API_URL=http://127.0.0.1:9 node .next/standalone/server.js & pid3=$!
+     for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:3002/api/v1/health && curl -s -o /dev/null http://127.0.0.1:3003/api/v1/health && curl -s -o /dev/null http://127.0.0.1:3004/api/v1/health && break; sleep 1; done
      code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
      check() { [ "$1" = "$2" ] || { echo "FAIL: $3 answered $1, expected $2"; exit 1; }; }
      check "$(code http://127.0.0.1:3002/api/v1/health)" 200 "health"
      check "$(code http://127.0.0.1:3002/api/v1/catalog)" 401 "catalog without a session"
      check "$(code http://127.0.0.1:3002/)" 307 "home without a session"
      for p in /api/v1/runs /api/v1/runs/run-1/steer /api/v1/runs/run-1/approve /api/v1/runs/run-1/resume; do
-       check "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3002$p")" 401 "POST $p without a session"
+       check "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3002$p")" 503 "POST $p with loop control off"
      done
      curl -s -D - -o /dev/null -H 'Host: hub.example.com' http://127.0.0.1:3002/areas/x | grep -qi '^location: https://hub.example.com/auth/login?next=%2Fareas%2Fx'
      loc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | grep -i '^location:')
@@ -115,6 +116,9 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      lc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: hub_login=\([^;]*\);.*/\1/p')
      test -n "$lc"
      check "$(code -H "Cookie: hub_session=$lc" http://127.0.0.1:3002/api/v1/catalog)" 401 "catalog with the login cookie as a session"
+     for p in /api/v1/runs /api/v1/runs/run-1/steer /api/v1/runs/run-1/approve /api/v1/runs/run-1/resume; do
+       check "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3004$p")" 401 "POST $p with loop control on, without a session"
+     done
      check "$(code http://127.0.0.1:3003/api/v1/health)" 200 "health with no settings"
      curl -sf http://127.0.0.1:3003/api/v1/health | grep -q 'not configured'
      check "$(code http://127.0.0.1:3003/)" 503 "home with no settings"
@@ -122,7 +126,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      echo "sign-in ok"
    )
    ```
-   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check, the login goes to the provider with PKCE, the login cookie never opens the app, and missing settings close everything with 503 rather than falling back to open ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [D-0005](../decisions/0005-sign-in-without-an-auth-library.md)); the four loop control POSTs need a session too ([spec 0025](../specs/0025-web-loop-control-actions.md)). The provider settings here are made up; nothing calls them until someone signs in.
+   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check, the login goes to the provider with PKCE, the login cookie never opens the app, and missing settings close everything with 503 rather than falling back to open ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [D-0005](../decisions/0005-sign-in-without-an-auth-library.md)); the four loop control POSTs answer `503` while loop control is off and need a session once it is on (the server on port 3004 points it at a closed loopback port, so nothing is called; [spec 0025](../specs/0025-web-loop-control-actions.md)). The provider settings here are made up; nothing calls them until someone signs in.
    ※ the same build as step 7.
    expect: `sign-in ok`; otherwise a `FAIL:` line naming the check, or the block stops at the failed `grep`.
 

@@ -1,0 +1,342 @@
+"""Starting and resuming runs from the API (spec 0023): `POST /runs` and `POST /runs/<run id>/resume`. Standard library.
+
+    dispatcher = Dispatcher(store_factory, "graphs/", max_concurrent=2)
+    make_server(store_factory, dispatcher=dispatcher)
+
+A graph is named by its file name in `graphs_dir` and nothing else: a path, `..`, or a link that leads out of the
+folder is refused before any file is read. The graph is validated (V01 to V08) and every node checked for an
+executor before a run row is written or a thread started; then the run row is created in the request, so a second
+request for the same run id is `409`, and a background thread runs the graph with its own store, checkpointing every
+step as `loop-engine run` does. At most `max_concurrent` runs go at once; one more is `429`.
+
+Dry runs only by default: stub executors and an empty change, so no model is called and no token spent. A caller of
+the library may pass `live`, a function giving the executors and diff source of a live run; without it a request for
+one is `403`. A resume finds the run's graph in `graphs_dir` by its sha256, so a graph that changed since the run
+started is not used for it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import sys
+import threading
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from .checkpoint import FINAL_STATUSES, RUN_ID, CheckpointError, CheckpointStore, RunLockedError, RunRecord
+from .providers import ArtifactSource, StaticArtifact, StubExecutor
+from .runner import Executors, graph_sha256, preflight, run_graph
+from .validator import load_file, validate_graph
+
+GRAPH_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,122}\.json$")
+INPUT_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+MAX_INPUTS = 32
+MAX_INPUT = 4000
+MAX_CONCURRENT = 64
+START_KEYS = frozenset({"graph", "run_id", "inputs", "dry_run"})
+HANDOFF_TIMEOUT = 30.0
+
+Bindings = Callable[[], "tuple[Executors, ArtifactSource]"]
+
+
+class DispatchRefused(Exception):
+    """A request refused before anything was written or started: its HTTP status and a fixed message."""
+
+    def __init__(self, status: int, message: str, extra: dict | None = None) -> None:
+        super().__init__(message)
+        self.status, self.message, self.extra = status, message, extra or {}
+
+
+def dry_bindings() -> tuple[Executors, ArtifactSource]:
+    stub = StubExecutor()
+    return Executors(stub, stub, stub), StaticArtifact(())
+
+
+class Dispatcher:
+    def __init__(
+        self,
+        store_factory: Callable[[], CheckpointStore],
+        graphs_dir: str | Path,
+        max_concurrent: int = 2,
+        *,
+        live: Bindings | None = None,
+        quiet: bool = False,
+    ) -> None:
+        root = Path(graphs_dir)
+        if not root.is_dir():
+            raise ValueError("--graphs-dir is not a folder")
+        if type(max_concurrent) is not int or not 1 <= max_concurrent <= MAX_CONCURRENT:
+            raise ValueError(f"max_concurrent is an integer from 1 to {MAX_CONCURRENT}")
+        self.root = root.resolve()
+        self.store_factory = store_factory
+        self.max_concurrent = max_concurrent
+        self.live = live
+        self.quiet = quiet
+        self._slots = threading.BoundedSemaphore(max_concurrent)
+        self._lock = threading.Lock()
+        self._active: set[str] = set()
+        self._threads: list[threading.Thread] = []
+
+    # --- the graph ---------------------------------------------------------------------------------------------------
+
+    def graph_path(self, name: Any) -> Path:
+        """The file `name` in the graphs folder: 400 for anything but a plain file name that stays in it, 404 when
+        there is no such file."""
+        if not isinstance(name, str) or not GRAPH_FILE.match(name) or ".." in name:
+            raise DispatchRefused(
+                400, "graph is a file name in --graphs-dir: letters, digits, '.', '_' or '-', ending .json; no path"
+            )
+        path = (self.root / name).resolve()
+        if path.parent != self.root:
+            raise DispatchRefused(400, "the graph file leads out of --graphs-dir")
+        if not path.is_file():
+            raise DispatchRefused(404, "no such graph in --graphs-dir")
+        return path
+
+    def load(self, name: Any) -> dict:
+        data, errors = load_file(str(self.graph_path(name)))
+        errors = errors or validate_graph(data)
+        if errors:
+            raise DispatchRefused(
+                422, "the graph is invalid; nothing was started", {"errors": [e.to_dict() for e in errors]}
+            )
+        return data
+
+    def graph_for(self, digest: str) -> dict | None:
+        """The valid graph in the folder whose sha256 is `digest` (the one a run started from), or None."""
+        for path in sorted(self.root.glob("*.json")):
+            if not GRAPH_FILE.match(path.name) or path.resolve().parent != self.root:
+                continue
+            data, errors = load_file(str(path))
+            if not errors and not validate_graph(data) and graph_sha256(data) == digest:
+                return data
+        return None
+
+    def _bindings(self, data: dict, dry_run: Any) -> tuple[Executors, ArtifactSource]:
+        if not isinstance(dry_run, bool):
+            raise DispatchRefused(400, "dry_run is true or false")
+        if not dry_run and self.live is None:
+            raise DispatchRefused(403, "this server starts dry runs only; nothing was started")
+        executors, artifacts = dry_bindings() if dry_run else self.live()  # type: ignore[misc]
+        errors = preflight(data, executors)
+        if errors:
+            raise DispatchRefused(
+                422, "the graph cannot run here; nothing was started", {"errors": list(map(str, errors))}
+            )
+        return executors, artifacts
+
+    # --- the routes ----------------------------------------------------------------------------------------------------
+
+    def start(self, body: dict) -> dict:
+        """POST /runs: validate everything, take a slot, create the run row, and run it on a thread."""
+        unknown = set(body) - START_KEYS
+        if unknown or "graph" not in body:
+            raise DispatchRefused(400, 'the body is {"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?}')
+        run_id = body.get("run_id")
+        if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
+            raise DispatchRefused(400, "a run id is 1 to 128 letters, digits, '.', '_' or '-'")
+        inputs = _inputs(body.get("inputs", {}))
+        data = self.load(body["graph"])
+        executors, artifacts = self._bindings(data, body.get("dry_run", True))
+        run_id = run_id or f"run-{uuid.uuid4().hex[:16]}"
+
+        def create(store: CheckpointStore) -> None:
+            if store.get_run(run_id) is not None:
+                raise DispatchRefused(409, "the run already exists")
+            try:
+                store.create_run(run_id, data["graph"], graph_sha256(data), inputs)
+            except CheckpointError:
+                if store.get_run(run_id) is not None:
+                    raise DispatchRefused(409, "the run already exists") from None
+                raise
+
+        self._launch(run_id, data, executors, artifacts, create, adopt=True)
+        return {"run_id": run_id, "graph_id": data["graph"], "status": "RUNNING"}
+
+    def resume(self, run_id: str, body: dict) -> dict:
+        """POST /runs/<id>/resume: a PAUSED_ASK run whose question is answered, or a FAILED run, runs again."""
+        if set(body) - {"dry_run"}:
+            raise DispatchRefused(400, 'the body is {} or {"dry_run": true|false}')
+        with contextlib.closing(self.store_factory()) as store:
+            run = _resumable(store, run_id)
+        data = self.graph_for(run.graph_sha256)
+        if data is None:
+            raise DispatchRefused(409, "no graph in --graphs-dir is the one the run started from")
+        executors, artifacts = self._bindings(data, body.get("dry_run", True))
+        self._launch(run_id, data, executors, artifacts, lambda store: _resumable(store, run_id), adopt=False)
+        return {"run_id": run_id, "graph_id": run.graph_id, "status": "RUNNING"}
+
+    # --- the threads -------------------------------------------------------------------------------------------------
+
+    def _launch(
+        self,
+        run_id: str,
+        data: dict,
+        executors: Executors,
+        artifacts: ArtifactSource,
+        prepare: Callable[[CheckpointStore], object],
+        adopt: bool,
+    ) -> None:
+        """Take a slot and the run id on this server, then start the thread and wait for its handoff: the thread
+        takes the run's lock and runs `prepare` (create the row, or check again that it resumes) while holding it,
+        and keeps the lock until the run stops. So the answer is 202 only once this server holds the run, and a
+        refusal found under the lock comes back here."""
+        if not self._slots.acquire(blocking=False):
+            raise DispatchRefused(
+                429, f"the server's limit of {self.max_concurrent} runs at once is reached; try again later"
+            )
+        with self._lock:
+            if run_id in self._active:
+                self._slots.release()
+                raise DispatchRefused(409, "the run is going on this server")
+            self._active.add(run_id)
+        handoff = _Handoff()
+        thread = threading.Thread(
+            target=self._work,
+            args=(run_id, data, executors, artifacts, prepare, adopt, handoff),
+            name=f"loop-engine-run-{run_id}",
+            daemon=True,
+        )
+        try:
+            thread.start()
+        except BaseException:
+            self._release(run_id)
+            raise
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+        handoff.result(HANDOFF_TIMEOUT)
+
+    def _work(
+        self,
+        run_id: str,
+        data: dict,
+        executors: Executors,
+        artifacts: ArtifactSource,
+        prepare: Callable[[CheckpointStore], object],
+        adopt: bool,
+        handoff: _Handoff,
+    ) -> None:
+        started = False
+        try:
+            if not handoff.claim():  # the request gave up waiting and answered 503: start nothing
+                return
+            with contextlib.closing(self.store_factory()) as store:
+                try:
+                    _lock(store, run_id)
+                    prepare(store)
+                except BaseException as exc:
+                    handoff.refuse(exc)
+                    return
+                started = True
+                handoff.accept()
+                # The lock is held already, so run_graph's lock_run holds it on; it lets it go when the run stops.
+                receipt = run_graph(data, store, executors, artifacts, run_id=run_id, resume=True, adopt=adopt)
+            self._log(f"run {run_id} stopped {receipt.get('status')}")
+        except Exception as exc:  # noqa: BLE001 - a fixed line, never the store's or driver's text
+            if not started:
+                handoff.refuse(exc)
+                return
+            self._log(f"run {run_id} stopped on {exc.__class__.__name__}")
+            self._mark_failed(run_id)
+        finally:
+            self._release(run_id)
+
+    def _release(self, run_id: str) -> None:
+        with self._lock:
+            self._active.discard(run_id)
+        self._slots.release()
+
+    def _mark_failed(self, run_id: str) -> None:
+        """A run whose thread died on an error (a lost store, say) is FAILED, so it can be resumed."""
+        with contextlib.suppress(Exception), contextlib.closing(self.store_factory()) as store:
+            store.lock_run(run_id)
+            try:
+                run = store.get_run(run_id)
+                if run is not None and run.status == "RUNNING":
+                    store.set_run_status(run_id, "FAILED")
+            finally:
+                store.unlock_run(run_id)
+
+    def _log(self, line: str) -> None:
+        if not self.quiet:
+            sys.stderr.write(f"loop-engine serve: {line}\n")
+
+    def active(self) -> set[str]:
+        with self._lock:
+            return set(self._active)
+
+    def join(self, timeout: float | None = None) -> None:
+        """Wait for the runs going now (tests, and a clean stop)."""
+        with self._lock:
+            threads = list(self._threads)
+        for thread in threads:
+            thread.join(timeout)
+
+
+class _Handoff:
+    """Between the request and the run's thread. The thread `claim`s it before it touches the store, then says
+    whether it holds the run (`accept`) or the refusal it met (`refuse`). A request that waits `timeout` for the claim
+    cancels it, and a cancelled handoff is never claimed: a 503 starts nothing. Once claimed, the request waits for
+    the outcome, which takes one connection (its own timeout), one lock that never waits, and a row."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._state = "pending"
+        self._error: BaseException | None = None
+
+    def claim(self) -> bool:
+        with self._cond:
+            if self._state != "pending":
+                return False
+            self._state = "claimed"
+            return True
+
+    def accept(self) -> None:
+        with self._cond:
+            self._state = "accepted"
+            self._cond.notify_all()
+
+    def refuse(self, exc: BaseException) -> None:
+        with self._cond:
+            self._state, self._error = "refused", exc
+            self._cond.notify_all()
+
+    def result(self, timeout: float) -> None:
+        with self._cond:
+            if not self._cond.wait_for(lambda: self._state != "pending", timeout):
+                self._state = "cancelled"
+                raise DispatchRefused(503, "the server could not start the run in time; nothing was started")
+            self._cond.wait_for(lambda: self._state in ("accepted", "refused"))
+            if self._error is not None:
+                raise self._error
+
+
+def _resumable(store: CheckpointStore, run_id: str) -> RunRecord:
+    run = store.get_run(run_id)
+    if run is None:
+        raise DispatchRefused(404, "no such run")
+    if run.status in FINAL_STATUSES or run.status == "RUNNING":
+        raise DispatchRefused(409, f"the run is {run.status}; only a PAUSED_ASK or FAILED run resumes")
+    if run.status == "PAUSED_ASK" and store.pending_ask(run_id) is not None:
+        raise DispatchRefused(409, "the run's question has no answer yet; answer it first")
+    return run
+
+
+def _lock(store: CheckpointStore, run_id: str) -> None:
+    try:
+        store.lock_run(run_id)
+    except RunLockedError:
+        raise DispatchRefused(409, "another controller holds the run; nothing was started") from None
+
+
+def _inputs(value: Any) -> dict:
+    if not isinstance(value, dict) or len(value) > MAX_INPUTS:
+        raise DispatchRefused(400, f"inputs is a JSON object of at most {MAX_INPUTS} entries")
+    for key, item in value.items():
+        if not INPUT_KEY.match(key):
+            raise DispatchRefused(400, "an input's name is lower-case snake_case, 1 to 64 characters")
+        if not isinstance(item, str) or len(item) > MAX_INPUT or "\x00" in item:
+            raise DispatchRefused(400, f"an input's value is a string of at most {MAX_INPUT} characters with no NUL")
+    return dict(value)

@@ -5,10 +5,14 @@
     GET  /runs/<run id>           one run: status, steps, events, frontier, pending ask and receipt
     POST /runs/<run id>/steer     {"message": "..."}: a note for the run's next worker (enqueue_steer)
     POST /runs/<run id>/answer    {"answer": "YES" | "NO"}: the person's answer to a PAUSED_ASK run (answer_ask)
+    POST /runs                    {"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?}: start a run (spec 0023)
+    POST /runs/<run id>/resume    {} or {"dry_run": ...}: run an answered PAUSED_ASK or a FAILED run again (spec 0023)
 
-It runs no step and resumes nothing: a steer waits in the run's inbox and an answer in its events until a
-controller resumes the run (`loop-engine run --resume`). Every request opens its own store from `store_factory`
-and closes it, so SQLite's one-thread connections and PostgreSQL's sessions are never shared between threads.
+Without a `dispatcher` (`serve` without `--graphs-dir`) it runs no step and resumes nothing, and the last two are
+`403`: a steer waits in the run's inbox and an answer in its events until a controller resumes the run
+(`loop-engine run --resume`). With one, `dispatch.py` validates, creates and runs (`202`). Every request opens its
+own store from `store_factory` and closes it, so SQLite's one-thread connections and PostgreSQL's sessions are never
+shared between threads.
 
 Loopback by default. With `token` set, every path but /healthz needs `Authorization: Bearer <token>`, compared in
 constant time; `check_bind` refuses a host other than loopback without a token. No answer, log line or error holds
@@ -37,6 +41,7 @@ from .checkpoint import (
     CheckpointStore,
     RunLockedError,
 )
+from .dispatch import Dispatcher, DispatchRefused
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -73,6 +78,9 @@ class _Refused(Exception):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
         self.status, self.message = status, message
+
+
+DISPATCH_OFF = "starting runs is off: serve was started without --graphs-dir"
 
 
 def _int(value: str, name: str, low: int, high: int) -> int:
@@ -126,7 +134,12 @@ def run_detail(store: CheckpointStore, run_id: str) -> dict | None:
     }
 
 
-def make_handler(store_factory: Callable[[], CheckpointStore], token: str | None, quiet: bool = False) -> type:
+def make_handler(
+    store_factory: Callable[[], CheckpointStore],
+    token: str | None,
+    quiet: bool = False,
+    dispatcher: Dispatcher | None = None,
+) -> type:
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
 
     class Handler(BaseHTTPRequestHandler):
@@ -199,13 +212,17 @@ def make_handler(store_factory: Callable[[], CheckpointStore], token: str | None
             action = parts[2] if len(parts) == 3 else None
             if method == "GET" and run_id is None:
                 return self._list(urllib.parse.parse_qs(url.query, keep_blank_values=True))
+            if method == "POST" and run_id is None:
+                return self._start(self._body())
+            if method == "POST" and action == "resume":
+                return self._resume(run_id, self._body())  # type: ignore[arg-type]
             if method == "GET" and action is None:
                 return self._detail(run_id)  # type: ignore[arg-type]
             if method == "POST" and action == "steer":
                 return self._steer(run_id, self._body())  # type: ignore[arg-type]
             if method == "POST" and action == "answer":
                 return self._answer(run_id, self._body())  # type: ignore[arg-type]
-            if action not in (None, "steer", "answer"):
+            if action not in (None, "steer", "answer", "resume"):
                 raise _Refused(404, "not found")
             raise _Refused(405, "method not allowed")
 
@@ -214,6 +231,8 @@ def make_handler(store_factory: Callable[[], CheckpointStore], token: str | None
                 self._dispatch(method)
             except _Refused as exc:
                 self._send(exc.status, {"error": exc.message})
+            except DispatchRefused as exc:
+                self._send(exc.status, {**exc.extra, "error": exc.message})
             except RunLockedError:
                 self._send(409, {"error": "a controller holds the run now; answer again once it stops"})
             except CheckpointError:
@@ -294,6 +313,18 @@ def make_handler(store_factory: Callable[[], CheckpointStore], token: str | None
                     store.unlock_run(run_id)
             self._send(202, {"run_id": run_id, "answer": answer, "recorded": True})
 
+        def _start(self, body: dict) -> None:
+            if dispatcher is None:
+                raise _Refused(403, DISPATCH_OFF)
+            started = dispatcher.start(body)
+            self._send(202, started, {"Location": f"/runs/{started['run_id']}"})
+
+        def _resume(self, run_id: str, body: dict) -> None:
+            if dispatcher is None:
+                raise _Refused(403, DISPATCH_OFF)
+            started = dispatcher.resume(run_id, body)
+            self._send(202, started, {"Location": f"/runs/{run_id}"})
+
     return Handler
 
 
@@ -303,6 +334,7 @@ def make_server(
     port: int = DEFAULT_PORT,
     token: str | None = None,
     quiet: bool = False,
+    dispatcher: Dispatcher | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -314,6 +346,6 @@ def make_server(
             address_family = socket.AF_INET6
 
         server_class = _V6
-    server = server_class((host, port), make_handler(store_factory, token, quiet))
+    server = server_class((host, port), make_handler(store_factory, token, quiet, dispatcher))
     server.daemon_threads = True
     return server

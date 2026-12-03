@@ -108,19 +108,23 @@ def run_graph(
     inputs: dict | None = None,
     resume: bool = False,
     max_steps: int = MAX_STEPS,
+    adopt: bool = False,
 ) -> dict:
     """Start (or, with resume=True, continue) a run and return its receipt. Raises GraphInvalid before anything runs,
-    and ResumeError when the run to resume does not exist or was started from a different graph."""
+    and ResumeError when the run to resume does not exist or was started from a different graph. With adopt=True the
+    caller has created the run row itself (`POST /runs`, spec 0023): it is continued like a resume, with no `resumed`
+    event."""
     errors = preflight(data, executors)
     if errors:
         raise GraphInvalid(errors)
+    resume = resume or adopt
     if resume and run_id is None:
         raise ResumeError("resume needs a run id")
     run_id = run_id or f"run-{uuid.uuid4().hex[:16]}"
     # One controller per run (spec 0020): a second one is refused here, before it reads the frontier or runs a step.
     store.lock_run(run_id)
     try:
-        return _start(data, store, executors, artifacts, run_id, inputs, resume, max_steps)
+        return _start(data, store, executors, artifacts, run_id, inputs, resume, max_steps, adopt)
     finally:
         store.unlock_run(run_id)
 
@@ -134,6 +138,7 @@ def _start(
     inputs: dict | None,
     resume: bool,
     max_steps: int,
+    adopt: bool = False,
 ) -> dict:
     digest = graph_sha256(data)
     if resume:
@@ -144,8 +149,9 @@ def _start(
             raise ResumeError(f"run {run_id!r} started from another graph (its sha256 differs); resume refused")
         if run.status in FINAL_STATUSES:
             return dict(run.receipt or {})
-        store.record_event(run_id, "resumed", {"from_status": run.status})
-        store.set_run_status(run_id, "RUNNING")
+        if not (adopt and run.status == "RUNNING"):
+            store.record_event(run_id, "resumed", {"from_status": run.status})
+            store.set_run_status(run_id, "RUNNING")
     else:
         run = store.create_run(run_id, data["graph"], digest, dict(inputs or {}))
     return _Run(data, digest, store, executors, artifacts, run_id, run.inputs, max_steps).walk()

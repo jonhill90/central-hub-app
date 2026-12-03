@@ -6,9 +6,12 @@
                                     [--run-id ID | --resume ID [--answer YES|NO] [--steer TEXT]]
                                     [--input KEY=VALUE]... [--changed-file PATH]... [--checks FILE] [--repo DIR]
                                     [--base REV] [--json]
+                                    [--branch NAME --builder-cmd ARG... [--base-ref REV] [--builder-env-allow VAR]...
+                                     [--worktree-root DIR]]
     python -m loop_engine migrate [--pg-dsn-env [VAR]]
     python -m loop_engine emit-facts RUN_ID (--db FILE | --pg-dsn-env [VAR])
     python -m loop_engine serve (--db FILE | --pg-dsn-env [VAR]) [--host HOST] [--port PORT] [--bearer-token-env VAR]
+                                [--graphs-dir DIR [--max-concurrent-runs N]]
 
 `validate` exits 0 when every file is a valid graph, 1 when any is not (each problem printed with its code and
 location), and 2 for a usage error. `run` validates first and runs nothing when the graph is invalid (exit 1); then it
@@ -23,6 +26,12 @@ Spec 0021: `migrate` applies sql/loop_schema.sql, safe to run again (exit 0, or 
 run is missing, not finished or its receipt does not match its sha256); `serve` runs the read and control API on
 loopback (exit 2 when it refuses to start, for example on another host without a bearer token). Each exits 2 for a
 usage error.
+
+Spec 0023: `run --branch NAME --builder-cmd ...` binds the CLI builder (spec 0020) as the worker and the run's diff
+source in a worktree of `--repo` on a new branch from `--base-ref` (default HEAD); with `--worktree-root` a paused or
+failed run keeps its worktree and branch, and `--resume` in another process re-attaches to them, then commits the
+reviewed change once the run is DELIVERED. `serve --graphs-dir DIR` also takes `POST /runs` and
+`POST /runs/<id>/resume`, dry runs of the graphs in DIR on at most `--max-concurrent-runs` threads.
 """
 
 from __future__ import annotations
@@ -32,9 +41,12 @@ import json
 import os
 import re
 import sys
+import uuid
 from typing import Callable
 
-from .checkpoint import CheckpointError, CheckpointStore, RunLockedError
+from .checkpoint import FINAL_STATUSES, CheckpointError, CheckpointStore, RunLockedError
+from .cli_builder import ENV_NAME as BUILDER_ENV_NAME
+from .cli_builder import BuilderError, CliBuilder, DeliveredCommit
 from .providers import (
     GitDiffArtifact,
     OmniRouteAdapter,
@@ -43,7 +55,7 @@ from .providers import (
     StaticArtifact,
     StubExecutor,
 )
-from .runner import Executors, GraphInvalid, ResumeError, run_graph
+from .runner import Executors, GraphInvalid, ResumeError, preflight, run_graph
 from .schema import JSON_SCHEMA
 from .validator import load_file, summary, validate_graph
 
@@ -52,6 +64,8 @@ INPUT = re.compile(r"^([a-z][a-z0-9_]{0,63})=(.*)$", re.DOTALL)
 ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
 PG_DSN_ENV = "LOOP_ENGINE_PG_DSN"
 EXIT_LOCKED = 4
+# A builder command's program is one path or name: whitespace or a shell character there means a shell line.
+SHELL_LINE = re.compile(r"[\s;|&$`<>()*?!~'\"\\]")
 
 
 def _validate(path: str) -> dict:
@@ -124,6 +138,54 @@ def _bindings(args: argparse.Namespace) -> tuple[Executors, object]:
     script = ScriptExecutor(_checks(args.checks), cwd=args.repo, secrets=adapter.redaction_values())
     executors = Executors(adapter, adapter, script, adapters=("openai-compatible",))
     return executors, GitDiffArtifact(args.repo, args.base)
+
+
+def _wants_builder(args: argparse.Namespace) -> bool:
+    return bool(args.branch or args.builder_cmd or args.builder_env_allow or args.worktree_root or args.base_ref)
+
+
+def _builder_argv(values: list[str]) -> list[str]:
+    """--builder-cmd as an argument list: one JSON array, or the flag repeated, one argument each; never a shell line."""
+    if len(values) == 1 and values[0].lstrip().startswith("["):
+        try:
+            argv = json.loads(values[0])
+        except ValueError:
+            raise _Usage("--builder-cmd is not a JSON array of strings") from None
+    else:
+        argv = list(values)
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
+        raise _Usage("--builder-cmd is a JSON array of strings, or the flag repeated with one argument each")
+    if SHELL_LINE.search(argv[0]):
+        raise _Usage("--builder-cmd takes an argument list, never a shell line: its program is one path or name")
+    return argv
+
+
+def _builder(args: argparse.Namespace, secrets: tuple[str, ...]) -> CliBuilder:
+    """The CLI builder the run flags bind (spec 0023); every refusal is a _Usage error naming no value."""
+    if args.dry_run or args.base or args.changed_file:
+        raise _Usage("a builder run reads its change from its own worktree: no --dry-run, --base or --changed-file")
+    if not args.branch or not args.builder_cmd:
+        raise _Usage("a builder run needs --branch and --builder-cmd")
+    if args.resume and not args.worktree_root:
+        raise _Usage("--resume of a builder run needs the --worktree-root its worktree was kept in")
+    for name in args.builder_env_allow:
+        if not BUILDER_ENV_NAME.match(name):
+            raise _Usage("--builder-env-allow takes the name of an environment variable")
+        if name.upper().startswith("LOOP_ENGINE_") or name in (args.pg_dsn_env, "PGPASSFILE", "PGPASSWORD"):
+            raise _Usage(f"--builder-env-allow {name}: the engine's own settings never reach a builder")
+    try:
+        return CliBuilder(
+            args.repo,
+            args.base_ref or "HEAD",
+            args.branch,
+            _builder_argv(args.builder_cmd),
+            env_allow=tuple(args.builder_env_allow),
+            secrets=secrets,
+            worktree_root=args.worktree_root,
+            resume=bool(args.resume),
+        )
+    except BuilderError as exc:
+        raise _Usage(str(exc)) from None
 
 
 def _pg_dsn(env_name: str) -> str:
@@ -204,8 +266,14 @@ def _emit_facts(args: argparse.Namespace) -> int:
 
 def _serve(args: argparse.Namespace) -> int:
     from .api import StartupError, check_bind, make_server
+    from .dispatch import MAX_CONCURRENT, Dispatcher
 
     try:
+        if args.max_concurrent_runs is not None and not args.graphs_dir:
+            raise _Usage("--max-concurrent-runs goes with --graphs-dir")
+        limit = 2 if args.max_concurrent_runs is None else args.max_concurrent_runs
+        if not 1 <= limit <= MAX_CONCURRENT:
+            raise _Usage(f"--max-concurrent-runs is an integer from 1 to {MAX_CONCURRENT}")
         token = None
         if args.bearer_token_env is not None:
             if not ENV_NAME.match(args.bearer_token_env):
@@ -216,7 +284,13 @@ def _serve(args: argparse.Namespace) -> int:
         check_bind(args.host, token)  # before the store is opened: a refused host reaches nothing
         factory = _existing_store(args, "serve")
         factory().close()  # reach the store once now, so a bad setting stops the start, not the first request
-        server = make_server(factory, args.host, args.port, token)
+        dispatcher = None
+        if args.graphs_dir:
+            try:
+                dispatcher = Dispatcher(factory, args.graphs_dir, limit)
+            except ValueError as exc:
+                raise _Usage(str(exc)) from None
+        server = make_server(factory, args.host, args.port, token, dispatcher=dispatcher)
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)
         return 2
@@ -225,6 +299,8 @@ def _serve(args: argparse.Namespace) -> int:
         return 2
     host, port = server.server_address[:2]
     auth = "bearer token required" if token else "no token: loopback only"
+    if dispatcher is not None:
+        auth += f"; POST /runs on, dry runs, at most {dispatcher.max_concurrent} at once"
     print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
     try:
         server.serve_forever()
@@ -255,6 +331,8 @@ def _print_receipt(path: str, receipt: dict, args: argparse.Namespace) -> None:
     print(f"  receipt sha256 {receipt['receipt_sha256']}")
     if receipt["status"] == "PAUSED_ASK":
         print(f"  answer: loop-engine run {path} --resume {receipt['run_id']} {_where(args)} --answer YES|NO")
+        if _wants_builder(args):
+            print("  (with the same --repo, --branch, --builder-cmd, --checks and --worktree-root)")
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -276,35 +354,98 @@ def _run(args: argparse.Namespace) -> int:
             raise _Usage("a run needs --db or --pg-dsn-env, the checkpoints it can be resumed from")
         if args.resume and not persistent:
             raise _Usage("--resume needs the --db or --pg-dsn-env the run was checkpointed in")
-        executors, artifacts = _bindings(args)
-        with _store(args) as store:
-            if args.steer:
-                store.enqueue_steer(args.resume, args.steer)
-            if args.answer:
-                store.answer_ask(args.resume, args.answer)
-            receipt = run_graph(
-                data,
-                store,
-                executors,
-                artifacts,  # type: ignore[arg-type]
-                run_id=args.resume or args.run_id,
-                inputs=_inputs(args.input),
-                resume=bool(args.resume),
-            )
+        delivered = None
+        if _wants_builder(args):
+            if not persistent:
+                raise _Usage("a builder run needs --db or --pg-dsn-env, the checkpoints it can be resumed from")
+            receipt, delivered = _run_with_builder(args, data)
+        else:
+            executors, artifacts = _bindings(args)
+            with _store(args) as store:
+                if args.steer:
+                    store.enqueue_steer(args.resume, args.steer)
+                if args.answer:
+                    store.answer_ask(args.resume, args.answer)
+                receipt = run_graph(
+                    data,
+                    store,
+                    executors,
+                    artifacts,  # type: ignore[arg-type]
+                    run_id=args.resume or args.run_id,
+                    inputs=_inputs(args.input),
+                    resume=bool(args.resume),
+                )
     except (_Usage, ProviderError) as exc:
         print(f"loop-engine run: {exc}", file=sys.stderr)
         return 2
     except RunLockedError as exc:
         print(f"loop-engine run: {exc}", file=sys.stderr)
         return EXIT_LOCKED
-    except (CheckpointError, ResumeError, GraphInvalid) as exc:
+    except (CheckpointError, ResumeError, GraphInvalid, _NotDelivered) as exc:
         print(f"loop-engine run: {exc}", file=sys.stderr)
         return 1
     if args.json:
         sys.stdout.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     else:
         _print_receipt(args.graph, receipt, args)
+    if delivered is not None:
+        line = f"delivered commit {delivered.commit} on branch {delivered.branch} (not pushed)"
+        print(f"loop-engine run: {line}" if args.json else f"  {line}", file=sys.stderr if args.json else sys.stdout)
     return EXIT_FOR_STATUS.get(receipt.get("status", "FAILED"), 1)
+
+
+class _NotDelivered(Exception):
+    pass
+
+
+def _run_with_builder(args: argparse.Namespace, data: dict) -> tuple[dict, DeliveredCommit | None]:
+    """Spec 0023: the CLI builder as the worker and diff source, the OmniRoute adapter as the judges, the bound checks
+    run in the builder's worktree. The run is locked before the worktree is touched; with --worktree-root a run that
+    is not final leaves its worktree and branch for a --resume in another process."""
+    from .providers import OmniRouteAdapter, ScriptExecutor
+
+    adapter = OmniRouteAdapter.from_env()
+    builder = _builder(args, adapter.redaction_values())
+    checks = _checks(args.checks)
+    errors = preflight(data, Executors(builder, adapter, ScriptExecutor(checks), adapters=("openai-compatible",)))
+    if errors:
+        raise GraphInvalid(errors)
+    run_id = args.resume or args.run_id or f"run-{uuid.uuid4().hex[:16]}"
+    inputs = _inputs(args.input)
+    with _store(args) as store:
+        store.lock_run(run_id)  # one controller, and so one process in the worktree, before anything is opened
+        known = store.get_run(run_id)
+        if args.resume and known is None:
+            raise ResumeError(f"no run {run_id!r} to resume")
+        if not args.resume and known is not None:
+            raise _Usage(f"run {run_id!r} already exists; continue it with --resume")
+        try:
+            builder.open()
+        except BuilderError as exc:
+            raise _Usage(str(exc)) from None
+        keep = True
+        try:
+            secrets = adapter.redaction_values() + builder.redaction_values()
+            script = ScriptExecutor(checks, cwd=builder.worktree, secrets=secrets)
+            executors = Executors(builder, adapter, script, adapters=("openai-compatible",))
+            if args.steer:
+                store.enqueue_steer(run_id, args.steer)
+            if args.answer:
+                store.answer_ask(run_id, args.answer)
+            receipt = run_graph(
+                data, store, executors, builder, run_id=run_id, inputs=inputs, resume=bool(args.resume)
+            )
+            delivered = None
+            if receipt.get("status") == "DELIVERED":
+                store.lock_run(run_id)  # run_graph let it go; hold it again while committing
+                try:
+                    delivered = builder.deliver(receipt)
+                except BuilderError as exc:
+                    raise _NotDelivered(f"run {run_id!r} is DELIVERED but nothing was committed: {exc}") from None
+            keep = receipt.get("status") not in FINAL_STATUSES
+            return receipt, delivered
+        finally:
+            builder.close(keep=keep)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -342,6 +483,27 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--repo", default=".", help="the checkout scripts run in and the diff is read from")
     run.add_argument("--base", help="the git revision the change is reviewed against (git diff BASE..HEAD)")
     run.add_argument("--json", action="store_true", help="print the receipt as JSON")
+    run.add_argument("--branch", help="builder run: the new branch the CLI builder works on (spec 0023)")
+    run.add_argument("--base-ref", help="builder run: the revision of --repo the branch starts from (default HEAD)")
+    run.add_argument(
+        "--builder-cmd",
+        action="append",
+        default=[],
+        metavar="ARG",
+        help='builder run: the command, a JSON array (\'["my-builder", "{prompt_file}"]\') or the flag once per argument',
+    )
+    run.add_argument(
+        "--builder-env-allow",
+        action="append",
+        default=[],
+        metavar="VAR",
+        help="builder run: a variable passed to the builder (repeatable); its value is redacted from every output",
+    )
+    run.add_argument(
+        "--worktree-root",
+        metavar="DIR",
+        help="builder run: keep the worktree under DIR, so a paused or failed run resumes in another process",
+    )
 
     def pg_option(command: argparse.ArgumentParser, default: str | None = None) -> None:
         command.add_argument(
@@ -368,6 +530,14 @@ def main(argv: list[str] | None = None) -> int:
         "--bearer-token-env",
         metavar="VAR",
         help="require 'Authorization: Bearer <token>', the token read from VAR; needed for a host other than loopback",
+    )
+    serve.add_argument(
+        "--graphs-dir",
+        metavar="DIR",
+        help="take POST /runs and POST /runs/<id>/resume: dry runs of the graph files in DIR, and only those",
+    )
+    serve.add_argument(
+        "--max-concurrent-runs", type=int, metavar="N", help="with --graphs-dir: runs at once (default 2)"
     )
     args = parser.parse_args(argv)
     # A graph file may hold any text, even a lone surrogate, and a diagnostic may name it: print it escaped, never fail.

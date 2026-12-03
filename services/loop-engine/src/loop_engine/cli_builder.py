@@ -24,6 +24,15 @@ every variable passed through by name (4 characters or longer, as `providers.red
 `reviewed_diff_sha256` is the sha256 of the worktree's diff now; it never pushes. A `publish` callable, when given,
 is handed the commit (to push or open a pull request); it is the caller's. `close()` removes the worktree and the
 prompt files, and the branch too unless a commit was delivered on it.
+
+Across processes (spec 0023): with `worktree_root`, the worktree is `<root>/loop-builder-<key>/wt`, the key taken from
+the repository and branch, so another process finds it again. Each worker step that changed something is then also
+committed on the branch (a checkpoint commit naming the base in a `Loop-Engine-Base:` trailer), and `close(keep=True)`
+leaves the worktree and branch in place. A builder made with `resume=True` re-attaches to that worktree when it is
+still there, or checks the branch out into a fresh one when it is gone (its edits are in the checkpoint commits), and
+reads the base from the trailer. `deliver` squashes the branch back onto the base (`reset --soft`), so the delivered
+commit's diff is still the reviewed diff byte for byte, and a second `deliver` for the same receipt, in any process,
+returns the commit already made instead of making another.
 """
 
 from __future__ import annotations
@@ -47,6 +56,7 @@ from .providers import TAIL, WORKER_INSTRUCTIONS, Artifact, NodeRequest, NodeRes
 # '@{', a trailing '/' or '.', or '.lock'; `git check-ref-format --branch` checks it again.
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
 BASE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$")
+BASE_TRAILER = re.compile(r"^Loop-Engine-Base: ([0-9a-f]{40}|[0-9a-f]{64})$", re.MULTILINE)
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 # The only variables a builder inherits without being named: none of them is a credential.
 BASE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ", "TERM", "USER", "LOGNAME")
@@ -93,6 +103,8 @@ class CliBuilder:
         author: tuple[str, str] = DEFAULT_AUTHOR,
         secrets: Sequence[str] = (),
         publish: Callable[[DeliveredCommit], object] | None = None,
+        worktree_root: str | os.PathLike | None = None,
+        resume: bool = False,
     ) -> None:
         if not _plain(BRANCH, branch):
             raise BuilderError("branch must be a plain git branch name: letters, digits, '.', '_', '/' and '-'")
@@ -115,6 +127,11 @@ class CliBuilder:
         self.author = (name, email)
         self.publish = publish
         self._workdir = None if workdir is None else str(workdir)
+        self._root = None if worktree_root is None else str(Path(worktree_root).resolve())
+        self.resume = resume
+        # How open() found the worktree: "new", "attached" (a live worktree, spec 0023) or "checked-out" (the branch
+        # checked out again into a fresh worktree).
+        self.opened: str | None = None
         source = os.environ if environ is None else environ
         passed = {k: source[k] for k in (*BASE_ENV, *env_allow) if k in source}
         self._env = passed
@@ -136,12 +153,35 @@ class CliBuilder:
 
     # --- the worktree ------------------------------------------------------------------------------------------------
 
+    @property
+    def persistent(self) -> bool:
+        """Whether the worktree outlives the process (a `worktree_root` was given, spec 0023)."""
+        return self._root is not None
+
     def open(self) -> CliBuilder:
         if self.worktree is not None:
             return self
         check = self._git_in(self.repo, "check-ref-format", "--branch", self.branch, check=False)
         if check.returncode != 0:
             raise BuilderError("branch is not a valid git branch name")
+        if self._root is not None:
+            return self._open_persistent()
+        self.base = self._resolve_base()
+        if self._branch_exists():
+            raise BuilderError("the branch already exists; a builder starts a new one")
+        self._scratch = tempfile.mkdtemp(prefix="loop-builder-", dir=self._workdir)
+        worktree = os.path.join(self._scratch, "wt")
+        try:
+            self._git_in(self.repo, "worktree", "add", "--quiet", "-b", self.branch, "--", worktree, self.base)
+        except BaseException:
+            shutil.rmtree(self._scratch, ignore_errors=True)
+            self._scratch = None
+            raise
+        self.worktree = worktree
+        self.opened = "new"
+        return self
+
+    def _resolve_base(self) -> str:
         resolved = self._git_in(
             self.repo,
             "rev-parse",
@@ -153,23 +193,82 @@ class CliBuilder:
         )
         if resolved.returncode != 0:
             raise BuilderError("base_ref does not name a commit in the repository")
-        self.base = resolved.stdout.decode().strip()
-        exists = self._git_in(self.repo, "show-ref", "--verify", "--quiet", f"refs/heads/{self.branch}", check=False)
-        if exists.returncode == 0:
-            raise BuilderError("the branch already exists; a builder starts a new one")
-        self._scratch = tempfile.mkdtemp(prefix="loop-builder-", dir=self._workdir)
-        worktree = os.path.join(self._scratch, "wt")
-        try:
+        return resolved.stdout.decode().strip()
+
+    def _branch_exists(self) -> bool:
+        found = self._git_in(self.repo, "show-ref", "--verify", "--quiet", f"refs/heads/{self.branch}", check=False)
+        return found.returncode == 0
+
+    def _open_persistent(self) -> CliBuilder:
+        """The worktree under `worktree_root`: new for a new run; for a resumed one, the live worktree again, or the
+        branch (with its checkpoint commits) checked out into a fresh one."""
+        key = hashlib.sha256(f"{self.repo}\0{self.branch}".encode("utf-8")).hexdigest()[:16]
+        scratch = os.path.join(self._root, f"loop-builder-{key}")  # type: ignore[arg-type]
+        worktree = os.path.join(scratch, "wt")
+        self._git_in(self.repo, "worktree", "prune", check=False)  # forget worktrees whose folder is gone
+        if not self._branch_exists():
+            if self.resume and os.path.exists(worktree):
+                raise BuilderError("the worktree's folder is there but its branch is not; nothing re-attached")
+            self.base = self._resolve_base()
+            if os.path.exists(worktree):
+                raise BuilderError("the worktree's folder already exists; a builder starts a new one")
+            os.makedirs(scratch, mode=0o700, exist_ok=True)
             self._git_in(self.repo, "worktree", "add", "--quiet", "-b", self.branch, "--", worktree, self.base)
-        except BaseException:
-            shutil.rmtree(self._scratch, ignore_errors=True)
-            self._scratch = None
-            raise
-        self.worktree = worktree
+            self.worktree, self._scratch, self.opened = worktree, scratch, "new"
+            return self
+        if not self.resume:
+            raise BuilderError("the branch already exists; a builder starts a new one (resume to re-attach)")
+        held = self._worktree_of_branch()
+        if held is not None and os.path.realpath(held) != os.path.realpath(worktree):
+            raise BuilderError("the branch is checked out in another worktree; nothing re-attached")
+        self.base = self._recorded_base()
+        os.makedirs(scratch, mode=0o700, exist_ok=True)
+        if held is None:
+            if os.path.exists(worktree):
+                raise BuilderError("a folder git does not know is in the worktree's place; remove it, then resume")
+            self._git_in(self.repo, "worktree", "add", "--quiet", "--", worktree, self.branch)
+            self.opened = "checked-out"
+        else:
+            self.opened = "attached"
+        self.worktree, self._scratch = worktree, scratch
         return self
 
-    def close(self) -> None:
-        """Remove the worktree and the prompt files; delete the branch unless a commit was delivered on it."""
+    def _worktree_of_branch(self) -> str | None:
+        listing = self._git_in(self.repo, "worktree", "list", "--porcelain", "-z").stdout.decode("utf-8", "replace")
+        path = None
+        for field in listing.split("\0"):
+            if field.startswith("worktree "):
+                path = field[len("worktree ") :]
+            elif field == f"branch refs/heads/{self.branch}":
+                return path
+        return None
+
+    def _recorded_base(self) -> str:
+        """The base a resumed branch was started from: the newest checkpoint commit's trailer, or, before the first
+        checkpoint, `base_ref` when the branch still points at it. It must be an ancestor of the branch."""
+        tip = self._git_in(self.repo, "rev-parse", "--verify", f"refs/heads/{self.branch}^{{commit}}")
+        tip_sha = tip.stdout.decode().strip()
+        found = self._git_in(
+            self.repo, "log", "-1", "-E", "--grep=^Loop-Engine-Base: [0-9a-f]+$", "--format=%B", tip_sha, "--"
+        ).stdout.decode("utf-8", "replace")
+        match = BASE_TRAILER.search(found)
+        if match is None:
+            base = self._resolve_base()
+            if base != tip_sha:
+                raise BuilderError("the branch names no base and has moved from base_ref; nothing re-attached")
+            return base
+        base = match.group(1)
+        ancestor = self._git_in(self.repo, "merge-base", "--is-ancestor", base, tip_sha, check=False)
+        if ancestor.returncode != 0:
+            raise BuilderError("the branch's recorded base is not one of its ancestors; nothing re-attached")
+        return base
+
+    def close(self, keep: bool = False) -> None:
+        """Remove the worktree and the prompt files; delete the branch unless a commit was delivered on it. With
+        `keep` and a `worktree_root`, leave both for a resume in another process (spec 0023)."""
+        if keep and self._root is not None:
+            self.worktree = self._scratch = None
+            return
         if self.worktree is not None:
             self._git_in(self.repo, "worktree", "remove", "--force", "--", self.worktree, check=False)
             self._git_in(self.repo, "worktree", "prune", check=False)
@@ -247,7 +346,22 @@ class CliBuilder:
             return NodeResult("crash", None, {**out, "error": str(exc)})
         if not artifact.content:
             return NodeResult("malformed", None, {**out, "error": "the builder changed nothing"})
+        if self._root is not None:
+            try:
+                self._checkpoint(request)
+            except BuilderError as exc:
+                return NodeResult("crash", None, {**out, "error": str(exc)})
         return NodeResult("ok", None, {**out, "changed_files": list(artifact.paths)})
+
+    def _checkpoint(self, request: NodeRequest) -> None:
+        """Commit the staged change on the branch, so a fresh worktree of it holds this round's edits (spec 0023)."""
+        same = self._git_in(self.worktree or self.repo, "diff", "--cached", "--quiet", "HEAD", "--", check=False)
+        if same.returncode == 0:
+            return
+        self._commit(
+            f"loop-engine: checkpoint, run {request.run_id} {request.node_id} round {request.round_num}\n\n"
+            f"Loop-Engine-Base: {self.base}\n"
+        )
 
     def _fill(self, arg: str, prompt: str) -> str:
         return arg.replace("{prompt_file}", prompt).replace("{worktree}", self.worktree or "")
@@ -292,14 +406,65 @@ class CliBuilder:
         body = {k: v for k, v in receipt.items() if k != "receipt_sha256"}
         if claimed != hashlib.sha256(canonical_json(body).encode("utf-8")).hexdigest():
             raise BuilderError("the receipt's sha256 does not match its contents")
-        artifact = self.snapshot()
-        if not artifact.content or artifact.sha256 != receipt.get("reviewed_diff_sha256"):
-            raise BuilderError("the change in the worktree is not the one the judges reviewed; nothing committed")
-        message = (
-            f"loop-engine: {receipt.get('graph')} run {receipt.get('run_id')}\n\n"
-            f"Reviewed-Diff-SHA256: {artifact.sha256}\n"
-            f"Receipt-SHA256: {claimed}\n"
+        if self.worktree is None or self.base is None:
+            raise BuilderError("the builder's worktree is not open")
+        self.delivered = self._delivered_before(receipt)
+        if self.delivered is None:
+            artifact = self.snapshot()
+            if not artifact.content or artifact.sha256 != receipt.get("reviewed_diff_sha256"):
+                raise BuilderError("the change in the worktree is not the one the judges reviewed; nothing committed")
+            # One commit on the base holds the whole reviewed change, checkpoint commits or not (the index keeps it).
+            if self._git("rev-parse", "--verify", "HEAD").decode().strip() != self.base:
+                self._git("reset", "--soft", "--quiet", self.base)
+            self._commit(
+                f"loop-engine: {receipt.get('graph')} run {receipt.get('run_id')}\n\n"
+                f"Reviewed-Diff-SHA256: {artifact.sha256}\n"
+                f"Receipt-SHA256: {claimed}\n"
+                f"Loop-Engine-Base: {self.base}\n"
+            )
+            self.delivered = DeliveredCommit(
+                branch=self.branch,
+                commit=self._git("rev-parse", "--verify", "HEAD").decode().strip(),
+                base=self.base,
+                changed_files=artifact.paths,
+                reviewed_diff_sha256=artifact.sha256,
+                receipt_sha256=str(claimed),
+                run_id=str(receipt.get("run_id")),
+            )
+        if self.publish is not None:
+            self.publish(self.delivered)
+        return self.delivered
+
+    def _delivered_before(self, receipt: dict) -> DeliveredCommit | None:
+        """The commit an earlier `deliver` of this receipt made (another process, say), checked again: the branch's
+        tip, one commit on the base, naming both hashes, its diff the reviewed one. None when there is none."""
+        head = self._git("rev-parse", "--verify", "HEAD").decode().strip()
+        if head == self.base:
+            return None
+        message = self._git("log", "-1", "--format=%B", head, "--").decode("utf-8", "replace")
+        reviewed, claimed = receipt.get("reviewed_diff_sha256"), receipt.get("receipt_sha256")
+        if f"Receipt-SHA256: {claimed}" not in message.splitlines():
+            return None
+        parent = self._git_in(self.worktree or self.repo, "rev-parse", "--verify", "--quiet", f"{head}^", check=False)
+        if parent.stdout.decode().strip() != self.base:
+            raise BuilderError("the branch's delivered commit is not on the base; nothing committed")
+        diff = self._git(
+            "diff", "--no-ext-diff", "--no-renames", "--no-color", "--binary", "--full-index", self.base, head, "--"
         )
+        if hashlib.sha256(diff).hexdigest() != reviewed:
+            raise BuilderError("the branch's delivered commit is not the reviewed change; nothing committed")
+        names = self._git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", self.base, head, "--")
+        return DeliveredCommit(
+            branch=self.branch,
+            commit=head,
+            base=self.base or "",
+            changed_files=tuple(p.decode("utf-8", errors="surrogateescape") for p in names.split(b"\0") if p),
+            reviewed_diff_sha256=str(reviewed),
+            receipt_sha256=str(claimed),
+            run_id=str(receipt.get("run_id")),
+        )
+
+    def _commit(self, message: str) -> None:
         name, email = self.author
         env = {
             "GIT_AUTHOR_NAME": name,
@@ -321,19 +486,6 @@ class CliBuilder:
             extra_env=env,
             stdin=message.encode("utf-8"),
         )
-        commit = self._git("rev-parse", "--verify", "HEAD").decode().strip()
-        self.delivered = DeliveredCommit(
-            branch=self.branch,
-            commit=commit,
-            base=self.base or "",
-            changed_files=artifact.paths,
-            reviewed_diff_sha256=artifact.sha256,
-            receipt_sha256=str(claimed),
-            run_id=str(receipt.get("run_id")),
-        )
-        if self.publish is not None:
-            self.publish(self.delivered)
-        return self.delivered
 
     # --- git ---------------------------------------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 # loop-engine
 
-Declarative graphs for the agents' work loops, a static validator that checks a graph before any agent starts ([spec 0016](../../docs/specs/0016-loop-engine-graph-schema-and-validator.md)), and a runner that executes a valid graph with parallel judge panels, risk routing, bounded rounds, asks and append-only checkpoints ([spec 0019](../../docs/specs/0019-loop-engine-runtime-and-checkpoints.md)), in SQLite or in PostgreSQL with one controller per run, and with a CLI builder that changes code in its own git worktree ([spec 0020](../../docs/specs/0020-loop-engine-pg-checkpoints-and-cli-builder.md)); `migrate` applies its PostgreSQL schema, `emit-facts` turns a finished run's receipt into facts for the fact graph, and `serve` is a small read and control API over HTTP ([spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md)). Nothing is deployed: it runs from a checkout or in CI. `validate` and `run --dry-run` spend no model tokens and open no network connection.
+Declarative graphs for the agents' work loops, a static validator that checks a graph before any agent starts ([spec 0016](../../docs/specs/0016-loop-engine-graph-schema-and-validator.md)), and a runner that executes a valid graph with parallel judge panels, risk routing, bounded rounds, asks and append-only checkpoints ([spec 0019](../../docs/specs/0019-loop-engine-runtime-and-checkpoints.md)), in SQLite or in PostgreSQL with one controller per run, and with a CLI builder that changes code in its own git worktree ([spec 0020](../../docs/specs/0020-loop-engine-pg-checkpoints-and-cli-builder.md)); `migrate` applies its PostgreSQL schema, `emit-facts` turns a finished run's receipt into facts for the fact graph, and `serve` is a small read and control API over HTTP ([spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md)). `run` binds the CLI builder from its flags and resumes a builder's run in another process, and `serve --graphs-dir` starts and resumes dry runs over HTTP ([spec 0023](../../docs/specs/0023-loop-engine-cli-builder-wiring-and-run-dispatch.md)). Nothing is deployed: it runs from a checkout or in CI. `validate` and `run --dry-run` spend no model tokens and open no network connection.
 
 Python 3.11 or later, standard library only, but for the optional extra `pg` (psycopg 3.3.9) that the PostgreSQL store and `migrate` need; the dev group adds pytest, jsonschema and psycopg for the tests. The PostgreSQL tests use `psql`, psycopg and either `TEST_PG_DSN` or a local PostgreSQL 16 `initdb`.
 
@@ -94,6 +94,10 @@ What each refuses, with examples: [spec 0016, "The checks"](../../docs/specs/001
 | `--checks FILE` | JSON binding each script node's `check` to an argument list, `{"repo_gate": ["make", "check"]}`. Never a shell line |
 | `--input KEY=VALUE` | A run input, given to workers and judges (repeatable) |
 | `--json` | Print the receipt as JSON |
+| `--branch NAME`, `--builder-cmd ARG` | A builder run (spec 0023): the CLI builder does the worker steps on a new branch `NAME` of `--repo`, in its own worktree, and is the diff source; scripts run in that worktree. The command is a JSON array (`'["my-builder", "--prompt-file", "{prompt_file}"]'`) or the flag once per argument; a program with a space or shell character is refused. Not with `--dry-run`, `--base` or `--changed-file` |
+| `--base-ref REV` | Builder run: the revision the branch starts from (default `HEAD`) |
+| `--builder-env-allow VAR` | Builder run: pass `VAR` to the builder (repeatable); its value is redacted from every output, checkpoint and receipt. `LOOP_ENGINE_*`, the DSN's variable, `PGPASSFILE` and `PGPASSWORD` are refused |
+| `--worktree-root DIR` | Builder run: keep the worktree under `DIR`, so a run that pauses or fails keeps it and its branch, and `--resume` in another process takes them up again. Needed by `--resume` of a builder run |
 
 A real run (not `--dry-run`) sends worker and judge nodes to OmniRoute, any OpenAI-compatible `/v1/chat/completions` endpoint, set only by the environment: `LOOP_ENGINE_OMNIROUTE_URL`, and `LOOP_ENGINE_OMNIROUTE_API_KEY_FILE` (preferred) or `LOOP_ENGINE_OMNIROUTE_API_KEY`. A graph never holds either. The key is redacted from every output, and scripts do not get it.
 
@@ -101,6 +105,19 @@ A real run (not `--dry-run`) sends worker and judge nodes to OmniRoute, any Open
 loop-engine run graphs/pr-review-loop.json --db runs.sqlite --base main --checks checks.json --run-id pr-42
 loop-engine run graphs/pr-review-loop.json --db runs.sqlite --resume pr-42 --answer YES
 ```
+
+**A builder run.** The same, with the CLI builder as the worker; the judges still go to OmniRoute:
+
+```
+B='["my-builder", "--prompt-file", "{prompt_file}"]'
+loop-engine run graphs/pr-review-loop.json --pg-dsn-env --repo . --base-ref main --branch loop/fix-1 \
+  --builder-cmd "$B" --checks checks.json --worktree-root /var/lib/loop/worktrees --run-id fix-1
+# exit 3: paused at the ask. Later, in any process on the same repository and worktree root:
+loop-engine run graphs/pr-review-loop.json --pg-dsn-env --repo . --base-ref main --branch loop/fix-1 \
+  --builder-cmd "$B" --checks checks.json --worktree-root /var/lib/loop/worktrees --resume fix-1 --answer YES
+```
+
+The run is locked before the worktree is touched (exit 4 while another controller holds it). With `--worktree-root`, each worker step that changed something is also a checkpoint commit on the branch, and a run that is not `DELIVERED` or `ABORTED` keeps its worktree and branch. A resume re-attaches to the worktree, or, when its folder is gone, checks the branch out again into a fresh one; no settled step runs again. Once the run is `DELIVERED`, the reviewed change is committed as one commit on the base (checked by sha256), the worktree is removed and the branch kept; nothing is pushed. An `ABORTED` run's branch is deleted.
 
 **How a run decides.** Risk diamonds read facts the engine computes from the changed paths (`touches.hosts`, `.ci`, `.migrations`, `.secrets`, `.foss_register`; the rules are in `src/loop_engine/risk.py`). A panel's judges run at the same time and see only the run's inputs, their criteria and the change with its sha256. A judge that errs, answers malformed, or passes a different hash is BLOCKED, never PASS. Any ESCALATE makes the panel ESCALATE; `all` or `quorum` PASSes make it PASS; otherwise BLOCKED if a judge was blocked, else FAIL. The next worker gets only the failed judges' findings. The details are in [spec 0019](../../docs/specs/0019-loop-engine-runtime-and-checkpoints.md#how-a-run-goes).
 
@@ -115,6 +132,8 @@ with CliBuilder(repo, "main", "loop/fix-1", ["my-builder", "--prompt-file", "{pr
         builder.deliver(receipt)  # a commit on loop/fix-1; the worktree is removed on leaving the block
 ```
 
+`CliBuilder(..., worktree_root=DIR, resume=True)` and `close(keep=True)` are the cross-process form `run` uses (spec 0023).
+
 ## Migrate, emit facts, serve
 
 ```
@@ -127,7 +146,9 @@ loop-engine serve --db runs.sqlite                                          # ht
 
 **`emit-facts RUN_ID (--db FILE | --pg-dsn-env [VAR])`** prints a `DELIVERED` or `ABORTED` run's receipt as SQL for the fact graph's `public.entities`, `public.evidence` and `public.facts`: the entity `loop_run:<run id>`, evidence whose `content_sha256` is the receipt's sha256, and `measured_live` facts `status`, `final_node`, `steps_count`, `tokens_in`, `tokens_out` and `reviewed_diff_sha256`. Each insert is `ON CONFLICT DO NOTHING` and the text is the same every time, so loading it twice adds nothing. It checks the receipt against its sha256 first; exit 1 for a missing, unfinished or mismatched run, with nothing on stdout. It writes no database: apply the text as the loader.
 
-**`serve (--db FILE | --pg-dsn-env [VAR]) [--host H] [--port P] [--bearer-token-env VAR]`** answers `GET /healthz`, `GET /runs?limit=&status=`, `GET /runs/<id>`, `POST /runs/<id>/steer` (`{"message": "..."}`) and `POST /runs/<id>/answer` (`{"answer": "YES" | "NO"}`, for a paused run). It never runs a step: a controller picks up the steer or answer when it resumes the run. It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the name of a variable holding a token of 16 characters or more, which every path but `/healthz` then requires (`401` otherwise). Plain HTTP: put a TLS proxy in front off loopback. No answer or log holds the token, the DSN or a stack trace. The routes and their refusals: [spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md#3-the-read-and-control-api).
+**`serve (--db FILE | --pg-dsn-env [VAR]) [--host H] [--port P] [--bearer-token-env VAR] [--graphs-dir DIR [--max-concurrent-runs N]]`** answers `GET /healthz`, `GET /runs?limit=&status=`, `GET /runs/<id>`, `POST /runs/<id>/steer` (`{"message": "..."}`) and `POST /runs/<id>/answer` (`{"answer": "YES" | "NO"}`, for a paused run). Without `--graphs-dir` it never runs a step: a controller picks up the steer or answer when it resumes the run, and `POST /runs` is `403`.
+
+With `--graphs-dir DIR` (spec 0023) it also starts runs: `POST /runs` with `{"graph": "<file>.json", "run_id": "...", "inputs": {...}, "dry_run": true}` (only `graph` is needed) validates the graph file in `DIR`, creates the run and answers `202` with `{"run_id", "graph_id", "status": "RUNNING"}`; a thread runs it, checkpointing every step, and `GET /runs/<id>` shows it. `POST /runs/<id>/resume` (`{}`) runs an answered `PAUSED_ASK` or a `FAILED` run again from the graph in `DIR` with its sha256. A path, `..` or a link out of `DIR` is `400`, an unknown graph `404`, an invalid one `422` (with its problems; no run row), a run id that exists or is held `409`, more than `--max-concurrent-runs` (default 2) at once `429`. Runs started here are dry runs (stub executors, no token); `dry_run: false` is `403` from the command line, and only a library caller who passes `Dispatcher(..., live=...)` can run live executors. A run left `RUNNING` when the server stops is resumed with `loop-engine run --resume`. It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the name of a variable holding a token of 16 characters or more, which every path but `/healthz` then requires (`401` otherwise). Plain HTTP: put a TLS proxy in front off loopback. No answer or log holds the token, the DSN or a stack trace. The routes and their refusals: [spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md#3-the-read-and-control-api).
 
 ## Change it
 
@@ -135,8 +156,8 @@ loop-engine serve --db runs.sqlite                                          # ht
 - **A check:** edit `src/loop_engine/validator.py` and add a test in `tests/test_validator.py` that a mutation of a starter graph fails with exactly that check's code.
 - **The engine:** a node kind's behaviour is a `_<kind>` method of `_Run` in `src/loop_engine/runner.py`; a risk rule is a row of `RULES` in `src/loop_engine/risk.py`; a model path is a new `NodeExecutor` in `src/loop_engine/providers.py`. Add a test in `tests/test_runner.py`, `test_risk.py` or `test_providers.py` with the scripted executors in `tests/fakes.py`; no test calls a model.
 - **The checkpoint tables:** change `SCHEMA` in `src/loop_engine/checkpoint.py`, `sql/loop_schema.sql` and the statements in `src/loop_engine/pg_checkpoint.py` together; `tests/test_checkpoint.py`, `tests/test_loop_schema_pg.py` and `tests/test_pg_checkpoint.py` fail until they agree. Keep every statement of `sql/loop_schema.sql` safe to run again (`IF NOT EXISTS`, `OR REPLACE`; `tests/test_migrate_and_facts_emit.py` runs it twice), and copy the file to `services/mcp/tests/loop_schema.sql` below its two-line header: CI's `docs` job fails until they match, and a column hub-mcp reads (`services/mcp/src/hub_mcp/loops.py`) changes there too.
-- **The API or the emitter:** `src/loop_engine/api.py` and `src/loop_engine/facts_emit.py`, standard library only, tested in `tests/test_api.py` and `tests/test_migrate_and_facts_emit.py`.
-- **The builder:** `src/loop_engine/cli_builder.py`, tested in `tests/test_cli_builder.py` with a mock builder script in real git repositories; a test never pushes or calls a model.
+- **The API or the emitter:** `src/loop_engine/api.py`, `src/loop_engine/dispatch.py` and `src/loop_engine/facts_emit.py`, standard library only, tested in `tests/test_api.py`, `tests/test_cli_run_and_dispatch.py` and `tests/test_migrate_and_facts_emit.py`.
+- **The builder:** `src/loop_engine/cli_builder.py`, tested in `tests/test_cli_builder.py` and, bound by `run` across processes, `tests/test_cli_run_and_dispatch.py`, with a mock builder script in real git repositories and a loopback mock of OmniRoute; a test never pushes or calls a model.
 - **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/components.md).
 
 ## Code
@@ -150,11 +171,12 @@ loop-engine serve --db runs.sqlite                                          # ht
 | `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, the per-run advisory lock, and `migrate`; the only module that imports psycopg |
 | `src/loop_engine/facts_emit.py` | `facts_sql(store, run_id)`: a finished run's receipt as append-only SQL for the fact graph |
 | `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`) |
-| `src/loop_engine/cli_builder.py` | `CliBuilder`: a CLI builder in its own git worktree, its diff, and the delivered commit |
+| `src/loop_engine/dispatch.py` | `Dispatcher`: `POST /runs` and `POST /runs/<id>/resume`, graphs from `--graphs-dir` only, runs on bounded threads |
+| `src/loop_engine/cli_builder.py` | `CliBuilder`: a CLI builder in its own git worktree, its diff, its checkpoint commits, re-attaching on resume, and the delivered commit |
 | `src/loop_engine/providers.py` | `NodeExecutor`, `OmniRouteAdapter`, `ScriptExecutor`, the git diff source, the dry-run stubs |
 | `src/loop_engine/runner.py` | `run_graph`: pre-flight, the walk, parallel panels and joins, rounds, asks, resume, receipts |
 | `src/loop_engine/cli.py` | `loop-engine validate`, `run`, `schema`, `migrate`, `emit-facts` and `serve` |
 | `sql/loop_schema.sql` | The checkpoint tables as PostgreSQL 16 schema `loop`, safe to apply again |
 | `schemas/graph.schema.json` | The published JSON Schema, draft 2020-12, generated |
 | `graphs/` | The starter graphs |
-| `tests/` | pytest: the checks, the schema's agreement with jsonschema, the command line, a termination property over random graphs, the runner on scripted executors, the OmniRoute adapter against a loopback mock, the PostgreSQL schema, store and run lock on a real server, the CLI builder in real git worktrees, `migrate` and `emit-facts` against `facts-db`'s tables (`tests/facts_db_tables.sql`), and the API on loopback |
+| `tests/` | pytest: the checks, the schema's agreement with jsonschema, the command line, a termination property over random graphs, the runner on scripted executors, the OmniRoute adapter against a loopback mock, the PostgreSQL schema, store and run lock on a real server, the CLI builder in real git worktrees, `run` with the builder across processes, `migrate` and `emit-facts` against `facts-db`'s tables (`tests/facts_db_tables.sql`), and the API with `POST /runs` on loopback |

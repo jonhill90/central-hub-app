@@ -386,6 +386,26 @@ def test_overview_counts_kinds_and_newest_active_facts(db):
     assert len(graph.overview(2)["recent_facts"]) == 2
 
 
+def test_overview_spreads_recent_facts_over_subjects(db, tmp_path, monkeypatch):
+    """One busy subject with 10 newer facts takes one slot per round: each subject's newest first, newest subject
+    first, then second newest, and so on."""
+    busy = tmp_path / "busy.sqlite"
+    busy.write_bytes(db.read_bytes())
+    monkeypatch.setenv(graph.GRAPH_DB_ENV, str(busy))
+    con = sqlite3.connect(busy)
+    con.execute("INSERT INTO entities VALUES ('note:busy', 'note', 'BUSY', ?)", (T0,))
+    for i in range(10):
+        _fact(con, f"busy{i}", "note:busy", f"p{i}", "v", "sourced", recorded_at=f"2026-11-02T00:00:{i:02d}Z")
+    con.commit()
+    con.close()
+    view = graph.overview(8)
+    assert [(f["subject_id"], f["predicate"]) for f in view["recent_facts"]] == [
+        ("note:busy", "p9"), ("task:a", "status"), ("task:b", "status"), ("task:c", "status"),
+        ("task:d", "status"), ("note:busy", "p8"), ("note:busy", "p7"), ("note:busy", "p6")]
+    assert [f["subject_id"] for f in graph.overview(5)["recent_facts"]] == [
+        "note:busy", "task:a", "task:b", "task:c", "task:d"]
+
+
 @pytest.mark.parametrize("recent", [-1, graph.RECENT_MAX + 1, "8", 2.0, True])
 def test_overview_refuses_a_bad_count(db, recent):
     with pytest.raises(ValueError, match="recent must be"):

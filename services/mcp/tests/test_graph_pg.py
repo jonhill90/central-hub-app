@@ -508,6 +508,51 @@ def test_pg_overview_equals_sqlite(pg, sqlite_twin, clean_env, recent):
         "task:a", "task:b", "task:c", "task:d", "task:alpha", "task:Zed"][:recent]
 
 
+BUSY_ENTITY = ("note:busy", "note", "BUSY", T0)
+BUSY_FACTS = [(f"busy{i}", "note:busy", f"p{i}", "v", "sourced", "ev1", T0, None, f"2026-11-02T00:00:{i:02d}Z",
+               None, None) for i in range(10)]
+
+
+def test_pg_spread_recent_facts_equal_sqlite(pg, clean_env, tmp_path):
+    """One subject with 10 newer facts: both stores give each subject's newest first, then the busy subject's
+    next ones, in the same order (ties by fact_id in bytes: "fa" before "fz")."""
+    twin = tmp_path / "busy.sqlite"
+    lite = sqlite3.connect(twin)
+    lite.executescript(SCHEMA_SQL)
+    _insert(lite.execute, "?")
+    lite.execute("INSERT INTO entities VALUES (?, ?, ?, ?)", BUSY_ENTITY)
+    for row in BUSY_FACTS:
+        lite.execute("INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
+    lite.commit()
+    lite.close()
+    db = sql.Identifier(pg.db)
+    with pg.admin(pg.db) as con:
+        con.execute("CREATE SCHEMA busy")
+        con.execute("SET search_path = busy")
+        con.execute(SCHEMA_SQL)
+        _insert(con.execute, "%s")
+        con.execute("INSERT INTO entities VALUES (%s, %s, %s, %s)", BUSY_ENTITY)
+        for row in BUSY_FACTS:
+            con.execute("INSERT INTO facts VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", row)
+        con.execute("GRANT USAGE ON SCHEMA busy TO facts_probe")
+        con.execute("GRANT SELECT ON ALL TABLES IN SCHEMA busy TO facts_probe")
+    with pg.admin() as admin:
+        admin.execute(sql.SQL("ALTER ROLE facts_probe IN DATABASE {} SET search_path = busy").format(db))
+    try:
+        for recent in (1, 5, 7, 8, 12, 50):
+            from_sqlite, from_pg = _both(clean_env, twin, pg.dsn("facts_probe"), lambda: graph.overview(recent))
+            assert from_pg == from_sqlite
+            assert [(f["subject_id"], f["predicate"]) for f in from_pg["recent_facts"]] == [
+                ("note:busy", "p9"), ("task:a", "status"), ("task:b", "status"), ("task:c", "status"),
+                ("task:d", "status"), ("task:alpha", "status"), ("task:Zed", "status"),
+                *(("note:busy", f"p{i}") for i in range(8, -1, -1))][:recent]
+    finally:
+        with pg.admin() as admin:
+            admin.execute(sql.SQL("ALTER ROLE facts_probe IN DATABASE {} RESET search_path").format(db))
+        with pg.admin(pg.db) as con:
+            con.execute("DROP SCHEMA busy CASCADE")
+
+
 def test_pg_hub_orient_through_the_mcp_server(pg):
     from hub_mcp import orient, server
 

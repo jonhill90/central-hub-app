@@ -60,14 +60,17 @@ COLUMNS_SQL = (
     "SELECT table_name::text, column_name::text FROM information_schema.columns"
     " WHERE table_schema = current_schema() AND table_name IN (%s::text, %s::text, %s::text)"
 )
-# hub_orient's overview (spec 0017): graph.py's two statements, sorted by bytes as SQLite sorts them.
+# hub_orient's overview (spec 0017): graph.py's two statements, sorted and partitioned by bytes as SQLite does.
 KINDS_SQL = 'SELECT kind::text, COUNT(*) FROM entities GROUP BY kind ORDER BY kind' + _C
 RECENT_SQL = (
-    "SELECT " + ", ".join("f." + c for c in graph.RECENT_COLUMNS)
+    "SELECT " + ", ".join("r." + c for c in graph.RECENT_COLUMNS) + " FROM ("
+    + "SELECT " + ", ".join("f." + c for c in graph.RECENT_COLUMNS) + ", f.fact_id,"
+    + " ROW_NUMBER() OVER (PARTITION BY f.subject_id" + _C
+    + " ORDER BY f.recorded_at" + _C + " DESC, f.fact_id" + _C + ") AS per_subject"
     + " FROM facts AS f INNER JOIN evidence AS e ON e.evidence_id" + _C + " = f.evidence_id"
     + " WHERE f.superseded_at IS NULL AND f.trust_grade" + _C
     + " IN (%s::text, %s::text, %s::text, %s::text)"
-    + " ORDER BY f.recorded_at" + _C + " DESC, f.fact_id" + _C
+    + ") AS r ORDER BY r.per_subject, r.recorded_at" + _C + " DESC, r.fact_id" + _C
     + " LIMIT %s::integer"
 )
 STATEMENTS = {"query": QUERY_SQL, "stats": STATS_SQL, "kinds": KINDS_SQL, "recent": RECENT_SQL}

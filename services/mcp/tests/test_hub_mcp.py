@@ -146,6 +146,98 @@ def test_search_empty_query_rejected(nb):
         notebook.search("   ")
 
 
+def test_searchable_subtrees_equal_hub_orients_authoritative_roots():
+    from hub_mcp import orient
+
+    assert sorted(s + "/" for s in notebook.ALLOWED_SUBTREES) == sorted(orient.AUTHORITATIVE_ROOTS)
+    frozen = {r.rstrip("/") for r in orient.FROZEN_ROOTS} | {"99-meta", "05-archive"}
+    assert not frozen & set(notebook.ALLOWED_SUBTREES)
+
+
+def test_projects_are_searchable_and_readable(nb):
+    _note(nb / "02-projects/central-hub/README.md", "Central Hub", "zebra project body", "1006")
+    hits = {h["path"]: h for h in notebook.search("zebra", limit=25)}
+    assert hits["02-projects/central-hub/README.md"]["source_kind"] == "authoritative-note"
+    assert len(hits) == 6
+    assert notebook.read("02-projects/central-hub/README.md")["title"] == "Central Hub"
+    assert [h["path"] for h in notebook.search("zebra", folder="02-projects")] == ["02-projects/central-hub/README.md"]
+
+
+@pytest.mark.parametrize("rel", ["99-meta/frozen.md", "01-notes/01t-tasks/frozen.md", "secret.md", "02-projectsx/a.md"])
+def test_read_outside_names_the_allowed_subtrees_only(nb, rel):
+    with pytest.raises(ValueError) as exc:
+        notebook.read(rel)
+    assert str(exc.value) == f"path is outside the allowed subtrees: {sorted(notebook.ALLOWED_SUBTREES)}"
+
+
+@pytest.mark.parametrize("rel", ["02-projects/missing.md", "03-areas/nope/x.md", "03-areas"])
+def test_read_missing_note_is_not_found_and_names_no_host_path(nb, rel):
+    (nb / "02-projects").mkdir(exist_ok=True)
+    with pytest.raises(ValueError, match="^note not found$") as exc:
+        notebook.read(rel)
+    assert str(nb) not in str(exc.value) and "/" not in str(exc.value)
+
+
+def test_search_missing_or_escaping_folder_names_no_host_path(nb):
+    with pytest.raises(ValueError, match="^folder not found$"):
+        notebook.search("zebra", folder="02-projects/nope")
+    (nb / "03-areas/out").symlink_to(nb / "99-meta", target_is_directory=True)
+    with pytest.raises(ValueError, match="^path is outside the allowed subtrees") as exc:
+        notebook.search("zebra", folder="03-areas/out")
+    assert str(nb) not in str(exc.value)
+
+
+def test_read_unreadable_note_names_no_host_path(nb, monkeypatch):
+    def refuse(self, *a, **k):
+        raise PermissionError(13, "Permission denied", str(self))
+    monkeypatch.setattr(Path, "read_text", refuse)
+    with pytest.raises(ValueError, match="^note could not be read$"):
+        notebook.read("03-areas/a1.md")
+
+
+# ---------- notebook_search ranking ----------
+
+def _fm_note(path: Path, front: str, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\n{front}\n---\n\n{body}\n", encoding="utf-8")
+
+
+def test_project_note_outranks_a_long_skill_list(nb):
+    skills = "\n".join(f"- skill {i}: central hub helper for hub central tasks" for i in range(20))
+    _fm_note(nb / "03-areas/skills/all-skills.md", "title: Skill list\nupdated: 2026-12-02", skills + "\n" * 1000)
+    _fm_note(nb / "02-projects/central-hub/README.md",
+             "title: Central Hub\nproject: central-hub\nstatus: active\nupdated: 2026-11-20",
+             "The platform's home. It links its specs.")
+    hits = notebook.search("central hub", limit=25)
+    assert [h["path"] for h in hits] == ["02-projects/central-hub/README.md", "03-areas/skills/all-skills.md"]
+    # The old flat count would have ranked the list first: 40 body hits against one title.
+    assert hits[0]["title"] == "Central Hub"
+
+
+def test_body_counts_are_capped_and_fields_outweigh_them():
+    rel = notebook.PurePosixPath("03-areas/x.md")
+    assert notebook.score(["hub"], rel, {}, "hub " * 1000) == notebook.BODY_TERM_CAP
+    assert notebook.score(["hub"], rel, {"tags": "[hub, c1]"}, "") == notebook.FIELD_WEIGHTS["tags"]
+    assert notebook.score(["hub"], rel, {"description": "the hub's app"}, "") == notebook.FIELD_WEIGHTS["description"]
+    assert notebook.score(["hub"], rel, {"title": "GitHub notes"}, "") == 0  # words, not substrings
+    stem = notebook.PurePosixPath("02-projects/central-hub.md")
+    assert notebook.score(["central", "hub"], stem, {}, "") == (
+        notebook.PHRASE_WEIGHT + 2 * (notebook.FIELD_WEIGHTS["stem"]))
+
+
+def test_ties_go_to_the_newer_updated_then_to_a_status(nb):
+    for name, front in (("a-old", "updated: 2026-01-01\nstatus: active"), ("b-new", "updated: 2026-11-01"),
+                        ("c-bad-date", "updated: 2026-13-45\nstatus: active"), ("d-none", "status: active"),
+                        ("e-none", "")):
+        _fm_note(nb / f"03-areas/ties/{name}.md", front, "kumquat")
+    assert [h["path"].rsplit("/", 1)[1] for h in notebook.search("kumquat")] == [
+        "b-new.md", "a-old.md", "c-bad-date.md", "d-none.md", "e-none.md"]
+
+
+def test_search_is_deterministic(nb):
+    assert notebook.search("zebra", limit=25) == notebook.search("zebra", limit=25)
+
+
 # ---------- notebook_read ----------
 
 def test_read_returns_meta_and_numbered_lines(nb):

@@ -13,6 +13,8 @@ import { getWork, type WorkGraph } from './work'
 import type { FolderView, NoteMeta, NoteView, NotebookState } from './notebook'
 import * as factGraph from './facts'
 import { FactsError, type FactAnswer, type FactQuery, type FactStats } from './facts'
+import * as loopRuns from './runs'
+import { RunsError, type RunDetail, type RunList, type RunQuery } from './runs'
 
 export type { FolderView, NoteMeta, NoteView, NotebookState }
 export { NotebookError } from './notebook'
@@ -21,6 +23,8 @@ export type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './systems'
 export type { WorkGraph, WorkItem, WorkFinding, WorkThread, WorkTask } from './work'
 export { FactsError, parseFactQuery, TRUST_GRADES } from './facts'
 export type { Evidence, Fact, FactAnswer, FactQuery, FactStats, TrustGrade } from './facts'
+export { RunsError, RUN_STATUSES, checkRunId, parseRunQuery } from './runs'
+export type { RunDetail, RunEvent, RunList, RunQuery, RunStatus, RunStep, RunSummary, RunsUnavailable } from './runs'
 
 export interface HubApi {
   getCatalog(): Promise<Catalog>
@@ -28,6 +32,7 @@ export interface HubApi {
   systems: { proxmox(): Promise<SnapshotState<{ snapshot: ProxmoxSnapshot }>> }
   work(): Promise<SnapshotState<{ graph: WorkGraph }>>
   facts: { query(q: FactQuery): Promise<FactAnswer>; stats(): Promise<FactStats> }
+  runs: { list(q: RunQuery): Promise<RunList>; get(runId: string): Promise<RunDetail> }
   notebook: {
     state(): Promise<NotebookState>
     folder(path: string): Promise<FolderView>
@@ -42,6 +47,7 @@ export const localHub: HubApi = {
   systems: { proxmox: async () => getProxmox() },
   work: async () => getWork(),
   facts: { query: (q) => factGraph.query(q), stats: () => factGraph.stats() },
+  runs: { list: (q) => loopRuns.list(q), get: (id) => loopRuns.get(id) },
   notebook: {
     state: async () => nb.state(),
     folder: async (p) => nb.getFolder(p),
@@ -67,6 +73,16 @@ export function httpHub(baseUrl: string, fetchFn: typeof fetch = fetch): HubApi 
     if (!res.ok) throw new Error(`Hub API ${path} answered ${res.status}`)
     return (await res.json()) as T
   }
+  // A refused parameter (400), no such run (404) or an unreadable database (500) comes back as the local RunsError.
+  async function getRuns<T>(path: string): Promise<T> {
+    const res = await fetchFn(base + path, { cache: 'no-store' })
+    if (res.status === 400 || res.status === 404 || res.status === 500) {
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null
+      throw new RunsError(res.status, typeof body?.error === 'string' ? body.error : `Hub API ${path} answered ${res.status}`)
+    }
+    if (!res.ok) throw new Error(`Hub API ${path} answered ${res.status}`)
+    return (await res.json()) as T
+  }
   return {
     getCatalog: () => get<Catalog>('/api/v1/catalog'),
     getAgents: async () => (await get<{ agents: AgentView[] }>('/api/v1/agents')).agents,
@@ -79,6 +95,14 @@ export function httpHub(baseUrl: string, fetchFn: typeof fetch = fetch): HubApi 
         return getFacts<FactAnswer>('/api/v1/facts?' + p.toString())
       },
       stats: () => getFacts<FactStats>('/api/v1/facts/stats'),
+    },
+    runs: {
+      list: (q) => {
+        const p = new URLSearchParams()
+        for (const [k, v] of Object.entries(q)) if (v !== null) p.set(k, String(v))
+        return getRuns<RunList>('/api/v1/runs?' + p.toString())
+      },
+      get: (id) => getRuns<RunDetail>('/api/v1/runs/' + encodeURIComponent(id)),
     },
     notebook: {
       state: () => get<NotebookState>('/api/v1/notebook'),

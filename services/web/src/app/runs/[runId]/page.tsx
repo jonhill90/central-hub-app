@@ -1,0 +1,73 @@
+import Link from 'next/link'
+import { notFound } from 'next/navigation'
+import { Activity } from 'lucide-react'
+import { RunsError, hub, type RunDetail } from '@/lib/hub'
+import { RunPill, short, when } from '@/components/RunParts'
+
+export const dynamic = 'force-dynamic'
+
+type Failed = { failed: true; status: 400 | 500; error: string }
+
+export default async function Run({ params }: { params: Promise<{ runId: string }> }) {
+  const { runId } = await params
+  let answer: RunDetail | Failed
+  try { answer = await hub().runs.get(runId) } catch (e) {
+    if (!(e instanceof RunsError)) throw e
+    if (e.status === 404) notFound()
+    answer = { failed: true, status: e.status, error: e.message }
+  }
+  return (
+    <>
+      <p><Link href="/">Hub</Link> / <Link href="/runs">Runs</Link></p>
+      <h1><Activity size={24} aria-hidden="true" /> Run</h1>
+      {'failed' in answer ? (answer.status === 400 ? <p className="needs"><strong>This is not a run id.</strong> {answer.error}.</p> : <p className="needs"><strong>The run cannot be read.</strong> {answer.error}.</p>)
+        : !answer.available ? <p className="needs"><strong>Not connected.</strong> {answer.detail}.</p>
+        : (
+          <>
+            <table className="sys-table">
+              <tbody>
+                <tr><th>Run</th><td><code>{answer.run.run_id}</code></td></tr>
+                <tr><th>Status</th><td><RunPill status={answer.run.status} /></td></tr>
+                <tr><th>Graph</th><td>{answer.run.graph_id}</td></tr>
+                <tr><th>Final node</th><td>{answer.run.final_node ?? <span className="muted">none yet</span>}</td></tr>
+                <tr><th>Tokens</th><td>{answer.run.total_tokens_in} in, {answer.run.total_tokens_out} out</td></tr>
+                <tr><th>Started</th><td>{when(answer.run.created_at, '')}</td></tr>
+                <tr><th>Finished</th><td>{answer.run.finished_at ? when(answer.run.finished_at, '') : <span className="muted">not yet (updated {when(answer.run.updated_at, '')})</span>}</td></tr>
+                <tr><th>Receipt</th><td>{answer.run.receipt_sha256 ? <code>sha256 {answer.run.receipt_sha256}</code> : <span className="muted">none yet</span>}</td></tr>
+              </tbody>
+            </table>
+            <h2>Steps</h2>
+            {answer.steps_total > answer.steps.length && <p><strong>Showing the newest {answer.steps.length} of {answer.steps_total} steps.</strong></p>}
+            {answer.steps.length ? (
+              <table className="sys-table">
+                <thead><tr><th>#</th><th>Node</th><th>Round</th><th>Status</th><th>Verdict</th><th>Tokens</th><th>Receipt</th><th>At</th></tr></thead>
+                <tbody>
+                  {answer.steps.map((s) => (
+                    <tr key={`${s.step_index}-${s.node_id}-${s.receipt_sha256}`}>
+                      <td>{s.step_index}</td><td>{s.node_id}</td><td>{s.round_num}</td><td>{s.status}</td>
+                      <td>{s.verdict ?? <span className="muted">none</span>}</td>
+                      <td>{s.tokens_in} in<br /><small>{s.tokens_out} out</small></td>
+                      <td><code title={s.receipt_sha256}>{short(s.receipt_sha256)}</code></td>
+                      <td>{when(s.created_at, '')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <p>No step has settled yet.</p>}
+            <h2>Events</h2>
+            {answer.events_total > answer.events.length && <p><strong>Showing the newest {answer.events.length} of {answer.events_total} events.</strong></p>}
+            {answer.events.length ? (
+              <table className="sys-table">
+                <thead><tr><th>Kind</th><th>Node</th><th>Step</th><th>At</th></tr></thead>
+                <tbody>
+                  {answer.events.map((e, i) => (
+                    <tr key={i}><td>{e.kind}</td><td>{e.node_id ?? ''}</td><td>{e.step_index ?? ''}</td><td>{when(e.created_at, '')}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <p>No event yet.</p>}
+          </>
+        )}
+    </>
+  )
+}

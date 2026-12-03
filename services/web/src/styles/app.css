@@ -77,6 +77,13 @@ button:hover { background: var(--surface); }
 .grade-sourced { background: var(--surface); color: var(--text); }
 .grade-inferred { background: var(--raised); color: var(--muted); }
 .grade-not_tested { background: var(--warn-bg); color: var(--warn); }
+/* Run-status pills on /runs (spec 0022): the same pill and colour pairs as the grades above, each one the contrast test checks. */
+.pill.run { display: inline-block; font-size: 12px; padding: 1px 10px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.run-DELIVERED { background: var(--surface); color: var(--text); font-weight: 700; border-color: var(--text); }
+.run-RUNNING { background: var(--surface); color: var(--text); border-style: dashed; border-color: var(--text); }
+.run-PAUSED_ASK { background: var(--warn-bg); color: var(--warn); }
+.run-ABORTED { background: var(--raised); color: var(--muted); }
+.run-FAILED { background: var(--warn-bg); color: var(--warn); font-weight: 700; border-color: var(--warn); }
 .facts-filter { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin: 0 0 16px; }
 .facts-filter label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); }
 dl { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; }

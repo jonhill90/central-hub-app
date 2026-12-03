@@ -9,7 +9,7 @@ The docs are sorted by kind of document, as in the platform repository's D-0012.
 | [`glossary.md`](glossary.md) | Words used here | Kept current |
 | [`decisions/`](decisions/README.md) | Why something is the way it is, one numbered record each, indexed in its README | Records; superseded, not deleted |
 | [`runbooks/`](runbooks/README.md) | How to do one job, step by step: build and test each service, [connect a front end to hub-mcp](runbooks/connect-harnesses-to-hub-mcp.md) | Kept current |
-| [`specs/`](specs) | A change to build, its rules and the tests that prove them; the newest, [0021](specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md), is loop-engine's schema migration, receipt-to-facts emitter and control API, and hub-mcp's read-only loop tools | Records once built |
+| [`specs/`](specs) | A change to build, its rules and the tests that prove them; the newest, [0022](specs/0022-loop-runs-view.md), is the web app's read-only runs view over loop-engine's schema `loop` | Records once built |
 | [`standards/`](standards) | Rules every change follows: [parts](standards/components.md), [theme](standards/slate-theme.md) | Kept current |
 | [`reference/`](reference) | Facts you look up: [the web app](reference/web-app.md); hub-mcp's are in [its README](../services/mcp/README.md), loop-engine's graph format in [its README](../services/loop-engine/README.md) | Kept current |
 

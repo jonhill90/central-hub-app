@@ -1,0 +1,127 @@
+// The runs view (spec 0022). Lists loop-engine's runs and shows one run's steps and events, read-only, from schema
+// `loop` in the PostgreSQL 16 database named by HUB_FACTS_DSN (src/lib/runs-pg.ts). Closed while sign-in is off, as
+// the facts view is. Until that database has schema `loop` readable by the login, every answer is
+// { available: false, reason: 'loop_schema_unavailable' }, never an error. No message names any part of the DSN.
+// The only module in src/ that imports the runs reader.
+import { LoopAbsent, LoopReadError, pgRun, pgRuns } from './runs-pg'
+
+export const RUN_STATUSES = ['RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED'] as const
+export type RunStatus = (typeof RUN_STATUSES)[number]
+/** loop.runs' own CHECK on run_id. */
+export const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+export const LIMIT_MAX = 200
+export const LIMIT_DEFAULT = 50
+/** The newest steps and events one run's answer holds. */
+export const DETAIL_MAX = 500
+
+export interface RunSummary {
+  run_id: string; graph_id: string; status: RunStatus; final_node: string | null
+  total_tokens_in: number; total_tokens_out: number
+  created_at: string; updated_at: string; finished_at: string | null; receipt_sha256: string | null
+}
+export interface RunStep {
+  step_index: number; node_id: string; round_num: number; status: string; verdict: string | null
+  tokens_in: number; tokens_out: number; receipt_sha256: string; created_at: string
+}
+export interface RunEvent { kind: string; node_id: string | null; step_index: number | null; created_at: string }
+export interface RunQuery { status: RunStatus | null; limit: number }
+export type RunsUnavailable = { available: false; reason: 'sign_in_off' | 'loop_schema_unavailable'; detail: string }
+export type RunList = RunsUnavailable | { available: true; filters: { status: RunStatus | null }; limit: number; count: number; truncated: boolean; runs: RunSummary[] }
+export type RunDetail = RunsUnavailable | { available: true; run: RunSummary; steps: RunStep[]; steps_total: number; events: RunEvent[]; events_total: number }
+
+/** A refused parameter (400), no such run (404) or a database that cannot be read (500). The message never names the DSN. */
+export class RunsError extends Error {
+  constructor(public status: 400 | 404 | 500, message: string) { super(message) }
+}
+const refuse = (message: string): never => { throw new RunsError(400, message) }
+
+const PARAMS = ['status', 'limit'] as const
+
+/** Query-string pairs -> a checked RunQuery. Unknown, repeated and empty parameters are refused; nothing is clamped. */
+export function parseRunQuery(pairs: Iterable<[string, string]>): RunQuery {
+  const seen = new Map<string, string>()
+  for (const [k, v] of pairs) {
+    if (!(PARAMS as readonly string[]).includes(k)) refuse(`unknown parameter ${JSON.stringify(k.slice(0, 40))}; the parameters are ${PARAMS.join(', ')}`)
+    if (seen.has(k)) refuse(`${k} is given more than once`)
+    if (v === '') refuse(`${k} must not be empty`)
+    seen.set(k, v)
+  }
+  const status = seen.get('status') ?? null
+  if (status !== null && !(RUN_STATUSES as readonly string[]).includes(status)) refuse(`status must be one of ${RUN_STATUSES.join(', ')}`)
+  const lim = seen.get('limit') ?? null
+  if (lim !== null && !/^[0-9]+$/.test(lim)) refuse(`limit must be a whole number from 1 to ${LIMIT_MAX}`)
+  const q: RunQuery = { status: status as RunStatus | null, limit: lim === null ? LIMIT_DEFAULT : Number(lim) }
+  checkLimit(q.limit)
+  return q
+}
+
+function checkLimit(limit: number) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > LIMIT_MAX) refuse(`limit must be a whole number from 1 to ${LIMIT_MAX}`)
+}
+
+/** A run_id as loop.runs allows it, checked before any query. */
+export function checkRunId(runId: string): string {
+  if (!RUN_ID_RE.test(runId)) refuse('runId must be 1 to 128 letters, digits, dots, underscores or hyphens, starting with a letter or digit')
+  return runId
+}
+
+/** The DSN for this call, or why there is none. */
+function store(): { dsn: string } | RunsUnavailable {
+  if (!(process.env.HUB_AUTH === 'oidc' || process.env.HUB_ALLOW_OPEN_DATA === 'yes')) return { available: false, reason: 'sign_in_off', detail: 'the runs view is closed: sign-in is off' }
+  const dsn = process.env.HUB_FACTS_DSN ?? ''
+  if (!dsn.trim()) return { available: false, reason: 'loop_schema_unavailable', detail: 'HUB_FACTS_DSN is not set' }
+  return { dsn }
+}
+
+/** A missing or unreadable schema is an answer; any other failure of the reader is a 500 with its fixed text. */
+async function fromPg<T>(fn: () => Promise<T>): Promise<T | RunsUnavailable> {
+  try { return await fn() } catch (e) {
+    if (e instanceof LoopAbsent) return { available: false, reason: 'loop_schema_unavailable', detail: e.message }
+    if (e instanceof LoopReadError) throw new RunsError(500, e.message)
+    throw e
+  }
+}
+const absent = (x: object): x is RunsUnavailable => 'available' in x && x.available === false
+
+const str = (v: unknown): string => String(v)
+const opt = (v: unknown): string | null => (v === null || v === undefined ? null : String(v))
+const num = (v: unknown): number => Number(v)
+
+function toRun(r: Record<string, unknown>): RunSummary {
+  return {
+    run_id: str(r.run_id), graph_id: str(r.graph_id), status: str(r.status) as RunStatus, final_node: opt(r.final_node),
+    total_tokens_in: num(r.total_tokens_in), total_tokens_out: num(r.total_tokens_out),
+    created_at: str(r.created_at), updated_at: str(r.updated_at), finished_at: opt(r.finished_at), receipt_sha256: opt(r.receipt_sha256),
+  }
+}
+
+export async function list(q: RunQuery): Promise<RunList> {
+  checkLimit(q.limit)
+  if (q.status !== null && !(RUN_STATUSES as readonly string[]).includes(q.status)) refuse(`status must be one of ${RUN_STATUSES.join(', ')}`)
+  const where = store()
+  if (!('dsn' in where)) return where
+  const rows = await fromPg(() => pgRuns(where.dsn, q.status, q.limit + 1))
+  if (absent(rows)) return rows
+  const runs = rows.slice(0, q.limit).map(toRun)
+  return { available: true, filters: { status: q.status }, limit: q.limit, count: runs.length, truncated: rows.length > q.limit, runs }
+}
+
+export async function get(runId: string): Promise<RunDetail> {
+  checkRunId(runId)
+  const where = store()
+  if (!('dsn' in where)) return where
+  const found = await fromPg(() => pgRun(where.dsn, runId, DETAIL_MAX))
+  if (found === null) throw new RunsError(404, 'no run has this runId')
+  if (absent(found)) return found
+  return {
+    available: true,
+    run: toRun(found.run),
+    steps: found.steps.map((s) => ({
+      step_index: num(s.step_index), node_id: str(s.node_id), round_num: num(s.round_num), status: str(s.status), verdict: opt(s.verdict),
+      tokens_in: num(s.tokens_in), tokens_out: num(s.tokens_out), receipt_sha256: str(s.receipt_sha256), created_at: str(s.created_at),
+    })),
+    steps_total: num(found.counts.steps),
+    events: found.events.map((e) => ({ kind: str(e.kind), node_id: opt(e.node_id), step_index: e.step_index === null || e.step_index === undefined ? null : num(e.step_index), created_at: str(e.created_at) })),
+    events_total: num(found.counts.events),
+  }
+}

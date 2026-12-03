@@ -42,8 +42,8 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    expect: no output, exit 0.
 
 4. Run the unit tests: `npm test`.
-   why: Vitest runs every file in `tests/`, among them the seam test that only `src/lib/catalog.ts` reads the catalog (`tests/seam.test.ts`). With no PostgreSQL server named, the facts reader's server cases are skipped.
-   expect: every test file passes, with 5 tests skipped (the PostgreSQL cases).
+   why: Vitest runs every file in `tests/`, among them the seam test that only `src/lib/catalog.ts` reads the catalog (`tests/seam.test.ts`). With no PostgreSQL server named, the facts and runs readers' server cases are skipped.
+   expect: every test file passes, with 10 tests skipped (the PostgreSQL cases).
 
 5. Run the PostgreSQL 16 cases against a throwaway server.
    ```

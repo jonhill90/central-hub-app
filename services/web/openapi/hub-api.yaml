@@ -157,6 +157,63 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/runs:
+    get:
+      operationId: getRuns
+      summary: loop-engine's runs from schema loop, newest change first, or why there are none to read (spec 0022)
+      parameters:
+        - {name: status, in: query, required: false, schema: {$ref: '#/components/schemas/RunStatus'}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        '200':
+          description: The runs, or available false with a reason
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunsState'
+        '400':
+          description: A parameter that is not allowed (unknown, repeated, empty or out of range)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: A database that is configured but cannot be read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/runs/{runId}:
+    get:
+      operationId: getRun
+      summary: One run with its newest steps and events, oldest first, or why there are none to read (spec 0022)
+      parameters:
+        - {name: runId, in: path, required: true, schema: {$ref: '#/components/schemas/RunId'}}
+      responses:
+        '200':
+          description: The run, or available false with a reason
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDetailState'
+        '400':
+          description: A runId that loop.runs would not hold, or a query string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No run has this runId
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: A database that is configured but cannot be read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   schemas:
     Status:
@@ -474,3 +531,94 @@ components:
                 inferred: {type: integer, minimum: 0}
                 not_tested: {type: integer, minimum: 0}
         - $ref: '#/components/schemas/FactsUnavailable'
+    RunStatus:
+      enum: [RUNNING, PAUSED_ASK, DELIVERED, ABORTED, FAILED]
+    RunId:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+    RunTime:
+      type: string
+      pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$'
+    Sha256:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    RunsUnavailable:
+      type: object
+      additionalProperties: false
+      required: [available, reason, detail]
+      properties:
+        available: {const: false}
+        reason: {enum: [sign_in_off, loop_schema_unavailable]}
+        detail: {type: string, minLength: 1}
+    RunSummary:
+      type: object
+      additionalProperties: false
+      required: [run_id, graph_id, status, final_node, total_tokens_in, total_tokens_out, created_at, updated_at, finished_at, receipt_sha256]
+      properties:
+        run_id: {$ref: '#/components/schemas/RunId'}
+        graph_id: {type: string, minLength: 1, maxLength: 128}
+        status: {$ref: '#/components/schemas/RunStatus'}
+        final_node: {type: [string, 'null']}
+        total_tokens_in: {type: integer, minimum: 0}
+        total_tokens_out: {type: integer, minimum: 0}
+        created_at: {$ref: '#/components/schemas/RunTime'}
+        updated_at: {$ref: '#/components/schemas/RunTime'}
+        finished_at: {oneOf: [{$ref: '#/components/schemas/RunTime'}, {type: 'null'}]}
+        receipt_sha256: {oneOf: [{$ref: '#/components/schemas/Sha256'}, {type: 'null'}]}
+    RunStep:
+      type: object
+      additionalProperties: false
+      required: [step_index, node_id, round_num, status, verdict, tokens_in, tokens_out, receipt_sha256, created_at]
+      properties:
+        step_index: {type: integer, minimum: 0}
+        node_id: {type: string}
+        round_num: {type: integer, minimum: 1}
+        status: {enum: [ok, crash, timeout, malformed]}
+        verdict: {enum: [PASS, FAIL, BLOCKED, ESCALATE, 'YES', 'NO', null]}
+        tokens_in: {type: integer, minimum: 0}
+        tokens_out: {type: integer, minimum: 0}
+        receipt_sha256: {$ref: '#/components/schemas/Sha256'}
+        created_at: {$ref: '#/components/schemas/RunTime'}
+    RunEvent:
+      type: object
+      additionalProperties: false
+      required: [kind, node_id, step_index, created_at]
+      properties:
+        kind: {enum: [created, resumed, ask, answer, steer, finished]}
+        node_id: {type: [string, 'null']}
+        step_index: {type: [integer, 'null'], minimum: 0}
+        created_at: {$ref: '#/components/schemas/RunTime'}
+    RunsState:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [available, filters, limit, count, truncated, runs]
+          properties:
+            available: {const: true}
+            filters:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status: {oneOf: [{$ref: '#/components/schemas/RunStatus'}, {type: 'null'}]}
+            limit: {type: integer, minimum: 1, maximum: 200}
+            count: {type: integer, minimum: 0, maximum: 200}
+            truncated: {type: boolean}
+            runs:
+              type: array
+              maxItems: 200
+              items: {$ref: '#/components/schemas/RunSummary'}
+        - $ref: '#/components/schemas/RunsUnavailable'
+    RunDetailState:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [available, run, steps, steps_total, events, events_total]
+          properties:
+            available: {const: true}
+            run: {$ref: '#/components/schemas/RunSummary'}
+            steps: {type: array, maxItems: 500, items: {$ref: '#/components/schemas/RunStep'}}
+            steps_total: {type: integer, minimum: 0}
+            events: {type: array, maxItems: 500, items: {$ref: '#/components/schemas/RunEvent'}}
+            events_total: {type: integer, minimum: 0}
+        - $ref: '#/components/schemas/RunsUnavailable'

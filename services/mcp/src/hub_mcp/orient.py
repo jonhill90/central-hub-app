@@ -61,6 +61,8 @@ TOOLS = {
     "graph_query": "facts by subject, predicate, time and trust, with evidence",
     "c1_read": "read-only get on c1 (never Secrets)",
     "github_read": "PRs, issues or commits of an allowlisted repo",
+    "loop_runs": "loop-engine's newest runs and their status",
+    "loop_run_detail": "one loop run's receipt, steps and events",
 }
 
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")

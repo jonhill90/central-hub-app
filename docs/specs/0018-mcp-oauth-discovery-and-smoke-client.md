@@ -69,7 +69,7 @@ All in `services/mcp/tests/test_oauth_metadata_and_smoke.py`, run by CI's `hub-m
 
 ### Manual (what the owner checks)
 
-- [ ] `uv run python -m hub_mcp.smoke --url https://mcp.<zone>` from a tailnet machine passes its first three steps, and with `--token-env` all seven.
+- [ ] `uv run python -m hub_mcp.smoke --url https://mcp.<zone>` from a tailnet machine passes its first three steps, and with `--token-env` all seven. (Its `tools_list` step expects nine tools since [spec 0021](0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md).)
 - [ ] One harness from [the runbook](../runbooks/connect-harnesses-to-hub-mcp.md) signs in through discovery and passes its `FE-READ-PROOF` checklist.
 
 ## Not tested

@@ -26,6 +26,14 @@ REFUSED_KEYS = ("password", "options", "connect_timeout")
 _SQLSTATE = re.compile(r"[0-9A-Z]{5}")
 UNREACHABLE = "the graph database cannot be reached (connection, sign-in, TLS or timeout failed)"
 
+
+class ReadError(ValueError):
+    """A read that failed, with the SQLSTATE when the server gave one (loops.py turns it into a reason code)."""
+
+    def __init__(self, message: str, sqlstate: str | None = None) -> None:
+        super().__init__(message)
+        self.sqlstate = sqlstate
+
 # graph.py's statement with psycopg placeholders, each cast so PostgreSQL knows the type of a NULL, and the same
 # parameters in the same order. COLLATE "C" compares and sorts text by bytes, as SQLite does, whatever the
 # database's locale. The inner join drops any fact whose evidence row is missing (G4).
@@ -97,12 +105,12 @@ def connect(dsn: str) -> psycopg.Connection:
     try:
         con = psycopg.connect(dsn, options=OPTIONS, connect_timeout=CONNECT_TIMEOUT)
     except psycopg.Error:
-        raise ValueError(UNREACHABLE) from None
+        raise ReadError(UNREACHABLE) from None
     try:
         con.read_only = True
     except psycopg.Error:
         _close(con)
-        raise ValueError(UNREACHABLE) from None
+        raise ReadError(UNREACHABLE) from None
     return con
 
 
@@ -132,21 +140,23 @@ def _close(con: psycopg.Connection) -> None:
         pass
 
 
-def read(dsn: str, fn):
+def read(dsn: str, fn, check=check_schema):
     """Run graph.py's fn(con, STATEMENTS) on a new read-only connection, then roll back and close it.
 
     Each tool runs fixed statements of STATEMENTS (one, or three for hub_orient's overview), after the one
-    schema-check statement, all in the same read-only transaction."""
+    schema-check statement, all in the same read-only transaction. loops.py passes check=None and runs its own
+    fixed statements of schema loop (spec 0021) on the same kind of connection."""
     con = connect(dsn)
     try:
-        check_schema(con)
+        if check is not None:
+            check(con)
         return fn(con, STATEMENTS)
     except psycopg.errors.QueryCanceled:
-        raise ValueError("the graph database cancelled the query (statement_timeout, 5 seconds)") from None
+        raise ReadError("the graph database cancelled the query (statement_timeout, 5 seconds)", "57014") from None
     except psycopg.Error as exc:
         code = exc.sqlstate if isinstance(exc.sqlstate, str) and _SQLSTATE.fullmatch(exc.sqlstate) else None
-        raise ValueError(
-            "the graph database refused the query" + (f" (SQLSTATE {code})" if code else "")
+        raise ReadError(
+            "the graph database refused the query" + (f" (SQLSTATE {code})" if code else ""), code
         ) from None
     finally:
         _close(con)

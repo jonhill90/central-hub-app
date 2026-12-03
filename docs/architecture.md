@@ -21,7 +21,7 @@ flowchart LR
   end
 
   subgraph mcp["services/mcp: hub-mcp, Python"]
-    tools["Tools: hub_orient · notebook<br/>c1_read · github_read · graph"]
+    tools["Tools: hub_orient · notebook<br/>c1_read · github_read · graph<br/>loop_runs · loop_run_detail"]
   end
 
   subgraph le["services/loop-engine: Python, standard library"]
@@ -29,6 +29,8 @@ flowchart LR
     graphs[("graphs/*.json<br/>schemas/graph.schema.json")]
     runner["run: pre-flight, walk,<br/>parallel judge panels,<br/>risk facts from the diff"]
     checkpoints[("Checkpoints, append-only<br/>SQLite; sql/loop_schema.sql<br/>for PostgreSQL 16")]
+    leapi["serve: read and control API<br/>loopback, bearer token off it"]
+    emit["emit-facts: a receipt<br/>as append-only SQL"]
   end
 
   subgraph data["Read-only data, given by the platform"]
@@ -59,9 +61,15 @@ flowchart LR
   runner --> checkpoints
   runner -.->|"judges and workers,<br/>OpenAI-compatible, key from env"| omniroute["OmniRoute"]
   runner -.->|"script checks, no shell;<br/>git diff BASE..HEAD"| checkout[("A git checkout")]
+  caller -->|"loop-engine migrate"| checkpoints
+  caller -->|"HTTP: runs, steer, answer"| leapi
+  leapi --> checkpoints
+  emit --> checkpoints
+  emit -.->|"SQL text, applied by the loader"| facts
+  tools -.->|"read-only, schema loop"| checkpoints
 ```
 
-*In words:* a person's browser asks the web app's pages, which get every piece of data through one client. The client reads through one reader module per store, either in the same process (`local`) or over the read-only `/api/v1` described by the OpenAPI file (`http`), so a backend that passes the contract tests can replace the readers. With `HUB_AUTH=oidc` the app signs people in against an OIDC provider and opens the private views (notebook, work, systems, facts). `hub-mcp` gives agents read-only tools over the same notebook and fact graph, plus c1 and GitHub, and `hub_orient`, one bounded summary of all of them for a session's first call ([spec 0017](specs/0017-hub-mcp-orient-tool.md)); over HTTP it refuses any request without a token from that provider, and its refusal names its OAuth metadata so a client can find that provider and sign in ([spec 0018](specs/0018-mcp-oauth-discovery-and-smoke-client.md)). loop-engine's validator reads only the graph files it is given and answers valid, or invalid with coded problems; it reaches no network, model or database ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md)). Its runner validates a graph first and runs nothing when it is invalid; then it walks the graph, computes risk facts from the diff itself, runs each panel's judges in parallel through OmniRoute, runs script checks in a checkout, and writes every settled step to an append-only checkpoint store, so a stopped run resumes without repeating a step and ends with a sha256 receipt ([spec 0019](specs/0019-loop-engine-runtime-and-checkpoints.md)). The store is a SQLite file or PostgreSQL's schema `loop`, where an advisory lock lets one controller at a time hold a run; a CLI builder can do a worker's step in its own git worktree, and its diff is what the judges review and what it commits ([spec 0020](specs/0020-loop-engine-pg-checkpoints-and-cli-builder.md)). No service reads another's files.
+*In words:* a person's browser asks the web app's pages, which get every piece of data through one client. The client reads through one reader module per store, either in the same process (`local`) or over the read-only `/api/v1` described by the OpenAPI file (`http`), so a backend that passes the contract tests can replace the readers. With `HUB_AUTH=oidc` the app signs people in against an OIDC provider and opens the private views (notebook, work, systems, facts). `hub-mcp` gives agents read-only tools over the same notebook and fact graph, plus c1 and GitHub, and `hub_orient`, one bounded summary of all of them for a session's first call ([spec 0017](specs/0017-hub-mcp-orient-tool.md)); over HTTP it refuses any request without a token from that provider, and its refusal names its OAuth metadata so a client can find that provider and sign in ([spec 0018](specs/0018-mcp-oauth-discovery-and-smoke-client.md)). loop-engine's validator reads only the graph files it is given and answers valid, or invalid with coded problems; it reaches no network, model or database ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md)). Its runner validates a graph first and runs nothing when it is invalid; then it walks the graph, computes risk facts from the diff itself, runs each panel's judges in parallel through OmniRoute, runs script checks in a checkout, and writes every settled step to an append-only checkpoint store, so a stopped run resumes without repeating a step and ends with a sha256 receipt ([spec 0019](specs/0019-loop-engine-runtime-and-checkpoints.md)). The store is a SQLite file or PostgreSQL's schema `loop`, where an advisory lock lets one controller at a time hold a run; a CLI builder can do a worker's step in its own git worktree, and its diff is what the judges review and what it commits ([spec 0020](specs/0020-loop-engine-pg-checkpoints-and-cli-builder.md)). `loop-engine migrate` applies that schema, safe to run again; `emit-facts` prints a finished run's receipt as append-only SQL for the fact graph, which the graph's loader applies; `serve` lists and reads runs and takes a steer note or a person's answer over HTTP, on loopback unless a bearer token is set; and hub-mcp's `loop_runs` and `loop_run_detail` read schema `loop` with their own SQL, answering `available: false` where it does not exist yet ([spec 0021](specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md)). No service reads another's files.
 
 ## Parts
 
@@ -75,12 +83,12 @@ flowchart LR
 | Facts view | `src/lib/facts.ts` (SQLite), `src/lib/facts-pg.ts` (PostgreSQL 16) | `HUB_FACTS_DB` or `HUB_FACTS_DSN`, never both, read-only | another store behind the same two readers ([spec 0015](specs/0015-facts-postgres-reader.md)) |
 | Sign-in | `src/proxy.ts`, `src/lib/auth/`, `src/app/auth/` | the provider's settings, from mounted files | an auth library behind the same guard ([D-0005](decisions/0005-sign-in-without-an-auth-library.md)) |
 | Pickup loop | `src/lib/loop.ts`, `src/lib/loop-run.ts` | the notebook's task notes | another runner of the same pure decisions ([D-0008](decisions/0008-run-the-pickup-loop-in-the-app.md)) |
-| hub-mcp | `services/mcp/src/hub_mcp/` | the notebook, the fact graph (`HUB_MCP_GRAPH_DB` or `HUB_MCP_GRAPH_DSN`), c1, GitHub | another MCP server with the same tools ([D-0009](decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md)) |
-| loop-engine | `services/loop-engine/src/loop_engine/`, `graphs/`, `schemas/graph.schema.json`, `sql/loop_schema.sql` | `validate`: only the graph files named on its command line; `run`: the graph, its checkpoint file or the PostgreSQL DSN in `LOOP_ENGINE_PG_DSN`, a git checkout and, outside dry runs, OmniRoute from `LOOP_ENGINE_OMNIROUTE_*` | any runner that reads the published JSON Schema; the graphs are plain JSON and the checkpoints plain SQLite or PostgreSQL ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md), [spec 0019](specs/0019-loop-engine-runtime-and-checkpoints.md), [spec 0020](specs/0020-loop-engine-pg-checkpoints-and-cli-builder.md)) |
+| hub-mcp | `services/mcp/src/hub_mcp/` | the notebook, the fact graph (`HUB_MCP_GRAPH_DB` or `HUB_MCP_GRAPH_DSN`), loop-engine's schema `loop` in the same database or its SQLite file (`HUB_MCP_LOOP_DB`), c1, GitHub | another MCP server with the same tools ([D-0009](decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md)) |
+| loop-engine | `services/loop-engine/src/loop_engine/`, `graphs/`, `schemas/graph.schema.json`, `sql/loop_schema.sql` | `validate`: only the graph files named on its command line; `run`: the graph, its checkpoint file or the PostgreSQL DSN in `LOOP_ENGINE_PG_DSN`, a git checkout and, outside dry runs, OmniRoute from `LOOP_ENGINE_OMNIROUTE_*`; `migrate`, `emit-facts` and `serve`: the checkpoint store, and `serve` a token from the variable `--bearer-token-env` names | any runner that reads the published JSON Schema; the graphs are plain JSON and the checkpoints plain SQLite or PostgreSQL ([spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md), [spec 0019](specs/0019-loop-engine-runtime-and-checkpoints.md), [spec 0020](specs/0020-loop-engine-pg-checkpoints-and-cli-builder.md), [spec 0021](specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md)) |
 
 ## How the platform runs them on c1
 
-This covers the web app and hub-mcp. loop-engine is not deployed: it runs only in CI and on a checkout, and its PostgreSQL schema has not been applied to any server but CI's throwaway one.
+This covers the web app and hub-mcp. loop-engine is not deployed: it runs only in CI and on a checkout, its API serves nothing on c1, and its PostgreSQL schema has not been applied to any server but CI's throwaway one, so hub-mcp's loop tools answer `available: false` there.
 
 ```mermaid
 flowchart LR
@@ -114,5 +122,5 @@ flowchart LR
 
 ## What checks what
 
-- CI runs five jobs on every pull request ([`ci.yml`](../.github/workflows/ci.yml)): `app` and `image` for `services/web`, `hub-mcp` for `services/mcp`, `loop-engine` for `services/loop-engine` (which also validates the starter graphs in a network namespace with only loopback), and `docs` for the whole repository. The steps to run the same checks locally are in [the runbooks](runbooks/README.md).
+- CI runs five jobs on every pull request ([`ci.yml`](../.github/workflows/ci.yml)): `app` and `image` for `services/web`, `hub-mcp` for `services/mcp`, `loop-engine` for `services/loop-engine` (which also validates the starter graphs in a network namespace with only loopback), and `docs` for the whole repository (which also checks that hub-mcp's test copy of `sql/loop_schema.sql` is loop-engine's file). The steps to run the same checks locally are in [the runbooks](runbooks/README.md).
 - The platform's own CI checks that hub-mcp's ClusterRole on c1 equals its own allowlist of kinds, kept by hand in step with `INCLUSTER_RESOURCES` in `services/mcp/src/hub_mcp/c1.py` here. That check does not read this repository, so a new kind is added in both ([hub-mcp's README](../services/mcp/README.md), "Change it").

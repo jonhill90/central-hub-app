@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
 import psycopg
@@ -39,10 +40,13 @@ from .checkpoint import (
     CheckpointError,
     CheckpointStore,
     RunLockedError,
+    SUMMARY_COLUMNS,
     RunRecord,
     StepRecord,
+    _summary,
     _utc_now,
     canonical_json,
+    check_list,
 )
 
 DSN_ENV = "LOOP_ENGINE_PG_DSN"
@@ -50,6 +54,8 @@ CONNECT_TIMEOUT = 10
 # The password comes from the libpq password file (PGPASSFILE or the DSN's passfile), so the DSN holds no secret.
 REFUSED_KEYS = ("password",)
 UNREACHABLE = "the checkpoint database cannot be reached (connection, sign-in, TLS or timeout failed)"
+# sql/loop_schema.sql of this service's folder: loop-engine runs from its checkout (PYTHONPATH=src) or an install of it.
+SCHEMA_FILE = Path(__file__).resolve().parents[2] / "sql" / "loop_schema.sql"
 
 _RUN_COLUMNS = "run_id, graph_id, graph_sha256, inputs, status, final_node, receipt, receipt_sha256"
 _STEP_COLUMNS = (
@@ -72,6 +78,34 @@ def check_dsn(dsn: str, env_name: str = DSN_ENV) -> None:
     for key in REFUSED_KEYS:
         if key in keys:
             raise CheckpointError(f"{env_name} must not set {key}: the password comes from the file in PGPASSFILE")
+
+
+def migrate(dsn: str, env_name: str = DSN_ENV, schema_file: Path = SCHEMA_FILE) -> list[str]:
+    """Apply sql/loop_schema.sql as one transaction (spec 0021) and return schema loop's tables. The file creates only
+    what is missing and replaces functions and triggers with the same text, so a second run changes nothing and drops
+    no row. The role in the DSN must be allowed to create schema loop, or own it. Errors name only the SQLSTATE."""
+    check_dsn(dsn, env_name)
+    try:
+        sql = schema_file.read_text(encoding="utf-8")
+    except OSError:
+        raise CheckpointError("cannot read sql/loop_schema.sql next to the loop_engine package") from None
+    try:
+        con = psycopg.connect(dsn, autocommit=True, connect_timeout=CONNECT_TIMEOUT, application_name="loop-engine")
+    except psycopg.Error:
+        raise CheckpointError(UNREACHABLE) from None
+    try:
+        con.execute(sql)  # the file's own BEGIN and COMMIT make it one transaction
+        rows = con.execute(
+            "SELECT table_name::text FROM information_schema.tables WHERE table_schema = 'loop' ORDER BY 1"
+        ).fetchall()
+    except psycopg.Error as exc:
+        raise CheckpointError(
+            f"the database refused the migration (SQLSTATE {exc.sqlstate or 'unknown'}); nothing was changed"
+        ) from None
+    finally:
+        with contextlib.suppress(psycopg.Error):
+            con.close()
+    return [r[0] for r in rows]
 
 
 class PgCheckpointStore(CheckpointStore):
@@ -167,6 +201,23 @@ class PgCheckpointStore(CheckpointStore):
         if row is None:
             return None
         return RunRecord(**row)
+
+    def run_summary(self, run_id: str) -> dict | None:
+        with self._guard():
+            row = self._db.execute(
+                f"SELECT {', '.join(SUMMARY_COLUMNS)} FROM loop.runs WHERE run_id = %s", (run_id,)
+            ).fetchone()
+        return None if row is None else _summary(row)
+
+    def list_runs(self, limit: int = 20, status: str | None = None) -> list[dict]:
+        check_list(limit, status)
+        with self._guard():
+            rows = self._db.execute(
+                f"SELECT {', '.join(SUMMARY_COLUMNS)} FROM loop.runs WHERE (%s::text IS NULL OR status = %s::text) "
+                "ORDER BY updated_at DESC, run_id COLLATE \"C\" LIMIT %s",
+                (status, status, limit),
+            ).fetchall()
+        return [_summary(r) for r in rows]
 
     def set_run_status(
         self,

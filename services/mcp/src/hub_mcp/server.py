@@ -15,7 +15,7 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import auth, c1, graph, notebook, orient, remote
+from hub_mcp import auth, c1, graph, loops, notebook, orient, remote
 
 mcp = MCPServer("hub-mcp")
 
@@ -101,6 +101,26 @@ def graph_stats() -> dict:
     Returns available false when no graph is configured.
     """
     return graph.stats()
+
+
+@mcp.tool()
+def loop_runs(status: str | None = None, limit: int = 20) -> dict:
+    """loop-engine's newest runs, last changed first: run_id, graph_id, status, final_node, receipt_sha256 and times.
+
+    Read-only, from schema loop in HUB_MCP_GRAPH_DSN (PostgreSQL) or the checkpoint file in HUB_MCP_LOOP_DB
+    (SQLite). status: RUNNING | PAUSED_ASK | DELIVERED | ABORTED | FAILED. limit 1..50. Returns available false with
+    a reason (for example loop_schema_unavailable) when there is no loop store to read; the call itself does not fail.
+    """
+    return loops.runs(status, limit)
+
+
+@mcp.tool()
+def loop_run_detail(run_id: str) -> dict:
+    """One loop-engine run: its status, receipt summary (and whether it matches its sha256), and its last 100 steps
+    and events. Read-only; steer messages and step outputs are not shown. Returns available false with a reason
+    (run_not_found, loop_schema_unavailable, ...) instead of failing.
+    """
+    return loops.run_detail(run_id)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

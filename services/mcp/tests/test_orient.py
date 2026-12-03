@@ -144,7 +144,7 @@ def test_happy_path_sqlite_notebook_and_incluster_c1(nb, db, incluster):
     assert p["working_contract"] == ["FOSS only (STD-0006)", "Tag claims [measured live]/[sourced]/[not tested]",
                                      "Never read or print secrets", "WIP = 1", "c1 prod is sandbox: false"]
     assert set(p["tools"]) == {"hub_orient", "notebook_search", "notebook_read", "graph_stats", "graph_query",
-                               "c1_read", "github_read"}
+                               "c1_read", "github_read", "loop_runs", "loop_run_detail"}
     assert "trimmed" not in p
 
 
@@ -461,9 +461,10 @@ def test_trimming_drops_app_names_before_facts(env):
 
 
 def test_budget_holds_even_when_the_fixed_parts_are_too_big(nb, db, incluster, env):
-    env.setattr(orient, "BUDGET_BYTES", 1100)
+    # Room for the fixed parts (nine tools, the contract) and each section's availability, not for the sections.
+    env.setattr(orient, "BUDGET_BYTES", 1250)
     p = orient.orient()
-    assert orient.rendered_size(p) <= 1100 and p["trimmed"] is True
+    assert orient.rendered_size(p) <= 1250 and p["trimmed"] is True
     assert p["graph"] == {"configured": True, "available": False, "reason": "cut_to_budget"}
 
 
@@ -493,7 +494,7 @@ def test_server_registers_hub_orient_with_no_arguments(nb, db, incluster):
 
     async def run():
         tools = {t.name: t for t in await server.mcp.list_tools()}
-        assert "hub_orient" in tools and len(tools) == 7
+        assert "hub_orient" in tools and len(tools) == 9
         schema = tools["hub_orient"].input_schema if hasattr(tools["hub_orient"], "input_schema") \
             else tools["hub_orient"].inputSchema
         assert not schema.get("required") and not schema.get("properties")

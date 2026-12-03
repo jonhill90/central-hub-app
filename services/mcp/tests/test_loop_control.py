@@ -298,14 +298,28 @@ def test_an_unreachable_api_is_a_fixed_reason(env):
     assert answer == {"available": False, "reason": "loop_api_unreachable"}
 
 
-def test_a_non_json_or_oversized_answer_is_bad_response(env, token_file):
+def test_a_non_json_oversized_or_malformed_answer_is_bad_response(env, token_file):
+    big = b"x" * (loop_control.MAX_BODY + 10)
+    replies = {
+        "big": b"HTTP/1.1 202 Accepted\r\nContent-Length: %d\r\n\r\n%s" % (len(big), big),
+        "html": b"HTTP/1.1 202 Accepted\r\nContent-Length: 6\r\n\r\n<html>",
+        "garbled": b"NOT HTTP\r\n\r\n",
+        "bad-chunk-size": b"HTTP/1.1 202 Accepted\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+        "cut-chunked": b"HTTP/1.1 202 Accepted\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nshort",
+    }
+    # A refusal whose body is cut off keeps its status's reason, with no detail.
+    cut_refusal = b"HTTP/1.1 409 Conflict\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nshort"
+
     class Bad(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
-            body = b"x" * (loop_control.MAX_BODY + 10) if self.path.endswith("big/resume") else b"<html>"
-            self.send_response(202)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            # Read the request body first: closing with it unread makes the kernel reset the connection,
+            # which can reach the client mid-read as loop_api_unreachable instead of the answer under test.
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            self.close_connection = True
+            try:
+                self.wfile.write(replies.get(self.path.split("/")[2], cut_refusal))
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the client stops after MAX_BODY + 1 bytes and may hang up before the rest is sent
 
         def log_message(self, *a):
             pass
@@ -314,8 +328,10 @@ def test_a_non_json_or_oversized_answer_is_bad_response(env, token_file):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         env.setenv(loop_control.URL_ENV, f"http://127.0.0.1:{httpd.server_address[1]}")
-        assert loop_control.resume("big") == {"available": False, "reason": "loop_api_bad_response"}
-        assert loop_control.resume("html") == {"available": False, "reason": "loop_api_bad_response"}
+        for run_id in replies:
+            assert loop_control.resume(run_id) == {"available": False, "reason": "loop_api_bad_response"}, run_id
+        assert loop_control.resume("cut-refusal") == {"available": True, "ok": False, "status": 409,
+                                                      "reason": "conflict"}
     finally:
         httpd.shutdown()
         httpd.server_close()

@@ -22,6 +22,7 @@ whole, its refusal sentence as `detail`, clipped.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -205,6 +206,9 @@ def _call(path: str, body: dict) -> dict:
         raise _Absent(TIMEOUT) from None
     except urllib.error.URLError as exc:
         raise _Absent(TIMEOUT if isinstance(exc.reason, TimeoutError) else UNREACHABLE) from None
+    except http.client.HTTPException:
+        # Not an OSError: a garbled status line or a cut-off chunked body is loop-engine answering badly.
+        raise _Absent(BAD_RESPONSE) from None
     except (OSError, ValueError):
         raise _Absent(UNREACHABLE) from None
     if 300 <= status < 400:

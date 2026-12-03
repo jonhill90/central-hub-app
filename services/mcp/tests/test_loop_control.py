@@ -1,4 +1,5 @@
-"""Spec 0024: the opt-in, admin-only loop control tools loop_start, loop_steer, loop_approve and loop_resume.
+"""Spec 0024: the opt-in, admin-only loop control tools loop_start, loop_steer, loop_approve and loop_resume; spec 0026:
+the read-only loop_graphs, open to every signed-in caller.
 
 A mock of `loop-engine serve` on loopback stands in for loop-engine (this service never imports it): it checks the
 bearer token and answers with spec 0021 and 0023's statuses. The sign-in tests go over a real uvicorn server through
@@ -24,6 +25,14 @@ SAMPLE_ARGS = {
     "loop_approve": {"run_id": "run-1", "answer": "YES"},
     "loop_resume": {"run_id": "run-1"},
 }
+# What loop-engine serve's GET /graphs answers over its five starter graphs (spec 0026), as hub-mcp sees it: JSON only.
+GRAPH_NAMES = ("bugfix-reproduce-loop.json", "deep-research-verify-loop.json", "high-risk-security-audit-loop.json",
+               "pr-review-loop.json", "scheduled-eval-loop.json")
+CATALOG = {
+    "graphs_dir_configured": True,
+    "graphs": [{"name": n, "valid": True, "id": n.removesuffix(".json") + "/v1", "description": f"the {n} graph",
+                "node_count": 8, "max_rounds": 2} for n in GRAPH_NAMES],
+}
 CALLS = {
     "loop_start": lambda a: loop_control.start(**a),
     "loop_steer": lambda a: loop_control.steer(**a),
@@ -39,6 +48,7 @@ class MockLoopEngine:
         self.token, self.redirect_to = token, redirect_to
         self.requests: list[dict] = []
         self.runs: dict[str, str] = {}
+        self.catalog: object = CATALOG
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -56,6 +66,16 @@ class MockLoopEngine:
                     self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(data)
+
+            def do_GET(self):  # noqa: N802
+                mock.requests.append({"method": "GET", "path": self.path, "headers": dict(self.headers), "body": None})
+                if mock.token and self.headers.get("Authorization") != f"Bearer {mock.token}":
+                    return self._send(401, {"error": "unauthorized"})
+                if mock.redirect_to:
+                    return self._send(307, {}, {"Location": mock.redirect_to + self.path})
+                if self.path != "/graphs":
+                    return self._send(404, {"error": "not found"})
+                self._send(200, mock.catalog)
 
             def do_POST(self):  # noqa: N802
                 raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
@@ -164,7 +184,7 @@ def test_unconfigured_tools_answer_not_configured_and_make_no_call(no_network):
     assert loop_control.start("../evil.json") == {"available": False, "reason": "loop_control_not_configured"}
     assert no_network == []
     p = orient.orient()
-    assert p["mode"] == "read-only" and not set(CONTROL_TOOLS) & set(p["tools"])
+    assert p["mode"] == "read-only" and not {*CONTROL_TOOLS, "loop_graphs"} & set(p["tools"])
 
 
 def test_unconfigured_healthz_and_orient_say_read_only_over_http(env):
@@ -178,17 +198,20 @@ def test_configured_healthz_and_orient_say_read_plus_loop_control(engine):
         status, _, body = _http("GET", base + "/healthz")
     assert status == 200 and json.loads(body) == {"status": "ok", "mode": "read+loop-control"}
     p = orient.orient()
-    assert p["mode"] == "read+loop-control" and set(CONTROL_TOOLS) <= set(p["tools"])
+    assert p["mode"] == "read+loop-control" and {*CONTROL_TOOLS, "loop_graphs"} <= set(p["tools"])
     assert orient.rendered_size(p) <= orient.BUDGET_BYTES
     assert engine.requests == []  # neither healthz nor orient calls loop-engine
 
 
-def test_the_server_registers_the_four_control_tools(env):
+def test_the_server_registers_the_control_tools_and_loop_graphs(env):
     async def run():
         return {t.name: t for t in await server.mcp.list_tools()}
 
     tools = asyncio.run(run())
-    assert set(CONTROL_TOOLS) <= set(tools) and len(tools) == 13
+    assert {*CONTROL_TOOLS, "loop_graphs"} <= set(tools) and len(tools) == 14
+    graphs_schema = tools["loop_graphs"].input_schema if hasattr(tools["loop_graphs"], "input_schema") \
+        else tools["loop_graphs"].inputSchema
+    assert not graphs_schema.get("properties") and not graphs_schema.get("required")
     schema = tools["loop_start"].input_schema if hasattr(tools["loop_start"], "input_schema") \
         else tools["loop_start"].inputSchema
     assert schema["properties"]["dry_run"]["default"] is True and schema["required"] == ["graph"]
@@ -594,11 +617,84 @@ def test_the_unauthenticated_loopback_app_runs_control_tools_once_configured(eng
 def test_smoke_passes_in_loop_control_mode_and_calls_no_control_tool(oidc_app, engine, env, capsys):
     from hub_mcp import smoke
 
-    assert set(CONTROL_TOOLS) <= smoke.EXPECTED_TOOLS and len(smoke.EXPECTED_TOOLS) == 13
+    assert {*CONTROL_TOOLS, "loop_graphs"} <= smoke.EXPECTED_TOOLS and len(smoke.EXPECTED_TOOLS) == 14
     env.setenv("HUB_MCP_TOKEN", _token(groups=["lab-admins"]))
     code = smoke.main(["--url", oidc_app, "--no-expect-oidc", "--token-env", "HUB_MCP_TOKEN", "--json"])
     receipt = json.loads(capsys.readouterr().out)
     steps = {s["step"]: s for s in receipt["steps"]}
     assert code == 0 and receipt["verdict"] == "PASS"
-    assert steps["healthz"]["detail"] == "ok, read+loop-control" and steps["tools_list"]["detail"] == "13 tools"
+    assert steps["healthz"]["detail"] == "ok, read+loop-control" and steps["tools_list"]["detail"] == "14 tools"
     assert engine.requests == []
+
+
+# ---------- loop_graphs (spec 0026): read-only, any signed-in caller ----------
+
+def test_loop_graphs_unconfigured_answers_not_configured_and_makes_no_call(no_network):
+    assert loop_control.graphs() == {"available": False, "reason": "loop_control_not_configured"}
+    assert no_network == []
+
+
+def test_loop_graphs_lists_all_five_graphs_with_one_get_over_loopback(engine):
+    answer = loop_control.graphs()
+    assert answer == {"available": True, "ok": True, "status": 200, "result": CATALOG}
+    assert [g["name"] for g in answer["result"]["graphs"]] == list(GRAPH_NAMES)
+    [request] = engine.requests
+    assert (request["method"], request["path"], request["body"]) == ("GET", "/graphs", None)
+    assert request["headers"]["Authorization"] == f"Bearer {LOOP_TOKEN}" and "Content-Type" not in request["headers"]
+
+
+@pytest.mark.parametrize("groups", [{"lab-viewers"}, {"lab-admins"}, {"/lab-viewers", "ops"}])
+def test_loop_graphs_admits_viewers_and_admins(engine, groups):
+    reset = _as_caller(frozenset(groups))
+    try:
+        answer = loop_control.graphs()
+    finally:
+        reset()
+    assert answer["ok"] is True and len(answer["result"]["graphs"]) == 5 and len(engine.requests) == 1
+
+
+def test_loop_graphs_refuses_a_missing_caller_under_an_http_app(engine, env):
+    env.setattr(auth, "_http_app_built", True)
+    assert loop_control.graphs() == {"available": False, "reason": "forbidden_sign_in_required"}
+    assert engine.requests == []
+
+
+def test_loop_graphs_redacts_the_token_url_and_token_path(engine, token_file):
+    engine.catalog = {"graphs_dir_configured": True, "graphs": [
+        {"name": "x.json", "valid": True, "description": f"Bearer {LOOP_TOKEN} at {engine.url} from {token_file}"}]}
+    answer = loop_control.graphs()
+    assert answer["ok"] is True and not _leaks(answer, LOOP_TOKEN, engine.url, token_file)
+    assert "[redacted]" in answer["result"]["graphs"][0]["description"]
+
+
+@pytest.mark.parametrize("catalog", [{"graphs": "all"}, {"graphs_dir_configured": True}, ["a.json"]])
+def test_loop_graphs_refuses_an_answer_without_a_graph_list(engine, catalog):
+    engine.catalog = catalog
+    assert loop_control.graphs() == {"available": False, "reason": "loop_api_bad_response"}
+
+
+def test_loop_graphs_maps_a_wrong_token_and_a_redirect_to_fixed_reasons(env, token_file):
+    with MockLoopEngine(token="another-token-0123456789abcdef") as mock:
+        env.setenv(loop_control.URL_ENV, mock.url)
+        env.setenv(loop_control.TOKEN_FILE_ENV, token_file)
+        answer = loop_control.graphs()
+    assert (answer["ok"], answer["reason"]) == (False, "loop_api_unauthorized")
+    with MockLoopEngine(redirect_to="http://127.0.0.1:9") as mock:
+        env.setenv(loop_control.URL_ENV, mock.url)
+        assert loop_control.graphs() == {"available": False, "reason": "loop_api_redirect_refused"}
+        assert len(mock.requests) == 1
+
+
+def test_loop_graphs_over_oidc_viewers_and_admins_read_it_and_no_token_is_401(oidc_app, engine):
+    for groups in (["lab-viewers"], ["/lab-admins"]):
+        [(is_error, answer)] = asyncio.run(asyncio.wait_for(
+            _session_calls(oidc_app, _token(groups=groups), [("loop_graphs", {})]), timeout=60))
+        assert is_error is False and answer["ok"] is True
+        assert [g["name"] for g in answer["result"]["graphs"]] == list(GRAPH_NAMES)
+        assert not _leaks(answer, LOOP_TOKEN, engine.url)
+    assert [r["path"] for r in engine.requests] == ["/graphs", "/graphs"]
+    call = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "loop_graphs", "arguments": {}}}).encode()
+    status, _, _ = _http("POST", oidc_app + "/mcp", {"Content-Type": "application/json",
+                                                     "Accept": "application/json, text/event-stream"}, call)
+    assert status == 401 and len(engine.requests) == 2

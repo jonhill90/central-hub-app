@@ -5,7 +5,7 @@ title: loop-engine slice 1, a declarative JSON graph format and a static validat
 status: proposed
 date: 2026-12-02
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -86,7 +86,7 @@ The validator uses the Python standard library only (Python 3.11 or later), so `
 
 All in `services/loop-engine/`, run by CI's `loop-engine` job ([`ci.yml`](../../.github/workflows/ci.yml)) and by [its runbook](../runbooks/run-and-test-loop-engine.md):
 
-- [ ] The three starter graphs are valid, with no error: `tests/test_validator.py::test_starter_graphs_are_valid` and `test_there_are_three_starter_graphs`.
+- [ ] The three starter graphs are valid, with no error: `tests/test_validator.py::test_starter_graphs_are_valid` and `test_there_are_five_starter_graphs` (three until [spec 0026](0026-loop-graph-catalog-and-discovery.md) added two).
 - [ ] The validator reaches no network and starts no process: `tests/test_validator.py::test_validator_needs_no_network_and_starts_no_process`, and CI's `loop-engine` job runs `validate` again in a network namespace with only loopback.
 - [ ] Each check refuses its mutations with exactly its own code, so each code is proved on its own:
   - V01 (bad schema): `tests/test_validator.py::test_v01_schema` (23 cases, including duplicate ids and a node kind that is a list or an object, refused rather than raised), `test_v01_names_the_path`, `test_v01_bad_json`, `test_v01_deep_nesting_is_refused_not_raised` (up to 200,000 levels, refused as V01 rather than a recursion error);

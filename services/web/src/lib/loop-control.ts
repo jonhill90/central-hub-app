@@ -17,6 +17,10 @@
 //
 // Every reason is a fixed code (REASONS); no answer holds the URL, the token or the token file's path: loop-engine's
 // answer comes back with them cut out wherever they appear, its result whole, its refusal sentence clipped.
+//
+// Spec 0026 adds one read: GET /api/v1/runs/graphs lists the graph files a run can start from (loop-engine's
+// GET /graphs). Off as above (503), it needs only a valid session (any group the app admits, lab-viewers or
+// lab-admins), no origin header since it changes nothing, and passes on only the fields the contract names.
 import { readFileSync } from 'node:fs'
 import { loadConfig } from './auth/config'
 import { deriveKey, unseal } from './auth/crypto'
@@ -177,6 +181,12 @@ export function isControlPost(method: string, pathname: string): boolean {
   return method === 'POST' && (pathname === '/api/v1/runs' || /^\/api\/v1\/runs\/[^/]+\/(steer|approve|resume)$/.test(pathname))
 }
 
+/** The graph list (spec 0026), which the sign-in proxy also lets through while loop control is off, so it answers 503. */
+export const GRAPHS_PATH = '/api/v1/runs/graphs'
+export function isGraphsGet(method: string, pathname: string): boolean {
+  return (method === 'GET' || method === 'HEAD') && pathname === GRAPHS_PATH
+}
+
 function cookieValue(headers: Headers, name: string): string | undefined {
   for (const part of (headers.get('cookie') ?? '').split(';')) {
     const i = part.indexOf('=')
@@ -285,18 +295,20 @@ async function readCapped(res: Response): Promise<Buffer | null> {
 
 // --- the call ----------------------------------------------------------------------------------------------------------
 
-async function call(path: string, body: Json, deps: Required<Pick<Deps, 'env' | 'fetchFn' | 'readFile' | 'timeoutMs'>>): Promise<Answer> {
+async function call(path: string, body: Json | null, deps: Required<Pick<Deps, 'env' | 'fetchFn' | 'readFile' | 'timeoutMs'>>): Promise<Answer> {
   const { base, loopback } = baseUrl(deps.env)
   const token = readToken(loopback, deps.env, deps.readFile)
   const host = new URL(base).host
   // Longest first, so the base URL is cut whole before any shorter secret inside it.
   const secrets = [...new Set([token, base, new URL(base).origin, host, new URL(base).hostname, (deps.env[TOKEN_FILE_ENV] ?? '').trim()].filter((s): s is string => Boolean(s)))]
     .sort((a, b) => b.length - a.length)
-  const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'central-hub-app' }
+  const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'central-hub-app' }
+  if (body !== null) headers['content-type'] = 'application/json'
   if (token) headers.authorization = `Bearer ${token}`
+  const send = body === null ? { method: 'GET' } : { method: 'POST', body: JSON.stringify(body) }
   let res: Response
   try {
-    res = await deps.fetchFn(base + path, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(deps.timeoutMs) })
+    res = await deps.fetchFn(base + path, { ...send, headers, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(deps.timeoutMs) })
   } catch (e) {
     const name = (e as { name?: string })?.name
     return refuse(name === 'TimeoutError' || name === 'AbortError' ? 504 : 502, name === 'TimeoutError' || name === 'AbortError' ? 'loop_api_timeout' : 'loop_api_unreachable')
@@ -324,6 +336,13 @@ async function call(path: string, body: Json, deps: Required<Pick<Deps, 'env' | 
   return { status: PASSED_ON.has(res.status) ? res.status : 502, body: out }
 }
 
+const callDeps = (env: Env, deps: Deps) => ({ env, fetchFn: deps.fetchFn ?? fetch, readFile: deps.readFile ?? readFileSync, timeoutMs: deps.timeoutMs ?? TIMEOUT_MS })
+
+function refusal(e: unknown): Answer {
+  if (!(e instanceof Refused)) return { status: 502, body: { error: REASONS.loop_api_error, reason: 'loop_api_error' } }
+  return { status: e.status, body: { error: e.detail ?? REASONS[e.reason], reason: e.reason } }
+}
+
 /** One control request, in the fixed order; never throws for a refusal, and makes no call before step 5. */
 export async function control(req: Request, action: Action, runId: string | null, deps: Deps = {}): Promise<Answer> {
   const env = deps.env ?? process.env
@@ -334,11 +353,68 @@ export async function control(req: Request, action: Action, runId: string | null
     if (!session) refuse(401, 'sign_in_required')
     if (!isAdmin(session, env)) refuse(403, 'forbidden_admin_required')
     const up = upstreamRequest(action, runId, await readBody(req))
-    return await call(up.path, up.body, { env, fetchFn: deps.fetchFn ?? fetch, readFile: deps.readFile ?? readFileSync, timeoutMs: deps.timeoutMs ?? TIMEOUT_MS })
+    return await call(up.path, up.body, callDeps(env, deps))
   } catch (e) {
-    if (!(e instanceof Refused)) return { status: 502, body: { error: REASONS.loop_api_error, reason: 'loop_api_error' } }
-    return { status: e.status, body: { error: e.detail ?? REASONS[e.reason], reason: e.reason } }
+    return refusal(e)
   }
+}
+
+// --- the graph list (spec 0026) ----------------------------------------------------------------------------------------
+
+export interface GraphEntry { name: string; valid: boolean; id?: string; description?: string; node_count?: number; max_rounds?: number; error_codes?: string[] }
+export interface GraphList { graphs_dir_configured: boolean; graphs: GraphEntry[] }
+export const GRAPHS_MAX = 200
+const DESCRIPTION_MAX = 500
+const GRAPH_ID = /^[a-z][a-z0-9-]{0,63}\/v[0-9]{1,3}$/
+const ERROR_CODE = /^V0[1-8]$/
+const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000
+
+/** loop-engine's GET /graphs answer kept to the fields the contract names, each checked; null when it is not that shape. */
+export function graphList(result: unknown): GraphList | null {
+  if (!isObj(result) || !Array.isArray(result.graphs) || typeof result.graphs_dir_configured !== 'boolean') return null
+  const graphs: GraphEntry[] = []
+  for (const g of result.graphs.slice(0, GRAPHS_MAX)) {
+    if (!isObj(g) || typeof g.name !== 'string' || !GRAPH_FILE.test(g.name) || g.name.includes('..') || typeof g.valid !== 'boolean') continue
+    const entry: GraphEntry = { name: g.name, valid: g.valid }
+    if (g.valid) {
+      if (typeof g.id === 'string' && GRAPH_ID.test(g.id)) entry.id = g.id
+      // eslint-disable-next-line no-control-regex
+      if (typeof g.description === 'string') entry.description = g.description.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, DESCRIPTION_MAX)
+      if (count(g.node_count)) entry.node_count = g.node_count
+      if (count(g.max_rounds)) entry.max_rounds = g.max_rounds
+    } else if (Array.isArray(g.error_codes)) {
+      entry.error_codes = g.error_codes.filter((c): c is string => typeof c === 'string' && ERROR_CODE.test(c)).slice(0, 8)
+    }
+    graphs.push(entry)
+  }
+  return { graphs_dir_configured: result.graphs_dir_configured, graphs }
+}
+
+/** GET /api/v1/runs/graphs: off (503, no call), then a valid session of any admitted group (401), then one GET. */
+export async function listGraphs(cookie: string | undefined, deps: Deps = {}): Promise<Answer> {
+  const env = deps.env ?? process.env
+  try {
+    if (!configured(env)) refuse(503, 'loop_control_not_configured')
+    if (!sessionFrom(cookie, env, deps.now)) refuse(401, 'sign_in_required')
+    const a = await call('/graphs', null, callDeps(env, deps))
+    if (a.body.ok !== true) return a
+    const list = graphList(a.body.result)
+    if (!list) refuse(502, 'loop_api_bad_response')
+    return { status: 200, body: { ok: true, status: a.status, result: list } }
+  } catch (e) {
+    return refusal(e)
+  }
+}
+
+/** The valid graphs for the start form's picker, or null when the list cannot be had (the form falls back to a text box). */
+export async function graphChoices(cookie: string | undefined, deps: Deps = {}): Promise<GraphEntry[] | null> {
+  const a = await listGraphs(cookie, deps)
+  return a.body.ok === true ? (a.body.result as GraphList).graphs.filter((g) => g.valid) : null
+}
+
+export async function respondGraphs(req: Request): Promise<Response> {
+  const a = await listGraphs(cookieValue(req.headers, SESSION_COOKIE))
+  return Response.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
 }
 
 /** A route handler's answer: the JSON body, never cached. */

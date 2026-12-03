@@ -13,6 +13,11 @@ Dry runs only by default: stub executors and an empty change, so no model is cal
 the library may pass `live`, a function giving the executors and diff source of a live run; without it a request for
 one is `403`. A resume finds the run's graph in `graphs_dir` by its sha256, so a graph that changed since the run
 started is not used for it.
+
+`catalog()` is what `GET /graphs` answers (spec 0026): each plain `*.json` file in the folder (no link that leads
+out of it, no subfolder), validated, as its file name, graph id, description, node count and largest `max_rounds`.
+A file that is not a valid graph is listed with `valid: false` and its diagnostic codes only, never their text, its
+content or a path.
 """
 
 from __future__ import annotations
@@ -28,13 +33,15 @@ from typing import Any, Callable
 from .checkpoint import FINAL_STATUSES, RUN_ID, CheckpointError, CheckpointStore, RunLockedError, RunRecord
 from .providers import ArtifactSource, StaticArtifact, StubExecutor
 from .runner import Executors, graph_sha256, preflight, run_graph
-from .validator import load_file, validate_graph
+from .validator import ValidationError, load_file, validate_graph
 
 GRAPH_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,122}\.json$")
 INPUT_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 MAX_INPUTS = 32
 MAX_INPUT = 4000
 MAX_CONCURRENT = 64
+MAX_LISTED = 200
+MAX_GRAPH_BYTES = 1024 * 1024
 START_KEYS = frozenset({"graph", "run_id", "inputs", "dry_run"})
 HANDOFF_TIMEOUT = 30.0
 
@@ -104,15 +111,25 @@ class Dispatcher:
             )
         return data
 
+    def graph_files(self) -> list[Path]:
+        """The folder's graph files, sorted by name: plain file names only, and no link that leads out of it."""
+        return [
+            path
+            for path in sorted(self.root.glob("*.json"))
+            if GRAPH_FILE.match(path.name) and path.resolve().parent == self.root and path.is_file()
+        ]
+
     def graph_for(self, digest: str) -> dict | None:
         """The valid graph in the folder whose sha256 is `digest` (the one a run started from), or None."""
-        for path in sorted(self.root.glob("*.json")):
-            if not GRAPH_FILE.match(path.name) or path.resolve().parent != self.root:
-                continue
+        for path in self.graph_files():
             data, errors = load_file(str(path))
             if not errors and not validate_graph(data) and graph_sha256(data) == digest:
                 return data
         return None
+
+    def catalog(self) -> list[dict]:
+        """GET /graphs: the first MAX_LISTED graph files, each validated and summed up; never a path or file text."""
+        return [_entry(path) for path in self.graph_files()[:MAX_LISTED]]
 
     def _bindings(self, data: dict, dry_run: Any) -> tuple[Executors, ArtifactSource]:
         if not isinstance(dry_run, bool):
@@ -311,6 +328,28 @@ class _Handoff:
             self._cond.wait_for(lambda: self._state in ("accepted", "refused"))
             if self._error is not None:
                 raise self._error
+
+
+def _entry(path: Path) -> dict:
+    entry: dict = {"name": path.name, "valid": False}
+    try:
+        too_big = path.stat().st_size > MAX_GRAPH_BYTES
+    except OSError:
+        too_big = True
+    too_big_error = ValidationError("V01", "/", f"larger than {MAX_GRAPH_BYTES} bytes")
+    data, errors = (None, [too_big_error]) if too_big else load_file(str(path))
+    errors = errors or validate_graph(data)
+    if errors:
+        # Codes only: a message can quote the file, and an invalid file may hold what V08 refuses.
+        return {**entry, "error_codes": sorted({e.code for e in errors})}
+    return {
+        **entry,
+        "valid": True,
+        "id": data["graph"],
+        "description": data.get("description"),
+        "node_count": len(data["nodes"]),
+        "max_rounds": max((e.get("max_rounds", 0) for e in data["edges"]), default=0),
+    }
 
 
 def _resumable(store: CheckpointStore, run_id: str) -> RunRecord:

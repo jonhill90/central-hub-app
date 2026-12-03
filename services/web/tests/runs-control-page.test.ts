@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -78,5 +80,34 @@ describe('/runs pages with loop control (spec 0025)', () => {
     jar.value = session(['lab-admins'])
     expect(await render()).not.toContain('run-control')
     expect(await renderRun('r-paused')).not.toContain('run-control')
+  })
+
+  it('offers an admin a picker of loop-engine\'s valid graphs (spec 0026), and a text box when it cannot list them', async () => {
+    const graphs = [
+      { name: 'deep-research-verify-loop.json', valid: true, id: 'deep-research-verify-loop/v1', description: 'Research, then verify.', node_count: 8, max_rounds: 2 },
+      { name: 'broken.json', valid: false, error_codes: ['V05'] },
+    ]
+    const asked: string[] = []
+    const mock = createServer((req, res) => { asked.push(`${req.method} ${req.url}`); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ graphs_dir_configured: true, graphs })) })
+    const base = await new Promise<string>((ok) => mock.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${(mock.address() as AddressInfo).port}`)))
+    try {
+      process.env.LOOP_ENGINE_API_URL = base
+      jar.value = session(['lab-admins'])
+      const html = await render()
+      expect(html).toContain('<select name="graph" required="">')
+      expect(html).toContain('deep-research-verify-loop.json (deep-research-verify-loop/v1)')
+      expect(html).toContain('Research, then verify.')
+      expect(html).not.toContain('broken.json')
+      jar.value = session(['lab-viewers'])
+      expect(await render()).not.toContain('<select name="graph"')
+      expect(asked).toEqual(['GET /graphs'])  // a viewer's page asks nothing
+    } finally {
+      mock.closeAllConnections(); mock.close()
+    }
+    process.env.LOOP_ENGINE_API_URL = 'http://127.0.0.1:1'
+    jar.value = session(['lab-admins'])
+    const fallback = await render()
+    expect(fallback).toContain('placeholder="example.json"')
+    expect(fallback).not.toContain('<select name="graph"')
   })
 })

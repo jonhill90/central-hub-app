@@ -20,8 +20,14 @@ def test_starter_graphs_are_valid(path):
     assert validate_file(path) == []
 
 
-def test_there_are_three_starter_graphs():
-    assert [p.stem for p in GRAPHS] == ["bugfix-reproduce-loop", "pr-review-loop", "scheduled-eval-loop"]
+def test_there_are_five_starter_graphs():
+    assert [p.stem for p in GRAPHS] == [
+        "bugfix-reproduce-loop",
+        "deep-research-verify-loop",
+        "high-risk-security-audit-loop",
+        "pr-review-loop",
+        "scheduled-eval-loop",
+    ]
 
 
 def test_validator_needs_no_network_and_starts_no_process(monkeypatch):

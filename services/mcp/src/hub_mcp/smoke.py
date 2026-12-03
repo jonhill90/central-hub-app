@@ -23,7 +23,7 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 METADATA_PATH = "/.well-known/oauth-protected-resource"
 EXPECTED_TOOLS = frozenset(
     {"hub_orient", "graph_stats", "graph_query", "notebook_search", "notebook_read", "c1_read", "github_read",
-     "loop_runs", "loop_run_detail", "loop_start", "loop_steer", "loop_approve", "loop_resume"}
+     "loop_runs", "loop_run_detail", "loop_graphs", "loop_start", "loop_steer", "loop_approve", "loop_resume"}
 )
 # hub-mcp's modes (spec 0024): read+loop-control when HUB_MCP_LOOP_API_URL turns the loop control tools on.
 MODES = ("read-only", "read+loop-control")

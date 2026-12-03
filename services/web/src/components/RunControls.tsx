@@ -1,8 +1,12 @@
 'use client'
 // The loop control forms on /runs and /runs/[runId] (spec 0025). Shown only when loop control is on and the signed-in
 // person is an admin; the pages decide. Each form posts JSON to the app's own /api/v1/runs routes with the
-// X-Central-Hub-Action header those routes require, and shows the answer inline. No data is read here.
+// X-Central-Hub-Action header those routes require, and shows the answer inline. No data is read here: the page passes
+// the start form its graph list (spec 0026), and with none the form takes a typed file name.
 import { useState, type FormEvent } from 'react'
+
+/** A graph the start form offers (loop-engine's GET /graphs, valid ones only). */
+export interface GraphChoice { name: string; id?: string; description?: string }
 
 type Feedback = { kind: 'busy' | 'ok' | 'error'; text: string } | null
 
@@ -31,7 +35,22 @@ function Note({ fb }: { fb: Feedback }) {
   return <p className={`run-control-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>
 }
 
-export function StartRun() {
+/** A picker of the graphs loop-engine lists, with the chosen one's description; a text box when there are none. */
+function GraphField({ graphs }: { graphs: GraphChoice[] }) {
+  const [chosen, setChosen] = useState(graphs[0]?.name ?? '')
+  if (!graphs.length) return <label>Graph file <input name="graph" required placeholder="example.json" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,127}\.json" maxLength={133} /></label>
+  const current = graphs.find((g) => g.name === chosen)
+  return (
+    <>
+      <label>Graph <select name="graph" required value={chosen} onChange={(e) => setChosen(e.target.value)}>
+        {graphs.map((g) => <option key={g.name} value={g.name} title={g.description}>{g.id ? `${g.name} (${g.id})` : g.name}</option>)}
+      </select></label>
+      {current?.description && <p className="muted run-graph-description" aria-live="polite">{current.description}</p>}
+    </>
+  )
+}
+
+export function StartRun({ graphs = null }: { graphs?: GraphChoice[] | null }) {
   const [fb, setFb] = useState<Feedback>(null)
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -49,7 +68,7 @@ export function StartRun() {
     <section className="run-control" aria-label="Start a run">
       <h2>Start a run</h2>
       <form className="facts-filter" onSubmit={submit}>
-        <label>Graph file <input name="graph" required placeholder="example.json" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,127}\.json" maxLength={133} /></label>
+        <GraphField graphs={graphs ?? []} />
         <label>Run id (optional) <input name="run_id" placeholder="generated" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,127}" maxLength={128} /></label>
         <label className="inline"><span><input name="dry_run" type="checkbox" defaultChecked /> Dry run</span></label>
         <button type="submit" disabled={fb?.kind === 'busy'}>Start</button>

@@ -18,7 +18,7 @@ def run(*args: str, **env_extra: str) -> subprocess.CompletedProcess:
 def test_starter_graphs_exit_0():
     result = run("validate", *map(str, GRAPHS))
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.count(": valid ") == 3
+    assert result.stdout.count(": valid ") == 5
 
 
 def test_validate_only_flag_is_accepted():
@@ -34,11 +34,13 @@ def test_json_output_for_valid_graphs():
     assert out["valid"] is True
     assert [r["graph"] for r in out["results"]] == [
         "bugfix-reproduce-loop/v1",
+        "deep-research-verify-loop/v1",
+        "high-risk-security-audit-loop/v1",
         "pr-review-loop/v1",
         "scheduled-eval-loop/v1",
     ]
     assert all(r["errors"] == [] for r in out["results"])
-    assert out["results"][1]["summary"] == {
+    assert out["results"][3]["summary"] == {
         "nodes": 10,
         "panels": 2,
         "edges": 14,

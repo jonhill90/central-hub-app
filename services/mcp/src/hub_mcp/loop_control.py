@@ -1,4 +1,5 @@
-"""Opt-in, admin-only loop control: the tools loop_start, loop_steer, loop_approve and loop_resume (spec 0024).
+"""Opt-in, admin-only loop control: the tools loop_start, loop_steer, loop_approve and loop_resume (spec 0024), and
+the read-only loop_graphs, which lists the graphs loop_start can name (spec 0026).
 
 Each tool is one call to `loop-engine serve`'s HTTP JSON API (spec 0021, 0023); this module never imports
 loop-engine (AGENTS.md rule 9): the routes and bodies are the contract. Off by default: with HUB_MCP_LOOP_API_URL
@@ -8,12 +9,13 @@ hub-mcp stays read-only. When it is set, a call goes through, in order:
 1. the caller: over HTTP with sign-in on, the verified token must hold a group in HUB_MCP_ADMIN_GROUPS (default
    lab-admins), else `forbidden_admin_required`; over stdio or the unauthenticated loopback app there is no token to
    ask, so setting HUB_MCP_LOOP_API_URL is the opt-in. A request served by an HTTP app whose caller is missing is
-   refused as well, never taken for stdio;
+   refused as well, never taken for stdio. loop_graphs only reads, so any signed-in caller hub-mcp admits
+   (lab-viewers or lab-admins by default) may call it; the same unknown caller is refused (forbidden_sign_in_required);
 2. the arguments, checked here (ValueError, as the read tools do);
 3. the setting: HUB_MCP_LOOP_API_URL is https, or http on loopback or to a cluster Service (`*.svc`,
    `*.svc.cluster.local`), with no user, password, query or fragment; HUB_MCP_LOOP_API_TOKEN_FILE holds the bearer
    token, needed for any host but loopback. Anything else is `loop_control_misconfigured`;
-4. one request: no proxy, no redirect followed, a 10-second timeout, at most MAX_BODY bytes read back.
+4. one request (GET /graphs, or a POST for the others): no proxy, no redirect followed, a 10-second timeout, at most MAX_BODY bytes read back.
 
 Every reason is a fixed code (REASONS); no answer holds the URL, the token, the token file's path or an exception's
 text. loop-engine's answer comes back with the token, URL and token path cut out wherever they appear: its result
@@ -55,6 +57,7 @@ _TOKEN = re.compile(r"[\x21-\x7e]+")  # visible ASCII: nothing that could end or
 NOT_CONFIGURED = "loop_control_not_configured"
 MISCONFIGURED = "loop_control_misconfigured"
 FORBIDDEN = "forbidden_admin_required"
+FORBIDDEN_READER = "forbidden_sign_in_required"
 UNREACHABLE = "loop_api_unreachable"
 TIMEOUT = "loop_api_timeout"
 REDIRECT = "loop_api_redirect_refused"
@@ -75,7 +78,7 @@ STATUS_REASONS = {
     503: "loop_api_unavailable",
 }
 LOOP_API_ERROR = "loop_api_error"
-REASONS = frozenset({NOT_CONFIGURED, MISCONFIGURED, FORBIDDEN, UNREACHABLE, TIMEOUT, REDIRECT, BAD_RESPONSE,
+REASONS = frozenset({NOT_CONFIGURED, MISCONFIGURED, FORBIDDEN, FORBIDDEN_READER, UNREACHABLE, TIMEOUT, REDIRECT, BAD_RESPONSE,
                      LOOP_API_ERROR, *STATUS_REASONS.values()})
 
 
@@ -99,17 +102,20 @@ def admin_groups() -> frozenset[str]:
     return frozenset(g.strip().lstrip("/") for g in raw.split(",") if g.strip().lstrip("/"))
 
 
-def _check_caller() -> None:
+def _check_caller(admin: bool = True) -> None:
+    """Admin tools need a group in HUB_MCP_ADMIN_GROUPS; a reader (admin=False) needs only a verified sign-in, whose
+    groups BearerAuthMiddleware has already checked against HUB_MCP_ALLOWED_GROUPS."""
+    refused = FORBIDDEN if admin else FORBIDDEN_READER
     caller = auth.current_caller()
     if isinstance(caller, frozenset):
-        if not caller & admin_groups():  # an empty HUB_MCP_ADMIN_GROUPS admits nobody
+        if admin and not caller & admin_groups():  # an empty HUB_MCP_ADMIN_GROUPS admits nobody
             raise _Absent(FORBIDDEN)
         return
     if caller == auth.LOCAL_CALLER:
         return
     if caller is None and not auth.http_app_built():
         return  # stdio: the process's own user, as for every other tool
-    raise _Absent(FORBIDDEN)
+    raise _Absent(refused)
 
 
 def _base_url() -> tuple[str, bool]:
@@ -183,14 +189,18 @@ def _scrub(text: str, secrets: tuple[str, ...]) -> str:
     return text[: DETAIL_MAX - 1] + "…" if len(text) > DETAIL_MAX else text
 
 
-def _call(path: str, body: dict) -> dict:
-    """POST body as JSON to loop-engine at path; the tool's answer. Never raises for loop-engine's state."""
+def _call(path: str, body: dict | None) -> dict:
+    """POST body as JSON to loop-engine at path, or GET it when body is None; the tool's answer. Never raises for
+    loop-engine's state."""
     base, loopback = _base_url()
     token = _token(loopback)
-    headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "hub-mcp"}
+    headers = {"Accept": "application/json", "User-Agent": "hub-mcp"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(base + path, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(base + path, data=data, headers=headers, method="GET" if body is None else "POST")
     try:
         with _opener().open(req, timeout=TIMEOUT_SECONDS) as resp:
             status, raw = resp.status, resp.read(MAX_BODY + 1)
@@ -235,12 +245,12 @@ def _call(path: str, body: dict) -> dict:
     return out
 
 
-def _control(check_args, path_and_body) -> dict:
+def _control(check_args, path_and_body, admin: bool = True) -> dict:
     """The fixed order: configured, then the caller, then the arguments, then the setting and the one request."""
     if not configured():
         return _absent(NOT_CONFIGURED)
     try:
-        _check_caller()
+        _check_caller(admin)
     except _Absent as exc:
         return _absent(exc.reason)
     check_args()
@@ -316,3 +326,12 @@ def approve(run_id: str, answer: str) -> dict:
 def resume(run_id: str) -> dict:
     """POST /runs/<run_id>/resume with an empty body: loop-engine resumes it as a dry run."""
     return _control(lambda: _check_run_id(run_id), lambda: (_run_path(run_id, "resume"), {}))
+
+
+def graphs() -> dict:
+    """GET /graphs: the graph files in loop-engine's --graphs-dir, each with its id, description, node count, largest
+    max_rounds and whether it is valid (spec 0026). Read-only: any signed-in caller."""
+    answer = _control(lambda: None, lambda: ("/graphs", None), admin=False)
+    if answer.get("ok") is True and not isinstance(answer["result"].get("graphs"), list):
+        return _absent(BAD_RESPONSE)
+    return answer

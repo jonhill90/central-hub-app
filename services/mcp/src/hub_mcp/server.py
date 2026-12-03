@@ -1,5 +1,5 @@
-"""hub-mcp server. Read-only tools, plus opt-in admin-only loop control (spec 0024); stdio by default, optional
-OIDC-guarded streamable-http."""
+"""hub-mcp server. Read-only tools, plus opt-in loop control (spec 0024: admin-only actions; spec 0026: loop_graphs,
+read-only); stdio by default, optional OIDC-guarded streamable-http."""
 
 from __future__ import annotations
 
@@ -122,6 +122,16 @@ def loop_run_detail(run_id: str) -> dict:
     (run_not_found, loop_schema_unavailable, ...) instead of failing.
     """
     return loops.run_detail(run_id)
+
+
+@mcp.tool()
+def loop_graphs() -> dict:
+    """The graph files loop_start can run (GET /graphs on loop-engine): each one's file name, graph id, description,
+    node count, largest max_rounds and whether it is valid; graphs_dir_configured false when loop-engine has no
+    --graphs-dir. Read-only: any signed-in caller (lab-viewers or lab-admins). Off unless HUB_MCP_LOOP_API_URL is set:
+    available false with reason loop_control_not_configured, and no call.
+    """
+    return loop_control.graphs()
 
 
 # The four loop control tools (spec 0024). Each is off unless HUB_MCP_LOOP_API_URL is set, and over HTTP with sign-in

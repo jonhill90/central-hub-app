@@ -93,7 +93,9 @@ button:hover { background: var(--surface); }
 .run-control .facts-filter { margin: 0; }
 .run-control .facts-filter label.grow { flex: 1 1 320px; }
 .run-control .facts-filter label.inline { flex-direction: row; align-items: center; color: var(--text); padding-bottom: 4px; }
-.run-control input:not([type=checkbox]) { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; }
+.run-control input:not([type=checkbox]), .run-control select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; }
+/* The start form's graph picker (spec 0026): the chosen graph's description on its own line under the fields. */
+.run-control .run-graph-description { flex: 1 1 100%; order: 1; margin: 0; font-size: 13px; }
 .run-control-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .run-control button:disabled, .run-control .btn:disabled { opacity: .6; cursor: default; }
 .run-control-note { margin: 8px 0 0; font-size: 14px; }

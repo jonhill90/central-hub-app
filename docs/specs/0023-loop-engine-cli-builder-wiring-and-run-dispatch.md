@@ -1,7 +1,11 @@
 ---
+id: SPEC-0023
+kind: spec
 title: loop-engine slice 3c, the CLI builder bound by `loop-engine run`, resumed across processes, and `POST /runs` on `loop-engine serve`
 status: proposed
 date: 2026-12-03
+created: 2026-12-03
+updated: 2026-12-03
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -10,15 +14,19 @@ superseded-by:
 
 # Spec 0023: loop-engine slice 3c, the CLI builder from the command line, cross-process resume, and run dispatch
 
+## Context
+
 [Spec 0020](0020-loop-engine-pg-checkpoints-and-cli-builder.md) made the CLI builder a library and left two things out: binding it from the command line, and resuming a builder's run in another process, since its worktree went with the process. [Spec 0021](0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md) gave `serve` reads, steer and answer, and left "resuming a run from the API" out. This slice does those three things and still deploys nothing: no host, chart, role or grant changes, and no test calls a model or pushes.
 
-## What and why
+### What and why
 
 A controller restarts: a pod is replaced, a laptop sleeps, a person answers an ask a day later. A builder's run must then go on from its checkpoints in a new process, with the edits round 1 made, and commit exactly the change the judges reviewed. And a person or an agent that can read a run over HTTP should be able to start one there too, without a shell on the controller's machine, but only from graphs someone put in place and only within a fixed number at once.
 
 The owner's brief for this slice, on 2026-12-03, asked for the CLI builder's flags on `loop-engine run`, a resume in a brand-new process that re-attaches to the branch and worktree (or checks the branch out again) without repeating a settled step, and a fail-closed `POST /runs` with `POST /runs/<id>/resume` on `serve`, all with the standard library and the `pg` extra's psycopg only, tested against a real PostgreSQL 16 with a mock builder and no model.
 
-## 1. `loop-engine run` with the CLI builder
+## Approach
+
+### 1. `loop-engine run` with the CLI builder
 
 ```
 loop-engine run GRAPH (--db FILE | --pg-dsn-env [VAR]) --branch NAME --builder-cmd ARG... [--repo DIR] [--base-ref REV]
@@ -34,7 +42,7 @@ Any of `--branch`, `--builder-cmd`, `--base-ref`, `--builder-env-allow` or `--wo
 
 **Order.** The graph is validated and every node checked for an executor (`preflight`) first; then the store takes the run's lock (exit 4 while another controller holds it), so only one process is ever in the worktree; a new run whose id exists, or a resume of a run that does not, is refused; only then is the worktree opened. When the run is `DELIVERED`, the lock is taken again and `deliver` commits the reviewed change; the line `delivered commit <sha> on branch <name> (not pushed)` is printed (to stderr with `--json`, whose stdout stays the receipt). A `DELIVERED` receipt with nothing committed (the worktree's change is not the reviewed one) exits 1.
 
-## 2. Resume across processes
+### 2. Resume across processes
 
 With `--worktree-root DIR` the worktree is `DIR/loop-builder-<key>/wt`, `<key>` the first 16 hex characters of sha256 of the repository's path and the branch, so any process with the same flags finds it. Without it a builder run behaves as in spec 0020 (a temporary worktree, removed with the branch when the process ends undelivered), and `--resume` of a builder run is refused.
 
@@ -44,7 +52,7 @@ With `--worktree-root DIR` the worktree is `DIR/loop-builder-<key>/wt`, `<key>` 
 4. **No step twice.** The runner replays every settled step from the checkpoints (spec 0019) and checks that the worktree's change has the sha256 checkpointed, so the builder is not called again for a settled round, and a worktree that does not hold the reviewed change stops the run `FAILED` rather than reviewing something else.
 5. **Deliver once.** `deliver` squashes the branch back onto the base (`git reset --soft <base>`, the index keeping the change) and makes one commit whose diff is the reviewed diff byte for byte, naming `Reviewed-Diff-SHA256`, `Receipt-SHA256` and `Loop-Engine-Base`. A later `deliver` of the same receipt, in any process, finds that commit at the branch's tip, checks its parent and its diff's sha256 again, and returns it instead of committing again. Then the worktree is removed and the branch kept; an `ABORTED` run's branch is deleted.
 
-## 3. `POST /runs` and `POST /runs/<id>/resume` on `serve`
+### 3. `POST /runs` and `POST /runs/<id>/resume` on `serve`
 
 `loop-engine serve ... --graphs-dir DIR [--max-concurrent-runs N]` (default 2, 1 to 64; `--max-concurrent-runs` alone is a usage error, as is a `DIR` that is not a folder) adds two routes, handled by `src/loop_engine/dispatch.py`. Without `--graphs-dir` both answer `403` and start nothing. The bearer-token rule of spec 0021 covers them: off loopback, no token, no route.
 

@@ -1,7 +1,11 @@
 ---
+id: RB-build-and-test-web
+kind: runbook
 title: Build and test the web app
 status: draft
-kind: manual
+created: 2026-12-01
+updated: 2026-12-03
+mode: manual
 trigger: before opening a pull request that touches services/web, or when CI's app or image job fails and you want to see it locally
 runner: anyone with a checkout, the owner or an agent lane
 outcome: the web app is installed from its lock, audited, type-checked, unit-tested (with the PostgreSQL 16 cases), built, contract-tested, checked for sign-in and its menu and, with Docker, built and contract-tested as an image, the same checks as CI's app and image jobs
@@ -18,7 +22,7 @@ The web app is a Next.js app in `services/web/`. It builds and tests from that f
 
 Every step with more than one command is one block in a subshell with `set -e`: the block stops at the first failed check, prints why, stops or removes what it started, and ends with an `ok` line only when every check passed. Paste each block whole.
 
-## Before you start
+## Prerequisites
 
 - `node --version` prints `v22` (CI and the image use Node 22; a newer one has worked, but 22 is what is checked).
 - Every command below runs in `services/web/`: `cd services/web`.
@@ -177,7 +181,11 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 - Step 2 reports a vulnerability: move the package to a fixed version that is at least 14 days old ([AGENTS.md](../../AGENTS.md) rule 6), or tell the owner if there is none.
 - Step 5 fails at `docker run` with the port already in use, or the tests fail to sign in: port 5432 belongs to another PostgreSQL server. Change `127.0.0.1:5432:5432` and the port in `HUB_FACTS_TEST_DSN` to a free host port.
 - Step 7, 8, 9 or 11 fails with a refused connection or `000`: the server took longer than the block's wait to start; run the block again. Each block stops its own server, so a rerun starts clean.
-- A failure in CI that you cannot reproduce here: compare Node versions first (step "Before you start").
+- A failure in CI that you cannot reproduce here: compare Node versions first (step "Prerequisites").
+
+## Cleanup
+
+Each step that starts a container or a server, or makes a temporary folder, removes it in its own `trap ... EXIT`, which runs when the step fails too. Nothing else is left behind.
 
 ## Afterwards
 

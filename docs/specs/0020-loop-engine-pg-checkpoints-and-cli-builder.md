@@ -1,7 +1,11 @@
 ---
+id: SPEC-0020
+kind: spec
 title: loop-engine slice 3a, a PostgreSQL checkpoint store with a per-run advisory lock, and a CLI builder in its own git worktree
 status: proposed
 date: 2026-12-03
+created: 2026-12-03
+updated: 2026-12-03
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -10,21 +14,25 @@ superseded-by:
 
 # Spec 0020: loop-engine slice 3a, PostgreSQL checkpoints and a CLI builder
 
+## Context
+
 [Spec 0019](0019-loop-engine-runtime-and-checkpoints.md) gave `services/loop-engine/` a runner that checkpoints every settled step in SQLite, with the same tables written as a PostgreSQL 16 schema `loop` but never used by the engine. Its "Out of scope" left three things for later, and this slice does them: a store that writes schema `loop` itself, a lock so two controllers never run one run at once, and a worker that changes code, not just text. It is still a library and a command line. Nothing is deployed, no host changes, and no test calls a model or pushes to a remote.
 
-## What and why
+### What and why
 
 A run that lives in one SQLite file can be resumed only where that file is. A controller in a cluster restarts in another pod, so its checkpoints must be in a shared database, and once they are, two controllers could pick up the same run: the lock keeps that from double-running a step. A worker that only returns text (spec 0019's OmniRoute worker) cannot be reviewed as a diff; a CLI builder that edits a real checkout gives the judges and the risk diamond the real changed paths and bytes, and the commit it delivers is exactly what they reviewed.
 
 The owner's brief for this slice, on 2026-12-03, asked for the two pieces the council agreed at its second gate: a PostgreSQL `loop` store with a per-run `pg_try_advisory_lock`, and a sandboxed git-worktree CLI builder, both tested offline against a real PostgreSQL 16 and with no live model call; `psycopg[binary]` only at the version hub-mcp already pins, with `validate` still needing no network and no database.
 
-## The PostgreSQL store
+## Approach
+
+### The PostgreSQL store
 
 `PgCheckpointStore(dsn)` (`src/loop_engine/pg_checkpoint.py`, the only module that imports psycopg) is `CheckpointStore` with its rows in `loop.runs`, `loop.steps`, `loop.events` and `loop.steer_inbox`, from [`sql/loop_schema.sql`](../../services/loop-engine/sql/loop_schema.sql) unchanged. It subclasses the SQLite store, keeps its interface and rules, and inherits its pure methods (the recovery frontier, ask and answer); only the statements are its own. It opens one connection in autocommit, wraps multi-row writes (a run and its `created` event, a steer and its event, a steer consumed) in a transaction, and refuses a database where `loop.runs` does not exist: the schema is applied by the database's owner, never by the engine. JSON columns are written as the same canonical JSON the SQLite store writes, so a run gives the same receipt in either store.
 
 **The DSN.** A libpq connection string, from `LOOP_ENGINE_PG_DSN` (or the variable `--pg-dsn-env` names). It may not hold `password`: libpq reads it from the password file `PGPASSFILE` names (or the DSN's `passfile`), and a server across the network is reached with `sslmode=verify-full` and `sslrootcert` in the DSN, as hub-mcp's reader of `facts-db` does. No error, log, `repr`, row or receipt repeats the DSN, the password or the driver's own text: a failed connection, sign-in or TLS handshake is one fixed sentence, a refused statement names only its SQLSTATE, and the driver's exception is never chained.
 
-## One controller per run
+### One controller per run
 
 `run_graph` calls `store.lock_run(run_id)` before it creates or reads a run, and `store.unlock_run(run_id)` when it returns or raises.
 
@@ -33,7 +41,7 @@ The owner's brief for this slice, on 2026-12-03, asked for the two pieces the co
 - The SQLite store's `lock_run` holds nothing: a SQLite file has one controller.
 - `loop-engine run` exits 4 when the run is held.
 
-## The CLI builder
+### The CLI builder
 
 `CliBuilder(repo, base_ref, branch, command)` (`src/loop_engine/cli_builder.py`, standard library only) is a `NodeExecutor` for worker nodes and the run's diff source (`ArtifactSource`) at once.
 
@@ -47,7 +55,7 @@ The owner's brief for this slice, on 2026-12-03, asked for the two pieces the co
 
 The builder is not a security sandbox: it keeps the command's environment, working directory, input and lifetime apart, but the command runs as the controller's user, with its file system and network. A runner Job's container is the boundary the deploying slice adds.
 
-## Command line
+### Command line
 
 ```
 loop-engine run GRAPH [--db FILE | --pg-dsn-env [VAR]] ...

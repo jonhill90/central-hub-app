@@ -1,3 +1,11 @@
+---
+id: REF-web-app
+kind: reference
+title: The web app (`services/web`)
+status: accepted
+created: 2026-11-19
+updated: 2026-12-03
+---
 # The web app (`services/web`)
 
 What the web app reads, its settings, its image and its API contract. Paths in this page are relative to `services/web/`, and every command runs there.

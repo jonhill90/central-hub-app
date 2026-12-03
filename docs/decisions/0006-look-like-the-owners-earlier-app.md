@@ -1,8 +1,11 @@
 ---
 id: D-0006
+kind: adr
 title: Look like the owner's earlier app, on the slate palette
 status: accepted
 date: 2026-11-21
+created: 2026-11-21
+updated: 2026-12-01
 decision-makers: [agents]
 proposed-by: drafting-agent
 consulted: []

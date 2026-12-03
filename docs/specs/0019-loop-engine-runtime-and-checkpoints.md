@@ -1,7 +1,11 @@
 ---
+id: SPEC-0019
+kind: spec
 title: loop-engine slice 2, a runtime with parallel judge panels, risk routing, append-only checkpoints and an OmniRoute adapter
 status: proposed
 date: 2026-12-02
+created: 2026-12-02
+updated: 2026-12-02
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -10,15 +14,19 @@ superseded-by:
 
 # Spec 0019: loop-engine slice 2, the runtime and its checkpoints
 
+## Context
+
 [Spec 0016](0016-loop-engine-graph-schema-and-validator.md) gave `services/loop-engine/` a graph format and a validator that runs nothing. This slice adds the engine that runs a valid graph: it routes on risk facts it computes itself, runs judge panels in parallel, bounds every loop, pauses for a person, checkpoints each step so a stopped run resumes without repeating work, and ends every run with a hashed receipt. It is a library and a command line. Nothing is deployed, no host changes, and no test calls a model.
 
-## What and why
+### What and why
 
 The agents' review loop today is hard-coded in their harness, and a crash in it loses the run. A runner that reads the graph as data, writes each settled step before it moves on, and computes routing facts itself, not by asking a model, can be stopped at any point and resumed, and its result can be checked from its receipt.
 
 The owner's brief for this slice, on 2026-12-02, asked for: the runtime core in `services/loop-engine/` with no new runtime dependency; PostgreSQL 16 checkpoint DDL tested against a real server; OmniRoute as the model path, per the earlier decision **O4** (spec 0016); no live model call in any test. Where the code lives for good (**P4**) stays open, as in spec 0016.
 
-## How a run goes
+## Approach
+
+### How a run goes
 
 `run_graph(graph, store, executors, artifacts, run_id=..., inputs=..., resume=False)` returns the run's receipt.
 
@@ -43,7 +51,7 @@ The owner's brief for this slice, on 2026-12-02, asked for: the runtime core in 
 9. **Steer.** `enqueue_steer(run_id, message)` leaves a message for the next worker the run starts; a worker that crashed and is tried again gets the same messages.
 10. **Resume.** A resumed run walks again from the entry. At every step index with a settled row it takes the recorded result instead of running the node, so no settled step runs twice, round counters come back exactly, and the walk reaches the recovery frontier where new work begins. A settled row is one with status `ok` or a verdict (a judge that crashed settled as BLOCKED). A worker that crashed leaves an unsettled row and is tried again. Resume is refused when the graph's sha256 differs from the run's, and the run fails when the change under review is no longer the one checkpointed. Resuming a delivered or aborted run returns its receipt and runs nothing.
 
-## Checkpoints
+### Checkpoints
 
 `CheckpointStore` (`src/loop_engine/checkpoint.py`) keeps runs in SQLite through the standard library. [`sql/loop_schema.sql`](../../services/loop-engine/sql/loop_schema.sql) is the same four tables as a PostgreSQL 16 schema `loop`, for the shared `facts-db` server the proposal named (decision O3 there is still open):
 
@@ -56,11 +64,11 @@ The owner's brief for this slice, on 2026-12-02, asked for: the runtime core in 
 
 Triggers enforce each "Changes" rule in both databases, and CHECK constraints refuse a malformed hash, verdict or status. The file creates no role and grants nothing: the role that owns `loop` and who may read it are the platform's to set when it deploys the engine, which is not part of this slice. The engine itself writes only SQLite in this slice; a PostgreSQL store with the same interface is the deploying slice's.
 
-## Receipts
+### Receipts
 
 Every run that stops (delivered, aborted, paused, failed) returns and stores a receipt, format `loop-engine-receipt/v1`: the run id, graph name, `graph_sha256` (the sha256 of the graph's canonical JSON, so layout does not change it), `inputs_sha256`, status, final node and its action, reason or question, the last `reviewed_diff_sha256`, `total_tokens_in` and `total_tokens_out` (every try counted), the count of each bounded edge (`rounds`), and every settled step with its verdict and its own `receipt_sha256`. `receipt_sha256` is the sha256 of the receipt's canonical JSON (sorted keys, no spaces) without that field. The receipt holds no time, so the same run gives the same receipt; it is what slice 3 writes into the facts as evidence.
 
-## Executors
+### Executors
 
 `NodeExecutor` is one method, `execute(NodeRequest) -> NodeResult` (`src/loop_engine/providers.py`).
 
@@ -68,7 +76,7 @@ Every run that stops (delivered, aborted, paused, failed) returns and stores a r
 - **`ScriptExecutor`** runs a script node's `check` as the argument list bound to it (`--checks FILE`), with `shell=False`, a timeout and no stdin. Exit 0 is PASS; 126, 127, a signal, a timeout or a missing command is BLOCKED; any other exit is FAIL. Stdout and stderr keep their last 4,000 characters, redacted with V08's patterns and the model key. The script's environment drops every `LOOP_ENGINE_OMNIROUTE_*` variable and adds `LOOP_ENGINE_RUN_ID`, `LOOP_ENGINE_NODE`, `LOOP_ENGINE_ROUND` and `LOOP_ENGINE_CHECK`.
 - Every string in a step's output is redacted with V08's patterns before it is checkpointed.
 
-## Command line
+### Command line
 
 ```
 loop-engine run GRAPH --dry-run [--changed-file PATH]... [--json]

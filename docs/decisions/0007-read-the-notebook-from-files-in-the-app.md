@@ -1,8 +1,11 @@
 ---
 id: D-0007
+kind: adr
 title: Read the notebook from a folder of files, in the app
 status: accepted
 date: 2026-11-23
+created: 2026-11-22
+updated: 2026-12-01
 decision-makers: [agents]
 proposed-by: drafting-agent
 consulted: []

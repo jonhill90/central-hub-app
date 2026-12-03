@@ -1,8 +1,20 @@
+---
+id: SPEC-0013
+kind: spec
+title: The pickup loop
+status: proposed
+created: 2026-11-29
+updated: 2026-11-29
+---
 # Spec 0013: the pickup loop
+
+## Context
 
 The app keeps the agents' pickup loop moving. It reads the notebook's task board and wakes a project's worker through that worker's API trigger. It runs inside the app, not on the agent box. It is off unless `HUB_LOOP=on` and sign-in is on.
 
-## How it works
+## Approach
+
+### How it works
 
 Every 2 minutes (`src/lib/loop-run.ts`, started by `src/instrumentation.ts`) it reads the task notes' front matter from `HUB_NOTEBOOK_DIR` and asks `src/lib/loop.ts` what to wake, per project:
 
@@ -12,21 +24,19 @@ Every 2 minutes (`src/lib/loop-run.ts`, started by `src/instrumentation.ts`) it 
 
 The worker decides its step itself from the board; the wake carries no text. The loop never waits for a person.
 
-## Settings
+### Settings
 
 `HUB_LOOP_DIR` (default `/var/run/hub/loop`): `projects.json` as `{"projects": {"<name>": {"trigger": "trig_..."}}}`, and one file `token-<name>` per project. The platform mounts these; the app holds no token of its own and prints none. `HUB_LOOP_TASK_DIR`: the notebook folder that holds the task notes (no default; empty means no tasks). `HUB_LOOP_STATE_DIR` (default `/tmp/hub-loop`): its memory, so a restart forgets the rings and starts them again.
 
-## Requirements
+## Acceptance criteria
 
-| # | Requirement | Test that proves it |
-|---|---|---|
-| 1 | Ready follows the board's rule: done-when, no Jon action, waits-on done, plan-order first | `tests/loop.test.ts` "ready follows the board rule…" |
-| 2 | One wake per step, then its gaps of 30, 60 and 120 minutes | `tests/loop.test.ts` "wakes the project for its first ready task…" |
-| 3 | A doing task wakes its work step; nothing to do answers the ring | `tests/loop.test.ts` "a doing task is woken…" |
-| 4 | After 3 unanswered wakes it reports once, waits 60 minutes, then restarts | `tests/loop.test.ts` "after 3 unanswered wakes…" |
-| 5 | No more than 12 wakes per project in 24 hours | `tests/loop.test.ts` "never wakes a project more than DAY_FIRES…" |
-| 6 | Off unless `HUB_LOOP=on` and `HUB_AUTH=oidc`; the token goes only as a header and is never logged | `tests/loop-run.test.ts` |
-| 7 | Only `src/lib/loop-run.ts` writes the memory file; pages never import it | `tests/seam.test.ts` |
+1. Ready follows the board's rule: done-when, no Jon action, waits-on done, plan-order first. Test that proves it: `tests/loop.test.ts` "ready follows the board rule…".
+2. One wake per step, then its gaps of 30, 60 and 120 minutes. Test that proves it: `tests/loop.test.ts` "wakes the project for its first ready task…".
+3. A doing task wakes its work step; nothing to do answers the ring. Test that proves it: `tests/loop.test.ts` "a doing task is woken…".
+4. After 3 unanswered wakes it reports once, waits 60 minutes, then restarts. Test that proves it: `tests/loop.test.ts` "after 3 unanswered wakes…".
+5. No more than 12 wakes per project in 24 hours. Test that proves it: `tests/loop.test.ts` "never wakes a project more than DAY_FIRES…".
+6. Off unless `HUB_LOOP=on` and `HUB_AUTH=oidc`; the token goes only as a header and is never logged. Test that proves it: `tests/loop-run.test.ts`.
+7. Only `src/lib/loop-run.ts` writes the memory file; pages never import it. Test that proves it: `tests/seam.test.ts`.
 
 ## Projects covered
 

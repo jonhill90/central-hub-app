@@ -1,4 +1,14 @@
+---
+id: GLOSSARY
+kind: glossary
+title: Glossary
+status: accepted
+created: 2026-11-19
+updated: 2026-12-01
+---
 # Glossary
+
+## Terms
 
 - **Area:** a group of rooms shown as one card on the Hub home (for example Home lab).
 - **Room:** one part of the lab (for example Keycloak) with status, owner, docs link and exit path.

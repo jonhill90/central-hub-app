@@ -1,7 +1,11 @@
 ---
+id: SPEC-0022
+kind: spec
 title: a read-only runs view, /runs and /api/v1/runs, over loop-engine's schema loop in PostgreSQL 16
 status: proposed
 date: 2026-12-03
+created: 2026-12-03
+updated: 2026-12-03
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -10,13 +14,17 @@ superseded-by:
 
 # Spec 0022: a read-only runs view over loop-engine's schema `loop`
 
+## Context
+
 [Spec 0021](0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md) let agents read loop-engine's runs through hub-mcp's `loop_runs` and `loop_run_detail`, but a person still had no page for them. This change gives the web app a page, `/runs`, and two read-only API paths, `GET /api/v1/runs` and `GET /api/v1/runs/{runId}`, over the same schema `loop` in the same PostgreSQL 16 database the facts view reads ([spec 0015](0015-facts-postgres-reader.md)). It only reads; it never steers, answers, resumes or cancels a run.
 
-## What and why
+### What and why
 
 loop-engine writes every run, settled step and event to `loop.runs`, `loop.steps` and `loop.events` ([spec 0020](0020-loop-engine-pg-checkpoints-and-cli-builder.md)). The owner's brief for this lane, on 2026-12-03, asked for a page in the slate and Hill90 look of `/facts` that shows each run's status, final node, tokens and receipt sha256, filters by status and opens one run's steps, verdicts and events; for the two API paths in the OpenAPI contract ([D-0003](../decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md), [spec 0003](0003-api-contract-and-contract-tests.md)); for the facts view's read-only login and connection; for `available: false` rather than an error until the platform applies schema `loop` and grants it; and for no new package.
 
-## The reader
+## Approach
+
+### The reader
 
 - `src/lib/runs.ts` checks parameters, chooses the store and shapes answers; `src/lib/runs-pg.ts` holds the fixed SQL and runs it through `src/lib/facts-pg.ts`'s `withReader`: one `pg` client per call, `default_transaction_read_only=on`, `statement_timeout` and connect timeout of 5 seconds, `BEGIN READ ONLY`, `ROLLBACK`, closed in a `finally`, the password from the file in `PGPASSFILE`, and the DSN refused if it holds a password, `options` or `statement_timeout`. `facts-pg.ts` stays the only module that imports `pg`; its error now also carries the SQLSTATE it ends with, so `runs-pg.ts` can tell a missing schema from a fault.
 - The store is `HUB_FACTS_DSN`, the facts view's variable: the platform plans schema `loop` in the same `facts-db`. `HUB_FACTS_DB` (a SQLite fact graph) is not read for runs.
@@ -25,7 +33,7 @@ loop-engine writes every run, settled step and event to `loop.runs`, `loop.steps
 - Times are PostgreSQL `timestamptz`, returned as UTC `YYYY-MM-DDTHH:MM:SS.ffffffZ` whatever the session's time zone. `total_tokens_in` and `total_tokens_out` are the sums of the run's steps. `finished_at` is the run's `updated_at` once its status is `DELIVERED`, `ABORTED` or `FAILED` (the time loop-engine wrote that status, as its `emit-facts` takes it), else `null`. Runs are ordered newest change first (`updated_at DESC`, then `run_id` in byte order), as loop-engine's own list.
 - One run's answer holds its newest 500 steps and 500 events, oldest first, with `steps_total` and `events_total`. It holds no step `output`, no event `body` and no receipt body: those can hold model text or a person's steer message, which the summary does not need.
 
-### When there is nothing to read
+#### When there is nothing to read
 
 | Case | Answer |
 |---|---|
@@ -38,15 +46,15 @@ loop-engine writes every run, settled step and event to `loop.runs`, `loop.steps
 
 No answer holds any part of the DSN, the login, the password, the host, the port or the database, nor the driver's or server's own message text.
 
-### Sign-in
+#### Sign-in
 
 With `HUB_AUTH=oidc`, `src/proxy.ts` answers `401` to both paths without a valid session, as to every other `/api/` path, and sends `/runs` to sign in. CI's `app` job checks the two `401`s on the built app.
 
-## The API
+### The API
 
 `openapi/hub-api.yaml` gains `GET /api/v1/runs` (`status`, one of `RUNNING`, `PAUSED_ASK`, `DELIVERED`, `ABORTED`, `FAILED`; `limit`, 1 to 200, default 50) answering `RunsState`, and `GET /api/v1/runs/{runId}` answering `RunDetailState`, with `400`, `404` and `500` as `Error`. `src/lib/hub.ts`'s `HubApi` gains `runs.list` and `runs.get`, in local and http mode; the http client turns `400`, `404` and `500` into the same `RunsError` the local reader throws.
 
-## The pages
+### The pages
 
 `/runs` (with a **Runs** entry in the side menu) shows a filter form (status, limit), a line with the count and a table: a status pill, the run id linking to `/runs/<runId>`, its graph, final node, tokens in and out, start and finish (or last update) time, and the first 12 characters of its receipt sha256. `/runs/<runId>` shows the run's summary with the full sha256, then its steps (index, node, round, status, verdict, tokens, receipt) and its events (kind, node, step, time). Both are server-rendered with no script, like `/facts`. Each status has its own pill (`.pill.run.run-<STATUS>`), each from colour pairs the contrast test already checks and none using `--accent` ([the slate theme](../standards/slate-theme.md)): `DELIVERED` bold with a solid border, `RUNNING` with a dashed border, `PAUSED_ASK` and `FAILED` in the warning colours (`FAILED` bold with a border), `ABORTED` muted. Not connected, schema not there yet, refused filter, unreadable database, no run yet and no such run (`404`) each have their own line.
 

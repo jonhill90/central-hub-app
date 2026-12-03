@@ -1,8 +1,11 @@
 ---
 id: D-0009
+kind: adr
 title: Lay the repository out as several services, host hub-mcp here, and keep no screenshots
 status: accepted
 date: 2026-12-01
+created: 2026-12-01
+updated: 2026-12-01
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []

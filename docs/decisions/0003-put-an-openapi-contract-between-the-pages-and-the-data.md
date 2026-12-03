@@ -1,8 +1,11 @@
 ---
 id: D-0003
+kind: adr
 title: Put an OpenAPI contract between the pages and the data
 status: proposed
 date: 2026-11-20
+created: 2026-11-19
+updated: 2026-12-01
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []

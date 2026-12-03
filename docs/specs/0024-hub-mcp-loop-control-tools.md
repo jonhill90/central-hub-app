@@ -1,7 +1,11 @@
 ---
+id: SPEC-0024
+kind: spec
 title: hub-mcp's opt-in, admin-only loop control tools, loop_start, loop_steer, loop_approve and loop_resume
 status: proposed
 date: 2026-12-03
+created: 2026-12-03
+updated: 2026-12-03
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -10,15 +14,19 @@ superseded-by:
 
 # Spec 0024: hub-mcp's opt-in, admin-only loop control tools
 
+## Context
+
 [Spec 0021](0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md) gave hub-mcp two reads of loop-engine's runs, and gave `loop-engine serve` a steer and an answer over HTTP; [spec 0023](0023-loop-engine-cli-builder-wiring-and-run-dispatch.md) added starting and resuming runs there. This slice lets an agent that already talks to hub-mcp do those four things through it, as four tools that call `serve`'s API. They are off unless a setting turns them on, and over HTTP with sign-in only an admin may use them. It deploys nothing: no host, chart, role or grant changes.
 
-## What and why
+### What and why
 
 An agent working in a session should be able to start a dry run of a graph, steer it, answer its question and resume it without a shell on the controller's machine. hub-mcp is already where agents sign in and read runs, so it is the place, but until now it changed nothing, and most of its callers are viewers. So the tools are opt-in for the whole server and admin-only for each caller, and with the setting off hub-mcp is the read-only server it was, call for call.
 
 The owner's brief for this slice, on 2026-12-03, asked for these four tools in `services/mcp/`, talking to `serve` only over HTTP (never importing loop-engine, AGENTS.md rule 9), with the standard library only, failing closed: off by default with no network call, a viewer refused before any call, no redirect, proxy or leak of the URL or token.
 
-## 1. The tools
+## Approach
+
+### 1. The tools
 
 | Tool | Calls | Body |
 |---|---|---|
@@ -35,7 +43,7 @@ They are always listed (13 tools in all). Each answer is one of:
 
 Every code is fixed (`loop_control.REASONS`); none is built from an exception, a URL or a path.
 
-## 2. The order of a call
+### 2. The order of a call
 
 1. **Off by default.** With `HUB_MCP_LOOP_API_URL` unset or empty, every tool answers `loop_control_not_configured` and makes no call, whatever its arguments. `/healthz` and `hub_orient` say `"mode": "read-only"`, and `hub_orient`'s `tools` does not list the four. With it set, both say `"read+loop-control"` and `hub_orient` lists them, still within its 6,000 bytes.
 2. **The caller.** `auth.py` keeps the request's caller in a `contextvars.ContextVar`, set by the middleware and reset in its `finally`:

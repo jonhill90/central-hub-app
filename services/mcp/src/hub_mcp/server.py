@@ -28,7 +28,8 @@ def hub_orient() -> dict:
     """Call this first in a new session: a compact read-only summary of the hub, at most 6,000 bytes as JSON.
 
     The notebook's HEAD and which folders are authoritative or frozen; the fact graph's counts and its 8 newest
-    active facts; c1's Argo CD applications; the working contract; and when to use each tool. A backend that is
+    active facts (spread over subjects); c1's Argo CD application counts, the ones needing attention and the hub's
+    own; the working contract; and when to use each tool. A backend that is
     off or failing shows available false with a reason; the call itself does not fail.
     """
     return orient.orient()
@@ -36,10 +37,11 @@ def hub_orient() -> dict:
 
 @mcp.tool()
 def notebook_search(query: str, folder: str | None = None, limit: int = 10) -> list[dict]:
-    """Search the clean notebook subtrees (research, handbook, areas, atomic, repo link-notes).
+    """Search the clean notebook subtrees (research, handbook, projects, areas, atomic, repo link-notes).
 
-    Frozen runtime/archive folders are never searched. Each hit carries path, title, id,
-    updated, status, source_kind ("authoritative-note" or "link-note-only") and a snippet.
+    Frozen runtime/archive folders are never searched. Best match first: the query in a note's title, file name,
+    project, tags or description outranks body text, which counts each word at most 3 times. Each hit carries
+    path, title, id, updated, status, source_kind ("authoritative-note" or "link-note-only") and a snippet.
     limit is capped at 25.
     """
     return notebook.search(query, folder, limit)

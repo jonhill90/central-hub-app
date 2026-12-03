@@ -2,12 +2,13 @@
 
 It gathers what the other tools would tell a front end on its first call: the notebook's checkout and which folders
 are authoritative or frozen, the fact graph's counts and newest facts, c1's Argo CD applications, the working
-contract and the tool list. Each part fails on its own: an unconfigured or broken backend becomes a section with
-available false and a reason from a fixed set of codes (REASONS), never an error for the whole call; no exception's
-or driver's text ever reaches the answer. It starts no process: c1 is read only in pure-HTTP in-cluster mode, and
-jumpbox mode (SSH) is skipped. The answer is deterministic for the same state (no clock) and never more than
-BUDGET_BYTES, either as compact JSON or as the indented JSON text the MCP SDK sends; to fit, it drops recent facts
-first, then applications, then entity kinds.
+contract and the tool list. c1's part counts every application (synced, healthy), lists each one that is not
+Synced and Healthy, gives the hub's own applications in full and names them all. Each part fails on its own: an
+unconfigured or broken backend becomes a section with available false and a reason from a fixed set of codes
+(REASONS), never an error for the whole call; no exception's or driver's text ever reaches the answer. It starts
+no process: c1 is read only in pure-HTTP in-cluster mode, and jumpbox mode (SSH) is skipped. The answer is deterministic for the same state (no clock) and never more than
+BUDGET_BYTES, either as compact JSON or as the indented JSON text the MCP SDK sends; to fit, it drops application
+names first, then recent facts, then entity kinds, then applications needing attention; the counts always stay.
 """
 
 from __future__ import annotations
@@ -22,7 +23,10 @@ from hub_mcp import c1, graph, notebook
 SCHEMA_VERSION = "hub-orient/v1"
 BUDGET_BYTES = 6000
 RECENT_FACTS = 8
-APPS_MAX = 20
+APPS_MAX = 60
+ATTENTION_MAX = 20
+# The hub's own applications, shown in full in c1.core whenever c1 has them, whatever their state.
+CORE_APPS = ("central-hub-app", "facts-db", "hub-mcp")
 KINDS_MAX = 20
 TEXT_MAX = 120
 
@@ -283,9 +287,29 @@ def c1_section() -> dict:
     if apps is None:
         out.update(available=False, reason=C1_UNAVAILABLE)
         return out
-    apps.sort(key=lambda a: a["name"])
-    out.update(available=True, total=len(apps), apps=apps[:APPS_MAX])
+    out.update(available=True, **summarize_apps(apps))
     return out
+
+
+def _needs_attention(app: dict) -> bool:
+    return app["sync"] != "Synced" or app["health"] != "Healthy"
+
+
+def summarize_apps(apps: list[dict]) -> dict:
+    """Counts over every application, then the ones needing attention (not Synced or not Healthy) in full, the
+    hub's own (CORE_APPS) in full, and every name; only the lists are capped, each by name."""
+    apps = sorted(apps, key=lambda a: a["name"])
+    attention = [a for a in apps if _needs_attention(a)]
+    by_name = {a["name"]: a for a in apps}
+    return {
+        "total": len(apps),
+        "synced": sum(a["sync"] == "Synced" for a in apps),
+        "healthy": sum(a["health"] == "Healthy" for a in apps),
+        "attention_total": len(attention),
+        "attention": attention[:ATTENTION_MAX],
+        "core": [by_name[n] for n in CORE_APPS if n in by_name],
+        "apps": [a["name"] for a in apps[:APPS_MAX]],
+    }
 
 
 # ---------- the answer ----------
@@ -303,7 +327,8 @@ def _minimal() -> dict:
 
 
 def _fit(payload: dict) -> dict:
-    """Drop the newest-facts list from its end, then applications, then entity kinds, until the payload fits.
+    """Drop application names from the end, then the newest-facts list from its end, then entity kinds, then
+    applications needing attention, until the payload fits; c1's counts and core applications stay.
 
     If fixed parts alone were ever too big, each backend section is cut to its availability; if even that does not
     fit, the answer is _minimal(). The result is checked against both measures before it is returned."""
@@ -311,13 +336,15 @@ def _fit(payload: dict) -> dict:
         return payload
     payload["trimmed"] = True
     graph_out, c1_out = payload["graph"], payload["c1"]
-    while not _fits(payload) and graph_out.get("recent_facts"):
-        graph_out["recent_facts"].pop()
     while not _fits(payload) and c1_out.get("apps"):
         c1_out["apps"].pop()
+    while not _fits(payload) and graph_out.get("recent_facts"):
+        graph_out["recent_facts"].pop()
     kinds = graph_out.get("stats", {}).get("by_kind")
     while not _fits(payload) and kinds:
         kinds.popitem()
+    while not _fits(payload) and c1_out.get("attention"):
+        c1_out["attention"].pop()
     if not _fits(payload):
         for key in ("notebook", "graph", "c1"):
             section = payload[key]

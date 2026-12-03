@@ -50,16 +50,20 @@ _QUERY_SQL = (
     + " ORDER BY " + _RANK + ", f.subject_id, f.predicate, f.valid_from, f.recorded_at, f.fact_id"
     + " LIMIT ?"
 )
-# hub_orient's overview (spec 0017): entities per kind, and the most recently recorded active facts. Active is what
-# graph_stats counts as active (superseded_at IS NULL); the inner join (G4) and the four grades (G5) hold here too.
+# hub_orient's overview (spec 0017): entities per kind, and the newest active facts spread over subjects: each
+# subject's newest fact first (newest subject first), then each subject's second newest, and so on, so one busy
+# subject cannot fill every slot. Active is what graph_stats counts as active (superseded_at IS NULL); the inner join
+# (G4) and the four grades (G5) hold here too.
 RECENT_MAX = 50
 RECENT_COLUMNS = ("subject_id", "predicate", "object_value", "trust_grade", "valid_from", "recorded_at")
 _KINDS_SQL = "SELECT kind, COUNT(*) FROM entities GROUP BY kind ORDER BY kind"
 _RECENT_SQL = (
-    "SELECT " + ", ".join("f." + c for c in RECENT_COLUMNS)
+    "SELECT " + ", ".join("r." + c for c in RECENT_COLUMNS) + " FROM ("
+    + "SELECT " + ", ".join("f." + c for c in RECENT_COLUMNS) + ", f.fact_id,"
+    + " ROW_NUMBER() OVER (PARTITION BY f.subject_id ORDER BY f.recorded_at DESC, f.fact_id) AS per_subject"
     + " FROM facts AS f INNER JOIN evidence AS e ON e.evidence_id = f.evidence_id"
     + " WHERE f.superseded_at IS NULL AND f.trust_grade IN (?, ?, ?, ?)"
-    + " ORDER BY f.recorded_at DESC, f.fact_id"
+    + ") AS r ORDER BY r.per_subject, r.recorded_at DESC, r.fact_id"
     + " LIMIT ?"
 )
 
@@ -267,8 +271,9 @@ def stats() -> dict:
 
 
 def overview(recent: int = 8) -> dict:
-    """graph_stats' counts plus entities per kind (by_kind) and the `recent` most recently recorded active facts
-    with evidence (recent_facts, newest first), read on one connection. For hub_orient (spec 0017)."""
+    """graph_stats' counts plus entities per kind (by_kind) and `recent` active facts with evidence (recent_facts):
+    each subject's newest first, newest subject first, before any subject's second newest; read on one connection.
+    For hub_orient (spec 0017)."""
     if type(recent) is not int or not 0 <= recent <= RECENT_MAX:
         raise ValueError(f"recent must be an integer from 0 to {RECENT_MAX}")
 

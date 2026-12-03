@@ -120,7 +120,7 @@ def test_happy_path_sqlite_notebook_and_incluster_c1(nb, db, incluster):
                                 "02-projects/", "03-areas/", "04-resources/04r-repos/"],
         "frozen_roots": ["01-notes/01t-tasks/", "01-notes/01w-worklogs/", "01-notes/01i-incidents/"],
         "searchable_roots": ["01-notes/01a-atomic/", "01-notes/01h-handbook/", "01-notes/01r-research/",
-                             "03-areas/", "04-resources/04r-repos/"],
+                             "02-projects/", "03-areas/", "04-resources/04r-repos/"],
     }
     assert p["graph"]["configured"] is True and p["graph"]["store"] == "sqlite"
     assert p["graph"]["stats"] == {
@@ -135,10 +135,10 @@ def test_happy_path_sqlite_notebook_and_incluster_c1(nb, db, incluster):
         {"subject_id": "svc:web", "predicate": "health", "object_value": "x" * 119 + "…",
          "trust_grade": "sourced", "valid_from": T0},
     ]
-    assert p["c1"] == {"configured": True, "mode": "incluster", "available": True, "total": 2, "apps": [
-        {"name": "api", "sync": "OutOfSync", "health": "Degraded", "revision": None},
-        {"name": "web", "sync": "Synced", "health": "Healthy", "revision": SHA[:12]},
-    ]}
+    assert p["c1"] == {"configured": True, "mode": "incluster", "available": True, "total": 2, "synced": 1,
+                       "healthy": 1, "attention_total": 1,
+                       "attention": [{"name": "api", "sync": "OutOfSync", "health": "Degraded", "revision": None}],
+                       "core": [], "apps": ["api", "web"]}
     assert incluster == ["/apis/argoproj.io/v1alpha1/applications"]
     assert "SENSITIVE" not in json.dumps(p)
     assert p["working_contract"] == ["FOSS only (STD-0006)", "Tag claims [measured live]/[sourced]/[not tested]",
@@ -354,8 +354,8 @@ def test_oversized_data_is_trimmed_within_budget(tmp_path, nb, env):
     env.setattr(c1, "_api_get", lambda p: {"exit_code": 0, "data": apps})
 
     p = _check(orient.orient())
-    assert p["trimmed"] is True
-    assert p["c1"]["total"] == 50 and len(p["c1"]["apps"]) <= orient.APPS_MAX
+    assert p["trimmed"] is True and p["c1"]["apps"] == []
+    assert p["c1"]["total"] == p["c1"]["synced"] == p["c1"]["healthy"] == 50 and p["c1"]["attention_total"] == 0
     assert len(p["graph"]["recent_facts"]) < orient.RECENT_FACTS
     assert len(p["graph"]["stats"]["by_kind"]) <= orient.KINDS_MAX
     for f in p["graph"]["recent_facts"]:
@@ -365,13 +365,99 @@ def test_oversized_data_is_trimmed_within_budget(tmp_path, nb, env):
     assert json.loads(text) == p and len(text.encode("utf-8")) <= orient.BUDGET_BYTES
 
 
-def test_trimming_drops_facts_before_apps(env):
-    payload = {"graph": {"recent_facts": [{"x": "y" * 500}] * 8}, "c1": {"apps": [{"x": "y" * 500}] * 8},
+def _argo(name, sync="Synced", health="Healthy"):
+    return {"metadata": {"name": name, "namespace": "argocd"},
+            "status": {"sync": {"status": sync, "revision": SHA}, "health": {"status": health}}}
+
+
+def test_c1_summary_covers_every_application(nb, db, env):
+    """27 applications: the counts cover them all, every one not Synced and Healthy is listed in full, the hub's
+    own are given whatever their state, and every name is there, untrimmed within the budget."""
+    items = [_argo(f"app-{i:02d}") for i in range(21)] + [
+        _argo("zz-late-out-of-sync", sync="OutOfSync"), _argo("zz-late-degraded", health="Degraded"),
+        _argo("zz-late-progressing", health="Progressing"),
+        _argo("hub-mcp"), _argo("facts-db", sync="OutOfSync", health="Missing"), _argo("central-hub-app")]
+    env.setenv("HUB_MCP_C1_MODE", "incluster")
+    env.setattr(c1, "_api_get", lambda path: {"exit_code": 0, "data": {"items": items}})
+    p = _check(orient.orient())
+    c = p["c1"]
+    assert (c["total"], c["synced"], c["healthy"], c["attention_total"]) == (27, 25, 24, 4)
+    assert [a["name"] for a in c["attention"]] == [
+        "facts-db", "zz-late-degraded", "zz-late-out-of-sync", "zz-late-progressing"]
+    assert c["core"] == [
+        {"name": "central-hub-app", "sync": "Synced", "health": "Healthy", "revision": SHA[:12]},
+        {"name": "facts-db", "sync": "OutOfSync", "health": "Missing", "revision": SHA[:12]},
+        {"name": "hub-mcp", "sync": "Synced", "health": "Healthy", "revision": SHA[:12]},
+    ]
+    assert c["apps"] == sorted(a["metadata"]["name"] for a in items)
+    assert "trimmed" not in p and len(p["graph"]["recent_facts"]) == 2
+
+
+@pytest.mark.parametrize("heavy", [False, True])
+def test_27_apps_and_8_facts_from_8_subjects(tmp_path, nb, env, heavy):
+    """A live-sized hub: 12 subjects' newest facts and 27 applications, 4 needing attention. With typical facts
+    nothing is dropped; with heavy ones (about 100-character values) only application names go, never a fact, a
+    count, an application needing attention or a core one."""
+    path = tmp_path / "live.sqlite"
+    con = _build(path)
+    con.execute("INSERT INTO evidence VALUES ('ev1', 'receipt', 'r', NULL, ?, NULL)", (T0,))
+    for i in range(12):
+        if heavy:
+            subject, predicate, value = (f"project:central-hub-subject-{i:02d}", "status-of-the-most-recent-slice",
+                                         "merged and verified live; receipts in the notebook " + "x" * 40)
+        else:
+            subject, predicate, value = f"project:slice-{i:02d}", "status", "merged, CI green"
+        _fact(con, f"f{i:02d}", subject, predicate, value, "measured_live",
+              recorded_at=f"2026-12-{1 + i:02d}T00:00:00Z")
+    con.commit()
+    con.close()
+    env.setenv(graph.GRAPH_DB_ENV, str(path))
+    items = [_argo(f"platform-application-{i:02d}") for i in range(20)] + [
+        _argo(f"platform-application-{i:02d}", sync="OutOfSync", health="Degraded") for i in range(20, 24)] + [
+        _argo(n) for n in orient.CORE_APPS]
+    env.setenv("HUB_MCP_C1_MODE", "incluster")
+    env.setattr(c1, "_api_get", lambda p: {"exit_code": 0, "data": {"items": items}})
+    p = _check(orient.orient())
+    assert len({f["subject_id"] for f in p["graph"]["recent_facts"]}) == orient.RECENT_FACTS
+    c = p["c1"]
+    assert (c["total"], c["synced"], c["healthy"], c["attention_total"]) == (27, 23, 23, 4)
+    assert len(c["attention"]) == 4 and len(c["core"]) == 3
+    if heavy:
+        assert p["trimmed"] is True and len(c["apps"]) < 27
+    else:
+        assert "trimmed" not in p and len(c["apps"]) == 27
+    assert len(_mcp_text().encode("utf-8")) <= orient.BUDGET_BYTES
+
+
+def test_c1_summary_counts_apps_beyond_the_list_caps():
+    apps = [orient._app(f"a{i:03d}", "OutOfSync", "Degraded", None) for i in range(orient.APPS_MAX + 5)]
+    out = orient.summarize_apps(apps)
+    assert out["total"] == out["attention_total"] == orient.APPS_MAX + 5 and out["synced"] == out["healthy"] == 0
+    assert len(out["attention"]) == orient.ATTENTION_MAX and len(out["apps"]) == orient.APPS_MAX
+
+
+def test_trimming_keeps_c1_counts_and_core(env):
+    payload = {"graph": {"recent_facts": [{"x": "y" * 500}] * 8},
+               "c1": {"total": 99, "synced": 1, "healthy": 2, "attention_total": 8,
+                      "attention": [{"x": "a" * 1000}] * 8, "core": [{"x": "c"}], "apps": ["n" * 100] * 60},
+               "notebook": {}}
+    out = orient._fit(payload)
+    assert out["trimmed"] is True and out["graph"]["recent_facts"] == [] and out["c1"]["apps"] == []
+    assert 0 < len(out["c1"]["attention"]) < 8 and orient.rendered_size(out) <= orient.BUDGET_BYTES
+    assert {k: out["c1"][k] for k in ("total", "synced", "healthy", "attention_total", "core")} == {
+        "total": 99, "synced": 1, "healthy": 2, "attention_total": 8, "core": [{"x": "c"}]}
+
+
+def test_trimming_drops_app_names_before_facts(env):
+    payload = {"graph": {"recent_facts": [{"x": "y" * 500}] * 8}, "c1": {"apps": ["n" * 500] * 8},
                "notebook": {}}
     env.setattr(orient, "BUDGET_BYTES", 6000)
     out = orient._fit(payload)
-    assert out["trimmed"] is True and out["c1"]["apps"] == [{"x": "y" * 500}] * 8
-    assert len(out["graph"]["recent_facts"]) < 8 and orient.rendered_size(out) <= 6000
+    assert out["trimmed"] is True and 0 < len(out["c1"]["apps"]) < 8 and len(out["graph"]["recent_facts"]) == 8
+    payload["graph"]["recent_facts"] = [{"x": "y" * 900}] * 8
+    out = orient._fit(payload)
+    assert out["c1"]["apps"] == [] and 0 < len(out["graph"]["recent_facts"]) < 8
+    assert orient.rendered_size(out) <= 6000
 
 
 def test_budget_holds_even_when_the_fixed_parts_are_too_big(nb, db, incluster, env):

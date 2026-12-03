@@ -69,6 +69,7 @@ TOOLS = {
 }
 # Listed only in mode read+loop-control (spec 0024).
 CONTROL_TOOLS = {
+    "loop_graphs": "the graph files loop_start can run, with descriptions",
     "loop_start": "admin: start a loop-engine run of a graph file (dry run by default)",
     "loop_steer": "admin: queue a note for a run's next worker",
     "loop_approve": "admin: answer a paused run's question YES or NO",

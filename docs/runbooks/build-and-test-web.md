@@ -46,7 +46,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    expect: no output, exit 0.
 
 4. Run the unit tests: `npm test`.
-   why: Vitest runs every file in `tests/`, among them the seam test that only `src/lib/catalog.ts` reads the catalog (`tests/seam.test.ts`) and the loop control tests, which start their own loopback mock of loop-engine (`tests/loop-control.test.ts`, [spec 0025](../specs/0025-web-loop-control-actions.md)). With no PostgreSQL server named, the facts and runs readers' server cases are skipped.
+   why: Vitest runs every file in `tests/`, among them the seam test that only `src/lib/catalog.ts` reads the catalog (`tests/seam.test.ts`) and the loop control tests, which start their own loopback mock of loop-engine (`tests/loop-control.test.ts`, [spec 0025](../specs/0025-web-loop-control-actions.md); `tests/loop-graphs.test.ts`, [spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md)). With no PostgreSQL server named, the facts and runs readers' server cases are skipped.
    expect: every test file passes, with 10 tests skipped (the PostgreSQL cases).
 
 5. Run the PostgreSQL 16 cases against a throwaway server.
@@ -108,6 +108,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      for p in /api/v1/runs /api/v1/runs/run-1/steer /api/v1/runs/run-1/approve /api/v1/runs/run-1/resume; do
        check "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3002$p")" 503 "POST $p with loop control off"
      done
+     check "$(code http://127.0.0.1:3002/api/v1/runs/graphs)" 503 "GET the graph list with loop control off"
      curl -s -D - -o /dev/null -H 'Host: hub.example.com' http://127.0.0.1:3002/areas/x | grep -qi '^location: https://hub.example.com/auth/login?next=%2Fareas%2Fx'
      loc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | grep -i '^location:')
      echo "$loc" | grep -q 'https://sso.example.com/realms/lab/protocol/openid-connect/auth?'
@@ -119,6 +120,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      for p in /api/v1/runs /api/v1/runs/run-1/steer /api/v1/runs/run-1/approve /api/v1/runs/run-1/resume; do
        check "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3004$p")" 401 "POST $p with loop control on, without a session"
      done
+     check "$(code http://127.0.0.1:3004/api/v1/runs/graphs)" 401 "GET the graph list with loop control on, without a session"
      check "$(code http://127.0.0.1:3003/api/v1/health)" 200 "health with no settings"
      curl -sf http://127.0.0.1:3003/api/v1/health | grep -q 'not configured'
      check "$(code http://127.0.0.1:3003/)" 503 "home with no settings"
@@ -126,7 +128,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      echo "sign-in ok"
    )
    ```
-   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check, the login goes to the provider with PKCE, the login cookie never opens the app, and missing settings close everything with 503 rather than falling back to open ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [D-0005](../decisions/0005-sign-in-without-an-auth-library.md)); the four loop control POSTs answer `503` while loop control is off and need a session once it is on (the server on port 3004 points it at a closed loopback port, so nothing is called; [spec 0025](../specs/0025-web-loop-control-actions.md)). The provider settings here are made up; nothing calls them until someone signs in.
+   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check, the login goes to the provider with PKCE, the login cookie never opens the app, and missing settings close everything with 503 rather than falling back to open ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [D-0005](../decisions/0005-sign-in-without-an-auth-library.md)); the four loop control POSTs and the graph list's GET ([spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md)) answer `503` while loop control is off and need a session once it is on (the server on port 3004 points it at a closed loopback port, so nothing is called; [spec 0025](../specs/0025-web-loop-control-actions.md)). The provider settings here are made up; nothing calls them until someone signs in.
    ※ the same build as step 7.
    expect: `sign-in ok`; otherwise a `FAIL:` line naming the check, or the block stops at the failed `grep`.
 

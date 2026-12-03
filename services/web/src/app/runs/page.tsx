@@ -4,7 +4,7 @@ import { Activity } from 'lucide-react'
 import { RUN_STATUSES, RunsError, hub, parseRunQuery, type RunSummary } from '@/lib/hub'
 import { RunPill, short, when } from '@/components/RunParts'
 import { StartRun } from '@/components/RunControls'
-import { controlAllowed } from './control'
+import { controlAllowed, startGraphs } from './control'
 
 export const dynamic = 'force-dynamic'
 
@@ -47,12 +47,13 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
     answer = { failed: true, status: e.status, error: e.message } as Failed
   }
   const control = await controlAllowed()
+  const graphs = control ? await startGraphs() : null
   return (
     <>
       <p><Link href="/">Hub</Link></p>
       <h1><Activity size={24} aria-hidden="true" /> Runs</h1>
       <p className="needs">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
-      {control && <StartRun />}
+      {control && <StartRun graphs={graphs} />}
       <form method="get" action="/runs" className="facts-filter">
         <label>Status <select name="status" defaultValue={value('status')}><option value="">any</option>{RUN_STATUSES.map((s) => (<option key={s} value={s}>{s}</option>))}</select></label>
         <label>Limit <input name="limit" type="number" min={1} max={200} defaultValue={value('limit')} placeholder="50" /></label>

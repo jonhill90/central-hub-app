@@ -5,7 +5,7 @@ import json
 import threading
 
 import pytest
-from conftest import GRAPHS, edge, minimal, mutate, node, starter, worker
+from conftest import GRAPHS, STARTER, edge, minimal, mutate, node, starter, worker
 from fakes import DIFF_PATHS, CrashAfterStep, Fake, SimulatedCrash, artifact, fakes, judge_result
 
 from loop_engine import cli
@@ -479,7 +479,7 @@ def test_cli_dry_run_delivers_every_starter_graph(path, capsys):
 
 
 def test_cli_dry_run_routes_by_changed_files(capsys):
-    path = str(GRAPHS[1])
+    path = str(STARTER[PR])
     assert cli.main(["run", "--dry-run", "--json", path, "--changed-file", ".github/workflows/ci.yml"]) == 0
     assert "full_panel" in nodes(json.loads(capsys.readouterr().out))
 
@@ -497,7 +497,7 @@ def test_cli_pause_answer_and_resume(tmp_path, capsys, monkeypatch):
     db = str(tmp_path / "runs.sqlite")
     _, _, _, ex = fakes(judges={"code_review": "ESCALATE"})
     monkeypatch.setattr(cli, "_bindings", lambda args: (ex, artifact()))
-    path = str(GRAPHS[1])
+    path = str(STARTER[PR])
     assert cli.main(["run", path, "--db", db, "--run-id", "c1", "--base", "main"]) == 3
     out = capsys.readouterr().out
     assert "PAUSED_ASK at escalate" in out and "--resume c1" in out
@@ -520,15 +520,15 @@ def test_cli_usage_errors(argv, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     for name in ("LOOP_ENGINE_OMNIROUTE_URL", "LOOP_ENGINE_OMNIROUTE_API_KEY", "LOOP_ENGINE_OMNIROUTE_API_KEY_FILE"):
         monkeypatch.delenv(name, raising=False)
-    assert cli.main(["run", str(GRAPHS[1]), *argv]) == 2
+    assert cli.main(["run", str(STARTER[PR]), *argv]) == 2
 
 
 def test_cli_real_run_needs_omniroute_from_the_environment(tmp_path, monkeypatch, capsys):
     for name in ("LOOP_ENGINE_OMNIROUTE_URL", "LOOP_ENGINE_OMNIROUTE_API_KEY", "LOOP_ENGINE_OMNIROUTE_API_KEY_FILE"):
         monkeypatch.delenv(name, raising=False)
-    assert cli.main(["run", str(GRAPHS[1]), "--db", str(tmp_path / "x.sqlite"), "--base", "main"]) == 2
+    assert cli.main(["run", str(STARTER[PR]), "--db", str(tmp_path / "x.sqlite"), "--base", "main"]) == 2
     assert "LOOP_ENGINE_OMNIROUTE_URL is not set" in capsys.readouterr().err
 
 
 def test_cli_unknown_run_to_resume(tmp_path, capsys):
-    assert cli.main(["run", "--dry-run", str(GRAPHS[1]), "--db", str(tmp_path / "x.sqlite"), "--resume", "nope"]) == 1
+    assert cli.main(["run", "--dry-run", str(STARTER[PR]), "--db", str(tmp_path / "x.sqlite"), "--resume", "nope"]) == 1

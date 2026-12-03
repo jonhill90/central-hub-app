@@ -80,13 +80,13 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      le validate --validate-only graphs/*.json
      for f in graphs/*.json; do
        le run --dry-run "$f"
-       le run --dry-run "$f" --changed-file hosts/x.yaml
+       le run --dry-run "$f" --changed-file hosts/x.yaml || [ $? -eq 3 ]
      done
      echo "graphs ok"
    )
    ```
-   why: the graphs in `graphs/` are the ones the runner starts from; each must stay valid and reach its `deliver` with every judge passing. The second dry run of `pr-review-loop` routes to `full_panel`, the first to `base_panel`. A bare venv, with no package at all, shows that validating and dry-running need no driver.
-   expect: one `valid` line per graph, then for each dry run a `DELIVERED` line and its steps, then `graphs ok`.
+   why: the graphs in `graphs/` are the ones the runner starts from; each must stay valid and reach its `deliver` with every judge passing. The second dry run of `pr-review-loop` routes to `full_panel`, the first to `base_panel`; the second of `high-risk-security-audit-loop` stops at its `signoff` ask (`PAUSED_ASK`, exit 3), since a person signs off every high-risk change ([spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md)). A bare venv, with no package at all, shows that validating and dry-running need no driver.
+   expect: five `valid` lines, then for each dry run a `DELIVERED` line and its steps (a `PAUSED_ASK at signoff` line for the audit's high-risk run), then `graphs ok`.
 
 ## Refresh the lock (a dependency changes)
 

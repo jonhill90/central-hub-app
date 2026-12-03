@@ -1,0 +1,85 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "deep-research-verify-loop/v1",
+  "description": "Gather sources, synthesize a cited report, check every citation resolves, then have two independent judges verify the claims against their sources. Deliver only when both pass; otherwise research again within bounds, or ask a person when the claims cannot be verified.",
+  "entry": "gather",
+  "connections": {
+    "omniroute": {
+      "adapter": "openai-compatible",
+      "description": "The model routing layer. Its endpoint and credential are bound by the runner at run time, never written here."
+    }
+  },
+  "nodes": [
+    {
+      "id": "gather",
+      "kind": "worker",
+      "description": "Collect primary sources for the brief's question and record each one with its locator and the passage relied on.",
+      "runner": {"connection": "omniroute", "model": "researcher"}
+    },
+    {
+      "id": "synthesize",
+      "kind": "worker",
+      "description": "Write the report from the gathered sources only; every claim cites the source and passage it rests on.",
+      "runner": {"connection": "omniroute", "model": "builder"}
+    },
+    {
+      "id": "citations",
+      "kind": "script",
+      "description": "Deterministic: every citation resolves to a gathered source and its quoted passage appears in that source.",
+      "check": "citations_resolve"
+    },
+    {
+      "id": "source_check",
+      "kind": "judge",
+      "description": "Does each claim say no more than its cited passage supports? On a model family other than the writers'.",
+      "runner": {"connection": "omniroute", "model": "judge-source-check"},
+      "criteria": "source_fidelity"
+    },
+    {
+      "id": "counter_check",
+      "kind": "judge",
+      "description": "Is any key claim contradicted, outdated or missing an obvious counter-source? Sees the report, never the other judge's verdict.",
+      "runner": {"connection": "omniroute", "model": "judge-counter-check"},
+      "criteria": "counter_evidence"
+    },
+    {
+      "id": "unverifiable",
+      "kind": "ask",
+      "description": "A person decides when the claims cannot be verified within the rounds, or a check is blocked or escalates.",
+      "question": "The report's claims could not be verified against their sources on their own. Deliver it marked as unverified?",
+      "deadline_days": 7
+    },
+    {
+      "id": "deliver_report",
+      "kind": "deliver",
+      "description": "Publish the report with its source list and the verifiers' receipts.",
+      "action": "publish_report"
+    },
+    {
+      "id": "abandoned",
+      "kind": "abort",
+      "description": "A person declined to deliver an unverified report.",
+      "reason": "unverified_report_declined"
+    }
+  ],
+  "panels": [
+    {
+      "id": "verify_panel",
+      "description": "Source fidelity and counter-evidence, in parallel and blind to each other; both must pass.",
+      "judges": ["source_check", "counter_check"],
+      "join": "all"
+    }
+  ],
+  "edges": [
+    {"from": "gather", "to": "synthesize"},
+    {"from": "synthesize", "to": "citations"},
+    {"from": "citations", "on": "PASS", "to": "verify_panel"},
+    {"from": "citations", "on": "FAIL", "to": "synthesize", "max_rounds": 2, "on_exhausted": "unverifiable"},
+    {"from": "citations", "on": "BLOCKED", "to": "unverifiable"},
+    {"from": "verify_panel", "on": "PASS", "to": "deliver_report"},
+    {"from": "verify_panel", "on": "FAIL", "to": "gather", "max_rounds": 2, "on_exhausted": "unverifiable"},
+    {"from": "verify_panel", "on": "OTHERWISE", "to": "unverifiable"},
+    {"from": "unverifiable", "on": "YES", "to": "deliver_report"},
+    {"from": "unverifiable", "on": "NO", "to": "abandoned"}
+  ]
+}

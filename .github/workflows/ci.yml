@@ -106,6 +106,9 @@ jobs:
             test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3002$p")" = 503
             curl -s -X POST "http://127.0.0.1:3002$p" | grep -q '"reason":"loop_control_not_configured"'
           done
+          # Spec 0026: the graph list's GET likewise answers 503 while off, even without a session.
+          test "$(code http://127.0.0.1:3002/api/v1/runs/graphs)" = 503
+          curl -s http://127.0.0.1:3002/api/v1/runs/graphs | grep -q '"reason":"loop_control_not_configured"'
           test "$(code http://127.0.0.1:3002/)" = 307
           curl -s -D - -o /dev/null -H 'Host: hub.example.com' http://127.0.0.1:3002/areas/x | grep -i '^location: https://hub.example.com/auth/login?next=%2Fareas%2Fx'
           loc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | grep -i '^location:')
@@ -125,6 +128,7 @@ jobs:
           for p in /api/v1/runs /api/v1/runs/run-1/steer /api/v1/runs/run-1/approve /api/v1/runs/run-1/resume; do
             test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3004$p")" = 401
           done
+          test "$(code http://127.0.0.1:3004/api/v1/runs/graphs)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!
@@ -281,6 +285,7 @@ jobs:
             le validate --validate-only graphs/*.json
             for f in graphs/*.json; do
               le run --dry-run "$f"
-              le run --dry-run "$f" --changed-file hosts/x.yaml
+              # Exit 3 is PAUSED_ASK: a high-risk change may stop at a person's sign-off by design (spec 0026).
+              le run --dry-run "$f" --changed-file hosts/x.yaml || [ $? -eq 3 ]
             done
           ' "$RUNNER_TEMP/bare/bin/python"

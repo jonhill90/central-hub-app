@@ -3,14 +3,15 @@ import type { NextRequest } from 'next/server'
 import { loadConfig } from '@/lib/auth/config'
 import { deriveKey } from '@/lib/auth/crypto'
 import { SESSION_COOKIE, decide, pickOrigin } from '@/lib/auth/guard'
-import { configured, isControlPost } from '@/lib/loop-control'
+import { configured, isControlPost, isGraphsGet } from '@/lib/loop-control'
 
 // Runs before every page and API route (Next 16 proxy, Node runtime). With HUB_AUTH off it lets everything
 // through; with oidc it needs a valid session or sends the visitor to sign in. Spec 0007.
 export function proxy(req: NextRequest) {
   // Spec 0025: while loop control is off its four POSTs answer 503 from the route, reading no cookie or body. Once it
-  // is on they need a session here as well as in the route.
-  if (isControlPost(req.method, req.nextUrl.pathname) && !configured()) return NextResponse.next()
+  // is on they need a session here as well as in the route. Spec 0026: the graph list's GET likewise.
+  const path = req.nextUrl.pathname
+  if ((isControlPost(req.method, path) || isGraphsGet(req.method, path)) && !configured()) return NextResponse.next()
   const cfg = loadConfig()
   const key = cfg.mode === 'oidc' ? deriveKey(cfg.secret, 'session') : null
   const d = decide(cfg, key, req.nextUrl.pathname, req.nextUrl.search, req.cookies.get(SESSION_COOKIE)?.value)

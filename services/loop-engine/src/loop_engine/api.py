@@ -1,6 +1,7 @@
 """loop-engine's read and control API over HTTP (spec 0021). Standard library only (`http.server`).
 
     GET  /healthz                 200 {"status": "ok"}; never needs a token
+    GET  /graphs                  the graphs in --graphs-dir, validated and summed up, no path (spec 0026)
     GET  /runs?limit=N&status=S   the newest runs (limit 1 to 50, default 20)
     GET  /runs/<run id>           one run: status, steps, events, frontier, pending ask and receipt
     POST /runs/<run id>/steer     {"message": "..."}: a note for the run's next worker (enqueue_steer)
@@ -204,6 +205,12 @@ def make_handler(
                 # Any body stays unread, so the connection closes after the answer.
                 self.close_connection = True
                 return self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": 'Bearer realm="loop-engine"'})
+            if url.path == "/graphs":
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "GET /graphs takes no query")
+                return self._graphs()
             if parts[:1] != ["runs"] or len(parts) > 3 or (len(parts) >= 2 and not parts[1]):
                 raise _Refused(404, "not found")
             if len(parts) >= 2 and not RUN_ID.match(urllib.parse.unquote(parts[1])):
@@ -270,6 +277,11 @@ def make_handler(
             with contextlib.closing(store_factory()) as store:
                 runs = store.list_runs(limit, status)
             self._send(200, {"limit": limit, "status": status, "count": len(runs), "runs": runs})
+
+        def _graphs(self) -> None:
+            if dispatcher is None:
+                return self._send(200, {"graphs": [], "graphs_dir_configured": False})
+            self._send(200, {"graphs": dispatcher.catalog(), "graphs_dir_configured": True})
 
         def _detail(self, run_id: str) -> None:
             with contextlib.closing(store_factory()) as store:

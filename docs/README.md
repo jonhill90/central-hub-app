@@ -9,7 +9,7 @@ The docs are sorted by kind of document, as in the platform repository's D-0012.
 | [`glossary.md`](glossary.md) | Words used here | Kept current |
 | [`decisions/`](decisions/README.md) | Why something is the way it is, one numbered record each, indexed in its README | Records; superseded, not deleted |
 | [`runbooks/`](runbooks/README.md) | How to do one job, step by step: build and test each service, [connect a front end to hub-mcp](runbooks/connect-harnesses-to-hub-mcp.md) | Kept current |
-| [`specs/`](specs) | A change to build, its rules and the tests that prove them; the newest, [0024](specs/0024-hub-mcp-loop-control-tools.md), gives hub-mcp opt-in, admin-only tools to start, steer, answer and resume loop-engine runs | Records once built |
+| [`specs/`](specs) | A change to build, its rules and the tests that prove them; the newest, [0025](specs/0025-web-loop-control-actions.md), gives the web app's runs pages the same opt-in, admin-only start, steer, answer and resume that [0024](specs/0024-hub-mcp-loop-control-tools.md) gave hub-mcp | Records once built |
 | [`standards/`](standards) | Rules every change follows: [parts](standards/components.md), [theme](standards/slate-theme.md) | Kept current |
 | [`reference/`](reference) | Facts you look up: [the web app](reference/web-app.md); hub-mcp's are in [its README](../services/mcp/README.md), loop-engine's graph format in [its README](../services/loop-engine/README.md) | Kept current |
 

@@ -23,8 +23,9 @@ describe('GET /api/v1/runs and /api/v1/runs/{runId} (spec 0022)', () => {
       expect(validator('Error')(await res.json()).ok, path).toBe(true)
     }
   })
-  it('is read-only: other methods answer 405', async () => {
-    expect((await fetch(BASE + '/api/v1/runs', { method: 'POST' })).status).toBe(405)
+  it('takes no other method: 405 (POST /api/v1/runs is spec 0025\'s, in loop-control.test.ts)', async () => {
+    expect((await fetch(BASE + '/api/v1/runs', { method: 'PUT' })).status).toBe(405)
     expect((await fetch(BASE + '/api/v1/runs/run-1', { method: 'DELETE' })).status).toBe(405)
+    expect((await fetch(BASE + '/api/v1/runs/run-1', { method: 'POST' })).status).toBe(405)
   })
 })

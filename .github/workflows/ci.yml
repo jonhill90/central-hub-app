@@ -101,6 +101,10 @@ jobs:
           test "$(code http://127.0.0.1:3002/api/v1/catalog)" = 401
           test "$(code http://127.0.0.1:3002/api/v1/runs)" = 401
           test "$(code http://127.0.0.1:3002/api/v1/runs/run-1)" = 401
+          # Spec 0025: the loop control POSTs need a session too.
+          for p in /api/v1/runs /api/v1/runs/run-1/steer /api/v1/runs/run-1/approve /api/v1/runs/run-1/resume; do
+            test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3002$p")" = 401
+          done
           test "$(code http://127.0.0.1:3002/)" = 307
           curl -s -D - -o /dev/null -H 'Host: hub.example.com' http://127.0.0.1:3002/areas/x | grep -i '^location: https://hub.example.com/auth/login?next=%2Fareas%2Fx'
           loc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | grep -i '^location:')

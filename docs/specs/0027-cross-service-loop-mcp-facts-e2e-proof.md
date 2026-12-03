@@ -25,7 +25,7 @@ The owner's brief for this slice, on 2026-12-03, asked for a zero-mock end-to-en
 
 ### 1. Where it lives
 
-`scripts/e2e_loop_mcp_facts.py`, since it covers more than one service ([the repository's layout](../../README.md)). It is not named `test_*.py`, so the `docs` job's unittest discovery of `scripts/` does not pick it up. Every service still builds and tests from its own folder ([AGENTS.md](../../AGENTS.md) rule 9): the script runs under hub-mcp's interpreter and imports only `hub_mcp` and psycopg; loop-engine runs only as processes (`migrate`, `run`, `serve`, `emit-facts`) under its own interpreter, given by `--loop-engine-python`, from `services/loop-engine/`. No service imports another.
+`scripts/e2e_loop_mcp_facts.py`, since it covers more than one service ([the repository's layout](../../README.md)). It is not named `test_*.py`, so the `docs` job's unittest discovery of `scripts/` does not pick it up. Every service still builds and tests from its own folder ([AGENTS.md](../../AGENTS.md) rule 9): the script runs under hub-mcp's interpreter and imports only `hub_mcp` and psycopg; loop-engine runs only as processes (`migrate`, `serve`, `emit-facts`) under its own interpreter, given by `--loop-engine-python`, from `services/loop-engine/`. No service imports another.
 
 ### 2. The server and the database
 
@@ -41,7 +41,7 @@ Each process gets only the variables it needs. The script drops the database and
 
 `loop-engine serve --pg-dsn-env --host 127.0.0.1 --port 0 --bearer-token-env LOOP_ENGINE_API_TOKEN --graphs-dir graphs` with a random 32-byte token, its URL read from its first line. hub-mcp's tools are called in process through `hub_mcp.server`'s tool functions, with `HUB_MCP_LOOP_API_URL`, the token in a `0600` file named by `HUB_MCP_LOOP_API_TOKEN_FILE`, and `HUB_MCP_GRAPH_DSN` as `facts_reader`; the caller is set as hub-mcp's `BearerAuthMiddleware` sets it for a signed-in request. Then hub-mcp itself is started as `--transport streamable-http --allow-insecure-local` on a free loopback port, and the same tools are called over a real MCP session with hub-mcp's own smoke client. Both processes are stopped in `finally`.
 
-`serve`'s dry runs carry no changed files, so a run it starts never takes the audit graph's high-risk branch. The paused run is made by `loop-engine run --dry-run high-risk-security-audit-loop.json --changed-file hosts/x.yaml --pg-dsn-env` on the same database (exit 3, `PAUSED_ASK`), and everything after that goes through hub-mcp and `serve`.
+Every run is started and driven over HTTP. The paused run is started by `loop_start(graph="high-risk-security-audit-loop.json", dry_run=True, changed_files=["hosts/x.yaml"])`, which sends `POST /runs` with those changed files ([spec 0023](0023-loop-engine-cli-builder-wiring-and-run-dispatch.md), [spec 0024](0024-hub-mcp-loop-control-tools.md)), so the audit's risk diamond answers yes and the run stops at `signoff`; everything after that goes through hub-mcp and `serve` too.
 
 ## Components (STD-0006)
 
@@ -51,7 +51,7 @@ None added. `pyproject.toml`, `uv.lock`, `requirements.txt`, `package.json` and 
 
 - The web app: its runs reader and control routes are Node, tested by spec 0022's fixture check and spec 0025's route tests; adding Node to this job is a later slice.
 - Live runs, OIDC sign-in with a real provider, and TLS to PostgreSQL.
-- Any change to a service's code, schema, graphs or CLI.
+- Any change to a service's schema, graphs or CLI. The one code change since, `changed_files` on `POST /runs` and `loop_start`, is spec 0023's and 0024's.
 
 ## Acceptance criteria
 
@@ -63,7 +63,7 @@ Each line is one `ok N <name>` line of `scripts/e2e_loop_mcp_facts.py`, which ex
 2. **auth**: `serve` answers `GET /healthz` `200` without a token, `GET /graphs` `401` without a token and with a wrong one, and `200` with it; hub-mcp with a wrong token file answers `loop_api_unauthorized`; a `lab-viewers` caller may call `loop_graphs`, while its `loop_start` answers `forbidden_admin_required` and makes no run.
 3. **loop_graphs**: hub-mcp's `loop_graphs` returns the five files of `services/loop-engine/graphs/` from live `GET /graphs`, each valid.
 4. **dry run**: `loop_start(graph="pr-review-loop.json", dry_run=True)` answers `202`; `loop_run_detail`, read from PostgreSQL as `facts_reader`, reaches `DELIVERED` with a receipt that matches its sha256; `loop_runs(status="DELIVERED")` lists it.
-5. **pause and resume**: the high-risk audit run is `PAUSED_ASK` at `signoff` with an `ask` event and no `answer`; `loop_resume` before an answer is refused `conflict`; `loop_steer(run_id, "proceed with audit")`, `loop_approve(run_id, "YES")` and `loop_resume(run_id)` succeed; the run reaches `DELIVERED` with an `answer` event; `facts_reader` cannot read `loop.steer_inbox`.
+5. **pause and resume**: `loop_start` refuses `changed_files` of `["../secret"]`, `["/etc/passwd"]` and 201 entries with a tool error before any call, and `serve` answers the same bodies `422` itself, with no run made; `loop_start(graph="high-risk-security-audit-loop.json", dry_run=True, changed_files=["hosts/x.yaml"])` answers `202`, and the run is `PAUSED_ASK` at `signoff` with an `ask` event and no `answer`; `loop_resume` before an answer is refused `conflict`; `loop_steer(run_id, "proceed with audit")`, `loop_approve(run_id, "YES")` and `loop_resume(run_id)` succeed; the run reaches `DELIVERED` with an `answer` event; `facts_reader` cannot read `loop.steer_inbox`.
 6. **facts**: `loop-engine emit-facts` for both runs, each loaded twice through `psql -v ON_ERROR_STOP=1` as `facts_loader`, gives exactly as many `measured_live` facts as the emitted SQL inserts, 12 (six predicates per run), on 2 entities, so the second load added nothing; `graph_query(subject="loop_run:<id>", min_trust="measured_live")` returns the run's `status` `DELIVERED`, `final_node` and `steps_count`, each with evidence whose `content_sha256` is the run's `receipt_sha256`; `valid_at` at the fact's `valid_from` finds it and `recorded_at` a day earlier does not; `graph_stats` counts them.
 7. **mcp over http**: over hub-mcp's own streamable HTTP, `initialize`, `tools/list` (exactly hub-mcp's 14 tools, none twice), `loop_graphs` (five), `loop_run_detail` (`DELIVERED`) and `graph_stats` (the same count).
 8. **teardown**: `serve` and hub-mcp's HTTP server are stopped and their ports closed; the database and roles are dropped, and a cluster the script made is stopped and removed.
@@ -92,6 +92,7 @@ Removing this slice: delete `scripts/e2e_loop_mcp_facts.py`, CI's `e2e` job, ste
 ## Decision log
 
 - 2026-12-03: the brief's `pr-build-review-loop.json` does not exist; the dry run uses `pr-review-loop.json`, the starter PR graph.
-- 2026-12-03: the paused run is made by `loop-engine run --changed-file`, because `serve`'s dry runs carry no changed files and so never reach the audit graph's sign-off; changing `serve` to take changed files would be a feature, not a proof.
+- 2026-12-03: the paused run was first made by `loop-engine run --changed-file`, because `serve`'s dry runs carried no changed files and so never reached the audit graph's sign-off; changing `serve` to take changed files was a feature, not a proof.
+- 2026-12-03: that feature landed as `changed_files` on `POST /runs` and `loop_start` (specs 0023 and 0024), so the paused run is now started by `loop_start` too and the proof starts no run from the command line.
 - 2026-12-03: hub-mcp's tools are called in process for the lifecycle, where the caller's groups can be set, and again over its real streamable HTTP for the reads, so both the tool code and the MCP transport are covered without an identity provider.
 - 2026-12-03: the script lives in `scripts/` with a name outside `test_*.py`, so it is never collected by a service's or the `docs` job's test run, and needs both interpreters only in its own CI job.

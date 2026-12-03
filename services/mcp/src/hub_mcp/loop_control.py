@@ -51,6 +51,10 @@ INPUT_KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 INPUTS_MAX = 32
 INPUT_MAX = 4000
 MESSAGE_MAX = 2000
+# loop-engine's own rule for POST /runs' changed_files (spec 0023), restated here, not imported (AGENTS.md rule 9).
+CHANGED_MAX = 200
+CHANGED_PATH_MAX = 256
+CHANGED_PATH = re.compile(r"[\x20-\x5b\x5d-\x7e]{1,%d}" % CHANGED_PATH_MAX)  # printable ASCII but the backslash
 ANSWERS = ("YES", "NO")
 _TOKEN = re.compile(r"[\x21-\x7e]+")  # visible ASCII: nothing that could end or fold a header
 
@@ -266,7 +270,18 @@ def _check_run_id(run_id: object) -> None:
         raise ValueError("run_id is 1 to 128 letters, digits, '.', '_' or '-', starting with a letter or digit")
 
 
-def _check_start(graph: object, run_id: object, inputs: object, dry_run: object) -> None:
+def _check_changed_files(changed_files: object) -> None:
+    if not isinstance(changed_files, list) or len(changed_files) > CHANGED_MAX:
+        raise ValueError(f"changed_files is a list of at most {CHANGED_MAX} paths")
+    for path in changed_files:
+        if (not isinstance(path, str) or not CHANGED_PATH.fullmatch(path) or path.startswith("/")
+                or ".." in path.split("/")):
+            raise ValueError(f"a changed file is a relative path of 1 to {CHANGED_PATH_MAX} printable ASCII "
+                             "characters: no leading '/', no backslash and no '..' segment")
+
+
+def _check_start(graph: object, run_id: object, inputs: object, dry_run: object,
+                 changed_files: object = None) -> None:
     if not isinstance(graph, str) or not GRAPH_FILE.fullmatch(graph) or ".." in graph:
         raise ValueError("graph is a file name ending .json: letters, digits, '.', '_' or '-', no '/' or '..'")
     if run_id is not None:
@@ -281,10 +296,15 @@ def _check_start(graph: object, run_id: object, inputs: object, dry_run: object)
                 raise ValueError(f"an input's value is a string of at most {INPUT_MAX} characters with no NUL")
     if not isinstance(dry_run, bool):
         raise ValueError("dry_run is true or false")
+    if changed_files is not None:
+        _check_changed_files(changed_files)
+        if changed_files and not dry_run:
+            raise ValueError("changed_files is for a dry run; a live run reads its own change")
 
 
-def start(graph: str, run_id: str | None = None, inputs: dict[str, str] | None = None, dry_run: bool = True) -> dict:
-    """POST /runs: start a run of a graph file in loop-engine's --graphs-dir."""
+def start(graph: str, run_id: str | None = None, inputs: dict[str, str] | None = None, dry_run: bool = True,
+          changed_files: list[str] | None = None) -> dict:
+    """POST /runs: start a run of a graph file in loop-engine's --graphs-dir; a dry run may name its changed paths."""
 
     def body() -> tuple[str, dict]:
         out: dict = {"graph": graph, "dry_run": dry_run}
@@ -292,9 +312,11 @@ def start(graph: str, run_id: str | None = None, inputs: dict[str, str] | None =
             out["run_id"] = run_id
         if inputs:
             out["inputs"] = dict(inputs)
+        if changed_files is not None:
+            out["changed_files"] = list(changed_files)
         return "/runs", out
 
-    return _control(lambda: _check_start(graph, run_id, inputs, dry_run), body)
+    return _control(lambda: _check_start(graph, run_id, inputs, dry_run, changed_files), body)
 
 
 def _run_path(run_id: str, action: str) -> str:

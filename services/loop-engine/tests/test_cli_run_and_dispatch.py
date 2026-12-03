@@ -725,3 +725,89 @@ def test_a_resumed_builder_trusts_no_base_but_an_ancestor(repo, builder, tmp_pat
     second.close(keep=True)
     with pytest.raises(BuilderError, match="names no base"):
         CliBuilder(repo, "main", "loop/base-2", argv, worktree_root=root, resume=True).open()
+
+
+# --- changed_files on POST /runs -----------------------------------------------------------------------------------------
+
+AUDIT = "high-risk-security-audit-loop.json"
+
+
+@pytest.fixture
+def audit_graphs(tmp_path):
+    folder = tmp_path / "audit-graphs"
+    folder.mkdir()
+    shutil.copy(SERVICE / "graphs" / AUDIT, folder / AUDIT)
+    return folder
+
+
+@pytest.mark.parametrize("paths", [[], ["hosts/x.yaml"], ["a b/c-d_e.f", ".github/workflows/ci.yml", "x..y/..z"],
+                                   ["p"] * 200, ["x" * 256]])
+def test_changed_paths_takes_safe_relative_paths(paths):
+    from loop_engine.dispatch import changed_paths
+
+    assert changed_paths(paths) == tuple(paths)
+
+
+@pytest.mark.parametrize("value", [
+    "hosts/x.yaml", {"hosts/x.yaml": 1}, None, 7, [7], [None], [["hosts/x.yaml"]], ["p"] * 201,
+    ["/etc/passwd"], ["../secret"], ["a/../../secret"], ["a/.."], [".."], ["a\\b"], ["..\\secret"], [""],
+    ["x" * 257], ["a\x00b"], ["a\nb"], ["a\tb"], ["\x7f"], ["é.txt"], ["hosts/x.yaml", "/abs"],
+])
+def test_changed_paths_refuses_anything_else_with_422(value):
+    from loop_engine.dispatch import DispatchRefused, changed_paths
+
+    with pytest.raises(DispatchRefused) as refused:
+        changed_paths(value)
+    assert refused.value.status == 422
+
+
+def test_post_runs_changed_files_drive_the_audit_risk_diamond_and_bad_ones_are_422(served, audit_graphs, tmp_path):
+    """POST /runs with changed_files ["hosts/x.yaml"] pauses the high-risk audit at its signoff ask, as
+    `loop-engine run --dry-run --changed-file hosts/x.yaml` does; without it the risk diamond answers NO and the run
+    delivers with no ask. A bad changed_files is 422 with no run row and no thread."""
+    db = str(tmp_path / "runs.sqlite")
+    CheckpointStore(db).close()
+    factory = lambda: CheckpointStore(db)  # noqa: E731
+    dispatcher = Dispatcher(factory, audit_graphs, 2, quiet=True)
+    c = served(factory, dispatcher)
+
+    for value in (["/etc/passwd"], ["../secret"], ["a/../../b"], ["a\\b"], ["a\x00b"], [""], ["x" * 257],
+                  "hosts/x.yaml", {"p": "hosts/x.yaml"}, [7], ["p"] * 201):
+        status, body = c.post("/runs", {"graph": AUDIT, "run_id": "bad-1", "changed_files": value})
+        assert status == 422 and set(body) == {"error"}, value
+        assert "secret" not in body["error"] and "passwd" not in body["error"]
+    status, body = c.post("/runs", {"graph": AUDIT, "dry_run": False, "changed_files": ["hosts/x.yaml"]})
+    assert (status, body) == (422, {"error": "changed_files is for a dry run; a live run reads its own change"})
+    assert c.post("/runs", {"graph": "nope.json", "changed_files": ["../x"]})[0] == 422  # before the graph is read
+    assert runs_count(factory) == 0 and dispatcher.active() == set()
+
+    assert c.post("/runs", {"graph": AUDIT, "run_id": "hi-1", "changed_files": ["hosts/x.yaml"]}) == (
+        202, {"run_id": "hi-1", "graph_id": "high-risk-security-audit-loop/v1", "status": "RUNNING"})
+    paused = c.wait("hi-1", ("PAUSED_ASK", "DELIVERED", "ABORTED", "FAILED"))
+    assert paused["run"]["status"] == "PAUSED_ASK" and paused["pending_ask"]["node_id"] == "signoff"
+
+    assert c.post("/runs", {"graph": AUDIT, "run_id": "lo-1", "changed_files": ["docs/readme.md"]})[0] == 202
+    assert c.post("/runs", {"graph": AUDIT, "run_id": "lo-2"})[0] == 202  # omitted: an empty change, as before
+    for run_id in ("lo-1", "lo-2"):
+        low = c.wait(run_id, ("PAUSED_ASK", "DELIVERED", "ABORTED", "FAILED"))
+        assert low["run"]["status"] == "DELIVERED" and "signoff" not in [s["node_id"] for s in low["steps"]]
+    dispatcher.join(30)
+
+
+def test_post_runs_changed_files_pause_resume_and_deliver_over_postgres(served, audit_graphs, pg_db):
+    """Over PostgreSQL: changed_files pause the audit at signoff; resume is 409 until answered, then delivers."""
+    factory = lambda: PgCheckpointStore(pg_db)  # noqa: E731
+    dispatcher = Dispatcher(factory, audit_graphs, 2, quiet=True)
+    c = served(factory, dispatcher)
+    assert c.post("/runs", {"graph": AUDIT, "run_id": "pg-hi-1", "changed_files": ["/etc/passwd"]})[0] == 422
+    assert runs_count(factory) == 0
+    assert c.post("/runs", {"graph": AUDIT, "run_id": "pg-hi-1", "changed_files": ["hosts/x.yaml"]})[0] == 202
+    paused = c.wait("pg-hi-1", ("PAUSED_ASK", "DELIVERED", "ABORTED", "FAILED"))
+    assert paused["run"]["status"] == "PAUSED_ASK" and paused["pending_ask"]["node_id"] == "signoff"
+    dispatcher.join(30)
+    assert c.post("/runs/pg-hi-1/resume", {})[0] == 409
+    assert c.post("/runs/pg-hi-1/answer", {"answer": "YES"})[0] == 202
+    assert c.post("/runs/pg-hi-1/resume", {})[0] == 202
+    detail = c.wait("pg-hi-1", ("DELIVERED", "ABORTED", "FAILED"))
+    assert detail["run"]["status"] == "DELIVERED" and receipt_ok(detail["receipt"])
+    dispatcher.join(30)

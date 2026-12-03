@@ -27,7 +27,7 @@ from conftest import SERVICE, starter
 from fakes import Fake, artifact
 
 from loop_engine import api
-from loop_engine.checkpoint import CheckpointStore, canonical_json
+from loop_engine.checkpoint import CheckpointStore, RunLockedError, canonical_json
 from loop_engine.cli import main
 from loop_engine.dispatch import Dispatcher
 from loop_engine.pg_checkpoint import PgCheckpointStore
@@ -638,6 +638,26 @@ def test_a_locked_run_is_409_on_start_and_resume_over_postgres(served, graphs, p
     assert c.post("/runs/held-1/resume", {})[0] == 202
     assert c.wait("held-1", ("ABORTED",))["receipt"]["final_node"] == "drop"
     dispatcher.join(30)
+
+
+def test_the_server_holds_the_runs_lock_from_its_202_until_the_run_stops(served, graphs, pg_db):
+    """No gap for another controller: once POST /runs answers 202, the run's advisory lock is already held by the
+    server's thread, and it goes only when the run stops."""
+    factory = lambda: PgCheckpointStore(pg_db)  # noqa: E731
+    gate = threading.Event()
+    dispatcher = Dispatcher(factory, graphs, 2, live=blocking_bindings(gate), quiet=True)
+    c = served(factory, dispatcher)
+    try:
+        assert c.post("/runs", {"graph": "pr-review-loop.json", "run_id": "gap-1", "dry_run": False})[0] == 202
+        with PgCheckpointStore(pg_db) as other:
+            with pytest.raises(RunLockedError):
+                other.lock_run("gap-1")
+    finally:
+        gate.set()
+    dispatcher.join(30)
+    assert c.wait("gap-1", ("DELIVERED",))["run"]["status"] == "DELIVERED"
+    with PgCheckpointStore(pg_db) as other:
+        other.lock_run("gap-1")  # free once the run stopped
 
 
 def test_serve_refuses_a_bad_graphs_dir_or_limit(tmp_path, capsys):

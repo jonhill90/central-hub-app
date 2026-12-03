@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from .checkpoint import FINAL_STATUSES, RUN_ID, CheckpointError, CheckpointStore, RunLockedError
+from .checkpoint import FINAL_STATUSES, RUN_ID, CheckpointError, CheckpointStore, RunLockedError, RunRecord
 from .providers import ArtifactSource, StaticArtifact, StubExecutor
 from .runner import Executors, graph_sha256, preflight, run_graph
 from .validator import load_file, validate_graph
@@ -36,6 +36,7 @@ MAX_INPUTS = 32
 MAX_INPUT = 4000
 MAX_CONCURRENT = 64
 START_KEYS = frozenset({"graph", "run_id", "inputs", "dry_run"})
+HANDOFF_TIMEOUT = 30.0
 
 Bindings = Callable[[], "tuple[Executors, ArtifactSource]"]
 
@@ -140,28 +141,18 @@ class Dispatcher:
         data = self.load(body["graph"])
         executors, artifacts = self._bindings(data, body.get("dry_run", True))
         run_id = run_id or f"run-{uuid.uuid4().hex[:16]}"
-        self._take_slot()
-        try:
-            with self._lock:
-                if run_id in self._active:
-                    raise DispatchRefused(409, "the run already exists")
-            with contextlib.closing(self.store_factory()) as store:
-                _lock(store, run_id)
-                try:
-                    if store.get_run(run_id) is not None:
-                        raise DispatchRefused(409, "the run already exists")
-                    try:
-                        store.create_run(run_id, data["graph"], graph_sha256(data), inputs)
-                    except CheckpointError:
-                        if store.get_run(run_id) is not None:
-                            raise DispatchRefused(409, "the run already exists") from None
-                        raise
-                finally:
-                    store.unlock_run(run_id)
-            self._launch(run_id, data, executors, artifacts, adopt=True)
-        except BaseException:
-            self._slots.release()
-            raise
+
+        def create(store: CheckpointStore) -> None:
+            if store.get_run(run_id) is not None:
+                raise DispatchRefused(409, "the run already exists")
+            try:
+                store.create_run(run_id, data["graph"], graph_sha256(data), inputs)
+            except CheckpointError:
+                if store.get_run(run_id) is not None:
+                    raise DispatchRefused(409, "the run already exists") from None
+                raise
+
+        self._launch(run_id, data, executors, artifacts, create, adopt=True)
         return {"run_id": run_id, "graph_id": data["graph"], "status": "RUNNING"}
 
     def resume(self, run_id: str, body: dict) -> dict:
@@ -169,71 +160,91 @@ class Dispatcher:
         if set(body) - {"dry_run"}:
             raise DispatchRefused(400, 'the body is {} or {"dry_run": true|false}')
         with contextlib.closing(self.store_factory()) as store:
-            run = store.get_run(run_id)
-            if run is None:
-                raise DispatchRefused(404, "no such run")
-            if run.status in FINAL_STATUSES or run.status == "RUNNING":
-                raise DispatchRefused(409, f"the run is {run.status}; only a PAUSED_ASK or FAILED run resumes")
-            if run.status == "PAUSED_ASK" and store.pending_ask(run_id) is not None:
-                raise DispatchRefused(409, "the run's question has no answer yet; answer it first")
+            run = _resumable(store, run_id)
         data = self.graph_for(run.graph_sha256)
         if data is None:
             raise DispatchRefused(409, "no graph in --graphs-dir is the one the run started from")
         executors, artifacts = self._bindings(data, body.get("dry_run", True))
-        self._take_slot()
-        try:
-            with self._lock:
-                if run_id in self._active:
-                    raise DispatchRefused(409, "the run is running on this server")
-            with contextlib.closing(self.store_factory()) as store:
-                _lock(store, run_id)
-                store.unlock_run(run_id)
-            self._launch(run_id, data, executors, artifacts, adopt=False)
-        except BaseException:
-            self._slots.release()
-            raise
+        self._launch(run_id, data, executors, artifacts, lambda store: _resumable(store, run_id), adopt=False)
         return {"run_id": run_id, "graph_id": run.graph_id, "status": "RUNNING"}
 
     # --- the threads -------------------------------------------------------------------------------------------------
 
-    def _take_slot(self) -> None:
+    def _launch(
+        self,
+        run_id: str,
+        data: dict,
+        executors: Executors,
+        artifacts: ArtifactSource,
+        prepare: Callable[[CheckpointStore], object],
+        adopt: bool,
+    ) -> None:
+        """Take a slot and the run id on this server, then start the thread and wait for its handoff: the thread
+        takes the run's lock and runs `prepare` (create the row, or check again that it resumes) while holding it,
+        and keeps the lock until the run stops. So the answer is 202 only once this server holds the run, and a
+        refusal found under the lock comes back here."""
         if not self._slots.acquire(blocking=False):
             raise DispatchRefused(
                 429, f"the server's limit of {self.max_concurrent} runs at once is reached; try again later"
             )
-
-    def _launch(self, run_id: str, data: dict, executors: Executors, artifacts: ArtifactSource, adopt: bool) -> None:
         with self._lock:
+            if run_id in self._active:
+                self._slots.release()
+                raise DispatchRefused(409, "the run is going on this server")
             self._active.add(run_id)
+        handoff = _Handoff()
         thread = threading.Thread(
             target=self._work,
-            args=(run_id, data, executors, artifacts, adopt),
+            args=(run_id, data, executors, artifacts, prepare, adopt, handoff),
             name=f"loop-engine-run-{run_id}",
             daemon=True,
         )
         try:
             thread.start()
         except BaseException:
-            with self._lock:
-                self._active.discard(run_id)
+            self._release(run_id)
             raise
         with self._lock:
             self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+        handoff.result(HANDOFF_TIMEOUT)
 
-    def _work(self, run_id: str, data: dict, executors: Executors, artifacts: ArtifactSource, adopt: bool) -> None:
+    def _work(
+        self,
+        run_id: str,
+        data: dict,
+        executors: Executors,
+        artifacts: ArtifactSource,
+        prepare: Callable[[CheckpointStore], object],
+        adopt: bool,
+        handoff: _Handoff,
+    ) -> None:
+        started = False
         try:
             with contextlib.closing(self.store_factory()) as store:
+                try:
+                    _lock(store, run_id)
+                    prepare(store)
+                except BaseException as exc:
+                    handoff.refuse(exc)
+                    return
+                started = True
+                handoff.accept()
+                # The lock is held already, so run_graph's lock_run holds it on; it lets it go when the run stops.
                 receipt = run_graph(data, store, executors, artifacts, run_id=run_id, resume=True, adopt=adopt)
             self._log(f"run {run_id} stopped {receipt.get('status')}")
-        except RunLockedError:
-            self._log(f"run {run_id} is held by another controller; this server left it")
         except Exception as exc:  # noqa: BLE001 - a fixed line, never the store's or driver's text
+            if not started:
+                handoff.refuse(exc)
+                return
             self._log(f"run {run_id} stopped on {exc.__class__.__name__}")
             self._mark_failed(run_id)
         finally:
-            with self._lock:
-                self._active.discard(run_id)
-            self._slots.release()
+            self._release(run_id)
+
+    def _release(self, run_id: str) -> None:
+        with self._lock:
+            self._active.discard(run_id)
+        self._slots.release()
 
     def _mark_failed(self, run_id: str) -> None:
         """A run whose thread died on an error (a lost store, say) is FAILED, so it can be resumed."""
@@ -260,6 +271,38 @@ class Dispatcher:
             threads = list(self._threads)
         for thread in threads:
             thread.join(timeout)
+
+
+class _Handoff:
+    """The worker thread's word to the request: it holds the run (accept), or the refusal it met (refuse)."""
+
+    def __init__(self) -> None:
+        self._done = threading.Event()
+        self._error: BaseException | None = None
+
+    def accept(self) -> None:
+        self._done.set()
+
+    def refuse(self, exc: BaseException) -> None:
+        self._error = exc
+        self._done.set()
+
+    def result(self, timeout: float) -> None:
+        if not self._done.wait(timeout):
+            raise DispatchRefused(503, "the run's thread did not take the run in time; see GET /runs/<run id>")
+        if self._error is not None:
+            raise self._error
+
+
+def _resumable(store: CheckpointStore, run_id: str) -> RunRecord:
+    run = store.get_run(run_id)
+    if run is None:
+        raise DispatchRefused(404, "no such run")
+    if run.status in FINAL_STATUSES or run.status == "RUNNING":
+        raise DispatchRefused(409, f"the run is {run.status}; only a PAUSED_ASK or FAILED run resumes")
+    if run.status == "PAUSED_ASK" and store.pending_ask(run_id) is not None:
+        raise DispatchRefused(409, "the run's question has no answer yet; answer it first")
+    return run
 
 
 def _lock(store: CheckpointStore, run_id: str) -> None:

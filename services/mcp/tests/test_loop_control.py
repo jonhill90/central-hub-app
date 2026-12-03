@@ -215,6 +215,7 @@ def test_the_server_registers_the_control_tools_and_loop_graphs(env):
     schema = tools["loop_start"].input_schema if hasattr(tools["loop_start"], "input_schema") \
         else tools["loop_start"].inputSchema
     assert schema["properties"]["dry_run"]["default"] is True and schema["required"] == ["graph"]
+    assert schema["properties"]["changed_files"]["default"] is None
 
 
 # ---------- the proxy, end to end over loopback ----------
@@ -246,6 +247,21 @@ def test_dry_run_defaults_to_true_and_false_is_sent_as_given(engine):
     loop_control.start("hello.json", "run-live", dry_run=False)
     assert engine.requests[0]["body"] == {"graph": "hello.json", "dry_run": True}
     assert engine.requests[1]["body"]["dry_run"] is False
+
+
+def test_changed_files_are_forwarded_as_given_and_omitted_when_none(engine):
+    """A dry run's changed paths go into POST /runs' body as a list; None (the default) sends no key, so a caller
+    that names none gets the body it always did."""
+    paths = ["hosts/x.yaml", ".github/workflows/ci.yml", "a b/c-d_e.f", "x..y"]
+    assert loop_control.start("hello.json", "run-cf", changed_files=paths)["status"] == 202
+    assert loop_control.start("hello.json", "run-cf-2", changed_files=[])["status"] == 202
+    assert loop_control.start("hello.json", "run-cf-3", changed_files=["p"] * 200)["status"] == 202  # inclusive
+    assert loop_control.start("hello.json", "run-cf-4", changed_files=["x" * 256])["status"] == 202
+    assert loop_control.start("hello.json")["status"] == 202
+    bodies = [r["body"] for r in engine.requests]
+    assert bodies[0] == {"graph": "hello.json", "dry_run": True, "run_id": "run-cf", "changed_files": paths}
+    assert bodies[1]["changed_files"] == [] and len(bodies[2]["changed_files"]) == 200
+    assert bodies[4] == {"graph": "hello.json", "dry_run": True}
 
 
 @pytest.mark.parametrize("call,status,reason", [
@@ -381,6 +397,25 @@ def test_a_non_json_oversized_or_malformed_answer_is_bad_response(env, token_fil
     lambda: loop_control.start("hello.json", inputs=["k"]),
     lambda: loop_control.start("hello.json", dry_run="false"),
     lambda: loop_control.start("hello.json", dry_run=0),
+    lambda: loop_control.start("hello.json", changed_files="hosts/x.yaml"),
+    lambda: loop_control.start("hello.json", changed_files={"hosts/x.yaml": 1}),
+    lambda: loop_control.start("hello.json", changed_files=("hosts/x.yaml",)),
+    lambda: loop_control.start("hello.json", changed_files=[7]),
+    lambda: loop_control.start("hello.json", changed_files=[None]),
+    lambda: loop_control.start("hello.json", changed_files=["p"] * 201),
+    lambda: loop_control.start("hello.json", changed_files=["/etc/passwd"]),
+    lambda: loop_control.start("hello.json", changed_files=["../secret"]),
+    lambda: loop_control.start("hello.json", changed_files=["a/../../secret"]),
+    lambda: loop_control.start("hello.json", changed_files=["a/.."]),
+    lambda: loop_control.start("hello.json", changed_files=["a\\b"]),
+    lambda: loop_control.start("hello.json", changed_files=[""]),
+    lambda: loop_control.start("hello.json", changed_files=["x" * 257]),
+    lambda: loop_control.start("hello.json", changed_files=["a\x00b"]),
+    lambda: loop_control.start("hello.json", changed_files=["a\nb"]),
+    lambda: loop_control.start("hello.json", changed_files=["\x7f"]),
+    lambda: loop_control.start("hello.json", changed_files=["é.txt"]),
+    lambda: loop_control.start("hello.json", changed_files=["ok.txt", "/abs"]),
+    lambda: loop_control.start("hello.json", dry_run=False, changed_files=["hosts/x.yaml"]),
     lambda: loop_control.steer("run-1", ""),
     lambda: loop_control.steer("run-1", "   "),
     lambda: loop_control.steer("run-1", "x" * 2001),
@@ -598,11 +633,23 @@ def test_an_admin_runs_all_four_control_tools_over_oidc(oidc_app, engine):
 def test_an_admin_with_a_bad_argument_gets_a_tool_error_and_no_call(oidc_app, engine):
     results = asyncio.run(asyncio.wait_for(_session_calls(
         oidc_app, _token(groups=["lab-admins"]),
-        [("loop_start", {"graph": "../evil.json"}), ("loop_approve", {"run_id": "run-1", "answer": "maybe"})]),
+        [("loop_start", {"graph": "../evil.json"}), ("loop_approve", {"run_id": "run-1", "answer": "maybe"}),
+         ("loop_start", {"graph": "hello.json", "changed_files": ["../secret"]}),
+         ("loop_start", {"graph": "hello.json", "changed_files": ["/etc/passwd"]}),
+         ("loop_start", {"graph": "hello.json", "changed_files": "hosts/x.yaml"})]),
         timeout=60))
-    assert all(is_error for is_error, _ in results)
+    assert len(results) == 5 and all(is_error for is_error, _ in results)
     assert not any(LOOP_TOKEN in a["error"] or engine.url in a["error"] for _, a in results)
     assert engine.requests == []
+
+
+def test_an_admin_forwards_changed_files_over_oidc(oidc_app, engine):
+    results = asyncio.run(asyncio.wait_for(_session_calls(
+        oidc_app, _token(groups=["lab-admins"]),
+        [("loop_start", {"graph": "hello.json", "run_id": "run-cf", "changed_files": ["hosts/x.yaml"]})]), timeout=60))
+    assert results[0][0] is False and results[0][1]["status"] == 202
+    assert [r["body"] for r in engine.requests] == [
+        {"graph": "hello.json", "dry_run": True, "run_id": "run-cf", "changed_files": ["hosts/x.yaml"]}]
 
 
 def test_the_unauthenticated_loopback_app_runs_control_tools_once_configured(engine):

@@ -6,7 +6,8 @@
     GET  /runs/<run id>           one run: status, steps, events, frontier, pending ask and receipt
     POST /runs/<run id>/steer     {"message": "..."}: a note for the run's next worker (enqueue_steer)
     POST /runs/<run id>/answer    {"answer": "YES" | "NO"}: the person's answer to a PAUSED_ASK run (answer_ask)
-    POST /runs                    {"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?}: start a run (spec 0023)
+    POST /runs                    {"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?, "changed_files"?}:
+                                  start a run (spec 0023); changed_files, a dry run's paths, is checked in dispatch.py
     POST /runs/<run id>/resume    {} or {"dry_run": ...}: run an answered PAUSED_ASK or a FAILED run again (spec 0023)
 
 Without a `dispatcher` (`serve` without `--graphs-dir`) it runs no step and resumes nothing, and the last two are

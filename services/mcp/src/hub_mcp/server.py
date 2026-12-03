@@ -138,15 +138,23 @@ def loop_graphs() -> dict:
 # needs a caller in HUB_MCP_ADMIN_GROUPS; loop_control.py makes the one call to loop-engine serve.
 
 @mcp.tool()
-def loop_start(graph: str, run_id: str | None = None, inputs: dict[str, str] | None = None, dry_run: bool = True) -> dict:
+def loop_start(
+    graph: str,
+    run_id: str | None = None,
+    inputs: dict[str, str] | None = None,
+    dry_run: bool = True,
+    changed_files: list[str] | None = None,
+) -> dict:
     """Start a loop-engine run (POST /runs) of graph, a file name ending .json in loop-engine's --graphs-dir.
 
     run_id: optional, 1 to 128 letters, digits, '.', '_' or '-'. inputs: up to 32 snake_case names to strings.
-    dry_run: true by default (stub executors, no model). Admin only, and off unless HUB_MCP_LOOP_API_URL is set:
+    dry_run: true by default (stub executors, no model). changed_files: optional, a dry run's changed paths (up to
+    200 relative paths of 1 to 256 printable ASCII characters; no leading '/', backslash or '..' segment), which its
+    risk diamond reads, so ["hosts/x.yaml"] makes the high-risk audit ask for sign-off. Admin only, and off unless HUB_MCP_LOOP_API_URL is set:
     available false with reason loop_control_not_configured or forbidden_admin_required, and no call. Otherwise ok
     true with loop-engine's result, or ok false with its HTTP status and a reason (conflict, invalid_graph, ...).
     """
-    return loop_control.start(graph, run_id, inputs, dry_run)
+    return loop_control.start(graph, run_id, inputs, dry_run, changed_files)
 
 
 @mcp.tool()

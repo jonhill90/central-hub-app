@@ -9,9 +9,12 @@ executor before a run row is written or a thread started; then the run row is cr
 request for the same run id is `409`, and a background thread runs the graph with its own store, checkpointing every
 step as `loop-engine run` does. At most `max_concurrent` runs go at once; one more is `429`.
 
-Dry runs only by default: stub executors and an empty change, so no model is called and no token spent. A caller of
-the library may pass `live`, a function giving the executors and diff source of a live run; without it a request for
-one is `403`. A resume finds the run's graph in `graphs_dir` by its sha256, so a graph that changed since the run
+Dry runs only by default: stub executors and an empty change, so no model is called and no token spent. A dry run may
+name its change's paths in `changed_files` (as `loop-engine run --dry-run --changed-file`), so a risk diamond sees
+them: at most MAX_CHANGED relative paths, each 1 to MAX_PATH printable ASCII characters with no leading '/', no
+backslash and no '..' segment; anything else, or changed files for a live run, is `422` before a graph is read. A
+resume runs with an empty change, as before. A caller of the library may pass `live`, a function giving the
+executors and diff source of a live run; without it a request for one is `403`. A resume finds the run's graph in `graphs_dir` by its sha256, so a graph that changed since the run
 started is not used for it.
 
 `catalog()` is what `GET /graphs` answers (spec 0026): each plain `*.json` file in the folder (no link that leads
@@ -42,7 +45,10 @@ MAX_INPUT = 4000
 MAX_CONCURRENT = 64
 MAX_LISTED = 200
 MAX_GRAPH_BYTES = 1024 * 1024
-START_KEYS = frozenset({"graph", "run_id", "inputs", "dry_run"})
+MAX_CHANGED = 200
+MAX_PATH = 256
+CHANGED_PATH = re.compile(r"[\x20-\x5b\x5d-\x7e]{1,%d}" % MAX_PATH)  # printable ASCII but the backslash
+START_KEYS = frozenset({"graph", "run_id", "inputs", "dry_run", "changed_files"})
 HANDOFF_TIMEOUT = 30.0
 
 Bindings = Callable[[], "tuple[Executors, ArtifactSource]"]
@@ -56,9 +62,9 @@ class DispatchRefused(Exception):
         self.status, self.message, self.extra = status, message, extra or {}
 
 
-def dry_bindings() -> tuple[Executors, ArtifactSource]:
+def dry_bindings(changed_files: tuple[str, ...] = ()) -> tuple[Executors, ArtifactSource]:
     stub = StubExecutor()
-    return Executors(stub, stub, stub), StaticArtifact(())
+    return Executors(stub, stub, stub), StaticArtifact(changed_files)
 
 
 class Dispatcher:
@@ -131,12 +137,14 @@ class Dispatcher:
         """GET /graphs: the first MAX_LISTED graph files, each validated and summed up; never a path or file text."""
         return [_entry(path) for path in self.graph_files()[:MAX_LISTED]]
 
-    def _bindings(self, data: dict, dry_run: Any) -> tuple[Executors, ArtifactSource]:
+    def _bindings(
+        self, data: dict, dry_run: Any, changed_files: tuple[str, ...] = ()
+    ) -> tuple[Executors, ArtifactSource]:
         if not isinstance(dry_run, bool):
             raise DispatchRefused(400, "dry_run is true or false")
         if not dry_run and self.live is None:
             raise DispatchRefused(403, "this server starts dry runs only; nothing was started")
-        executors, artifacts = dry_bindings() if dry_run else self.live()  # type: ignore[misc]
+        executors, artifacts = dry_bindings(changed_files) if dry_run else self.live()  # type: ignore[misc]
         errors = preflight(data, executors)
         if errors:
             raise DispatchRefused(
@@ -150,13 +158,18 @@ class Dispatcher:
         """POST /runs: validate everything, take a slot, create the run row, and run it on a thread."""
         unknown = set(body) - START_KEYS
         if unknown or "graph" not in body:
-            raise DispatchRefused(400, 'the body is {"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?}')
+            raise DispatchRefused(
+                400, 'the body is {"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?, "changed_files"?}'
+            )
         run_id = body.get("run_id")
         if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
             raise DispatchRefused(400, "a run id is 1 to 128 letters, digits, '.', '_' or '-'")
         inputs = _inputs(body.get("inputs", {}))
+        changed_files = changed_paths(body.get("changed_files", []))
+        if changed_files and body.get("dry_run", True) is False:
+            raise DispatchRefused(422, "changed_files is for a dry run; a live run reads its own change")
         data = self.load(body["graph"])
-        executors, artifacts = self._bindings(data, body.get("dry_run", True))
+        executors, artifacts = self._bindings(data, body.get("dry_run", True), changed_files)
         run_id = run_id or f"run-{uuid.uuid4().hex[:16]}"
 
         def create(store: CheckpointStore) -> None:
@@ -379,3 +392,22 @@ def _inputs(value: Any) -> dict:
         if not isinstance(item, str) or len(item) > MAX_INPUT or "\x00" in item:
             raise DispatchRefused(400, f"an input's value is a string of at most {MAX_INPUT} characters with no NUL")
     return dict(value)
+
+
+def changed_paths(value: Any) -> tuple[str, ...]:
+    """POST /runs' changed_files: a JSON list of at most MAX_CHANGED safe relative paths, or 422."""
+    if not isinstance(value, list) or len(value) > MAX_CHANGED:
+        raise DispatchRefused(422, f"changed_files is a JSON list of at most {MAX_CHANGED} paths")
+    for path in value:
+        if (
+            not isinstance(path, str)
+            or not CHANGED_PATH.fullmatch(path)
+            or path.startswith("/")
+            or ".." in path.split("/")
+        ):
+            raise DispatchRefused(
+                422,
+                f"a changed file is a relative path of 1 to {MAX_PATH} printable ASCII characters: "
+                "no leading '/', no backslash and no '..' segment",
+            )
+    return tuple(value)

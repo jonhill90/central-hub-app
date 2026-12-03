@@ -5,10 +5,11 @@ between them.
     PYTHONPATH=services/mcp/src <hub-mcp's python> scripts/e2e_loop_mcp_facts.py --loop-engine-python <its python>
 
 It runs from the repository root under hub-mcp's interpreter, so it imports hub_mcp and psycopg, and never
-loop_engine: loop-engine runs only as processes (`migrate`, `run`, `serve`, `emit-facts`) under its own interpreter,
-from its own folder (AGENTS.md rule 9). The server is the superuser key=value DSN in E2E_PG_DSN (a throwaway server
-only: the proof makes and drops a database and the roles e2e_loop_engine, facts_loader and facts_reader), or else a
-cluster of its own made with PostgreSQL 16's initdb and pg_ctl under /tmp, on a Unix socket only, removed afterwards.
+loop_engine: loop-engine runs only as processes (`migrate`, `serve`, `emit-facts`) under its own interpreter, from
+its own folder (AGENTS.md rule 9), and every run is started and driven over HTTP, by hub-mcp's tools calling serve.
+The server is the superuser key=value DSN in E2E_PG_DSN (a throwaway server only: the proof makes and drops a
+database and the roles e2e_loop_engine, facts_loader and facts_reader), or else a cluster of its own made with
+PostgreSQL 16's initdb and pg_ctl under /tmp, on a Unix socket only, removed afterwards.
 
 In that database it applies facts-db's three tables with facts_loader's and facts_reader's grants, and loop-engine's
 schema with `migrate`, run twice. Every role signs in with a random password from a libpq password file, so no DSN
@@ -53,6 +54,7 @@ ROLES = ("e2e_loop_engine", "facts_loader", "facts_reader")
 PR_GRAPH = "pr-review-loop.json"
 AUDIT_GRAPH = "high-risk-security-audit-loop.json"
 HIGH_RISK_FILE = "hosts/x.yaml"  # touches.hosts: the audit graph's risk diamond answers YES
+BAD_CHANGED = (["../secret"], ["/etc/passwd"], ["p"] * 201)  # traversal, absolute, one over the limit
 FACTS_PER_RUN = 6  # spec 0021's six predicates; both runs here review a change, so each has reviewed_diff_sha256
 WAIT = 60
 PG_BIN_DIRS = ("/usr/lib/postgresql/16/bin", "/opt/homebrew/opt/postgresql@16/bin", "/usr/local/opt/postgresql@16/bin")
@@ -260,6 +262,19 @@ def http_status(url: str, token: str | None) -> int:
         return 0  # nothing listening yet
 
 
+def post_status(url: str, token: str, body: dict) -> int:
+    """POST body as JSON to serve itself with the token; its HTTP status."""
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=10) as resp:
+            return resp.status
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return exc.code
+
+
 def port_open(url: str) -> bool:
     host, port = url.removeprefix("http://").split(":")
     with contextlib.suppress(OSError), socket.create_connection((host, int(port)), timeout=2):
@@ -410,11 +425,26 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         expect(le.run("migrate", "--pg-dsn-env", "LOOP_ENGINE_PG_DSN") == first, "migrate's third run differs")
         expect(server.loop_run_detail(pr_run).get("run", {}).get("status") == "DELIVERED", "migrate lost the run")
 
-        # 5. Pause, steer, approve, resume: the high-risk audit, paused at its sign-off ask by `loop-engine run`
-        # (serve's dry runs have no changed files), then driven through hub-mcp and serve.
+        # 5. Start, pause, steer, approve, resume, all over HTTP: the high-risk audit, started by loop_start with a dry
+        # run's changed_files (POST /runs), paused at its sign-off ask, then driven through hub-mcp and serve.
         audit_run = f"e2e-audit-{secrets.token_hex(4)}"
-        le.run("run", "--dry-run", str(GRAPHS / AUDIT_GRAPH), "--pg-dsn-env", "LOOP_ENGINE_PG_DSN",
-               "--run-id", audit_run, "--changed-file", HIGH_RISK_FILE, want=3)
+        with caller(ADMINS):
+            for paths in BAD_CHANGED:  # hub-mcp refuses them before any call...
+                try:
+                    server.loop_start(AUDIT_GRAPH, run_id=audit_run, dry_run=True, changed_files=paths)
+                except ValueError:
+                    continue
+                raise Failed(f"loop_start took changed_files {paths[:2]}")
+        for paths in BAD_CHANGED:  # ...and serve refuses them itself: 422, with no run
+            expect(post_status(url + "/runs", le.token, {"graph": AUDIT_GRAPH, "run_id": audit_run,
+                                                         "changed_files": paths}) == 422,
+                   f"POST /runs with changed_files {paths[:2]} is not 422")
+        expect(server.loop_run_detail(audit_run).get("reason") == "run_not_found",
+               "a refused changed_files still made a run")
+        with caller(ADMINS):
+            audit_start = started(server.loop_start(AUDIT_GRAPH, run_id=audit_run, dry_run=True,
+                                                    changed_files=[HIGH_RISK_FILE]), "loop_start with changed_files")
+        expect(audit_start.get("run_id") == audit_run, "loop_start answered another run id")
         paused = wait_status(audit_run, "PAUSED_ASK")
         expect(paused["run"]["final_node"] == "signoff" or any(
             e.get("kind") == "ask" and e.get("node_id") == "signoff" for e in paused["events"]),
@@ -441,8 +471,10 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
             except psycopg.errors.InsufficientPrivilege:
                 pass
         n += 1
-        ok(str(n), "pause and resume", f"{AUDIT_GRAPH} {audit_run} PAUSED_ASK at signoff; resume refused before an "
-           "answer (conflict); loop_steer, loop_approve YES, loop_resume; DELIVERED; the reader cannot read steers")
+        ok(str(n), "pause and resume", "bad changed_files refused by hub-mcp before a call and by serve (422); "
+           f"loop_start {AUDIT_GRAPH} {audit_run} with changed_files [{HIGH_RISK_FILE}] PAUSED_ASK at signoff; "
+           "resume refused before an answer (conflict); loop_steer, loop_approve YES, loop_resume; DELIVERED; "
+           "the reader cannot read steers")
 
         # 6. emit-facts into facts-db as facts_loader, twice, then read back through graph_query and graph_stats.
         before = server.graph_stats()

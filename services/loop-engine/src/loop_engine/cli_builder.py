@@ -18,7 +18,7 @@ PASS must name.
 Fail closed: a non-zero exit, a signal, a timeout (the builder's whole process group is killed), a missing command
 or an empty diff is a worker that did not finish (status crash, timeout or malformed), so the run stops FAILED and a
 resume tries it again. Output is cut to its last 4,000 characters and redacted: V08's patterns and the value of
-every variable passed through.
+every variable passed through by name (4 characters or longer, as `providers.redact` takes them).
 
 `deliver(receipt)` commits only for a DELIVERED receipt whose own sha256 checks out and whose
 `reviewed_diff_sha256` is the sha256 of the worktree's diff now; it never pushes. A `publish` callable, when given,
@@ -118,7 +118,9 @@ class CliBuilder:
         source = os.environ if environ is None else environ
         passed = {k: source[k] for k in (*BASE_ENV, *env_allow) if k in source}
         self._env = passed
-        # Values the builder may print back: every variable passed through on request, and any given secret.
+        # Values the builder may print back: every variable passed through on request, and any given secret. As in
+        # providers.redact, a value under 4 characters is not one: no credential is that short, and removing every
+        # '1' or 'on' from the output would garble it. Such a value is passed, but never redacted.
         self._secrets = tuple(v for v in (*(source.get(k, "") for k in env_allow), *secrets) if v and len(v) >= 4)
         self.base: str | None = None
         self.worktree: str | None = None

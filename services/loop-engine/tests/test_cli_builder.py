@@ -349,3 +349,17 @@ def test_a_builder_refuses_other_node_kinds(repo, script, tmp_path):
     with CliBuilder(repo, "main", "loop/kind", command(script, "greet", tmp_path / "log")) as b:
         result = b.execute(NodeRequest(run_id="r", node_id="j", kind="judge", round_num=1))
     assert (result.status, result.verdict) == ("crash", "BLOCKED")
+
+
+def test_a_short_allowlisted_value_is_passed_but_not_redacted(repo, script, tmp_path):
+    """As providers.redact takes them, values under 4 characters are not secrets: redacting every '1' would garble
+    the output. Every longer allowlisted value is redacted."""
+    environ = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "ALLOWED_TOKEN": "abcd", "CI": "1"}
+    with CliBuilder(
+        repo, "main", "loop/short", command(script, "env", tmp_path / "log"), environ=environ,
+        env_allow=["ALLOWED_TOKEN", "CI"],
+    ) as b:
+        assert b.redaction_values() == ("abcd",)
+        result = b.execute(NodeRequest(run_id="r", node_id="build", kind="worker", round_num=1))
+    seen = json.loads(result.output["stdout_tail"].splitlines()[0])
+    assert (seen["CI"], seen["ALLOWED_TOKEN"]) == ("1", "[redacted]")

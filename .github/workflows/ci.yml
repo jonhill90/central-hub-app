@@ -285,7 +285,7 @@ jobs:
             le validate --validate-only graphs/*.json
             for f in graphs/*.json; do
               le run --dry-run "$f"
-              # Exit 3 is PAUSED_ASK: a high-risk change may stop at a person's sign-off by design (spec 0026).
+              # Exit 3 is PAUSED_ASK: a high-risk change may stop at the sign-off ask by design (spec 0026).
               le run --dry-run "$f" --changed-file hosts/x.yaml || [ $? -eq 3 ]
             done
           ' "$RUNNER_TEMP/bare/bin/python"

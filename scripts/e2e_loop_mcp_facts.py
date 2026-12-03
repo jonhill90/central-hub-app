@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""The cross-service proof (spec 0027): hub-mcp, `loop-engine serve`, PostgreSQL 16 and the fact graph, with no mock
+between them.
+
+    PYTHONPATH=services/mcp/src <hub-mcp's python> scripts/e2e_loop_mcp_facts.py --loop-engine-python <its python>
+
+It runs from the repository root under hub-mcp's interpreter, so it imports hub_mcp and psycopg, and never
+loop_engine: loop-engine runs only as processes (`migrate`, `run`, `serve`, `emit-facts`) under its own interpreter,
+from its own folder (AGENTS.md rule 9). The server is the superuser key=value DSN in E2E_PG_DSN (a throwaway server
+only: the proof makes and drops a database and the roles e2e_loop_engine, facts_loader and facts_reader), or else a
+cluster of its own made with PostgreSQL 16's initdb and pg_ctl under /tmp, on a Unix socket only, removed afterwards.
+
+In that database it applies facts-db's three tables with facts_loader's and facts_reader's grants, and loop-engine's
+schema with `migrate`, run twice. Every role signs in with a random password from a libpq password file, so no DSN
+holds one. Then it starts `serve` on a free loopback port with a random bearer token and the five starter graphs,
+and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line each). Whatever happens, it stops
+every process it started and drops what it made. Exit 0 when every check passed, 1 when one failed, 2 when it could
+not set up. No output holds a password, the token or the DSN.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime
+import json
+import os
+import secrets
+import selectors
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from hub_mcp import auth, graph, loop_control, loops, server, smoke
+
+ROOT = Path(__file__).resolve().parent.parent
+LOOP_ENGINE = ROOT / "services" / "loop-engine"
+GRAPHS = LOOP_ENGINE / "graphs"
+FACTS_TABLES = LOOP_ENGINE / "tests" / "facts_db_tables.sql"  # facts-db's init.sql tables, copied (spec 0021)
+DSN_ENV = "E2E_PG_DSN"
+TOKEN_ENV = "LOOP_ENGINE_API_TOKEN"
+ROLES = ("e2e_loop_engine", "facts_loader", "facts_reader")
+PR_GRAPH = "pr-review-loop.json"
+AUDIT_GRAPH = "high-risk-security-audit-loop.json"
+HIGH_RISK_FILE = "hosts/x.yaml"  # touches.hosts: the audit graph's risk diamond answers YES
+WAIT = 60
+PG_BIN_DIRS = ("/usr/lib/postgresql/16/bin", "/opt/homebrew/opt/postgresql@16/bin", "/usr/local/opt/postgresql@16/bin")
+ADMINS = frozenset({"lab-admins"})
+VIEWERS = frozenset({"lab-viewers"})
+
+
+class Failed(Exception):
+    """A check that did not hold; its text is ours, never a secret."""
+
+
+def expect(cond: object, what: str) -> None:
+    if not cond:
+        raise Failed(what)
+
+
+def ok(n: str, name: str, detail: str) -> None:
+    print(f"ok {n} {name}: {detail}", flush=True)
+
+
+@contextlib.contextmanager
+def caller(groups: frozenset[str]):
+    """hub-mcp's verified caller for the calls inside, as its BearerAuthMiddleware sets it for a signed-in request."""
+    token = auth._caller.set(groups)
+    try:
+        yield
+    finally:
+        auth._caller.reset(token)
+
+
+# --- the PostgreSQL 16 server ----------------------------------------------------------------------------------------
+
+
+def _pg_tool(name: str) -> str:
+    found = shutil.which(name)
+    for d in PG_BIN_DIRS:
+        if not found and os.access(os.path.join(d, name), os.X_OK):
+            found = os.path.join(d, name)
+    if not found:
+        raise Failed(f"no {DSN_ENV} and no PostgreSQL 16 {name} on PATH or in {', '.join(PG_BIN_DIRS)}")
+    return found
+
+
+@contextlib.contextmanager
+def pg_server():
+    """The superuser's conninfo dict: E2E_PG_DSN's, or a throwaway cluster's, stopped and removed afterwards."""
+    if os.environ.get(DSN_ENV, "").strip():
+        yield conninfo_to_dict(os.environ[DSN_ENV])
+        return
+    initdb, pg_ctl = _pg_tool("initdb"), _pg_tool("pg_ctl")
+    base = Path(tempfile.mkdtemp(prefix="e2e-pg-", dir="/tmp"))  # short: a socket path has a length limit
+    password = secrets.token_hex(16)
+    env = {**os.environ, "LC_ALL": "C"}  # macOS: a cluster without it can stop on "postmaster became multithreaded"
+    try:
+        (base / "pw").write_text(password + "\n")
+        subprocess.run([initdb, "-D", str(base / "data"), "-U", "postgres", "-A", "scram-sha-256",
+                        f"--pwfile={base / 'pw'}", "-E", "UTF8", "--no-locale"],
+                       check=True, capture_output=True, env=env)
+        subprocess.run([pg_ctl, "-D", str(base / "data"), "-l", str(base / "log"), "-w", "-o",
+                        f"-k {base} -c listen_addresses=''", "start"], check=True, capture_output=True, env=env)
+        try:
+            yield {"host": str(base), "port": "5432", "user": "postgres", "password": password}
+        finally:
+            subprocess.run([pg_ctl, "-D", str(base / "data"), "-m", "immediate", "stop"], capture_output=True, env=env)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+class Database:
+    """A new database on the server and the three roles, each signing in from the password file."""
+
+    def __init__(self, admin: dict, work: Path) -> None:
+        self.admin = admin
+        self.name = f"e2e_{secrets.token_hex(6)}"
+        self.passwords = {r: secrets.token_hex(16) for r in ROLES}
+        self.pgpass = work / "pgpass"
+        self.pgpass.write_text("".join(f"*:*:{self.name}:{r}:{p}\n" for r, p in self.passwords.items()))
+        self.pgpass.chmod(0o600)
+
+    def dsn(self, role: str) -> str:
+        """A key=value DSN for role, with no password (loop-engine and hub-mcp both refuse one)."""
+        keys = {k: v for k, v in self.admin.items() if k in ("host", "port", "sslmode")}
+        return make_conninfo(**keys, dbname=self.name, user=role)
+
+    def connect_admin(self, dbname: str | None = None) -> psycopg.Connection:
+        keys = dict(self.admin)
+        if dbname:
+            keys["dbname"] = dbname
+        return psycopg.connect(make_conninfo(**keys), autocommit=True, connect_timeout=10)
+
+    def connect(self, role: str) -> psycopg.Connection:
+        return psycopg.connect(self.dsn(role), passfile=str(self.pgpass), autocommit=True, connect_timeout=10)
+
+    def create(self) -> None:
+        with self.connect_admin() as con:
+            version = con.execute("SHOW server_version_num").fetchone()[0]
+            expect(160000 <= int(version) < 170000, f"the server is PostgreSQL {version}, not 16")
+            for role in ROLES:
+                con.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(role), sql.Literal(self.passwords[role])))
+            # facts-db's reader starts every session read-only (spec 0015); so does hub-mcp's own connection.
+            con.execute("ALTER ROLE facts_reader SET default_transaction_read_only = on")
+            db = sql.Identifier(self.name)
+            con.execute(sql.SQL("CREATE DATABASE {}").format(db))
+            con.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(db))
+            con.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO e2e_loop_engine, facts_loader, facts_reader").format(db))
+            con.execute(sql.SQL("GRANT CREATE ON DATABASE {} TO e2e_loop_engine").format(db))  # migrate makes schema loop
+        with self.connect_admin(self.name) as con:
+            con.execute(FACTS_TABLES.read_text(encoding="utf-8"))
+            con.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+            con.execute("GRANT USAGE ON SCHEMA public TO facts_loader, facts_reader")
+            con.execute("GRANT SELECT, INSERT ON public.entities, public.evidence, public.facts TO facts_loader")
+            con.execute("GRANT SELECT ON public.entities, public.evidence, public.facts TO facts_reader")
+
+    def grant_loop_reads(self) -> None:
+        """hub-mcp's README: the reader also gets USAGE on schema loop and SELECT on runs, steps and events, never
+        steer_inbox."""
+        with self.connect_admin(self.name) as con:
+            con.execute("GRANT USAGE ON SCHEMA loop TO facts_reader")
+            con.execute("GRANT SELECT ON loop.runs, loop.steps, loop.events TO facts_reader")
+
+    def drop(self) -> None:
+        with self.connect_admin() as con:
+            con.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(self.name)))
+            for role in ROLES:
+                con.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+
+
+# --- loop-engine, as processes ---------------------------------------------------------------------------------------
+
+
+class LoopEngine:
+    def __init__(self, python: str, db: Database, token: str) -> None:
+        self.python, self.db, self.token = python, db, token
+        self.env = {
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONPATH": str(LOOP_ENGINE / "src"),
+            "PGPASSFILE": str(db.pgpass),
+            "LOOP_ENGINE_PG_DSN": db.dsn("e2e_loop_engine"),
+            TOKEN_ENV: token,
+            "LC_ALL": "C.UTF-8",
+        }
+
+    def argv(self, *args: str) -> list[str]:
+        return [self.python, "-B", "-m", "loop_engine", *args]
+
+    def run(self, *args: str, want: int = 0) -> str:
+        proc = subprocess.run(self.argv(*args), cwd=LOOP_ENGINE, env=self.env, capture_output=True, text=True,
+                              timeout=WAIT)
+        if proc.returncode != want:
+            raise Failed(f"loop-engine {args[0]} exited {proc.returncode}, not {want}: {proc.stderr.strip()[-400:]}")
+        return proc.stdout
+
+    @contextlib.contextmanager
+    def serve(self):
+        """`serve` on a free loopback port with the token and the starter graphs; yields its base URL and stops it."""
+        proc = subprocess.Popen(
+            self.argv("serve", "--pg-dsn-env", "LOOP_ENGINE_PG_DSN", "--host", "127.0.0.1", "--port", "0",
+                      "--bearer-token-env", TOKEN_ENV, "--graphs-dir", str(GRAPHS)),
+            cwd=LOOP_ENGINE, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            line = _first_line(proc, 30)
+            expect("listening on http://127.0.0.1:" in line and "bearer token required" in line,
+                   f"serve did not start: {line.strip()[:300]}")
+            url = line.split("listening on ", 1)[1].split(" ", 1)[0]
+            yield url, proc
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(10)
+
+
+def _first_line(proc: subprocess.Popen, timeout: float) -> str:
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ)
+    try:
+        if not sel.select(timeout):
+            raise Failed(f"no line from the process within {timeout} seconds")
+        return proc.stdout.readline()
+    finally:
+        sel.close()
+
+
+def http_status(url: str, token: str | None) -> int:
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=10) as resp:
+            return resp.status
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return exc.code
+    except (urllib.error.URLError, OSError):
+        return 0  # nothing listening yet
+
+
+def port_open(url: str) -> bool:
+    host, port = url.removeprefix("http://").split(":")
+    with contextlib.suppress(OSError), socket.create_connection((host, int(port)), timeout=2):
+        return True
+    return False
+
+
+# --- hub-mcp ---------------------------------------------------------------------------------------------------------
+
+
+def wait_status(run_id: str, want: str) -> dict:
+    """loop_run_detail, read from PostgreSQL through facts_reader, polled until the run is `want`."""
+    deadline = time.monotonic() + WAIT
+    while True:
+        detail = server.loop_run_detail(run_id)
+        status = detail.get("run", {}).get("status") if detail.get("available") else None
+        if status == want:
+            return detail
+        if status in ("ABORTED", "FAILED") or time.monotonic() > deadline:
+            raise Failed(f"run {run_id} is {status or detail.get('reason')}, waiting for {want}")
+        time.sleep(0.2)
+
+
+def started(answer: dict, what: str) -> dict:
+    expect(answer.get("ok") is True and answer.get("status") == 202,
+           f"{what}: {json.dumps({k: answer.get(k) for k in ('available', 'ok', 'status', 'reason', 'detail')})}")
+    return answer["result"]
+
+
+def load_facts(db: Database, text: str, work: Path) -> None:
+    """The loader's way (spec 0021): the emitted SQL through psql as facts_loader, stopping at the first error."""
+    path = work / "facts.sql"
+    path.write_text(text, encoding="utf-8")
+    proc = subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", db.dsn("facts_loader"), "-f", str(path)],
+                          env={**os.environ, "PGPASSFILE": str(db.pgpass)}, capture_output=True, text=True,
+                          timeout=WAIT)
+    if proc.returncode != 0:
+        raise Failed(f"psql as facts_loader exited {proc.returncode}: {proc.stderr.strip()[-300:]}")
+
+
+def mcp_tool(client: smoke.Client, rpc_id: int, name: str, arguments: dict) -> dict:
+    result = client.rpc("/mcp", "tools/call", {"name": name, "arguments": arguments}, rpc_id)
+    payload, _ = smoke._tool_payload(result, name)
+    return payload
+
+
+@contextlib.contextmanager
+def hub_mcp_http(env: dict):
+    """hub-mcp itself, streamable HTTP on a free loopback port without sign-in (--allow-insecure-local)."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    proc = subprocess.Popen(
+        [sys.executable, "-B", "-m", "hub_mcp", "--transport", "streamable-http", "--host", "127.0.0.1",
+         "--port", str(port), "--allow-insecure-local"],
+        cwd=ROOT / "services" / "mcp", env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    url = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.monotonic() + 30
+        while http_status(url + "/healthz", None) != 200:
+            expect(proc.poll() is None and time.monotonic() < deadline, "hub-mcp over HTTP did not start")
+            time.sleep(0.2)
+        yield url, proc
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(10)
+
+
+# --- the checks ------------------------------------------------------------------------------------------------------
+
+
+def checks(le: LoopEngine, db: Database, work: Path) -> int:
+    # 1. Schema: facts-db's tables and grants, then migrate twice.
+    db.create()
+    first = le.run("migrate", "--pg-dsn-env", "LOOP_ENGINE_PG_DSN")
+    second = le.run("migrate", "--pg-dsn-env", "LOOP_ENGINE_PG_DSN")
+    expect(first == second and "schema loop ready" in first, "migrate's second run did not answer as its first")
+    db.grant_loop_reads()
+    ok("1", "schema", f"facts-db's 3 tables with facts_loader and facts_reader grants; {first.strip()}, twice")
+
+    token_file = work / "loop-api-token"
+    token_file.write_text(le.token + "\n")
+    token_file.chmod(0o600)
+    bad_token_file = work / "wrong-token"
+    bad_token_file.write_text(secrets.token_urlsafe(32) + "\n")
+    for name in (graph.GRAPH_DB_ENV, loops.LOOP_DB_ENV):
+        os.environ.pop(name, None)
+    os.environ.update({graph.GRAPH_DSN_ENV: db.dsn("facts_reader"), "PGPASSFILE": str(db.pgpass)})
+
+    with le.serve() as (url, proc):
+        os.environ[loop_control.URL_ENV] = url
+        n = 1
+
+        # 2. Auth: serve's bearer token, and hub-mcp's admin and reader groups.
+        expect(http_status(url + "/healthz", None) == 200, "GET /healthz without a token is not 200")
+        expect(http_status(url + "/graphs", None) == 401, "GET /graphs without a token is not 401")
+        expect(http_status(url + "/graphs", secrets.token_urlsafe(32)) == 401, "GET /graphs with a wrong token is not 401")
+        expect(http_status(url + "/graphs", le.token) == 200, "GET /graphs with the token is not 200")
+        os.environ[loop_control.TOKEN_FILE_ENV] = str(bad_token_file)
+        with caller(ADMINS):
+            wrong = server.loop_graphs()
+        expect(wrong.get("ok") is False and wrong.get("reason") == "loop_api_unauthorized",
+               f"hub-mcp with a wrong token: {wrong.get('reason')}")
+        os.environ[loop_control.TOKEN_FILE_ENV] = str(token_file)
+        with caller(VIEWERS):
+            viewer_graphs = server.loop_graphs()
+            viewer_start = server.loop_start(PR_GRAPH, run_id="e2e-viewer-start", dry_run=True)
+        expect(viewer_graphs.get("ok") is True, f"loop_graphs for lab-viewers: {viewer_graphs.get('reason')}")
+        expect(viewer_start == {"available": False, "reason": "forbidden_admin_required"},
+               f"loop_start for lab-viewers: {viewer_start}")
+        expect(server.loop_run_detail("e2e-viewer-start").get("reason") == "run_not_found",
+               "lab-viewers' refused loop_start still made a run")
+        n += 1
+        ok(str(n), "auth", "serve: /healthz 200, /graphs 401 without or with a wrong token, 200 with it; hub-mcp: "
+           "wrong token loop_api_unauthorized, lab-viewers may loop_graphs, loop_start forbidden_admin_required")
+
+        # 3. loop_graphs: the five starter graphs from live GET /graphs.
+        with caller(ADMINS):
+            listed = server.loop_graphs()
+        expect(listed.get("ok") is True, f"loop_graphs: {listed.get('reason')}")
+        entries = listed["result"]["graphs"]
+        files = sorted(p.name for p in GRAPHS.glob("*.json"))
+        expect(len(files) == 5 and sorted(e.get("name") for e in entries) == files,
+               f"loop_graphs lists {[e.get('file') for e in entries]}, the folder {files}")
+        expect(all(e.get("valid") is True for e in entries), "a starter graph is not valid in GET /graphs")
+        n += 1
+        ok(str(n), "loop_graphs", f"{len(entries)} valid graphs: {', '.join(files)}")
+
+        # 4. A dry run of pr-review-loop, started by loop_start, read back from PostgreSQL until DELIVERED.
+        pr_run = f"e2e-pr-{secrets.token_hex(4)}"
+        with caller(ADMINS):
+            result = started(server.loop_start(PR_GRAPH, run_id=pr_run, dry_run=True), "loop_start")
+        expect(result.get("run_id") == pr_run, "loop_start answered another run id")
+        pr = wait_status(pr_run, "DELIVERED")
+        expect(pr["store"] == "postgres" and pr["receipt"]["receipt_sha256_matches"] is True,
+               "the DELIVERED run's receipt does not match its sha256")
+        listed_runs = server.loop_runs(status="DELIVERED")
+        expect(pr_run in {r["run_id"] for r in listed_runs.get("runs", [])}, "loop_runs does not list the run")
+        n += 1
+        ok(str(n), "dry run", f"{PR_GRAPH} {pr_run} DELIVERED at {pr['run']['final_node']}, "
+           f"{pr['steps_total']} steps, receipt sha256 matches, in loop_runs")
+
+        # migrate again with a run in the tables: it keeps the run.
+        expect(le.run("migrate", "--pg-dsn-env", "LOOP_ENGINE_PG_DSN") == first, "migrate's third run differs")
+        expect(server.loop_run_detail(pr_run).get("run", {}).get("status") == "DELIVERED", "migrate lost the run")
+
+        # 5. Pause, steer, approve, resume: the high-risk audit, paused at its sign-off ask by `loop-engine run`
+        # (serve's dry runs have no changed files), then driven through hub-mcp and serve.
+        audit_run = f"e2e-audit-{secrets.token_hex(4)}"
+        le.run("run", "--dry-run", str(GRAPHS / AUDIT_GRAPH), "--pg-dsn-env", "LOOP_ENGINE_PG_DSN",
+               "--run-id", audit_run, "--changed-file", HIGH_RISK_FILE, want=3)
+        paused = wait_status(audit_run, "PAUSED_ASK")
+        expect(paused["run"]["final_node"] == "signoff" or any(
+            e.get("kind") == "ask" and e.get("node_id") == "signoff" for e in paused["events"]),
+            "the paused run is not at its signoff ask")
+        kinds = [e.get("kind") for e in paused["events"]]
+        expect("ask" in kinds and "answer" not in kinds, f"the paused run's events are {kinds}")
+        with caller(ADMINS):
+            early = server.loop_resume(audit_run)
+            expect(early.get("ok") is False and early.get("reason") == "conflict",
+                   f"resume before an answer: {early.get('reason')}")
+            steer = server.loop_steer(audit_run, "proceed with audit")
+            expect(steer.get("ok") is True, f"loop_steer: {steer.get('reason')}")
+            approve = server.loop_approve(audit_run, "YES")
+            expect(approve.get("ok") is True, f"loop_approve: {approve.get('reason')} {approve.get('detail')}")
+            started(server.loop_resume(audit_run), "loop_resume")
+        audit = wait_status(audit_run, "DELIVERED")
+        kinds = [e.get("kind") for e in audit["events"]]
+        expect("answer" in kinds, f"the delivered run's events hold no answer: {kinds}")
+        expect(audit["receipt"]["receipt_sha256_matches"] is True, "the audit's receipt does not match its sha256")
+        with db.connect("facts_reader") as con:
+            try:
+                con.execute("SELECT count(*) FROM loop.steer_inbox")
+                raise Failed("facts_reader can read loop.steer_inbox")
+            except psycopg.errors.InsufficientPrivilege:
+                pass
+        n += 1
+        ok(str(n), "pause and resume", f"{AUDIT_GRAPH} {audit_run} PAUSED_ASK at signoff; resume refused before an "
+           "answer (conflict); loop_steer, loop_approve YES, loop_resume; DELIVERED; the reader cannot read steers")
+
+        # 6. emit-facts into facts-db as facts_loader, twice, then read back through graph_query and graph_stats.
+        before = server.graph_stats()
+        expect(before.get("available") is True and before["facts"] == 0, f"graph_stats before: {before}")
+        for run_id in (pr_run, audit_run):
+            text = le.run("emit-facts", run_id, "--pg-dsn-env", "LOOP_ENGINE_PG_DSN")
+            load_facts(db, text, work)
+            load_facts(db, text, work)  # append-only: the second load adds nothing
+        stats = server.graph_stats()
+        found = server.graph_query(subject=f"loop_run:{pr_run}", min_trust="measured_live", limit=50)
+        expect(found.get("available") is True and found["count"] >= 5, f"graph_query found {found.get('count')}")
+        expect(stats["facts"] == stats["by_trust"]["measured_live"] == stats["active_facts"] > found["count"]
+               and stats["entities"] == stats["evidence"] == 2, f"graph_stats after: {stats}")
+        values = {f["predicate"]: f["object_value"] for f in found["facts"]}
+        expect(values.get("status") == "DELIVERED" and values.get("final_node") == pr["run"]["final_node"]
+               and values.get("steps_count") == str(pr["receipt"]["steps"]), f"the run's facts are {values}")
+        evidence = {f["evidence"]["content_sha256"] for f in found["facts"]}
+        expect(evidence == {pr["run"]["receipt_sha256"]}, "the facts' evidence is not the run's receipt sha256")
+        valid_from = found["facts"][0]["valid_from"]
+        at = server.graph_query(subject=f"loop_run:{pr_run}", predicate="status", valid_at=valid_from)
+        earlier = (datetime.datetime.fromisoformat(valid_from.replace("Z", "+00:00"))
+                   - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        before_recorded = server.graph_query(subject=f"loop_run:{pr_run}", recorded_at=earlier)
+        expect(at["count"] == 1 and before_recorded["count"] == 0, "the bi-temporal reads do not hold")
+        n += 1
+        ok(str(n), "facts", f"emit-facts loaded twice as facts_loader: {stats['facts']} measured_live facts, "
+           f"{stats['entities']} runs; graph_query: status DELIVERED, evidence = receipt sha256; valid_at "
+           f"{valid_from} finds it, recorded_at a day earlier does not")
+
+        # 7. The same tools over hub-mcp's own streamable HTTP, a real MCP session.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HUB_MCP_")}
+        env.update({"PYTHONPATH": str(ROOT / "services" / "mcp" / "src"), "PGPASSFILE": str(db.pgpass),
+                    graph.GRAPH_DSN_ENV: db.dsn("facts_reader"), loop_control.URL_ENV: url,
+                    loop_control.TOKEN_FILE_ENV: str(token_file)})
+        with hub_mcp_http(env) as (mcp_url, mcp_proc):
+            client = smoke.Client(mcp_url, None, None)
+            smoke.check_initialize(client, "/mcp")
+            smoke.check_tools_list(client, "/mcp")
+            g = mcp_tool(client, 10, "loop_graphs", {})
+            d = mcp_tool(client, 11, "loop_run_detail", {"run_id": audit_run})
+            s = mcp_tool(client, 12, "graph_stats", {})
+        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 5, "loop_graphs over MCP")
+        expect(d.get("run", {}).get("status") == "DELIVERED", "loop_run_detail over MCP")
+        expect(s.get("facts") == stats["facts"], "graph_stats over MCP")
+        n += 1
+        ok(str(n), "mcp over http", "initialize, tools/list, loop_graphs (5), loop_run_detail (DELIVERED), "
+           f"graph_stats ({s['facts']} facts) through hub-mcp's streamable HTTP")
+
+    # 8. Teardown: serve and hub-mcp's HTTP server are stopped and their ports closed.
+    expect(proc.returncode is not None and not port_open(url), "serve is still listening")
+    expect(mcp_proc.returncode is not None and not port_open(mcp_url), "hub-mcp is still listening")
+    n += 1
+    ok(str(n), "teardown", "serve and hub-mcp's HTTP server stopped, both ports closed")
+    return n
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    p.add_argument("--loop-engine-python", default=os.environ.get("E2E_LOOP_ENGINE_PYTHON", sys.executable),
+                   help="the interpreter with loop-engine's locked packages (default: this one)")
+    args = p.parse_args(argv)
+    if not shutil.which("psql"):
+        print("e2e: psql is not on PATH (the loader's client)", file=sys.stderr)
+        return 2
+    try:
+        with tempfile.TemporaryDirectory(prefix="e2e-work-") as tmp, pg_server() as admin:
+            work = Path(tmp)
+            db = Database(admin, work)
+            try:
+                n = checks(LoopEngine(args.loop_engine_python, db, secrets.token_urlsafe(32)), db, work)
+            finally:
+                db.drop()
+    except (Failed, smoke.CheckFailed) as exc:
+        print(f"e2e: FAILED: {exc}", file=sys.stderr)
+        return 1
+    except (subprocess.CalledProcessError, psycopg.Error, OSError) as exc:
+        print(f"e2e: could not set up ({type(exc).__name__})", file=sys.stderr)
+        return 2
+    print(f"e2e: {n} checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

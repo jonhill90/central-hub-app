@@ -289,3 +289,51 @@ jobs:
               le run --dry-run "$f" --changed-file hosts/x.yaml || [ $? -eq 3 ]
             done
           ' "$RUNNER_TEMP/bare/bin/python"
+  e2e:
+    # Spec 0027: hub-mcp, loop-engine serve, PostgreSQL 16 and the fact graph together, with no mock between them. Each
+    # service's locked packages go in a venv of their own; the script imports only hub_mcp and runs loop-engine as
+    # processes. The same image and digest as the other jobs, loopback only; its superuser password is a fixed test
+    # value for this job's server, not a secret.
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
+        env:
+          POSTGRES_PASSWORD: e2e-ci-throwaway
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.10.10
+          enable-cache: false
+      - name: Install each service's locked packages by hash, in its own venv
+        run: |
+          for s in mcp loop-engine; do
+            (cd "services/$s" && uv export --frozen --only-group dev --no-emit-project --no-header --format requirements-txt > "$RUNNER_TEMP/$s-dev.txt")
+            python3 -m venv "$RUNNER_TEMP/$s"
+            # PyPI downloads can fail for a while, so the install is tried 5 times with a growing wait.
+            for try in 1 2 3 4 5; do
+              "$RUNNER_TEMP/$s/bin/pip" install --require-hashes -r "services/$s/requirements.txt" -r "$RUNNER_TEMP/$s-dev.txt" && break
+              [ "$try" = 5 ] && exit 1
+              sleep $((try * 15))
+            done
+          done
+      - name: psql is on the runner (the facts loader's client)
+        run: psql --version
+      - name: The cross-service proof against the service above
+        env:
+          E2E_PG_DSN: host=127.0.0.1 port=5432 user=postgres password=e2e-ci-throwaway sslmode=disable
+        run: |
+          PYTHONPATH=services/mcp/src "$RUNNER_TEMP/mcp/bin/python" -B scripts/e2e_loop_mcp_facts.py \
+            --loop-engine-python "$RUNNER_TEMP/loop-engine/bin/python"
+          # Zero leaked listeners: no serve or hub-mcp process is left.
+          if pgrep -f 'loop_engine serve|hub_mcp --transport'; then echo "a process was left running"; exit 1; fi

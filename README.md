@@ -49,7 +49,7 @@ The full steps, with the PostgreSQL 16 tests, the contract tests and the image, 
 | How to do one job, step by step | `docs/runbooks/` |
 | How the parts fit today | `docs/architecture.md` |
 | A script for the whole repository | `scripts/`; a script for one service lives in that service |
-| CI | `.github/workflows/ci.yml`, one job per service plus `docs` |
+| CI | `.github/workflows/ci.yml`, one job per service plus `docs` and `e2e` (the services together) |
 
 ## Start here
 

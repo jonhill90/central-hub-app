@@ -1,8 +1,8 @@
 # loop-engine
 
-Declarative graphs for the agents' work loops, a static validator that checks a graph before any agent starts ([spec 0016](../../docs/specs/0016-loop-engine-graph-schema-and-validator.md)), and a runner that executes a valid graph with parallel judge panels, risk routing, bounded rounds, asks and append-only checkpoints ([spec 0019](../../docs/specs/0019-loop-engine-runtime-and-checkpoints.md)). Nothing is deployed: it runs from a checkout or in CI. `validate` and `run --dry-run` spend no model tokens and open no network connection.
+Declarative graphs for the agents' work loops, a static validator that checks a graph before any agent starts ([spec 0016](../../docs/specs/0016-loop-engine-graph-schema-and-validator.md)), and a runner that executes a valid graph with parallel judge panels, risk routing, bounded rounds, asks and append-only checkpoints ([spec 0019](../../docs/specs/0019-loop-engine-runtime-and-checkpoints.md)), in SQLite or in PostgreSQL with one controller per run, and with a CLI builder that changes code in its own git worktree ([spec 0020](../../docs/specs/0020-loop-engine-pg-checkpoints-and-cli-builder.md)). Nothing is deployed: it runs from a checkout or in CI. `validate` and `run --dry-run` spend no model tokens and open no network connection.
 
-Python 3.11 or later, standard library only; the dev group adds pytest and jsonschema for the tests. The PostgreSQL tests use `psql` and either `TEST_PG_DSN` or a local PostgreSQL 16 `initdb`.
+Python 3.11 or later, standard library only, but for the optional extra `pg` (psycopg 3.3.9) that the PostgreSQL store needs; the dev group adds pytest, jsonschema and psycopg for the tests. The PostgreSQL tests use `psql`, psycopg and either `TEST_PG_DSN` or a local PostgreSQL 16 `initdb`.
 
 ## Run it
 
@@ -81,12 +81,13 @@ What each refuses, with examples: [spec 0016, "The checks"](../../docs/specs/001
 
 ## Run a graph
 
-`loop-engine run GRAPH` validates the graph first and runs nothing when it is invalid (exit 1, the problems printed as `validate` prints them). Then it walks the graph and ends with a receipt. Exit codes: 0 delivered, 1 aborted or failed, 2 usage or configuration error, 3 paused for an answer.
+`loop-engine run GRAPH` validates the graph first and runs nothing when it is invalid (exit 1, the problems printed as `validate` prints them). Then it walks the graph and ends with a receipt. Exit codes: 0 delivered, 1 aborted or failed, 2 usage or configuration error, 3 paused for an answer, 4 another controller holds the run.
 
 | Option | Meaning |
 |---|---|
 | `--dry-run` | Stub executors: a worker does nothing, a judge passes the change it was given, a script passes. With `--changed-file PATH` (repeatable) as the change, so the risk diamond can be tried. Checkpoints stay in memory unless `--db` is given |
-| `--db FILE` | The SQLite checkpoint file. Needed by every run but a dry run, and by `--resume` |
+| `--db FILE` | The SQLite checkpoint file. Needed by every run but a dry run, and by `--resume`, unless `--pg-dsn-env` is given |
+| `--pg-dsn-env [VAR]` | Checkpoint in PostgreSQL's schema `loop` instead, through the libpq DSN in `VAR` (default `LOOP_ENGINE_PG_DSN`); needs the `pg` extra. The DSN holds no password: libpq reads it from the file `PGPASSFILE` names. Use `sslmode=verify-full` with `sslrootcert` for a server across the network |
 | `--run-id ID`, `--resume ID` | Name a new run, or continue one from its recovery frontier: settled steps are taken from the checkpoints, not run again |
 | `--answer YES\|NO`, `--steer TEXT` | With `--resume`: answer the waiting ask, or leave a message for the next worker |
 | `--base REV`, `--repo DIR` | The change under review is `git diff REV..HEAD` in `DIR` (default `.`); scripts run in `DIR` |
@@ -103,14 +104,24 @@ loop-engine run graphs/pr-review-loop.json --db runs.sqlite --resume pr-42 --ans
 
 **How a run decides.** Risk diamonds read facts the engine computes from the changed paths (`touches.hosts`, `.ci`, `.migrations`, `.secrets`, `.foss_register`; the rules are in `src/loop_engine/risk.py`). A panel's judges run at the same time and see only the run's inputs, their criteria and the change with its sha256. A judge that errs, answers malformed, or passes a different hash is BLOCKED, never PASS. Any ESCALATE makes the panel ESCALATE; `all` or `quorum` PASSes make it PASS; otherwise BLOCKED if a judge was blocked, else FAIL. The next worker gets only the failed judges' findings. The details are in [spec 0019](../../docs/specs/0019-loop-engine-runtime-and-checkpoints.md#how-a-run-goes).
 
-**Checkpoints and receipts.** Each settled step is appended to the store before the run moves on; steps and events are never updated or deleted. [`sql/loop_schema.sql`](sql/loop_schema.sql) is the same tables as a PostgreSQL 16 schema `loop`. Every run that stops returns a receipt (`loop-engine-receipt/v1`) with the graph's and the reviewed diff's sha256, token totals, round counts, every settled step and its own `receipt_sha256`.
+**Checkpoints and receipts.** Each settled step is appended to the store before the run moves on; steps and events are never updated or deleted. [`sql/loop_schema.sql`](sql/loop_schema.sql) is the same tables as a PostgreSQL 16 schema `loop`, which `PgCheckpointStore` (`--pg-dsn-env`) writes once the database's owner has applied it. A run there is held by one controller at a time: `pg_try_advisory_lock` on a key from the run id's sha256, so a second controller gets `RunLockedError` (exit 4) before it runs anything, and a killed controller's lock goes with its connection. Every run that stops returns a receipt (`loop-engine-receipt/v1`) with the graph's and the reviewed diff's sha256, token totals, round counts, every settled step and its own `receipt_sha256`.
+
+**A worker that changes code.** `CliBuilder(repo, base_ref, branch, command)` (`src/loop_engine/cli_builder.py`) runs a CLI builder, an argument list with `{prompt_file}` and `{worktree}` placeholders, in a new git worktree on a new branch, with a timeout and an environment of plain variables plus those named in `env_allow`. The brief, with the failed judges' `feedback_for_builder`, is a JSON file outside the worktree. It is both the worker and the diff source, so the judges review the staged diff against the base, and `deliver(receipt)` commits exactly that diff (checked by sha256) without pushing. A library in this slice:
+
+```python
+with CliBuilder(repo, "main", "loop/fix-1", ["my-builder", "--prompt-file", "{prompt_file}"]) as builder:
+    receipt = run_graph(graph, store, Executors(builder, judges, scripts), builder, run_id="fix-1")
+    if receipt["status"] == "DELIVERED":
+        builder.deliver(receipt)  # a commit on loop/fix-1; the worktree is removed on leaving the block
+```
 
 ## Change it
 
 - **The format:** edit `JSON_SCHEMA` in `src/loop_engine/schema.py`, then regenerate the published copy with `PYTHONPATH=src python3 -m loop_engine schema > schemas/graph.schema.json`. `tests/test_schema.py` fails until the two agree, and checks the result with jsonschema.
 - **A check:** edit `src/loop_engine/validator.py` and add a test in `tests/test_validator.py` that a mutation of a starter graph fails with exactly that check's code.
 - **The engine:** a node kind's behaviour is a `_<kind>` method of `_Run` in `src/loop_engine/runner.py`; a risk rule is a row of `RULES` in `src/loop_engine/risk.py`; a model path is a new `NodeExecutor` in `src/loop_engine/providers.py`. Add a test in `tests/test_runner.py`, `test_risk.py` or `test_providers.py` with the scripted executors in `tests/fakes.py`; no test calls a model.
-- **The checkpoint tables:** change `SCHEMA` in `src/loop_engine/checkpoint.py` and `sql/loop_schema.sql` together; `tests/test_checkpoint.py` and `tests/test_loop_schema_pg.py` fail until their columns agree.
+- **The checkpoint tables:** change `SCHEMA` in `src/loop_engine/checkpoint.py`, `sql/loop_schema.sql` and the statements in `src/loop_engine/pg_checkpoint.py` together; `tests/test_checkpoint.py`, `tests/test_loop_schema_pg.py` and `tests/test_pg_checkpoint.py` fail until they agree.
+- **The builder:** `src/loop_engine/cli_builder.py`, tested in `tests/test_cli_builder.py` with a mock builder script in real git repositories; a test never pushes or calls a model.
 - **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/components.md).
 
 ## Code
@@ -121,10 +132,12 @@ loop-engine run graphs/pr-review-loop.json --db runs.sqlite --resume pr-42 --ans
 | `src/loop_engine/validator.py` | `validate_graph(data) -> list[ValidationError]`, `validate_file(path)`, checks V01 to V08 |
 | `src/loop_engine/risk.py` | The risk facts from changed paths, and a diamond's YES or NO |
 | `src/loop_engine/checkpoint.py` | `CheckpointStore`: runs, append-only steps and events, steer inbox, asks, the recovery frontier (SQLite) |
+| `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, and the per-run advisory lock; the only module that imports psycopg |
+| `src/loop_engine/cli_builder.py` | `CliBuilder`: a CLI builder in its own git worktree, its diff, and the delivered commit |
 | `src/loop_engine/providers.py` | `NodeExecutor`, `OmniRouteAdapter`, `ScriptExecutor`, the git diff source, the dry-run stubs |
 | `src/loop_engine/runner.py` | `run_graph`: pre-flight, the walk, parallel panels and joins, rounds, asks, resume, receipts |
 | `src/loop_engine/cli.py` | `loop-engine validate`, `loop-engine run` and `loop-engine schema` |
 | `sql/loop_schema.sql` | The checkpoint tables as PostgreSQL 16 schema `loop` |
 | `schemas/graph.schema.json` | The published JSON Schema, draft 2020-12, generated |
 | `graphs/` | The starter graphs |
-| `tests/` | pytest: the checks, the schema's agreement with jsonschema, the command line, a termination property over random graphs, the runner on scripted executors, the OmniRoute adapter against a loopback mock, and the PostgreSQL schema on a real server |
+| `tests/` | pytest: the checks, the schema's agreement with jsonschema, the command line, a termination property over random graphs, the runner on scripted executors, the OmniRoute adapter against a loopback mock, the PostgreSQL schema, store and run lock on a real server, and the CLI builder in real git worktrees |

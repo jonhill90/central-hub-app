@@ -114,6 +114,10 @@ class CheckpointError(Exception):
     """A request the store refuses: an unknown run, a duplicate run id, a bad status, an answer with no question."""
 
 
+class RunLockedError(CheckpointError):
+    """Another controller holds the run (spec 0020): nothing was run, read or written for it."""
+
+
 @dataclass(frozen=True)
 class RunRecord:
     run_id: str
@@ -179,6 +183,15 @@ class CheckpointStore:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+    # --- one controller per run ----------------------------------------------------------------------------------------
+
+    def lock_run(self, run_id: str) -> None:
+        """Hold `run_id` for this store until `unlock_run` or `close`; RunLockedError when another holds it. A SQLite
+        file has one controller, so here it holds nothing; the PostgreSQL store takes an advisory lock (spec 0020)."""
+
+    def unlock_run(self, run_id: str) -> None:
+        """Let `run_id` go."""
 
     # --- runs --------------------------------------------------------------------------------------------------------
 

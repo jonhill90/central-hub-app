@@ -1,0 +1,333 @@
+"""The checkpoint store on PostgreSQL 16, schema `loop` (spec 0020). The only module that imports psycopg.
+
+`PgCheckpointStore` is `CheckpointStore` with its rows in `loop.runs`, `loop.steps`, `loop.events` and
+`loop.steer_inbox` (`sql/loop_schema.sql`, applied by the database's owner first) instead of a SQLite file. It keeps
+the same interface, rules and frontier: only the statements differ, and the schema's triggers refuse the same
+changes the SQLite triggers do.
+
+One controller per run: `lock_run` takes a session-level advisory lock, `pg_try_advisory_lock(key)`, the key the
+first eight bytes of sha256(run id) as a signed 64-bit integer. A second store asking for the same run gets
+`RunLockedError` at once, before it reads or runs anything. The lock goes with `unlock_run`, `close`, or the
+session's end, so a controller killed outright (a pod's SIGKILL) frees its runs when PostgreSQL drops its connection.
+
+The DSN is a libpq connection string from the environment (`LOOP_ENGINE_PG_DSN` by default) and holds no password:
+libpq reads it from the file named by `PGPASSFILE` (or the DSN's `passfile`), with `sslmode=verify-full` and
+`sslrootcert` in the DSN for a server across the network, as hub-mcp's reader does. No error, log or receipt repeats
+the DSN or the driver's own text, which can name the server's address, user or password file.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+from typing import Any, Callable, Iterator, Mapping
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+from psycopg.rows import dict_row
+
+from .checkpoint import (
+    EVENT_KINDS,
+    FINAL_STATUSES,
+    MAX_STEER,
+    RUN_ID,
+    RUN_STATUSES,
+    SHA256,
+    STEP_STATUSES,
+    STEP_VERDICTS,
+    CheckpointError,
+    CheckpointStore,
+    RunLockedError,
+    RunRecord,
+    StepRecord,
+    _utc_now,
+    canonical_json,
+)
+
+DSN_ENV = "LOOP_ENGINE_PG_DSN"
+CONNECT_TIMEOUT = 10
+# The password comes from the libpq password file (PGPASSFILE or the DSN's passfile), so the DSN holds no secret.
+REFUSED_KEYS = ("password",)
+UNREACHABLE = "the checkpoint database cannot be reached (connection, sign-in, TLS or timeout failed)"
+
+_RUN_COLUMNS = "run_id, graph_id, graph_sha256, inputs, status, final_node, receipt, receipt_sha256"
+_STEP_COLUMNS = (
+    "seq, run_id, step_index, node_id, round_num, status, verdict, output, reviewed_diff_sha256, receipt_sha256,"
+    " tokens_in, tokens_out, next_node"
+)
+
+
+def lock_key(run_id: str) -> int:
+    """The run's advisory-lock key: the first 8 bytes of sha256(run id), as a signed 64-bit (bigint) integer."""
+    return int.from_bytes(hashlib.sha256(run_id.encode("utf-8")).digest()[:8], "big", signed=True)
+
+
+def check_dsn(dsn: str, env_name: str = DSN_ENV) -> None:
+    """CheckpointError when the DSN is not a libpq connection string or holds a password; never echoes the DSN."""
+    try:
+        keys = conninfo_to_dict(dsn)
+    except (psycopg.Error, ValueError, TypeError):
+        raise CheckpointError(f"{env_name} is not a libpq connection string") from None
+    for key in REFUSED_KEYS:
+        if key in keys:
+            raise CheckpointError(f"{env_name} must not set {key}: the password comes from the file in PGPASSFILE")
+
+
+class PgCheckpointStore(CheckpointStore):
+    """`CheckpointStore` on PostgreSQL's schema `loop`. Its pure methods (the frontier, ask and answer) are
+    inherited; every statement is its own."""
+
+    def __init__(self, dsn: str, clock: Callable[[], str] = _utc_now, *, env_name: str = DSN_ENV) -> None:
+        check_dsn(dsn, env_name)
+        self.path = f"<{env_name}>"
+        self._clock = clock
+        self._held: set[str] = set()
+        try:
+            self._db = psycopg.connect(
+                dsn,
+                autocommit=True,
+                connect_timeout=CONNECT_TIMEOUT,
+                application_name="loop-engine",
+                row_factory=dict_row,
+            )
+        except psycopg.Error:
+            raise CheckpointError(UNREACHABLE) from None
+        try:
+            with self._guard():
+                found = self._db.execute("SELECT to_regclass('loop.runs') IS NOT NULL AS ok").fetchone()
+            if not found or not found["ok"]:
+                raise CheckpointError("the database has no schema loop: apply sql/loop_schema.sql first")
+        except BaseException:
+            self._quiet_close()
+            raise
+
+    @classmethod
+    def from_env(cls, env_name: str = DSN_ENV, environ: Mapping[str, str] | None = None) -> PgCheckpointStore:
+        env = os.environ if environ is None else environ
+        dsn = env.get(env_name, "")
+        if not dsn:
+            raise CheckpointError(f"{env_name} is not set")
+        return cls(dsn, env_name=env_name)
+
+    def __repr__(self) -> str:
+        return f"PgCheckpointStore(dsn=<from {self.path[1:-1]}>)"
+
+    def close(self) -> None:
+        for run_id in list(self._held):
+            self.unlock_run(run_id)
+        self._quiet_close()
+
+    # --- one controller per run ----------------------------------------------------------------------------------------
+
+    def lock_run(self, run_id: str) -> None:
+        if run_id in self._held:
+            return
+        with self._guard():
+            row = self._db.execute("SELECT pg_try_advisory_lock(%s::bigint) AS got", (lock_key(run_id),)).fetchone()
+        if not row or not row["got"]:
+            raise RunLockedError(f"run {run_id!r} is held by another controller; nothing was run")
+        self._held.add(run_id)
+
+    def unlock_run(self, run_id: str) -> None:
+        if run_id not in self._held:
+            return
+        self._held.discard(run_id)
+        # A lost connection has already let the lock go with its session.
+        with contextlib.suppress(psycopg.Error):
+            self._db.execute("SELECT pg_advisory_unlock(%s::bigint)", (lock_key(run_id),))
+
+    # --- runs --------------------------------------------------------------------------------------------------------
+
+    def create_run(self, run_id: str, graph_id: str, graph_sha256: str, inputs: dict) -> RunRecord:
+        if not isinstance(run_id, str) or not RUN_ID.match(run_id):
+            raise CheckpointError(
+                "a run id is 1 to 128 letters, digits, '.', '_' or '-', starting with a letter or digit"
+            )
+        if not SHA256.match(graph_sha256 or ""):
+            raise CheckpointError("graph_sha256 must be 64 lower-case hex characters")
+        if not isinstance(inputs, dict):
+            raise CheckpointError("inputs must be a JSON object")
+        now = self._clock()
+        try:
+            with self._guard(), self._db.transaction():
+                self._db.execute(
+                    "INSERT INTO loop.runs (run_id, graph_id, graph_sha256, inputs, status, created_at, updated_at) "
+                    "VALUES (%s, %s, %s, %s::jsonb, 'RUNNING', %s::timestamptz, %s::timestamptz)",
+                    (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now),
+                )
+                self._event(run_id, "created", {"graph_id": graph_id, "graph_sha256": graph_sha256})
+        except _Duplicate:
+            raise CheckpointError(f"run {run_id!r} already exists") from None
+        return self.get_run(run_id)  # type: ignore[return-value]
+
+    def get_run(self, run_id: str) -> RunRecord | None:
+        with self._guard():
+            row = self._db.execute(f"SELECT {_RUN_COLUMNS} FROM loop.runs WHERE run_id = %s", (run_id,)).fetchone()
+        if row is None:
+            return None
+        return RunRecord(**row)
+
+    def set_run_status(
+        self,
+        run_id: str,
+        status: str,
+        final_node: str | None = None,
+        receipt: dict | None = None,
+        receipt_sha256: str | None = None,
+    ) -> None:
+        if status not in RUN_STATUSES:
+            raise CheckpointError(f"status must be one of {', '.join(RUN_STATUSES)}")
+        run = self._require_run(run_id)
+        if run.status in FINAL_STATUSES:
+            raise CheckpointError(f"run {run_id!r} is {run.status}, which is final")
+        with self._guard():
+            self._db.execute(
+                "UPDATE loop.runs SET status = %s, final_node = %s, receipt = %s::jsonb, receipt_sha256 = %s, "
+                "updated_at = %s::timestamptz WHERE run_id = %s",
+                (
+                    status,
+                    final_node,
+                    None if receipt is None else canonical_json(receipt),
+                    receipt_sha256,
+                    self._clock(),
+                    run_id,
+                ),
+            )
+
+    # --- steps -------------------------------------------------------------------------------------------------------
+
+    def record_step(
+        self,
+        run_id: str,
+        step_index: int,
+        node_id: str,
+        round_num: int,
+        status: str,
+        verdict: str | None,
+        output: dict,
+        receipt_sha256: str,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        *,
+        reviewed_diff_sha256: str | None = None,
+        next_node: str | None = None,
+    ) -> int:
+        if status not in STEP_STATUSES:
+            raise CheckpointError(f"step status must be one of {', '.join(STEP_STATUSES)}")
+        if verdict is not None and verdict not in STEP_VERDICTS:
+            raise CheckpointError(f"verdict must be one of {', '.join(STEP_VERDICTS)}")
+        for name, value in (("receipt_sha256", receipt_sha256), ("reviewed_diff_sha256", reviewed_diff_sha256)):
+            if value is not None and not SHA256.match(value):
+                raise CheckpointError(f"{name} must be 64 lower-case hex characters")
+        self._require_run(run_id)
+        with self._guard():
+            row = self._db.execute(
+                "INSERT INTO loop.steps (run_id, step_index, node_id, round_num, status, verdict, output,"
+                " reviewed_diff_sha256, receipt_sha256, tokens_in, tokens_out, next_node, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s::timestamptz) RETURNING seq",
+                (
+                    run_id,
+                    step_index,
+                    node_id,
+                    round_num,
+                    status,
+                    verdict,
+                    canonical_json(output),
+                    reviewed_diff_sha256,
+                    receipt_sha256,
+                    int(tokens_in),
+                    int(tokens_out),
+                    next_node,
+                    self._clock(),
+                ),
+            ).fetchone()
+        return int(row["seq"])
+
+    def steps(self, run_id: str) -> list[StepRecord]:
+        with self._guard():
+            rows = self._db.execute(
+                f"SELECT {_STEP_COLUMNS} FROM loop.steps WHERE run_id = %s ORDER BY seq", (run_id,)
+            ).fetchall()
+        return [StepRecord(**r) for r in rows]
+
+    # --- events and steer --------------------------------------------------------------------------------------------
+
+    def events(self, run_id: str) -> list[dict]:
+        with self._guard():
+            return self._db.execute(
+                "SELECT event_id, kind, node_id, step_index, body FROM loop.events WHERE run_id = %s ORDER BY event_id",
+                (run_id,),
+            ).fetchall()
+
+    def enqueue_steer(self, run_id: str, message: str) -> int:
+        if not isinstance(message, str) or not 1 <= len(message) <= MAX_STEER:
+            raise CheckpointError(f"a steer message is 1 to {MAX_STEER} characters")
+        self._require_run(run_id)
+        with self._guard(), self._db.transaction():
+            row = self._db.execute(
+                "INSERT INTO loop.steer_inbox (run_id, message, created_at) VALUES (%s, %s, %s::timestamptz)"
+                " RETURNING steer_id",
+                (run_id, message, self._clock()),
+            ).fetchone()
+            self._event(run_id, "steer", {"steer_id": row["steer_id"]})
+        return int(row["steer_id"])
+
+    def consume_steer(self, run_id: str, step_index: int) -> list[str]:
+        self._require_run(run_id)
+        with self._guard(), self._db.transaction():
+            self._db.execute(
+                "UPDATE loop.steer_inbox SET consumed_step_index = %s, consumed_at = %s::timestamptz "
+                "WHERE run_id = %s AND consumed_at IS NULL",
+                (step_index, self._clock(), run_id),
+            )
+            rows = self._db.execute(
+                "SELECT message FROM loop.steer_inbox WHERE run_id = %s AND consumed_step_index = %s ORDER BY steer_id",
+                (run_id, step_index),
+            ).fetchall()
+        return [r["message"] for r in rows]
+
+    # --- helpers -----------------------------------------------------------------------------------------------------
+
+    def _event(
+        self, run_id: str, kind: str, body: dict, node_id: str | None = None, step_index: int | None = None
+    ) -> int:
+        if kind not in EVENT_KINDS:
+            raise CheckpointError(f"event kind must be one of {', '.join(EVENT_KINDS)}")
+        with self._guard():
+            row = self._db.execute(
+                "INSERT INTO loop.events (run_id, kind, node_id, step_index, body, created_at)"
+                " VALUES (%s, %s, %s, %s, %s::jsonb, %s::timestamptz) RETURNING event_id",
+                (run_id, kind, node_id, step_index, canonical_json(body), self._clock()),
+            ).fetchone()
+        return int(row["event_id"])
+
+    def _tx(self) -> Any:
+        return self._db.transaction()
+
+    @contextlib.contextmanager
+    def _guard(self) -> Iterator[None]:
+        """Driver errors as CheckpointError, naming only the SQLSTATE: never the DSN or the server's own words."""
+        try:
+            yield
+        except psycopg.errors.UniqueViolation:
+            raise _Duplicate() from None
+        except psycopg.OperationalError as exc:
+            if self._db.closed or exc.sqlstate is None:
+                raise CheckpointError(UNREACHABLE) from None
+            raise CheckpointError(f"the checkpoint database refused the request (SQLSTATE {exc.sqlstate})") from None
+        except psycopg.Error as exc:
+            raise CheckpointError(
+                f"the checkpoint database refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
+            ) from None
+
+    def _quiet_close(self) -> None:
+        db = getattr(self, "_db", None)
+        if db is not None:
+            with contextlib.suppress(psycopg.Error):
+                db.close()
+
+
+class _Duplicate(CheckpointError):
+    def __init__(self) -> None:
+        super().__init__("the row already exists")

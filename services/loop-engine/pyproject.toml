@@ -4,16 +4,22 @@ version = "0.1.0"
 description = "Declarative loop graphs for Central Hub, their static pre-flight validator and their checkpointed runner"
 license = "MIT"
 requires-python = ">=3.11"
-# The validator (spec 0016) and the runner (spec 0019) use the Python standard library alone: no runtime dependency,
-# so requirements.txt, the lock's runtime export, is empty. PostgreSQL is reached only by psql, in tests.
+# The validator (spec 0016), the runner (spec 0019) and the CLI builder (spec 0020) use the Python standard library
+# alone. Only the PostgreSQL checkpoint store (spec 0020, pg_checkpoint.py) needs a driver, the optional extra `pg`:
+# psycopg and psycopg-binary 3.3.9 (LGPL-3.0-only), the same pin as hub-mcp's. requirements.txt is the lock's export
+# with that extra.
 dependencies = []
+
+[project.optional-dependencies]
+pg = ["psycopg[binary]==3.3.9"]
 
 [project.scripts]
 loop-engine = "loop_engine.cli:main"
 
 [dependency-groups]
-# pytest MIT; jsonschema MIT, only to check that the published schemas/graph.schema.json agrees with the validator.
-dev = ["pytest", "jsonschema"]
+# pytest MIT; jsonschema MIT, only to check that the published schemas/graph.schema.json agrees with the validator;
+# psycopg, the `pg` extra's pin again, so the PostgreSQL store's tests run with `uv run pytest`.
+dev = ["pytest", "jsonschema", "psycopg[binary]==3.3.9"]
 
 [build-system]
 requires = ["hatchling"]

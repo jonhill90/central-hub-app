@@ -7,7 +7,8 @@ Before anything runs, `validate_graph` must find no error (V01 to V08) and every
 invalid graph spends no token. A run is a walk from the entry. Each node entered takes the next step index; a panel
 takes one per judge and one for its join. A resumed run walks again from the entry and, at every step index with a
 settled row, takes the recorded result instead of running the node, so no settled step runs twice, round counters
-come back exactly, and the walk reaches the recovery frontier where new work begins.
+come back exactly, and the walk reaches the recovery frontier where new work begins. A run is held by one controller
+at a time: `store.lock_run` before anything is read, `store.unlock_run` when the call returns (spec 0020).
 
 Judges in a panel run at the same time, each in its own call, and see only the run's inputs, their own criteria and
 the change under review with its sha256; never a worker's notes or another judge's verdict. Their verdicts join by
@@ -113,10 +114,29 @@ def run_graph(
     errors = preflight(data, executors)
     if errors:
         raise GraphInvalid(errors)
+    if resume and run_id is None:
+        raise ResumeError("resume needs a run id")
+    run_id = run_id or f"run-{uuid.uuid4().hex[:16]}"
+    # One controller per run (spec 0020): a second one is refused here, before it reads the frontier or runs a step.
+    store.lock_run(run_id)
+    try:
+        return _start(data, store, executors, artifacts, run_id, inputs, resume, max_steps)
+    finally:
+        store.unlock_run(run_id)
+
+
+def _start(
+    data: dict,
+    store: CheckpointStore,
+    executors: Executors,
+    artifacts: ArtifactSource,
+    run_id: str,
+    inputs: dict | None,
+    resume: bool,
+    max_steps: int,
+) -> dict:
     digest = graph_sha256(data)
     if resume:
-        if run_id is None:
-            raise ResumeError("resume needs a run id")
         run = store.get_run(run_id)
         if run is None:
             raise ResumeError(f"no run {run_id!r} to resume")
@@ -127,7 +147,6 @@ def run_graph(
         store.record_event(run_id, "resumed", {"from_status": run.status})
         store.set_run_status(run_id, "RUNNING")
     else:
-        run_id = run_id or f"run-{uuid.uuid4().hex[:16]}"
         run = store.create_run(run_id, data["graph"], digest, dict(inputs or {}))
     return _Run(data, digest, store, executors, artifacts, run_id, run.inputs, max_steps).walk()
 

@@ -175,11 +175,13 @@ jobs:
           HUB_MCP_REQUIRE_PG: "1"
         run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs
   loop-engine:
-    # Spec 0016: the graph format and its static validator; spec 0019: the runner and its checkpoints. Standard
-    # library only, so the runtime export is empty; the dev group (pytest, jsonschema) is installed by hash.
+    # Spec 0016: the graph format and its static validator; spec 0019: the runner and its checkpoints; spec 0020: the
+    # PostgreSQL store and the CLI builder. Standard library only but for the `pg` extra (psycopg), which
+    # requirements.txt exports; it and the dev group (pytest, jsonschema) are installed by hash.
     runs-on: ubuntu-24.04
-    # A throwaway PostgreSQL 16 for tests/test_loop_schema_pg.py, the same image and digest as the app and hub-mcp
-    # jobs, loopback only. Its superuser password is a fixed test value for this job's server, not a secret.
+    # A throwaway PostgreSQL 16 for tests/test_loop_schema_pg.py, test_pg_checkpoint.py and test_cli_builder.py, the
+    # same image and digest as the app and hub-mcp jobs, loopback only. Its superuser password is a fixed test value
+    # for this job's server, not a secret.
     services:
       postgres:
         image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
@@ -206,8 +208,8 @@ jobs:
       - name: uv.lock matches pyproject.toml, and requirements.txt matches the lock
         run: |
           uv lock --check
-          uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt | diff -u requirements.txt -
-      - name: Install the locked packages by hash (the dev group's pytest and jsonschema)
+          uv export --frozen --no-dev --extra pg --no-emit-project --no-header --format requirements-txt | diff -u requirements.txt -
+      - name: Install the locked packages by hash (the pg extra's psycopg, the dev group's pytest and jsonschema)
         run: |
           uv export --frozen --only-group dev --no-emit-project --no-header --format requirements-txt > "$RUNNER_TEMP/dev.txt"
           python3 -m venv "$RUNNER_TEMP/venv"
@@ -221,12 +223,15 @@ jobs:
         run: psql --version
       - name: pytest, the PostgreSQL tests against the service above
         env:
-          # LOOP_ENGINE_REQUIRE_PG makes the PostgreSQL tests fail, not skip, when the server is missing.
+          # LOOP_ENGINE_REQUIRE_PG makes the PostgreSQL tests fail, not skip, when the server is missing. The tests move
+          # the password into a libpq password file; the store itself refuses a DSN that holds one.
           TEST_PG_DSN: host=127.0.0.1 port=5432 user=postgres password=loop-engine-ci-throwaway sslmode=disable
           LOOP_ENGINE_REQUIRE_PG: "1"
         run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs
-      - name: Validate and dry-run the starter graphs with no network (a namespace with only loopback)
+      - name: Validate and dry-run the starter graphs with no network and no package (only loopback, a bare venv)
         run: |
+          python3 -m venv "$RUNNER_TEMP/bare"
+          if "$RUNNER_TEMP/bare/bin/python" -c "import psycopg" 2>/dev/null; then echo "the bare venv has psycopg"; exit 1; fi
           sudo unshare --net -- sh -c '
             set -e
             ip -o link show | grep -v " lo:" && { echo "a network interface other than loopback is present"; exit 1; }
@@ -236,4 +241,4 @@ jobs:
               le run --dry-run "$f"
               le run --dry-run "$f" --changed-file hosts/x.yaml
             done
-          ' "$RUNNER_TEMP/venv/bin/python"
+          ' "$RUNNER_TEMP/bare/bin/python"

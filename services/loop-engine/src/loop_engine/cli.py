@@ -2,24 +2,29 @@
 
     python -m loop_engine validate [--validate-only] [--json] FILE...
     python -m loop_engine schema      # prints the graph JSON Schema, the source of schemas/graph.schema.json
-    python -m loop_engine run GRAPH [--dry-run] [--db FILE] [--run-id ID | --resume ID [--answer YES|NO] [--steer TEXT]]
+    python -m loop_engine run GRAPH [--dry-run] [--db FILE | --pg-dsn-env [VAR]]
+                                    [--run-id ID | --resume ID [--answer YES|NO] [--steer TEXT]]
                                     [--input KEY=VALUE]... [--changed-file PATH]... [--checks FILE] [--repo DIR]
                                     [--base REV] [--json]
 
 `validate` exits 0 when every file is a valid graph, 1 when any is not (each problem printed with its code and
 location), and 2 for a usage error. `run` validates first and runs nothing when the graph is invalid (exit 1); then it
-exits 0 when the run delivered, 1 when it aborted or failed, 3 when it paused for a person's answer, and 2 for a usage
-or configuration error (spec 0019).
+exits 0 when the run delivered, 1 when it aborted or failed, 3 when it paused for a person's answer, 4 when another
+controller holds the run (spec 0020), and 2 for a usage or configuration error (spec 0019).
+
+Checkpoints go to a SQLite file (`--db`) or, with `--pg-dsn-env`, to PostgreSQL's schema `loop` through the libpq
+connection string in the environment variable named (default LOOP_ENGINE_PG_DSN), which needs the `pg` extra.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 
-from .checkpoint import CheckpointError, CheckpointStore
+from .checkpoint import CheckpointError, CheckpointStore, RunLockedError
 from .providers import (
     GitDiffArtifact,
     OmniRouteAdapter,
@@ -34,6 +39,9 @@ from .validator import load_file, summary, validate_graph
 
 EXIT_FOR_STATUS = {"DELIVERED": 0, "ABORTED": 1, "FAILED": 1, "PAUSED_ASK": 3}
 INPUT = re.compile(r"^([a-z][a-z0-9_]{0,63})=(.*)$", re.DOTALL)
+ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
+PG_DSN_ENV = "LOOP_ENGINE_PG_DSN"
+EXIT_LOCKED = 4
 
 
 def _validate(path: str) -> dict:
@@ -108,6 +116,30 @@ def _bindings(args: argparse.Namespace) -> tuple[Executors, object]:
     return executors, GitDiffArtifact(args.repo, args.base)
 
 
+def _store(args: argparse.Namespace) -> CheckpointStore:
+    """The SQLite file of --db, or PostgreSQL through the DSN in the variable --pg-dsn-env names (spec 0020)."""
+    if not args.pg_dsn_env:
+        return CheckpointStore(args.db or ":memory:")
+    if not ENV_NAME.match(args.pg_dsn_env):
+        raise _Usage("--pg-dsn-env takes the name of an environment variable, not a connection string")
+    try:
+        from .pg_checkpoint import PgCheckpointStore, check_dsn
+    except ImportError:
+        raise _Usage("--pg-dsn-env needs the pg extra (psycopg): install loop-engine[pg]") from None
+    dsn = os.environ.get(args.pg_dsn_env, "")
+    if not dsn:
+        raise _Usage(f"{args.pg_dsn_env} is not set")
+    try:
+        check_dsn(dsn, args.pg_dsn_env)
+    except CheckpointError as exc:
+        raise _Usage(str(exc)) from None
+    return PgCheckpointStore(dsn, env_name=args.pg_dsn_env)
+
+
+def _where(args: argparse.Namespace) -> str:
+    return f"--pg-dsn-env {args.pg_dsn_env}" if args.pg_dsn_env else f"--db {args.db}"
+
+
 def _print_receipt(path: str, receipt: dict, args: argparse.Namespace) -> None:
     where = f"{receipt['status']} at {receipt['final_node']}"
     if receipt.get("outcome"):
@@ -123,7 +155,7 @@ def _print_receipt(path: str, receipt: dict, args: argparse.Namespace) -> None:
         print(f"  {step['step_index']:>3} {step['node']} round {step['round']}: {step['verdict'] or step['status']}")
     print(f"  receipt sha256 {receipt['receipt_sha256']}")
     if receipt["status"] == "PAUSED_ASK":
-        print(f"  answer: loop-engine run {path} --resume {receipt['run_id']} --db {args.db} --answer YES|NO")
+        print(f"  answer: loop-engine run {path} --resume {receipt['run_id']} {_where(args)} --answer YES|NO")
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -138,12 +170,15 @@ def _run(args: argparse.Namespace) -> int:
             raise _Usage("give --run-id for a new run or --resume for an old one, not both")
         if (args.answer or args.steer) and not args.resume:
             raise _Usage("--answer and --steer go with --resume")
-        if not args.dry_run and not args.db:
-            raise _Usage("a run needs --db, the checkpoint file it can be resumed from")
-        if args.resume and not args.db:
-            raise _Usage("--resume needs the --db the run was checkpointed in")
+        if args.db and args.pg_dsn_env:
+            raise _Usage("give --db or --pg-dsn-env, not both")
+        persistent = args.db or args.pg_dsn_env
+        if not args.dry_run and not persistent:
+            raise _Usage("a run needs --db or --pg-dsn-env, the checkpoints it can be resumed from")
+        if args.resume and not persistent:
+            raise _Usage("--resume needs the --db or --pg-dsn-env the run was checkpointed in")
         executors, artifacts = _bindings(args)
-        with CheckpointStore(args.db or ":memory:") as store:
+        with _store(args) as store:
             if args.steer:
                 store.enqueue_steer(args.resume, args.steer)
             if args.answer:
@@ -160,6 +195,9 @@ def _run(args: argparse.Namespace) -> int:
     except (_Usage, ProviderError) as exc:
         print(f"loop-engine run: {exc}", file=sys.stderr)
         return 2
+    except RunLockedError as exc:
+        print(f"loop-engine run: {exc}", file=sys.stderr)
+        return EXIT_LOCKED
     except (CheckpointError, ResumeError, GraphInvalid) as exc:
         print(f"loop-engine run: {exc}", file=sys.stderr)
         return 1
@@ -186,6 +224,13 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("graph", metavar="GRAPH", help="a graph JSON file")
     run.add_argument("--dry-run", action="store_true", help="stub executors: no model, no script, no token spent")
     run.add_argument("--db", help="the SQLite checkpoint file (a dry run keeps it in memory when not given)")
+    run.add_argument(
+        "--pg-dsn-env",
+        nargs="?",
+        const=PG_DSN_ENV,
+        metavar="VAR",
+        help=f"checkpoint in PostgreSQL's schema loop, the DSN read from VAR (default {PG_DSN_ENV}); needs the pg extra",
+    )
     run.add_argument("--run-id", help="the new run's id (default: a random one)")
     run.add_argument("--resume", metavar="RUN_ID", help="continue a run from its recovery frontier")
     run.add_argument("--answer", choices=("YES", "NO"), help="answer the run's waiting ask, then resume")

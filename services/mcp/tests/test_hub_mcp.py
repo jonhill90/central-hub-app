@@ -187,6 +187,45 @@ def test_search_missing_or_escaping_folder_names_no_host_path(nb):
     assert str(nb) not in str(exc.value)
 
 
+def test_symlink_loop_names_no_host_path(nb):
+    (nb / "03-areas/loop-a.md").symlink_to(nb / "03-areas/loop-b.md")
+    (nb / "03-areas/loop-b.md").symlink_to(nb / "03-areas/loop-a.md")
+    (nb / "03-areas/loopdir").symlink_to(nb / "03-areas/loopdir", target_is_directory=True)
+    for rel in ("03-areas/loop-a.md", "03-areas/loopdir/x.md"):
+        with pytest.raises(ValueError) as exc:
+            notebook.read(rel)
+        assert str(nb) not in str(exc.value) and str(exc.value).startswith(("path is outside", "note not found"))
+    with pytest.raises(ValueError) as exc:
+        notebook.search("zebra", folder="03-areas/loopdir")
+    assert str(nb) not in str(exc.value)
+    assert "03-areas/a1.md" in {h["path"] for h in notebook.search("zebra", limit=25)}
+
+
+def test_resolve_failure_of_the_root_is_refused_not_leaked(nb, monkeypatch):
+    def loop(self, strict=False):
+        raise RuntimeError(f"Symlink loop from {self}")
+    monkeypatch.setattr(Path, "resolve", loop)
+    for call in (lambda: notebook.read("03-areas/a1.md"), lambda: notebook.search("zebra")):
+        with pytest.raises(ValueError, match="^the notebook cannot be opened$"):
+            call()
+
+
+def test_resolve_failure_inside_is_refused_not_leaked(nb, monkeypatch):
+    real_resolve = Path.resolve
+
+    def loop_inside(self, strict=False):
+        if self.name in ("a1.md", "03-areas"):
+            raise OSError(40, "Too many levels of symbolic links", str(self))
+        return real_resolve(self, strict)
+    monkeypatch.setattr(Path, "resolve", loop_inside)
+    with pytest.raises(ValueError) as exc:
+        notebook.read("03-areas/a1.md")
+    assert str(exc.value).startswith("path is outside") and str(nb) not in str(exc.value)
+    with pytest.raises(ValueError, match="^path is outside"):
+        notebook.search("zebra", folder="03-areas")
+    assert "03-areas/a1.md" not in {h["path"] for h in notebook.search("zebra", limit=25)}
+
+
 def test_read_unreadable_note_names_no_host_path(nb, monkeypatch):
     def refuse(self, *a, **k):
         raise PermissionError(13, "Permission denied", str(self))

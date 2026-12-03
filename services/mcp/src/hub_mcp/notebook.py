@@ -67,6 +67,21 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], int]:
     return {}, 0
 
 
+def _resolve(path: Path) -> Path | None:
+    """path.resolve(), or None when it fails (a symlink loop, say): the error's text names the host path."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _root(root: Path | None) -> Path:
+    real = _resolve(root or notebook_root())
+    if real is None:
+        raise ValueError("the notebook cannot be opened")
+    return real
+
+
 def _subtree_for(rel: PurePosixPath) -> str | None:
     for subtree in ALLOWED_SUBTREES:
         parts = PurePosixPath(subtree).parts
@@ -75,9 +90,11 @@ def _subtree_for(rel: PurePosixPath) -> str | None:
     return None
 
 
-def _real_inside_allowed(root: Path, real: Path) -> bool:
-    # root is already resolved; the subtree base is deliberately NOT resolved, so a
+def _real_inside_allowed(root: Path, real: Path | None) -> bool:
+    # A path that could not be resolved (None) is never allowed. root is already resolved; the subtree base is deliberately NOT resolved, so a
     # symlinked subtree (or intermediate dir) pointing elsewhere never counts as allowed.
+    if real is None:
+        return False
     for subtree in ALLOWED_SUBTREES:
         base = root / subtree
         if real == base or base in real.parents:
@@ -114,9 +131,9 @@ def _meta(root: Path, path: Path, fields: dict[str, str]) -> dict[str, str]:
 
 def resolve_note(rel_path: str, root: Path | None = None) -> Path:
     """Validate rel_path and return its real path, or raise ValueError."""
-    root = (root or notebook_root()).resolve()
+    root = _root(root)
     rel = _validate_rel(rel_path)
-    real = (root / rel).resolve()
+    real = _resolve(root / rel)
     if not _real_inside_allowed(root, real):
         raise ValueError(_outside())
     if not real.is_file():
@@ -129,7 +146,7 @@ def resolve_note(rel_path: str, root: Path | None = None) -> Path:
 def _iter_notes(root: Path, folder: str | None):
     if folder:
         rel = _validate_rel(folder.rstrip("/"))
-        real = (root / rel).resolve()
+        real = _resolve(root / rel)
         if not _real_inside_allowed(root, real):
             raise ValueError(_outside())
         if not real.is_dir():
@@ -138,10 +155,10 @@ def _iter_notes(root: Path, folder: str | None):
     else:
         starts = [root / s for s in ALLOWED_SUBTREES]
     for start in starts:
-        if start.is_symlink() or not start.is_dir() or not _real_inside_allowed(root, start.resolve()):
+        if start.is_symlink() or not start.is_dir() or not _real_inside_allowed(root, _resolve(start)):
             continue
         for dirpath, dirnames, filenames in os.walk(start, followlinks=False):
-            if not _real_inside_allowed(root, Path(dirpath).resolve()):
+            if not _real_inside_allowed(root, _resolve(Path(dirpath))):
                 dirnames.clear()
                 continue
             dirnames.sort()
@@ -149,7 +166,7 @@ def _iter_notes(root: Path, folder: str | None):
                 if not name.endswith(".md"):
                     continue
                 path = Path(dirpath) / name
-                if not _real_inside_allowed(root, path.resolve()):
+                if not _real_inside_allowed(root, _resolve(path)):
                     continue
                 yield path
 
@@ -213,7 +230,7 @@ def search(query: str, folder: str | None = None, limit: int = 10, root: Path | 
     if not terms:
         raise ValueError("query must not be empty")
     limit = max(1, min(int(limit), SEARCH_LIMIT_MAX))
-    root = (root or notebook_root()).resolve()
+    root = _root(root)
 
     hits: list[tuple[tuple, dict]] = []
     for path in _iter_notes(root, folder):
@@ -238,7 +255,7 @@ def search(query: str, folder: str | None = None, limit: int = 10, root: Path | 
 
 def read(rel_path: str, start_line: int = 1, end_line: int = 120, root: Path | None = None) -> dict:
     """Return frontmatter metadata plus numbered lines [start_line, end_line]."""
-    root = (root or notebook_root()).resolve()
+    root = _root(root)
     real = resolve_note(rel_path, root)
     try:
         text = real.read_text(encoding="utf-8", errors="replace")

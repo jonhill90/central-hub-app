@@ -53,6 +53,7 @@ ROLES = ("e2e_loop_engine", "facts_loader", "facts_reader")
 PR_GRAPH = "pr-review-loop.json"
 AUDIT_GRAPH = "high-risk-security-audit-loop.json"
 HIGH_RISK_FILE = "hosts/x.yaml"  # touches.hosts: the audit graph's risk diamond answers YES
+FACTS_PER_RUN = 6  # spec 0021's six predicates; both runs here review a change, so each has reviewed_diff_sha256
 WAIT = 60
 PG_BIN_DIRS = ("/usr/lib/postgresql/16/bin", "/opt/homebrew/opt/postgresql@16/bin", "/usr/local/opt/postgresql@16/bin")
 ADMINS = frozenset({"lab-admins"})
@@ -456,6 +457,7 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         found = server.graph_query(subject=f"loop_run:{pr_run}", min_trust="measured_live", limit=50)
         expect(found.get("available") is True and found["count"] >= 5, f"graph_query found {found.get('count')}")
         expect(stats["facts"] == stats["by_trust"]["measured_live"] == stats["active_facts"] == emitted
+               == 2 * FACTS_PER_RUN
                and emitted > found["count"] and stats["entities"] == stats["evidence"] == 2,
                f"graph_stats after: {stats}, {emitted} facts emitted")
         values = {f["predicate"]: f["object_value"] for f in found["facts"]}
@@ -475,10 +477,10 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
            f"{valid_from} finds it, recorded_at a day earlier does not")
 
         # 7. The same tools over hub-mcp's own streamable HTTP, a real MCP session.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("HUB_MCP_")}
-        env.update({"PYTHONPATH": str(ROOT / "services" / "mcp" / "src"), "PGPASSFILE": str(db.pgpass),
-                    graph.GRAPH_DSN_ENV: db.dsn("facts_reader"), loop_control.URL_ENV: url,
-                    loop_control.TOKEN_FILE_ENV: str(token_file)})
+        # Only what hub-mcp needs: never E2E_PG_DSN, the superuser's.
+        env = {"PATH": os.environ.get("PATH", ""), "LC_ALL": "C.UTF-8", "PYTHONPATH": str(ROOT / "services" / "mcp" / "src"),
+               "PGPASSFILE": str(db.pgpass), graph.GRAPH_DSN_ENV: db.dsn("facts_reader"), loop_control.URL_ENV: url,
+               loop_control.TOKEN_FILE_ENV: str(token_file)}
         with hub_mcp_http(env) as (mcp_url, mcp_proc):
             client = smoke.Client(mcp_url, None, None)
             smoke.check_initialize(client, "/mcp")
@@ -487,7 +489,7 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
             g = mcp_tool(client, 10, "loop_graphs", {})
             d = mcp_tool(client, 11, "loop_run_detail", {"run_id": audit_run})
             s = mcp_tool(client, 12, "graph_stats", {})
-        expect(names == smoke.EXPECTED_TOOLS, f"tools/list over MCP: {sorted(names)}")
+        expect(names == smoke.EXPECTED_TOOLS and len(listed_tools) == len(names), f"tools/list over MCP: {sorted(names)}")
         expect(g.get("ok") is True and len(g["result"]["graphs"]) == 5, "loop_graphs over MCP")
         expect(d.get("run", {}).get("status") == "DELIVERED", "loop_run_detail over MCP")
         expect(s.get("facts") == stats["facts"], "graph_stats over MCP")

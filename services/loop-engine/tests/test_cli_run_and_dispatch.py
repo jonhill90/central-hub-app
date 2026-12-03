@@ -660,6 +660,28 @@ def test_the_server_holds_the_runs_lock_from_its_202_until_the_run_stops(served,
         other.lock_run("gap-1")  # free once the run stopped
 
 
+def test_a_handoff_that_timed_out_is_never_claimed():
+    """A request that stops waiting answers 503 and cancels the handoff, so its thread starts nothing; a claimed
+    handoff is waited for to its outcome."""
+    from loop_engine.dispatch import DispatchRefused, _Handoff
+
+    late = _Handoff()
+    with pytest.raises(DispatchRefused) as refused:
+        late.result(0.01)
+    assert refused.value.status == 503 and late.claim() is False
+
+    claimed = _Handoff()
+    assert claimed.claim() is True and claimed.claim() is False
+    threading.Timer(0.2, claimed.accept).start()
+    claimed.result(0.01)  # claimed before the timeout: waits for accept, no 503
+
+    refusing = _Handoff()
+    assert refusing.claim()
+    refusing.refuse(DispatchRefused(409, "the run already exists"))
+    with pytest.raises(DispatchRefused, match="already exists"):
+        refusing.result(1)
+
+
 def test_serve_refuses_a_bad_graphs_dir_or_limit(tmp_path, capsys):
     db = str(tmp_path / "runs.sqlite")
     CheckpointStore(db).close()

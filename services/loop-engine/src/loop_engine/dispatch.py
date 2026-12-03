@@ -220,6 +220,8 @@ class Dispatcher:
     ) -> None:
         started = False
         try:
+            if not handoff.claim():  # the request gave up waiting and answered 503: start nothing
+                return
             with contextlib.closing(self.store_factory()) as store:
                 try:
                     _lock(store, run_id)
@@ -274,24 +276,41 @@ class Dispatcher:
 
 
 class _Handoff:
-    """The worker thread's word to the request: it holds the run (accept), or the refusal it met (refuse)."""
+    """Between the request and the run's thread. The thread `claim`s it before it touches the store, then says
+    whether it holds the run (`accept`) or the refusal it met (`refuse`). A request that waits `timeout` for the claim
+    cancels it, and a cancelled handoff is never claimed: a 503 starts nothing. Once claimed, the request waits for
+    the outcome, which takes one connection (its own timeout), one lock that never waits, and a row."""
 
     def __init__(self) -> None:
-        self._done = threading.Event()
+        self._cond = threading.Condition()
+        self._state = "pending"
         self._error: BaseException | None = None
 
+    def claim(self) -> bool:
+        with self._cond:
+            if self._state != "pending":
+                return False
+            self._state = "claimed"
+            return True
+
     def accept(self) -> None:
-        self._done.set()
+        with self._cond:
+            self._state = "accepted"
+            self._cond.notify_all()
 
     def refuse(self, exc: BaseException) -> None:
-        self._error = exc
-        self._done.set()
+        with self._cond:
+            self._state, self._error = "refused", exc
+            self._cond.notify_all()
 
     def result(self, timeout: float) -> None:
-        if not self._done.wait(timeout):
-            raise DispatchRefused(503, "the run's thread did not take the run in time; see GET /runs/<run id>")
-        if self._error is not None:
-            raise self._error
+        with self._cond:
+            if not self._cond.wait_for(lambda: self._state != "pending", timeout):
+                self._state = "cancelled"
+                raise DispatchRefused(503, "the server could not start the run in time; nothing was started")
+            self._cond.wait_for(lambda: self._state in ("accepted", "refused"))
+            if self._error is not None:
+                raise self._error
 
 
 def _resumable(store: CheckpointStore, run_id: str) -> RunRecord:

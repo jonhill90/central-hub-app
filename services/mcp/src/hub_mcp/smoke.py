@@ -2,7 +2,7 @@
 
 Standard library only. It checks /healthz, the RFC 9728 metadata, that /mcp refuses a request without a token,
 and, with a token (or --allow-unauth on loopback), an MCP session: initialize, tools/list, hub_orient and
-graph_stats. A token is only ever read from the environment variable named by --token-env, never from the
+graph_stats. It never calls a loop control tool (spec 0024), so it changes nothing. A token is only ever read from the environment variable named by --token-env, never from the
 command line, and never printed. Exit 0 when every check passes, 1 when one fails, 2 on a usage error.
 """
 
@@ -23,8 +23,10 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 METADATA_PATH = "/.well-known/oauth-protected-resource"
 EXPECTED_TOOLS = frozenset(
     {"hub_orient", "graph_stats", "graph_query", "notebook_search", "notebook_read", "c1_read", "github_read",
-     "loop_runs", "loop_run_detail"}
+     "loop_runs", "loop_run_detail", "loop_start", "loop_steer", "loop_approve", "loop_resume"}
 )
+# hub-mcp's modes (spec 0024): read+loop-control when HUB_MCP_LOOP_API_URL turns the loop control tools on.
+MODES = ("read-only", "read+loop-control")
 ORIENT_SCHEMA = "hub-orient/v1"
 ORIENT_BUDGET_BYTES = 6000
 PROTOCOL_VERSION = "2025-06-18"
@@ -155,9 +157,9 @@ def check_health(c: Client, mcp_path: str) -> str:
     if status != 200:
         raise CheckFailed(f"HTTP {status}")
     body = _json_body(raw)
-    if body.get("status") != "ok" or body.get("mode") != "read-only":
-        raise CheckFailed("not status ok, mode read-only")
-    return "ok, read-only"
+    if body.get("status") != "ok" or body.get("mode") not in MODES:
+        raise CheckFailed(f"not status ok, mode one of {', '.join(MODES)}")
+    return f"ok, {body['mode']}"
 
 
 def check_metadata(c: Client, mcp_path: str) -> str:

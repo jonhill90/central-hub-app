@@ -41,7 +41,7 @@ Only when OIDC is configured (`HUB_MCP_OIDC_ISSUER` and `HUB_MCP_OIDC_AUDIENCE`)
 
 - `--url` is `https://`, or `http://` only on a loopback host; a path in it is the MCP endpoint's (default `/mcp`). A token is read only from the environment variable `--token-env` names; there is no option that takes a token, so one never appears in a process list or shell history. `--allow-unauth` runs the session without a token and is refused off loopback. `--expect-oidc` is on by default for `https://`.
 - Steps, each `PASS`, `FAIL` or `SKIP`:
-  1. `healthz`: `GET /healthz` is `200` with `{"status": "ok", "mode": "read-only"}`.
+  1. `healthz`: `GET /healthz` is `200` with `{"status": "ok", "mode": "read-only"}` (or `"read+loop-control"` since [spec 0024](0024-hub-mcp-loop-control-tools.md), which the smoke client accepts too).
   2. `oauth_metadata` (with `--expect-oidc`): `GET /.well-known/oauth-protected-resource` is `200`, `authorization_servers` is a non-empty list of `https://` URLs, `resource` is on the same host and port, `bearer_methods_supported` holds `header`.
   3. `mcp_refuses_unauth` (with `--expect-oidc`): `POST <path>` `initialize` without a token is `401` with a `Bearer` challenge naming `resource_metadata`.
   4. With a token or `--allow-unauth`: `initialize` (server name `hub-mcp`, then `notifications/initialized`), `tools_list` (at least `hub_orient`, `graph_stats`, `graph_query`, `notebook_search`, `notebook_read`, `c1_read`, `github_read`), `hub_orient` (`schema_version` is `hub-orient/v1`, and both the text the server sent and the compact JSON are at most 6,000 bytes, [spec 0017](0017-hub-mcp-orient-tool.md)) and `graph_stats` (either `available: true` with the counts `graph_stats` returns, `entities`, `evidence`, `facts`, `active_facts`, `superseded_facts` and `by_trust`, or `available: false` with a reason). After a failed `initialize` the later session steps fail without being sent.
@@ -50,7 +50,7 @@ Only when OIDC is configured (`HUB_MCP_OIDC_ISSUER` and `HUB_MCP_OIDC_AUDIENCE`)
 ## Seam and read-only
 
 - No new dependency: `smoke.py` imports the standard library only, not even `auth.py` (which loads PyJWT and anyio); it keeps its own copies of `LOOPBACK_HOSTS` and `METADATA_PATH`, which a test holds equal to `auth.py`'s. `requirements.txt` and `uv.lock` are unchanged.
-- The smoke client sends only `GET` and the MCP reads above; every tool it calls is read-only.
+- The smoke client sends only `GET` and the MCP reads above; every tool it calls is read-only, and it never calls spec 0024's loop control tools.
 
 ## Acceptance criteria
 
@@ -69,7 +69,7 @@ All in `services/mcp/tests/test_oauth_metadata_and_smoke.py`, run by CI's `hub-m
 
 ### Manual (what the owner checks)
 
-- [ ] `uv run python -m hub_mcp.smoke --url https://mcp.<zone>` from a tailnet machine passes its first three steps, and with `--token-env` all seven. (Its `tools_list` step expects nine tools since [spec 0021](0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md).)
+- [ ] `uv run python -m hub_mcp.smoke --url https://mcp.<zone>` from a tailnet machine passes its first three steps, and with `--token-env` all seven. (Its `tools_list` step expects nine tools since [spec 0021](0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md), thirteen since [spec 0024](0024-hub-mcp-loop-control-tools.md).)
 - [ ] One harness from [the runbook](../runbooks/connect-harnesses-to-hub-mcp.md) signs in through discovery and passes its `FE-READ-PROOF` checklist.
 
 ## Not tested

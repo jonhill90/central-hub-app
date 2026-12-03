@@ -4,10 +4,14 @@ Every HTTP request except the exempt health and RFC 9728 metadata paths must car
 `Authorization: Bearer <jwt>` signed by a key from the issuer's JWKS, with a
 valid exp/iss, our audience in `aud` (or as `azp`) and at least one allowed
 group. Tokens are never logged or echoed back.
+
+The verified caller's groups are kept for the request in a ContextVar (`current_caller`), so a tool can ask for more
+than the allowed groups (spec 0024: the loop control tools need an admin group).
 """
 
 from __future__ import annotations
 
+import contextvars
 import ipaddress
 import json
 import logging
@@ -40,6 +44,34 @@ JWKS_TIMEOUT_SECONDS = 10
 JWKS_MAX_BYTES = 1024 * 1024
 
 KeyResolver = Callable[[str], Any]
+
+# Who is calling, for this request only: a verified token's normalized groups (a frozenset), LOCAL_CALLER for the
+# unauthenticated loopback app, or None outside any HTTP request (stdio). Set by the middlewares below and reset in
+# their `finally`; the MCP SDK runs a stateless request's tool in a copy of this context.
+LOCAL_CALLER = "local-unauthenticated"
+_caller: contextvars.ContextVar[frozenset[str] | str | None] = contextvars.ContextVar("hub_mcp_caller", default=None)
+# Set once an HTTP app is built: from then on a tool that finds no caller refuses rather than taking itself for stdio.
+_http_app_built = False
+
+
+def current_caller() -> frozenset[str] | str | None:
+    return _caller.get()
+
+
+def http_app_built() -> bool:
+    return _http_app_built
+
+
+def mark_http_app_built() -> None:
+    global _http_app_built
+    _http_app_built = True
+
+
+def normalize_groups(values: object) -> frozenset[str]:
+    """A token's groups claim as a set of names: strings only, Keycloak's leading '/' removed."""
+    if not isinstance(values, list):
+        return frozenset()
+    return frozenset(g.lstrip("/") for g in values if isinstance(g, str))
 
 
 class StartupError(Exception):
@@ -200,12 +232,12 @@ class JWTVerifier:
         if self.config.audience not in auds and claims.get("azp") != self.config.audience:
             raise AuthError(401, "invalid token (audience)")
 
-        groups = claims.get(self.config.groups_claim)
-        if not isinstance(groups, list):
-            groups = []
-        if not {g.lstrip("/") for g in groups if isinstance(g, str)} & self.config.allowed_groups:
+        if not self.groups(claims) & self.config.allowed_groups:
             raise AuthError(403, "no allowed group")
         return claims
+
+    def groups(self, claims: dict) -> frozenset[str]:
+        return normalize_groups(claims.get(self.config.groups_claim))
 
 
 METADATA_PATH = "/.well-known/oauth-protected-resource"
@@ -374,4 +406,26 @@ class BearerAuthMiddleware:
                 await _send_json(send, 401, {"error": "unauthorized"}, self._challenge(scope, "invalid_token"))
             return
         scope.setdefault("state", {})["hub_mcp_subject"] = claims.get("sub", "")
-        await self.app(scope, receive, send)
+        reset = _caller.set(self.verifier.groups(claims))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _caller.reset(reset)
+
+
+class LocalCallerMiddleware:
+    """For the unauthenticated loopback app (--allow-insecure-local): marks each HTTP request's caller LOCAL_CALLER,
+    so a tool tells it from a request whose verified caller went missing."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        reset = _caller.set(LOCAL_CALLER)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _caller.reset(reset)

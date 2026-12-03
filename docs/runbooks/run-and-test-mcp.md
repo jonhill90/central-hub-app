@@ -8,13 +8,13 @@ outcome: hub-mcp's lock is checked, its tests pass (with the PostgreSQL 16 cases
 needs: uv 0.10.10 (CI's version) and Python 3.11 or later; Docker for step 3's throwaway PostgreSQL 16 server
 private-values: []
 files: [services/mcp/pyproject.toml, services/mcp/uv.lock, services/mcp/requirements.txt, services/mcp/tests/, .github/workflows/ci.yml, docs/standards/components.md]
-last-tested: "2026-12-03, builder lane, steps 1 to 3 on a macOS checkout with uv 0.10.10, with spec 0021's loop_runs and loop_run_detail (573 tests, none skipped); step 3's tests ran against a throwaway Homebrew PostgreSQL 16 cluster (initdb with password sign-in, en_US.UTF-8, on a spare port, LC_ALL set when starting it) in place of the container; step 4 not run this time; the lock refresh not run, as no dependency changed"
+last-tested: "2026-12-03, builder lane, steps 1 to 3 on a macOS checkout with uv 0.10.10, with spec 0024's loop control tools (660 tests, none skipped); step 3's tests ran against a throwaway Homebrew PostgreSQL 16 cluster (initdb with password sign-in, en_US.UTF-8, on a spare port, LC_ALL set when starting it) in place of the container; step 4 not run this time; the lock refresh not run, as no dependency changed"
 superseded-by:
 ---
 
 # Run and test hub-mcp
 
-`hub-mcp` is the read-only MCP server for agents, in `services/mcp/`. It builds and tests from that folder and reads no other service's files ([AGENTS.md](../../AGENTS.md) rule 9). Its tools and settings are in [its README](../../services/mcp/README.md). Steps 1 to 3 run the same checks as CI's `hub-mcp` job ([`ci.yml`](../../.github/workflows/ci.yml)).
+`hub-mcp` is the MCP server for agents, in `services/mcp/`: read-only, unless `HUB_MCP_LOOP_API_URL` turns on its admin-only loop control tools ([spec 0024](../specs/0024-hub-mcp-loop-control-tools.md)). It builds and tests from that folder and reads no other service's files ([AGENTS.md](../../AGENTS.md) rule 9). Its tools and settings are in [its README](../../services/mcp/README.md). Steps 1 to 3 run the same checks as CI's `hub-mcp` job ([`ci.yml`](../../.github/workflows/ci.yml)).
 
 Every step with more than one command is one block in a subshell with `set -e`: the block stops at the first failed check, stops or removes what it started, and ends with an `ok` line only when every check passed. Paste each block whole.
 
@@ -42,7 +42,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 2. Run the tests: `uv run pytest`.
    why: uv makes a virtual environment from the lock, with the `dev` group's pytest, and runs `tests/`. With no PostgreSQL server named, the PostgreSQL cases are skipped.
    ※ uses the lock checked in step 1.
-   expect: every test passes, with the server cases in `tests/test_graph_pg.py` and `tests/test_loops_read.py` skipped.
+   expect: every test passes, with the server cases in `tests/test_graph_pg.py` and `tests/test_loops_read.py` skipped. `tests/test_loop_control.py` starts its own mock of `loop-engine serve` and uvicorn servers on loopback ports; it needs no loop-engine checkout.
 
 3. Run the PostgreSQL 16 cases against a throwaway server, with uv and then on a hash-checked install.
    ```
@@ -81,7 +81,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    )
    ```
    why: over HTTP the server refuses to start without an issuer and audience; `--allow-insecure-local` is the one way round that, and works only on a loopback address. `HUB_MCP_C1_MODE=disabled` keeps `c1_read` from reaching for a jumpbox. The smoke client ([spec 0018](../specs/0018-mcp-oauth-discovery-and-smoke-client.md)) then runs an MCP session against it; with no sign-in there is no OAuth metadata, so those two steps say `SKIP`. For a local agent, `uv run hub-mcp` speaks stdio instead.
-   expect: `{"status":"ok","mode":"read-only"}`, a receipt with five `PASS` and two `SKIP` lines and `verdict: PASS`, then `server ok`. To keep it running for an agent, run the `uv run hub-mcp ...` line on its own; the MCP endpoint is `http://127.0.0.1:8080/mcp`, and an agent's first call there can be `hub_orient` ([spec 0017](../specs/0017-hub-mcp-orient-tool.md)), which with nothing configured answers each part `available: false`.
+   expect: `{"status":"ok","mode":"read-only"}` (with `HUB_MCP_LOOP_API_URL` set in your shell, `read+loop-control`; the smoke client accepts both and never calls a control tool), a receipt with five `PASS` and two `SKIP` lines and `verdict: PASS`, then `server ok`. To keep it running for an agent, run the `uv run hub-mcp ...` line on its own; the MCP endpoint is `http://127.0.0.1:8080/mcp`, and an agent's first call there can be `hub_orient` ([spec 0017](../specs/0017-hub-mcp-orient-tool.md)), which with nothing configured answers each part `available: false`.
 
 ## Refresh the lock (a dependency changes)
 

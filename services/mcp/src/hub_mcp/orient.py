@@ -1,5 +1,8 @@
 """hub_orient: one compact, read-only boot answer for a new agent session (spec 0017).
 
+Its `mode` is "read-only", or "read+loop-control" when HUB_MCP_LOOP_API_URL turns the loop control tools on (spec
+0024); only then does `tools` list them.
+
 It gathers what the other tools would tell a front end on its first call: the notebook's checkout and which folders
 are authoritative or frozen, the fact graph's counts and newest facts, c1's Argo CD applications, the working
 contract and the tool list. c1's part counts every application (synced, healthy), lists each one that is not
@@ -18,7 +21,7 @@ import os
 import re
 from pathlib import Path
 
-from hub_mcp import c1, graph, notebook
+from hub_mcp import c1, graph, loop_control, notebook
 
 SCHEMA_VERSION = "hub-orient/v1"
 BUDGET_BYTES = 6000
@@ -63,6 +66,13 @@ TOOLS = {
     "github_read": "PRs, issues or commits of an allowlisted repo",
     "loop_runs": "loop-engine's newest runs and their status",
     "loop_run_detail": "one loop run's receipt, steps and events",
+}
+# Listed only in mode read+loop-control (spec 0024).
+CONTROL_TOOLS = {
+    "loop_start": "admin: start a loop-engine run of a graph file (dry run by default)",
+    "loop_steer": "admin: queue a note for a run's next worker",
+    "loop_approve": "admin: answer a paused run's question YES or NO",
+    "loop_resume": "admin: resume an answered or failed run",
 }
 
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -321,10 +331,14 @@ def _fits(payload: dict) -> bool:
     return size(payload) <= BUDGET_BYTES and rendered_size(payload) <= BUDGET_BYTES
 
 
+def mode() -> str:
+    return "read+loop-control" if loop_control.configured() else "read-only"
+
+
 def _minimal() -> dict:
     """The last resort: the fixed shape with nothing in it, a few hundred bytes."""
     cut = {"available": False, "reason": CUT_TO_BUDGET}
-    return {"schema_version": SCHEMA_VERSION, "mode": "read-only", "trimmed": True,
+    return {"schema_version": SCHEMA_VERSION, "mode": mode(), "trimmed": True,
             "notebook": dict(cut), "graph": dict(cut), "c1": dict(cut), "working_contract": [], "tools": {}}
 
 
@@ -360,13 +374,14 @@ def _fit(payload: dict) -> dict:
 
 def orient() -> dict:
     """The hub_orient answer: never raises for a backend's failure, never over BUDGET_BYTES (size and rendered_size)."""
+    current = mode()
     payload = {
         "schema_version": SCHEMA_VERSION,
-        "mode": "read-only",
+        "mode": current,
         "notebook": notebook_section(),
         "graph": graph_section(),
         "c1": c1_section(),
         "working_contract": list(WORKING_CONTRACT),
-        "tools": dict(TOOLS),
+        "tools": {**TOOLS, **(CONTROL_TOOLS if current == "read+loop-control" else {})},
     }
     return _fit(payload)

@@ -55,6 +55,10 @@ MESSAGE_MAX = 2000
 CHANGED_MAX = 200
 CHANGED_PATH_MAX = 256
 CHANGED_PATH = re.compile(r"[\x20-\x5b\x5d-\x7e]{1,%d}" % CHANGED_PATH_MAX)  # printable ASCII but the backslash
+# POST /runs' force_reason (spec 0028): loop-engine takes 1 to 500 characters once trimmed; hub-mcp also refuses a
+# control character, so the audited reason is one plain line (spec 0031).
+FORCE_REASON_MAX = 500
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 ANSWERS = ("YES", "NO")
 _TOKEN = re.compile(r"[\x21-\x7e]+")  # visible ASCII: nothing that could end or fold a header
 
@@ -280,8 +284,15 @@ def _check_changed_files(changed_files: object) -> None:
                              "characters: no leading '/', no backslash and no '..' segment")
 
 
+def _check_force_reason(force_reason: object) -> None:
+    if (not isinstance(force_reason, str) or not 1 <= len(force_reason.strip()) <= FORCE_REASON_MAX
+            or _CONTROL.search(force_reason)):
+        raise ValueError(f"force_reason is 1 to {FORCE_REASON_MAX} characters once trimmed, with no control "
+                         "character or NUL")
+
+
 def _check_start(graph: object, run_id: object, inputs: object, dry_run: object,
-                 changed_files: object = None) -> None:
+                 changed_files: object = None, force_reason: object = None) -> None:
     if not isinstance(graph, str) or not GRAPH_FILE.fullmatch(graph) or ".." in graph:
         raise ValueError("graph is a file name ending .json: letters, digits, '.', '_' or '-', no '/' or '..'")
     if run_id is not None:
@@ -300,11 +311,14 @@ def _check_start(graph: object, run_id: object, inputs: object, dry_run: object,
         _check_changed_files(changed_files)
         if changed_files and not dry_run:
             raise ValueError("changed_files is for a dry run; a live run reads its own change")
+    if force_reason is not None:
+        _check_force_reason(force_reason)
 
 
 def start(graph: str, run_id: str | None = None, inputs: dict[str, str] | None = None, dry_run: bool = True,
-          changed_files: list[str] | None = None) -> dict:
-    """POST /runs: start a run of a graph file in loop-engine's --graphs-dir; a dry run may name its changed paths."""
+          changed_files: list[str] | None = None, force_reason: str | None = None) -> dict:
+    """POST /runs: start a run of a graph file in loop-engine's --graphs-dir; a dry run may name its changed paths,
+    and force_reason starts it despite an open run changing one of them, which loop-engine records (spec 0031)."""
 
     def body() -> tuple[str, dict]:
         out: dict = {"graph": graph, "dry_run": dry_run}
@@ -314,9 +328,11 @@ def start(graph: str, run_id: str | None = None, inputs: dict[str, str] | None =
             out["inputs"] = dict(inputs)
         if changed_files is not None:
             out["changed_files"] = list(changed_files)
+        if force_reason is not None:
+            out["force_reason"] = force_reason.strip()
         return "/runs", out
 
-    return _control(lambda: _check_start(graph, run_id, inputs, dry_run, changed_files), body)
+    return _control(lambda: _check_start(graph, run_id, inputs, dry_run, changed_files, force_reason), body)
 
 
 def _run_path(run_id: str, action: str) -> str:

@@ -33,7 +33,8 @@ failed run keeps its worktree and branch, and `--resume` in another process re-a
 reviewed change once the run is DELIVERED. `serve --graphs-dir DIR` also takes `POST /runs` and
 `POST /runs/<id>/resume`, dry runs of the graphs in DIR on at most `--max-concurrent-runs` threads; with
 `--pressure-gate` (or LOOP_ENGINE_PRESSURE_GATE=1) a run starts only while Linux's /proc says the host has room
-(spec 0028), and never when it cannot be read.
+(spec 0028), and never when it cannot be read; GET /pressure shows the gate's verdict (spec 0031).
+`POST /runs/<id>/reclaim` assesses an UNKNOWN run on the controller's evidence or on /proc (spec 0031).
 """
 
 from __future__ import annotations
@@ -271,6 +272,7 @@ def _serve(args: argparse.Namespace) -> int:
     from .api import StartupError, check_bind, make_server
     from .dispatch import MAX_CONCURRENT, Dispatcher
     from .pressure import linux_probes
+    from .reclaim import linux_reclaim_probes
 
     try:
         if args.max_concurrent_runs is not None and not args.graphs_dir:
@@ -294,7 +296,13 @@ def _serve(args: argparse.Namespace) -> int:
         dispatcher = None
         if args.graphs_dir:
             try:
-                dispatcher = Dispatcher(factory, args.graphs_dir, limit, pressure=linux_probes() if gate else None)
+                dispatcher = Dispatcher(
+                    factory,
+                    args.graphs_dir,
+                    limit,
+                    pressure=linux_probes() if gate else None,
+                    reclaim_probes=linux_reclaim_probes(),
+                )
             except ValueError as exc:
                 raise _Usage(str(exc)) from None
         server = make_server(factory, args.host, args.port, token, dispatcher=dispatcher)

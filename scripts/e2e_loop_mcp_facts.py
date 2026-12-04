@@ -14,7 +14,9 @@ PostgreSQL 16's initdb and pg_ctl under /tmp, on a Unix socket only, removed aft
 In that database it applies facts-db's three tables with facts_loader's and facts_reader's grants, and loop-engine's
 schema with `migrate`, run twice. Every role signs in with a random password from a libpq password file, so no DSN
 holds one. Then it starts `serve` on a free loopback port with a random bearer token and the six starter graphs,
-and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line each). Whatever happens, it stops
+and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line each), with spec 0031's check (the
+pressure gate's typed absence, a collision overridden through loop_start with an audited force_reason, and reclaim)
+before the teardown. Whatever happens, it stops
 every process it started and drops what it made. Exit 0 when every check passed, 1 when one failed, 2 when it could
 not set up. No output holds a password, the token or the DSN.
 """
@@ -277,15 +279,24 @@ def get_json(url: str, token: str) -> tuple[int, dict]:
 
 def post_status(url: str, token: str, body: dict) -> int:
     """POST body as JSON to serve itself with the token; its HTTP status."""
+    return post_json(url, token, body)[0]
+
+
+def post_json(url: str, token: str, body: dict) -> tuple[int, dict]:
+    """POST body as JSON to serve itself with the token; its HTTP status and JSON body (a refusal's too)."""
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(req, timeout=10) as resp:
-            return resp.status
+            return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as exc:
-        exc.close()
-        return exc.code
+        try:
+            return exc.code, json.loads(exc.read().decode("utf-8") or "{}")
+        except ValueError:
+            return exc.code, {}
+        finally:
+            exc.close()
 
 
 def port_open(url: str) -> bool:
@@ -298,16 +309,16 @@ def port_open(url: str) -> bool:
 # --- hub-mcp ---------------------------------------------------------------------------------------------------------
 
 
-def wait_status(run_id: str, want: str) -> dict:
-    """loop_run_detail, read from PostgreSQL through facts_reader, polled until the run is `want`."""
+def wait_status(run_id: str, *want: str) -> dict:
+    """loop_run_detail, read from PostgreSQL through facts_reader, polled until the run is one of `want`."""
     deadline = time.monotonic() + WAIT
     while True:
         detail = server.loop_run_detail(run_id)
         status = detail.get("run", {}).get("status") if detail.get("available") else None
-        if status == want:
+        if status in want:
             return detail
         if status in ("ABORTED", "FAILED") or time.monotonic() > deadline:
-            raise Failed(f"run {run_id} is {status or detail.get('reason')}, waiting for {want}")
+            raise Failed(f"run {run_id} is {status or detail.get('reason')}, waiting for {' or '.join(want)}")
         time.sleep(0.2)
 
 
@@ -556,7 +567,69 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
            "loop_run_detail (DELIVERED), "
            f"graph_stats ({s['facts']} facts) through hub-mcp's streamable HTTP")
 
-    # 8, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the rest).
+        # 8. Spec 0031: GET /pressure, the collision override through loop_start, and reclaim, all over HTTP.
+        status, pressure = get_json(url + "/pressure", le.token)
+        expect(status == 200 and pressure == {"enabled": False, "known": False, "ok": None,
+                                              "reasons": ["pressure gate is off"]},
+               f"GET /pressure with the gate off answered {status} {pressure}")
+        expect(http_status(url + "/pressure", None) == 401, "GET /pressure without a token is not 401")
+        holder, forced_run = f"e2e-holder-{secrets.token_hex(4)}", f"e2e-forced-{secrets.token_hex(4)}"
+        reason = "e2e: the holder only reads this file"
+        with caller(ADMINS):  # an open run on HIGH_RISK_FILE: the audit, paused at its sign-off
+            started(server.loop_start(AUDIT_GRAPH, run_id=holder, dry_run=True, changed_files=[HIGH_RISK_FILE]),
+                    "loop_start of the holder")
+        wait_status(holder, "PAUSED_ASK")
+        with caller(ADMINS):
+            collided = server.loop_start(PR_GRAPH, run_id=forced_run, dry_run=True, changed_files=[HIGH_RISK_FILE])
+            expect(collided.get("ok") is False and collided.get("status") == 409
+                   and collided.get("reason") == "conflict",
+                   f"a start naming the holder's file: {collided.get('status')} {collided.get('reason')}")
+            for bad in ("", "   ", "a\nb", "x" * 501):  # hub-mcp refuses them before any call
+                try:
+                    server.loop_start(PR_GRAPH, run_id=forced_run, dry_run=True, changed_files=[HIGH_RISK_FILE],
+                                      force_reason=bad)
+                except ValueError:
+                    continue
+                raise Failed(f"loop_start took force_reason {bad[:10]!r}")
+            expect(server.loop_run_detail(forced_run).get("reason") == "run_not_found", "a refused start made a run")
+            started(server.loop_start(PR_GRAPH, run_id=forced_run, dry_run=True, changed_files=[HIGH_RISK_FILE],
+                                      force_reason=f"  {reason}  "), "loop_start with force_reason")
+        forced = wait_status(forced_run, "DELIVERED", "PAUSED_ASK")
+        overrides = [e.get("body") for e in forced["events"] if e.get("kind") == "collision_override"]
+        expect(overrides == [{"reason": reason, "conflicts": [{"run_id": holder, "files": [HIGH_RISK_FILE]}]}],
+               f"the forced run's collision_override events are {overrides}")
+        lost = f"e2e-lost-{secrets.token_hex(4)}"
+        with db.connect_admin(db.name) as con:  # as a controller that died leaves a run: UNKNOWN, its end not seen
+            con.execute("INSERT INTO loop.runs (run_id, graph_id, graph_sha256, inputs, status, created_at, updated_at,"
+                        " harness) VALUES (%s, 'e2e/v1', %s, '{}', 'UNKNOWN', now(), now(), 'claude')",
+                        (lost, "0" * 64))
+        alive = {"pid": 4242, "boot_time": 1000, "pid_running": True, "pid_comm": "claude", "pid_start_time": 1000}
+        gone = {"pid": 4242, "boot_time": 1000, "pid_running": False}
+        status, kept = post_json(f"{url}/runs/{lost}/reclaim", le.token, {"evidence": alive})
+        expect(status == 409 and kept.get("reason") == "reclaim_kept" and kept.get("reclaim_reason") == "alive",
+               f"reclaim on evidence the run is alive answered {status} {kept}")
+        expect(server.loop_run_detail(lost).get("run", {}).get("status") == "UNKNOWN", "a kept run is not UNKNOWN")
+        status, freed = post_json(f"{url}/runs/{lost}/reclaim", le.token, {"evidence": gone})
+        expect((status, freed) == (200, {"run_id": lost, "status": "FAILED", "action": "free", "reason": "pid_gone"}),
+               f"reclaim on evidence the pid is gone answered {status} {freed}")
+        lost_detail = server.loop_run_detail(lost)
+        expect(lost_detail.get("run", {}).get("status") == "FAILED"
+               and [(e.get("kind"), e.get("body")) for e in lost_detail.get("events", [])]
+               == [("reclaim_freed", {"reason": "pid_gone", "source": "evidence"})],
+               f"the reclaimed run is {lost_detail.get('run', {}).get('status')}")
+        status, refused = post_json(f"{url}/runs/{pr_run}/reclaim", le.token, {"evidence": gone})
+        expect(status == 409 and refused.get("reason") == "not_unknown"
+               and server.loop_run_detail(pr_run).get("run", {}).get("status") == "DELIVERED",
+               f"reclaim of a DELIVERED run answered {status} {refused.get('reason')}")
+        n += 1
+        ok(str(n), "override, pressure and reclaim", "GET /pressure enabled false, ok null; loop_start naming an open "
+           f"run's file 409 conflict, bad reasons refused before a call, then started with force_reason and "
+           f"{forced['run']['status']} with its collision_override event; reclaim kept an UNKNOWN run on evidence it "
+           "is alive (409), freed it to FAILED with reclaim_freed on evidence its pid is gone, and refused a DELIVERED "
+           "run (409 not_unknown)")
+
+    # The teardown, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the
+    # rest).
     expect(proc.returncode is not None and not port_open(url), "serve is still listening")
     expect(mcp_proc.returncode is not None and not port_open(mcp_url), "hub-mcp is still listening")
     return n + 1
@@ -579,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 db.drop()
             expect(db.gone(), "the database or a role is still there")
-        # 8, second half: what was made is gone, and a cluster made here is stopped and removed.
+        # The teardown, second half: what was made is gone, and a cluster made here is stopped and removed.
         expect(cluster is None or not cluster.exists(), "the throwaway cluster's folder is still there")
         ok(str(n), "teardown", "serve and hub-mcp's HTTP server stopped, both ports closed; the database and roles "
            "dropped" + ("; the cluster stopped and removed" if cluster else ""))

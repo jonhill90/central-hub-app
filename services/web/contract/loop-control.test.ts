@@ -32,6 +32,42 @@ describe('POST /api/v1/runs and /api/v1/runs/{runId}/steer, /approve, /resume (s
   })
 })
 
+// Spec 0031. The start body takes a dry run's changed files and an audited force_reason; a collision 409 says so.
+describe('POST /api/v1/runs changed_files and force_reason (spec 0031)', () => {
+  it('answers 503 loop_control_not_configured while loop control is off, whatever the override', async () => {
+    const isError = validator('LoopControlError')
+    const body = JSON.stringify({ graph: 'g.json', changed_files: ['hosts/x.yaml'], force_reason: 'reviewed' })
+    const res = await fetch(BASE + '/api/v1/runs', { method: 'POST', headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' }, body })
+    expect(res.status).toBe(503)
+    const j = await res.json()
+    expect(isError(j).errors).toEqual([])
+    expect([j.reason, j.collision]).toEqual(['loop_control_not_configured', undefined])
+  })
+  it('its request schema takes clean paths and a plain reason, and refuses the rest', () => {
+    const ok = validator('StartRunRequest')
+    const good = { graph: 'g.json', dry_run: true, changed_files: ['hosts/x.yaml', 'a b/c-d_e.f', 'x..y'], force_reason: 'the other lane only reads it' }
+    expect(ok(good).errors).toEqual([])
+    expect(ok({ ...good, changed_files: Array(200).fill('p'), force_reason: 'x'.repeat(500) }).errors).toEqual([])
+    for (const changed_files of [['/etc/passwd'], ['../secret'], ['a/..'], ['a/../b'], ['a\\b'], [''], ['x'.repeat(257)], ['a\nb'], ['é'], Array(201).fill('p'), 'hosts/x.yaml']) {
+      expect(ok({ ...good, changed_files }).ok, JSON.stringify(changed_files).slice(0, 40)).toBe(false)
+    }
+    for (const force_reason of ['', '   ', 'x'.repeat(501), 'a\u0000b', 'one\ntwo', 'tab\there', 7]) {
+      expect(ok({ ...good, force_reason }).ok, JSON.stringify(force_reason).slice(0, 40)).toBe(false)
+    }
+  })
+  it('its error schema takes collision true and nothing else there, and no list of other runs', () => {
+    const isError = validator('LoopControlError')
+    expect(isError({ error: 'a changed file is also changed by an open run', reason: 'conflict', status: 409, collision: true }).errors).toEqual([])
+    expect(isError({ error: 'x', reason: 'conflict', collision: false }).ok).toBe(false)
+    expect(isError({ error: 'x', reason: 'conflict', collision: true, conflicts: [{ run_id: 'busy-1', files: ['a'] }] }).ok).toBe(false)
+  })
+  it('a run\'s events may show collision_override and reclaim_freed', () => {
+    const ev = validator('RunEvent')
+    for (const kind of ['collision_override', 'reclaim_freed']) expect(ev({ kind, node_id: null, step_index: null, created_at: '2026-12-04T00:00:00.000000Z' }).errors, kind).toEqual([])
+    expect(ev({ kind: 'bogus', node_id: null, step_index: null, created_at: '2026-12-04T00:00:00.000000Z' }).ok).toBe(false)
+  })
+})
+
 // Spec 0026. The graph list is a GET, open to any signed-in caller once loop control is on; off, it is 503 for anyone.
 describe('GET /api/v1/runs/graphs (spec 0026)', () => {
   it('answers 503 loop_control_not_configured, valid against LoopControlError, while loop control is off', async () => {

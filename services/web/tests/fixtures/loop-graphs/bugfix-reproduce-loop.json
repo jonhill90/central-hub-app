@@ -1,0 +1,141 @@
+{
+ "name": "bugfix-reproduce-loop.json",
+ "valid": true,
+ "id": "bugfix-reproduce-loop/v1",
+ "description": "Reproduce a reported bug first; stop if it cannot be reproduced. Otherwise fix it, run the tests, review the fix with a parallel panel, then deliver, retry within bounds, or ask a person.",
+ "node_count": 9,
+ "max_rounds": 3,
+ "format": "loop-engine-graph/v1",
+ "entry": "reproduce",
+ "nodes": [
+  {
+   "id": "reproduce",
+   "kind": "script",
+   "description": "Run the report's reproduction against the base commit. PASS means the bug showed itself.",
+   "check": "reproduce_report"
+  },
+  {
+   "id": "fix",
+   "kind": "worker",
+   "description": "Fix the bug and add a test that fails before the fix and passes after it.",
+   "model": "builder"
+  },
+  {
+   "id": "tests",
+   "kind": "script",
+   "description": "The repository's tests, with the new regression test.",
+   "check": "repo_gate"
+  },
+  {
+   "id": "acceptance",
+   "kind": "judge",
+   "description": "Is the reported bug gone, and does the new test prove it?",
+   "criteria": "acceptance",
+   "model": "judge-acceptance"
+  },
+  {
+   "id": "code_review",
+   "kind": "judge",
+   "description": "Correctness and clarity, on a model family other than the builder's.",
+   "criteria": "code_review",
+   "model": "judge-code-review"
+  },
+  {
+   "id": "escalate",
+   "kind": "ask",
+   "description": "A person decides when the fix cannot pass on its own.",
+   "question": "The fix did not pass its tests or review within its rounds, or a judge escalated. Approve it for delivery as it is?",
+   "deadline_days": 7
+  },
+  {
+   "id": "deliver_fix",
+   "kind": "deliver",
+   "description": "Mark the fix's pull request ready for its owner's merge.",
+   "action": "ready_pull_request"
+  },
+  {
+   "id": "cannot_reproduce",
+   "kind": "abort",
+   "description": "The bug did not show itself, or the reproduction could not run.",
+   "reason": "cannot_reproduce"
+  },
+  {
+   "id": "rejected",
+   "kind": "abort",
+   "description": "A person declined the fix.",
+   "reason": "rejected_by_person"
+  }
+ ],
+ "panels": [
+  {
+   "id": "review_panel",
+   "description": "Acceptance and code review, in parallel; both must pass.",
+   "judges": [
+    "acceptance",
+    "code_review"
+   ],
+   "join": "all"
+  }
+ ],
+ "edges": [
+  {
+   "from": "reproduce",
+   "to": "fix",
+   "on": "PASS"
+  },
+  {
+   "from": "reproduce",
+   "to": "cannot_reproduce",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "fix",
+   "to": "tests",
+   "on": null
+  },
+  {
+   "from": "tests",
+   "to": "review_panel",
+   "on": "PASS"
+  },
+  {
+   "from": "tests",
+   "to": "fix",
+   "on": "FAIL",
+   "max_rounds": 3,
+   "on_exhausted": "escalate"
+  },
+  {
+   "from": "tests",
+   "to": "escalate",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "review_panel",
+   "to": "deliver_fix",
+   "on": "PASS"
+  },
+  {
+   "from": "review_panel",
+   "to": "fix",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "escalate"
+  },
+  {
+   "from": "review_panel",
+   "to": "escalate",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "escalate",
+   "to": "deliver_fix",
+   "on": "YES"
+  },
+  {
+   "from": "escalate",
+   "to": "rejected",
+   "on": "NO"
+  }
+ ]
+}

@@ -1,0 +1,102 @@
+{
+ "name": "scheduled-eval-loop.json",
+ "valid": true,
+ "id": "scheduled-eval-loop/v1",
+ "description": "The scheduled pass^k regression check: run the eval suite k times per task, judge the result against the kept baseline (KEEP_BASE), then ingest the result as facts or alert a person.",
+ "node_count": 6,
+ "max_rounds": 2,
+ "format": "loop-engine-graph/v1",
+ "entry": "run_suite",
+ "nodes": [
+  {
+   "id": "run_suite",
+   "kind": "script",
+   "description": "Run every eval task k times and write the pass^k receipt. FAIL means some trials failed; the judge still compares.",
+   "check": "eval_passk"
+  },
+  {
+   "id": "keep_base",
+   "kind": "judge",
+   "description": "KEEP_BASE: PASS when pass^k is no worse than the kept baseline on every task, FAIL on any regression.",
+   "criteria": "keep_base",
+   "model": "judge-eval"
+  },
+  {
+   "id": "alert",
+   "kind": "ask",
+   "description": "Tell a person through the alert path and wait for an answer.",
+   "question": "pass^k regressed against the kept baseline, or the check could not finish. Record the result as facts and open a fix task?",
+   "deadline_days": 7
+  },
+  {
+   "id": "ingest",
+   "kind": "deliver",
+   "description": "Write the pass^k result as facts, each with its sha256-backed evidence.",
+   "action": "ingest_facts"
+  },
+  {
+   "id": "suite_blocked",
+   "kind": "abort",
+   "description": "The suite could not run three times in a row.",
+   "reason": "eval_suite_blocked"
+  },
+  {
+   "id": "dismissed",
+   "kind": "abort",
+   "description": "A person dismissed the alert.",
+   "reason": "regression_dismissed"
+  }
+ ],
+ "panels": [],
+ "edges": [
+  {
+   "from": "run_suite",
+   "to": "keep_base",
+   "on": "PASS"
+  },
+  {
+   "from": "run_suite",
+   "to": "keep_base",
+   "on": "FAIL"
+  },
+  {
+   "from": "run_suite",
+   "to": "run_suite",
+   "on": "BLOCKED",
+   "max_rounds": 2,
+   "on_exhausted": "suite_blocked"
+  },
+  {
+   "from": "keep_base",
+   "to": "ingest",
+   "on": "PASS"
+  },
+  {
+   "from": "keep_base",
+   "to": "alert",
+   "on": "FAIL"
+  },
+  {
+   "from": "keep_base",
+   "to": "alert",
+   "on": "ESCALATE"
+  },
+  {
+   "from": "keep_base",
+   "to": "run_suite",
+   "on": "BLOCKED",
+   "max_rounds": 1,
+   "on_exhausted": "alert"
+  },
+  {
+   "from": "alert",
+   "to": "ingest",
+   "on": "YES"
+  },
+  {
+   "from": "alert",
+   "to": "dismissed",
+   "on": "NO"
+  }
+ ]
+}

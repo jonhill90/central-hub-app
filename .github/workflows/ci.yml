@@ -42,6 +42,35 @@ jobs:
           print("web fixture tables:", sorted(web), "missing in loop-engine:", bad or "none")
           sys.exit(1 if bad or set(web) != {"runs", "steps", "events"} else 0)
           PY
+      - name: The web app's copy of the starter graphs' topology is what loop-engine's GET /graphs/<name> draws (spec 0029)
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+          NODE = ("id", "kind", "description", "check", "criteria", "question", "deadline_days", "action", "reason", "condition")
+          PANEL = ("id", "description", "judges", "join", "quorum")
+          def pick(item, keys):
+              out = {k: item[k] for k in keys if k in item}
+              if isinstance(item.get("runner"), dict) and "model" in item["runner"]:
+                  out["model"] = item["runner"]["model"]
+              return out
+          bad = []
+          engine = sorted(pathlib.Path("services/loop-engine/graphs").glob("*.json"))
+          web = sorted(pathlib.Path("services/web/tests/fixtures/loop-graphs").glob("*.json"))
+          if [p.name for p in engine] != [p.name for p in web]:
+              bad.append(f"files differ: {[p.name for p in engine]} vs {[p.name for p in web]}")
+          for p in engine:
+              g, f = json.loads(p.read_text()), json.loads((pathlib.Path("services/web/tests/fixtures/loop-graphs") / p.name).read_text())
+              want = {
+                  "name": p.name, "id": g["graph"], "format": g["format"], "entry": g["entry"], "description": g.get("description"),
+                  "nodes": [pick(n, NODE) for n in g["nodes"]], "panels": [pick(x, PANEL) for x in g.get("panels", [])],
+                  "edges": [{"from": e["from"], "to": e["to"], "on": e.get("on"), **{k: e[k] for k in ("max_rounds", "on_exhausted") if k in e}} for e in g["edges"]],
+              }
+              for k, v in want.items():
+                  if f.get(k) != v:
+                      bad.append(f"{p.name}: {k}")
+          print("topology fixtures:", len(web), "differences:", bad or "none")
+          sys.exit(1 if bad else 0)
+          PY
       - name: No owner quotes in the docs (owner requests are stated in neutral words)
         run: |
           if grep -RInE --include='*.md' "(owner|Jon)(')?s? (own |typed )?(words?|line|message)[^.\"]{0,80}\"[^\"]{3,}\"|(owner|Jon|he|they) (wrote|said|typed|answered|replied|asked)[^.\"]{0,60}[:,]? *\"[^\"]{3,}\"|(Jon|the owner)[,:] [0-9-]+: *\"|Prompted by (Jon|the owner)[^.]{0,30}: *\"" docs README.md AGENTS.md services/*/README.md; then echo "owner quote found: state the request in neutral words with a date"; exit 1; fi
@@ -109,6 +138,11 @@ jobs:
           # Spec 0026: the graph list's GET likewise answers 503 while off, even without a session.
           test "$(code http://127.0.0.1:3002/api/v1/runs/graphs)" = 503
           curl -s http://127.0.0.1:3002/api/v1/runs/graphs | grep -q '"reason":"loop_control_not_configured"'
+          # Spec 0029: one graph's GET likewise, whatever the name.
+          test "$(code http://127.0.0.1:3002/api/v1/runs/graphs/supervised-lane-loop.json)" = 503
+          curl -s http://127.0.0.1:3002/api/v1/runs/graphs/x.json | grep -q '"reason":"loop_control_not_configured"'
+          # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
+          test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307
           curl -s -D - -o /dev/null -H 'Host: hub.example.com' http://127.0.0.1:3002/areas/x | grep -i '^location: https://hub.example.com/auth/login?next=%2Fareas%2Fx'
           loc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | grep -i '^location:')
@@ -129,6 +163,7 @@ jobs:
             test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' "http://127.0.0.1:3004$p")" = 401
           done
           test "$(code http://127.0.0.1:3004/api/v1/runs/graphs)" = 401
+          test "$(code http://127.0.0.1:3004/api/v1/runs/graphs/supervised-lane-loop.json)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!

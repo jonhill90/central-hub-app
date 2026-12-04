@@ -1,0 +1,193 @@
+{
+ "name": "supervised-lane-loop.json",
+ "valid": true,
+ "id": "supervised-lane-loop/v1",
+ "description": "One lane under supervision: health is a hard gate, settled conclusions are read first, one defect-family seam is fixed in its own worktree, gates run independently of the builder, and a blind panel judges the actual diff. Then deliver or park, retry within bounds, or ask a person.",
+ "node_count": 13,
+ "max_rounds": 3,
+ "format": "loop-engine-graph/v1",
+ "entry": "health_gate",
+ "nodes": [
+  {
+   "id": "health_gate",
+   "kind": "script",
+   "description": "The named list of health checks. PASS means every one is healthy; FAIL means degraded, which a person decides on; BLOCKED means it could not be checked.",
+   "check": "lane_health"
+  },
+  {
+   "id": "health_degraded_ask",
+   "kind": "ask",
+   "description": "A person decides whether a lane may start while health is degraded.",
+   "question": "Health is degraded. Start the lane anyway?",
+   "deadline_days": 1
+  },
+  {
+   "id": "read_do_not_relearn",
+   "kind": "script",
+   "description": "Load the settled conclusions and the seam's context, so the lane does not learn again what is already known.",
+   "check": "load_settled_context"
+  },
+  {
+   "id": "lane_worker",
+   "kind": "worker",
+   "description": "Fix one defect-family seam, in its own worktree, on a surface no other open lane changes.",
+   "model": "builder"
+  },
+  {
+   "id": "external_gate",
+   "kind": "script",
+   "description": "Positive-control tests and CI, run independently of the builder: the tests must fail without the fix and pass with it.",
+   "check": "external_gate"
+  },
+  {
+   "id": "diff_correctness",
+   "kind": "judge",
+   "description": "Is the fix correct, judged against the actual git diff and not the pull request's own words?",
+   "criteria": "diff_correctness",
+   "model": "judge-code-review"
+  },
+  {
+   "id": "diff_scope",
+   "kind": "judge",
+   "description": "Does the diff stay within the one seam, with nothing else changed?",
+   "criteria": "diff_scope",
+   "model": "judge-scope"
+  },
+  {
+   "id": "diff_claims",
+   "kind": "judge",
+   "description": "Is every claim in the pull request's description true of the diff?",
+   "criteria": "diff_claims",
+   "model": "judge-acceptance"
+  },
+  {
+   "id": "escalate",
+   "kind": "ask",
+   "description": "A person decides when the lane cannot pass its gates or panel on its own.",
+   "question": "The lane did not pass its gates or panel within its rounds, or a gate was blocked. Deliver or park it as it is?",
+   "deadline_days": 7
+  },
+  {
+   "id": "deliver_or_park",
+   "kind": "deliver",
+   "description": "Merge-ready pull request, or the finding parked as an issue with its evidence.",
+   "action": "deliver_or_park"
+  },
+  {
+   "id": "health_unavailable",
+   "kind": "abort",
+   "description": "Health could not be checked, or a person declined to start while degraded.",
+   "reason": "health_gate_refused"
+  },
+  {
+   "id": "context_unavailable",
+   "kind": "abort",
+   "description": "The settled conclusions or seam context could not be loaded.",
+   "reason": "context_unavailable"
+  },
+  {
+   "id": "rejected",
+   "kind": "abort",
+   "description": "A person declined to deliver or park the lane.",
+   "reason": "rejected_by_person"
+  }
+ ],
+ "panels": [
+  {
+   "id": "diff_judges",
+   "description": "Correctness, scope and claims, in parallel and blind to each other, on the actual diff; all must pass, and anything else fails closed.",
+   "judges": [
+    "diff_correctness",
+    "diff_scope",
+    "diff_claims"
+   ],
+   "join": "all"
+  }
+ ],
+ "edges": [
+  {
+   "from": "health_gate",
+   "to": "read_do_not_relearn",
+   "on": "PASS"
+  },
+  {
+   "from": "health_gate",
+   "to": "health_degraded_ask",
+   "on": "FAIL"
+  },
+  {
+   "from": "health_gate",
+   "to": "health_unavailable",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "health_degraded_ask",
+   "to": "read_do_not_relearn",
+   "on": "YES"
+  },
+  {
+   "from": "health_degraded_ask",
+   "to": "health_unavailable",
+   "on": "NO"
+  },
+  {
+   "from": "read_do_not_relearn",
+   "to": "lane_worker",
+   "on": "PASS"
+  },
+  {
+   "from": "read_do_not_relearn",
+   "to": "context_unavailable",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "lane_worker",
+   "to": "external_gate",
+   "on": null
+  },
+  {
+   "from": "external_gate",
+   "to": "diff_judges",
+   "on": "PASS"
+  },
+  {
+   "from": "external_gate",
+   "to": "lane_worker",
+   "on": "FAIL",
+   "max_rounds": 3,
+   "on_exhausted": "escalate"
+  },
+  {
+   "from": "external_gate",
+   "to": "escalate",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "diff_judges",
+   "to": "deliver_or_park",
+   "on": "PASS"
+  },
+  {
+   "from": "diff_judges",
+   "to": "lane_worker",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "escalate"
+  },
+  {
+   "from": "diff_judges",
+   "to": "escalate",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "escalate",
+   "to": "deliver_or_park",
+   "on": "YES"
+  },
+  {
+   "from": "escalate",
+   "to": "rejected",
+   "on": "NO"
+  }
+ ]
+}

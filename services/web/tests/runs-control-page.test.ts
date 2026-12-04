@@ -36,7 +36,8 @@ describe('/runs pages with loop control (spec 0025)', () => {
     jar.value = session(['lab-admins'])
     for (const html of [await render(), await renderRun('r-paused'), await renderRun('r-failed')]) {
       expect(html).not.toContain('run-control')
-      expect(html).not.toContain('<button type="button"')
+      // No control button; the views' own buttons (spec 0029's verdict sorter and tabs) change nothing.
+      expect(html).not.toMatch(/Approve \(YES\)|Reject \(NO\)|Resume \(dry run\)|Send steer|Start<\/button>/)
     }
     expect(await render()).toContain('It shows and never changes anything.')
     expect(jar.reads).toBe(0)

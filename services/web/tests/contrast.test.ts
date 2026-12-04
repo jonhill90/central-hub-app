@@ -35,6 +35,11 @@ describe('theme contrast (WCAG 2.2 AA, 4.5:1)', () => {
       expect(ratio(t['accent-hover'], mix(t.accent, t.surface, 0.15)), 'current item hover').toBeGreaterThanOrEqual(4.5)
       // the menu sits on --bg, the muted label must still read there
       expect(ratio(t.muted, t.bg)).toBeGreaterThanOrEqual(4.5)
+      // Spec 0029: doing blue and blocked red, as chips on their own fill and as text or strokes on every surface.
+      for (const s of ['info', 'danger', 'warn']) {
+        for (const bg of [`${s}-bg`, 'surface', 'raised', 'bg']) expect(ratio(t[s], t[bg]), `${s} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+        expect(ratio(t.text, t[`${s}-bg`]), `text on ${s}-bg`).toBeGreaterThanOrEqual(4.5)
+      }
     })
   }
 })

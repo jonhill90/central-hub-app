@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { BASE, validator } from './schema'
 
 // Spec 0025. The contract server runs with LOOP_ENGINE_API_URL unset, as every deployment does by default: each of the
@@ -54,5 +55,40 @@ describe('GET /api/v1/runs/graphs (spec 0026)', () => {
     expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: false, graphs: [] } }).errors).toEqual([])
     expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: true, graphs: [{ name: '/srv/graphs/x.json', valid: true }] } }).ok).toBe(false)
     expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: true, graphs: [{ name: 'x.json', valid: true, path: '/srv/x.json' }] } }).ok).toBe(false)
+  })
+})
+
+// Spec 0029. One graph's topology: the same rules as the list. Off, it is 503 for anyone, whatever the name.
+describe('GET /api/v1/runs/graphs/{name} (spec 0029)', () => {
+  it('answers 503 loop_control_not_configured, valid against LoopControlError, while loop control is off', async () => {
+    const isError = validator('LoopControlError')
+    for (const name of ['supervised-lane-loop.json', 'nope.json', 'bad name']) {
+      for (const headers of [{}, { cookie: 'hub_session=junk' }] as Record<string, string>[]) {
+        const res = await fetch(BASE + '/api/v1/runs/graphs/' + encodeURIComponent(name), { headers })
+        expect(res.status, name).toBe(503)
+        const body = await res.json()
+        expect(isError(body).errors).toEqual([])
+        expect(body.reason).toBe('loop_control_not_configured')
+      }
+    }
+  })
+  it('takes only GET: 405', async () => {
+    for (const method of ['POST', 'DELETE', 'PUT']) expect((await fetch(BASE + '/api/v1/runs/graphs/x.json', { method })).status, method).toBe(405)
+  })
+  it('its success schema takes all six starter graphs and an invalid one, and refuses a connection, a path or an unknown field', () => {
+    const ok = validator('LoopGraphTopologyResult')
+    // The app's own copy of loop-engine's answers (tests/fixtures/loop-graphs), less the node_count the app drops.
+    for (const name of ['bugfix-reproduce-loop', 'deep-research-verify-loop', 'high-risk-security-audit-loop', 'pr-review-loop', 'scheduled-eval-loop', 'supervised-lane-loop']) {
+      const { node_count: _drop, ...t } = JSON.parse(readFileSync(`tests/fixtures/loop-graphs/${name}.json`, 'utf8'))
+      expect(ok({ ok: true, status: 200, result: t }).errors, name).toEqual([])
+    }
+    const t = JSON.parse(readFileSync('tests/fixtures/loop-graphs/supervised-lane-loop.json', 'utf8'))
+    delete t.node_count
+    expect(ok({ ok: true, status: 200, result: { name: 'bad.json', valid: false, error_codes: ['V05'] } }).errors).toEqual([])
+    expect(ok({ ok: true, status: 200, result: { ...t, path: '/srv/graphs/x.json' } }).ok).toBe(false)
+    expect(ok({ ok: true, status: 200, result: { ...t, connections: {} } }).ok).toBe(false)
+    expect(ok({ ok: true, status: 200, result: { ...t, nodes: [{ ...t.nodes[0], runner: { connection: 'omniroute', model: 'x' } }] } }).ok).toBe(false)
+    expect(ok({ ok: true, status: 200, result: { ...t, name: '../x.json' } }).ok).toBe(false)
+    expect(ok({ ok: true, status: 200, result: { name: 'bad.json', valid: false, error_codes: ['V05'], description: 'x' } }).ok).toBe(false)
   })
 })

@@ -1,0 +1,182 @@
+{
+ "name": "pr-review-loop.json",
+ "valid": true,
+ "id": "pr-review-loop/v1",
+ "description": "Build a change, pass the deterministic gate, route by risk to a two- or three-judge panel, then deliver, send it back to the builder at most twice, or ask a person.",
+ "node_count": 10,
+ "max_rounds": 2,
+ "format": "loop-engine-graph/v1",
+ "entry": "build",
+ "nodes": [
+  {
+   "id": "build",
+   "kind": "worker",
+   "description": "Make the change the brief asks for and commit it on the task branch.",
+   "model": "builder"
+  },
+  {
+   "id": "gate",
+   "kind": "script",
+   "description": "The repository's own checks: lint, tests, link check and the public-hygiene grep.",
+   "check": "repo_gate"
+  },
+  {
+   "id": "risk",
+   "kind": "diamond",
+   "description": "Does the diff touch hosts/, secrets, .github/ or migrations? Computed from the diff, never by a model.",
+   "condition": {
+    "any": [
+     "touches.hosts",
+     "touches.secrets",
+     "touches.ci",
+     "touches.migrations"
+    ]
+   }
+  },
+  {
+   "id": "acceptance",
+   "kind": "judge",
+   "description": "Does the change meet the brief's acceptance criteria?",
+   "criteria": "acceptance",
+   "model": "judge-acceptance"
+  },
+  {
+   "id": "code_review",
+   "kind": "judge",
+   "description": "Correctness and clarity, on a model family other than the builder's.",
+   "criteria": "code_review",
+   "model": "judge-code-review"
+  },
+  {
+   "id": "security",
+   "kind": "judge",
+   "description": "Secrets, privilege and network policy; only for risky diffs.",
+   "criteria": "security",
+   "model": "judge-security"
+  },
+  {
+   "id": "escalate",
+   "kind": "ask",
+   "description": "A person decides when a judge escalates, a judge is blocked, or the rounds run out.",
+   "question": "The review could not finish on its own. Approve this change for delivery as it is?",
+   "deadline_days": 7
+  },
+  {
+   "id": "deliver_pr",
+   "kind": "deliver",
+   "description": "Mark the pull request ready for its owner's merge.",
+   "action": "ready_pull_request"
+  },
+  {
+   "id": "gate_failed",
+   "kind": "abort",
+   "description": "The deterministic gate still fails after two more builds.",
+   "reason": "gate_attempts_exhausted"
+  },
+  {
+   "id": "rejected",
+   "kind": "abort",
+   "description": "A person declined the change.",
+   "reason": "rejected_by_person"
+  }
+ ],
+ "panels": [
+  {
+   "id": "base_panel",
+   "description": "Every diff: acceptance and code review, in parallel.",
+   "judges": [
+    "acceptance",
+    "code_review"
+   ],
+   "join": "all"
+  },
+  {
+   "id": "full_panel",
+   "description": "Risky diffs: the base panel plus security, in parallel.",
+   "judges": [
+    "acceptance",
+    "code_review",
+    "security"
+   ],
+   "join": "all"
+  }
+ ],
+ "edges": [
+  {
+   "from": "build",
+   "to": "gate",
+   "on": null
+  },
+  {
+   "from": "gate",
+   "to": "risk",
+   "on": "PASS"
+  },
+  {
+   "from": "gate",
+   "to": "build",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "gate_failed"
+  },
+  {
+   "from": "gate",
+   "to": "escalate",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "risk",
+   "to": "full_panel",
+   "on": "YES"
+  },
+  {
+   "from": "risk",
+   "to": "base_panel",
+   "on": "NO"
+  },
+  {
+   "from": "base_panel",
+   "to": "deliver_pr",
+   "on": "PASS"
+  },
+  {
+   "from": "base_panel",
+   "to": "build",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "escalate"
+  },
+  {
+   "from": "base_panel",
+   "to": "escalate",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "full_panel",
+   "to": "deliver_pr",
+   "on": "PASS"
+  },
+  {
+   "from": "full_panel",
+   "to": "build",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "escalate"
+  },
+  {
+   "from": "full_panel",
+   "to": "escalate",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "escalate",
+   "to": "deliver_pr",
+   "on": "YES"
+  },
+  {
+   "from": "escalate",
+   "to": "rejected",
+   "on": "NO"
+  }
+ ]
+}

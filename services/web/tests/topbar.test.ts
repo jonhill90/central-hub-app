@@ -19,7 +19,8 @@ describe('top bar', () => {
   })
   it('the top bar has a real search input, the bell, the toggle and the avatar (req 2)', () => {
     expect(shell).toMatch(/<input[^>]*type="search"/)
-    for (const name of ['Bell_', 'ThemeToggle', 'Avatar']) expect(shell).toContain(`<${name} />`)
+    // Spec 0029: the bell gets the pending asks and the avatar the viewer, both read by the layout on the server.
+    for (const tag of ['<Bell_ asks={asks} />', '<ThemeToggle />', '<Avatar viewer={viewer} />']) expect(shell).toContain(tag)
   })
   it('the theme choice is saved and read back, with the browser blocked case caught (req 3)', () => {
     expect(tools).toMatch(/localStorage\.setItem\('theme'/)
@@ -29,6 +30,8 @@ describe('top bar', () => {
   it('the bell shows no invented items (req 4)', () => {
     expect(tools).toContain('Nothing is waiting')
     expect(tools).not.toMatch(/MOCK|Math\.random/)
-    expect(tools).toMatch(/title="Not signed in"/)
+    // Spec 0029: the avatar names who is signed in, or says nobody is.
+    expect(tools).toContain("'Not signed in'")
+    expect(tools).toContain("'Local mode (sign-in off)'")
   })
 })

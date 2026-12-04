@@ -1,8 +1,9 @@
 // What the /runs pages offer an admin (spec 0025). The routes check everything again; this only decides what to show.
 import { cookies } from 'next/headers'
 import { SESSION_COOKIE } from '@/lib/auth/guard'
-import { canControl, configured, graphChoices, type GraphEntry } from '@/lib/loop-control'
+import { canControl, configured, getGraph, graphChoices, graphTopologyFor, graphsNote, listGraphs, GRAPHS_OFF, type GraphEntry, type GraphList, type GraphTopology } from '@/lib/loop-control'
 import type { RunEvent, RunStatus } from '@/lib/hub'
+import { runOfGraph } from '@/lib/graph-layout'
 
 /** Loop control on and the signed-in person an admin. With LOOP_ENGINE_API_URL unset no cookie is even read. */
 export async function controlAllowed(): Promise<boolean> {
@@ -24,4 +25,30 @@ export function offers(status: RunStatus, events: Pick<RunEvent, 'kind'>[]): { c
     canResume: status === 'FAILED' || (paused && last === 'answer'),
     canSteer: status === 'RUNNING' || paused,
   }
+}
+
+/** The graphs the /runs graph view offers any signed-in person (spec 0029), or why there are none. No cookie is read,
+ *  and nothing is called, while loop control is off. */
+export async function viewGraphs(): Promise<{ graphs: GraphEntry[] | null; note: string | null }> {
+  if (!configured()) return { graphs: null, note: GRAPHS_OFF }
+  const a = await listGraphs((await cookies()).get(SESSION_COOKIE)?.value)
+  if (a.body.ok === true) return { graphs: (a.body.result as GraphList).graphs, note: null }
+  return { graphs: null, note: graphsNote(a.body.reason) }
+}
+
+/** One graph's topology for the first paint of the graph view, or null. */
+export async function viewTopology(name: string): Promise<GraphTopology | null> {
+  return graphTopologyFor(name, (await cookies()).get(SESSION_COOKIE)?.value)
+}
+
+/** The drawing of the graph a run was started from (its graph_id's file in --graphs-dir), or why there is none. */
+export async function runTopology(graphId: string): Promise<{ topology: GraphTopology | null; note: string }> {
+  if (!configured()) return { topology: null, note: GRAPHS_OFF }
+  const name = `${graphId.replace(/\/v[0-9]{1,3}$/, '')}.json`
+  const a = await getGraph(name, (await cookies()).get(SESSION_COOKIE)?.value)
+  const t = a.body.ok === true ? (a.body.result as GraphTopology | { valid: false }) : null
+  if (t && t.valid && runOfGraph(graphId, t)) return { topology: t, note: '' }
+  if (t && t.valid) return { topology: null, note: `${name} is now ${t.id}, not this run's ${graphId}, so it is not drawn.` }
+  if (t) return { topology: null, note: `${name} is not a valid graph now, so it is not drawn.` }
+  return { topology: null, note: a.body.reason === 'not_found' ? `loop-engine has no graph file ${name}.` : graphsNote(a.body.reason) }
 }

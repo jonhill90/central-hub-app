@@ -4,7 +4,7 @@ kind: standard
 title: "Standard: the slate theme"
 status: accepted
 created: 2026-11-20
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 # Standard: the slate theme
 
@@ -36,6 +36,9 @@ The look of this app. A theme changes only tokens (colour, corner radius, font);
 | `--accent-fill` | `#4a8024` | `#3b7316` | primary button fill |
 | `--on-accent` | `#ffffff` | `#ffffff` | text on the primary button |
 | `--logo-light`, `--logo-dark` | `#7a8e96`, `#4c5a63` | same | the mountain mark |
+| `--warn`, `--warn-bg` | `#fbbf24`, `#2d2a1d` | `#7a4b00`, `#fff1c9` | waiting amber: a chip's text and its fill |
+| `--info`, `--info-bg` | `#8fbcf0`, `#1a2a3b` | `#1d5a9e`, `#e2edfa` | doing blue (a running run), added by [spec 0029](../specs/0029-command-center-runs-cockpit-and-profile.md) |
+| `--danger`, `--danger-bg` | `#f4978e`, `#3a1e20` | `#a4261c`, `#fde4e1` | blocked red (a failed run, a failing verdict), spec 0029 |
 | `--radius` | `8px` | `8px` | corners |
 
 Measured contrast on `--surface` (dark): text 13.05, muted 6.79, link 6.27, link hover 7.85. Light: 15.76, 7.12, 5.75, 8.15. On `--raised`: muted 5.92 (dark) and 5.82 (light); link 5.46 and 4.7.
@@ -48,7 +51,7 @@ The navy surfaces and the green `#6db33a` are the palette of the owner's own ear
 
 ## How it is checked
 
-`services/web/tests/slate.test.ts` checks that the token values equal the table above, that corners are rounded only through `--radius`, where `--accent` and `--accent-fill` may be used, and that no hex colour sits outside `tokens.css`. `services/web/tests/contrast.test.ts` checks the 4.5:1 contrast of rule 6. Both run in CI's `app` job.
+`services/web/tests/slate.test.ts` checks that the token values equal the table above, that corners are rounded only through `--radius`, where `--accent` and `--accent-fill` may be used, and that no hex colour sits outside `tokens.css`. `services/web/tests/contrast.test.ts` checks the 4.5:1 contrast of rule 6, and that `--warn`, `--info` and `--danger` reach it on their own fill and on every surface, with the body text on each fill. Both run in CI's `app` job.
 
 ## Exit path
 

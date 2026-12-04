@@ -301,6 +301,60 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LoopControlError'
+  /api/v1/runs/graphs/{name}:
+    get:
+      operationId: getLoopGraph
+      summary: One graph's entry, nodes, panels and edges, to draw it on /runs (loop-engine GET /graphs/<name>). Read-only, any signed-in caller (spec 0029)
+      description: >
+        Under the graph list's rules (spec 0026): with LOOP_ENGINE_API_URL unset it answers 503 loop_control_not_configured
+        and makes no call, even without a session; once on it needs a valid session of any group the app admits, then a
+        plain file name (the start form's rule, no '/' or '..'), else 400 bad_request, before one GET. The answer keeps only
+        the fields named here, each checked; never a URL, token, path or connection. An invalid graph is its name and codes.
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$'}}
+      responses:
+        '200':
+          description: The graph's topology, or valid false with its diagnostic codes only
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopGraphTopologyResult'
+        '400':
+          description: The name is not a plain .json file name (reason bad_request); no call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '401':
+          description: No valid session (reason sign_in_required); no call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '404':
+          description: loop-engine has no such graph file, or no --graphs-dir (reason not_found)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '502':
+          description: loop-engine could not be reached, redirected, answered badly (not this graph's topology), refused the token or failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '503':
+          description: Loop control is off (loop_control_not_configured, the default, no call) or misconfigured (loop_control_misconfigured, no call), or loop-engine is unavailable (loop_api_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '504':
+          description: loop-engine did not answer in 10 seconds (reason loop_api_timeout)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
   /api/v1/runs/{runId}:
     get:
       operationId: getRun
@@ -1026,6 +1080,85 @@ components:
           properties:
             graphs_dir_configured: {type: boolean, description: false when loop-engine serve runs without --graphs-dir; graphs is then empty}
             graphs: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/LoopGraph'}}
+    LoopGraphNode:
+      type: object
+      additionalProperties: false
+      required: [id, kind]
+      description: One step of a graph, with its routing fields and a worker's or judge's model alias; never its connection (spec 0029)
+      properties:
+        id: {$ref: '#/components/schemas/LoopNodeId'}
+        kind: {enum: [worker, judge, script, diamond, ask, deliver, abort]}
+        description: {type: string, maxLength: 500}
+        check: {$ref: '#/components/schemas/LoopNodeId'}
+        criteria: {$ref: '#/components/schemas/LoopNodeId'}
+        action: {$ref: '#/components/schemas/LoopNodeId'}
+        reason: {$ref: '#/components/schemas/LoopNodeId'}
+        question: {type: string, maxLength: 500}
+        deadline_days: {type: integer, minimum: 0, maximum: 365}
+        model: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'}
+        condition:
+          type: object
+          additionalProperties: false
+          properties:
+            any: {type: array, maxItems: 16, items: {type: string, pattern: '^touches\.[a-z_]{1,32}$'}}
+            all: {type: array, maxItems: 16, items: {type: string, pattern: '^touches\.[a-z_]{1,32}$'}}
+    LoopNodeId: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$'}
+    LoopGraphTopology:
+      type: object
+      additionalProperties: false
+      required: [name, valid, id, format, entry, max_rounds, nodes, panels, edges]
+      properties:
+        name: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$'}
+        valid: {const: true}
+        id: {type: string, pattern: '^[a-z][a-z0-9-]{0,63}/v[0-9]{1,3}$'}
+        format: {type: string, pattern: '^loop-engine-graph/v[0-9]{1,3}$'}
+        description: {type: string, maxLength: 500}
+        entry: {$ref: '#/components/schemas/LoopNodeId'}
+        max_rounds: {type: integer, minimum: 0}
+        nodes: {type: array, maxItems: 64, items: {$ref: '#/components/schemas/LoopGraphNode'}}
+        panels:
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, judges, join]
+            properties:
+              id: {$ref: '#/components/schemas/LoopNodeId'}
+              description: {type: string, maxLength: 500}
+              judges: {type: array, maxItems: 16, items: {$ref: '#/components/schemas/LoopNodeId'}}
+              join: {enum: [all, quorum]}
+              quorum: {type: integer, minimum: 0}
+        edges:
+          type: array
+          maxItems: 256
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to, 'on']
+            properties:
+              from: {$ref: '#/components/schemas/LoopNodeId'}
+              to: {$ref: '#/components/schemas/LoopNodeId'}
+              'on': {enum: [PASS, FAIL, BLOCKED, ESCALATE, 'YES', 'NO', OTHERWISE, null], description: "null for a worker's one edge"}
+              max_rounds: {type: integer, minimum: 0}
+              on_exhausted: {$ref: '#/components/schemas/LoopNodeId'}
+    LoopGraphTopologyResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          oneOf:
+            - {$ref: '#/components/schemas/LoopGraphTopology'}
+            - type: object
+              additionalProperties: false
+              required: [name, valid, error_codes]
+              properties:
+                name: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$'}
+                valid: {const: false}
+                error_codes: {type: array, maxItems: 8, items: {type: string, pattern: '^V0[1-8]$'}}
     LoopControlError:
       type: object
       additionalProperties: false

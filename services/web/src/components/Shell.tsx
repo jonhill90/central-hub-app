@@ -2,8 +2,9 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, Bot, BookOpen, ListChecks, Server, Waypoints, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Home, Menu, Search } from 'lucide-react'
+import { Activity, Bot, BookOpen, ListChecks, Server, UserRound, Waypoints, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Home, Menu, Search } from 'lucide-react'
 import type { Nav } from '@/lib/nav'
+import type { PendingAsks, Viewer } from '@/lib/viewer'
 import { areaIcon } from './icons'
 import { HillLogo } from './HillLogo'
 import { Avatar, Bell_, ThemeToggle } from './TopBarTools'
@@ -69,7 +70,7 @@ function Palette({ nav, onClose }: { nav: Nav; onClose: () => void }) {
   )
 }
 
-export function Shell({ nav, children }: { nav: Nav; children: ReactNode }) {
+export function Shell({ nav, viewer, asks, children }: { nav: Nav; viewer?: Viewer; asks?: PendingAsks; children: ReactNode }) {
   const path = usePathname()
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -171,13 +172,13 @@ export function Shell({ nav, children }: { nav: Nav; children: ReactNode }) {
             </ul>
           )}
         </div>
-        <div className="tools"><Bell_ /><ThemeToggle /><Avatar /></div>
+        <div className="tools"><Bell_ asks={asks} /><ThemeToggle /><Avatar viewer={viewer} /></div>
       </header>
       {drawer && <div className="scrim" onClick={closeDrawer} />}
       <nav id="side" className="side" aria-label="Main">
         <ul className="top">
           {nav.top.map((l) => {
-            const Icon = l.id === 'agents' ? Bot : l.id === 'notebook' ? BookOpen : l.id === 'systems' ? Server : l.id === 'work' ? ListChecks : l.id === 'facts' ? Waypoints : l.id === 'runs' ? Activity : Home
+            const Icon = l.id === 'agents' ? Bot : l.id === 'notebook' ? BookOpen : l.id === 'systems' ? Server : l.id === 'work' ? ListChecks : l.id === 'facts' ? Waypoints : l.id === 'runs' ? Activity : l.id === 'profile' ? UserRound : Home
             return (
               <li key={l.id}>
                 <Link href={l.href} title={collapsed ? l.label : undefined} aria-current={path === l.href || (l.href !== '/' && path.startsWith(l.href + '/')) ? 'page' : undefined}>

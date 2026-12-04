@@ -20,7 +20,9 @@
 //
 // Spec 0026 adds one read: GET /api/v1/runs/graphs lists the graph files a run can start from (loop-engine's
 // GET /graphs). Off as above (503), it needs only a valid session (any group the app admits, lab-viewers or
-// lab-admins), no origin header since it changes nothing, and passes on only the fields the contract names.
+// lab-admins), no origin header since it changes nothing, and passes on only the fields the contract names. Spec 0029
+// adds GET /api/v1/runs/graphs/<name>, one graph's nodes, panels and edges (loop-engine's GET /graphs/<name>), under
+// the same rules plus the start form's file-name check (400), so /runs can draw it.
 import { readFileSync } from 'node:fs'
 import { loadConfig } from './auth/config'
 import { deriveKey, unseal } from './auth/crypto'
@@ -414,6 +416,162 @@ export async function graphChoices(cookie: string | undefined, deps: Deps = {}):
 
 export async function respondGraphs(req: Request): Promise<Response> {
   const a = await listGraphs(cookieValue(req.headers, SESSION_COOKIE))
+  return Response.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
+}
+
+// --- one graph's topology (spec 0029) ----------------------------------------------------------------------------------
+
+export const NODE_KINDS = ['worker', 'judge', 'script', 'diamond', 'ask', 'deliver', 'abort'] as const
+export type NodeKind = (typeof NODE_KINDS)[number]
+export const EDGE_ONS = ['PASS', 'FAIL', 'BLOCKED', 'ESCALATE', 'YES', 'NO', 'OTHERWISE'] as const
+export type EdgeOn = (typeof EDGE_ONS)[number]
+export interface TopologyNode {
+  id: string; kind: NodeKind; description?: string; check?: string; criteria?: string; question?: string
+  deadline_days?: number; action?: string; reason?: string; condition?: { any?: string[]; all?: string[] }; model?: string
+}
+export interface TopologyPanel { id: string; judges: string[]; join: 'all' | 'quorum'; description?: string; quorum?: number }
+export interface TopologyEdge { from: string; to: string; on: EdgeOn | null; max_rounds?: number; on_exhausted?: string }
+/** A valid graph's drawing: GET /graphs/<name> kept to these fields. An invalid graph is its name and codes only. */
+export interface GraphTopology {
+  name: string; valid: true; id: string; format: string; description?: string; entry: string; max_rounds: number
+  nodes: TopologyNode[]; panels: TopologyPanel[]; edges: TopologyEdge[]
+}
+export interface InvalidGraph { name: string; valid: false; error_codes: string[] }
+export const TOPOLOGY_MAX = 64
+const NODE_ID = /^[a-z][a-z0-9_]{0,63}$/
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
+const FORMAT = /^loop-engine-graph\/v[0-9]{1,3}$/
+const TOUCHES = /^touches\.[a-z_]{1,32}$/
+const text = (v: unknown): string | undefined =>
+  // eslint-disable-next-line no-control-regex
+  typeof v === 'string' && v.trim() ? v.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, DESCRIPTION_MAX) : undefined
+const small = (v: unknown, max: number): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max
+
+function topologyNode(n: unknown): TopologyNode | null {
+  if (!isObj(n) || typeof n.id !== 'string' || !NODE_ID.test(n.id) || !(NODE_KINDS as readonly unknown[]).includes(n.kind)) return null
+  const out: TopologyNode = { id: n.id, kind: n.kind as NodeKind }
+  const description = text(n.description)
+  if (description) out.description = description
+  for (const k of ['check', 'criteria', 'action', 'reason'] as const) if (typeof n[k] === 'string' && NODE_ID.test(n[k] as string)) out[k] = n[k] as string
+  const question = text(n.question)
+  if (question) out.question = question
+  if (small(n.deadline_days, 365)) out.deadline_days = n.deadline_days
+  if (typeof n.model === 'string' && MODEL.test(n.model)) out.model = n.model
+  if (isObj(n.condition)) {
+    const c: { any?: string[]; all?: string[] } = {}
+    for (const k of ['any', 'all'] as const) {
+      const list = n.condition[k]
+      if (Array.isArray(list)) c[k] = list.filter((x): x is string => typeof x === 'string' && TOUCHES.test(x)).slice(0, 16)
+    }
+    if (c.any || c.all) out.condition = c
+  }
+  return out
+}
+
+/** loop-engine's GET /graphs/<name> answer kept to the fields the contract names, each checked; null when it is not
+ *  that shape or names a node it does not have. A URL, path, connection or any field not named never passes. */
+export function graphTopology(result: unknown): GraphTopology | InvalidGraph | null {
+  if (!isObj(result) || typeof result.name !== 'string' || !GRAPH_FILE.test(result.name) || result.name.includes('..') || typeof result.valid !== 'boolean') return null
+  if (!result.valid) {
+    const codes = Array.isArray(result.error_codes) ? result.error_codes.filter((c): c is string => typeof c === 'string' && ERROR_CODE.test(c)).slice(0, 8) : []
+    return { name: result.name, valid: false, error_codes: codes }
+  }
+  if (typeof result.id !== 'string' || !GRAPH_ID.test(result.id) || typeof result.format !== 'string' || !FORMAT.test(result.format)) return null
+  if (typeof result.entry !== 'string' || !NODE_ID.test(result.entry)) return null
+  const rawPanels = result.panels ?? []
+  if (!Array.isArray(result.nodes) || !Array.isArray(result.edges) || !Array.isArray(rawPanels)) return null
+  if (result.nodes.length > TOPOLOGY_MAX || result.edges.length > TOPOLOGY_MAX * 4 || rawPanels.length > TOPOLOGY_MAX) return null
+  const nodes: TopologyNode[] = []
+  for (const n of result.nodes) {
+    const node = topologyNode(n)
+    if (!node) return null
+    nodes.push(node)
+  }
+  const panels: TopologyPanel[] = []
+  for (const p of rawPanels) {
+    if (!isObj(p) || typeof p.id !== 'string' || !NODE_ID.test(p.id) || (p.join !== 'all' && p.join !== 'quorum') || !Array.isArray(p.judges)) return null
+    if (p.judges.length > 16 || !p.judges.every((j) => typeof j === 'string' && NODE_ID.test(j))) return null
+    const panel: TopologyPanel = { id: p.id, judges: p.judges as string[], join: p.join }
+    const description = text(p.description)
+    if (description) panel.description = description
+    if (small(p.quorum, 16)) panel.quorum = p.quorum
+    panels.push(panel)
+  }
+  const ids = new Set([...nodes.map((n) => n.id), ...panels.map((p) => p.id)])
+  if (!ids.has(result.entry) || panels.some((p) => p.judges.some((j) => !ids.has(j)))) return null
+  const edges: TopologyEdge[] = []
+  for (const e of result.edges) {
+    if (!isObj(e) || typeof e.from !== 'string' || typeof e.to !== 'string' || !ids.has(e.from) || !ids.has(e.to)) return null
+    if (e.on !== null && e.on !== undefined && !(EDGE_ONS as readonly unknown[]).includes(e.on)) return null
+    const edge: TopologyEdge = { from: e.from, to: e.to, on: (e.on ?? null) as EdgeOn | null }
+    if (small(e.max_rounds, 1000)) edge.max_rounds = e.max_rounds
+    if (e.on_exhausted !== undefined) {
+      if (typeof e.on_exhausted !== 'string' || !ids.has(e.on_exhausted)) return null
+      edge.on_exhausted = e.on_exhausted
+    }
+    edges.push(edge)
+  }
+  const out: GraphTopology = {
+    name: result.name, valid: true, id: result.id, format: result.format, entry: result.entry,
+    max_rounds: small(result.max_rounds, 1000) ? result.max_rounds : Math.max(0, ...edges.map((e) => e.max_rounds ?? 0)),
+    nodes, panels, edges,
+  }
+  const description = text(result.description)
+  if (description) out.description = description
+  return out
+}
+
+/** The graph's file name, checked before any call: the start form's rule, no '/' or '..'. */
+export function checkGraphName(name: unknown): string {
+  if (typeof name !== 'string' || !GRAPH_FILE.test(name) || name.includes('..')) refuse(400, 'bad_request', 'graph is a file name ending .json: letters, digits, \'.\', \'_\' or \'-\', no \'/\' or \'..\'')
+  return name as string
+}
+
+/** GET /api/v1/runs/graphs/<name>: off (503, no cookie read, no call), a valid session of any admitted group (401), the
+ *  name (400), one GET. The cookie is a function, read only once loop control is on. A refusal from loop-engine is its
+ *  fixed reason and sentence (REASONS), never loop-engine's own text, so nothing it says reaches the browser. */
+export async function getGraph(name: unknown, cookie: () => string | undefined, deps: Deps = {}): Promise<Answer> {
+  const env = deps.env ?? process.env
+  try {
+    if (!configured(env)) refuse(503, 'loop_control_not_configured')
+    if (!sessionFrom(cookie(), env, deps.now)) refuse(401, 'sign_in_required')
+    const file = checkGraphName(name)
+    const a = await call(`/graphs/${encodeURIComponent(file)}`, null, callDeps(env, deps))
+    if (a.body.ok !== true) {
+      const reason = (typeof a.body.reason === 'string' && a.body.reason in REASONS ? a.body.reason : 'loop_api_error') as Reason
+      return { status: a.status, body: { error: REASONS[reason], reason, ...(typeof a.body.status === 'number' ? { status: a.body.status } : {}) } }
+    }
+    const topology = graphTopology(a.body.result)
+    if (!topology || topology.name !== file) refuse(502, 'loop_api_bad_response')
+    return { status: 200, body: { ok: true, status: a.status, result: topology } }
+  } catch (e) {
+    return refusal(e)
+  }
+}
+
+/** The topology a page draws first, or null when it cannot be had (off, signed out, invalid, unreachable). */
+export async function graphTopologyFor(name: string, cookie: () => string | undefined, deps: Deps = {}): Promise<GraphTopology | null> {
+  const a = await getGraph(name, cookie, deps)
+  const t = a.body.ok === true ? (a.body.result as GraphTopology | InvalidGraph) : null
+  return t && t.valid ? t : null
+}
+
+/** What a page says when it cannot list the graphs (spec 0029): off, signed out, or loop-engine's fixed reason. */
+export const GRAPHS_OFF = 'Loop control is off (LOOP_ENGINE_API_URL is not set), so the app cannot read loop-engine\'s graph files. The other views still show every run.'
+export function graphsNote(reason: unknown): string {
+  if (reason === 'loop_control_not_configured') return GRAPHS_OFF
+  if (reason === 'sign_in_required') return 'Sign in to draw the graphs: loop-engine\'s graph files are shown only to a signed-in person.'
+  const text = typeof reason === 'string' && reason in REASONS ? REASONS[reason as Reason] : REASONS.loop_api_error
+  return `The graphs cannot be listed: ${text}.`
+}
+
+/** One graph's path (spec 0029), which the sign-in proxy also lets through while loop control is off, so it answers 503. */
+export function isGraphGet(method: string, pathname: string): boolean {
+  return (method === 'GET' || method === 'HEAD') && /^\/api\/v1\/runs\/graphs\/[^/]+$/.test(pathname)
+}
+
+export async function respondGraph(req: Request, name: string): Promise<Response> {
+  const a = await getGraph(name, () => cookieValue(req.headers, SESSION_COOKIE))
   return Response.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
 }
 

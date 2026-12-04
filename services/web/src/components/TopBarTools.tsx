@@ -1,6 +1,13 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
-import { Bell, Moon, Sun, User } from 'lucide-react'
+// The top bar's bell, theme toggle and account menu (specs 0009 and 0029). The layout reads who is signed in and which
+// runs wait on a question on the server and passes them here; nothing here reads a cookie or data.
+import Link from 'next/link'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Bell, ExternalLink, KeyRound, LogIn, LogOut, Moon, Sun, UserRound } from 'lucide-react'
+import type { PendingAsks, Viewer } from '@/lib/viewer'
+import { DEFAULT_PREFS, PREFS_EVENT, PREFS_KEY, THEME_EVENT, applyMotion, loadPrefs, type Prefs } from '@/lib/profile-prefs'
+import { AvatarFace } from './AvatarFace'
+import { when } from './RunParts'
 
 type Theme = 'dark' | 'light'
 
@@ -18,12 +25,17 @@ export function ThemeToggle() {
     try { saved = localStorage.getItem('theme') } catch { /* private window */ }
     if (saved === 'light' || saved === 'dark') document.documentElement.dataset.theme = saved
     setTheme(current())
+    // /profile sets the theme too; follow it.
+    const follow = () => setTheme(current())
+    document.addEventListener(THEME_EVENT, follow)
+    return () => document.removeEventListener(THEME_EVENT, follow)
   }, [])
   const flip = () => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark'
     document.documentElement.dataset.theme = next
     try { localStorage.setItem('theme', next) } catch { /* private window */ }
     setTheme(next)
+    document.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: next }))
   }
   return (
     <button type="button" className="tool" onClick={flip} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
@@ -32,34 +44,113 @@ export function ThemeToggle() {
   )
 }
 
-/** The bell. Nothing reports to the hub yet, so it says so rather than showing made-up items. */
-export function Bell_() {
+/** This browser's profile choices, kept in step with /profile and other tabs; the defaults until the page has loaded. */
+export function usePrefs(): Prefs {
+  const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS)
+  useEffect(() => {
+    const read = () => { const p = loadPrefs(); setPrefs(p); applyMotion(p.motion) }
+    read()
+    const onStorage = (e: StorageEvent) => { if (e.key === null || e.key === PREFS_KEY) read() }
+    document.addEventListener(PREFS_EVENT, read)
+    window.addEventListener('storage', onStorage)
+    return () => { document.removeEventListener(PREFS_EVENT, read); window.removeEventListener('storage', onStorage) }
+  }, [])
+  return prefs
+}
+
+/** A button with a popover under it that closes on a click outside or Escape, which gives focus back to the button. */
+function Popover({ label, button, className, children }: { label: string; button: ReactNode; className?: string; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
+  const btn = useRef<HTMLButtonElement>(null)
+  const close = useCallback(() => setOpen(false), [])
   useEffect(() => {
     if (!open) return
     const down = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false) }
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); btn.current?.focus() } }
     document.addEventListener('mousedown', down)
     document.addEventListener('keydown', key)
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key) }
   }, [open])
   return (
     <div className="pop-wrap" ref={box}>
-      <button type="button" className="tool" aria-label="Notifications" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Bell size={20} aria-hidden="true" />
+      <button ref={btn} type="button" className={className ?? 'tool'} aria-label={label} aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {button}
       </button>
-      {open && (
-        <div className="pop" role="region" aria-label="Notifications">
-          <h3>Notifications</h3>
-          <p className="muted">Nothing is waiting. Rooms do not report here yet.</p>
-        </div>
-      )}
+      {open && <div className="pop" role="region" aria-label={label}>{children(close)}</div>}
     </div>
   )
 }
 
-/** The avatar. Sign-in is off, so it is a plain person mark with no name. */
-export function Avatar() {
-  return <span className="avatar" role="img" aria-label="Not signed in" title="Not signed in"><User size={18} aria-hidden="true" /></span>
+const NO_ASKS: PendingAsks = { known: false, items: [], truncated: false }
+
+/** The bell: the runs paused on a question, from the runs database. Nothing is invented: with the database not
+ *  connected it says so, and with no ask it says nothing is waiting. */
+export function Bell_({ asks = NO_ASKS }: { asks?: PendingAsks }) {
+  const n = asks.known ? asks.items.length : 0
+  const count = `${n}${asks.truncated ? '+' : ''}`
+  return (
+    <Popover label={n ? `Notifications: ${count} ${n === 1 ? 'run waits' : 'runs wait'} for you` : 'Notifications'} button={<>
+      <Bell size={20} aria-hidden="true" />
+      {n > 0 && <span className="bell-badge" aria-hidden="true">{count}</span>}
+    </>}>
+      {(close) => (
+        <>
+          <h3>Waiting for you</h3>
+          {!asks.known ? <p className="muted">Runs database not connected. Nothing is waiting.</p>
+            : n === 0 ? <p className="muted">No runs waiting for you. Nothing is waiting.</p>
+            : (
+              <ul className="pop-list">
+                {asks.items.map((a) => (
+                  <li key={a.run_id}>
+                    <Link href={`/runs/${encodeURIComponent(a.run_id)}`} onClick={close}>
+                      <strong>{a.graph_id}</strong>
+                      <span className="muted"><code>{a.run_id}</code> · paused {when(a.updated_at, '')}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          {n > 0 && <p className="pop-foot"><Link href="/runs?status=PAUSED_ASK" onClick={close}>All paused runs</Link></p>}
+        </>
+      )}
+    </Popover>
+  )
+}
+
+const SIGNED_OUT: Viewer = { authMode: 'off', signedIn: false, name: null, sub: null, groups: [], exp: null, accountUrl: null }
+
+/** The avatar and its account menu: who is signed in, the profile page, the identity provider's account page, and
+ *  sign out or sign in. Sign out and sign in are plain links, so nothing prefetches them on hover. */
+export function Avatar({ viewer = SIGNED_OUT }: { viewer?: Viewer }) {
+  const prefs = usePrefs()
+  const who = viewer.signedIn ? viewer.name ?? 'Signed in' : viewer.authMode === 'off' ? 'Local mode (sign-in off)' : 'Not signed in'
+  return (
+    <Popover label={`Account: ${who}`} className="avatar-btn" button={
+      <span className="avatar" title={who}><AvatarFace choice={prefs.avatar} name={viewer.name} signedIn={viewer.signedIn} /></span>
+    }>
+      {(close) => (
+        <>
+          <div className="account-head">
+            <span className="avatar lg"><AvatarFace choice={prefs.avatar} name={viewer.name} signedIn={viewer.signedIn} /></span>
+            <div>
+              <strong>{who}</strong>
+              {viewer.signedIn && viewer.groups.length > 0 && (
+                <div className="group-pills">{viewer.groups.map((g) => <span key={g} className="pill group">{g}</span>)}</div>
+              )}
+              {!viewer.signedIn && viewer.authMode === 'off' && <p className="muted">Anyone who reaches the app sees it.</p>}
+            </div>
+          </div>
+          <ul className="menu-list">
+            <li><Link href="/profile" onClick={close}><UserRound size={16} aria-hidden="true" />Profile &amp; preferences</Link></li>
+            {viewer.authMode === 'oidc' && viewer.accountUrl && (
+              <li><a href={viewer.accountUrl} target="_blank" rel="noopener noreferrer"><KeyRound size={16} aria-hidden="true" />Change password &amp; 2FA<ExternalLink size={14} aria-hidden="true" className="ext" /></a></li>
+            )}
+            {viewer.authMode === 'oidc' && viewer.signedIn && <li><a href="/auth/logout"><LogOut size={16} aria-hidden="true" />Sign out</a></li>}
+            {viewer.authMode === 'oidc' && !viewer.signedIn && <li><a href="/auth/login"><LogIn size={16} aria-hidden="true" />Sign in</a></li>}
+          </ul>
+        </>
+      )}
+    </Popover>
+  )
 }

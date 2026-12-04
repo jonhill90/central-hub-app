@@ -1,10 +1,13 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { Activity } from 'lucide-react'
-import { RUN_STATUSES, RunsError, hub, parseRunQuery, type RunSummary } from '@/lib/hub'
-import { RunPill, short, when } from '@/components/RunParts'
+import { RUN_STATUSES, RunsError, hub, parseRunQuery } from '@/lib/hub'
+import { RUNS_VIEWS, type RunsView } from '@/lib/profile-prefs'
+import { graphFileFor } from '@/lib/graph-layout'
+import { GRAPH_FILE } from '@/lib/loop-control'
+import { RunsCockpit } from '@/components/RunsCockpit'
 import { StartRun } from '@/components/RunControls'
-import { controlAllowed, startGraphs } from './control'
+import { controlAllowed, startGraphs, viewGraphs, viewTopology } from './control'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,26 +15,8 @@ type Search = Record<string, string | string[] | undefined>
 type Failed = { failed: true; status: 400 | 404 | 500; error: string }
 
 const failed = (x: object): x is Failed => 'failed' in x
-
-function Table({ rows }: { rows: RunSummary[] }) {
-  return (
-    <table className="sys-table">
-      <thead><tr><th>Status</th><th>Run</th><th>Final node</th><th>Tokens</th><th>Started</th><th>Receipt</th></tr></thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.run_id}>
-            <td><RunPill status={r.status} /></td>
-            <td><Link href={`/runs/${encodeURIComponent(r.run_id)}`}>{r.run_id}</Link><br /><small>{r.graph_id}</small></td>
-            <td>{r.final_node ?? <span className="muted">none yet</span>}</td>
-            <td>{r.total_tokens_in} in<br /><small>{r.total_tokens_out} out</small></td>
-            <td>{when(r.created_at, '')}<br /><small>{r.finished_at ? `finished ${when(r.finished_at, '')}` : `updated ${when(r.updated_at, '')}`}</small></td>
-            <td>{r.receipt_sha256 ? <code title={r.receipt_sha256}>sha256 {short(r.receipt_sha256)}</code> : <span className="muted">none yet</span>}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
-}
+// Spec 0029: the page's own parameters, which choose the view and the graph drawn; the rest is the runs query.
+const OWN = ['view', 'graph']
 
 export default async function Runs({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams
@@ -41,20 +26,33 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
   const pairs = all.filter(([, x]) => x !== '')
   if (pairs.length < all.length) redirect(pairs.length ? `/runs?${new URLSearchParams(pairs)}` : '/runs')
   const value = (k: string) => { const v = sp[k]; return (Array.isArray(v) ? v[0] : v) ?? '' }
+  const asked = value('view')
+  const view: RunsView = (RUNS_VIEWS as readonly string[]).includes(asked) ? (asked as RunsView) : 'table'
+  const runQuery = pairs.filter(([k]) => !OWN.includes(k))
   let answer
-  try { answer = await hub().runs.list(parseRunQuery(pairs)) } catch (e) {
+  try { answer = await hub().runs.list(parseRunQuery(runQuery)) } catch (e) {
     if (!(e instanceof RunsError)) throw e
     answer = { failed: true, status: e.status, error: e.message } as Failed
   }
   const control = await controlAllowed()
   const graphs = control ? await startGraphs() : null
+  // The graph view's list and first drawing are read only when the address asks for it, so the other views call nothing.
+  const cockpit = view === 'graph' && asked === 'graph' ? await viewGraphs() : null
+  const listed = cockpit?.graphs?.filter((g) => g.valid) ?? []
+  const runs = !failed(answer) && answer.available ? answer.runs : []
+  const wanted = value('graph')
+  const selected = listed.find((g) => g.name === wanted && GRAPH_FILE.test(wanted))?.name
+    ?? runs.map((r) => graphFileFor(r.graph_id, listed)).find((n) => n !== null) ?? listed[0]?.name ?? null
+  const topology = selected ? await viewTopology(selected) : null
+  const query = Object.fromEntries(runQuery)
   return (
     <>
       <p><Link href="/">Hub</Link></p>
       <h1><Activity size={24} aria-hidden="true" /> Runs</h1>
-      <p className="needs">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
+      <p className="needs">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Show them as a graph, a terminal tree, a night-shift grid or a verdict-sorted table; open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
       {control && <StartRun graphs={graphs} />}
       <form method="get" action="/runs" className="facts-filter">
+        {asked && view === asked && <input type="hidden" name="view" value={view} />}
         <label>Status <select name="status" defaultValue={value('status')}><option value="">any</option>{RUN_STATUSES.map((s) => (<option key={s} value={s}>{s}</option>))}</select></label>
         <label>Limit <input name="limit" type="number" min={1} max={200} defaultValue={value('limit')} placeholder="50" /></label>
         <button type="submit">Show</button>
@@ -64,7 +62,8 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
         : (
           <>
             <p>{answer.count} {answer.count === 1 ? 'run' : 'runs'}{answer.filters.status ? ` with status ${answer.filters.status}` : ''}.{answer.truncated && <strong> More runs match than the limit of {answer.limit}.</strong>}</p>
-            {answer.count ? <Table rows={answer.runs} /> : <p>No run matches{answer.filters.status ? ' this status' : ' yet'}.</p>}
+            {answer.count || cockpit ? <RunsCockpit runs={answer.runs} view={view} explicit={view === asked} query={query} graphs={cockpit} selected={selected} topology={topology} /> : null}
+            {!answer.count && <p>No run matches{answer.filters.status ? ' this status' : ' yet'}.</p>}
           </>
         )}
     </>

@@ -1,0 +1,200 @@
+{
+ "name": "high-risk-security-audit-loop.json",
+ "valid": true,
+ "id": "high-risk-security-audit-loop/v1",
+ "description": "Scan a change, classify its risk from the diff, and audit it with a blind three-judge panel (security, privacy, least privilege) that must all pass. A blocked judge aborts (fail closed); a high-risk change also needs a person's sign-off before it is delivered.",
+ "node_count": 11,
+ "max_rounds": 2,
+ "format": "loop-engine-graph/v1",
+ "entry": "scan",
+ "nodes": [
+  {
+   "id": "scan",
+   "kind": "script",
+   "description": "Deterministic scanners on the diff: secret patterns, dependency advisories and the public-hygiene grep.",
+   "check": "security_scan"
+  },
+  {
+   "id": "risk",
+   "kind": "diamond",
+   "description": "Does the diff touch hosts/, secrets, .github/, migrations or the FOSS register? Computed from the diff, never by a model.",
+   "condition": {
+    "any": [
+     "touches.hosts",
+     "touches.secrets",
+     "touches.ci",
+     "touches.migrations",
+     "touches.foss_register"
+    ]
+   }
+  },
+  {
+   "id": "security",
+   "kind": "judge",
+   "description": "Secrets, injection, authentication and network exposure.",
+   "criteria": "security",
+   "model": "judge-security"
+  },
+  {
+   "id": "privacy",
+   "kind": "judge",
+   "description": "Personal data, hostnames, logs and anything a public repository must not hold.",
+   "criteria": "privacy",
+   "model": "judge-privacy"
+  },
+  {
+   "id": "least_privilege",
+   "kind": "judge",
+   "description": "Every role, token, scope and permission is the smallest the change needs.",
+   "criteria": "least_privilege",
+   "model": "judge-least-privilege"
+  },
+  {
+   "id": "remediate",
+   "kind": "worker",
+   "description": "Fix the scanners' and judges' findings on the task branch; never weaken a check to pass it.",
+   "model": "builder"
+  },
+  {
+   "id": "signoff",
+   "kind": "ask",
+   "description": "A person signs off every high-risk change, and decides when a judge escalates.",
+   "question": "The security audit passed or escalated on a high-risk change. Approve it for delivery?",
+   "deadline_days": 7
+  },
+  {
+   "id": "deliver_audit",
+   "kind": "deliver",
+   "description": "Mark the audited pull request ready for its owner's merge, with the panel's receipts.",
+   "action": "ready_pull_request"
+  },
+  {
+   "id": "audit_blocked",
+   "kind": "abort",
+   "description": "A scanner or judge could not finish: the audit fails closed.",
+   "reason": "audit_blocked"
+  },
+  {
+   "id": "findings_unresolved",
+   "kind": "abort",
+   "description": "The findings remained after the remediation rounds.",
+   "reason": "findings_unresolved"
+  },
+  {
+   "id": "rejected",
+   "kind": "abort",
+   "description": "A person declined the change.",
+   "reason": "rejected_by_person"
+  }
+ ],
+ "panels": [
+  {
+   "id": "audit_panel",
+   "description": "Low-risk diffs: security, privacy and least privilege, in parallel and blind to each other; all must pass.",
+   "judges": [
+    "security",
+    "privacy",
+    "least_privilege"
+   ],
+   "join": "all"
+  },
+  {
+   "id": "high_risk_panel",
+   "description": "High-risk diffs: the same three judges, all must pass, then a person signs off.",
+   "judges": [
+    "security",
+    "privacy",
+    "least_privilege"
+   ],
+   "join": "all"
+  }
+ ],
+ "edges": [
+  {
+   "from": "scan",
+   "to": "risk",
+   "on": "PASS"
+  },
+  {
+   "from": "scan",
+   "to": "remediate",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "findings_unresolved"
+  },
+  {
+   "from": "scan",
+   "to": "audit_blocked",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "remediate",
+   "to": "scan",
+   "on": null
+  },
+  {
+   "from": "risk",
+   "to": "high_risk_panel",
+   "on": "YES"
+  },
+  {
+   "from": "risk",
+   "to": "audit_panel",
+   "on": "NO"
+  },
+  {
+   "from": "audit_panel",
+   "to": "deliver_audit",
+   "on": "PASS"
+  },
+  {
+   "from": "audit_panel",
+   "to": "remediate",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "findings_unresolved"
+  },
+  {
+   "from": "audit_panel",
+   "to": "audit_blocked",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "audit_panel",
+   "to": "signoff",
+   "on": "ESCALATE"
+  },
+  {
+   "from": "high_risk_panel",
+   "to": "signoff",
+   "on": "PASS"
+  },
+  {
+   "from": "high_risk_panel",
+   "to": "remediate",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "findings_unresolved"
+  },
+  {
+   "from": "high_risk_panel",
+   "to": "audit_blocked",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "high_risk_panel",
+   "to": "signoff",
+   "on": "ESCALATE"
+  },
+  {
+   "from": "signoff",
+   "to": "deliver_audit",
+   "on": "YES"
+  },
+  {
+   "from": "signoff",
+   "to": "rejected",
+   "on": "NO"
+  }
+ ]
+}

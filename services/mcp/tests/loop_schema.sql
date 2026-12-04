@@ -12,7 +12,7 @@
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
--- to FAILED, which a reclaim_freed event records (spec 0031).
+-- to FAILED, which a reclaim_freed event records (spec 0031). The usage ledger (spec 0032) is append-only too.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -100,6 +100,21 @@ CREATE TABLE IF NOT EXISTS loop.steer_inbox (
 );
 CREATE INDEX IF NOT EXISTS steer_inbox_run ON loop.steer_inbox (run_id, steer_id);
 
+-- Spec 0032: the policy gate's usage ledger, one row per model call, append-only. The same columns as
+-- SqliteUsageLedger in src/loop_engine/policy_gate.py. run_id is NULL for a call outside a run; it is not a foreign
+-- key, so a run kept in a SQLite file can still be billed here. A cost is NULL when it was not reported, never 0.
+CREATE TABLE IF NOT EXISTS loop.usage_ledger (
+  usage_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  principal   TEXT NOT NULL CHECK (length(principal) BETWEEN 1 AND 128),
+  run_id      TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  model       TEXT NOT NULL CHECK (length(model) BETWEEN 1 AND 256),
+  tokens_in   INTEGER NOT NULL CHECK (tokens_in >= 0),
+  tokens_out  INTEGER NOT NULL CHECK (tokens_out >= 0),
+  cost_usd    NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0),
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS usage_ledger_principal_time ON loop.usage_ledger (principal, recorded_at);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -121,6 +136,10 @@ CREATE OR REPLACE TRIGGER steer_inbox_no_truncate BEFORE TRUNCATE ON loop.steer_
 CREATE OR REPLACE TRIGGER runs_no_delete BEFORE DELETE ON loop.runs
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER runs_no_truncate BEFORE TRUNCATE ON loop.runs
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER usage_ledger_append_only BEFORE UPDATE OR DELETE ON loop.usage_ledger
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER usage_ledger_no_truncate BEFORE TRUNCATE ON loop.usage_ledger
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$

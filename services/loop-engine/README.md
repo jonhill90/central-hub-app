@@ -172,6 +172,29 @@ Costs are `NULL` when not reported, never 0: `record_step(..., cost_usd=None, by
 
 It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the name of a variable holding a token of 16 characters or more, which every path but `/healthz` then requires (`401` otherwise). Plain HTTP: put a TLS proxy in front off loopback. No answer or log holds the token, the DSN or a stack trace. The routes and their refusals: [spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md#3-the-read-and-control-api).
 
+## The policy gate
+
+Spec 0032 puts an opt-in gate in front of a model call, a library piece with no command-line switch yet (`src/loop_engine/policy_gate.py`, standard library only):
+
+```python
+from decimal import Decimal
+from loop_engine.policy_gate import GatedProvider, PolicyGate, PolicySpec, SqliteUsageLedger
+from loop_engine.providers import OmniRouteAdapter
+
+policy = PolicySpec("builder", allowed_models={"builder"}, rpm_limit=30, daily_tokens_limit=200_000,
+                    daily_cost_usd_limit=Decimal("5"), max_delegation_depth=1)
+gate = PolicyGate(SqliteUsageLedger("usage.sqlite"))   # or pg_checkpoint.PgUsageLedger.from_env()
+worker = GatedProvider(OmniRouteAdapter.from_env(), gate, policy)
+```
+
+- **`PolicySpec`** allows nothing by default: no model, no tool, `0` requests a minute and `0` tokens a day. Names are exact, and `*` is refused. A negative limit, an empty principal, or a cost cap that is not a finite `Decimal` is refused. A cost cap of `None` is no cost cap; `Decimal(0)` refuses every call.
+- **`narrow_policy(parent, child)`** is a delegate's policy: each set the intersection, each limit the smaller, one level of delegation fewer. A parent with `max_delegation_depth` 0 cannot delegate (`DelegationError("delegation_depth_exceeded")`).
+- **`PolicyGate.admit_model(policy, model, estimated_tokens=0)`** answers `GateDecision(allowed, reason, snapshot)`. It refuses `model_not_allowed`, `rpm_denied` or `tokens_denied` from the policy alone. Next it reads the ledger: calls in the last 60 seconds, and tokens and reported cost since midnight UTC. It refuses `rpm_exceeded`, `daily_tokens_exceeded` or `daily_cost_exceeded`. Any error reading the ledger refuses as `budget_probe_error`. `admit_tool(policy, tool)` is `tool_not_allowed` unless the tool is named.
+- **`record_usage(...)`** appends one row and never raises: a row the ledger refuses adds one to `usage_write_gaps`, which `health_snapshot()` shows. A cost is `None` when it was not reported, never `0`. A cost is rounded up to the micro-dollar.
+- **`GatedProvider(inner, gate, policy)`** is a `NodeExecutor`. A refused call raises `PolicyDeniedError` before `inner` runs, so the runner records a crash and a judge is `BLOCKED`. After a call it records the result's real tokens, and its cost if `cost_of` reads one.
+- **The ledger** is `loop.usage_ledger` in [`sql/loop_schema.sql`](sql/loop_schema.sql), append-only like the steps, or the same columns in a SQLite file. Admission does not reserve: two processes may both pass on the last call or token, and within one the gate's lock serializes the reads.
+- **`truncate_disclosed(text, max_chars)`** keeps the first `max_chars` characters and says so: `TruncatedText(text, truncated, chars_total, chars_kept)`.
+
 ## Change it
 
 - **The format:** edit `JSON_SCHEMA` in `src/loop_engine/schema.py`, then regenerate the published copy with `PYTHONPATH=src python3 -m loop_engine schema > schemas/graph.schema.json`. `tests/test_schema.py` fails until the two agree, and checks the result with jsonschema.
@@ -182,6 +205,7 @@ It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the n
 - **The guards:** `src/loop_engine/pressure.py`, `reclaim.py` and `stall.py` are pure, their probes injected; the dispatcher's use of them is in `dispatch.py`. Tested in `tests/test_c3n_guards_and_supervisor.py`, and the reclaim and pressure routes in `tests/test_reclaim_and_pressure_api.py`.
 - **The API or the emitter:** `src/loop_engine/api.py`, `src/loop_engine/dispatch.py` and `src/loop_engine/facts_emit.py`, standard library only, tested in `tests/test_api.py`, `tests/test_cli_run_and_dispatch.py`, `tests/test_graph_catalog.py` and `tests/test_migrate_and_facts_emit.py`.
 - **The builder:** `src/loop_engine/cli_builder.py`, tested in `tests/test_cli_builder.py` and, bound by `run` across processes, `tests/test_cli_run_and_dispatch.py`, with a mock builder script in real git repositories and a loopback mock of OmniRoute; a test never pushes or calls a model.
+- **The policy gate:** `src/loop_engine/policy_gate.py`, and `PgUsageLedger` in `src/loop_engine/pg_checkpoint.py`, tested in `tests/test_policy_gate.py` on SQLite and PostgreSQL 16. A ledger column changes in `SQLITE_USAGE_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0032.sql` is the file it migrates over.
 - **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/0001-components.md).
 
 ## Code
@@ -192,7 +216,8 @@ It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the n
 | `src/loop_engine/validator.py` | `validate_graph(data) -> list[ValidationError]`, `validate_file(path)`, checks V01 to V08 |
 | `src/loop_engine/risk.py` | The risk facts from changed paths, and a diamond's YES or NO |
 | `src/loop_engine/checkpoint.py` | `CheckpointStore`: runs, append-only steps and events, steer inbox, asks, the recovery frontier (SQLite) |
-| `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, the per-run advisory lock, and `migrate`; the only module that imports psycopg |
+| `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, the per-run advisory lock, and `migrate`; `PgUsageLedger` on `loop.usage_ledger`; the only module that imports psycopg |
+| `src/loop_engine/policy_gate.py` | `PolicySpec`, `narrow_policy`, `PolicyGate` and `usage_write_gaps`, `SqliteUsageLedger`, `GatedProvider`, `truncate_disclosed` (spec 0032) |
 | `src/loop_engine/facts_emit.py` | `facts_sql(store, run_id)`: a finished run's receipt as append-only SQL for the fact graph |
 | `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`) |
 | `src/loop_engine/dispatch.py` | `Dispatcher`: `POST /runs` and `POST /runs/<id>/resume`, graphs from `--graphs-dir` only, runs on bounded threads; the collision check, pressure gate and `UNKNOWN` slots under its lock; `catalog()` for `GET /graphs`, `topology()` for `GET /graphs/<name>`; `reclaim()` for `POST /runs/<id>/reclaim` and `pressure_status()` for `GET /pressure` (spec 0031) |
@@ -203,7 +228,7 @@ It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the n
 | `src/loop_engine/providers.py` | `NodeExecutor`, `OmniRouteAdapter`, `ScriptExecutor`, the git diff source, the dry-run stubs |
 | `src/loop_engine/runner.py` | `run_graph`: pre-flight, the walk, parallel panels and joins, rounds, asks, resume, receipts |
 | `src/loop_engine/cli.py` | `loop-engine validate`, `run`, `schema`, `migrate`, `emit-facts` and `serve` |
-| `sql/loop_schema.sql` | The checkpoint tables as PostgreSQL 16 schema `loop`, safe to apply again |
+| `sql/loop_schema.sql` | The checkpoint tables and the usage ledger as PostgreSQL 16 schema `loop`, safe to apply again |
 | `schemas/graph.schema.json` | The published JSON Schema, draft 2020-12, generated |
 | `graphs/` | The five starter graphs |
 | `tests/` | pytest: the checks, the schema's agreement with jsonschema, the command line, a termination property over random graphs, the runner on scripted executors, the OmniRoute adapter against a loopback mock, the PostgreSQL schema, store and run lock on a real server, the CLI builder in real git worktrees, `run` with the builder across processes, `migrate` and `emit-facts` against `facts-db`'s tables (`tests/facts_db_tables.sql`), the API with `POST /runs` on loopback, and the two newer graphs and `GET /graphs` (`tests/test_graph_catalog.py`) |

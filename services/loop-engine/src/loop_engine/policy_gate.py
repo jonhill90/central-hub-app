@@ -1,0 +1,479 @@
+"""A deny-all AI policy, delegation that only narrows, a usage ledger, the gate in front of a model, and disclosed
+truncation (spec 0032). Standard library only; the PostgreSQL ledger is `pg_checkpoint.PgUsageLedger`.
+
+A `PolicySpec` allows nothing by default: no model, no tool, zero requests a minute and zero tokens a day. Names are
+exact; `*` is refused, so no wildcard can stand in for an explicit list. `narrow_policy` gives a delegate the
+intersection of its parent's scope and its own, and one less level of delegation, so a child never holds more than
+its parent.
+
+`PolicyGate.admit_model` checks the policy, then the principal's usage in the ledger: requests in the last 60
+seconds, and tokens and reported cost since midnight UTC. Any error reading the ledger refuses the call
+(`budget_probe_error`): blindness is never a pass. `record_usage` never raises: a write the ledger refuses adds one
+to `usage_write_gaps`, so a lost billing row is counted, not silent. A cost is None when it was not reported, never 0.
+
+Admission does not reserve: two processes may both be admitted on the same last request or token. Within one process
+the gate's lock makes each admission read a settled ledger.
+"""
+
+from __future__ import annotations
+
+import datetime
+import sqlite3
+import threading
+import unicodedata
+from dataclasses import dataclass, field
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
+from typing import Any, Callable, Iterable, Mapping, Protocol
+
+from .checkpoint import RUN_ID
+from .providers import NodeExecutor, NodeRequest, NodeResult
+
+MAX_PRINCIPAL = 128
+MAX_NAME = 256
+MAX_TOKENS = 2**31 - 1  # INTEGER in both ledgers
+COST_STEP = Decimal("0.000001")  # NUMERIC(10,6)
+MAX_ROW_COST = Decimal("9999.999999")
+RPM_WINDOW = datetime.timedelta(seconds=60)
+
+ALLOWED = "allowed"
+# Every reason a gate refuses, in the order admit_model checks them.
+DENY_REASONS = (
+    "policy_invalid",
+    "model_not_allowed",
+    "rpm_denied",
+    "tokens_denied",
+    "budget_probe_error",
+    "rpm_exceeded",
+    "daily_tokens_exceeded",
+    "daily_cost_exceeded",
+    "tool_not_allowed",
+)
+
+
+class PolicyError(ValueError):
+    """A policy, usage row or argument that is not well formed."""
+
+
+class DelegationError(PolicyError):
+    """A delegation the parent's policy does not allow; `reason` is its code."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class PolicyDeniedError(Exception):
+    """The gate refused a model call; the inner provider was never called."""
+
+    def __init__(self, reason: str, snapshot: Mapping[str, Any] | None = None) -> None:
+        super().__init__(f"the policy gate refused the call: {reason}")
+        self.reason = reason
+        self.snapshot = dict(snapshot or {})
+
+
+class LedgerError(Exception):
+    """The ledger refused a read or write. Its message names no DSN, path or driver text."""
+
+
+# --- The policy ------------------------------------------------------------------------------------------------------
+
+
+def _name(value: Any, what: str, limit: int) -> str:
+    if not isinstance(value, str) or not 1 <= len(value) <= limit or value != value.strip():
+        raise PolicyError(f"{what} is 1 to {limit} characters with no surrounding space")
+    if "*" in value:
+        raise PolicyError(f"{what} is an exact name: '*' is not a wildcard here")
+    if any(unicodedata.category(c).startswith("C") for c in value):
+        raise PolicyError(f"{what} has a control or unassigned character")
+    return value
+
+
+def _names(value: Any, what: str) -> frozenset[str]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
+        raise PolicyError(f"{what} is a set of exact names, not one string")
+    return frozenset(_name(v, f"each of {what}", MAX_NAME) for v in value)
+
+
+def _count(value: Any, what: str, limit: int | None = None) -> int:
+    if type(value) is not int or value < 0 or (limit is not None and value > limit):
+        raise PolicyError(f"{what} is a whole number from 0" + (f" to {limit}" if limit is not None else ""))
+    return value
+
+
+def _money(value: Any, what: str) -> Decimal:
+    if not isinstance(value, Decimal):
+        raise PolicyError(f"{what} is a Decimal")
+    if not value.is_finite() or value < 0:
+        raise PolicyError(f"{what} is a finite Decimal from 0")
+    return value
+
+
+@dataclass(frozen=True)
+class PolicySpec:
+    """What one principal may do. Every default allows nothing; 0 refuses every call. `daily_cost_usd_limit` None is
+    no cost cap (tokens still are one); Decimal 0 refuses every call."""
+
+    principal: str
+    allowed_models: frozenset[str] = frozenset()
+    allowed_tools: frozenset[str] = frozenset()
+    rpm_limit: int = 0
+    daily_tokens_limit: int = 0
+    daily_cost_usd_limit: Decimal | None = None
+    max_delegation_depth: int = 0
+
+    def __post_init__(self) -> None:
+        _name(self.principal, "principal", MAX_PRINCIPAL)
+        object.__setattr__(self, "allowed_models", _names(self.allowed_models, "allowed_models"))
+        object.__setattr__(self, "allowed_tools", _names(self.allowed_tools, "allowed_tools"))
+        _count(self.rpm_limit, "rpm_limit")
+        _count(self.daily_tokens_limit, "daily_tokens_limit")
+        _count(self.max_delegation_depth, "max_delegation_depth")
+        if self.daily_cost_usd_limit is not None:
+            _money(self.daily_cost_usd_limit, "daily_cost_usd_limit")
+
+
+def narrow_policy(parent: PolicySpec, child: PolicySpec) -> PolicySpec:
+    """The child's policy as a delegate of the parent: each set the intersection, each limit the smaller, and one
+    level of delegation fewer. DelegationError("delegation_depth_exceeded") when the parent may not delegate."""
+    if not isinstance(parent, PolicySpec) or not isinstance(child, PolicySpec):
+        raise PolicyError("narrow_policy takes two PolicySpec")
+    if parent.max_delegation_depth <= 0:
+        raise DelegationError("delegation_depth_exceeded")
+    if parent.daily_cost_usd_limit is None:
+        cost = child.daily_cost_usd_limit
+    elif child.daily_cost_usd_limit is None:
+        cost = parent.daily_cost_usd_limit
+    else:
+        cost = min(parent.daily_cost_usd_limit, child.daily_cost_usd_limit)
+    return PolicySpec(
+        principal=child.principal,
+        allowed_models=parent.allowed_models & child.allowed_models,
+        allowed_tools=parent.allowed_tools & child.allowed_tools,
+        rpm_limit=min(parent.rpm_limit, child.rpm_limit),
+        daily_tokens_limit=min(parent.daily_tokens_limit, child.daily_tokens_limit),
+        daily_cost_usd_limit=cost,
+        max_delegation_depth=min(parent.max_delegation_depth - 1, child.max_delegation_depth),
+    )
+
+
+# --- Disclosed truncation --------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TruncatedText:
+    text: str
+    truncated: bool
+    chars_total: int
+    chars_kept: int
+
+
+def truncate_disclosed(text: str, max_chars: int) -> TruncatedText:
+    """The first `max_chars` characters of `text`, saying whether any were cut and how many there were in all."""
+    if not isinstance(text, str):
+        raise PolicyError("text is a string")
+    _count(max_chars, "max_chars")
+    kept = text[:max_chars]
+    return TruncatedText(kept, len(kept) < len(text), len(text), len(kept))
+
+
+# --- The usage ledger ------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class UsageSummary:
+    """One principal's usage at a moment: requests in the 60 seconds up to it, and since midnight UTC its tokens,
+    the sum of its reported costs, and how many of its rows reported no cost."""
+
+    requests_last_60s: int
+    daily_tokens: int
+    daily_cost_usd: Decimal
+    daily_unpriced: int
+
+
+class UsageLedger(Protocol):
+    def append(
+        self,
+        principal: str,
+        model: str,
+        tokens_in: int,
+        tokens_out: int,
+        cost_usd: Decimal | None,
+        run_id: str | None,
+        recorded_at: datetime.datetime,
+    ) -> None: ...
+
+    def summarize(self, principal: str, now: datetime.datetime) -> UsageSummary: ...
+
+
+def utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def as_utc(value: Any) -> datetime.datetime:
+    if not isinstance(value, datetime.datetime) or value.tzinfo is None:
+        raise PolicyError("a time is a datetime with a time zone")
+    return value.astimezone(datetime.timezone.utc)
+
+
+def windows(now: datetime.datetime) -> tuple[datetime.datetime, datetime.datetime]:
+    """(start of the 60-second window, exclusive; midnight UTC of `now`, inclusive)."""
+    now = as_utc(now)
+    return now - RPM_WINDOW, now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def check_usage(
+    principal: Any, model: Any, tokens_in: Any, tokens_out: Any, cost_usd: Any, run_id: Any, recorded_at: Any
+) -> tuple[Decimal | None, datetime.datetime]:
+    """Refuse a usage row that is not well formed; return its cost, rounded up to the micro-dollar so a cost is
+    never under-counted, and its time in UTC."""
+    _name(principal, "principal", MAX_PRINCIPAL)
+    _name(model, "model", MAX_NAME)
+    _count(tokens_in, "tokens_in", MAX_TOKENS)
+    _count(tokens_out, "tokens_out", MAX_TOKENS)
+    if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
+        raise PolicyError("run_id is None or a loop run id")
+    if cost_usd is not None:
+        cost_usd = _money(cost_usd, "cost_usd").quantize(COST_STEP, rounding=ROUND_CEILING)
+        if cost_usd > MAX_ROW_COST:
+            raise PolicyError(f"cost_usd is at most {MAX_ROW_COST} a row")
+    return cost_usd, as_utc(recorded_at)
+
+
+SQLITE_USAGE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS usage_ledger (
+  usage_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+  principal   TEXT NOT NULL CHECK (length(principal) BETWEEN 1 AND 128),
+  run_id      TEXT,
+  model       TEXT NOT NULL CHECK (length(model) BETWEEN 1 AND 256),
+  tokens_in   INTEGER NOT NULL CHECK (tokens_in >= 0),
+  tokens_out  INTEGER NOT NULL CHECK (tokens_out >= 0),
+  cost_usd    TEXT,
+  recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS usage_ledger_principal_time ON usage_ledger (principal, recorded_at);
+CREATE TRIGGER IF NOT EXISTS usage_ledger_append_only_u BEFORE UPDATE ON usage_ledger
+  BEGIN SELECT RAISE(ABORT, 'usage_ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS usage_ledger_append_only_d BEFORE DELETE ON usage_ledger
+  BEGIN SELECT RAISE(ABORT, 'usage_ledger is append-only'); END;
+"""
+
+
+def _iso(value: datetime.datetime) -> str:
+    # One fixed-width UTC form, so SQLite's text comparison is time order.
+    return value.astimezone(datetime.timezone.utc).isoformat(timespec="microseconds")
+
+
+class SqliteUsageLedger:
+    """The ledger in a SQLite file (or memory), table `usage_ledger`, with the columns of PostgreSQL's
+    `loop.usage_ledger`. A cost is kept as its decimal text and summed as a Decimal, so no float rounds it."""
+
+    def __init__(self, path: str = ":memory:") -> None:
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
+        self._db.executescript(SQLITE_USAGE_SCHEMA)
+
+    def close(self) -> None:
+        self._db.close()
+
+    def __enter__(self) -> SqliteUsageLedger:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def append(
+        self,
+        principal: str,
+        model: str,
+        tokens_in: int,
+        tokens_out: int,
+        cost_usd: Decimal | None,
+        run_id: str | None,
+        recorded_at: datetime.datetime,
+    ) -> None:
+        cost, at = check_usage(principal, model, tokens_in, tokens_out, cost_usd, run_id, recorded_at)
+        try:
+            with self._lock:
+                self._db.execute(
+                    "INSERT INTO usage_ledger (principal, run_id, model, tokens_in, tokens_out, cost_usd, recorded_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (principal, run_id, model, tokens_in, tokens_out, None if cost is None else str(cost), _iso(at)),
+                )
+        except sqlite3.Error as exc:
+            raise LedgerError(f"the usage ledger refused the row ({exc.__class__.__name__})") from None
+
+    def summarize(self, principal: str, now: datetime.datetime) -> UsageSummary:
+        rpm_from, day = windows(now)
+        try:
+            with self._lock:
+                # One statement: one consistent read of every row either window needs.
+                rows = self._db.execute(
+                    "SELECT recorded_at, tokens_in, tokens_out, cost_usd FROM usage_ledger"
+                    " WHERE principal = ? AND recorded_at >= ? AND recorded_at <= ?",
+                    (principal, _iso(min(rpm_from, day)), _iso(now)),
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise LedgerError(f"the usage ledger cannot be read ({exc.__class__.__name__})") from None
+        rpm_key, day_key = _iso(rpm_from), _iso(day)
+        requests = tokens = unpriced = 0
+        cost = Decimal(0)
+        for at, t_in, t_out, row_cost in rows:
+            if at > rpm_key:
+                requests += 1
+            if at >= day_key:
+                tokens += t_in + t_out
+                if row_cost is None:
+                    unpriced += 1
+                else:
+                    try:
+                        cost += Decimal(row_cost)
+                    except InvalidOperation:
+                        raise LedgerError("the usage ledger holds a cost that is not a number") from None
+        return UsageSummary(requests, tokens, cost, unpriced)
+
+
+# --- The gate --------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GateDecision:
+    allowed: bool
+    reason: str
+    snapshot: dict = field(default_factory=dict)
+
+
+class PolicyGate:
+    """Admits a model call or a tool by a `PolicySpec` and the principal's usage in a `UsageLedger`, and records what a
+    call used. Fails closed on every error it reads; never raises on a write it loses, and counts it."""
+
+    def __init__(self, ledger: UsageLedger, clock: Callable[[], datetime.datetime] = utc_now) -> None:
+        self._ledger = ledger
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._gaps_lock = threading.Lock()
+        self._gaps = 0
+
+    @property
+    def usage_write_gaps(self) -> int:
+        with self._gaps_lock:
+            return self._gaps
+
+    def health_snapshot(self) -> dict:
+        return {"usage_write_gaps": self.usage_write_gaps}
+
+    def admit_model(
+        self, policy: PolicySpec, model: str, estimated_tokens: int = 0, now: datetime.datetime | None = None
+    ) -> GateDecision:
+        if not isinstance(policy, PolicySpec) or type(estimated_tokens) is not int or estimated_tokens < 0:
+            return GateDecision(False, "policy_invalid")
+        if not isinstance(model, str) or model not in policy.allowed_models:
+            return GateDecision(False, "model_not_allowed")
+        if policy.rpm_limit <= 0:
+            return GateDecision(False, "rpm_denied")
+        if policy.daily_tokens_limit <= 0:
+            return GateDecision(False, "tokens_denied")
+        with self._lock:
+            try:
+                at = as_utc(self._clock() if now is None else now)
+                usage = self._ledger.summarize(policy.principal, at)
+                if not isinstance(usage, UsageSummary):
+                    raise LedgerError("the ledger answered no UsageSummary")
+            except Exception:  # noqa: BLE001 - any failure to read the budget refuses the call
+                return GateDecision(False, "budget_probe_error")
+        snapshot = {
+            "requests_last_60s": usage.requests_last_60s,
+            "rpm_limit": policy.rpm_limit,
+            "daily_tokens": usage.daily_tokens,
+            "estimated_tokens": estimated_tokens,
+            "daily_tokens_limit": policy.daily_tokens_limit,
+            "daily_cost_usd": str(usage.daily_cost_usd),
+            "daily_unpriced": usage.daily_unpriced,
+            "daily_cost_usd_limit": None if policy.daily_cost_usd_limit is None else str(policy.daily_cost_usd_limit),
+        }
+        if usage.requests_last_60s >= policy.rpm_limit:
+            return GateDecision(False, "rpm_exceeded", snapshot)
+        if usage.daily_tokens >= policy.daily_tokens_limit or (
+            usage.daily_tokens + estimated_tokens > policy.daily_tokens_limit
+        ):
+            return GateDecision(False, "daily_tokens_exceeded", snapshot)
+        if policy.daily_cost_usd_limit is not None and usage.daily_cost_usd >= policy.daily_cost_usd_limit:
+            return GateDecision(False, "daily_cost_exceeded", snapshot)
+        return GateDecision(True, ALLOWED, snapshot)
+
+    def admit_tool(self, policy: PolicySpec, tool: str) -> GateDecision:
+        if not isinstance(policy, PolicySpec):
+            return GateDecision(False, "policy_invalid")
+        if not isinstance(tool, str) or tool not in policy.allowed_tools:
+            return GateDecision(False, "tool_not_allowed")
+        return GateDecision(True, ALLOWED)
+
+    def record_usage(
+        self,
+        principal: str,
+        model: str,
+        tokens_in: int,
+        tokens_out: int,
+        cost_usd: Decimal | None = None,
+        run_id: str | None = None,
+        now: datetime.datetime | None = None,
+    ) -> bool:
+        """Append one usage row. False, and one more `usage_write_gaps`, when it could not be written."""
+        try:
+            at = self._clock() if now is None else now
+            self._ledger.append(principal, model, tokens_in, tokens_out, cost_usd, run_id, at)
+        except Exception:  # noqa: BLE001 - a lost write is counted, never raised into a finished step
+            with self._gaps_lock:
+                self._gaps += 1
+            return False
+        return True
+
+
+# --- The provider wrapper --------------------------------------------------------------------------------------------
+
+
+class GatedProvider:
+    """A `NodeExecutor` that asks the gate before its inner executor runs a model, and records what it used after.
+
+    A refused call raises `PolicyDeniedError` without calling the inner executor; the runner records it as a crash, so
+    a judge is BLOCKED. Wrap model executors (workers, judges) only: a request with no model is refused. `cost_of`
+    reads a result's reported cost, or None when it reported none; with no `cost_of`, every cost is None."""
+
+    def __init__(
+        self,
+        inner: NodeExecutor,
+        gate: PolicyGate,
+        policy: PolicySpec,
+        run_id: str | None = None,
+        cost_of: Callable[[NodeResult], Decimal | None] | None = None,
+    ) -> None:
+        if not isinstance(policy, PolicySpec):
+            raise PolicyError("policy is a PolicySpec")
+        self._inner = inner
+        self._gate = gate
+        self._policy = policy
+        self._run_id = run_id
+        self._cost_of = cost_of
+
+    def redaction_values(self) -> tuple[str, ...]:
+        return tuple(getattr(self._inner, "redaction_values", lambda: ())() or ())
+
+    def execute(self, request: NodeRequest) -> NodeResult:
+        model = request.model or ""
+        decision = self._gate.admit_model(self._policy, model)
+        if not decision.allowed:
+            raise PolicyDeniedError(decision.reason, decision.snapshot)
+        result = self._inner.execute(request)
+        if isinstance(result, NodeResult):
+            try:
+                cost = None if self._cost_of is None else self._cost_of(result)
+            except Exception:  # noqa: BLE001 - an unreadable cost is unreported, never 0
+                cost = None
+            self._gate.record_usage(
+                self._policy.principal,
+                model,
+                result.tokens_in,
+                result.tokens_out,
+                cost,
+                self._run_id or request.run_id,
+            )
+        return result

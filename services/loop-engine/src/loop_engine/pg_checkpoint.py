@@ -1,4 +1,5 @@
-"""The checkpoint store on PostgreSQL 16, schema `loop` (spec 0020). The only module that imports psycopg.
+"""The checkpoint store and the usage ledger on PostgreSQL 16, schema `loop` (specs 0020, 0032). The only module that
+imports psycopg.
 
 `PgCheckpointStore` is `CheckpointStore` with its rows in `loop.runs`, `loop.steps`, `loop.events` and
 `loop.steer_inbox` (`sql/loop_schema.sql`, applied by the database's owner first) instead of a SQLite file. It keeps
@@ -19,9 +20,12 @@ the DSN or the driver's own text, which can name the server's address, user or p
 from __future__ import annotations
 
 import contextlib
+import datetime
 import hashlib
 import json
 import os
+import threading
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
@@ -50,6 +54,7 @@ from .checkpoint import (
     check_list,
     cost_or_none,
 )
+from .policy_gate import LedgerError, UsageSummary, check_usage, windows
 
 DSN_ENV = "LOOP_ENGINE_PG_DSN"
 CONNECT_TIMEOUT = 10
@@ -398,3 +403,92 @@ class PgCheckpointStore(CheckpointStore):
 class _Duplicate(CheckpointError):
     def __init__(self) -> None:
         super().__init__("the row already exists")
+
+
+class PgUsageLedger:
+    """The policy gate's `UsageLedger` on `loop.usage_ledger` (spec 0032), with its own connection. `summarize` is one
+    statement, so its three numbers come from one snapshot, and sums costs as NUMERIC, so nothing rounds them. Errors
+    are LedgerError naming only the SQLSTATE, as the store's are."""
+
+    def __init__(self, dsn: str, *, env_name: str = DSN_ENV) -> None:
+        try:
+            check_dsn(dsn, env_name)
+        except CheckpointError as exc:
+            raise LedgerError(str(exc)) from None
+        self._env_name = env_name
+        self._lock = threading.Lock()
+        try:
+            self._db = psycopg.connect(
+                dsn, autocommit=True, connect_timeout=CONNECT_TIMEOUT, application_name="loop-engine"
+            )
+        except psycopg.Error:
+            raise LedgerError(UNREACHABLE) from None
+        try:
+            found = self._run("SELECT to_regclass('loop.usage_ledger') IS NOT NULL", ()).fetchone()
+            if not found or not found[0]:
+                raise LedgerError("the database has no loop.usage_ledger: apply sql/loop_schema.sql first")
+        except BaseException:
+            self.close()
+            raise
+
+    @classmethod
+    def from_env(cls, env_name: str = DSN_ENV, environ: Mapping[str, str] | None = None) -> PgUsageLedger:
+        env = os.environ if environ is None else environ
+        dsn = env.get(env_name, "")
+        if not dsn:
+            raise LedgerError(f"{env_name} is not set")
+        return cls(dsn, env_name=env_name)
+
+    def __repr__(self) -> str:
+        return f"PgUsageLedger(dsn=<from {self._env_name}>)"
+
+    def close(self) -> None:
+        with contextlib.suppress(psycopg.Error):
+            self._db.close()
+
+    def __enter__(self) -> PgUsageLedger:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def append(
+        self,
+        principal: str,
+        model: str,
+        tokens_in: int,
+        tokens_out: int,
+        cost_usd: Decimal | None,
+        run_id: str | None,
+        recorded_at: datetime.datetime,
+    ) -> None:
+        cost, at = check_usage(principal, model, tokens_in, tokens_out, cost_usd, run_id, recorded_at)
+        self._run(
+            "INSERT INTO loop.usage_ledger (principal, run_id, model, tokens_in, tokens_out, cost_usd, recorded_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (principal, run_id, model, tokens_in, tokens_out, cost, at),
+        )
+
+    def summarize(self, principal: str, now: datetime.datetime) -> UsageSummary:
+        rpm_from, day = windows(now)
+        row = self._run(
+            "SELECT count(*) FILTER (WHERE recorded_at > %(rpm_from)s),"
+            " COALESCE(sum(tokens_in::bigint + tokens_out) FILTER (WHERE recorded_at >= %(day)s), 0),"
+            " COALESCE(sum(cost_usd) FILTER (WHERE recorded_at >= %(day)s), 0),"
+            " count(*) FILTER (WHERE recorded_at >= %(day)s AND cost_usd IS NULL)"
+            " FROM loop.usage_ledger WHERE principal = %(principal)s"
+            " AND recorded_at >= LEAST(%(rpm_from)s, %(day)s) AND recorded_at <= %(now)s",
+            {"rpm_from": rpm_from, "day": day, "now": now, "principal": principal},
+        ).fetchone()
+        return UsageSummary(int(row[0]), int(row[1]), Decimal(row[2]), int(row[3]))
+
+    def _run(self, sql: str, params: Any) -> Any:
+        try:
+            with self._lock:
+                return self._db.execute(sql, params)
+        except psycopg.Error as exc:
+            if self._db.closed or (isinstance(exc, psycopg.OperationalError) and exc.sqlstate is None):
+                raise LedgerError(UNREACHABLE) from None
+            raise LedgerError(
+                f"the usage ledger refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
+            ) from None

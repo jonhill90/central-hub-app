@@ -1,10 +1,10 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { Waypoints } from 'lucide-react'
-import { FactsError, TRUST_GRADES, hub, parseFactQuery } from '@/lib/hub'
+import { FactsError, TRUST_GRADES, hub, parseFactQuery, type Fact } from '@/lib/hub'
 import { FACTS_VIEWS, type FactsView } from '@/lib/profile-prefs'
 import { deriveFactsDisclosure } from '@/lib/facts-graph-layout'
-import { FactsCockpit } from '@/components/FactsCockpit'
+import { FactsCockpit, FactsDisclosureStrip } from '@/components/FactsCockpit'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,6 +36,7 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   const h = hub()
   const stats = await attempt(() => h.facts.stats())
   const answer = await attempt(() => h.facts.query(parseFactQuery(factQuery)))
+  const disclosure = (a: { facts: Fact[]; truncated: boolean; limit: number }) => deriveFactsDisclosure(failed(stats) ? null : stats, a.facts, a)
   return (
     <>
       <p><Link href="/">Hub</Link></p>
@@ -46,6 +47,7 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
         : <p>{stats.entities} entities, {stats.evidence} evidence rows, {stats.facts} facts ({stats.active_facts} active, {stats.superseded_facts} superseded).</p>}
       <form method="get" action="/facts" className="facts-filter">
         {asked && view === asked && <input type="hidden" name="view" value={view} />}
+        {/* FactsCockpit keeps this field to the view shown, so a filter keeps the view picked in the browser. */}
         <label>Subject <input name="subject" defaultValue={value('subject')} maxLength={256} /></label>
         <label>Predicate <input name="predicate" defaultValue={value('predicate')} maxLength={256} /></label>
         <label>Valid at <input name="valid_at" defaultValue={value('valid_at')} placeholder="2026-12-01T00:00:00Z" /></label>
@@ -59,8 +61,8 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
         : (
           <>
             <p>{answer.count} {answer.count === 1 ? 'fact' : 'facts'}{answer.filters.valid_at ? `, valid at ${when(answer.filters.valid_at, '')}` : ''}{answer.filters.recorded_at ? `, as recorded at ${when(answer.filters.recorded_at, '')}` : ''}.{answer.truncated && <strong> More facts match than the limit of {answer.limit}.</strong>}</p>
-            {answer.count ? <FactsCockpit facts={answer.facts} view={view} explicit={view === asked} query={Object.fromEntries(factQuery)}
-              disclosure={deriveFactsDisclosure(failed(stats) ? null : stats, answer.facts, answer)} /> : <p>No fact matches these filters.</p>}
+            {answer.count ? <FactsCockpit facts={answer.facts} view={view} explicit={view === asked} query={Object.fromEntries(factQuery)} disclosure={disclosure(answer)} />
+              : <><FactsDisclosureStrip d={disclosure(answer)} /><p>No fact matches these filters.</p></>}
           </>
         )}
     </>

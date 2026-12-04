@@ -128,7 +128,8 @@ function StatsTab({ c }: { c: AgentCharacter }) {
         </section>
         <section className="card" aria-label="Areas and rooms">
           <h3>Areas and rooms it owns</h3>
-          {s.rooms.length ? <ul className="plain">{s.rooms.map((r) => <li key={r.href}><Link href={r.href}>{r.name}</Link></li>)}</ul>
+          {!s.rooms.known ? <p className="muted">Unavailable: {s.rooms.detail}.</p>
+            : s.rooms.list.length ? <ul className="plain">{s.rooms.list.map((r) => <li key={r.href}><Link href={r.href}>{r.name}</Link></li>)}</ul>
             : <p className="muted">None: no area or room in the catalog names it as owner.</p>}
         </section>
       </div>

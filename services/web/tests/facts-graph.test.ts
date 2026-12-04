@@ -5,7 +5,7 @@ import { createElement } from 'react'
 import Facts from '@/app/facts/page'
 import type { Fact, FactStats, TrustGrade } from '@/lib/hub'
 import { NODE_MAX, deriveFactsDisclosure, isEntity, layoutFactsGraph, literalId, neighbourhood, nodeFacts, proofTrail } from '@/lib/facts-graph-layout'
-import { FactsCockpit } from '@/components/FactsCockpit'
+import { FactsCockpit, keepView } from '@/components/FactsCockpit'
 import { makeGraph } from './facts-fixture'
 
 let n = 0
@@ -166,6 +166,24 @@ describe('/facts views (spec 0030)', () => {
     expect(html).toContain('Proof trail')
     for (const l of ['Subject', 'Predicate = Object', 'Trust grade', 'Evidence', 'Valid window']) expect(html).toContain(`<span class="proof-label">${l}</span>`)
     expect(html).toContain('href="/facts?subject=run%3Aa&amp;recorded_at=2026-11-05T00%3A00%3A00Z&amp;view=graph"')
+  })
+  it('an empty answer still shows the strip, with no view', async () => {
+    const html = await render({ subject: 'nobody', view: 'graph' })
+    expect(html).toContain('aria-label="Coverage and freshness"')
+    expect(html).toContain('No fact matches these filters.')
+    expect(html).not.toContain('facts-svg')
+  })
+  it('a view picked in the browser is kept in the filter form, so a filter does not change the view', () => {
+    const made: Record<string, string>[] = []
+    let field: Record<string, string> | null = null
+    const form = { querySelector: () => field, prepend: (f: Record<string, string>) => { field = f } }
+    const doc = { querySelector: () => form, createElement: () => { const f: Record<string, string> = {}; made.push(f); return f } } as unknown as Pick<Document, 'querySelector' | 'createElement'>
+    keepView('cells', doc)
+    expect(field).toEqual({ type: 'hidden', name: 'view', value: 'cells' })
+    keepView('graph', doc)
+    expect(made).toHaveLength(1)
+    expect(field!.value).toBe('graph')
+    expect(() => keepView('table', { querySelector: () => null, createElement: () => ({}) } as unknown as Pick<Document, 'querySelector' | 'createElement'>)).not.toThrow()
   })
   it('an unknown view is the table, and view is never sent to the facts query', async () => {
     const html = await render({ view: 'nope' })

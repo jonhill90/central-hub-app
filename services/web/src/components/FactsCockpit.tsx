@@ -207,6 +207,15 @@ function CellsView({ facts }: { facts: Fact[] }) {
   )
 }
 
+/** The filter form's view field, set to the view just picked, so submitting a filter keeps it. */
+export function keepView(v: FactsView, doc: Pick<Document, 'querySelector' | 'createElement'> = document) {
+  const form = doc.querySelector<HTMLFormElement>('form.facts-filter')
+  if (!form) return
+  let field = form.querySelector<HTMLInputElement>('input[name="view"]')
+  if (!field) { field = doc.createElement('input'); field.type = 'hidden'; field.name = 'view'; form.prepend(field) }
+  field.value = v
+}
+
 export function FactsCockpit({ facts, view, explicit, query, disclosure }: {
   facts: Fact[]; view: FactsView; explicit: boolean; query: Record<string, string>; disclosure: FactsDisclosure
 }) {
@@ -223,7 +232,7 @@ export function FactsCockpit({ facts, view, explicit, query, disclosure }: {
       <nav className="view-switch" aria-label="Views">
         {FACTS_VIEWS.map((v) => {
           const Icon = VIEW_ICONS[v]
-          return <Link key={v} href={href(v)} aria-current={v === shown ? 'page' : undefined} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); setShown(v); window.history.replaceState(null, '', href(v)) } }}><Icon size={16} aria-hidden="true" />{FACTS_VIEW_LABELS[v]}</Link>
+          return <Link key={v} href={href(v)} aria-current={v === shown ? 'page' : undefined} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); setShown(v); keepView(v); window.history.replaceState(null, '', href(v)) } }}><Icon size={16} aria-hidden="true" />{FACTS_VIEW_LABELS[v]}</Link>
         })}
       </nav>
       {shown === 'graph' ? <GraphView facts={facts} /> : shown === 'cells' ? <CellsView facts={facts} /> : <FactsTable rows={facts} />}

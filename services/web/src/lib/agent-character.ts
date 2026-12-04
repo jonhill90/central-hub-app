@@ -36,7 +36,8 @@ export interface AgentCharacter {
     coverage: { defined: number; total: number }
     fieldsKnown: { known: number; total: number }
     tools: number; methods: number; approvalGates: number
-    rooms: { id: string; name: string; href: string }[]
+    /** The areas and rooms whose owner is the agent, or not known when the catalog cannot be read. */
+    rooms: { known: true; list: { id: string; name: string; href: string }[] } | { known: false; detail: string }
     runs: Metric; linkedRuns: Metric; facts: Metric
   }
   activity: Activity[]
@@ -99,10 +100,10 @@ export function buildAgentCharacter(agent: AgentView, catalog: Catalog | null, r
   const all = agent.sections.flatMap((s) => s.fields)
   const owner = field(agent, 'Identity', 'owner')
   const who = new Set([agent.id, agent.name].map((s) => s.toLowerCase()))
-  const rooms = catalog ? [
+  const rooms: AgentCharacter['stats']['rooms'] = catalog ? { known: true, list: [
     ...catalog.areas.filter((a) => who.has(a.owner.toLowerCase())).map((a) => ({ id: a.id, name: a.name, href: `/areas/${a.id}` })),
     ...catalog.rooms.filter((r) => who.has(r.owner.toLowerCase())).map((r) => ({ id: r.id, name: r.name, href: `/rooms/${r.id}` })),
-  ] : []
+  ] } : { known: false, detail: 'the catalog cannot be read' }
   const about = facts && facts.available ? factsAbout(agent, facts.facts) : []
   const linked = linkedRunIds(about)
   const runList = runs && runs.available ? runs.runs : null

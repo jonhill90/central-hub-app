@@ -54,6 +54,7 @@ describe('an agent\'s stat sheet and activity (spec 0030, 1451)', () => {
     expect(c.stats.approvalGates).toBe(5)
     expect(c.stats.fieldsKnown.total).toBe(builder().sections.flatMap((s) => s.fields).length)
     expect(c.stats.fieldsKnown.known).toBeLessThan(c.stats.fieldsKnown.total)
+    expect(c.stats.rooms).toEqual({ known: true, list: [] })
   })
   it('says a live count is not known when its source cannot be read, never 0', () => {
     const c = buildAgentCharacter(builder(), catalog, { available: false, reason: 'sign_in_off', detail: 'the runs view is closed: sign-in is off' }, { available: false, reason: 'no graph' })
@@ -61,6 +62,8 @@ describe('an agent\'s stat sheet and activity (spec 0030, 1451)', () => {
     expect(c.stats.facts).toEqual({ known: false, value: null, detail: 'no graph' })
     expect(c.stats.linkedRuns.known).toBe(false)
     expect(c.activity).toEqual([])
+    // An unreadable catalog is not known, never "owns none".
+    expect(buildAgentCharacter(builder(), null, null, null).stats.rooms).toEqual({ known: false, detail: 'the catalog cannot be read' })
   })
   it('links facts that name the agent and the runs those facts are about, newest first', () => {
     const facts = [fact('f1', 'run:r1', 'owner', 'builder', '2026-11-03T00:00:00Z'), fact('f2', 'agent:builder', 'status', 'idle', '2026-11-05T00:00:00Z'), fact('f3', 'run:r2', 'owner', 'reviewer'), fact('f4', 'loop-run:r3', 'worker', 'Builder', '2026-11-01T00:00:00Z')]

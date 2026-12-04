@@ -11,7 +11,8 @@ A run is UNKNOWN when its end was not observed. Its slot is freed when one of th
     comm_mismatch  the pid's process name is not the one the run's harness runs as
     pid_reused     the pid's process started more than REUSE_SLACK seconds after the run was recorded
 
-Anything else keeps the slot. A probe that raises is "probe_error", and blindness is not evidence: the slot is kept.
+Anything else keeps the slot. A probe that raises or answers something other than its type (None, say) is
+"probe_error", and blindness is not evidence: the slot is kept.
 The process name expected is looked up by the run's harness (`HARNESS_COMM`): a live `codex` run is never read as a
 reused pid because its process is not named `claude`. A harness not in the table keeps its slot.
 
@@ -66,7 +67,10 @@ def assess(
         expected = harness_comm.get(record.harness or "")
         if expected is None:
             return ReclaimDecision("keep", "unknown_harness")
-        if not probes.pid_running(record.pid):
+        running = probes.pid_running(record.pid)
+        if not isinstance(running, bool):  # an answer that is not yes or no is not evidence
+            return ReclaimDecision("keep", "probe_error")
+        if not running:
             return ReclaimDecision("free", "pid_gone")
         if probes.pid_comm(record.pid).strip() != expected[:15]:
             return ReclaimDecision("free", "comm_mismatch")

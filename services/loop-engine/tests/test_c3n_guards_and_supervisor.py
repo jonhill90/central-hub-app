@@ -483,6 +483,15 @@ def test_a_live_codex_run_is_never_read_as_a_reused_claude_pid():
     assert assess(ReclaimRecord("run-1", "gemini", 4242, 1500.0), codex).reason == "unknown_harness"
 
 
+@pytest.mark.parametrize("blind", ["boot_time", "pid_running", "pid_comm", "pid_start_time"])
+def test_a_probe_that_answers_none_keeps_the_slot(blind):
+    """None is not an answer: a probe that returns it, rather than raising, is blind too, never 'pid gone'."""
+    probes = Host(comm="codex").probes()
+    none = ReclaimProbes(**{**probes.__dict__, blind: (lambda *a: None)})
+    assert (assess(ReclaimRecord("run-1", "codex", 4242, 1500.0), none).action, blind) == ("keep", blind)
+    assert assess(ReclaimRecord("run-1", "codex", 4242, 1500.0), none).reason == "probe_error"
+
+
 def test_the_linux_reclaim_probes_read_proc(tmp_path):
     proc = tmp_path / "proc"
     (proc / "77").mkdir(parents=True)

@@ -195,6 +195,29 @@ worker = GatedProvider(OmniRouteAdapter.from_env(), gate, policy)
 - **The ledger** is `loop.usage_ledger` in [`sql/loop_schema.sql`](sql/loop_schema.sql), append-only like the steps, or the same columns in a SQLite file. Admission does not reserve: two processes may both pass on the last call or token, and within one the gate's lock serializes the reads.
 - **`truncate_disclosed(text, max_chars)`** keeps the first `max_chars` characters and says so: `TruncatedText(text, truncated, chars_total, chars_kept)`.
 
+## Retrieval and the pinned fetcher
+
+Spec 0033 adds three library pieces, standard library only. Nothing in `run` or `serve` uses them yet.
+
+```python
+from loop_engine.rag_chunker import chunk_document
+from loop_engine.rag_store import SqliteRagStore
+from loop_engine.safe_fetch import safe_fetch
+
+page = safe_fetch("https://docs.example.org/guide")             # https only; refuses private addresses and redirects
+doc = chunk_document(page.body.decode("utf-8"), "https://docs.example.org/guide")
+store = SqliteRagStore("rag.sqlite")                            # or pg_checkpoint.PgRagStore.from_env()
+store.ingest(doc, embeddings=None)                              # once per content_sha256
+result = store.search("how to resume a run", query_embedding=None, run_id="run-1")
+result.vector_search_ok, result.fallback_reason                  # False, "no_query_embedding"
+```
+
+- **`chunk_document(text, source_ref, target_tokens=500, overlap_tokens=50)`** splits text into windows of whitespace-separated tokens, each sharing `overlap_tokens` with the next, and names the document by `content_sha256`, the sha256 of its UTF-8 bytes: the key facts-db's `evidence.content_sha256` holds. The same input always gives the same chunks.
+- **`safe_fetch(url)`** resolves the host once and refuses unless every address is public (`validate_public_ip`: no private, loopback, link-local, carrier-grade NAT such as `100.64/10`, metadata, documentation or other special-purpose block, IPv4-mapped IPv6 included). It then connects to the address it checked, never resolving again, with the URL's host in `Host`, TLS SNI and the certificate check. A redirect is `RedirectRefusedError`; a body over `max_bytes` (1 MiB) is `ResponseTooLargeError`, or cut and `truncated=True` with `allow_truncated=True`. `resolver` and `connector` can be injected, as the tests do.
+- **`search(query, query_embedding=...)`** scores `0.6 * cosine + 0.4 * text` (text normalised so the best is 1) and says `vector_search_ok=True`. When the vector half cannot run, it ranks by text alone with `vector_search_ok=False` and one `fallback_reason`: `no_query_embedding`, `no_chunk_embeddings`, `dimension_mismatch` or `vector_probe_error`. Embeddings are the caller's, a JSON array per chunk; nothing here calls a model.
+- **The citation trail** is `loop.rag_retrievals` (or its SQLite twin), append-only: each search's query, returned chunk ids, `vector_search_ok` and `fallback_reason`. A search whose row cannot be written raises.
+- **The tables** are `loop.rag_documents`, `loop.rag_chunks` (a GIN index on `to_tsvector('english', content)`) and `loop.rag_retrievals` in [`sql/loop_schema.sql`](sql/loop_schema.sql), with no extension. The vector half scores every stored embedding in Python, the seam a `pgvector` index replaces at scale.
+
 ## Change it
 
 - **The format:** edit `JSON_SCHEMA` in `src/loop_engine/schema.py`, then regenerate the published copy with `PYTHONPATH=src python3 -m loop_engine schema > schemas/graph.schema.json`. `tests/test_schema.py` fails until the two agree, and checks the result with jsonschema.
@@ -206,6 +229,7 @@ worker = GatedProvider(OmniRouteAdapter.from_env(), gate, policy)
 - **The API or the emitter:** `src/loop_engine/api.py`, `src/loop_engine/dispatch.py` and `src/loop_engine/facts_emit.py`, standard library only, tested in `tests/test_api.py`, `tests/test_cli_run_and_dispatch.py`, `tests/test_graph_catalog.py` and `tests/test_migrate_and_facts_emit.py`.
 - **The builder:** `src/loop_engine/cli_builder.py`, tested in `tests/test_cli_builder.py` and, bound by `run` across processes, `tests/test_cli_run_and_dispatch.py`, with a mock builder script in real git repositories and a loopback mock of OmniRoute; a test never pushes or calls a model.
 - **The policy gate:** `src/loop_engine/policy_gate.py`, and `PgUsageLedger` in `src/loop_engine/pg_checkpoint.py`, tested in `tests/test_policy_gate.py` on SQLite and PostgreSQL 16. A ledger column changes in `SQLITE_USAGE_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0032.sql` is the file it migrates over.
+- **Retrieval or the fetcher:** `src/loop_engine/rag_chunker.py`, `rag_store.py` and `safe_fetch.py`, and `PgRagStore` in `src/loop_engine/pg_checkpoint.py`, tested in `tests/test_rag_and_safe_fetch.py` on SQLite and PostgreSQL 16. A `rag_*` column changes in `SQLITE_RAG_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0033.sql` is the file it migrates over. A blocked network is a row of `BLOCKED_NETWORKS`; write an IPv4 block in short form (`10/8`), as CI's privacy check refuses a dotted address in `10/8` or `100.64/10`.
 - **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/0001-components.md).
 
 ## Code
@@ -216,8 +240,11 @@ worker = GatedProvider(OmniRouteAdapter.from_env(), gate, policy)
 | `src/loop_engine/validator.py` | `validate_graph(data) -> list[ValidationError]`, `validate_file(path)`, checks V01 to V08 |
 | `src/loop_engine/risk.py` | The risk facts from changed paths, and a diamond's YES or NO |
 | `src/loop_engine/checkpoint.py` | `CheckpointStore`: runs, append-only steps and events, steer inbox, asks, the recovery frontier (SQLite) |
-| `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, the per-run advisory lock, and `migrate`; `PgUsageLedger` on `loop.usage_ledger`; the only module that imports psycopg |
+| `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, the per-run advisory lock, and `migrate`; `PgUsageLedger` on `loop.usage_ledger`; `PgRagStore` on the `loop.rag_*` tables; the only module that imports psycopg |
 | `src/loop_engine/policy_gate.py` | `PolicySpec`, `narrow_policy`, `PolicyGate` and `usage_write_gaps`, `SqliteUsageLedger`, `GatedProvider`, `truncate_disclosed` (spec 0032) |
+| `src/loop_engine/rag_chunker.py` | `chunk_document`: deterministic overlapping token windows and the document's `content_sha256` (spec 0033) |
+| `src/loop_engine/rag_store.py` | `SqliteRagStore`, the hybrid ranking (`0.6` vector, `0.4` text), `vector_search_ok` and its `fallback_reason`, the citation trail (spec 0033) |
+| `src/loop_engine/safe_fetch.py` | `validate_public_ip` and `safe_fetch`: one resolution, a connection pinned to the checked address, no redirect, a capped body (spec 0033) |
 | `src/loop_engine/facts_emit.py` | `facts_sql(store, run_id)`: a finished run's receipt as append-only SQL for the fact graph |
 | `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`) |
 | `src/loop_engine/dispatch.py` | `Dispatcher`: `POST /runs` and `POST /runs/<id>/resume`, graphs from `--graphs-dir` only, runs on bounded threads; the collision check, pressure gate and `UNKNOWN` slots under its lock; `catalog()` for `GET /graphs`, `topology()` for `GET /graphs/<name>`; `reclaim()` for `POST /runs/<id>/reclaim` and `pressure_status()` for `GET /pressure` (spec 0031) |

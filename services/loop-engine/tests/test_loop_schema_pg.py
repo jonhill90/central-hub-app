@@ -20,6 +20,7 @@ from fakes import artifact, fakes
 
 from loop_engine.checkpoint import CheckpointStore
 from loop_engine.policy_gate import SqliteUsageLedger
+from loop_engine.rag_store import SqliteRagStore
 from loop_engine.runner import run_graph
 
 SCHEMA = SERVICE / "sql" / "loop_schema.sql"
@@ -150,13 +151,14 @@ def test_the_schema_applies_cleanly_on_postgres_16(server, db):
         "WHERE table_schema = 'loop'",
         db,
     )
-    assert tables == "events,runs,steer_inbox,steps,usage_ledger"
+    assert tables == "events,rag_chunks,rag_documents,rag_retrievals,runs,steer_inbox,steps,usage_ledger"
 
 
 def test_columns_match_the_sqlite_store(server, db):
-    with CheckpointStore() as store, SqliteUsageLedger() as ledger:
-        for table in ("runs", "steps", "events", "steer_inbox", "usage_ledger"):
-            local = ledger._db if table == "usage_ledger" else store._db
+    tables = ("runs", "steps", "events", "steer_inbox", "usage_ledger", "rag_documents", "rag_chunks", "rag_retrievals")
+    with CheckpointStore() as store, SqliteUsageLedger() as ledger, SqliteRagStore() as rag:
+        for table in tables:
+            local = ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_") else store._db
             sqlite_columns = [r[1] for r in local.execute(f"PRAGMA table_info({table})")]
             pg_columns = server.run(
                 "SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns "

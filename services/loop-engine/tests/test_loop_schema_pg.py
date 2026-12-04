@@ -19,6 +19,7 @@ from conftest import SERVICE, starter
 from fakes import artifact, fakes
 
 from loop_engine.checkpoint import CheckpointStore
+from loop_engine.policy_gate import SqliteUsageLedger
 from loop_engine.runner import run_graph
 
 SCHEMA = SERVICE / "sql" / "loop_schema.sql"
@@ -149,13 +150,14 @@ def test_the_schema_applies_cleanly_on_postgres_16(server, db):
         "WHERE table_schema = 'loop'",
         db,
     )
-    assert tables == "events,runs,steer_inbox,steps"
+    assert tables == "events,runs,steer_inbox,steps,usage_ledger"
 
 
 def test_columns_match_the_sqlite_store(server, db):
-    with CheckpointStore() as store:
-        for table in ("runs", "steps", "events", "steer_inbox"):
-            sqlite_columns = [r[1] for r in store._db.execute(f"PRAGMA table_info({table})")]
+    with CheckpointStore() as store, SqliteUsageLedger() as ledger:
+        for table in ("runs", "steps", "events", "steer_inbox", "usage_ledger"):
+            local = ledger._db if table == "usage_ledger" else store._db
+            sqlite_columns = [r[1] for r in local.execute(f"PRAGMA table_info({table})")]
             pg_columns = server.run(
                 "SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns "
                 f"WHERE table_schema = 'loop' AND table_name = {lit(table)}",

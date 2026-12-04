@@ -8,6 +8,7 @@ import pytest
 from conftest import SERVICE
 
 from loop_engine.checkpoint import CheckpointError, CheckpointStore
+from loop_engine.policy_gate import SqliteUsageLedger
 
 SHA = "a" * 64
 SHA2 = "b" * 64
@@ -206,7 +207,9 @@ def _pg_columns() -> dict[str, list[str]]:
 
 def test_sqlite_tables_match_the_postgres_schema_file(store):
     pg = _pg_columns()
-    assert set(pg) == {"runs", "steps", "events", "steer_inbox"}
-    for table, columns in pg.items():
-        sqlite_columns = [r[1] for r in store._db.execute(f"PRAGMA table_info({table})")]
-        assert sqlite_columns == columns, table
+    assert set(pg) == {"runs", "steps", "events", "steer_inbox", "usage_ledger"}
+    with SqliteUsageLedger() as ledger:  # spec 0032: the usage ledger is the policy gate's, not the store's
+        for table, columns in pg.items():
+            db = ledger._db if table == "usage_ledger" else store._db
+            sqlite_columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
+            assert sqlite_columns == columns, table

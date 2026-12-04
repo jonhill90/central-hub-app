@@ -1,5 +1,5 @@
 ---
-id: STD-slate-theme
+id: STD-0002
 kind: standard
 title: "Standard: the slate theme"
 status: accepted

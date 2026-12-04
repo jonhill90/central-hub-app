@@ -1,10 +1,10 @@
 ---
-id: STD-components
+id: STD-0001
 kind: standard
 title: Component register
 status: accepted
 created: 2026-11-19
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 # Component register
 

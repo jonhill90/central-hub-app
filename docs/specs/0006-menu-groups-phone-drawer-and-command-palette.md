@@ -34,7 +34,7 @@ The first pieces taken from the owner's earlier app (`services/ui` in `jonhill90
 2. `filterLinks` returns nothing for a query that matches nothing, and never returns a link that is not in the nav. Test that proves it: `tests/palette.test.ts`.
 3. `groupOpen(nav, pathname)` opens exactly the group that holds the current page, and none on the home page. Test that proves it: `tests/palette.test.ts`.
 4. Pages and components import data only from `src/lib/hub.ts` (as before, with the new components included). Test that proves it: `tests/seam.test.ts`.
-5. No hex colour and no new dependency in the new files. Test that proves it: `tests/slate.test.ts` and `docs/standards/components.md` check in CI.
+5. No hex colour and no new dependency in the new files. Test that proves it: `tests/slate.test.ts` and `docs/standards/0001-components.md` check in CI.
 6. The built app serves the menu as plain links without scripts. Test that proves it: `contract/menu.test.ts` (fetches `/` and counts the links).
 
 ## Not proven

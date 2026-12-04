@@ -20,7 +20,7 @@ Makes the app runnable as one image and proves it in pull-request CI. It pushes 
 - `.dockerignore`: keeps `node_modules`, `.next`, `.git` and local env files out of the build.
 - A CI job `image`: builds the image (no push), starts it read-only, and runs `npm run contract` against it.
 - `tests/workflows.test.ts`: checks the workflow files.
-- Register rows for the base image in `docs/standards/components.md`.
+- Register rows for the base image in `docs/standards/0001-components.md`.
 
 ### Rules
 

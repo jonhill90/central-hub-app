@@ -10,6 +10,10 @@ The Central Hub's own services: the web app that shows the lab as a map of areas
 | [`services/mcp`](services/mcp/README.md) | `hub-mcp`, a read-only MCP server for agents | Python 3.11+, uv |
 | [`services/loop-engine`](services/loop-engine/README.md) | `loop-engine`: declarative loop graphs, their static validator and their checkpointed runner (specs 0016, 0019) | Python 3.11+ standard library, uv |
 
+![The three services: the web cockpit's pages, hub-mcp's 14 tools and loop-engine's API, graphs and runner, with the platform's Keycloak, facts-db, OmniRoute and read sources below](docs/reference/images/central-hub-app-overview.svg)
+
+How the parts fit, with one run's path through loop-engine and the fact graph's model, is drawn in [`docs/architecture.md`](docs/architecture.md); the drawings come from [`docs/reference/images/build.py`](docs/reference/images/README.md).
+
 ## Run it
 
 ```
@@ -44,8 +48,8 @@ The full steps, with the PostgreSQL 16 tests, the contract tests and the image, 
 | A new runnable service | `services/<name>/`, with its own manifest, tests and CI job |
 | Why something is the way it is | `docs/decisions/` |
 | A change to build, with its acceptance tests | `docs/specs/` |
-| Rules every change follows (parts, theme) | `docs/standards/` |
-| Settings, stores and APIs you look up | `docs/reference/` |
+| Rules every change follows (parts, theme), numbered `STD-NNNN` | `docs/standards/`, listed in its `README.md` |
+| Settings, stores and APIs you look up | `docs/reference/` (drawings: `docs/reference/images/`, drawn by its `build.py`) |
 | How to do one job, step by step | `docs/runbooks/` |
 | How the parts fit today | `docs/architecture.md` |
 | A script for the whole repository | `scripts/`; a script for one service lives in that service |

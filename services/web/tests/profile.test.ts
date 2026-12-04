@@ -137,7 +137,7 @@ describe('the account menu and the bell (spec 0029)', () => {
 
 describe('/profile (spec 0029)', () => {
   const ENV = ['HUB_AUTH', 'HUB_OIDC_ISSUER', 'HUB_OIDC_CLIENT_SECRET_FILE', 'HUB_PUBLIC_URLS']
-  afterEach(() => { for (const k of ENV) delete process.env[k]; jar.value = undefined })
+  afterEach(() => { for (const k of ENV) delete process.env[k]; jar.value = undefined; vi.useRealTimers() })
   const page = async () => renderToStaticMarkup(await Profile())
 
   it('in local mode: the four cards, no account link and no sign-out', async () => {
@@ -152,6 +152,9 @@ describe('/profile (spec 0029)', () => {
     expect(p).toContain('accept="image/png,image/jpeg,image/webp"')
   })
   it('signed in: name, subject, groups, session end, the account page in a new tab and sign out as a plain link', async () => {
+    // The page reads the clock to check the session's expiry; freeze it before the fixed exp so the test never ages.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
     Object.assign(process.env, OIDC)
     jar.value = cookie()
     const p = await page()

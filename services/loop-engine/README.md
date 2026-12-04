@@ -177,7 +177,7 @@ It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the n
 - **The guards:** `src/loop_engine/pressure.py`, `reclaim.py` and `stall.py` are pure, their probes injected; the dispatcher's use of them is in `dispatch.py`. Tested in `tests/test_c3n_guards_and_supervisor.py`.
 - **The API or the emitter:** `src/loop_engine/api.py`, `src/loop_engine/dispatch.py` and `src/loop_engine/facts_emit.py`, standard library only, tested in `tests/test_api.py`, `tests/test_cli_run_and_dispatch.py`, `tests/test_graph_catalog.py` and `tests/test_migrate_and_facts_emit.py`.
 - **The builder:** `src/loop_engine/cli_builder.py`, tested in `tests/test_cli_builder.py` and, bound by `run` across processes, `tests/test_cli_run_and_dispatch.py`, with a mock builder script in real git repositories and a loopback mock of OmniRoute; a test never pushes or calls a model.
-- **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/components.md).
+- **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/0001-components.md).
 
 ## Code
 

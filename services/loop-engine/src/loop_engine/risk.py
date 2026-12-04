@@ -24,8 +24,8 @@ RULES: dict[str, tuple[str, tuple[str, ...]]] = {
         (r"secret", r"openbao", r"vault", r"sops", r"credential", r"auth", r"(^|/)\.env($|\.)", r"\.env$"),
     ),
     "touches.foss_register": (
-        "docs/standards/components.*, foss-exceptions.*",
-        (r"^docs/standards/components\.", r"(^|/)foss-exceptions\."),
+        "docs/standards/components.*, docs/standards/NNNN-components.*, foss-exceptions.*",
+        (r"^docs/standards/(\d{4}-)?components\.", r"(^|/)foss-exceptions\."),
     ),
 }
 assert tuple(sorted(RULES)) == tuple(sorted(KNOWN_FACTS)), "every known fact has a rule, and only those"

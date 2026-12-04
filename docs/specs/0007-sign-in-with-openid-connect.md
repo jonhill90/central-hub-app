@@ -39,7 +39,7 @@ The app is the owner's front door to the platform, and the platform already has 
 4. The guard: 503 when broken, redirect or 401 without a session, pass with one; only the listed paths are public; return addresses and hosts cannot be bent. Test that proves it: `tests/auth.test.ts`, "the guard".
 5. The login address carries PKCE S256, state, nonce and the exact redirect; the callback accepts a matching answer and refuses a wrong state, no or old login cookie, a refused or failed code exchange, a wrong nonce and a group not allowed. Test that proves it: `tests/auth.test.ts`, "the code flow".
 6. The built app with sign-in on redirects a page to `/auth/login`, sends `/auth/login` to the provider with PKCE, answers 401 on the data API, 200 on the probe, and 503 on everything else when configured badly. Test that proves it: CI step "Sign-in is enforced by the built app".
-7. No new dependency; the reader of the mounted files is the only sign-in file that imports `node:fs`. Test that proves it: `tests/seam.test.ts`, `docs/standards/components.md`.
+7. No new dependency; the reader of the mounted files is the only sign-in file that imports `node:fs`. Test that proves it: `tests/seam.test.ts`, `docs/standards/0001-components.md`.
 8. The login cookie is refused as a session (by `unseal` and by the guard) and a session cookie is refused as a login cookie. Found by the reviewer on the first head; the test fails on the code before the fix. Test that proves it: `tests/auth.test.ts`, "cookies are not interchangeable".
 
 ## Not proven

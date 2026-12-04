@@ -12,7 +12,9 @@
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
--- to FAILED, which a reclaim_freed event records (spec 0031). The usage ledger (spec 0032) is append-only too.
+-- to FAILED, which a reclaim_freed event records (spec 0031). The usage ledger (spec 0032) is append-only too, as
+-- is the retrieval log (spec 0033). No table needs an extension: embeddings are JSON text, so stock PostgreSQL 16
+-- applies this file.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -115,6 +117,44 @@ CREATE TABLE IF NOT EXISTS loop.usage_ledger (
 );
 CREATE INDEX IF NOT EXISTS usage_ledger_principal_time ON loop.usage_ledger (principal, recorded_at);
 
+-- Spec 0033: documents for retrieval, their chunks, and the log of every search (the citation trail). The same columns
+-- as SqliteRagStore in src/loop_engine/rag_store.py. A document is stored once per content_sha256, the key facts-db's
+-- evidence.content_sha256 holds. An embedding is a JSON array, or NULL; a search without one says so in the log.
+CREATE TABLE IF NOT EXISTS loop.rag_documents (
+  doc_id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  source_ref     TEXT NOT NULL CHECK (length(source_ref) BETWEEN 1 AND 2048),
+  content_sha256 TEXT NOT NULL UNIQUE CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
+  title          TEXT CHECK (title IS NULL OR length(title) BETWEEN 1 AND 512),
+  recorded_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS loop.rag_chunks (
+  chunk_id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  doc_id         BIGINT NOT NULL REFERENCES loop.rag_documents (doc_id),
+  chunk_index    INTEGER NOT NULL CHECK (chunk_index >= 0),
+  content        TEXT NOT NULL,
+  token_count    INTEGER NOT NULL CHECK (token_count >= 0),
+  chunk_sha256   TEXT NOT NULL CHECK (chunk_sha256 ~ '^[0-9a-f]{64}$'),
+  embedding_json TEXT CHECK (embedding_json IS NULL OR jsonb_typeof(embedding_json::jsonb) = 'array'),
+  UNIQUE (doc_id, chunk_index)
+);
+CREATE INDEX IF NOT EXISTS rag_chunks_fts ON loop.rag_chunks USING GIN (to_tsvector('english', content));
+
+CREATE TABLE IF NOT EXISTS loop.rag_retrievals (
+  retrieval_id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id           TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  query_text       TEXT NOT NULL CHECK (length(query_text) BETWEEN 1 AND 4000),
+  chunk_ids_json   TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(chunk_ids_json::jsonb) = 'array'),
+  vector_search_ok BOOLEAN NOT NULL,
+  fallback_reason  TEXT,
+  recorded_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((vector_search_ok AND fallback_reason IS NULL)
+         OR (NOT vector_search_ok AND fallback_reason IS NOT NULL
+             AND fallback_reason IN ('no_query_embedding', 'no_chunk_embeddings', 'dimension_mismatch',
+                                     'vector_probe_error')))
+);
+CREATE INDEX IF NOT EXISTS rag_retrievals_run ON loop.rag_retrievals (run_id, retrieval_id);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -140,6 +180,10 @@ CREATE OR REPLACE TRIGGER runs_no_truncate BEFORE TRUNCATE ON loop.runs
 CREATE OR REPLACE TRIGGER usage_ledger_append_only BEFORE UPDATE OR DELETE ON loop.usage_ledger
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER usage_ledger_no_truncate BEFORE TRUNCATE ON loop.usage_ledger
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER rag_retrievals_append_only BEFORE UPDATE OR DELETE ON loop.rag_retrievals
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER rag_retrievals_no_truncate BEFORE TRUNCATE ON loop.rag_retrievals
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -1,5 +1,5 @@
-"""The checkpoint store and the usage ledger on PostgreSQL 16, schema `loop` (specs 0020, 0032). The only module that
-imports psycopg.
+"""The checkpoint store, the usage ledger and the retrieval store on PostgreSQL 16, schema `loop` (specs 0020, 0032,
+0033). The only module that imports psycopg.
 
 `PgCheckpointStore` is `CheckpointStore` with its rows in `loop.runs`, `loop.steps`, `loop.events` and
 `loop.steer_inbox` (`sql/loop_schema.sql`, applied by the database's owner first) instead of a SQLite file. It keeps
@@ -55,6 +55,7 @@ from .checkpoint import (
     cost_or_none,
 )
 from .policy_gate import LedgerError, UsageSummary, check_usage, windows
+from .rag_store import FTS_CANDIDATES, Candidate, IngestResult, RagError, RagStore, VectorScorer, _retrieval, cosine
 
 DSN_ENV = "LOOP_ENGINE_PG_DSN"
 CONNECT_TIMEOUT = 10
@@ -492,3 +493,127 @@ class PgUsageLedger:
             raise LedgerError(
                 f"the usage ledger refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
             ) from None
+
+
+class PgRagStore(RagStore):
+    """The retrieval store on `loop.rag_documents`, `loop.rag_chunks` and `loop.rag_retrievals` (spec 0033), with its
+    own connection. The text half is `ts_rank` over `to_tsvector('english', content)`, the expression the GIN index
+    holds, matching any of the query's words; the candidates are read in one statement, so from one snapshot. Errors
+    are RagError naming only the SQLSTATE."""
+
+    def __init__(self, dsn: str, *, env_name: str = DSN_ENV, vector_scorer: VectorScorer = cosine) -> None:
+        super().__init__(vector_scorer=vector_scorer)
+        try:
+            check_dsn(dsn, env_name)
+        except CheckpointError as exc:
+            raise RagError(str(exc)) from None
+        self._env_name = env_name
+        self._lock = threading.Lock()
+        try:
+            self._db = psycopg.connect(
+                dsn, autocommit=True, connect_timeout=CONNECT_TIMEOUT, application_name="loop-engine"
+            )
+        except psycopg.Error:
+            raise RagError(UNREACHABLE) from None
+        try:
+            found = self._run(
+                lambda: self._db.execute("SELECT to_regclass('loop.rag_retrievals') IS NOT NULL").fetchone()
+            )
+            if not found or not found[0]:
+                raise RagError("the database has no loop.rag_retrievals: apply sql/loop_schema.sql first")
+        except BaseException:
+            self.close()
+            raise
+
+    @classmethod
+    def from_env(cls, env_name: str = DSN_ENV, environ: Mapping[str, str] | None = None) -> PgRagStore:
+        env = os.environ if environ is None else environ
+        dsn = env.get(env_name, "")
+        if not dsn:
+            raise RagError(f"{env_name} is not set")
+        return cls(dsn, env_name=env_name)
+
+    def __repr__(self) -> str:
+        return f"PgRagStore(dsn=<from {self._env_name}>)"
+
+    def close(self) -> None:
+        with contextlib.suppress(psycopg.Error):
+            self._db.close()
+
+    def _write(self, source_ref: str, content_sha256: str, title: str | None, rows: list[tuple]) -> IngestResult:
+        def write() -> IngestResult:
+            with self._db.transaction():
+                # ON CONFLICT waits for a concurrent ingest of the same text, then answers its row.
+                made = self._db.execute(
+                    "INSERT INTO loop.rag_documents (source_ref, content_sha256, title) VALUES (%s, %s, %s)"
+                    " ON CONFLICT (content_sha256) DO NOTHING RETURNING doc_id",
+                    (source_ref, content_sha256, title),
+                ).fetchone()
+                if made is None:
+                    doc_id = self._db.execute(
+                        "SELECT doc_id FROM loop.rag_documents WHERE content_sha256 = %s", (content_sha256,)
+                    ).fetchone()[0]
+                else:
+                    doc_id = made[0]
+                    with self._db.cursor() as cur:
+                        cur.executemany(
+                            "INSERT INTO loop.rag_chunks (doc_id, chunk_index, content, token_count, chunk_sha256,"
+                            " embedding_json) VALUES (%s, %s, %s, %s, %s, %s)",
+                            [(doc_id, *row) for row in rows],
+                        )
+                ids = self._db.execute(
+                    "SELECT chunk_id FROM loop.rag_chunks WHERE doc_id = %s ORDER BY chunk_index", (doc_id,)
+                ).fetchall()
+            return IngestResult(int(doc_id), content_sha256, made is not None, tuple(int(r[0]) for r in ids))
+
+        return self._run(write)
+
+    def _candidates(self, terms: list[str], want_vectors: bool) -> list[Candidate]:
+        # Each term is a run of word characters, so joined with | it is a tsquery of alternatives and nothing else.
+        rows = self._run(
+            lambda: self._db.execute(
+                "WITH q AS (SELECT to_tsquery('english', %(tsq)s) AS tsq),"
+                " text_hits AS (SELECT c.chunk_id FROM loop.rag_chunks c, q"
+                "   WHERE to_tsvector('english', c.content) @@ q.tsq"
+                "   ORDER BY ts_rank(to_tsvector('english', c.content), q.tsq) DESC, c.chunk_id LIMIT %(cap)s),"
+                " picked AS (SELECT chunk_id FROM text_hits"
+                "   UNION SELECT chunk_id FROM loop.rag_chunks WHERE %(vectors)s AND embedding_json IS NOT NULL)"
+                " SELECT c.chunk_id, c.doc_id, c.chunk_index, d.source_ref, d.content_sha256, c.content,"
+                "   c.embedding_json,"
+                "   CASE WHEN to_tsvector('english', c.content) @@ q.tsq"
+                "     THEN ts_rank(to_tsvector('english', c.content), q.tsq)::float8 ELSE 0 END"
+                " FROM picked JOIN loop.rag_chunks c USING (chunk_id) JOIN loop.rag_documents d USING (doc_id), q"
+                " ORDER BY c.chunk_id",
+                {"tsq": " | ".join(terms), "cap": FTS_CANDIDATES, "vectors": want_vectors},
+            ).fetchall()
+        )
+        return [Candidate(*r[:7], fts=float(r[7])) for r in rows]
+
+    def _record(self, run_id: str | None, query: str, chunk_ids_json: str, reason: str | None) -> int:
+        row = self._run(
+            lambda: self._db.execute(
+                "INSERT INTO loop.rag_retrievals (run_id, query_text, chunk_ids_json, vector_search_ok,"
+                " fallback_reason) VALUES (%s, %s, %s, %s, %s) RETURNING retrieval_id",
+                (run_id, query, chunk_ids_json, reason is None, reason),
+            ).fetchone()
+        )
+        return int(row[0])
+
+    def retrievals(self, run_id: str | None = None) -> list[dict]:
+        rows = self._run(
+            lambda: self._db.execute(
+                "SELECT retrieval_id, run_id, query_text, chunk_ids_json, vector_search_ok, fallback_reason"
+                " FROM loop.rag_retrievals WHERE %(run)s::text IS NULL OR run_id = %(run)s::text ORDER BY retrieval_id",
+                {"run": run_id},
+            ).fetchall()
+        )
+        return [_retrieval(*r) for r in rows]
+
+    def _run(self, work: Callable[[], Any]) -> Any:
+        try:
+            with self._lock:
+                return work()
+        except psycopg.Error as exc:
+            if self._db.closed or (isinstance(exc, psycopg.OperationalError) and exc.sqlstate is None):
+                raise RagError(UNREACHABLE) from None
+            raise RagError(f"the retrieval store refused the request (SQLSTATE {exc.sqlstate or 'unknown'})") from None

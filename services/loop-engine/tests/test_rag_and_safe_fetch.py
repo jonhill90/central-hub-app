@@ -391,6 +391,9 @@ def test_a_resolver_that_fails_is_a_fetch_error_and_opens_nothing():
         f"https://{HOST}/\x00",
         f"https://{HOST}/\r\nX-Injected: 1",
         f"https://{HOST}\\@evil.example/",
+        "https://[not-ip]/",
+        "https://[::1/",
+        "https://]x[/",
         "https://bücher.example/",
         "https://" + "a" * 2050,
         "",
@@ -501,6 +504,15 @@ def test_the_blend_is_0_6_vector_and_0_4_text_with_text_normalised_to_the_best()
     # A negative cosine counts as 0, so it never lowers a text match; ties go to the lower chunk id.
     hits, _, _ = rank([cand(5, 1.0, [-1, 0]), cand(4, 1.0, [-1, 0])], (1.0, 0.0), 10)
     assert [(h.chunk_id, h.score, h.vector_score) for h in hits] == [(4, 0.4, 0.0), (5, 0.4, 0.0)]
+
+
+def test_the_cosine_of_any_finite_vectors_neither_overflows_nor_underflows():
+    for big in ([1e308], [1e308, -1e308], [5e-324], [1e-320, 1e-320]):
+        assert cosine(big, big) == pytest.approx(1.0)
+    assert cosine([1e308, 0.0], [0.0, 1e-320]) == 0.0
+    assert cosine([3.0, 4.0], [4.0, 3.0]) == pytest.approx(24 / 25)
+    hits, reason, scored = rank([cand(1, 1.0, [1e308, 1e308])], (1e-300, 1e-300), 10)
+    assert (reason, scored, hits[0].vector_score) == (None, 1, pytest.approx(1.0))
 
 
 def test_without_a_vector_half_the_ranking_is_text_alone_and_says_why():

@@ -109,11 +109,18 @@ VectorScorer = Callable[[Sequence[float], Sequence[float]], float]
 
 
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:
-    """The cosine of the angle between two vectors of one dimension, each with a norm above 0."""
+    """The cosine of the angle between two vectors of one dimension, each with a norm above 0. Each is first divided by
+    its largest magnitude, which leaves the angle as it is, so no finite vector overflows or underflows to 0."""
     if len(a) != len(b):
         raise ValueError("the vectors differ in dimension")
+    a, b = _unit_max(a), _unit_max(b)
     dot = math.fsum(x * y for x, y in zip(a, b))
     return dot / (math.sqrt(math.fsum(x * x for x in a)) * math.sqrt(math.fsum(y * y for y in b)))
+
+
+def _unit_max(vector: Sequence[float]) -> list[float]:
+    top = max(abs(x) for x in vector)
+    return [x / top for x in vector]
 
 
 def query_terms(text: str) -> list[str]:

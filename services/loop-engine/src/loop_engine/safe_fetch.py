@@ -223,13 +223,17 @@ def _split(url: object, allow_http: bool) -> tuple[str, str, int, str]:
         raise UrlRefusedError(f"a URL is a string of 1 to {MAX_URL} characters")
     if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in url) or "\\" in url:
         raise UrlRefusedError("a URL holds only printable ASCII, with no space or backslash")
-    split = urlsplit(url)
+    try:
+        split = urlsplit(url)
+        hostname = split.hostname
+    except ValueError:  # a bracketed host that is not an IPv6 address, among others
+        raise UrlRefusedError("a URL that cannot be parsed") from None
     scheme = split.scheme.lower()
     if scheme != "https" and not (scheme == "http" and allow_http):
         raise UrlRefusedError("only https URLs are fetched" + ("" if allow_http else " (http needs allow_http=True)"))
     if "@" in split.netloc:
         raise UrlRefusedError("a URL names no user or password")
-    host = split.hostname or ""
+    host = hostname or ""
     if not host:
         raise UrlRefusedError("a URL names a host")
     try:

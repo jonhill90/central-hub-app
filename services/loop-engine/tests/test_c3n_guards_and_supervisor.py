@@ -411,6 +411,21 @@ def test_two_starts_at_once_naming_the_same_file_cannot_both_pass(graphs, db):
     assert exc.status == 409 and exc.extra["conflicts"] == [{"run_id": "starting-1", "files": ["a.py"]}]
 
 
+def test_a_thread_that_cannot_start_lets_the_slot_and_claim_go(graphs, db, monkeypatch):
+    dispatcher = Dispatcher(factory_for(db), graphs, 1, quiet=True)
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading, "Thread", refuse)
+    with pytest.raises(RuntimeError):
+        dispatcher.start({"graph": f"{SUPERVISED}.json", "run_id": "t-1", "changed_files": ["a.py"]})
+    monkeypatch.undo()
+    assert dispatcher.active() == set() and dispatcher._claims == {}
+    assert dispatcher.start({"graph": f"{SUPERVISED}.json", "run_id": "t-2", "changed_files": ["a.py"]})["status"]
+    dispatcher.join(30)
+
+
 # --- 5. UNKNOWN and reclaim -------------------------------------------------------------------------------------------
 
 

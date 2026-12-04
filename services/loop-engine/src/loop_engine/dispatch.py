@@ -296,13 +296,13 @@ class Dispatcher:
             if claim:
                 self._claims[run_id] = claim
         handoff = _Handoff()
-        thread = threading.Thread(
-            target=self._work,
-            args=(run_id, data, executors, artifacts, prepare, adopt, handoff),
-            name=f"loop-engine-run-{run_id}",
-            daemon=True,
-        )
-        try:
+        try:  # from here on the slot, the run id and its claim are held: any failure lets them go
+            thread = threading.Thread(
+                target=self._work,
+                args=(run_id, data, executors, artifacts, prepare, adopt, handoff),
+                name=f"loop-engine-run-{run_id}",
+                daemon=True,
+            )
             thread.start()
         except BaseException:
             self._release(run_id)

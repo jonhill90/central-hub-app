@@ -416,6 +416,39 @@ def test_any_error_reading_the_budget_refuses_the_call(ledger_kind):
     assert (decision.allowed, decision.reason, decision.snapshot) == (False, "budget_probe_error", {})
 
 
+@pytest.mark.parametrize(
+    "summary",
+    [
+        UsageSummary(0, 0, Decimal("NaN"), 0),
+        UsageSummary(0, 0, Decimal("Infinity"), 0),
+        UsageSummary(0, 0, Decimal("-1"), 0),
+        UsageSummary(0, 0, 0.5, 0),  # type: ignore[arg-type]
+        UsageSummary(-1, 0, Decimal(0), 0),
+        UsageSummary(True, 0, Decimal(0), 0),  # type: ignore[arg-type]
+        UsageSummary(0, 1.5, Decimal(0), 0),  # type: ignore[arg-type]
+        UsageSummary(0, 0, Decimal(0), None),  # type: ignore[arg-type]
+    ],
+)
+@pytest.mark.parametrize("cap", [None, Decimal("1")])
+def test_a_malformed_usage_summary_refuses_the_call_with_or_without_a_cost_cap(summary, cap):
+    gate = PolicyGate(SpyLedger(summary=summary), clock=lambda: NOON)
+    decision = gate.admit_model(open_policy(daily_cost_usd_limit=cap), "m1")
+    assert (decision.allowed, decision.reason, decision.snapshot) == (False, "budget_probe_error", {})
+
+
+@pytest.mark.parametrize("stored", ["NaN", "-0.5", "Infinity", "abc"])
+def test_a_sqlite_ledger_holding_a_cost_that_is_not_an_amount_refuses_the_call(stored):
+    with SqliteUsageLedger() as store:
+        store._db.execute(
+            "INSERT INTO usage_ledger (principal, model, tokens_in, tokens_out, cost_usd, recorded_at)"
+            " VALUES ('builder', 'm1', 1, 1, ?, ?)",
+            (stored, NOON.isoformat(timespec="microseconds")),
+        )
+        with pytest.raises(LedgerError):
+            store.summarize("builder", NOON)
+        assert PolicyGate(store, clock=lambda: NOON).admit_model(open_policy(), "m1").reason == "budget_probe_error"
+
+
 def test_a_lost_usage_write_is_counted_never_raised():
     spy = SpyLedger(fail_write=True)
     gate = PolicyGate(spy, clock=lambda: NOON)

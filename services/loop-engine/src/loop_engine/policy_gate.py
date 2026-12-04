@@ -190,6 +190,20 @@ class UsageSummary:
     daily_unpriced: int
 
 
+def check_summary(value: Any) -> UsageSummary:
+    """A ledger's answer as a well-formed UsageSummary: whole non-negative counts and a finite, non-negative cost.
+    Anything else is LedgerError, so the gate refuses the call rather than compare a NaN."""
+    if not isinstance(value, UsageSummary):
+        raise LedgerError("the ledger answered no UsageSummary")
+    for count in (value.requests_last_60s, value.daily_tokens, value.daily_unpriced):
+        if type(count) is not int or count < 0:
+            raise LedgerError("the ledger answered a count that is not a whole number from 0")
+    cost = value.daily_cost_usd
+    if not isinstance(cost, Decimal) or not cost.is_finite() or cost < 0:
+        raise LedgerError("the ledger answered a cost that is not a finite Decimal from 0")
+    return value
+
+
 class UsageLedger(Protocol):
     def append(
         self,
@@ -326,9 +340,12 @@ class SqliteUsageLedger:
                     unpriced += 1
                 else:
                     try:
-                        cost += Decimal(row_cost)
-                    except InvalidOperation:
-                        raise LedgerError("the usage ledger holds a cost that is not a number") from None
+                        value = Decimal(row_cost)
+                    except (InvalidOperation, TypeError):
+                        value = None
+                    if value is None or not value.is_finite() or value < 0:
+                        raise LedgerError("the usage ledger holds a cost that is not a finite amount from 0")
+                    cost += value
         return UsageSummary(requests, tokens, cost, unpriced)
 
 
@@ -375,9 +392,7 @@ class PolicyGate:
         with self._lock:
             try:
                 at = as_utc(self._clock() if now is None else now)
-                usage = self._ledger.summarize(policy.principal, at)
-                if not isinstance(usage, UsageSummary):
-                    raise LedgerError("the ledger answered no UsageSummary")
+                usage = check_summary(self._ledger.summarize(policy.principal, at))
             except Exception:  # noqa: BLE001 - any failure to read the budget refuses the call
                 return GateDecision(False, "budget_probe_error")
         snapshot = {

@@ -307,9 +307,9 @@ def _read(
 ) -> FetchedPage:
     if 300 <= resp.status < 400:
         raise RedirectRefusedError(resp.status, resp.getheader("Location"))
-    declared = resp.getheader("Content-Length")
-    if not allow_truncated and declared is not None and declared.isdigit() and int(declared) > max_bytes:
-        raise ResponseTooLargeError(f"the body is {int(declared)} bytes, over max_bytes ({max_bytes})")
+    declared = resp.length  # http.client's parse of Content-Length: None when absent, chunked or not a number
+    if not allow_truncated and declared is not None and declared > max_bytes:
+        raise ResponseTooLargeError(f"the body is declared as {declared} bytes, over max_bytes ({max_bytes})")
     body = bytearray()
     while len(body) <= max_bytes:
         sock.settimeout(_left(deadline))

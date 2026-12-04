@@ -139,9 +139,15 @@ def check_embedding(vector: object, what: str = "an embedding") -> tuple[float, 
         raise RagError(f"{what} is a list of 1 to {MAX_DIMENSIONS} numbers")
     out = []
     for x in vector:
-        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
             raise RagError(f"{what} holds only finite numbers")
-        out.append(float(x))
+        try:
+            value = float(x)
+        except OverflowError:  # an integer too large for a float
+            raise RagError(f"{what} holds only finite numbers") from None
+        if not math.isfinite(value):
+            raise RagError(f"{what} holds only finite numbers")
+        out.append(value)
     if not any(out):
         raise RagError(f"{what} has a norm of 0, so it has no direction")
     return tuple(out)

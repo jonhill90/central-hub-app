@@ -451,6 +451,21 @@ def test_a_body_over_max_bytes_is_refused_or_cut_and_disclosed(serve, framing):
     assert (exact.body, exact.truncated) == (body, False)
 
 
+@pytest.mark.parametrize("length", ["9" * 4301, "-5", "abc", "1e9"])
+def test_a_content_length_that_is_not_a_byte_count_is_ignored_and_the_cap_still_holds(serve, length):
+    """A declared length too long for int(), negative or not a number is no length at all: the body is still read to
+    the cap, and never past it, and nothing escapes as anything but a FetchError."""
+    server = serve(f"HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n".encode() + b"z" * 2048)
+    spy = Spy(server)
+    with pytest.raises(ResponseTooLargeError):
+        safe_fetch(f"https://{HOST}/", max_bytes=1000, resolver=spy.resolver, connector=spy.connector,
+                   ssl_context=FakeTls())
+    spy = Spy(server)
+    page = safe_fetch(f"https://{HOST}/", max_bytes=1000, allow_truncated=True, resolver=spy.resolver,
+                      connector=spy.connector, ssl_context=FakeTls())
+    assert (len(page.body), page.truncated) == (1000, True)
+
+
 def test_a_body_is_read_no_further_than_max_bytes_plus_one(serve):
     """A server that would send forever: the fetch reads past max_bytes by at most one byte's read and stops."""
     server = serve(ok(b"z" * 5_000_000, length=False))
@@ -700,6 +715,7 @@ def test_the_store_refuses_bad_input_and_writes_nothing(make_store):
         dict(embeddings=[["1", 2], None]),
         dict(embeddings=[[True, 1.0], None]),
         dict(embeddings=[[1.0] * 8193, None]),
+        dict(embeddings=[[10**1000, 1.0], None]),  # an integer no float can hold
     ]
     for case in bad_ingests:
         kw = dict(case)
@@ -707,7 +723,8 @@ def test_the_store_refuses_bad_input_and_writes_nothing(make_store):
             store.ingest(kw.pop("doc", doc), **kw)
     for kw in ({"query": ""}, {"query": "   "}, {"query": "a\x00"}, {"query": "q" * 4001}, {"query": 7},
                {"limit": 0}, {"limit": 101}, {"limit": True}, {"run_id": "bad id"}, {"run_id": ""},
-               {"query_embedding": [math.nan]}, {"query_embedding": [0.0, 0.0]}, {"query_embedding": "1,0"}):
+               {"query_embedding": [math.nan]}, {"query_embedding": [0.0, 0.0]}, {"query_embedding": "1,0"},
+               {"query_embedding": [10**1000]}):
         args = {"query": "one", **kw}
         with pytest.raises(RagError):
             store.search(args.pop("query"), **args)

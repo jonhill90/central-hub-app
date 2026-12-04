@@ -295,8 +295,8 @@ class Dispatcher:
             self._active.add(run_id)
             if claim:
                 self._claims[run_id] = claim
-        handoff = _Handoff()
         try:  # from here on the slot, the run id and its claim are held: any failure lets them go
+            handoff = _Handoff()
             thread = threading.Thread(
                 target=self._work,
                 args=(run_id, data, executors, artifacts, prepare, adopt, handoff),

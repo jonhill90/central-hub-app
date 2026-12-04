@@ -154,8 +154,8 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
           onChange={(v) => save({ ...prefs, defaultRunsView: v }, 'Default /runs view saved.')} note="A ?view= in the address still wins." />
         <Choice<FactsView> name="facts-view" legend={'Default /facts view'} value={prefs.defaultFactsView}
           options={[['graph', 'Graph'], ['cells', 'Cells'], ['table', 'Table']]}
-          onChange={(v) => save({ ...prefs, defaultFactsView: v }, 'Default /facts view saved.')} note="Saved for /facts; it shows the table today." />
-        <p className="muted small"><Link href="/runs">Open /runs</Link> to see the view you chose.</p>
+          onChange={(v) => save({ ...prefs, defaultFactsView: v }, 'Default /facts view saved.')} note="A ?view= in the address still wins." />
+        <p className="muted small"><Link href="/runs">Open /runs</Link> or <Link href="/facts">/facts</Link> to see the view you chose.</p>
       </section>
     </div>
   )

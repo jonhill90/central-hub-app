@@ -2,6 +2,9 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { Waypoints } from 'lucide-react'
 import { FactsError, TRUST_GRADES, hub, parseFactQuery, type Fact } from '@/lib/hub'
+import { FACTS_VIEWS, type FactsView } from '@/lib/profile-prefs'
+import { deriveFactsDisclosure } from '@/lib/facts-graph-layout'
+import { FactsCockpit, FactsDisclosureStrip } from '@/components/FactsCockpit'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,26 +19,8 @@ async function attempt<T>(f: () => Promise<T>): Promise<T | Failed> {
 }
 const failed = (x: object): x is Failed => 'failed' in x
 const when = (t: string | null, open: string) => (t ? t.replace('T', ' ').replace('Z', ' UTC') : open)
-
-function Table({ rows }: { rows: Fact[] }) {
-  return (
-    <table className="sys-table">
-      <thead><tr><th>Grade</th><th>Fact</th><th>Valid</th><th>Recorded</th><th>Evidence</th></tr></thead>
-      <tbody>
-        {rows.map((f) => (
-          <tr key={f.fact_id}>
-            <td><span className={`pill grade grade-${f.trust_grade}`}>{f.trust_grade}</span></td>
-            <td>{f.subject_id}<br /><small>{f.predicate} = {f.object_value}</small></td>
-            <td>{when(f.valid_from, '')}<br /><small>to {when(f.valid_to, 'now')}</small></td>
-            <td>{when(f.recorded_at, '')}<br /><small>{f.superseded_at ? `superseded ${when(f.superseded_at, '')}${f.superseded_by ? ` by ${f.superseded_by}` : ''}` : 'current'}</small></td>
-            <td>{f.evidence.source_kind}: <code>{f.evidence.source_ref}</code><br />
-              <small>{f.evidence.content_sha256 ? `sha256 ${f.evidence.content_sha256.slice(0, 12)} · ` : ''}observed {when(f.evidence.observed_at, '')}{f.evidence.notes ? ` · ${f.evidence.notes}` : ''}</small></td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
-}
+// Spec 0030: the page's own parameter, which chooses the view; the rest is the facts query.
+const OWN = ['view']
 
 export default async function Facts({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams
@@ -45,18 +30,24 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   const pairs = all.filter(([, x]) => x !== '')
   if (pairs.length < all.length) redirect(pairs.length ? `/facts?${new URLSearchParams(pairs)}` : '/facts')
   const value = (k: string) => { const v = sp[k]; return (Array.isArray(v) ? v[0] : v) ?? '' }
+  const asked = value('view')
+  const view: FactsView = (FACTS_VIEWS as readonly string[]).includes(asked) ? (asked as FactsView) : 'table'
+  const factQuery = pairs.filter(([k]) => !OWN.includes(k))
   const h = hub()
   const stats = await attempt(() => h.facts.stats())
-  const answer = await attempt(() => h.facts.query(parseFactQuery(pairs)))
+  const answer = await attempt(() => h.facts.query(parseFactQuery(factQuery)))
+  const disclosure = (a: { facts: Fact[]; truncated: boolean; limit: number }) => deriveFactsDisclosure(failed(stats) ? null : stats, a.facts, a)
   return (
     <>
       <p><Link href="/">Hub</Link></p>
       <h1><Waypoints size={24} aria-hidden="true" /> Facts</h1>
-      <p className="needs">The agents&apos; fact graph: what was true at a time, as known at a time, with each fact&apos;s trust grade and the evidence it came from. It shows and never changes anything.</p>
+      <p className="needs">The agents&apos; fact graph: what was true at a time, as known at a time, with each fact&apos;s trust grade and the evidence it came from. Show it as a knowledge graph, as evidence-grade cells with each fact&apos;s proof trail, or as a table. It shows and never changes anything.</p>
       {failed(stats) ? <p className="needs"><strong>The fact graph cannot be read.</strong> {stats.error}.</p>
         : !stats.available ? <p className="needs"><strong>Not connected.</strong> {stats.reason}.</p>
         : <p>{stats.entities} entities, {stats.evidence} evidence rows, {stats.facts} facts ({stats.active_facts} active, {stats.superseded_facts} superseded).</p>}
       <form method="get" action="/facts" className="facts-filter">
+        {asked && view === asked && <input type="hidden" name="view" value={view} />}
+        {/* FactsCockpit keeps this field to the view shown, so a filter keeps the view picked in the browser. */}
         <label>Subject <input name="subject" defaultValue={value('subject')} maxLength={256} /></label>
         <label>Predicate <input name="predicate" defaultValue={value('predicate')} maxLength={256} /></label>
         <label>Valid at <input name="valid_at" defaultValue={value('valid_at')} placeholder="2026-12-01T00:00:00Z" /></label>
@@ -70,7 +61,8 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
         : (
           <>
             <p>{answer.count} {answer.count === 1 ? 'fact' : 'facts'}{answer.filters.valid_at ? `, valid at ${when(answer.filters.valid_at, '')}` : ''}{answer.filters.recorded_at ? `, as recorded at ${when(answer.filters.recorded_at, '')}` : ''}.{answer.truncated && <strong> More facts match than the limit of {answer.limit}.</strong>}</p>
-            {answer.count ? <Table rows={answer.facts} /> : <p>No fact matches these filters.</p>}
+            {answer.count ? <FactsCockpit facts={answer.facts} view={view} explicit={view === asked} query={Object.fromEntries(factQuery)} disclosure={disclosure(answer)} />
+              : <><FactsDisclosureStrip d={disclosure(answer)} /><p>No fact matches these filters.</p></>}
           </>
         )}
     </>

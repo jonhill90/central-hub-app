@@ -21,6 +21,9 @@ describe('nav builder', () => {
   it('has the Runs link (spec 0022)', () => {
     expect(buildNav(c).top.map((l) => l.href)).toContain('/runs')
   })
+  it('has the Harness link (spec 0030)', () => {
+    expect(buildNav(c).top.map((l) => l.href)).toContain('/harness')
+  })
   it('a room missing from the catalog is not in the menu', () => {
     const fewer = { areas: c.areas, rooms: c.rooms.filter((r) => r.id !== 'keycloak') }
     const ids = buildNav(fewer).areas.flatMap((a) => a.children.map((l) => l.id))

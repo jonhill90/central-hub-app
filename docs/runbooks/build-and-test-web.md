@@ -12,7 +12,7 @@ outcome: the web app is installed from its lock, audited, type-checked, unit-tes
 needs: Node 22 and npm; Docker for step 5's throwaway PostgreSQL 16 server and for steps 10 and 11
 private-values: []
 files: [services/web/package.json, services/web/package-lock.json, services/web/Dockerfile, services/web/vitest.config.ts, services/web/vitest.contract.config.ts, .github/workflows/ci.yml]
-last-tested: "2026-12-04, builder lane, steps 3, 4, 5 (against a throwaway Homebrew PostgreSQL 16.16 cluster in place of the container), 6, 7 and 8 on a macOS checkout with Node 26; 2026-12-01, builder lane, steps 1 to 9 on a macOS checkout with Node 26; step 5's tests ran against a Homebrew PostgreSQL 16.16 server in place of the container, with a stand-in for docker; steps 10 and 11 ran only with a stand-in for docker (no Docker daemon), and CI's image job runs them for real on every pull request"
+last-tested: "2026-12-04, builder lane (spec 0030), steps 3, 4, 6 and 7 on a macOS checkout with Node 26; earlier on 2026-12-04, steps 3, 4, 5 (against a throwaway Homebrew PostgreSQL 16.16 cluster in place of the container), 6, 7 and 8 on a macOS checkout with Node 26; 2026-12-01, builder lane, steps 1 to 9 on a macOS checkout with Node 26; step 5's tests ran against a Homebrew PostgreSQL 16.16 server in place of the container, with a stand-in for docker; steps 10 and 11 ran only with a stand-in for docker (no Docker daemon), and CI's image job runs them for real on every pull request"
 superseded-by:
 ---
 
@@ -46,7 +46,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    expect: no output, exit 0.
 
 4. Run the unit tests: `npm test`.
-   why: Vitest runs every file in `tests/`, among them the seam test that only `src/lib/catalog.ts` reads the catalog (`tests/seam.test.ts`) and the loop control tests, which start their own loopback mock of loop-engine (`tests/loop-control.test.ts`, [spec 0025](../specs/0025-web-loop-control-actions.md); `tests/loop-graphs.test.ts`, [spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md), with spec 0029's one-graph route; `tests/runs-cockpit.test.ts`, [spec 0029](../specs/0029-command-center-runs-cockpit-and-profile.md)). The graph layout's tests draw this app's own copy of the six starter graphs in `tests/fixtures/loop-graphs/`; CI's `docs` job checks that copy against `services/loop-engine/graphs/`. With no PostgreSQL server named, the facts and runs readers' server cases are skipped.
+   why: Vitest runs every file in `tests/`, among them the seam test that only `src/lib/catalog.ts` reads the catalog (`tests/seam.test.ts`) and the loop control tests, which start their own loopback mock of loop-engine (`tests/loop-control.test.ts`, [spec 0025](../specs/0025-web-loop-control-actions.md); `tests/loop-graphs.test.ts`, [spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md), with spec 0029's one-graph route; `tests/runs-cockpit.test.ts`, [spec 0029](../specs/0029-command-center-runs-cockpit-and-profile.md)). `tests/harness.test.ts` checks `/harness`'s copy of the API's operations, `src/lib/api-surface.ts`, against `openapi/hub-api.yaml` ([spec 0030](../specs/0030-facts-knowledge-graph-agent-character-spec-and-harness-catalog.md)). The graph layout's tests draw this app's own copy of the six starter graphs in `tests/fixtures/loop-graphs/`; CI's `docs` job checks that copy against `services/loop-engine/graphs/`. With no PostgreSQL server named, the facts and runs readers' server cases are skipped.
    expect: every test file passes, with 10 tests skipped (the PostgreSQL cases).
 
 5. Run the PostgreSQL 16 cases against a throwaway server.
@@ -193,6 +193,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 - Step 2 reports a vulnerability: move the package to a fixed version that is at least 14 days old ([AGENTS.md](../../AGENTS.md) rule 6), or tell the owner if there is none.
 - Step 5 fails at `docker run` with the port already in use, or the tests fail to sign in: port 5432 belongs to another PostgreSQL server. Change `127.0.0.1:5432:5432` and the port in `HUB_FACTS_TEST_DSN` to a free host port.
 - Step 7, 8, 9 or 11 fails with a refused connection or `000`: the server took longer than the block's wait to start; run the block again. Each block stops its own server, so a rerun starts clean.
+- Step 4 fails in `tests/harness.test.ts` with "update src/lib/api-surface.ts to": `openapi/hub-api.yaml` gained, lost or changed an operation. Paste the printed list into `src/lib/api-surface.ts`, in the same order, and run step 4 again.
 - A failure in CI that you cannot reproduce here: compare Node versions first (step "Prerequisites").
 
 ## Cleanup

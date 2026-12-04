@@ -22,7 +22,10 @@
 // GET /graphs). Off as above (503), it needs only a valid session (any group the app admits, lab-viewers or
 // lab-admins), no origin header since it changes nothing, and passes on only the fields the contract names. Spec 0029
 // adds GET /api/v1/runs/graphs/<name>, one graph's nodes, panels and edges (loop-engine's GET /graphs/<name>), under
-// the same rules plus the start form's file-name check (400), so /runs can draw it.
+// the same rules plus the start form's file-name check (400), so /runs can draw it. Spec 0031: POST /api/v1/runs also
+// takes a dry run's `changed_files` (loop-engine's rule, restated) and `force_reason` (1 to 500 characters once trimmed,
+// no control character), and a 409 that is loop-engine's changed_files_conflict says `collision: true`, so the start
+// form can offer to start again with an audited reason.
 import { readFileSync } from 'node:fs'
 import { loadConfig } from './auth/config'
 import { deriveKey, unseal } from './auth/crypto'
@@ -48,6 +51,12 @@ const INPUTS_MAX = 32
 const INPUT_MAX = 4000
 export const MESSAGE_MAX = 2000
 export const ANSWERS = ['YES', 'NO'] as const
+// loop-engine's rule for POST /runs' changed_files (spec 0023), restated here, not imported (AGENTS.md rule 9).
+export const CHANGED_MAX = 200
+const CHANGED_PATH = /^[\x20-\x5b\x5d-\x7e]{1,256}$/ // printable ASCII but the backslash
+export const FORCE_REASON_MAX = 500
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\x00-\x1f\x7f]/
 const TOKEN_RE = /^[\x21-\x7e]+$/ // visible ASCII: nothing that could end or fold a header
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 const CLUSTER_SUFFIXES = ['.svc', '.svc.cluster.local']
@@ -222,6 +231,26 @@ export function checkRunId(runId: unknown): string {
   return runId as string
 }
 
+/** A dry run's changed paths: at most CHANGED_MAX relative paths of 1 to 256 printable ASCII characters, with no
+ *  leading '/', backslash or '..' segment (loop-engine's rule); else 400. */
+export function checkChangedFiles(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > CHANGED_MAX) refuse(400, 'bad_request', `changed_files is a list of at most ${CHANGED_MAX} paths`)
+  for (const p of v as unknown[]) {
+    if (typeof p !== 'string' || !CHANGED_PATH.test(p) || p.startsWith('/') || p.split('/').includes('..')) {
+      refuse(400, 'bad_request', 'a changed file is a relative path of 1 to 256 printable ASCII characters: no leading \'/\', no backslash and no \'..\' segment')
+    }
+  }
+  return [...(v as string[])]
+}
+
+/** The audited reason to start despite a collision, trimmed: 1 to FORCE_REASON_MAX characters, no control character. */
+export function checkForceReason(v: unknown): string {
+  if (typeof v !== 'string' || CONTROL.test(v) || v.trim().length < 1 || v.trim().length > FORCE_REASON_MAX) {
+    refuse(400, 'bad_request', `force_reason is 1 to ${FORCE_REASON_MAX} characters once trimmed, with no control character`)
+  }
+  return (v as string).trim()
+}
+
 function checkDryRun(v: unknown): boolean {
   if (v === undefined) return true
   if (typeof v !== 'boolean') refuse(400, 'bad_request', 'dry_run is true or false')
@@ -231,7 +260,7 @@ function checkDryRun(v: unknown): boolean {
 /** The checked body for loop-engine and its path, or a 400 naming what is wrong. */
 export function upstreamRequest(action: Action, runId: string | null, body: Json): { path: string; body: Json } {
   if (action === 'start') {
-    onlyKeys(body, ['graph', 'run_id', 'inputs', 'dry_run'], '{"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?}')
+    onlyKeys(body, ['graph', 'run_id', 'inputs', 'dry_run', 'changed_files', 'force_reason'], '{"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?, "changed_files"?, "force_reason"?}')
     const graph = body.graph
     if (typeof graph !== 'string' || !GRAPH_FILE.test(graph) || graph.includes('..')) refuse(400, 'bad_request', 'graph is a file name ending .json: letters, digits, \'.\', \'_\' or \'-\', no \'/\' or \'..\'')
     const out: Json = { graph, dry_run: checkDryRun(body.dry_run) }
@@ -245,6 +274,12 @@ export function upstreamRequest(action: Action, runId: string | null, body: Json
       }
       if (Object.keys(inputs as Json).length) out.inputs = { ...(inputs as Json) }
     }
+    if (body.changed_files !== undefined && body.changed_files !== null) {
+      const files = checkChangedFiles(body.changed_files)
+      if (files.length && out.dry_run === false) refuse(400, 'bad_request', 'changed_files is for a dry run; a live run reads its own change')
+      if (files.length) out.changed_files = files
+    }
+    if (body.force_reason !== undefined && body.force_reason !== null) out.force_reason = checkForceReason(body.force_reason)
     return { path: '/runs', body: out }
   }
   const id = checkRunId(runId)
@@ -335,6 +370,8 @@ async function call(path: string, body: Json | null, deps: Required<Pick<Deps, '
   const out: Json = { error: REASONS[reason], reason, status: res.status }
   if (isObj(answer) && typeof answer.error === 'string') out.error = scrub(answer.error, secrets) || REASONS[reason]
   if (isObj(answer) && Array.isArray(answer.errors)) out.errors = answer.errors.slice(0, ERRORS_MAX).map((e) => scrub(String(e), secrets))
+  // Spec 0031: only this flag, never loop-engine's list of the other runs and their files.
+  if (res.status === 409 && isObj(answer) && answer.reason === 'changed_files_conflict') out.collision = true
   return { status: PASSED_ON.has(res.status) ? res.status : 502, body: out }
 }
 

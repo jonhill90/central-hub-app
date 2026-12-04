@@ -277,6 +277,54 @@ describe('an admin against a live loop-engine mock (rules 5 and 6)', () => {
   })
 })
 
+describe('changed_files and an audited force_reason on POST /api/v1/runs (spec 0031)', () => {
+  it('forwards a dry run\'s changed files and the trimmed reason, and sends neither when not given', async () => {
+    setEnv()
+    const files = ['hosts/x.yaml', '.github/workflows/ci.yml', 'a b/c-d_e.f', 'x..y']
+    expect((await start({ graph: 'g.json', changed_files: files })).status).toBe(202)
+    expect((await start({ graph: 'g.json', changed_files: files, force_reason: '  reviewed: the other lane only reads it  ' })).status).toBe(202)
+    expect((await start({ graph: 'g.json', changed_files: [], force_reason: null })).status).toBe(202)
+    expect((await start({ graph: 'g.json', changed_files: Array(200).fill('p'), force_reason: 'x'.repeat(500) })).status).toBe(202) // inclusive
+    expect(seen.map((s) => s.body)).toEqual([
+      { graph: 'g.json', dry_run: true, changed_files: files },
+      { graph: 'g.json', dry_run: true, changed_files: files, force_reason: 'reviewed: the other lane only reads it' },
+      { graph: 'g.json', dry_run: true },
+      { graph: 'g.json', dry_run: true, changed_files: Array(200).fill('p'), force_reason: 'x'.repeat(500) },
+    ])
+  })
+
+  it('refuses a bad changed file or reason 400 bad_request with no call', async () => {
+    setEnv()
+    const badFiles: unknown[] = ['hosts/x.yaml', Array(201).fill('p'), [7], [''], ['/etc/passwd'], ['../secret'], ['a/../../b'], ['a/..'], ['a\\b'], ['x'.repeat(257)], ['a\0b'], ['a\nb'], ['é.txt']]
+    const badReasons: unknown[] = ['', '   ', 'x'.repeat(501), ' ' + 'x'.repeat(501), 'a\0b', 'one\ntwo', 'tab\there', '\x7f', 7, ['why'], {}]
+    const cases = [
+      ...badFiles.map((changed_files) => start({ graph: 'g.json', changed_files })),
+      start({ graph: 'g.json', dry_run: false, changed_files: ['p'] }), // a live run reads its own change
+      ...badReasons.map((force_reason) => start({ graph: 'g.json', force_reason })),
+    ]
+    for (const a of await answers(cases)) {
+      expect(a.status, a.text).toBe(400)
+      expect(JSON.parse(a.text).reason).toBe('bad_request')
+    }
+    expect(seen).toEqual([])
+  })
+
+  it('says collision: true for loop-engine\'s changed_files_conflict, and passes on no list of the other runs', async () => {
+    setEnv()
+    reply = () => ({ status: 409, body: { error: 'a changed file is also changed by an open run; nothing was started', reason: 'changed_files_conflict', conflicts: [{ run_id: 'busy-1', files: ['hosts/x.yaml'] }] } })
+    const r = await start({ graph: 'g.json', changed_files: ['hosts/x.yaml'] })
+    const j = await r.json()
+    expect([r.status, j.reason, j.status, j.collision]).toEqual([409, 'conflict', 409, true])
+    expect(j).not.toHaveProperty('conflicts')
+    expect(JSON.stringify(j)).not.toContain('busy-1')
+    reply = () => ({ status: 409, body: { error: 'the run already exists' } })
+    const dup = await (await start({ graph: 'g.json', run_id: 'r-1' })).json()
+    expect([dup.reason, dup.collision]).toEqual(['conflict', undefined])
+    reply = () => ({ status: 422, body: { error: 'x', reason: 'changed_files_conflict' } })
+    expect((await (await start({ graph: 'g.json' })).json()).collision).toBeUndefined()
+  })
+})
+
 describe('the sign-in proxy and the control POSTs (rule 1)', () => {
   const at = (p: string, method = 'POST') => proxy(new NextRequest(SITE + p, { method }))
   it('lets the four POSTs through to their 503 while loop control is off, and needs a session for them once it is on', async () => {

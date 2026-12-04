@@ -226,7 +226,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/LoopControlError'
         '409':
-          description: The run is not in a state for this action (reason conflict)
+          description: The run id is taken (reason conflict), or an open run changes one of changed_files (reason conflict, collision true; send force_reason to start anyway, spec 0031)
           content:
             application/json:
               schema:
@@ -975,7 +975,7 @@ components:
       additionalProperties: false
       required: [kind, node_id, step_index, created_at]
       properties:
-        kind: {enum: [created, resumed, ask, answer, steer, finished]}
+        kind: {enum: [created, resumed, ask, answer, steer, finished, collision_override, reclaim_freed]}
         node_id: {type: [string, 'null']}
         step_index: {type: [integer, 'null'], minimum: 0}
         created_at: {$ref: '#/components/schemas/RunTime'}
@@ -1026,6 +1026,12 @@ components:
           propertyNames: {pattern: '^[a-z][a-z0-9_]{0,63}$'}
           additionalProperties: {type: string, maxLength: 4000}
         dry_run: {type: boolean, default: true}
+        changed_files:
+          type: array
+          maxItems: 200
+          description: "a dry run's changed paths, which its risk diamond and loop-engine's collision check read (spec 0031); none with dry_run false"
+          items: {type: string, minLength: 1, maxLength: 256, pattern: '^(?!/)(?!(.*/)?\.\.(/|$))[\x20-\x5b\x5d-\x7e]+$'}
+        force_reason: {type: string, minLength: 1, maxLength: 500, pattern: '^[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]*$', description: "start despite an open run changing one of changed_files; 1 to 500 characters once trimmed, no control character; loop-engine records it as a collision_override event (spec 0031)"}
     SteerRequest:
       type: object
       additionalProperties: false
@@ -1168,3 +1174,4 @@ components:
         reason: {$ref: '#/components/schemas/LoopControlReason'}
         status: {type: integer, minimum: 100, maximum: 599, description: "loop-engine's own status, when it answered"}
         errors: {type: array, maxItems: 20, items: {type: string, maxLength: 300}}
+        collision: {const: true, description: "a 409 from POST /api/v1/runs because an open run changes one of its changed_files (spec 0031)"}

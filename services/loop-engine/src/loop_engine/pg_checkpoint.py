@@ -59,7 +59,9 @@ UNREACHABLE = "the checkpoint database cannot be reached (connection, sign-in, T
 # sql/loop_schema.sql of this service's folder: loop-engine runs from its checkout (PYTHONPATH=src) or an install of it.
 SCHEMA_FILE = Path(__file__).resolve().parents[2] / "sql" / "loop_schema.sql"
 
-_RUN_COLUMNS = "run_id, graph_id, graph_sha256, inputs, status, final_node, receipt, receipt_sha256, changed_files_json"
+_RUN_COLUMNS = (
+    "run_id, graph_id, graph_sha256, inputs, status, final_node, receipt, receipt_sha256, changed_files_json, harness"
+)
 _STEP_COLUMNS = (
     "seq, run_id, step_index, node_id, round_num, status, verdict, output, reviewed_diff_sha256, receipt_sha256,"
     " tokens_in, tokens_out, next_node, cost_usd, by_model_json"

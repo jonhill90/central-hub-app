@@ -144,17 +144,21 @@ def loop_start(
     inputs: dict[str, str] | None = None,
     dry_run: bool = True,
     changed_files: list[str] | None = None,
+    force_reason: str | None = None,
 ) -> dict:
     """Start a loop-engine run (POST /runs) of graph, a file name ending .json in loop-engine's --graphs-dir.
 
     run_id: optional, 1 to 128 letters, digits, '.', '_' or '-'. inputs: up to 32 snake_case names to strings.
     dry_run: true by default (stub executors, no model). changed_files: optional, a dry run's changed paths (up to
     200 relative paths of 1 to 256 printable ASCII characters; no leading '/', backslash or '..' segment), which its
-    risk diamond reads, so ["hosts/x.yaml"] makes the high-risk audit ask for sign-off. Admin only, and off unless HUB_MCP_LOOP_API_URL is set:
-    available false with reason loop_control_not_configured or forbidden_admin_required, and no call. Otherwise ok
-    true with loop-engine's result, or ok false with its HTTP status and a reason (conflict, invalid_graph, ...).
+    risk diamond reads, so ["hosts/x.yaml"] makes the high-risk audit ask for sign-off. A changed file that an open
+    run also changes is ok false, status 409, reason conflict; force_reason (1 to 500 characters, no control
+    character) starts it anyway, and loop-engine records the reason as a collision_override event. Admin only, and
+    off unless HUB_MCP_LOOP_API_URL is set: available false with reason loop_control_not_configured or
+    forbidden_admin_required, and no call. Otherwise ok true with loop-engine's result, or ok false with its HTTP
+    status and a reason (conflict, invalid_graph, ...).
     """
-    return loop_control.start(graph, run_id, inputs, dry_run, changed_files)
+    return loop_control.start(graph, run_id, inputs, dry_run, changed_files, force_reason)
 
 
 @mcp.tool()

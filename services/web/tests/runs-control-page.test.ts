@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { deriveKey, seal } from '@/lib/auth/crypto'
 import { DSN, mockLoop } from './runs-fixture'
+import { createElement } from 'react'
+import { CollisionOverride, isCollision, overrideBody, startBody } from '@/components/RunControls'
 
 // Spec 0025: the /runs pages show the controls only to an admin while loop control is on.
 const jar = vi.hoisted(() => ({ value: undefined as string | undefined, reads: 0 }))
@@ -61,6 +63,8 @@ describe('/runs pages with loop control (spec 0025)', () => {
     expect(list).toContain('aria-label="Start a run"')
     expect(list).toContain('<input type="checkbox" name="dry_run" checked=""/>')
     expect(list).toContain('name="graph"')
+    expect(list).toContain('<textarea name="changed_files"')  // spec 0031: a dry run's changed files
+    expect(list).not.toContain('Override reason')  // the override shows only after a collision
     const paused = await renderRun('r-paused')
     expect(paused).toContain('Approve (YES)')
     expect(paused).toContain('Reject (NO)')
@@ -110,5 +114,43 @@ describe('/runs pages with loop control (spec 0025)', () => {
     const fallback = await render()
     expect(fallback).toContain('placeholder="example.json"')
     expect(fallback).not.toContain('<select name="graph"')
+  })
+})
+
+// Spec 0031: the start form sends a dry run's changed files; a 409 collision opens an audited override.
+describe('the start form\'s collision override (spec 0031)', () => {
+  it('builds the body from the form: changed files one per line, blank lines and spaces dropped', () => {
+    expect(startBody({ graph: ' g.json ', runId: '', dryRun: true, changedFiles: '' })).toEqual({ graph: 'g.json', dry_run: true })
+    expect(startBody({ graph: 'g.json', runId: ' r-1 ', dryRun: true, changedFiles: ' hosts/x.yaml \r\n\n docs/a.md ' }))
+      .toEqual({ graph: 'g.json', dry_run: true, run_id: 'r-1', changed_files: ['hosts/x.yaml', 'docs/a.md'] })
+  })
+
+  it('opens the override only for a 409 the route marks as a collision', () => {
+    expect(isCollision(409, { reason: 'conflict', collision: true })).toBe(true)
+    expect(isCollision(409, { reason: 'conflict' })).toBe(false)  // a run id that is taken: a reason would not help
+    expect(isCollision(422, { collision: true })).toBe(false)
+    expect(isCollision(409, { collision: 'true' })).toBe(false)
+  })
+
+  it('retries the same start with the trimmed reason, and not with an empty or too long one', () => {
+    const body = { graph: 'g.json', dry_run: true, changed_files: ['hosts/x.yaml'] }
+    expect(overrideBody(body, '  the other lane only reads it  ')).toEqual({ ...body, force_reason: 'the other lane only reads it' })
+    expect(overrideBody(body, '   ')).toBeNull()
+    expect(overrideBody(body, 'x'.repeat(501))).toBeNull()
+    expect(overrideBody(body, 'x'.repeat(500))?.force_reason).toHaveLength(500)
+  })
+
+  it('shows the notice, an audited reason field of at most 500 characters and a button that waits for a reason', () => {
+    const noop = () => undefined
+    const empty = renderToStaticMarkup(createElement(CollisionOverride, { reason: '', busy: false, onReason: noop, onStart: noop }))
+    expect(empty).toContain('role="alert"')
+    expect(empty).toContain('Override reason (audited)')
+    expect(empty).toContain('name="force_reason"')
+    expect(empty).toContain('maxLength="500"')
+    expect(empty).toMatch(/<button type="submit" disabled="">Start with override reason<\/button>/)
+    const given = renderToStaticMarkup(createElement(CollisionOverride, { reason: 'reviewed', busy: false, onReason: noop, onStart: noop }))
+    expect(given).toMatch(/<button type="submit">Start with override reason<\/button>/)
+    const busy = renderToStaticMarkup(createElement(CollisionOverride, { reason: 'reviewed', busy: true, onReason: noop, onStart: noop }))
+    expect(busy).toContain('disabled=""')
   })
 })

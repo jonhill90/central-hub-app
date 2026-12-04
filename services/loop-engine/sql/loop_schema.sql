@@ -9,7 +9,8 @@
 -- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
--- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed.
+-- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
+-- to FAILED, which a reclaim_freed event records (spec 0031).
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -72,15 +73,18 @@ CREATE TABLE IF NOT EXISTS loop.events (
   event_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   run_id     TEXT NOT NULL REFERENCES loop.runs (run_id),
   kind       TEXT NOT NULL CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished',
-                                         'collision_override')),
+                                         'collision_override', 'reclaim_freed')),
   node_id    TEXT,
   step_index INTEGER CHECK (step_index IS NULL OR step_index >= 0),
   body       JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
 );
+-- A table made by an older file has the old kind list; this one replaces it with the same text each time
+-- (collision_override, spec 0028; reclaim_freed, spec 0031).
 ALTER TABLE loop.events DROP CONSTRAINT IF EXISTS events_kind_check;
 ALTER TABLE loop.events ADD CONSTRAINT events_kind_check
-  CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished', 'collision_override'));
+  CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished', 'collision_override',
+                  'reclaim_freed'));
 CREATE INDEX IF NOT EXISTS events_run ON loop.events (run_id, event_id);
 
 CREATE TABLE IF NOT EXISTS loop.steer_inbox (

@@ -11,10 +11,13 @@
                                   "force_reason"?}: start a run (spec 0023); changed_files, a dry run's paths, is
                                   checked in dispatch.py, as are the collision check and pressure gate (spec 0028)
     POST /runs/<run id>/resume    {} or {"dry_run": ...}: run an answered PAUSED_ASK or a FAILED run again (spec 0023)
+    POST /runs/<run id>/reclaim   {} or {"evidence": {...}}: free an UNKNOWN run's slot on evidence (spec 0031)
+    GET  /pressure                the pressure gate's verdict now, or enabled false and ok null when it is off
 
 Without a `dispatcher` (`serve` without `--graphs-dir`) it runs no step and resumes nothing, and the last two are
 `403`: a steer waits in the run's inbox and an answer in its events until a controller resumes the run
-(`loop-engine run --resume`). With one, `dispatch.py` validates, creates and runs (`202`). Every request opens its
+(`loop-engine run --resume`), and so is a reclaim. With one, `dispatch.py` validates, creates and runs (`202`), and
+reclaims (`200` freed, `409` kept). Every request opens its
 own store from `store_factory` and closes it, so SQLite's one-thread connections and PostgreSQL's sessions are never
 shared between threads.
 
@@ -45,7 +48,7 @@ from .checkpoint import (
     CheckpointStore,
     RunLockedError,
 )
-from .dispatch import Dispatcher, DispatchRefused
+from .dispatch import PRESSURE_OFF, Dispatcher, DispatchRefused
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -224,6 +227,12 @@ def make_handler(
                     raise _Refused(404, "no such graph: serve was started without --graphs-dir")
                 # The whole rest of the path is the name, so a '/' in it is refused (400) as '%2F' is.
                 return self._send(200, dispatcher.topology(urllib.parse.unquote("/".join(parts[1:]))))
+            if url.path == "/pressure":
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "GET /pressure takes no query")
+                return self._send(200, PRESSURE_OFF if dispatcher is None else dispatcher.pressure_status())
             if parts[:1] != ["runs"] or len(parts) > 3 or (len(parts) >= 2 and not parts[1]):
                 raise _Refused(404, "not found")
             if len(parts) >= 2 and not RUN_ID.match(urllib.parse.unquote(parts[1])):
@@ -236,13 +245,15 @@ def make_handler(
                 return self._start(self._body())
             if method == "POST" and action == "resume":
                 return self._resume(run_id, self._body())  # type: ignore[arg-type]
+            if method == "POST" and action == "reclaim":
+                return self._reclaim(run_id, self._body())  # type: ignore[arg-type]
             if method == "GET" and action is None:
                 return self._detail(run_id)  # type: ignore[arg-type]
             if method == "POST" and action == "steer":
                 return self._steer(run_id, self._body())  # type: ignore[arg-type]
             if method == "POST" and action == "answer":
                 return self._answer(run_id, self._body())  # type: ignore[arg-type]
-            if action not in (None, "steer", "answer", "resume"):
+            if action not in (None, "steer", "answer", "resume", "reclaim"):
                 raise _Refused(404, "not found")
             raise _Refused(405, "method not allowed")
 
@@ -349,6 +360,11 @@ def make_handler(
                 raise _Refused(403, DISPATCH_OFF)
             started = dispatcher.resume(run_id, body)
             self._send(202, started, {"Location": f"/runs/{run_id}"})
+
+        def _reclaim(self, run_id: str, body: dict) -> None:
+            if dispatcher is None:
+                raise _Refused(403, DISPATCH_OFF)
+            self._send(200, dispatcher.reclaim(run_id, body))
 
     return Handler
 

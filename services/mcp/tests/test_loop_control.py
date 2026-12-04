@@ -100,6 +100,10 @@ class MockLoopEngine:
                 return 422, {"error": "the graph is invalid", "errors": ["V03: node x has no exit"]}
             if graph == "busy.json":
                 return 429, {"error": "the server's limit of 2 runs at once is reached; try again later"}
+            if graph == "collide.json" and "force_reason" not in body:  # an open run changes the same file
+                return 409, {"error": "a changed file is also changed by an open run; nothing was started",
+                             "reason": "changed_files_conflict",
+                             "conflicts": [{"run_id": "busy-1", "files": body.get("changed_files", [])}]}
             if graph == "leaky.json":
                 return 400, {"error": f"echo {LOOP_TOKEN} at {self.url}"}
             if graph == "leaky-ok.json":
@@ -216,6 +220,7 @@ def test_the_server_registers_the_control_tools_and_loop_graphs(env):
         else tools["loop_start"].inputSchema
     assert schema["properties"]["dry_run"]["default"] is True and schema["required"] == ["graph"]
     assert schema["properties"]["changed_files"]["default"] is None
+    assert schema["properties"]["force_reason"]["default"] is None
 
 
 # ---------- the proxy, end to end over loopback ----------
@@ -262,6 +267,23 @@ def test_changed_files_are_forwarded_as_given_and_omitted_when_none(engine):
     assert bodies[0] == {"graph": "hello.json", "dry_run": True, "run_id": "run-cf", "changed_files": paths}
     assert bodies[1]["changed_files"] == [] and len(bodies[2]["changed_files"]) == 200
     assert bodies[4] == {"graph": "hello.json", "dry_run": True}
+
+
+def test_force_reason_overrides_a_collision_and_is_sent_trimmed_only_when_given(engine):
+    """Spec 0031: a 409 changed_files_conflict is ok false, reason conflict; the same start with force_reason goes
+    through, and the reason reaches loop-engine trimmed, to be recorded as its collision_override event."""
+    refused = loop_control.start("collide.json", "run-c", changed_files=["hosts/x.yaml"])
+    assert refused["ok"] is False and (refused["status"], refused["reason"]) == (409, "conflict")
+    assert "changed by an open run" in refused["detail"]
+    forced = loop_control.start("collide.json", "run-c", changed_files=["hosts/x.yaml"],
+                                force_reason="  reviewed: the other lane only reads it  ")
+    assert forced["ok"] is True and forced["status"] == 202
+    assert loop_control.start("hello.json", "run-r", force_reason="x" * 500)["status"] == 202  # inclusive
+    bodies = [r["body"] for r in engine.requests]
+    assert "force_reason" not in bodies[0]
+    assert bodies[1] == {"graph": "collide.json", "dry_run": True, "run_id": "run-c", "changed_files": ["hosts/x.yaml"],
+                         "force_reason": "reviewed: the other lane only reads it"}
+    assert bodies[2]["force_reason"] == "x" * 500
 
 
 @pytest.mark.parametrize("call,status,reason", [
@@ -416,6 +438,16 @@ def test_a_non_json_oversized_or_malformed_answer_is_bad_response(env, token_fil
     lambda: loop_control.start("hello.json", changed_files=["é.txt"]),
     lambda: loop_control.start("hello.json", changed_files=["ok.txt", "/abs"]),
     lambda: loop_control.start("hello.json", dry_run=False, changed_files=["hosts/x.yaml"]),
+    lambda: loop_control.start("hello.json", force_reason=""),
+    lambda: loop_control.start("hello.json", force_reason="   "),
+    lambda: loop_control.start("hello.json", force_reason="x" * 501),
+    lambda: loop_control.start("hello.json", force_reason=" " + "x" * 501 + " "),
+    lambda: loop_control.start("hello.json", force_reason="a\x00b"),
+    lambda: loop_control.start("hello.json", force_reason="line one\nline two"),
+    lambda: loop_control.start("hello.json", force_reason="tab\there"),
+    lambda: loop_control.start("hello.json", force_reason="\x7f"),
+    lambda: loop_control.start("hello.json", force_reason=7),
+    lambda: loop_control.start("hello.json", force_reason=["why"]),
     lambda: loop_control.steer("run-1", ""),
     lambda: loop_control.steer("run-1", "   "),
     lambda: loop_control.steer("run-1", "x" * 2001),

@@ -10,10 +10,11 @@ malformed still settled as BLOCKED, and the run routed on that). A worker that c
 a resumed run tries it again; each try is its own row.
 
 A run whose end was not observed (a timeout, an answer that could not be read) is UNKNOWN (spec 0028): not final, and
-still holding its slot and its changed files, until positive evidence frees it (`reclaim.py`). A step's or run's cost
-is None when the harness did not report one, never 0. Columns added since a table's first release (`ADDED_COLUMNS`)
-are added to an older SQLite file when it is opened; its status and event-kind CHECKs stay as they were made, so an
-older file refuses UNKNOWN and collision_override until it is made again.
+still holding its slot and its changed files, until positive evidence frees it (`reclaim.py`): `reclaim_unknown`
+then makes it FAILED and records a `reclaim_freed` event in one transaction (spec 0031). A step's or run's cost is None
+when the harness did not report one, never 0. Columns added since a table's first release (`ADDED_COLUMNS`) are added
+to an older SQLite file when it is opened; its status and event-kind CHECKs stay as they were made, so an older file
+refuses UNKNOWN, collision_override and reclaim_freed until it is made again.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ OPEN_STATUSES = ("RUNNING", "PAUSED_ASK", "UNKNOWN")
 SLOT_STATUSES = ("RUNNING", "UNKNOWN")
 STEP_STATUSES = ("ok", "crash", "timeout", "malformed")
 STEP_VERDICTS = ("PASS", "FAIL", "BLOCKED", "ESCALATE", "YES", "NO")
-EVENT_KINDS = ("created", "resumed", "ask", "answer", "steer", "finished", "collision_override")
+EVENT_KINDS = ("created", "resumed", "ask", "answer", "steer", "finished", "collision_override", "reclaim_freed")
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_STEER = 4000
@@ -77,7 +78,7 @@ CREATE TABLE IF NOT EXISTS events (
   event_id   INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id     TEXT NOT NULL REFERENCES runs (run_id),
   kind       TEXT NOT NULL CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished',
-                                         'collision_override')),
+                                         'collision_override', 'reclaim_freed')),
   node_id    TEXT,
   step_index INTEGER,
   body       TEXT NOT NULL,
@@ -203,6 +204,7 @@ class RunRecord:
     receipt: dict | None
     receipt_sha256: str | None
     changed_files: tuple[str, ...] = ()
+    harness: str | None = None  # the harness its turns run as (spec 0028), which reclaim.py keys on; None when unknown
 
 
 @dataclass(frozen=True)
@@ -307,6 +309,7 @@ class CheckpointStore:
             receipt=json.loads(row["receipt"]) if row["receipt"] else None,
             receipt_sha256=row["receipt_sha256"],
             changed_files=tuple(json.loads(row["changed_files_json"])),
+            harness=row["harness"],
         )
 
     def open_runs(self) -> list[dict]:
@@ -361,6 +364,18 @@ class CheckpointStore:
                 run_id,
             ),
         )
+
+    def reclaim_unknown(self, run_id: str, reason: str, source: str) -> bool:
+        """An UNKNOWN run shown gone (`reclaim.py`) becomes FAILED, keeping its final node and receipt, and a
+        `reclaim_freed` event records why, in one transaction (spec 0031). False, changing nothing, when the run is
+        no longer UNKNOWN. The caller holds the run's lock."""
+        with self._tx():
+            run = self.get_run(run_id)
+            if run is None or run.status != "UNKNOWN":
+                return False
+            self.set_run_status(run_id, "FAILED", run.final_node, run.receipt, run.receipt_sha256)
+            self._event(run_id, "reclaim_freed", {"reason": reason, "source": source})
+        return True
 
     # --- steps -------------------------------------------------------------------------------------------------------
 

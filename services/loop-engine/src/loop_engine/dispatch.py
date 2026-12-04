@@ -32,11 +32,26 @@ at once see each other:
   the reason and the conflicts.
 - Pressure: with a `pressure` gate (`pressure.py`), a refusal is `503` (`pressure_gate_refused`) with its reasons.
 - Slots: a run in the store that is UNKNOWN holds a slot as one running here does; `429` when none is free.
+
+Spec 0031 adds two routes, each reading the store under the same lock:
+
+- `reclaim(run_id, body)`, `POST /runs/<id>/reclaim`: an UNKNOWN run (`404` when missing, `409` `not_unknown`
+  otherwise, so a DELIVERED or ABORTED run is never touched) is assessed by `reclaim.assess`, on the controller's
+  `evidence` from the body (each field typed; `400` for anything else) or else on the host's probes the dispatcher was
+  given (`reclaim_probes`, `/proc` under `serve`). With neither, or a probe that fails, it is kept. Freed, the run is
+  FAILED with a `reclaim_freed` event (`reclaim_unknown`), and so stops holding its slot and its changed files. Kept,
+  it is `409` `reclaim_kept` with the decision's reason; a run held by a controller, here or on another server, is
+  kept as `held`. No pid is stored on a run, so without evidence only a reboot frees one.
+- `pressure_status()`, `GET /pressure`: the gate's verdict now, with the in-flight count `_launch` would use (read
+  under the lock; the probes run after it, so a slow swap sample never holds a start); with the gate off,
+  `enabled: false` and `ok: null`, never a pass that was not measured.
 """
 
 from __future__ import annotations
 
 import contextlib
+import datetime
+import math
 import re
 import sys
 import threading
@@ -53,8 +68,9 @@ from .checkpoint import (
     RunLockedError,
     RunRecord,
 )
-from .pressure import PressureLimits, PressureProbes, check as check_pressure
+from .pressure import PressureLimits, PressureProbes, PressureVerdict, check as check_pressure
 from .providers import ArtifactSource, StaticArtifact, StubExecutor
+from .reclaim import ReclaimDecision, ReclaimProbes, ReclaimRecord, assess as assess_reclaim
 from .runner import Executors, graph_sha256, preflight, run_graph
 from .validator import ValidationError, load_file, validate_graph
 
@@ -71,6 +87,13 @@ CHANGED_PATH = re.compile(r"[\x20-\x5b\x5d-\x7e]{1,%d}" % MAX_PATH)  # printable
 START_KEYS = frozenset({"graph", "run_id", "inputs", "dry_run", "changed_files", "force_reason"})
 MAX_REASON = 500
 HANDOFF_TIMEOUT = 30.0
+# POST /runs/<id>/reclaim's evidence (spec 0031): what a controller saw of the run's process, each field typed.
+EVIDENCE_KEYS = frozenset({"pid", "harness", "boot_time", "pid_running", "pid_comm", "pid_start_time"})
+MAX_PID = 4194304  # Linux's largest pid_max
+MAX_EPOCH = 1e11  # seconds since the epoch: past any real boot or start time
+HARNESS = re.compile(r"^[a-z][a-z0-9-]{0,31}$")  # the runs.harness column's rule
+COMM = re.compile(r"^[\x20-\x7e]{1,15}$")  # /proc/<pid>/comm: at most 15 characters
+PRESSURE_OFF = {"enabled": False, "known": False, "ok": None, "reasons": ["pressure gate is off"]}
 
 Bindings = Callable[[], "tuple[Executors, ArtifactSource]"]
 
@@ -99,6 +122,7 @@ class Dispatcher:
         quiet: bool = False,
         pressure: PressureProbes | None = None,
         pressure_limits: PressureLimits = PressureLimits(),
+        reclaim_probes: ReclaimProbes | None = None,
     ) -> None:
         root = Path(graphs_dir)
         if not root.is_dir():
@@ -112,6 +136,7 @@ class Dispatcher:
         self.quiet = quiet
         self.pressure = pressure
         self.pressure_limits = pressure_limits
+        self.reclaim_probes = reclaim_probes
         self._slots = threading.BoundedSemaphore(max_concurrent)
         self._lock = threading.Lock()
         self._active: set[str] = set()
@@ -259,6 +284,48 @@ class Dispatcher:
         self._launch(run_id, data, executors, artifacts, lambda store: _resumable(store, run_id), adopt=False)
         return {"run_id": run_id, "graph_id": run.graph_id, "status": "RUNNING"}
 
+    def reclaim(self, run_id: str, body: dict) -> dict:
+        """POST /runs/<id>/reclaim: free an UNKNOWN run's slot on evidence that its process is gone, or keep it."""
+        if set(body) - {"evidence"}:
+            raise DispatchRefused(400, 'the body is {} or {"evidence": {...}}')
+        given = None if body.get("evidence") is None else _evidence(body["evidence"])
+        with self._lock, contextlib.closing(self.store_factory()) as store:
+            run = store.get_run(run_id)
+            if run is None:
+                raise DispatchRefused(404, "no such run")
+            if run.status != "UNKNOWN":
+                raise _not_unknown(run.status)
+            if run_id in self._active:
+                raise _kept("held")
+            try:
+                store.lock_run(run_id)
+            except RunLockedError:
+                raise _kept("held") from None
+            try:
+                summary = store.run_summary(run_id) or {}
+                pid, harness, probes, source = given or (None, None, self.reclaim_probes, "host")
+                decision = _assess(run_id, run.harness or harness, pid, summary.get("updated_at"), probes)
+                if decision.action != "free":
+                    raise _kept(decision.reason)
+                if not store.reclaim_unknown(run_id, decision.reason, source):
+                    raise _not_unknown("no longer UNKNOWN")
+                self._claims.pop(run_id, None)
+            finally:
+                store.unlock_run(run_id)
+        self._log(f"run {run_id} reclaimed to FAILED ({decision.reason})")
+        return {"run_id": run_id, "status": "FAILED", "action": "free", "reason": decision.reason}
+
+    def pressure_status(self) -> dict:
+        """GET /pressure: may one more run start now? Off, `ok` is None: an unmeasured pass is never shown."""
+        if self.pressure is None:
+            return dict(PRESSURE_OFF, reasons=list(PRESSURE_OFF["reasons"]))
+        with self._lock:
+            with contextlib.closing(self.store_factory()) as store:
+                open_runs = store.open_runs()
+            in_flight = len({r["run_id"] for r in open_runs if r["status"] in SLOT_STATUSES} | self._active)
+        verdict = self._verdict(in_flight)
+        return {"enabled": True, "known": True, "ok": verdict.ok, "reasons": list(verdict.reasons)}
+
     # --- the threads -------------------------------------------------------------------------------------------------
 
     def _launch(
@@ -346,11 +413,14 @@ class Dispatcher:
         finally:
             self._release(run_id)
 
-    def _check_pressure(self, in_flight: int) -> None:
+    def _verdict(self, in_flight: int) -> PressureVerdict:
         probes = self.pressure
         if probes.in_flight_runs is None:  # type: ignore[union-attr]
             probes = replace(probes, in_flight_runs=lambda: in_flight)  # type: ignore[arg-type]
-        verdict = check_pressure(probes, self.pressure_limits)  # type: ignore[arg-type]
+        return check_pressure(probes, self.pressure_limits)  # type: ignore[arg-type]
+
+    def _check_pressure(self, in_flight: int) -> None:
+        verdict = self._verdict(in_flight)
         if not verdict.ok:
             self._log("pressure gate refused a run: " + "; ".join(verdict.reasons))
             raise DispatchRefused(
@@ -489,6 +559,76 @@ def _force_reason(value: Any) -> str | None:
     if not isinstance(value, str) or not 1 <= len(value.strip()) <= MAX_REASON or "\x00" in value:
         raise DispatchRefused(422, f"force_reason is 1 to {MAX_REASON} characters once trimmed, with no NUL")
     return value.strip()
+
+
+def _not_unknown(status: str) -> DispatchRefused:
+    return DispatchRefused(409, f"the run is {status}; only an UNKNOWN run is reclaimed", {"reason": "not_unknown"})
+
+
+def _kept(reason: str) -> DispatchRefused:
+    return DispatchRefused(
+        409,
+        "the run's process is not shown gone; its slot is kept",
+        {"reason": "reclaim_kept", "reclaim_reason": reason},
+    )
+
+
+def _assess(
+    run_id: str, harness: str | None, pid: int | None, updated_at: Any, probes: ReclaimProbes | None
+) -> ReclaimDecision:
+    """reclaim.assess, with the run's last change as the time it was recorded; no probes, or no time, keeps it."""
+    try:
+        recorded = datetime.datetime.fromisoformat(updated_at).timestamp()
+    except (TypeError, ValueError):
+        return ReclaimDecision("keep", "probe_error")
+    if probes is None:
+        return ReclaimDecision("keep", "probe_error")
+    return assess_reclaim(ReclaimRecord(run_id, harness, pid, recorded), probes)
+
+
+class _NotSeen(Exception):
+    """A probe the evidence did not answer: reclaim.assess reads it as probe_error and keeps the slot."""
+
+
+def _seen(evidence: dict, key: str) -> Any:
+    if key not in evidence:
+        raise _NotSeen(key)
+    return evidence[key]
+
+
+def _evidence(value: Any) -> tuple[int | None, str | None, ReclaimProbes, str]:
+    """The body's evidence as (pid, harness, probes, "evidence"); 400 for an unknown key or a value of another type."""
+    if not isinstance(value, dict) or set(value) - EVIDENCE_KEYS:
+        raise DispatchRefused(400, f"evidence is an object of {', '.join(sorted(EVIDENCE_KEYS))}, each optional")
+
+    def number(key: str, low: float, high: float) -> None:
+        v = value.get(key)
+        if v is not None and (
+            isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not low <= v <= high
+        ):
+            raise DispatchRefused(400, f"evidence.{key} is a time in seconds since the epoch, from 0 to {high:.0f}")
+
+    number("boot_time", 0, MAX_EPOCH)
+    number("pid_start_time", 0, MAX_EPOCH)
+    pid = value.get("pid")
+    if pid is not None and (type(pid) is not int or not 1 <= pid <= MAX_PID):
+        raise DispatchRefused(400, f"evidence.pid is an integer from 1 to {MAX_PID}")
+    harness = value.get("harness")
+    if harness is not None and (not isinstance(harness, str) or not HARNESS.match(harness)):
+        raise DispatchRefused(400, "evidence.harness is 1 to 32 lower-case letters, digits or '-'")
+    if value.get("pid_running") is not None and not isinstance(value["pid_running"], bool):
+        raise DispatchRefused(400, "evidence.pid_running is true or false")
+    comm = value.get("pid_comm")
+    if comm is not None and (not isinstance(comm, str) or not COMM.match(comm)):
+        raise DispatchRefused(400, "evidence.pid_comm is 1 to 15 printable ASCII characters")
+    seen = {k: v for k, v in value.items() if v is not None}
+    probes = ReclaimProbes(
+        boot_time=lambda: _seen(seen, "boot_time"),
+        pid_running=lambda _pid: _seen(seen, "pid_running"),
+        pid_comm=lambda _pid: _seen(seen, "pid_comm"),
+        pid_start_time=lambda _pid: _seen(seen, "pid_start_time"),
+    )
+    return pid, harness, probes, "evidence"
 
 
 def _resumable(store: CheckpointStore, run_id: str) -> RunRecord:

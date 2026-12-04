@@ -12,7 +12,7 @@ outcome: loop-engine's lock is checked, its tests pass (also on a hash-checked i
 needs: uv 0.10.10 (CI's version), Python 3.11 or later, git, and PostgreSQL 16's psql with either its initdb and pg_ctl or a throwaway server's DSN
 private-values: []
 files: [services/loop-engine/pyproject.toml, services/loop-engine/src/loop_engine/api.py, services/loop-engine/src/loop_engine/dispatch.py, services/loop-engine/src/loop_engine/cli_builder.py, services/loop-engine/src/loop_engine/facts_emit.py, services/loop-engine/uv.lock, services/loop-engine/requirements.txt, services/loop-engine/tests/, services/loop-engine/graphs/, services/loop-engine/sql/loop_schema.sql, scripts/e2e_loop_mcp_facts.py, .github/workflows/ci.yml, docs/standards/0001-components.md]
-last-tested: "2026-12-04, builder lane, steps 2 and 5 (spec 0028) on a macOS checkout with uv 0.10.10 and a throwaway PostgreSQL 16.16 server in TEST_PG_DSN and E2E_PG_DSN: 646 tests, none skipped, and 8 checks passed; earlier, on 2026-12-03, step 5 (spec 0027) the initdb cluster way and steps 1 to 4 (spec 0023); the lock refresh (steps 6 to 8) last ran to add the pg extra"
+last-tested: "2026-12-04, builder lane, steps 1, 2 and 5 (spec 0031) on a macOS checkout with uv 0.10.10 and a throwaway UTF-8 PostgreSQL 16.16 server in TEST_PG_DSN and E2E_PG_DSN: 695 tests, none skipped, and 9 checks passed; before that, steps 2 and 5 (spec 0028); earlier, on 2026-12-03, step 5 (spec 0027) the initdb cluster way and steps 1 to 4 (spec 0023); the lock refresh (steps 6 to 8) last ran to add the pg extra"
 superseded-by:
 ---
 
@@ -50,7 +50,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 2. Run the tests: `LOOP_ENGINE_REQUIRE_PG=1 uv run pytest -rs`.
    why: uv makes a virtual environment from the lock, with the `dev` group's pytest, jsonschema and psycopg, and runs `tests/`: the validator, the runner on scripted executors, the OmniRoute adapter against a loopback mock server, the checkpoint schema, the PostgreSQL store and its run lock on PostgreSQL 16, the CLI builder in real git worktrees, `loop-engine run` with the builder paused, killed and resumed in a new process, `migrate` run twice and `emit-facts` loaded into a copy of `facts-db`'s tables, and the API served on loopback with `POST /runs`.
    ※ uses the lock checked in step 1, and the PostgreSQL server from "Prerequisites".
-   expect: every test passes, none skipped (646 on 2026-12-04); `ls -d /tmp/le-pg-* /tmp/le-pg16-*` then finds nothing.
+   expect: every test passes, none skipped (695 on 2026-12-04); `ls -d /tmp/le-pg-* /tmp/le-pg16-*` then finds nothing.
 
 3. Run the tests on a hash-checked install.
    ```
@@ -106,7 +106,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ```
    why: each service's own tests use a stand-in for the other side; this runs the real processes together, so a changed route, body, column, status or grant fails here. It runs from the repository root, imports only `hub_mcp`, and runs loop-engine only as processes under its own venv. With no `E2E_PG_DSN` it makes its own PostgreSQL 16 cluster under `/tmp/e2e-pg-*` (the same `initdb` and `pg_ctl` as step 2) and removes it; with `E2E_PG_DSN`, a superuser key=value DSN for a throwaway server as `TEST_PG_DSN` is, it makes and drops a database and the roles `e2e_loop_engine`, `facts_loader` and `facts_reader` there. CI's `e2e` job runs it the second way.
    ※ needs `psql` on `PATH`: the facts are loaded as the loader would load them.
-   expect: eight `ok` lines (schema, auth, loop_graphs, dry run, pause and resume, facts, mcp over http, teardown), then `e2e: 8 checks passed` and `e2e ok`; `ls -d /tmp/e2e-pg-*` then finds nothing.
+   expect: nine `ok` lines (schema, auth, loop_graphs, dry run, pause and resume, facts, mcp over http, override, pressure and reclaim, teardown), then `e2e: 9 checks passed` and `e2e ok`; `ls -d /tmp/e2e-pg-*` then finds nothing.
 
 ## Refresh the lock (a dependency changes)
 

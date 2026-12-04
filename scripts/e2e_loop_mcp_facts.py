@@ -13,7 +13,7 @@ PostgreSQL 16's initdb and pg_ctl under /tmp, on a Unix socket only, removed aft
 
 In that database it applies facts-db's three tables with facts_loader's and facts_reader's grants, and loop-engine's
 schema with `migrate`, run twice. Every role signs in with a random password from a libpq password file, so no DSN
-holds one. Then it starts `serve` on a free loopback port with a random bearer token and the five starter graphs,
+holds one. Then it starts `serve` on a free loopback port with a random bearer token and the six starter graphs,
 and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line each). Whatever happens, it stops
 every process it started and drops what it made. Exit 0 when every check passed, 1 when one failed, 2 when it could
 not set up. No output holds a password, the token or the DSN.
@@ -53,6 +53,7 @@ TOKEN_ENV = "LOOP_ENGINE_API_TOKEN"
 ROLES = ("e2e_loop_engine", "facts_loader", "facts_reader")
 PR_GRAPH = "pr-review-loop.json"
 AUDIT_GRAPH = "high-risk-security-audit-loop.json"
+SUPERVISED_GRAPH = "supervised-lane-loop.json"
 HIGH_RISK_FILE = "hosts/x.yaml"  # touches.hosts: the audit graph's risk diamond answers YES
 BAD_CHANGED = (["../secret"], ["/etc/passwd"], ["p"] * 201)  # traversal, absolute, one over the limit
 FACTS_PER_RUN = 6  # spec 0021's six predicates; both runs here review a change, so each has reviewed_diff_sha256
@@ -262,6 +263,18 @@ def http_status(url: str, token: str | None) -> int:
         return 0  # nothing listening yet
 
 
+def get_json(url: str, token: str) -> tuple[int, dict]:
+    """GET from serve itself with the token; its HTTP status and JSON body."""
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return exc.code, {}
+
+
 def post_status(url: str, token: str, body: dict) -> int:
     """POST body as JSON to serve itself with the token; its HTTP status."""
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
@@ -395,17 +408,30 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         ok(str(n), "auth", "serve: /healthz 200, /graphs 401 without or with a wrong token, 200 with it; hub-mcp: "
            "wrong token loop_api_unauthorized, lab-viewers may loop_graphs, loop_start forbidden_admin_required")
 
-        # 3. loop_graphs: the five starter graphs from live GET /graphs.
+        # 3. loop_graphs: the six starter graphs from live GET /graphs, and one's topology from GET /graphs/<name>.
         with caller(ADMINS):
             listed = server.loop_graphs()
         expect(listed.get("ok") is True, f"loop_graphs: {listed.get('reason')}")
         entries = listed["result"]["graphs"]
         files = sorted(p.name for p in GRAPHS.glob("*.json"))
-        expect(len(files) == 5 and sorted(e.get("name") for e in entries) == files,
+        expect(len(files) == 6 and sorted(e.get("name") for e in entries) == files,
                f"loop_graphs lists {[e.get('file') for e in entries]}, the folder {files}")
         expect(all(e.get("valid") is True for e in entries), "a starter graph is not valid in GET /graphs")
+        # Spec 0028: the real nodes and edges of the supervised lane, as the file has them, and no path.
+        status, topo = get_json(url + "/graphs/" + SUPERVISED_GRAPH, le.token)
+        source = json.loads((GRAPHS / SUPERVISED_GRAPH).read_text(encoding="utf-8"))
+        expect(status == 200 and topo.get("valid") is True and topo.get("entry") == source["entry"],
+               f"GET /graphs/{SUPERVISED_GRAPH} answered {status}")
+        expect([n_["id"] for n_ in topo.get("nodes", [])] == [n_["id"] for n_ in source["nodes"]]
+               and [(e["from"], e["to"], e["on"]) for e in topo.get("edges", [])]
+               == [(e["from"], e["to"], e.get("on")) for e in source["edges"]],
+               "GET /graphs/<name>'s nodes and edges are not the file's")
+        expect(str(GRAPHS) not in json.dumps(topo) and "connection" not in json.dumps(topo),
+               "GET /graphs/<name> names a path or a connection")
+        expect(http_status(url + "/graphs/" + SUPERVISED_GRAPH, None) == 401, "GET /graphs/<name> without a token")
         n += 1
-        ok(str(n), "loop_graphs", f"{len(entries)} valid graphs: {', '.join(files)}")
+        ok(str(n), "loop_graphs", f"{len(entries)} valid graphs: {', '.join(files)}; {SUPERVISED_GRAPH}'s topology: "
+           f"{len(topo['nodes'])} nodes, {len(topo['edges'])} edges")
 
         # 4. A dry run of pr-review-loop, started by loop_start, read back from PostgreSQL until DELIVERED.
         pr_run = f"e2e-pr-{secrets.token_hex(4)}"
@@ -522,11 +548,11 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
             d = mcp_tool(client, 11, "loop_run_detail", {"run_id": audit_run})
             s = mcp_tool(client, 12, "graph_stats", {})
         expect(names == smoke.EXPECTED_TOOLS and len(listed_tools) == len(names), f"tools/list over MCP: {sorted(names)}")
-        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 5, "loop_graphs over MCP")
+        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 6, "loop_graphs over MCP")
         expect(d.get("run", {}).get("status") == "DELIVERED", "loop_run_detail over MCP")
         expect(s.get("facts") == stats["facts"], "graph_stats over MCP")
         n += 1
-        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (5), "
+        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (6), "
            "loop_run_detail (DELIVERED), "
            f"graph_stats ({s['facts']} facts) through hub-mcp's streamable HTTP")
 

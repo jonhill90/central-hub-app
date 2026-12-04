@@ -8,6 +8,12 @@ point, a crash included, resumes from its frontier without running a settled ste
 A step row is *settled* when its status is `ok` or it carries a verdict (a judge or script that crashed or answered
 malformed still settled as BLOCKED, and the run routed on that). A worker that crashed leaves an unsettled row, and
 a resumed run tries it again; each try is its own row.
+
+A run whose end was not observed (a timeout, an answer that could not be read) is UNKNOWN (spec 0028): not final, and
+still holding its slot and its changed files, until positive evidence frees it (`reclaim.py`). A step's or run's cost
+is None when the harness did not report one, never 0. Columns added since a table's first release (`ADDED_COLUMNS`)
+are added to an older SQLite file when it is opened; its status and event-kind CHECKs stay as they were made, so an
+older file refuses UNKNOWN and collision_override until it is made again.
 """
 
 from __future__ import annotations
@@ -19,16 +25,23 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-RUN_STATUSES = ("RUNNING", "PAUSED_ASK", "DELIVERED", "ABORTED", "FAILED")
+RUN_STATUSES = ("RUNNING", "PAUSED_ASK", "DELIVERED", "ABORTED", "FAILED", "UNKNOWN")
 FINAL_STATUSES = ("DELIVERED", "ABORTED")
+# A run in one of these holds no slot; UNKNOWN is not among them, so a run whose end was not seen keeps its slot.
+TERMINAL_STATUSES = ("DELIVERED", "ABORTED", "FAILED")
+# Runs that are still open: the collision check compares a new run's changed files with theirs (spec 0028).
+OPEN_STATUSES = ("RUNNING", "PAUSED_ASK", "UNKNOWN")
+# Runs that hold a slot: running on some server, or not seen to stop.
+SLOT_STATUSES = ("RUNNING", "UNKNOWN")
 STEP_STATUSES = ("ok", "crash", "timeout", "malformed")
 STEP_VERDICTS = ("PASS", "FAIL", "BLOCKED", "ESCALATE", "YES", "NO")
-EVENT_KINDS = ("created", "resumed", "ask", "answer", "steer", "finished")
+EVENT_KINDS = ("created", "resumed", "ask", "answer", "steer", "finished", "collision_override")
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_STEER = 4000
 LIST_MAX = 50
 SUMMARY_COLUMNS = ("run_id", "graph_id", "status", "final_node", "receipt_sha256", "created_at", "updated_at")
+MAX_COST_USD = 9999.999999  # NUMERIC(10,6)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -36,7 +49,7 @@ CREATE TABLE IF NOT EXISTS runs (
   graph_id       TEXT NOT NULL,
   graph_sha256   TEXT NOT NULL CHECK (length(graph_sha256) = 64),
   inputs         TEXT NOT NULL,
-  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED')),
+  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN')),
   final_node     TEXT,
   receipt        TEXT,
   receipt_sha256 TEXT,
@@ -63,7 +76,8 @@ CREATE INDEX IF NOT EXISTS steps_run_index ON steps (run_id, step_index);
 CREATE TABLE IF NOT EXISTS events (
   event_id   INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id     TEXT NOT NULL REFERENCES runs (run_id),
-  kind       TEXT NOT NULL CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished')),
+  kind       TEXT NOT NULL CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished',
+                                         'collision_override')),
   node_id    TEXT,
   step_index INTEGER,
   body       TEXT NOT NULL,
@@ -102,6 +116,24 @@ CREATE TRIGGER IF NOT EXISTS runs_identity_fixed BEFORE UPDATE ON runs
   BEGIN SELECT RAISE(ABORT, 'a run''s identity never changes, and a delivered or aborted run is final'); END;
 """
 
+# Columns added after a table's first release, in order: sql/loop_schema.sql adds the same ones with ADD COLUMN IF NOT
+# EXISTS, so a new store and an upgraded one have the same columns in the same order (spec 0028).
+ADDED_COLUMNS = (
+    ("runs", "changed_files_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("runs", "harness", "TEXT"),
+    ("runs", "session_id", "TEXT"),
+    ("runs", "base_sha", "TEXT"),
+    ("runs", "head_sha", "TEXT"),
+    ("runs", "cost_usd", "NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0)"),
+    ("steps", "cost_usd", "NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0)"),
+    ("steps", "by_model_json", "TEXT"),
+)
+CHANGED_FILES_FIXED = """
+CREATE TRIGGER IF NOT EXISTS runs_changed_files_fixed BEFORE UPDATE OF changed_files_json ON runs
+  WHEN NEW.changed_files_json IS NOT OLD.changed_files_json
+  BEGIN SELECT RAISE(ABORT, 'a run''s changed files never change'); END;
+"""
+
 
 def canonical_json(value: Any) -> str:
     """The one JSON text of a value: sorted keys, no spaces, UTF-8 kept. Hashes are taken over this."""
@@ -131,6 +163,20 @@ def _summary(row: Any) -> dict:
     return out
 
 
+def check_cost(cost_usd: Any) -> float | None:
+    """None (not reported) or a finite amount from 0 to MAX_COST_USD; 0 is a reported zero, never a stand-in."""
+    if cost_usd is None:
+        return None
+    if isinstance(cost_usd, bool) or not isinstance(cost_usd, (int, float)) or not 0 <= cost_usd <= MAX_COST_USD:
+        raise CheckpointError(f"cost_usd is None or a number from 0 to {MAX_COST_USD}")
+    return float(cost_usd)
+
+
+def cost_or_none(value: Any) -> float | None:
+    """A stored cost (SQLite's number, PostgreSQL's Decimal) as a float; NULL stays None."""
+    return None if value is None else float(value)
+
+
 def check_list(limit: Any, status: Any) -> None:
     if type(limit) is not int or not 1 <= limit <= LIST_MAX:
         raise CheckpointError(f"limit is an integer from 1 to {LIST_MAX}")
@@ -156,6 +202,7 @@ class RunRecord:
     final_node: str | None
     receipt: dict | None
     receipt_sha256: str | None
+    changed_files: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -173,6 +220,8 @@ class StepRecord:
     tokens_in: int
     tokens_out: int
     next_node: str | None
+    cost_usd: float | None = None
+    by_model: dict | None = None
 
     @property
     def settled(self) -> bool:
@@ -202,6 +251,10 @@ class CheckpointStore:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(SCHEMA)
+        for table, column, definition in ADDED_COLUMNS:
+            if column not in {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        self._db.executescript(CHANGED_FILES_FIXED)
 
     def close(self) -> None:
         self._db.close()
@@ -223,22 +276,17 @@ class CheckpointStore:
 
     # --- runs --------------------------------------------------------------------------------------------------------
 
-    def create_run(self, run_id: str, graph_id: str, graph_sha256: str, inputs: dict) -> RunRecord:
-        if not isinstance(run_id, str) or not RUN_ID.match(run_id):
-            raise CheckpointError(
-                "a run id is 1 to 128 letters, digits, '.', '_' or '-', starting with a letter or digit"
-            )
-        if not SHA256.match(graph_sha256 or ""):
-            raise CheckpointError("graph_sha256 must be 64 lower-case hex characters")
-        if not isinstance(inputs, dict):
-            raise CheckpointError("inputs must be a JSON object")
+    def create_run(
+        self, run_id: str, graph_id: str, graph_sha256: str, inputs: dict, changed_files: tuple[str, ...] = ()
+    ) -> RunRecord:
+        _check_new_run(run_id, graph_sha256, inputs, changed_files)
         now = self._clock()
         try:
             with self._tx():
                 self._db.execute(
-                    "INSERT INTO runs (run_id, graph_id, graph_sha256, inputs, status, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, 'RUNNING', ?, ?)",
-                    (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now),
+                    "INSERT INTO runs (run_id, graph_id, graph_sha256, inputs, status, created_at, updated_at,"
+                    " changed_files_json) VALUES (?, ?, ?, ?, 'RUNNING', ?, ?, ?)",
+                    (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files)),
                 )
                 self._event(run_id, "created", {"graph_id": graph_id, "graph_sha256": graph_sha256})
         except sqlite3.IntegrityError as exc:
@@ -258,7 +306,18 @@ class CheckpointStore:
             final_node=row["final_node"],
             receipt=json.loads(row["receipt"]) if row["receipt"] else None,
             receipt_sha256=row["receipt_sha256"],
+            changed_files=tuple(json.loads(row["changed_files_json"])),
         )
+
+    def open_runs(self) -> list[dict]:
+        """Every run that is still open (OPEN_STATUSES), as {run_id, status, changed_files}: what the dispatcher's
+        collision check and slot count read (spec 0028)."""
+        marks = ", ".join("?" * len(OPEN_STATUSES))
+        rows = self._db.execute(
+            f"SELECT run_id, status, changed_files_json FROM runs WHERE status IN ({marks}) ORDER BY run_id",
+            OPEN_STATUSES,
+        ).fetchall()
+        return [_open_run(r) for r in rows]
 
     def run_summary(self, run_id: str) -> dict | None:
         """The run's status and times (`SUMMARY_COLUMNS`, times as UTC ISO 8601), or None (spec 0021)."""
@@ -320,19 +379,17 @@ class CheckpointStore:
         *,
         reviewed_diff_sha256: str | None = None,
         next_node: str | None = None,
+        cost_usd: float | None = None,
+        by_model: dict | None = None,
     ) -> int:
-        """Append one step row and return its sequence number. Nothing is ever updated."""
-        if status not in STEP_STATUSES:
-            raise CheckpointError(f"step status must be one of {', '.join(STEP_STATUSES)}")
-        if verdict is not None and verdict not in STEP_VERDICTS:
-            raise CheckpointError(f"verdict must be one of {', '.join(STEP_VERDICTS)}")
-        for name, value in (("receipt_sha256", receipt_sha256), ("reviewed_diff_sha256", reviewed_diff_sha256)):
-            if value is not None and not SHA256.match(value):
-                raise CheckpointError(f"{name} must be 64 lower-case hex characters")
+        """Append one step row and return its sequence number. Nothing is ever updated. `cost_usd` and `by_model`
+        are what the harness reported, or None when it reported nothing (never 0 in its place)."""
+        cost_usd = _check_step(status, verdict, receipt_sha256, reviewed_diff_sha256, cost_usd, by_model)
         self._require_run(run_id)
         cursor = self._db.execute(
             "INSERT INTO steps (run_id, step_index, node_id, round_num, status, verdict, output, reviewed_diff_sha256,"
-            " receipt_sha256, tokens_in, tokens_out, next_node, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " receipt_sha256, tokens_in, tokens_out, next_node, created_at, cost_usd, by_model_json)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id,
                 step_index,
@@ -347,6 +404,8 @@ class CheckpointStore:
                 int(tokens_out),
                 next_node,
                 self._clock(),
+                cost_usd,
+                None if by_model is None else canonical_json(by_model),
             ),
         )
         return int(cursor.lastrowid)
@@ -369,6 +428,8 @@ class CheckpointStore:
                 tokens_in=r["tokens_in"],
                 tokens_out=r["tokens_out"],
                 next_node=r["next_node"],
+                cost_usd=cost_or_none(r["cost_usd"]),
+                by_model=None if r["by_model_json"] is None else json.loads(r["by_model_json"]),
             )
             for r in rows
         ]
@@ -488,6 +549,36 @@ class CheckpointStore:
 
     def _tx(self) -> _Transaction:
         return _Transaction(self._db)
+
+
+def _check_new_run(run_id: Any, graph_sha256: Any, inputs: Any, changed_files: Any) -> None:
+    if not isinstance(run_id, str) or not RUN_ID.match(run_id):
+        raise CheckpointError("a run id is 1 to 128 letters, digits, '.', '_' or '-', starting with a letter or digit")
+    if not SHA256.match(graph_sha256 or ""):
+        raise CheckpointError("graph_sha256 must be 64 lower-case hex characters")
+    if not isinstance(inputs, dict):
+        raise CheckpointError("inputs must be a JSON object")
+    if not isinstance(changed_files, tuple) or not all(isinstance(p, str) for p in changed_files):
+        raise CheckpointError("changed_files is a tuple of paths")
+
+
+def _check_step(
+    status: Any, verdict: Any, receipt_sha256: Any, reviewed_diff_sha256: Any, cost_usd: Any, by_model: Any
+) -> float | None:
+    if status not in STEP_STATUSES:
+        raise CheckpointError(f"step status must be one of {', '.join(STEP_STATUSES)}")
+    if verdict is not None and verdict not in STEP_VERDICTS:
+        raise CheckpointError(f"verdict must be one of {', '.join(STEP_VERDICTS)}")
+    for name, value in (("receipt_sha256", receipt_sha256), ("reviewed_diff_sha256", reviewed_diff_sha256)):
+        if value is not None and not SHA256.match(value):
+            raise CheckpointError(f"{name} must be 64 lower-case hex characters")
+    if by_model is not None and not isinstance(by_model, dict):
+        raise CheckpointError("by_model is None or a JSON object")
+    return check_cost(cost_usd)
+
+
+def _open_run(row: Any) -> dict:
+    return {"run_id": row["run_id"], "status": row["status"], "changed_files": json.loads(row["changed_files_json"])}
 
 
 class _Transaction:

@@ -4,7 +4,7 @@ kind: runbook
 title: Run and test loop-engine
 status: draft
 created: 2026-12-02
-updated: 2026-12-03
+updated: 2026-12-04
 mode: manual
 trigger: before opening a pull request that touches services/loop-engine, when CI's loop-engine or e2e job fails, or when a dependency needs a new version
 runner: anyone with a checkout, the owner or an agent lane
@@ -12,7 +12,7 @@ outcome: loop-engine's lock is checked, its tests pass (also on a hash-checked i
 needs: uv 0.10.10 (CI's version), Python 3.11 or later, git, and PostgreSQL 16's psql with either its initdb and pg_ctl or a throwaway server's DSN
 private-values: []
 files: [services/loop-engine/pyproject.toml, services/loop-engine/src/loop_engine/api.py, services/loop-engine/src/loop_engine/dispatch.py, services/loop-engine/src/loop_engine/cli_builder.py, services/loop-engine/src/loop_engine/facts_emit.py, services/loop-engine/uv.lock, services/loop-engine/requirements.txt, services/loop-engine/tests/, services/loop-engine/graphs/, services/loop-engine/sql/loop_schema.sql, scripts/e2e_loop_mcp_facts.py, .github/workflows/ci.yml, docs/standards/components.md]
-last-tested: "2026-12-03, builder lane, step 5 (spec 0027) on a macOS checkout with PostgreSQL 16.16 (the initdb cluster way), 8 checks passed; steps 1 to 4 earlier that day with uv 0.10.10, 504 tests, none skipped (spec 0023); the lock refresh (steps 6 to 8) last ran to add the pg extra"
+last-tested: "2026-12-04, builder lane, steps 2 and 5 (spec 0028) on a macOS checkout with uv 0.10.10 and a throwaway PostgreSQL 16.16 server in TEST_PG_DSN and E2E_PG_DSN: 640 tests, none skipped, and 8 checks passed; earlier, on 2026-12-03, step 5 (spec 0027) the initdb cluster way and steps 1 to 4 (spec 0023); the lock refresh (steps 6 to 8) last ran to add the pg extra"
 superseded-by:
 ---
 
@@ -50,7 +50,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 2. Run the tests: `LOOP_ENGINE_REQUIRE_PG=1 uv run pytest -rs`.
    why: uv makes a virtual environment from the lock, with the `dev` group's pytest, jsonschema and psycopg, and runs `tests/`: the validator, the runner on scripted executors, the OmniRoute adapter against a loopback mock server, the checkpoint schema, the PostgreSQL store and its run lock on PostgreSQL 16, the CLI builder in real git worktrees, `loop-engine run` with the builder paused, killed and resumed in a new process, `migrate` run twice and `emit-facts` loaded into a copy of `facts-db`'s tables, and the API served on loopback with `POST /runs`.
    ※ uses the lock checked in step 1, and the PostgreSQL server from "Prerequisites".
-   expect: every test passes, none skipped (504 on 2026-12-03); `ls -d /tmp/le-pg-* /tmp/le-pg16-*` then finds nothing.
+   expect: every test passes, none skipped (640 on 2026-12-04); `ls -d /tmp/le-pg-* /tmp/le-pg16-*` then finds nothing.
 
 3. Run the tests on a hash-checked install.
    ```
@@ -86,7 +86,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    )
    ```
    why: the graphs in `graphs/` are the ones the runner starts from; each must stay valid and reach its `deliver` with every judge passing. The second dry run of `pr-review-loop` routes to `full_panel`, the first to `base_panel`; the second of `high-risk-security-audit-loop` stops at its `signoff` ask (`PAUSED_ASK`, exit 3), since a person signs off every high-risk change ([spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md)). A bare venv, with no package at all, shows that validating and dry-running need no driver.
-   expect: five `valid` lines, then for each dry run a `DELIVERED` line and its steps (a `PAUSED_ASK at signoff` line for the audit's high-risk run), then `graphs ok`.
+   expect: six `valid` lines, then for each dry run a `DELIVERED` line and its steps (a `PAUSED_ASK at signoff` line for the audit's high-risk run), then `graphs ok`.
 
 5. Run the cross-service proof: hub-mcp, `serve`, PostgreSQL 16 and the fact graph together ([spec 0027](../specs/0027-cross-service-loop-mcp-facts-e2e-proof.md)).
    ```

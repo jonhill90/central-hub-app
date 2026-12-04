@@ -20,13 +20,14 @@ def test_starter_graphs_are_valid(path):
     assert validate_file(path) == []
 
 
-def test_there_are_five_starter_graphs():
+def test_there_are_six_starter_graphs():
     assert [p.stem for p in GRAPHS] == [
         "bugfix-reproduce-loop",
         "deep-research-verify-loop",
         "high-risk-security-audit-loop",
         "pr-review-loop",
         "scheduled-eval-loop",
+        "supervised-lane-loop",
     ]
 
 

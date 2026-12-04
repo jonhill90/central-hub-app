@@ -84,6 +84,7 @@ button:hover { background: var(--surface); }
 .run-PAUSED_ASK { background: var(--warn-bg); color: var(--warn); }
 .run-ABORTED { background: var(--raised); color: var(--muted); }
 .run-FAILED { background: var(--warn-bg); color: var(--warn); font-weight: 700; border-color: var(--warn); }
+.run-UNKNOWN { background: var(--warn-bg); color: var(--warn); border-style: dashed; border-color: var(--warn); }
 .facts-filter { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin: 0 0 16px; }
 .facts-filter label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); }
 /* Loop control on /runs and /runs/[runId] (spec 0025), shown to admins only: the filter form's layout, .btn.primary

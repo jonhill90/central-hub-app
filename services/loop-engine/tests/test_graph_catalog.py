@@ -127,7 +127,7 @@ def test_audit_findings_are_remediated_within_bounds_then_abort():
 
 @pytest.fixture
 def folder(tmp_path):
-    """The five starter graphs, plus what the catalog must survive: bad JSON, a graph with a secret, an oversized file,
+    """The six starter graphs, plus what the catalog must survive: bad JSON, a graph with a secret, an oversized file,
     a non-graph name, a subfolder, a link that leads out, and a link that stays in."""
     root = tmp_path / "graphs"
     root.mkdir()
@@ -208,15 +208,16 @@ def test_get_graphs_is_behind_the_bearer_token_and_read_only(served, folder):
     assert call(port, "POST", "/graphs") == (405, {"error": "method not allowed"})
     assert call(port, "DELETE", "/graphs")[0] == 405
     assert call(port, "GET", "/graphs?all=1") == (400, {"error": "GET /graphs takes no query"})
-    assert call(port, "GET", "/graphs/pr-review-loop.json") == (404, {"error": "not found"})
+    assert call(port, "GET", "/graphs/pr-review-loop.json")[0] == 200  # spec 0028: one graph's topology
+    assert call(port, "GET", "/graphs/pr-review-loop.json/x") == (404, {"error": "not found"})
     status, body = call(port, "GET", "/graphs")
     assert status == 200 and body["graphs_dir_configured"] is True
     assert {g["name"] for g in body["graphs"] if g["valid"]} >= {p.name for p in GRAPHS}
     assert str(folder) not in json.dumps(body) and LEAK[:12] not in json.dumps(body)
 
 
-def test_the_serve_command_lists_the_five_starter_graphs(tmp_path):
-    """`loop-engine serve --graphs-dir graphs` as a process: GET /graphs answers all five starter graphs, valid."""
+def test_the_serve_command_lists_the_six_starter_graphs(tmp_path):
+    """`loop-engine serve --graphs-dir graphs` as a process: GET /graphs answers all six starter graphs, valid."""
     CheckpointStore(str(tmp_path / "runs.sqlite")).close()
     proc = subprocess.Popen(
         [sys.executable, "-B", "-m", "loop_engine", "serve", "--db", str(tmp_path / "runs.sqlite"), "--port", "0",
@@ -237,6 +238,6 @@ def test_the_serve_command_lists_the_five_starter_graphs(tmp_path):
         proc.communicate(timeout=10)
     assert status == 200 and body["graphs_dir_configured"] is True
     assert [g["name"] for g in body["graphs"]] == [p.name for p in GRAPHS]
-    assert len(GRAPHS) == 5 and all(g["valid"] for g in body["graphs"])
+    assert len(GRAPHS) == 6 and all(g["valid"] for g in body["graphs"])
     assert {g["id"] for g in body["graphs"]} >= {f"{RESEARCH}/v1", f"{AUDIT}/v1"}
     assert str(SERVICE) not in json.dumps(body)

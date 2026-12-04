@@ -20,7 +20,18 @@ started is not used for it.
 `catalog()` is what `GET /graphs` answers (spec 0026): each plain `*.json` file in the folder (no link that leads
 out of it, no subfolder), validated, as its file name, graph id, description, node count and largest `max_rounds`.
 A file that is not a valid graph is listed with `valid: false` and its diagnostic codes only, never their text, its
-content or a path.
+content or a path. `topology(name)` is what `GET /graphs/<name>` answers (spec 0028): one valid graph's nodes, panels
+and edges, each with only its routing fields (never a connection, a path or the file's text).
+
+Guards before a run starts (spec 0028), all under the dispatcher's lock and before a slot is taken, so two requests
+at once see each other:
+
+- Collision: a run that names `changed_files` is refused `409` (`changed_files_conflict`) when a path is also named
+  by an open run (RUNNING, PAUSED_ASK or UNKNOWN in the store, or starting on this server), unless it gives
+  `force_reason` (1 to MAX_REASON characters once trimmed); then it starts and a `collision_override` event records
+  the reason and the conflicts.
+- Pressure: with a `pressure` gate (`pressure.py`), a refusal is `503` (`pressure_gate_refused`) with its reasons.
+- Slots: a run in the store that is UNKNOWN holds a slot as one running here does; `429` when none is free.
 """
 
 from __future__ import annotations
@@ -30,10 +41,19 @@ import re
 import sys
 import threading
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from .checkpoint import FINAL_STATUSES, RUN_ID, CheckpointError, CheckpointStore, RunLockedError, RunRecord
+from .checkpoint import (
+    RUN_ID,
+    SLOT_STATUSES,
+    CheckpointError,
+    CheckpointStore,
+    RunLockedError,
+    RunRecord,
+)
+from .pressure import PressureLimits, PressureProbes, check as check_pressure
 from .providers import ArtifactSource, StaticArtifact, StubExecutor
 from .runner import Executors, graph_sha256, preflight, run_graph
 from .validator import ValidationError, load_file, validate_graph
@@ -48,7 +68,8 @@ MAX_GRAPH_BYTES = 1024 * 1024
 MAX_CHANGED = 200
 MAX_PATH = 256
 CHANGED_PATH = re.compile(r"[\x20-\x5b\x5d-\x7e]{1,%d}" % MAX_PATH)  # printable ASCII but the backslash
-START_KEYS = frozenset({"graph", "run_id", "inputs", "dry_run", "changed_files"})
+START_KEYS = frozenset({"graph", "run_id", "inputs", "dry_run", "changed_files", "force_reason"})
+MAX_REASON = 500
 HANDOFF_TIMEOUT = 30.0
 
 Bindings = Callable[[], "tuple[Executors, ArtifactSource]"]
@@ -76,6 +97,8 @@ class Dispatcher:
         *,
         live: Bindings | None = None,
         quiet: bool = False,
+        pressure: PressureProbes | None = None,
+        pressure_limits: PressureLimits = PressureLimits(),
     ) -> None:
         root = Path(graphs_dir)
         if not root.is_dir():
@@ -87,9 +110,12 @@ class Dispatcher:
         self.max_concurrent = max_concurrent
         self.live = live
         self.quiet = quiet
+        self.pressure = pressure
+        self.pressure_limits = pressure_limits
         self._slots = threading.BoundedSemaphore(max_concurrent)
         self._lock = threading.Lock()
         self._active: set[str] = set()
+        self._claims: dict[str, tuple[str, ...]] = {}  # changed files of runs starting here, until their row exists
         self._threads: list[threading.Thread] = []
 
     # --- the graph ---------------------------------------------------------------------------------------------------
@@ -137,6 +163,26 @@ class Dispatcher:
         """GET /graphs: the first MAX_LISTED graph files, each validated and summed up; never a path or file text."""
         return [_entry(path) for path in self.graph_files()[:MAX_LISTED]]
 
+    def topology(self, name: Any) -> dict:
+        """GET /graphs/<name>: the graph's entry, nodes, panels and edges, for drawing it; an invalid graph is its
+        catalog entry (codes only). 400 for a name that is not a plain file name, 404 for no such file."""
+        path = self.graph_path(name)
+        entry = _entry(path)
+        if not entry["valid"]:
+            return entry
+        data, _ = load_file(str(path))
+        return {
+            **entry,
+            "format": data["format"],
+            "entry": data["entry"],
+            "nodes": [_pick(n, NODE_FIELDS) for n in data["nodes"]],
+            "panels": [_pick(p, PANEL_FIELDS) for p in data.get("panels", [])],
+            "edges": [
+                {"from": e["from"], "to": e["to"], "on": e.get("on"), **_pick(e, ("max_rounds", "on_exhausted"))}
+                for e in data["edges"]
+            ],
+        }
+
     def _bindings(
         self, data: dict, dry_run: Any, changed_files: tuple[str, ...] = ()
     ) -> tuple[Executors, ArtifactSource]:
@@ -166,23 +212,38 @@ class Dispatcher:
             raise DispatchRefused(400, "a run id is 1 to 128 letters, digits, '.', '_' or '-'")
         inputs = _inputs(body.get("inputs", {}))
         changed_files = changed_paths(body.get("changed_files", []))
+        force_reason = _force_reason(body.get("force_reason"))
         if changed_files and body.get("dry_run", True) is False:
             raise DispatchRefused(422, "changed_files is for a dry run; a live run reads its own change")
         data = self.load(body["graph"])
         executors, artifacts = self._bindings(data, body.get("dry_run", True), changed_files)
         run_id = run_id or f"run-{uuid.uuid4().hex[:16]}"
+        overridden: list[dict] = []
 
         def create(store: CheckpointStore) -> None:
             if store.get_run(run_id) is not None:
                 raise DispatchRefused(409, "the run already exists")
             try:
-                store.create_run(run_id, data["graph"], graph_sha256(data), inputs)
+                store.create_run(run_id, data["graph"], graph_sha256(data), inputs, changed_files)
             except CheckpointError:
                 if store.get_run(run_id) is not None:
                     raise DispatchRefused(409, "the run already exists") from None
                 raise
+            if overridden:  # under the run's lock, before the run takes a step
+                store.record_event(run_id, "collision_override", {"reason": force_reason, "conflicts": overridden})
 
-        self._launch(run_id, data, executors, artifacts, create, adopt=True)
+        def guard(open_runs: list[dict]) -> None:
+            conflicts = _conflicts(run_id, changed_files, open_runs, self._claims)
+            if conflicts and force_reason is None:
+                raise DispatchRefused(
+                    409,
+                    "a changed file is also changed by an open run; nothing was started "
+                    "(give force_reason to start it anyway)",
+                    {"reason": "changed_files_conflict", "conflicts": conflicts},
+                )
+            overridden[:] = conflicts
+
+        self._launch(run_id, data, executors, artifacts, create, adopt=True, guard=guard, claim=changed_files)
         return {"run_id": run_id, "graph_id": data["graph"], "status": "RUNNING"}
 
     def resume(self, run_id: str, body: dict) -> dict:
@@ -208,28 +269,40 @@ class Dispatcher:
         artifacts: ArtifactSource,
         prepare: Callable[[CheckpointStore], object],
         adopt: bool,
+        guard: Callable[[list[dict]], None] | None = None,
+        claim: tuple[str, ...] = (),
     ) -> None:
-        """Take a slot and the run id on this server, then start the thread and wait for its handoff: the thread
-        takes the run's lock and runs `prepare` (create the row, or check again that it resumes) while holding it,
-        and keeps the lock until the run stops. So the answer is 202 only once this server holds the run, and a
-        refusal found under the lock comes back here."""
-        if not self._slots.acquire(blocking=False):
-            raise DispatchRefused(
-                429, f"the server's limit of {self.max_concurrent} runs at once is reached; try again later"
-            )
+        """Under the lock: read the open runs, run the collision `guard` and the pressure gate, count UNKNOWN runs
+        against the limit, then take a slot and the run id on this server. Then start the thread and wait for its
+        handoff: the thread takes the run's lock and runs `prepare` (create the row, or check again that it resumes)
+        while holding it, and keeps the lock until the run stops. So the answer is 202 only once this server holds
+        the run, and a refusal found under the lock comes back here."""
         with self._lock:
+            with contextlib.closing(self.store_factory()) as store:
+                open_runs = store.open_runs()
             if run_id in self._active:
-                self._slots.release()
                 raise DispatchRefused(409, "the run is going on this server")
+            if guard is not None:
+                guard(open_runs)
+            holding = {r["run_id"] for r in open_runs if r["status"] in SLOT_STATUSES} | self._active
+            if self.pressure is not None:
+                self._check_pressure(len(holding - {run_id}))
+            unknown = sum(1 for r in open_runs if r["status"] == "UNKNOWN" and r["run_id"] not in self._active)
+            if unknown + len(self._active) >= self.max_concurrent or not self._slots.acquire(blocking=False):
+                raise DispatchRefused(
+                    429, f"the server's limit of {self.max_concurrent} runs at once is reached; try again later"
+                )
             self._active.add(run_id)
-        handoff = _Handoff()
-        thread = threading.Thread(
-            target=self._work,
-            args=(run_id, data, executors, artifacts, prepare, adopt, handoff),
-            name=f"loop-engine-run-{run_id}",
-            daemon=True,
-        )
-        try:
+            if claim:
+                self._claims[run_id] = claim
+        try:  # from here on the slot, the run id and its claim are held: any failure lets them go
+            handoff = _Handoff()
+            thread = threading.Thread(
+                target=self._work,
+                args=(run_id, data, executors, artifacts, prepare, adopt, handoff),
+                name=f"loop-engine-run-{run_id}",
+                daemon=True,
+            )
             thread.start()
         except BaseException:
             self._release(run_id)
@@ -273,9 +346,23 @@ class Dispatcher:
         finally:
             self._release(run_id)
 
+    def _check_pressure(self, in_flight: int) -> None:
+        probes = self.pressure
+        if probes.in_flight_runs is None:  # type: ignore[union-attr]
+            probes = replace(probes, in_flight_runs=lambda: in_flight)  # type: ignore[arg-type]
+        verdict = check_pressure(probes, self.pressure_limits)  # type: ignore[arg-type]
+        if not verdict.ok:
+            self._log("pressure gate refused a run: " + "; ".join(verdict.reasons))
+            raise DispatchRefused(
+                503,
+                "pressure gate refused dispatch",
+                {"reason": "pressure_gate_refused", "reasons": list(verdict.reasons)},
+            )
+
     def _release(self, run_id: str) -> None:
         with self._lock:
             self._active.discard(run_id)
+            self._claims.pop(run_id, None)
         self._slots.release()
 
     def _mark_failed(self, run_id: str) -> None:
@@ -365,11 +452,51 @@ def _entry(path: Path) -> dict:
     }
 
 
+NODE_FIELDS = (
+    "id", "kind", "description", "check", "criteria", "question", "deadline_days", "action", "reason", "condition"
+)
+PANEL_FIELDS = ("id", "description", "judges", "join", "quorum")
+
+
+def _pick(item: dict, keys: tuple[str, ...]) -> dict:
+    """The named fields of a node, panel or edge, and a worker's or judge's model alias (never its connection)."""
+    out = {k: item[k] for k in keys if k in item}
+    if isinstance(item.get("runner"), dict) and "model" in item["runner"]:
+        out["model"] = item["runner"]["model"]
+    return out
+
+
+def _conflicts(
+    run_id: str, changed: tuple[str, ...], open_runs: list[dict], claims: dict[str, tuple[str, ...]]
+) -> list[dict]:
+    """Each open run (in the store, or starting here) other than `run_id` that names one of `changed`'s paths."""
+    if not changed:
+        return []
+    wanted = set(changed)
+    named = {r["run_id"]: r["changed_files"] for r in open_runs}
+    for other, files in claims.items():
+        named.setdefault(other, list(files))
+    return [
+        {"run_id": other, "files": sorted(wanted & set(files))}
+        for other, files in sorted(named.items())
+        if other != run_id and wanted & set(files)
+    ]
+
+
+def _force_reason(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= MAX_REASON or "\x00" in value:
+        raise DispatchRefused(422, f"force_reason is 1 to {MAX_REASON} characters once trimmed, with no NUL")
+    return value.strip()
+
+
 def _resumable(store: CheckpointStore, run_id: str) -> RunRecord:
     run = store.get_run(run_id)
     if run is None:
         raise DispatchRefused(404, "no such run")
-    if run.status in FINAL_STATUSES or run.status == "RUNNING":
+    if run.status not in ("PAUSED_ASK", "FAILED"):
+        # UNKNOWN too: its process may still be running; it is reclaimed (reclaim.py) to FAILED first.
         raise DispatchRefused(409, f"the run is {run.status}; only a PAUSED_ASK or FAILED run resumes")
     if run.status == "PAUSED_ASK" and store.pending_ask(run_id) is not None:
         raise DispatchRefused(409, "the run's question has no answer yet; answer it first")

@@ -109,7 +109,7 @@ def loop_runs(status: str | None = None, limit: int = 20) -> dict:
     """loop-engine's newest runs, last changed first: run_id, graph_id, status, final_node, receipt_sha256 and times.
 
     Read-only, from schema loop in HUB_MCP_GRAPH_DSN (PostgreSQL) or the checkpoint file in HUB_MCP_LOOP_DB
-    (SQLite). status: RUNNING | PAUSED_ASK | DELIVERED | ABORTED | FAILED. limit 1..50. Returns available false with
+    (SQLite). status: RUNNING | PAUSED_ASK | DELIVERED | ABORTED | FAILED | UNKNOWN. limit 1..50. Returns available false with
     a reason (for example loop_schema_unavailable) when there is no loop store to read; the call itself does not fail.
     """
     return loops.runs(status, limit)

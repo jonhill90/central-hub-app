@@ -11,7 +11,7 @@
     python -m loop_engine migrate [--pg-dsn-env [VAR]]
     python -m loop_engine emit-facts RUN_ID (--db FILE | --pg-dsn-env [VAR])
     python -m loop_engine serve (--db FILE | --pg-dsn-env [VAR]) [--host HOST] [--port PORT] [--bearer-token-env VAR]
-                                [--graphs-dir DIR [--max-concurrent-runs N]]
+                                [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate]]
 
 `validate` exits 0 when every file is a valid graph, 1 when any is not (each problem printed with its code and
 location), and 2 for a usage error. `run` validates first and runs nothing when the graph is invalid (exit 1); then it
@@ -31,7 +31,9 @@ Spec 0023: `run --branch NAME --builder-cmd ...` binds the CLI builder (spec 002
 source in a worktree of `--repo` on a new branch from `--base-ref` (default HEAD); with `--worktree-root` a paused or
 failed run keeps its worktree and branch, and `--resume` in another process re-attaches to them, then commits the
 reviewed change once the run is DELIVERED. `serve --graphs-dir DIR` also takes `POST /runs` and
-`POST /runs/<id>/resume`, dry runs of the graphs in DIR on at most `--max-concurrent-runs` threads.
+`POST /runs/<id>/resume`, dry runs of the graphs in DIR on at most `--max-concurrent-runs` threads; with
+`--pressure-gate` (or LOOP_ENGINE_PRESSURE_GATE=1) a run starts only while Linux's /proc says the host has room
+(spec 0028), and never when it cannot be read.
 """
 
 from __future__ import annotations
@@ -62,6 +64,7 @@ from .validator import load_file, summary, validate_graph
 EXIT_FOR_STATUS = {"DELIVERED": 0, "ABORTED": 1, "FAILED": 1, "PAUSED_ASK": 3}
 INPUT = re.compile(r"^([a-z][a-z0-9_]{0,63})=(.*)$", re.DOTALL)
 ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
+PRESSURE_GATE_ENV = "LOOP_ENGINE_PRESSURE_GATE"
 PG_DSN_ENV = "LOOP_ENGINE_PG_DSN"
 EXIT_LOCKED = 4
 # A builder command's program is one path or name: whitespace or a shell character there means a shell line.
@@ -267,10 +270,14 @@ def _emit_facts(args: argparse.Namespace) -> int:
 def _serve(args: argparse.Namespace) -> int:
     from .api import StartupError, check_bind, make_server
     from .dispatch import MAX_CONCURRENT, Dispatcher
+    from .pressure import linux_probes
 
     try:
         if args.max_concurrent_runs is not None and not args.graphs_dir:
             raise _Usage("--max-concurrent-runs goes with --graphs-dir")
+        gate = args.pressure_gate or os.environ.get(PRESSURE_GATE_ENV, "") == "1"
+        if gate and not args.graphs_dir:
+            raise _Usage(f"--pressure-gate ({PRESSURE_GATE_ENV}=1) goes with --graphs-dir")
         limit = 2 if args.max_concurrent_runs is None else args.max_concurrent_runs
         if not 1 <= limit <= MAX_CONCURRENT:
             raise _Usage(f"--max-concurrent-runs is an integer from 1 to {MAX_CONCURRENT}")
@@ -287,7 +294,7 @@ def _serve(args: argparse.Namespace) -> int:
         dispatcher = None
         if args.graphs_dir:
             try:
-                dispatcher = Dispatcher(factory, args.graphs_dir, limit)
+                dispatcher = Dispatcher(factory, args.graphs_dir, limit, pressure=linux_probes() if gate else None)
             except ValueError as exc:
                 raise _Usage(str(exc)) from None
         server = make_server(factory, args.host, args.port, token, dispatcher=dispatcher)
@@ -301,6 +308,8 @@ def _serve(args: argparse.Namespace) -> int:
     auth = "bearer token required" if token else "no token: loopback only"
     if dispatcher is not None:
         auth += f"; POST /runs on, dry runs, at most {dispatcher.max_concurrent} at once"
+        if dispatcher.pressure is not None:
+            auth += ", pressure gate on"
     print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
     try:
         server.serve_forever()
@@ -540,6 +549,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     serve.add_argument(
         "--max-concurrent-runs", type=int, metavar="N", help="with --graphs-dir: runs at once (default 2)"
+    )
+    serve.add_argument(
+        "--pressure-gate",
+        action="store_true",
+        help=f"with --graphs-dir: refuse a run (503) while /proc shows load, low memory or swapping, or cannot be "
+        f"read; also {PRESSURE_GATE_ENV}=1",
     )
     args = parser.parse_args(argv)
     # A graph file may hold any text, even a lone surrogate, and a diagnostic may name it: print it escaped, never fail.

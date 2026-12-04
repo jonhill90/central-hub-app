@@ -25,9 +25,9 @@ SAMPLE_ARGS = {
     "loop_approve": {"run_id": "run-1", "answer": "YES"},
     "loop_resume": {"run_id": "run-1"},
 }
-# What loop-engine serve's GET /graphs answers over its five starter graphs (spec 0026), as hub-mcp sees it: JSON only.
+# What loop-engine serve's GET /graphs answers over its six starter graphs (specs 0026, 0028), as hub-mcp sees it.
 GRAPH_NAMES = ("bugfix-reproduce-loop.json", "deep-research-verify-loop.json", "high-risk-security-audit-loop.json",
-               "pr-review-loop.json", "scheduled-eval-loop.json")
+               "pr-review-loop.json", "scheduled-eval-loop.json", "supervised-lane-loop.json")
 CATALOG = {
     "graphs_dir_configured": True,
     "graphs": [{"name": n, "valid": True, "id": n.removesuffix(".json") + "/v1", "description": f"the {n} graph",
@@ -681,7 +681,7 @@ def test_loop_graphs_unconfigured_answers_not_configured_and_makes_no_call(no_ne
     assert no_network == []
 
 
-def test_loop_graphs_lists_all_five_graphs_with_one_get_over_loopback(engine):
+def test_loop_graphs_lists_all_six_graphs_with_one_get_over_loopback(engine):
     answer = loop_control.graphs()
     assert answer == {"available": True, "ok": True, "status": 200, "result": CATALOG}
     assert [g["name"] for g in answer["result"]["graphs"]] == list(GRAPH_NAMES)
@@ -697,7 +697,7 @@ def test_loop_graphs_admits_viewers_and_admins(engine, groups):
         answer = loop_control.graphs()
     finally:
         reset()
-    assert answer["ok"] is True and len(answer["result"]["graphs"]) == 5 and len(engine.requests) == 1
+    assert answer["ok"] is True and len(answer["result"]["graphs"]) == 6 and len(engine.requests) == 1
 
 
 def test_loop_graphs_refuses_a_missing_caller_under_an_http_app(engine, env):

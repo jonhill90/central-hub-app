@@ -198,6 +198,9 @@ def _pg_columns() -> dict[str, list[str]]:
     text = PG_SCHEMA.read_text(encoding="utf-8")
     for name, body in re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?loop\.(\w+) \((.*?)\n\);", text, re.DOTALL):
         tables[name] = [m.group(1) for m in re.finditer(r"^\s+([a-z_0-9]+)\s+[A-Z]", body, re.MULTILINE)]
+    # Spec 0028: columns added since a table's first release, appended in the file's order.
+    for name, body in re.findall(r"ALTER TABLE loop\.(\w+)\n((?:  ADD COLUMN IF NOT EXISTS .*\n)+)", text):
+        tables[name] += re.findall(r"ADD COLUMN IF NOT EXISTS (\w+)", body)
     return tables
 
 

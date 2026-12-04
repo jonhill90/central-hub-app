@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
@@ -32,21 +33,22 @@ from .checkpoint import (
     EVENT_KINDS,
     FINAL_STATUSES,
     MAX_STEER,
-    RUN_ID,
+    OPEN_STATUSES,
     RUN_STATUSES,
-    SHA256,
-    STEP_STATUSES,
-    STEP_VERDICTS,
     CheckpointError,
     CheckpointStore,
     RunLockedError,
     SUMMARY_COLUMNS,
     RunRecord,
     StepRecord,
+    _check_new_run,
+    _check_step,
+    _open_run,
     _summary,
     _utc_now,
     canonical_json,
     check_list,
+    cost_or_none,
 )
 
 DSN_ENV = "LOOP_ENGINE_PG_DSN"
@@ -57,10 +59,10 @@ UNREACHABLE = "the checkpoint database cannot be reached (connection, sign-in, T
 # sql/loop_schema.sql of this service's folder: loop-engine runs from its checkout (PYTHONPATH=src) or an install of it.
 SCHEMA_FILE = Path(__file__).resolve().parents[2] / "sql" / "loop_schema.sql"
 
-_RUN_COLUMNS = "run_id, graph_id, graph_sha256, inputs, status, final_node, receipt, receipt_sha256"
+_RUN_COLUMNS = "run_id, graph_id, graph_sha256, inputs, status, final_node, receipt, receipt_sha256, changed_files_json"
 _STEP_COLUMNS = (
     "seq, run_id, step_index, node_id, round_num, status, verdict, output, reviewed_diff_sha256, receipt_sha256,"
-    " tokens_in, tokens_out, next_node"
+    " tokens_in, tokens_out, next_node, cost_usd, by_model_json"
 )
 
 
@@ -173,22 +175,18 @@ class PgCheckpointStore(CheckpointStore):
 
     # --- runs --------------------------------------------------------------------------------------------------------
 
-    def create_run(self, run_id: str, graph_id: str, graph_sha256: str, inputs: dict) -> RunRecord:
-        if not isinstance(run_id, str) or not RUN_ID.match(run_id):
-            raise CheckpointError(
-                "a run id is 1 to 128 letters, digits, '.', '_' or '-', starting with a letter or digit"
-            )
-        if not SHA256.match(graph_sha256 or ""):
-            raise CheckpointError("graph_sha256 must be 64 lower-case hex characters")
-        if not isinstance(inputs, dict):
-            raise CheckpointError("inputs must be a JSON object")
+    def create_run(
+        self, run_id: str, graph_id: str, graph_sha256: str, inputs: dict, changed_files: tuple[str, ...] = ()
+    ) -> RunRecord:
+        _check_new_run(run_id, graph_sha256, inputs, changed_files)
         now = self._clock()
         try:
             with self._guard(), self._db.transaction():
                 self._db.execute(
-                    "INSERT INTO loop.runs (run_id, graph_id, graph_sha256, inputs, status, created_at, updated_at) "
-                    "VALUES (%s, %s, %s, %s::jsonb, 'RUNNING', %s::timestamptz, %s::timestamptz)",
-                    (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now),
+                    "INSERT INTO loop.runs (run_id, graph_id, graph_sha256, inputs, status, created_at, updated_at,"
+                    " changed_files_json) VALUES (%s, %s, %s, %s::jsonb, 'RUNNING', %s::timestamptz, %s::timestamptz,"
+                    " %s)",
+                    (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files)),
                 )
                 self._event(run_id, "created", {"graph_id": graph_id, "graph_sha256": graph_sha256})
         except _Duplicate:
@@ -200,7 +198,17 @@ class PgCheckpointStore(CheckpointStore):
             row = self._db.execute(f"SELECT {_RUN_COLUMNS} FROM loop.runs WHERE run_id = %s", (run_id,)).fetchone()
         if row is None:
             return None
-        return RunRecord(**row)
+        changed = row.pop("changed_files_json")
+        return RunRecord(**row, changed_files=tuple(json.loads(changed)))
+
+    def open_runs(self) -> list[dict]:
+        with self._guard():
+            rows = self._db.execute(
+                "SELECT run_id, status, changed_files_json FROM loop.runs WHERE status = ANY(%s::text[])"
+                " ORDER BY run_id COLLATE \"C\"",
+                (list(OPEN_STATUSES),),
+            ).fetchall()
+        return [_open_run(r) for r in rows]
 
     def run_summary(self, run_id: str) -> dict | None:
         with self._guard():
@@ -263,20 +271,17 @@ class PgCheckpointStore(CheckpointStore):
         *,
         reviewed_diff_sha256: str | None = None,
         next_node: str | None = None,
+        cost_usd: float | None = None,
+        by_model: dict | None = None,
     ) -> int:
-        if status not in STEP_STATUSES:
-            raise CheckpointError(f"step status must be one of {', '.join(STEP_STATUSES)}")
-        if verdict is not None and verdict not in STEP_VERDICTS:
-            raise CheckpointError(f"verdict must be one of {', '.join(STEP_VERDICTS)}")
-        for name, value in (("receipt_sha256", receipt_sha256), ("reviewed_diff_sha256", reviewed_diff_sha256)):
-            if value is not None and not SHA256.match(value):
-                raise CheckpointError(f"{name} must be 64 lower-case hex characters")
+        cost_usd = _check_step(status, verdict, receipt_sha256, reviewed_diff_sha256, cost_usd, by_model)
         self._require_run(run_id)
         with self._guard():
             row = self._db.execute(
                 "INSERT INTO loop.steps (run_id, step_index, node_id, round_num, status, verdict, output,"
-                " reviewed_diff_sha256, receipt_sha256, tokens_in, tokens_out, next_node, created_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s::timestamptz) RETURNING seq",
+                " reviewed_diff_sha256, receipt_sha256, tokens_in, tokens_out, next_node, created_at, cost_usd,"
+                " by_model_json) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s::timestamptz,"
+                " %s, %s) RETURNING seq",
                 (
                     run_id,
                     step_index,
@@ -291,6 +296,8 @@ class PgCheckpointStore(CheckpointStore):
                     int(tokens_out),
                     next_node,
                     self._clock(),
+                    cost_usd,
+                    None if by_model is None else canonical_json(by_model),
                 ),
             ).fetchone()
         return int(row["seq"])
@@ -300,7 +307,14 @@ class PgCheckpointStore(CheckpointStore):
             rows = self._db.execute(
                 f"SELECT {_STEP_COLUMNS} FROM loop.steps WHERE run_id = %s ORDER BY seq", (run_id,)
             ).fetchall()
-        return [StepRecord(**r) for r in rows]
+        return [
+            StepRecord(
+                **{k: v for k, v in r.items() if k not in ("cost_usd", "by_model_json")},
+                cost_usd=cost_or_none(r["cost_usd"]),
+                by_model=None if r["by_model_json"] is None else json.loads(r["by_model_json"]),
+            )
+            for r in rows
+        ]
 
     # --- events and steer --------------------------------------------------------------------------------------------
 

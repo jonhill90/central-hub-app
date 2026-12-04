@@ -27,7 +27,7 @@ import urllib.parse
 from hub_mcp import graph
 
 LOOP_DB_ENV = "HUB_MCP_LOOP_DB"
-RUN_STATUSES = ("RUNNING", "PAUSED_ASK", "DELIVERED", "ABORTED", "FAILED")
+RUN_STATUSES = ("RUNNING", "PAUSED_ASK", "DELIVERED", "ABORTED", "FAILED", "UNKNOWN")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 LIMIT_MAX = 50
 DETAIL_MAX = 100

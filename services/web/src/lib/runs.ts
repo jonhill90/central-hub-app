@@ -5,7 +5,7 @@
 // The only module in src/ that imports the runs reader.
 import { LoopAbsent, LoopReadError, pgRun, pgRuns } from './runs-pg'
 
-export const RUN_STATUSES = ['RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED'] as const
+export const RUN_STATUSES = ['RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN'] as const
 export type RunStatus = (typeof RUN_STATUSES)[number]
 /** loop.runs' own CHECK on run_id. */
 export const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/

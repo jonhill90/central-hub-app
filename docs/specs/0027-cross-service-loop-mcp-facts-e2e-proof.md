@@ -4,7 +4,7 @@ kind: spec
 title: A cross-service proof of hub-mcp, loop-engine serve, PostgreSQL 16 and the fact graph, with no mocks
 status: proposed
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-04
 accepted-evidence:
 done-evidence:
 supersedes: []
@@ -61,11 +61,11 @@ Each line is one `ok N <name>` line of `scripts/e2e_loop_mcp_facts.py`, which ex
 
 1. **schema**: `facts-db`'s three tables with `facts_loader`'s and `facts_reader`'s grants, and `loop-engine migrate` run twice with the same answer; a third run after a run exists keeps it (checked in step 4).
 2. **auth**: `serve` answers `GET /healthz` `200` without a token, `GET /graphs` `401` without a token and with a wrong one, and `200` with it; hub-mcp with a wrong token file answers `loop_api_unauthorized`; a `lab-viewers` caller may call `loop_graphs`, while its `loop_start` answers `forbidden_admin_required` and makes no run.
-3. **loop_graphs**: hub-mcp's `loop_graphs` returns the five files of `services/loop-engine/graphs/` from live `GET /graphs`, each valid.
+3. **loop_graphs**: hub-mcp's `loop_graphs` returns the six files of `services/loop-engine/graphs/` from live `GET /graphs`, each valid, and `GET /graphs/supervised-lane-loop.json` answers that file's nodes and edges ([spec 0028](0028-supervisor-graph-pressure-gate-and-topology-api.md)).
 4. **dry run**: `loop_start(graph="pr-review-loop.json", dry_run=True)` answers `202`; `loop_run_detail`, read from PostgreSQL as `facts_reader`, reaches `DELIVERED` with a receipt that matches its sha256; `loop_runs(status="DELIVERED")` lists it.
 5. **pause and resume**: `loop_start` refuses `changed_files` of `["../secret"]`, `["/etc/passwd"]` and 201 entries with a tool error before any call, and `serve` answers the same bodies `422` itself, with no run made; `loop_start(graph="high-risk-security-audit-loop.json", dry_run=True, changed_files=["hosts/x.yaml"])` answers `202`, and the run is `PAUSED_ASK` at `signoff` with an `ask` event and no `answer`; `loop_resume` before an answer is refused `conflict`; `loop_steer(run_id, "proceed with audit")`, `loop_approve(run_id, "YES")` and `loop_resume(run_id)` succeed; the run reaches `DELIVERED` with an `answer` event; `facts_reader` cannot read `loop.steer_inbox`.
 6. **facts**: `loop-engine emit-facts` for both runs, each loaded twice through `psql -v ON_ERROR_STOP=1` as `facts_loader`, gives exactly as many `measured_live` facts as the emitted SQL inserts, 12 (six predicates per run), on 2 entities, so the second load added nothing; `graph_query(subject="loop_run:<id>", min_trust="measured_live")` returns the run's `status` `DELIVERED`, `final_node` and `steps_count`, each with evidence whose `content_sha256` is the run's `receipt_sha256`; `valid_at` at the fact's `valid_from` finds it and `recorded_at` a day earlier does not; `graph_stats` counts them.
-7. **mcp over http**: over hub-mcp's own streamable HTTP, `initialize`, `tools/list` (exactly hub-mcp's 14 tools, none twice), `loop_graphs` (five), `loop_run_detail` (`DELIVERED`) and `graph_stats` (the same count).
+7. **mcp over http**: over hub-mcp's own streamable HTTP, `initialize`, `tools/list` (exactly hub-mcp's 14 tools, none twice), `loop_graphs` (six), `loop_run_detail` (`DELIVERED`) and `graph_stats` (the same count).
 8. **teardown**: `serve` and hub-mcp's HTTP server are stopped and their ports closed; the database and roles are dropped, and a cluster the script made is stopped and removed.
 9. Every doc passes `python3 scripts/check_docs.py` and `scripts/check-links.py` in CI's `docs` job.
 
@@ -96,3 +96,4 @@ Removing this slice: delete `scripts/e2e_loop_mcp_facts.py`, CI's `e2e` job, ste
 - 2026-12-03: that feature landed as `changed_files` on `POST /runs` and `loop_start` (specs 0023 and 0024), so the paused run is now started by `loop_start` too and the proof starts no run from the command line.
 - 2026-12-03: hub-mcp's tools are called in process for the lifecycle, where the caller's groups can be set, and again over its real streamable HTTP for the reads, so both the tool code and the MCP transport are covered without an identity provider.
 - 2026-12-03: the script lives in `scripts/` with a name outside `test_*.py`, so it is never collected by a service's or the `docs` job's test run, and needs both interpreters only in its own CI job.
+- 2026-12-04: spec 0028 added a sixth graph and `GET /graphs/<name>`; checks 3 and 7 count six graphs, and check 3 reads one graph's topology.

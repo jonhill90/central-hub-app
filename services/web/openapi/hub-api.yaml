@@ -869,7 +869,7 @@ components:
                 not_tested: {type: integer, minimum: 0}
         - $ref: '#/components/schemas/FactsUnavailable'
     RunStatus:
-      enum: [RUNNING, PAUSED_ASK, DELIVERED, ABORTED, FAILED]
+      enum: [RUNNING, PAUSED_ASK, DELIVERED, ABORTED, FAILED, UNKNOWN]
     RunId:
       type: string
       pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'

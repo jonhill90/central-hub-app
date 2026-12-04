@@ -2,12 +2,14 @@
 
     GET  /healthz                 200 {"status": "ok"}; never needs a token
     GET  /graphs                  the graphs in --graphs-dir, validated and summed up, no path (spec 0026)
+    GET  /graphs/<file>.json      one graph's entry, nodes, panels and edges, to draw it; no path (spec 0028)
     GET  /runs?limit=N&status=S   the newest runs (limit 1 to 50, default 20)
     GET  /runs/<run id>           one run: status, steps, events, frontier, pending ask and receipt
     POST /runs/<run id>/steer     {"message": "..."}: a note for the run's next worker (enqueue_steer)
     POST /runs/<run id>/answer    {"answer": "YES" | "NO"}: the person's answer to a PAUSED_ASK run (answer_ask)
-    POST /runs                    {"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?, "changed_files"?}:
-                                  start a run (spec 0023); changed_files, a dry run's paths, is checked in dispatch.py
+    POST /runs                    {"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?, "changed_files"?,
+                                  "force_reason"?}: start a run (spec 0023); changed_files, a dry run's paths, is
+                                  checked in dispatch.py, as are the collision check and pressure gate (spec 0028)
     POST /runs/<run id>/resume    {} or {"dry_run": ...}: run an answered PAUSED_ASK or a FAILED run again (spec 0023)
 
 Without a `dispatcher` (`serve` without `--graphs-dir`) it runs no step and resumes nothing, and the last two are
@@ -126,6 +128,7 @@ def run_detail(store: CheckpointStore, run_id: str) -> dict | None:
                 "receipt_sha256": s.receipt_sha256,
                 "tokens_in": s.tokens_in,
                 "tokens_out": s.tokens_out,
+                "cost_usd": s.cost_usd,
                 "next_node": s.next_node,
             }
             for s in steps[-DETAIL_MAX:]
@@ -212,6 +215,15 @@ def make_handler(
                 if url.query:
                     raise _Refused(400, "GET /graphs takes no query")
                 return self._graphs()
+            if parts[:1] == ["graphs"] and len(parts) >= 2:
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "GET /graphs/<file> takes no query")
+                if dispatcher is None:
+                    raise _Refused(404, "no such graph: serve was started without --graphs-dir")
+                # The whole rest of the path is the name, so a '/' in it is refused (400) as '%2F' is.
+                return self._send(200, dispatcher.topology(urllib.parse.unquote("/".join(parts[1:]))))
             if parts[:1] != ["runs"] or len(parts) > 3 or (len(parts) >= 2 and not parts[1]):
                 raise _Refused(404, "not found")
             if len(parts) >= 2 and not RUN_ID.match(urllib.parse.unquote(parts[1])):

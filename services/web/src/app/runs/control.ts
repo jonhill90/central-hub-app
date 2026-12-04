@@ -38,14 +38,16 @@ export async function viewGraphs(): Promise<{ graphs: GraphEntry[] | null; note:
 
 /** One graph's topology for the first paint of the graph view, or null. */
 export async function viewTopology(name: string): Promise<GraphTopology | null> {
-  return graphTopologyFor(name, (await cookies()).get(SESSION_COOKIE)?.value)
+  const jar = await cookies()
+  return graphTopologyFor(name, () => jar.get(SESSION_COOKIE)?.value)
 }
 
 /** The drawing of the graph a run was started from (its graph_id's file in --graphs-dir), or why there is none. */
 export async function runTopology(graphId: string): Promise<{ topology: GraphTopology | null; note: string }> {
   if (!configured()) return { topology: null, note: GRAPHS_OFF }
   const name = `${graphId.replace(/\/v[0-9]{1,3}$/, '')}.json`
-  const a = await getGraph(name, (await cookies()).get(SESSION_COOKIE)?.value)
+  const jar = await cookies()
+  const a = await getGraph(name, () => jar.get(SESSION_COOKIE)?.value)
   const t = a.body.ok === true ? (a.body.result as GraphTopology | { valid: false }) : null
   if (t && t.valid && runOfGraph(graphId, t)) return { topology: t, note: '' }
   if (t && t.valid) return { topology: null, note: `${name} is now ${t.id}, not this run's ${graphId}, so it is not drawn.` }

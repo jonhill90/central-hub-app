@@ -527,15 +527,20 @@ export function checkGraphName(name: unknown): string {
   return name as string
 }
 
-/** GET /api/v1/runs/graphs/<name>: off (503, no call), a valid session of any admitted group (401), the name (400), one GET. */
-export async function getGraph(name: unknown, cookie: string | undefined, deps: Deps = {}): Promise<Answer> {
+/** GET /api/v1/runs/graphs/<name>: off (503, no cookie read, no call), a valid session of any admitted group (401), the
+ *  name (400), one GET. The cookie is a function, read only once loop control is on. A refusal from loop-engine is its
+ *  fixed reason and sentence (REASONS), never loop-engine's own text, so nothing it says reaches the browser. */
+export async function getGraph(name: unknown, cookie: () => string | undefined, deps: Deps = {}): Promise<Answer> {
   const env = deps.env ?? process.env
   try {
     if (!configured(env)) refuse(503, 'loop_control_not_configured')
-    if (!sessionFrom(cookie, env, deps.now)) refuse(401, 'sign_in_required')
+    if (!sessionFrom(cookie(), env, deps.now)) refuse(401, 'sign_in_required')
     const file = checkGraphName(name)
     const a = await call(`/graphs/${encodeURIComponent(file)}`, null, callDeps(env, deps))
-    if (a.body.ok !== true) return a
+    if (a.body.ok !== true) {
+      const reason = (typeof a.body.reason === 'string' && a.body.reason in REASONS ? a.body.reason : 'loop_api_error') as Reason
+      return { status: a.status, body: { error: REASONS[reason], reason, ...(typeof a.body.status === 'number' ? { status: a.body.status } : {}) } }
+    }
     const topology = graphTopology(a.body.result)
     if (!topology || topology.name !== file) refuse(502, 'loop_api_bad_response')
     return { status: 200, body: { ok: true, status: a.status, result: topology } }
@@ -545,7 +550,7 @@ export async function getGraph(name: unknown, cookie: string | undefined, deps: 
 }
 
 /** The topology a page draws first, or null when it cannot be had (off, signed out, invalid, unreachable). */
-export async function graphTopologyFor(name: string, cookie: string | undefined, deps: Deps = {}): Promise<GraphTopology | null> {
+export async function graphTopologyFor(name: string, cookie: () => string | undefined, deps: Deps = {}): Promise<GraphTopology | null> {
   const a = await getGraph(name, cookie, deps)
   const t = a.body.ok === true ? (a.body.result as GraphTopology | InvalidGraph) : null
   return t && t.valid ? t : null
@@ -566,7 +571,7 @@ export function isGraphGet(method: string, pathname: string): boolean {
 }
 
 export async function respondGraph(req: Request, name: string): Promise<Response> {
-  const a = await getGraph(name, cookieValue(req.headers, SESSION_COOKIE))
+  const a = await getGraph(name, () => cookieValue(req.headers, SESSION_COOKIE))
   return Response.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
 }
 

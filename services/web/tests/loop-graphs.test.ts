@@ -12,7 +12,7 @@ import { GET as graphRoute } from '@/app/api/v1/runs/graphs/[name]/route'
 import { readFileSync } from 'node:fs'
 import { deriveKey, seal } from '@/lib/auth/crypto'
 import { proxy } from '@/proxy'
-import { GRAPHS_MAX, graphChoices, graphList, graphTopology, graphTopologyFor, isGraphGet, isGraphsGet, listGraphs } from '@/lib/loop-control'
+import { GRAPHS_MAX, getGraph, graphChoices, graphList, graphTopology, graphTopologyFor, isGraphGet, isGraphsGet, listGraphs } from '@/lib/loop-control'
 import { StartRun } from '@/components/RunControls'
 
 // Spec 0026: GET /api/v1/runs/graphs and the start form's graph picker. A live loopback mock of loop-engine's
@@ -191,8 +191,11 @@ const getOne = (name: string, cookie?: string) => graphRoute(new Request(SITE + 
 describe('GET /api/v1/runs/graphs/<name> (spec 0029)', () => {
   beforeEach(() => { reply = () => ({ status: 200, body: TOPOLOGY }) })
 
-  it('answers 503 loop_control_not_configured with no call while loop control is off, whoever asks', async () => {
+  it('answers 503 loop_control_not_configured with no call and no cookie read while loop control is off, whoever asks', async () => {
     setEnv(false)
+    let reads = 0
+    expect((await getGraph('supervised-lane-loop.json', () => { reads++; return ADMIN })).status).toBe(503)
+    expect(reads).toBe(0)
     for (const cookie of [ADMIN, VIEWER, undefined]) {
       const res = await getOne('supervised-lane-loop.json', cookie)
       expect([res.status, await res.json()]).toEqual([503, { error: 'loop control is off: LOOP_ENGINE_API_URL is not set', reason: 'loop_control_not_configured' }])
@@ -234,8 +237,8 @@ describe('GET /api/v1/runs/graphs/<name> (spec 0029)', () => {
     }
     expect(seen).toHaveLength(2)
     for (const s of seen) expect(s).toEqual({ method: 'GET', url: '/graphs/supervised-lane-loop.json', auth: `Bearer ${TOKEN}`, type: undefined, body: '' })
-    expect(await graphTopologyFor('supervised-lane-loop.json', VIEWER)).toMatchObject({ entry: 'health_gate' })
-    expect(await graphTopologyFor('supervised-lane-loop.json', undefined)).toBeNull()
+    expect(await graphTopologyFor('supervised-lane-loop.json', () => VIEWER)).toMatchObject({ entry: 'health_gate' })
+    expect(await graphTopologyFor('supervised-lane-loop.json', () => undefined)).toBeNull()
   })
 
   it('passes on only the named fields, checked, and never the token, URL, a connection or a path', async () => {
@@ -256,7 +259,7 @@ describe('GET /api/v1/runs/graphs/<name> (spec 0029)', () => {
     setEnv()
     reply = () => ({ status: 200, body: { name: 'broken.json', valid: false, error_codes: ['V05', 'nope'], description: 'hidden' } })
     expect((await (await getOne('broken.json', VIEWER)).json()).result).toEqual({ name: 'broken.json', valid: false, error_codes: ['V05'] })
-    expect(await graphTopologyFor('broken.json', VIEWER)).toBeNull()
+    expect(await graphTopologyFor('broken.json', () => VIEWER)).toBeNull()
     const cases: [ReturnType<typeof reply>, number, string][] = [
       [{ status: 200, body: { ...TOPOLOGY, name: 'pr-review-loop.json' } }, 502, 'loop_api_bad_response'],
       [{ status: 200, body: { ...TOPOLOGY, entry: 'nowhere' } }, 502, 'loop_api_bad_response'],
@@ -273,6 +276,10 @@ describe('GET /api/v1/runs/graphs/<name> (spec 0029)', () => {
       expect([res.status, (await res.json()).reason], reason).toEqual([status, reason])
     }
     expect(graphTopology({ ...TOPOLOGY, nodes: Array.from({ length: 65 }, (_, i) => ({ id: `n${i}`, kind: 'script' })) })).toBeNull()
+    // loop-engine's own refusal text never passes, even redacted: only the fixed reason and sentence, and its status.
+    reply = () => ({ status: 404, body: { error: 'no such graph at /srv/graphs/x.json via omniroute', errors: ['/srv/graphs/x.json'] } })
+    const refused = await getOne('supervised-lane-loop.json', ADMIN)
+    expect([refused.status, await refused.json()]).toEqual([404, { error: 'no such run or graph', reason: 'not_found', status: 404 }])
   })
 
   it('the sign-in proxy lets the GET through to its 503 while off, and needs a session once on', () => {

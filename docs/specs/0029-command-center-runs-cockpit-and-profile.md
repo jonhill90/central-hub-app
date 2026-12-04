@@ -33,7 +33,7 @@ The owner's brief for this slice, on 2026-12-04, asked for five things in `servi
 
 `src/lib/loop-control.ts`'s `getGraph` follows the graph list's order ([spec 0026](0026-loop-graph-catalog-and-discovery.md)), and each refusal makes no call:
 
-1. With `LOOP_ENGINE_API_URL` unset, it answers `503` `loop_control_not_configured`. The sign-in proxy lets the `GET` through while the setting is unset (`isGraphGet`).
+1. With `LOOP_ENGINE_API_URL` unset, it answers `503` `loop_control_not_configured` without reading the cookie: the route passes the cookie as a function, called only once the setting is on. The sign-in proxy lets the `GET` through while the setting is unset (`isGraphGet`).
 2. Without a valid `hub_session` of any admitted group, it answers `401` `sign_in_required`.
 3. A name that is not a plain file name (`GRAPH_FILE`, no `/` or `..`) is `400` `bad_request`.
 4. Otherwise it makes one `GET /graphs/<name>`, with the same timeout, no redirect, size cap and redaction as every loop-engine call.
@@ -44,7 +44,7 @@ The owner's brief for this slice, on 2026-12-04, asked for five things in `servi
 - a panel is its `id`, `judges`, `join`, `quorum` and `description`;
 - an edge is `from`, `to`, `on`, and `max_rounds` and `on_exhausted` where set.
 
-An answer that names a node it does not have, or a different file, is `502` `loop_api_bad_response`. An invalid graph passes on as its name and codes only. No URL, token, path, connection or `node_count` passes. The OpenAPI file has the operation and the schemas `LoopGraphTopologyResult`, `LoopGraphTopology`, `LoopGraphNode` and `LoopNodeId`.
+An answer that names a node it does not have, or a different file, is `502` `loop_api_bad_response`. An invalid graph passes on as its name and codes only. A refusal from loop-engine (`404` for a missing file, say) passes on as its fixed reason and sentence and loop-engine's status, never loop-engine's own text, even redacted. No URL, token, path, connection or `node_count` passes. The OpenAPI file has the operation and the schemas `LoopGraphTopologyResult`, `LoopGraphTopology`, `LoopGraphNode` and `LoopNodeId`.
 
 ### 2. The account menu, the live bell and `/profile`
 
@@ -128,12 +128,12 @@ None added. `services/web/package.json` and `package-lock.json` are byte-identic
 ## Acceptance criteria
 
 1. The topology route answers as section 1 says, in `services/web/tests/loop-graphs.test.ts` "GET /api/v1/runs/graphs/<name> (spec 0029)":
-   - off, `503` with no call for anyone: `answers 503 loop_control_not_configured with no call while loop control is off, whoever asks`;
+   - off, `503` with no call and no cookie read, for anyone: `answers 503 loop_control_not_configured with no call and no cookie read while loop control is off, whoever asks`;
    - no session, `401` before the name is looked at: `answers 401 sign_in_required with no call without a valid session, before the name is looked at`;
    - a bad name, `400`: `refuses a name that is not a plain .json file name with 400 bad_request and no call`;
    - a viewer and an admin get the topology from one bodiless `GET`: `gives a lab-viewers and a lab-admins session the graph's nodes, panels and edges from one bodiless GET`;
    - only the named fields pass: `passes on only the named fields, checked, and never the token, URL, a connection or a path`;
-   - fixed reasons: `an invalid graph is its name and codes; a bad shape, another graph, a refusal and a redirect are fixed reasons`;
+   - fixed reasons, with loop-engine's own refusal text never passed on: `an invalid graph is its name and codes; a bad shape, another graph, a refusal and a redirect are fixed reasons`;
    - the proxy: `the sign-in proxy lets the GET through to its 503 while off, and needs a session once on`.
 2. The OpenAPI file has `GET /api/v1/runs/graphs/{name}` (`contract/openapi.test.ts`). Against the built app it is `503`, valid against `LoopControlError`, and `405` for other methods. `LoopGraphTopologyResult` takes all six starter graphs and an invalid one, and refuses a connection, a path or an unknown field: `contract/loop-control.test.ts` "GET /api/v1/runs/graphs/{name} (spec 0029)". CI's step "Sign-in is enforced by the built app" checks `503` off, `401` on and `307` for `/profile`, without a session.
 3. The layout places every step of all six starter graphs once, with no two boxes overlapping, every edge and label inside the picture, and arcs only for edges that go back; the same input gives the same output (`tests/graph-layout.test.ts`, one case per graph). The supervised lane is six columns with its two retries as arcs: `lays out the supervised lane from health_gate in six columns, with its two retries as arcs back to lane_worker`. pr-review-loop's escalation comes after its panels: `puts pr-review-loop's escalation after both panels, so only its three retries go back`. Edge cases: `handles a self-loop, a cycle with no way out and a step nothing reaches`.
@@ -200,6 +200,7 @@ Replacing them: any other drawing of the same topology answer, or any other sour
 ## Decision log
 
 - 2026-12-04: `GET /api/v1/runs/graphs/{name}` checks the session before the name, as the control routes check the caller before the body, so a signed-out probe learns nothing about names.
+- 2026-12-04: unlike the control routes, which pass on loop-engine's refusal sentence redacted and clipped, this read route answers only the fixed sentence for each reason, so a path or connection name in loop-engine's text can never reach the browser. The cookie is read only after the off check (review of the first push).
 - 2026-12-04: an invalid graph passes on its `error_codes` as well as `name` and `valid`, as the graph list does, so the picker can say why it cannot draw one. `node_count` is dropped, since the nodes are there.
 - 2026-12-04: the default `/runs` view is the table, both on the server and as the stored default. A page with no script and no `?view=` then shows what it showed before, and the spec 0022 tests hold.
 - 2026-12-04: the graph view reads loop-engine only when `?view=graph` is in the address, so the other views and every viewer's default page make no call (spec 0026's "a viewer's page asks nothing").

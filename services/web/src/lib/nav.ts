@@ -15,6 +15,7 @@ export function buildNav(c: Catalog): Nav {
       { id: 'work', label: 'Work', href: '/work' },
       { id: 'facts', label: 'Facts', href: '/facts' },
       { id: 'runs', label: 'Runs', href: '/runs' },
+      { id: 'harness', label: 'Harness', href: '/harness' },
       { id: 'profile', label: 'Profile', href: '/profile' },
     ],
     areas: c.areas.map((a) => ({

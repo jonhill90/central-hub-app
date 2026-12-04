@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { Activity, BellRing, Bot, Boxes, CheckCircle2, ListChecks, Server, UserRound, Waypoints } from 'lucide-react'
+import { Activity, BellRing, Bot, Boxes, CheckCircle2, Layers, ListChecks, Server, UserRound, Waypoints } from 'lucide-react'
 import { RUN_STATUSES, hub, type FactStats, type RunList } from '@/lib/hub'
 import { BOARD, deriveRunBoard, factMetric, known, runMetrics, unknown, waited, waitingAsks, type Metric } from '@/lib/command-center'
 import { StatusBadge } from '@/components/StatusBadge'
@@ -88,8 +88,9 @@ export default async function Hub() {
       <div className="jump">
         {[
           { href: '/runs', label: 'Runs', text: 'Loop cockpit: graph, tree, grid and verdicts', Icon: Activity },
-          { href: '/facts', label: 'Facts', text: 'The verified fact graph', Icon: Waypoints },
+          { href: '/facts', label: 'Facts', text: 'The fact graph as a graph, cells or a table', Icon: Waypoints },
           { href: '/agents', label: 'Agents', text: 'Every agent sheet', Icon: Bot },
+          { href: '/harness', label: 'Harness', text: 'Loop graphs, API endpoints, agents and rooms', Icon: Layers },
           { href: '/systems', label: 'Systems', text: 'Hosts and their state', Icon: Server },
           { href: '/work', label: 'Work', text: 'Findings, threads and tasks', Icon: ListChecks },
           { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },

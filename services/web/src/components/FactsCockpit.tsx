@@ -1,0 +1,232 @@
+'use client'
+// /facts' three views of the same facts (spec 0030): the knowledge graph (each predicate a tag on its edge, a picked
+// node's neighbours lit and the rest dimmed), the evidence-grade cells (one square per fact, its proof trail on a pick)
+// and the table. Which view shows: ?view= when the address has one, else this browser's default from /profile, else the
+// table, which is also what a page with no script shows. The strip above them says how the facts are graded, how fresh
+// they are, how many are superseded and whether the answer was cut. Nothing here changes a fact.
+import Link from 'next/link'
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowRight, Grid3x3, Network, Table2, X } from 'lucide-react'
+import type { Fact } from '@/lib/hub'
+import { FACTS_VIEWS, loadPrefs, type FactsView } from '@/lib/profile-prefs'
+import { GRADES, layoutFactsGraph, neighbourhood, nodeFacts, proofTrail, type FactsDisclosure } from '@/lib/facts-graph-layout'
+
+export const FACTS_VIEW_LABELS: Record<FactsView, string> = { graph: 'Knowledge graph', cells: 'Evidence cells', table: 'Table' }
+const VIEW_ICONS = { graph: Network, cells: Grid3x3, table: Table2 }
+const when = (t: string | null, open: string) => (t ? t.replace('T', ' ').replace('Z', ' UTC') : open)
+
+export function FactsTable({ rows }: { rows: Fact[] }) {
+  return (
+    <table className="sys-table">
+      <thead><tr><th>Grade</th><th>Fact</th><th>Valid</th><th>Recorded</th><th>Evidence</th></tr></thead>
+      <tbody>
+        {rows.map((f) => (
+          <tr key={f.fact_id}>
+            <td><span className={`pill grade grade-${f.trust_grade}`}>{f.trust_grade}</span></td>
+            <td>{f.subject_id}<br /><small>{f.predicate} = {f.object_value}</small></td>
+            <td>{when(f.valid_from, '')}<br /><small>to {when(f.valid_to, 'now')}</small></td>
+            <td>{when(f.recorded_at, '')}<br /><small>{f.superseded_at ? `superseded ${when(f.superseded_at, '')}${f.superseded_by ? ` by ${f.superseded_by}` : ''}` : 'current'}</small></td>
+            <td>{f.evidence.source_kind}: <code>{f.evidence.source_ref}</code><br />
+              <small>{f.evidence.content_sha256 ? `sha256 ${f.evidence.content_sha256.slice(0, 12)} · ` : ''}observed {when(f.evidence.observed_at, '')}{f.evidence.notes ? ` · ${f.evidence.notes}` : ''}</small></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+/** Grades, freshness, active against superseded, and the cut: the agent-estate disclosure strip. */
+export function FactsDisclosureStrip({ d }: { d: FactsDisclosure }) {
+  return (
+    <section className="disclosure" aria-label="Coverage and freshness">
+      <div className="disc-block disc-grades">
+        <span className="disc-label">Trust grades <span className="muted">({d.gradesFrom === 'graph' ? 'whole graph' : 'facts shown'})</span></span>
+        <div className="dist" role="img" aria-label={d.grades.map((g) => `${g.grade} ${g.count}`).join(', ')}>
+          {d.grades.filter((g) => g.count).map((g) => <span key={g.grade} className={`seg tg-${g.grade}`} style={{ flexGrow: g.count }} title={`${g.grade}: ${g.count}`} />)}
+        </div>
+        <ul className="legend">{d.grades.map((g) => <li key={g.grade}><span className={`dot tg-${g.grade}`} aria-hidden="true" />{g.grade} <strong>{g.count}</strong> <span className="muted">{g.pct}%</span></li>)}</ul>
+      </div>
+      <div className="disc-block">
+        <span className="disc-label">Freshness <span className="muted">(facts shown)</span></span>
+        <dl className="kv small">
+          <dt>Newest evidence</dt><dd>{d.newestObserved ? when(d.newestObserved, '') : <span className="muted">No timestamp</span>}</dd>
+          <dt>Newest recorded</dt><dd>{d.newestRecorded ? when(d.newestRecorded, '') : <span className="muted">No timestamp</span>}</dd>
+        </dl>
+      </div>
+      <div className="disc-block">
+        <span className="disc-label">Active / superseded <span className="muted">({d.gradesFrom === 'graph' ? 'whole graph' : 'facts shown'})</span></span>
+        <p className="disc-n"><strong>{d.active}</strong> active · <strong>{d.superseded}</strong> superseded <span className="muted">({d.activePct}% active)</span></p>
+        <p className="small">{d.shown} shown{d.truncated ? <strong className="disc-cut"> · more match than the limit of {d.limit}</strong> : <span className="muted"> · the whole answer</span>}</p>
+      </div>
+    </section>
+  )
+}
+
+function GradeLegend() {
+  return <ul className="kind-legend" aria-label="Trust grades">{GRADES.map((g) => <li key={g} className={`tg-${g}`}><span className="tg-swatch" aria-hidden="true" />{g}</li>)}</ul>
+}
+
+function FactLine({ f, self }: { f: Fact; self: string }) {
+  return (
+    <li className="insp-fact">
+      <span className={`pill grade grade-${f.trust_grade}`}>{f.trust_grade}</span>{' '}
+      {f.subject_id === self ? <><code>{f.predicate}</code> → {f.object_value}</> : <>{f.subject_id} <code>{f.predicate}</code> →</>}
+      {f.superseded_at && <span className="chip">superseded</span>}
+      <br /><small className="muted">{f.evidence.source_kind}: <code>{f.evidence.source_ref}</code>{f.evidence.content_sha256 ? ` · sha256 ${f.evidence.content_sha256.slice(0, 12)}` : ''}</small>
+    </li>
+  )
+}
+
+function GraphView({ facts }: { facts: Fact[] }) {
+  const g = useMemo(() => layoutFactsGraph(facts), [facts])
+  const [sel, setSel] = useState<string | null>(null)
+  const hood = sel ? neighbourhood(g, sel) : null
+  const node = sel ? g.nodes.find((n) => n.id === sel) ?? null : null
+  const own = node ? nodeFacts(g, facts, node.id) : null
+  const subjectOf = node ? (node.kind === 'entity' ? node.id : own?.incoming[0]?.subject_id ?? null) : null
+  return (
+    <section className="graph-view" aria-label="Knowledge graph">
+      <div className="graph-bar">
+        <p className="muted small">{g.nodes.filter((n) => n.kind === 'entity').length} entities and {g.nodes.filter((n) => n.kind === 'literal').length} values, {g.drawnFacts} {g.drawnFacts === 1 ? 'fact' : 'facts'} as edges. Pick a node to light its neighbours.</p>
+        <GradeLegend />
+      </div>
+      {g.drawnFacts < g.facts && <p className="needs"><strong>Not every fact is drawn.</strong> {g.drawnFacts} of {g.facts} facts and {g.nodes.length} of {g.totalNodes} nodes fit the graph&apos;s limit; the table and cells show them all.</p>}
+      <div className={`fg-wrap${node ? ' has-insp' : ''}`}>
+        <div className="graph-scroll">
+          <svg className={`graph-svg facts-svg${hood ? ' spot' : ''}`} viewBox={`0 0 ${g.width} ${g.height}`} style={{ aspectRatio: `${g.width} / ${g.height}`, minWidth: Math.min(g.width, Math.max(640, Math.round(g.width * 0.7))), maxWidth: g.width, margin: '0 auto' }} role="group" aria-label={`Fact graph: ${g.nodes.length} nodes, ${g.edges.length} edges`} onClick={() => setSel(null)}>
+            <g className="fg-edges">
+              {g.edges.map((e) => (
+                <path key={e.id} d={e.path} className={`fg-edge tg-${e.grade}${e.superseded ? ' fg-old' : ''}${hood && !hood.edges.has(e.id) ? ' dim' : ''}${hood?.edges.has(e.id) ? ' lit' : ''}`} />
+              ))}
+            </g>
+            <g className="fg-tags">
+              {g.edges.map((e) => {
+                const w = e.predicate.length * 6.4 + 14
+                return (
+                  <g key={e.id} className={`fg-tag tg-${e.grade}${e.superseded ? ' fg-old' : ''}${hood && !hood.edges.has(e.id) ? ' dim' : ''}`} transform={`translate(${e.lx},${e.ly})`}>
+                    <title>{`${e.predicate} (${e.grade}${e.superseded ? ', superseded' : ''})`}</title>
+                    <rect x={-w / 2} y={-9} width={w} height={18} rx={9} className="fg-tag-bg" />
+                    <text y={4} textAnchor="middle" className="fg-tag-text">{e.predicate}</text>
+                  </g>
+                )
+              })}
+            </g>
+            <g className="fg-nodes">
+              {g.nodes.map((n) => {
+                const pick = () => setSel(sel === n.id ? null : n.id)
+                return (
+                  <g key={n.id} className={`fg-node fg-${n.kind}${sel === n.id ? ' on' : ''}${hood && !hood.nodes.has(n.id) ? ' dim' : ''}`} transform={`translate(${n.x},${n.y})`}
+                    role="button" tabIndex={0} aria-pressed={sel === n.id} aria-label={`${n.kind === 'entity' ? 'Entity' : 'Value'} ${n.label}, ${n.degree} ${n.degree === 1 ? 'fact' : 'facts'}`}
+                    onClick={(ev) => { ev.stopPropagation(); pick() }} onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick() } }}>
+                    {n.kind === 'entity' ? <>
+                      <circle r={n.r} className="fg-dot" />
+                      <text y={n.r + 15} textAnchor="middle" className="fg-label">{n.label}</text>
+                    </> : <>
+                      <rect x={-n.w / 2} y={-11} width={n.w} height={22} rx={5} className="fg-lit" />
+                      <text y={4} textAnchor="middle" className="fg-lit-text">{n.label}</text>
+                    </>}
+                  </g>
+                )
+              })}
+            </g>
+          </svg>
+        </div>
+        {node && own && (
+          <aside className="card inspector" aria-label="Selected node">
+            <div className="insp-head">
+              <span className="muted small">{node.kind === 'entity' ? 'Entity' : 'Value'}</span>
+              <button type="button" className="tool" aria-label="Clear the selection" onClick={() => setSel(null)}><X size={16} aria-hidden="true" /></button>
+            </div>
+            <h3><code className="wrap">{node.kind === 'entity' ? node.id : node.label}</code></h3>
+            <p className="small muted">{own.outgoing.length} outgoing · {own.incoming.length} incoming · {(hood?.nodes.size ?? 1) - 1} {(hood?.nodes.size ?? 1) - 1 === 1 ? 'neighbour' : 'neighbours'}</p>
+            {own.outgoing.length > 0 && <><h4>Outgoing</h4><ul className="insp-list">{own.outgoing.map((f) => <FactLine key={f.fact_id} f={f} self={node.id} />)}</ul></>}
+            {own.incoming.length > 0 && <><h4>Incoming</h4><ul className="insp-list">{own.incoming.map((f) => <FactLine key={f.fact_id} f={f} self={node.id} />)}</ul></>}
+            {subjectOf && <Link className="btn" href={`/facts?${new URLSearchParams({ subject: subjectOf, view: 'graph' })}`}>Filter by subject {subjectOf}</Link>}
+          </aside>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function ProofTrail({ f }: { f: Fact }) {
+  const steps = proofTrail(f)
+  return (
+    <section className="card proof" aria-label={`Proof trail of ${f.fact_id}`}>
+      <h3>Proof trail <code className="muted small">{f.fact_id}</code></h3>
+      <ol className="proof-steps">
+        {steps.map((s, i) => (
+          <li key={s.key} className={`proof-step p-${s.key}${s.key === 'grade' ? ` tg-${f.trust_grade}` : ''}`}>
+            <span className="proof-label">{s.label}</span>
+            {s.key === 'grade' ? <span className={`pill grade grade-${f.trust_grade}`}>{s.value}</span> : <strong className="proof-value">{s.value}</strong>}
+            {s.detail && <small className="muted">{s.detail}</small>}
+            {i < steps.length - 1 && <ArrowRight size={16} className="proof-arrow" aria-hidden="true" />}
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+function CellsView({ facts }: { facts: Fact[] }) {
+  const [only, setOnly] = useState<(typeof GRADES)[number] | null>(null)
+  const [pick, setPick] = useState<string | null>(facts[0]?.fact_id ?? null)
+  const chosen = facts.find((f) => f.fact_id === pick) ?? null
+  return (
+    <section className="cells-view" aria-label="Evidence-grade cells">
+      <div className="sorter-buttons" role="group" aria-label="Show one grade">
+        <button type="button" aria-pressed={only === null} onClick={() => setOnly(null)}>All <strong>{facts.length}</strong></button>
+        {GRADES.map((g) => (
+          <button key={g} type="button" aria-pressed={only === g} onClick={() => setOnly(only === g ? null : g)}>
+            <span className={`dot tg-${g}`} aria-hidden="true" />{g} <strong>{facts.filter((f) => f.trust_grade === g).length}</strong>
+          </button>
+        ))}
+      </div>
+      <div className="cell-groups">
+        {GRADES.filter((g) => !only || only === g).map((g) => {
+          const mine = facts.filter((f) => f.trust_grade === g)
+          return (
+            <div key={g} className="cell-group">
+              <h3 className="small"><span className={`pill grade grade-${g}`}>{g}</span> <span className="muted">{mine.length} {mine.length === 1 ? 'fact' : 'facts'}</span></h3>
+              {mine.length ? (
+                <div className="cells" role="list">
+                  {mine.map((f) => (
+                    <button key={f.fact_id} type="button" role="listitem" className={`cell tg-${g}${f.superseded_at ? ' old' : ''}${pick === f.fact_id ? ' on' : ''}`} aria-pressed={pick === f.fact_id}
+                      title={`${f.subject_id} ${f.predicate} = ${f.object_value}${f.superseded_at ? ' (superseded)' : ''}`} aria-label={`${f.subject_id} ${f.predicate} = ${f.object_value}, ${g}${f.superseded_at ? ', superseded' : ''}`}
+                      onClick={() => setPick(f.fact_id)} />
+                  ))}
+                </div>
+              ) : <p className="muted small">None shown.</p>}
+            </div>
+          )
+        })}
+      </div>
+      <p className="muted small"><span className="cell-key old" aria-hidden="true" /> a corner dot marks a superseded fact.</p>
+      {chosen ? <ProofTrail f={chosen} /> : <p className="needs">Pick a cell for its proof trail.</p>}
+    </section>
+  )
+}
+
+export function FactsCockpit({ facts, view, explicit, query, disclosure }: {
+  facts: Fact[]; view: FactsView; explicit: boolean; query: Record<string, string>; disclosure: FactsDisclosure
+}) {
+  const [shown, setShown] = useState<FactsView>(view)
+  useEffect(() => {
+    if (explicit) return setShown(view)
+    const d = loadPrefs().defaultFactsView
+    setShown((FACTS_VIEWS as readonly string[]).includes(d) ? d : view)
+  }, [view, explicit])
+  const href = (v: FactsView) => `/facts?${new URLSearchParams({ ...query, view: v })}`
+  return (
+    <>
+      <FactsDisclosureStrip d={disclosure} />
+      <nav className="view-switch" aria-label="Views">
+        {FACTS_VIEWS.map((v) => {
+          const Icon = VIEW_ICONS[v]
+          return <Link key={v} href={href(v)} aria-current={v === shown ? 'page' : undefined} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); setShown(v); window.history.replaceState(null, '', href(v)) } }}><Icon size={16} aria-hidden="true" />{FACTS_VIEW_LABELS[v]}</Link>
+        })}
+      </nav>
+      {shown === 'graph' ? <GraphView facts={facts} /> : shown === 'cells' ? <CellsView facts={facts} /> : <FactsTable rows={facts} />}
+    </>
+  )
+}

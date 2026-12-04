@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
+import path from 'node:path'
+import { parse } from 'yaml'
+import { renderToStaticMarkup } from 'react-dom/server'
+import Harness from '@/app/harness/page'
+import { API_SURFACE } from '@/lib/api-surface'
+import { HARNESS_FILTERS, SEAMS, buildHarnessCatalog, deriveApiSurface, filterHarness, harnessCounts } from '@/lib/harness-catalog'
+import { loadAgents } from '@/lib/agents'
+import { loadCatalog } from '@/lib/catalog'
+import { buildNav } from '@/lib/nav'
+import { flattenNav } from '@/lib/palette'
+import type { GraphEntry } from '@/lib/loop-control'
+
+const DIR = 'tests/fixtures/loop-graphs'
+const graphs: GraphEntry[] = readdirSync(DIR).sort().map((f) => {
+  const g = JSON.parse(readFileSync(path.join(DIR, f), 'utf8'))
+  return { name: g.name, valid: g.valid, id: g.id, description: g.description, node_count: g.nodes.length, max_rounds: g.max_rounds }
+})
+const agents = loadAgents('catalog/agents')
+const catalog = loadCatalog('catalog')
+
+describe('the harness catalog (spec 0030)', () => {
+  it('its copy of the API operations is what the OpenAPI file says', () => {
+    const want = deriveApiSurface(parse(readFileSync('openapi/hub-api.yaml', 'utf8')))
+    expect(API_SURFACE, `update src/lib/api-surface.ts to:\n${JSON.stringify(want, null, 1)}`).toEqual(want)
+    expect(API_SURFACE.filter((o) => o.tier === 'admin').map((o) => `${o.method} ${o.path}`)).toEqual([
+      'POST /api/v1/runs', 'POST /api/v1/runs/{runId}/steer', 'POST /api/v1/runs/{runId}/approve', 'POST /api/v1/runs/{runId}/resume',
+    ])
+  })
+  it('lists every graph with its validity and a topology link, the API, the seams, the agents, areas and rooms', () => {
+    const items = buildHarnessCatalog({ graphs: { graphs: [...graphs, { name: 'broken.json', valid: false, error_codes: ['E_SCHEMA'] }], note: null }, entries: { 'supervised-lane-loop.json': 'health_gate' }, api: API_SURFACE, agents, catalog })
+    const c = harnessCounts(items)
+    expect(c.graphs).toBe(7)
+    expect(c.api).toBe(API_SURFACE.length + SEAMS.length)
+    expect(c.agents).toBe(2)
+    expect(c.rooms).toBe(catalog.areas.length + catalog.rooms.length)
+    expect(c.all).toBe(c.graphs + c.api + c.agents + c.rooms)
+    const lane = items.find((x) => x.id === 'supervised-lane-loop.json')!
+    expect(lane.href).toBe('/runs?view=graph&graph=supervised-lane-loop.json')
+    expect(lane.badges.slice(0, 2)).toEqual([{ text: 'valid', tone: 'ok' }, { text: 'entry health_gate', tone: 'info' }])
+    const bad = items.find((x) => x.id === 'broken.json')!
+    expect(bad.href).toBeNull()
+    expect(bad.summary).toBe('Invalid: E_SCHEMA')
+    expect(items.find((x) => x.id === 'builder')!.href).toBe('/agents/builder')
+    expect(items.find((x) => x.kind === 'room' && x.id.startsWith('room:'))!.badges.some((b) => b.text.startsWith('exit: '))).toBe(true)
+  })
+  it('filters by kind and by every word of the search', () => {
+    const items = buildHarnessCatalog({ graphs: { graphs, note: null }, api: API_SURFACE, agents, catalog })
+    expect(HARNESS_FILTERS.map((f) => f.label)).toEqual(['All', 'Graphs', 'API Endpoints', 'Agents', 'Rooms'])
+    expect(filterHarness(items, 'graphs', '').every((x) => x.kind === 'graph')).toBe(true)
+    expect(filterHarness(items, 'api', 'admins steer').map((x) => x.id)).toEqual(['POST /api/v1/runs/{runId}/steer'])
+    expect(filterHarness(items, 'all', 'SUPERVISED lane').map((x) => x.id)).toEqual(['supervised-lane-loop.json'])
+    expect(filterHarness(items, 'agents', 'zzzz')).toEqual([])
+  })
+  it('the page says loop control is off with no call, and still lists the API, agents and rooms', async () => {
+    delete process.env.LOOP_ENGINE_API_URL
+    const html = renderToStaticMarkup(await Harness())
+    expect(html).toContain('<strong>Loop control off / not connected.</strong>')
+    expect(html).toContain('LOOP_ENGINE_API_URL is not set')
+    expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
+    expect(html).toContain('href="/agents/builder"')
+    expect(html).toMatch(/API operations<\/div><div class="n">18<\/div>/)
+    expect(html).toMatch(/Loop graphs<\/div><div class="n">Unavailable<\/div>/)
+  })
+  it('is in the menu, the palette and the Command Center\'s workspaces', () => {
+    const nav = buildNav(catalog)
+    expect(nav.top.map((l) => l.href)).toContain('/harness')
+    expect(flattenNav(nav).find((l) => l.href === '/harness')?.label).toBe('Harness')
+    expect(readFileSync('src/app/page.tsx', 'utf8')).toContain("href: '/harness'")
+  })
+})
+
+describe('rule 9 for /harness (spec 0030)', () => {
+  it('no file under src/ reads loop-engine\'s or hub-mcp\'s files', () => {
+    const files = ['src/lib/harness-catalog.ts', 'src/lib/api-surface.ts', 'src/app/harness/page.tsx', 'src/components/HarnessCatalogClient.tsx']
+    for (const f of files) expect(readFileSync(f, 'utf8'), f).not.toMatch(/services\/(mcp|loop-engine)|\.\.\/\.\.\/|graphs-dir\b.*readFile/)
+  })
+})

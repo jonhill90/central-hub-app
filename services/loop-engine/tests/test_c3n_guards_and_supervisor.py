@@ -199,7 +199,8 @@ def test_get_graph_topology_refuses_bad_names_links_out_and_no_graphs_dir(served
     port = served(factory_for(db), Dispatcher(factory_for(db), graphs, quiet=True))
     assert call(port, "GET", f"/graphs/{SUPERVISED}.json", token=None) == (401, {"error": "unauthorized"})
     assert call(port, "GET", "/graphs/missing.json")[0] == 404
-    for bad in ("..%2Fevil.json", "a%2Fb.json", "x.yaml", "..json", "escape.json"):
+    for bad in ("..%2Fevil.json", "a%2Fb.json", "foo/bar.json", "../graphs/escape.json", "x.yaml", "..json",
+                "escape.json"):
         assert call(port, "GET", f"/graphs/{bad}")[0] == 400, bad
     assert call(port, "POST", f"/graphs/{SUPERVISED}.json")[0] == 405
     assert call(port, "GET", f"/graphs/{SUPERVISED}.json?x=1")[0] == 400

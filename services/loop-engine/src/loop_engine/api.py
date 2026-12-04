@@ -215,14 +215,15 @@ def make_handler(
                 if url.query:
                     raise _Refused(400, "GET /graphs takes no query")
                 return self._graphs()
-            if parts[:1] == ["graphs"] and len(parts) == 2:
+            if parts[:1] == ["graphs"] and len(parts) >= 2:
                 if method != "GET":
                     raise _Refused(405, "method not allowed")
                 if url.query:
                     raise _Refused(400, "GET /graphs/<file> takes no query")
                 if dispatcher is None:
                     raise _Refused(404, "no such graph: serve was started without --graphs-dir")
-                return self._send(200, dispatcher.topology(urllib.parse.unquote(parts[1])))
+                # The whole rest of the path is the name, so a '/' in it is refused (400) as '%2F' is.
+                return self._send(200, dispatcher.topology(urllib.parse.unquote("/".join(parts[1:]))))
             if parts[:1] != ["runs"] or len(parts) > 3 or (len(parts) >= 2 and not parts[1]):
                 raise _Refused(404, "not found")
             if len(parts) >= 2 and not RUN_ID.match(urllib.parse.unquote(parts[1])):

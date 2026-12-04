@@ -209,7 +209,8 @@ def test_get_graphs_is_behind_the_bearer_token_and_read_only(served, folder):
     assert call(port, "DELETE", "/graphs")[0] == 405
     assert call(port, "GET", "/graphs?all=1") == (400, {"error": "GET /graphs takes no query"})
     assert call(port, "GET", "/graphs/pr-review-loop.json")[0] == 200  # spec 0028: one graph's topology
-    assert call(port, "GET", "/graphs/pr-review-loop.json/x") == (404, {"error": "not found"})
+    assert call(port, "GET", "/graphs/pr-review-loop.json/x")[0] == 400  # a name holds no '/'
+    assert call(port, "GET", "/graphz") == (404, {"error": "not found"})
     status, body = call(port, "GET", "/graphs")
     assert status == 200 and body["graphs_dir_configured"] is True
     assert {g["name"] for g in body["graphs"] if g["valid"]} >= {p.name for p in GRAPHS}

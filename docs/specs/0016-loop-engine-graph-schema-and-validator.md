@@ -72,7 +72,7 @@ Each one passes with no error, and CI validates all three:
 
 ## Components (STD-0006)
 
-The validator uses the Python standard library only (Python 3.11 or later), so `requirements.txt`, the lock's runtime export, is empty. The dev group adds pytest and jsonschema (MIT), with their dependencies, every one the same version already locked and registered for hub-mcp; jsonschema is used only by the tests, to show that the published schema agrees with the validator. Both are in [the component register](../standards/components.md), locked in `services/loop-engine/uv.lock` with `exclude-newer` 14 days back.
+The validator uses the Python standard library only (Python 3.11 or later), so `requirements.txt`, the lock's runtime export, is empty. The dev group adds pytest and jsonschema (MIT), with their dependencies, every one the same version already locked and registered for hub-mcp; jsonschema is used only by the tests, to show that the published schema agrees with the validator. Both are in [the component register](../standards/0001-components.md), locked in `services/loop-engine/uv.lock` with `exclude-newer` 14 days back.
 
 ## Out of scope
 

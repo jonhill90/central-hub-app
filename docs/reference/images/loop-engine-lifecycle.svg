@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1000" width="1500" height="1000" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" role="img" aria-labelledby="t d">
+<title id="t">loop-engine: one run, from POST /runs to the fact graph</title><desc id="d">Row 1: a caller sends POST /runs. The pressure gate refuses with 503 under load, low memory, swapping, or when it cannot read them. The changed_files check refuses with 409 when the files overlap an open run, unless a force reason is recorded. The graph is validated, then the run takes a slot. Row 2: the runner walks checkpointed nodes: script checks, a worker in its own git worktree, a diamond that routes on risk facts, and a judge panel of blind judges run in parallel. A failing panel sends the worker another bounded round. Row 3: a panel that escalates, or passes a high-risk change, reaches an ask, which pauses the run as PAUSED_ASK until a person steers or answers and it is resumed; a passing panel or a yes delivers the run with a SHA-256 receipt, which emit-facts turns into append-only SQL that the loader applies to facts-db.</desc>
+<style>
+:root{--plate:#f5f7fb;--tray:#e8eef7;--tray-s:#a3b3cc;--body:#ffffff;--body-s:#9fb0c8;--ink:#14213a;--sub:#475772;
+--glyph-bg:#e6edf8;--glyph:#1d3050;--casing:#f5f7fb;--pill:#ffffff;--shadow:#14213a;--risk:#b3261e;
+--net:#0b6fb3;--ctl:#b35f00;--git:#6d3fc7;--data:#0a7a54;--id:#b81b55;--gap:#5d6b82}
+@media (prefers-color-scheme: dark){:root{--plate:#0f1b2d;--tray:#16263d;--tray-s:#2c4263;--body:#1d3050;--body-s:#35507a;
+--ink:#f1f5fb;--sub:#a9bbd4;--glyph-bg:#eef3fa;--glyph:#16263d;--casing:#050b14;--pill:#050b14;--shadow:#050b14;--risk:#ff6b6b;
+--net:#4cc3ff;--ctl:#ffb347;--git:#b48cff;--data:#5be3b0;--id:#ff7a9c;--gap:#8fa3c2}}
+</style>
+<rect width="1500" height="1000" rx="18" style="fill:var(--plate)"/>
+<text x="28" y="40" font-size="20" font-weight="700" style="fill:var(--ink)">loop-engine: one run, from POST /runs to the fact graph</text>
+<text x="28" y="62" font-size="13" style="fill:var(--sub)">Guards refuse before a slot is taken. Every settled step is written before the next. A run stops paused, delivered, aborted or failed, always with a receipt.</text>
+<rect x="30" y="104" width="1440" height="270" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="46" y="128" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">1. POST /RUNS: FAIL-CLOSED GUARDS, BEFORE A SLOT IS TAKEN</text>
+<rect x="30" y="414" width="1440" height="280" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="46" y="438" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">2. CHECKPOINTED WALK</text>
+<rect x="770" y="450" width="680" height="150" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="786" y="474" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">JUDGE_PANEL: BLIND, IN PARALLEL</text>
+<rect x="30" y="734" width="1440" height="200" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="46" y="758" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">3. STOP, DELIVER AND RECORD</text>
+<path d="M250.0 192.0 L300.0 192.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M250.0 192.0 L300.0 192.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="250.0" cy="192.0" r="7" style="fill:var(--casing)"/><circle cx="250.0" cy="192.0" r="4" style="fill:var(--ctl)"/>
+<circle cx="300.0" cy="192.0" r="7" style="fill:var(--casing)"/><circle cx="300.0" cy="192.0" r="4" style="fill:var(--ctl)"/>
+<path d="M540.0 192.0 L590.0 192.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M540.0 192.0 L590.0 192.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="540.0" cy="192.0" r="7" style="fill:var(--casing)"/><circle cx="540.0" cy="192.0" r="4" style="fill:var(--ctl)"/>
+<circle cx="590.0" cy="192.0" r="7" style="fill:var(--casing)"/><circle cx="590.0" cy="192.0" r="4" style="fill:var(--ctl)"/>
+<path d="M850.0 192.0 L900.0 192.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M850.0 192.0 L900.0 192.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="850.0" cy="192.0" r="7" style="fill:var(--casing)"/><circle cx="850.0" cy="192.0" r="4" style="fill:var(--ctl)"/>
+<circle cx="900.0" cy="192.0" r="7" style="fill:var(--casing)"/><circle cx="900.0" cy="192.0" r="4" style="fill:var(--ctl)"/>
+<path d="M1150.0 192.0 L1200.0 192.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M1150.0 192.0 L1200.0 192.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1150.0" cy="192.0" r="7" style="fill:var(--casing)"/><circle cx="1150.0" cy="192.0" r="4" style="fill:var(--ctl)"/>
+<circle cx="1200.0" cy="192.0" r="7" style="fill:var(--casing)"/><circle cx="1200.0" cy="192.0" r="4" style="fill:var(--ctl)"/>
+<path d="M420.0 234.0 L420.0 290.0" fill="none" style="stroke:var(--gap)" stroke-width="3" stroke-dasharray="3 8" stroke-linecap="round"/>
+<path d="M720.0 234.0 L720.0 290.0" fill="none" style="stroke:var(--gap)" stroke-width="3" stroke-dasharray="3 8" stroke-linecap="round"/>
+<path d="M1325.0 234.0 L1325.0 382.0 Q1325.0 394.0 1313.0 394.0 L232.0 394.0 Q220.0 394.0 220.0 406.0 L220.0 470.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M1325.0 234.0 L1325.0 382.0 Q1325.0 394.0 1313.0 394.0 L232.0 394.0 Q220.0 394.0 220.0 406.0 L220.0 470.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1325.0" cy="234.0" r="7" style="fill:var(--casing)"/><circle cx="1325.0" cy="234.0" r="4" style="fill:var(--git)"/>
+<circle cx="220.0" cy="470.0" r="7" style="fill:var(--casing)"/><circle cx="220.0" cy="470.0" r="4" style="fill:var(--git)"/>
+<path d="M250.0 512.0 L290.0 512.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M250.0 512.0 L290.0 512.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="250.0" cy="512.0" r="7" style="fill:var(--casing)"/><circle cx="250.0" cy="512.0" r="4" style="fill:var(--git)"/>
+<circle cx="290.0" cy="512.0" r="7" style="fill:var(--casing)"/><circle cx="290.0" cy="512.0" r="4" style="fill:var(--git)"/>
+<path d="M490.0 512.0 L530.0 512.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M490.0 512.0 L530.0 512.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="490.0" cy="512.0" r="7" style="fill:var(--casing)"/><circle cx="490.0" cy="512.0" r="4" style="fill:var(--git)"/>
+<circle cx="530.0" cy="512.0" r="7" style="fill:var(--casing)"/><circle cx="530.0" cy="512.0" r="4" style="fill:var(--git)"/>
+<path d="M730.0 512.0 L770.0 512.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M730.0 512.0 L770.0 512.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="730.0" cy="512.0" r="7" style="fill:var(--casing)"/><circle cx="730.0" cy="512.0" r="4" style="fill:var(--git)"/>
+<circle cx="770.0" cy="512.0" r="7" style="fill:var(--casing)"/><circle cx="770.0" cy="512.0" r="4" style="fill:var(--git)"/>
+<path d="M1010.0 450.0 L1010.0 445.0 Q1010.0 440.0 1005.0 440.0 L402.0 440.0 Q390.0 440.0 390.0 452.0 L390.0 470.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M1010.0 450.0 L1010.0 445.0 Q1010.0 440.0 1005.0 440.0 L402.0 440.0 Q390.0 440.0 390.0 452.0 L390.0 470.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1010.0" cy="450.0" r="7" style="fill:var(--casing)"/><circle cx="1010.0" cy="450.0" r="4" style="fill:var(--ctl)"/>
+<circle cx="390.0" cy="470.0" r="7" style="fill:var(--casing)"/><circle cx="390.0" cy="470.0" r="4" style="fill:var(--ctl)"/>
+<path d="M1250.0 600.0 L1250.0 702.0 Q1250.0 714.0 1238.0 714.0 L637.0 714.0 Q625.0 714.0 625.0 726.0 L625.0 790.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M1250.0 600.0 L1250.0 702.0 Q1250.0 714.0 1238.0 714.0 L637.0 714.0 Q625.0 714.0 625.0 726.0 L625.0 790.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1250.0" cy="600.0" r="7" style="fill:var(--casing)"/><circle cx="1250.0" cy="600.0" r="4" style="fill:var(--git)"/>
+<circle cx="625.0" cy="790.0" r="7" style="fill:var(--casing)"/><circle cx="625.0" cy="790.0" r="4" style="fill:var(--git)"/>
+<path d="M910.0 600.0 L910.0 628.0 Q910.0 640.0 898.0 640.0 L307.0 640.0 Q295.0 640.0 295.0 652.0 L295.0 790.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M910.0 600.0 L910.0 628.0 Q910.0 640.0 898.0 640.0 L307.0 640.0 Q295.0 640.0 295.0 652.0 L295.0 790.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="910.0" cy="600.0" r="7" style="fill:var(--casing)"/><circle cx="910.0" cy="600.0" r="4" style="fill:var(--ctl)"/>
+<circle cx="295.0" cy="790.0" r="7" style="fill:var(--casing)"/><circle cx="295.0" cy="790.0" r="4" style="fill:var(--ctl)"/>
+<path d="M340.0 840.0 L420.0 840.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M340.0 840.0 L420.0 840.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="340.0" cy="840.0" r="7" style="fill:var(--casing)"/><circle cx="340.0" cy="840.0" r="4" style="fill:var(--ctl)"/>
+<circle cx="420.0" cy="840.0" r="7" style="fill:var(--casing)"/><circle cx="420.0" cy="840.0" r="4" style="fill:var(--ctl)"/>
+<path d="M710.0 840.0 L790.0 840.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M710.0 840.0 L790.0 840.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
+<circle cx="710.0" cy="840.0" r="7" style="fill:var(--casing)"/><circle cx="710.0" cy="840.0" r="4" style="fill:var(--data)"/>
+<circle cx="790.0" cy="840.0" r="7" style="fill:var(--casing)"/><circle cx="790.0" cy="840.0" r="4" style="fill:var(--data)"/>
+<path d="M1070.0 840.0 L1150.0 840.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M1070.0 840.0 L1150.0 840.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
+<circle cx="1070.0" cy="840.0" r="7" style="fill:var(--casing)"/><circle cx="1070.0" cy="840.0" r="4" style="fill:var(--data)"/>
+<circle cx="1150.0" cy="840.0" r="7" style="fill:var(--casing)"/><circle cx="1150.0" cy="840.0" r="4" style="fill:var(--data)"/>
+<g><rect x="50" y="154" width="200" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="150" width="200" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 162a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H50z" style="fill:var(--net)"/>
+<rect x="60" y="177.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(65.3 182.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="16" r="7"/><path d="M9 41c1-9 8-13 15-13s14 4 15 13"/></g></g>
+<text x="114" y="190.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Caller</text>
+<text x="114" y="204.0" font-size="11.5" style="fill:var(--sub)">web app, hub-mcp</text>
+<text x="114" y="217.5" font-size="11.5" style="fill:var(--sub)">or the CLI</text>
+</g>
+<g><rect x="300" y="154" width="240" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="300" y="150" width="240" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M300 162a12 12 0 0 1 12-12h216a12 12 0 0 1 12 12v2H300z" style="fill:var(--ctl)"/>
+<rect x="310" y="177.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(315.3 182.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M7 34a17 17 0 0 1 34 0"/><path d="M24 34l9-11"/><circle cx="24" cy="34" r="3"/><path d="M12 22l3 2M24 17v4M36 22l-3 2"/></g></g>
+<text x="364" y="190.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Pressure gate</text>
+<text x="364" y="204.0" font-size="11.5" style="fill:var(--sub)">load, memory, swap</text>
+<text x="364" y="217.5" font-size="11.5" style="fill:var(--sub)">cannot read: refuse</text>
+</g>
+<g><rect x="590" y="154" width="260" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="590" y="150" width="260" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M590 162a12 12 0 0 1 12-12h236a12 12 0 0 1 12 12v2H590z" style="fill:var(--ctl)"/>
+<rect x="600" y="177.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(605.3 182.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M24 6l15 6v11c0 10-7 16-15 19C16 39 9 33 9 23V12z"/><path d="M18 24l5 5 8-9"/></g></g>
+<text x="654" y="190.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">changed_files check</text>
+<text x="654" y="204.0" font-size="11.5" style="fill:var(--sub)">overlaps an open run?</text>
+<text x="654" y="217.5" font-size="11.5" style="fill:var(--sub)">409 unless force_reason</text>
+</g>
+<g><rect x="900" y="154" width="250" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="900" y="150" width="250" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M900 162a12 12 0 0 1 12-12h226a12 12 0 0 1 12 12v2H900z" style="fill:var(--ctl)"/>
+<rect x="910" y="177.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(915.3 182.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h18l8 8v28H12zM30 6v8h8M18 24h14M18 31h14"/></g></g>
+<text x="964" y="190.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Validate the graph</text>
+<text x="964" y="204.0" font-size="11.5" style="fill:var(--sub)">checks V01 to V08</text>
+<text x="964" y="217.5" font-size="11.5" style="fill:var(--sub)">invalid: nothing runs</text>
+</g>
+<g><rect x="1200" y="154" width="250" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="1200" y="150" width="250" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M1200 162a12 12 0 0 1 12-12h226a12 12 0 0 1 12 12v2H1200z" style="fill:var(--git)"/>
+<rect x="1210" y="177.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(1215.3 182.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="17"/><path d="M24 13v11l7 5"/></g></g>
+<text x="1264" y="190.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Takes a slot</text>
+<text x="1264" y="204.0" font-size="11.5" style="fill:var(--sub)">RUNNING</text>
+<text x="1264" y="217.5" font-size="11.5" style="fill:var(--sub)">UNKNOWN keeps its slot</text>
+</g>
+<g><rect x="320" y="294" width="200" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="320" y="290" width="200" height="64" rx="12" style="fill:var(--body);stroke:var(--risk)" stroke-width="3"/><path d="M320 302a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H320z" style="fill:var(--gap)"/>
+<rect x="330" y="312.0" width="34" height="34" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(334.1 316.1) scale(0.538)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6h14l11 11v14L31 42H17L6 31V17z"/><path d="M17 24h14"/></g></g>
+<text x="374" y="326.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">503 refused</text>
+<text x="374" y="340.8" font-size="11.5" style="fill:var(--sub)">no slot taken</text>
+</g>
+<g><rect x="620" y="294" width="200" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="620" y="290" width="200" height="64" rx="12" style="fill:var(--body);stroke:var(--risk)" stroke-width="3"/><path d="M620 302a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H620z" style="fill:var(--gap)"/>
+<rect x="630" y="312.0" width="34" height="34" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(634.1 316.1) scale(0.538)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6h14l11 11v14L31 42H17L6 31V17z"/><path d="M17 24h14"/></g></g>
+<text x="674" y="326.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">409 conflict</text>
+<text x="674" y="340.8" font-size="11.5" style="fill:var(--sub)">no slot taken</text>
+</g>
+<g><rect x="50" y="474" width="200" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="470" width="200" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 482a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H50z" style="fill:var(--git)"/>
+<rect x="60" y="497.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(65.3 502.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="36" height="28" rx="4"/><path d="M13 20l7 5-7 5M24 31h10"/></g></g>
+<text x="114" y="510.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">script</text>
+<text x="114" y="524.0" font-size="11.5" style="fill:var(--sub)">argv, no shell</text>
+<text x="114" y="537.5" font-size="11.5" style="fill:var(--sub)">PASS, FAIL, BLOCKED</text>
+</g>
+<g><rect x="290" y="474" width="200" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="290" y="470" width="200" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M290 482a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H290z" style="fill:var(--git)"/>
+<rect x="300" y="497.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(305.3 502.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="12" r="4"/><circle cx="14" cy="36" r="4"/><circle cx="34" cy="18" r="4"/><path d="M14 16v16M34 22c0 8-20 4-20 10"/></g></g>
+<text x="354" y="510.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">worker</text>
+<text x="354" y="524.0" font-size="11.5" style="fill:var(--sub)">a builder in its own</text>
+<text x="354" y="537.5" font-size="11.5" style="fill:var(--sub)">git worktree</text>
+</g>
+<g><rect x="530" y="474" width="200" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="530" y="470" width="200" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M530 482a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H530z" style="fill:var(--git)"/>
+<rect x="540" y="497.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(545.3 502.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M24 6l18 18-18 18L6 24z"/><path d="M17 24h14M26 19l5 5-5 5"/></g></g>
+<text x="594" y="510.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">diamond</text>
+<text x="594" y="524.0" font-size="11.5" style="fill:var(--sub)">routes on risk facts</text>
+<text x="594" y="537.5" font-size="11.5" style="fill:var(--sub)">from the diff</text>
+</g>
+<g><rect x="790" y="498" width="150" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="790" y="494" width="150" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M790 506a12 12 0 0 1 12-12h126a12 12 0 0 1 12 12v2H790z" style="fill:var(--git)"/>
+<rect x="800" y="516.0" width="34" height="34" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(804.1 520.1) scale(0.538)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M24 8v31M15 40h18M9 14h30M9 14l-5 11h10zM39 14l-5 11h10z"/></g></g>
+<text x="844" y="530.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">judge</text>
+<text x="844" y="544.8" font-size="11.5" style="fill:var(--sub)">own criteria</text>
+</g>
+<g><rect x="956" y="498" width="150" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="956" y="494" width="150" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M956 506a12 12 0 0 1 12-12h126a12 12 0 0 1 12 12v2H956z" style="fill:var(--git)"/>
+<rect x="966" y="516.0" width="34" height="34" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(970.1 520.1) scale(0.538)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M24 8v31M15 40h18M9 14h30M9 14l-5 11h10zM39 14l-5 11h10z"/></g></g>
+<text x="1010" y="530.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">judge</text>
+<text x="1010" y="544.8" font-size="11.5" style="fill:var(--sub)">own criteria</text>
+</g>
+<g><rect x="1122" y="498" width="150" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="1122" y="494" width="150" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M1122 506a12 12 0 0 1 12-12h126a12 12 0 0 1 12 12v2H1122z" style="fill:var(--git)"/>
+<rect x="1132" y="516.0" width="34" height="34" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(1136.1 520.1) scale(0.538)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M24 8v31M15 40h18M9 14h30M9 14l-5 11h10zM39 14l-5 11h10z"/></g></g>
+<text x="1176" y="530.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">judge</text>
+<text x="1176" y="544.8" font-size="11.5" style="fill:var(--sub)">own criteria</text>
+</g>
+<g><rect x="1290" y="498" width="150" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="1290" y="494" width="150" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M1290 506a12 12 0 0 1 12-12h126a12 12 0 0 1 12 12v2H1290z" style="fill:var(--git)"/>
+<rect x="1300" y="516.0" width="34" height="34" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(1304.1 520.1) scale(0.538)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 28l8-8M17 22l-5 5a7 7 0 0 0 10 10l5-5M31 26l5-5a7 7 0 0 0-10-10l-5 5"/></g></g>
+<text x="1344" y="530.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">join</text>
+<text x="1344" y="544.8" font-size="11.5" style="fill:var(--sub)">all or quorum</text>
+</g>
+<g><rect x="50" y="794" width="290" height="100" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="790" width="290" height="100" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 802a12 12 0 0 1 12-12h266a12 12 0 0 1 12 12v2H50z" style="fill:var(--ctl)"/>
+<rect x="60" y="825.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(65.3 830.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="17"/><path d="M19 17v14M29 17v14"/></g></g>
+<text x="114" y="831.2" font-size="13.5" font-weight="700" style="fill:var(--ink)">PAUSED_ASK</text>
+<text x="114" y="845.2" font-size="11.5" style="fill:var(--sub)">a person steers or answers</text>
+<text x="114" y="858.8" font-size="11.5" style="fill:var(--sub)">then POST /runs/&lt;id&gt;/resume</text>
+<text x="114" y="872.2" font-size="11.5" style="fill:var(--sub)">settled steps never rerun</text>
+</g>
+<g><rect x="420" y="794" width="290" height="100" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="420" y="790" width="290" height="100" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M420 802a12 12 0 0 1 12-12h266a12 12 0 0 1 12 12v2H420z" style="fill:var(--git)"/>
+<rect x="430" y="825.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(435.3 830.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h24v36l-4-3-4 3-4-3-4 3-4-3-4 3z"/><path d="M18 16h12M18 23h12M18 30h7"/></g></g>
+<text x="484" y="831.2" font-size="13.5" font-weight="700" style="fill:var(--ink)">DELIVERED</text>
+<text x="484" y="845.2" font-size="11.5" style="fill:var(--sub)">receipt: every step and verdict</text>
+<text x="484" y="858.8" font-size="11.5" style="fill:var(--sub)">receipt_sha256 over its JSON</text>
+<text x="484" y="872.2" font-size="11.5" style="fill:var(--sub)">no time: same run, same bytes</text>
+</g>
+<g><rect x="790" y="794" width="280" height="100" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="790" y="790" width="280" height="100" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M790 802a12 12 0 0 1 12-12h256a12 12 0 0 1 12 12v2H790z" style="fill:var(--data)"/>
+<rect x="800" y="825.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(805.3 830.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M38 20a14 14 0 0 0-26-4M10 28a14 14 0 0 0 26 4M10 12v6h6M38 36v-6h-6"/></g></g>
+<text x="854" y="831.2" font-size="13.5" font-weight="700" style="fill:var(--ink)">emit-facts</text>
+<text x="854" y="845.2" font-size="11.5" style="fill:var(--sub)">the receipt as evidence</text>
+<text x="854" y="858.8" font-size="11.5" style="fill:var(--sub)">append-only SQL text</text>
+<text x="854" y="872.2" font-size="11.5" style="fill:var(--sub)">applied by the loader</text>
+</g>
+<g><rect x="1150" y="794" width="290" height="100" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="1150" y="790" width="290" height="100" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M1150 802a12 12 0 0 1 12-12h266a12 12 0 0 1 12 12v2H1150z" style="fill:var(--data)"/>
+<rect x="1160" y="825.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(1165.3 830.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="24" cy="13" rx="14" ry="5"/><path d="M10 13v22c0 3 6 5 14 5s14-2 14-5V13"/></g></g>
+<text x="1214" y="831.2" font-size="13.5" font-weight="700" style="fill:var(--ink)">facts-db</text>
+<text x="1214" y="845.2" font-size="11.5" style="fill:var(--sub)">PostgreSQL 16</text>
+<text x="1214" y="858.8" font-size="11.5" style="fill:var(--sub)">evidence: content_sha256</text>
+<text x="1214" y="872.2" font-size="11.5" style="fill:var(--sub)">facts graded measured_live</text>
+</g>
+<rect x="552.7" y="182.0" width="24.6" height="20" rx="10" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1"/><text x="565.0" y="196.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--ctl)">ok</text>
+<rect x="862.7" y="182.0" width="24.6" height="20" rx="10" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1"/><text x="875.0" y="196.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--ctl)">ok</text>
+<rect x="1153.2" y="182.0" width="43.5" height="20" rx="10" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1"/><text x="1175.0" y="196.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--ctl)">valid</text>
+<rect x="934.1" y="384.0" width="131.7" height="20" rx="10" style="fill:var(--pill);stroke:var(--git)" stroke-width="1"/><text x="1000.0" y="398.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--git)">walk from the entry</text>
+<rect x="485.8" y="430.0" width="188.4" height="20" rx="10" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1"/><text x="580.0" y="444.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--ctl)">FAIL: another round, bounded</text>
+<rect x="1081.4" y="704.0" width="37.2" height="20" rx="10" style="fill:var(--pill);stroke:var(--git)" stroke-width="1"/><text x="1100.0" y="718.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--git)">PASS</text>
+<rect x="493.2" y="630.0" width="213.6" height="20" rx="10" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1"/><text x="600.0" y="644.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--ctl)">ESCALATE, or high risk: sign-off</text>
+<rect x="364.6" y="830.0" width="30.9" height="20" rx="10" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1"/><text x="380.0" y="844.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--ctl)">YES</text>
+<path d="M28 976h28" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/><text x="64" y="980" font-size="12" style="fill:var(--sub)">control, opt-in</text>
+<path d="M189.5 976h28" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/><text x="225.5" y="980" font-size="12" style="fill:var(--sub)">run step</text>
+<path d="M305.5 976h28" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/><text x="341.5" y="980" font-size="12" style="fill:var(--sub)">data</text>
+<path d="M395.5 976h28" style="stroke:var(--gap)" stroke-width="4" stroke-linecap="round" stroke-dasharray="3 8"/><text x="431.5" y="980" font-size="12" style="fill:var(--sub)">refused, nothing runs</text>
+<rect x="596.0" y="967" width="26" height="18" rx="5" style="fill:var(--body);stroke:var(--risk)" stroke-width="3"/><text x="630.0" y="980" font-size="12" style="fill:var(--sub)">a refusal</text>
+</svg>

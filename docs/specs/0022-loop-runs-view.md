@@ -56,11 +56,11 @@ With `HUB_AUTH=oidc`, `src/proxy.ts` answers `401` to both paths without a valid
 
 ### The pages
 
-`/runs` (with a **Runs** entry in the side menu) shows a filter form (status, limit), a line with the count and a table: a status pill, the run id linking to `/runs/<runId>`, its graph, final node, tokens in and out, start and finish (or last update) time, and the first 12 characters of its receipt sha256. `/runs/<runId>` shows the run's summary with the full sha256, then its steps (index, node, round, status, verdict, tokens, receipt) and its events (kind, node, step, time). Both are server-rendered with no script, like `/facts`. Each status has its own pill (`.pill.run.run-<STATUS>`), each from colour pairs the contrast test already checks and none using `--accent` ([the slate theme](../standards/slate-theme.md)): `DELIVERED` bold with a solid border, `RUNNING` with a dashed border, `PAUSED_ASK` and `FAILED` in the warning colours (`FAILED` bold with a border), `ABORTED` muted. Not connected, schema not there yet, refused filter, unreadable database, no run yet and no such run (`404`) each have their own line.
+`/runs` (with a **Runs** entry in the side menu) shows a filter form (status, limit), a line with the count and a table: a status pill, the run id linking to `/runs/<runId>`, its graph, final node, tokens in and out, start and finish (or last update) time, and the first 12 characters of its receipt sha256. `/runs/<runId>` shows the run's summary with the full sha256, then its steps (index, node, round, status, verdict, tokens, receipt) and its events (kind, node, step, time). Both are server-rendered with no script, like `/facts`. Each status has its own pill (`.pill.run.run-<STATUS>`), each from colour pairs the contrast test already checks and none using `--accent` ([the slate theme](../standards/0002-slate-theme.md)): `DELIVERED` bold with a solid border, `RUNNING` with a dashed border, `PAUSED_ASK` and `FAILED` in the warning colours (`FAILED` bold with a border), `ABORTED` muted. Not connected, schema not there yet, refused filter, unreadable database, no run yet and no such run (`404`) each have their own line.
 
 ## Components (STD-0006)
 
-None added. `pg` 8.23.1 is already pinned for the facts view; [the register](../standards/components.md) is unchanged.
+None added. `pg` 8.23.1 is already pinned for the facts view; [the register](../standards/0001-components.md) is unchanged.
 
 ## Out of scope
 

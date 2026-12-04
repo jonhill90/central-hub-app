@@ -11,7 +11,7 @@ runner: anyone with a checkout, the owner or an agent lane
 outcome: hub-mcp's lock is checked, its tests pass (with the PostgreSQL 16 cases, also on the hash-checked install c1 uses), and it answers locally; or its lock is refreshed with every pin at least 14 days old
 needs: uv 0.10.10 (CI's version) and Python 3.11 or later; Docker for step 3's throwaway PostgreSQL 16 server
 private-values: []
-files: [services/mcp/pyproject.toml, services/mcp/uv.lock, services/mcp/requirements.txt, services/mcp/tests/, .github/workflows/ci.yml, docs/standards/components.md]
+files: [services/mcp/pyproject.toml, services/mcp/uv.lock, services/mcp/requirements.txt, services/mcp/tests/, .github/workflows/ci.yml, docs/standards/0001-components.md]
 last-tested: "2026-12-03, builder lane, steps 1 to 3 on a macOS checkout with uv 0.10.10, with spec 0024's loop control tools (660 tests, none skipped); step 3's tests ran against a throwaway Homebrew PostgreSQL 16 cluster (initdb with password sign-in, en_US.UTF-8, on a spare port, LC_ALL set when starting it) in place of the container; step 4 not run this time; the lock refresh not run, as no dependency changed"
 superseded-by:
 ---
@@ -106,7 +106,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ※ step 1 then passes again.
    expect: `lock and export ok`; `uv.lock` and `requirements.txt` change together.
 
-7. Add any new package to the `hub-mcp` Python packages row of [the component register](../standards/components.md), then run steps 1 to 3.
+7. Add any new package to the `hub-mcp` Python packages row of [the component register](../standards/0001-components.md), then run steps 1 to 3.
    why: every part is listed with its licence ([AGENTS.md](../../AGENTS.md) rule 6), and CI fails when the lock and the export differ.
    expect: steps 1 to 3 pass.
 
@@ -133,4 +133,4 @@ Nothing to record for a normal run. After a lock refresh, the pull request names
 - [hub-mcp's README](../../services/mcp/README.md): tools, settings, the PostgreSQL graph, the loop tools and how c1 runs it.
 - [Connect a harness to hub-mcp](connect-harnesses-to-hub-mcp.md): connecting front ends to the deployed server.
 - [D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md) (why hub-mcp is here).
-- [The component register](../standards/components.md).
+- [The component register](../standards/0001-components.md).

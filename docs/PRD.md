@@ -28,7 +28,7 @@ Measured against the eight pillars of Central Hub (six industry pillars plus Rep
 | Reliability | Slice 1 reads local files only; later status calls show `unknown` on failure | planned: later slice, with its own spec |
 | Security | No sign-in yet; later OIDC; no secret or private name in the repo | exists: the hygiene grep in `.github/workflows/ci.yml`, on every pull request |
 | Operational excellence | Pull requests, docs in the same change, one pipeline | exists: the required-files and link checks in CI; planned: spec-test checks |
-| Cost optimisation | Free and open-source parts, one container | planned: `docs/standards/components.md` kept in step with `services/web/package.json` |
+| Cost optimisation | Free and open-source parts, one container | planned: `docs/standards/0001-components.md` kept in step with `services/web/package.json` |
 | Performance efficiency | Small catalog files, no database server of its own (the facts view reads one SQLite file or, with `HUB_FACTS_DSN`, a PostgreSQL 16 database, read-only; specs 0014 and 0015) | planned: build size in the PR |
 | Sustainability | Runs on spare capacity | later, with the deploy folder |
 | **Replaceability** | Six seams below | exists: spec 0001 line 4, `services/web/tests/seam.test.ts`; planned: contract tests |

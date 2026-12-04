@@ -10,7 +10,7 @@ updated: 2026-12-01
 
 ## Context
 
-Gives the app its look, from `docs/standards/slate-theme.md`. Tokens and the rules that read them only; no new page and no new component.
+Gives the app its look, from `docs/standards/0002-slate-theme.md`. Tokens and the rules that read them only; no new page and no new component.
 
 ## Approach
 

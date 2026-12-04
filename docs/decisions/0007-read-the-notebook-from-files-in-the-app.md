@@ -45,7 +45,7 @@ On 2026-11-23 at 00:48 UTC the owner asked for a way to view the notebook in the
 
 Chosen option: **1**. The app shows the agents' notebook itself. One module, `src/lib/notebook.ts`, reads a folder of markdown notes at `HUB_NOTEBOOK_DIR` and serves folders, notes, links between notes and search through the same `HubApi` seam as the catalog (local reader, or the HTTP client against `/api/v1/notebook/*`). The platform, not the app, puts the checkout there.
 
-**Parts.** One new part, `marked` 18.1.3 (see `docs/standards/components.md`). The app's renderer escapes raw HTML, drops links that are not http(s), mailto or another note, and shows images as their alt text.
+**Parts.** One new part, `marked` 18.1.3 (see `docs/standards/0001-components.md`). The app's renderer escapes raw HTML, drops links that are not http(s), mailto or another note, and shows images as their alt text.
 
 Diagram: [the architecture page](../architecture.md) shows where the notebook checkout comes from.
 
@@ -77,5 +77,5 @@ Any reader that answers the same four paths of `openapi/hub-api.yaml` replaces `
 ## More Information
 
 - Not decided: how the checkout reaches the pod. That is a platform step in the central-hub repository.
-- Related: [spec 0010](../specs/0010-notebook-viewer.md), [the component register](../standards/components.md).
+- Related: [spec 0010](../specs/0010-notebook-viewer.md), [the component register](../standards/0001-components.md).
 - Paths in this record are as written at the time; since [D-0009](0009-adopt-several-services-layout-and-host-hub-mcp.md) they are under `services/web/`.

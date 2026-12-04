@@ -11,7 +11,7 @@ runner: anyone with a checkout, the owner or an agent lane
 outcome: loop-engine's lock is checked, its tests pass (also on a hash-checked install, and with its PostgreSQL 16 tests run, not skipped), the starter graphs validate and dry-run without any package, and the cross-service proof passes; or its lock is refreshed with every pin at least 14 days old
 needs: uv 0.10.10 (CI's version), Python 3.11 or later, git, and PostgreSQL 16's psql with either its initdb and pg_ctl or a throwaway server's DSN
 private-values: []
-files: [services/loop-engine/pyproject.toml, services/loop-engine/src/loop_engine/api.py, services/loop-engine/src/loop_engine/dispatch.py, services/loop-engine/src/loop_engine/cli_builder.py, services/loop-engine/src/loop_engine/facts_emit.py, services/loop-engine/uv.lock, services/loop-engine/requirements.txt, services/loop-engine/tests/, services/loop-engine/graphs/, services/loop-engine/sql/loop_schema.sql, scripts/e2e_loop_mcp_facts.py, .github/workflows/ci.yml, docs/standards/components.md]
+files: [services/loop-engine/pyproject.toml, services/loop-engine/src/loop_engine/api.py, services/loop-engine/src/loop_engine/dispatch.py, services/loop-engine/src/loop_engine/cli_builder.py, services/loop-engine/src/loop_engine/facts_emit.py, services/loop-engine/uv.lock, services/loop-engine/requirements.txt, services/loop-engine/tests/, services/loop-engine/graphs/, services/loop-engine/sql/loop_schema.sql, scripts/e2e_loop_mcp_facts.py, .github/workflows/ci.yml, docs/standards/0001-components.md]
 last-tested: "2026-12-04, builder lane, steps 2 and 5 (spec 0028) on a macOS checkout with uv 0.10.10 and a throwaway PostgreSQL 16.16 server in TEST_PG_DSN and E2E_PG_DSN: 646 tests, none skipped, and 8 checks passed; earlier, on 2026-12-03, step 5 (spec 0027) the initdb cluster way and steps 1 to 4 (spec 0023); the lock refresh (steps 6 to 8) last ran to add the pg extra"
 superseded-by:
 ---
@@ -127,7 +127,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ※ step 1 then passes again.
    expect: `lock and export ok`; `uv.lock` and `requirements.txt` change together.
 
-8. Add any new package to the loop-engine row of [the component register](../standards/components.md), then run steps 1 to 5.
+8. Add any new package to the loop-engine row of [the component register](../standards/0001-components.md), then run steps 1 to 5.
    why: every part is listed with its licence ([AGENTS.md](../../AGENTS.md) rule 6), and CI fails when the lock and the export differ.
    expect: steps 1 to 5 pass.
 
@@ -159,4 +159,4 @@ Nothing to record for a normal run. After a lock refresh, the pull request names
 
 - [loop-engine's README](../../services/loop-engine/README.md): the graph format, the checks and how to change them.
 - [Spec 0016](../specs/0016-loop-engine-graph-schema-and-validator.md), [spec 0019](../specs/0019-loop-engine-runtime-and-checkpoints.md), [spec 0020](../specs/0020-loop-engine-pg-checkpoints-and-cli-builder.md), [spec 0021](../specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md) and [spec 0023](../specs/0023-loop-engine-cli-builder-wiring-and-run-dispatch.md).
-- [The component register](../standards/components.md).
+- [The component register](../standards/0001-components.md).

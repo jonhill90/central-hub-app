@@ -43,7 +43,7 @@ The seam that matters for a later Rust backend. The pages ask one client for dat
 
 ## Dependencies
 
-One new development dependency for schema checks (an MIT-licensed JSON Schema validator, newest release at least 14 days old, listed in `docs/standards/components.md` in the code pull request). No production dependency is added.
+One new development dependency for schema checks (an MIT-licensed JSON Schema validator, newest release at least 14 days old, listed in `docs/standards/0001-components.md` in the code pull request). No production dependency is added.
 
 ## Not in this spec
 

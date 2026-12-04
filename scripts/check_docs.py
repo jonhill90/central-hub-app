@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-# Vendored unchanged below this header from jonhill90/skills@f2c6b8ab9b8f33117630e45eb69e006648c9cf27,
-# skills/doc-standards/scripts/check_docs.py. To update it, copy that file again from a newer commit and
-# change the commit here. Run from the repository root: scripts/check_docs.py (see docs/README.md).
+# Vendored from jonhill90/skills@f2c6b8ab9b8f33117630e45eb69e006648c9cf27,
+# skills/doc-standards/scripts/check_docs.py. To update it, copy that file again from a newer commit, change the
+# commit here and keep the lines marked LOCAL. Run from the repository root: scripts/check_docs.py (see docs/README.md).
+# LOCAL: this repository numbers its standards, so a standard must be named NNNN-<slug>.md with id STD-NNNN.
 """Check a repository's docs/ against the nine doc-standards kinds.
 
 The kind of each document comes from its path (see KINDS). For every file
@@ -58,11 +59,13 @@ KINDS = (
     Kind("runbook", re.compile(r"runbooks/[a-z0-9]+-[a-z0-9-]+\.md"), ("retired",),
          ("Prerequisites", "Steps", "If it fails", "Cleanup")),
     Kind("glossary", re.compile(r"glossary\.md"), (), ("Terms",)),
-    Kind("standard", re.compile(r"standards/(?:(\d{4})-)?[a-z0-9-]+\.md"), ("deprecated", "retired"),
+    Kind("standard", re.compile(r"standards/(\d{4})-[a-z0-9-]+\.md"), ("deprecated", "retired"),  # LOCAL: number required
          ("Rule", "Rationale", "How it is checked")),
     Kind("postmortem", re.compile(r"postmortems/(\d{4}-\d{2}-\d{2})-[a-z0-9-]+\.md"), (),
          ("Summary", "Impact", "Timeline", "Root cause", "Action items")),
 )
+# LOCAL: the one prefix a numbered id of these kinds must use.
+ID_PREFIXES = {"standard": "STD"}
 KIND_FOLDERS = {k.pattern.pattern.split("/")[0]: k.name for k in KINDS if "/" in k.pattern.pattern}
 
 INDEX_START = "<!-- doc-standards:index:start -->"
@@ -223,6 +226,8 @@ def check_document(rel: str, text: str, kind: Kind, number: str | None) -> tuple
         m = NUMBERED_ID.match(str(fm["id"]))
         if not m or m.group(1) != number:
             out.append(Violation(rel, 1, "id-mismatch", f"id {fm['id']!r} should be <PREFIX>-{number} to match the file name"))
+        elif kind.name in ID_PREFIXES and fm["id"] != f"{ID_PREFIXES[kind.name]}-{number}":  # LOCAL
+            out.append(Violation(rel, 1, "id-prefix", f"id {fm['id']!r} should be {ID_PREFIXES[kind.name]}-{number}"))
 
     body = text.splitlines()[body_line - 1:]
     present = {h.lower() for h in headings(body)}

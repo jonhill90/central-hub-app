@@ -97,7 +97,7 @@ Read from the npm registry (`npm view`) and GitHub's API on 2026-12-01 `[sourced
 
 `pg` 8.23.1 installs 14 packages in all, `pg` and 13 dependencies, each MIT or ISC and each published at least 14 days before 2026-12-01: `pg-cloudflare` 1.4.1 (optional), `pg-connection-string` 2.14.1, `pg-int8` 1.0.1 (ISC), `pg-pool` 3.14.0, `pg-protocol` 1.16.1, `pg-types` 2.2.0, `pgpass` 1.0.5, `postgres-array` 2.0.0, `postgres-bytea` 1.0.1, `postgres-date` 1.0.7, `postgres-interval` 1.2.0, `split2` 4.2.0 (ISC), `xtend` 4.0.2. `npm audit --omit=dev` on that install reported 0 vulnerabilities. `pg-native` is an optional peer and will not be installed.
 
-This spec PR changes no package: the implementing change will add `pg` at exactly `8.23.1` to `package.json` and `package-lock.json`, add its row to `docs/standards/components.md` (rule 6), and update `README.md` for `HUB_FACTS_DSN` (rule 8). For its tests it will also run the platform's `postgres:16.10-bookworm` image, pinned by digest, as a service in the CI `app` job, and add that row to the register.
+This spec PR changes no package: the implementing change will add `pg` at exactly `8.23.1` to `package.json` and `package-lock.json`, add its row to `docs/standards/0001-components.md` (rule 6), and update `README.md` for `HUB_FACTS_DSN` (rule 8). For its tests it will also run the platform's `postgres:16.10-bookworm` image, pinned by digest, as a service in the CI `app` job, and add that row to the register.
 
 ## Acceptance criteria
 

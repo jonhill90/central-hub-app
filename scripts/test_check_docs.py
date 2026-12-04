@@ -102,6 +102,22 @@ class BrokenDocs(unittest.TestCase):
         self.assertEqual(run(self.root, "--write-index")[0], 0)
         self.assertEqual(run(self.root)[0], 0)
 
+    def test_a_standard_is_numbered_with_an_std_id(self):
+        body = ["kind: standard", "title: A rule", "status: accepted", "created: 2026-12-01", "updated: 2026-12-01",
+                "---", "# A rule", "", "## Rule", "", "## Rationale", "", "## How it is checked", ""]
+        self.write("standards/README.md", "# Standards\n")
+        self.write("standards/0001-a-rule.md", "\n".join(["---", "id: STD-0001"] + body))
+        self.assertEqual(run(self.root), (0, "1 documents checked, 0 violations\n"))
+        self.write("standards/0001-a-rule.md", "\n".join(["---", "id: RULE-0001"] + body))
+        code, out = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("id-prefix", out)
+        (self.root / "docs" / "standards" / "0001-a-rule.md").unlink()
+        self.write("standards/a-rule.md", "\n".join(["---", "id: STD-a-rule"] + body))
+        code, out = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("bad-path", out)
+
     def test_a_missing_docs_directory_is_a_usage_error(self):
         self.assertEqual(run(self.root / "nowhere")[0], 2)
 

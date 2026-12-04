@@ -66,7 +66,7 @@ The grade colours are theme tokens the contrast test checks: `measured_live` the
 
 ## Components (STD-0006)
 
-None added. React 19, TypeScript, CSS, SVG and `lucide-react` 1.68.0, already listed in [the component register](../standards/components.md); `package.json` and `package-lock.json` are unchanged.
+None added. React 19, TypeScript, CSS, SVG and `lucide-react` 1.68.0, already listed in [the component register](../standards/0001-components.md); `package.json` and `package-lock.json` are unchanged.
 
 ## Out of scope
 

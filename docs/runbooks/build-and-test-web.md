@@ -189,7 +189,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 
 ## If it fails
 
-- Step 1 fails on the lock: `package.json` changed without `package-lock.json`. Run `npm install` to update the lock, check any new part against [the component register](../standards/components.md), and commit both.
+- Step 1 fails on the lock: `package.json` changed without `package-lock.json`. Run `npm install` to update the lock, check any new part against [the component register](../standards/0001-components.md), and commit both.
 - Step 2 reports a vulnerability: move the package to a fixed version that is at least 14 days old ([AGENTS.md](../../AGENTS.md) rule 6), or tell the owner if there is none.
 - Step 5 fails at `docker run` with the port already in use, or the tests fail to sign in: port 5432 belongs to another PostgreSQL server. Change `127.0.0.1:5432:5432` and the port in `HUB_FACTS_TEST_DSN` to a free host port.
 - Step 7, 8, 9 or 11 fails with a refused connection or `000`: the server took longer than the block's wait to start; run the block again. Each block stops its own server, so a rerun starts clean.

@@ -41,7 +41,7 @@ The owner's brief for this slice, on 2026-12-02, asked for: the runtime core in 
    | `touches.ci` | is under `.github/` |
    | `touches.migrations` | has a `migrations/` folder, or ends in `.sql` |
    | `touches.secrets` | names `secret`, `openbao`, `vault`, `sops`, `credential` or `auth`, or is a `.env` file |
-   | `touches.foss_register` | is `docs/standards/components.*` or a `foss-exceptions.*` file |
+   | `touches.foss_register` | is `docs/standards/components.*`, a numbered `docs/standards/NNNN-components.*` or a `foss-exceptions.*` file |
 
    Paths are compared lower-cased. The rules are wide on purpose: a false positive costs one more judge, a false negative skips one. A path that is not plain (absolute, with `..`, empty) sets every fact. `{"any": [...]}` is YES when one fact is true, `{"all": [...]}` when every one is.
 5. **Judges** in a panel run at the same time (`concurrent.futures`), each in its own call. A judge sees the run's inputs, its own criteria, and the change under review with its sha256; never a worker's notes, the builder's feedback or another judge's verdict. A judge result is BLOCKED, never PASS, when the executor raises, times out or answers malformed, when the verdict is not PASS, FAIL, BLOCKED or ESCALATE, or when a PASS names a `reviewed_diff_sha256` other than the engine's own hash of the change.

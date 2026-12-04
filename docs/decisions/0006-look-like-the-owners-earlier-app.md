@@ -48,7 +48,7 @@ Chosen option: **1**. The app takes the structure and feel of hill90-app's UI: t
 
 The old look was captured by running hill90-app locally and screenshotting it (`docs/evidence/hill90-home-desktop.png`), then compared with the new one (`docs/evidence/hill-look-desktop.png`; both screenshots were removed by [D-0009](0009-adopt-several-services-layout-and-host-hub-mcp.md) and are kept in git history).
 
-Diagram: not applicable. A look, set out in the [slate theme standard](../standards/slate-theme.md).
+Diagram: not applicable. A look, set out in the [slate theme standard](../standards/0002-slate-theme.md).
 
 ### Consequences
 
@@ -74,5 +74,5 @@ Diagram: not applicable. A look, set out in the [slate theme standard](../standa
 ## More Information
 
 - Not proven: the bell, theme toggle and avatar of the old top bar are not here: nothing real feeds them yet (no notifications, no per-person choice, sign-in is off). A real phone was not tried.
-- Related: [spec 0008](../specs/0008-hill90-look.md), [the slate theme standard](../standards/slate-theme.md).
+- Related: [spec 0008](../specs/0008-hill90-look.md), [the slate theme standard](../standards/0002-slate-theme.md).
 - Paths in this record are as written at the time; since [D-0009](0009-adopt-several-services-layout-and-host-hub-mcp.md) they are under `services/web/`.

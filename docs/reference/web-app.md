@@ -106,4 +106,4 @@ HUB_API_URL=http://127.0.0.1:3000 npm run contract
 
 ## Swappable parts
 
-Each part has an exit path; see the [PRD](../PRD.md) and the [component register](../standards/components.md).
+Each part has an exit path; see the [PRD](../PRD.md) and the [component register](../standards/0001-components.md).

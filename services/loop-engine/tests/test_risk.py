@@ -26,6 +26,7 @@ PATH_FACTS = [
     ("services/web/src/lib/auth.ts", {"touches.secrets"}),
     ("docs/standards/components.md", {"touches.foss_register"}),
     ("docs/standards/components.yaml", {"touches.foss_register"}),
+    ("docs/standards/0001-components.md", {"touches.foss_register"}),
     ("docs/standards/foss-exceptions.yaml", {"touches.foss_register"}),
     ("hosts/c1/apps/openbao/secret.sql", {"touches.hosts", "touches.secrets", "touches.migrations"}),
     ("docs/README.md", set()),

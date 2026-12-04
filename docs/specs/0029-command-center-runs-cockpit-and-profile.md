@@ -195,7 +195,7 @@ Replacing them: any other drawing of the same topology answer, or any other sour
 - [Spec 0026](0026-loop-graph-catalog-and-discovery.md) and [spec 0028](0028-supervisor-graph-pressure-gate-and-topology-api.md): read for the graph list and loop-engine's `GET /graphs/<name>`, which section 1 passes on.
 - [Spec 0022](0022-loop-runs-view.md) and [spec 0025](0025-web-loop-control-actions.md): read for the runs view and its controls, which the cockpit keeps.
 - [The web app reference](../reference/web-app.md): read for the routes, pages and settings.
-- [The slate theme](../standards/slate-theme.md): read for the tokens.
+- [The slate theme](../standards/0002-slate-theme.md): read for the tokens.
 
 ## Decision log
 

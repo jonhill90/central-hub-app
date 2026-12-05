@@ -218,7 +218,8 @@ def make_handler(
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the base class's name
             # The request line and status only (never a header, so never the token), the line rebuilt from its method,
-            # path and version (spec 0038): a query, or anything after it, is the client's text and could carry anything.
+            # route and version (spec 0038): an id, a query or a path the server has no route under is the client's text
+            # and could carry anything, so none of them is written.
             if not quiet:
                 text = format % args
                 raw = getattr(self, "requestline", "")
@@ -539,13 +540,26 @@ def make_handler(
     return Handler
 
 
+_LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
+_LOG_NAMES = frozenset({"agents", "providers", "models", "usage", "chat", "test", "steer", "answer", "resume", "reclaim"})
+_LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
+
+def _logged_route(target: str) -> str:
+    """The route a request went to, as the log shows it: the server's own path names kept, every other segment (an id,
+    or anything a client typed) as '*', and the query left out. A path the server has no route under is '/*'."""
+    parts = target.split("?", 1)[0].split("#", 1)[0].split("/")
+    if len(parts) < 2 or parts[0] or parts[1] not in _LOG_ROOTS:
+        return "/*"
+    return "/" + "/".join(p if i == 0 or p in _LOG_NAMES else "*" for i, p in enumerate(parts[1:]))
+
+
 def _logged_line(requestline: str) -> str:
-    """A request line as the log shows it: the method, the path without its query and an HTTP version, nothing else."""
+    """A request line as the log shows it: a known method, the route (`_logged_route`) and an HTTP version only."""
     words = requestline.split(" ")
-    if len(words) < 2:
-        return requestline.split("?", 1)[0]
+    method = words[0] if words and words[0] in _LOG_METHODS else "-"
     version = words[-1] if len(words) >= 3 and re.fullmatch(r"HTTP/\d(\.\d)?", words[-1]) else ""
-    return " ".join(w for w in (words[0].split("?", 1)[0], words[1].split("?", 1)[0], version) if w)
+    return " ".join(w for w in (method, _logged_route(words[1]) if len(words) >= 2 else "/*", version) if w)
 
 
 def _same_id(body: dict | None, field: str, key: str) -> dict:

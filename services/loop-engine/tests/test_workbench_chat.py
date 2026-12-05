@@ -321,10 +321,11 @@ def test_a_provider_error_names_no_url_or_address(wb):
     seed(store, "openai")
     address = ".".join(map(str, (10, 1, 2, 3)))  # built from its octets: CI's privacy check refuses one written out
     said = {"error": {"message": f"no route to https://gw.internal.example/v1 via {address}:8443 or [fe80::1] ok;"
-                                 " cannot read /run/secrets/provider-key, ~/.config/key or C:\\keys\\k.txt and/or HTTP/1.1"}}
+                                 " cannot read /run/secrets/provider-key, ~/.config/key or C:\\keys\\k.txt and/or HTTP/1.1"
+                                 " (path:/var/run/k, key=/etc/k)"}}
     err = refusal(store, gate, Recorder(status=404, body=said))
     assert err.detail == ("the provider answered HTTP 404: no route to [url] via [address] or [address] ok; cannot read "
-                          "[path] [path] or [path] and/or HTTP/1.1")
+                          "[path] [path] or [path] and/or HTTP/1.1 (path:[path] key=[path]")
 
 
 def test_serve_logs_no_query_string(tmp_path, capsys):
@@ -337,6 +338,9 @@ def test_serve_logs_no_query_string(tmp_path, capsys):
     try:
         status = Client(port, TOKEN)("POST", f"/workbench/chat?key={KEY}", HELLO)[0]
         Client(port, TOKEN)("GET", f'/workbench/chat?note="{KEY}')
+        Client(port, TOKEN)("GET", f"/secrets/{KEY}/key")
+        Client(port, TOKEN)("PUT", f"/workbench/agents/{KEY.lower()[:60]}", {})
+        Client(port, TOKEN)("GET", "/workbench/models/x:/run/secrets/key")
         import socket
 
         with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:  # a malformed line, spaces in its query
@@ -347,7 +351,10 @@ def test_serve_logs_no_query_string(tmp_path, capsys):
         server.server_close()
     logged = capsys.readouterr().err
     assert status == 400 and '"POST /workbench/chat HTTP/1.1" 400' in logged and '"GET /workbench/chat HTTP/1.1" 405' in logged
-    assert KEY not in logged
+    assert '"GET /* HTTP/1.1" 404' in logged and '"PUT /workbench/agents/* HTTP/1.1"' in logged
+    assert '"GET /workbench/models/*/*/*/* HTTP/1.1" 404' in logged  # each segment a '*', whatever it held
+    for leaked in (KEY, KEY.lower(), "/run/secrets", "secrets/"):
+        assert leaked not in logged
 
 
 def test_a_provider_error_is_502_and_its_text_never_holds_the_key(wb):

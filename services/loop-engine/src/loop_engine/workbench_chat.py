@@ -327,7 +327,7 @@ def _reason(value: Any) -> str | None:
 
 
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
-_PATH = re.compile(r"(?<![\w.:/])(?:~|\.{1,2})?/[^\s\"'<>]+|\b[A-Za-z]:\\[^\s\"'<>]+")
+_PATH = re.compile(r"(?<![\w./])(?:~|\.{1,2})?/[^\s\"'<>]+|\b[A-Za-z]:\\[^\s\"'<>]+")
 _ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b|\[?\b(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\b\]?")
 
 

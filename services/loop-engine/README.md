@@ -172,7 +172,7 @@ Costs are `NULL` when not reported, never 0: `record_step(..., cost_usd=None, by
 
 Spec 0035 adds the workbench's routes, on the same database as the checkpoints (the `--db` file, or the `loop.workbench_*` tables that `migrate` adds): see [The workbench](#the-workbench). Spec 0038 adds `POST /workbench/chat`, a live chat turn behind the policy gate, its usage in the same database's ledger: see [The chat](#the-chat).
 
-It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the name of a variable holding a token of 16 characters or more, which every path but `/healthz` then requires (`401` otherwise). Plain HTTP: put a TLS proxy in front off loopback. No answer or log holds the token, the DSN or a stack trace. The routes and their refusals: [spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md#3-the-read-and-control-api).
+It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the name of a variable holding a token of 16 characters or more, which every path but `/healthz` then requires (`401` otherwise). Plain HTTP: put a TLS proxy in front off loopback. No answer or log holds the token, the DSN or a stack trace. Since spec 0038 the access log shows each request as its method, route and status only: the server's own path names, every id or other segment as `*` (`PUT /workbench/agents/*`), and no query. The routes and their refusals: [spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md#3-the-read-and-control-api).
 
 ## The policy gate
 

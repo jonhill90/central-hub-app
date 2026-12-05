@@ -97,7 +97,7 @@ export function chatOut(r: unknown): Json | null {
 const POLICY_KEYS = ['requests_last_60s', 'rpm_limit', 'daily_tokens', 'daily_tokens_limit', 'daily_cost_usd', 'daily_cost_usd_limit'] as const
 
 const URL_TEXT = /[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+/g
-const FILE_PATH = /(?<![\w.:/])(?:~|\.{1,2})?\/[^\s"'<>]+|\b[A-Za-z]:\\[^\s"'<>]+/g
+const FILE_PATH = /(?<![\w./])(?:~|\.{1,2})?\/[^\s"'<>]+|\b[A-Za-z]:\\[^\s"'<>]+/g
 const ADDRESS = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b|\[?\b(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\b\]?/g
 
 /** A refusal's detail as the page may show it: one line, short, no URL, address or file path, and any word that looks

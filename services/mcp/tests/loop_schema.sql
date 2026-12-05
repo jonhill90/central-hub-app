@@ -526,6 +526,9 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- facts_reader also reads the retrieval documents and chunks (never the retrieval log), for hub-mcp's rag_search.
 -- Spec 0042: the connectors and plugins, configuration changed in place: facts_reader reads them, facts_loader reads and
 -- changes them (a connector holds a reference to its key, never the key).
+-- Spec 0043: the chat threads and messages, for loop-engine (which signs in as facts_loader): it reads and changes
+-- threads (no DELETE: a thread is archived, never removed) and only appends messages. facts_reader gets neither: a
+-- transcript is read only through loop-engine, never by hub-mcp.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -542,6 +545,8 @@ BEGIN
     GRANT USAGE, SELECT ON SEQUENCE loop.workbench_changes_seq_seq TO facts_loader;
     GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_connectors, loop.workbench_plugins TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.chat_threads TO facts_loader;
+    GRANT SELECT, INSERT ON loop.chat_messages TO facts_loader;
   END IF;
 END
 $$;

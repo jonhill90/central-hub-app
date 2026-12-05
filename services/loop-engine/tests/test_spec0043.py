@@ -10,6 +10,7 @@ import threading
 
 import psycopg
 import pytest
+from psycopg import sql
 from test_workbench import Client
 from test_workbench_chat import ENV, REPLIES, Recorder, seed
 
@@ -125,6 +126,53 @@ def test_postgres_keeps_chat_messages_append_only_and_refuses_a_bad_row_written_
     with pytest.raises(psycopg.Error):
         pg(pg_db, "INSERT INTO loop.chat_threads (thread_id, agent_id, title) VALUES ('ct-0000bbbb', 'a', '')")
     assert pg(pg_db, "SELECT count(*) FROM loop.chat_messages") == [(1,)]
+
+
+def test_the_grants_give_facts_loader_thread_changes_and_append_only_messages_and_facts_reader_nothing(pg_server):
+    name = pg_server.fresh_db(schema=False)
+    dsn = pg_server.dsn(name)
+    password = "role-" + "p" * 20
+    try:
+        with pg_server.admin() as con:
+            for role in ("facts_reader", "facts_loader"):
+                if not con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
+                    con.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                        sql.Identifier(role), sql.Literal(password)))
+                else:
+                    con.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
+        schema = (SERVICE / "sql" / "loop_schema.sql").read_text(encoding="utf-8")
+        pg(dsn, schema)
+        pg(dsn, schema)  # again: the same grants, nothing doubled
+        pg(dsn, "GRANT USAGE ON SCHEMA loop TO facts_reader, facts_loader")
+        rights = pg(dsn, "SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type)"
+                         " FROM information_schema.role_table_grants WHERE table_schema = 'loop'"
+                         " AND table_name IN ('chat_threads', 'chat_messages')"
+                         " AND grantee IN ('facts_reader', 'facts_loader') GROUP BY 1, 2 ORDER BY 1, 2")
+        assert rights == [("facts_loader", "chat_messages", "INSERT,SELECT"),
+                          ("facts_loader", "chat_threads", "INSERT,SELECT,UPDATE")]
+
+        def as_role(role, statement, *params):
+            with psycopg.connect(dsn, user=role, password=password, autocommit=True) as con:
+                cur = con.execute(statement, params or None)
+                return cur.fetchall() if cur.description else []
+
+        as_role("facts_loader", "INSERT INTO loop.chat_threads (thread_id, agent_id, title) VALUES ('ct-0000aaaa', 'a', 'T')")
+        as_role("facts_loader", "UPDATE loop.chat_threads SET archived = true, message_count = 1")
+        as_role("facts_loader", "INSERT INTO loop.chat_messages (message_id, thread_id, seq, role, content)"
+                                " VALUES ('cm-0000aaaa', 'ct-0000aaaa', 1, 'user', 'x')")
+        assert as_role("facts_loader", "SELECT thread_id, archived FROM loop.chat_threads") == [("ct-0000aaaa", True)]
+        assert as_role("facts_loader", "SELECT message_id FROM loop.chat_messages") == [("cm-0000aaaa",)]
+        for statement in ("DELETE FROM loop.chat_threads", "UPDATE loop.chat_messages SET content = 'y'",
+                          "DELETE FROM loop.chat_messages", "TRUNCATE loop.chat_messages"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                as_role("facts_loader", statement)
+        for table in ("chat_threads", "chat_messages"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                as_role("facts_reader", f"SELECT count(*) FROM loop.{table}")
+        assert pg(dsn, "SELECT count(*) FROM loop.chat_threads") == [(1,)]
+        assert pg(dsn, "SELECT count(*) FROM loop.chat_messages") == [(1,)]
+    finally:
+        pg_server.drop_db(name)
 
 
 def test_sqlite_keeps_chat_messages_append_only_and_an_old_file_gains_the_tables(tmp_path):

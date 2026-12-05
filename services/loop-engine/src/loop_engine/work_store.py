@@ -555,6 +555,7 @@ class WorkStore:
             return
         if task_id in depends_on:
             raise WorkbenchInvalid("dependency_cycle: a task does not depend on itself")
+        self._lock_dependencies()
         edges = {r["id"]: _json_value(r["depends_on"]) for r in self._rows("SELECT id, depends_on FROM work_tasks", ())}
         if any(d not in edges for d in depends_on):
             raise WorkbenchInvalid("depends_on names no task")
@@ -638,6 +639,10 @@ class WorkStore:
 
     def _for_update(self) -> str:
         return ""
+
+    def _lock_dependencies(self) -> None:
+        """Serialize every dependency check of the board until the transaction ends, so two changes at once cannot each
+        read the other's old edges and together close a cycle. SQLite's BEGIN IMMEDIATE already holds the file."""
 
 
 SQLITE_WORK_SCHEMA = """

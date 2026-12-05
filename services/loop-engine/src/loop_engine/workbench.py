@@ -36,6 +36,7 @@ tokens, each None (unpriced) or an amount; a chat call is priced only when both 
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import http.client
 import ipaddress
@@ -481,7 +482,7 @@ class WorkbenchStore:
         rows = self._rows(f"SELECT {_AGENT_COLUMNS} FROM workbench_agents WHERE agent_id = ?", (agent_id,))
         return _agent(rows[0]) if rows else None
 
-    def upsert_agent(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
+    def _upsert_agent(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
         """mode `create` (WorkbenchConflict when the id is taken), `update` (WorkbenchNotFound when it is not; the
         fields not named keep their values, and version grows by one) or `upsert` (either). `actor` is who the change
         trail names (spec 0040), `api` when None."""
@@ -520,7 +521,7 @@ class WorkbenchStore:
         self._record_change("agent", agent_id, "updated", actor, _differs(current, after, AGENT_FIELDS))
         return after  # type: ignore[return-value]
 
-    def delete_agent(self, agent_id: str, *, actor: str | None = None) -> None:
+    def _delete_agent(self, agent_id: str, *, actor: str | None = None) -> None:
         check_slug(agent_id, "agent_id")
         actor = check_change_actor(actor)
         if self._write("DELETE FROM workbench_agents WHERE agent_id = ?", (agent_id,)) != 1:
@@ -538,7 +539,7 @@ class WorkbenchStore:
         rows = self._rows(f"SELECT {_PROVIDER_COLUMNS} FROM workbench_providers WHERE provider_id = ?", (provider_id,))
         return _provider(rows[0]) if rows else None
 
-    def upsert_provider(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
+    def _upsert_provider(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
         """As upsert_agent. A change of kind or base_url is checked against the other's current value, and the key's
         endpoint rule (spec 0040) against all three; a change of base_url sets the status back to `unknown` until the
         next probe."""
@@ -579,7 +580,7 @@ class WorkbenchStore:
                             _provider_summary(current, after))
         return after  # type: ignore[return-value]
 
-    def delete_provider(self, provider_id: str, *, actor: str | None = None) -> None:
+    def _delete_provider(self, provider_id: str, *, actor: str | None = None) -> None:
         """Its models go with it (ON DELETE CASCADE)."""
         check_slug(provider_id, "provider_id")
         actor = check_change_actor(actor)
@@ -611,7 +612,7 @@ class WorkbenchStore:
         rows = self._rows(f"SELECT {_MODEL_COLUMNS} FROM workbench_models WHERE model_id = ?", (model_id,))
         return _model(rows[0]) if rows else None
 
-    def upsert_model(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
+    def _upsert_model(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
         """A model of a provider that exists (WorkbenchInvalid otherwise). `create` refuses an id that is taken;
         `upsert` replaces the model's fields."""
         if mode not in ("create", "upsert"):
@@ -637,7 +638,7 @@ class WorkbenchStore:
                             f"provider {row['provider_id']}")
         return after  # type: ignore[return-value]
 
-    def set_model_enabled(self, model_id: str, enabled: bool, *, actor: str | None = None) -> dict:
+    def _set_model_enabled(self, model_id: str, enabled: bool, *, actor: str | None = None) -> dict:
         check_model_id(model_id)
         _flag(enabled, "enabled")
         actor = check_change_actor(actor)
@@ -650,7 +651,7 @@ class WorkbenchStore:
         self._record_change("model", model_id, "updated", actor, ["enabled"], f"enabled {str(enabled).lower()}")
         return self.get_model(model_id)  # type: ignore[return-value]
 
-    def delete_model(self, model_id: str, *, actor: str | None = None) -> None:
+    def _delete_model(self, model_id: str, *, actor: str | None = None) -> None:
         check_model_id(model_id)
         actor = check_change_actor(actor)
         if self._write("DELETE FROM workbench_models WHERE model_id = ?", (model_id,)) != 1:
@@ -690,6 +691,36 @@ class WorkbenchStore:
             "changed_fields": canonical_json(sorted(set(fields))), "summary": summary, "created_at": self._now(),
         })
 
+    # --- the changes, each one transaction with its row of the change trail (spec 0040) ------------------------------
+
+    def upsert_agent(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
+        with self._tx():
+            return self._upsert_agent(data, mode=mode, actor=actor)
+
+    def delete_agent(self, agent_id: str, *, actor: str | None = None) -> None:
+        with self._tx():
+            self._delete_agent(agent_id, actor=actor)
+
+    def upsert_provider(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
+        with self._tx():
+            return self._upsert_provider(data, mode=mode, actor=actor)
+
+    def delete_provider(self, provider_id: str, *, actor: str | None = None) -> None:
+        with self._tx():
+            self._delete_provider(provider_id, actor=actor)
+
+    def upsert_model(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
+        with self._tx():
+            return self._upsert_model(data, mode=mode, actor=actor)
+
+    def set_model_enabled(self, model_id: str, enabled: bool, *, actor: str | None = None) -> dict:
+        with self._tx():
+            return self._set_model_enabled(model_id, enabled, actor=actor)
+
+    def delete_model(self, model_id: str, *, actor: str | None = None) -> None:
+        with self._tx():
+            self._delete_model(model_id, actor=actor)
+
     # --- usage -------------------------------------------------------------------------------------------------------
 
     def usage_summary(self) -> dict:
@@ -721,6 +752,11 @@ class WorkbenchStore:
         }
 
     # --- what a store supplies ---------------------------------------------------------------------------------------
+
+    def _tx(self) -> Any:
+        """One transaction for a change and its change-trail row, so neither is kept without the other; a nested call
+        joins the outer one. A store that has none commits each statement on its own."""
+        return contextlib.nullcontext()
 
     def _insert(self, table: str, values: dict) -> None:
         columns = list(values)
@@ -929,7 +965,8 @@ class SqliteWorkbenchStore(WorkbenchStore):
 
     def __init__(self, path: str = ":memory:", clock: Callable[[], datetime.datetime] = utc_now) -> None:
         super().__init__(clock)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._depth = 0
         try:
             self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
             self._db.row_factory = sqlite3.Row
@@ -943,6 +980,35 @@ class SqliteWorkbenchStore(WorkbenchStore):
 
     def close(self) -> None:
         self._db.close()
+
+    @contextlib.contextmanager
+    def _tx(self) -> Any:
+        """BEGIN IMMEDIATE, so the change and its trail row commit or roll back together; nested calls join."""
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            try:
+                self._db.execute("BEGIN IMMEDIATE")
+            except sqlite3.Error as exc:
+                raise WorkbenchError(f"the workbench store cannot be written ({exc.__class__.__name__})") from None
+            self._depth = 1
+            try:
+                yield
+            except BaseException:
+                self._depth = 0
+                with contextlib.suppress(sqlite3.Error):
+                    self._db.execute("ROLLBACK")
+                raise
+            self._depth = 0
+            try:
+                self._db.execute("COMMIT")
+            except sqlite3.Error as exc:
+                raise WorkbenchError(f"the workbench store refused the change ({exc.__class__.__name__})") from None
 
     def _param(self, value: Any) -> Any:
         if isinstance(value, datetime.datetime):

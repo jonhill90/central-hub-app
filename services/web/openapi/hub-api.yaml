@@ -1408,7 +1408,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        dry_run: {type: boolean, description: "left out, loop-engine resumes the run as it started (spec 0040); true for a live run is 409"}
+        dry_run: {type: boolean, description: "left out, loop-engine resumes the run as it started (spec 0040); true for a live run, or false for a dry run, is 409"}
     LoopControlReason:
       enum: [loop_control_not_configured, forbidden_cross_origin, sign_in_required, forbidden_admin_required, bad_request, loop_control_misconfigured, loop_api_unreachable, loop_api_timeout, loop_api_redirect_refused, loop_api_bad_response, loop_api_unauthorized, loop_api_forbidden, not_found, conflict, invalid_graph, too_many_runs, loop_api_unavailable, loop_api_error]
     LoopControlResult:

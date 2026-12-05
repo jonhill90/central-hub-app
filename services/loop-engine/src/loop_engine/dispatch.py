@@ -16,7 +16,8 @@ backslash and no '..' segment; anything else, or changed files for a live run, i
 resume runs with an empty change, as before. A caller of the library may pass `live`, a function giving the
 executors and diff source of a live run (given the graph and the run id when it takes them, as workbench_live.py's
 does); without it a request for one is `403`. Spec 0040: the run row records `dry_run`; a resume with no `dry_run`
-keeps the run's own, and asking to resume a live run as a dry one is `409` (`live_run_dry_resume`). A resume finds the run's graph in `graphs_dir` by its sha256, so a graph that changed since the run
+keeps the run's own, and a run resumes only as it started: a live run asked to resume dry is `409`
+(`live_run_dry_resume`), and a dry run asked to resume live is `409` (`dry_run_live_resume`). A resume finds the run's graph in `graphs_dir` by its sha256, so a graph that changed since the run
 started is not used for it.
 
 `catalog()` is what `GET /graphs` answers (spec 0026): each plain `*.json` file in the folder (no link that leads
@@ -285,7 +286,7 @@ class Dispatcher:
 
     def resume(self, run_id: str, body: dict) -> dict:
         """POST /runs/<id>/resume: a PAUSED_ASK run whose question is answered, or a FAILED run, runs again. With no
-        `dry_run` it resumes as it started (spec 0040); a live run is never resumed as a dry one (409)."""
+        `dry_run` it resumes as it started (spec 0040); a run is never resumed in the other mode (409)."""
         if set(body) - {"dry_run"}:
             raise DispatchRefused(400, 'the body is {} or {"dry_run": true|false}')
         with contextlib.closing(self.store_factory()) as store:
@@ -293,6 +294,10 @@ class Dispatcher:
         dry_run = body.get("dry_run", run.dry_run)
         if dry_run is True and not run.dry_run:
             raise DispatchRefused(409, "cannot resume a live run as a dry run", {"reason": "live_run_dry_resume"})
+        if dry_run is False and run.dry_run:
+            # The row's dry_run never changes, so a dry run resumed live would be dry again at its next resume.
+            raise DispatchRefused(409, "cannot resume a dry run as a live run; start a live run instead",
+                                  {"reason": "dry_run_live_resume"})
         data = self.graph_for(run.graph_sha256)
         if data is None:
             raise DispatchRefused(409, "no graph in --graphs-dir is the one the run started from")

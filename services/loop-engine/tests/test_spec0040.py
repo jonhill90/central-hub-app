@@ -136,6 +136,9 @@ def test_a_live_run_records_dry_run_false_and_refuses_a_dry_resume(tmp_path):
     with pytest.raises(DispatchRefused) as caught:
         d.resume("live-1", {"dry_run": True})
     assert (caught.value.status, caught.value.message) == (409, "cannot resume a live run as a dry run")
+    with pytest.raises(DispatchRefused) as caught:
+        d.resume("dry-1", {"dry_run": False})
+    assert (caught.value.status, caught.value.extra["reason"]) == (409, "dry_run_live_resume")
     d.resume("live-1", {})  # resumes as it started: live
     d.resume("dry-1", {})
     d.join(30)
@@ -153,8 +156,13 @@ def test_the_runner_refuses_a_dry_resume_of_a_live_run_too():
         executors, artifacts = dry_bindings()
         assert run_graph(data, store, executors, artifacts, run_id="r", dry_run=False)["status"] == "PAUSED_ASK"
         store.answer_ask("r", "YES")
-        with pytest.raises(ResumeError, match="cannot be resumed as a dry run"):
+        with pytest.raises(ResumeError, match="started live; it resumes only as it started"):
             run_graph(data, store, executors, artifacts, run_id="r", resume=True, dry_run=True)
+        # And the other way: a dry run is never continued live, since its row would make the next resume dry again.
+        assert run_graph(data, store, executors, artifacts, run_id="d")["status"] == "PAUSED_ASK"
+        store.answer_ask("d", "YES")
+        with pytest.raises(ResumeError, match="started dry; it resumes only as it started"):
+            run_graph(data, store, executors, artifacts, run_id="d", resume=True, dry_run=False)
 
 
 def test_dry_run_is_kept_on_postgres_and_a_step_settles_once(pg_db):
@@ -198,6 +206,20 @@ def test_concurrent_admissions_reserve_and_cannot_burst_past_the_ceilings():
     tokens = PolicySpec("agent:b", frozenset({"m"}), rpm_limit=100, daily_tokens_limit=100)
     first = gate.admit_model(tokens, "m", 60, reserve=True)
     assert first.allowed and gate.admit_model(tokens, "m", 60, reserve=True).reason == "daily_tokens_exceeded"
+
+
+def test_a_priced_call_with_no_reported_counts_still_spends_against_the_dollar_cap():
+    # Codex review: an estimate is priced, so a provider that reports no counts cannot slip past a cost cap.
+    with SqliteWorkbenchStore(clock=clock) as store:
+        _seed_chat(store, cost_limit="0.000002", prices=("1", "1"))
+        ledger = SqliteUsageLedger()
+        gate = PolicyGate(ledger, clock)
+        quiet = lambda call: ProviderAnswer(200, json.dumps({"choices": [{"message": {"content": "x" * 40}}]}).encode())
+        first = run_workbench_chat({"agent_id": "a", "messages": [{"role": "user", "content": "hi"}]}, store, gate, quiet)
+        assert first["tokens_estimated"] is True and Decimal(first["cost_usd"]) > 0
+        with pytest.raises(ChatRefused) as caught:
+            run_workbench_chat({"agent_id": "a", "messages": [{"role": "user", "content": "hi"}]}, store, gate, quiet)
+        assert (caught.value.status, caught.value.code) == (429, "daily_cost_exceeded")
 
 
 def test_a_dollar_cap_refuses_an_unpriced_model():
@@ -282,6 +304,42 @@ def _serve(tmp_path, dispatcher=None):
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("change", [
+    lambda s: s.upsert_agent({"agent_id": "b", "display_name": "B"}, mode="create"),
+    lambda s: s.upsert_agent({"agent_id": "a", "display_name": "A2"}, mode="update"),
+    lambda s: s.delete_agent("a"),
+    lambda s: s.set_model_enabled("m", False),
+])
+def test_a_change_whose_trail_row_is_lost_is_rolled_back(change, monkeypatch):
+    # Codex review: the change and its trail row commit together, or neither does.
+    with SqliteWorkbenchStore(clock=clock) as store:
+        store.upsert_provider({"provider_id": "p", "display_name": "P", "kind": "ollama", "base_url": "http://localhost:1"})
+        store.upsert_model({"model_id": "m", "provider_id": "p", "display_name": "M"})
+        store.upsert_agent({"agent_id": "a", "display_name": "A"}, mode="create")
+        before = (store.list_agents(), store.list_models(), store.list_changes()["count"])
+
+        def lost(*_a, **_k):
+            raise WorkbenchInvalid("the trail refused the row")
+
+        monkeypatch.setattr(store, "_record_change", lost)
+        with pytest.raises(WorkbenchInvalid):
+            change(store)
+        monkeypatch.undo()
+        assert (store.list_agents(), store.list_models(), store.list_changes()["count"]) == before
+
+
+def test_a_change_and_its_trail_row_commit_together_on_postgres(pg_db, monkeypatch):
+    from loop_engine.pg_checkpoint import PgWorkbenchStore
+
+    with PgWorkbenchStore(pg_db, clock=clock) as store:
+        store.upsert_agent({"agent_id": "a", "display_name": "A"}, mode="create", actor="web:owner")
+        monkeypatch.setattr(store, "_record_change", lambda *a, **k: (_ for _ in ()).throw(WorkbenchInvalid("lost")))
+        with pytest.raises(WorkbenchInvalid):
+            store.upsert_agent({"agent_id": "a", "display_name": "Changed"}, mode="update")
+        monkeypatch.undo()
+        assert store.get_agent("a")["display_name"] == "A" and store.list_changes()["count"] == 1
 
 
 def test_the_api_records_the_actor_header_and_serves_the_change_trail(tmp_path):
@@ -543,6 +601,37 @@ def test_the_api_answers_dependency_cycle_400(tmp_path):
         assert status == 400 and body["error"].startswith("dependency_cycle")
         status, body = _call(port, "GET", "/workbench/tasks")
         assert {t["id"]: t["blocked_by"] for t in body["tasks"]} == {"a": [], "b": ["a"]}
+
+
+def test_two_dependency_changes_at_once_cannot_close_a_cycle_on_postgres(pg_db):
+    # Codex review: every dependency check of the board is serialized, so the second change reads the first's edges.
+    from loop_engine.pg_checkpoint import PgWorkStore
+
+    for round_ in range(5):
+        a, b = f"a{round_}", f"b{round_}"
+        with PgWorkStore(pg_db, clock=clock) as store:
+            store.create_task({"id": a, "title": "A"})
+            store.create_task({"id": b, "title": "B"})
+        barrier, outcomes = threading.Barrier(2), []
+
+        def link(task, other):
+            with PgWorkStore(pg_db, clock=clock) as store:
+                barrier.wait()
+                try:
+                    store.update_task(task, {"expected_version": 1, "depends_on": [other]})
+                    outcomes.append("ok")
+                except WorkbenchInvalid as exc:
+                    outcomes.append(str(exc).split(":")[0])
+
+        threads = [threading.Thread(target=link, args=(a, b)), threading.Thread(target=link, args=(b, a))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        assert sorted(outcomes) == ["dependency_cycle", "ok"], outcomes
+        with PgWorkStore(pg_db, clock=clock) as store:
+            edges = {t["id"]: t["depends_on"] for t in store.list_tasks()["tasks"]}
+        assert not (edges[a] == [b] and edges[b] == [a])
 
 
 def test_dependencies_on_postgres(pg_db):

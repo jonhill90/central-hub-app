@@ -114,8 +114,8 @@ def run_graph(
     """Start (or, with resume=True, continue) a run and return its receipt. Raises GraphInvalid before anything runs,
     and ResumeError when the run to resume does not exist or was started from a different graph. With adopt=True the
     caller has created the run row itself (`POST /runs`, spec 0023): it is continued like a resume, with no `resumed`
-    event. `dry_run` (spec 0040) is what a new run's row records (None is True: stub executors); on a resume, True for
-    a run started live is ResumeError, so a live run is never continued as a dry one."""
+    event. `dry_run` (spec 0040) is what a new run's row records (None is True: stub executors); on a resume, a value
+    other than the run's own is ResumeError: a run keeps the mode it started in, so a live run is never continued dry."""
     errors = preflight(data, executors)
     if errors:
         raise GraphInvalid(errors)
@@ -152,8 +152,9 @@ def _start(
             raise ResumeError(f"run {run_id!r} started from another graph (its sha256 differs); resume refused")
         if run.status in FINAL_STATUSES:
             return dict(run.receipt or {})
-        if dry_run is True and not run.dry_run:
-            raise ResumeError(f"run {run_id!r} was started live; it cannot be resumed as a dry run")
+        if dry_run is not None and dry_run != run.dry_run:
+            started = "dry" if run.dry_run else "live"
+            raise ResumeError(f"run {run_id!r} was started {started}; it resumes only as it started")
         if not (adopt and run.status == "RUNNING"):
             store.record_event(run_id, "resumed", {"from_status": run.status})
             store.set_run_status(run_id, "RUNNING")

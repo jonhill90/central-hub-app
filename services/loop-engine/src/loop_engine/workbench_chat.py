@@ -19,7 +19,8 @@ Standard library only.
  6. prices the call only when the model has both prices (else cost None, never 0), records it in the ledger
     (`usage_recorded` False and one more `usage_write_gaps` when the write is lost) and answers the reply with its
     receipt: provider, model, tokens, cost, latency. A count the provider did not report is recorded as a quarter of
-    the text's characters (at least 1), never 0, and `tokens_estimated` says so (spec 0040).
+    the text's characters (at least 1), never 0, and `tokens_estimated` says so (spec 0040); a priced model's call is
+    priced from those counts, so it still spends against a dollar cap.
 
 A provider is reached through `transport`, a parameter, so tests never leave loopback. The default sends a public
 provider through `safe_fetch.safe_request` (every address the name resolves to must be public, the first is pinned,
@@ -461,9 +462,11 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
         raise ChatRefused(502, "provider_error", f"the provider's answer is not a {provider['kind']} chat reply",
                           **named, **where) from None
 
-    cost = price(model, reply.tokens_in, reply.tokens_out)
     tokens_in = reply.tokens_in if reply.tokens_in is not None else prompt_tokens
     tokens_out = reply.tokens_out if reply.tokens_out is not None else estimate_tokens(reply.text)
+    # Spec 0040: a priced model's call is priced from the counts recorded, estimated or not, so a provider that reports
+    # no counts still spends against the agent's dollar cap.
+    cost = price(model, tokens_in, tokens_out)
     recorded = gate.record_usage(policy.principal, model_id, tokens_in, tokens_out, cost)
     text = reply.text.replace(key, "[redacted]") if key else reply.text
     return {

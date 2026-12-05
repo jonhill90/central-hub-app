@@ -656,7 +656,8 @@ class PgWorkbenchStore(WorkbenchStore):
         except CheckpointError as exc:
             raise WorkbenchError(str(exc)) from None
         self._env_name = env_name
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._depth = 0
         try:
             self._db = psycopg.connect(
                 dsn, autocommit=True, connect_timeout=CONNECT_TIMEOUT, application_name="loop-engine",
@@ -690,6 +691,30 @@ class PgWorkbenchStore(WorkbenchStore):
 
     def _param(self, value: Any) -> Any:
         return value  # psycopg takes datetime, bool and Decimal as they are
+
+    @contextlib.contextmanager
+    def _tx(self) -> Iterator[None]:
+        """Spec 0040: a change and its loop.workbench_changes row in one transaction; a nested call joins the outer."""
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            tx = self._run(lambda: self._db.transaction())
+            self._run(tx.__enter__)
+            self._depth = 1
+            try:
+                yield
+            except BaseException as exc:
+                self._depth = 0
+                with contextlib.suppress(psycopg.Error, psycopg.Rollback):
+                    tx.__exit__(type(exc), exc, exc.__traceback__)
+                raise
+            self._depth = 0
+            self._run(lambda: tx.__exit__(None, None, None))
 
     @staticmethod
     def _sql(sql: str) -> str:
@@ -787,6 +812,11 @@ class PgWorkStore(WorkStore):
 
     def _for_update(self) -> str:
         return " FOR UPDATE"
+
+    def _lock_dependencies(self) -> None:
+        # Spec 0040: one transaction-level lock for every dependency check of the board ('work' in ASCII): the second of
+        # two changes at once waits, then reads the first's committed edges (READ COMMITTED reads per statement).
+        self._run(lambda: self._db.execute("SELECT pg_advisory_xact_lock(2003792491)"))
 
     @staticmethod
     def _sql(sql: str) -> str:

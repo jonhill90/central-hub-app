@@ -187,9 +187,10 @@ def test_a_reply_with_no_usage_records_a_conservative_estimate_never_zero(wb):
     seed(store, "openai")
     answer = turn(store, gate, Recorder(body={"choices": [{"message": {"content": "hi"}}]}))
     assert answer["tokens_in"] >= 1 and answer["tokens_out"] == 1 and answer["tokens_estimated"] is True
-    assert (answer["cost_usd"], answer["finish_reason"]) == (None, None)
+    # The model is priced, so the call is priced from the estimate: it still spends against a dollar cap.
+    assert Decimal(answer["cost_usd"]) > 0 and answer["finish_reason"] is None
     usage = store.usage_summary()
-    assert (usage["calls"], usage["tokens_total"]) == (1, answer["tokens_in"] + 1)
+    assert (usage["calls"], usage["tokens_total"], usage["cost_usd"]) == (1, answer["tokens_in"] + 1, answer["cost_usd"])
 
 
 # --- the gate comes first ----------------------------------------------------------------------------------------------------

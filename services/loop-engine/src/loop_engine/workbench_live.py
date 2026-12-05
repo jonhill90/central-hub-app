@@ -174,10 +174,10 @@ class WorkbenchNodeExecutor:
                 reply = parse_reply(provider["kind"], answer.body)
             except (ValueError, UnicodeDecodeError, KeyError, TypeError, RecursionError):
                 raise _Refused("malformed", f"the provider's answer is not a {provider['kind']} chat reply") from None
-            cost = price(model, reply.tokens_in, reply.tokens_out)
             text = redact(reply.text, [key] if key else [])[:REPLY_MAX]
             tokens_in = reply.tokens_in if reply.tokens_in is not None else prompt_tokens
             tokens_out = reply.tokens_out if reply.tokens_out is not None else estimate_tokens(reply.text)
+            cost = price(model, tokens_in, tokens_out)  # from the counts recorded, so a cap still counts it
             recorded = self._gate.record_usage(policy.principal, model_id, tokens_in, tokens_out, cost, request.run_id)
         finally:
             self._gate.release(decision.reservation)

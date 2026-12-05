@@ -13,6 +13,7 @@ const OPS: [string, string][] = [
   ['PATCH', '/api/v1/workbench/models/anthropic%2Fclaude-opus-5-5'], ['DELETE', '/api/v1/workbench/models/m1'],
   ['GET', '/api/v1/workbench/usage'],
   ['POST', '/api/v1/workbench/chat'], // spec 0038
+  ['GET', '/api/v1/workbench/ontology'], ['GET', '/api/v1/workbench/facts'], ['POST', '/api/v1/workbench/facts'], // spec 0041
 ]
 const RAW_KEY = 'sk-ant-api03-' + 'Zq9'.repeat(20)
 

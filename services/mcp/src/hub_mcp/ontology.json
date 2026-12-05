@@ -1,0 +1,528 @@
+{
+  "dependency_predicates": [
+    "runs_on",
+    "reads",
+    "writes",
+    "depends_on",
+    "uses",
+    "blocked_by",
+    "includes"
+  ],
+  "entity_key": "<kind>:<slug>",
+  "entity_kinds": [
+    {
+      "description": "A whole system or platform, the sum of its services",
+      "examples": [
+        "system:central-hub"
+      ],
+      "kind": "system"
+    },
+    {
+      "description": "A running service or app",
+      "examples": [
+        "svc:loop-engine",
+        "svc:hub-mcp"
+      ],
+      "kind": "svc"
+    },
+    {
+      "description": "A machine, VM or cluster node a service runs on",
+      "examples": [
+        "host:c1-node"
+      ],
+      "kind": "host"
+    },
+    {
+      "description": "A database or a data store",
+      "examples": [
+        "db:facts"
+      ],
+      "kind": "db"
+    },
+    {
+      "description": "An AI agent or a person acting in the loop",
+      "examples": [
+        "agent:builder-core"
+      ],
+      "kind": "agent"
+    },
+    {
+      "description": "One run of a loop graph, keyed by its run id",
+      "examples": [
+        "loop-run:pr-42"
+      ],
+      "kind": "loop-run"
+    },
+    {
+      "description": "A task of the shared board",
+      "examples": [
+        "task:spec0041"
+      ],
+      "kind": "task"
+    },
+    {
+      "description": "A source repository",
+      "examples": [
+        "repo:central-hub-app"
+      ],
+      "kind": "repo"
+    },
+    {
+      "description": "A skill an agent can load",
+      "examples": [
+        "skill:doc-standards"
+      ],
+      "kind": "skill"
+    },
+    {
+      "description": "A model provider",
+      "examples": [
+        "provider:anthropic"
+      ],
+      "kind": "provider"
+    },
+    {
+      "description": "A model a provider serves",
+      "examples": [
+        "model:claude-opus-5-5"
+      ],
+      "kind": "model"
+    },
+    {
+      "description": "A connector or MCP server an agent calls",
+      "examples": [
+        "connector:hub-mcp"
+      ],
+      "kind": "connector"
+    },
+    {
+      "description": "A numbered spec of this repository",
+      "examples": [
+        "spec:0041"
+      ],
+      "kind": "spec"
+    },
+    {
+      "description": "A numbered decision record",
+      "examples": [
+        "decision:d-0009"
+      ],
+      "kind": "decision"
+    }
+  ],
+  "evidence_kinds": [
+    {
+      "description": "A live probe of the system (kubectl, an HTTP check)",
+      "kind": "probe"
+    },
+    {
+      "description": "A document: a spec, a README, a note",
+      "kind": "doc"
+    },
+    {
+      "description": "A loop run's receipt, hashed",
+      "kind": "run_receipt"
+    },
+    {
+      "description": "The output of a test run",
+      "kind": "test_output"
+    },
+    {
+      "description": "A person's own statement",
+      "kind": "operator_assertion"
+    },
+    {
+      "description": "Reasoning from other facts",
+      "kind": "inferred"
+    }
+  ],
+  "format": "central-hub-ontology/v2",
+  "predicates": [
+    {
+      "description": "The subject runs on the object",
+      "domain": [
+        "svc",
+        "agent",
+        "db",
+        "system",
+        "connector"
+      ],
+      "predicate": "runs_on",
+      "range": {
+        "entity_kinds": [
+          "host",
+          "system",
+          "svc"
+        ],
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The subject reads from the object",
+      "domain": [
+        "svc",
+        "agent",
+        "loop-run",
+        "connector",
+        "skill",
+        "system"
+      ],
+      "predicate": "reads",
+      "range": {
+        "entity_kinds": [
+          "db",
+          "repo",
+          "svc",
+          "spec",
+          "connector",
+          "system"
+        ],
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The subject writes to the object",
+      "domain": [
+        "svc",
+        "agent",
+        "loop-run",
+        "connector",
+        "skill",
+        "system"
+      ],
+      "predicate": "writes",
+      "range": {
+        "entity_kinds": [
+          "db",
+          "repo",
+          "svc",
+          "spec",
+          "connector",
+          "system"
+        ],
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The subject needs the object to work",
+      "domain": "*",
+      "predicate": "depends_on",
+      "range": {
+        "entity_kinds": "*",
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The object is a part of the subject",
+      "domain": [
+        "system",
+        "svc",
+        "repo",
+        "spec",
+        "task"
+      ],
+      "predicate": "includes",
+      "range": {
+        "entity_kinds": "*",
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The subject's current state, one value at a time",
+      "domain": "*",
+      "predicate": "status",
+      "range": {
+        "entity_kinds": [],
+        "scalar": true
+      },
+      "single_valued": true
+    },
+    {
+      "description": "The subject's current version or commit",
+      "domain": [
+        "svc",
+        "system",
+        "model",
+        "repo",
+        "skill",
+        "provider",
+        "connector",
+        "db",
+        "host",
+        "spec"
+      ],
+      "predicate": "version",
+      "range": {
+        "entity_kinds": [],
+        "scalar": true
+      },
+      "single_valued": true
+    },
+    {
+      "description": "The outcome a run, task or record reached",
+      "domain": [
+        "loop-run",
+        "task",
+        "spec",
+        "decision"
+      ],
+      "predicate": "verdict",
+      "range": {
+        "entity_kinds": [],
+        "scalar": true
+      },
+      "single_valued": true
+    },
+    {
+      "description": "The agent that ran the subject",
+      "domain": [
+        "loop-run",
+        "task"
+      ],
+      "predicate": "ran_by",
+      "range": {
+        "entity_kinds": [
+          "agent"
+        ],
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The subject is responsible for the object",
+      "domain": [
+        "agent",
+        "system",
+        "svc"
+      ],
+      "predicate": "owns",
+      "range": {
+        "entity_kinds": "*",
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The subject calls or loads the object",
+      "domain": [
+        "agent",
+        "svc",
+        "loop-run",
+        "skill",
+        "system"
+      ],
+      "predicate": "uses",
+      "range": {
+        "entity_kinds": [
+          "model",
+          "provider",
+          "skill",
+          "connector",
+          "svc",
+          "db",
+          "repo"
+        ],
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The model the subject runs as, one at a time",
+      "domain": [
+        "agent",
+        "loop-run"
+      ],
+      "predicate": "model",
+      "range": {
+        "entity_kinds": [
+          "model"
+        ],
+        "scalar": true
+      },
+      "single_valued": true
+    },
+    {
+      "description": "Where the subject is backed up, or how",
+      "domain": [
+        "db",
+        "host",
+        "svc",
+        "system"
+      ],
+      "predicate": "backup",
+      "range": {
+        "entity_kinds": [
+          "db",
+          "host",
+          "svc",
+          "repo",
+          "system"
+        ],
+        "scalar": true
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The first 16 hex digits of a delivered run's receipt sha256",
+      "domain": [
+        "loop-run"
+      ],
+      "predicate": "delivered_receipt",
+      "range": {
+        "entity_kinds": [],
+        "scalar": true
+      },
+      "single_valued": true
+    },
+    {
+      "description": "The subject cannot go on until the object is done",
+      "domain": [
+        "task",
+        "loop-run",
+        "spec"
+      ],
+      "predicate": "blocked_by",
+      "range": {
+        "entity_kinds": "*",
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The subject builds what the object specifies",
+      "domain": [
+        "task",
+        "loop-run",
+        "repo",
+        "svc"
+      ],
+      "predicate": "implements",
+      "range": {
+        "entity_kinds": [
+          "spec",
+          "decision"
+        ],
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The subject replaces the object",
+      "domain": [
+        "spec",
+        "decision"
+      ],
+      "predicate": "supersedes",
+      "range": {
+        "entity_kinds": [
+          "spec",
+          "decision"
+        ],
+        "scalar": false
+      },
+      "single_valued": false
+    },
+    {
+      "description": "The subject changes the object",
+      "domain": [
+        "loop-run",
+        "task"
+      ],
+      "predicate": "targets",
+      "range": {
+        "entity_kinds": [
+          "repo",
+          "svc",
+          "host",
+          "spec",
+          "system"
+        ],
+        "scalar": false
+      },
+      "single_valued": false
+    }
+  ],
+  "rules": [
+    {
+      "id": "R1",
+      "rule": "A subject is an entity key <kind>:<slug> of a known kind, in the predicate's domain"
+    },
+    {
+      "id": "R2",
+      "rule": "An object is an entity key of a kind in the predicate's range, or a scalar where it allows one"
+    },
+    {
+      "id": "R3",
+      "rule": "A trust grade is carried only by the evidence kinds it lists"
+    },
+    {
+      "id": "R4",
+      "rule": "evidence_sha256 is the sha256 of the evidence, 64 lower-case hex digits; the evidence is not kept"
+    },
+    {
+      "id": "R5",
+      "rule": "A single-valued predicate holds one active object per subject; two are a contradiction"
+    },
+    {
+      "id": "R6",
+      "rule": "Facts are append-only: a fact is superseded by a new one naming it, at most once"
+    },
+    {
+      "id": "R7",
+      "rule": "No field holds a credential: a fact names where a secret is kept, never the secret"
+    }
+  ],
+  "trust_grades": [
+    {
+      "description": "Measured on the live system as it ran",
+      "evidence_kinds": [
+        "probe",
+        "run_receipt",
+        "test_output"
+      ],
+      "grade": "measured_live",
+      "rank": 0
+    },
+    {
+      "description": "Read from a source that says so",
+      "evidence_kinds": [
+        "doc",
+        "operator_assertion",
+        "probe",
+        "run_receipt",
+        "test_output"
+      ],
+      "grade": "sourced",
+      "rank": 1
+    },
+    {
+      "description": "Reasoned from other facts, not seen",
+      "evidence_kinds": [
+        "inferred",
+        "doc",
+        "operator_assertion"
+      ],
+      "grade": "inferred",
+      "rank": 2
+    },
+    {
+      "description": "Claimed and not yet checked",
+      "evidence_kinds": [
+        "probe",
+        "doc",
+        "run_receipt",
+        "test_output",
+        "operator_assertion",
+        "inferred"
+      ],
+      "grade": "not_tested",
+      "rank": 3
+    }
+  ],
+  "version": "2.0"
+}

@@ -7,12 +7,13 @@
 -- DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and a transaction-level advisory lock makes two
 -- migrations at once take turns.
 -- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
--- grants only the task board's table rights (spec 0039) to facts-db's facts_reader and facts_loader, where they exist.
+-- grants only the task board's, change trail's and runtime facts' table rights (specs 0039 to 0041) to facts-db's facts_reader and
+-- facts_loader, where they exist.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
 -- to FAILED, which a reclaim_freed event records (spec 0031). The usage ledger (spec 0032) is append-only too, as
--- is the retrieval log (spec 0033), and the task board's events (spec 0039). No table needs an extension: embeddings are JSON text, so stock PostgreSQL 16
+-- is the retrieval log (spec 0033), the task board's events (spec 0039) and the runtime facts (spec 0041). No table needs an extension: embeddings are JSON text, so stock PostgreSQL 16
 -- applies this file. The workbench tables (spec 0035) are configuration, changed in place, so no trigger guards them;
 -- a provider holds only a reference to its key (secret_ref) and a masked hint, never the key. Their change trail
 -- (spec 0040, loop.workbench_changes) is append-only.
@@ -309,6 +310,37 @@ CREATE TABLE IF NOT EXISTS loop.work_events (
 );
 CREATE INDEX IF NOT EXISTS work_events_task ON loop.work_events (task_id, seq);
 
+-- Spec 0041: the runtime facts, what agents assert and delivered runs prove while they work, kept here in schema loop so
+-- facts-db's notebook refresh (which empties and refills public.*) never wipes them. The same columns as
+-- SqliteRuntimeFactsStore in src/loop_engine/runtime_facts.py. Append-only (guarded below): a fact is superseded by a new
+-- row naming it in supersedes_fact_id, at most once (the unique index), never by an UPDATE. Every row is checked against
+-- the ontology (src/loop_engine/ontology.py) before it is written; evidence_sha256 is the hash of the evidence, which is
+-- not kept here.
+CREATE TABLE IF NOT EXISTS loop.runtime_facts (
+  fact_id            TEXT PRIMARY KEY CHECK (fact_id ~ '^rf-[0-9a-f]{8,64}$'),
+  subject            TEXT NOT NULL CHECK (subject ~ '^[a-z][a-z-]{0,15}:[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'),
+  predicate          TEXT NOT NULL CHECK (predicate ~ '^[a-z][a-z_]{0,31}$'),
+  object             TEXT NOT NULL CHECK (length(object) BETWEEN 1 AND 500),
+  trust_grade        TEXT NOT NULL CHECK (trust_grade IN ('measured_live', 'sourced', 'inferred', 'not_tested')),
+  evidence_kind      TEXT NOT NULL CHECK (evidence_kind IN ('probe', 'doc', 'run_receipt', 'test_output',
+                                                            'operator_assertion', 'inferred')),
+  evidence_ref       TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 1 AND 500),
+  evidence_sha256    TEXT NOT NULL CHECK (evidence_sha256 ~ '^[0-9a-f]{64}$'),
+  valid_from         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  valid_to           TIMESTAMPTZ,
+  supersedes_fact_id TEXT REFERENCES loop.runtime_facts (fact_id) ON DELETE RESTRICT,
+  source_run_id      TEXT CHECK (source_run_id IS NULL OR source_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  actor              TEXT NOT NULL DEFAULT 'loop-engine' CHECK (length(actor) BETWEEN 1 AND 128),
+  recorded_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (valid_to IS NULL OR valid_to > valid_from),
+  CHECK (supersedes_fact_id IS NULL OR supersedes_fact_id <> fact_id)
+);
+CREATE INDEX IF NOT EXISTS runtime_facts_subject ON loop.runtime_facts (subject, predicate, recorded_at DESC);
+CREATE INDEX IF NOT EXISTS runtime_facts_object ON loop.runtime_facts (object);
+CREATE UNIQUE INDEX IF NOT EXISTS runtime_facts_supersedes_once ON loop.runtime_facts (supersedes_fact_id)
+  WHERE supersedes_fact_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS runtime_facts_run ON loop.runtime_facts (source_run_id);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -347,6 +379,10 @@ CREATE OR REPLACE TRIGGER workbench_changes_append_only BEFORE UPDATE OR DELETE 
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER workbench_changes_no_truncate BEFORE TRUNCATE ON loop.workbench_changes
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER runtime_facts_append_only BEFORE UPDATE OR DELETE ON loop.runtime_facts
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER runtime_facts_no_truncate BEFORE TRUNCATE ON loop.runtime_facts
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -381,11 +417,14 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- creates no role, and USAGE on schema loop stays the platform's to grant): facts_reader reads the board, facts_loader
 -- reads and writes tasks (no DELETE: a task is closed, never removed) and only appends events. GRANT again is a no-op.
 -- Spec 0040: the same for the workbench's change trail: facts_reader reads it, facts_loader only appends to it.
+-- Spec 0041: and the runtime facts: facts_reader reads them, facts_loader reads and appends (no UPDATE, no DELETE);
+-- facts_reader also reads the retrieval documents and chunks (never the retrieval log), for hub-mcp's rag_search.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
     GRANT SELECT ON loop.work_tasks, loop.work_events TO facts_reader;
     GRANT SELECT ON loop.workbench_changes TO facts_reader;
+    GRANT SELECT ON loop.runtime_facts, loop.rag_documents, loop.rag_chunks TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -393,6 +432,7 @@ BEGIN
     GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
     GRANT SELECT, INSERT ON loop.workbench_changes TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.workbench_changes_seq_seq TO facts_loader;
+    GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
   END IF;
 END
 $$;

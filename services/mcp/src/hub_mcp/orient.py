@@ -82,6 +82,7 @@ CONTROL_TOOLS = {
     "work_handoff": "admin: hand a task to another agent with a note",
     "work_release": "admin: let go of a claimed task",
     "work_comment": "admin: comment on a task's timeline",
+    "facts_assert": "admin: append a runtime fact",
 }
 
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")

@@ -1192,3 +1192,60 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .dx-foot { margin: 10px 0 0; }
 .g-frontier-ring { fill: none; stroke: var(--cat-3); stroke-width: 2.5; stroke-dasharray: 7 5; }
 .g-frontier > .g-box { stroke: var(--cat-3); stroke-width: 2.5; }
+
+/* Spec 0041: /facts' knowledge graph. A fact's source: runtime (loop-engine's live facts) in the info blue, notebook in
+   slate. Contradictions are amber (--warn), the found path the info blue drawn thick; the ontology is cards and a table. */
+.facts-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 14px; }
+.facts-head h1 { margin: 0; }
+.src-badge { display: inline-block; font-size: 11px; font-weight: 650; line-height: 16px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; vertical-align: 1px; }
+.src-runtime { background: var(--info-bg); color: var(--info); border-color: var(--info); }
+.src-notebook { background: var(--raised); color: var(--muted); }
+.sys-table td .src-badge { margin-top: 4px; }
+.contra { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--warn); border-left-width: 4px; border-radius: var(--radius); background: var(--warn-bg); color: var(--text); }
+.contra-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.contra-head svg { color: var(--warn); flex: none; }
+.contra-head strong { color: var(--warn); }
+.contra-head .btn { margin-left: auto; }
+.contra-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.contra-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 6px 8px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border-subtle); font-size: 13.5px; overflow-wrap: anywhere; }
+.contra-list .btn { margin-left: auto; }
+.contra-vals { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
+.contra-val { white-space: nowrap; }
+.fg-node.fg-contra .fg-dot { stroke-dasharray: 4 3; }
+.fg-node.fg-contra .fg-label { fill: var(--warn); }
+.fg-edge.fg-path { stroke: var(--info); stroke-width: 4; }
+.fg-node.fg-path .fg-dot { fill: var(--info-bg); }
+.kg-insp { margin: 8px 0 4px; padding: 0 0 10px; border-bottom: 1px solid var(--border-subtle); }
+.kg-insp h4 { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; }
+.kg-insp h4 .muted { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.kg-pills { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.kg-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 10px 2px 3px; font-size: 12.5px; border-radius: 999px; border: 1px solid var(--warn); background: var(--warn-bg); color: var(--text); overflow-wrap: anywhere; }
+.kg-hop { display: inline-grid; place-items: center; min-width: 18px; height: 18px; font-size: 11px; font-weight: 700; border-radius: 999px; background: var(--surface); color: var(--warn); }
+.kg-select { width: 100%; min-width: 0; padding: 6px 10px; font: inherit; font-size: 13.5px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
+.kg-path { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.kg-drawer textarea { width: 100%; min-width: 0; padding: 6px 10px; font: inherit; font-size: 14px; font-weight: 400; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); resize: vertical; }
+.kg-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.kg-row .kg-kind { flex: 0 1 150px; }
+.kg-drawer .wb-hint code { overflow-wrap: anywhere; }
+.onto h3 { margin: 20px 0 8px; font-size: 15px; }
+.onto-head { padding: 14px 16px; }
+.onto-head h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 4px; font-size: 18px; }
+.onto-head p { margin: 4px 0 0; }
+.onto-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 10px; }
+.onto-card { min-width: 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow-wrap: anywhere; }
+.onto-card p { margin: 6px 0 0; }
+.onto-card code { margin-right: 6px; }
+.onto-kind { font-size: 14px; font-weight: 700; color: var(--text); }
+.onto-table-wrap { overflow-x: auto; max-width: 100%; }
+.onto-preds td { vertical-align: top; }
+.onto-preds .pill { margin-top: 4px; font-size: 11px; padding: 0 8px; border-radius: 999px; }
+.sv-badge { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn); }
+.dep-badge { background: var(--info-bg); color: var(--info); border: 1px solid var(--info); }
+.onto-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+.onto-grades { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.onto-ev { grid-template-columns: max-content minmax(0, 1fr); }
+.onto-rules { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+@media (max-width: 760px) {
+  .onto-two { grid-template-columns: minmax(0, 1fr); }
+  .contra-list .btn, .contra-head .btn { margin-left: 0; }
+}

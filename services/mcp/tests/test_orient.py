@@ -494,7 +494,7 @@ def test_server_registers_hub_orient_with_no_arguments(nb, db, incluster):
 
     async def run():
         tools = {t.name: t for t in await server.mcp.list_tools()}
-        assert "hub_orient" in tools and len(tools) == 22
+        assert "hub_orient" in tools and len(tools) == 29
         schema = tools["hub_orient"].input_schema if hasattr(tools["hub_orient"], "input_schema") \
             else tools["hub_orient"].inputSchema
         assert not schema.get("required") and not schema.get("properties")

@@ -965,6 +965,50 @@ paths:
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/ontology:
+    get:
+      operationId: getWorkbenchOntology
+      summary: The fact graph's versioned ontology (2.0) that every runtime fact is checked against (loop-engine GET /workbench/ontology). Read-only, any signed-in caller (spec 0041)
+      description: >
+        Opt-in like the workbench: with LOOP_ENGINE_API_URL unset it answers 503 loop_control_not_configured and makes
+        no call; /facts then shows the app's bundled copy, the same file byte for byte.
+      responses:
+        '200': {description: The ontology, checked for its shape, content: {application/json: {schema: {$ref: '#/components/schemas/OntologyResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/facts:
+    get:
+      operationId: listRuntimeFacts
+      summary: loop-engine's append-only runtime facts, newest first, each with its derived supersession (loop-engine GET /workbench/facts). Read-only, any signed-in caller (spec 0041)
+      parameters:
+        - {name: subject, in: query, schema: {type: string, minLength: 1, maxLength: 256}}
+        - {name: predicate, in: query, schema: {type: string, minLength: 1, maxLength: 256}}
+        - {name: trust_grade, in: query, schema: {$ref: '#/components/schemas/TrustGrade'}}
+        - {name: include_superseded, in: query, schema: {enum: ['true', 'false']}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 200}}
+      responses:
+        '200': {description: The runtime facts, kept to the named fields, content: {application/json: {schema: {$ref: '#/components/schemas/RuntimeFactListResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: assertRuntimeFact
+      summary: Append one runtime fact, checked against the ontology and written as the signed-in person; a fact superseded twice is 409 (loop-engine POST /workbench/facts). Opt-in, admins only (spec 0041)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RuntimeFactInput'}}}}
+      responses:
+        '201': {description: The fact as stored, content: {application/json: {schema: {$ref: '#/components/schemas/RuntimeFactWriteResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
     Status:
@@ -1235,6 +1279,7 @@ components:
         superseded_at: {type: [string, 'null']}
         superseded_by: {type: [string, 'null']}
         evidence: {$ref: '#/components/schemas/Evidence'}
+        source: {enum: [notebook, runtime], description: "Spec 0041: the notebook's fact graph, or loop-engine's runtime facts (loop.runtime_facts)"}
     FactsState:
       oneOf:
         - type: object
@@ -1281,6 +1326,15 @@ components:
                 sourced: {type: integer, minimum: 0}
                 inferred: {type: integer, minimum: 0}
                 not_tested: {type: integer, minimum: 0}
+            runtime:
+              type: object
+              description: "Spec 0041: the runtime facts' share of the counts above, when loop.runtime_facts was read"
+              additionalProperties: false
+              required: [facts, active_facts, superseded_facts]
+              properties:
+                facts: {type: integer, minimum: 0}
+                active_facts: {type: integer, minimum: 0}
+                superseded_facts: {type: integer, minimum: 0}
         - $ref: '#/components/schemas/FactsUnavailable'
     RunStatus:
       enum: [RUNNING, PAUSED_ASK, DELIVERED, ABORTED, FAILED, UNKNOWN]
@@ -2130,6 +2184,115 @@ components:
         error: {type: string, minLength: 1, maxLength: 300}
         reason: {$ref: '#/components/schemas/WorkbenchReason'}
         status: {type: integer, minimum: 100, maximum: 599, description: "loop-engine's own status, when it answered"}
+        errors:
+          type: array
+          maxItems: 20
+          description: "Spec 0041: an ontology refusal's problems, each naming a field and a rule, never a value"
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, code, message]
+            properties:
+              field: {type: string, maxLength: 300}
+              code: {type: string, maxLength: 300}
+              message: {type: string, maxLength: 300}
+    FactSha256:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    RuntimeFactId:
+      type: string
+      pattern: '^rf-[0-9a-f]{8,64}$'
+    Ontology:
+      type: object
+      description: "Spec 0041: loop-engine's schemas/ontology.json, version 2.0"
+      required: [format, version, entity_key, entity_kinds, predicates, trust_grades, evidence_kinds, dependency_predicates, rules]
+      properties:
+        format: {type: string}
+        version: {type: string}
+        entity_key: {type: string}
+        entity_kinds: {type: array, items: {type: object, required: [kind, description, examples]}}
+        predicates: {type: array, items: {type: object, required: [predicate, description, domain, range, single_valued], properties: {single_valued: {type: boolean}}}}
+        trust_grades: {type: array, items: {type: object, required: [grade, rank, description, evidence_kinds]}}
+        evidence_kinds: {type: array, items: {type: object, required: [kind, description]}}
+        dependency_predicates: {type: array, items: {type: string}}
+        rules: {type: array, items: {type: object, required: [id, rule]}}
+    OntologyResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result: {$ref: '#/components/schemas/Ontology'}
+    RuntimeFact:
+      type: object
+      additionalProperties: false
+      required: [fact_id, subject, predicate, object, trust_grade, evidence_kind, evidence_ref, evidence_sha256, valid_from, valid_to, supersedes_fact_id, source_run_id, actor, recorded_at, superseded_at, superseded_by, active, source]
+      properties:
+        fact_id: {$ref: '#/components/schemas/RuntimeFactId'}
+        subject: {type: string, minLength: 1, maxLength: 144}
+        predicate: {type: string, minLength: 1, maxLength: 32}
+        object: {type: string, minLength: 1, maxLength: 500}
+        trust_grade: {$ref: '#/components/schemas/TrustGrade'}
+        evidence_kind: {type: string, maxLength: 32}
+        evidence_ref: {type: string, minLength: 1, maxLength: 500}
+        evidence_sha256: {$ref: '#/components/schemas/FactSha256'}
+        valid_from: {type: string}
+        valid_to: {type: [string, 'null']}
+        supersedes_fact_id: {oneOf: [{$ref: '#/components/schemas/RuntimeFactId'}, {type: 'null'}]}
+        source_run_id: {oneOf: [{$ref: '#/components/schemas/RunId'}, {type: 'null'}]}
+        actor: {type: string, minLength: 1, maxLength: 128}
+        recorded_at: {type: string}
+        superseded_at: {type: [string, 'null']}
+        superseded_by: {type: [string, 'null']}
+        active: {type: boolean}
+        source: {const: runtime}
+    RuntimeFactListResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [facts, count, total, limit, truncated]
+          properties:
+            facts: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/RuntimeFact'}}
+            count: {type: integer, minimum: 0, maximum: 1000}
+            total: {type: integer, minimum: 0}
+            limit: {type: integer, minimum: 1, maximum: 1000}
+            truncated: {type: boolean}
+    RuntimeFactInput:
+      type: object
+      additionalProperties: false
+      description: One of evidence_sha256 and evidence_text (hashed, never kept); the actor is the signed-in person's, never the page's
+      required: [subject, predicate, object, trust_grade, evidence_kind, evidence_ref]
+      properties:
+        subject: {type: string, pattern: '^[a-z][a-z-]{0,15}:[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'}
+        predicate: {type: string, minLength: 1, maxLength: 32}
+        object: {type: string, minLength: 1, maxLength: 500}
+        trust_grade: {$ref: '#/components/schemas/TrustGrade'}
+        evidence_kind: {enum: [probe, doc, run_receipt, test_output, operator_assertion, inferred]}
+        evidence_ref: {type: string, minLength: 1, maxLength: 500}
+        evidence_sha256: {$ref: '#/components/schemas/FactSha256'}
+        evidence_text: {type: string, minLength: 1, maxLength: 16000}
+        supersedes_fact_id: {$ref: '#/components/schemas/RuntimeFactId'}
+        source_run_id: {$ref: '#/components/schemas/RunId'}
+    RuntimeFactWriteResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 201}
+        result:
+          type: object
+          additionalProperties: false
+          required: [fact]
+          properties:
+            fact: {$ref: '#/components/schemas/RuntimeFact'}
   responses:
     WorkbenchBadRequest:
       description: An id, query or body that is not allowed (reason bad_request, no call), or loop-engine refused it as one

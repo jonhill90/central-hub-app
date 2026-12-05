@@ -3,7 +3,9 @@ import { Waypoints } from 'lucide-react'
 import { FactsError, TRUST_GRADES, hub, parseFactQuery, type Fact } from '@/lib/hub'
 import { FACTS_VIEWS, type FactsView } from '@/lib/profile-prefs'
 import { deriveFactsDisclosure } from '@/lib/facts-graph-layout'
+import { factsControlView } from '../facts-control-view'
 import { FactsCockpit, FactsDisclosureStrip } from '@/components/FactsCockpit'
+import { AssertFact } from '@/components/FactsKnowledge'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,8 +20,10 @@ async function attempt<T>(f: () => Promise<T>): Promise<T | Failed> {
 }
 const failed = (x: object): x is Failed => 'failed' in x
 const when = (t: string | null, open: string) => (t ? t.replace('T', ' ').replace('Z', ' UTC') : open)
-// Spec 0030: the page's own parameter, which chooses the view; the rest is the facts query.
-const OWN = ['view']
+// Spec 0030: the page's own parameter, which chooses the view; the rest is the facts query. Spec 0041: and the graph's
+// first picked entity (focus), its path target (path_to) and whether the Assert drawer starts open (assert=1).
+const OWN = ['view', 'focus', 'path_to', 'assert']
+const ENTITY = /^[^\s]{1,256}$/
 
 export default async function Facts({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams
@@ -32,17 +36,30 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   const asked = value('view')
   const view: FactsView = (FACTS_VIEWS as readonly string[]).includes(asked) ? (asked as FactsView) : 'table'
   const factQuery = pairs.filter(([k]) => !OWN.includes(k))
+  const focus = ENTITY.test(value('focus')) ? value('focus') : null
+  const pathTo = focus && ENTITY.test(value('path_to')) ? value('path_to') : null
   const h = hub()
   const stats = await attempt(() => h.facts.stats())
   const answer = await attempt(() => h.facts.query(parseFactQuery(factQuery)))
+  // Spec 0041: the ontology (loop-engine's when loop control is on, else the bundled copy) and whether this person may
+  // assert a fact; with loop control off no cookie is read and nothing is called.
+  const control = await factsControlView()
   const disclosure = (a: { facts: Fact[]; truncated: boolean; limit: number }) => deriveFactsDisclosure(failed(stats) ? null : stats, a.facts, a)
+  const facts = !failed(answer) && answer.available ? answer.facts : []
+  const cockpit = (list: Fact[], d: ReturnType<typeof disclosure>) => (
+    <FactsCockpit facts={list} view={view} explicit={view === asked} query={Object.fromEntries(factQuery)} disclosure={d}
+      ontology={control.ontology} ontologySource={control.ontologySource} ontologyNote={control.note} initialFocus={focus} initialPathTo={pathTo} />
+  )
   return (
     <>
-      <h1><Waypoints size={24} aria-hidden="true" /> Facts</h1>
-      <p className="needs">The agents&apos; fact graph: what was true at a time, as known at a time, with each fact&apos;s trust grade and the evidence it came from. Show it as a knowledge graph, as evidence-grade cells with each fact&apos;s proof trail, or as a table. It shows and never changes anything.</p>
+      <div className="wb-page-head facts-head">
+        <h1><Waypoints size={24} aria-hidden="true" /> Facts</h1>
+        {control.canAssert && <AssertFact ontology={control.ontology} facts={facts} initialOpen={value('assert') === '1'} />}
+      </div>
+      <p className="needs">The agents&apos; fact graph: what was true at a time, as known at a time, with each fact&apos;s trust grade, the evidence it came from and its source, the notebook or the agents&apos; runtime. Show it as a knowledge graph (pick an entity for its blast radius and a path), as evidence-grade cells with each fact&apos;s proof trail, as a table, or read the ontology every runtime fact is checked against.{control.canAssert ? ' Admins assert a runtime fact here; nothing is ever changed or deleted.' : ' It shows and never changes anything.'}</p>
       {failed(stats) ? <p className="needs"><strong>The fact graph cannot be read.</strong> {stats.error}.</p>
         : !stats.available ? <p className="needs"><strong>Not connected.</strong> {stats.reason}.</p>
-        : <p>{stats.entities} entities, {stats.evidence} evidence rows, {stats.facts} facts ({stats.active_facts} active, {stats.superseded_facts} superseded).</p>}
+        : <p>{stats.entities} entities, {stats.evidence} evidence rows, {stats.facts} facts ({stats.active_facts} active, {stats.superseded_facts} superseded){stats.runtime ? <>; <strong>{stats.runtime.facts}</strong> of them runtime facts ({stats.runtime.active_facts} active)</> : ''}.</p>}
       <form method="get" action="/facts" className="facts-filter">
         {asked && view === asked && <input type="hidden" name="view" value={view} />}
         {/* FactsCockpit keeps this field to the view shown, so a filter keeps the view picked in the browser. */}
@@ -55,11 +72,11 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
         <button type="submit">Show</button>
       </form>
       {failed(answer) ? (answer.status === 400 ? <p className="needs"><strong>This filter is not allowed.</strong> {answer.error}.</p> : failed(stats) ? null : <p className="needs"><strong>The fact graph cannot be read.</strong> {answer.error}.</p>)
-        : !answer.available ? null
+        : !answer.available ? (view === 'ontology' ? cockpit([], deriveFactsDisclosure(null, [])) : null)
         : (
           <>
             <p>{answer.count} {answer.count === 1 ? 'fact' : 'facts'}{answer.filters.valid_at ? `, valid at ${when(answer.filters.valid_at, '')}` : ''}{answer.filters.recorded_at ? `, as recorded at ${when(answer.filters.recorded_at, '')}` : ''}.{answer.truncated && <strong> More facts match than the limit of {answer.limit}.</strong>}</p>
-            {answer.count ? <FactsCockpit facts={answer.facts} view={view} explicit={view === asked} query={Object.fromEntries(factQuery)} disclosure={disclosure(answer)} />
+            {answer.count || view === 'ontology' ? cockpit(answer.facts, disclosure(answer))
               : <><FactsDisclosureStrip d={disclosure(answer)} /><p>No fact matches these filters.</p></>}
           </>
         )}

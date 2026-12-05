@@ -143,6 +143,10 @@ jobs:
           # Spec 0029: one graph's GET likewise, whatever the name.
           test "$(code http://127.0.0.1:3002/api/v1/runs/graphs/supervised-lane-loop.json)" = 503
           curl -s http://127.0.0.1:3002/api/v1/runs/graphs/x.json | grep -q '"reason":"loop_control_not_configured"'
+          # Spec 0035: every workbench path, read or change, likewise answers 503 while off, even without a session.
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/agents)" = 503
+          curl -s http://127.0.0.1:3002/api/v1/workbench/usage | grep -q '"reason":"loop_control_not_configured"'
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/models/m1)" = 503
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307
@@ -166,6 +170,9 @@ jobs:
           done
           test "$(code http://127.0.0.1:3004/api/v1/runs/graphs)" = 401
           test "$(code http://127.0.0.1:3004/api/v1/runs/graphs/supervised-lane-loop.json)" = 401
+          # Spec 0035: once on, the workbench needs a session too, for a read and for a change.
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/agents)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/providers/p/test)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!

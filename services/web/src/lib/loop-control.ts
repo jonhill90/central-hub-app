@@ -25,7 +25,8 @@
 // the same rules plus the start form's file-name check (400), so /runs can draw it. Spec 0031: POST /api/v1/runs also
 // takes a dry run's `changed_files` (loop-engine's rule, restated) and `force_reason` (1 to 500 characters once trimmed,
 // no control character), and a 409 that is loop-engine's changed_files_conflict says `collision: true`, so the start
-// form can offer to start again with an audited reason.
+// form can offer to start again with an audited reason. Spec 0035: workbench-control.ts sends the workbench's reads and
+// changes through this module's one `call`, under the same setting, token, redaction and limits.
 import { readFileSync } from 'node:fs'
 import { loadConfig } from './auth/config'
 import { deriveKey, unseal } from './auth/crypto'
@@ -100,7 +101,7 @@ export interface Deps { env?: Env; fetchFn?: typeof fetch; readFile?: (f: string
 /** What a control route answers: its HTTP status and JSON body. */
 export interface Answer { status: number; body: Record<string, unknown> }
 
-class Refused extends Error {
+export class Refused extends Error {
   constructor(public status: number, public reason: Reason, public detail?: string) { super(reason) }
 }
 const refuse = (status: number, reason: Reason, detail?: string): never => { throw new Refused(status, reason, detail) }
@@ -198,7 +199,7 @@ export function isGraphsGet(method: string, pathname: string): boolean {
   return (method === 'GET' || method === 'HEAD') && pathname === GRAPHS_PATH
 }
 
-function cookieValue(headers: Headers, name: string): string | undefined {
+export function cookieValue(headers: Headers, name: string): string | undefined {
   for (const part of (headers.get('cookie') ?? '').split(';')) {
     const i = part.indexOf('=')
     if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim()
@@ -332,7 +333,10 @@ async function readCapped(res: Response): Promise<Buffer | null> {
 
 // --- the call ----------------------------------------------------------------------------------------------------------
 
-async function call(path: string, body: Json | null, deps: Required<Pick<Deps, 'env' | 'fetchFn' | 'readFile' | 'timeoutMs'>>): Promise<Answer> {
+export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
+/** One request to loop-engine: a GET with no body, a POST with one, or the method named. */
+export async function call(path: string, body: Json | null, deps: Required<Pick<Deps, 'env' | 'fetchFn' | 'readFile' | 'timeoutMs'>>, method?: Method): Promise<Answer> {
   const { base, loopback } = baseUrl(deps.env)
   const token = readToken(loopback, deps.env, deps.readFile)
   const host = new URL(base).host
@@ -342,7 +346,8 @@ async function call(path: string, body: Json | null, deps: Required<Pick<Deps, '
   const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'central-hub-app' }
   if (body !== null) headers['content-type'] = 'application/json'
   if (token) headers.authorization = `Bearer ${token}`
-  const send = body === null ? { method: 'GET' } : { method: 'POST', body: JSON.stringify(body) }
+  const verb = method ?? (body === null ? 'GET' : 'POST')
+  const send = body === null ? { method: verb } : { method: verb, body: JSON.stringify(body) }
   let res: Response
   try {
     res = await deps.fetchFn(base + path, { ...send, headers, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(deps.timeoutMs) })
@@ -375,7 +380,7 @@ async function call(path: string, body: Json | null, deps: Required<Pick<Deps, '
   return { status: PASSED_ON.has(res.status) ? res.status : 502, body: out }
 }
 
-const callDeps = (env: Env, deps: Deps) => ({ env, fetchFn: deps.fetchFn ?? fetch, readFile: deps.readFile ?? readFileSync, timeoutMs: deps.timeoutMs ?? TIMEOUT_MS })
+export const callDeps = (env: Env, deps: Deps) => ({ env, fetchFn: deps.fetchFn ?? fetch, readFile: deps.readFile ?? readFileSync, timeoutMs: deps.timeoutMs ?? TIMEOUT_MS })
 
 function refusal(e: unknown): Answer {
   if (!(e instanceof Refused)) return { status: 502, body: { error: REASONS.loop_api_error, reason: 'loop_api_error' } }

@@ -35,6 +35,9 @@ reviewed change once the run is DELIVERED. `serve --graphs-dir DIR` also takes `
 `--pressure-gate` (or LOOP_ENGINE_PRESSURE_GATE=1) a run starts only while Linux's /proc says the host has room
 (spec 0028), and never when it cannot be read; GET /pressure shows the gate's verdict (spec 0031).
 `POST /runs/<id>/reclaim` assesses an UNKNOWN run on the controller's evidence or on /proc (spec 0031).
+
+Spec 0035: `serve` also answers `/workbench/*` (agents, providers, models, today's usage) from the same database as its
+checkpoints: the --db file, or schema loop's workbench tables, which `migrate` adds.
 """
 
 from __future__ import annotations
@@ -45,7 +48,7 @@ import os
 import re
 import sys
 import uuid
-from typing import Callable
+from typing import Any, Callable
 
 from .checkpoint import FINAL_STATUSES, CheckpointError, CheckpointStore, RunLockedError
 from .cli_builder import ENV_NAME as BUILDER_ENV_NAME
@@ -221,6 +224,21 @@ def _store_factory(args: argparse.Namespace) -> Callable[[], CheckpointStore]:
     return lambda: PgCheckpointStore(dsn, env_name=args.pg_dsn_env)
 
 
+def _workbench_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's workbench store (spec 0035), on the same database as its checkpoints: the --db file's own tables, or
+    schema loop's workbench tables through --pg-dsn-env. Opened per request, so a database migrated after the start
+    serves it at once; until then its paths answer 503."""
+    if not args.pg_dsn_env:
+        from .workbench import SqliteWorkbenchStore
+
+        path = args.db
+        return lambda: SqliteWorkbenchStore(path)
+    dsn = _pg_dsn(args.pg_dsn_env)
+    from .pg_checkpoint import PgWorkbenchStore
+
+    return lambda: PgWorkbenchStore(dsn, env_name=args.pg_dsn_env)
+
+
 def _store(args: argparse.Namespace) -> CheckpointStore:
     """The SQLite file of --db, or PostgreSQL through the DSN in the variable --pg-dsn-env names (spec 0020)."""
     return _store_factory(args)()
@@ -305,7 +323,9 @@ def _serve(args: argparse.Namespace) -> int:
                 )
             except ValueError as exc:
                 raise _Usage(str(exc)) from None
-        server = make_server(factory, args.host, args.port, token, dispatcher=dispatcher)
+        server = make_server(
+            factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=_workbench_factory(args)
+        )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)
         return 2

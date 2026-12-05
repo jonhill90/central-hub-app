@@ -14,6 +14,17 @@
     POST /runs/<run id>/reclaim   {} or {"evidence": {...}}: free an UNKNOWN run's slot on evidence (spec 0031)
     GET  /pressure                the pressure gate's verdict now, or enabled false and ok null when it is off
 
+The workbench (spec 0035), on the store's own database (`workbench.py`), each answer the row as stored:
+
+    GET    /workbench/agents                 every agent;  POST: a new one (201; 409 when its id is taken)
+    GET    /workbench/agents/<id>            one agent;    PUT: change the fields named (version + 1); DELETE
+    GET    /workbench/providers              every provider (a secret_ref and masked key_hint, never a key); POST
+    PUT    /workbench/providers/<id>         change the fields named;  DELETE: it and its models
+    POST   /workbench/providers/<id>/test    {}: probe its model list once, record status and latency_ms
+    GET    /workbench/models                 every model;  POST: a new one of a provider that exists
+    PATCH  /workbench/models/<id>            {"enabled": true | false};  DELETE
+    GET    /workbench/usage                  today's (UTC) calls, tokens and reported cost from loop.usage_ledger
+
 Without a `dispatcher` (`serve` without `--graphs-dir`) it runs no step and resumes nothing, and the last two are
 `403`: a steer waits in the run's inbox and an answer in its events until a controller resumes the run
 (`loop-engine run --resume`), and so is a reclaim. With one, `dispatch.py` validates, creates and runs (`202`), and
@@ -49,10 +60,23 @@ from .checkpoint import (
     RunLockedError,
 )
 from .dispatch import PRESSURE_OFF, Dispatcher, DispatchRefused
+from .workbench import (
+    Probe,
+    WorkbenchConflict,
+    WorkbenchError,
+    WorkbenchInvalid,
+    WorkbenchNotFound,
+    WorkbenchStore,
+    check_model_id,
+    check_slug,
+    default_probe,
+    probe_provider,
+)
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
 MAX_BODY = 16 * 1024
+WORKBENCH_MAX_BODY = 64 * 1024  # an agent's soul_md is up to 16,000 characters
 DETAIL_MAX = 200
 MIN_TOKEN = 16
 STORE_UNAVAILABLE = "the checkpoint store is unavailable"
@@ -88,6 +112,19 @@ class _Refused(Exception):
 
 
 DISPATCH_OFF = "starting runs is off: serve was started without --graphs-dir"
+WORKBENCH_OFF = "the workbench is off: serve was started without a workbench store"
+WORKBENCH_UNAVAILABLE = "the workbench store is unavailable"
+# The workbench's paths and, for each, its methods: (collection, has an id, action).
+WORKBENCH_ROUTES = {
+    ("agents", False, None): ("GET", "POST"),
+    ("agents", True, None): ("GET", "PUT", "DELETE"),
+    ("providers", False, None): ("GET", "POST"),
+    ("providers", True, None): ("PUT", "DELETE"),
+    ("providers", True, "test"): ("POST",),
+    ("models", False, None): ("GET", "POST"),
+    ("models", True, None): ("PATCH", "DELETE"),
+    ("usage", False, None): ("GET",),
+}
 
 
 def _int(value: str, name: str, low: int, high: int) -> int:
@@ -147,6 +184,8 @@ def make_handler(
     token: str | None,
     quiet: bool = False,
     dispatcher: Dispatcher | None = None,
+    workbench_factory: Callable[[], WorkbenchStore] | None = None,
+    provider_probe: Probe = default_probe,
 ) -> type:
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
 
@@ -186,14 +225,14 @@ def make_handler(
             given = self.headers.get("Authorization", "").encode("utf-8", errors="replace")
             return hmac.compare_digest(given, expected)
 
-        def _body(self) -> dict:
+        def _body(self, limit: int = MAX_BODY) -> dict:
             if self.headers.get_content_type() != "application/json":
                 raise _Refused(415, "the body must be application/json")
             length = self.headers.get("Content-Length", "")
             if not length.isdigit():
                 raise _Refused(411, "Content-Length is required")
-            if int(length) > MAX_BODY:
-                raise _Refused(413, f"the body is at most {MAX_BODY} bytes")
+            if int(length) > limit:
+                raise _Refused(413, f"the body is at most {limit} bytes")
             raw = self.rfile.read(int(length))
             try:
                 body = json.loads(raw.decode("utf-8"))
@@ -233,6 +272,8 @@ def make_handler(
                 if url.query:
                     raise _Refused(400, "GET /pressure takes no query")
                 return self._send(200, PRESSURE_OFF if dispatcher is None else dispatcher.pressure_status())
+            if parts[:1] == ["workbench"]:
+                return self._workbench(method, parts[1:], url.query)
             if parts[:1] != ["runs"] or len(parts) > 3 or (len(parts) >= 2 and not parts[1]):
                 raise _Refused(404, "not found")
             if len(parts) >= 2 and not RUN_ID.match(urllib.parse.unquote(parts[1])):
@@ -269,6 +310,14 @@ def make_handler(
             except CheckpointError:
                 # The store's own text is DSN-free, but a fixed sentence keeps the server's state out of answers.
                 self._send(503, {"error": STORE_UNAVAILABLE})
+            except WorkbenchInvalid as exc:
+                self._send(400, {"error": str(exc)})  # names the field, never its value
+            except WorkbenchNotFound as exc:
+                self._send(404, {"error": str(exc)})
+            except WorkbenchConflict as exc:
+                self._send(409, {"error": str(exc)})
+            except WorkbenchError:
+                self._send(503, {"error": WORKBENCH_UNAVAILABLE})
             except Exception:  # noqa: BLE001 - never a stack trace to the client
                 self.close_connection = True
                 self._send(500, {"error": INTERNAL})
@@ -366,7 +415,95 @@ def make_handler(
                 raise _Refused(403, DISPATCH_OFF)
             self._send(200, dispatcher.reclaim(run_id, body))
 
+        # --- the workbench (spec 0035) -------------------------------------------------------------------------------
+
+        def _workbench(self, method: str, rest: list[str], query: str) -> None:
+            if method not in ("POST", "PUT", "PATCH") and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True  # a body a GET or DELETE never reads must not reach the next request
+            if len(rest) > 3 or not rest or not all(rest):
+                raise _Refused(404, "not found")
+            route = (rest[0], len(rest) >= 2, rest[2] if len(rest) == 3 else None)
+            methods = WORKBENCH_ROUTES.get(route)
+            if methods is None:
+                raise _Refused(404, "not found")
+            if method not in methods:
+                raise _Refused(405, "method not allowed")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            if query:
+                raise _Refused(400, "the workbench paths take no query")
+            collection = rest[0]
+            key = None
+            if len(rest) >= 2:
+                key = urllib.parse.unquote(rest[1])
+                if collection == "models":
+                    check_model_id(key)
+                else:
+                    check_slug(key, "agent_id" if collection == "agents" else "provider_id")
+            body = self._body(WORKBENCH_MAX_BODY) if method in ("POST", "PUT", "PATCH") else None
+            with contextlib.closing(workbench_factory()) as store:
+                status, answer, extra = getattr(self, f"_wb_{collection}")(store, method, key, body, route[2])
+            self._send(status, answer, extra)
+
+        def _wb_agents(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, _: Any):
+            if key is None and method == "GET":
+                agents = store.list_agents()
+                return 200, {"agents": agents, "count": len(agents)}, None
+            if key is None:
+                agent = store.upsert_agent(body, mode="create")
+                return 201, {"agent": agent}, {"Location": f"/workbench/agents/{agent['agent_id']}"}
+            if method == "GET":
+                agent = store.get_agent(key)
+                if agent is None:
+                    raise WorkbenchNotFound("no such agent")
+                return 200, {"agent": agent}, None
+            if method == "PUT":
+                return 200, {"agent": store.upsert_agent(_same_id(body, "agent_id", key), mode="update")}, None
+            store.delete_agent(key)
+            return 200, {"deleted": True, "agent_id": key}, None
+
+        def _wb_providers(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, action: Any):
+            if key is None and method == "GET":
+                providers = store.list_providers()
+                return 200, {"providers": providers, "count": len(providers)}, None
+            if key is None:
+                provider = store.upsert_provider(body, mode="create")
+                return 201, {"provider": provider}, {"Location": f"/workbench/providers/{provider['provider_id']}"}
+            if action == "test":
+                if body:
+                    raise _Refused(400, "the body is {} and nothing else")
+                return 200, probe_provider(store, key, provider_probe), None
+            if method == "PUT":
+                return 200, {"provider": store.upsert_provider(_same_id(body, "provider_id", key), mode="update")}, None
+            store.delete_provider(key)
+            return 200, {"deleted": True, "provider_id": key}, None
+
+        def _wb_models(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, _: Any):
+            if key is None and method == "GET":
+                models = store.list_models()
+                return 200, {"models": models, "count": len(models)}, None
+            if key is None:
+                model = store.upsert_model(body, mode="create")
+                return 201, {"model": model}, {"Location": f"/workbench/models/{urllib.parse.quote(model['model_id'], safe='')}"}
+            if method == "PATCH":
+                if set(body or {}) != {"enabled"}:
+                    raise _Refused(400, 'the body is {"enabled": true | false} and nothing else')
+                return 200, {"model": store.set_model_enabled(key, body["enabled"])}, None  # type: ignore[index]
+            store.delete_model(key)
+            return 200, {"deleted": True, "model_id": key}, None
+
+        def _wb_usage(self, store: WorkbenchStore, *_: Any):
+            return 200, store.usage_summary(), None
+
     return Handler
+
+
+def _same_id(body: dict | None, field: str, key: str) -> dict:
+    """A PUT's body with the path's id; an id in the body must be the same one."""
+    body = dict(body or {})
+    if field in body and body[field] != key:
+        raise _Refused(400, f"{field} is the path's; it cannot be changed")
+    return {**body, field: key}
 
 
 def make_server(
@@ -376,6 +513,8 @@ def make_server(
     token: str | None = None,
     quiet: bool = False,
     dispatcher: Dispatcher | None = None,
+    workbench_factory: Callable[[], WorkbenchStore] | None = None,
+    provider_probe: Probe = default_probe,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -387,6 +526,8 @@ def make_server(
             address_family = socket.AF_INET6
 
         server_class = _V6
-    server = server_class((host, port), make_handler(store_factory, token, quiet, dispatcher))
+    server = server_class(
+        (host, port), make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe)
+    )
     server.daemon_threads = True
     return server

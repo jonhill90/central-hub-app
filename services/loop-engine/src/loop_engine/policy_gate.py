@@ -530,7 +530,12 @@ class GatedProvider:
 
     A refused call raises `PolicyDeniedError` without calling the inner executor; the runner records it as a crash, so
     a judge is BLOCKED. Wrap model executors (workers, judges) only: a request with no model is refused. `cost_of`
-    reads a result's reported cost, or None when it reported none; with no `cost_of`, every cost is None."""
+    reads a result's reported cost, or None when it reported none; with no `cost_of`, every cost is None.
+
+    Spec 0040: under a dollar cap the wrapper must be able to price both ends: `cost_of` for what a call spent and
+    `estimate_cost(request, estimated_tokens)` for what an admitted call holds while in flight (its reservation).
+    Without either, or when the estimate is None, the call is `cost_unpriced` (fail closed). `priced`, when given,
+    overrides the first half of that rule."""
 
     def __init__(
         self,
@@ -539,7 +544,8 @@ class GatedProvider:
         policy: PolicySpec,
         run_id: str | None = None,
         cost_of: Callable[[NodeResult], Decimal | None] | None = None,
-        priced: bool = True,
+        priced: bool | None = None,
+        estimate_cost: Callable[[NodeRequest, int], Decimal | None] | None = None,
     ) -> None:
         if not isinstance(policy, PolicySpec):
             raise PolicyError("policy is a PolicySpec")
@@ -548,7 +554,8 @@ class GatedProvider:
         self._policy = policy
         self._run_id = run_id
         self._cost_of = cost_of
-        self._priced = priced
+        self._priced = cost_of is not None if priced is None else priced
+        self._estimate_cost = estimate_cost
 
     def redaction_values(self) -> tuple[str, ...]:
         return tuple(getattr(self._inner, "redaction_values", lambda: ())() or ())
@@ -556,7 +563,14 @@ class GatedProvider:
     def execute(self, request: NodeRequest) -> NodeResult:
         model = request.model or ""
         estimate = estimate_tokens(request.description, request.artifact, *map(str, request.inputs.values()))
-        decision = self._gate.admit_model(self._policy, model, estimate, priced=self._priced, reserve=True)
+        try:
+            cost = None if self._estimate_cost is None else self._estimate_cost(request, estimate)
+        except Exception:  # noqa: BLE001 - an estimate that cannot be had is no estimate
+            cost = None
+        capped = self._policy.daily_cost_usd_limit is not None
+        priced = self._priced and (not capped or cost is not None)
+        decision = self._gate.admit_model(self._policy, model, estimate, priced=priced, reserve=True,
+                                          estimated_cost=cost if isinstance(cost, Decimal) else None)
         if not decision.allowed:
             raise PolicyDeniedError(decision.reason, decision.snapshot)
         try:

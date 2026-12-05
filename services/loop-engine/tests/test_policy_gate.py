@@ -38,6 +38,11 @@ def at(base, **delta):
     return base + datetime.timedelta(**delta)
 
 
+def uncapped(**overrides) -> PolicySpec:
+    """open_policy with no dollar cap: a GatedProvider that cannot price a call is refused under one (spec 0040)."""
+    return open_policy(daily_cost_usd_limit=None, **overrides)
+
+
 def open_policy(**overrides) -> PolicySpec:
     values = dict(
         principal="builder",
@@ -533,7 +538,7 @@ class Inner:
 def test_a_denied_call_never_reaches_the_inner_provider():
     with SqliteUsageLedger() as store:
         gate, inner = PolicyGate(store, clock=lambda: NOON), Inner()
-        provider = GatedProvider(inner, gate, open_policy())
+        provider = GatedProvider(inner, gate, uncapped())
         for model in ("m9", None, ""):
             with pytest.raises(PolicyDeniedError) as caught:
                 provider.execute(request(model=model))
@@ -541,7 +546,7 @@ def test_a_denied_call_never_reaches_the_inner_provider():
         with pytest.raises(PolicyDeniedError, match="rpm_denied"):
             GatedProvider(inner, gate, open_policy(rpm_limit=0)).execute(request())
         with pytest.raises(PolicyDeniedError, match="budget_probe_error"):
-            GatedProvider(inner, PolicyGate(SpyLedger(fail_read=True)), open_policy()).execute(request())
+            GatedProvider(inner, PolicyGate(SpyLedger(fail_read=True)), uncapped()).execute(request())
         assert inner.calls == 0
         assert store.summarize("builder", NOON).requests_last_60s == 0
         assert provider.redaction_values() == ("the-key",)
@@ -550,22 +555,51 @@ def test_a_denied_call_never_reaches_the_inner_provider():
 def test_an_allowed_call_records_its_real_tokens_and_a_null_or_reported_cost():
     with SqliteUsageLedger() as store:
         gate, inner = PolicyGate(store, clock=lambda: NOON), Inner()
-        result = GatedProvider(inner, gate, open_policy()).execute(request())
+        result = GatedProvider(inner, gate, uncapped()).execute(request())
         assert (result.tokens_in, result.tokens_out, inner.calls) == (120, 45, 1)
         rows = store._db.execute("SELECT principal, run_id, model, tokens_in, tokens_out, cost_usd FROM usage_ledger")
         assert rows.fetchall() == [("builder", "run-7", "m1", 120, 45, None)]
-        priced = GatedProvider(inner, gate, open_policy(), run_id="run-8", cost_of=lambda r: Decimal("0.0123"))
+        priced = GatedProvider(inner, gate, uncapped(), run_id="run-8", cost_of=lambda r: Decimal("0.0123"))
         priced.execute(request(model="m2"))
-        broken = GatedProvider(inner, gate, open_policy(), cost_of=lambda r: 1 / 0)
+        broken = GatedProvider(inner, gate, uncapped(), cost_of=lambda r: 1 / 0)
         broken.execute(request())
         rows = store._db.execute("SELECT run_id, model, cost_usd FROM usage_ledger ORDER BY usage_id").fetchall()
         assert rows[1:] == [("run-8", "m2", "0.012300"), ("run-7", "m1", None)]
         assert gate.usage_write_gaps == 0
 
 
+def test_under_a_dollar_cap_the_wrapper_must_price_both_ends_and_reserves_its_estimate():
+    # Spec 0040 (Codex review): with no cost_of or no estimate_cost under a cap, the call is cost_unpriced, never let
+    # through; with both, each in-flight call holds its estimated dollars, so two at once cannot pass the cap together.
+    with SqliteUsageLedger() as store:
+        gate, inner = PolicyGate(store, clock=lambda: NOON), Inner()
+        for wrapper in (GatedProvider(inner, gate, open_policy()),
+                        GatedProvider(inner, gate, open_policy(), cost_of=lambda r: Decimal("0.01")),
+                        GatedProvider(inner, gate, open_policy(), cost_of=lambda r: Decimal("0.01"),
+                                      estimate_cost=lambda req, tokens: None)):
+            with pytest.raises(PolicyDeniedError, match="cost_unpriced"):
+                wrapper.execute(request())
+        assert inner.calls == 0
+        held = []
+
+        class Holds(Inner):
+            def execute(self, req):
+                held.append(gate.in_flight_cost("builder"))
+                return super().execute(req)
+
+        priced = GatedProvider(Holds(), gate, open_policy(), cost_of=lambda r: Decimal("0.01"),
+                               estimate_cost=lambda req, tokens: Decimal("0.25"))
+        priced.execute(request())
+        assert held == [Decimal("0.25")] and gate.in_flight_cost("builder") == Decimal(0)
+        first = gate.admit_model(open_policy(), "m1", reserve=True, estimated_cost=Decimal("0.8"))
+        with pytest.raises(PolicyDeniedError, match="daily_cost_exceeded"):
+            priced.execute(request())  # 0.01 spent + 0.8 held + 0.25 asked > 1.00
+        gate.release(first.reservation)
+
+
 def test_a_lost_write_after_a_finished_call_returns_the_result_and_counts_the_gap():
     gate, inner = PolicyGate(SpyLedger(fail_write=True), clock=lambda: NOON), Inner()
-    result = GatedProvider(inner, gate, open_policy()).execute(request())
+    result = GatedProvider(inner, gate, uncapped()).execute(request())
     assert result is inner.result and inner.calls == 1
     assert gate.health_snapshot() == {"usage_write_gaps": 1}
 
@@ -575,7 +609,7 @@ def test_in_a_run_a_judge_the_policy_refuses_is_blocked_and_never_called():
     its executor never sees the request, and the builder's and other judges' real tokens are in the ledger."""
     data = starter("pr-review-loop")
     policy = open_policy(allowed_models={"builder", "judge-acceptance", "judge-security"}, rpm_limit=100,
-                         daily_tokens_limit=10**6)
+                         daily_tokens_limit=10**6, daily_cost_usd_limit=None)
     worker, judge, script = Fake(), Fake(), Fake()
     with SqliteUsageLedger() as ledger, CheckpointStore() as store:
         gate = PolicyGate(ledger)

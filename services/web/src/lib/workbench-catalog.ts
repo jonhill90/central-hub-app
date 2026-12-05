@@ -11,7 +11,7 @@ export type AgentStatus = (typeof AGENT_STATUS_CHOICES)[number]
 export type BoxRuntime = (typeof BOX_RUNTIME_CHOICES)[number]
 export type BoxTarget = (typeof BOX_TARGET_CHOICES)[number]
 export type ProviderKind = (typeof PROVIDER_KIND_CHOICES)[number]
-export type ProviderStatus = 'connected' | 'not_connected' | 'degraded' | 'unknown'
+export type ProviderStatus = 'connected' | 'auth_required' | 'not_connected' | 'degraded' | 'unknown'
 /** Whether a provider's key can be found now (spec 0038): ready, no key needed, or why not. Never the key. */
 export type SecretStatus = 'ready' | 'not_required' | 'not_mounted' | 'missing_ref' | 'disallowed'
 
@@ -293,7 +293,7 @@ export const PROVIDER_SLOTS: ProviderSlot[] = [
 export const unsavedSlots = (saved: readonly { provider_id: string }[]) => PROVIDER_SLOTS.filter((s) => !saved.some((p) => p.provider_id === s.provider_id))
 
 export const KIND_LABELS: Record<ProviderKind, string> = { anthropic: 'Anthropic API', openai: 'OpenAI API', openai_compatible: 'OpenAI-compatible', ollama: 'Ollama' }
-export const STATUS_LABELS: Record<ProviderStatus, string> = { connected: 'connected', not_connected: 'not connected', degraded: 'degraded', unknown: 'unknown' }
+export const STATUS_LABELS: Record<ProviderStatus, string> = { connected: 'connected', auth_required: 'auth required', not_connected: 'not connected', degraded: 'degraded', unknown: 'unknown' }
 
 export interface Connector { id: string; name: string; summary: string; mode: 'Read-Only' | 'Approval-Gated' }
 

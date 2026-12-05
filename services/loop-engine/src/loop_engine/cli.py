@@ -11,7 +11,7 @@
     python -m loop_engine migrate [--pg-dsn-env [VAR]]
     python -m loop_engine emit-facts RUN_ID (--db FILE | --pg-dsn-env [VAR])
     python -m loop_engine serve (--db FILE | --pg-dsn-env [VAR]) [--host HOST] [--port PORT] [--bearer-token-env VAR]
-                                [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate]]
+                                [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate] [--allow-live-workbench]]
 
 `validate` exits 0 when every file is a valid graph, 1 when any is not (each problem printed with its code and
 location), and 2 for a usage error. `run` validates first and runs nothing when the graph is invalid (exit 1); then it
@@ -46,6 +46,10 @@ at the call from the environment variable or the file under LOOP_ENGINE_PROVIDER
 
 Spec 0039: and `/workbench/tasks/*`, the shared task board (tasks, claims, handoffs and their append-only events), on
 the same database: the --db file's work_tasks and work_events, or schema loop's, which `migrate` adds.
+
+Spec 0040: `serve --graphs-dir DIR --allow-live-workbench` (or LOOP_ENGINE_ALLOW_LIVE_WORKBENCH=1) also starts live
+runs: each worker and judge runs as the workbench agent it names, through /chat's policy gate, the provider's pinned
+key and the usage ledger (workbench_live.py). Off by default, so a server starts dry runs only until it is turned on.
 """
 
 from __future__ import annotations
@@ -61,6 +65,7 @@ from typing import Any, Callable
 from .checkpoint import FINAL_STATUSES, CheckpointError, CheckpointStore, RunLockedError
 from .cli_builder import ENV_NAME as BUILDER_ENV_NAME
 from .cli_builder import BuilderError, CliBuilder, DeliveredCommit
+from .workbench_live import LIVE_ENV
 from .providers import (
     GitDiffArtifact,
     OmniRouteAdapter,
@@ -335,6 +340,11 @@ def _serve(args: argparse.Namespace) -> int:
         gate = args.pressure_gate or os.environ.get(PRESSURE_GATE_ENV, "") == "1"
         if gate and not args.graphs_dir:
             raise _Usage(f"--pressure-gate ({PRESSURE_GATE_ENV}=1) goes with --graphs-dir")
+        from .workbench_live import WorkbenchLive
+
+        live_on = args.allow_live_workbench or os.environ.get(LIVE_ENV, "") == "1"
+        if live_on and not args.graphs_dir:
+            raise _Usage(f"--allow-live-workbench ({LIVE_ENV}=1) goes with --graphs-dir")
         limit = 2 if args.max_concurrent_runs is None else args.max_concurrent_runs
         if not 1 <= limit <= MAX_CONCURRENT:
             raise _Usage(f"--max-concurrent-runs is an integer from 1 to {MAX_CONCURRENT}")
@@ -348,6 +358,8 @@ def _serve(args: argparse.Namespace) -> int:
         check_bind(args.host, token)  # before the store is opened: a refused host reaches nothing
         factory = _existing_store(args, "serve")
         factory().close()  # reach the store once now, so a bad setting stops the start, not the first request
+        chat = _chat(args)
+        workbench = _workbench_factory(args)
         dispatcher = None
         if args.graphs_dir:
             try:
@@ -355,14 +367,16 @@ def _serve(args: argparse.Namespace) -> int:
                     factory,
                     args.graphs_dir,
                     limit,
+                    # Spec 0040: live runs only when asked for, through the workbench and /chat's own policy gate.
+                    live=WorkbenchLive(workbench, factory, chat.gate) if live_on else None,
                     pressure=linux_probes() if gate else None,
                     reclaim_probes=linux_reclaim_probes(),
                 )
             except ValueError as exc:
                 raise _Usage(str(exc)) from None
         server = make_server(
-            factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=_workbench_factory(args),
-            chat=_chat(args), work_factory=_work_factory(args),
+            factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=workbench,
+            chat=chat, work_factory=_work_factory(args),
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)
@@ -373,7 +387,8 @@ def _serve(args: argparse.Namespace) -> int:
     host, port = server.server_address[:2]
     auth = "bearer token required" if token else "no token: loopback only"
     if dispatcher is not None:
-        auth += f"; POST /runs on, dry runs, at most {dispatcher.max_concurrent} at once"
+        mode = "dry and live (workbench, gated) runs" if dispatcher.live_enabled else "dry runs"
+        auth += f"; POST /runs on, {mode}, at most {dispatcher.max_concurrent} at once"
         if dispatcher.pressure is not None:
             auth += ", pressure gate on"
     print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
@@ -449,6 +464,7 @@ def _run(args: argparse.Namespace) -> int:
                     run_id=args.resume or args.run_id,
                     inputs=_inputs(args.input),
                     resume=bool(args.resume),
+                    dry_run=bool(args.dry_run),
                 )
     except (_Usage, ProviderError) as exc:
         print(f"loop-engine run: {exc}", file=sys.stderr)
@@ -510,7 +526,7 @@ def _run_with_builder(args: argparse.Namespace, data: dict) -> tuple[dict, Deliv
             if args.answer:
                 store.answer_ask(run_id, args.answer)
             receipt = run_graph(
-                data, store, executors, builder, run_id=run_id, inputs=inputs, resume=bool(args.resume)
+                data, store, executors, builder, run_id=run_id, inputs=inputs, resume=bool(args.resume), dry_run=False
             )
             delivered = None
             if receipt.get("status") == "DELIVERED":
@@ -621,6 +637,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=f"with --graphs-dir: refuse a run (503) while /proc shows load, low memory or swapping, or cannot be "
         f"read; also {PRESSURE_GATE_ENV}=1",
+    )
+    serve.add_argument(
+        "--allow-live-workbench",
+        action="store_true",
+        help=f"with --graphs-dir: also start live runs, each worker and judge as its workbench agent behind the policy "
+        f"gate (spec 0040); off by default; also {LIVE_ENV}=1",
     )
     args = parser.parse_args(argv)
     # A graph file may hold any text, even a lone surrogate, and a diagnostic may name it: print it escaped, never fail.

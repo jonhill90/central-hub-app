@@ -181,12 +181,15 @@ def test_unreported_token_counts_are_null_and_unpriced_and_the_ledger_gets_zero(
     assert price({"input_cost_per_mtok": "0", "output_cost_per_mtok": "0"}, 10, 10) == Decimal("0.000000")
 
 
-def test_a_reply_with_no_usage_is_answered_with_null_counts(wb):
+def test_a_reply_with_no_usage_records_a_conservative_estimate_never_zero(wb):
+    # Spec 0040: an unreported count is a quarter of the text's characters (at least 1), never 0, and unpriced.
     store, gate, _ = wb
     seed(store, "openai")
     answer = turn(store, gate, Recorder(body={"choices": [{"message": {"content": "hi"}}]}))
-    assert (answer["tokens_in"], answer["tokens_out"], answer["cost_usd"], answer["finish_reason"]) == (None, None, None, None)
-    assert store.usage_summary()["calls"] == 1
+    assert answer["tokens_in"] >= 1 and answer["tokens_out"] == 1 and answer["tokens_estimated"] is True
+    assert (answer["cost_usd"], answer["finish_reason"]) == (None, None)
+    usage = store.usage_summary()
+    assert (usage["calls"], usage["tokens_total"]) == (1, answer["tokens_in"] + 1)
 
 
 # --- the gate comes first ----------------------------------------------------------------------------------------------------
@@ -500,7 +503,9 @@ def test_the_real_transport_reaches_a_keyless_loopback_gateway_and_follows_no_re
 def test_the_real_transport_sends_a_public_provider_through_the_pinned_fetcher_which_refuses_loopback(wb):
     store, gate, _ = wb
     seed(store, "openai")
-    store.upsert_provider({"provider_id": "openai", "base_url": "https://localtest.example.com/v1"}, mode="update")
+    # Spec 0040: an openai key goes to api.openai.com only, so the rebinding case is an OpenAI-compatible gateway.
+    store.upsert_provider({"provider_id": "openai", "kind": "openai_compatible",
+                           "base_url": "https://localtest.example.com/v1"}, mode="update")
     import loop_engine.safe_fetch as sf
 
     real = sf.resolve

@@ -34,7 +34,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
     answer = { failed: true, status: e.status, error: e.message } as Failed
   }
   const control = await controlAllowed()
-  const graphs = control ? await startGraphs() : null
+  const start = control ? await startGraphs() : null
   // The graph view's list and first drawing are read only when the address asks for it, so the other views call nothing.
   const cockpit = view === 'graph' && asked === 'graph' ? await viewGraphs() : null
   const listed = cockpit?.graphs?.filter((g) => g.valid) ?? []
@@ -48,7 +48,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
     <>
       <h1><Activity size={24} aria-hidden="true" /> Loops</h1>
       <p className="needs">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Show them as a graph, a terminal tree, a night-shift grid or a verdict-sorted table; open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
-      {control && <StartRun graphs={graphs} />}
+      {control && <StartRun graphs={start?.graphs ?? null} liveEnabled={start?.liveEnabled ?? false} />}
       <form method="get" action="/runs" className="facts-filter">
         {asked && view === asked && <input type="hidden" name="view" value={view} />}
         <label>Status <select name="status" defaultValue={value('status')}><option value="">any</option>{RUN_STATUSES.map((s) => (<option key={s} value={s}>{s}</option>))}</select></label>

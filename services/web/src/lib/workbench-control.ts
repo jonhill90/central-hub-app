@@ -16,6 +16,11 @@
 // provider never carries a key: only `secret_ref` (openbao:<path> or env:<VARIABLE>) and a masked `key_hint`, and text
 // that looks like a key is refused in both, here and in loop-engine. Spec 0039's task board (work-board.ts) answers with
 // these reasons and sentences too.
+//
+// Spec 0040: a key is pinned to its endpoint here as in loop-engine (checkKeyEndpoint: an anthropic provider is
+// api.anthropic.com and an openai one api.openai.com, unless LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS names the host; a
+// provider with a secret_ref on a cluster Service is https), a probe may answer `auth_required`, and every change is
+// sent with X-Central-Hub-Actor, `web:` and the signed-in person's user name, which loop-engine's change trail keeps.
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
 import type { WbAgent, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
@@ -66,7 +71,12 @@ export const AGENT_STATUSES = ['running', 'idle', 'paused', 'draft'] as const
 export const BOX_RUNTIMES = ['k8s-job', 'container', 'none'] as const
 export const BOX_TARGETS = ['c1', 'talos', 'azure'] as const
 export const PROVIDER_KINDS = ['anthropic', 'openai', 'openai_compatible', 'ollama'] as const
-export const PROVIDER_STATUSES = ['connected', 'not_connected', 'degraded', 'unknown'] as const
+export const PROVIDER_STATUSES = ['connected', 'auth_required', 'not_connected', 'degraded', 'unknown'] as const
+/** Spec 0040: the one host a kind's key is for, unless the deployment allows another by name (loop-engine's rule). */
+export const PINNED_HOSTS: Readonly<Record<string, string>> = { anthropic: 'api.anthropic.com', openai: 'api.openai.com' }
+export const ALLOWED_HOSTS_ENV = 'LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS'
+export const ACTOR_HEADER = 'x-central-hub-actor'
+const HOST_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
 const MAX_INT = 2 ** 31 - 1
 const MAX_CONTEXT_WINDOW = 100_000_000
 const SECRET_REF = /^(openbao|env):([A-Za-z0-9/_.-]{1,128})$/
@@ -171,6 +181,29 @@ export function checkBaseUrl(kind: string | null, v: unknown): string {
   return s
 }
 
+/** The deployment's extra provider hosts: lower-case host names only, anything else left out. */
+export function allowedProviderHosts(env: Record<string, string | undefined> = process.env): Set<string> {
+  return new Set((env[ALLOWED_HOSTS_ENV] ?? '').split(',').map((h) => h.trim().toLowerCase().replace(/\.$/, '')).filter((h) => h && HOST_NAME.test(h)))
+}
+
+/** Spec 0040, loop-engine's check_key_endpoint restated: 400 naming the rule when a key would leave its endpoint. */
+export function checkKeyEndpoint(kind: string, baseUrl: string, secretRef: string | null, env: Record<string, string | undefined> = process.env): void {
+  let u: URL
+  try { u = new URL(baseUrl) } catch { return bad('base_url cannot be parsed') }
+  const host = u.hostname.toLowerCase().replace(/\.$/, '')
+  const pinned = PINNED_HOSTS[kind]
+  if (pinned && host !== pinned && !allowedProviderHosts(env).has(host)) bad(`an ${kind} provider's base_url is https://${pinned}, or a host the deployment names in ${ALLOWED_HOSTS_ENV}`)
+  if (secretRef !== null && host.endsWith(CLUSTER_SUFFIX) && u.protocol !== 'https:') bad('a provider with a secret_ref on a cluster Service is https: a key never goes in plaintext')
+}
+
+/** Who a workbench change is recorded as (spec 0040): `web:` and the session's user name made to fit loop-engine's
+ *  rule (letters, digits, '.', '_', '-'), else `web:owner`. */
+export function changeActor(session: { name?: string; sub?: string } | null): string {
+  const raw = session ? (session.name?.trim() || session.sub || '') : ''
+  const cut = raw.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 64)
+  return `web:${cut || 'owner'}`
+}
+
 const AGENT_FIELDS = ['agent_id', 'display_name', 'handle', 'role', 'status', 'owner', 'soul_md', 'rules', 'skills', 'tools', 'primary_model', 'fallback_model', 'rpm_limit', 'daily_tokens_limit', 'daily_cost_usd_limit', 'max_delegation_depth', 'box_runtime', 'box_target', 'box_gui_vnc'] as const
 const AGENT_CHECKS: Record<(typeof AGENT_FIELDS)[number], (v: unknown) => unknown> = {
   agent_id: (v) => slug(v, 'agent_id'),
@@ -228,6 +261,7 @@ export function checkProvider(body: Json, pathId: string | null): Json {
   if ('secret_ref' in body) out.secret_ref = checkSecretRef(body.secret_ref)
   if ('key_hint' in body) out.key_hint = checkKeyHint(body.key_hint)
   if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
+  if (typeof out.kind === 'string' && typeof out.base_url === 'string') checkKeyEndpoint(out.kind, out.base_url, (out.secret_ref as string | null | undefined) ?? null)
   if (pathId === null) {
     for (const k of ['provider_id', 'display_name', 'kind', 'base_url']) if (!(k in out)) bad(`a new provider names ${k}`)
   } else {
@@ -414,7 +448,7 @@ export async function workbench(req: Request, op: Op, id: string | null, deps: D
     if (new URL(req.url).search) bad('the workbench paths take no query')
     const key = spec.id ? spec.id(id) : ''
     const body = spec.body ? spec.body(await readBody(req), spec.id ? key : null) : null
-    return answer(await call(spec.path(key), body, callDeps(env, deps), spec.method), spec)
+    return answer(await call(spec.path(key), body, callDeps(env, deps), spec.method, write ? { [ACTOR_HEADER]: changeActor(session) } : {}), spec)
   } catch (e) {
     return refusal(e)
   }

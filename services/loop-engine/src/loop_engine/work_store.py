@@ -22,6 +22,11 @@ The rules, in both stores:
   fields (never their values).
 - **comment** appends a `comment` event; the task row is not changed.
 
+Spec 0040 makes the board a task organization graph: a task names the tasks it waits on (`depends_on`, at most
+DEPENDS_MAX ids of tasks that exist), and every create and change refuses a dependency on itself or one that closes a
+cycle (`dependency_cycle`, 400). Every task answered carries two derived fields, never stored: `blocked_by`, the tasks it
+waits on that are not done, and `dag_ready`, true when it is in backlog or ready and waits on nothing.
+
 Every value is checked here before any statement runs, and no refusal repeats the value it refuses. Text that looks
 like a credential (a key's prefix such as `sk-` or `ghp_`, `Bearer `, a private key block) is refused: a task names
 where a secret is kept, never the secret. A long hex run is allowed, since a commit SHA is one.
@@ -59,6 +64,8 @@ REASON_MAX = 500
 CRITERION_MAX = 500
 LABELS_MAX = 20
 ACCEPTANCE_MAX = 30
+DEPENDS_MAX = 20
+READY_STATUSES = ("backlog", "ready")
 LIST_DEFAULT = 200
 LIST_MAX = 500
 EVENTS_MAX = 200
@@ -73,13 +80,13 @@ _CREDENTIAL = re.compile(
 
 TASK_FIELDS = (
     "id", "title", "description", "status", "priority", "assignee_agent_id", "parent_task_id", "run_id", "repo",
-    "spec_ref", "labels", "acceptance",
+    "spec_ref", "labels", "acceptance", "depends_on",
 )
 # What PATCH may change: everything a writer chooses but the id and the hold (claim, release and handoff own that).
 PATCH_FIELDS = tuple(f for f in TASK_FIELDS if f != "id")
 TASK_DEFAULTS: dict[str, Any] = {
     "description": "", "status": "ready", "priority": "p1", "assignee_agent_id": None, "parent_task_id": None,
-    "run_id": None, "repo": "", "spec_ref": "", "labels": [], "acceptance": [],
+    "run_id": None, "repo": "", "spec_ref": "", "labels": [], "acceptance": [], "depends_on": [],
 }
 
 
@@ -154,6 +161,36 @@ def _acceptance(value: Any) -> list[dict]:
     return out
 
 
+def _depends_on(value: Any) -> list[str]:
+    if not isinstance(value, list) or len(value) > DEPENDS_MAX:
+        raise WorkbenchInvalid(f"depends_on is a list of at most {DEPENDS_MAX} task ids")
+    out: list[str] = []
+    for item in value:
+        check_task_id(item, "each of depends_on")
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def find_cycle(task_id: str, depends_on: list[str], edges: dict[str, list[str]]) -> bool:
+    """Whether `task_id` waiting on `depends_on` closes a cycle in the board's `edges` (each task's depends_on): true
+    when it names itself, or when any task it waits on waits, at any depth, on it."""
+    if task_id in depends_on:
+        return True
+    graph = {**edges, task_id: depends_on}
+    seen: set[str] = set()
+    stack = list(depends_on)
+    while stack:
+        current = stack.pop()
+        if current == task_id:
+            return True
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(graph.get(current, ()))
+    return False
+
+
 _CHECKS: dict[str, Callable[[Any], Any]] = {
     "id": check_task_id,
     "title": lambda v: _plain(v, "title", 1, TITLE_MAX),
@@ -168,6 +205,7 @@ _CHECKS: dict[str, Callable[[Any], Any]] = {
                                    empty=True),
     "labels": _labels,
     "acceptance": _acceptance,
+    "depends_on": _depends_on,
 }
 
 
@@ -234,13 +272,13 @@ def slug_from_title(title: str) -> str:
 
 _TASK_COLUMNS = (
     "id, title, description, status, priority, assignee_agent_id, created_by, claimed_by, claimed_at, parent_task_id,"
-    " run_id, repo, spec_ref, labels, acceptance, version, created_at, updated_at"
+    " run_id, repo, spec_ref, labels, acceptance, version, created_at, updated_at, depends_on"
 )
 _EVENT_COLUMNS = "seq, task_id, kind, actor, from_agent, to_agent, body, meta, created_at"
 # The columns a change writes, in this order; the rest (id, created_by, created_at) never change.
 _SETTABLE = (
     "title", "description", "status", "priority", "assignee_agent_id", "claimed_by", "claimed_at", "parent_task_id",
-    "run_id", "repo", "spec_ref", "labels", "acceptance", "updated_at",
+    "run_id", "repo", "spec_ref", "labels", "acceptance", "updated_at", "depends_on",
 )
 
 
@@ -253,6 +291,7 @@ def _task(row: dict) -> dict:
                                "claimed_by", "parent_task_id", "run_id", "repo", "spec_ref")}
     out["labels"] = _json_value(row["labels"])
     out["acceptance"] = _json_value(row["acceptance"])
+    out["depends_on"] = _json_value(row["depends_on"])
     out["version"] = int(row["version"])
     out["claimed_at"] = None if row["claimed_at"] is None else iso_utc(row["claimed_at"])
     out["created_at"], out["updated_at"] = iso_utc(row["created_at"]), iso_utc(row["updated_at"])
@@ -317,17 +356,18 @@ class WorkStore:
             )
             total = self._rows(f"SELECT count(*) AS n FROM work_tasks WHERE {' AND '.join(where)}", params)[0]["n"]
             counts = self._rows("SELECT status, count(*) AS n FROM work_tasks GROUP BY status", ())
+            tasks = self._decorate([_task(r) for r in rows])
         by_status = {s: 0 for s in TASK_STATUSES}
         for r in counts:
             by_status[r["status"]] = int(r["n"])
-        tasks = [_task(r) for r in rows]
         return {"tasks": tasks, "count": len(tasks), "total": int(total), "limit": limit,
                 "counts_by_status": by_status}
 
     def get_task(self, task_id: str) -> dict | None:
         check_task_id(task_id)
-        rows = self._rows(f"SELECT {_TASK_COLUMNS} FROM work_tasks WHERE id = ?", (task_id,))
-        return _task(rows[0]) if rows else None
+        with self._tx():
+            rows = self._rows(f"SELECT {_TASK_COLUMNS} FROM work_tasks WHERE id = ?", (task_id,))
+            return self._decorate([_task(rows[0])])[0] if rows else None
 
     def task_detail(self, task_id: str) -> dict | None:
         """The task, its newest EVENTS_MAX events in order, and how many it has in all."""
@@ -342,7 +382,8 @@ class WorkStore:
                 (task_id, EVENTS_MAX),
             )
             total = self._rows("SELECT count(*) AS n FROM work_events WHERE task_id = ?", (task_id,))[0]["n"]
-        return {"task": _task(rows[0]), "events": [_event(e) for e in events], "events_total": int(total)}
+            task = self._decorate([_task(rows[0])])[0]
+        return {"task": task, "events": [_event(e) for e in events], "events_total": int(total)}
 
     # --- writes ------------------------------------------------------------------------------------------------------
 
@@ -355,10 +396,12 @@ class WorkStore:
                 raise WorkbenchInvalid("parent_task_id names no task")
             if self._exists(task_id):
                 raise WorkbenchConflict("the id is taken")
+            self._check_dependencies(task_id, fields["depends_on"])
             values = {"id": task_id, **{k: fields[k] for k in TASK_DEFAULTS}, "title": fields["title"],
                       "created_by": actor, "claimed_by": None, "claimed_at": None, "version": 1,
                       "created_at": now, "updated_at": now}
             values["labels"], values["acceptance"] = canonical_json(values["labels"]), canonical_json(values["acceptance"])
+            values["depends_on"] = canonical_json(values["depends_on"])
             columns = list(values)
             self._write(
                 f"INSERT INTO work_tasks ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
@@ -381,6 +424,8 @@ class WorkStore:
                     raise WorkbenchInvalid("a task is not its own parent")
                 if not self._exists(changes["parent_task_id"]):
                     raise WorkbenchInvalid("parent_task_id names no task")
+            if "depends_on" in changes and changes["depends_on"] != current["depends_on"]:
+                self._check_dependencies(task_id, changes["depends_on"])
             changed = [k for k, v in changes.items() if current[k] != v]
             if not changed:
                 return self._answer(task_id, [])
@@ -503,6 +548,30 @@ class WorkStore:
 
     # --- inside a transaction ----------------------------------------------------------------------------------------
 
+    def _check_dependencies(self, task_id: str, depends_on: list[str]) -> None:
+        """Every task named exists, and waiting on them closes no cycle (`dependency_cycle`). Inside the transaction,
+        so a change made at the same time is seen."""
+        if not depends_on:
+            return
+        if task_id in depends_on:
+            raise WorkbenchInvalid("dependency_cycle: a task does not depend on itself")
+        edges = {r["id"]: _json_value(r["depends_on"]) for r in self._rows("SELECT id, depends_on FROM work_tasks", ())}
+        if any(d not in edges for d in depends_on):
+            raise WorkbenchInvalid("depends_on names no task")
+        if find_cycle(task_id, depends_on, edges):
+            raise WorkbenchInvalid("dependency_cycle: depends_on would close a cycle of tasks")
+
+    def _decorate(self, tasks: list[dict]) -> list[dict]:
+        """Each task with its derived `blocked_by` (the tasks it waits on that are not done) and `dag_ready`."""
+        wanted = {d for t in tasks for d in t["depends_on"]}
+        status: dict[str, str] = {}
+        if wanted:
+            status = {r["id"]: r["status"] for r in self._rows("SELECT id, status FROM work_tasks", ()) if r["id"] in wanted}
+        for t in tasks:
+            t["blocked_by"] = [d for d in t["depends_on"] if status.get(d) != "done"]
+            t["dag_ready"] = t["status"] in READY_STATUSES and not t["blocked_by"]
+        return tasks
+
     def _exists(self, task_id: str) -> bool:
         return bool(self._rows("SELECT 1 AS one FROM work_tasks WHERE id = ?", (task_id,)))
 
@@ -518,7 +587,7 @@ class WorkStore:
 
     def _save(self, task_id: str, merged: dict, version: int, now: datetime.datetime) -> None:
         row = {**merged, "labels": canonical_json(merged["labels"]), "acceptance": canonical_json(merged["acceptance"]),
-               "updated_at": now}
+               "depends_on": canonical_json(merged["depends_on"]), "updated_at": now}
         if isinstance(row["claimed_at"], str):
             row["claimed_at"] = datetime.datetime.fromisoformat(row["claimed_at"])
         changed = self._write(
@@ -538,13 +607,13 @@ class WorkStore:
         )
 
     def _answer(self, task_id: str, seqs: list[int]) -> dict:
-        task = self._rows(f"SELECT {_TASK_COLUMNS} FROM work_tasks WHERE id = ?", (task_id,))[0]
+        task = self._decorate([_task(self._rows(f"SELECT {_TASK_COLUMNS} FROM work_tasks WHERE id = ?", (task_id,))[0])])[0]
         events = []
         if seqs:
             marks = ", ".join("?" for _ in seqs)
             events = self._rows(f"SELECT {_EVENT_COLUMNS} FROM work_events WHERE seq IN ({marks}) ORDER BY seq",
                                 tuple(seqs))
-        return {"task": _task(task), "events": [_event(e) for e in events]}
+        return {"task": task, "events": [_event(e) for e in events]}
 
     # --- what a store supplies ---------------------------------------------------------------------------------------
 
@@ -616,6 +685,8 @@ CREATE TRIGGER IF NOT EXISTS work_events_no_update BEFORE UPDATE ON work_events
 CREATE TRIGGER IF NOT EXISTS work_events_no_delete BEFORE DELETE ON work_events
   BEGIN SELECT RAISE(ABORT, 'work_events is append-only'); END;
 """
+# Spec 0040's column, added to a file made before it, last as in loop.work_tasks.
+_SQLITE_ADDED = (("work_tasks", "depends_on", "TEXT NOT NULL DEFAULT '[]' CHECK (json_type(depends_on) = 'array')"),)
 
 
 def _iso(value: datetime.datetime) -> str:
@@ -635,6 +706,9 @@ class SqliteWorkStore(WorkStore):
             self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False, timeout=10)
             self._db.row_factory = sqlite3.Row
             self._db.executescript(SQLITE_WORK_SCHEMA)
+            for table, column, kind in _SQLITE_ADDED:
+                if column not in {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         except sqlite3.Error as exc:
             raise WorkbenchError(f"the task board cannot be opened ({exc.__class__.__name__})") from None
 

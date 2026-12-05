@@ -87,10 +87,10 @@ describe('GET /api/v1/runs/graphs (spec 0026)', () => {
     const ok = validator('LoopGraphsResult')
     const names = ['bugfix-reproduce-loop', 'deep-research-verify-loop', 'high-risk-security-audit-loop', 'pr-review-loop', 'scheduled-eval-loop']
     const graphs = names.map((n) => ({ name: `${n}.json`, valid: true, id: `${n}/v1`, description: 'd', node_count: 8, max_rounds: 2 }))
-    expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: true, graphs: [...graphs, { name: 'bad.json', valid: false, error_codes: ['V05'] }] } }).errors).toEqual([])
-    expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: false, graphs: [] } }).errors).toEqual([])
-    expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: true, graphs: [{ name: '/srv/graphs/x.json', valid: true }] } }).ok).toBe(false)
-    expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: true, graphs: [{ name: 'x.json', valid: true, path: '/srv/x.json' }] } }).ok).toBe(false)
+    expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: true, live_enabled: false, graphs: [...graphs, { name: 'bad.json', valid: false, error_codes: ['V05'] }] } }).errors).toEqual([])
+    expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: false, live_enabled: false, graphs: [] } }).errors).toEqual([])
+    expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: true, live_enabled: false, graphs: [{ name: '/srv/graphs/x.json', valid: true }] } }).ok).toBe(false)
+    expect(ok({ ok: true, status: 200, result: { graphs_dir_configured: true, live_enabled: false, graphs: [{ name: 'x.json', valid: true, path: '/srv/x.json' }] } }).ok).toBe(false)
   })
 })
 

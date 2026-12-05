@@ -1,0 +1,140 @@
+{
+ "name": "plan-decompose-loop.json",
+ "valid": true,
+ "id": "plan-decompose-loop/v1",
+ "description": "Take in a goal, decompose it into a task graph (each task with its dependencies), check the graph is acyclic and complete, have feasibility and risk judges review it in parallel, and deliver the plan only once the owner signs it off.",
+ "node_count": 9,
+ "max_rounds": 2,
+ "format": "loop-engine-graph/v1",
+ "entry": "intake",
+ "nodes": [
+  {
+   "id": "intake",
+   "kind": "worker",
+   "description": "Restate the goal, its constraints and its done-when criteria; name what is out of scope.",
+   "agent": "planner",
+   "model": "planner"
+  },
+  {
+   "id": "decompose",
+   "kind": "worker",
+   "description": "Decompose the goal into tasks, each with acceptance criteria and the tasks it depends on, so independent tracks can run in parallel.",
+   "agent": "planner",
+   "model": "planner"
+  },
+  {
+   "id": "dag_check",
+   "kind": "script",
+   "description": "Deterministic: the task graph is acyclic, every dependency names a task in the plan, and every task has acceptance criteria.",
+   "check": "task_dag_valid"
+  },
+  {
+   "id": "feasibility",
+   "kind": "judge",
+   "description": "Can each task be done as written, by the agents and tools there are, in the order its dependencies allow?",
+   "criteria": "plan_feasibility",
+   "agent": "reviewer",
+   "model": "judge-feasibility"
+  },
+  {
+   "id": "risk",
+   "kind": "judge",
+   "description": "What could go wrong: a missing dependency, a task too large, a step with no rollback? Blind to the feasibility judge.",
+   "criteria": "plan_risk",
+   "agent": "reviewer",
+   "model": "judge-risk"
+  },
+  {
+   "id": "owner_signoff",
+   "kind": "ask",
+   "description": "The owner signs the plan off before any task goes on the board.",
+   "question": "Sign off on this plan and its task graph, so its tasks go on the board?",
+   "deadline_days": 7
+  },
+  {
+   "id": "deliver_plan",
+   "kind": "deliver",
+   "description": "Put the plan's tasks, with their dependencies, on the shared task board.",
+   "action": "publish_task_graph"
+  },
+  {
+   "id": "not_signed_off",
+   "kind": "abort",
+   "description": "The owner did not sign the plan off.",
+   "reason": "plan_not_signed_off"
+  },
+  {
+   "id": "not_feasible",
+   "kind": "abort",
+   "description": "The plan could not be made valid and feasible within its rounds.",
+   "reason": "plan_not_feasible"
+  }
+ ],
+ "panels": [
+  {
+   "id": "plan_review",
+   "description": "Feasibility and risk, in parallel and blind to each other; both must pass.",
+   "judges": [
+    "feasibility",
+    "risk"
+   ],
+   "join": "all"
+  }
+ ],
+ "edges": [
+  {
+   "from": "intake",
+   "to": "decompose",
+   "on": null
+  },
+  {
+   "from": "decompose",
+   "to": "dag_check",
+   "on": null
+  },
+  {
+   "from": "dag_check",
+   "to": "plan_review",
+   "on": "PASS"
+  },
+  {
+   "from": "dag_check",
+   "to": "decompose",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "not_feasible"
+  },
+  {
+   "from": "dag_check",
+   "to": "not_feasible",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "plan_review",
+   "to": "owner_signoff",
+   "on": "PASS"
+  },
+  {
+   "from": "plan_review",
+   "to": "decompose",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "not_feasible"
+  },
+  {
+   "from": "plan_review",
+   "to": "owner_signoff",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "owner_signoff",
+   "to": "deliver_plan",
+   "on": "YES"
+  },
+  {
+   "from": "owner_signoff",
+   "to": "not_signed_off",
+   "on": "NO"
+  }
+ ]
+}

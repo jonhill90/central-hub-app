@@ -48,7 +48,8 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, pathlib, sys
-          NODE = ("id", "kind", "description", "check", "criteria", "question", "deadline_days", "action", "reason", "condition")
+          NODE = ("id", "kind", "description", "check", "criteria", "question", "deadline_days", "action", "reason", "condition",
+                  "agent")
           PANEL = ("id", "description", "judges", "join", "quorum")
           def pick(item, keys):
               out = {k: item[k] for k in keys if k in item}
@@ -337,7 +338,8 @@ jobs:
             le() { sudo -u "$SUDO_USER" env PYTHONPATH=src "$0" -B -m loop_engine "$@"; }
             le validate --validate-only graphs/*.json
             for f in graphs/*.json; do
-              le run --dry-run "$f"
+              # Exit 3 is PAUSED_ASK: spec 0040's plan-decompose and infra-change ask their owner on the happy path.
+              le run --dry-run "$f" || [ $? -eq 3 ]
               # Exit 3 is PAUSED_ASK: a high-risk change may stop at the sign-off ask by design (spec 0026).
               le run --dry-run "$f" --changed-file hosts/x.yaml || [ $? -eq 3 ]
             done

@@ -204,7 +204,8 @@ describe('an admin against a live loop-engine mock (rules 5 and 6)', () => {
       { method: 'POST', url: '/runs/r-1/steer', auth: `Bearer ${TOKEN}`, body: { message: '  look at the tests  ' } },
       { method: 'POST', url: '/runs/r-1/answer', auth: `Bearer ${TOKEN}`, body: { answer: 'YES' } },
       { method: 'POST', url: '/runs/r-1/answer', auth: `Bearer ${TOKEN}`, body: { answer: 'NO' } },
-      { method: 'POST', url: '/runs/r-1/resume', auth: `Bearer ${TOKEN}`, body: { dry_run: true } },
+      // Spec 0040: a resume with no dry_run sends {}, so loop-engine resumes the run as it started.
+      { method: 'POST', url: '/runs/r-1/resume', auth: `Bearer ${TOKEN}`, body: {} },
       { method: 'POST', url: '/runs', auth: `Bearer ${TOKEN}`, body: { graph: 'starter.json', dry_run: false, run_id: 'my.run_1', inputs: { topic: 'x' } } },
     ])
   })

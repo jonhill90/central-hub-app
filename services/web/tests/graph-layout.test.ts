@@ -11,8 +11,9 @@ const NAMES = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()
 const load = (name: string) => graphTopology(JSON.parse(readFileSync(path.join(DIR, name), 'utf8'))) as GraphTopology
 
 describe('layoutGraph (spec 0029)', () => {
-  it('has all six starter graphs, each kept whole by the topology check', () => {
-    expect(NAMES).toEqual(['bugfix-reproduce-loop.json', 'deep-research-verify-loop.json', 'high-risk-security-audit-loop.json', 'pr-review-loop.json', 'scheduled-eval-loop.json', 'supervised-lane-loop.json'])
+  it('has all nine starter graphs, each kept whole by the topology check', () => {
+    // Spec 0040 adds infra-change, plan-decompose and research-synthesize.
+    expect(NAMES).toEqual(['bugfix-reproduce-loop.json', 'deep-research-verify-loop.json', 'high-risk-security-audit-loop.json', 'infra-change-loop.json', 'plan-decompose-loop.json', 'pr-review-loop.json', 'research-synthesize-loop.json', 'scheduled-eval-loop.json', 'supervised-lane-loop.json'])
     for (const name of NAMES) {
       const t = load(name)
       expect(t?.valid, name).toBe(true)

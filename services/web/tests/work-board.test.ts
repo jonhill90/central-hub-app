@@ -87,7 +87,8 @@ const AT = '2026-12-05T12:00:00.000000+00:00'
 const task = (over: Partial<WorkTask> = {}): WorkTask => ({
   id: 'spec-0039-board', title: 'Build the /work board', description: 'Kanban and a queue.', status: 'in_progress', priority: 'p0',
   assignee_agent_id: 'rex', created_by: 'owner', claimed_by: 'rex', claimed_at: AT, parent_task_id: null, run_id: 'run-42', repo: 'central-hub-app',
-  spec_ref: 'SPEC-0039', labels: ['ui'], acceptance: [{ text: 'Kanban', done: true }, { text: 'Table', done: false }], version: 3, created_at: AT, updated_at: AT, ...over,
+  spec_ref: 'SPEC-0039', labels: ['ui'], acceptance: [{ text: 'Kanban', done: true }, { text: 'Table', done: false }], version: 3, created_at: AT, updated_at: AT,
+  depends_on: [], blocked_by: [], dag_ready: false, ...over,
 })
 const event = (seq: number, over: Partial<WorkEvent> = {}): WorkEvent => ({ seq, task_id: 'spec-0039-board', kind: 'created', actor: 'owner', from_agent: null, to_agent: null, body: '', meta: {}, created_at: AT, ...over })
 const COUNTS = { backlog: 1, ready: 3, in_progress: 2, review: 1, blocked: 1, done: 4, cancelled: 2 }

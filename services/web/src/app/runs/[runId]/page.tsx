@@ -5,7 +5,7 @@ import { RunsError, hub, type RunDetail } from '@/lib/hub'
 import { RunPill, short, when } from '@/components/RunParts'
 import { RunActions } from '@/components/RunControls'
 import { RunDetailCockpit } from '@/components/RunDetailCockpit'
-import { controlAllowed, offers, runTopology } from '../control'
+import { controlAllowed, offers, runDiagnosis, runTopology } from '../control'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +22,8 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
   const control = 'failed' in answer || !answer.available ? false : await controlAllowed()
   // Spec 0029: the run's graph, drawn with its verdicts, when loop-engine can be asked for it.
   const drawn = 'failed' in answer || !answer.available ? null : await runTopology(answer.run.graph_id)
+  // Spec 0040: the stall and fault localization, read from loop-engine.
+  const dx = 'failed' in answer || !answer.available ? null : await runDiagnosis(answer.run.run_id)
   return (
     <>
       <p><Link href="/">Hub</Link> / <Link href="/runs">Runs</Link></p>
@@ -42,8 +44,9 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
                 <tr><th>Receipt</th><td>{answer.run.receipt_sha256 ? <code>sha256 {answer.run.receipt_sha256}</code> : <span className="muted">none yet</span>}</td></tr>
               </tbody>
             </table>
-            {control && <RunActions runId={answer.run.run_id} {...offers(answer.run.status, answer.events)} />}
-            <RunDetailCockpit run={answer.run} steps={answer.steps} events={answer.events} topology={drawn?.topology ?? null} topologyNote={drawn?.note ?? ''} tables={<>
+            {control && <RunActions runId={answer.run.run_id} dryRun={dx?.diagnostics?.dry_run ?? null} {...offers(answer.run.status, answer.events)} />}
+            <RunDetailCockpit run={answer.run} steps={answer.steps} events={answer.events} topology={drawn?.topology ?? null} topologyNote={drawn?.note ?? ''}
+              diagnostics={dx?.diagnostics ?? null} diagnosticsNote={dx?.note ?? ''} tables={<>
               <h2>Steps</h2>
               {answer.steps_total > answer.steps.length && <p><strong>Showing the newest {answer.steps.length} of {answer.steps_total} steps.</strong></p>}
               {answer.steps.length ? (

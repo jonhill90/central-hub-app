@@ -93,7 +93,7 @@ def sqlite_file(tmp_path):
 def test_healthz_runs_and_detail(served, sqlite_file):
     path, runs = sqlite_file
     c = served(lambda: CheckpointStore(path))
-    assert c.get("/healthz") == (200, {"status": "ok"})
+    assert c.get("/healthz") == (200, {"status": "ok", "live_enabled": False})
     status, body = c.get("/runs")
     assert status == 200 and body["count"] == 3 and body["limit"] == 20
     assert [r["run_id"] for r in body["runs"]] == ["live-1", "ask-1", "done-1"]  # last changed first
@@ -205,7 +205,7 @@ def test_a_token_is_required_on_every_path_but_healthz(served, sqlite_file):
     c = served(lambda: CheckpointStore(path), token=TOKEN)
     assert c.get("/runs")[0] == 200
     anon = Client(c.port)
-    assert anon.get("/healthz") == (200, {"status": "ok"})
+    assert anon.get("/healthz") == (200, {"status": "ok", "live_enabled": False})
     for method, route, body in (("GET", "/runs", None), ("GET", "/runs/done-1", None),
                                 ("POST", "/runs/live-1/steer", {"message": "x"}),
                                 ("POST", "/runs/ask-1/answer", {"answer": "YES"})):
@@ -271,7 +271,7 @@ def test_the_serve_command_listens_on_loopback_and_never_logs_the_token(sqlite_f
         match = re.search(r"listening on http://127\.0\.0\.1:(\d+) \(bearer token required\)", line)
         assert match, line
         c = Client(int(match.group(1)), TOKEN)
-        assert c.get("/healthz") == (200, {"status": "ok"})
+        assert c.get("/healthz") == (200, {"status": "ok", "live_enabled": False})
         assert c.get("/runs/done-1")[1]["receipt"] == runs["done"]
         assert c.post("/runs/live-1/steer", {"message": "via the process"})[0] == 202
         assert Client(c.port).call("GET", "/runs", headers={"Authorization": "Bearer guess-" + TOKEN})[0] == 401

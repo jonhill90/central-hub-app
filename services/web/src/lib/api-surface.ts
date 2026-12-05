@@ -20,7 +20,7 @@ export const API_SURFACE: ApiOperation[] = [
   { method: "GET", path: "/api/v1/runs/{runId}", summary: "One run with its newest steps and events, oldest first, or why there are none to read (spec 0022)", tier: "signed-in" },
   { method: "POST", path: "/api/v1/runs/{runId}/steer", summary: "A steer note for the run's next worker (loop-engine POST /runs/<id>/steer). Opt-in, admins only (spec 0025)", tier: "admin" },
   { method: "POST", path: "/api/v1/runs/{runId}/approve", summary: "YES or NO to a PAUSED_ASK run's question (loop-engine POST /runs/<id>/answer). Opt-in, admins only (spec 0025)", tier: "admin" },
-  { method: "POST", path: "/api/v1/runs/{runId}/resume", summary: "Run an answered PAUSED_ASK or a FAILED run again, a dry run unless dry_run is false. Opt-in, admins only (spec 0025)", tier: "admin" },
+  { method: "POST", path: "/api/v1/runs/{runId}/resume", summary: "Run an answered PAUSED_ASK or a FAILED run again, as it started unless dry_run says otherwise; a live run is never resumed as a dry one (409, spec 0040). Opt-in, admins only (spec 0025)", tier: "admin" },
   { method: "GET", path: "/api/v1/workbench/agents", summary: "Every workbench agent (loop-engine GET /workbench/agents). Read-only, any signed-in caller (spec 0035)", tier: "signed-in" },
   { method: "POST", path: "/api/v1/workbench/agents", summary: "A new workbench agent; the fields not named take their defaults (loop-engine POST /workbench/agents). Opt-in, admins only (spec 0035)", tier: "admin" },
   { method: "GET", path: "/api/v1/workbench/agents/{agentId}", summary: "One workbench agent (loop-engine GET /workbench/agents/<id>). Read-only, any signed-in caller (spec 0035)", tier: "signed-in" },

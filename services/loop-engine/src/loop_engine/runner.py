@@ -109,11 +109,13 @@ def run_graph(
     resume: bool = False,
     max_steps: int = MAX_STEPS,
     adopt: bool = False,
+    dry_run: bool | None = None,
 ) -> dict:
     """Start (or, with resume=True, continue) a run and return its receipt. Raises GraphInvalid before anything runs,
     and ResumeError when the run to resume does not exist or was started from a different graph. With adopt=True the
     caller has created the run row itself (`POST /runs`, spec 0023): it is continued like a resume, with no `resumed`
-    event."""
+    event. `dry_run` (spec 0040) is what a new run's row records (None is True: stub executors); on a resume, True for
+    a run started live is ResumeError, so a live run is never continued as a dry one."""
     errors = preflight(data, executors)
     if errors:
         raise GraphInvalid(errors)
@@ -124,7 +126,7 @@ def run_graph(
     # One controller per run (spec 0020): a second one is refused here, before it reads the frontier or runs a step.
     store.lock_run(run_id)
     try:
-        return _start(data, store, executors, artifacts, run_id, inputs, resume, max_steps, adopt)
+        return _start(data, store, executors, artifacts, run_id, inputs, resume, max_steps, adopt, dry_run)
     finally:
         store.unlock_run(run_id)
 
@@ -139,6 +141,7 @@ def _start(
     resume: bool,
     max_steps: int,
     adopt: bool = False,
+    dry_run: bool | None = None,
 ) -> dict:
     digest = graph_sha256(data)
     if resume:
@@ -149,11 +152,13 @@ def _start(
             raise ResumeError(f"run {run_id!r} started from another graph (its sha256 differs); resume refused")
         if run.status in FINAL_STATUSES:
             return dict(run.receipt or {})
+        if dry_run is True and not run.dry_run:
+            raise ResumeError(f"run {run_id!r} was started live; it cannot be resumed as a dry run")
         if not (adopt and run.status == "RUNNING"):
             store.record_event(run_id, "resumed", {"from_status": run.status})
             store.set_run_status(run_id, "RUNNING")
     else:
-        run = store.create_run(run_id, data["graph"], digest, dict(inputs or {}))
+        run = store.create_run(run_id, data["graph"], digest, dict(inputs or {}), dry_run=dry_run is not False)
     return _Run(data, digest, store, executors, artifacts, run_id, run.inputs, max_steps).walk()
 
 
@@ -339,6 +344,7 @@ class _Run:
             model=runner.get("model"),
             criteria=spec.get("criteria"),
             check=spec.get("check"),
+            agent=spec.get("agent"),
             inputs=dict(self.inputs),
             **extra,
         )

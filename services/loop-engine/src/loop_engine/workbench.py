@@ -13,9 +13,19 @@ looks like a key (`sk-`, `ghp_`, `Bearer `, a long hex or base64 run) is refused
 
 `probe_provider` asks a provider's model list once, with no key, through `safe_fetch` (a public HTTPS address, pinned,
 no redirect), or, for an `ollama` or (spec 0038) `openai_compatible` provider on loopback or a cluster Service only,
-straight to that host, still with no redirect. Any HTTP answer below 500 is `connected` (the server answered; the probe sends no credential, so it says
-nothing of the key), 500 and above `degraded`, and a refusal or failure `not_connected` with the fetcher's reason
-code. The probe is a parameter, so tests never reach the internet.
+straight to that host, still with no redirect. Spec 0040 makes it honest: a 2xx answer is `connected`, 401 or 403
+`auth_required` (the server is there and wants a key, which the probe never sends), any other 4xx `not_connected`
+(`client_error`: a 404 never claims a connection), 500 and above `degraded`, and a refusal or failure `not_connected`
+with the fetcher's reason code. The probe is a parameter, so tests never reach the internet.
+
+Spec 0040 pins a key to its endpoint: an `anthropic` provider's base_url is https://api.anthropic.com and an `openai`
+one's https://api.openai.com, unless the deployment names the host in LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS (a comma list
+of host names, empty by default); and a provider with a secret_ref on a cluster Service is reached over https only, so
+a key never crosses the cluster's network in plaintext (a keyless loopback or cluster provider is unchanged).
+`check_key_endpoint` is the rule, run on every create and change here and again by `secret_resolver` before a key is
+read. Every create, change and delete of an agent, provider or model appends one row to `workbench_changes` (who, what,
+which fields, and a summary that names only a base_url's host or a secret_ref, never a key or free text);
+`list_changes` reads it.
 
 `usage_summary` reads the policy gate's ledger (spec 0032) since midnight UTC: calls, tokens, the sum of reported
 costs (None when no call reported one, never 0) and how many calls reported none, in all and by principal.
@@ -30,6 +40,7 @@ import datetime
 import http.client
 import ipaddress
 import json
+import os
 import re
 import sqlite3
 import ssl
@@ -52,7 +63,7 @@ AGENT_STATUSES = ("running", "idle", "paused", "draft")
 BOX_RUNTIMES = ("k8s-job", "container", "none")
 BOX_TARGETS = ("c1", "talos", "azure")
 PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "ollama")
-PROVIDER_STATUSES = ("connected", "not_connected", "degraded", "unknown")
+PROVIDER_STATUSES = ("connected", "auth_required", "not_connected", "degraded", "unknown")
 MAX_INT = 2**31 - 1  # INTEGER
 MAX_COST_LIMIT = Decimal("9999.999999")  # NUMERIC(10,6)
 MAX_LIST = 64
@@ -76,6 +87,18 @@ CLUSTER_SUFFIX = ".svc.cluster.local"
 # The kinds that may name loopback or a cluster Service: a self-hosted Ollama, or (spec 0038) an OpenAI-compatible
 # server beside it, such as a gateway in the cluster.
 LOCAL_KINDS = ("ollama", "openai_compatible")
+
+# Spec 0040: the one host a kind's key is for, unless the deployment allows another by name.
+PINNED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
+ALLOWED_HOSTS_ENV = "LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS"
+HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+CHANGE_KINDS = ("agent", "provider", "model")
+CHANGE_OPS = ("created", "updated", "deleted")
+CHANGE_ACTOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
+DEFAULT_CHANGE_ACTOR = "api"
+CHANGES_DEFAULT = 100
+CHANGES_MAX = 500
+SUMMARY_MAX = 1000
 
 PROBE_PATHS = {"anthropic": "/v1/models", "openai": "/models", "openai_compatible": "/models", "ollama": "/api/tags"}
 PROBE_TIMEOUT = 5.0
@@ -237,6 +260,40 @@ def check_base_url(kind: str, value: Any) -> str:
     return value.rstrip("/") if split.path not in ("", "/") else f"{scheme}://{split.netloc}"
 
 
+def allowed_provider_hosts(environ: Any = None) -> frozenset[str]:
+    """The deployment's extra provider hosts (LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS), lower-case names only; a value that
+    is not a host name is left out."""
+    env = os.environ if environ is None else environ
+    names = (h.strip().lower().rstrip(".") for h in str(env.get(ALLOWED_HOSTS_ENV, "") or "").split(","))
+    return frozenset(h for h in names if h and HOST_NAME.match(h))
+
+
+def check_key_endpoint(kind: str, base_url: str, secret_ref: str | None, *, environ: Any = None) -> None:
+    """Spec 0040: an anthropic or openai provider's base_url is its kind's own host (or one the deployment allows), and a
+    provider with a secret_ref on a cluster Service is https. WorkbenchInvalid naming the rule, never the URL."""
+    try:
+        split = urlsplit(base_url)
+        host = (split.hostname or "").lower().rstrip(".")
+    except ValueError:
+        raise WorkbenchInvalid("base_url cannot be parsed") from None
+    pinned = PINNED_HOSTS.get(kind)
+    if pinned is not None and host != pinned and host not in allowed_provider_hosts(environ):
+        raise WorkbenchInvalid(
+            f"an {kind} provider's base_url is https://{pinned}, or a host the deployment names in {ALLOWED_HOSTS_ENV}"
+        )
+    if secret_ref is not None and host.endswith(CLUSTER_SUFFIX) and split.scheme.lower() != "https":
+        raise WorkbenchInvalid("a provider with a secret_ref on a cluster Service is https: a key never goes in plaintext")
+
+
+def check_change_actor(value: Any) -> str:
+    """Who made a workbench change: the web app's signed-in actor or `api` (spec 0040)."""
+    if value is None:
+        return DEFAULT_CHANGE_ACTOR
+    if not isinstance(value, str) or not CHANGE_ACTOR.match(value):
+        raise WorkbenchInvalid("the actor is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'")
+    return value
+
+
 AGENT_FIELDS = (
     "agent_id", "display_name", "handle", "role", "status", "owner", "soul_md", "rules", "skills", "tools",
     "primary_model", "fallback_model", "rpm_limit", "daily_tokens_limit", "daily_cost_usd_limit",
@@ -346,6 +403,8 @@ def check_provider(data: Any, *, partial: bool) -> dict:
         out = {"secret_ref": None, "key_hint": None, "enabled": True, **out}
     if "kind" in out and "base_url" in out:
         out["base_url"] = check_base_url(out["kind"], out["base_url"])
+        if not partial:
+            check_key_endpoint(out["kind"], out["base_url"], out["secret_ref"])
     return out
 
 
@@ -422,11 +481,13 @@ class WorkbenchStore:
         rows = self._rows(f"SELECT {_AGENT_COLUMNS} FROM workbench_agents WHERE agent_id = ?", (agent_id,))
         return _agent(rows[0]) if rows else None
 
-    def upsert_agent(self, data: Any, *, mode: str = "upsert") -> dict:
+    def upsert_agent(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
         """mode `create` (WorkbenchConflict when the id is taken), `update` (WorkbenchNotFound when it is not; the
-        fields not named keep their values, and version grows by one) or `upsert` (either)."""
+        fields not named keep their values, and version grows by one) or `upsert` (either). `actor` is who the change
+        trail names (spec 0040), `api` when None."""
         if mode not in ("create", "update", "upsert"):
             raise ValueError("mode is create, update or upsert")
+        actor = check_change_actor(actor)
         if not isinstance(data, dict) or "agent_id" not in data:
             raise WorkbenchInvalid("an agent names agent_id")
         agent_id = check_slug(data["agent_id"], "agent_id")
@@ -438,6 +499,7 @@ class WorkbenchStore:
             now = self._now()
             values = {**row, "version": 1, "created_at": now, "updated_at": now}
             self._insert("workbench_agents", _agent_row(values))
+            self._record_change("agent", agent_id, "created", actor, sorted(k for k in data if k in AGENT_FIELDS))
             return self.get_agent(agent_id)  # type: ignore[return-value]
         changes = check_agent(data, partial=True)
         expected = changes.pop("version", None)
@@ -454,12 +516,16 @@ class WorkbenchStore:
         )
         if changed != 1:
             raise WorkbenchConflict("the agent changed meanwhile; read it again")
-        return self.get_agent(agent_id)  # type: ignore[return-value]
+        after = self.get_agent(agent_id)
+        self._record_change("agent", agent_id, "updated", actor, _differs(current, after, AGENT_FIELDS))
+        return after  # type: ignore[return-value]
 
-    def delete_agent(self, agent_id: str) -> None:
+    def delete_agent(self, agent_id: str, *, actor: str | None = None) -> None:
         check_slug(agent_id, "agent_id")
+        actor = check_change_actor(actor)
         if self._write("DELETE FROM workbench_agents WHERE agent_id = ?", (agent_id,)) != 1:
             raise WorkbenchNotFound("no such agent")
+        self._record_change("agent", agent_id, "deleted", actor, [])
 
     # --- providers ---------------------------------------------------------------------------------------------------
 
@@ -472,11 +538,13 @@ class WorkbenchStore:
         rows = self._rows(f"SELECT {_PROVIDER_COLUMNS} FROM workbench_providers WHERE provider_id = ?", (provider_id,))
         return _provider(rows[0]) if rows else None
 
-    def upsert_provider(self, data: Any, *, mode: str = "upsert") -> dict:
-        """As upsert_agent. A change of kind or base_url is checked against the other's current value; a change of
-        base_url sets the status back to `unknown` until the next probe."""
+    def upsert_provider(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
+        """As upsert_agent. A change of kind or base_url is checked against the other's current value, and the key's
+        endpoint rule (spec 0040) against all three; a change of base_url sets the status back to `unknown` until the
+        next probe."""
         if mode not in ("create", "update", "upsert"):
             raise ValueError("mode is create, update or upsert")
+        actor = check_change_actor(actor)
         if not isinstance(data, dict) or "provider_id" not in data:
             raise WorkbenchInvalid("a provider names provider_id")
         provider_id = check_slug(data["provider_id"], "provider_id")
@@ -490,10 +558,14 @@ class WorkbenchStore:
                 "workbench_providers",
                 {**{k: row[k] for k in PROVIDER_FIELDS}, "status": "not_connected", "created_at": now, "updated_at": now},
             )
-            return self.get_provider(provider_id)  # type: ignore[return-value]
+            made = self.get_provider(provider_id)
+            self._record_change("provider", provider_id, "created", actor,
+                                sorted(k for k in data if k in PROVIDER_FIELDS), _provider_summary(None, made))
+            return made  # type: ignore[return-value]
         changes = check_provider(data, partial=True)
         merged = {**current, **changes}
         merged["base_url"] = check_base_url(merged["kind"], merged["base_url"])
+        check_key_endpoint(merged["kind"], merged["base_url"], merged["secret_ref"])
         moved = merged["base_url"] != current["base_url"] or merged["kind"] != current["kind"]
         settable = [k for k in PROVIDER_FIELDS if k != "provider_id"]
         values = [merged[k] for k in settable] + [now]
@@ -502,13 +574,18 @@ class WorkbenchStore:
             sql += ", status = 'unknown', latency_ms = NULL, last_checked_at = NULL"
         if self._write(sql + " WHERE provider_id = ?", tuple(self._param(v) for v in values) + (provider_id,)) != 1:
             raise WorkbenchNotFound("no such provider")
-        return self.get_provider(provider_id)  # type: ignore[return-value]
+        after = self.get_provider(provider_id)
+        self._record_change("provider", provider_id, "updated", actor, _differs(current, after, PROVIDER_FIELDS),
+                            _provider_summary(current, after))
+        return after  # type: ignore[return-value]
 
-    def delete_provider(self, provider_id: str) -> None:
+    def delete_provider(self, provider_id: str, *, actor: str | None = None) -> None:
         """Its models go with it (ON DELETE CASCADE)."""
         check_slug(provider_id, "provider_id")
+        actor = check_change_actor(actor)
         if self._write("DELETE FROM workbench_providers WHERE provider_id = ?", (provider_id,)) != 1:
             raise WorkbenchNotFound("no such provider")
+        self._record_change("provider", provider_id, "deleted", actor, [], "its models went with it")
 
     def record_provider_probe(self, provider_id: str, status: str, latency_ms: int | None) -> dict:
         check_slug(provider_id, "provider_id")
@@ -534,17 +611,19 @@ class WorkbenchStore:
         rows = self._rows(f"SELECT {_MODEL_COLUMNS} FROM workbench_models WHERE model_id = ?", (model_id,))
         return _model(rows[0]) if rows else None
 
-    def upsert_model(self, data: Any, *, mode: str = "upsert") -> dict:
+    def upsert_model(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
         """A model of a provider that exists (WorkbenchInvalid otherwise). `create` refuses an id that is taken;
         `upsert` replaces the model's fields."""
         if mode not in ("create", "upsert"):
             raise ValueError("mode is create or upsert")
+        actor = check_change_actor(actor)
         row = check_model(data)
         if self.get_provider(row["provider_id"]) is None:
             raise WorkbenchInvalid("provider_id names no provider")
         values = {**{k: v for k, v in row.items() if k != "capabilities"},
                   "capabilities_json": canonical_json(row["capabilities"]), "updated_at": self._now()}
-        if mode == "upsert" and self.get_model(row["model_id"]) is not None:
+        current = self.get_model(row["model_id"]) if mode == "upsert" else None
+        if current is not None:
             settable = [c for c in values if c != "model_id"]
             self._write(
                 f"UPDATE workbench_models SET {', '.join(f'{c} = ?' for c in settable)} WHERE model_id = ?",
@@ -552,23 +631,64 @@ class WorkbenchStore:
             )
         else:
             self._insert("workbench_models", values)
-        return self.get_model(row["model_id"])  # type: ignore[return-value]
+        after = self.get_model(row["model_id"])
+        fields = sorted(k for k in data if k in MODEL_FIELDS) if current is None else _differs(current, after, MODEL_FIELDS)
+        self._record_change("model", row["model_id"], "created" if current is None else "updated", actor, fields,
+                            f"provider {row['provider_id']}")
+        return after  # type: ignore[return-value]
 
-    def set_model_enabled(self, model_id: str, enabled: bool) -> dict:
+    def set_model_enabled(self, model_id: str, enabled: bool, *, actor: str | None = None) -> dict:
         check_model_id(model_id)
         _flag(enabled, "enabled")
+        actor = check_change_actor(actor)
         changed = self._write(
             "UPDATE workbench_models SET enabled = ?, updated_at = ? WHERE model_id = ?",
             (self._param(enabled), self._param(self._now()), model_id),
         )
         if changed != 1:
             raise WorkbenchNotFound("no such model")
+        self._record_change("model", model_id, "updated", actor, ["enabled"], f"enabled {str(enabled).lower()}")
         return self.get_model(model_id)  # type: ignore[return-value]
 
-    def delete_model(self, model_id: str) -> None:
+    def delete_model(self, model_id: str, *, actor: str | None = None) -> None:
         check_model_id(model_id)
+        actor = check_change_actor(actor)
         if self._write("DELETE FROM workbench_models WHERE model_id = ?", (model_id,)) != 1:
             raise WorkbenchNotFound("no such model")
+        self._record_change("model", model_id, "deleted", actor, [])
+
+    # --- the change trail (spec 0040) --------------------------------------------------------------------------------
+
+    def list_changes(self, *, entity_kind: str | None = None, entity_id: str | None = None,
+                     limit: int = CHANGES_DEFAULT) -> dict:
+        """The newest `limit` changes, newest first, of one kind (and one id) when named."""
+        if entity_kind is not None:
+            _choice(entity_kind, "entity_kind", CHANGE_KINDS)
+        if entity_id is not None:
+            _text(entity_id, "entity_id", 1, 256)
+        if type(limit) is not int or not 1 <= limit <= CHANGES_MAX:
+            raise WorkbenchInvalid(f"limit is a whole number from 1 to {CHANGES_MAX}")
+        rows = self._rows(
+            "SELECT seq, entity_kind, entity_id, op, actor, changed_fields, summary, created_at FROM workbench_changes"
+            " WHERE (CAST(? AS TEXT) IS NULL OR entity_kind = CAST(? AS TEXT))"
+            " AND (CAST(? AS TEXT) IS NULL OR entity_id = CAST(? AS TEXT)) ORDER BY seq DESC LIMIT ?",
+            (entity_kind, entity_kind, entity_id, entity_id, limit),
+        )
+        changes = [{
+            "seq": int(r["seq"]), "entity_kind": r["entity_kind"], "entity_id": r["entity_id"], "op": r["op"],
+            "actor": r["actor"], "summary": r["summary"], "created_at": iso_utc(r["created_at"]),
+            "changed_fields": json.loads(r["changed_fields"]) if isinstance(r["changed_fields"], str) else r["changed_fields"],
+        } for r in rows]
+        return {"changes": changes, "count": len(changes), "limit": limit}
+
+    def _record_change(self, kind: str, entity_id: str, op: str, actor: str, fields: list[str],
+                       summary: str = "") -> None:
+        """One row of the change trail. Field names and safe metadata only; a summary that could hold a key is cut."""
+        summary = "" if looks_like_a_key(summary) else summary[:SUMMARY_MAX]
+        self._insert("workbench_changes", {
+            "entity_kind": kind, "entity_id": entity_id, "op": op, "actor": actor,
+            "changed_fields": canonical_json(sorted(set(fields))), "summary": summary, "created_at": self._now(),
+        })
 
     # --- usage -------------------------------------------------------------------------------------------------------
 
@@ -621,6 +741,40 @@ class WorkbenchStore:
     def _usage_groups(self, day: datetime.datetime, now: datetime.datetime) -> list[tuple]:
         """(principal, calls, tokens_in, tokens_out, sum of reported costs, calls that reported one) per principal."""
         raise NotImplementedError
+
+
+def _differs(before: dict | None, after: dict | None, fields: Iterable[str]) -> list[str]:
+    """The fields whose value changed, by name."""
+    if before is None or after is None:
+        return []
+    return sorted(k for k in fields if k in before and k in after and before[k] != after[k])
+
+
+def _host(url: Any) -> str:
+    try:
+        return (urlsplit(str(url)).hostname or "?").lower()
+    except ValueError:
+        return "?"
+
+
+def _provider_summary(before: dict | None, after: dict | None) -> str:
+    """A provider change's safe metadata: its kind, base_url's host and secret_ref (a reference, never a key), each
+    with what it was when it changed; a key_hint only as changed or not."""
+    if after is None:
+        return ""
+    parts = []
+    for key, show in (("kind", str), ("base_url", _host), ("secret_ref", lambda v: "none" if v is None else str(v))):
+        name = "base_url host" if key == "base_url" else key
+        new = show(after.get(key))
+        if before is None:
+            parts.append(f"{name} {new}")
+        elif before.get(key) != after.get(key):
+            parts.append(f"{name} {show(before.get(key))} -> {new}")
+    if before is not None and before.get("key_hint") != after.get("key_hint"):
+        parts.append("key_hint changed")
+    if before is not None and before.get("enabled") != after.get("enabled"):
+        parts.append(f"enabled {str(after.get('enabled')).lower()}")
+    return "; ".join(parts)
 
 
 def _agent_row(agent: dict) -> dict:
@@ -699,7 +853,7 @@ CREATE TABLE IF NOT EXISTS workbench_providers (
   key_hint        TEXT CHECK (key_hint IS NULL OR length(key_hint) BETWEEN 1 AND 16),
   enabled         INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   status          TEXT NOT NULL DEFAULT 'not_connected'
-                  CHECK (status IN ('connected', 'not_connected', 'degraded', 'unknown')),
+                  CHECK (status IN ('connected', 'auth_required', 'not_connected', 'degraded', 'unknown')),
   latency_ms      INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
   last_checked_at TEXT,
   created_at      TEXT NOT NULL,
@@ -717,9 +871,50 @@ CREATE TABLE IF NOT EXISTS workbench_models (
   output_cost_per_mtok TEXT
 );
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON workbench_models (provider_id);
+CREATE TABLE IF NOT EXISTS workbench_changes (
+  seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model')),
+  entity_id      TEXT NOT NULL CHECK (length(entity_id) BETWEEN 1 AND 256),
+  op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted')),
+  actor          TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
+  changed_fields TEXT NOT NULL DEFAULT '[]' CHECK (json_type(changed_fields) = 'array'),
+  summary        TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 1000),
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
+CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
+  BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS workbench_changes_no_delete BEFORE DELETE ON workbench_changes
+  BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
 """
 # Spec 0038's price columns, added to a file made before them (SQLite has no ADD COLUMN IF NOT EXISTS).
 _SQLITE_ADDED = (("workbench_models", "input_cost_per_mtok", "TEXT"), ("workbench_models", "output_cost_per_mtok", "TEXT"))
+
+
+def _allow_auth_required(db: sqlite3.Connection) -> None:
+    """Spec 0040: a file made before `auth_required` has the old status CHECK, which SQLite cannot alter; the table is
+    made again with the new one and its rows copied, as SQLite's own procedure does it (foreign keys off for the swap,
+    so no model is cascaded away, and checked after)."""
+    row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_providers'").fetchone()
+    if row is None or "auth_required" in row["sql"]:
+        return
+    create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_providers (", 1)[1].split(");", 1)[0]
+    db.execute("PRAGMA foreign_keys = OFF")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute(f"CREATE TABLE workbench_providers_0040 ({create})")
+            db.execute("INSERT INTO workbench_providers_0040 SELECT * FROM workbench_providers")
+            db.execute("DROP TABLE workbench_providers")
+            db.execute("ALTER TABLE workbench_providers_0040 RENAME TO workbench_providers")
+            if db.execute("PRAGMA foreign_key_check").fetchall():
+                raise sqlite3.IntegrityError("foreign key check failed")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
+    finally:
+        db.execute("PRAGMA foreign_keys = ON")
 
 
 def _iso(value: datetime.datetime) -> str:
@@ -742,6 +937,7 @@ class SqliteWorkbenchStore(WorkbenchStore):
             for table, column, kind in _SQLITE_ADDED:
                 if column not in {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            _allow_auth_required(self._db)
         except sqlite3.Error as exc:
             raise WorkbenchError(f"the workbench store cannot be opened ({exc.__class__.__name__})") from None
 
@@ -877,10 +1073,16 @@ def probe_provider(
         latency = max(0, min(MAX_INT, int(round((timer() - started) * 1000))))
         if type(code) is not int or not 100 <= code <= 599:
             status, reason, code = "unknown", "probe_error", None
+        elif 200 <= code < 300:
+            status, reason = "connected", None
+        elif code in (401, 403):
+            status, reason = "auth_required", "auth_required"
+        elif 400 <= code < 500:
+            status, reason = "not_connected", "client_error"
         elif code >= 500:
             status, reason = "degraded", "server_error"
-        else:
-            status, reason = "connected", None
+        else:  # 1xx or 3xx: no answer to the question asked
+            status, reason = "unknown", "unexpected_status"
     recorded = store.record_provider_probe(provider_id, status, latency)
     return {
         "provider_id": provider_id, "status": status, "latency_ms": latency, "http_status": code,

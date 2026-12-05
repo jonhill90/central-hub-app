@@ -25,9 +25,11 @@ const formFor = (p: WbProvider | ProviderSlot, mode: ProviderForm['mode']): Prov
 })
 const BLANK: ProviderForm = { mode: 'create', provider_id: '', display_name: '', kind: 'openai_compatible', base_url: 'https://', secret_ref: 'openbao:c1/providers/', key_hint: '' }
 
-/** The status as a pill: connected, not connected, degraded or unknown, each its own look. */
+/** The status as a pill: connected, auth required (spec 0040: it answered 401 or 403 to a probe that sends no key),
+ *  not connected, degraded or unknown, each its own look. */
 function ProviderStatusPill({ status }: { status: WbProvider['status'] | 'unsaved' }) {
-  return <span className={`wb-pill ps-${status}`}><span className="wb-dot" aria-hidden="true" />{status === 'unsaved' ? 'not saved' : STATUS_LABELS[status]}</span>
+  const title = status === 'auth_required' ? 'The provider answered and asks for a key; the probe never sends one, so this is not "connected".' : undefined
+  return <span className={`wb-pill ps-${status}`} title={title}><span className="wb-dot" aria-hidden="true" />{status === 'unsaved' ? 'not saved' : STATUS_LABELS[status]}</span>
 }
 
 export function ConnectClient({ view, initialTab, initialModal }: { view: WorkbenchView; initialTab: ConnectTab; initialModal?: boolean }) {

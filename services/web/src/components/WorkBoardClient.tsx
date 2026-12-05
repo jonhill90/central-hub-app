@@ -4,16 +4,20 @@
 // happened to it, with comments) and a new-task drawer. Read on the server and changed through
 // /api/v1/workbench/tasks/*, which writes as the signed-in person. Only an admin with loop control on may change
 // anything; anyone else reads the same board. With loop control off, a read-only copy of the board from the facts
-// database is shown when there is one, else "Not connected".
+// database is shown when there is one, else "Not connected". Spec 0040: a third view, the Task DAG (WorkDagSvg.tsx), draws
+// the tasks by what each waits on, and the new-task drawer and the inspector take the tasks a task depends on.
 import Link from 'next/link'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ArrowRight, CircleDot, Columns3, Eye, GitBranch, Lock, MessageSquare, Plus, Rows3, Search, Send, UserRound, X } from 'lucide-react'
+import { ArrowRight, CircleDot, Columns3, Eye, GitBranch, Lock, MessageSquare, Network, Plus, Rows3, Search, Send, UserRound, X } from 'lucide-react'
 import {
-  ACCEPTANCE_MAX, BODY_MAX, CLOSED_STATUSES, NO_FILTER, PRIORITIES, STATUS_LABELS, TASK_STATUSES, TITLE_MAX,
-  columns, countsLine, eventLine, filterTasks, looksLikeCredential, progress,
+  ACCEPTANCE_MAX, BODY_MAX, CLOSED_STATUSES, DEPENDS_MAX, NO_FILTER, PRIORITIES, STATUS_LABELS, TASK_STATUSES, TITLE_MAX,
+  columns, countsLine, eventLine, filterTasks, looksLikeCredential, parseDependsOn, progress,
   type BoardAgent, type BoardFilter, type Priority, type StatusCounts, type TaskStatus, type WorkBoardView, type WorkEvent, type WorkTask, type WorkTaskDetail, type WorkTaskList, type WorkTaskWrite,
 } from '@/lib/work-board-catalog'
 import { send, sentence } from './workbench-api'
+import { WorkDagSvg } from './WorkDagSvg'
+
+type View = 'board' | 'table' | 'dag'
 
 const API = '/api/v1/workbench/tasks'
 const taskPath = (id: string, action = '') => `${API}/${encodeURIComponent(id)}${action ? `/${action}` : ''}`
@@ -59,7 +63,7 @@ export function TaskCard({ t, onInspect }: { t: WorkTask; onInspect: (id: string
 }
 
 export function WorkBoardClient({ view, initialView = 'board', initialTask, initialDetail = null }: {
-  view: WorkBoardView; initialView?: 'board' | 'table'; initialTask?: string; initialDetail?: WorkTaskDetail | null
+  view: WorkBoardView; initialView?: View; initialTask?: string; initialDetail?: WorkTaskDetail | null
 }) {
   const live = view.state === 'on' && view.board !== null
   const copy = !live && view.fallback?.board ? view.fallback.board : null
@@ -67,7 +71,7 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
   const [tasks, setTasks] = useState<WorkTask[]>(first?.tasks ?? [])
   const [counts, setCounts] = useState<StatusCounts | null>(first?.counts_by_status ?? null)
   const [total, setTotal] = useState(first?.total ?? 0)
-  const [mode, setMode] = useState<'board' | 'table'>(initialView)
+  const [mode, setMode] = useState<View>(initialView)
   const [filter, setFilter] = useState<BoardFilter>(NO_FILTER)
   const [open, setOpen] = useState<string | null>(initialTask && first?.tasks.some((t) => t.id === initialTask) ? initialTask : null)
   const [detail, setDetail] = useState<WorkTaskDetail | null>(initialDetail && initialDetail.task.id === open ? initialDetail : null)
@@ -120,6 +124,7 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
         <div className="wk-toggle" role="group" aria-label="View">
           <button type="button" className="wb-chip" aria-pressed={mode === 'board'} onClick={() => setMode('board')}><Columns3 size={13} aria-hidden="true" />Kanban Board</button>
           <button type="button" className="wb-chip" aria-pressed={mode === 'table'} onClick={() => setMode('table')}><Rows3 size={13} aria-hidden="true" />Table / Queue</button>
+          <button type="button" className="wb-chip" aria-pressed={mode === 'dag'} onClick={() => setMode('dag')}><Network size={13} aria-hidden="true" />Task DAG</button>
         </div>
         <button type="button" className="btn primary sm" disabled={!view.canWrite} title={view.canWrite ? 'Add a task to the board' : READ_ONLY} onClick={() => setCreating(true)}>
           <Plus size={15} aria-hidden="true" />New Task
@@ -154,7 +159,7 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
             </select>
           </div>
 
-          {mode === 'board' ? (
+          {mode === 'dag' ? <WorkDagSvg tasks={shown} onInspect={inspect} /> : mode === 'board' ? (
             <div className="wk-board">
               {columns(shown).map((c) => (
                 <section key={c.status} className={`wk-col s-${c.status}`} aria-label={c.label}>
@@ -190,10 +195,10 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
       )}
 
       {task && (
-        <Inspector key={`${task.id}:${task.version}`} task={task} detail={detail?.task.id === task.id ? detail : null} live={live} canWrite={view.canWrite}
+        <Inspector key={`${task.id}:${task.version}`} task={task} tasks={tasks} detail={detail?.task.id === task.id ? detail : null} live={live} canWrite={view.canWrite}
           actor={view.actor} agents={agents} notice={notice} onClose={() => { setOpen(null); setDetail(null); setNotice(null) }} act={act} />
       )}
-      {creating && <NewTask agents={agents} onClose={() => setCreating(false)} act={async (body) => { const ok = await act('POST', API, body, 'Task created.'); if (ok) setCreating(false); return ok }} />}
+      {creating && <NewTask agents={agents} tasks={tasks} onClose={() => setCreating(false)} act={async (body) => { const ok = await act('POST', API, body, 'Task created.'); if (ok) setCreating(false); return ok }} />}
     </div>
   )
 }
@@ -204,12 +209,42 @@ function Field({ label, wide, children }: { label: string; wide?: boolean; child
 
 type Act = (method: 'POST' | 'PATCH', path: string, body: object, done: string) => Promise<boolean>
 
-function Inspector({ task, detail, live, canWrite, actor, agents, notice, onClose, act }: {
-  task: WorkTask; detail: WorkTaskDetail | null; live: boolean; canWrite: boolean; actor: string | null; agents: BoardAgent[]
+/** Spec 0040: the tasks a task waits on, typed as ids (comma-separated) or added from a picker of the board's others. */
+function DependsOn({ value, onChange, tasks, self, disabled }: { value: string; onChange: (v: string) => void; tasks: WorkTask[]; self: string | null; disabled?: boolean }) {
+  const ids = parseDependsOn(value)
+  const title = new Map(tasks.map((t) => [t.id, t]))
+  const choices = tasks.filter((t) => t.id !== self && !ids.includes(t.id) && t.status !== 'cancelled')
+  return (
+    <div className="wk-deps">
+      <Field label={`Depends on (task ids, comma-separated, at most ${DEPENDS_MAX})`} wide>
+        <input value={value} disabled={disabled} placeholder="schema-migration, api-routes" onChange={(e) => onChange(e.target.value)} />
+      </Field>
+      <div className="wk-deps-row">
+        <select aria-label="Add a dependency" value="" disabled={disabled || ids.length >= DEPENDS_MAX} onChange={(e) => { if (e.target.value) onChange([...ids, e.target.value].join(', ')) }}>
+          <option value="">Add a dependency…</option>
+          {choices.map((t) => <option key={t.id} value={t.id}>{t.title} ({t.id})</option>)}
+        </select>
+        {ids.map((d) => {
+          const t = title.get(d)
+          return (
+            <span key={d} className={`wk-dep${t ? ` s-${t.status}` : ' unknown'}`} title={t ? `${t.title}: ${STATUS_LABELS[t.status]}` : 'not on this board (loop-engine refuses an id with no task)'}>
+              {t?.status === 'done' ? '✓ ' : ''}{d}
+              {!disabled && <button type="button" aria-label={`Remove ${d}`} onClick={() => onChange(ids.filter((x) => x !== d).join(', '))}><X size={11} aria-hidden="true" /></button>}
+            </span>
+          )
+        })}
+      </div>
+      {ids.length > DEPENDS_MAX && <p className="wb-note error">At most {DEPENDS_MAX} dependencies.</p>}
+    </div>
+  )
+}
+
+function Inspector({ task, tasks, detail, live, canWrite, actor, agents, notice, onClose, act }: {
+  task: WorkTask; tasks: WorkTask[]; detail: WorkTaskDetail | null; live: boolean; canWrite: boolean; actor: string | null; agents: BoardAgent[]
   notice: Notice; onClose: () => void; act: Act
 }) {
   const ro = !canWrite || !live
-  const [draft, setDraft] = useState({ title: task.title, description: task.description, status: task.status, priority: task.priority, repo: task.repo, spec_ref: task.spec_ref, run_id: task.run_id ?? '' })
+  const [draft, setDraft] = useState({ title: task.title, description: task.description, status: task.status, priority: task.priority, repo: task.repo, spec_ref: task.spec_ref, run_id: task.run_id ?? '', depends_on: task.depends_on.join(', ') })
   const [to, setTo] = useState('')
   const [toStatus, setToStatus] = useState<TaskStatus | ''>('review')
   const [note, setNote] = useState('')
@@ -219,7 +254,9 @@ function Inspector({ task, detail, live, canWrite, actor, agents, notice, onClos
   const mine = task.claimed_by !== null && task.claimed_by === actor
   const held = task.claimed_by !== null && !mine
   const v = task.version
-  const changes = Object.fromEntries(Object.entries(draft).filter(([k, val]) => (k === 'run_id' ? (val || null) !== task.run_id : val !== task[k as keyof WorkTask])).map(([k, val]) => [k, k === 'run_id' ? (val || null) : val]))
+  const deps = parseDependsOn(draft.depends_on)
+  const changes = Object.fromEntries(Object.entries(draft).filter(([k, val]) => (k === 'run_id' ? (val || null) !== task.run_id : k === 'depends_on' ? deps.join(',') !== task.depends_on.join(',') : val !== task[k as keyof WorkTask]))
+    .map(([k, val]) => [k, k === 'run_id' ? (val || null) : k === 'depends_on' ? deps : val]))
   const dirty = Object.keys(changes).length > 0
   const credential = [draft.title, draft.description, note, comment, force].some(looksLikeCredential)
 
@@ -265,8 +302,14 @@ function Inspector({ task, detail, live, canWrite, actor, agents, notice, onClos
             <Field label="Spec"><input value={draft.spec_ref} disabled={ro} onChange={(e) => setDraft({ ...draft, spec_ref: e.target.value })} /></Field>
             <Field label="Linked loop run" wide><input value={draft.run_id} disabled={ro} placeholder="run id" onChange={(e) => setDraft({ ...draft, run_id: e.target.value })} /></Field>
           </div>
+          <DependsOn value={draft.depends_on} onChange={(v) => setDraft({ ...draft, depends_on: v })} tasks={tasks} self={task.id} disabled={ro} />
+          {task.depends_on.length > 0 && (
+            <p className={`wk-dag-state ${task.dag_ready ? 'ready' : task.blocked_by.length ? 'blocked' : ''}`}>
+              {task.blocked_by.length && task.status !== 'done' ? `Blocked by ${task.blocked_by.length}: ${task.blocked_by.join(', ')}` : task.dag_ready ? 'Ready: every task it waits on is done.' : 'Every task it waits on is done.'}
+            </p>
+          )}
           {credential && <p className="wb-note error">That text looks like a credential; name where it is kept instead.</p>}
-          <div className="wk-row-end"><button type="button" className="btn primary sm" disabled={ro || !dirty || credential} onClick={() => act('PATCH', taskPath(task.id), { ...changes, expected_version: v }, 'Saved.')}>Save changes</button></div>
+          <div className="wk-row-end"><button type="button" className="btn primary sm" disabled={ro || !dirty || credential || deps.length > DEPENDS_MAX} onClick={() => act('PATCH', taskPath(task.id), { ...changes, expected_version: v }, 'Saved.')}>Save changes</button></div>
 
           <h3>Acceptance <small className="muted">{progress(task) ?? 'none yet'}</small></h3>
           {task.acceptance.length ? (
@@ -333,17 +376,19 @@ export function Timeline({ events }: { events: WorkEvent[] }) {
   )
 }
 
-function NewTask({ agents, onClose, act }: { agents: BoardAgent[]; onClose: () => void; act: (body: object) => Promise<boolean> }) {
-  const [d, setD] = useState({ title: '', description: '', priority: 'p1' as Priority, status: 'ready' as TaskStatus, assignee: '', repo: '', spec_ref: '', labels: '', acceptance: '' })
+function NewTask({ agents, tasks, onClose, act }: { agents: BoardAgent[]; tasks: WorkTask[]; onClose: () => void; act: (body: object) => Promise<boolean> }) {
+  const [d, setD] = useState({ title: '', description: '', priority: 'p1' as Priority, status: 'ready' as TaskStatus, assignee: '', repo: '', spec_ref: '', labels: '', acceptance: '', depends_on: '' })
+  const deps = parseDependsOn(d.depends_on)
   const criteria = d.acceptance.split('\n').map((s) => s.trim()).filter(Boolean)
   const labels = d.labels.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
   const credential = [d.title, d.description, d.acceptance].some(looksLikeCredential)
-  const ok = d.title.trim().length > 0 && criteria.length <= ACCEPTANCE_MAX && !credential
+  const ok = d.title.trim().length > 0 && criteria.length <= ACCEPTANCE_MAX && deps.length <= DEPENDS_MAX && !credential
   const body = {
     title: d.title.trim(), description: d.description, priority: d.priority, status: d.status,
     ...(d.assignee ? { assignee_agent_id: d.assignee } : {}), ...(d.repo.trim() ? { repo: d.repo.trim() } : {}),
     ...(d.spec_ref.trim() ? { spec_ref: d.spec_ref.trim() } : {}), ...(labels.length ? { labels } : {}),
     ...(criteria.length ? { acceptance: criteria.map((text) => ({ text, done: false })) } : {}),
+    ...(deps.length ? { depends_on: deps } : {}),
   }
   return (
     <>
@@ -366,6 +411,7 @@ function NewTask({ agents, onClose, act }: { agents: BoardAgent[]; onClose: () =
             <Field label="Labels (comma-separated)"><input value={d.labels} onChange={(e) => setD({ ...d, labels: e.target.value })} placeholder="ui, backend" /></Field>
             <Field label={`Acceptance criteria, one a line (at most ${ACCEPTANCE_MAX})`} wide><textarea value={d.acceptance} rows={4} onChange={(e) => setD({ ...d, acceptance: e.target.value })} /></Field>
           </div>
+          <DependsOn value={d.depends_on} onChange={(v) => setD({ ...d, depends_on: v })} tasks={tasks} self={null} />
           {credential && <p className="wb-note error">That text looks like a credential; name where it is kept instead.</p>}
           <footer className="wb-sf">
             <span className="wb-hint">Written as you; every change is kept in its history.</span>

@@ -20,12 +20,16 @@ def test_starter_graphs_are_valid(path):
     assert validate_file(path) == []
 
 
-def test_there_are_six_starter_graphs():
+def test_there_are_nine_starter_graphs():
+    # Spec 0040 adds research-synthesize, plan-decompose and infra-change.
     assert [p.stem for p in GRAPHS] == [
         "bugfix-reproduce-loop",
         "deep-research-verify-loop",
         "high-risk-security-audit-loop",
+        "infra-change-loop",
+        "plan-decompose-loop",
         "pr-review-loop",
+        "research-synthesize-loop",
         "scheduled-eval-loop",
         "supervised-lane-loop",
     ]

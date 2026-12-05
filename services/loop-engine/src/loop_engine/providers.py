@@ -61,6 +61,7 @@ class NodeRequest:
     reviewed_diff_sha256: str | None = None
     feedback: tuple = ()
     steer: tuple[str, ...] = ()
+    agent: str | None = None  # spec 0040: the workbench agent a live run's worker or judge runs as
 
 
 @dataclass(frozen=True)

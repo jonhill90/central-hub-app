@@ -27,6 +27,9 @@ export const ACCEPTANCE_MAX = 30
 export const LIST_DEFAULT = 200
 export const LIST_MAX = 500
 export const EVENTS_MAX = 200
+/** Spec 0040: the most tasks one task may wait on, and the statuses a task is ready in once nothing blocks it. */
+export const DEPENDS_MAX = 20
+export const READY_STATUSES = ['backlog', 'ready'] as const
 /** A credential's look, as loop-engine's work_store.py has it: a key's prefix at the start or after a separator,
  *  `Bearer ` and a token, or a private key block. A long hex run is allowed: a task often quotes a commit SHA. */
 export const CREDENTIAL_RE = /(?:^|[\s:/="'(])(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer\s+[A-Za-z0-9._~+/=-]{8,})|-----BEGIN [A-Z ]*PRIVATE KEY-----/i
@@ -37,6 +40,8 @@ export interface WorkTask {
   assignee_agent_id: string | null; created_by: string; claimed_by: string | null; claimed_at: string | null
   parent_task_id: string | null; run_id: string | null; repo: string; spec_ref: string
   labels: string[]; acceptance: Criterion[]; version: number; created_at: string; updated_at: string
+  /** Spec 0040: the tasks it waits on, those of them not done yet, and whether it is ready now (derived, never stored). */
+  depends_on: string[]; blocked_by: string[]; dag_ready: boolean
 }
 export interface WorkEvent {
   seq: number; task_id: string; kind: EventKind; actor: string; from_agent: string | null; to_agent: string | null
@@ -96,8 +101,19 @@ export function taskOut(r: unknown): WorkTask | null {
     && r.acceptance.every((c) => isObj(c) && str(c.text, CRITERION_MAX) && typeof c.done === 'boolean')
     && Number.isInteger(r.version) && (r.version as number) >= 1 && time(r.created_at) && time(r.updated_at)
   if (!ok) return null
+  // Spec 0040's fields, when loop-engine sends them (a read-only copy from facts-db has none: no dependency, then).
+  const ids = (v: unknown): v is string[] => Array.isArray(v) && v.length <= DEPENDS_MAX && v.every((x) => match(x, TASK_ID_RE))
+  if (r.depends_on !== undefined && !ids(r.depends_on)) return null
+  if (r.blocked_by !== undefined && !ids(r.blocked_by)) return null
+  if (r.dag_ready !== undefined && typeof r.dag_ready !== 'boolean') return null
   const out = Object.fromEntries(TASK_KEYS.map((k) => [k, r[k]])) as unknown as WorkTask
-  return { ...out, labels: [...out.labels], acceptance: out.acceptance.map((c) => ({ text: c.text, done: c.done })) }
+  const depends = ids(r.depends_on) ? [...r.depends_on] : []
+  const blocked = ids(r.blocked_by) ? [...r.blocked_by] : depends
+  return {
+    ...out, labels: [...out.labels], acceptance: out.acceptance.map((c) => ({ text: c.text, done: c.done })),
+    depends_on: depends, blocked_by: blocked,
+    dag_ready: typeof r.dag_ready === 'boolean' ? r.dag_ready : (READY_STATUSES as readonly string[]).includes(out.status) && blocked.length === 0,
+  }
 }
 
 /** An event as loop-engine appended it; its meta is kept only as an object of plain values. */
@@ -182,6 +198,95 @@ export function eventLine(e: WorkEvent): string {
     case 'comment': return `${e.actor} commented`
     default: return `${e.actor} changed ${Array.isArray(e.meta.fields) ? (e.meta.fields as unknown[]).join(', ') : 'the task'}`
   }
+}
+
+// --- the task organization graph (spec 0040) ------------------------------------------------------------------------------
+
+export interface DagNode { task: WorkTask; layer: number; row: number; x: number; y: number }
+export interface DagEdge { from: string; to: string; satisfied: boolean; path: string }
+export interface DagLayout { width: number; height: number; nodes: DagNode[]; edges: DagEdge[]; layers: number; outside: Record<string, number> }
+
+/** A layered drawing of the tasks shown: each task one layer past the deepest task it waits on (a dependency that is not
+ *  shown is counted in `outside`, never drawn), parallel tracks side by side in a layer, p0 first. Left to right, or
+ *  top to bottom when `vertical`. An edge runs from the task waited on to the one waiting; `satisfied` once it is done. */
+export function dagLayout(tasks: WorkTask[], o: { vertical?: boolean; w?: number; h?: number; gapMain?: number; gapCross?: number; pad?: number } = {}): DagLayout {
+  const { vertical = false, w = 232, h = 86, gapMain = vertical ? 44 : 84, gapCross = vertical ? 16 : 18, pad = 18 } = o
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const layer = new Map<string, number>()
+  const outside: Record<string, number> = {}
+  const depth = (id: string, seen: Set<string>): number => {
+    if (layer.has(id)) return layer.get(id)!
+    if (seen.has(id)) return 0  // never a cycle (loop-engine refuses one); a guard all the same
+    seen.add(id)
+    const inside = byId.get(id)!.depends_on.filter((d) => byId.has(d) && d !== id)
+    const value = inside.length ? 1 + Math.max(...inside.map((d) => depth(d, seen))) : 0
+    layer.set(id, value)
+    return value
+  }
+  for (const t of tasks) {
+    depth(t.id, new Set())
+    const missing = t.depends_on.filter((d) => !byId.has(d)).length
+    if (missing) outside[t.id] = missing
+  }
+  const layers = Math.max(0, ...layer.values()) + (tasks.length ? 1 : 0)
+  const rank = (t: WorkTask) => PRIORITIES.indexOf(t.priority)
+  const nodes: DagNode[] = []
+  let cross = 0
+  for (let l = 0; l < layers; l++) {
+    const here = tasks.filter((t) => layer.get(t.id) === l).sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title))
+    here.forEach((t, row) => {
+      const main = pad + l * ((vertical ? h : w) + gapMain)
+      const along = pad + row * ((vertical ? w : h) + gapCross)
+      nodes.push({ task: t, layer: l, row, x: vertical ? along : main, y: vertical ? main : along })
+    })
+    cross = Math.max(cross, here.length)
+  }
+  const at = new Map(nodes.map((n) => [n.task.id, n]))
+  // Work in (main, cross) coordinates: main runs along the layers, cross across them; a point is drawn at (main, cross)
+  // left to right, or (cross, main) top to bottom.
+  const nodeMain = vertical ? h : w
+  const nodeCross = vertical ? w : h
+  const layerStart = (l: number) => pad + l * (nodeMain + gapMain)
+  const crossOf = (n: DagNode) => (vertical ? n.x : n.y)
+  const pt = (m: number, c: number) => (vertical ? `${c},${m}` : `${m},${c}`)
+  let crossMax = pad * 2 + cross * nodeCross + Math.max(0, cross - 1) * gapCross
+  const edges: DagEdge[] = []
+  for (const n of nodes) {
+    for (const d of n.task.depends_on) {
+      const from = at.get(d)
+      if (!from) continue
+      const m1 = layerStart(from.layer) + nodeMain
+      const c1 = crossOf(from) + nodeCross / 2
+      const m2 = layerStart(n.layer) - 2
+      const c2 = crossOf(n) + nodeCross / 2
+      let path: string
+      if (n.layer - from.layer <= 1) {
+        const mid = (m1 + m2) / 2
+        path = `M${pt(m1, c1)} C${pt(mid, c1)} ${pt(mid, c2)} ${pt(m2, c2)}`
+      } else {
+        // An edge that skips a layer runs through a lane no card of the layers between holds, nearest both its ends.
+        const busy = nodes.filter((x) => x.layer > from.layer && x.layer < n.layer).map((x) => [crossOf(x) - gapCross / 2, crossOf(x) + nodeCross + gapCross / 2])
+        const free = (c: number) => busy.every(([a, b]) => c <= a || c >= b)
+        const lane = [c2, c1, ...busy.flatMap(([a, b]) => [a, b])].filter(free)
+          .sort((a, b) => Math.abs(a - c1) + Math.abs(a - c2) - Math.abs(b - c1) - Math.abs(b - c2) || Math.abs(a - c2) - Math.abs(b - c2))[0] ?? c2
+        crossMax = Math.max(crossMax, lane + pad)
+        const in1 = layerStart(from.layer + 1)
+        const out1 = layerStart(n.layer - 1) + nodeMain
+        const g1 = (m1 + in1) / 2
+        const g2 = (out1 + m2) / 2
+        path = `M${pt(m1, c1)} C${pt(g1, c1)} ${pt(g1, lane)} ${pt(in1, lane)} L${pt(out1, lane)} C${pt(g2, lane)} ${pt(g2, c2)} ${pt(m2, c2)}`
+      }
+      edges.push({ from: d, to: n.task.id, satisfied: from.task.status === 'done', path })
+    }
+  }
+  const mainSize = pad * 2 + layers * nodeMain + Math.max(0, layers - 1) * gapMain
+  const crossSize = crossMax
+  return { width: vertical ? crossSize : mainSize, height: vertical ? mainSize : crossSize, nodes, edges, layers, outside }
+}
+
+/** The ids typed in a "depends on" field: split on commas and spaces, trimmed, lower-cased, each once. */
+export function parseDependsOn(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean))]
 }
 
 /** Whether a piece of text would be refused for looking like a credential. */

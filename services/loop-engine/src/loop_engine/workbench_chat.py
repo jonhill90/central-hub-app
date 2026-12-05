@@ -6,17 +6,20 @@ Standard library only.
  1. checks the request: 1 to 40 messages of role user or assistant, each 1 to 32,000 characters (200,000 in all),
     the last from the user; else 400;
  2. reads the agent (404) and picks the model: the one asked for, or the agent's primary (400 no_model_configured);
- 3. builds the agent's `PolicySpec` (principal `agent:<id>`, its primary and fallback models, its ceilings) and asks
-    `PolicyGate.admit_model` BEFORE anything else is read or called: a ceiling reached is 429, an unreadable ledger
-    503 (budget_probe_error, fail-closed), any other refusal 403;
- 4. reads the model and its provider from the workbench, each enabled (else 422 model_not_available or
-    provider_disabled), and the provider's key through `secret_resolver` (503 with the secret's code, naming the
-    provider and its secret_ref, never the key);
+ 3. builds the agent's `PolicySpec` (principal `agent:<id>`, its primary and fallback models, its ceilings), reads
+    the model's prices only, and asks `PolicyGate.admit_model` BEFORE the provider or its key is read or called, with
+    the prompt's estimated tokens, reserving an in-flight slot (spec 0040) that is let go once the turn ends: a
+    ceiling reached is 429, an unreadable ledger 503 (budget_probe_error, fail-closed), an unpriced model for an
+    agent with a dollar cap 403 (cost_unpriced), any other refusal 403;
+ 4. checks the model and its provider, each enabled (else 422 model_not_available or provider_disabled), and reads
+    the provider's key through `secret_resolver` (503 with the secret's code, naming the provider and its secret_ref,
+    never the key);
  5. sends the agent's system prompt (its role, SOUL.md, rules, skills, tools and box, cut at 16 KiB and said so) and
     the messages to the provider's chat endpoint, the key in a header only;
  6. prices the call only when the model has both prices (else cost None, never 0), records it in the ledger
     (`usage_recorded` False and one more `usage_write_gaps` when the write is lost) and answers the reply with its
-    receipt: provider, model, tokens, cost, latency.
+    receipt: provider, model, tokens, cost, latency. A count the provider did not report is recorded as a quarter of
+    the text's characters (at least 1), never 0, and `tokens_estimated` says so (spec 0040).
 
 A provider is reached through `transport`, a parameter, so tests never leave loopback. The default sends a public
 provider through `safe_fetch.safe_request` (every address the name resolves to must be public, the first is pinned,
@@ -47,6 +50,7 @@ from .policy_gate import (
     PolicySpec,
     UsageLedger,
     UsageSummary,
+    estimate_tokens,
     truncate_disclosed,
     utc_now,
 )
@@ -81,7 +85,7 @@ CHAT_PATHS = {"openai": "/chat/completions", "openai_compatible": "/chat/complet
 # The gate's refusals and what each answers (spec 0038): a ceiling reached is 429, a blind ledger 503, the rest 403.
 GATE_STATUS = {
     "rpm_exceeded": 429, "daily_tokens_exceeded": 429, "daily_cost_exceeded": 429, "budget_probe_error": 503,
-    "model_not_allowed": 403, "rpm_denied": 403, "tokens_denied": 403, "policy_invalid": 403,
+    "model_not_allowed": 403, "rpm_denied": 403, "tokens_denied": 403, "policy_invalid": 403, "cost_unpriced": 403,
 }
 GATE_DETAIL = {
     "rpm_exceeded": "the agent is at its requests-a-minute ceiling; try again in a minute",
@@ -92,6 +96,7 @@ GATE_DETAIL = {
     "rpm_denied": "the agent's requests-a-minute ceiling is 0",
     "tokens_denied": "the agent's daily token ceiling is 0",
     "policy_invalid": "the agent's policy is not well formed",
+    "cost_unpriced": "the model has no price and the agent has a daily US dollar cap; price the model first",
 }
 
 
@@ -396,13 +401,28 @@ def run_workbench_chat(
         policy = agent_policy(agent)
     except (PolicyError, KeyError, InvalidOperation, TypeError):
         raise ChatRefused(403, "policy_invalid", GATE_DETAIL["policy_invalid"], **named) from None
-    decision = gate.admit_model(policy, model_id)
+    model = store.get_model(model_id)
+    priced = model is None or (model.get("input_cost_per_mtok") is not None
+                                and model.get("output_cost_per_mtok") is not None)
+    system, truncated = system_prompt(agent)
+    prompt_tokens = estimate_tokens(system, *(m["content"] for m in messages))
+    decision = gate.admit_model(policy, model_id, prompt_tokens, priced=priced, reserve=True)
     if not decision.allowed:
         raise ChatRefused(GATE_STATUS.get(decision.reason, 403), decision.reason,
                           GATE_DETAIL.get(decision.reason, "the policy gate refused the call"), **named,
                           policy=_snapshot(decision.snapshot))
+    try:
+        return _turn(agent, agent_id, model, model_id, named, policy, system, truncated, messages, prompt_tokens,
+                     store, gate, transport, environ, secrets_dir, timer)
+    finally:
+        gate.release(decision.reservation)
 
-    model = store.get_model(model_id)
+
+def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | None, model_id: str, named: dict,
+          policy: PolicySpec, system: str, truncated: bool, messages: list[dict], prompt_tokens: int,
+          store: WorkbenchStore, gate: PolicyGate, transport: Transport, environ: Mapping[str, str] | None,
+          secrets_dir: str | None, timer: Callable[[], float]) -> dict:
+    """Steps 4 to 6, once the gate has admitted the call and holds its slot."""
     if model is None or not model["enabled"]:
         raise ChatRefused(422, "model_not_available", "the model is not in the workbench or is switched off", **named)
     provider = store.get_provider(model["provider_id"])
@@ -416,7 +436,6 @@ def run_workbench_chat(
     except SecretResolutionError as exc:
         raise ChatRefused(503, exc.code, exc.detail, **named, **where, secret_ref=provider["secret_ref"]) from None
 
-    system, truncated = system_prompt(agent)
     try:
         call = provider_call(provider, key, model_id, system, messages)
     except WorkbenchInvalid:
@@ -443,13 +462,16 @@ def run_workbench_chat(
                           **named, **where) from None
 
     cost = price(model, reply.tokens_in, reply.tokens_out)
-    recorded = gate.record_usage(policy.principal, model_id, reply.tokens_in or 0, reply.tokens_out or 0, cost)
+    tokens_in = reply.tokens_in if reply.tokens_in is not None else prompt_tokens
+    tokens_out = reply.tokens_out if reply.tokens_out is not None else estimate_tokens(reply.text)
+    recorded = gate.record_usage(policy.principal, model_id, tokens_in, tokens_out, cost)
     text = reply.text.replace(key, "[redacted]") if key else reply.text
     return {
         "agent_id": agent_id, "agent_name": agent["display_name"], "provider_id": provider["provider_id"],
         "provider_name": provider["display_name"], "provider_kind": provider["kind"], "model_id": model_id,
         "reply": text[:REPLY_MAX], "reply_truncated": len(text) > REPLY_MAX, "finish_reason": reply.finish_reason,
-        "tokens_in": reply.tokens_in, "tokens_out": reply.tokens_out,
+        "tokens_in": tokens_in, "tokens_out": tokens_out,
+        "tokens_estimated": reply.tokens_in is None or reply.tokens_out is None,
         "cost_usd": None if cost is None else str(cost), "latency_ms": latency, "usage_recorded": recorded,
         "truncated": truncated,
     }

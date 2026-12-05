@@ -33,6 +33,8 @@ export const CHAT_CODES: Record<string, { status: number; reason: WbReason }> = 
   rpm_denied: { status: 403, reason: 'policy_denied' },
   tokens_denied: { status: 403, reason: 'policy_denied' },
   policy_invalid: { status: 403, reason: 'policy_denied' },
+  // Spec 0040: an agent with a dollar cap is refused a model that has no price.
+  cost_unpriced: { status: 403, reason: 'policy_denied' },
   rpm_exceeded: { status: 429, reason: 'budget_exceeded' },
   daily_tokens_exceeded: { status: 429, reason: 'budget_exceeded' },
   daily_cost_exceeded: { status: 429, reason: 'budget_exceeded' },
@@ -91,6 +93,8 @@ export function chatOut(r: unknown): Json | null {
     && typeof r.truncated === 'boolean' && (r.reply_truncated === undefined || typeof r.reply_truncated === 'boolean')
   if (!ok) return null
   const keys = ['agent_id', 'agent_name', 'provider_id', 'provider_name', 'provider_kind', 'model_id', 'reply', 'finish_reason', 'tokens_in', 'tokens_out', 'cost_usd', 'latency_ms', 'usage_recorded', 'truncated']
+  // Spec 0040: whether a count is loop-engine's estimate (the provider reported none); kept when it is sent.
+  if (typeof r.tokens_estimated === 'boolean') keys.push('tokens_estimated')
   return { ...Object.fromEntries(keys.map((k) => [k, r[k]])), reply_truncated: r.reply_truncated === true }
 }
 

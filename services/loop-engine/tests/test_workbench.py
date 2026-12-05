@@ -231,7 +231,7 @@ def test_an_agent_is_made_read_changed_with_its_version_and_deleted(wb):
         store.delete_agent("builder")
 
 
-def test_a_provider_keeps_a_reference_never_a_key_and_its_models_go_with_it(wb):
+def test_a_provider_keeps_a_reference_never_a_key_and_its_models_go_with_it(wb, monkeypatch):
     store, _ = wb
     made = store.upsert_provider({"provider_id": "ollama", "display_name": "Ollama", "kind": "ollama",
                                   "base_url": "http://127.0.0.1:11434/"}, mode="create")
@@ -246,6 +246,10 @@ def test_a_provider_keeps_a_reference_never_a_key_and_its_models_go_with_it(wb):
         "connected", 120, NOW.isoformat(timespec="microseconds"))
     kept = store.upsert_provider({"provider_id": "anthropic", "display_name": "Claude"}, mode="update")
     assert (kept["status"], kept["latency_ms"], kept["has_secret_ref"]) == ("connected", 120, True)
+    # Spec 0040: an anthropic key goes to api.anthropic.com only, unless the deployment names another host.
+    with pytest.raises(WorkbenchInvalid, match="https://api.anthropic.com"):
+        store.upsert_provider({"provider_id": "anthropic", "base_url": "https://api.anthropic.example"}, mode="update")
+    monkeypatch.setenv("LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS", "gateway.example, api.anthropic.example")
     moved = store.upsert_provider({"provider_id": "anthropic", "base_url": "https://api.anthropic.example"},
                                   mode="update")
     assert (moved["status"], moved["latency_ms"], moved["last_checked_at"]) == ("unknown", None, None)
@@ -397,8 +401,15 @@ def test_the_workbench_tables_change_in_place_and_the_ledgers_stay_append_only(p
     pg(pg_db, "DELETE FROM loop.workbench_agents")
     assert pg(pg_db, "SELECT count(*) FROM loop.workbench_agents") == [(0,)]
     triggers = pg(pg_db, "SELECT tgname FROM pg_trigger WHERE NOT tgisinternal"
-                         " AND tgrelid::regclass::text LIKE 'loop.workbench%%'")
+                         " AND tgrelid::regclass::text LIKE 'loop.workbench%%'"
+                         " AND tgrelid::regclass::text <> 'loop.workbench_changes'")
     assert triggers == []
+    # Spec 0040: the change trail beside them is append-only.
+    pg(pg_db, "INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('agent', 'a', 'deleted', 'api')")
+    for sql in ("UPDATE loop.workbench_changes SET actor = 'x'", "DELETE FROM loop.workbench_changes",
+                "TRUNCATE loop.workbench_changes"):
+        with pytest.raises(psycopg.Error, match="append-only"):
+            pg(pg_db, sql)
     pg(pg_db, "INSERT INTO loop.usage_ledger (principal, model, tokens_in, tokens_out) VALUES ('b', 'm', 1, 1)")
     with pytest.raises(psycopg.Error, match="append-only"):
         pg(pg_db, "DELETE FROM loop.usage_ledger")
@@ -526,8 +537,8 @@ def _ollama(store, port):
 
 
 @pytest.mark.parametrize("status, expected, reason", [
-    (200, "connected", None), (401, "connected", None), (503, "degraded", "server_error"),
-    (302, "not_connected", "redirect_refused"),
+    (200, "connected", None), (401, "auth_required", "auth_required"), (403, "auth_required", "auth_required"),
+    (404, "not_connected", "client_error"), (503, "degraded", "server_error"), (302, "not_connected", "redirect_refused"),
 ])
 def test_a_local_ollama_probe_asks_its_model_list_follows_no_redirect_and_records_what_it_found(
     local_target, status, expected, reason
@@ -538,8 +549,9 @@ def test_a_local_ollama_probe_asks_its_model_list_follows_no_redirect_and_record
         ticks = iter([10.0, 10.042])
         result = probe_provider(store, "ollama", timer=lambda: next(ticks))
         assert (result["status"], result["reason"]) == (expected, reason)
-        assert result["latency_ms"] == (None if expected == "not_connected" else 42)
-        assert result["http_status"] == (None if expected == "not_connected" else status)
+        answered = reason not in ("redirect_refused",)
+        assert result["latency_ms"] == (42 if answered else None)
+        assert result["http_status"] == (status if answered else None)
         assert _Target.seen == [("/api/tags", None)]  # its model list, with no credential
         assert store.get_provider("ollama")["status"] == expected
         assert "127.0.0.1" not in json.dumps(result)

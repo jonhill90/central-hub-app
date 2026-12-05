@@ -6,6 +6,8 @@ A provider row names where its key is kept, never the key (spec 0035). `resolve_
     env:<VARIABLE>     the process's environment, and only a variable on the allowlist: an exact provider key name
                        (ALLOWED_ENV_EXACT) or one starting LOOP_ENGINE_PROVIDER_ or HUB_PROVIDER_. Nothing else, so a
                        row cannot name LOOP_ENGINE_API_TOKEN, a DSN or PGPASSWORD and have it sent to a provider.
+                       Spec 0040: not even with those prefixes may it name LOOP_ENGINE_PROVIDER_SECRETS_DIR or any
+                       variable ending _DIR, _PATH, _FILE, _URL or _DSN: a location or a connection, never a key.
     openbao:<path>     a file under the directory LOOP_ENGINE_PROVIDER_SECRETS_DIR names: the platform's OpenBao agent
                        or a Kubernetes Secret volume renders each key there. `<path>`'s segments are directories under
                        it; or, since a Secret's keys cannot hold '/', the one file named by the path with each '/' as
@@ -19,7 +21,10 @@ reference. A key, from a file or a variable, is one line of at most 4,096 bytes 
 character inside once trimmed.
 
 A provider needs no key when it is `ollama`, or `openai_compatible` on loopback or a cluster Service; any other with
-no secret_ref is refused before a call. Every refusal is `SecretResolutionError(code, detail)`, and no detail names a
+no secret_ref is refused before a call. Spec 0040, again here as in workbench.py: before a key is read, its provider's
+base_url must be the endpoint the key is for (`workbench.check_key_endpoint`: api.anthropic.com for anthropic,
+api.openai.com for openai, unless LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS names the host; https for a cluster Service), so a
+row changed around the store's checks still cannot send a key elsewhere; it is secret_ref_disallowed. Every refusal is `SecretResolutionError(code, detail)`, and no detail names a
 path, a variable's value or the key: the codes are secret_not_mounted, secret_ref_missing, secret_ref_disallowed and
 secret_invalid. `describe_provider_secret_status` says only which of ready, not_required, not_mounted, missing_ref and
 disallowed a provider is in, for the pages.
@@ -32,11 +37,13 @@ import stat
 from typing import Mapping
 from urllib.parse import urlsplit
 
-from .workbench import WorkbenchInvalid, check_secret_ref, is_local_host
+from .workbench import WorkbenchInvalid, check_key_endpoint, check_secret_ref, is_local_host
 
 ALLOWED_ENV_PREFIXES = ("LOOP_ENGINE_PROVIDER_", "HUB_PROVIDER_")
 ALLOWED_ENV_EXACT = frozenset({"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "OMNIROUTE_API_KEY"})
 SECRETS_DIR_ENV = "LOOP_ENGINE_PROVIDER_SECRETS_DIR"
+# Spec 0040: a variable named for a place or a connection is never a key, whatever its prefix.
+DENIED_ENV_SUFFIXES = ("_DIR", "_PATH", "_FILE", "_URL", "_DSN")
 MAX_KEY_BYTES = 4096
 MAX_LINKS = 8  # links followed in one walk: a Secret volume needs two
 SECRET_CODES = ("secret_not_mounted", "secret_ref_missing", "secret_ref_disallowed", "secret_invalid")
@@ -70,6 +77,8 @@ def keyless(provider_kind: str, base_url: str) -> bool:
 
 
 def env_allowed(variable: str) -> bool:
+    if variable == SECRETS_DIR_ENV or variable.endswith(DENIED_ENV_SUFFIXES):
+        return False
     return variable in ALLOWED_ENV_EXACT or variable.startswith(ALLOWED_ENV_PREFIXES)
 
 
@@ -90,6 +99,12 @@ def resolve_provider_secret(
         check_secret_ref(secret_ref)
     except WorkbenchInvalid:
         raise SecretResolutionError("secret_ref_disallowed", "secret_ref is not a reference the workbench takes") from None
+    try:
+        check_key_endpoint(provider_kind, base_url, secret_ref, environ=environ)
+    except WorkbenchInvalid:
+        raise SecretResolutionError(
+            "secret_ref_disallowed", "the provider's base_url is not the endpoint its key is for"
+        ) from None
     if secret_ref.startswith("env:"):
         variable = secret_ref[4:]
         if not env_allowed(variable):

@@ -573,9 +573,9 @@ def test_under_a_dollar_cap_the_wrapper_must_price_both_ends_and_reserves_its_es
     # through; with both, each in-flight call holds its estimated dollars, so two at once cannot pass the cap together.
     with SqliteUsageLedger() as store:
         gate, inner = PolicyGate(store, clock=lambda: NOON), Inner()
-        for wrapper in (GatedProvider(inner, gate, open_policy()),
-                        GatedProvider(inner, gate, open_policy(), cost_of=lambda r: Decimal("0.01")),
-                        GatedProvider(inner, gate, open_policy(), cost_of=lambda r: Decimal("0.01"),
+        for wrapper in (GatedProvider(inner, gate, open_policy(rpm_limit=100)),
+                        GatedProvider(inner, gate, open_policy(rpm_limit=100), cost_of=lambda r: Decimal("0.01")),
+                        GatedProvider(inner, gate, open_policy(rpm_limit=100), cost_of=lambda r: Decimal("0.01"),
                                       estimate_cost=lambda req, tokens: None)):
             with pytest.raises(PolicyDeniedError, match="cost_unpriced"):
                 wrapper.execute(request())
@@ -587,13 +587,19 @@ def test_under_a_dollar_cap_the_wrapper_must_price_both_ends_and_reserves_its_es
                 held.append(gate.in_flight_cost("builder"))
                 return super().execute(req)
 
-        priced = GatedProvider(Holds(), gate, open_policy(), cost_of=lambda r: Decimal("0.01"),
+        priced = GatedProvider(Holds(), gate, open_policy(rpm_limit=100), cost_of=lambda r: Decimal("0.01"),
                                estimate_cost=lambda req, tokens: Decimal("0.25"))
         priced.execute(request())
         assert held == [Decimal("0.25")] and gate.in_flight_cost("builder") == Decimal(0)
-        first = gate.admit_model(open_policy(), "m1", reserve=True, estimated_cost=Decimal("0.8"))
+        # A cost_of that reports nothing under the cap is recorded at the reservation, never left out of the ledger.
+        silent = GatedProvider(inner, gate, open_policy(rpm_limit=100), cost_of=lambda r: None,
+                               estimate_cost=lambda req, tokens: Decimal("0.05"))
+        silent.execute(request())
+        costs = [r[0] for r in store._db.execute("SELECT cost_usd FROM usage_ledger ORDER BY usage_id")]
+        assert costs == ["0.010000", "0.050000"]
+        first = gate.admit_model(open_policy(rpm_limit=100), "m1", reserve=True, estimated_cost=Decimal("0.8"))
         with pytest.raises(PolicyDeniedError, match="daily_cost_exceeded"):
-            priced.execute(request())  # 0.01 spent + 0.8 held + 0.25 asked > 1.00
+            priced.execute(request())  # 0.06 spent + 0.8 held + 0.25 asked > 1.00
         gate.release(first.reservation)
 
 

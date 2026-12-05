@@ -534,8 +534,8 @@ class GatedProvider:
 
     Spec 0040: under a dollar cap the wrapper must be able to price both ends: `cost_of` for what a call spent and
     `estimate_cost(request, estimated_tokens)` for what an admitted call holds while in flight (its reservation).
-    Without either, or when the estimate is None, the call is `cost_unpriced` (fail closed). `priced`, when given,
-    overrides the first half of that rule."""
+    Without either, or when the estimate is None, the call is `cost_unpriced` (fail closed); and a call whose `cost_of`
+    reports nothing under a cap is recorded at its reserved estimate, so no admitted call's spend is missing."""
 
     def __init__(
         self,
@@ -544,7 +544,6 @@ class GatedProvider:
         policy: PolicySpec,
         run_id: str | None = None,
         cost_of: Callable[[NodeResult], Decimal | None] | None = None,
-        priced: bool | None = None,
         estimate_cost: Callable[[NodeRequest, int], Decimal | None] | None = None,
     ) -> None:
         if not isinstance(policy, PolicySpec):
@@ -554,7 +553,6 @@ class GatedProvider:
         self._policy = policy
         self._run_id = run_id
         self._cost_of = cost_of
-        self._priced = cost_of is not None if priced is None else priced
         self._estimate_cost = estimate_cost
 
     def redaction_values(self) -> tuple[str, ...]:
@@ -568,9 +566,10 @@ class GatedProvider:
         except Exception:  # noqa: BLE001 - an estimate that cannot be had is no estimate
             cost = None
         capped = self._policy.daily_cost_usd_limit is not None
-        priced = self._priced and (not capped or cost is not None)
+        reserved = cost if isinstance(cost, Decimal) else None
+        priced = self._cost_of is not None and (not capped or reserved is not None)
         decision = self._gate.admit_model(self._policy, model, estimate, priced=priced, reserve=True,
-                                          estimated_cost=cost if isinstance(cost, Decimal) else None)
+                                          estimated_cost=reserved)
         if not decision.allowed:
             raise PolicyDeniedError(decision.reason, decision.snapshot)
         try:
@@ -580,6 +579,8 @@ class GatedProvider:
                     cost = None if self._cost_of is None else self._cost_of(result)
                 except Exception:  # noqa: BLE001 - an unreadable cost is unreported, never 0
                     cost = None
+                if cost is None and capped:
+                    cost = reserved  # under a cap, an unreported spend is the reservation, never missing
                 self._gate.record_usage(
                     self._policy.principal,
                     model,

@@ -2,13 +2,24 @@ import { describe, expect, it } from 'vitest'
 import { spec } from './schema'
 
 const CONTROL = ['/api/v1/runs/{runId}/approve', '/api/v1/runs/{runId}/resume', '/api/v1/runs/{runId}/steer']
+// Spec 0035: the workbench's paths and the methods of each.
+const WORKBENCH: Record<string, string[]> = {
+  '/api/v1/workbench/agents': ['get', 'post'],
+  '/api/v1/workbench/agents/{agentId}': ['get', 'put', 'delete'],
+  '/api/v1/workbench/providers': ['get', 'post'],
+  '/api/v1/workbench/providers/{providerId}': ['put', 'delete'],
+  '/api/v1/workbench/providers/{providerId}/test': ['post'],
+  '/api/v1/workbench/models': ['get', 'post'],
+  '/api/v1/workbench/models/{modelId}': ['patch', 'delete'],
+  '/api/v1/workbench/usage': ['get'],
+}
 
 describe('openapi/hub-api.yaml', () => {
-  it('is OpenAPI 3.1 and defines the read-only operations, the four loop control POSTs of spec 0025, the graph list of spec 0026 and one graph of spec 0029', () => {
+  it('is OpenAPI 3.1 and defines the read-only operations, the four loop control POSTs of spec 0025, the graph list of spec 0026, one graph of spec 0029 and the workbench of spec 0035', () => {
     expect(spec.openapi).toMatch(/^3\.1\./)
-    expect(Object.keys(spec.paths).sort()).toEqual(['/api/v1/agents', '/api/v1/catalog', '/api/v1/facts', '/api/v1/facts/stats', '/api/v1/notebook', '/api/v1/notebook/folder', '/api/v1/notebook/note', '/api/v1/notebook/search', '/api/v1/runs', '/api/v1/runs/graphs', '/api/v1/runs/graphs/{name}', ...CONTROL, '/api/v1/runs/{runId}', '/api/v1/systems/proxmox', '/api/v1/work'].sort())
+    expect(Object.keys(spec.paths).sort()).toEqual(['/api/v1/agents', '/api/v1/catalog', '/api/v1/facts', '/api/v1/facts/stats', '/api/v1/notebook', '/api/v1/notebook/folder', '/api/v1/notebook/note', '/api/v1/notebook/search', '/api/v1/runs', '/api/v1/runs/graphs', '/api/v1/runs/graphs/{name}', ...CONTROL, '/api/v1/runs/{runId}', '/api/v1/systems/proxmox', '/api/v1/work', ...Object.keys(WORKBENCH)].sort())
     for (const [p, ops] of Object.entries(spec.paths)) {
-      expect(Object.keys(ops), p).toEqual(p === '/api/v1/runs' ? ['get', 'post'] : CONTROL.includes(p) ? ['post'] : ['get'])
+      expect(Object.keys(ops), p).toEqual(WORKBENCH[p] ?? (p === '/api/v1/runs' ? ['get', 'post'] : CONTROL.includes(p) ? ['post'] : ['get']))
     }
   })
 })

@@ -5,7 +5,8 @@ info:
   description: >
     API behind the Central Hub web app: read-only, but for four POST operations
     that start, steer, answer and resume loop-engine runs, off unless
-    LOOP_ENGINE_API_URL is set and open only to admins (spec 0025). This file,
+    LOOP_ENGINE_API_URL is set and open only to admins (spec 0025), and the
+    workbench's agent, provider and model changes under the same rules (spec 0035). This file,
     not the code, is the source of truth for the shape of an answer. A replacement backend is acceptable
     when it passes the contract tests against its URL.
 servers:
@@ -605,6 +606,213 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LoopControlError'
+  /api/v1/workbench/agents:
+    get:
+      operationId: listWorkbenchAgents
+      summary: Every workbench agent (loop-engine GET /workbench/agents). Read-only, any signed-in caller (spec 0035)
+      description: >
+        Opt-in like loop control: with LOOP_ENGINE_API_URL unset every workbench path answers 503
+        loop_control_not_configured and makes no call, even without a session. A read needs a valid session of any
+        admitted group and no X-Central-Hub-Action header.
+      responses:
+        '200': {description: The agents, kept to the named fields, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchAgentsResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: createWorkbenchAgent
+      summary: A new workbench agent; the fields not named take their defaults (loop-engine POST /workbench/agents). Opt-in, admins only (spec 0035)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchAgentInput'}}}}
+      responses:
+        '201': {description: The agent as stored, version 1, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchAgentResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/agents/{agentId}:
+    get:
+      operationId: getWorkbenchAgent
+      summary: One workbench agent (loop-engine GET /workbench/agents/<id>). Read-only, any signed-in caller (spec 0035)
+      parameters:
+        - {name: agentId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      responses:
+        '200': {description: The agent, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchAgentResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    put:
+      operationId: updateWorkbenchAgent
+      summary: Change the fields named of a workbench agent; its version grows by one (loop-engine PUT /workbench/agents/<id>). Opt-in, admins only (spec 0035)
+      parameters:
+        - {name: agentId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchAgentChange'}}}}
+      responses:
+        '200': {description: The agent as stored, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchAgentResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    delete:
+      operationId: deleteWorkbenchAgent
+      summary: Delete a workbench agent (loop-engine DELETE /workbench/agents/<id>). Opt-in, admins only (spec 0035)
+      parameters:
+        - {name: agentId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      responses:
+        '200': {description: Deleted, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchDeletedResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/providers:
+    get:
+      operationId: listWorkbenchProviders
+      summary: Every model provider, each with a secret_ref and a masked key_hint, never a key (loop-engine GET /workbench/providers). Read-only, any signed-in caller (spec 0035)
+      responses:
+        '200': {description: The providers, kept to the named fields, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchProvidersResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: createWorkbenchProvider
+      summary: A new model provider, its key named by secret_ref and never sent (loop-engine POST /workbench/providers). Opt-in, admins only (spec 0035)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchProviderInput'}}}}
+      responses:
+        '201': {description: The provider as stored, status not_connected until probed, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchProviderResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/providers/{providerId}:
+    put:
+      operationId: updateWorkbenchProvider
+      summary: Change the fields named of a model provider; a new base_url or kind sets its status to unknown (loop-engine PUT /workbench/providers/<id>). Opt-in, admins only (spec 0035)
+      parameters:
+        - {name: providerId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchProviderChange'}}}}
+      responses:
+        '200': {description: The provider as stored, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchProviderResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    delete:
+      operationId: deleteWorkbenchProvider
+      summary: Delete a model provider and its models (loop-engine DELETE /workbench/providers/<id>). Opt-in, admins only (spec 0035)
+      parameters:
+        - {name: providerId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      responses:
+        '200': {description: Deleted, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchDeletedResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/providers/{providerId}/test:
+    post:
+      operationId: testWorkbenchProvider
+      summary: Probe a provider's model list once, with no key and no redirect, through loop-engine's SSRF-pinned fetcher, and record its status and latency (loop-engine POST /workbench/providers/<id>/test). Opt-in, admins only (spec 0035)
+      parameters:
+        - {name: providerId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      requestBody: {required: false, content: {application/json: {schema: {type: object, additionalProperties: false, maxProperties: 0}}}}
+      responses:
+        '200': {description: What the probe found; never the URL or the address it reached, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchProbeResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/models:
+    get:
+      operationId: listWorkbenchModels
+      summary: Every model, by provider (loop-engine GET /workbench/models). Read-only, any signed-in caller (spec 0035)
+      responses:
+        '200': {description: The models, kept to the named fields, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchModelsResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: createWorkbenchModel
+      summary: A new model of a provider that exists (loop-engine POST /workbench/models). Opt-in, admins only (spec 0035)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchModelInput'}}}}
+      responses:
+        '201': {description: The model as stored, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchModelResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/models/{modelId}:
+    patch:
+      operationId: setWorkbenchModelEnabled
+      summary: Switch a model on or off (loop-engine PATCH /workbench/models/<id>). Opt-in, admins only (spec 0035)
+      parameters:
+        - {name: modelId, in: path, required: true, description: "a model id; a '/' in it is sent as %2F", schema: {$ref: '#/components/schemas/WorkbenchModelId'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchModelChange'}}}}
+      responses:
+        '200': {description: The model as stored, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchModelResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    delete:
+      operationId: deleteWorkbenchModel
+      summary: Delete a model (loop-engine DELETE /workbench/models/<id>). Opt-in, admins only (spec 0035)
+      parameters:
+        - {name: modelId, in: path, required: true, description: "a model id; a '/' in it is sent as %2F", schema: {$ref: '#/components/schemas/WorkbenchModelId'}}
+      responses:
+        '200': {description: Deleted, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchDeletedResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/usage:
+    get:
+      operationId: getWorkbenchUsage
+      summary: Today's (UTC) calls, tokens and reported cost from loop-engine's usage ledger, in all and by principal (loop-engine GET /workbench/usage). Read-only, any signed-in caller (spec 0035)
+      responses:
+        '200': {description: The summary; a cost is null when no call reported one, never 0, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchUsageResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
     Status:
@@ -1175,3 +1383,348 @@ components:
         status: {type: integer, minimum: 100, maximum: 599, description: "loop-engine's own status, when it answered"}
         errors: {type: array, maxItems: 20, items: {type: string, maxLength: 300}}
         collision: {const: true, description: "a 409 from POST /api/v1/runs because an open run changes one of its changed_files (spec 0031)"}
+    WorkbenchSlug: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+    WorkbenchModelId: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$'}
+    WorkbenchTime: {type: string, pattern: '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$'}
+    WorkbenchText128: {type: string, minLength: 1, maxLength: 128, pattern: '^[^\x00-\x1f\x7f-\x9f]*[^\s\x00-\x1f\x7f-\x9f][^\x00-\x1f\x7f-\x9f]*$'}
+    WorkbenchNames:
+      type: array
+      maxItems: 64
+      items: {type: string, minLength: 1, maxLength: 128, pattern: '^[^\x00-\x1f\x7f-\x9f]*[^\s\x00-\x1f\x7f-\x9f][^\x00-\x1f\x7f-\x9f]*$'}
+    WorkbenchAgentFields:
+      type: object
+      description: An agent's settings, each optional here; WorkbenchAgentInput and WorkbenchAgentChange add what each request needs
+      properties:
+        display_name: {$ref: '#/components/schemas/WorkbenchText128'}
+        handle: {type: string, pattern: '^@[a-z0-9][a-z0-9_-]{0,63}$', description: "default '@' and the agent's id"}
+        role: {type: string, maxLength: 500, pattern: '^[^\x00-\x1f\x7f-\x9f]*$'}
+        status: {enum: [running, idle, paused, draft], default: idle}
+        owner: {$ref: '#/components/schemas/WorkbenchText128'}
+        soul_md: {type: string, maxLength: 16000, description: "Markdown; tabs and line breaks allowed, no other control character"}
+        rules:
+          type: array
+          maxItems: 64
+          items: {type: string, minLength: 1, maxLength: 500, pattern: '^[^\x00-\x1f\x7f-\x9f]*[^\s\x00-\x1f\x7f-\x9f][^\x00-\x1f\x7f-\x9f]*$'}
+        skills: {$ref: '#/components/schemas/WorkbenchNames'}
+        tools: {$ref: '#/components/schemas/WorkbenchNames'}
+        primary_model: {oneOf: [{$ref: '#/components/schemas/WorkbenchModelId'}, {type: 'null'}]}
+        fallback_model: {oneOf: [{$ref: '#/components/schemas/WorkbenchModelId'}, {type: 'null'}]}
+        rpm_limit: {type: integer, minimum: 0, maximum: 2147483647, default: 30}
+        daily_tokens_limit: {type: integer, minimum: 0, maximum: 2147483647, default: 1000000}
+        daily_cost_usd_limit:
+          description: US dollars a day, at most 6 decimal places; null is no cost cap
+          oneOf:
+            - {type: 'null'}
+            - {type: number, minimum: 0, maximum: 9999.999999}
+            - {type: string, pattern: '^\d{1,4}(\.\d{1,6})?$'}
+        max_delegation_depth: {type: integer, minimum: 0, maximum: 5, default: 1}
+        box_runtime: {enum: [k8s-job, container, none], default: k8s-job}
+        box_target: {enum: [c1, talos, azure], default: c1}
+        box_gui_vnc: {type: boolean, default: false}
+    WorkbenchAgentInput:
+      allOf: [{$ref: '#/components/schemas/WorkbenchAgentFields'}]
+      type: object
+      required: [agent_id, display_name]
+      unevaluatedProperties: false
+      properties:
+        agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+    WorkbenchAgentChange:
+      allOf: [{$ref: '#/components/schemas/WorkbenchAgentFields'}]
+      type: object
+      unevaluatedProperties: false
+      properties:
+        agent_id: {$ref: '#/components/schemas/WorkbenchSlug', description: "the path's own id, or absent"}
+        version: {type: integer, minimum: 1, description: "the version read; a change made since is refused (409)"}
+    WorkbenchAgent:
+      type: object
+      additionalProperties: false
+      required: [agent_id, display_name, handle, role, status, owner, soul_md, rules, skills, tools, primary_model, fallback_model, rpm_limit, daily_tokens_limit, daily_cost_usd_limit, max_delegation_depth, box_runtime, box_target, box_gui_vnc, version, created_at, updated_at]
+      properties:
+        agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        display_name: {type: string, maxLength: 128}
+        handle: {type: string, pattern: '^@[a-z0-9][a-z0-9_-]{0,63}$'}
+        role: {type: string, maxLength: 500}
+        status: {enum: [running, idle, paused, draft]}
+        owner: {type: string, maxLength: 128}
+        soul_md: {type: string, maxLength: 16000}
+        rules: {type: array, maxItems: 64, items: {type: string, maxLength: 500}}
+        skills: {type: array, maxItems: 64, items: {type: string, maxLength: 128}}
+        tools: {type: array, maxItems: 64, items: {type: string, maxLength: 128}}
+        primary_model: {type: [string, 'null'], maxLength: 256}
+        fallback_model: {type: [string, 'null'], maxLength: 256}
+        rpm_limit: {type: integer, minimum: 0}
+        daily_tokens_limit: {type: integer, minimum: 0}
+        daily_cost_usd_limit: {type: [string, 'null'], pattern: '^\d{1,4}\.\d{6}$'}
+        max_delegation_depth: {type: integer, minimum: 0, maximum: 5}
+        box_runtime: {enum: [k8s-job, container, none]}
+        box_target: {enum: [c1, talos, azure]}
+        box_gui_vnc: {type: boolean}
+        version: {type: integer, minimum: 1}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    WorkbenchSecretRef:
+      type: [string, 'null']
+      maxLength: 140
+      description: "Where the provider's key is kept, never the key: openbao:<path> or env:<VARIABLE>. Text that looks like a key (sk-, ghp_, Bearer, a long hex or base64 run) is refused"
+      pattern: '^(?!.*[:/](?:[sS][kK][-_]|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-))(?!.*[0-9a-fA-F]{32})(?!.*[A-Za-z0-9+_=-]{40})(?!.*[:/]\.\.?(?:/|$))(openbao:[A-Za-z0-9_.-]{1,64}(/[A-Za-z0-9_.-]{1,64})*|env:[A-Z_][A-Z0-9_]{0,127})$'
+    WorkbenchKeyHint:
+      type: [string, 'null']
+      minLength: 1
+      maxLength: 16
+      description: "A masked hint to tell keys apart, at most 6 letters or digits shown, such as '••••7Q2f'; never the key"
+      pattern: '^(?![\s\S]*(?:^|[\s:/=])(?:[sS][kK][-_]|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|[bB][eE][aA][rR][eE][rR]\s))(?![\s\S]*[A-Za-z0-9][\s\S]*[A-Za-z0-9][\s\S]*[A-Za-z0-9][\s\S]*[A-Za-z0-9][\s\S]*[A-Za-z0-9][\s\S]*[A-Za-z0-9][\s\S]*[A-Za-z0-9])[^\x00-\x1f\x7f-\x9f]+$'
+    WorkbenchProviderKind: {enum: [anthropic, openai, openai_compatible, ollama]}
+    WorkbenchBaseUrl:
+      type: string
+      minLength: 1
+      maxLength: 512
+      description: "https to a named host; http (or https) to loopback or a *.svc.cluster.local Service for an ollama provider only. No user, password, query, fragment or address literal"
+      pattern: '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[\x21-\x22\x24-\x3e\x41-\x5b\x5d-\x7e]*)?$'
+    WorkbenchProviderInput:
+      type: object
+      additionalProperties: false
+      required: [provider_id, display_name, kind, base_url]
+      properties:
+        provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        display_name: {$ref: '#/components/schemas/WorkbenchText128'}
+        kind: {$ref: '#/components/schemas/WorkbenchProviderKind'}
+        base_url: {$ref: '#/components/schemas/WorkbenchBaseUrl'}
+        secret_ref: {$ref: '#/components/schemas/WorkbenchSecretRef'}
+        key_hint: {$ref: '#/components/schemas/WorkbenchKeyHint'}
+        enabled: {type: boolean, default: true}
+    WorkbenchProviderChange:
+      type: object
+      additionalProperties: false
+      properties:
+        provider_id: {$ref: '#/components/schemas/WorkbenchSlug', description: "the path's own id, or absent"}
+        display_name: {$ref: '#/components/schemas/WorkbenchText128'}
+        kind: {$ref: '#/components/schemas/WorkbenchProviderKind'}
+        base_url: {$ref: '#/components/schemas/WorkbenchBaseUrl'}
+        secret_ref: {$ref: '#/components/schemas/WorkbenchSecretRef'}
+        key_hint: {$ref: '#/components/schemas/WorkbenchKeyHint'}
+        enabled: {type: boolean}
+    WorkbenchProviderStatus: {enum: [connected, not_connected, degraded, unknown]}
+    WorkbenchProvider:
+      type: object
+      additionalProperties: false
+      required: [provider_id, display_name, kind, base_url, secret_ref, key_hint, enabled, status, latency_ms, last_checked_at, has_secret_ref, created_at, updated_at]
+      properties:
+        provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        display_name: {type: string, maxLength: 128}
+        kind: {$ref: '#/components/schemas/WorkbenchProviderKind'}
+        base_url: {type: string, maxLength: 512}
+        secret_ref: {$ref: '#/components/schemas/WorkbenchSecretRef'}
+        key_hint: {$ref: '#/components/schemas/WorkbenchKeyHint'}
+        enabled: {type: boolean}
+        status: {$ref: '#/components/schemas/WorkbenchProviderStatus'}
+        latency_ms: {type: [integer, 'null'], minimum: 0}
+        last_checked_at: {oneOf: [{$ref: '#/components/schemas/WorkbenchTime'}, {type: 'null'}]}
+        has_secret_ref: {type: boolean}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    WorkbenchModelInput:
+      type: object
+      additionalProperties: false
+      required: [model_id, provider_id, display_name]
+      properties:
+        model_id: {$ref: '#/components/schemas/WorkbenchModelId'}
+        provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        display_name: {$ref: '#/components/schemas/WorkbenchText128'}
+        context_window: {type: [integer, 'null'], minimum: 1, maximum: 100000000}
+        capabilities: {type: array, maxItems: 32, items: {type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$'}}
+        enabled: {type: boolean, default: true}
+    WorkbenchModelChange:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    WorkbenchModel:
+      type: object
+      additionalProperties: false
+      required: [model_id, provider_id, display_name, context_window, capabilities, enabled, updated_at]
+      properties:
+        model_id: {$ref: '#/components/schemas/WorkbenchModelId'}
+        provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        display_name: {type: string, maxLength: 128}
+        context_window: {type: [integer, 'null'], minimum: 1}
+        capabilities: {type: array, maxItems: 32, items: {type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$'}}
+        enabled: {type: boolean}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    WorkbenchUsageCounts:
+      type: object
+      required: [calls, tokens_in, tokens_out, tokens_total, priced_calls, unpriced_calls, cost_usd]
+      properties:
+        calls: {type: integer, minimum: 0}
+        tokens_in: {type: integer, minimum: 0}
+        tokens_out: {type: integer, minimum: 0}
+        tokens_total: {type: integer, minimum: 0}
+        priced_calls: {type: integer, minimum: 0, description: the calls that reported a cost}
+        unpriced_calls: {type: integer, minimum: 0, description: the calls that reported none}
+        cost_usd: {type: [string, 'null'], pattern: '^\d{1,15}\.\d{6}$', description: "the sum of reported costs; null when no call reported one, never 0"}
+    WorkbenchUsage:
+      allOf: [{$ref: '#/components/schemas/WorkbenchUsageCounts'}]
+      type: object
+      required: [day_start, as_of, principals, by_principal]
+      unevaluatedProperties: false
+      properties:
+        day_start: {$ref: '#/components/schemas/WorkbenchTime'}
+        as_of: {$ref: '#/components/schemas/WorkbenchTime'}
+        principals: {type: integer, minimum: 0}
+        by_principal:
+          type: array
+          maxItems: 100
+          description: the 100 principals with the most tokens today, most first
+          items:
+            allOf: [{$ref: '#/components/schemas/WorkbenchUsageCounts'}]
+            type: object
+            required: [principal]
+            unevaluatedProperties: false
+            properties:
+              principal: {type: string, minLength: 1, maxLength: 128}
+    WorkbenchAgentsResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [agents, count]
+          properties:
+            agents: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/WorkbenchAgent'}}
+            count: {type: integer, minimum: 0}
+    WorkbenchAgentResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result: {type: object, additionalProperties: false, required: [agent], properties: {agent: {$ref: '#/components/schemas/WorkbenchAgent'}}}
+    WorkbenchProvidersResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [providers, count]
+          properties:
+            providers: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/WorkbenchProvider'}}
+            count: {type: integer, minimum: 0}
+    WorkbenchProviderResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result: {type: object, additionalProperties: false, required: [provider], properties: {provider: {$ref: '#/components/schemas/WorkbenchProvider'}}}
+    WorkbenchProbeResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [provider_id, status, latency_ms, http_status, reason, checked_at]
+          properties:
+            provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+            status: {$ref: '#/components/schemas/WorkbenchProviderStatus'}
+            latency_ms: {type: [integer, 'null'], minimum: 0}
+            http_status: {type: [integer, 'null'], minimum: 100, maximum: 599, description: "the provider's answer; below 500 is connected, the probe sends no key"}
+            reason: {type: [string, 'null'], pattern: '^[a-z_]{1,40}$', description: "null when connected; else server_error, probe_error, or the fetcher's code: ssrf_blocked, redirect_refused, url_refused, resolve_failed, connect_failed, tls_failed, timeout, protocol_error, response_too_large"}
+            checked_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    WorkbenchModelsResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [models, count]
+          properties:
+            models: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/WorkbenchModel'}}
+            count: {type: integer, minimum: 0}
+    WorkbenchModelResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result: {type: object, additionalProperties: false, required: [model], properties: {model: {$ref: '#/components/schemas/WorkbenchModel'}}}
+    WorkbenchDeletedResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [deleted]
+          minProperties: 2
+          maxProperties: 2
+          properties:
+            deleted: {const: true}
+            agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+            provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+            model_id: {$ref: '#/components/schemas/WorkbenchModelId'}
+    WorkbenchUsageResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result: {$ref: '#/components/schemas/WorkbenchUsage'}
+    WorkbenchReason:
+      enum: [loop_control_not_configured, forbidden_cross_origin, sign_in_required, forbidden_admin_required, bad_request, loop_control_misconfigured, loop_api_unreachable, loop_api_timeout, loop_api_redirect_refused, loop_api_bad_response, loop_api_unauthorized, loop_api_forbidden, not_found, conflict, loop_api_unavailable, loop_api_error]
+    WorkbenchError:
+      type: object
+      additionalProperties: false
+      required: [error, reason]
+      description: A refusal; error is the app's fixed sentence for the reason, or, for a body the app refused, one naming the field and never its value
+      properties:
+        error: {type: string, minLength: 1, maxLength: 300}
+        reason: {$ref: '#/components/schemas/WorkbenchReason'}
+        status: {type: integer, minimum: 100, maximum: 599, description: "loop-engine's own status, when it answered"}
+  responses:
+    WorkbenchBadRequest:
+      description: An id, query or body that is not allowed (reason bad_request, no call), or loop-engine refused it as one
+      content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
+    WorkbenchSignIn:
+      description: No valid session (reason sign_in_required); no call
+      content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
+    WorkbenchForbidden:
+      description: A change not from this site (forbidden_cross_origin), a caller outside LOOP_ENGINE_ADMIN_GROUPS (forbidden_admin_required), both with no call, or loop-engine refused it (loop_api_forbidden)
+      content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
+    WorkbenchNotFound:
+      description: loop-engine has no such agent, provider or model (reason not_found)
+      content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
+    WorkbenchConflict:
+      description: The id is taken, or the agent changed since the version read (reason conflict)
+      content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
+    WorkbenchBadGateway:
+      description: loop-engine could not be reached, redirected, answered badly (not the contract's shape), refused the token or failed
+      content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
+    WorkbenchUnavailable:
+      description: The workbench is off (loop_control_not_configured, the default, no call) or misconfigured (loop_control_misconfigured, no call), or loop-engine or its workbench store is unavailable (loop_api_unavailable)
+      content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
+    WorkbenchTimeout:
+      description: loop-engine did not answer in 10 seconds (reason loop_api_timeout)
+      content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}

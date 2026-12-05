@@ -170,6 +170,8 @@ Spec 0031 adds two routes, with `--graphs-dir`:
 
 Costs are `NULL` when not reported, never 0: `record_step(..., cost_usd=None, by_model=None)`, and `GET /runs/<id>` shows each step's `cost_usd`. `src/loop_engine/stall.py`'s `assess_stall(events, threshold=3)` tells a moving loop from a stall that is new (escalate once) or already escalated (do not repeat).
 
+Spec 0035 adds the workbench's routes, on the same database as the checkpoints (the `--db` file, or the `loop.workbench_*` tables that `migrate` adds): see [The workbench](#the-workbench).
+
 It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the name of a variable holding a token of 16 characters or more, which every path but `/healthz` then requires (`401` otherwise). Plain HTTP: put a TLS proxy in front off loopback. No answer or log holds the token, the DSN or a stack trace. The routes and their refusals: [spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md#3-the-read-and-control-api).
 
 ## The policy gate
@@ -218,6 +220,36 @@ result.vector_search_ok, result.fallback_reason                  # False, "no_qu
 - **The citation trail** is `loop.rag_retrievals` (or its SQLite twin), append-only: each search's query, returned chunk ids, `vector_search_ok` and `fallback_reason`. A search whose row cannot be written raises.
 - **The tables** are `loop.rag_documents`, `loop.rag_chunks` (a GIN index on `to_tsvector('english', content)`) and `loop.rag_retrievals` in [`sql/loop_schema.sql`](sql/loop_schema.sql), with no extension. The vector half scores every stored embedding in Python, the seam a `pgvector` index replaces at scale.
 
+## The workbench
+
+Spec 0035: the agents, model providers and models the web app's workbench edits, and today's usage, kept by `serve` in `loop.workbench_agents`, `loop.workbench_providers` and `loop.workbench_models` (or the same tables in the `--db` file). They are configuration, changed in place: no append-only trigger, and the ledgers and run tables keep theirs. A CHECK, `workbench_providers_no_key`, restates the no-key rule below in SQL, so a row written around the store cannot hold a key either. [`src/loop_engine/workbench.py`](src/loop_engine/workbench.py) checks every value before any statement, so the SQLite and PostgreSQL stores refuse the same input with the same sentence, which names the field and never its value.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /workbench/agents` | | `{"agents": [...], "count"}` |
+| `POST /workbench/agents` | `agent_id`, `display_name`, and any other field | `201` `{"agent"}`, version 1; `409` when the id is taken |
+| `GET /workbench/agents/<id>` | | `{"agent"}`, `404` for none |
+| `PUT /workbench/agents/<id>` | the fields to change, and the `version` read (optional) | `{"agent"}`, version + 1; `409` when it changed since that version |
+| `DELETE /workbench/agents/<id>` | | `{"deleted": true, "agent_id"}` |
+| `GET /workbench/providers` | | `{"providers": [...], "count"}` |
+| `POST /workbench/providers` | `provider_id`, `display_name`, `kind`, `base_url`, and `secret_ref`, `key_hint`, `enabled` | `201` `{"provider"}`, status `not_connected` |
+| `PUT /workbench/providers/<id>` | the fields to change; a new `base_url` or `kind` sets status `unknown` | `{"provider"}` |
+| `DELETE /workbench/providers/<id>` | | `{"deleted": true, "provider_id"}`, its models with it |
+| `POST /workbench/providers/<id>/test` | `{}` | `{"provider_id", "status", "latency_ms", "http_status", "reason", "checked_at"}` |
+| `GET /workbench/models` | | `{"models": [...], "count"}` |
+| `POST /workbench/models` | `model_id`, `provider_id` (one that exists), `display_name`, and `context_window`, `capabilities`, `enabled` | `201` `{"model"}` |
+| `PATCH /workbench/models/<id>` | `{"enabled": true \| false}` | `{"model"}`; a `/` in the id is sent as `%2F` |
+| `DELETE /workbench/models/<id>` | | `{"deleted": true, "model_id"}` |
+| `GET /workbench/usage` | | today's (UTC) `calls`, `tokens_in`, `tokens_out`, `tokens_total`, `cost_usd`, `priced_calls`, `unpriced_calls`, and `by_principal` |
+
+An agent's fields and defaults: `handle` (`@` and its id), `role` (`''`, at most 500), `status` (`idle`; `running`, `paused`, `draft`), `owner` (`Jon`), `soul_md` (`''`, at most 16,000 characters, line breaks and tabs allowed), `rules`, `skills`, `tools` (lists of at most 64 strings), `primary_model` and `fallback_model` (null or a model id), `rpm_limit` (30), `daily_tokens_limit` (1,000,000), `daily_cost_usd_limit` (null, or dollars with at most 6 decimal places), `max_delegation_depth` (1, from 0 to 5), `box_runtime` (`k8s-job`; `container`, `none`), `box_target` (`c1`; `talos`, `azure`) and `box_gui_vnc` (false). No text holds a control character. Other fields are refused (`400`).
+
+**A provider never holds a key.** `secret_ref` says where it is kept: `openbao:<path>` or `env:<VARIABLE>`. `key_hint` is at most 16 characters with at most 6 letters or digits shown, such as `••••7Q2f`. Text that looks like a key (`sk-`, `ghp_`, `Bearer `, a hex run of 32 or a token run of 40) is refused in both. `base_url` is `https` to a host that is not local, and not a private or special-purpose address when it is one; only an `ollama` provider may name loopback or a `*.svc.cluster.local` Service, over `http` or `https`. No user, password, query or fragment.
+
+**The probe** (`POST .../test`) asks the kind's model list once (`/v1/models` for `anthropic`, `/models` for `openai` and `openai_compatible`, `/api/tags` for `ollama`) with no credential. It goes through `safe_fetch` (public address only, pinned, no redirect, at most 64 KiB read, 5 seconds), or, for a local `ollama` only, straight to that host, still following no redirect. Any HTTP answer below 500 is `connected` (the server answered; with no key sent, it says nothing about the key), 500 and above `degraded`, and a refusal or failure `not_connected` with the fetcher's code in `reason` (`ssrf_blocked`, `redirect_refused`, `timeout`, ...). The answer never names the URL or the address reached. `make_server(..., provider_probe=...)` takes another probe, as the tests do.
+
+**Usage** sums `loop.usage_ledger` (spec 0032) from midnight UTC to now: a cost is the sum of the costs reported, `null` when no call reported one, never `0`, and `unpriced_calls` counts the calls that reported none.
+
 ## Change it
 
 - **The format:** edit `JSON_SCHEMA` in `src/loop_engine/schema.py`, then regenerate the published copy with `PYTHONPATH=src python3 -m loop_engine schema > schemas/graph.schema.json`. `tests/test_schema.py` fails until the two agree, and checks the result with jsonschema.
@@ -230,6 +262,7 @@ result.vector_search_ok, result.fallback_reason                  # False, "no_qu
 - **The builder:** `src/loop_engine/cli_builder.py`, tested in `tests/test_cli_builder.py` and, bound by `run` across processes, `tests/test_cli_run_and_dispatch.py`, with a mock builder script in real git repositories and a loopback mock of OmniRoute; a test never pushes or calls a model.
 - **The policy gate:** `src/loop_engine/policy_gate.py`, and `PgUsageLedger` in `src/loop_engine/pg_checkpoint.py`, tested in `tests/test_policy_gate.py` on SQLite and PostgreSQL 16. A ledger column changes in `SQLITE_USAGE_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0032.sql` is the file it migrates over.
 - **Retrieval or the fetcher:** `src/loop_engine/rag_chunker.py`, `rag_store.py` and `safe_fetch.py`, and `PgRagStore` in `src/loop_engine/pg_checkpoint.py`, tested in `tests/test_rag_and_safe_fetch.py` on SQLite and PostgreSQL 16. A `rag_*` column changes in `SQLITE_RAG_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0033.sql` is the file it migrates over. A blocked network is a row of `BLOCKED_NETWORKS`; write an IPv4 block in short form (`10/8`), as CI's privacy check refuses a dotted address in `10/8` or `100.64/10`.
+- **The workbench:** `src/loop_engine/workbench.py` (the checks, `SqliteWorkbenchStore`, the probe), `PgWorkbenchStore` in `src/loop_engine/pg_checkpoint.py` and the `/workbench/*` routes in `api.py`, tested in `tests/test_workbench.py` on SQLite and PostgreSQL 16. A `workbench_*` column changes in `SQLITE_WORKBENCH_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0035.sql` is the file it migrates over. The web app restates these checks in its own `src/lib/workbench-control.ts`; change both.
 - **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/0001-components.md).
 
 ## Code
@@ -240,13 +273,14 @@ result.vector_search_ok, result.fallback_reason                  # False, "no_qu
 | `src/loop_engine/validator.py` | `validate_graph(data) -> list[ValidationError]`, `validate_file(path)`, checks V01 to V08 |
 | `src/loop_engine/risk.py` | The risk facts from changed paths, and a diamond's YES or NO |
 | `src/loop_engine/checkpoint.py` | `CheckpointStore`: runs, append-only steps and events, steer inbox, asks, the recovery frontier (SQLite) |
-| `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, the per-run advisory lock, and `migrate`; `PgUsageLedger` on `loop.usage_ledger`; `PgRagStore` on the `loop.rag_*` tables; the only module that imports psycopg |
+| `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, the per-run advisory lock, and `migrate`; `PgUsageLedger` on `loop.usage_ledger`; `PgRagStore` on the `loop.rag_*` tables; `PgWorkbenchStore` on the `loop.workbench_*` tables; the only module that imports psycopg |
 | `src/loop_engine/policy_gate.py` | `PolicySpec`, `narrow_policy`, `PolicyGate` and `usage_write_gaps`, `SqliteUsageLedger`, `GatedProvider`, `truncate_disclosed` (spec 0032) |
 | `src/loop_engine/rag_chunker.py` | `chunk_document`: deterministic overlapping token windows and the document's `content_sha256` (spec 0033) |
 | `src/loop_engine/rag_store.py` | `SqliteRagStore`, the hybrid ranking (`0.6` vector, `0.4` text), `vector_search_ok` and its `fallback_reason`, the citation trail (spec 0033) |
 | `src/loop_engine/safe_fetch.py` | `validate_public_ip` and `safe_fetch`: one resolution, a connection pinned to the checked address, no redirect, a capped body (spec 0033) |
+| `src/loop_engine/workbench.py` | The workbench's checks, `SqliteWorkbenchStore`, `usage_summary` and the provider probe (`probe_provider`, `default_probe`) (spec 0035) |
 | `src/loop_engine/facts_emit.py` | `facts_sql(store, run_id)`: a finished run's receipt as append-only SQL for the fact graph |
-| `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`) |
+| `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`), and the workbench's `/workbench/*` (spec 0035) |
 | `src/loop_engine/dispatch.py` | `Dispatcher`: `POST /runs` and `POST /runs/<id>/resume`, graphs from `--graphs-dir` only, runs on bounded threads; the collision check, pressure gate and `UNKNOWN` slots under its lock; `catalog()` for `GET /graphs`, `topology()` for `GET /graphs/<name>`; `reclaim()` for `POST /runs/<id>/reclaim` and `pressure_status()` for `GET /pressure` (spec 0031) |
 | `src/loop_engine/pressure.py` | `check(probes, limits)`: the fail-closed pressure gate, and Linux `/proc` readers |
 | `src/loop_engine/reclaim.py` | `assess(record, probes)`: whether an `UNKNOWN` run's slot may be freed, on evidence only, keyed by harness |
@@ -255,7 +289,7 @@ result.vector_search_ok, result.fallback_reason                  # False, "no_qu
 | `src/loop_engine/providers.py` | `NodeExecutor`, `OmniRouteAdapter`, `ScriptExecutor`, the git diff source, the dry-run stubs |
 | `src/loop_engine/runner.py` | `run_graph`: pre-flight, the walk, parallel panels and joins, rounds, asks, resume, receipts |
 | `src/loop_engine/cli.py` | `loop-engine validate`, `run`, `schema`, `migrate`, `emit-facts` and `serve` |
-| `sql/loop_schema.sql` | The checkpoint tables and the usage ledger as PostgreSQL 16 schema `loop`, safe to apply again |
+| `sql/loop_schema.sql` | The checkpoint tables, the usage ledger, the retrieval tables and the workbench tables as PostgreSQL 16 schema `loop`, safe to apply again |
 | `schemas/graph.schema.json` | The published JSON Schema, draft 2020-12, generated |
 | `graphs/` | The five starter graphs |
 | `tests/` | pytest: the checks, the schema's agreement with jsonschema, the command line, a termination property over random graphs, the runner on scripted executors, the OmniRoute adapter against a loopback mock, the PostgreSQL schema, store and run lock on a real server, the CLI builder in real git worktrees, `run` with the builder across processes, `migrate` and `emit-facts` against `facts-db`'s tables (`tests/facts_db_tables.sql`), the API with `POST /runs` on loopback, and the two newer graphs and `GET /graphs` (`tests/test_graph_catalog.py`) |

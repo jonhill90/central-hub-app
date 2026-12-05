@@ -1,0 +1,866 @@
+"""The workbench's agents, model providers and models, today's usage, and a provider's reachability probe (spec 0035).
+Standard library only; `PgWorkbenchStore` is in `pg_checkpoint.py`, so that module stays the only one importing
+psycopg.
+
+Every value is checked here before any statement runs, so both stores refuse the same input with the same sentence,
+and no sentence repeats the value it refuses. The tables are configuration: a row changes in place, and an agent's
+`version` grows by one with each change, so a writer that read version 3 and sends `"version": 3` is refused (409)
+if someone else changed it first.
+
+A provider never holds a key. `secret_ref` says where the key is kept, `openbao:<path>` or `env:<VARIABLE>`, and
+`key_hint` is at most 16 characters of which at most 6 are letters or digits, enough to tell two keys apart. Text that
+looks like a key (`sk-`, `ghp_`, `Bearer `, a long hex or base64 run) is refused in both.
+
+`probe_provider` asks a provider's model list once, with no key, through `safe_fetch` (a public HTTPS address, pinned,
+no redirect), or, for an `ollama` provider on loopback or a cluster Service only, straight to that host, still with no
+redirect. Any HTTP answer below 500 is `connected` (the server answered; the probe sends no credential, so it says
+nothing of the key), 500 and above `degraded`, and a refusal or failure `not_connected` with the fetcher's reason
+code. The probe is a parameter, so tests never reach the internet.
+
+`usage_summary` reads the policy gate's ledger (spec 0032) since midnight UTC: calls, tokens, the sum of reported
+costs (None when no call reported one, never 0) and how many calls reported none, in all and by principal.
+"""
+
+from __future__ import annotations
+
+import datetime
+import http.client
+import ipaddress
+import json
+import re
+import sqlite3
+import ssl
+import threading
+import time
+import unicodedata
+from decimal import Decimal, InvalidOperation
+from typing import Any, Callable, Iterable
+from urllib.parse import urlsplit
+
+from .checkpoint import canonical_json, iso_utc
+from .policy_gate import COST_STEP, SQLITE_USAGE_SCHEMA, as_utc, utc_now
+from .safe_fetch import USER_AGENT, FetchError, RedirectRefusedError, SsrfBlockedError, safe_fetch, validate_public_ip
+
+SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+HANDLE = re.compile(r"^@[a-z0-9][a-z0-9_-]{0,63}$")
+MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$")
+CAPABILITY = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+AGENT_STATUSES = ("running", "idle", "paused", "draft")
+BOX_RUNTIMES = ("k8s-job", "container", "none")
+BOX_TARGETS = ("c1", "talos", "azure")
+PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "ollama")
+PROVIDER_STATUSES = ("connected", "not_connected", "degraded", "unknown")
+MAX_INT = 2**31 - 1  # INTEGER
+MAX_COST_LIMIT = Decimal("9999.999999")  # NUMERIC(10,6)
+MAX_LIST = 64
+MAX_CAPABILITIES = 32
+MAX_CONTEXT_WINDOW = 100_000_000
+MAX_SOUL = 16_000
+MAX_URL = 512
+KEY_HINT_MAX = 16
+KEY_HINT_SHOWN = 6
+USAGE_PRINCIPALS_MAX = 100
+
+SECRET_REF = re.compile(r"^(openbao|env):([A-Za-z0-9/_.-]{1,128})$")
+ENV_VARIABLE = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
+OPENBAO_SEGMENT = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+# What a key looks like: a known prefix at the start or after a separator, or a long run of hex or token characters.
+_KEY_PREFIX = re.compile(r"(?:^|[\s:/=])(?:sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer\s)", re.IGNORECASE)
+_LONG_HEX = re.compile(r"[0-9a-fA-F]{32,}")
+_LONG_TOKEN = re.compile(r"[A-Za-z0-9+_=-]{40,}")
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+CLUSTER_SUFFIX = ".svc.cluster.local"
+
+PROBE_PATHS = {"anthropic": "/v1/models", "openai": "/models", "openai_compatible": "/models", "ollama": "/api/tags"}
+PROBE_TIMEOUT = 5.0
+PROBE_MAX_BYTES = 65_536
+
+
+class WorkbenchError(Exception):
+    """The store could not be read or written. Its message names no DSN, path or driver text."""
+
+
+class WorkbenchInvalid(ValueError):
+    """A value the workbench refuses; its message names the field, never the value."""
+
+
+class WorkbenchNotFound(LookupError):
+    """No such agent, provider or model."""
+
+
+class WorkbenchConflict(Exception):
+    """The id is taken, or the row changed since the version the writer read."""
+
+
+# --- the checks ----------------------------------------------------------------------------------------------------------
+
+
+def _text(value: Any, what: str, low: int, high: int, *, multiline: bool = False, blank: bool = False) -> str:
+    if not isinstance(value, str) or not low <= len(value) <= high:
+        raise WorkbenchInvalid(f"{what} is a string of {low} to {high} characters")
+    if low and not blank and not value.strip():
+        raise WorkbenchInvalid(f"{what} is not only spaces")
+    for ch in value:
+        if multiline and ch in "\n\r\t":
+            continue
+        if unicodedata.category(ch) in ("Cc", "Cs"):
+            raise WorkbenchInvalid(f"{what} has a control character or a lone surrogate")
+    return value
+
+
+def _choice(value: Any, what: str, choices: tuple[str, ...]) -> str:
+    if not isinstance(value, str) or value not in choices:
+        raise WorkbenchInvalid(f"{what} is one of {', '.join(choices)}")
+    return value
+
+
+def _whole(value: Any, what: str, low: int = 0, high: int = MAX_INT) -> int:
+    if type(value) is not int or not low <= value <= high:
+        raise WorkbenchInvalid(f"{what} is a whole number from {low} to {high}")
+    return value
+
+
+def _flag(value: Any, what: str) -> bool:
+    if type(value) is not bool:
+        raise WorkbenchInvalid(f"{what} is true or false")
+    return value
+
+
+def _strings(value: Any, what: str, item_max: int, count_max: int = MAX_LIST) -> list[str]:
+    if not isinstance(value, list) or len(value) > count_max:
+        raise WorkbenchInvalid(f"{what} is a list of at most {count_max} strings")
+    return [_text(v, f"each of {what}", 1, item_max) for v in value]
+
+
+def _cost_limit(value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
+        raise WorkbenchInvalid("daily_cost_usd_limit is null or an amount in US dollars")
+    try:
+        amount = Decimal(str(value).strip())
+    except InvalidOperation:
+        raise WorkbenchInvalid("daily_cost_usd_limit is null or an amount in US dollars") from None
+    if not amount.is_finite() or amount < 0 or amount > MAX_COST_LIMIT:
+        raise WorkbenchInvalid(f"daily_cost_usd_limit is from 0 to {MAX_COST_LIMIT}")
+    if amount != amount.quantize(COST_STEP):
+        raise WorkbenchInvalid("daily_cost_usd_limit has at most 6 decimal places")
+    return amount.quantize(COST_STEP)
+
+
+def looks_like_a_key(text: str) -> bool:
+    """Whether text looks like a credential rather than a reference to one or a masked hint of it."""
+    return bool(_KEY_PREFIX.search(text) or _LONG_HEX.search(text) or _LONG_TOKEN.search(text))
+
+
+def check_secret_ref(value: Any) -> str | None:
+    """None, `env:<VARIABLE>` (upper-case, digits, '_') or `openbao:<path>` (segments of letters, digits, '_', '.'
+    and '-'); never anything that looks like a key."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > 140:
+        raise WorkbenchInvalid("secret_ref is null, openbao:<path> or env:<VARIABLE>")
+    if looks_like_a_key(value):
+        raise WorkbenchInvalid("secret_ref names where a key is kept, never the key itself")
+    match = SECRET_REF.match(value)
+    if not match:
+        raise WorkbenchInvalid("secret_ref is null, openbao:<path> or env:<VARIABLE>")
+    scheme, ref = match.groups()
+    if scheme == "env" and not ENV_VARIABLE.match(ref):
+        raise WorkbenchInvalid("an env: secret_ref names an environment variable: upper-case letters, digits and '_'")
+    if scheme == "openbao" and not all(OPENBAO_SEGMENT.match(s) and s not in (".", "..") for s in ref.split("/")):
+        raise WorkbenchInvalid("an openbao: secret_ref is a path of non-empty segments, with no '.' or '..' segment")
+    return value
+
+
+def check_key_hint(value: Any) -> str | None:
+    """None, or 1 to 16 characters with at most 6 letters or digits shown, such as '••••7Q2f'."""
+    if value is None:
+        return None
+    _text(value, "key_hint", 1, KEY_HINT_MAX, blank=True)
+    if looks_like_a_key(value):
+        raise WorkbenchInvalid("key_hint is a masked hint, never the key itself")
+    if sum(ch.isalnum() for ch in value) > KEY_HINT_SHOWN:
+        raise WorkbenchInvalid(f"key_hint is masked: at most {KEY_HINT_SHOWN} letters or digits shown")
+    return value
+
+
+def is_local_host(host: str | None) -> bool:
+    """Loopback by name or address, or a Kubernetes Service name: the hosts only an ollama provider may name."""
+    if not host:
+        return False
+    host = host.lower().rstrip(".")
+    return host in LOCAL_HOSTS or host.endswith(CLUSTER_SUFFIX)
+
+
+def check_base_url(kind: str, value: Any) -> str:
+    """https to a host that is not local and, when it is an address, a public one; or, for an ollama provider only,
+    http or https to loopback or a cluster Service. No user, password, query or fragment. Returned without a
+    trailing '/'."""
+    _text(value, "base_url", 1, MAX_URL)
+    if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in value) or "\\" in value:
+        raise WorkbenchInvalid("base_url holds only printable ASCII, with no space or backslash")
+    try:
+        split = urlsplit(value)
+        host = split.hostname
+        port = split.port
+    except ValueError:
+        raise WorkbenchInvalid("base_url cannot be parsed") from None
+    scheme = split.scheme.lower()
+    if scheme not in ("https", "http") or not host:
+        raise WorkbenchInvalid("base_url is an https URL with a host")
+    if "@" in split.netloc or split.query or split.fragment or "?" in value or "#" in value:
+        raise WorkbenchInvalid("base_url names no user, password, query or fragment")
+    if port is not None and not 1 <= port <= 65535:
+        raise WorkbenchInvalid("base_url's port is from 1 to 65535")
+    local = is_local_host(host)
+    if local and kind != "ollama":
+        raise WorkbenchInvalid("only an ollama provider may be on loopback or a cluster Service")
+    if scheme == "http" and not local:
+        raise WorkbenchInvalid("base_url is https; http is only for an ollama provider on loopback or a cluster Service")
+    if not local:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            pass  # a name: safe_fetch checks every address it resolves to, at each probe
+        else:
+            try:
+                validate_public_ip(host)
+            except SsrfBlockedError:
+                raise WorkbenchInvalid("base_url's address is not a public one") from None
+    return value.rstrip("/") if split.path not in ("", "/") else f"{scheme}://{split.netloc}"
+
+
+AGENT_FIELDS = (
+    "agent_id", "display_name", "handle", "role", "status", "owner", "soul_md", "rules", "skills", "tools",
+    "primary_model", "fallback_model", "rpm_limit", "daily_tokens_limit", "daily_cost_usd_limit",
+    "max_delegation_depth", "box_runtime", "box_target", "box_gui_vnc",
+)
+AGENT_DEFAULTS: dict[str, Any] = {
+    "role": "", "status": "idle", "owner": "Jon", "soul_md": "", "rules": [], "skills": [], "tools": [],
+    "primary_model": None, "fallback_model": None, "rpm_limit": 30, "daily_tokens_limit": 1_000_000,
+    "daily_cost_usd_limit": None, "max_delegation_depth": 1, "box_runtime": "k8s-job", "box_target": "c1",
+    "box_gui_vnc": False,
+}
+PROVIDER_FIELDS = ("provider_id", "display_name", "kind", "base_url", "secret_ref", "key_hint", "enabled")
+MODEL_FIELDS = ("model_id", "provider_id", "display_name", "context_window", "capabilities", "enabled")
+
+
+def _model_ref(value: Any, what: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not MODEL_ID.match(value):
+        raise WorkbenchInvalid(f"{what} is null or a model id: letters, digits and . _ : / @ + -, 1 to 256 characters")
+    return value
+
+
+_AGENT_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "agent_id": lambda v: check_slug(v, "agent_id"),
+    "display_name": lambda v: _text(v, "display_name", 1, 128),
+    "handle": lambda v: _matched(v, "handle", HANDLE, "'@' then 1 to 64 lower-case letters, digits, '_' or '-'"),
+    "role": lambda v: _text(v, "role", 0, 500),
+    "status": lambda v: _choice(v, "status", AGENT_STATUSES),
+    "owner": lambda v: _text(v, "owner", 1, 128),
+    "soul_md": lambda v: _text(v, "soul_md", 0, MAX_SOUL, multiline=True),
+    "rules": lambda v: _strings(v, "rules", 500),
+    "skills": lambda v: _strings(v, "skills", 128),
+    "tools": lambda v: _strings(v, "tools", 128),
+    "primary_model": lambda v: _model_ref(v, "primary_model"),
+    "fallback_model": lambda v: _model_ref(v, "fallback_model"),
+    "rpm_limit": lambda v: _whole(v, "rpm_limit"),
+    "daily_tokens_limit": lambda v: _whole(v, "daily_tokens_limit"),
+    "daily_cost_usd_limit": _cost_limit,
+    "max_delegation_depth": lambda v: _whole(v, "max_delegation_depth", 0, 5),
+    "box_runtime": lambda v: _choice(v, "box_runtime", BOX_RUNTIMES),
+    "box_target": lambda v: _choice(v, "box_target", BOX_TARGETS),
+    "box_gui_vnc": lambda v: _flag(v, "box_gui_vnc"),
+}
+
+
+def _matched(value: Any, what: str, pattern: re.Pattern, rule: str) -> str:
+    if not isinstance(value, str) or not pattern.match(value):
+        raise WorkbenchInvalid(f"{what} is {rule}")
+    return value
+
+
+def check_slug(value: Any, what: str) -> str:
+    return _matched(value, what, SLUG, "1 to 64 lower-case letters, digits, '_' or '-', starting with a letter or digit")
+
+
+def check_model_id(value: Any) -> str:
+    return _matched(value, "model_id", MODEL_ID, "1 to 256 letters, digits and . _ : / @ + -, starting with one of the first two")
+
+
+def _known(data: Any, fields: Iterable[str], extra: Iterable[str] = ()) -> dict:
+    if not isinstance(data, dict):
+        raise WorkbenchInvalid("the body is a JSON object")
+    allowed = set(fields) | set(extra)
+    unknown = sorted(k for k in data if k not in allowed)
+    if unknown:
+        # Field names only, at most 64 characters each, never a value.
+        raise WorkbenchInvalid("unknown field: " + ", ".join(k[:64] if isinstance(k, str) else "?" for k in unknown[:5]))
+    return data
+
+
+def check_agent(data: Any, *, partial: bool) -> dict:
+    """The agent's fields, checked. A new agent names agent_id and display_name, and the rest take their defaults;
+    a change names only what changes, and may name the `version` it read."""
+    _known(data, AGENT_FIELDS, ("version",) if partial else ())
+    out = {k: _AGENT_CHECKS[k](v) for k, v in data.items() if k in _AGENT_CHECKS}
+    if "version" in data:
+        out["version"] = _whole(data["version"], "version", 1)
+    if not partial:
+        for required in ("agent_id", "display_name"):
+            if required not in out:
+                raise WorkbenchInvalid(f"a new agent names {required}")
+        out = {**AGENT_DEFAULTS, "handle": f"@{out['agent_id']}", **out}
+    return out
+
+
+def check_provider(data: Any, *, partial: bool) -> dict:
+    """The provider's fields, checked on their own; base_url is checked against the kind once both are known."""
+    _known(data, PROVIDER_FIELDS)
+    checks: dict[str, Callable[[Any], Any]] = {
+        "provider_id": lambda v: check_slug(v, "provider_id"),
+        "display_name": lambda v: _text(v, "display_name", 1, 128),
+        "kind": lambda v: _choice(v, "kind", PROVIDER_KINDS),
+        "base_url": lambda v: _text(v, "base_url", 1, MAX_URL),
+        "secret_ref": check_secret_ref,
+        "key_hint": check_key_hint,
+        "enabled": lambda v: _flag(v, "enabled"),
+    }
+    out = {k: checks[k](v) for k, v in data.items()}
+    if not partial:
+        for required in ("provider_id", "display_name", "kind", "base_url"):
+            if required not in out:
+                raise WorkbenchInvalid(f"a new provider names {required}")
+        out = {"secret_ref": None, "key_hint": None, "enabled": True, **out}
+    if "kind" in out and "base_url" in out:
+        out["base_url"] = check_base_url(out["kind"], out["base_url"])
+    return out
+
+
+def check_model(data: Any) -> dict:
+    _known(data, MODEL_FIELDS)
+    for required in ("model_id", "provider_id", "display_name"):
+        if required not in data:
+            raise WorkbenchInvalid(f"a new model names {required}")
+    context = data.get("context_window")
+    return {
+        "model_id": check_model_id(data["model_id"]),
+        "provider_id": check_slug(data["provider_id"], "provider_id"),
+        "display_name": _text(data["display_name"], "display_name", 1, 128),
+        "context_window": None if context is None else _whole(context, "context_window", 1, MAX_CONTEXT_WINDOW),
+        "capabilities": [
+            _matched(c, "each capability", CAPABILITY, "1 to 32 lower-case letters, digits, '_' or '-'")
+            for c in _strings(data.get("capabilities", []), "capabilities", 32, MAX_CAPABILITIES)
+        ],
+        "enabled": _flag(data.get("enabled", True), "enabled"),
+    }
+
+
+# --- the stores ----------------------------------------------------------------------------------------------------------
+
+_AGENT_COLUMNS = (
+    "agent_id, display_name, handle, role, status, owner, soul_md, rules_json, skills_json, tools_json, primary_model,"
+    " fallback_model, rpm_limit, daily_tokens_limit, daily_cost_usd_limit, max_delegation_depth, box_runtime,"
+    " box_target, box_gui_vnc, version, created_at, updated_at"
+)
+_PROVIDER_COLUMNS = (
+    "provider_id, display_name, kind, base_url, secret_ref, key_hint, enabled, status, latency_ms, last_checked_at,"
+    " created_at, updated_at"
+)
+_MODEL_COLUMNS = "model_id, provider_id, display_name, context_window, capabilities_json, enabled, updated_at"
+_LISTS = {"rules": "rules_json", "skills": "skills_json", "tools": "tools_json"}
+
+
+def _money_text(value: Any) -> str | None:
+    return None if value is None else str(Decimal(str(value)).quantize(COST_STEP))
+
+
+class WorkbenchStore:
+    """What both stores share: the checks, the merging and the answers. A store supplies `_rows` (a SELECT's rows as
+    dicts), `_write` (one statement; the rows it changed), `_param` (a value as its driver takes it) and
+    `_usage_groups`. Statements use '?' placeholders."""
+
+    def __init__(self, clock: Callable[[], datetime.datetime] = utc_now) -> None:
+        self._clock = clock
+
+    def __enter__(self) -> WorkbenchStore:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:  # pragma: no cover - each store closes its own connection
+        raise NotImplementedError
+
+    def _now(self) -> datetime.datetime:
+        return as_utc(self._clock())
+
+    # --- agents ------------------------------------------------------------------------------------------------------
+
+    def list_agents(self) -> list[dict]:
+        return [_agent(r) for r in self._rows(f"SELECT {_AGENT_COLUMNS} FROM workbench_agents ORDER BY agent_id", ())]
+
+    def get_agent(self, agent_id: str) -> dict | None:
+        check_slug(agent_id, "agent_id")
+        rows = self._rows(f"SELECT {_AGENT_COLUMNS} FROM workbench_agents WHERE agent_id = ?", (agent_id,))
+        return _agent(rows[0]) if rows else None
+
+    def upsert_agent(self, data: Any, *, mode: str = "upsert") -> dict:
+        """mode `create` (WorkbenchConflict when the id is taken), `update` (WorkbenchNotFound when it is not; the
+        fields not named keep their values, and version grows by one) or `upsert` (either)."""
+        if mode not in ("create", "update", "upsert"):
+            raise ValueError("mode is create, update or upsert")
+        if not isinstance(data, dict) or "agent_id" not in data:
+            raise WorkbenchInvalid("an agent names agent_id")
+        agent_id = check_slug(data["agent_id"], "agent_id")
+        current = None if mode == "create" else self.get_agent(agent_id)
+        if current is None:
+            if mode == "update":
+                raise WorkbenchNotFound("no such agent")
+            row = check_agent(data, partial=False)
+            now = self._now()
+            values = {**row, "version": 1, "created_at": now, "updated_at": now}
+            self._insert("workbench_agents", _agent_row(values))
+            return self.get_agent(agent_id)  # type: ignore[return-value]
+        changes = check_agent(data, partial=True)
+        expected = changes.pop("version", None)
+        if expected is not None and expected != current["version"]:
+            raise WorkbenchConflict("the agent changed since the version you read")
+        merged = {**current, **changes}
+        merged["daily_cost_usd_limit"] = _cost_limit(merged["daily_cost_usd_limit"])
+        row = _agent_row({**merged, "updated_at": self._now()})
+        settable = [c for c in row if c not in ("agent_id", "version", "created_at")]
+        changed = self._write(
+            f"UPDATE workbench_agents SET {', '.join(f'{c} = ?' for c in settable)}, version = version + 1"
+            " WHERE agent_id = ? AND version = ?",
+            tuple(self._param(row[c]) for c in settable) + (agent_id, current["version"]),
+        )
+        if changed != 1:
+            raise WorkbenchConflict("the agent changed meanwhile; read it again")
+        return self.get_agent(agent_id)  # type: ignore[return-value]
+
+    def delete_agent(self, agent_id: str) -> None:
+        check_slug(agent_id, "agent_id")
+        if self._write("DELETE FROM workbench_agents WHERE agent_id = ?", (agent_id,)) != 1:
+            raise WorkbenchNotFound("no such agent")
+
+    # --- providers ---------------------------------------------------------------------------------------------------
+
+    def list_providers(self) -> list[dict]:
+        sql = f"SELECT {_PROVIDER_COLUMNS} FROM workbench_providers ORDER BY provider_id"
+        return [_provider(r) for r in self._rows(sql, ())]
+
+    def get_provider(self, provider_id: str) -> dict | None:
+        check_slug(provider_id, "provider_id")
+        rows = self._rows(f"SELECT {_PROVIDER_COLUMNS} FROM workbench_providers WHERE provider_id = ?", (provider_id,))
+        return _provider(rows[0]) if rows else None
+
+    def upsert_provider(self, data: Any, *, mode: str = "upsert") -> dict:
+        """As upsert_agent. A change of kind or base_url is checked against the other's current value; a change of
+        base_url sets the status back to `unknown` until the next probe."""
+        if mode not in ("create", "update", "upsert"):
+            raise ValueError("mode is create, update or upsert")
+        if not isinstance(data, dict) or "provider_id" not in data:
+            raise WorkbenchInvalid("a provider names provider_id")
+        provider_id = check_slug(data["provider_id"], "provider_id")
+        current = None if mode == "create" else self.get_provider(provider_id)
+        now = self._now()
+        if current is None:
+            if mode == "update":
+                raise WorkbenchNotFound("no such provider")
+            row = check_provider(data, partial=False)
+            self._insert(
+                "workbench_providers",
+                {**{k: row[k] for k in PROVIDER_FIELDS}, "status": "not_connected", "created_at": now, "updated_at": now},
+            )
+            return self.get_provider(provider_id)  # type: ignore[return-value]
+        changes = check_provider(data, partial=True)
+        merged = {**current, **changes}
+        merged["base_url"] = check_base_url(merged["kind"], merged["base_url"])
+        moved = merged["base_url"] != current["base_url"] or merged["kind"] != current["kind"]
+        settable = [k for k in PROVIDER_FIELDS if k != "provider_id"]
+        values = [merged[k] for k in settable] + [now]
+        sql = f"UPDATE workbench_providers SET {', '.join(f'{c} = ?' for c in settable)}, updated_at = ?"
+        if moved:
+            sql += ", status = 'unknown', latency_ms = NULL, last_checked_at = NULL"
+        if self._write(sql + " WHERE provider_id = ?", tuple(self._param(v) for v in values) + (provider_id,)) != 1:
+            raise WorkbenchNotFound("no such provider")
+        return self.get_provider(provider_id)  # type: ignore[return-value]
+
+    def delete_provider(self, provider_id: str) -> None:
+        """Its models go with it (ON DELETE CASCADE)."""
+        check_slug(provider_id, "provider_id")
+        if self._write("DELETE FROM workbench_providers WHERE provider_id = ?", (provider_id,)) != 1:
+            raise WorkbenchNotFound("no such provider")
+
+    def record_provider_probe(self, provider_id: str, status: str, latency_ms: int | None) -> dict:
+        check_slug(provider_id, "provider_id")
+        _choice(status, "status", PROVIDER_STATUSES)
+        if latency_ms is not None:
+            _whole(latency_ms, "latency_ms")
+        changed = self._write(
+            "UPDATE workbench_providers SET status = ?, latency_ms = ?, last_checked_at = ? WHERE provider_id = ?",
+            (status, latency_ms, self._param(self._now()), provider_id),
+        )
+        if changed != 1:
+            raise WorkbenchNotFound("no such provider")
+        return self.get_provider(provider_id)  # type: ignore[return-value]
+
+    # --- models ------------------------------------------------------------------------------------------------------
+
+    def list_models(self) -> list[dict]:
+        sql = f"SELECT {_MODEL_COLUMNS} FROM workbench_models ORDER BY provider_id, model_id"
+        return [_model(r) for r in self._rows(sql, ())]
+
+    def get_model(self, model_id: str) -> dict | None:
+        check_model_id(model_id)
+        rows = self._rows(f"SELECT {_MODEL_COLUMNS} FROM workbench_models WHERE model_id = ?", (model_id,))
+        return _model(rows[0]) if rows else None
+
+    def upsert_model(self, data: Any, *, mode: str = "upsert") -> dict:
+        """A model of a provider that exists (WorkbenchInvalid otherwise). `create` refuses an id that is taken;
+        `upsert` replaces the model's fields."""
+        if mode not in ("create", "upsert"):
+            raise ValueError("mode is create or upsert")
+        row = check_model(data)
+        if self.get_provider(row["provider_id"]) is None:
+            raise WorkbenchInvalid("provider_id names no provider")
+        values = {**{k: v for k, v in row.items() if k != "capabilities"},
+                  "capabilities_json": canonical_json(row["capabilities"]), "updated_at": self._now()}
+        if mode == "upsert" and self.get_model(row["model_id"]) is not None:
+            settable = [c for c in values if c != "model_id"]
+            self._write(
+                f"UPDATE workbench_models SET {', '.join(f'{c} = ?' for c in settable)} WHERE model_id = ?",
+                tuple(self._param(values[c]) for c in settable) + (row["model_id"],),
+            )
+        else:
+            self._insert("workbench_models", values)
+        return self.get_model(row["model_id"])  # type: ignore[return-value]
+
+    def set_model_enabled(self, model_id: str, enabled: bool) -> dict:
+        check_model_id(model_id)
+        _flag(enabled, "enabled")
+        changed = self._write(
+            "UPDATE workbench_models SET enabled = ?, updated_at = ? WHERE model_id = ?",
+            (self._param(enabled), self._param(self._now()), model_id),
+        )
+        if changed != 1:
+            raise WorkbenchNotFound("no such model")
+        return self.get_model(model_id)  # type: ignore[return-value]
+
+    def delete_model(self, model_id: str) -> None:
+        check_model_id(model_id)
+        if self._write("DELETE FROM workbench_models WHERE model_id = ?", (model_id,)) != 1:
+            raise WorkbenchNotFound("no such model")
+
+    # --- usage -------------------------------------------------------------------------------------------------------
+
+    def usage_summary(self) -> dict:
+        """Today's (UTC) usage from the ledger: calls, tokens, the sum of reported costs (None when none reported
+        one), and the calls that reported none; in all, and for the USAGE_PRINCIPALS_MAX busiest principals."""
+        now = self._now()
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        groups = self._usage_groups(day, now)
+        by = []
+        for principal, calls, t_in, t_out, cost, priced in groups:
+            by.append({
+                "principal": principal, "calls": calls, "tokens_in": t_in, "tokens_out": t_out,
+                "tokens_total": t_in + t_out, "cost_usd": _money_text(cost) if priced else None,
+                "priced_calls": priced, "unpriced_calls": calls - priced,
+            })
+        by.sort(key=lambda p: (-p["tokens_total"], p["principal"]))
+        calls = sum(p["calls"] for p in by)
+        priced = sum(p["priced_calls"] for p in by)
+        t_in = sum(p["tokens_in"] for p in by)
+        t_out = sum(p["tokens_out"] for p in by)
+        cost = sum((Decimal(p["cost_usd"]) for p in by if p["cost_usd"] is not None), Decimal(0))
+        return {
+            "day_start": day.isoformat(timespec="microseconds"),
+            "as_of": now.isoformat(timespec="microseconds"),
+            "calls": calls, "tokens_in": t_in, "tokens_out": t_out, "tokens_total": t_in + t_out,
+            "cost_usd": _money_text(cost) if priced else None,
+            "priced_calls": priced, "unpriced_calls": calls - priced,
+            "principals": len(by), "by_principal": by[:USAGE_PRINCIPALS_MAX],
+        }
+
+    # --- what a store supplies ---------------------------------------------------------------------------------------
+
+    def _insert(self, table: str, values: dict) -> None:
+        columns = list(values)
+        self._write(
+            f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
+            tuple(self._param(values[c]) for c in columns),
+        )
+
+    def _rows(self, sql: str, params: tuple) -> list[dict]:
+        raise NotImplementedError
+
+    def _write(self, sql: str, params: tuple) -> int:
+        raise NotImplementedError
+
+    def _param(self, value: Any) -> Any:
+        raise NotImplementedError
+
+    def _usage_groups(self, day: datetime.datetime, now: datetime.datetime) -> list[tuple]:
+        """(principal, calls, tokens_in, tokens_out, sum of reported costs, calls that reported one) per principal."""
+        raise NotImplementedError
+
+
+def _agent_row(agent: dict) -> dict:
+    row = {k: agent[k] for k in AGENT_FIELDS if k not in _LISTS}
+    for key, column in _LISTS.items():
+        row[column] = canonical_json(agent[key])
+    for key in ("version", "created_at", "updated_at"):
+        if key in agent:
+            row[key] = agent[key]
+    return row
+
+
+def _agent(row: dict) -> dict:
+    out = {k: row[k] for k in AGENT_FIELDS if k not in _LISTS}
+    for key, column in _LISTS.items():
+        out[key] = json.loads(row[column])
+    out["box_gui_vnc"] = bool(out["box_gui_vnc"])
+    out["daily_cost_usd_limit"] = _money_text(out["daily_cost_usd_limit"])
+    out["version"] = int(row["version"])
+    out["created_at"], out["updated_at"] = iso_utc(row["created_at"]), iso_utc(row["updated_at"])
+    return out
+
+
+def _provider(row: dict) -> dict:
+    out = {k: row[k] for k in PROVIDER_FIELDS}
+    out["enabled"] = bool(out["enabled"])
+    out["status"], out["latency_ms"] = row["status"], row["latency_ms"]
+    out["has_secret_ref"] = row["secret_ref"] is not None
+    for key in ("last_checked_at", "created_at", "updated_at"):
+        out[key] = None if row[key] is None else iso_utc(row[key])
+    return out
+
+
+def _model(row: dict) -> dict:
+    return {
+        "model_id": row["model_id"], "provider_id": row["provider_id"], "display_name": row["display_name"],
+        "context_window": row["context_window"], "capabilities": json.loads(row["capabilities_json"]),
+        "enabled": bool(row["enabled"]), "updated_at": iso_utc(row["updated_at"]),
+    }
+
+
+SQLITE_WORKBENCH_SCHEMA = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS workbench_agents (
+  agent_id             TEXT PRIMARY KEY,
+  display_name         TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  handle               TEXT NOT NULL,
+  role                 TEXT NOT NULL DEFAULT '' CHECK (length(role) <= 500),
+  status               TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('running', 'idle', 'paused', 'draft')),
+  owner                TEXT NOT NULL DEFAULT 'Jon' CHECK (length(owner) BETWEEN 1 AND 128),
+  soul_md              TEXT NOT NULL DEFAULT '' CHECK (length(soul_md) <= 16000),
+  rules_json           TEXT NOT NULL DEFAULT '[]' CHECK (json_type(rules_json) = 'array'),
+  skills_json          TEXT NOT NULL DEFAULT '[]' CHECK (json_type(skills_json) = 'array'),
+  tools_json           TEXT NOT NULL DEFAULT '[]' CHECK (json_type(tools_json) = 'array'),
+  primary_model        TEXT,
+  fallback_model       TEXT,
+  rpm_limit            INTEGER NOT NULL DEFAULT 30 CHECK (rpm_limit >= 0),
+  daily_tokens_limit   INTEGER NOT NULL DEFAULT 1000000 CHECK (daily_tokens_limit >= 0),
+  daily_cost_usd_limit TEXT,
+  max_delegation_depth INTEGER NOT NULL DEFAULT 1 CHECK (max_delegation_depth BETWEEN 0 AND 5),
+  box_runtime          TEXT NOT NULL DEFAULT 'k8s-job' CHECK (box_runtime IN ('k8s-job', 'container', 'none')),
+  box_target           TEXT NOT NULL DEFAULT 'c1' CHECK (box_target IN ('c1', 'talos', 'azure')),
+  box_gui_vnc          INTEGER NOT NULL DEFAULT 0 CHECK (box_gui_vnc IN (0, 1)),
+  version              INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workbench_providers (
+  provider_id     TEXT PRIMARY KEY,
+  display_name    TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  kind            TEXT NOT NULL CHECK (kind IN ('anthropic', 'openai', 'openai_compatible', 'ollama')),
+  base_url        TEXT NOT NULL CHECK (length(base_url) BETWEEN 1 AND 512),
+  secret_ref      TEXT,
+  key_hint        TEXT CHECK (key_hint IS NULL OR length(key_hint) BETWEEN 1 AND 16),
+  enabled         INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  status          TEXT NOT NULL DEFAULT 'not_connected'
+                  CHECK (status IN ('connected', 'not_connected', 'degraded', 'unknown')),
+  latency_ms      INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
+  last_checked_at TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workbench_models (
+  model_id          TEXT PRIMARY KEY CHECK (length(model_id) BETWEEN 1 AND 256),
+  provider_id       TEXT NOT NULL REFERENCES workbench_providers (provider_id) ON DELETE CASCADE,
+  display_name      TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  context_window    INTEGER CHECK (context_window IS NULL OR context_window > 0),
+  capabilities_json TEXT NOT NULL DEFAULT '[]' CHECK (json_type(capabilities_json) = 'array'),
+  enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  updated_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workbench_models_provider ON workbench_models (provider_id);
+"""
+
+
+def _iso(value: datetime.datetime) -> str:
+    # One fixed-width UTC form, the policy ledger's, so SQLite's text comparison is time order.
+    return value.astimezone(datetime.timezone.utc).isoformat(timespec="microseconds")
+
+
+class SqliteWorkbenchStore(WorkbenchStore):
+    """The workbench in a SQLite file (or memory), with the columns of PostgreSQL's `loop.workbench_*`. The file also
+    gets the policy gate's `usage_ledger` table (if it has none), so a `SqliteUsageLedger` on the same file is what
+    `usage_summary` reads."""
+
+    def __init__(self, path: str = ":memory:", clock: Callable[[], datetime.datetime] = utc_now) -> None:
+        super().__init__(clock)
+        self._lock = threading.Lock()
+        try:
+            self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
+            self._db.row_factory = sqlite3.Row
+            self._db.executescript(SQLITE_WORKBENCH_SCHEMA + SQLITE_USAGE_SCHEMA)
+        except sqlite3.Error as exc:
+            raise WorkbenchError(f"the workbench store cannot be opened ({exc.__class__.__name__})") from None
+
+    def close(self) -> None:
+        self._db.close()
+
+    def _param(self, value: Any) -> Any:
+        if isinstance(value, datetime.datetime):
+            return _iso(value)
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, Decimal):
+            return str(value)
+        return value
+
+    def _rows(self, sql: str, params: tuple) -> list[dict]:
+        try:
+            with self._lock:
+                return [dict(r) for r in self._db.execute(sql, params).fetchall()]
+        except sqlite3.Error as exc:
+            raise WorkbenchError(f"the workbench store cannot be read ({exc.__class__.__name__})") from None
+
+    def _write(self, sql: str, params: tuple) -> int:
+        try:
+            with self._lock:
+                return self._db.execute(sql, params).rowcount
+        except sqlite3.IntegrityError as exc:
+            text = str(exc)
+            if "UNIQUE" in text:
+                raise WorkbenchConflict("the id is taken") from None
+            if "FOREIGN KEY" in text:
+                raise WorkbenchInvalid("provider_id names no provider") from None
+            raise WorkbenchInvalid("the store refused a value") from None
+        except sqlite3.Error as exc:
+            raise WorkbenchError(f"the workbench store refused the change ({exc.__class__.__name__})") from None
+
+    def _usage_groups(self, day: datetime.datetime, now: datetime.datetime) -> list[tuple]:
+        rows = self._rows(
+            "SELECT principal, tokens_in, tokens_out, cost_usd FROM usage_ledger"
+            " WHERE recorded_at >= ? AND recorded_at <= ?",
+            (_iso(day), _iso(now)),
+        )
+        groups: dict[str, list] = {}
+        for r in rows:
+            g = groups.setdefault(r["principal"], [0, 0, 0, Decimal(0), 0])
+            g[0] += 1
+            g[1] += int(r["tokens_in"])
+            g[2] += int(r["tokens_out"])
+            if r["cost_usd"] is not None:
+                try:
+                    cost = Decimal(r["cost_usd"])
+                except InvalidOperation:
+                    raise WorkbenchError("the usage ledger holds a cost that is not an amount") from None
+                if not cost.is_finite() or cost < 0:
+                    raise WorkbenchError("the usage ledger holds a cost that is not an amount")
+                g[3] += cost
+                g[4] += 1
+        return [(p, *g) for p, g in groups.items()]
+
+
+# --- the probe -----------------------------------------------------------------------------------------------------------
+
+Probe = Callable[[str, bool], int]
+
+
+def probe_target(provider: dict) -> tuple[str, bool]:
+    """The URL the probe asks (the kind's model list under base_url, re-checked) and whether it is the local path."""
+    base = check_base_url(provider["kind"], provider["base_url"])
+    url = base + PROBE_PATHS[provider["kind"]]
+    return url, provider["kind"] == "ollama" and is_local_host(urlsplit(url).hostname)
+
+
+def default_probe(url: str, local: bool, *, timeout: float = PROBE_TIMEOUT, fetch: Callable = safe_fetch,
+                  **fetch_options: Any) -> int:
+    """The HTTP status of one GET, with no credential and no redirect followed; FetchError (with its reason code)
+    when it is refused or fails. Not local: `safe_fetch`, https to a public address only. Local: straight to the
+    loopback or cluster host, which is_local_host has admitted."""
+    if not local:
+        page = fetch(url, timeout=timeout, max_bytes=PROBE_MAX_BYTES, allow_truncated=True, **fetch_options)
+        return page.status
+    split = urlsplit(url)
+    if not is_local_host(split.hostname) or split.scheme not in ("http", "https"):
+        raise FetchError("the local probe asks only loopback or a cluster Service", "url_refused")
+    if split.scheme == "https":
+        conn: http.client.HTTPConnection = http.client.HTTPSConnection(
+            split.hostname, split.port or 443, timeout=timeout, context=ssl.create_default_context()
+        )
+    else:
+        conn = http.client.HTTPConnection(split.hostname, split.port or 80, timeout=timeout)
+    try:
+        conn.request("GET", split.path or "/", headers={"User-Agent": USER_AGENT, "Accept": "application/json",
+                                                         "Connection": "close"})
+        resp = conn.getresponse()
+        if 300 <= resp.status < 400:
+            raise RedirectRefusedError(resp.status, None)
+        resp.read(PROBE_MAX_BYTES)
+        return resp.status
+    except FetchError:
+        raise
+    except TimeoutError:
+        raise FetchError("the probe ran past its timeout", "timeout") from None
+    except ssl.SSLError:
+        raise FetchError("TLS failed", "tls_failed") from None
+    except OSError:
+        raise FetchError("cannot connect", "connect_failed") from None
+    except http.client.HTTPException:
+        raise FetchError("the exchange failed", "protocol_error") from None
+    finally:
+        conn.close()
+
+
+def probe_provider(
+    store: WorkbenchStore,
+    provider_id: str,
+    probe: Probe = default_probe,
+    timer: Callable[[], float] = time.monotonic,
+) -> dict:
+    """Probe one provider and record what it found. The answer names its status, latency, the HTTP status it got
+    and, when it did not connect, the fetcher's reason code; never its URL or the address it reached."""
+    provider = store.get_provider(provider_id)
+    if provider is None:
+        raise WorkbenchNotFound("no such provider")
+    url, local = probe_target(provider)
+    started = timer()
+    code: int | None = None
+    try:
+        code = probe(url, local)
+    except FetchError as exc:
+        status, reason, latency = "not_connected", exc.reason, None
+    except Exception:  # noqa: BLE001 - a probe that fails in any other way is a failed probe, never a 500
+        status, reason, latency = "not_connected", "probe_error", None
+    else:
+        latency = max(0, min(MAX_INT, int(round((timer() - started) * 1000))))
+        if type(code) is not int or not 100 <= code <= 599:
+            status, reason, code = "unknown", "probe_error", None
+        elif code >= 500:
+            status, reason = "degraded", "server_error"
+        else:
+            status, reason = "connected", None
+    recorded = store.record_provider_probe(provider_id, status, latency)
+    return {
+        "provider_id": provider_id, "status": status, "latency_ms": latency, "http_status": code,
+        "reason": reason, "checked_at": recorded["last_checked_at"],
+    }
+

@@ -1,5 +1,5 @@
-"""The checkpoint store, the usage ledger and the retrieval store on PostgreSQL 16, schema `loop` (specs 0020, 0032,
-0033). The only module that imports psycopg.
+"""The checkpoint store, the usage ledger, the retrieval store and the workbench store on PostgreSQL 16, schema `loop`
+(specs 0020, 0032, 0033, 0035). The only module that imports psycopg.
 
 `PgCheckpointStore` is `CheckpointStore` with its rows in `loop.runs`, `loop.steps`, `loop.events` and
 `loop.steer_inbox` (`sql/loop_schema.sql`, applied by the database's owner first) instead of a SQLite file. It keeps
@@ -24,6 +24,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import threading
 from decimal import Decimal
 from pathlib import Path
@@ -54,8 +55,9 @@ from .checkpoint import (
     check_list,
     cost_or_none,
 )
-from .policy_gate import LedgerError, UsageSummary, check_usage, windows
+from .policy_gate import LedgerError, UsageSummary, check_usage, utc_now, windows
 from .rag_store import FTS_CANDIDATES, Candidate, IngestResult, RagError, RagStore, VectorScorer, _retrieval, cosine
+from .workbench import WorkbenchConflict, WorkbenchError, WorkbenchInvalid, WorkbenchStore
 
 DSN_ENV = "LOOP_ENGINE_PG_DSN"
 CONNECT_TIMEOUT = 10
@@ -617,3 +619,91 @@ class PgRagStore(RagStore):
             if self._db.closed or (isinstance(exc, psycopg.OperationalError) and exc.sqlstate is None):
                 raise RagError(UNREACHABLE) from None
             raise RagError(f"the retrieval store refused the request (SQLSTATE {exc.sqlstate or 'unknown'})") from None
+
+
+_WORKBENCH_TABLE = re.compile(r"\bworkbench_(agents|providers|models)\b")
+
+
+class PgWorkbenchStore(WorkbenchStore):
+    """The workbench store on `loop.workbench_agents`, `loop.workbench_providers` and `loop.workbench_models` (spec
+    0035), with its own connection; `usage_summary` sums `loop.usage_ledger` in one statement, costs as NUMERIC.
+    Errors name only the SQLSTATE: a taken id is WorkbenchConflict, a model of no provider WorkbenchInvalid."""
+
+    def __init__(self, dsn: str, *, env_name: str = DSN_ENV, clock: Callable[[], datetime.datetime] | None = None) -> None:
+        super().__init__(clock or utc_now)
+        try:
+            check_dsn(dsn, env_name)
+        except CheckpointError as exc:
+            raise WorkbenchError(str(exc)) from None
+        self._env_name = env_name
+        self._lock = threading.Lock()
+        try:
+            self._db = psycopg.connect(
+                dsn, autocommit=True, connect_timeout=CONNECT_TIMEOUT, application_name="loop-engine",
+                row_factory=dict_row,
+            )
+        except psycopg.Error:
+            raise WorkbenchError(UNREACHABLE) from None
+        try:
+            found = self._run(lambda: self._db.execute(
+                "SELECT to_regclass('loop.workbench_models') IS NOT NULL AS ok").fetchone())
+            if not found or not found["ok"]:
+                raise WorkbenchError("the database has no loop.workbench_* tables: apply sql/loop_schema.sql first")
+        except BaseException:
+            self.close()
+            raise
+
+    @classmethod
+    def from_env(cls, env_name: str = DSN_ENV, environ: Mapping[str, str] | None = None) -> PgWorkbenchStore:
+        env = os.environ if environ is None else environ
+        dsn = env.get(env_name, "")
+        if not dsn:
+            raise WorkbenchError(f"{env_name} is not set")
+        return cls(dsn, env_name=env_name)
+
+    def __repr__(self) -> str:
+        return f"PgWorkbenchStore(dsn=<from {self._env_name}>)"
+
+    def close(self) -> None:
+        with contextlib.suppress(psycopg.Error):
+            self._db.close()
+
+    def _param(self, value: Any) -> Any:
+        return value  # psycopg takes datetime, bool and Decimal as they are
+
+    @staticmethod
+    def _sql(sql: str) -> str:
+        return _WORKBENCH_TABLE.sub(r"loop.workbench_\1", sql).replace("?", "%s")
+
+    def _rows(self, sql: str, params: tuple) -> list[dict]:
+        return self._run(lambda: self._db.execute(self._sql(sql), params).fetchall())
+
+    def _write(self, sql: str, params: tuple) -> int:
+        return self._run(lambda: self._db.execute(self._sql(sql), params).rowcount)
+
+    def _usage_groups(self, day: datetime.datetime, now: datetime.datetime) -> list[tuple]:
+        rows = self._run(lambda: self._db.execute(
+            "SELECT principal, count(*) AS calls, COALESCE(sum(tokens_in), 0) AS t_in,"
+            " COALESCE(sum(tokens_out), 0) AS t_out, sum(cost_usd) AS cost, count(cost_usd) AS priced"
+            " FROM loop.usage_ledger WHERE recorded_at >= %s AND recorded_at <= %s GROUP BY principal",
+            (day, now),
+        ).fetchall())
+        return [(r["principal"], int(r["calls"]), int(r["t_in"]), int(r["t_out"]), r["cost"], int(r["priced"]))
+                for r in rows]
+
+    def _run(self, work: Callable[[], Any]) -> Any:
+        try:
+            with self._lock:
+                return work()
+        except psycopg.errors.UniqueViolation:
+            raise WorkbenchConflict("the id is taken") from None
+        except psycopg.errors.ForeignKeyViolation:
+            raise WorkbenchInvalid("provider_id names no provider") from None
+        except psycopg.errors.CheckViolation:
+            raise WorkbenchInvalid("the store refused a value (a CHECK constraint)") from None
+        except psycopg.Error as exc:
+            if self._db.closed or (isinstance(exc, psycopg.OperationalError) and exc.sqlstate is None):
+                raise WorkbenchError(UNREACHABLE) from None
+            raise WorkbenchError(
+                f"the workbench store refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
+            ) from None

@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Layers, ListChecks, Map as MapIcon, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
 import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
 import type { Area, Room } from '@/lib/types'
-import { BOARD, agentPulse, deriveRunBoard, factMetric, providerPulse, pulseLine, runMetrics, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
+import { BOARD, agentPulse, askMetric, deriveRunBoard, factMetric, providerPulse, pulseLine, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
 import { StatusBadge } from './StatusBadge'
 import { RunPill, when } from './RunParts'
 import { areaIcon } from './icons'
@@ -33,20 +33,24 @@ export const WORKSPACES = [
   { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },
 ]
 
-export function CommandCenter({ areas, rooms, sheets, list, stats, view, now }: {
-  areas: Area[]; rooms: Room[]; sheets: number | null; list: RunList | null; stats: FactStats | null; view: WorkbenchPulseView; now: number
+export function CommandCenter({ areas, rooms, sheets, list, asked = list, stats, view, now }: {
+  areas: Area[]; rooms: Room[]; sheets: number | null
+  /** The newest runs, for the board; and the runs paused on a question, read on their own so none is missed. */
+  list: RunList | null; asked?: RunList | null
+  stats: FactStats | null; view: WorkbenchPulseView; now: number
 }) {
-  const { needs } = runMetrics(list)
+  const needs = askMetric(asked)
   const live = list && list.available ? list : null
+  const liveAsks = asked && asked.available ? asked : null
   const board = deriveRunBoard(live?.runs ?? [])
-  const asks = waitingAsks(live?.runs ?? [])
+  const asks = waitingAsks(liveAsks?.runs ?? [])
   const statusCount = (s: string) => live?.runs.filter((r) => r.status === s).length ?? 0
   return (
     <>
       <div className="cc-head">
         <div>
           <h1>Command Center</h1>
-          <p className="muted cc-pulse">{pulseLine(list, view)}</p>
+          <p className="muted cc-pulse">{pulseLine(list, view, asked)}</p>
         </div>
         <nav className="cc-actions" aria-label="Quick actions">
           <Link className="btn primary sm" href="/agents?new=1"><Plus size={16} aria-hidden="true" />New Agent</Link>
@@ -65,9 +69,10 @@ export function CommandCenter({ areas, rooms, sheets, list, stats, view, now }: 
       <div className="cc-grid">
         <section className="card cc-panel" aria-labelledby="cc-asks">
           <h2 id="cc-asks">Asks waiting on you</h2>
-          {!live ? <p className="needs"><strong>Not connected.</strong> {list && !list.available ? list.detail : 'the runs cannot be read'}; asks appear here once the runs database is readable.</p>
+          {!liveAsks ? <p className="needs"><strong>Not connected.</strong> {asked && !asked.available ? asked.detail : 'the runs cannot be read'}; asks appear here once the runs database is readable.</p>
             : asks.length === 0 ? <p className="needs calm"><CheckCircle2 size={18} aria-hidden="true" /> <strong>All clear: no runs waiting on you.</strong></p>
             : (
+              <>
               <ul className="ask-list">
                 {asks.map((a) => (
                   <li key={a.run_id} className="ask">
@@ -82,6 +87,8 @@ export function CommandCenter({ areas, rooms, sheets, list, stats, view, now }: 
                   </li>
                 ))}
               </ul>
+              {liveAsks.truncated && <p className="muted small">{liveAsks.limit} shown of more, the most recently paused; <Link href="/runs?status=PAUSED_ASK&amp;limit=200">see them all</Link>.</p>}
+              </>
             )}
         </section>
 

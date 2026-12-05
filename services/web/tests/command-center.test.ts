@@ -4,7 +4,7 @@ import pg from 'pg'
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import Hub from '@/app/page'
-import { BOARD, agentPulse, deriveRunBoard, deriveVerdicts, factMetric, providerPulse, pulseLine, runMetrics, spendPulse, verdictOf, waited, waitingAsks, type WorkbenchPulseView } from '@/lib/command-center'
+import { BOARD, agentPulse, askMetric, deriveRunBoard, deriveVerdicts, factMetric, providerPulse, pulseLine, runMetrics, spendPulse, verdictOf, waited, waitingAsks, type WorkbenchPulseView } from '@/lib/command-center'
 import { RUN_STATUSES, type RunList, type RunSummary } from '@/lib/hub'
 import { CommandCenter } from '@/components/CommandCenter'
 import type { WbAgent, WbModel, WbProvider, WbUsage } from '@/lib/workbench-catalog'
@@ -117,9 +117,9 @@ const ON: WorkbenchPulseView = {
 }
 const OFF: WorkbenchPulseView = { state: 'off', notes: {}, agents: null, providers: null, models: null, usage: null }
 const LIST: RunList = { available: true, filters: { status: null }, limit: 50, count: 2, truncated: false, runs: [run('a', 'PAUSED_ASK'), run('b', 'RUNNING')] }
-const center = (view: WorkbenchPulseView, list: RunList | null = LIST) => renderToStaticMarkup(createElement(CommandCenter, {
+const center = (view: WorkbenchPulseView, list: RunList | null = LIST, asked: RunList | null = list) => renderToStaticMarkup(createElement(CommandCenter, {
   areas: [{ id: 'home-lab', name: 'Home lab', summary: 'x', status: 'connected' }] as never, rooms: [{ id: 'r1', area: 'home-lab' }, { id: 'r2', area: 'home-lab' }] as never,
-  sheets: 4, list, stats: { available: true, entities: 9, evidence: 20, facts: 18, active_facts: 15, superseded_facts: 3, by_trust: { measured_live: 6, sourced: 5, inferred: 4, not_tested: 3 } }, view, now: Date.parse(T),
+  sheets: 4, list, asked, stats: { available: true, entities: 9, evidence: 20, facts: 18, active_facts: 15, superseded_facts: 3, by_trust: { measured_live: 6, sourced: 5, inferred: 4, not_tested: 3 } }, view, now: Date.parse(T),
 }))
 
 describe('the workbench pulse (spec 0037)', () => {
@@ -165,6 +165,24 @@ describe('the workbench pulse (spec 0037)', () => {
     expect(h).toMatch(/Agents<\/div><div class="n">4<\/div><small class="muted">agent sheets in the catalog/)
     expect(h.match(/data-known="false"/g)).toHaveLength(3)
     expect(h).not.toContain('$0')
+  })
+  it('reads the asks on their own, so a paused run older than the newest runs still counts, and a cut answer says so', () => {
+    // The newest runs hold no ask, but the PAUSED_ASK read finds one: the tile, the pulse and the list all show it.
+    const newest: RunList = { ...LIST, truncated: true, runs: [run('b', 'RUNNING')] }
+    const old: RunList = { available: true, filters: { status: 'PAUSED_ASK' }, limit: 50, count: 1, truncated: false, runs: [run('old-ask', 'PAUSED_ASK', '2026-11-01T00:00:00Z')] }
+    const h = center(ON, newest, old)
+    expect(h).toContain('class="tile kpi alert" data-known="true" href="/runs?status=PAUSED_ASK"')
+    expect(h).toContain('<code>old-ask</code>')
+    expect(h).not.toContain('All clear')
+    expect(pulseLine(newest, ON, old)).toBe('1 running of the newest 50 · 1 waiting on you · 0 delivered of the newest 50 · workbench live')
+    expect(askMetric(old)).toEqual({ known: true, value: 1, detail: 'paused on a question' })
+    const cut: RunList = { ...old, truncated: true }
+    expect(askMetric(cut)).toEqual({ known: true, value: 1, detail: 'paused on a question; more than 50 wait' })
+    expect(pulseLine(newest, ON, cut)).toContain('1+ waiting on you')
+    expect(center(ON, newest, cut)).toContain('50 shown of more, the most recently paused;')
+    expect(askMetric(null).known).toBe(false)
+    expect(askMetric({ available: false, reason: 'sign_in_off', detail: 'closed' })).toEqual({ known: false, value: null, detail: 'closed' })
+    expect(readFileSync('src/app/page.tsx', 'utf8')).toContain("api.runs.list({ status: 'PAUSED_ASK', limit: 50 })")
   })
   it('the old pages lost their plain "Hub" link, which the top bar\'s breadcrumb already gives, and /runs is headed Loops', () => {
     for (const f of ['runs', 'facts', 'profile', 'harness']) expect(readFileSync(`src/app/${f}/page.tsx`, 'utf8'), f).not.toContain('<Link href="/">Hub</Link></p>')

@@ -68,6 +68,16 @@ export function factMetric(stats: FactStats | null): Metric {
   return known(stats.facts, `${stats.entities} entities, ${stats.active_facts} active`)
 }
 
+/** The asks from their own `status=PAUSED_ASK` read (spec 0037), so an ask older than the newest runs is still counted;
+ *  a cut answer says the number is a floor. */
+export function askMetric(asks: RunList | null): Metric {
+  if (!asks) return unknown('the runs cannot be read')
+  if (!asks.available) return unknown(asks.detail)
+  const n = asks.runs.filter((r) => r.status === 'PAUSED_ASK').length
+  if (asks.truncated) return known(n, `paused on a question; more than ${asks.limit} wait`)
+  return known(n, n ? 'paused on a question' : 'nothing waiting')
+}
+
 /** The asks, the longest waiting first. */
 export function waitingAsks<T extends Pick<RunSummary, 'status' | 'run_id' | 'updated_at'>>(runs: T[]): T[] {
   return runs.filter((r) => r.status === 'PAUSED_ASK').sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.run_id.localeCompare(b.run_id))
@@ -125,11 +135,13 @@ export function spendPulse(v: WorkbenchPulseView): Pulse {
 }
 
 /** The line under the heading: what is live right now, each part only when its source answered. */
-export function pulseLine(runs: RunList | null, v: WorkbenchPulseView): string {
+export function pulseLine(runs: RunList | null, v: WorkbenchPulseView, asks: RunList | null = runs): string {
   const parts: string[] = []
   if (runs && runs.available) {
     const b = deriveRunBoard(runs.runs)
-    parts.push(`${b.counts.running} running`, `${b.counts.needs} waiting on you`, `${b.counts.delivered} delivered`)
+    const a = askMetric(asks)
+    const newest = runs.truncated ? ` of the newest ${runs.limit}` : ''
+    parts.push(`${b.counts.running} running${newest}`, a.known ? `${a.value}${asks && asks.available && asks.truncated ? '+' : ''} waiting on you` : 'asks not connected', `${b.counts.delivered} delivered${newest}`)
   } else parts.push('runs not connected')
   parts.push(v.state === 'on' ? 'workbench live' : v.state === 'signed_out' ? 'workbench: sign in' : 'workbench off')
   return parts.join(' · ')

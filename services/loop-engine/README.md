@@ -170,7 +170,7 @@ Spec 0031 adds two routes, with `--graphs-dir`:
 
 Costs are `NULL` when not reported, never 0: `record_step(..., cost_usd=None, by_model=None)`, and `GET /runs/<id>` shows each step's `cost_usd`. `src/loop_engine/stall.py`'s `assess_stall(events, threshold=3)` tells a moving loop from a stall that is new (escalate once) or already escalated (do not repeat).
 
-Spec 0035 adds the workbench's routes, on the same database as the checkpoints (the `--db` file, or the `loop.workbench_*` tables that `migrate` adds): see [The workbench](#the-workbench).
+Spec 0035 adds the workbench's routes, on the same database as the checkpoints (the `--db` file, or the `loop.workbench_*` tables that `migrate` adds): see [The workbench](#the-workbench). Spec 0038 adds `POST /workbench/chat`, a live chat turn behind the policy gate, its usage in the same database's ledger: see [The chat](#the-chat).
 
 It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the name of a variable holding a token of 16 characters or more, which every path but `/healthz` then requires (`401` otherwise). Plain HTTP: put a TLS proxy in front off loopback. No answer or log holds the token, the DSN or a stack trace. The routes and their refusals: [spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md#3-the-read-and-control-api).
 
@@ -231,24 +231,41 @@ Spec 0035: the agents, model providers and models the web app's workbench edits,
 | `GET /workbench/agents/<id>` | | `{"agent"}`, `404` for none |
 | `PUT /workbench/agents/<id>` | the fields to change, and the `version` read (optional) | `{"agent"}`, version + 1; `409` when it changed since that version |
 | `DELETE /workbench/agents/<id>` | | `{"deleted": true, "agent_id"}` |
-| `GET /workbench/providers` | | `{"providers": [...], "count"}` |
+| `GET /workbench/providers` | | `{"providers": [...], "count"}`, each with `secret_status` (spec 0038) |
 | `POST /workbench/providers` | `provider_id`, `display_name`, `kind`, `base_url`, and `secret_ref`, `key_hint`, `enabled` | `201` `{"provider"}`, status `not_connected` |
 | `PUT /workbench/providers/<id>` | the fields to change; a new `base_url` or `kind` sets status `unknown` | `{"provider"}` |
 | `DELETE /workbench/providers/<id>` | | `{"deleted": true, "provider_id"}`, its models with it |
 | `POST /workbench/providers/<id>/test` | `{}` | `{"provider_id", "status", "latency_ms", "http_status", "reason", "checked_at"}` |
 | `GET /workbench/models` | | `{"models": [...], "count"}` |
-| `POST /workbench/models` | `model_id`, `provider_id` (one that exists), `display_name`, and `context_window`, `capabilities`, `enabled` | `201` `{"model"}` |
+| `POST /workbench/models` | `model_id`, `provider_id` (one that exists), `display_name`, and `context_window`, `capabilities`, `enabled`, `input_cost_per_mtok`, `output_cost_per_mtok` (spec 0038: US dollars a million tokens, null when unpriced) | `201` `{"model"}` |
 | `PATCH /workbench/models/<id>` | `{"enabled": true \| false}` | `{"model"}`; a `/` in the id is sent as `%2F` |
 | `DELETE /workbench/models/<id>` | | `{"deleted": true, "model_id"}` |
 | `GET /workbench/usage` | | today's (UTC) `calls`, `tokens_in`, `tokens_out`, `tokens_total`, `cost_usd`, `priced_calls`, `unpriced_calls`, and `by_principal` |
+| `POST /workbench/chat` | `agent_id`, `messages`, and `model_id` (spec 0038) | the reply and its receipt; see [The chat](#the-chat) |
 
 An agent's fields and defaults: `handle` (`@` and its id), `role` (`''`, at most 500), `status` (`idle`; `running`, `paused`, `draft`), `owner` (`Jon`), `soul_md` (`''`, at most 16,000 characters, line breaks and tabs allowed), `rules`, `skills`, `tools` (lists of at most 64 strings), `primary_model` and `fallback_model` (null or a model id), `rpm_limit` (30), `daily_tokens_limit` (1,000,000), `daily_cost_usd_limit` (null, or dollars with at most 6 decimal places), `max_delegation_depth` (1, from 0 to 5), `box_runtime` (`k8s-job`; `container`, `none`), `box_target` (`c1`; `talos`, `azure`) and `box_gui_vnc` (false). No text holds a control character. Other fields are refused (`400`).
 
-**A provider never holds a key.** `secret_ref` says where it is kept: `openbao:<path>` or `env:<VARIABLE>`. `key_hint` is at most 16 characters with at most 6 letters or digits shown, such as `••••7Q2f`. Text that looks like a key (`sk-`, `ghp_`, `Bearer `, a hex run of 32 or a token run of 40) is refused in both. `base_url` is `https` to a host that is not local, and not a private or special-purpose address when it is one; only an `ollama` provider may name loopback or a `*.svc.cluster.local` Service, over `http` or `https`. No user, password, query or fragment.
+**A provider never holds a key.** `secret_ref` says where it is kept: `openbao:<path>` or `env:<VARIABLE>`. `key_hint` is at most 16 characters with at most 6 letters or digits shown, such as `••••7Q2f`. Text that looks like a key (`sk-`, `ghp_`, `Bearer `, a hex run of 32 or a token run of 40) is refused in both. `base_url` is `https` to a host that is not local, and not a private or special-purpose address when it is one; only an `ollama` or (spec 0038) `openai_compatible` provider may name loopback or a `*.svc.cluster.local` Service, over `http` or `https`. No user, password, query or fragment. An OpenAI-style `base_url` ends at its API version (`https://api.openai.com/v1`): the chat posts to `<base_url>/chat/completions`.
 
-**The probe** (`POST .../test`) asks the kind's model list once (`/v1/models` for `anthropic`, `/models` for `openai` and `openai_compatible`, `/api/tags` for `ollama`) with no credential. It goes through `safe_fetch` (public address only, pinned, no redirect, at most 64 KiB read, 5 seconds), or, for a local `ollama` only, straight to that host, still following no redirect. Any HTTP answer below 500 is `connected` (the server answered; with no key sent, it says nothing about the key), 500 and above `degraded`, and a refusal or failure `not_connected` with the fetcher's code in `reason` (`ssrf_blocked`, `redirect_refused`, `timeout`, ...). The answer never names the URL or the address reached. `make_server(..., provider_probe=...)` takes another probe, as the tests do.
+**The probe** (`POST .../test`) asks the kind's model list once (`/v1/models` for `anthropic`, `/models` for `openai` and `openai_compatible`, `/api/tags` for `ollama`) with no credential. It goes through `safe_fetch` (public address only, pinned, no redirect, at most 64 KiB read, 5 seconds), or, for a local `ollama` or `openai_compatible` only, straight to that host, still following no redirect. Any HTTP answer below 500 is `connected` (the server answered; with no key sent, it says nothing about the key), 500 and above `degraded`, and a refusal or failure `not_connected` with the fetcher's code in `reason` (`ssrf_blocked`, `redirect_refused`, `timeout`, ...). The answer never names the URL or the address reached. `make_server(..., provider_probe=...)` takes another probe, as the tests do.
 
 **Usage** sums `loop.usage_ledger` (spec 0032) from midnight UTC to now: a cost is the sum of the costs reported, `null` when no call reported one, never `0`, and `unpriced_calls` counts the calls that reported none.
+
+## The chat
+
+Spec 0038: `POST /workbench/chat` with `{"agent_id", "messages": [{"role": "user" | "assistant", "content"}], "model_id"?}` (1 to 40 messages of 1 to 32,000 characters, 200,000 in all, the last the user's; a 1 MiB body) is one live turn with a workbench agent ([`src/loop_engine/workbench_chat.py`](src/loop_engine/workbench_chat.py)). In order: the agent (`404`) and its model (the one asked, else its primary; `400 no_model_configured`); the policy gate on the agent's own `PolicySpec` (principal `agent:<id>`, only its primary and fallback models, its ceilings) **before anything else** (`429` rpm, tokens or cost reached, with the gate's counts; `503 budget_probe_error`; `403` otherwise); the model and provider enabled (`422`); the key (`503` with the resolver's code, the provider and its `secret_ref`); then one call with the agent's system prompt (cut at 16 KiB and said so), 90 seconds at most, and one row in the ledger. The answer: `reply`, `finish_reason`, `tokens_in`, `tokens_out` (null when not reported), `cost_usd` (only when the model has both prices; null, never 0, otherwise), `latency_ms`, `usage_recorded` (false when the row was lost, counted in `usage_write_gaps` and logged as a count), `truncated` and the agent, provider and model. A refusal is `{"error", "refusal": {"code", "detail", ...}}`; a provider's own error text is redacted of the key and anything that looks like one, and no answer names a URL or address.
+
+A public provider is called through `safe_fetch.safe_request` (the pinned fetcher, with a `POST` body; no redirect); an `ollama` or `openai_compatible` provider on loopback or a cluster Service straight, no redirect. The kinds: `openai` and `openai_compatible` `POST <base_url>/chat/completions` with `Authorization: Bearer`; `anthropic` `POST <base_url>/v1/messages` with `x-api-key`, `anthropic-version: 2023-06-01` and `max_tokens` 1024; `ollama` `POST <base_url>/api/chat` with `stream: false`.
+
+**Where `serve` finds a key** ([`src/loop_engine/secret_resolver.py`](src/loop_engine/secret_resolver.py)), at each call, never stored:
+
+| `secret_ref` | Read from |
+|---|---|
+| none | nothing, for `ollama`, and `openai_compatible` on loopback or a cluster Service (`not_required`); any other is refused `secret_ref_missing` |
+| `env:<VARIABLE>` | `serve`'s environment, only for `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `OMNIROUTE_API_KEY`, or a name starting `LOOP_ENGINE_PROVIDER_` or `HUB_PROVIDER_`; any other is `secret_ref_disallowed`, so no row can send `serve`'s token or DSN to a provider |
+| `openbao:<path>` | a file under `LOOP_ENGINE_PROVIDER_SECRETS_DIR`: `<path>` as folders, or the one file named by the path with each `/` as `__` (`openbao:c1/providers/anthropic` is `c1/providers/anthropic` or `c1__providers__anthropic`), as the platform's OpenBao agent or a Kubernetes Secret volume renders it. A link is followed only inside the folder; one line of at most 4,096 bytes |
+
+Each provider answer's `secret_status` says which applies now: `ready`, `not_required`, `not_mounted` (or not usable), `missing_ref` or `disallowed`; never the key.
 
 ## Change it
 
@@ -263,6 +280,7 @@ An agent's fields and defaults: `handle` (`@` and its id), `role` (`''`, at most
 - **The policy gate:** `src/loop_engine/policy_gate.py`, and `PgUsageLedger` in `src/loop_engine/pg_checkpoint.py`, tested in `tests/test_policy_gate.py` on SQLite and PostgreSQL 16. A ledger column changes in `SQLITE_USAGE_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0032.sql` is the file it migrates over.
 - **Retrieval or the fetcher:** `src/loop_engine/rag_chunker.py`, `rag_store.py` and `safe_fetch.py`, and `PgRagStore` in `src/loop_engine/pg_checkpoint.py`, tested in `tests/test_rag_and_safe_fetch.py` on SQLite and PostgreSQL 16. A `rag_*` column changes in `SQLITE_RAG_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0033.sql` is the file it migrates over. A blocked network is a row of `BLOCKED_NETWORKS`; write an IPv4 block in short form (`10/8`), as CI's privacy check refuses a dotted address in `10/8` or `100.64/10`.
 - **The workbench:** `src/loop_engine/workbench.py` (the checks, `SqliteWorkbenchStore`, the probe), `PgWorkbenchStore` in `src/loop_engine/pg_checkpoint.py` and the `/workbench/*` routes in `api.py`, tested in `tests/test_workbench.py` on SQLite and PostgreSQL 16. A `workbench_*` column changes in `SQLITE_WORKBENCH_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0035.sql` is the file it migrates over. The web app restates these checks in its own `src/lib/workbench-control.ts`; change both.
+- **The chat or the resolver:** `src/loop_engine/workbench_chat.py` (the request check, the policy, the prompt, the kinds' requests and replies, the price, `WorkbenchChat` for `serve`) and `src/loop_engine/secret_resolver.py`, tested in `tests/test_workbench_chat.py` (with a transport that records each call, a loopback stub provider, and `serve` on SQLite and PostgreSQL 16) and `tests/test_secret_resolver.py`. The web app restates the request check and the refusal codes in `src/lib/workbench-chat.ts`; change both. A new env name for keys goes in `ALLOWED_ENV_EXACT` or under one of `ALLOWED_ENV_PREFIXES`, never a wildcard.
 - **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/0001-components.md).
 
 ## Code
@@ -277,10 +295,12 @@ An agent's fields and defaults: `handle` (`@` and its id), `role` (`''`, at most
 | `src/loop_engine/policy_gate.py` | `PolicySpec`, `narrow_policy`, `PolicyGate` and `usage_write_gaps`, `SqliteUsageLedger`, `GatedProvider`, `truncate_disclosed` (spec 0032) |
 | `src/loop_engine/rag_chunker.py` | `chunk_document`: deterministic overlapping token windows and the document's `content_sha256` (spec 0033) |
 | `src/loop_engine/rag_store.py` | `SqliteRagStore`, the hybrid ranking (`0.6` vector, `0.4` text), `vector_search_ok` and its `fallback_reason`, the citation trail (spec 0033) |
-| `src/loop_engine/safe_fetch.py` | `validate_public_ip` and `safe_fetch`: one resolution, a connection pinned to the checked address, no redirect, a capped body (spec 0033) |
+| `src/loop_engine/safe_fetch.py` | `validate_public_ip` and `safe_fetch`: one resolution, a connection pinned to the checked address, no redirect, a capped body (spec 0033); `safe_request`, the same with a `POST` body and headers (spec 0038) |
 | `src/loop_engine/workbench.py` | The workbench's checks, `SqliteWorkbenchStore`, `usage_summary` and the provider probe (`probe_provider`, `default_probe`) (spec 0035) |
+| `src/loop_engine/secret_resolver.py` | `resolve_provider_secret` and `describe_provider_secret_status`: a provider's key from its `secret_ref`, at the call (spec 0038) |
+| `src/loop_engine/workbench_chat.py` | `run_workbench_chat` and `WorkbenchChat`: one chat turn behind the policy gate, the four kinds' requests and replies, its price and ledger row (spec 0038) |
 | `src/loop_engine/facts_emit.py` | `facts_sql(store, run_id)`: a finished run's receipt as append-only SQL for the fact graph |
-| `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`), and the workbench's `/workbench/*` (spec 0035) |
+| `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`), and the workbench's `/workbench/*` (spec 0035) with its chat (spec 0038) |
 | `src/loop_engine/dispatch.py` | `Dispatcher`: `POST /runs` and `POST /runs/<id>/resume`, graphs from `--graphs-dir` only, runs on bounded threads; the collision check, pressure gate and `UNKNOWN` slots under its lock; `catalog()` for `GET /graphs`, `topology()` for `GET /graphs/<name>`; `reclaim()` for `POST /runs/<id>/reclaim` and `pressure_status()` for `GET /pressure` (spec 0031) |
 | `src/loop_engine/pressure.py` | `check(probes, limits)`: the fail-closed pressure gate, and Linux `/proc` readers |
 | `src/loop_engine/reclaim.py` | `assess(record, probes)`: whether an `UNKNOWN` run's slot may be freed, on evidence only, keyed by harness |

@@ -31,6 +31,8 @@ describe('the harness catalog (spec 0030)', () => {
       'POST /api/v1/workbench/providers', 'PUT /api/v1/workbench/providers/{providerId}', 'DELETE /api/v1/workbench/providers/{providerId}',
       'POST /api/v1/workbench/providers/{providerId}/test', 'POST /api/v1/workbench/models', 'PATCH /api/v1/workbench/models/{modelId}',
       'DELETE /api/v1/workbench/models/{modelId}',
+      // Spec 0038: a chat turn spends money, so it is an admin's.
+      'POST /api/v1/workbench/chat',
     ])
   })
   it('lists every graph with its validity and a topology link, the API, the seams, the agents, areas and rooms', () => {
@@ -65,7 +67,7 @@ describe('the harness catalog (spec 0030)', () => {
     expect(html).toContain('LOOP_ENGINE_API_URL is not set')
     expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
     expect(html).toContain('href="/agents/builder"')
-    expect(html).toMatch(/API operations<\/div><div class="n">33<\/div>/) // 18, and the workbench's 15 (spec 0035)
+    expect(html).toMatch(/API operations<\/div><div class="n">34<\/div>/) // 18, the workbench's 15 (spec 0035) and its chat (spec 0038)
     expect(html).toMatch(/Loop graphs<\/div><div class="n">Unavailable<\/div>/)
   })
   it('is in the menu, the palette and the Command Center\'s workspaces', () => {

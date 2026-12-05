@@ -21,6 +21,9 @@ describe('nav builder', () => {
   it('has the Runs link (spec 0022)', () => {
     expect(buildNav(c).top.map((l) => l.href)).toContain('/runs')
   })
+  it('has the Chat link (spec 0038)', () => {
+    expect(buildNav(c).top.map((l) => l.href)).toContain('/chat')
+  })
   it('has the Connect link (spec 0036)', () => {
     expect(buildNav(c).top.map((l) => l.href)).toContain('/connect')
   })
@@ -38,9 +41,9 @@ describe('nav builder', () => {
 describe('grouped workbench menu (spec 0034)', () => {
   const nav = buildNav(loadCatalog('catalog'))
   it('groups the workspaces as Operate, Build, Connect and Account, in order, each page once', () => {
-    // Spec 0036 adds the Connect section, between Build and Account.
+    // Spec 0036 adds the Connect section, between Build and Account; spec 0038 adds Chat after Loops.
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
-      ['Operate', ['Home /', 'Loops /runs', 'Work /work', 'Systems /systems']],
+      ['Operate', ['Home /', 'Loops /runs', 'Chat /chat', 'Work /work', 'Systems /systems']],
       ['Build', ['Agents /agents', 'Facts /facts', 'Notebook /notebook', 'Harness /harness']],
       ['Connect', ['Connect /connect']],
       ['Account', ['Profile /profile']],

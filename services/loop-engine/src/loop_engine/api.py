@@ -24,6 +24,13 @@ The workbench (spec 0035), on the store's own database (`workbench.py`), each an
     GET    /workbench/models                 every model;  POST: a new one of a provider that exists
     PATCH  /workbench/models/<id>            {"enabled": true | false};  DELETE
     GET    /workbench/usage                  today's (UTC) calls, tokens and reported cost from loop.usage_ledger
+    POST   /workbench/chat                   {"agent_id", "messages", "model_id"?}: one live chat turn behind the
+                                             policy gate, written to the usage ledger (spec 0038, workbench_chat.py)
+
+Spec 0038: each provider answer also carries `secret_status` (ready, not_required, not_mounted, missing_ref or
+disallowed; secret_resolver.py), whether its key can be found now, never the key. Without a `chat` (no usage ledger)
+POST /workbench/chat is 503. A chat refusal is `{"error": <sentence>, "refusal": {"code", "detail", ...}}`, its status
+the one workbench_chat.py names.
 
 Without a `dispatcher` (`serve` without `--graphs-dir`) it runs no step and resumes nothing, and the last two are
 `403`: a steer waits in the run's inbox and an answer in its events until a controller resumes the run
@@ -72,6 +79,8 @@ from .workbench import (
     default_probe,
     probe_provider,
 )
+from .workbench_chat import MAX_BODY as CHAT_MAX_BODY
+from .workbench_chat import ChatRefused, WorkbenchChat
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -124,7 +133,9 @@ WORKBENCH_ROUTES = {
     ("models", False, None): ("GET", "POST"),
     ("models", True, None): ("PATCH", "DELETE"),
     ("usage", False, None): ("GET",),
+    ("chat", False, None): ("POST",),
 }
+CHAT_OFF = "chat is off: serve was started without a usage ledger"
 
 
 def _int(value: str, name: str, low: int, high: int) -> int:
@@ -186,8 +197,16 @@ def make_handler(
     dispatcher: Dispatcher | None = None,
     workbench_factory: Callable[[], WorkbenchStore] | None = None,
     provider_probe: Probe = default_probe,
+    chat: WorkbenchChat | None = None,
 ) -> type:
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
+    if chat is not None:
+        secret_status = chat.secret_status
+    else:
+        from .secret_resolver import describe_provider_secret_status
+
+        def secret_status(p: dict) -> str:
+            return describe_provider_secret_status(p["kind"], p["base_url"], p["secret_ref"])
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "loop-engine"
@@ -305,6 +324,8 @@ def make_handler(
                 self._send(exc.status, {"error": exc.message})
             except DispatchRefused as exc:
                 self._send(exc.status, {**exc.extra, "error": exc.message})
+            except ChatRefused as exc:
+                self._send(exc.status, exc.body())
             except RunLockedError:
                 self._send(409, {"error": "a controller holds the run now; answer again once it stops"})
             except CheckpointError:
@@ -440,7 +461,10 @@ def make_handler(
                     check_model_id(key)
                 else:
                     check_slug(key, "agent_id" if collection == "agents" else "provider_id")
-            body = self._body(WORKBENCH_MAX_BODY) if method in ("POST", "PUT", "PATCH") else None
+            if collection == "chat" and chat is None:
+                raise _Refused(503, CHAT_OFF)
+            limit = CHAT_MAX_BODY if collection == "chat" else WORKBENCH_MAX_BODY
+            body = self._body(limit) if method in ("POST", "PUT", "PATCH") else None
             with contextlib.closing(workbench_factory()) as store:
                 status, answer, extra = getattr(self, f"_wb_{collection}")(store, method, key, body, route[2])
             self._send(status, answer, extra)
@@ -463,18 +487,22 @@ def make_handler(
             return 200, {"deleted": True, "agent_id": key}, None
 
         def _wb_providers(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, action: Any):
+            def shown(p: dict) -> dict:
+                return {**p, "secret_status": secret_status(p)}
+
             if key is None and method == "GET":
-                providers = store.list_providers()
+                providers = [shown(p) for p in store.list_providers()]
                 return 200, {"providers": providers, "count": len(providers)}, None
             if key is None:
-                provider = store.upsert_provider(body, mode="create")
+                provider = shown(store.upsert_provider(body, mode="create"))
                 return 201, {"provider": provider}, {"Location": f"/workbench/providers/{provider['provider_id']}"}
             if action == "test":
                 if body:
                     raise _Refused(400, "the body is {} and nothing else")
                 return 200, probe_provider(store, key, provider_probe), None
             if method == "PUT":
-                return 200, {"provider": store.upsert_provider(_same_id(body, "provider_id", key), mode="update")}, None
+                changed = store.upsert_provider(_same_id(body, "provider_id", key), mode="update")
+                return 200, {"provider": shown(changed)}, None
             store.delete_provider(key)
             return 200, {"deleted": True, "provider_id": key}, None
 
@@ -494,6 +522,13 @@ def make_handler(
 
         def _wb_usage(self, store: WorkbenchStore, *_: Any):
             return 200, store.usage_summary(), None
+
+        def _wb_chat(self, store: WorkbenchStore, method: str, key: Any, body: dict | None, _: Any):
+            answer = chat.run(store, body)  # type: ignore[union-attr]
+            if not answer["usage_recorded"] and not quiet:
+                gaps = chat.gate.usage_write_gaps  # type: ignore[union-attr]
+                sys.stderr.write(f"loop-engine serve: a chat's usage row was not written (usage_write_gaps {gaps})\n")
+            return 200, answer, None
 
     return Handler
 
@@ -515,6 +550,7 @@ def make_server(
     dispatcher: Dispatcher | None = None,
     workbench_factory: Callable[[], WorkbenchStore] | None = None,
     provider_probe: Probe = default_probe,
+    chat: WorkbenchChat | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -527,7 +563,7 @@ def make_server(
 
         server_class = _V6
     server = server_class(
-        (host, port), make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe)
+        (host, port), make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat)
     )
     server.daemon_threads = True
     return server

@@ -95,6 +95,9 @@ def test_a_key_hint_that_is_a_key_or_shows_too_much_is_refused(hint):
     ("ollama", "http://ollama.ai.svc.cluster.local:11434", "http://ollama.ai.svc.cluster.local:11434"),
     ("ollama", "https://ollama.example.com", "https://ollama.example.com"),
     ("anthropic", "https://93.184.216.34", "https://93.184.216.34"),
+    # Spec 0038: an OpenAI-compatible server beside the engine, on loopback or a cluster Service, as an ollama may be.
+    ("openai_compatible", "https://gw.ai.svc.cluster.local", "https://gw.ai.svc.cluster.local"),
+    ("openai_compatible", "http://127.0.0.1:8000/v1", "http://127.0.0.1:8000/v1"),
 ])
 def test_a_base_url_is_https_or_a_local_ollama(kind, url, stored):
     assert check_base_url(kind, url) == stored
@@ -105,7 +108,8 @@ def test_a_base_url_is_https_or_a_local_ollama(kind, url, stored):
     ("ollama", "http://ollama.example.com"),  # http to a host that is not local
     ("anthropic", "http://127.0.0.1:8080"),  # loopback, not ollama
     ("openai", "https://localhost"),
-    ("openai_compatible", "https://gw.ai.svc.cluster.local"),
+    ("openai", "https://gw.ai.svc.cluster.local"),
+    ("anthropic", "http://localhost:8000"),
     ("openai", "https://169.254.169.254"),  # cloud metadata
     ("openai", "https://192.168.1.5"),
     ("openai", "https://[::1]"),
@@ -245,7 +249,7 @@ def test_a_provider_keeps_a_reference_never_a_key_and_its_models_go_with_it(wb):
     moved = store.upsert_provider({"provider_id": "anthropic", "base_url": "https://api.anthropic.example"},
                                   mode="update")
     assert (moved["status"], moved["latency_ms"], moved["last_checked_at"]) == ("unknown", None, None)
-    with pytest.raises(WorkbenchInvalid, match="only an ollama provider"):
+    with pytest.raises(WorkbenchInvalid, match="only an ollama or openai_compatible provider"):
         store.upsert_provider({"provider_id": "ollama", "kind": "openai"}, mode="update")
     with pytest.raises(WorkbenchInvalid):
         store.upsert_provider({"provider_id": "anthropic", "secret_ref": RAW_KEY}, mode="update")

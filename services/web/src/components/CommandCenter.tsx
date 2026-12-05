@@ -2,7 +2,7 @@
 // the workspaces and, folded shut at the bottom, the Lab Map of areas and rooms. It draws only what the page read on the
 // server and passes in; every tile carries whether its number is known (data-known) and says why when it is not.
 import Link from 'next/link'
-import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Layers, ListChecks, Map as MapIcon, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
+import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Layers, ListChecks, Map as MapIcon, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
 import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
 import type { Area, Room } from '@/lib/types'
 import { BOARD, agentPulse, askMetric, deriveRunBoard, factMetric, providerPulse, pulseLine, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
@@ -24,6 +24,7 @@ function Kpi({ label, m, Icon, href, alert }: { label: string; m: Pulse; Icon: t
 
 export const WORKSPACES = [
   { href: '/runs', label: 'Loops', text: 'Loop cockpit: graph, tree, grid and verdicts', Icon: Activity },
+  { href: '/chat', label: 'Chat', text: 'Talk to a workbench agent, behind its policy ceiling', Icon: MessageSquare },
   { href: '/facts', label: 'Facts', text: 'The fact graph as a graph, cells or a table', Icon: Waypoints },
   { href: '/agents', label: 'Agents', text: 'Agents Studio: identity, skills, tools, model and box', Icon: Bot },
   { href: '/harness', label: 'Harness', text: 'Loop graphs, API endpoints, agents and rooms', Icon: Layers },

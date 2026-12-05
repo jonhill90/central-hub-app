@@ -5,6 +5,8 @@
 DNS answer that changes between the check and the connection (DNS rebinding) cannot move it. The request still names
 the original host, in `Host` and, over HTTPS, in TLS SNI and the certificate's hostname check. A redirect is refused,
 never followed, and a body over `max_bytes` is refused (or, when asked, cut and marked `truncated=True`).
+`safe_request` is the same with another method, a body and headers of the caller's (spec 0038: a model provider's
+chat call, which must never be turned on the network it runs in either).
 
 A public address is one outside every special-purpose block of the IANA registries (RFC 6890 and its updates), and
 not private, loopback, link-local, multicast, reserved, unspecified or otherwise not global by Python's `ipaddress`. An
@@ -20,7 +22,7 @@ import socket
 import ssl
 import time
 from dataclasses import dataclass
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
 DEFAULT_TIMEOUT = 10.0
@@ -29,6 +31,7 @@ DEFAULT_MAX_BYTES = 1_048_576
 MAX_URL = 2048
 USER_AGENT = "loop-engine-safe-fetch/1"
 _READ = 65_536
+_OWN_HEADERS = frozenset({"host", "content-length", "connection", "transfer-encoding"})
 
 
 def _v4(cidr: str) -> ipaddress.IPv4Network:
@@ -151,6 +154,39 @@ def safe_fetch(
 ) -> FetchedPage:
     """GET `url` from a public address pinned at resolution; FetchError (one of its kinds) otherwise. `timeout` bounds
     the whole fetch, connection and body together."""
+    return safe_request(
+        url, timeout=timeout, max_bytes=max_bytes, allow_http=allow_http, allow_truncated=allow_truncated,
+        resolver=resolver, connector=connector, ssl_context=ssl_context,
+    )
+
+
+def safe_request(
+    url: str,
+    *,
+    method: str = "GET",
+    body: bytes | None = None,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+    allow_http: bool = False,
+    allow_truncated: bool = False,
+    resolver: Resolver | None = None,
+    connector: Connector | None = None,
+    ssl_context: ssl.SSLContext | None = None,
+) -> FetchedPage:
+    """`safe_fetch` with `method` (GET or POST), a `body` and the caller's `headers`, which may not set Host,
+    Content-Length, Connection or Transfer-Encoding, nor hold a line break. The same pinning, no redirect and size
+    limit."""
+    if method not in ("GET", "POST"):
+        raise FetchError("method is GET or POST", "invalid_argument")
+    if body is not None and not isinstance(body, bytes):
+        raise FetchError("body is bytes", "invalid_argument")
+    extra = dict(headers or {})
+    for name, value in extra.items():
+        if not isinstance(name, str) or not isinstance(value, str) or any(c in name + value for c in "\r\n\0"):
+            raise FetchError("a header is one line of text", "invalid_argument")
+        if name.lower() in _OWN_HEADERS:
+            raise FetchError("the fetcher sets that header itself", "invalid_argument")
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
         raise FetchError(f"timeout is a number of seconds above 0 and at most {MAX_TIMEOUT:g}", "invalid_argument")
     if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
@@ -176,7 +212,9 @@ def safe_fetch(
         if scheme == "https":
             context = ssl_context if ssl_context is not None else ssl.create_default_context()
             sock = context.wrap_socket(sock, server_hostname=host)
-        return _exchange(sock, url, scheme, host, port, target, str(pinned), deadline, max_bytes, allow_truncated)
+        return _exchange(
+            sock, url, scheme, host, port, target, str(pinned), deadline, max_bytes, allow_truncated, method, body, extra
+        )
     except FetchError:
         raise
     except TimeoutError:
@@ -285,10 +323,14 @@ def _exchange(
     deadline: float,
     max_bytes: int,
     allow_truncated: bool,
+    method: str = "GET",
+    body: bytes | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> FetchedPage:
     sock.settimeout(_left(deadline))
     conn = _PinnedConnection(sock, host, port, 443 if scheme == "https" else 80, _left(deadline))
-    conn.request("GET", target, headers={"User-Agent": USER_AGENT, "Accept": "*/*", "Connection": "close"})
+    sent = {"User-Agent": USER_AGENT, "Accept": "*/*", **(headers or {}), "Connection": "close"}
+    conn.request(method, target, body=body, headers=sent)
     resp = conn.getresponse()
     try:
         return _read(resp, sock, url, pinned, deadline, max_bytes, allow_truncated)

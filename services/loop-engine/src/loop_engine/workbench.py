@@ -12,13 +12,16 @@ A provider never holds a key. `secret_ref` says where the key is kept, `openbao:
 looks like a key (`sk-`, `ghp_`, `Bearer `, a long hex or base64 run) is refused in both.
 
 `probe_provider` asks a provider's model list once, with no key, through `safe_fetch` (a public HTTPS address, pinned,
-no redirect), or, for an `ollama` provider on loopback or a cluster Service only, straight to that host, still with no
-redirect. Any HTTP answer below 500 is `connected` (the server answered; the probe sends no credential, so it says
+no redirect), or, for an `ollama` or (spec 0038) `openai_compatible` provider on loopback or a cluster Service only,
+straight to that host, still with no redirect. Any HTTP answer below 500 is `connected` (the server answered; the probe sends no credential, so it says
 nothing of the key), 500 and above `degraded`, and a refusal or failure `not_connected` with the fetcher's reason
 code. The probe is a parameter, so tests never reach the internet.
 
 `usage_summary` reads the policy gate's ledger (spec 0032) since midnight UTC: calls, tokens, the sum of reported
 costs (None when no call reported one, never 0) and how many calls reported none, in all and by principal.
+
+Spec 0038: a model may carry its price, `input_cost_per_mtok` and `output_cost_per_mtok` in US dollars a million
+tokens, each None (unpriced) or an amount; a chat call is priced only when both are set.
 """
 
 from __future__ import annotations
@@ -70,6 +73,9 @@ _LONG_HEX = re.compile(r"[0-9a-fA-F]{32,}")
 _LONG_TOKEN = re.compile(r"[A-Za-z0-9+_=-]{40,}")
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 CLUSTER_SUFFIX = ".svc.cluster.local"
+# The kinds that may name loopback or a cluster Service: a self-hosted Ollama, or (spec 0038) an OpenAI-compatible
+# server beside it, such as a gateway in the cluster.
+LOCAL_KINDS = ("ollama", "openai_compatible")
 
 PROBE_PATHS = {"anthropic": "/v1/models", "openai": "/models", "openai_compatible": "/models", "ollama": "/api/tags"}
 PROBE_TIMEOUT = 5.0
@@ -132,19 +138,19 @@ def _strings(value: Any, what: str, item_max: int, count_max: int = MAX_LIST) ->
     return [_text(v, f"each of {what}", 1, item_max) for v in value]
 
 
-def _cost_limit(value: Any) -> Decimal | None:
+def _cost_limit(value: Any, what: str = "daily_cost_usd_limit") -> Decimal | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
-        raise WorkbenchInvalid("daily_cost_usd_limit is null or an amount in US dollars")
+        raise WorkbenchInvalid(f"{what} is null or an amount in US dollars")
     try:
         amount = Decimal(str(value).strip())
     except InvalidOperation:
-        raise WorkbenchInvalid("daily_cost_usd_limit is null or an amount in US dollars") from None
+        raise WorkbenchInvalid(f"{what} is null or an amount in US dollars") from None
     if not amount.is_finite() or amount < 0 or amount > MAX_COST_LIMIT:
-        raise WorkbenchInvalid(f"daily_cost_usd_limit is from 0 to {MAX_COST_LIMIT}")
+        raise WorkbenchInvalid(f"{what} is from 0 to {MAX_COST_LIMIT}")
     if amount != amount.quantize(COST_STEP):
-        raise WorkbenchInvalid("daily_cost_usd_limit has at most 6 decimal places")
+        raise WorkbenchInvalid(f"{what} has at most 6 decimal places")
     return amount.quantize(COST_STEP)
 
 
@@ -186,7 +192,7 @@ def check_key_hint(value: Any) -> str | None:
 
 
 def is_local_host(host: str | None) -> bool:
-    """Loopback by name or address, or a Kubernetes Service name: the hosts only an ollama provider may name."""
+    """Loopback by name or address, or a Kubernetes Service name: the hosts only a LOCAL_KINDS provider may name."""
     if not host:
         return False
     host = host.lower().rstrip(".")
@@ -194,9 +200,9 @@ def is_local_host(host: str | None) -> bool:
 
 
 def check_base_url(kind: str, value: Any) -> str:
-    """https to a host that is not local and, when it is an address, a public one; or, for an ollama provider only,
-    http or https to loopback or a cluster Service. No user, password, query or fragment. Returned without a
-    trailing '/'."""
+    """https to a host that is not local and, when it is an address, a public one; or, for an ollama or
+    openai_compatible provider only, http or https to loopback or a cluster Service. No user, password, query or
+    fragment. Returned without a trailing '/'."""
     _text(value, "base_url", 1, MAX_URL)
     if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in value) or "\\" in value:
         raise WorkbenchInvalid("base_url holds only printable ASCII, with no space or backslash")
@@ -214,10 +220,10 @@ def check_base_url(kind: str, value: Any) -> str:
     if port is not None and not 1 <= port <= 65535:
         raise WorkbenchInvalid("base_url's port is from 1 to 65535")
     local = is_local_host(host)
-    if local and kind != "ollama":
-        raise WorkbenchInvalid("only an ollama provider may be on loopback or a cluster Service")
+    if local and kind not in LOCAL_KINDS:
+        raise WorkbenchInvalid("only an ollama or openai_compatible provider may be on loopback or a cluster Service")
     if scheme == "http" and not local:
-        raise WorkbenchInvalid("base_url is https; http is only for an ollama provider on loopback or a cluster Service")
+        raise WorkbenchInvalid("base_url is https; http is only for a provider on loopback or a cluster Service")
     if not local:
         try:
             ipaddress.ip_address(host)
@@ -243,7 +249,10 @@ AGENT_DEFAULTS: dict[str, Any] = {
     "box_gui_vnc": False,
 }
 PROVIDER_FIELDS = ("provider_id", "display_name", "kind", "base_url", "secret_ref", "key_hint", "enabled")
-MODEL_FIELDS = ("model_id", "provider_id", "display_name", "context_window", "capabilities", "enabled")
+MODEL_FIELDS = (
+    "model_id", "provider_id", "display_name", "context_window", "capabilities", "enabled", "input_cost_per_mtok",
+    "output_cost_per_mtok",
+)
 
 
 def _model_ref(value: Any, what: str) -> str | None:
@@ -356,6 +365,8 @@ def check_model(data: Any) -> dict:
             for c in _strings(data.get("capabilities", []), "capabilities", 32, MAX_CAPABILITIES)
         ],
         "enabled": _flag(data.get("enabled", True), "enabled"),
+        "input_cost_per_mtok": _cost_limit(data.get("input_cost_per_mtok"), "input_cost_per_mtok"),
+        "output_cost_per_mtok": _cost_limit(data.get("output_cost_per_mtok"), "output_cost_per_mtok"),
     }
 
 
@@ -370,7 +381,10 @@ _PROVIDER_COLUMNS = (
     "provider_id, display_name, kind, base_url, secret_ref, key_hint, enabled, status, latency_ms, last_checked_at,"
     " created_at, updated_at"
 )
-_MODEL_COLUMNS = "model_id, provider_id, display_name, context_window, capabilities_json, enabled, updated_at"
+_MODEL_COLUMNS = (
+    "model_id, provider_id, display_name, context_window, capabilities_json, enabled, updated_at, input_cost_per_mtok,"
+    " output_cost_per_mtok"
+)
 _LISTS = {"rules": "rules_json", "skills": "skills_json", "tools": "tools_json"}
 
 
@@ -645,6 +659,8 @@ def _model(row: dict) -> dict:
         "model_id": row["model_id"], "provider_id": row["provider_id"], "display_name": row["display_name"],
         "context_window": row["context_window"], "capabilities": json.loads(row["capabilities_json"]),
         "enabled": bool(row["enabled"]), "updated_at": iso_utc(row["updated_at"]),
+        "input_cost_per_mtok": _money_text(row["input_cost_per_mtok"]),
+        "output_cost_per_mtok": _money_text(row["output_cost_per_mtok"]),
     }
 
 
@@ -696,10 +712,14 @@ CREATE TABLE IF NOT EXISTS workbench_models (
   context_window    INTEGER CHECK (context_window IS NULL OR context_window > 0),
   capabilities_json TEXT NOT NULL DEFAULT '[]' CHECK (json_type(capabilities_json) = 'array'),
   enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
-  updated_at        TEXT NOT NULL
+  updated_at        TEXT NOT NULL,
+  input_cost_per_mtok  TEXT,
+  output_cost_per_mtok TEXT
 );
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON workbench_models (provider_id);
 """
+# Spec 0038's price columns, added to a file made before them (SQLite has no ADD COLUMN IF NOT EXISTS).
+_SQLITE_ADDED = (("workbench_models", "input_cost_per_mtok", "TEXT"), ("workbench_models", "output_cost_per_mtok", "TEXT"))
 
 
 def _iso(value: datetime.datetime) -> str:
@@ -719,6 +739,9 @@ class SqliteWorkbenchStore(WorkbenchStore):
             self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
             self._db.row_factory = sqlite3.Row
             self._db.executescript(SQLITE_WORKBENCH_SCHEMA + SQLITE_USAGE_SCHEMA)
+            for table, column, kind in _SQLITE_ADDED:
+                if column not in {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         except sqlite3.Error as exc:
             raise WorkbenchError(f"the workbench store cannot be opened ({exc.__class__.__name__})") from None
 
@@ -788,7 +811,7 @@ def probe_target(provider: dict) -> tuple[str, bool]:
     """The URL the probe asks (the kind's model list under base_url, re-checked) and whether it is the local path."""
     base = check_base_url(provider["kind"], provider["base_url"])
     url = base + PROBE_PATHS[provider["kind"]]
-    return url, provider["kind"] == "ollama" and is_local_host(urlsplit(url).hostname)
+    return url, provider["kind"] in LOCAL_KINDS and is_local_host(urlsplit(url).hostname)
 
 
 def default_probe(url: str, local: bool, *, timeout: float = PROBE_TIMEOUT, fetch: Callable = safe_fetch,

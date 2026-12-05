@@ -12,6 +12,8 @@ export type BoxRuntime = (typeof BOX_RUNTIME_CHOICES)[number]
 export type BoxTarget = (typeof BOX_TARGET_CHOICES)[number]
 export type ProviderKind = (typeof PROVIDER_KIND_CHOICES)[number]
 export type ProviderStatus = 'connected' | 'not_connected' | 'degraded' | 'unknown'
+/** Whether a provider's key can be found now (spec 0038): ready, no key needed, or why not. Never the key. */
+export type SecretStatus = 'ready' | 'not_required' | 'not_mounted' | 'missing_ref' | 'disallowed'
 
 /** loop-engine's id and handle rules, restated for the forms (the server checks them again). */
 export const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -33,8 +35,14 @@ export interface WbProvider {
   secret_ref: string | null; key_hint: string | null; enabled: boolean
   status: ProviderStatus; latency_ms: number | null; last_checked_at: string | null; has_secret_ref: boolean
   created_at: string; updated_at: string
+  /** Spec 0038; absent from a loop-engine before it. */
+  secret_status?: SecretStatus
 }
-export interface WbModel { model_id: string; provider_id: string; display_name: string; context_window: number | null; capabilities: string[]; enabled: boolean; updated_at: string }
+export interface WbModel {
+  model_id: string; provider_id: string; display_name: string; context_window: number | null; capabilities: string[]; enabled: boolean; updated_at: string
+  /** Spec 0038: US dollars a million tokens, null when unpriced; absent from a loop-engine before it. */
+  input_cost_per_mtok?: string | null; output_cost_per_mtok?: string | null
+}
 export interface WbUsageRow { principal: string; calls: number; tokens_in: number; tokens_out: number; tokens_total: number; priced_calls: number; unpriced_calls: number; cost_usd: string | null }
 export interface WbUsage {
   day_start: string; as_of: string; calls: number; tokens_in: number; tokens_out: number; tokens_total: number
@@ -266,12 +274,13 @@ export const connectTab = (v: unknown): ConnectTab => (CONNECT_TABS.some((t) => 
 export interface ProviderSlot { provider_id: string; display_name: string; kind: ProviderKind; base_url: string; secret_ref: string; hint: string }
 
 /** The providers offered before they are saved; one saved under the same id takes its slot. */
+// Spec 0038: an OpenAI-style base_url ends at its API version (/v1), as loop-engine posts to <base_url>/chat/completions.
 export const PROVIDER_SLOTS: ProviderSlot[] = [
   { provider_id: 'anthropic', display_name: 'Anthropic', kind: 'anthropic', base_url: 'https://api.anthropic.com', secret_ref: 'openbao:c1/providers/anthropic', hint: 'Direct API' },
-  { provider_id: 'openai', display_name: 'OpenAI', kind: 'openai', base_url: 'https://api.openai.com', secret_ref: 'openbao:c1/providers/openai', hint: 'Direct API' },
-  { provider_id: 'omniroute', display_name: 'OmniRoute Gateway', kind: 'openai_compatible', base_url: 'https://omniroute.example.com', secret_ref: 'openbao:c1/providers/omniroute', hint: 'OpenAI-compatible gateway' },
+  { provider_id: 'openai', display_name: 'OpenAI', kind: 'openai', base_url: 'https://api.openai.com/v1', secret_ref: 'openbao:c1/providers/openai', hint: 'Direct API' },
+  { provider_id: 'omniroute', display_name: 'OmniRoute Gateway', kind: 'openai_compatible', base_url: 'https://omniroute.example.com/v1', secret_ref: 'openbao:c1/providers/omniroute', hint: 'OpenAI-compatible gateway' },
   { provider_id: 'ollama', display_name: 'Local Ollama', kind: 'ollama', base_url: 'http://localhost:11434', secret_ref: '', hint: 'Self-hosted, no key' },
-  { provider_id: 'openrouter', display_name: 'OpenRouter', kind: 'openai_compatible', base_url: 'https://openrouter.ai/api', secret_ref: 'openbao:c1/providers/openrouter', hint: 'Aggregator' },
+  { provider_id: 'openrouter', display_name: 'OpenRouter', kind: 'openai_compatible', base_url: 'https://openrouter.ai/api/v1', secret_ref: 'openbao:c1/providers/openrouter', hint: 'Aggregator' },
 ]
 export const unsavedSlots = (saved: readonly { provider_id: string }[]) => PROVIDER_SLOTS.filter((s) => !saved.some((p) => p.provider_id === s.provider_id))
 
@@ -318,4 +327,92 @@ export function filterModels(models: readonly WbModel[], query: string, provider
 /** Raw API keys never go in a form: the same test the server applies to secret_ref and key_hint, for an early warning. */
 export function looksLikeKey(s: string): boolean {
   return /(?:^|[\s:/=])(?:sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer\s)/i.test(s) || /[0-9a-fA-F]{32,}/.test(s) || /[A-Za-z0-9+_=-]{40,}/.test(s)
+}
+
+/** A provider's key status as a short label for /connect and /chat (spec 0038). */
+export const SECRET_STATUS_LABELS: Record<SecretStatus, string> = {
+  ready: 'Key mounted', not_required: 'No key needed', not_mounted: 'Key not mounted', missing_ref: 'No secret_ref', disallowed: 'secret_ref not allowed',
+}
+
+/** A model's price as "$2.50 / $10.00 per Mtok", or "Unpriced" unless both are set. */
+export function priceText(m: WbModel): string {
+  if (m.input_cost_per_mtok == null || m.output_cost_per_mtok == null) return 'Unpriced'
+  const usd = (v: string) => `$${Number(v).toFixed(2)}`
+  return `${usd(m.input_cost_per_mtok)} / ${usd(m.output_cost_per_mtok)}`
+}
+
+// --- chat (spec 0038) --------------------------------------------------------------------------------------------------
+
+export interface ChatMessage { role: 'user' | 'assistant'; content: string }
+/** What POST /api/v1/workbench/chat answers for one turn. */
+export interface WbChatResult {
+  agent_id: string; agent_name: string; provider_id: string; provider_name: string; provider_kind: ProviderKind; model_id: string
+  reply: string; reply_truncated: boolean; finish_reason: string | null; tokens_in: number | null; tokens_out: number | null
+  cost_usd: string | null; latency_ms: number; usage_recorded: boolean; truncated: boolean
+}
+/** A refused turn: the app's sentence and reason, and loop-engine's code, detail and what to fix, when it said. */
+export interface WbChatError {
+  status: number; error: string; reason: string | null; code?: string; detail?: string
+  provider_id?: string; provider_name?: string; secret_ref?: string; model_id?: string
+  policy?: Partial<Record<'requests_last_60s' | 'rpm_limit' | 'daily_tokens' | 'daily_tokens_limit', number>> & Partial<Record<'daily_cost_usd' | 'daily_cost_usd_limit', string | null>>
+}
+
+export const CHAT_LIMITS = { messages: 40, content: 32_000, total: 200_000 } as const
+
+/** The three one-click starters on an empty conversation. */
+export const CHAT_STARTERS = [
+  'Summarize your role, rules, and active tools',
+  'Check what systems you can reach',
+  'Outline a safe verification plan',
+] as const
+
+/** The models an agent may chat on: its primary, then its fallback, each once. */
+export function chatModels(a: Pick<WbAgent, 'primary_model' | 'fallback_model'>): string[] {
+  return [a.primary_model, a.fallback_model].filter((m, i, xs): m is string => Boolean(m) && xs.indexOf(m) === i)
+}
+
+export type Readiness = 'ready' | 'key_needed' | 'no_model' | 'unknown'
+export interface AgentReadiness { state: Readiness; label: string; detail: string; model: WbModel | null; provider: WbProvider | null }
+
+/** Whether an agent can chat now, from its model, that model's provider and the provider's key status: never a guess. */
+export function readiness(a: WbAgent, models: readonly WbModel[] | null, providers: readonly WbProvider[] | null, modelId = a.primary_model): AgentReadiness {
+  const none = (detail: string, model: WbModel | null = null, provider: WbProvider | null = null): AgentReadiness => ({ state: 'no_model', label: 'No model', detail, model, provider })
+  if (!modelId) return none('No primary model: set one in Studio')
+  if (models === null || providers === null) return { state: 'unknown', label: 'Unknown', detail: 'The models or providers cannot be read', model: null, provider: null }
+  const model = models.find((m) => m.model_id === modelId) ?? null
+  if (!model) return none(`${modelId} is not in the workbench: add it on /connect`)
+  if (!model.enabled) return none(`${modelId} is switched off on /connect`, model)
+  const provider = providers.find((p) => p.provider_id === model.provider_id) ?? null
+  if (!provider) return none(`${model.provider_id} is not a saved provider`, model)
+  if (!provider.enabled) return none(`${provider.display_name} is switched off on /connect`, model, provider)
+  const s = provider.secret_status
+  if (s === 'ready' || s === 'not_required') return { state: 'ready', label: 'Ready', detail: `${provider.display_name}: ${SECRET_STATUS_LABELS[s].toLowerCase()}`, model, provider }
+  if (s === undefined) return { state: 'unknown', label: 'Unknown', detail: 'loop-engine does not say whether the key is mounted', model, provider }
+  return { state: 'key_needed', label: 'Key needed', detail: `${provider.display_name}: ${SECRET_STATUS_LABELS[s].toLowerCase()}`, model, provider }
+}
+
+/** The history to send with a new message: the turns so far and it, cut from the front to loop-engine's limits (40
+ *  messages, 200,000 characters) and to start with the user's, as every provider takes. */
+export function chatHistory(turns: readonly ChatMessage[], next: string): ChatMessage[] {
+  const all: ChatMessage[] = [...turns.map((t) => ({ role: t.role, content: t.content.slice(0, CHAT_LIMITS.content) })), { role: 'user', content: next }]
+  let total = all.reduce((n, m) => n + [...m.content].length, 0)
+  while (all.length > 1 && (all.length > CHAT_LIMITS.messages || total > CHAT_LIMITS.total || all[0].role !== 'user')) {
+    total -= [...all.shift()!.content].length
+  }
+  return all
+}
+
+/** One reply's receipt: the model, its tokens (or "tokens unreported"), latency and cost (or "unpriced"). */
+export function receipt(r: Pick<WbChatResult, 'model_id' | 'tokens_in' | 'tokens_out' | 'latency_ms' | 'cost_usd' | 'usage_recorded' | 'truncated'>): string {
+  const tokens = r.tokens_in === null || r.tokens_out === null ? 'tokens unreported' : `${num(r.tokens_in)} in / ${num(r.tokens_out)} out tokens`
+  const cost = r.cost_usd === null ? 'unpriced' : `$${Number(r.cost_usd).toFixed(Number(r.cost_usd) !== 0 && Number(r.cost_usd) < 0.01 ? 6 : 4)}`
+  const parts = [r.model_id, tokens, `${num(r.latency_ms)}ms`, cost]
+  if (!r.usage_recorded) parts.push('not recorded in the ledger')
+  if (r.truncated) parts.push('prompt cut at 16 KiB')
+  return parts.join(' · ')
+}
+
+/** An agent's policy ceiling in one line: "30 rpm · 1,000,000 tokens/day · $5/day" or "no $ cap". */
+export function ceiling(a: Pick<WbAgent, 'rpm_limit' | 'daily_tokens_limit' | 'daily_cost_usd_limit'>): string {
+  return `${num(a.rpm_limit)} rpm · ${num(a.daily_tokens_limit)} tokens/day · ${a.daily_cost_usd_limit === null ? 'no $ cap' : `$${costText(a.daily_cost_usd_limit)}/day`}`
 }

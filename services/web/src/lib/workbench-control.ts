@@ -40,6 +40,13 @@ export const WB_REASONS = {
   conflict: 'the id is taken, or the row changed since it was read',
   loop_api_unavailable: 'loop-engine or its workbench store is unavailable',
   loop_api_error: 'loop-engine could not do the action',
+  // Spec 0038: what a chat turn may answer besides the above (workbench-chat.ts).
+  policy_denied: 'the policy gate refused the call',
+  budget_exceeded: 'the agent is over a ceiling of its policy',
+  budget_unavailable: 'the usage ledger cannot be read, so the call is refused',
+  model_not_available: 'the model or its provider is not available',
+  secret_unavailable: 'the provider\'s key is not available to loop-engine',
+  provider_error: 'the model provider did not answer as it should',
 } as const
 export type WbReason = keyof typeof WB_REASONS
 
@@ -72,6 +79,10 @@ const CONTROL = /[\p{Cc}\p{Cs}]/u
 const CONTROL_BUT_LINES = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cs}]/u // Cc and Cs but \t, \n and \r
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const CLUSTER_SUFFIX = '.svc.cluster.local'
+/** The kinds that may name loopback or a cluster Service (loop-engine's LOCAL_KINDS). */
+export const LOCAL_KINDS = ['ollama', 'openai_compatible'] as const
+/** Whether a provider's key can be found now (spec 0038, loop-engine's secret_resolver.py); never the key. */
+export const SECRET_STATUSES = ['ready', 'not_required', 'not_mounted', 'missing_ref', 'disallowed'] as const
 
 const chars = (s: string) => [...s].length // code points, as loop-engine counts
 
@@ -139,9 +150,9 @@ export function checkKeyHint(v: unknown): string | null {
 
 const isLocalHost = (host: string) => LOCAL_HOSTS.has(host) || host.endsWith(CLUSTER_SUFFIX)
 
-/** https to a named host, or, for an ollama provider (or a kind not yet known), http or https to loopback or a
- *  cluster Service; no user, password, query, fragment or address literal. loop-engine checks it again, with
- *  the kind, and the probe checks every address the name resolves to. */
+/** https to a named host, or, for an ollama or (spec 0038) openai_compatible provider (or a kind not yet known),
+ *  http or https to loopback or a cluster Service; no user, password, query, fragment or address literal.
+ *  loop-engine checks it again, with the kind, and the probe checks every address the name resolves to. */
 export function checkBaseUrl(kind: string | null, v: unknown): string {
   const s = text(v, 'base_url', 1, 512)
   if (/[^\x21-\x7e]/.test(s) || s.includes('\\')) bad('base_url holds only printable ASCII, with no space or backslash')
@@ -153,8 +164,8 @@ export function checkBaseUrl(kind: string | null, v: unknown): string {
   if (u.port === '0') bad('base_url\'s port is from 1 to 65535')
   const host = u.hostname.toLowerCase()
   const local = isLocalHost(host)
-  if (local && kind !== null && kind !== 'ollama') bad('only an ollama provider may be on loopback or a cluster Service')
-  if (u.protocol === 'http:' && !local) bad('base_url is https; http is only for an ollama provider on loopback or a cluster Service')
+  if (local && kind !== null && !(LOCAL_KINDS as readonly string[]).includes(kind)) bad('only an ollama or openai_compatible provider may be on loopback or a cluster Service')
+  if (u.protocol === 'http:' && !local) bad('base_url is https; http is only for a provider on loopback or a cluster Service')
   if (!local && (/^[0-9.]+$/.test(host) || host.startsWith('['))) bad('base_url names a host, not an address')
   return s
 }
@@ -183,6 +194,7 @@ const AGENT_CHECKS: Record<(typeof AGENT_FIELDS)[number], (v: unknown) => unknow
 }
 const PROVIDER_FIELDS = ['provider_id', 'display_name', 'kind', 'base_url', 'secret_ref', 'key_hint', 'enabled'] as const
 const MODEL_FIELDS = ['model_id', 'provider_id', 'display_name', 'context_window', 'capabilities', 'enabled'] as const
+const PRICE_FIELDS = ['input_cost_per_mtok', 'output_cost_per_mtok'] as const
 
 function known(body: Json, allowed: readonly string[]) {
   const unknown = Object.keys(body).filter((k) => !allowed.includes(k))
@@ -224,13 +236,22 @@ export function checkProvider(body: Json, pathId: string | null): Json {
   return out
 }
 
+/** A model's price in US dollars a million tokens (spec 0038): null (unpriced) or an amount, as a cost limit is. */
+function price(v: unknown, what: string): unknown {
+  if (v === null) return null
+  const s = typeof v === 'number' && Number.isFinite(v) ? String(v) : typeof v === 'string' ? v.trim() : null
+  if (s === null || !COST.test(s)) bad(`${what} is null or an amount from 0 to 9999.999999 with at most 6 decimal places`)
+  return v
+}
+
 export function checkModel(body: Json): Json {
-  known(body, MODEL_FIELDS)
+  known(body, [...MODEL_FIELDS, ...PRICE_FIELDS])
   for (const k of ['model_id', 'provider_id', 'display_name']) if (!(k in body)) bad(`a new model names ${k}`)
   const out: Json = { model_id: modelId(body.model_id), provider_id: slug(body.provider_id, 'provider_id'), display_name: text(body.display_name, 'display_name', 1, 128) }
   if ('context_window' in body) out.context_window = body.context_window === null ? null : whole(body.context_window, 'context_window', 1, MAX_CONTEXT_WINDOW)
   if ('capabilities' in body) out.capabilities = strings(body.capabilities, 'capabilities', 32, 32).map((c) => matched(c, 'each capability', CAPABILITY, '1 to 32 lower-case letters, digits, \'_\' or \'-\''))
   if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
+  for (const k of PRICE_FIELDS) if (k in body) out[k] = price(body[k], k)
   return out
 }
 
@@ -244,6 +265,8 @@ const strList = (v: unknown, max: number): v is string[] => Array.isArray(v) && 
 const time = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/.test(v)
 const money = (v: unknown) => v === null || (typeof v === 'string' && /^\d{1,15}\.\d{6}$/.test(v))
 const pick = (r: Json, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, r[k]]))
+
+export { isObj, refusal, chars, money as moneyText }
 
 export function agentOut(r: unknown): Json | null {
   if (!isObj(r)) return null
@@ -265,7 +288,9 @@ export function providerOut(r: unknown): Json | null {
     && str(r.base_url, 512) && passes(checkSecretRef, r.secret_ref) && passes(checkKeyHint, r.key_hint)
     && typeof r.enabled === 'boolean' && (PROVIDER_STATUSES as readonly unknown[]).includes(r.status) && intOrNull(r.latency_ms)
     && (r.last_checked_at === null || time(r.last_checked_at)) && typeof r.has_secret_ref === 'boolean' && time(r.created_at) && time(r.updated_at)
-  return ok ? pick(r, [...PROVIDER_FIELDS, 'status', 'latency_ms', 'last_checked_at', 'has_secret_ref', 'created_at', 'updated_at']) : null
+    && (r.secret_status === undefined || (SECRET_STATUSES as readonly unknown[]).includes(r.secret_status))
+  // secret_status is spec 0038's: kept when loop-engine sends it.
+  return ok ? pick(r, [...PROVIDER_FIELDS, 'status', 'latency_ms', 'last_checked_at', 'has_secret_ref', 'created_at', 'updated_at', ...(r.secret_status === undefined ? [] : ['secret_status'])]) : null
 }
 
 export function modelOut(r: unknown): Json | null {
@@ -273,7 +298,9 @@ export function modelOut(r: unknown): Json | null {
   const ok = typeof r.model_id === 'string' && MODEL_ID.test(r.model_id) && SLUG.test(String(r.provider_id)) && str(r.display_name, 128)
     && intOrNull(r.context_window, 1) && Array.isArray(r.capabilities) && r.capabilities.length <= 32
     && r.capabilities.every((c) => typeof c === 'string' && CAPABILITY.test(c)) && typeof r.enabled === 'boolean' && time(r.updated_at)
-  return ok ? pick(r, [...MODEL_FIELDS, 'updated_at']) : null
+    && PRICE_FIELDS.every((k) => r[k] === undefined || money(r[k]))
+  // The prices are spec 0038's: kept when loop-engine sends them.
+  return ok ? pick(r, [...MODEL_FIELDS, 'updated_at', ...PRICE_FIELDS.filter((k) => r[k] !== undefined)]) : null
 }
 
 function probeOut(r: unknown): Json | null {

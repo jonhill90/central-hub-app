@@ -377,6 +377,8 @@ export async function call(path: string, body: Json | null, deps: Required<Pick<
   if (isObj(answer) && Array.isArray(answer.errors)) out.errors = answer.errors.slice(0, ERRORS_MAX).map((e) => scrub(String(e), secrets))
   // Spec 0031: only this flag, never loop-engine's list of the other runs and their files.
   if (res.status === 409 && isObj(answer) && answer.reason === 'changed_files_conflict') out.collision = true
+  // Spec 0038: a chat refusal's own fields, redacted here and checked field by field in workbench-chat.ts.
+  if (isObj(answer) && isObj(answer.refusal)) out.refusal = redact(answer.refusal, secrets)
   return { status: PASSED_ON.has(res.status) ? res.status : 502, body: out }
 }
 

@@ -36,4 +36,5 @@ export const API_SURFACE: ApiOperation[] = [
   { method: "PATCH", path: "/api/v1/workbench/models/{modelId}", summary: "Switch a model on or off (loop-engine PATCH /workbench/models/<id>). Opt-in, admins only (spec 0035)", tier: "admin" },
   { method: "DELETE", path: "/api/v1/workbench/models/{modelId}", summary: "Delete a model (loop-engine DELETE /workbench/models/<id>). Opt-in, admins only (spec 0035)", tier: "admin" },
   { method: "GET", path: "/api/v1/workbench/usage", summary: "Today's (UTC) calls, tokens and reported cost from loop-engine's usage ledger, in all and by principal (loop-engine GET /workbench/usage). Read-only, any signed-in caller (spec 0035)", tier: "signed-in" },
+  { method: "POST", path: "/api/v1/workbench/chat", summary: "One live chat turn with a workbench agent, behind loop-engine's policy gate and written to its usage ledger (loop-engine POST /workbench/chat). Opt-in, admins only (spec 0038)", tier: "admin" },
 ]

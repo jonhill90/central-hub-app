@@ -1,0 +1,503 @@
+"""A live chat turn with a workbench agent, behind the policy gate and written to the usage ledger (spec 0038).
+Standard library only.
+
+`run_workbench_chat` takes `{"agent_id", "messages", "model_id"?}` and, in this order:
+
+ 1. checks the request: 1 to 40 messages of role user or assistant, each 1 to 32,000 characters (200,000 in all),
+    the last from the user; else 400;
+ 2. reads the agent (404) and picks the model: the one asked for, or the agent's primary (400 no_model_configured);
+ 3. builds the agent's `PolicySpec` (principal `agent:<id>`, its primary and fallback models, its ceilings) and asks
+    `PolicyGate.admit_model` BEFORE anything else is read or called: a ceiling reached is 429, an unreadable ledger
+    503 (budget_probe_error, fail-closed), any other refusal 403;
+ 4. reads the model and its provider from the workbench, each enabled (else 422 model_not_available or
+    provider_disabled), and the provider's key through `secret_resolver` (503 with the secret's code, naming the
+    provider and its secret_ref, never the key);
+ 5. sends the agent's system prompt (its role, SOUL.md, rules, skills, tools and box, cut at 16 KiB and said so) and
+    the messages to the provider's chat endpoint, the key in a header only;
+ 6. prices the call only when the model has both prices (else cost None, never 0), records it in the ledger
+    (`usage_recorded` False and one more `usage_write_gaps` when the write is lost) and answers the reply with its
+    receipt: provider, model, tokens, cost, latency.
+
+A provider is reached through `transport`, a parameter, so tests never leave loopback. The default sends a public
+provider through `safe_fetch.safe_request` (every address the name resolves to must be public, the first is pinned,
+no redirect is followed) and an `ollama` or `openai_compatible` provider on loopback or a cluster Service straight
+to that host, still with no redirect. Every error text is redacted (`providers.redact`) of the key and of anything
+that looks like one, and names no URL or address.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import http.client
+import json
+import ssl
+import time
+import unicodedata
+from dataclasses import dataclass, field
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
+from typing import Any, Callable, Mapping
+from urllib.parse import urlsplit
+
+from .policy_gate import (
+    COST_STEP,
+    PolicyError,
+    PolicyGate,
+    PolicySpec,
+    UsageLedger,
+    UsageSummary,
+    truncate_disclosed,
+    utc_now,
+)
+from .providers import redact
+from .safe_fetch import USER_AGENT, FetchError, RedirectRefusedError, safe_request
+from .secret_resolver import SecretResolutionError, describe_provider_secret_status, resolve_provider_secret
+from .workbench import (
+    LOCAL_KINDS,
+    SLUG,
+    WorkbenchInvalid,
+    WorkbenchStore,
+    check_base_url,
+    check_model_id,
+    is_local_host,
+    looks_like_a_key,
+)
+
+MAX_MESSAGES = 40
+MAX_CONTENT = 32_000
+MAX_TOTAL = 200_000
+MAX_BODY = 1024 * 1024  # 200,000 characters of up to 4 bytes, and the JSON around them
+SYSTEM_PROMPT_MAX = 16 * 1024
+REPLY_MAX = MAX_CONTENT  # a reply fits in the next turn's history
+PROVIDER_TIMEOUT = 90.0
+MAX_RESPONSE = 4 * 1024 * 1024
+ANTHROPIC_MAX_TOKENS = 1024
+ANTHROPIC_VERSION = "2023-06-01"
+DETAIL_MAX = 240
+CHAT_PATHS = {"openai": "/chat/completions", "openai_compatible": "/chat/completions", "anthropic": "/v1/messages",
+              "ollama": "/api/chat"}
+
+# The gate's refusals and what each answers (spec 0038): a ceiling reached is 429, a blind ledger 503, the rest 403.
+GATE_STATUS = {
+    "rpm_exceeded": 429, "daily_tokens_exceeded": 429, "daily_cost_exceeded": 429, "budget_probe_error": 503,
+    "model_not_allowed": 403, "rpm_denied": 403, "tokens_denied": 403, "policy_invalid": 403,
+}
+GATE_DETAIL = {
+    "rpm_exceeded": "the agent is at its requests-a-minute ceiling; try again in a minute",
+    "daily_tokens_exceeded": "the agent has used its daily tokens",
+    "daily_cost_exceeded": "the agent has spent its daily US dollar cap",
+    "budget_probe_error": "the usage ledger cannot be read, so the call is refused",
+    "model_not_allowed": "the model is not the agent's primary or fallback model",
+    "rpm_denied": "the agent's requests-a-minute ceiling is 0",
+    "tokens_denied": "the agent's daily token ceiling is 0",
+    "policy_invalid": "the agent's policy is not well formed",
+}
+
+
+class ChatRefused(Exception):
+    """A chat turn that was refused or failed: the HTTP status, a code, a sentence and what the page may show."""
+
+    def __init__(self, status: int, code: str, detail: str, **extra: Any) -> None:
+        super().__init__(detail)
+        self.status, self.code, self.detail, self.extra = status, code, detail, extra
+
+    def body(self) -> dict:
+        return {"error": self.detail, "refusal": {"code": self.code, "detail": self.detail, **self.extra}}
+
+
+# --- the request ---------------------------------------------------------------------------------------------------------
+
+
+def _bad(detail: str) -> ChatRefused:
+    return ChatRefused(400, "bad_request", detail)
+
+
+def check_chat_request(body: Any) -> tuple[str, list[dict], str | None]:
+    """(agent_id, messages, model_id or None), or ChatRefused(400) naming the field, never its value."""
+    if not isinstance(body, dict):
+        raise _bad("the body is a JSON object")
+    unknown = sorted(k for k in body if k not in ("agent_id", "messages", "model_id"))
+    if unknown:
+        raise _bad("unknown field: " + ", ".join(str(k)[:64] for k in unknown[:5]))
+    agent_id = body.get("agent_id")
+    if not isinstance(agent_id, str) or not SLUG.match(agent_id):
+        raise _bad("agent_id is 1 to 64 lower-case letters, digits, '_' or '-'")
+    model_id = body.get("model_id")
+    if model_id is not None:
+        try:
+            check_model_id(model_id)
+        except WorkbenchInvalid as exc:
+            raise _bad(str(exc)) from None
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not 1 <= len(messages) <= MAX_MESSAGES:
+        raise _bad(f"messages is a list of 1 to {MAX_MESSAGES} messages")
+    out, total = [], 0
+    for message in messages:
+        if not isinstance(message, dict) or set(message) != {"role", "content"}:
+            raise _bad('each message is {"role", "content"} and nothing else')
+        role, content = message["role"], message["content"]
+        if role not in ("user", "assistant"):
+            raise _bad("a message's role is user or assistant")
+        if not isinstance(content, str) or not 1 <= len(content) <= MAX_CONTENT or not content.strip():
+            raise _bad(f"a message's content is 1 to {MAX_CONTENT} characters, not only spaces")
+        if any(unicodedata.category(c) in ("Cc", "Cs") and c not in "\n\r\t" for c in content):
+            raise _bad("a message's content has a control character or a lone surrogate")
+        total += len(content)
+        out.append({"role": role, "content": content})
+    if total > MAX_TOTAL:
+        raise _bad(f"the messages are at most {MAX_TOTAL} characters in all")
+    if out[-1]["role"] != "user":
+        raise _bad("the last message is the user's")
+    return agent_id, out, model_id
+
+
+# --- the agent's policy and prompt ---------------------------------------------------------------------------------------
+
+
+def agent_policy(agent: Mapping[str, Any]) -> PolicySpec:
+    """The agent's PolicySpec: its own principal, only its primary and fallback models, its ceilings, no tool."""
+    limit = agent.get("daily_cost_usd_limit")
+    return PolicySpec(
+        principal=f"agent:{agent['agent_id']}",
+        allowed_models=frozenset(m for m in (agent.get("primary_model"), agent.get("fallback_model")) if m),
+        rpm_limit=agent["rpm_limit"],
+        daily_tokens_limit=agent["daily_tokens_limit"],
+        daily_cost_usd_limit=None if limit is None else Decimal(str(limit)),
+        max_delegation_depth=agent.get("max_delegation_depth", 0),
+    )
+
+
+def system_prompt(agent: Mapping[str, Any]) -> tuple[str, bool]:
+    """The agent's system prompt, cut at SYSTEM_PROMPT_MAX characters, and whether it was cut."""
+    lines = [f"You are {agent['display_name']} ({agent['handle']}), a Central Hub workbench agent."]
+    if agent.get("role"):
+        lines.append(f"Role: {agent['role']}")
+    if agent.get("soul_md", "").strip():
+        lines += ["", "## SOUL.md", agent["soul_md"].strip()]
+    if agent.get("rules"):
+        lines += ["", "## RULES.md (hard constraints)"] + [f"- {r}" for r in agent["rules"]]
+    lines += ["", "## Context"]
+    lines.append("Skills: " + (", ".join(agent["skills"]) if agent.get("skills") else "none"))
+    lines.append("Tools and MCP granted: " + (", ".join(agent["tools"]) if agent.get("tools") else "none"))
+    lines.append(f"Box: {agent.get('box_runtime')} on {agent.get('box_target')}"
+                 + (", GUI/VNC on" if agent.get("box_gui_vnc") else ""))
+    lines += ["", "This is a chat turn in the Central Hub's /chat workspace. You cannot call tools, reach systems or "
+              "run anything from here: say what you would do, and never claim to have done it."]
+    cut = truncate_disclosed("\n".join(lines), SYSTEM_PROMPT_MAX)
+    return cut.text, cut.truncated
+
+
+# --- the provider --------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ProviderCall:
+    """One POST to a provider. `local` is True for a LOCAL_KINDS provider on loopback or a cluster Service."""
+
+    url: str
+    body: bytes
+    headers: dict = field(default_factory=dict)
+    local: bool = False
+    timeout: float = PROVIDER_TIMEOUT
+
+    def __repr__(self) -> str:  # the headers hold the key
+        return f"ProviderCall(local={self.local}, bytes={len(self.body)})"
+
+
+@dataclass(frozen=True)
+class ProviderAnswer:
+    status: int
+    body: bytes
+
+
+Transport = Callable[[ProviderCall], ProviderAnswer]
+
+
+def default_transport(call: ProviderCall) -> ProviderAnswer:
+    """A public provider through safe_request (pinned, public addresses only, no redirect); a local one straight to its
+    loopback or cluster host, no redirect. FetchError, with its reason code, when it is refused or fails."""
+    if not call.local:
+        page = safe_request(call.url, method="POST", body=call.body, headers=call.headers, timeout=call.timeout,
+                            max_bytes=MAX_RESPONSE)
+        return ProviderAnswer(page.status, page.body)
+    split = urlsplit(call.url)
+    if not is_local_host(split.hostname) or split.scheme not in ("http", "https"):
+        raise FetchError("the local transport asks only loopback or a cluster Service", "url_refused")
+    if split.scheme == "https":
+        conn: http.client.HTTPConnection = http.client.HTTPSConnection(
+            split.hostname, split.port or 443, timeout=call.timeout, context=ssl.create_default_context())
+    else:
+        conn = http.client.HTTPConnection(split.hostname, split.port or 80, timeout=call.timeout)
+    try:
+        conn.request("POST", split.path or "/", body=call.body,
+                     headers={"User-Agent": USER_AGENT, "Accept": "application/json", **call.headers,
+                              "Connection": "close"})
+        resp = conn.getresponse()
+        if 300 <= resp.status < 400:
+            raise RedirectRefusedError(resp.status, None)
+        data = resp.read(MAX_RESPONSE + 1)
+        if len(data) > MAX_RESPONSE:
+            raise FetchError("the answer is too large", "response_too_large")
+        return ProviderAnswer(resp.status, data)
+    except FetchError:
+        raise
+    except TimeoutError:
+        raise FetchError("the call ran past its timeout", "timeout") from None
+    except ssl.SSLError:
+        raise FetchError("TLS failed", "tls_failed") from None
+    except OSError:
+        raise FetchError("cannot connect", "connect_failed") from None
+    except http.client.HTTPException:
+        raise FetchError("the exchange failed", "protocol_error") from None
+    finally:
+        conn.close()
+
+
+def provider_call(provider: Mapping[str, Any], key: str | None, model_id: str, system: str,
+                  messages: list[dict]) -> ProviderCall:
+    """The kind's chat request: the URL under base_url (checked again), the JSON body and the headers."""
+    kind = provider["kind"]
+    base = check_base_url(kind, provider["base_url"])
+    url = base + CHAT_PATHS[kind]
+    headers = {"Content-Type": "application/json"}
+    if kind == "anthropic":
+        payload: dict = {"model": model_id, "max_tokens": ANTHROPIC_MAX_TOKENS, "system": system, "messages": messages}
+        headers["anthropic-version"] = ANTHROPIC_VERSION
+        if key:
+            headers["x-api-key"] = key
+    else:
+        payload = {"model": model_id, "messages": [{"role": "system", "content": system}, *messages]}
+        if kind == "ollama":
+            payload["stream"] = False
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+    local = kind in LOCAL_KINDS and is_local_host(urlsplit(url).hostname)
+    return ProviderCall(url, json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers, local)
+
+
+def _count(value: Any) -> int | None:
+    return value if type(value) is int and 0 <= value <= 2**31 - 1 else None
+
+
+@dataclass(frozen=True)
+class ProviderReply:
+    text: str
+    finish_reason: str | None
+    tokens_in: int | None
+    tokens_out: int | None
+
+
+def parse_reply(kind: str, raw: bytes) -> ProviderReply:
+    """The reply's text, finish reason and token counts (None when not reported); ValueError when it is not one."""
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    if kind == "anthropic":
+        blocks = data.get("content")
+        if not isinstance(blocks, list):
+            raise ValueError("no content")
+        texts = [b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+        if not texts:
+            raise ValueError("no text block")
+        return ProviderReply("".join(texts), _reason(data.get("stop_reason")), _count(usage.get("input_tokens")),
+                             _count(usage.get("output_tokens")))
+    if kind == "ollama":
+        message = data.get("message")
+        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+            raise ValueError("no message")
+        return ProviderReply(message["content"], _reason(data.get("done_reason")), _count(data.get("prompt_eval_count")),
+                             _count(data.get("eval_count")))
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise ValueError("no choice")
+    message = choices[0].get("message")
+    if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+        raise ValueError("no message content")
+    return ProviderReply(message["content"], _reason(choices[0].get("finish_reason")), _count(usage.get("prompt_tokens")),
+                         _count(usage.get("completion_tokens")))
+
+
+def _reason(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    clean = "".join(c for c in value if c.isalnum() or c in "_-.")[:64]
+    return clean or None
+
+
+def _detail(text: str, key: str | None) -> str:
+    """Error text as the page may show it: redacted of the key and of every word that looks like one, one line, short."""
+    text = redact(text, [key] if key else [])
+    words = ["[redacted]" if looks_like_a_key(w) else w for w in text.split()]
+    out = " ".join(words)
+    return out if len(out) <= DETAIL_MAX else out[: DETAIL_MAX - 1] + "…"
+
+
+def _provider_message(raw: bytes) -> str:
+    """A provider's own error sentence, when its answer has one (error.message, error, or message)."""
+    try:
+        data = json.loads(raw[:65_536].decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    error = data.get("error")
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        return error["message"]
+    if isinstance(error, str):
+        return error
+    return data["message"] if isinstance(data.get("message"), str) else ""
+
+
+# --- the turn ------------------------------------------------------------------------------------------------------------
+
+
+def price(model: Mapping[str, Any], tokens_in: int | None, tokens_out: int | None) -> Decimal | None:
+    """The call's cost in US dollars: only when the model has both prices and the provider reported both counts;
+    rounded up to the micro-dollar, never under-counted. None otherwise, never 0 for unknown."""
+    p_in, p_out = model.get("input_cost_per_mtok"), model.get("output_cost_per_mtok")
+    if p_in is None or p_out is None or tokens_in is None or tokens_out is None:
+        return None
+    try:
+        cost = (Decimal(tokens_in) * Decimal(str(p_in)) + Decimal(tokens_out) * Decimal(str(p_out))) / Decimal(1_000_000)
+    except InvalidOperation:
+        return None
+    return cost.quantize(COST_STEP, rounding=ROUND_CEILING)
+
+
+def run_workbench_chat(
+    body: Any,
+    store: WorkbenchStore,
+    gate: PolicyGate,
+    transport: Transport = default_transport,
+    *,
+    environ: Mapping[str, str] | None = None,
+    secrets_dir: str | None = None,
+    timer: Callable[[], float] = time.monotonic,
+) -> dict:
+    """One chat turn, in the order the module names; ChatRefused for every refusal or failure."""
+    agent_id, messages, asked = check_chat_request(body)
+    agent = store.get_agent(agent_id)
+    if agent is None:
+        raise ChatRefused(404, "agent_not_found", "no such agent")
+    model_id = asked or agent.get("primary_model")
+    if not model_id:
+        raise ChatRefused(400, "no_model_configured", "the agent has no primary model; set one on /agents")
+    named = {"agent_id": agent_id, "model_id": model_id}
+
+    try:
+        policy = agent_policy(agent)
+    except (PolicyError, KeyError, InvalidOperation, TypeError):
+        raise ChatRefused(403, "policy_invalid", GATE_DETAIL["policy_invalid"], **named) from None
+    decision = gate.admit_model(policy, model_id)
+    if not decision.allowed:
+        raise ChatRefused(GATE_STATUS.get(decision.reason, 403), decision.reason,
+                          GATE_DETAIL.get(decision.reason, "the policy gate refused the call"), **named,
+                          policy=_snapshot(decision.snapshot))
+
+    model = store.get_model(model_id)
+    if model is None or not model["enabled"]:
+        raise ChatRefused(422, "model_not_available", "the model is not in the workbench or is switched off", **named)
+    provider = store.get_provider(model["provider_id"])
+    if provider is None or not provider["enabled"]:
+        raise ChatRefused(422, "provider_disabled", "the model's provider is missing or switched off", **named,
+                          provider_id=model["provider_id"])
+    where = {"provider_id": provider["provider_id"], "provider_name": provider["display_name"]}
+    try:
+        key = resolve_provider_secret(provider["kind"], provider["base_url"], provider["secret_ref"],
+                                      environ=environ, secrets_dir=secrets_dir)
+    except SecretResolutionError as exc:
+        raise ChatRefused(503, exc.code, exc.detail, **named, **where, secret_ref=provider["secret_ref"]) from None
+
+    system, truncated = system_prompt(agent)
+    try:
+        call = provider_call(provider, key, model_id, system, messages)
+    except WorkbenchInvalid:
+        raise ChatRefused(502, "provider_error", "the provider's base_url is not one the workbench allows",
+                          **named, **where) from None
+    started = timer()
+    try:
+        answer = transport(call)
+    except FetchError as exc:
+        raise ChatRefused(502, "provider_error", f"the provider could not be reached ({exc.reason})",
+                          **named, **where) from None
+    except Exception:  # noqa: BLE001 - a transport that fails in any other way is a failed call, never a 500
+        raise ChatRefused(502, "provider_error", "the provider could not be reached", **named, **where) from None
+    latency = max(0, min(2**31 - 1, int(round((timer() - started) * 1000))))
+    if not 200 <= answer.status < 300:
+        said = _provider_message(answer.body)
+        raise ChatRefused(502, "provider_error",
+                          _detail(f"the provider answered HTTP {answer.status}" + (f": {said}" if said else ""), key),
+                          **named, **where)
+    try:
+        reply = parse_reply(provider["kind"], answer.body)
+    except (ValueError, UnicodeDecodeError, KeyError, TypeError, RecursionError):
+        raise ChatRefused(502, "provider_error", f"the provider's answer is not a {provider['kind']} chat reply",
+                          **named, **where) from None
+
+    cost = price(model, reply.tokens_in, reply.tokens_out)
+    recorded = gate.record_usage(policy.principal, model_id, reply.tokens_in or 0, reply.tokens_out or 0, cost)
+    text = reply.text.replace(key, "[redacted]") if key else reply.text
+    return {
+        "agent_id": agent_id, "agent_name": agent["display_name"], "provider_id": provider["provider_id"],
+        "provider_name": provider["display_name"], "provider_kind": provider["kind"], "model_id": model_id,
+        "reply": text[:REPLY_MAX], "reply_truncated": len(text) > REPLY_MAX, "finish_reason": reply.finish_reason,
+        "tokens_in": reply.tokens_in, "tokens_out": reply.tokens_out,
+        "cost_usd": None if cost is None else str(cost), "latency_ms": latency, "usage_recorded": recorded,
+        "truncated": truncated,
+    }
+
+
+_SNAPSHOT_KEYS = ("requests_last_60s", "rpm_limit", "daily_tokens", "daily_tokens_limit", "daily_cost_usd",
+                  "daily_cost_usd_limit")
+
+
+def _snapshot(snapshot: Mapping[str, Any]) -> dict | None:
+    """The gate's reading of the ledger, for the page: counts and limits, nothing else; None when it read none."""
+    return {k: snapshot.get(k) for k in _SNAPSHOT_KEYS} if snapshot else None
+
+
+# --- for serve -----------------------------------------------------------------------------------------------------------
+
+
+class OpeningLedger:
+    """A UsageLedger that opens one from `factory` for each read or write and closes it, so serve's threads never share
+    a connection while one gate (one lock, one usage_write_gaps count) serves them all."""
+
+    def __init__(self, factory: Callable[[], Any]) -> None:
+        self._factory = factory
+
+    def append(self, principal: str, model: str, tokens_in: int, tokens_out: int, cost_usd: Decimal | None,
+               run_id: str | None, recorded_at: datetime.datetime) -> None:
+        with contextlib.closing(self._factory()) as ledger:
+            ledger.append(principal, model, tokens_in, tokens_out, cost_usd, run_id, recorded_at)
+
+    def summarize(self, principal: str, now: datetime.datetime) -> UsageSummary:
+        with contextlib.closing(self._factory()) as ledger:
+            return ledger.summarize(principal, now)
+
+
+class WorkbenchChat:
+    """serve's chat: one gate over the ledger `ledger_factory` opens, the transport, and where keys are found."""
+
+    def __init__(
+        self,
+        ledger_factory: Callable[[], UsageLedger],
+        transport: Transport = default_transport,
+        *,
+        environ: Mapping[str, str] | None = None,
+        secrets_dir: str | None = None,
+        clock: Callable[[], datetime.datetime] = utc_now,
+    ) -> None:
+        self.gate = PolicyGate(OpeningLedger(ledger_factory), clock)
+        self._transport = transport
+        self._environ = environ
+        self._secrets_dir = secrets_dir
+
+    def run(self, store: WorkbenchStore, body: Any) -> dict:
+        return run_workbench_chat(body, store, self.gate, self._transport, environ=self._environ,
+                                  secrets_dir=self._secrets_dir)
+
+    def secret_status(self, provider: Mapping[str, Any]) -> str:
+        return describe_provider_secret_status(provider["kind"], provider["base_url"], provider["secret_ref"],
+                                               environ=self._environ, secrets_dir=self._secrets_dir)

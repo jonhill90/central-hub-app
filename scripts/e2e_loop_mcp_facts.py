@@ -16,6 +16,8 @@ schema with `migrate`, run twice. Every role signs in with a random password fro
 holds one. Then it starts `serve` on a free loopback port with a random bearer token and the six starter graphs,
 and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line each), with spec 0031's check (the
 pressure gate's typed absence, a collision overridden through loop_start with an audited force_reason, and reclaim)
+and spec 0038's (a live chat turn with a workbench agent, against a stand-in OpenAI-compatible provider on loopback
+that this script serves, written to loop.usage_ledger; a key not mounted and a ceiling reached, refused with no call)
 before the teardown. Whatever happens, it stops
 every process it started and drops what it made. Exit 0 when every check passed, 1 when one failed, 2 when it could
 not set up. No output holds a password, the token or the DSN.
@@ -35,9 +37,11 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import psycopg
@@ -628,11 +632,109 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
            "is alive (409), freed it to FAILED with reclaim_freed on evidence its pid is gone, and refused a DELIVERED "
            "run (409 not_unknown)")
 
+        # 9. Spec 0038: a live chat turn through serve, behind the policy gate, written to loop.usage_ledger.
+        with stub_provider() as (provider_url, heard):
+            n += 1
+            ok(str(n), "workbench chat", chat_check(url, le.token, provider_url, heard, db))
+
     # The teardown, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the
     # rest).
     expect(proc.returncode is not None and not port_open(url), "serve is still listening")
     expect(mcp_proc.returncode is not None and not port_open(mcp_url), "hub-mcp is still listening")
     return n + 1
+
+
+# --- spec 0038: a stand-in model provider and the chat check -----------------------------------------------------------
+
+
+@contextlib.contextmanager
+def stub_provider():
+    """An OpenAI-compatible chat endpoint on loopback, keyless: it answers every POST .../chat/completions with one
+    reply and its usage, and records each request's path, Authorization header and body. Yields (its /v1 URL, them)."""
+    heard: list[tuple[str, str | None, dict]] = []
+
+    class Stub(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802 - http.server's name
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+            heard.append((self.path, self.headers.get("Authorization"), body))
+            data = json.dumps({"choices": [{"message": {"role": "assistant", "content": "stub reply from the gateway"},
+                                            "finish_reason": "stop"}],
+                               "usage": {"prompt_tokens": 120, "completion_tokens": 30}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}/v1", heard
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(5)
+
+
+def chat_check(url: str, token: str, provider_url: str, heard: list, db: Database) -> str:
+    """Spec 0038 against serve on PostgreSQL 16: a keyless loopback gateway answers a chat turn, which is priced from
+    the model's prices and lands in loop.usage_ledger; a provider whose key is not mounted, and an agent at its
+    requests-a-minute ceiling, are refused with no call to any provider and no ledger row."""
+    def made(path: str, body: dict) -> dict:
+        status, answer = post_json(url + path, token, body)
+        expect(status == 201, f"POST {path} answered {status} {answer}")
+        return answer
+    gateway = made("/workbench/providers", {"provider_id": "e2e-gateway", "display_name": "E2E gateway",
+                                            "kind": "openai_compatible", "base_url": provider_url})["provider"]
+    anthropic = made("/workbench/providers", {"provider_id": "e2e-anthropic", "display_name": "E2E Anthropic",
+                                              "kind": "anthropic", "base_url": "https://api.anthropic.com",
+                                              "secret_ref": "openbao:c1/providers/anthropic"})["provider"]
+    expect((gateway["secret_status"], anthropic["secret_status"]) == ("not_required", "not_mounted"),
+           f"secret_status: {gateway['secret_status']}, {anthropic['secret_status']}")
+    made("/workbench/models", {"model_id": "e2e-stub", "provider_id": "e2e-gateway", "display_name": "Stub",
+                               "input_cost_per_mtok": "2.5", "output_cost_per_mtok": "10"})
+    made("/workbench/models", {"model_id": "e2e-claude", "provider_id": "e2e-anthropic", "display_name": "Claude"})
+    made("/workbench/agents", {"agent_id": "e2e-chat", "display_name": "E2E Chat", "primary_model": "e2e-stub",
+                               "rpm_limit": 2, "soul_md": "Answer briefly."})
+    made("/workbench/agents", {"agent_id": "e2e-keyless", "display_name": "E2E Keyless", "primary_model": "e2e-claude"})
+    hello = {"agent_id": "e2e-chat", "messages": [{"role": "user", "content": "Summarize your role"}]}
+
+    status, turn = post_json(url + "/workbench/chat", token, hello)
+    expect(status == 200 and turn.get("reply") == "stub reply from the gateway" and turn.get("cost_usd") == "0.000600"
+           and (turn.get("tokens_in"), turn.get("tokens_out"), turn.get("usage_recorded")) == (120, 30, True),
+           f"the chat turn answered {status} {turn}")
+    path, auth, sent = heard[0]
+    expect(path == "/v1/chat/completions" and auth is None and sent["model"] == "e2e-stub"
+           and sent["messages"][0]["role"] == "system" and "E2E Chat (@e2e-chat)" in sent["messages"][0]["content"]
+           and sent["messages"][-1] == hello["messages"][0], f"the provider heard {path} {sent}")
+    with db.connect_admin(db.name) as con:
+        rows = con.execute("SELECT model, tokens_in, tokens_out, cost_usd::text FROM loop.usage_ledger"
+                           " WHERE principal = 'agent:e2e-chat'").fetchall()
+    expect(rows == [("e2e-stub", 120, 30, "0.000600")], f"loop.usage_ledger holds {rows}")
+
+    status, refused = post_json(url + "/workbench/chat", token, {**hello, "agent_id": "e2e-keyless"})
+    expect(status == 503 and refused.get("refusal", {}).get("code") == "secret_not_mounted"
+           and refused["refusal"].get("secret_ref") == "openbao:c1/providers/anthropic",
+           f"a chat with no key mounted answered {status} {refused}")
+    expect(post_json(url + "/workbench/chat", token, hello)[0] == 200, "the second turn was refused")
+    status, limited = post_json(url + "/workbench/chat", token, hello)
+    expect(status == 429 and limited.get("refusal", {}).get("code") == "rpm_exceeded"
+           and limited["refusal"].get("policy", {}).get("requests_last_60s") == 2,
+           f"a third turn in a minute answered {status} {limited}")
+    expect(len(heard) == 2, f"the provider was called {len(heard)} times, not 2")
+    status, usage = get_json(url + "/workbench/usage", token)
+    mine = [p for p in usage.get("by_principal", []) if p["principal"] == "agent:e2e-chat"]
+    expect(status == 200 and mine and (mine[0]["calls"], mine[0]["cost_usd"]) == (2, "0.001200")
+           and not [p for p in usage["by_principal"] if p["principal"] == "agent:e2e-keyless"],
+           f"GET /workbench/usage answered {status} {mine}")
+    return ("a keyless loopback gateway (secret_status not_required) answered a turn with no Authorization header, "
+            "priced 0.000600 from both prices and written to loop.usage_ledger; an Anthropic provider with "
+            "openbao:c1/providers/anthropic not mounted was refused 503 secret_not_mounted with no call; a third turn "
+            "in a minute was refused 429 rpm_exceeded; GET /workbench/usage shows 2 calls, 0.001200")
 
 
 def main(argv: list[str] | None = None) -> int:

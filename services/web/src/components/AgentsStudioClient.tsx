@@ -6,7 +6,7 @@
 // control off.
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Bot, Box, Cpu, FileText, Lock, LockOpen, Plus, Save, Search, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { Bot, Box, Cpu, FileText, Lock, LockOpen, MessageSquare, Plus, Save, Search, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
   AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, TEMPLATES, TOOLS,
   draftBody, filterSkills, formatRule, money, monogram, newAgentBody, num, parseRule, toDraft, toggle,
@@ -169,6 +169,7 @@ function AgentEditor({ agent, models, modelsNote, canWrite, tab, setTab, onSaved
         </div>
         <div className="wb-ed-acts">
           {dirty && canWrite && <span className="wb-dirty">Unsaved changes</span>}
+          <Link className="btn sm" href={`/chat?agent=${encodeURIComponent(agent.agent_id)}`} title="Talk to this agent on /chat"><MessageSquare size={15} aria-hidden="true" />Open in Chat</Link>
           {confirm ? (
             <span className="wb-confirm" role="group" aria-label="Confirm delete">
               <span>Delete {agent.agent_id}?</span>
@@ -398,7 +399,7 @@ function BoxTab({ d, set }: { d: AgentDraft; set: Setter }) {
           <div><dt>GUI / VNC</dt><dd>{d.box_gui_vnc ? 'on' : 'off'}</dd></div>
           <div><dt>Dispatch</dt><dd>Not live yet</dd></div>
         </dl>
-        <p className="wb-note info">Saving keeps this agent&apos;s execution spec in PostgreSQL (loop.workbench_agents). Nothing is started from here: live Kubernetes Job dispatch comes with C5d.</p>
+        <p className="wb-note info">Saving keeps this agent&apos;s execution spec in PostgreSQL (loop.workbench_agents). Nothing is started from here: live Kubernetes Job dispatch is not built yet, and /chat (spec 0038) talks to the agent&apos;s model only.</p>
       </section>
     </div>
   )

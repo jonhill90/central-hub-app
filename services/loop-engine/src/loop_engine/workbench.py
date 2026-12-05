@@ -32,6 +32,14 @@ costs (None when no call reported one, never 0) and how many calls reported none
 
 Spec 0038: a model may carry its price, `input_cost_per_mtok` and `output_cost_per_mtok` in US dollars a million
 tokens, each None (unpriced) or an amount; a chat call is priced only when both are set.
+
+Spec 0042: connectors, the systems an agent may reach (Proxmox, Grafana, OPNsense, Keycloak, Obsidian, Azure through
+OpenTofu, an MCP server, a git forge), and the skills and plugins installed for agents. A connector keeps its key as a
+provider does, never in the row: secret_ref (an env: one names LOOP_ENGINE_CONNECTOR_* or HUB_CONNECTOR_* only) and a
+masked key_hint. Its endpoint_url is https, or http to loopback or a cluster Service for a connector with no
+secret_ref. `probe_connector` asks its kind's keyless path once through the same probe as a provider's and records
+`connected`, `auth_required`, `unreachable` or `error`. Both tables change in place with a version, as an agent does,
+and every create, change and delete appends a `connector` or `plugin` row to the change trail.
 """
 
 from __future__ import annotations
@@ -93,7 +101,7 @@ LOCAL_KINDS = ("ollama", "openai_compatible")
 PINNED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
 ALLOWED_HOSTS_ENV = "LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS"
 HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
-CHANGE_KINDS = ("agent", "provider", "model")
+CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin")
 CHANGE_OPS = ("created", "updated", "deleted")
 CHANGE_ACTOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 DEFAULT_CHANGE_ACTOR = "api"
@@ -104,6 +112,29 @@ SUMMARY_MAX = 1000
 PROBE_PATHS = {"anthropic": "/v1/models", "openai": "/models", "openai_compatible": "/models", "ollama": "/api/tags"}
 PROBE_TIMEOUT = 5.0
 PROBE_MAX_BYTES = 65_536
+
+# Spec 0042: the systems an agent may reach (connectors) and the skills and plugins installed for agents.
+CONNECTOR_KINDS = ("proxmox", "grafana", "opnsense", "keycloak", "obsidian", "azure_tofu", "mcp_server", "git_forge")
+CONNECTOR_STATUSES = ("not_tested", "connected", "auth_required", "unreachable", "error")
+ACCESS_MODES = ("read_only", "approval_gated")
+# What a connector's probe asks under its endpoint_url: a path each system answers without a key ('' is the URL itself).
+CONNECTOR_PROBE_PATHS = {
+    "proxmox": "/api2/json/version", "grafana": "/api/health", "opnsense": "/api/core/firmware/status",
+    "keycloak": "/.well-known/openid-configuration", "obsidian": "/", "azure_tofu": "", "mcp_server": "", "git_forge": "",
+}
+# A connector's env: secret_ref names one of these and nothing else (secret_resolver.py reads them), never a variable
+# named for a place or a connection.
+CONNECTOR_ENV_PREFIXES = ("LOOP_ENGINE_CONNECTOR_", "HUB_CONNECTOR_")
+DENIED_ENV_SUFFIXES = ("_DIR", "_PATH", "_FILE", "_URL", "_DSN")
+CONNECTOR_SECRETS_DIR_ENV = "LOOP_ENGINE_CONNECTOR_SECRETS_DIR"
+PLUGIN_KINDS = ("skill", "plugin", "mcp_bundle")
+PLUGIN_ID = re.compile(r"^(skill|plugin|mcp_bundle):[a-z0-9][a-z0-9._-]{0,63}$")
+SOURCE_REPO = re.compile(r"^[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,100}$")
+PINNED_REF = re.compile(r"^[A-Za-z0-9._/+-]{0,64}$")
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+PLUGIN_CATEGORY = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+CONNECTOR_FIELDS = ("id", "name", "kind", "endpoint_url", "access_mode", "secret_ref", "key_hint", "enabled", "notes")
+PLUGIN_FIELDS = ("id", "kind", "name", "source_repo", "pinned_ref", "sha256", "category", "description", "enabled")
 
 
 class WorkbenchError(Exception):
@@ -286,6 +317,137 @@ def check_key_endpoint(kind: str, base_url: str, secret_ref: str | None, *, envi
         raise WorkbenchInvalid("a provider with a secret_ref on a cluster Service is https: a key never goes in plaintext")
 
 
+def connector_env_allowed(variable: str) -> bool:
+    """Whether a connector's env: secret_ref may name the variable (spec 0042): LOOP_ENGINE_CONNECTOR_* or
+    HUB_CONNECTOR_*, and never one named for a place or a connection."""
+    return (variable.startswith(CONNECTOR_ENV_PREFIXES) and variable != CONNECTOR_SECRETS_DIR_ENV
+            and not variable.endswith(DENIED_ENV_SUFFIXES))
+
+
+def check_connector_secret_ref(value: Any) -> str | None:
+    """check_secret_ref, and an env: reference on the connectors' allowlist."""
+    ref = check_secret_ref(value)
+    if ref is not None and ref.startswith("env:") and not connector_env_allowed(ref[4:]):
+        raise WorkbenchInvalid("a connector's env: secret_ref names a LOOP_ENGINE_CONNECTOR_ or HUB_CONNECTOR_ variable")
+    return ref
+
+
+def check_endpoint_url(value: Any, secret_ref: str | None) -> str:
+    """Spec 0042, a connector's endpoint: https to a named host that is not local, or http or https to loopback or a
+    cluster Service; never an address literal other than loopback (the web app's rule too). http only for a connector
+    with no secret_ref, so a key never goes in plaintext. A path is kept (a Keycloak realm, say); no user, password,
+    query or fragment, and nothing that looks like a key anywhere in it."""
+    _text(value, "endpoint_url", 1, MAX_URL)
+    if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in value) or "\\" in value:
+        raise WorkbenchInvalid("endpoint_url holds only printable ASCII, with no space or backslash")
+    if looks_like_a_key(value):
+        raise WorkbenchInvalid("endpoint_url holds no key: name where it is kept in secret_ref")
+    try:
+        split = urlsplit(value)
+        host = split.hostname
+        port = split.port
+    except ValueError:
+        raise WorkbenchInvalid("endpoint_url cannot be parsed") from None
+    scheme = split.scheme.lower()
+    if scheme not in ("https", "http") or not host:
+        raise WorkbenchInvalid("endpoint_url is an https URL with a host")
+    if "@" in split.netloc or split.query or split.fragment or "?" in value or "#" in value:
+        raise WorkbenchInvalid("endpoint_url names no user, password, query or fragment")
+    if port is not None and not 1 <= port <= 65535:
+        raise WorkbenchInvalid("endpoint_url's port is from 1 to 65535")
+    local = is_local_host(host)
+    if scheme == "http" and not local:
+        raise WorkbenchInvalid("endpoint_url is https; http is only for a keyless connector on loopback or a cluster Service")
+    if scheme == "http" and secret_ref is not None:
+        raise WorkbenchInvalid("a connector with a secret_ref is https: a key never goes in plaintext")
+    if not local:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            pass  # a name: safe_fetch checks every address it resolves to, at each probe
+        else:
+            raise WorkbenchInvalid("endpoint_url names a host, not an address")
+    return value.rstrip("/") if split.path not in ("", "/") else f"{scheme}://{split.netloc}"
+
+
+def _free_text(value: Any, what: str, high: int) -> str:
+    """Up to `high` characters, lines allowed, and nothing that starts like a key."""
+    text = _text(value, what, 0, high, multiline=True)
+    if _KEY_PREFIX.search(text):
+        raise WorkbenchInvalid(f"{what} holds no key")
+    return text
+
+
+_CONNECTOR_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "id": lambda v: check_slug(v, "id"),
+    "name": lambda v: _text(v, "name", 1, 120),
+    "kind": lambda v: _choice(v, "kind", CONNECTOR_KINDS),
+    "endpoint_url": lambda v: _text(v, "endpoint_url", 1, MAX_URL),  # checked with secret_ref once both are known
+    "access_mode": lambda v: _choice(v, "access_mode", ACCESS_MODES),
+    "secret_ref": check_connector_secret_ref,
+    "key_hint": check_key_hint,
+    "enabled": lambda v: _flag(v, "enabled"),
+    "notes": lambda v: _free_text(v, "notes", 1000),
+}
+
+
+def check_connector(data: Any, *, partial: bool) -> dict:
+    """A connector's fields, checked. A new one names id, name, kind and endpoint_url; a change names only what
+    changes, and may name the `version` it read."""
+    _known(data, CONNECTOR_FIELDS, ("version",) if partial else ())
+    out = {k: _CONNECTOR_CHECKS[k](v) for k, v in data.items() if k in _CONNECTOR_CHECKS}
+    if "version" in data:
+        out["version"] = _whole(data["version"], "version", 1)
+    if not partial:
+        for required in ("id", "name", "kind", "endpoint_url"):
+            if required not in out:
+                raise WorkbenchInvalid(f"a new connector names {required}")
+        out = {"access_mode": "read_only", "secret_ref": None, "key_hint": None, "enabled": True, "notes": "", **out}
+        out["endpoint_url"] = check_endpoint_url(out["endpoint_url"], out["secret_ref"])
+    return out
+
+
+def check_plugin_id(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 80 or not PLUGIN_ID.match(value):
+        raise WorkbenchInvalid("id is <kind>:<name>: skill, plugin or mcp_bundle, then 1 to 64 lower-case letters, digits,"
+                               " '.', '_' or '-'")
+    return value
+
+
+_PLUGIN_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "id": check_plugin_id,
+    "kind": lambda v: _choice(v, "kind", PLUGIN_KINDS),
+    "name": lambda v: _text(v, "name", 1, 120),
+    "source_repo": lambda v: v if v == "" else _matched(v, "source_repo", SOURCE_REPO, "empty or <owner>/<repository>"),
+    "pinned_ref": lambda v: _matched(v, "pinned_ref", PINNED_REF, "a commit or tag: up to 64 letters, digits and . _ / + -"),
+    "sha256": lambda v: v if v == "" else _matched(v, "sha256", SHA256_HEX, "empty or 64 lower-case hex digits"),
+    "category": lambda v: _matched(v, "category", PLUGIN_CATEGORY, "1 to 40 lower-case letters, digits or '-'"),
+    "description": lambda v: _free_text(v, "description", 500),
+    "enabled": lambda v: _flag(v, "enabled"),
+}
+
+
+def check_plugin(data: Any, *, partial: bool) -> dict:
+    """An installed skill or plugin's fields, checked; its kind is the id's prefix. A change may name `enabled`,
+    `pinned_ref`, `sha256`, `category`, `description`, `name` and `source_repo`, and the `version` it read."""
+    _known(data, PLUGIN_FIELDS, ("version",) if partial else ())
+    out = {k: _PLUGIN_CHECKS[k](v) for k, v in data.items() if k in _PLUGIN_CHECKS}
+    if "version" in data:
+        out["version"] = _whole(data["version"], "version", 1)
+    if partial and "kind" in out:
+        raise WorkbenchInvalid("kind is the id's; it cannot be changed")
+    if not partial:
+        for required in ("id", "name"):
+            if required not in out:
+                raise WorkbenchInvalid(f"a new plugin names {required}")
+        prefix = out["id"].split(":", 1)[0]
+        if out.setdefault("kind", prefix) != prefix:
+            raise WorkbenchInvalid("kind is the id's prefix")
+        out = {"source_repo": "", "pinned_ref": "", "sha256": "", "category": "general", "description": "",
+               "enabled": True, **out}
+    return out
+
+
 def check_change_actor(value: Any) -> str:
     """Who made a workbench change: the web app's signed-in actor or `api` (spec 0040)."""
     if value is None:
@@ -444,6 +606,13 @@ _PROVIDER_COLUMNS = (
 _MODEL_COLUMNS = (
     "model_id, provider_id, display_name, context_window, capabilities_json, enabled, updated_at, input_cost_per_mtok,"
     " output_cost_per_mtok"
+)
+_CONNECTOR_COLUMNS = (
+    "id, name, kind, endpoint_url, access_mode, secret_ref, key_hint, enabled, status, last_latency_ms, last_checked_at,"
+    " notes, version, updated_at"
+)
+_PLUGIN_COLUMNS = (
+    "id, kind, name, source_repo, pinned_ref, sha256, category, description, enabled, installed_by, version, updated_at"
 )
 _LISTS = {"rules": "rules_json", "skills": "skills_json", "tools": "tools_json"}
 
@@ -658,6 +827,130 @@ class WorkbenchStore:
             raise WorkbenchNotFound("no such model")
         self._record_change("model", model_id, "deleted", actor, [])
 
+    # --- connectors (spec 0042) --------------------------------------------------------------------------------------
+
+    def list_connectors(self) -> list[dict]:
+        return [_connector(r) for r in self._rows(f"SELECT {_CONNECTOR_COLUMNS} FROM workbench_connectors ORDER BY id", ())]
+
+    def get_connector(self, connector_id: str) -> dict | None:
+        check_slug(connector_id, "id")
+        rows = self._rows(f"SELECT {_CONNECTOR_COLUMNS} FROM workbench_connectors WHERE id = ?", (connector_id,))
+        return _connector(rows[0]) if rows else None
+
+    def _upsert_connector(self, data: Any, *, mode: str, actor: str | None = None) -> dict:
+        """mode `create` (WorkbenchConflict when the id is taken) or `update` (WorkbenchNotFound when it is not; the
+        fields not named keep their values and version grows by one; a `version` that is not the row's is
+        WorkbenchConflict). A change of kind or endpoint_url sets the status back to not_tested until the next probe."""
+        if mode not in ("create", "update"):
+            raise ValueError("mode is create or update")
+        actor = check_change_actor(actor)
+        if not isinstance(data, dict) or "id" not in data:
+            raise WorkbenchInvalid("a connector names id")
+        connector_id = check_slug(data["id"], "id")
+        now = self._now()
+        if mode == "create":
+            row = check_connector(data, partial=False)
+            self._insert("workbench_connectors", {**{k: row[k] for k in CONNECTOR_FIELDS}, "status": "not_tested",
+                                                  "version": 1, "updated_at": now})
+            made = self.get_connector(connector_id)
+            self._record_change("connector", connector_id, "created", actor,
+                                sorted(k for k in data if k in CONNECTOR_FIELDS), _connector_summary(None, made))
+            return made  # type: ignore[return-value]
+        current = self.get_connector(connector_id)
+        if current is None:
+            raise WorkbenchNotFound("no such connector")
+        changes = check_connector(data, partial=True)
+        expected = changes.pop("version", None)
+        if expected is not None and expected != current["version"]:
+            raise WorkbenchConflict("the connector changed since the version you read")
+        merged = {**current, **changes}
+        merged["endpoint_url"] = check_endpoint_url(merged["endpoint_url"], merged["secret_ref"])
+        moved = merged["endpoint_url"] != current["endpoint_url"] or merged["kind"] != current["kind"]
+        settable = [k for k in CONNECTOR_FIELDS if k != "id"]
+        sql = f"UPDATE workbench_connectors SET {', '.join(f'{c} = ?' for c in settable)}, updated_at = ?, version = version + 1"
+        if moved:
+            sql += ", status = 'not_tested', last_latency_ms = NULL, last_checked_at = NULL"
+        params = tuple(self._param(merged[k]) for k in settable) + (self._param(now), connector_id, current["version"])
+        if self._write(sql + " WHERE id = ? AND version = ?", params) != 1:
+            raise WorkbenchConflict("the connector changed meanwhile; read it again")
+        after = self.get_connector(connector_id)
+        self._record_change("connector", connector_id, "updated", actor, _differs(current, after, CONNECTOR_FIELDS),
+                            _connector_summary(current, after))
+        return after  # type: ignore[return-value]
+
+    def _delete_connector(self, connector_id: str, *, actor: str | None = None) -> None:
+        check_slug(connector_id, "id")
+        actor = check_change_actor(actor)
+        if self._write("DELETE FROM workbench_connectors WHERE id = ?", (connector_id,)) != 1:
+            raise WorkbenchNotFound("no such connector")
+        self._record_change("connector", connector_id, "deleted", actor, [])
+
+    def record_connector_probe(self, connector_id: str, status: str, latency_ms: int | None) -> dict:
+        """What a probe found; not a change of configuration, so neither the version nor the change trail moves."""
+        check_slug(connector_id, "id")
+        _choice(status, "status", CONNECTOR_STATUSES)
+        if latency_ms is not None:
+            _whole(latency_ms, "latency_ms")
+        changed = self._write(
+            "UPDATE workbench_connectors SET status = ?, last_latency_ms = ?, last_checked_at = ? WHERE id = ?",
+            (status, latency_ms, self._param(self._now()), connector_id),
+        )
+        if changed != 1:
+            raise WorkbenchNotFound("no such connector")
+        return self.get_connector(connector_id)  # type: ignore[return-value]
+
+    # --- installed skills and plugins (spec 0042) --------------------------------------------------------------------
+
+    def list_plugins(self) -> list[dict]:
+        return [_plugin(r) for r in self._rows(f"SELECT {_PLUGIN_COLUMNS} FROM workbench_plugins ORDER BY id", ())]
+
+    def get_plugin(self, plugin_id: str) -> dict | None:
+        check_plugin_id(plugin_id)
+        rows = self._rows(f"SELECT {_PLUGIN_COLUMNS} FROM workbench_plugins WHERE id = ?", (plugin_id,))
+        return _plugin(rows[0]) if rows else None
+
+    def _upsert_plugin(self, data: Any, *, mode: str, actor: str | None = None) -> dict:
+        """As _upsert_connector. A new row's installed_by is the actor that installed it."""
+        if mode not in ("create", "update"):
+            raise ValueError("mode is create or update")
+        actor = check_change_actor(actor)
+        if not isinstance(data, dict) or "id" not in data:
+            raise WorkbenchInvalid("a plugin names id")
+        plugin_id = check_plugin_id(data["id"])
+        now = self._now()
+        if mode == "create":
+            row = check_plugin(data, partial=False)
+            self._insert("workbench_plugins", {**{k: row[k] for k in PLUGIN_FIELDS}, "installed_by": actor,
+                                               "version": 1, "updated_at": now})
+            made = self.get_plugin(plugin_id)
+            self._record_change("plugin", plugin_id, "created", actor, sorted(k for k in data if k in PLUGIN_FIELDS),
+                                _plugin_summary(None, made))
+            return made  # type: ignore[return-value]
+        current = self.get_plugin(plugin_id)
+        if current is None:
+            raise WorkbenchNotFound("no such plugin")
+        changes = check_plugin(data, partial=True)
+        expected = changes.pop("version", None)
+        if expected is not None and expected != current["version"]:
+            raise WorkbenchConflict("the plugin changed since the version you read")
+        merged = {**current, **changes}
+        settable = [k for k in PLUGIN_FIELDS if k not in ("id", "kind")]
+        sql = f"UPDATE workbench_plugins SET {', '.join(f'{c} = ?' for c in settable)}, updated_at = ?, version = version + 1"
+        params = tuple(self._param(merged[k]) for k in settable) + (self._param(now), plugin_id, current["version"])
+        if self._write(sql + " WHERE id = ? AND version = ?", params) != 1:
+            raise WorkbenchConflict("the plugin changed meanwhile; read it again")
+        after = self.get_plugin(plugin_id)
+        self._record_change("plugin", plugin_id, "updated", actor, _differs(current, after, PLUGIN_FIELDS),
+                            _plugin_summary(current, after))
+        return after  # type: ignore[return-value]
+
+    def _delete_plugin(self, plugin_id: str, *, actor: str | None = None) -> None:
+        check_plugin_id(plugin_id)
+        actor = check_change_actor(actor)
+        if self._write("DELETE FROM workbench_plugins WHERE id = ?", (plugin_id,)) != 1:
+            raise WorkbenchNotFound("no such plugin")
+        self._record_change("plugin", plugin_id, "deleted", actor, [])
+
     # --- the change trail (spec 0040) --------------------------------------------------------------------------------
 
     def list_changes(self, *, entity_kind: str | None = None, entity_id: str | None = None,
@@ -720,6 +1013,30 @@ class WorkbenchStore:
     def delete_model(self, model_id: str, *, actor: str | None = None) -> None:
         with self._tx():
             self._delete_model(model_id, actor=actor)
+
+    def create_connector(self, data: Any, *, actor: str | None = None) -> dict:
+        with self._tx():
+            return self._upsert_connector(data, mode="create", actor=actor)
+
+    def update_connector(self, data: Any, *, actor: str | None = None) -> dict:
+        with self._tx():
+            return self._upsert_connector(data, mode="update", actor=actor)
+
+    def delete_connector(self, connector_id: str, *, actor: str | None = None) -> None:
+        with self._tx():
+            self._delete_connector(connector_id, actor=actor)
+
+    def create_plugin(self, data: Any, *, actor: str | None = None) -> dict:
+        with self._tx():
+            return self._upsert_plugin(data, mode="create", actor=actor)
+
+    def update_plugin(self, data: Any, *, actor: str | None = None) -> dict:
+        with self._tx():
+            return self._upsert_plugin(data, mode="update", actor=actor)
+
+    def delete_plugin(self, plugin_id: str, *, actor: str | None = None) -> None:
+        with self._tx():
+            self._delete_plugin(plugin_id, actor=actor)
 
     # --- usage -------------------------------------------------------------------------------------------------------
 
@@ -811,6 +1128,62 @@ def _provider_summary(before: dict | None, after: dict | None) -> str:
     if before is not None and before.get("enabled") != after.get("enabled"):
         parts.append(f"enabled {str(after.get('enabled')).lower()}")
     return "; ".join(parts)
+
+
+def _connector_summary(before: dict | None, after: dict | None) -> str:
+    """A connector change's safe metadata, as _provider_summary's: its kind, endpoint_url's host, access_mode and
+    secret_ref (a reference), each with what it was; a key_hint only as changed or not, the notes never."""
+    if after is None:
+        return ""
+    parts = []
+    shows = (("kind", str), ("endpoint_url", _host), ("access_mode", str),
+             ("secret_ref", lambda v: "none" if v is None else str(v)))
+    for key, show in shows:
+        name = "endpoint host" if key == "endpoint_url" else key
+        if before is None:
+            parts.append(f"{name} {show(after.get(key))}")
+        elif before.get(key) != after.get(key):
+            parts.append(f"{name} {show(before.get(key))} -> {show(after.get(key))}")
+    if before is not None and before.get("key_hint") != after.get("key_hint"):
+        parts.append("key_hint changed")
+    if before is not None and before.get("enabled") != after.get("enabled"):
+        parts.append(f"enabled {str(after.get('enabled')).lower()}")
+    return "; ".join(parts)
+
+
+def _plugin_summary(before: dict | None, after: dict | None) -> str:
+    """A plugin change's safe metadata: its kind, pinned_ref and whether it is enabled."""
+    if after is None:
+        return ""
+    if before is None:
+        return f"kind {after['kind']}; pinned_ref {after['pinned_ref'] or 'none'}; enabled {str(after['enabled']).lower()}"
+    parts = []
+    if before.get("pinned_ref") != after.get("pinned_ref"):
+        parts.append(f"pinned_ref {before.get('pinned_ref') or 'none'} -> {after.get('pinned_ref') or 'none'}")
+    if before.get("sha256") != after.get("sha256"):
+        parts.append("sha256 changed")
+    if before.get("enabled") != after.get("enabled"):
+        parts.append(f"enabled {str(after.get('enabled')).lower()}")
+    return "; ".join(parts)
+
+
+def _connector(row: dict) -> dict:
+    out = {k: row[k] for k in CONNECTOR_FIELDS}
+    out["enabled"] = bool(out["enabled"])
+    out["status"], out["last_latency_ms"] = row["status"], row["last_latency_ms"]
+    out["has_secret_ref"] = row["secret_ref"] is not None
+    out["version"] = int(row["version"])
+    out["last_checked_at"] = None if row["last_checked_at"] is None else iso_utc(row["last_checked_at"])
+    out["updated_at"] = iso_utc(row["updated_at"])
+    return out
+
+
+def _plugin(row: dict) -> dict:
+    out = {k: row[k] for k in PLUGIN_FIELDS}
+    out["enabled"] = bool(out["enabled"])
+    out["installed_by"], out["version"] = row["installed_by"], int(row["version"])
+    out["updated_at"] = iso_utc(row["updated_at"])
+    return out
 
 
 def _agent_row(agent: dict) -> dict:
@@ -909,7 +1282,7 @@ CREATE TABLE IF NOT EXISTS workbench_models (
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON workbench_models (provider_id);
 CREATE TABLE IF NOT EXISTS workbench_changes (
   seq            INTEGER PRIMARY KEY AUTOINCREMENT,
-  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model')),
+  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin')),
   entity_id      TEXT NOT NULL CHECK (length(entity_id) BETWEEN 1 AND 256),
   op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted')),
   actor          TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
@@ -917,12 +1290,47 @@ CREATE TABLE IF NOT EXISTS workbench_changes (
   summary        TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 1000),
   created_at     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS workbench_connectors (
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
+                                               'mcp_server', 'git_forge')),
+  endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512),
+  access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
+  secret_ref      TEXT,
+  key_hint        TEXT CHECK (key_hint IS NULL OR length(key_hint) BETWEEN 1 AND 16),
+  enabled         INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  status          TEXT NOT NULL DEFAULT 'not_tested'
+                  CHECK (status IN ('not_tested', 'connected', 'auth_required', 'unreachable', 'error')),
+  last_latency_ms INTEGER CHECK (last_latency_ms IS NULL OR last_latency_ms >= 0),
+  last_checked_at TEXT,
+  notes           TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 1000),
+  version         INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workbench_plugins (
+  id           TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 80),
+  kind         TEXT NOT NULL CHECK (kind IN ('skill', 'plugin', 'mcp_bundle')),
+  name         TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  source_repo  TEXT NOT NULL DEFAULT '',
+  pinned_ref   TEXT NOT NULL DEFAULT '' CHECK (length(pinned_ref) <= 64),
+  sha256       TEXT NOT NULL DEFAULT '' CHECK (sha256 = '' OR length(sha256) = 64),
+  category     TEXT NOT NULL DEFAULT 'general' CHECK (length(category) BETWEEN 1 AND 40),
+  description  TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  enabled      INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  installed_by TEXT NOT NULL DEFAULT 'owner' CHECK (length(installed_by) BETWEEN 1 AND 128),
+  version      INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at   TEXT NOT NULL,
+  CHECK (substr(id, 1, length(kind) + 1) = kind || ':')
+);
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_delete BEFORE DELETE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
 """
+# The change trail's index and guards, made again after _allow_new_change_kinds rebuilds the table.
+_SQLITE_CHANGES_GUARDS = SQLITE_WORKBENCH_SCHEMA[SQLITE_WORKBENCH_SCHEMA.index("CREATE INDEX IF NOT EXISTS workbench_changes_entity"):]
 # Spec 0038's price columns, added to a file made before them (SQLite has no ADD COLUMN IF NOT EXISTS).
 _SQLITE_ADDED = (("workbench_models", "input_cost_per_mtok", "TEXT"), ("workbench_models", "output_cost_per_mtok", "TEXT"))
 
@@ -953,6 +1361,29 @@ def _allow_auth_required(db: sqlite3.Connection) -> None:
         db.execute("PRAGMA foreign_keys = ON")
 
 
+def _allow_new_change_kinds(db: sqlite3.Connection) -> None:
+    """Spec 0042: a file made before connectors and plugins has the change trail's old entity_kind CHECK; the table is
+    made again with the new one and every row copied (an INSERT, which the guards allow; DROP TABLE fires no trigger),
+    then its index and guards are made again."""
+    row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_changes'").fetchone()
+    if row is None or "'connector'" in row["sql"]:
+        return
+    create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_changes (", 1)[1].split(");", 1)[0]
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        db.execute(f"CREATE TABLE workbench_changes_0042 ({create})")
+        db.execute("INSERT INTO workbench_changes_0042 SELECT * FROM workbench_changes")
+        db.execute("DROP TABLE workbench_changes")
+        db.execute("ALTER TABLE workbench_changes_0042 RENAME TO workbench_changes")
+        for statement in _SQLITE_CHANGES_GUARDS.split(";\n"):  # a trigger's inner ';' is followed by a space
+            if statement.strip():
+                db.execute(statement)
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    db.execute("COMMIT")
+
+
 def _iso(value: datetime.datetime) -> str:
     # One fixed-width UTC form, the policy ledger's, so SQLite's text comparison is time order.
     return value.astimezone(datetime.timezone.utc).isoformat(timespec="microseconds")
@@ -975,6 +1406,7 @@ class SqliteWorkbenchStore(WorkbenchStore):
                 if column not in {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             _allow_auth_required(self._db)
+            _allow_new_change_kinds(self._db)
         except sqlite3.Error as exc:
             raise WorkbenchError(f"the workbench store cannot be opened ({exc.__class__.__name__})") from None
 
@@ -1155,3 +1587,57 @@ def probe_provider(
         "reason": reason, "checked_at": recorded["last_checked_at"],
     }
 
+
+
+# --- a connector's probe (spec 0042) -------------------------------------------------------------------------------------
+
+
+def connector_probe_target(connector: dict) -> tuple[str, bool]:
+    """The URL a connector's probe asks (its kind's keyless path under endpoint_url, the endpoint re-checked) and whether
+    it is the local path."""
+    base = check_endpoint_url(connector["endpoint_url"], connector["secret_ref"])
+    url = base + CONNECTOR_PROBE_PATHS[connector["kind"]]
+    return url, is_local_host(urlsplit(url).hostname)
+
+
+def probe_connector(
+    store: WorkbenchStore,
+    connector_id: str,
+    probe: Probe = default_probe,
+    timer: Callable[[], float] = time.monotonic,
+) -> dict:
+    """Ask a connector once, with no key, and record what it found: a 2xx answer is `connected`, 401 or 403
+    `auth_required` (it is there and wants the key the probe never sends), a refusal or failure to reach it
+    `unreachable` with the fetcher's reason code, and anything else `error` with its reason. The answer never names the
+    URL or the address reached."""
+    connector = store.get_connector(connector_id)
+    if connector is None:
+        raise WorkbenchNotFound("no such connector")
+    url, local = connector_probe_target(connector)
+    started = timer()
+    code: int | None = None
+    try:
+        code = probe(url, local)
+    except FetchError as exc:
+        status, reason, latency = "unreachable", exc.reason, None
+    except Exception:  # noqa: BLE001 - a probe that fails in any other way is a failed probe, never a 500
+        status, reason, latency = "error", "probe_error", None
+    else:
+        latency = max(0, min(MAX_INT, int(round((timer() - started) * 1000))))
+        if type(code) is not int or not 100 <= code <= 599:
+            status, reason, code = "error", "probe_error", None
+        elif 200 <= code < 300:
+            status, reason = "connected", None
+        elif code in (401, 403):
+            status, reason = "auth_required", "auth_required"
+        elif 400 <= code < 500:
+            status, reason = "error", "client_error"
+        elif code >= 500:
+            status, reason = "error", "server_error"
+        else:  # 1xx or 3xx: no answer to the question asked
+            status, reason = "error", "unexpected_status"
+    recorded = store.record_connector_probe(connector_id, status, latency)
+    return {
+        "id": connector_id, "status": status, "latency_ms": latency, "http_status": code, "reason": reason,
+        "checked_at": recorded["last_checked_at"],
+    }

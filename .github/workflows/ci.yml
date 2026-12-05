@@ -27,6 +27,10 @@ jobs:
         run: |
           cmp services/loop-engine/schemas/ontology.json services/mcp/src/hub_mcp/ontology.json
           cmp services/loop-engine/schemas/ontology.json services/web/src/lib/ontology.json
+      - name: loop-engine's and the web app's copies of the pinned skills catalog are the same file (spec 0042)
+        run: |
+          cmp services/loop-engine/schemas/skills_catalog.json services/loop-engine/src/loop_engine/skills_catalog.json
+          cmp services/loop-engine/schemas/skills_catalog.json services/web/src/lib/skills-catalog.json
       - name: The web app's runs fixture uses only loop-engine's tables and columns (spec 0022)
         run: |
           python3 - <<'PY'
@@ -160,6 +164,11 @@ jobs:
           # Spec 0041: the ontology, the runtime facts and an assertion likewise.
           test "$(code http://127.0.0.1:3002/api/v1/workbench/ontology)" = 503
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/facts)" = 503
+          # Spec 0042: the connectors, plugins, marketplace and an agent's box spec likewise.
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/connectors)" = 503
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/marketplace)" = 503
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/agents/builder/box-spec)" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/plugins)" = 503
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307
@@ -193,6 +202,10 @@ jobs:
           # Spec 0041: the knowledge graph needs a session once on, for a read and an assertion.
           test "$(code http://127.0.0.1:3004/api/v1/workbench/facts)" = 401
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/facts)" = 401
+          # Spec 0042: the connectors, the marketplace and a box spec need a session once on, for a read and a change.
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/marketplace)" = 401
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/agents/builder/box-spec)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/connectors/c1/test)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!

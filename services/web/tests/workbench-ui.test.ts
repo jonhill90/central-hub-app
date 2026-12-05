@@ -11,7 +11,7 @@ import {
   AGENT_STATUSES, BOX_RUNTIMES, BOX_TARGETS, HANDLE, MODEL_ID, PROVIDER_KINDS, SLUG, checkAgent, checkKeyHint, checkSecretRef, loadWorkbench, readWorkbench,
 } from '@/lib/workbench-control'
 import {
-  AGENT_ID_RE, AGENT_STATUS_CHOICES, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, CONNECTORS, HANDLE_RE, LOCK_PREFIX, MODEL_ID_RE, PROVIDER_KIND_CHOICES,
+  AGENT_ID_RE, AGENT_STATUS_CHOICES, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, CONNECTOR_TEMPLATES, HANDLE_RE, LOCK_PREFIX, MODEL_ID_RE, PROVIDER_KIND_CHOICES,
   PROVIDER_SLOTS, SKILLS, TEMPLATES, TOOLS, agentTab, connectTab, draftBody, filterModels, filterSkills, formatRule, looksLikeKey, money, monogram, newAgentBody,
   parseRule, toDraft, unsavedSlots, type WbAgent, type WbModel, type WbProvider, type WbUsage, type WorkbenchView,
 } from '@/lib/workbench-catalog'
@@ -35,7 +35,7 @@ const T = '2026-12-04T09:00:00.000000Z'
 
 const agent = (id: string, over: Partial<WbAgent> = {}): WbAgent => ({
   agent_id: id, display_name: id[0].toUpperCase() + id.slice(1), handle: `@${id}`, role: 'Builds things', status: 'idle', owner: 'Jon',
-  soul_md: 'Ship small.', rules: ['[locked] Never push to main', 'Name the test'], skills: ['git-worktree', 'test-runner'], tools: ['hub_orient', 'git_worktree'],
+  soul_md: 'Ship small.', rules: ['[locked] Never push to main', 'Name the test'], skills: ['tdd', 'spec'], tools: ['hub_orient', 'git_worktree'],
   primary_model: 'claude-sonnet-5-5', fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1000000, daily_cost_usd_limit: null,
   max_delegation_depth: 1, box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: false, version: 3, created_at: T, updated_at: T, ...over,
 })
@@ -77,7 +77,9 @@ describe('the restated rules agree with the server\'s (spec 0036)', () => {
     const ids = [...SKILLS.map((s) => s.slug), ...TOOLS.map((t) => t.id)]
     expect(new Set(ids).size).toBe(ids.length)
     for (const id of ids) expect(id).toMatch(/^[a-z][a-z0-9_-]{1,40}$/)
-    expect(new Set(SKILLS.map((s) => s.category))).toEqual(new Set(['code', 'research', 'security', 'ops', 'docs']))
+    // Spec 0042: the skills are jonhill90/skills at the pinned commit, in its six categories.
+    expect(new Set(SKILLS.map((s) => s.category))).toEqual(new Set(['planning', 'verification', 'engineering', 'orchestration', 'knowledge', 'integrations']))
+    expect(SKILLS).toHaveLength(44)
   })
   it('every template makes a body the server takes, and a bad id, name or handle is refused before any call', () => {
     for (const t of TEMPLATES) {
@@ -129,9 +131,9 @@ describe('the restated rules agree with the server\'s (spec 0036)', () => {
     expect(agentTab(undefined)).toBe('identity')
   })
   it('filters skills by words, category and the chosen ones, and models by words, provider and switch', () => {
-    expect(filterSkills('worktree', 'all').map((s) => s.slug)).toEqual(['git-worktree'])
-    expect(filterSkills('', 'docs').every((s) => s.category === 'docs')).toBe(true)
-    expect(filterSkills('', 'all', ['pr-review', 'web-search'], true).map((s) => s.slug)).toEqual(['pr-review', 'web-search'])
+    expect(filterSkills('tmux', 'all').map((s) => s.slug)).toEqual(['tmux'])
+    expect(filterSkills('', 'knowledge').every((s) => s.category === 'knowledge')).toBe(true)
+    expect(filterSkills('', 'all', ['spec', 'tdd'], true).map((s) => s.slug)).toEqual(['spec', 'tdd'])
     const ms = [model('a1'), model('b1', 'openai'), model('a2', 'anthropic', false)]
     expect(filterModels(ms, '', ['anthropic'], false).map((m) => m.model_id)).toEqual(['a1', 'a2'])
     expect(filterModels(ms, '', [], true).map((m) => m.model_id)).toEqual(['a1', 'b1'])
@@ -170,7 +172,7 @@ describe('the A1 Agents Studio (spec 0036)', () => {
   })
   it('the skills, tools, policy and box tabs show what the agent has', () => {
     const skills = studio(view(), { initialTab: 'skills' })
-    expect(skills).toMatch(/class="wb-sk on" aria-pressed="true"><span class="wb-ck" aria-hidden="true"><\/span><span class="wb-sk-t"><b>git-worktree<\/b>/)
+    expect(skills).toMatch(/class="wb-sk on" aria-pressed="true" title="[^"]*"><span class="wb-ck" aria-hidden="true"><\/span><span class="wb-sk-t"><b>tdd<\/b>/)
     expect(skills).toMatch(/<span class="wb-cnt"><b>2<\/b> selected<\/span>/)
     const tools = studio(view(), { initialTab: 'tools' })
     expect(tools).toMatch(/hub-mcp <small>1 \/ 22 granted/)
@@ -184,6 +186,7 @@ describe('the A1 Agents Studio (spec 0036)', () => {
     expect(box).toContain('role="radio" aria-checked="true" class="wb-tgt"><b>k8s-job</b>')
     expect(box).toContain('GUI / VNC profile')
     expect(box).toContain('live Kubernetes Job dispatch is not built yet')
+    expect(box).toContain('K8s Job &amp; NetworkPolicy Spec')
   })
   it('with no workbench agent, prompts New Agent; the drawer offers the four templates', () => {
     const empty = studio(view({ agents: [] }))
@@ -229,18 +232,19 @@ describe('C1 Connect & Guardrails (spec 0036)', () => {
   })
   it('lists the models with real switches and the four tabs, honouring ?tab=', () => {
     const html = connect(view())
-    for (const t of ['Available Models', 'MCP &amp; Connectors', 'Skills &amp; Tools', 'Policies &amp; Spend']) expect(html).toContain(t)
+    for (const t of ['Available Models', 'MCP &amp; Connectors', 'Marketplace &amp; Skills', 'Policies &amp; Spend']) expect(html).toContain(t)
     expect(html).toContain('role="switch" aria-checked="true" aria-label="Disable claude-sonnet-5-5"')
     expect(html).toContain('role="switch" aria-checked="false" aria-label="Enable claude-haiku-5-5"')
     expect(html).toContain('<td class="num">200K</td>')
     expect(html).toMatch(/<span class="wb-cnt"><b>1<\/b> \/ 2 on<\/span>/)
     const mcp = connect(view(), 'connectors')
     expect(mcp).toContain('22 tools')
-    for (const c of CONNECTORS) expect(mcp).toContain(`<b>${c.name}</b>`)
-    expect(mcp.match(/Planned seam/g)?.length).toBe(CONNECTORS.length)
-    expect(mcp).not.toMatch(/uptime|p50|99\.9/)
-    const sk = connect(view(), 'skills')
-    for (const s of SKILLS) expect(sk).toContain(`<code>${s.slug}</code>`)
+    // Spec 0042: with no connector saved, a quick-connect card for each of the six systems.
+    for (const c of CONNECTOR_TEMPLATES) expect(mcp).toContain(`<b>${c.name}</b>`)
+    expect(mcp).not.toMatch(/uptime|p50|99\.9|Planned seam/)
+    const sk = connect(view(), 'marketplace')
+    for (const s of SKILLS) expect(sk).toContain(`<b>${s.slug}</b>`)
+    expect(connectTab('skills')).toBe('marketplace')
   })
   it('Policies & Spend shows the ledger\'s numbers, "Not reported" for a null cost, the gate and each agent\'s ceilings', () => {
     const html = connect(view(), 'policies')

@@ -37,7 +37,14 @@ import stat
 from typing import Mapping
 from urllib.parse import urlsplit
 
-from .workbench import WorkbenchInvalid, check_key_endpoint, check_secret_ref, is_local_host
+from .workbench import (
+    CONNECTOR_SECRETS_DIR_ENV,
+    WorkbenchInvalid,
+    check_connector_secret_ref,
+    check_key_endpoint,
+    check_secret_ref,
+    is_local_host,
+)
 
 ALLOWED_ENV_PREFIXES = ("LOOP_ENGINE_PROVIDER_", "HUB_PROVIDER_")
 ALLOWED_ENV_EXACT = frozenset({"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "OMNIROUTE_API_KEY"})
@@ -130,6 +137,36 @@ def describe_provider_secret_status(
     except Exception:  # noqa: BLE001 - a status is never an error
         return "not_mounted"
     return "not_required" if key is None else "ready"
+
+
+def describe_connector_secret_status(
+    secret_ref: str | None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    secrets_dir: str | os.PathLike | None = None,
+) -> str:
+    """Spec 0042: whether a connector's key can be found now, one of SECRET_STATUSES, never the key. No secret_ref is
+    not_required; an env: reference must be on the connectors' allowlist (workbench.connector_env_allowed); an
+    openbao: one is a file under LOOP_ENGINE_CONNECTOR_SECRETS_DIR, found as a provider's is. Nothing here sends the key
+    anywhere: a connector's probe never carries one."""
+    if secret_ref is None:
+        return "not_required"
+    try:
+        check_connector_secret_ref(secret_ref)
+    except WorkbenchInvalid:
+        return "disallowed"
+    env = os.environ if environ is None else environ
+    try:
+        if secret_ref.startswith("env:"):
+            _one_line(env.get(secret_ref[4:], "").strip(), "connector env secret is not set")
+        else:
+            named = secrets_dir if secrets_dir is not None else env.get(CONNECTOR_SECRETS_DIR_ENV, "").strip()
+            _from_file(secret_ref[len("openbao:"):], env, named or "")
+    except SecretResolutionError as exc:
+        return _STATUS_OF.get(exc.code, "not_mounted")
+    except Exception:  # noqa: BLE001 - a status is never an error
+        return "not_mounted"
+    return "ready"
 
 
 def _one_line(text: str, missing: str) -> str:

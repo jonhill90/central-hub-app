@@ -506,8 +506,13 @@ def test_post_runs_full_lifecycle_on_the_serve_command_over_postgres(graphs, pg_
             assert c.post("/runs", {"graph": graph})[0] == 400, graph
         status, body = c.post("/runs", {"graph": "broken.json", "run_id": "bad-1"})
         assert status == 422 and body["errors"] and {e["code"] for e in body["errors"]} <= {f"V0{i}" for i in range(1, 9)}
-        assert c.post("/runs", {"graph": "pr-review-loop.json", "run_id": "d-1"}) == (
-            409, {"error": "the run already exists"})
+        # The run is DELIVERED in the store a moment before its worker lets its slot go (it emits the receipt facts first,
+        # spec 0041), so until then a second start is "going on this server", and "already exists" after.
+        deadline = time.monotonic() + 10
+        while (again := c.post("/runs", {"graph": "pr-review-loop.json", "run_id": "d-1"})) == (
+                409, {"error": "the run is going on this server"}) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert again == (409, {"error": "the run already exists"})
         assert c.post("/runs", {"graph": "nope.json"})[0] == 404
         assert c.post("/runs", {"graph": "pr-review-loop.json", "dry_run": False})[0] == 403
         assert c.post("/runs", {"graph": "pr-review-loop.json", "dry_run": "yes"})[0] == 400

@@ -643,7 +643,7 @@ class PgRagStore(RagStore):
             raise RagError(f"the retrieval store refused the request (SQLSTATE {exc.sqlstate or 'unknown'})") from None
 
 
-_WORKBENCH_TABLE = re.compile(r"\bworkbench_(agents|providers|models|changes)\b")
+_WORKBENCH_TABLE = re.compile(r"\bworkbench_(agents|providers|models|changes|connectors|plugins)\b")
 
 
 class PgWorkbenchStore(WorkbenchStore):

@@ -1,20 +1,21 @@
 'use client'
 // /connect, C1 Connect & Guardrails (spec 0036): every saved model provider and a slot for each common one not yet
-// saved, then four tabs (?tab=models|connectors|skills|policies). Read on the server through /api/v1/workbench/*, changed
-// through it by an admin with loop control on; anyone else sees it read-only. A provider names where its key is kept
-// (secret_ref) and may show a masked hint; a key is never typed here, sent or shown.
-import Link from 'next/link'
+// saved, then four tabs (?tab=models|connectors|marketplace|policies). Read on the server through /api/v1/workbench/*,
+// changed through it by an admin with loop control on; anyone else sees it read-only. A provider names where its key is
+// kept (secret_ref) and may show a masked hint; a key is never typed here, sent or shown. Spec 0042: the connectors and
+// the marketplace are live (ConnectCapabilities.tsx).
 import { useEffect, useRef, useState } from 'react'
-import { Activity, Cpu, KeyRound, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { Activity, Cpu, KeyRound, Plug, Plus, RefreshCw, Search, ShieldCheck, Store, Trash2, X } from 'lucide-react'
 import {
-  CONNECTORS, CONNECT_TABS, COST_RE, HUB_MCP_TOOL_COUNT, KIND_LABELS, PROVIDER_KIND_CHOICES, SECRET_STATUS_LABELS, SKILLS, SKILL_CATEGORIES, STATUS_LABELS, TOOLS,
-  costText, ctx, filterModels, filterSkills, looksLikeKey, money, monogram, num, priceText, unsavedSlots,
+  CONNECT_TABS, COST_RE, KIND_LABELS, PROVIDER_KIND_CHOICES, SECRET_STATUS_LABELS, SKILLS_CATALOG, STATUS_LABELS,
+  costText, ctx, filterModels, looksLikeKey, money, monogram, num, priceText, unsavedSlots,
   type ConnectTab, type ProviderKind, type ProviderSlot, type WbAgent, type WbModel, type WbProvider, type WorkbenchView,
 } from '@/lib/workbench-catalog'
+import { ConnectorsTab, MarketplaceTab } from './ConnectCapabilities'
 import { modelPath, providerPath, send, sentence } from './workbench-api'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
-const TAB_ICONS: Record<ConnectTab, typeof Cpu> = { models: Cpu, connectors: Plug, skills: Sparkles, policies: ShieldCheck }
+const TAB_ICONS: Record<ConnectTab, typeof Cpu> = { models: Cpu, connectors: Plug, marketplace: Store, policies: ShieldCheck }
 
 type Feedback = { kind: 'ok' | 'error'; text: string } | null
 interface ProviderForm { mode: 'create' | 'edit'; provider_id: string; display_name: string; kind: ProviderKind; base_url: string; secret_ref: string; key_hint: string }
@@ -72,7 +73,7 @@ export function ConnectClient({ view, initialTab, initialModal }: { view: Workbe
     <>
       {!live && (
         <p className="needs" role="status"><strong>Not connected.</strong> {view.state === 'off'
-          ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so no provider, model or usage can be read or saved. The slots, connectors and skills below show what can be connected.'
+          ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so no provider, model, connector or usage can be read or saved. The slots, templates and pinned skills below show what can be connected.'
           : 'Sign in to read the workbench.'}</p>
       )}
       {live && !canWrite && <p className="needs" role="status"><strong>Read-only.</strong> Connecting, testing and switching models need an admin (lab-admins).</p>}
@@ -130,7 +131,8 @@ export function ConnectClient({ view, initialTab, initialModal }: { view: Workbe
         <div className="wb-tabs" role="tablist" aria-label="Connect">
           {CONNECT_TABS.map((t) => {
             const Icon = TAB_ICONS[t.id]
-            const n = t.id === 'models' ? (live ? models.length : null) : t.id === 'connectors' ? CONNECTORS.length + 1 : t.id === 'skills' ? SKILLS.length : null
+            const n = t.id === 'models' ? (live ? models.length : null) : t.id === 'connectors' ? (live && view.connectors ? view.connectors.length + 1 : null)
+              : t.id === 'marketplace' ? (view.marketplace ?? null)?.count ?? SKILLS_CATALOG.skills.length + SKILLS_CATALOG.plugins.length : null
             return (
               <button key={t.id} type="button" role="tab" id={`cx-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="cx-panel" onClick={() => setTab(t.id)}>
                 <Icon size={15} aria-hidden="true" />{t.label}{n !== null && <span className="wb-n">{n}</span>}
@@ -140,8 +142,8 @@ export function ConnectClient({ view, initialTab, initialModal }: { view: Workbe
         </div>
         <div className="wb-cbody" id="cx-panel" role="tabpanel" aria-labelledby={`cx-tab-${tab}`}>
           {tab === 'models' && <ModelsTab live={live} note={view.notes.models ?? null} providers={providers} models={models} setModels={setModels} canWrite={canWrite} />}
-          {tab === 'connectors' && <ConnectorsTab />}
-          {tab === 'skills' && <SkillsCatalog />}
+          {tab === 'connectors' && <ConnectorsTab view={view} />}
+          {tab === 'marketplace' && <MarketplaceTab view={view} />}
           {tab === 'policies' && <PoliciesTab view={view} />}
         </div>
       </section>
@@ -308,66 +310,6 @@ function ModelsTab({ live, note, providers, models, setModels, canWrite }: {
         </table>
       </div>
       {shown.length === 0 && <p className="wb-empty-s">{models.length ? 'No model matches.' : 'No model yet. Save a provider, then add its models.'}</p>}
-    </>
-  )
-}
-
-function ConnectorsTab() {
-  const hub = TOOLS.filter((t) => t.group === 'hub-mcp')
-  return (
-    <>
-      <article className="wb-sys wb-hubmcp">
-        <div className="wb-sys-r1">
-          <span className="icon-box"><Plug size={18} aria-hidden="true" /></span>
-          <span className="wb-pv-t"><b>hub-mcp</b><small>The Central Hub&apos;s MCP server in this repository (D-0009): {HUB_MCP_TOOL_COUNT} tools, read-only but for ten opt-in loop and task board tools</small></span>
-          <span className="wb-tag ok">Built</span><span className="wb-tag">Read-Only</span>
-        </div>
-        <div className="wb-chiprow">{hub.map((t) => <span key={t.id} className={`wb-cap${t.writes ? ' w' : ''}`}>{t.id}</span>)}</div>
-      </article>
-      <h3 className="wb-sub">Connector roadmap <small className="muted">planned seams: none is built or live yet</small></h3>
-      <div className="wb-sysgrid">
-        {CONNECTORS.map((c) => (
-          <article key={c.id} className={`wb-sys${c.mode === 'Approval-Gated' ? ' gated' : ''}`}>
-            <div className="wb-sys-r1">
-              <span className="wb-pmono k-none" aria-hidden="true">{monogram(c.name)}</span>
-              <span className="wb-pv-t"><b>{c.name}</b><small>{c.summary}</small></span>
-            </div>
-            <div className="wb-chiprow"><span className={`wb-tag${c.mode === 'Approval-Gated' ? ' warn' : ''}`}>{c.mode}</span><span className="wb-tag">Planned seam</span></div>
-          </article>
-        ))}
-      </div>
-    </>
-  )
-}
-
-function SkillsCatalog() {
-  const [q, setQ] = useState('')
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-  const tools = TOOLS.filter((t) => words.every((w) => `${t.id} ${t.group} ${t.summary}`.toLowerCase().includes(w)))
-  return (
-    <>
-      <div className="wb-tools-bar">
-        <label className="wb-search"><Search size={14} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search skills and tools…" aria-label="Search skills and tools" /></label>
-        <span className="wb-cnt">Attach them to an agent on <Link href="/agents?tab=skills">/agents</Link></span>
-      </div>
-      <div className="wb-skcats">
-        {SKILL_CATEGORIES.map((c) => {
-          const list = filterSkills(q, c.id)
-          if (!list.length) return null
-          return (
-            <section key={c.id} className="wb-skcat">
-              <h3><Sparkles size={14} aria-hidden="true" />{c.label}<span>{list.length}</span></h3>
-              <ul>{list.map((s) => <li key={s.slug}><code>{s.slug}</code><small className="muted">{s.summary}</small></li>)}</ul>
-            </section>
-          )
-        })}
-        {tools.length > 0 && (
-          <section className="wb-skcat">
-            <h3><Wrench size={14} aria-hidden="true" />Tools<span>{tools.length}</span></h3>
-            <ul>{tools.map((t) => <li key={t.id}><code>{t.id}</code><small className="muted">{t.group}{t.writes ? ', writes' : ''}</small></li>)}</ul>
-          </section>
-        )}
-      </div>
     </>
   )
 }

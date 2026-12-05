@@ -322,6 +322,28 @@ Spec 0041: the runtime facts, the ontology they are checked against, and the rea
 
 **Grants:** where facts-db's roles exist when `migrate` runs, `facts_reader` gets `SELECT` on `loop.runtime_facts`, `loop.rag_documents` and `loop.rag_chunks`, and `facts_loader` `SELECT, INSERT` on `loop.runtime_facts`.
 
+## Connectors, plugins and the agent box
+
+Spec 0042, on the workbench's store (`loop.workbench_connectors` and `loop.workbench_plugins`, which `migrate` adds, or the `--db` file's tables of the same names):
+
+- **Connectors** (`src/loop_engine/workbench.py`): the systems agents may reach, `proxmox`, `grafana`, `opnsense`, `keycloak`, `obsidian`, `azure_tofu`, `mcp_server` or `git_forge`, each `read_only` or `approval_gated`. A connector holds no key: `secret_ref` is `openbao:<path>` (a file under `LOOP_ENGINE_CONNECTOR_SECRETS_DIR`, never the providers' directory) or `env:` a `LOOP_ENGINE_CONNECTOR_*` or `HUB_CONNECTOR_*` variable, and `key_hint` shows at most 6 letters or digits; each answer carries `secret_status` (`ready`, `not_required`, `not_mounted` or `disallowed`, from `secret_resolver.describe_connector_secret_status`). Its `endpoint_url` is https to a named host (never an address literal but loopback), or http to loopback or a `*.svc.cluster.local` Service only with no `secret_ref`, and nothing in it may look like a key. **Test** asks its kind's keyless path once (`/api2/json/version`, `/api/health`, `/api/core/firmware/status`, `/.well-known/openid-configuration`, `/`, or the endpoint itself) through the provider probe, and records `connected` (2xx), `auth_required` (401 or 403), `unreachable` (refused or failed, with the fetcher's reason) or `error`.
+- **Plugins and the marketplace** (`src/loop_engine/marketplace.py`): `src/loop_engine/skills_catalog.json` is jonhill90/skills at `8f57ba5`, 44 skills each with its `SKILL.md` sha256, and three unpinned plugins; [`schemas/skills_catalog.json`](schemas/skills_catalog.json) is the same file. Rebuild all three copies (with the web app's) from a checkout of that repository with `python3 -I scripts/sync_skills_catalog.py --skills-repo <checkout> --ref <commit>` from the repository root; it reads the commit through `git show` and writes nothing there. An installed row is `<kind>:<name>` (`skill:tdd`), its `installed_by` the actor who installed it.
+- **The agent box** (`src/loop_engine/box_runner.py`, standard library only): `box_spec(agent)`, a hardened `Job` (UID 1000, never root, read-only root filesystem, no privilege escalation, every capability dropped, `RuntimeDefault` seccomp, no service account token, `backoffLimit: 0`, a 30-minute deadline and a one-hour TTL, `emptyDir` at `/workspace` and `/tmp`, configuration-only env) and a `NetworkPolicy` allowing only DNS and loop-engine's 8090, as JSON and YAML, the same bytes every time, and a checklist read back from them. `box_gui_vnc` adds only the `opt-in-sidecar-required` profile, bound to the pod's loopback; nothing is exposed. `c1` is `manifest_ready_manual_apply` (a person applies it), `talos` `target_cluster_not_attached`, `azure` `tofu_provider_not_attached`, `box_runtime: none` `no_box_configured`. Set `LOOP_ENGINE_BOX_IMAGE` to an image pinned by `@sha256:` digest; until then the image check fails and says so.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /workbench/connectors` | | `{"connectors", "count"}`, each with `secret_status` |
+| `POST /workbench/connectors` | `id`, `name`, `kind`, `endpoint_url`, and `access_mode`, `secret_ref`, `key_hint`, `enabled`, `notes` | `201` `{"connector"}`, version 1, `not_tested`; `409` when the id is taken |
+| `PATCH /workbench/connectors/<id>` | the fields to change, and `version` | `{"connector"}`; `409` when it changed since `version` |
+| `DELETE /workbench/connectors/<id>` | | `{"deleted": true, "id"}` |
+| `POST /workbench/connectors/<id>/test` | `{}` | `{"id", "status", "latency_ms", "http_status", "reason", "checked_at"}`, never the URL |
+| `GET /workbench/plugins`, `POST` | `id`, `name`, and `kind`, `source_repo`, `pinned_ref`, `sha256`, `category`, `description`, `enabled` | `{"plugins", "count"}`; `201` `{"plugin"}` |
+| `PATCH /workbench/plugins/<id>`, `DELETE` | the fields to change (never `kind`), and `version` | `{"plugin"}`; `{"deleted": true, "id"}` |
+| `GET /workbench/marketplace` | | the catalog's items, each with `installed`, `enabled`, `installed_version`, `installed_ref` and `pin_matches`, and an installed row it does not name as `listed: false` |
+| `GET /workbench/agents/<id>/box-spec` | | `target_status`, `readiness`, `manifests` (`job`, `network_policy`), `manifest_yaml`, `checklist`, `vnc` |
+
+**Grants:** where facts-db's roles exist, `facts_reader` gets `SELECT` and `facts_loader` `SELECT, INSERT, UPDATE, DELETE` on both tables. Every create, change and delete appends a `connector` or `plugin` row to `loop.workbench_changes`.
+
 ## Change it
 
 - **The format:** edit `JSON_SCHEMA` in `src/loop_engine/schema.py`, then regenerate the published copy with `PYTHONPATH=src python3 -m loop_engine schema > schemas/graph.schema.json`. `tests/test_schema.py` fails until the two agree, and checks the result with jsonschema.
@@ -337,6 +359,7 @@ Spec 0041: the runtime facts, the ontology they are checked against, and the rea
 - **The workbench:** `src/loop_engine/workbench.py` (the checks, `SqliteWorkbenchStore`, the probe), `PgWorkbenchStore` in `src/loop_engine/pg_checkpoint.py` and the `/workbench/*` routes in `api.py`, tested in `tests/test_workbench.py` on SQLite and PostgreSQL 16. A `workbench_*` column changes in `SQLITE_WORKBENCH_SCHEMA` and `sql/loop_schema.sql` together (`tests/test_checkpoint.py` compares them); `tests/loop_schema_before_0035.sql` is the file it migrates over. The web app restates these checks in its own `src/lib/workbench-control.ts`; change both.
 - **The chat or the resolver:** `src/loop_engine/workbench_chat.py` (the request check, the policy, the prompt, the kinds' requests and replies, the price, `WorkbenchChat` for `serve`) and `src/loop_engine/secret_resolver.py`, tested in `tests/test_workbench_chat.py` (with a transport that records each call, a loopback stub provider, and `serve` on SQLite and PostgreSQL 16) and `tests/test_secret_resolver.py`. The web app restates the request check and the refusal codes in `src/lib/workbench-chat.ts`; change both. A new env name for keys goes in `ALLOWED_ENV_EXACT` or under one of `ALLOWED_ENV_PREFIXES`, never a wildcard.
 - **The knowledge graph:** `src/loop_engine/ontology.py`, `runtime_facts.py`, `graph_analyze.py`, `PgRuntimeFactsStore` in `pg_checkpoint.py`, the routes in `api.py` and the receipt facts in `dispatch.py`, tested in `tests/test_spec0041.py` on SQLite and PostgreSQL 16. After changing `ONTOLOGY`, regenerate the published copy with `PYTHONPATH=src python3 -c "from loop_engine.ontology import ontology_json; print(ontology_json(), end='')" > schemas/ontology.json` and copy it to `services/mcp/src/hub_mcp/ontology.json` and `services/web/src/lib/ontology.json`: the test and CI's `docs` job fail until all three agree. hub-mcp's `knowledge.py` and the web app's `src/lib/kg.ts` restate `graph_analyze.py`; change all three.
+- **Connectors, plugins or the box:** `src/loop_engine/workbench.py`, `marketplace.py`, `box_runner.py` and their routes in `api.py`, tested in `tests/test_spec0042.py` on SQLite and PostgreSQL 16. A new skills commit is a run of `scripts/sync_skills_catalog.py` (above); a new category is a line of its `CATEGORY`.
 - **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/0001-components.md).
 
 ## Code
@@ -359,6 +382,8 @@ Spec 0041: the runtime facts, the ontology they are checked against, and the rea
 | `src/loop_engine/workbench_chat.py` | `run_workbench_chat` and `WorkbenchChat`: one chat turn behind the policy gate, the four kinds' requests and replies, its price and ledger row (spec 0038) |
 | `src/loop_engine/ontology.py` | `ONTOLOGY` (version 2.0), `ontology_json()` (`schemas/ontology.json`) and `validate_fact` (spec 0041) |
 | `src/loop_engine/runtime_facts.py` | The runtime facts' checks, `SqliteRuntimeFactsStore` and `emit_run_receipt` (spec 0041); `PgRuntimeFactsStore` is in `pg_checkpoint.py` |
+| `src/loop_engine/marketplace.py` | The pinned skills catalog (`skills_catalog.json`) and `marketplace(installed)` (spec 0042) |
+| `src/loop_engine/box_runner.py` | `box_spec(agent)`: an agent's hardened Job and NetworkPolicy, their YAML and checklist (spec 0042) |
 | `src/loop_engine/graph_analyze.py` | `neighbors`, `shortest_path`, `blast_radius` and `contradictions` over a list of facts (spec 0041) |
 | `src/loop_engine/facts_emit.py` | `facts_sql(store, run_id)`: a finished run's receipt as append-only SQL for the fact graph |
 | `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`), and the workbench's `/workbench/*` (spec 0035) with its chat (spec 0038) the task board's `/workbench/tasks/*` (spec 0039) and the knowledge graph's `/workbench/ontology`, `/workbench/facts` and `/workbench/rag/*` (spec 0041) |

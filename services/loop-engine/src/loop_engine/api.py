@@ -30,6 +30,16 @@ The workbench (spec 0035), on the store's own database (`workbench.py`), each an
     POST   /workbench/chat                   {"agent_id", "messages", "model_id"?}: one live chat turn behind the
                                              policy gate, written to the usage ledger (spec 0038, workbench_chat.py)
 
+Spec 0042, on the same store: the systems agents may reach, the skills and plugins installed for them, and an agent's box:
+
+    GET    /workbench/connectors             every connector, each with `secret_status`;  POST: a new one (201)
+    PATCH  /workbench/connectors/<id>        change the fields named (version + 1; a stale `version` is 409);  DELETE
+    POST   /workbench/connectors/<id>/test   {}: ask its kind's keyless path once, record status and latency
+    GET    /workbench/plugins                every installed skill and plugin;  POST: install one (201)
+    PATCH  /workbench/plugins/<id>           change the fields named (`enabled`, the pin, ...);  DELETE: uninstall
+    GET    /workbench/marketplace            the pinned skills catalog merged with what is installed (marketplace.py)
+    GET    /workbench/agents/<id>/box-spec   the agent's Job and NetworkPolicy, YAML and checklist (box_runner.py)
+
 The task board (spec 0039, `work_store.py`), on the same database: every write answers `{"task", "events"}`, the task as
 stored and the events it appended, and every refusal is 400 (a field, never its value), 404 (no such task) or 409 (the
 task changed since `expected_version`, or another agent holds it):
@@ -128,8 +138,12 @@ from .workbench import (
     check_model_id,
     check_slug,
     default_probe,
+    check_plugin_id,
+    probe_connector,
     probe_provider,
 )
+from .box_runner import box_spec
+from .marketplace import marketplace
 from .work_store import LIST_DEFAULT as TASKS_DEFAULT
 from .work_store import LIST_MAX as TASKS_MAX
 from .work_store import WorkStore, check_task_id
@@ -181,6 +195,7 @@ WORKBENCH_UNAVAILABLE = "the workbench store is unavailable"
 WORKBENCH_ROUTES = {
     ("agents", False, None): ("GET", "POST"),
     ("agents", True, None): ("GET", "PUT", "DELETE"),
+    ("agents", True, "box-spec"): ("GET",),
     ("providers", False, None): ("GET", "POST"),
     ("providers", True, None): ("PUT", "DELETE"),
     ("providers", True, "test"): ("POST",),
@@ -189,7 +204,15 @@ WORKBENCH_ROUTES = {
     ("usage", False, None): ("GET",),
     ("chat", False, None): ("POST",),
     ("changes", False, None): ("GET",),
+    ("connectors", False, None): ("GET", "POST"),
+    ("connectors", True, None): ("PATCH", "DELETE"),
+    ("connectors", True, "test"): ("POST",),
+    ("plugins", False, None): ("GET", "POST"),
+    ("plugins", True, None): ("PATCH", "DELETE"),
+    ("marketplace", False, None): ("GET",),
 }
+# The actions under an id, which the log names (every other segment there is '*').
+_WORKBENCH_ACTIONS = frozenset(a for _, _, a in WORKBENCH_ROUTES if a)
 ACTOR_HEADER = "X-Central-Hub-Actor"
 CHANGE_FILTERS = ("kind", "id", "limit")
 CHAT_OFF = "chat is off: serve was started without a usage ledger"
@@ -283,6 +306,7 @@ def make_handler(
     work_factory: Callable[[], WorkStore] | None = None,
     facts_factory: Callable[[], RuntimeFactsStore] | None = None,
     rag_factory: Callable[[], RagStore] | None = None,
+    connector_probe: Probe = default_probe,
 ) -> type:
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
     live_enabled = dispatcher is not None and dispatcher.live_enabled
@@ -293,6 +317,7 @@ def make_handler(
 
         def secret_status(p: dict) -> str:
             return describe_provider_secret_status(p["kind"], p["base_url"], p["secret_ref"])
+    from .secret_resolver import describe_connector_secret_status
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "loop-engine"
@@ -564,8 +589,10 @@ def make_handler(
                 key = urllib.parse.unquote(rest[1])
                 if collection == "models":
                     check_model_id(key)
+                elif collection == "plugins":
+                    check_plugin_id(key)
                 else:
-                    check_slug(key, "agent_id" if collection == "agents" else "provider_id")
+                    check_slug(key, {"agents": "agent_id", "providers": "provider_id"}.get(collection, "id"))
             if collection == "chat" and chat is None:
                 raise _Refused(503, CHAT_OFF)
             limit = CHAT_MAX_BODY if collection == "chat" else WORKBENCH_MAX_BODY
@@ -692,7 +719,12 @@ def make_handler(
                 raise _Refused(503, RAG_UNAVAILABLE) from None
             self._send(status, answer)
 
-        def _wb_agents(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, _: Any):
+        def _wb_agents(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, action: Any):
+            if action == "box-spec":
+                agent = store.get_agent(key)  # type: ignore[arg-type]
+                if agent is None:
+                    raise WorkbenchNotFound("no such agent")
+                return 200, box_spec(agent), None
             if key is None and method == "GET":
                 agents = store.list_agents()
                 return 200, {"agents": agents, "count": len(agents)}, None
@@ -744,6 +776,40 @@ def make_handler(
             store.delete_model(key, actor=self._actor)
             return 200, {"deleted": True, "model_id": key}, None
 
+        def _wb_connectors(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, action: Any):
+            def shown(c: dict) -> dict:
+                return {**c, "secret_status": describe_connector_secret_status(c["secret_ref"])}
+
+            if key is None and method == "GET":
+                connectors = [shown(c) for c in store.list_connectors()]
+                return 200, {"connectors": connectors, "count": len(connectors)}, None
+            if key is None:
+                made = shown(store.create_connector(body, actor=self._actor))
+                return 201, {"connector": made}, {"Location": f"/workbench/connectors/{made['id']}"}
+            if action == "test":
+                if body:
+                    raise _Refused(400, "the body is {} and nothing else")
+                return 200, probe_connector(store, key, connector_probe), None
+            if method == "PATCH":
+                return 200, {"connector": shown(store.update_connector(_same_id(body, "id", key), actor=self._actor))}, None
+            store.delete_connector(key, actor=self._actor)
+            return 200, {"deleted": True, "id": key}, None
+
+        def _wb_plugins(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, _: Any):
+            if key is None and method == "GET":
+                plugins = store.list_plugins()
+                return 200, {"plugins": plugins, "count": len(plugins)}, None
+            if key is None:
+                made = store.create_plugin(body, actor=self._actor)
+                return 201, {"plugin": made}, {"Location": f"/workbench/plugins/{urllib.parse.quote(made['id'], safe='')}"}
+            if method == "PATCH":
+                return 200, {"plugin": store.update_plugin(_same_id(body, "id", key), actor=self._actor)}, None
+            store.delete_plugin(key, actor=self._actor)
+            return 200, {"deleted": True, "id": key}, None
+
+        def _wb_marketplace(self, store: WorkbenchStore, *_: Any):
+            return 200, marketplace(store.list_plugins()), None
+
         def _wb_usage(self, store: WorkbenchStore, *_: Any):
             return 200, store.usage_summary(), None
 
@@ -777,7 +843,7 @@ _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTI
 
 def _logged_route(target: str) -> str:
     """The route a request went to, as the log shows it: each of the server's own path names only in its own place (a
-    workbench collection second, a probe's `test` or a task's action fourth, a run's action third), every other segment (an id, or
+    workbench collection second, a probe's `test`, an agent's `box-spec` or a task's action fourth, a run's action third), every other segment (an id, or
     anything a client typed, even when it reads like a name) as '*', and no query. A path with no route is '/*'."""
     parts = target.split("?", 1)[0].split("#", 1)[0].split("/")
     if len(parts) < 2 or parts[0] or parts[1] not in _LOG_ROOTS:
@@ -786,7 +852,7 @@ def _logged_route(target: str) -> str:
     for i, p in enumerate(parts[2:]):
         tasks = root == "workbench" and parts[2:3] == ["tasks"]
         known = _LOG_KNOWLEDGE_ACTIONS.get(parts[2]) if root == "workbench" and len(parts) > 2 else None
-        keep = (root == "workbench" and ((i == 0 and p in _LOG_COLLECTIONS) or (i == 2 and p == "test" and not tasks)
+        keep = (root == "workbench" and ((i == 0 and p in _LOG_COLLECTIONS) or (i == 2 and p in _WORKBENCH_ACTIONS and not tasks)
                                          or (i == 2 and tasks and p in _LOG_TASK_ACTIONS)
                                          or (i == 1 and known is not None and p in known))) or (
             root == "runs" and i == 1 and p in _LOG_RUN_ACTIONS)
@@ -911,6 +977,7 @@ def make_server(
     work_factory: Callable[[], WorkStore] | None = None,
     facts_factory: Callable[[], RuntimeFactsStore] | None = None,
     rag_factory: Callable[[], RagStore] | None = None,
+    connector_probe: Probe = default_probe,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -925,7 +992,7 @@ def make_server(
     server = server_class(
         (host, port),
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
-                     facts_factory, rag_factory),
+                     facts_factory, rag_factory, connector_probe),
     )
     server.daemon_threads = True
     return server

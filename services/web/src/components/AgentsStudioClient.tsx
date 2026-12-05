@@ -3,16 +3,17 @@
 // tabbed workbench on the right, read on the server through /api/v1/workbench/* and changed through it. Only an admin
 // with loop control on may change anything; anyone else sees the same studio read-only. The agent sheets from the
 // catalog are listed below the roster, each linking to its full page, so the page says something true with loop
-// control off.
+// control off. Spec 0042: the Skills tab is jonhill90/skills at the pinned commit, and a saved slug outside it is marked
+// unverified; the Box tab shows the agent's Job and NetworkPolicy as loop-engine builds them (GET .../box-spec).
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Bot, Box, Cpu, FileText, Lock, LockOpen, MessageSquare, Plus, Save, Search, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { AlertTriangle, Bot, Box, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
-  AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, TEMPLATES, TOOLS,
-  draftBody, filterSkills, formatRule, money, monogram, newAgentBody, num, parseRule, toDraft, toggle,
-  type AgentDraft, type AgentTab, type SkillCategory, type WbAgent, type WbModel, type WorkbenchView,
+  AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, SKILLS_CATALOG, SKILLS_PINNED_REF, TEMPLATES, TOOLS,
+  draftBody, filterSkills, formatRule, isPinnedSkill, money, monogram, newAgentBody, num, parseRule, toDraft, toggle,
+  type AgentDraft, type AgentTab, type BoxSpec, type SkillCategory, type WbAgent, type WbModel, type WorkbenchView,
 } from '@/lib/workbench-catalog'
-import { agentPath, send, sentence } from './workbench-api'
+import { agentPath, boxSpecPath, send, sentence } from './workbench-api'
 
 export interface SheetRef { id: string; name: string; purpose: string }
 
@@ -205,6 +206,7 @@ function AgentEditor({ agent, models, modelsNote, canWrite, tab, setTab, onSaved
               {tab === 'box' && <BoxTab d={d} set={set} />}
             </fieldset>
           )}
+        {tab === 'box' && <BoxSpecCard agent={agent} dirty={d.box_runtime !== agent.box_runtime || d.box_target !== agent.box_target || d.box_gui_vnc !== agent.box_gui_vnc || d.skills.length !== agent.skills.length} />}
       </div>
     </>
   )
@@ -268,16 +270,25 @@ function IdentityTab({ d, set }: { d: AgentDraft; set: Setter }) {
 
 function SkillsTab({ chosen, onChange, ro }: { chosen: string[]; onChange: (v: string[]) => void; ro: boolean }) {
   const [q, setQ] = useState('')
-  const [cat, setCat] = useState<SkillCategory | 'all'>('all')
+  const [cat, setCat] = useState<SkillCategory>('all')
   const [only, setOnly] = useState(false)
   const shown = filterSkills(q, cat, chosen, only)
-  const unknown = chosen.filter((s) => !filterSkills('', 'all').some((x) => x.slug === s))
+  const unverified = chosen.filter((s) => !isPinnedSkill(s))
   return (
     <>
+      <p className="wb-pinrow">
+        <span className="wb-pin" title={SKILLS_CATALOG.pinned_commit}><Pin size={13} aria-hidden="true" />pinned @ <code>{SKILLS_PINNED_REF}</code></span>
+        <span className="muted">{SKILLS_CATALOG.skills.length} skills of {SKILLS_CATALOG.source_repo}, each with the sha256 of its SKILL.md</span>
+      </p>
+      {unverified.length > 0 && (
+        <p className="wb-unv" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>Saved, but not a skill at the pinned commit:</span>
+          {unverified.map((s) => <button key={s} type="button" className="wb-tag warn wb-unv-x" disabled={ro} title="Remove this slug" onClick={() => onChange(toggle(chosen, s))}><span className="wb-unv-l">unverified slug</span> {s} <X size={11} aria-hidden="true" /></button>)}
+        </p>
+      )}
       <div className="wb-tools-bar">
         <label className="wb-search"><Search size={14} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search skills…" aria-label="Search skills" /></label>
         <div className="wb-chips" role="group" aria-label="Category">
-          {[{ id: 'all', label: 'All' } as const, ...SKILL_CATEGORIES].map((c) => <button key={c.id} type="button" className="wb-chip" aria-pressed={cat === c.id} onClick={() => setCat(c.id)}>{c.label}</button>)}
+          {[{ id: 'all', label: 'All' }, ...SKILL_CATEGORIES].map((c) => <button key={c.id} type="button" className="wb-chip" aria-pressed={cat === c.id} onClick={() => setCat(c.id)}>{c.label}</button>)}
         </div>
         <button type="button" className="wb-chip" aria-pressed={only} onClick={() => setOnly(!only)}>Selected only</button>
         <span className="wb-cnt"><b>{chosen.length}</b> selected</span>
@@ -286,16 +297,15 @@ function SkillsTab({ chosen, onChange, ro }: { chosen: string[]; onChange: (v: s
         {shown.map((s) => {
           const on = chosen.includes(s.slug)
           return (
-            <button key={s.slug} type="button" className={`wb-sk${on ? ' on' : ''}`} aria-pressed={on} onClick={() => onChange(toggle(chosen, s.slug))}>
+            <button key={s.slug} type="button" className={`wb-sk${on ? ' on' : ''}`} aria-pressed={on} title={s.summary} onClick={() => onChange(toggle(chosen, s.slug))}>
               <span className="wb-ck" aria-hidden="true" />
               <span className="wb-sk-t"><b>{s.slug}</b><small>{s.summary}</small></span>
-              <span className="wb-cat">{s.category}</span>
+              <span className="wb-sk-pin" title={`Verified: sha256 ${s.sha256.slice(0, 12)}… at ${SKILLS_PINNED_REF}`}><Check size={11} aria-hidden="true" />{SKILLS_PINNED_REF}</span>
             </button>
           )
         })}
       </fieldset>
       {shown.length === 0 && <p className="wb-hint">No skill matches.</p>}
-      {unknown.length > 0 && <p className="wb-hint">Also saved, not in this list: {unknown.map((s) => <button key={s} type="button" className="wb-chip" aria-pressed="true" disabled={ro} onClick={() => onChange(toggle(chosen, s))}>{s} <X size={12} aria-hidden="true" /></button>)}</p>}
     </>
   )
 }
@@ -399,9 +409,64 @@ function BoxTab({ d, set }: { d: AgentDraft; set: Setter }) {
           <div><dt>GUI / VNC</dt><dd>{d.box_gui_vnc ? 'on' : 'off'}</dd></div>
           <div><dt>Dispatch</dt><dd>Not live yet</dd></div>
         </dl>
-        <p className="wb-note info">Saving keeps this agent&apos;s execution spec in PostgreSQL (loop.workbench_agents). Nothing is started from here: live Kubernetes Job dispatch is not built yet, and /chat (spec 0038) talks to the agent&apos;s model only.</p>
+        <p className="wb-note info">Saving keeps this agent&apos;s execution spec in PostgreSQL (loop.workbench_agents). Nothing is started from here: live Kubernetes Job dispatch is not built yet; the manifest below is for a person to read and apply.</p>
       </section>
     </div>
+  )
+}
+
+const HEADLINE_CHECKS = ['non_root', 'read_only_rootfs', 'no_service_account_token', 'default_deny_netpol']
+const READY_TONE: Record<BoxSpec['target_status'], string> = {
+  manifest_ready_manual_apply: 'ok', target_cluster_not_attached: 'warn', tofu_provider_not_attached: 'warn', no_box_configured: '',
+}
+
+/** The saved agent's box as loop-engine builds it: readiness, the security chips read back from the manifests, and the
+ *  YAML with a copy button. Fetched when the tab opens; the agent's version is in the editor's key, so a save fetches it
+ *  again. */
+function BoxSpecCard({ agent, dirty }: { agent: WbAgent; dirty: boolean }) {
+  const [spec, setSpec] = useState<BoxSpec | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    let on = true
+    send<BoxSpec>('GET', boxSpecPath(agent.agent_id)).then((r) => { if (!on) return; if (r.ok) setSpec(r.result); else setErr(sentence(r.error)) })
+    return () => { on = false }
+  }, [agent.agent_id, agent.version])
+  async function copy() {
+    if (!spec?.manifest_yaml) return
+    try { await navigator.clipboard.writeText(spec.manifest_yaml); setCopied(true); setTimeout(() => setCopied(false), 1600) } catch { setErr('The browser refused the clipboard; select the YAML instead.') }
+  }
+  const head = spec ? spec.checklist.filter((c) => HEADLINE_CHECKS.includes(c.id)) : []
+  const rest = spec ? spec.checklist.filter((c) => !HEADLINE_CHECKS.includes(c.id)) : []
+  return (
+    <section className="wb-box wb-bx" aria-labelledby="wb-bx-title">
+      <h3 id="wb-bx-title"><ShieldCheck size={14} aria-hidden="true" />K8s Job &amp; NetworkPolicy Spec <small>built by loop-engine from v{agent.version}; nothing is applied from here</small></h3>
+      {err && <p className="wb-note error" role="alert">The box spec cannot be read: {err}</p>}
+      {!spec && !err && <p className="wb-hint">Building the manifest…</p>}
+      {spec && (
+        <>
+          <div className="wb-bx-r1">
+            <span className={`wb-tag wb-bx-ready ${READY_TONE[spec.target_status]}`}>{spec.readiness.label}</span>
+            <span className="wb-bx-detail">{spec.readiness.detail}</span>
+            {dirty && <span className="wb-dirty">Unsaved box changes: save to rebuild</span>}
+          </div>
+          {spec.manifests && (
+            <>
+              <div className="wb-bx-chips" aria-label="Security posture">
+                {head.map((c) => <span key={c.id} className={`wb-bx-chip${c.ok ? ' ok' : ' bad'}`}>{c.ok ? <Check size={12} aria-hidden="true" /> : <X size={12} aria-hidden="true" />}{c.label}</span>)}
+                <span className="wb-bx-score" title={rest.filter((c) => !c.ok).map((c) => c.label).join(', ') || 'every check passes'}>{spec.checks_passed} / {spec.checks_total} checks</span>
+              </div>
+              <ul className="wb-bx-list">{rest.map((c) => <li key={c.id} className={c.ok ? 'ok' : 'bad'}>{c.ok ? <Check size={12} aria-hidden="true" /> : <X size={12} aria-hidden="true" />}{c.label}</li>)}</ul>
+              {spec.vnc && <p className="wb-hint">GUI / VNC: <code>{spec.vnc.vncProfile}</code>, bound to {spec.vnc.bind}:{spec.vnc.port}; {spec.vnc.access}.</p>}
+              <div className="wb-bx-yaml">
+                <div className="wb-bx-bar"><code>{spec.namespace} · {spec.image_pinned ? 'image pinned by digest' : 'image not pinned'}</code><button type="button" className="btn sm" onClick={copy}>{copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? 'Copied' : 'Copy YAML'}</button></div>
+                <pre tabIndex={0} aria-label="Job and NetworkPolicy YAML">{spec.manifest_yaml}</pre>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </section>
   )
 }
 

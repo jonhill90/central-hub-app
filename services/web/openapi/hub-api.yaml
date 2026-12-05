@@ -1009,6 +1009,157 @@ paths:
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/connectors:
+    get:
+      operationId: listWorkbenchConnectors
+      summary: Every connector (a system agents may reach), each with a secret_ref, a masked key_hint and its secret_status, never a key (loop-engine GET /workbench/connectors). Read-only, any signed-in caller (spec 0042)
+      responses:
+        '200': {description: The connectors, kept to the named fields, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchConnectorsResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: createWorkbenchConnector
+      summary: A new connector; https, or http to loopback or a cluster Service with no secret_ref; an env secret_ref names HUB_CONNECTOR_* or LOOP_ENGINE_CONNECTOR_* only (loop-engine POST /workbench/connectors). Opt-in, admins only (spec 0042)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchConnectorInput'}}}}
+      responses:
+        '201': {description: The connector as stored, version 1, status not_tested, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchConnectorResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/connectors/{connectorId}:
+    patch:
+      operationId: updateWorkbenchConnector
+      summary: Change the fields named of a connector at the version read (409 when it changed); a new endpoint_url or kind sets its status to not_tested (loop-engine PATCH /workbench/connectors/<id>). Opt-in, admins only (spec 0042)
+      parameters:
+        - {name: connectorId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchConnectorChange'}}}}
+      responses:
+        '200': {description: The connector as stored, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchConnectorResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    delete:
+      operationId: deleteWorkbenchConnector
+      summary: Delete a connector (loop-engine DELETE /workbench/connectors/<id>). Opt-in, admins only (spec 0042)
+      parameters:
+        - {name: connectorId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      responses:
+        '200': {description: Deleted, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchIdDeletedResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/connectors/{connectorId}/test:
+    post:
+      operationId: testWorkbenchConnector
+      summary: Ask a connector's keyless health path once, with no key and no redirect, and record connected, auth_required, unreachable or error (loop-engine POST /workbench/connectors/<id>/test). Opt-in, admins only (spec 0042)
+      parameters:
+        - {name: connectorId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      requestBody: {required: false, content: {application/json: {schema: {type: object, additionalProperties: false, maxProperties: 0}}}}
+      responses:
+        '200': {description: What the probe found; never the URL or the address it reached, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchConnectorProbeResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/plugins:
+    get:
+      operationId: listWorkbenchPlugins
+      summary: Every installed skill and plugin (loop-engine GET /workbench/plugins). Read-only, any signed-in caller (spec 0042)
+      responses:
+        '200': {description: The installed skills and plugins, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchPluginsResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: installWorkbenchPlugin
+      summary: Install a skill or plugin, its kind its id's prefix (loop-engine POST /workbench/plugins). Opt-in, admins only (spec 0042)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchPluginInput'}}}}
+      responses:
+        '201': {description: The plugin as stored, installed_by the signed-in admin, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchPluginResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/plugins/{pluginId}:
+    patch:
+      operationId: updateWorkbenchPlugin
+      summary: Switch an installed skill or plugin on or off, or change its pin, at the version read (loop-engine PATCH /workbench/plugins/<id>). Its id has a ':', sent as %3A. Opt-in, admins only (spec 0042)
+      parameters:
+        - {name: pluginId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchPluginId'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchPluginChange'}}}}
+      responses:
+        '200': {description: The plugin as stored, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchPluginResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    delete:
+      operationId: uninstallWorkbenchPlugin
+      summary: Uninstall a skill or plugin (loop-engine DELETE /workbench/plugins/<id>). Opt-in, admins only (spec 0042)
+      parameters:
+        - {name: pluginId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchPluginId'}}
+      responses:
+        '200': {description: Uninstalled, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchIdDeletedResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/marketplace:
+    get:
+      operationId: getWorkbenchMarketplace
+      summary: jonhill90/skills at the pinned commit and the plugins beside it, each with whether it is installed, enabled and at the catalog's pin (loop-engine GET /workbench/marketplace). Read-only, any signed-in caller (spec 0042)
+      responses:
+        '200': {description: The marketplace, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchMarketplaceResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/agents/{agentId}/box-spec:
+    get:
+      operationId: getWorkbenchAgentBoxSpec
+      summary: The agent's box as a hardened Kubernetes Job and default-deny NetworkPolicy (YAML and JSON), the target's readiness and the security checklist read back from them; nothing is applied (loop-engine GET /workbench/agents/<id>/box-spec). Read-only, any signed-in caller (spec 0042)
+      parameters:
+        - {name: agentId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      responses:
+        '200': {description: The box spec, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchBoxSpecResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
     Status:
@@ -2293,6 +2444,255 @@ components:
           required: [fact]
           properties:
             fact: {$ref: '#/components/schemas/RuntimeFact'}
+    WorkbenchPluginId: {type: string, maxLength: 80, pattern: '^(skill|plugin|mcp_bundle):[a-z0-9][a-z0-9._-]{0,63}$'}
+    WorkbenchConnectorKind: {enum: [proxmox, grafana, opnsense, keycloak, obsidian, azure_tofu, mcp_server, git_forge]}
+    WorkbenchAccessMode: {enum: [read_only, approval_gated]}
+    WorkbenchConnectorStatus: {enum: [not_tested, connected, auth_required, unreachable, error], description: "spec 0042: connected is a 2xx answer, auth_required 401 or 403 (the probe sends no key), unreachable a refusal or failure to reach it, error anything else"}
+    WorkbenchConnectorSecretRef:
+      allOf:
+        - {$ref: '#/components/schemas/WorkbenchSecretRef'}
+        - {type: [string, 'null'], pattern: '^(openbao:.*|env:(LOOP_ENGINE_CONNECTOR_|HUB_CONNECTOR_)[A-Z0-9_]*)$', description: "an env reference names a HUB_CONNECTOR_ or LOOP_ENGINE_CONNECTOR_ variable, never one ending _DIR, _PATH, _FILE, _URL or _DSN"}
+    WorkbenchEndpointUrl:
+      type: string
+      minLength: 1
+      maxLength: 512
+      description: "https to a named host; http (or https) to loopback or a *.svc.cluster.local Service only for a connector with no secret_ref. A path is kept; no user, password, query, fragment or address literal"
+      pattern: '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[\x21-\x22\x24-\x3e\x41-\x5b\x5d-\x7e]*)?$'
+    WorkbenchConnectorInput:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind, endpoint_url]
+      properties:
+        id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        name: {type: string, minLength: 1, maxLength: 120}
+        kind: {$ref: '#/components/schemas/WorkbenchConnectorKind'}
+        endpoint_url: {$ref: '#/components/schemas/WorkbenchEndpointUrl'}
+        access_mode: {$ref: '#/components/schemas/WorkbenchAccessMode'}
+        secret_ref: {$ref: '#/components/schemas/WorkbenchConnectorSecretRef'}
+        key_hint: {$ref: '#/components/schemas/WorkbenchKeyHint'}
+        enabled: {type: boolean, default: true}
+        notes: {type: string, maxLength: 1000}
+    WorkbenchConnectorChange:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {$ref: '#/components/schemas/WorkbenchSlug', description: "the path's own id, or absent"}
+        name: {type: string, minLength: 1, maxLength: 120}
+        kind: {$ref: '#/components/schemas/WorkbenchConnectorKind'}
+        endpoint_url: {$ref: '#/components/schemas/WorkbenchEndpointUrl'}
+        access_mode: {$ref: '#/components/schemas/WorkbenchAccessMode'}
+        secret_ref: {$ref: '#/components/schemas/WorkbenchConnectorSecretRef'}
+        key_hint: {$ref: '#/components/schemas/WorkbenchKeyHint'}
+        enabled: {type: boolean}
+        notes: {type: string, maxLength: 1000}
+        version: {type: integer, minimum: 1, description: "the version read; 409 when the connector changed since"}
+    WorkbenchConnector:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind, endpoint_url, access_mode, secret_ref, key_hint, enabled, notes, status, last_latency_ms, last_checked_at, has_secret_ref, version, updated_at, secret_status]
+      properties:
+        id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        name: {type: string, maxLength: 120}
+        kind: {$ref: '#/components/schemas/WorkbenchConnectorKind'}
+        endpoint_url: {type: string, maxLength: 512}
+        access_mode: {$ref: '#/components/schemas/WorkbenchAccessMode'}
+        secret_ref: {$ref: '#/components/schemas/WorkbenchSecretRef'}
+        key_hint: {$ref: '#/components/schemas/WorkbenchKeyHint'}
+        enabled: {type: boolean}
+        notes: {type: string, maxLength: 1000}
+        status: {$ref: '#/components/schemas/WorkbenchConnectorStatus'}
+        last_latency_ms: {type: [integer, 'null'], minimum: 0}
+        last_checked_at: {oneOf: [{$ref: '#/components/schemas/WorkbenchTime'}, {type: 'null'}]}
+        has_secret_ref: {type: boolean}
+        version: {type: integer, minimum: 1}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        secret_status: {$ref: '#/components/schemas/WorkbenchSecretStatus'}
+    WorkbenchConnectorsResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [connectors, count]
+          properties:
+            connectors: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/WorkbenchConnector'}}
+            count: {type: integer, minimum: 0}
+    WorkbenchConnectorResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result: {type: object, additionalProperties: false, required: [connector], properties: {connector: {$ref: '#/components/schemas/WorkbenchConnector'}}}
+    WorkbenchConnectorProbeResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [id, status, latency_ms, http_status, reason, checked_at]
+          properties:
+            id: {$ref: '#/components/schemas/WorkbenchSlug'}
+            status: {$ref: '#/components/schemas/WorkbenchConnectorStatus'}
+            latency_ms: {type: [integer, 'null'], minimum: 0}
+            http_status: {type: [integer, 'null'], minimum: 100, maximum: 599}
+            reason: {type: [string, 'null'], pattern: '^[a-z_]{1,40}$', description: "null when connected; else auth_required, client_error, server_error, unexpected_status, probe_error, or the fetcher's code"}
+            checked_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    WorkbenchPluginFields:
+      type: object
+      properties:
+        id: {$ref: '#/components/schemas/WorkbenchPluginId'}
+        kind: {enum: [skill, plugin, mcp_bundle]}
+        name: {type: string, minLength: 1, maxLength: 120}
+        source_repo: {type: string, pattern: '^$|^[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,100}$'}
+        pinned_ref: {type: string, pattern: '^[A-Za-z0-9._/+-]{0,64}$'}
+        sha256: {type: string, pattern: '^$|^[0-9a-f]{64}$'}
+        category: {type: string, pattern: '^[a-z][a-z0-9-]{0,39}$'}
+        description: {type: string, maxLength: 500}
+        enabled: {type: boolean}
+    WorkbenchPluginInput:
+      allOf:
+        - {$ref: '#/components/schemas/WorkbenchPluginFields'}
+        - {type: object, required: [id, name], propertyNames: {enum: [id, kind, name, source_repo, pinned_ref, sha256, category, description, enabled]}}
+    WorkbenchPluginChange:
+      allOf:
+        - {$ref: '#/components/schemas/WorkbenchPluginFields'}
+        - type: object
+          properties: {version: {type: integer, minimum: 1}}
+          propertyNames: {enum: [id, name, source_repo, pinned_ref, sha256, category, description, enabled, version], description: "kind is the id's and never changes"}
+    WorkbenchPlugin:
+      allOf:
+        - {$ref: '#/components/schemas/WorkbenchPluginFields'}
+        - type: object
+          required: [id, kind, name, source_repo, pinned_ref, sha256, category, description, enabled, installed_by, version, updated_at]
+          properties:
+            installed_by: {type: string, minLength: 1, maxLength: 128}
+            version: {type: integer, minimum: 1}
+            updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+          propertyNames: {enum: [id, kind, name, source_repo, pinned_ref, sha256, category, description, enabled, installed_by, version, updated_at]}
+    WorkbenchPluginsResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [plugins, count]
+          properties:
+            plugins: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/WorkbenchPlugin'}}
+            count: {type: integer, minimum: 0}
+    WorkbenchPluginResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result: {type: object, additionalProperties: false, required: [plugin], properties: {plugin: {$ref: '#/components/schemas/WorkbenchPlugin'}}}
+    WorkbenchMarketItem:
+      allOf:
+        - {$ref: '#/components/schemas/WorkbenchPluginFields'}
+        - type: object
+          required: [id, kind, name, slug, category, description, source_repo, pinned_ref, sha256, listed, installed, enabled, installed_version, installed_ref, pin_matches]
+          properties:
+            slug: {type: string, maxLength: 64}
+            listed: {type: boolean, description: "false for an installed row the pinned catalog does not name"}
+            installed: {type: boolean}
+            installed_version: {type: [integer, 'null'], minimum: 1}
+            installed_ref: {type: [string, 'null']}
+            pin_matches: {type: [boolean, 'null'], description: "whether the installed row's pinned_ref and sha256 are the catalog's; null when not installed or not listed"}
+          propertyNames: {enum: [id, kind, name, slug, category, description, source_repo, pinned_ref, sha256, listed, installed, enabled, installed_version, installed_ref, pin_matches]}
+    WorkbenchMarketplaceResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [format, source_repo, pinned_ref, pinned_commit, categories, items, count, skills, installed, enabled]
+          properties:
+            format: {const: central-hub-skills-catalog/v1}
+            source_repo: {type: string}
+            pinned_ref: {type: string, pattern: '^[A-Za-z0-9._/+-]{0,64}$'}
+            pinned_commit: {type: string, pattern: '^[0-9a-f]{40}$'}
+            categories: {type: array, maxItems: 40, items: {type: object, additionalProperties: false, required: [id, label, summary], properties: {id: {type: string}, label: {type: string}, summary: {type: string}}}}
+            items: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/WorkbenchMarketItem'}}
+            count: {type: integer, minimum: 0}
+            skills: {type: integer, minimum: 0}
+            installed: {type: integer, minimum: 0}
+            enabled: {type: integer, minimum: 0}
+    WorkbenchBoxSpec:
+      type: object
+      additionalProperties: false
+      required: [agent_id, runtime, target, target_status, readiness, namespace, image, image_pinned, gui_vnc, vnc, manifests, manifest_yaml, checklist, checks_passed, checks_total]
+      properties:
+        agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        runtime: {enum: [k8s-job, container, none]}
+        target: {enum: [c1, talos, azure]}
+        target_status: {enum: [manifest_ready_manual_apply, target_cluster_not_attached, tofu_provider_not_attached, no_box_configured]}
+        readiness:
+          type: object
+          additionalProperties: false
+          required: [status, label, detail, apply]
+          properties: {status: {type: string}, label: {type: string, maxLength: 80}, detail: {type: string, maxLength: 400}, apply: {enum: [manual, none]}}
+        namespace: {$ref: '#/components/schemas/WorkbenchSlug'}
+        image: {type: string, maxLength: 300}
+        image_pinned: {type: boolean, description: "true only for an image pinned by sha256 digest (LOOP_ENGINE_BOX_IMAGE)"}
+        gui_vnc: {type: boolean}
+        vnc:
+          oneOf:
+            - {type: 'null'}
+            - type: object
+              additionalProperties: false
+              required: [vncProfile, bind, port, exposed, access, sidecar]
+              properties: {vncProfile: {const: opt-in-sidecar-required}, bind: {const: loopback}, port: {type: integer}, exposed: {const: false}, access: {type: string}, sidecar: {type: string}}
+        manifests:
+          oneOf:
+            - {type: 'null'}
+            - type: object
+              additionalProperties: false
+              required: [job, network_policy]
+              properties:
+                job: {type: object, required: [apiVersion, kind, metadata, spec], properties: {apiVersion: {const: batch/v1}, kind: {const: Job}}}
+                network_policy: {type: object, required: [apiVersion, kind, metadata, spec], properties: {apiVersion: {const: networking.k8s.io/v1}, kind: {const: NetworkPolicy}}}
+        manifest_yaml: {type: [string, 'null'], maxLength: 32000, description: "the two manifests as one YAML stream; null with no box"}
+        checklist:
+          type: array
+          maxItems: 32
+          items: {type: object, additionalProperties: false, required: [id, label, ok], properties: {id: {type: string, pattern: '^[a-z][a-z0-9_]{0,40}$'}, label: {type: string, maxLength: 80}, ok: {type: boolean}}}
+        checks_passed: {type: integer, minimum: 0}
+        checks_total: {type: integer, minimum: 0}
+    WorkbenchBoxSpecResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result: {$ref: '#/components/schemas/WorkbenchBoxSpec'}
+    WorkbenchIdDeletedResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result: {type: object, additionalProperties: false, required: [deleted, id], properties: {deleted: {const: true}, id: {type: string, maxLength: 80}}}
   responses:
     WorkbenchBadRequest:
       description: An id, query or body that is not allowed (reason bad_request, no call), or loop-engine refused it as one

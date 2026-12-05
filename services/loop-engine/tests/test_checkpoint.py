@@ -214,7 +214,7 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
     assert set(pg) == {
         "runs", "steps", "events", "steer_inbox", "usage_ledger", "rag_documents", "rag_chunks", "rag_retrievals",
         "workbench_agents", "workbench_providers", "workbench_models", "workbench_changes", "work_tasks", "work_events",
-        "runtime_facts",
+        "runtime_facts", "workbench_connectors", "workbench_plugins",
     }
     # Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's, spec 0035's
     # workbench_* tables the workbench store's, spec 0039's work_* tables the task board's and spec 0041's runtime_facts

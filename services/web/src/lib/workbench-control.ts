@@ -21,9 +21,13 @@
 // api.anthropic.com and an openai one api.openai.com, unless LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS names the host; a
 // provider with a secret_ref on a cluster Service is https), a probe may answer `auth_required`, and every change is
 // sent with X-Central-Hub-Actor, `web:` and the signed-in person's user name, which loop-engine's change trail keeps.
+//
+// Spec 0042: connectors (checkConnector: the same key rules, an endpoint that is https or, with no secret_ref, http to
+// loopback or a cluster Service, and an env: reference only to LOOP_ENGINE_CONNECTOR_* or HUB_CONNECTOR_*), installed
+// skills and plugins (checkPlugin), the marketplace and an agent's box spec, each read back to the contract's fields.
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
-import type { WbAgent, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
+import type { WbAgent, WbConnector, WbMarketplace, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
 
 export const WB_MAX_REQUEST = 64 * 1024 // an agent's soul_md is up to 16,000 characters
 export const LIST_MAX = 1000
@@ -42,7 +46,7 @@ export const WB_REASONS = {
   loop_api_bad_response: 'loop-engine\'s answer could not be read',
   loop_api_unauthorized: 'loop-engine refused the app\'s token',
   loop_api_forbidden: 'loop-engine refused the action',
-  not_found: 'no such agent, provider, model or task',
+  not_found: 'no such agent, provider, model, connector, plugin or task',
   conflict: 'the id is taken, the row changed since it was read, or another agent holds the task',
   loop_api_unavailable: 'loop-engine or its workbench store is unavailable',
   loop_api_error: 'loop-engine could not do the action',
@@ -226,6 +230,109 @@ const AGENT_CHECKS: Record<(typeof AGENT_FIELDS)[number], (v: unknown) => unknow
   box_target: (v) => choice(v, 'box_target', BOX_TARGETS),
   box_gui_vnc: (v) => flag(v, 'box_gui_vnc'),
 }
+// --- spec 0042: connectors and plugins, loop-engine's rules restated ------------------------------------------------------
+
+export const CONNECTOR_KINDS = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge'] as const
+export const ACCESS_MODES = ['read_only', 'approval_gated'] as const
+export const CONNECTOR_STATUSES = ['not_tested', 'connected', 'auth_required', 'unreachable', 'error'] as const
+export const PLUGIN_KINDS = ['skill', 'plugin', 'mcp_bundle'] as const
+export const PLUGIN_ID = /^(skill|plugin|mcp_bundle):[a-z0-9][a-z0-9._-]{0,63}$/
+const SOURCE_REPO = /^[A-Za-z0-9_.-]{1,64}\/[A-Za-z0-9_.-]{1,100}$/
+const PINNED_REF = /^[A-Za-z0-9._/+-]{0,64}$/
+const SHA256 = /^[0-9a-f]{64}$/
+const PLUGIN_CATEGORY = /^[a-z][a-z0-9-]{0,39}$/
+const CONNECTOR_ENV_PREFIXES = ['LOOP_ENGINE_CONNECTOR_', 'HUB_CONNECTOR_']
+const DENIED_ENV_SUFFIXES = ['_DIR', '_PATH', '_FILE', '_URL', '_DSN']
+const CONNECTOR_FIELDS = ['id', 'name', 'kind', 'endpoint_url', 'access_mode', 'secret_ref', 'key_hint', 'enabled', 'notes'] as const
+const PLUGIN_FIELDS = ['id', 'kind', 'name', 'source_repo', 'pinned_ref', 'sha256', 'category', 'description', 'enabled'] as const
+
+/** checkSecretRef, and an env: reference only to a LOOP_ENGINE_CONNECTOR_ or HUB_CONNECTOR_ variable. */
+export function checkConnectorSecretRef(v: unknown): string | null {
+  const ref = checkSecretRef(v)
+  if (ref !== null && ref.startsWith('env:')) {
+    const name = ref.slice(4)
+    if (!CONNECTOR_ENV_PREFIXES.some((p) => name.startsWith(p)) || name === 'LOOP_ENGINE_CONNECTOR_SECRETS_DIR' || DENIED_ENV_SUFFIXES.some((x) => name.endsWith(x))) {
+      bad('a connector\'s env: secret_ref names a LOOP_ENGINE_CONNECTOR_ or HUB_CONNECTOR_ variable')
+    }
+  }
+  return ref
+}
+
+/** A connector's endpoint: https to a named host, or http or https to loopback or a cluster Service, and http only
+ *  with no secret_ref; no user, password, query, fragment or address literal. loop-engine checks it again. */
+export function checkEndpointUrl(v: unknown, secretRef: string | null): string {
+  const s = text(v, 'endpoint_url', 1, 512)
+  if (/[^\x21-\x7e]/.test(s) || s.includes('\\')) bad('endpoint_url holds only printable ASCII, with no space or backslash')
+  let u: URL
+  try { u = new URL(s) } catch { return bad('endpoint_url cannot be parsed') }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') bad('endpoint_url is an https URL with a host')
+  const authority = s.replace(/^[a-z]+:\/\//i, '').split('/')[0]
+  if (!u.hostname || u.username || u.password || authority.includes('@') || s.includes('?') || s.includes('#')) bad('endpoint_url names no user, password, query or fragment')
+  if (u.port === '0') bad('endpoint_url\'s port is from 1 to 65535')
+  const host = u.hostname.toLowerCase()
+  const local = isLocalHost(host)
+  if (u.protocol === 'http:' && !local) bad('endpoint_url is https; http is only for a keyless connector on loopback or a cluster Service')
+  if (u.protocol === 'http:' && secretRef !== null) bad('a connector with a secret_ref is https: a key never goes in plaintext')
+  if (!local && (/^[0-9.]+$/.test(host) || host.startsWith('['))) bad('endpoint_url names a host, not an address')
+  return s
+}
+
+function freeText(v: unknown, what: string, high: number): string {
+  const s = text(v, what, 0, high, { multiline: true })
+  if (KEY_PREFIX.test(s)) bad(`${what} holds no key`)
+  return s
+}
+
+/** A new connector (POST) or a change to one (PATCH, its id from the path), each field checked. */
+export function checkConnector(body: Json, pathId: string | null): Json {
+  known(body, pathId === null ? CONNECTOR_FIELDS : [...CONNECTOR_FIELDS, 'version'])
+  const out: Json = {}
+  if ('id' in body) out.id = slug(body.id, 'id')
+  if ('name' in body) out.name = text(body.name, 'name', 1, 120)
+  if ('kind' in body) out.kind = choice(body.kind, 'kind', CONNECTOR_KINDS)
+  if ('access_mode' in body) out.access_mode = choice(body.access_mode, 'access_mode', ACCESS_MODES)
+  if ('secret_ref' in body) out.secret_ref = checkConnectorSecretRef(body.secret_ref)
+  if ('key_hint' in body) out.key_hint = checkKeyHint(body.key_hint)
+  if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
+  if ('notes' in body) out.notes = freeText(body.notes, 'notes', 1000)
+  if ('endpoint_url' in body) out.endpoint_url = checkEndpointUrl(body.endpoint_url, (out.secret_ref as string | null | undefined) ?? null)
+  if (pathId === null) {
+    for (const k of ['id', 'name', 'kind', 'endpoint_url']) if (!(k in out)) bad(`a new connector names ${k}`)
+  } else {
+    if ('id' in out && out.id !== pathId) bad('id is the path\'s; it cannot be changed')
+    delete out.id
+    if ('version' in body) out.version = whole(body.version, 'version', 1)
+  }
+  return out
+}
+
+const pluginId = (v: unknown) => { if (typeof v !== 'string' || v.length > 80 || !PLUGIN_ID.test(v)) bad('id is <kind>:<name>: skill, plugin or mcp_bundle, then 1 to 64 lower-case letters, digits, \'.\', \'_\' or \'-\''); return v as string }
+
+/** An installed skill or plugin (POST) or a change to it (PATCH): its kind is its id's prefix and never changes. */
+export function checkPlugin(body: Json, pathId: string | null): Json {
+  known(body, pathId === null ? PLUGIN_FIELDS : [...PLUGIN_FIELDS, 'version'])
+  const out: Json = {}
+  if ('id' in body) out.id = pluginId(body.id)
+  if ('kind' in body) out.kind = choice(body.kind, 'kind', PLUGIN_KINDS)
+  if ('name' in body) out.name = text(body.name, 'name', 1, 120)
+  if ('source_repo' in body) out.source_repo = body.source_repo === '' ? '' : matched(body.source_repo, 'source_repo', SOURCE_REPO, 'empty or <owner>/<repository>')
+  if ('pinned_ref' in body) out.pinned_ref = matched(body.pinned_ref, 'pinned_ref', PINNED_REF, 'a commit or tag: up to 64 letters, digits and . _ / + -')
+  if ('sha256' in body) out.sha256 = body.sha256 === '' ? '' : matched(body.sha256, 'sha256', SHA256, 'empty or 64 lower-case hex digits')
+  if ('category' in body) out.category = matched(body.category, 'category', PLUGIN_CATEGORY, '1 to 40 lower-case letters, digits or \'-\'')
+  if ('description' in body) out.description = freeText(body.description, 'description', 500)
+  if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
+  if (pathId === null) {
+    for (const k of ['id', 'name']) if (!(k in out)) bad(`a new plugin names ${k}`)
+    if ('kind' in out && out.kind !== String(out.id).split(':')[0]) bad('kind is the id\'s prefix')
+  } else {
+    if ('kind' in out) bad('kind is the id\'s; it cannot be changed')
+    if ('id' in out && out.id !== pathId) bad('id is the path\'s; it cannot be changed')
+    delete out.id
+    if ('version' in body) out.version = whole(body.version, 'version', 1)
+  }
+  return out
+}
+
 const PROVIDER_FIELDS = ['provider_id', 'display_name', 'kind', 'base_url', 'secret_ref', 'key_hint', 'enabled'] as const
 const MODEL_FIELDS = ['model_id', 'provider_id', 'display_name', 'context_window', 'capabilities', 'enabled'] as const
 const PRICE_FIELDS = ['input_cost_per_mtok', 'output_cost_per_mtok'] as const
@@ -346,6 +453,88 @@ function probeOut(r: unknown): Json | null {
   return ok ? pick(r, ['provider_id', 'status', 'latency_ms', 'http_status', 'reason', 'checked_at']) : null
 }
 
+const passes = (check: (v: unknown) => unknown, v: unknown) => { try { check(v); return true } catch { return false } }
+
+export function connectorOut(r: unknown): Json | null {
+  if (!isObj(r)) return null
+  const ok = SLUG.test(String(r.id)) && str(r.name, 120) && (CONNECTOR_KINDS as readonly unknown[]).includes(r.kind) && str(r.endpoint_url, 512)
+    && (ACCESS_MODES as readonly unknown[]).includes(r.access_mode) && passes(checkSecretRef, r.secret_ref) && passes(checkKeyHint, r.key_hint)
+    && typeof r.enabled === 'boolean' && str(r.notes, 1000) && (CONNECTOR_STATUSES as readonly unknown[]).includes(r.status) && intOrNull(r.last_latency_ms)
+    && (r.last_checked_at === null || time(r.last_checked_at)) && typeof r.has_secret_ref === 'boolean' && int(r.version, 1) && time(r.updated_at)
+    && (SECRET_STATUSES as readonly unknown[]).includes(r.secret_status)
+  return ok ? pick(r, [...CONNECTOR_FIELDS, 'status', 'last_latency_ms', 'last_checked_at', 'has_secret_ref', 'version', 'updated_at', 'secret_status']) : null
+}
+
+function connectorProbeOut(r: unknown): Json | null {
+  if (!isObj(r)) return null
+  const ok = SLUG.test(String(r.id)) && (CONNECTOR_STATUSES as readonly unknown[]).includes(r.status) && intOrNull(r.latency_ms)
+    && (r.http_status === null || (int(r.http_status, 100) && (r.http_status as number) <= 599))
+    && (r.reason === null || (typeof r.reason === 'string' && /^[a-z_]{1,40}$/.test(r.reason))) && time(r.checked_at)
+  return ok ? pick(r, ['id', 'status', 'latency_ms', 'http_status', 'reason', 'checked_at']) : null
+}
+
+const pluginShape = (r: Json) => typeof r.id === 'string' && r.id.length <= 80 && PLUGIN_ID.test(r.id) && (PLUGIN_KINDS as readonly unknown[]).includes(r.kind)
+  && r.id.split(':')[0] === r.kind && str(r.name, 120) && (r.source_repo === '' || (typeof r.source_repo === 'string' && SOURCE_REPO.test(r.source_repo)))
+  && typeof r.pinned_ref === 'string' && PINNED_REF.test(r.pinned_ref) && (r.sha256 === '' || (typeof r.sha256 === 'string' && SHA256.test(r.sha256)))
+  && typeof r.category === 'string' && PLUGIN_CATEGORY.test(r.category) && str(r.description, 500)
+
+export function pluginOut(r: unknown): Json | null {
+  if (!isObj(r)) return null
+  const ok = pluginShape(r) && typeof r.enabled === 'boolean' && str(r.installed_by, 128) && int(r.version, 1) && time(r.updated_at)
+  return ok ? pick(r, [...PLUGIN_FIELDS, 'installed_by', 'version', 'updated_at']) : null
+}
+
+const MARKET_ITEM = ['id', 'kind', 'name', 'slug', 'category', 'description', 'source_repo', 'pinned_ref', 'sha256', 'listed', 'installed', 'enabled', 'installed_version', 'installed_ref', 'pin_matches'] as const
+function marketItemOut(r: unknown): Json | null {
+  if (!isObj(r) || !pluginShape(r)) return null
+  const ok = str(r.slug, 64) && typeof r.listed === 'boolean' && typeof r.installed === 'boolean' && typeof r.enabled === 'boolean'
+    && intOrNull(r.installed_version, 1) && (r.installed_ref === null || (typeof r.installed_ref === 'string' && PINNED_REF.test(r.installed_ref)))
+    && (r.pin_matches === null || typeof r.pin_matches === 'boolean')
+  return ok ? pick(r, MARKET_ITEM) : null
+}
+
+export function marketplaceOut(r: unknown): Json | null {
+  if (!isObj(r) || !Array.isArray(r.items) || r.items.length > LIST_MAX || !Array.isArray(r.categories) || r.categories.length > 40) return null
+  if (!str(r.format, 64) || !(r.source_repo === '' || (typeof r.source_repo === 'string' && SOURCE_REPO.test(r.source_repo)))) return null
+  if (typeof r.pinned_ref !== 'string' || !PINNED_REF.test(r.pinned_ref) || typeof r.pinned_commit !== 'string' || !/^[0-9a-f]{40}$/.test(r.pinned_commit)) return null
+  if (!['count', 'skills', 'installed', 'enabled'].every((k) => count(r[k]))) return null
+  const categories: Json[] = []
+  for (const c of r.categories) {
+    if (!isObj(c) || typeof c.id !== 'string' || !PLUGIN_CATEGORY.test(c.id) || !str(c.label, 40) || !str(c.summary, 200)) return null
+    categories.push(pick(c, ['id', 'label', 'summary']))
+  }
+  const items = r.items.map(marketItemOut)
+  if (!items.every(Boolean)) return null
+  return { ...pick(r, ['format', 'source_repo', 'pinned_ref', 'pinned_commit', 'count', 'skills', 'installed', 'enabled']), categories, items }
+}
+
+const BOX_STATUSES = ['manifest_ready_manual_apply', 'target_cluster_not_attached', 'tofu_provider_not_attached', 'no_box_configured'] as const
+const CHECK_ID = /^[a-z][a-z0-9_]{0,40}$/
+
+/** An agent's box spec: the manifests pass through as loop-engine built them (JSON objects, at most 64 KiB in all); every
+ *  other field is checked, and the YAML and env are refused if anything in them looks like a key. */
+export function boxSpecOut(r: unknown): Json | null {
+  if (!isObj(r)) return null
+  const rd = r.readiness
+  const ok = SLUG.test(String(r.agent_id)) && (BOX_RUNTIMES as readonly unknown[]).includes(r.runtime) && (BOX_TARGETS as readonly unknown[]).includes(r.target)
+    && (BOX_STATUSES as readonly unknown[]).includes(r.target_status) && isObj(rd) && rd.status === r.target_status && str(rd.label, 80) && str(rd.detail, 400)
+    && (rd.apply === 'manual' || rd.apply === 'none') && SLUG.test(String(r.namespace)) && str(r.image, 300) && typeof r.image_pinned === 'boolean'
+    && typeof r.gui_vnc === 'boolean' && (r.vnc === null || (isObj(r.vnc) && r.vnc.exposed === false && r.vnc.bind === 'loopback'))
+    && (r.manifest_yaml === null || str(r.manifest_yaml, 32_000)) && (r.manifests === null || (isObj(r.manifests) && Object.keys(r.manifests).sort().join(' ') === 'job network_policy' && Object.values(r.manifests).every(isObj)))
+    && (r.manifests === null) === (r.manifest_yaml === null) && Array.isArray(r.checklist) && r.checklist.length <= 32
+    && r.checklist.every((c) => isObj(c) && typeof c.id === 'string' && CHECK_ID.test(c.id) && str(c.label, 80) && typeof c.ok === 'boolean')
+    && count(r.checks_passed) && count(r.checks_total) && (r.checks_passed as number) <= (r.checks_total as number)
+  if (!ok) return null
+  const manifestText = r.manifests === null ? '' : JSON.stringify(r.manifests)
+  if (manifestText.length > 64 * 1024 || looksLikeAKey(String(r.manifest_yaml ?? '')) || /secretKeyRef|valueFrom/.test(manifestText)) return null
+  return {
+    ...pick(r, ['agent_id', 'runtime', 'target', 'target_status', 'namespace', 'image', 'image_pinned', 'gui_vnc', 'manifest_yaml', 'manifests', 'checks_passed', 'checks_total']),
+    readiness: pick(rd as Json, ['status', 'label', 'detail', 'apply']),
+    vnc: r.vnc === null ? null : pick(r.vnc as Json, ['vncProfile', 'bind', 'port', 'exposed', 'access', 'sidecar']),
+    checklist: (r.checklist as Json[]).map((c) => pick(c, ['id', 'label', 'ok'])),
+  }
+}
+
 const USAGE_COUNTS = ['calls', 'tokens_in', 'tokens_out', 'tokens_total', 'priced_calls', 'unpriced_calls'] as const
 const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0
 function usageOut(r: unknown): Json | null {
@@ -379,6 +568,8 @@ export type Op =
   | 'agents.list' | 'agents.create' | 'agents.get' | 'agents.update' | 'agents.delete'
   | 'providers.list' | 'providers.create' | 'providers.update' | 'providers.delete' | 'providers.test'
   | 'models.list' | 'models.create' | 'models.patch' | 'models.delete' | 'usage'
+  | 'connectors.list' | 'connectors.create' | 'connectors.update' | 'connectors.delete' | 'connectors.test'
+  | 'plugins.list' | 'plugins.create' | 'plugins.update' | 'plugins.delete' | 'marketplace' | 'agents.boxspec'
 
 interface OpSpec {
   method: Method
@@ -415,6 +606,21 @@ export const OPS: Record<Op, OpSpec> = {
   },
   'models.delete': { method: 'DELETE', id: (v) => modelId(v), path: at('/workbench/models'), result: deletedOut('model_id', MODEL_ID) },
   'usage': { method: 'GET', path: () => '/workbench/usage', result: usageOut },
+  'connectors.list': { method: 'GET', path: () => '/workbench/connectors', result: listOut('connectors', connectorOut) },
+  'connectors.create': { method: 'POST', path: () => '/workbench/connectors', body: (b) => checkConnector(b, null), result: oneOut('connector', connectorOut) },
+  'connectors.update': { method: 'PATCH', id: (v) => slug(v, 'id'), path: at('/workbench/connectors'), body: (b, id) => checkConnector(b, id), result: oneOut('connector', connectorOut) },
+  'connectors.delete': { method: 'DELETE', id: (v) => slug(v, 'id'), path: at('/workbench/connectors'), result: deletedOut('id', SLUG) },
+  'connectors.test': {
+    method: 'POST', id: (v) => slug(v, 'id'), path: (id) => `${at('/workbench/connectors')(id)}/test`,
+    body: (b) => { if (Object.keys(b).length) bad('the body is {} and nothing else'); return {} },
+    result: connectorProbeOut,
+  },
+  'plugins.list': { method: 'GET', path: () => '/workbench/plugins', result: listOut('plugins', pluginOut) },
+  'plugins.create': { method: 'POST', path: () => '/workbench/plugins', body: (b) => checkPlugin(b, null), result: oneOut('plugin', pluginOut) },
+  'plugins.update': { method: 'PATCH', id: pluginId, path: at('/workbench/plugins'), body: (b, id) => checkPlugin(b, id), result: oneOut('plugin', pluginOut) },
+  'plugins.delete': { method: 'DELETE', id: pluginId, path: at('/workbench/plugins'), result: deletedOut('id', PLUGIN_ID) },
+  'marketplace': { method: 'GET', path: () => '/workbench/marketplace', result: marketplaceOut },
+  'agents.boxspec': { method: 'GET', id: agentId, path: (id) => `${at('/workbench/agents')(id)}/box-spec`, result: boxSpecOut },
 }
 
 async function readBody(req: Request): Promise<Json> {
@@ -467,7 +673,7 @@ function answer(a: Answer, spec: OpSpec): Answer {
 
 // --- the pages' first read (spec 0036) ----------------------------------------------------------------------------------
 
-export type ReadOp = 'agents.list' | 'providers.list' | 'models.list' | 'usage'
+export type ReadOp = 'agents.list' | 'providers.list' | 'models.list' | 'usage' | 'connectors.list' | 'marketplace'
 
 /** One of the four list reads for a page, by the route's rules: off (503, no call), a valid session (401), one GET. */
 export async function readWorkbench(op: ReadOp, cookie: string | undefined, deps: Deps = {}): Promise<Answer> {
@@ -483,15 +689,17 @@ export async function readWorkbench(op: ReadOp, cookie: string | undefined, deps
 
 /** What /agents and /connect show on first paint: with LOOP_ENGINE_API_URL unset, `off`, no cookie read and no call;
  *  with no valid session, `signed_out` and no call; else the four reads at once, each list null with its reason's
- *  sentence when it failed. `canWrite` is spec 0025's: loop control on (its token readable) and the person an admin. */
-export async function loadWorkbench(cookie: () => string | undefined, deps: Deps = {}): Promise<WorkbenchView> {
+ *  sentence when it failed. `canWrite` is spec 0025's: loop control on (its token readable) and the person an admin.
+ *  Spec 0042: `extras` adds the connectors and the marketplace, which only /connect reads. */
+export async function loadWorkbench(cookie: () => string | undefined, deps: Deps = {}, extras: readonly ('connectors' | 'marketplace')[] = []): Promise<WorkbenchView> {
   const env = deps.env ?? process.env
   const view: WorkbenchView = { state: 'off', canWrite: false, agents: null, providers: null, models: null, usage: null, notes: {} }
   if (!configured(env)) return view
   const c = cookie()
   const session = sessionFrom(c, env, deps.now)
   if (!session) return { ...view, state: 'signed_out' }
-  const [agents, providers, models, usage] = await Promise.all((['agents.list', 'providers.list', 'models.list', 'usage'] as const).map((op) => readWorkbench(op, c, deps)))
+  const ops: ReadOp[] = ['agents.list', 'providers.list', 'models.list', 'usage', ...extras.map((e) => (e === 'connectors' ? 'connectors.list' : 'marketplace') as ReadOp)]
+  const [agents, providers, models, usage, ...more] = await Promise.all(ops.map((op) => readWorkbench(op, c, deps)))
   const pick = <T,>(a: Answer, key: keyof WorkbenchView['notes'], list?: string): T | null => {
     if (a.body.ok === true) return (list ? (a.body.result as Json)[list] : a.body.result) as T
     view.notes[key] = typeof a.body.error === 'string' ? a.body.error : WB_REASONS.loop_api_error
@@ -502,6 +710,7 @@ export async function loadWorkbench(cookie: () => string | undefined, deps: Deps
     canWrite: controlState(env, deps.readFile) === 'on' && isAdmin(session, env),
     agents: pick<WbAgent[]>(agents, 'agents', 'agents'), providers: pick<WbProvider[]>(providers, 'providers', 'providers'),
     models: pick<WbModel[]>(models, 'models', 'models'), usage: pick<WbUsage>(usage, 'usage'),
+    ...Object.fromEntries(extras.map((e, i) => [e, e === 'connectors' ? pick<WbConnector[]>(more[i], 'connectors', 'connectors') : pick<WbMarketplace>(more[i], 'marketplace')])),
   }
 }
 

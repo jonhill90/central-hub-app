@@ -23,6 +23,9 @@ export async function send<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE
 export const agentPath = (id: string) => `/api/v1/workbench/agents/${encodeURIComponent(id)}`
 export const providerPath = (id: string) => `/api/v1/workbench/providers/${encodeURIComponent(id)}`
 export const modelPath = (id: string) => `/api/v1/workbench/models/${encodeURIComponent(id)}`
+export const connectorPath = (id: string) => `/api/v1/workbench/connectors/${encodeURIComponent(id)}`
+export const pluginPath = (id: string) => `/api/v1/workbench/plugins/${encodeURIComponent(id)}`
+export const boxSpecPath = (agentId: string) => `/api/v1/workbench/agents/${encodeURIComponent(agentId)}/box-spec`
 
 /** A sentence starting with a capital, for a notice. */
 export const sentence = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)

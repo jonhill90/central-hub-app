@@ -1,7 +1,11 @@
 // The workbench pages' own data and rules (spec 0036): the shapes /api/v1/workbench/* answers, the skills and tools an
-// agent may be given, the starter templates, the provider slots and connector roadmap on /connect, and the pure helpers
+// agent may be given, the starter templates, the provider slots and connector templates on /connect, and the pure helpers
 // both pages use. Nothing here reads or calls anything, so the client components import it; workbench-control.ts holds
 // the server's checks, and tests/workbench-ui.test.ts keeps the lists restated here equal to its.
+//
+// Spec 0042: the skills are jonhill90/skills at one commit, `skills-catalog.json`, a byte-for-byte copy of loop-engine's
+// `schemas/skills_catalog.json` (scripts/test_skills_catalog.py and CI compare them), so no other service's file is read.
+import catalogData from './skills-catalog.json'
 
 export const AGENT_STATUS_CHOICES = ['idle', 'running', 'paused', 'draft'] as const
 export const BOX_RUNTIME_CHOICES = ['k8s-job', 'container', 'none'] as const
@@ -58,58 +62,33 @@ export interface WorkbenchView {
   providers: WbProvider[] | null
   models: WbModel[] | null
   usage: WbUsage | null
-  notes: Partial<Record<'agents' | 'providers' | 'models' | 'usage', string>>
+  /** Spec 0042: read only for /connect (absent elsewhere), null with its reason when the read failed. */
+  connectors?: WbConnector[] | null
+  marketplace?: WbMarketplace | null
+  notes: Partial<Record<'agents' | 'providers' | 'models' | 'usage' | 'connectors' | 'marketplace', string>>
 }
 
 // --- skills and tools -----------------------------------------------------------------------------------------------------
 
-export const SKILL_CATEGORIES = [
-  { id: 'code', label: 'Code' }, { id: 'research', label: 'Research' }, { id: 'security', label: 'Security' },
-  { id: 'ops', label: 'Ops' }, { id: 'docs', label: 'Docs' },
-] as const
-export type SkillCategory = (typeof SKILL_CATEGORIES)[number]['id']
-export interface SkillEntry { slug: string; category: SkillCategory; summary: string }
+export interface CatalogSkill { id: string; kind: 'skill'; slug: string; name: string; category: string; description: string; path: string; sha256: string }
+export interface CatalogPlugin { id: string; kind: 'plugin' | 'mcp_bundle'; name: string; category: string; source_repo: string; pinned_ref: string; sha256: string; license: string; description: string }
+export interface SkillsCatalog {
+  format: string; source_repo: string; pinned_ref: string; pinned_commit: string
+  categories: { id: string; label: string; summary: string }[]; skills: CatalogSkill[]; plugins: CatalogPlugin[]
+}
+/** The pinned catalog (spec 0042). */
+export const SKILLS_CATALOG = catalogData as SkillsCatalog
+export const SKILLS_PINNED_REF = SKILLS_CATALOG.pinned_ref
 
-/** The skills an agent may be given: a curated list kept here, not read from anywhere. */
-export const SKILLS: SkillEntry[] = [
-  { slug: 'git-worktree', category: 'code', summary: 'An isolated branch and worktree per run' },
-  { slug: 'pr-review', category: 'code', summary: 'Review a diff with inline notes' },
-  { slug: 'test-runner', category: 'code', summary: 'Run a test suite and triage failures' },
-  { slug: 'lint-fix', category: 'code', summary: 'Fix lint and format findings' },
-  { slug: 'refactor', category: 'code', summary: 'Safe changes across many files' },
-  { slug: 'dep-upgrade', category: 'code', summary: 'Bump pinned versions, read changelogs' },
-  { slug: 'dockerfile', category: 'code', summary: 'Write and slim container images' },
-  { slug: 'k8s-manifest', category: 'code', summary: 'Manifests and kustomize overlays' },
-  { slug: 'opentofu-plan', category: 'code', summary: 'Plan infrastructure changes, explain the diff' },
-  { slug: 'sql-migrate', category: 'code', summary: 'Additive, reversible schema migrations' },
-  { slug: 'api-design', category: 'code', summary: 'OpenAPI-first endpoint design' },
-  { slug: 'web-search', category: 'research', summary: 'Search with ranked sources' },
-  { slug: 'paper-digest', category: 'research', summary: 'Summarise papers and RFCs' },
-  { slug: 'summarize', category: 'research', summary: 'Condense long documents' },
-  { slug: 'cite-sources', category: 'research', summary: 'Attach checkable citations' },
-  { slug: 'compare-options', category: 'research', summary: 'A decision matrix with trade-offs' },
-  { slug: 'fact-check', category: 'research', summary: 'Cross-check claims against the fact graph' },
-  { slug: 'notebook-search', category: 'research', summary: 'Find working notes in the agent notebook' },
-  { slug: 'secret-scan', category: 'security', summary: 'Find leaked credentials' },
-  { slug: 'sbom-gen', category: 'security', summary: 'A software bill of materials per image' },
-  { slug: 'cve-lookup', category: 'security', summary: 'Match pinned versions to advisories' },
-  { slug: 'threat-model', category: 'security', summary: 'A STRIDE pass over a design' },
-  { slug: 'policy-lint', category: 'security', summary: 'Check policy gate rules' },
-  { slug: 'iam-review', category: 'security', summary: 'Least-privilege role review' },
-  { slug: 'tls-check', category: 'security', summary: 'Certificate expiry and cipher audit' },
-  { slug: 'grafana-query', category: 'ops', summary: 'Read dashboards and panels' },
-  { slug: 'loki-logs', category: 'ops', summary: 'Search and triage logs' },
-  { slug: 'prom-alerts', category: 'ops', summary: 'Explain firing alerts' },
-  { slug: 'backup-verify', category: 'ops', summary: 'Restore-test backups' },
-  { slug: 'incident-notes', category: 'ops', summary: 'A timeline and a postmortem draft' },
-  { slug: 'runbook-exec', category: 'ops', summary: 'Step through a runbook' },
-  { slug: 'doc-standards', category: 'docs', summary: 'Front matter and sections for every doc' },
-  { slug: 'spec-writer', category: 'docs', summary: 'Turn a brief into a spec with tests' },
-  { slug: 'adr-writer', category: 'docs', summary: 'Decision records with an exit path' },
-  { slug: 'changelog', category: 'docs', summary: 'Changelog entries' },
-  { slug: 'release-notes', category: 'docs', summary: 'Readable release notes' },
-  { slug: 'mermaid-diagram', category: 'docs', summary: 'Diagrams as code' },
-]
+export const SKILL_CATEGORIES = SKILLS_CATALOG.categories.map((c) => ({ id: c.id, label: c.label }))
+export type SkillCategory = string
+export interface SkillEntry { slug: string; category: SkillCategory; summary: string; sha256: string }
+
+/** The skills an agent may be given: every skill of jonhill90/skills at the pinned commit, none made up here. */
+export const SKILLS: SkillEntry[] = SKILLS_CATALOG.skills.map((s) => ({ slug: s.slug, category: s.category, summary: s.description, sha256: s.sha256 }))
+const SKILL_SLUGS = new Set(SKILLS.map((s) => s.slug))
+/** Whether a slug an agent names is a skill of the pinned catalog (else the page warns it is unverified). */
+export const isPinnedSkill = (slug: string) => SKILL_SLUGS.has(slug)
 
 export type ToolGroup = 'hub-mcp' | 'worker'
 export interface ToolEntry { id: string; group: ToolGroup; summary: string; writes: boolean }
@@ -147,7 +126,7 @@ export const TOOLS: ToolEntry[] = [
 export const HUB_MCP_TOOL_COUNT = TOOLS.filter((t) => t.group === 'hub-mcp').length
 
 /** The skills whose slug, category or summary has every word of the query; with `only`, just the chosen ones. */
-export function filterSkills(query: string, category: SkillCategory | 'all', chosen: readonly string[] = [], only = false): SkillEntry[] {
+export function filterSkills(query: string, category: SkillCategory, chosen: readonly string[] = [], only = false): SkillEntry[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   return SKILLS.filter((s) => (category === 'all' || s.category === category) && (!only || chosen.includes(s.slug))
     && words.every((w) => `${s.slug} ${s.category} ${s.summary}`.toLowerCase().includes(w)))
@@ -236,19 +215,19 @@ export const TEMPLATES: AgentTemplate[] = [
     role: 'Builds a spec in a worktree and opens a pull request', status: 'draft',
     soul_md: 'Ship small, tested changes. Read the spec first, then the code it touches.',
     rules: ['[locked] Never push to main; branch and pull request', 'Every change names the test that proves it'],
-    skills: ['git-worktree', 'test-runner', 'lint-fix', 'spec-writer'], tools: ['hub_orient', 'github_read', 'git_worktree', 'test_runner'],
+    skills: ['tdd', 'failing-test-first', 'spec-driven-development', 'wire-it-when-you-write-it'], tools: ['hub_orient', 'github_read', 'git_worktree', 'test_runner'],
   } },
   { id: 'reviewer', label: 'Reviewer', summary: 'Reads diffs, never writes', fields: {
     role: 'Reviews pull requests against their spec', status: 'draft',
     soul_md: 'Skeptical and specific. A finding names its line and its failure.',
     rules: ['[locked] Read-only: never commits, pushes or merges'],
-    skills: ['pr-review', 'secret-scan', 'threat-model'], tools: ['hub_orient', 'github_read', 'graph_query'],
+    skills: ['sanity-check', 'devils-advocate', 'verify-the-instrument'], tools: ['hub_orient', 'github_read', 'graph_query'],
   } },
   { id: 'researcher', label: 'Researcher', summary: 'Finds sources, cites them', fields: {
     role: 'Answers questions with cited sources', status: 'draft',
     soul_md: 'Cite everything. Say what is unknown.',
     rules: ['[locked] Fetch only through safe_fetch'],
-    skills: ['web-search', 'cite-sources', 'summarize', 'fact-check'], tools: ['notebook_search', 'notebook_read', 'safe_fetch', 'rag_search'],
+    skills: ['research-the-limit', 'derive-independently-then-compare', 'distill', 'determine-signals'], tools: ['notebook_search', 'notebook_read', 'safe_fetch', 'rag_search'],
   } },
   { id: 'blank', label: 'Blank', summary: 'loop-engine\'s defaults only', fields: { status: 'draft' } },
 ]
@@ -274,10 +253,11 @@ export const agentTab = (v: unknown): AgentTab => (AGENT_TABS.some((t) => t.id =
 
 export const CONNECT_TABS = [
   { id: 'models', label: 'Available Models' }, { id: 'connectors', label: 'MCP & Connectors' },
-  { id: 'skills', label: 'Skills & Tools' }, { id: 'policies', label: 'Policies & Spend' },
+  { id: 'marketplace', label: 'Marketplace & Skills' }, { id: 'policies', label: 'Policies & Spend' },
 ] as const
 export type ConnectTab = (typeof CONNECT_TABS)[number]['id']
-export const connectTab = (v: unknown): ConnectTab => (CONNECT_TABS.some((t) => t.id === v) ? v as ConnectTab : 'models')
+/** ?tab= on /connect; spec 0036's `skills` is now the marketplace. */
+export const connectTab = (v: unknown): ConnectTab => (v === 'skills' ? 'marketplace' : CONNECT_TABS.some((t) => t.id === v) ? v as ConnectTab : 'models')
 
 export interface ProviderSlot { provider_id: string; display_name: string; kind: ProviderKind; base_url: string; secret_ref: string; hint: string }
 
@@ -295,17 +275,87 @@ export const unsavedSlots = (saved: readonly { provider_id: string }[]) => PROVI
 export const KIND_LABELS: Record<ProviderKind, string> = { anthropic: 'Anthropic API', openai: 'OpenAI API', openai_compatible: 'OpenAI-compatible', ollama: 'Ollama' }
 export const STATUS_LABELS: Record<ProviderStatus, string> = { connected: 'connected', auth_required: 'auth required', not_connected: 'not connected', degraded: 'degraded', unknown: 'unknown' }
 
-export interface Connector { id: string; name: string; summary: string; mode: 'Read-Only' | 'Approval-Gated' }
+// --- connectors, plugins and the agent box (spec 0042) ----------------------------------------------------------------------
 
-/** Connectors planned beside hub-mcp: each a seam not yet built, so nothing here is live. */
-export const CONNECTORS: Connector[] = [
-  { id: 'proxmox', name: 'Proxmox', summary: 'VM and container lifecycle', mode: 'Approval-Gated' },
-  { id: 'grafana', name: 'Grafana', summary: 'Dashboards, panels and alerts', mode: 'Read-Only' },
-  { id: 'opnsense', name: 'OPNsense', summary: 'Firewall aliases and rules', mode: 'Approval-Gated' },
-  { id: 'keycloak', name: 'Keycloak', summary: 'Realms, clients and sessions', mode: 'Read-Only' },
-  { id: 'azure-opentofu', name: 'Azure OpenTofu', summary: 'Plan and apply on Azure', mode: 'Approval-Gated' },
-  { id: 'obsidian', name: 'Obsidian', summary: 'Vault notes and backlinks', mode: 'Read-Only' },
+export const CONNECTOR_KIND_CHOICES = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge'] as const
+export type ConnectorKind = (typeof CONNECTOR_KIND_CHOICES)[number]
+export type ConnectorStatus = 'not_tested' | 'connected' | 'auth_required' | 'unreachable' | 'error'
+export const ACCESS_MODE_CHOICES = ['read_only', 'approval_gated'] as const
+export type AccessMode = (typeof ACCESS_MODE_CHOICES)[number]
+export interface WbConnector {
+  id: string; name: string; kind: ConnectorKind; endpoint_url: string; access_mode: AccessMode
+  secret_ref: string | null; key_hint: string | null; enabled: boolean; notes: string
+  status: ConnectorStatus; last_latency_ms: number | null; last_checked_at: string | null; has_secret_ref: boolean
+  version: number; updated_at: string; secret_status: SecretStatus
+}
+export type PluginKind = 'skill' | 'plugin' | 'mcp_bundle'
+export interface WbPlugin {
+  id: string; kind: PluginKind; name: string; source_repo: string; pinned_ref: string; sha256: string; category: string
+  description: string; enabled: boolean; installed_by: string; version: number; updated_at: string
+}
+export interface MarketItem {
+  id: string; kind: PluginKind; name: string; slug: string; category: string; description: string; source_repo: string
+  pinned_ref: string; sha256: string; listed: boolean; installed: boolean; enabled: boolean
+  installed_version: number | null; installed_ref: string | null; pin_matches: boolean | null
+}
+export interface WbMarketplace {
+  format: string; source_repo: string; pinned_ref: string; pinned_commit: string; categories: { id: string; label: string; summary: string }[]
+  items: MarketItem[]; count: number; skills: number; installed: number; enabled: number
+}
+export interface BoxCheck { id: string; label: string; ok: boolean }
+export interface BoxSpec {
+  agent_id: string; runtime: BoxRuntime; target: BoxTarget
+  target_status: 'manifest_ready_manual_apply' | 'target_cluster_not_attached' | 'tofu_provider_not_attached' | 'no_box_configured'
+  readiness: { status: string; label: string; detail: string; apply: 'manual' | 'none' }
+  namespace: string; image: string; image_pinned: boolean; gui_vnc: boolean
+  vnc: { vncProfile: string; bind: string; port: number; exposed: boolean; access: string; sidecar: string } | null
+  manifests: { job: Record<string, unknown>; network_policy: Record<string, unknown> } | null
+  manifest_yaml: string | null; checklist: BoxCheck[]; checks_passed: number; checks_total: number
+}
+
+export const CONNECTOR_KIND_LABELS: Record<ConnectorKind, string> = {
+  proxmox: 'Proxmox', grafana: 'Grafana', opnsense: 'OPNsense', keycloak: 'Keycloak', obsidian: 'Obsidian', azure_tofu: 'Azure OpenTofu',
+  mcp_server: 'MCP server', git_forge: 'Git forge',
+}
+export const CONNECTOR_STATUS_LABELS: Record<ConnectorStatus, string> = {
+  not_tested: 'not tested', connected: 'connected', auth_required: 'auth required', unreachable: 'unreachable', error: 'error',
+}
+export const ACCESS_MODE_LABELS: Record<AccessMode, string> = { read_only: 'Read-only', approval_gated: 'Approval-gated' }
+
+export interface ConnectorTemplate { kind: ConnectorKind; id: string; name: string; summary: string; endpoint: string; access_mode: AccessMode; secret_ref: string }
+
+/** The quick-connect cards on /connect: a starting form for each system, every endpoint a placeholder to replace. */
+export const CONNECTOR_TEMPLATES: ConnectorTemplate[] = [
+  { kind: 'proxmox', id: 'proxmox', name: 'Proxmox VE', summary: 'VM and container lifecycle', endpoint: 'https://pve.example.com:8006', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/proxmox' },
+  { kind: 'grafana', id: 'grafana', name: 'Grafana', summary: 'Dashboards, panels and alerts', endpoint: 'https://grafana.example.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/grafana' },
+  { kind: 'opnsense', id: 'opnsense', name: 'OPNsense', summary: 'Firewall aliases and rules', endpoint: 'https://fw.example.com', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/opnsense' },
+  { kind: 'keycloak', id: 'keycloak', name: 'Keycloak', summary: 'Realms, clients and sessions', endpoint: 'https://sso.example.com/realms/lab', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/keycloak' },
+  { kind: 'obsidian', id: 'obsidian', name: 'Obsidian', summary: 'Vault notes through the Local REST API', endpoint: 'http://localhost:27123', access_mode: 'read_only', secret_ref: '' },
+  { kind: 'azure_tofu', id: 'azure-tofu', name: 'Azure OpenTofu', summary: 'Plan and apply on Azure', endpoint: 'https://management.azure.com', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/azure-tofu' },
 ]
+
+/** The marketplace items whose name, slug, category or description has every word, of one category (or all), installed only when asked. */
+export function filterMarket(items: readonly MarketItem[], query: string, category: string, installedOnly: boolean): MarketItem[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  return items.filter((i) => (category === 'all' || i.category === category) && (!installedOnly || i.installed)
+    && words.every((w) => `${i.name} ${i.slug} ${i.category} ${i.kind} ${i.description}`.toLowerCase().includes(w)))
+}
+
+/** The marketplace with loop control off: the pinned catalog alone, nothing installed (nothing can be read). */
+export function bundledMarketplace(): WbMarketplace {
+  const c = SKILLS_CATALOG
+  const none = { listed: true, installed: false, enabled: false, installed_version: null, installed_ref: null, pin_matches: null }
+  const items: MarketItem[] = [
+    ...c.skills.map((s) => ({ id: s.id, kind: 'skill' as const, name: s.name, slug: s.slug, category: s.category, description: s.description, source_repo: c.source_repo, pinned_ref: c.pinned_ref, sha256: s.sha256, ...none })),
+    ...c.plugins.map((p) => ({ id: p.id, kind: p.kind, name: p.name, slug: p.id.split(':')[1], category: p.category, description: p.description, source_repo: p.source_repo, pinned_ref: p.pinned_ref, sha256: p.sha256, ...none })),
+  ]
+  return { format: c.format, source_repo: c.source_repo, pinned_ref: c.pinned_ref, pinned_commit: c.pinned_commit, categories: c.categories, items, count: items.length, skills: c.skills.length, installed: 0, enabled: 0 }
+}
+
+/** The body that installs a marketplace item: the catalog's own pin, hash and words. */
+export function installBody(i: MarketItem): Record<string, unknown> {
+  return { id: i.id, kind: i.kind, name: i.name, source_repo: i.source_repo, pinned_ref: i.pinned_ref, sha256: i.sha256, category: i.category, description: i.description }
+}
 
 /** A ledger cost as money, or "Not reported" when no call reported one: never $0 for unknown. */
 export function money(v: string | null): string {

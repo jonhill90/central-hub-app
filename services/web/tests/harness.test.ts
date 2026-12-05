@@ -38,6 +38,10 @@ describe('the harness catalog (spec 0030)', () => {
       'POST /api/v1/workbench/tasks/{taskId}/release', 'POST /api/v1/workbench/tasks/{taskId}/handoff', 'POST /api/v1/workbench/tasks/{taskId}/comment',
       // Spec 0041: asserting a runtime fact; the ontology and the facts list are any signed-in caller's.
       'POST /api/v1/workbench/facts',
+      // Spec 0042: every change to a connector or an installed plugin; the lists, the marketplace and a box spec are reads.
+      'POST /api/v1/workbench/connectors', 'PATCH /api/v1/workbench/connectors/{connectorId}', 'DELETE /api/v1/workbench/connectors/{connectorId}',
+      'POST /api/v1/workbench/connectors/{connectorId}/test', 'POST /api/v1/workbench/plugins', 'PATCH /api/v1/workbench/plugins/{pluginId}',
+      'DELETE /api/v1/workbench/plugins/{pluginId}',
     ])
   })
   it('lists every graph with its validity and a topology link, the API, the seams, the agents, areas and rooms', () => {
@@ -72,7 +76,7 @@ describe('the harness catalog (spec 0030)', () => {
     expect(html).toContain('LOOP_ENGINE_API_URL is not set')
     expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
     expect(html).toContain('href="/agents/builder"')
-    expect(html).toMatch(/API operations<\/div><div class="n">45<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039) and the knowledge graph's 3 (spec 0041)
+    expect(html).toMatch(/API operations<\/div><div class="n">56<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041) and the capabilities' 11 (spec 0042)
     expect(html).toMatch(/Loop graphs<\/div><div class="n">Unavailable<\/div>/)
   })
   it('is in the menu, the palette and the Command Center\'s workspaces', () => {

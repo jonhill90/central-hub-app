@@ -6,8 +6,8 @@ import { configured } from '@/lib/loop-control'
 import { loadWorkbench } from '@/lib/workbench-control'
 import type { WorkbenchView } from '@/lib/workbench-catalog'
 
-export async function workbenchView(): Promise<WorkbenchView> {
-  if (!configured()) return loadWorkbench(() => undefined)
+export async function workbenchView(extras: readonly ('connectors' | 'marketplace')[] = []): Promise<WorkbenchView> {
+  if (!configured()) return loadWorkbench(() => undefined, {}, extras)
   const jar = await cookies()
-  return loadWorkbench(() => jar.get(SESSION_COOKIE)?.value)
+  return loadWorkbench(() => jar.get(SESSION_COOKIE)?.value, {}, extras)
 }

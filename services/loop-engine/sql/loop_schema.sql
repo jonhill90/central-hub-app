@@ -7,8 +7,8 @@
 -- DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and a transaction-level advisory lock makes two
 -- migrations at once take turns.
 -- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
--- grants only the task board's, change trail's and runtime facts' table rights (specs 0039 to 0041) to facts-db's facts_reader and
--- facts_loader, where they exist.
+-- grants only the task board's, change trail's, runtime facts', connectors' and plugins' table rights (specs 0039 to 0042)
+-- to facts-db's facts_reader and facts_loader, where they exist.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
@@ -258,6 +258,62 @@ CREATE TABLE IF NOT EXISTS loop.workbench_changes (
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
+-- Spec 0042: connectors and plugins are changed and recorded the same way. Replaced with the same text each time.
+ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
+ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
+  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin'));
+
+-- Spec 0042: the systems agents may reach (connectors) and the skills and plugins installed for them. The same columns
+-- as SqliteWorkbenchStore's. Mutable configuration, as the agents are: a row changes in place and its version grows by
+-- one. A connector holds no key, as a provider holds none: secret_ref names where it is kept and key_hint is at most 16
+-- masked characters; its status is what the last probe (which sends no key) found.
+CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
+  id              TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
+                                               'mcp_server', 'git_forge')),
+  endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512 AND endpoint_url ~ '^https?://'),
+  access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
+  secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
+  key_hint        TEXT CHECK (key_hint IS NULL OR length(key_hint) BETWEEN 1 AND 16),
+  enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+  status          TEXT NOT NULL DEFAULT 'not_tested'
+                  CHECK (status IN ('not_tested', 'connected', 'auth_required', 'unreachable', 'error')),
+  last_latency_ms INTEGER CHECK (last_latency_ms IS NULL OR last_latency_ms >= 0),
+  last_checked_at TIMESTAMPTZ,
+  notes           TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 1000),
+  version         INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- workbench_providers_no_key's rule again, for a connector. Replaced with the same text each time.
+ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_no_key;
+ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_no_key CHECK (
+  (secret_ref IS NULL
+   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
+       AND secret_ref !~ '[:/]\.\.?(/|$)'
+       AND secret_ref !~* '[:/](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
+       AND secret_ref !~ '[0-9a-fA-F]{32}' AND secret_ref !~ '[A-Za-z0-9+_=-]{40}'))
+  AND (key_hint IS NULL
+   OR (key_hint !~* '(^|[[:space:]:/=])(sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer[[:space:]])'
+       AND length(regexp_replace(key_hint, '[^[:alnum:]]', '', 'g')) <= 6))
+);
+
+CREATE TABLE IF NOT EXISTS loop.workbench_plugins (
+  id           TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 80
+                                       AND id ~ '^(skill|plugin|mcp_bundle):[a-z0-9][a-z0-9._-]{0,63}$'),
+  kind         TEXT NOT NULL CHECK (kind IN ('skill', 'plugin', 'mcp_bundle')),
+  name         TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  source_repo  TEXT NOT NULL DEFAULT '' CHECK (source_repo = '' OR source_repo ~ '^[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,100}$'),
+  pinned_ref   TEXT NOT NULL DEFAULT '' CHECK (pinned_ref ~ '^[A-Za-z0-9._/+-]{0,64}$'),
+  sha256       TEXT NOT NULL DEFAULT '' CHECK (sha256 = '' OR sha256 ~ '^[0-9a-f]{64}$'),
+  category     TEXT NOT NULL DEFAULT 'general' CHECK (category ~ '^[a-z][a-z0-9-]{0,39}$'),
+  description  TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+  installed_by TEXT NOT NULL DEFAULT 'owner' CHECK (length(installed_by) BETWEEN 1 AND 128),
+  version      INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (split_part(id, ':', 1) = kind)
+);
 
 -- Spec 0039: the shared task board. The same columns as SqliteWorkStore in src/loop_engine/work_store.py. A task changes
 -- in place, its version growing by one with each change (optimistic concurrency); it is closed as done or cancelled,
@@ -419,12 +475,15 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- Spec 0040: the same for the workbench's change trail: facts_reader reads it, facts_loader only appends to it.
 -- Spec 0041: and the runtime facts: facts_reader reads them, facts_loader reads and appends (no UPDATE, no DELETE);
 -- facts_reader also reads the retrieval documents and chunks (never the retrieval log), for hub-mcp's rag_search.
+-- Spec 0042: the connectors and plugins, configuration changed in place: facts_reader reads them, facts_loader reads and
+-- changes them (a connector holds a reference to its key, never the key).
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
     GRANT SELECT ON loop.work_tasks, loop.work_events TO facts_reader;
     GRANT SELECT ON loop.workbench_changes TO facts_reader;
     GRANT SELECT ON loop.runtime_facts, loop.rag_documents, loop.rag_chunks TO facts_reader;
+    GRANT SELECT ON loop.workbench_connectors, loop.workbench_plugins TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -433,6 +492,7 @@ BEGIN
     GRANT SELECT, INSERT ON loop.workbench_changes TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.workbench_changes_seq_seq TO facts_loader;
     GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_connectors, loop.workbench_plugins TO facts_loader;
   END IF;
 END
 $$;

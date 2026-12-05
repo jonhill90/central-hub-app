@@ -1,0 +1,307 @@
+{
+ "agent_id": "builder",
+ "checklist": [
+  {
+   "id": "non_root",
+   "label": "non-root \u00b7 UID 1000",
+   "ok": true
+  },
+  {
+   "id": "read_only_rootfs",
+   "label": "read-only rootfs",
+   "ok": true
+  },
+  {
+   "id": "no_privilege_escalation",
+   "label": "no privilege escalation",
+   "ok": true
+  },
+  {
+   "id": "drop_all_capabilities",
+   "label": "all capabilities dropped",
+   "ok": true
+  },
+  {
+   "id": "seccomp_runtime_default",
+   "label": "seccomp RuntimeDefault",
+   "ok": true
+  },
+  {
+   "id": "no_service_account_token",
+   "label": "no kube token",
+   "ok": true
+  },
+  {
+   "id": "no_host_namespaces",
+   "label": "no host network, PID or IPC",
+   "ok": true
+  },
+  {
+   "id": "no_exposed_ports",
+   "label": "no exposed port",
+   "ok": true
+  },
+  {
+   "id": "default_deny_netpol",
+   "label": "default-deny NetPol",
+   "ok": true
+  },
+  {
+   "id": "no_raw_keys_in_env",
+   "label": "no key in env",
+   "ok": true
+  },
+  {
+   "id": "writable_only_emptydir",
+   "label": "writes only to emptyDir",
+   "ok": true
+  },
+  {
+   "id": "resource_limits",
+   "label": "CPU and memory limits",
+   "ok": true
+  },
+  {
+   "id": "bounded_run",
+   "label": "backoff 0 \u00b7 30 min deadline \u00b7 1 h TTL",
+   "ok": true
+  },
+  {
+   "id": "image_pinned_by_digest",
+   "label": "image pinned by digest",
+   "ok": false
+  },
+  {
+   "id": "vnc_loopback_only",
+   "label": "VNC loopback only",
+   "ok": true
+  }
+ ],
+ "checks_passed": 14,
+ "checks_total": 15,
+ "gui_vnc": true,
+ "image": "registry.invalid/central-hub/agent-box:unpinned",
+ "image_pinned": false,
+ "manifest_yaml": "# Agent box for builder (spec 0042), built by loop-engine's box_runner.\n# Read it, then apply it by hand; the hub applies nothing.\n# It holds no key and no secret reference.\n---\napiVersion: \"batch/v1\"\nkind: \"Job\"\nmetadata:\n  name: \"hub-box-builder\"\n  namespace: \"hub-agents\"\n  labels:\n    app.kubernetes.io/name: \"hub-agent-box\"\n    app.kubernetes.io/part-of: \"central-hub\"\n    app.kubernetes.io/instance: \"hub-box-builder\"\nspec:\n  backoffLimit: 0\n  activeDeadlineSeconds: 1800\n  ttlSecondsAfterFinished: 3600\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: \"hub-agent-box\"\n        app.kubernetes.io/part-of: \"central-hub\"\n        app.kubernetes.io/instance: \"hub-box-builder\"\n      annotations:\n        hub-box/vnc-profile: \"opt-in-sidecar-required\"\n        hub-box/vnc-bind: \"loopback:5900\"\n    spec:\n      restartPolicy: \"Never\"\n      automountServiceAccountToken: false\n      enableServiceLinks: false\n      hostNetwork: false\n      hostPID: false\n      hostIPC: false\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n        seccompProfile:\n          type: \"RuntimeDefault\"\n      containers:\n        - name: \"box\"\n          image: \"registry.invalid/central-hub/agent-box:unpinned\"\n          imagePullPolicy: \"IfNotPresent\"\n          env:\n            - name: \"HUB_AGENT_ID\"\n              value: \"builder\"\n            - name: \"HUB_BOX_TARGET\"\n              value: \"c1\"\n            - name: \"HUB_BOX_SKILLS_COUNT\"\n              value: \"2\"\n            - name: \"HUB_LOOP_ENGINE_URL\"\n              value: \"http://loop-engine.central-hub.svc.cluster.local:8090\"\n            - name: \"HUB_BOX_VNC\"\n              value: \"loopback-only\"\n          resources:\n            requests:\n              cpu: \"250m\"\n              memory: \"512Mi\"\n            limits:\n              cpu: \"2\"\n              memory: \"2Gi\"\n          securityContext:\n            runAsNonRoot: true\n            runAsUser: 1000\n            readOnlyRootFilesystem: true\n            allowPrivilegeEscalation: false\n            privileged: false\n            capabilities:\n              drop:\n                - \"ALL\"\n            seccompProfile:\n              type: \"RuntimeDefault\"\n          volumeMounts:\n            - name: \"workspace\"\n              mountPath: \"/workspace\"\n            - name: \"tmp\"\n              mountPath: \"/tmp\"\n      volumes:\n        - name: \"workspace\"\n          emptyDir:\n            sizeLimit: \"2Gi\"\n        - name: \"tmp\"\n          emptyDir:\n            sizeLimit: \"256Mi\"\n---\napiVersion: \"networking.k8s.io/v1\"\nkind: \"NetworkPolicy\"\nmetadata:\n  name: \"hub-box-builder-egress\"\n  namespace: \"hub-agents\"\n  labels:\n    app.kubernetes.io/name: \"hub-agent-box\"\n    app.kubernetes.io/part-of: \"central-hub\"\n    app.kubernetes.io/instance: \"hub-box-builder\"\nspec:\n  podSelector:\n    matchLabels:\n      app.kubernetes.io/instance: \"hub-box-builder\"\n  policyTypes:\n    - \"Ingress\"\n    - \"Egress\"\n  ingress: []\n  egress:\n    - to:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: \"kube-system\"\n          podSelector:\n            matchLabels:\n              k8s-app: \"kube-dns\"\n      ports:\n        - protocol: \"UDP\"\n          port: 53\n        - protocol: \"TCP\"\n          port: 53\n    - to:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: \"central-hub\"\n          podSelector:\n            matchLabels:\n              app.kubernetes.io/name: \"loop-engine\"\n      ports:\n        - protocol: \"TCP\"\n          port: 8090\n",
+ "manifests": {
+  "job": {
+   "apiVersion": "batch/v1",
+   "kind": "Job",
+   "metadata": {
+    "labels": {
+     "app.kubernetes.io/instance": "hub-box-builder",
+     "app.kubernetes.io/name": "hub-agent-box",
+     "app.kubernetes.io/part-of": "central-hub"
+    },
+    "name": "hub-box-builder",
+    "namespace": "hub-agents"
+   },
+   "spec": {
+    "activeDeadlineSeconds": 1800,
+    "backoffLimit": 0,
+    "template": {
+     "metadata": {
+      "annotations": {
+       "hub-box/vnc-bind": "loopback:5900",
+       "hub-box/vnc-profile": "opt-in-sidecar-required"
+      },
+      "labels": {
+       "app.kubernetes.io/instance": "hub-box-builder",
+       "app.kubernetes.io/name": "hub-agent-box",
+       "app.kubernetes.io/part-of": "central-hub"
+      }
+     },
+     "spec": {
+      "automountServiceAccountToken": false,
+      "containers": [
+       {
+        "env": [
+         {
+          "name": "HUB_AGENT_ID",
+          "value": "builder"
+         },
+         {
+          "name": "HUB_BOX_TARGET",
+          "value": "c1"
+         },
+         {
+          "name": "HUB_BOX_SKILLS_COUNT",
+          "value": "2"
+         },
+         {
+          "name": "HUB_LOOP_ENGINE_URL",
+          "value": "http://loop-engine.central-hub.svc.cluster.local:8090"
+         },
+         {
+          "name": "HUB_BOX_VNC",
+          "value": "loopback-only"
+         }
+        ],
+        "image": "registry.invalid/central-hub/agent-box:unpinned",
+        "imagePullPolicy": "IfNotPresent",
+        "name": "box",
+        "resources": {
+         "limits": {
+          "cpu": "2",
+          "memory": "2Gi"
+         },
+         "requests": {
+          "cpu": "250m",
+          "memory": "512Mi"
+         }
+        },
+        "securityContext": {
+         "allowPrivilegeEscalation": false,
+         "capabilities": {
+          "drop": [
+           "ALL"
+          ]
+         },
+         "privileged": false,
+         "readOnlyRootFilesystem": true,
+         "runAsNonRoot": true,
+         "runAsUser": 1000,
+         "seccompProfile": {
+          "type": "RuntimeDefault"
+         }
+        },
+        "volumeMounts": [
+         {
+          "mountPath": "/workspace",
+          "name": "workspace"
+         },
+         {
+          "mountPath": "/tmp",
+          "name": "tmp"
+         }
+        ]
+       }
+      ],
+      "enableServiceLinks": false,
+      "hostIPC": false,
+      "hostNetwork": false,
+      "hostPID": false,
+      "restartPolicy": "Never",
+      "securityContext": {
+       "fsGroup": 1000,
+       "runAsGroup": 1000,
+       "runAsNonRoot": true,
+       "runAsUser": 1000,
+       "seccompProfile": {
+        "type": "RuntimeDefault"
+       }
+      },
+      "volumes": [
+       {
+        "emptyDir": {
+         "sizeLimit": "2Gi"
+        },
+        "name": "workspace"
+       },
+       {
+        "emptyDir": {
+         "sizeLimit": "256Mi"
+        },
+        "name": "tmp"
+       }
+      ]
+     }
+    },
+    "ttlSecondsAfterFinished": 3600
+   }
+  },
+  "network_policy": {
+   "apiVersion": "networking.k8s.io/v1",
+   "kind": "NetworkPolicy",
+   "metadata": {
+    "labels": {
+     "app.kubernetes.io/instance": "hub-box-builder",
+     "app.kubernetes.io/name": "hub-agent-box",
+     "app.kubernetes.io/part-of": "central-hub"
+    },
+    "name": "hub-box-builder-egress",
+    "namespace": "hub-agents"
+   },
+   "spec": {
+    "egress": [
+     {
+      "ports": [
+       {
+        "port": 53,
+        "protocol": "UDP"
+       },
+       {
+        "port": 53,
+        "protocol": "TCP"
+       }
+      ],
+      "to": [
+       {
+        "namespaceSelector": {
+         "matchLabels": {
+          "kubernetes.io/metadata.name": "kube-system"
+         }
+        },
+        "podSelector": {
+         "matchLabels": {
+          "k8s-app": "kube-dns"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "ports": [
+       {
+        "port": 8090,
+        "protocol": "TCP"
+       }
+      ],
+      "to": [
+       {
+        "namespaceSelector": {
+         "matchLabels": {
+          "kubernetes.io/metadata.name": "central-hub"
+         }
+        },
+        "podSelector": {
+         "matchLabels": {
+          "app.kubernetes.io/name": "loop-engine"
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "ingress": [],
+    "podSelector": {
+     "matchLabels": {
+      "app.kubernetes.io/instance": "hub-box-builder"
+     }
+    },
+    "policyTypes": [
+     "Ingress",
+     "Egress"
+    ]
+   }
+  }
+ },
+ "namespace": "hub-agents",
+ "readiness": {
+  "apply": "manual",
+  "detail": "Read it, then apply it by hand with kubectl; the hub applies nothing. Pin the image by digest (LOOP_ENGINE_BOX_IMAGE) before applying.",
+  "label": "Manifest ready \u00b7 c1",
+  "status": "manifest_ready_manual_apply"
+ },
+ "runtime": "k8s-job",
+ "target": "c1",
+ "target_status": "manifest_ready_manual_apply",
+ "vnc": {
+  "access": "kubectl port-forward only: no containerPort, Service or ingress rule is added",
+  "bind": "loopback",
+  "exposed": false,
+  "port": 5900,
+  "sidecar": "not included: add a desktop sidecar that binds the pod's loopback before enabling it",
+  "vncProfile": "opt-in-sidecar-required"
+ }
+}

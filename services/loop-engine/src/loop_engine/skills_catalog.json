@@ -1,0 +1,515 @@
+{
+  "format": "central-hub-skills-catalog/v1",
+  "source_repo": "jonhill90/skills",
+  "pinned_ref": "8f57ba5",
+  "pinned_commit": "8f57ba5bf41394b836923f53e22249df0529c79f",
+  "categories": [
+    {
+      "id": "planning",
+      "label": "Planning",
+      "summary": "Decide what to build and how, before building it"
+    },
+    {
+      "id": "verification",
+      "label": "Verification",
+      "summary": "Check reasoning, results and instruments before trusting them"
+    },
+    {
+      "id": "engineering",
+      "label": "Engineering",
+      "summary": "Write, test and change code safely"
+    },
+    {
+      "id": "orchestration",
+      "label": "Orchestration",
+      "summary": "Run loops, lanes and subagents"
+    },
+    {
+      "id": "knowledge",
+      "label": "Knowledge",
+      "summary": "Docs, memory, notes and orientation"
+    },
+    {
+      "id": "integrations",
+      "label": "Integrations",
+      "summary": "Drive an outside tool or service"
+    }
+  ],
+  "skills": [
+    {
+      "id": "skill:adopt-or-build",
+      "kind": "skill",
+      "slug": "adopt-or-build",
+      "name": "adopt-or-build",
+      "category": "planning",
+      "description": "Decide, per component, whether to adopt an existing name, dependency, library, or tool or build it in-house, weighing blast radius over convenience.",
+      "path": "skills/adopt-or-build/SKILL.md",
+      "sha256": "a6e2f99d46cf8e549bdf588333e3fc26f671ddfa4a78aae05a4882dcdd2a9622"
+    },
+    {
+      "id": "skill:ask-a-council",
+      "kind": "skill",
+      "slug": "ask-a-council",
+      "name": "ask-a-council",
+      "category": "verification",
+      "description": "Convene several harnesses or models against one question, each doing a distinct job it can fail at — different evidence, a different objective, or a withheld conclusion — before an artifact becomes load-bearing and being wrong is expensive.",
+      "path": "skills/ask-a-council/SKILL.md",
+      "sha256": "c182b9264acb4bf61ca298cc0251adc1bc88eaed6e0762acc0276840a9168845"
+    },
+    {
+      "id": "skill:central-hub-mcp",
+      "kind": "skill",
+      "slug": "central-hub-mcp",
+      "name": "central-hub-mcp",
+      "category": "integrations",
+      "description": "Orient on Central Hub through its read-only hub-mcp server — call hub_orient first, then only the targeted tool the answer still needs — and connect an AI harness to hub-mcp.",
+      "path": "skills/central-hub-mcp/SKILL.md",
+      "sha256": "254f232b5629be0721c7cc8ad652098ba409675e804d0ef1ad97e43ebbb48e3e"
+    },
+    {
+      "id": "skill:close-the-loop",
+      "kind": "skill",
+      "slug": "close-the-loop",
+      "name": "close-the-loop",
+      "category": "planning",
+      "description": "Confirm you have everything needed to finish a change before starting it — what to implement, how it will be tested, and which rules govern it.",
+      "path": "skills/close-the-loop/SKILL.md",
+      "sha256": "5765369cdecf4c72945ee6079b903956b7940cb147852debb1a7fd3f26ad9335"
+    },
+    {
+      "id": "skill:create-skill",
+      "kind": "skill",
+      "slug": "create-skill",
+      "name": "create-skill",
+      "category": "engineering",
+      "description": "Design, create, and validate portable Agent Skills with effective triggers, concise instructions, and reusable scripts, references, or assets.",
+      "path": "skills/create-skill/SKILL.md",
+      "sha256": "1f31ba132cd4ba43fde627fa78453263402fc14ae58d9e919bcfd2be45b8fbb8"
+    },
+    {
+      "id": "skill:decide-by-variant",
+      "kind": "skill",
+      "slug": "decide-by-variant",
+      "name": "decide-by-variant",
+      "category": "planning",
+      "description": "Build several genuinely different real artifacts in the real medium with fake data, and let the human pick by looking, instead of asking a taste decision in prose.",
+      "path": "skills/decide-by-variant/SKILL.md",
+      "sha256": "4d3acb9ffcdf47ed86690a871a1a7c75557e44157244514133f789006f6f73cc"
+    },
+    {
+      "id": "skill:derive-independently-then-compare",
+      "kind": "skill",
+      "slug": "derive-independently-then-compare",
+      "name": "derive-independently-then-compare",
+      "category": "verification",
+      "description": "Derive an answer from the source corpus a second time, without reading the first derivation, then compare — before trusting a conclusion drawn from a large body of transcripts, notes, or documents about what someone wants, prefers, or…",
+      "path": "skills/derive-independently-then-compare/SKILL.md",
+      "sha256": "33fcc45c32460a0615ee03a18b9777c143d56c9e9702bf0ffc381fb7eb83e3b4"
+    },
+    {
+      "id": "skill:determine-intent",
+      "kind": "skill",
+      "slug": "determine-intent",
+      "name": "determine-intent",
+      "category": "planning",
+      "description": "Work out what the user actually wants — from the literal words of the request and from what they have already told you — before starting the work, and state that reading so it can be corrected.",
+      "path": "skills/determine-intent/SKILL.md",
+      "sha256": "4c7b39d9b5803bdd5e20c10e09f162d213880347509239282bf05358706e66ba"
+    },
+    {
+      "id": "skill:determine-signals",
+      "kind": "skill",
+      "slug": "determine-signals",
+      "name": "determine-signals",
+      "category": "planning",
+      "description": "Find out what has already been said — in transcripts, issues and PRs, the ledger, the notebook, and vault facts — before asking a question or stating a fact as current, and prefer live system state over any stored record when they disagree.",
+      "path": "skills/determine-signals/SKILL.md",
+      "sha256": "70f8aab1c3c015e49d9047894576ad724e1aa765fd7f3c5ea230f581fe796a7e"
+    },
+    {
+      "id": "skill:devils-advocate",
+      "kind": "skill",
+      "slug": "devils-advocate",
+      "name": "devils-advocate",
+      "category": "verification",
+      "description": "Argue the strongest honest case against a plan or decision before it is committed, not after.",
+      "path": "skills/devils-advocate/SKILL.md",
+      "sha256": "c4f53ede0e639f19163971807597cf1896600255c0dcc6b0233ef64650a3f5ca"
+    },
+    {
+      "id": "skill:dispatch-brief",
+      "kind": "skill",
+      "slug": "dispatch-brief",
+      "name": "dispatch-brief",
+      "category": "orchestration",
+      "description": "Write the brief that hands a bounded piece of implementation or verification work to a lane or subagent — name the failure with evidence, require a two-directional mutation test, state which failure direction is worse, forbid weakening a…",
+      "path": "skills/dispatch-brief/SKILL.md",
+      "sha256": "c753e534045bf2138287cea014f0e2d288c282b62d7af312c9cc5aa176468362"
+    },
+    {
+      "id": "skill:dispatching-subagents",
+      "kind": "skill",
+      "slug": "dispatching-subagents",
+      "name": "dispatching-subagents",
+      "category": "orchestration",
+      "description": "Decide whether to delegate work to subagents, set each one's isolation boundary, and verify their output with external evidence.",
+      "path": "skills/dispatching-subagents/SKILL.md",
+      "sha256": "de2712199cd2205ea287fbebc907d6f02f58b78ddba8a636daeae3e7087e5503"
+    },
+    {
+      "id": "skill:distill",
+      "kind": "skill",
+      "slug": "distill",
+      "name": "distill",
+      "category": "knowledge",
+      "description": "Reduce a large body of source material to the smallest thing a reader can act on, at the cost of proportion — not a shorter version of everything, a decision about what matters.",
+      "path": "skills/distill/SKILL.md",
+      "sha256": "cca49e95b623292df45011cf35c4e5b0b887254496e4c3a415106d33ec2f3902"
+    },
+    {
+      "id": "skill:doc-standards",
+      "kind": "skill",
+      "slug": "doc-standards",
+      "name": "doc-standards",
+      "category": "knowledge",
+      "description": "Place, name, and check a repository's project documents (PRD, architecture, ADR, spec, reference, runbook, glossary, standard, postmortem) with one path per kind, one front-matter contract, one lifecycle, and a stdlib checker, plus the…",
+      "path": "skills/doc-standards/SKILL.md",
+      "sha256": "4d46b51a1340930e9fb78759f1a788343108f7600cedf46666652cd2fb73414d"
+    },
+    {
+      "id": "skill:durable-fact-before-label",
+      "kind": "skill",
+      "slug": "durable-fact-before-label",
+      "name": "durable-fact-before-label",
+      "category": "engineering",
+      "description": "When a single operation must write both a durable record and a lighter derived label, lock, or claim that points at it, write the durable fact first and update or release the label second — so a crash between the two steps leaves a stale…",
+      "path": "skills/durable-fact-before-label/SKILL.md",
+      "sha256": "6d42823c44de360f2f0933ce038e70e2c0f651426e0e3eeff9f8735a2cc240c1"
+    },
+    {
+      "id": "skill:failing-test-first",
+      "kind": "skill",
+      "slug": "failing-test-first",
+      "name": "failing-test-first",
+      "category": "engineering",
+      "description": "Reproduce a bug with a failing test before fixing it, and keep the test in the suite.",
+      "path": "skills/failing-test-first/SKILL.md",
+      "sha256": "29b37aa8dd76ccbed7dfa1b544aa87392c836527c1d5a9e0c75f40bb42e55482"
+    },
+    {
+      "id": "skill:github-cli",
+      "kind": "skill",
+      "slug": "github-cli",
+      "name": "github-cli",
+      "category": "integrations",
+      "description": "Manage GitHub via CLI including pull requests, issues, workflows, actions, releases, and repositories.",
+      "path": "skills/github-cli/SKILL.md",
+      "sha256": "970be2bef006d98e63813b40b1edd944178b2637e4f42de7f572d66932ddd446"
+    },
+    {
+      "id": "skill:keep-me-honest",
+      "kind": "skill",
+      "slug": "keep-me-honest",
+      "name": "keep-me-honest",
+      "category": "verification",
+      "description": "Push back when the user's stated belief, plan, or framing conflicts with what you actually observed, instead of agreeing to keep the exchange smooth.",
+      "path": "skills/keep-me-honest/SKILL.md",
+      "sha256": "aeee77aa650401cd311e32a9b49f9cfcde845f59698fe962d800510a774b0665"
+    },
+    {
+      "id": "skill:linear",
+      "kind": "skill",
+      "slug": "linear",
+      "name": "linear",
+      "category": "integrations",
+      "description": "Manage Linear issues, teams, and projects via the Linear CLI.",
+      "path": "skills/linear/SKILL.md",
+      "sha256": "767fd5ff3d724cdececb6e7f936a27af75f8cfd362d5cbc9978826697eba6018"
+    },
+    {
+      "id": "skill:loop-contract",
+      "kind": "skill",
+      "slug": "loop-contract",
+      "name": "loop-contract",
+      "category": "orchestration",
+      "description": "Design a loop before running one - name its trigger, verification, two stop conditions, terminal states, and the weakest mechanism that holds it.",
+      "path": "skills/loop-contract/SKILL.md",
+      "sha256": "8c16c7bc7516292c924dc4035660345f1ad4821adebe34e7cb54db16ce515d51"
+    },
+    {
+      "id": "skill:loop-memory",
+      "kind": "skill",
+      "slug": "loop-memory",
+      "name": "loop-memory",
+      "category": "orchestration",
+      "description": "Keep the run state a repeating or long-running loop needs between iterations — a progress file, decision log, known-failures list, run receipts, and a handoff note — on disk instead of in context.",
+      "path": "skills/loop-memory/SKILL.md",
+      "sha256": "3243c67a9d6bc9bcc300d12ab0c95c67dff1cdb5024fe66ad5da2e65177b2db8"
+    },
+    {
+      "id": "skill:mechanize",
+      "kind": "skill",
+      "slug": "mechanize",
+      "name": "mechanize",
+      "category": "engineering",
+      "description": "Decide whether a step currently done by AI inference should become a deterministic tool instead - check whether the output is a FUNCTION of the input (mechanize it) or requires judgement (keep AI on it), then run the counter-test before…",
+      "path": "skills/mechanize/SKILL.md",
+      "sha256": "0b9ab8f129504449679528f0f8aae4254a54b47c7e79c23284a8a84e1aee4f5a"
+    },
+    {
+      "id": "skill:memory-conventions",
+      "kind": "skill",
+      "slug": "memory-conventions",
+      "name": "memory-conventions",
+      "category": "knowledge",
+      "description": "Read and write durable agent memory in the personal Obsidian vault at $AGENT_MEMORY_VAULT.",
+      "path": "skills/memory-conventions/SKILL.md",
+      "sha256": "c5b407002eaff9459776748cebdbc8ced806747a4aa8dfa1dba427ab8b9126bc"
+    },
+    {
+      "id": "skill:mine-transcripts",
+      "kind": "skill",
+      "slug": "mine-transcripts",
+      "name": "mine-transcripts",
+      "category": "orchestration",
+      "description": "Mine your own agent transcripts for vocabulary you keep reaching for, to find candidates for the next skill — not to write one.",
+      "path": "skills/mine-transcripts/SKILL.md",
+      "sha256": "e13aeab0c2fb7bce849d4fdc5b45cd874f780bb8972119a92b1a044696b11321"
+    },
+    {
+      "id": "skill:notify",
+      "kind": "skill",
+      "slug": "notify",
+      "name": "notify",
+      "category": "orchestration",
+      "description": "Send a short, structured message to a human on a configured outbound channel (Telegram first, iMessage as a Mac-only fallback) from the terminal, so a stalled or escalated agent loop can reach someone who's away from the machine.",
+      "path": "skills/notify/SKILL.md",
+      "sha256": "3a33b2d8212c890da690d1a1a003ab486c700bd30abdb22630535a05d79ec90a"
+    },
+    {
+      "id": "skill:obsidian",
+      "kind": "skill",
+      "slug": "obsidian",
+      "name": "obsidian",
+      "category": "knowledge",
+      "description": "Read, write, search, and manage notes in Obsidian vaults using the official Obsidian CLI.",
+      "path": "skills/obsidian/SKILL.md",
+      "sha256": "c9ff52a4f4a122a92115135dff4661e5afe0dd7c1ac04ebe071bfc24205ad2b8"
+    },
+    {
+      "id": "skill:organize-repository",
+      "kind": "skill",
+      "slug": "organize-repository",
+      "name": "organize-repository",
+      "category": "knowledge",
+      "description": "Decide where code, tests, docs, scripts, config, generated files, and knowledge (notes, research, captured sources) belong, so placement and names stay predictable across projects instead of being re-decided each time.",
+      "path": "skills/organize-repository/SKILL.md",
+      "sha256": "8e3b58b6dfbfa650d3ae1bd674f592eaea50529fe13e0b13b709445bfe88b458"
+    },
+    {
+      "id": "skill:plan-parallel-execution",
+      "kind": "skill",
+      "slug": "plan-parallel-execution",
+      "name": "plan-parallel-execution",
+      "category": "planning",
+      "description": "Turn a task list into groups several agents can execute concurrently without colliding — derive file ownership mechanically, then supply the judgement a file-intersection cannot: shared resources that are not files, dependencies stated…",
+      "path": "skills/plan-parallel-execution/SKILL.md",
+      "sha256": "85dd0693c4e1bec8848d004860b399b72cbba64b38dbd946269a99a2e09b0c82"
+    },
+    {
+      "id": "skill:prd",
+      "kind": "skill",
+      "slug": "prd",
+      "name": "prd",
+      "category": "planning",
+      "description": "Author or review a Product Requirements Document — the problem being solved, who it's for, the goals and explicit non-goals, and the success criteria a stakeholder would use to judge whether the problem is actually solved.",
+      "path": "skills/prd/SKILL.md",
+      "sha256": "25d65a6f8b57e4e29ac167705ee90bf21f8384114e4323c0a77872c0192502b8"
+    },
+    {
+      "id": "skill:primer",
+      "kind": "skill",
+      "slug": "primer",
+      "name": "primer",
+      "category": "knowledge",
+      "description": "Orient in an unfamiliar codebase by inspecting repository instructions, structure, documentation, manifests, key files, Git state, and recent work.",
+      "path": "skills/primer/SKILL.md",
+      "sha256": "dc999406b2e728e632cd17a5ab401b5bce041009f3340f316cd5b9e39ade538a"
+    },
+    {
+      "id": "skill:progressive-disclosure",
+      "kind": "skill",
+      "slug": "progressive-disclosure",
+      "name": "progressive-disclosure",
+      "category": "knowledge",
+      "description": "Load a large corpus, document set, or codebase the way an index is meant to be used — read the index first, pull individual files or facts in on demand as the task actually needs them, and stop once there is enough to act, instead of…",
+      "path": "skills/progressive-disclosure/SKILL.md",
+      "sha256": "9618076c1fc7b1c3f8ef305121aa84d5937007de6b9db103f5cad21ff94170cf"
+    },
+    {
+      "id": "skill:prompt-corpus",
+      "kind": "skill",
+      "slug": "prompt-corpus",
+      "name": "prompt-corpus",
+      "category": "orchestration",
+      "description": "Turn a transcript history into a queryable record of decisions — raw prompts, one judgement per prompt, and views that answer \"what is still binding\", \"what did I say that nobody acted on\", and \"what did I ask that was never answered\".",
+      "path": "skills/prompt-corpus/SKILL.md",
+      "sha256": "d54ce0e9fa0f8d71cd616801451b232e875678ea56052b2d2998e1a295b85b4d"
+    },
+    {
+      "id": "skill:refuse-invented-identity",
+      "kind": "skill",
+      "slug": "refuse-invented-identity",
+      "name": "refuse-invented-identity",
+      "category": "engineering",
+      "description": "Refuse and report unrecoverable when a recovery, resume, restore, or failover path cannot positively confirm which prior identity, session, or state it is restoring — never start a fresh instance under the old label and let it pass as…",
+      "path": "skills/refuse-invented-identity/SKILL.md",
+      "sha256": "cf9f127f1516ed60d385afe1cb4ea1b8732b4282ed3b8443fc9e7fa60f244b5b"
+    },
+    {
+      "id": "skill:research-the-limit",
+      "kind": "skill",
+      "slug": "research-the-limit",
+      "name": "research-the-limit",
+      "category": "verification",
+      "description": "Before asserting that a tool, library, or system cannot do something, check a primary source — its own docs, --help, source, or what is actually installed — rather than asserting from memory.",
+      "path": "skills/research-the-limit/SKILL.md",
+      "sha256": "1e9a0bcc4d2def36225585402dee472e0727ade8389ef6bff43ed70042580289"
+    },
+    {
+      "id": "skill:safe-deletion",
+      "kind": "skill",
+      "slug": "safe-deletion",
+      "name": "safe-deletion",
+      "category": "engineering",
+      "description": "Gate destructive file, directory, and live-work operations by verifying the target's actual contents or state match its described purpose before removing or killing it.",
+      "path": "skills/safe-deletion/SKILL.md",
+      "sha256": "202d635edca65c073a6dc88f1987b5aabd5e22eeb7e7ca1a118fa7730a62b201"
+    },
+    {
+      "id": "skill:sanity-check",
+      "kind": "skill",
+      "slug": "sanity-check",
+      "name": "sanity-check",
+      "category": "verification",
+      "description": "Check reasoning with a second mind — dispatch a reviewer whose prompt is built for the specific question, with a lens it can fail on and evidence required for every finding.",
+      "path": "skills/sanity-check/SKILL.md",
+      "sha256": "a08d6f84286be72ef8ae783c8d033df2a3ea1667ba44b51aa1946445bdb3a33c"
+    },
+    {
+      "id": "skill:spec",
+      "kind": "skill",
+      "slug": "spec",
+      "name": "spec",
+      "category": "planning",
+      "description": "Author or review a technical specification — architecture, interfaces, data flow, and the implementation approach engineers will build against, plus the trade-offs behind the choices made.",
+      "path": "skills/spec/SKILL.md",
+      "sha256": "d8c0bbffa93097452f61adb8a3d8ab0b4c3714760ab5091924367605b40ffa35"
+    },
+    {
+      "id": "skill:spec-driven-development",
+      "kind": "skill",
+      "slug": "spec-driven-development",
+      "name": "spec-driven-development",
+      "category": "planning",
+      "description": "Write a falsifiable acceptance criterion and its mutation check before writing any code, and require the behaviour to be demonstrated — not merely the code to exist — before closing the work.",
+      "path": "skills/spec-driven-development/SKILL.md",
+      "sha256": "3de2741a85c9338d7795301678c95d2ad587b22274935f5a54f45ebefd8fd47b"
+    },
+    {
+      "id": "skill:supervised-lane-loop",
+      "kind": "skill",
+      "slug": "supervised-lane-loop",
+      "name": "supervised-lane-loop",
+      "category": "orchestration",
+      "description": "Run a long-lived supervisor loop over one or more worker agent lanes — recurring health gate, a named defect family as the work seam, and verification standards that let work merge without the human reading diffs.",
+      "path": "skills/supervised-lane-loop/SKILL.md",
+      "sha256": "1c2d71ffb4dbabe12a054fa201264d721b741b2913e9f35d1ebc2176cf40516a"
+    },
+    {
+      "id": "skill:tdd",
+      "kind": "skill",
+      "slug": "tdd",
+      "name": "tdd",
+      "category": "engineering",
+      "description": "Write a failing test for new behavior before implementing it, then implement only enough to pass, then refactor — red, green, refactor for code that has never worked yet.",
+      "path": "skills/tdd/SKILL.md",
+      "sha256": "a62eb4ef632229820c842ecbaed0603ca7b52ac3663717085914f439e3b39315"
+    },
+    {
+      "id": "skill:test-in-the-consumer-context",
+      "kind": "skill",
+      "slug": "test-in-the-consumer-context",
+      "name": "test-in-the-consumer-context",
+      "category": "verification",
+      "description": "Run a check where the thing that depends on it runs — same user, shell, environment, working directory, and privileges — before believing its verdict, and place a check only where it can actually observe its subject.",
+      "path": "skills/test-in-the-consumer-context/SKILL.md",
+      "sha256": "248e8519ecfe519fa6695a4905ae17f46449ba765a4ed27abcd8deab14c40799"
+    },
+    {
+      "id": "skill:tmux",
+      "kind": "skill",
+      "slug": "tmux",
+      "name": "tmux",
+      "category": "integrations",
+      "description": "Use tmux safely from an agent with explicit pane targeting, state inspection, verified input delivery, response polling, recovery, and multi-agent supervision.",
+      "path": "skills/tmux/SKILL.md",
+      "sha256": "8bdcc7893130df2813bef638077a9aea04be5542876407e65f1a1c6e93f86847"
+    },
+    {
+      "id": "skill:verify-the-instrument",
+      "kind": "skill",
+      "slug": "verify-the-instrument",
+      "name": "verify-the-instrument",
+      "category": "verification",
+      "description": "Check the measuring device before trusting what it reports — prove a check can actually fail before believing it passed, and prove a fix is load-bearing before believing it worked.",
+      "path": "skills/verify-the-instrument/SKILL.md",
+      "sha256": "ea771bbf0d04f6050637448b08760bec3fe16038b3b5c999f8cefc7902b4d494"
+    },
+    {
+      "id": "skill:wire-it-when-you-write-it",
+      "kind": "skill",
+      "slug": "wire-it-when-you-write-it",
+      "name": "wire-it-when-you-write-it",
+      "category": "engineering",
+      "description": "Ship a mechanism and its caller in the same change, and add the check that fails when a caller disappears — never leave a tested module, script, or gate that nothing invokes.",
+      "path": "skills/wire-it-when-you-write-it/SKILL.md",
+      "sha256": "4a0f2f0ce093f6e222628e77ffe564ea1f031b8e4415aa6ad3353bb1fefd5b33"
+    }
+  ],
+  "plugins": [
+    {
+      "id": "plugin:chrome-devtools",
+      "kind": "plugin",
+      "name": "Chrome DevTools MCP",
+      "category": "integrations",
+      "source_repo": "ChromeDevTools/chrome-devtools-mcp",
+      "pinned_ref": "",
+      "sha256": "",
+      "license": "Apache-2.0",
+      "description": "Drive a headless Chrome from an agent box: pages, console, network and screenshots. Not pinned here: pin a release by digest in the box image before an agent is given it."
+    },
+    {
+      "id": "mcp_bundle:hub-mcp",
+      "kind": "mcp_bundle",
+      "name": "hub-mcp",
+      "category": "integrations",
+      "source_repo": "jonhill90/central-hub-app",
+      "pinned_ref": "",
+      "sha256": "",
+      "license": "MIT",
+      "description": "The Central Hub's own MCP server (services/mcp): read tools over the hub, the fact graph and the task board, and opt-in loop and task changes. Pinned by the app's own release."
+    },
+    {
+      "id": "plugin:agent-box-k8s",
+      "kind": "plugin",
+      "name": "Agent box (Kubernetes Job)",
+      "category": "orchestration",
+      "source_repo": "jonhill90/central-hub-app",
+      "pinned_ref": "",
+      "sha256": "",
+      "license": "MIT",
+      "description": "loop-engine's box_runner: a hardened Kubernetes Job and default-deny NetworkPolicy per agent, for a person to apply. Nothing is applied from the hub."
+    }
+  ]
+}

@@ -14,6 +14,11 @@ const OPS: [string, string][] = [
   ['GET', '/api/v1/workbench/usage'],
   ['POST', '/api/v1/workbench/chat'], // spec 0038
   ['GET', '/api/v1/workbench/ontology'], ['GET', '/api/v1/workbench/facts'], ['POST', '/api/v1/workbench/facts'], // spec 0041
+  // Spec 0042.
+  ['GET', '/api/v1/workbench/connectors'], ['POST', '/api/v1/workbench/connectors'], ['PATCH', '/api/v1/workbench/connectors/proxmox'],
+  ['DELETE', '/api/v1/workbench/connectors/proxmox'], ['POST', '/api/v1/workbench/connectors/proxmox/test'],
+  ['GET', '/api/v1/workbench/plugins'], ['POST', '/api/v1/workbench/plugins'], ['PATCH', '/api/v1/workbench/plugins/skill%3Atdd'],
+  ['DELETE', '/api/v1/workbench/plugins/skill%3Atdd'], ['GET', '/api/v1/workbench/marketplace'], ['GET', '/api/v1/workbench/agents/builder/box-spec'],
 ]
 const RAW_KEY = 'sk-ant-api03-' + 'Zq9'.repeat(20)
 
@@ -36,7 +41,7 @@ describe('/api/v1/workbench/* (spec 0035)', () => {
     }
   })
   it('a method a path does not take is 405, and a path it does not have is 404', async () => {
-    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat']]) {
+    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/connectors/proxmox'], ['GET', '/api/v1/workbench/connectors/proxmox/test'], ['POST', '/api/v1/workbench/marketplace'], ['POST', '/api/v1/workbench/agents/builder/box-spec'], ['GET', '/api/v1/workbench/plugins/skill%3Atdd']]) {
       expect((await fetch(BASE + path, { method })).status, `${method} ${path}`).toBe(405)
     }
     expect((await fetch(BASE + '/api/v1/workbench/secrets/x/y')).status).toBe(404)

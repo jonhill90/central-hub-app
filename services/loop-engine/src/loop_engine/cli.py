@@ -38,6 +38,11 @@ reviewed change once the run is DELIVERED. `serve --graphs-dir DIR` also takes `
 
 Spec 0035: `serve` also answers `/workbench/*` (agents, providers, models, today's usage) from the same database as its
 checkpoints: the --db file, or schema loop's workbench tables, which `migrate` adds.
+
+Spec 0038: and `POST /workbench/chat`, one live chat turn with a workbench agent behind the policy gate, its usage
+written to the same database's ledger (the --db file's usage_ledger, or loop.usage_ledger). A provider's key is read
+at the call from the environment variable or the file under LOOP_ENGINE_PROVIDER_SECRETS_DIR its secret_ref names
+(secret_resolver.py); none is ever stored.
 """
 
 from __future__ import annotations
@@ -239,6 +244,22 @@ def _workbench_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: PgWorkbenchStore(dsn, env_name=args.pg_dsn_env)
 
 
+def _chat(args: argparse.Namespace) -> Any:
+    """serve's chat (spec 0038): one policy gate over the usage ledger on the same database as the workbench, opened
+    per read or write."""
+    from .workbench_chat import WorkbenchChat
+
+    if not args.pg_dsn_env:
+        from .policy_gate import SqliteUsageLedger
+
+        path = args.db
+        return WorkbenchChat(lambda: SqliteUsageLedger(path))
+    dsn = _pg_dsn(args.pg_dsn_env)
+    from .pg_checkpoint import PgUsageLedger
+
+    return WorkbenchChat(lambda: PgUsageLedger(dsn, env_name=args.pg_dsn_env))
+
+
 def _store(args: argparse.Namespace) -> CheckpointStore:
     """The SQLite file of --db, or PostgreSQL through the DSN in the variable --pg-dsn-env names (spec 0020)."""
     return _store_factory(args)()
@@ -324,7 +345,8 @@ def _serve(args: argparse.Namespace) -> int:
             except ValueError as exc:
                 raise _Usage(str(exc)) from None
         server = make_server(
-            factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=_workbench_factory(args)
+            factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=_workbench_factory(args),
+            chat=_chat(args),
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)

@@ -813,6 +813,26 @@ paths:
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/chat:
+    post:
+      operationId: chatWithWorkbenchAgent
+      summary: One live chat turn with a workbench agent, behind loop-engine's policy gate and written to its usage ledger (loop-engine POST /workbench/chat). Opt-in, admins only (spec 0038)
+      description: >
+        The gate is asked before anything else is read or called; the provider's key is read by loop-engine from the
+        provider's secret_ref at the call and never sent here. A refusal names loop-engine's code and, for a key,
+        the provider and secret_ref to fix. The app waits up to 120 seconds; loop-engine gives the provider 90.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatInput'}}}}
+      responses:
+        '200': {description: The reply and its receipt; cost_usd null when unpriced, never 0 for unknown, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatResult'}}}}
+        '400': {description: 'A body that is not allowed (bad_request, no call), or loop-engine refused it (code bad_request or no_model_configured)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '401': {description: No valid session (sign_in_required); no call, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '403': {description: 'Not from this site or not an admin (no call), or the policy gate refused it (policy_denied: model_not_allowed, rpm_denied, tokens_denied, policy_invalid)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '404': {description: No such agent (not_found), content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '422': {description: 'The model or its provider is missing or switched off (model_not_available: model_not_available, provider_disabled)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '429': {description: 'A ceiling is reached (budget_exceeded: rpm_exceeded, daily_tokens_exceeded, daily_cost_exceeded), with the gate''s reading of the ledger', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '502': {description: 'The provider failed (provider_error, redacted), or loop-engine could not be reached or answered badly', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '503': {description: 'Off (loop_control_not_configured, no call), the ledger unreadable (budget_unavailable), or the key not available (secret_unavailable: secret_not_mounted, secret_ref_missing, secret_ref_disallowed, secret_invalid)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '504': {description: loop-engine did not answer in 120 seconds (loop_api_timeout), content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
 components:
   schemas:
     Status:
@@ -1478,7 +1498,7 @@ components:
       type: string
       minLength: 1
       maxLength: 512
-      description: "https to a named host; http (or https) to loopback or a *.svc.cluster.local Service for an ollama provider only. No user, password, query, fragment or address literal"
+      description: "https to a named host; http (or https) to loopback or a *.svc.cluster.local Service for an ollama or (spec 0038) openai_compatible provider only. No user, password, query, fragment or address literal"
       pattern: '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[\x21-\x22\x24-\x3e\x41-\x5b\x5d-\x7e]*)?$'
     WorkbenchProviderInput:
       type: object
@@ -1522,6 +1542,16 @@ components:
         has_secret_ref: {type: boolean}
         created_at: {$ref: '#/components/schemas/WorkbenchTime'}
         updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        secret_status: {$ref: '#/components/schemas/WorkbenchSecretStatus'}
+    WorkbenchSecretStatus:
+      enum: [ready, not_required, not_mounted, missing_ref, disallowed]
+      description: "Spec 0038: whether loop-engine can find the provider's key now (ready), needs none (not_required: ollama, or openai_compatible on loopback or a cluster Service), or why not; never the key"
+    WorkbenchPrice:
+      description: "Spec 0038: US dollars a million tokens, at most 6 decimal places; null is unpriced, never 0 for unknown"
+      oneOf:
+        - {type: 'null'}
+        - {type: number, minimum: 0, maximum: 9999.999999}
+        - {type: string, pattern: '^\d{1,4}(\.\d{1,6})?$'}
     WorkbenchModelInput:
       type: object
       additionalProperties: false
@@ -1533,6 +1563,8 @@ components:
         context_window: {type: [integer, 'null'], minimum: 1, maximum: 100000000}
         capabilities: {type: array, maxItems: 32, items: {type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$'}}
         enabled: {type: boolean, default: true}
+        input_cost_per_mtok: {$ref: '#/components/schemas/WorkbenchPrice'}
+        output_cost_per_mtok: {$ref: '#/components/schemas/WorkbenchPrice'}
     WorkbenchModelChange:
       type: object
       additionalProperties: false
@@ -1551,6 +1583,8 @@ components:
         capabilities: {type: array, maxItems: 32, items: {type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$'}}
         enabled: {type: boolean}
         updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        input_cost_per_mtok: {type: [string, 'null'], pattern: '^\d{1,4}\.\d{6}$', description: "Spec 0038: US dollars a million tokens; null when unpriced"}
+        output_cost_per_mtok: {type: [string, 'null'], pattern: '^\d{1,4}\.\d{6}$', description: "Spec 0038: US dollars a million tokens; null when unpriced"}
     WorkbenchUsageCounts:
       type: object
       required: [calls, tokens_in, tokens_out, tokens_total, priced_calls, unpriced_calls, cost_usd]
@@ -1693,7 +1727,76 @@ components:
         status: {const: 200}
         result: {$ref: '#/components/schemas/WorkbenchUsage'}
     WorkbenchReason:
-      enum: [loop_control_not_configured, forbidden_cross_origin, sign_in_required, forbidden_admin_required, bad_request, loop_control_misconfigured, loop_api_unreachable, loop_api_timeout, loop_api_redirect_refused, loop_api_bad_response, loop_api_unauthorized, loop_api_forbidden, not_found, conflict, loop_api_unavailable, loop_api_error]
+      enum: [loop_control_not_configured, forbidden_cross_origin, sign_in_required, forbidden_admin_required, bad_request, loop_control_misconfigured, loop_api_unreachable, loop_api_timeout, loop_api_redirect_refused, loop_api_bad_response, loop_api_unauthorized, loop_api_forbidden, not_found, conflict, loop_api_unavailable, loop_api_error, policy_denied, budget_exceeded, budget_unavailable, model_not_available, secret_unavailable, provider_error]
+    WorkbenchChatMessage:
+      type: object
+      additionalProperties: false
+      required: [role, content]
+      properties:
+        role: {enum: [user, assistant]}
+        content: {type: string, minLength: 1, maxLength: 32000, pattern: '^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]*[^\s\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f][^\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]*$', description: "tabs and line breaks allowed, no other control character"}
+    WorkbenchChatInput:
+      type: object
+      additionalProperties: false
+      required: [agent_id, messages]
+      description: "Spec 0038. At most 200,000 characters of content in all; the last message is the user's"
+      properties:
+        agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        messages: {type: array, minItems: 1, maxItems: 40, items: {$ref: '#/components/schemas/WorkbenchChatMessage'}}
+        model_id: {oneOf: [{$ref: '#/components/schemas/WorkbenchModelId'}, {type: 'null'}], description: "the agent's primary when absent; any other than its primary or fallback is refused by the gate (403)"}
+    WorkbenchChatResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [agent_id, agent_name, provider_id, provider_name, provider_kind, model_id, reply, reply_truncated, finish_reason, tokens_in, tokens_out, cost_usd, latency_ms, usage_recorded, truncated]
+          properties:
+            agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+            agent_name: {type: string, maxLength: 128}
+            provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+            provider_name: {type: string, maxLength: 128}
+            provider_kind: {$ref: '#/components/schemas/WorkbenchProviderKind'}
+            model_id: {$ref: '#/components/schemas/WorkbenchModelId'}
+            reply: {type: string, maxLength: 32000}
+            reply_truncated: {type: boolean, description: the reply was cut at 32,000 characters}
+            finish_reason: {type: [string, 'null'], pattern: '^[A-Za-z0-9_.-]{1,64}$'}
+            tokens_in: {type: [integer, 'null'], minimum: 0, description: null when the provider reported none}
+            tokens_out: {type: [integer, 'null'], minimum: 0}
+            cost_usd: {type: [string, 'null'], pattern: '^\d{1,15}\.\d{6}$', description: "priced only when the model has both prices and the provider reported both counts; null otherwise, never 0 for unknown"}
+            latency_ms: {type: integer, minimum: 0}
+            usage_recorded: {type: boolean, description: "false when the ledger lost the row (counted in loop-engine's usage_write_gaps)"}
+            truncated: {type: boolean, description: "the agent's system prompt was cut at 16 KiB"}
+    WorkbenchChatError:
+      type: object
+      additionalProperties: false
+      required: [error, reason]
+      description: A refused turn. error is the app's fixed sentence for the reason; code, detail and what to fix are loop-engine's, each checked, and never hold a key
+      properties:
+        error: {type: string, minLength: 1, maxLength: 300}
+        reason: {$ref: '#/components/schemas/WorkbenchReason'}
+        status: {type: integer, minimum: 100, maximum: 599, description: "loop-engine's own status, when it answered"}
+        code: {enum: [bad_request, no_model_configured, agent_not_found, model_not_allowed, rpm_denied, tokens_denied, policy_invalid, rpm_exceeded, daily_tokens_exceeded, daily_cost_exceeded, budget_probe_error, model_not_available, provider_disabled, secret_not_mounted, secret_ref_missing, secret_ref_disallowed, secret_invalid, provider_error]}
+        detail: {type: string, minLength: 1, maxLength: 300}
+        provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        provider_name: {type: string, minLength: 1, maxLength: 128}
+        secret_ref: {$ref: '#/components/schemas/WorkbenchSecretRef'}
+        model_id: {$ref: '#/components/schemas/WorkbenchModelId'}
+        policy:
+          type: object
+          additionalProperties: false
+          description: "the gate's reading of the ledger when it refused: counts and limits only"
+          properties:
+            requests_last_60s: {type: integer, minimum: 0}
+            rpm_limit: {type: integer, minimum: 0}
+            daily_tokens: {type: integer, minimum: 0}
+            daily_tokens_limit: {type: integer, minimum: 0}
+            daily_cost_usd: {type: [string, 'null'], pattern: '^\d{1,15}(\.\d{1,6})?$'}
+            daily_cost_usd_limit: {type: [string, 'null'], pattern: '^\d{1,15}(\.\d{1,6})?$'}
     WorkbenchError:
       type: object
       additionalProperties: false

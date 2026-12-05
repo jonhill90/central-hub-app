@@ -12,10 +12,12 @@ const WORKBENCH: Record<string, string[]> = {
   '/api/v1/workbench/models': ['get', 'post'],
   '/api/v1/workbench/models/{modelId}': ['patch', 'delete'],
   '/api/v1/workbench/usage': ['get'],
+  // Spec 0038.
+  '/api/v1/workbench/chat': ['post'],
 }
 
 describe('openapi/hub-api.yaml', () => {
-  it('is OpenAPI 3.1 and defines the read-only operations, the four loop control POSTs of spec 0025, the graph list of spec 0026, one graph of spec 0029 and the workbench of spec 0035', () => {
+  it('is OpenAPI 3.1 and defines the read-only operations, the four loop control POSTs of spec 0025, the graph list of spec 0026, one graph of spec 0029, the workbench of spec 0035 and its chat of spec 0038', () => {
     expect(spec.openapi).toMatch(/^3\.1\./)
     expect(Object.keys(spec.paths).sort()).toEqual(['/api/v1/agents', '/api/v1/catalog', '/api/v1/facts', '/api/v1/facts/stats', '/api/v1/notebook', '/api/v1/notebook/folder', '/api/v1/notebook/note', '/api/v1/notebook/search', '/api/v1/runs', '/api/v1/runs/graphs', '/api/v1/runs/graphs/{name}', ...CONTROL, '/api/v1/runs/{runId}', '/api/v1/systems/proxmox', '/api/v1/work', ...Object.keys(WORKBENCH)].sort())
     for (const [p, ops] of Object.entries(spec.paths)) {

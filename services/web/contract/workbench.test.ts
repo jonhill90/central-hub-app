@@ -12,6 +12,7 @@ const OPS: [string, string][] = [
   ['GET', '/api/v1/workbench/models'], ['POST', '/api/v1/workbench/models'],
   ['PATCH', '/api/v1/workbench/models/anthropic%2Fclaude-opus-5-5'], ['DELETE', '/api/v1/workbench/models/m1'],
   ['GET', '/api/v1/workbench/usage'],
+  ['POST', '/api/v1/workbench/chat'], // spec 0038
 ]
 const RAW_KEY = 'sk-ant-api03-' + 'Zq9'.repeat(20)
 
@@ -34,7 +35,7 @@ describe('/api/v1/workbench/* (spec 0035)', () => {
     }
   })
   it('a method a path does not take is 405, and a path it does not have is 404', async () => {
-    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models']]) {
+    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat']]) {
       expect((await fetch(BASE + path, { method })).status, `${method} ${path}`).toBe(405)
     }
     expect((await fetch(BASE + '/api/v1/workbench/secrets/x/y')).status).toBe(404)
@@ -88,5 +89,54 @@ describe('/api/v1/workbench/* (spec 0035)', () => {
     expect(validator('WorkbenchAgentResult')({ ok: true, status: 201, result: { agent: { ...agent, secret: 'x' } } }).ok).toBe(false)
     expect(validator('WorkbenchDeletedResult')({ ok: true, status: 200, result: { deleted: true, model_id: 'anthropic/claude-opus-5-5' } }).errors).toEqual([])
     expect(validator('WorkbenchDeletedResult')({ ok: true, status: 200, result: { deleted: true } }).ok).toBe(false)
+  })
+})
+
+describe('/api/v1/workbench/chat (spec 0038)', () => {
+  const at = '2026-12-05T12:00:00.000000+00:00'
+  it('takes 1 to 40 messages ending with the user\'s, an agent id and an optional model, and nothing else', () => {
+    const input = validator('WorkbenchChatInput')
+    const good = { agent_id: 'builder-core', messages: [{ role: 'user', content: 'Summarize your role' }] }
+    expect(input(good).errors).toEqual([])
+    expect(input({ ...good, model_id: 'gpt-6-mini', messages: [...good.messages, { role: 'assistant', content: 'ok\n\tdone' }, { role: 'user', content: 'next' }] }).errors).toEqual([])
+    for (const bad of [{ ...good, api_key: RAW_KEY }, { ...good, agent_id: 'Bad Id' }, { ...good, messages: [] }, { ...good, messages: Array(41).fill(good.messages[0]) },
+      { ...good, messages: [{ role: 'system', content: 'x' }] }, { ...good, messages: [{ role: 'user', content: '' }] }, { ...good, messages: [{ role: 'user', content: 'x'.repeat(32_001) }] },
+      { ...good, messages: [{ role: 'user', content: 'a\u0000b' }] }, { ...good, messages: [{ role: 'user', content: 'hi', name: 'x' }] }, { ...good, model_id: 'has space' }]) {
+      expect(input(bad).ok, JSON.stringify(bad).slice(0, 60)).toBe(false)
+    }
+  })
+  it('answers the reply with its receipt; a cost is null, never 0, when unpriced; no key, URL or address field exists', () => {
+    const result = validator('WorkbenchChatResult')
+    const turn = { agent_id: 'builder-core', agent_name: 'Builder Core', provider_id: 'local-gateway', provider_name: 'Local gateway', provider_kind: 'openai_compatible', model_id: 'stub-model', reply: 'hello', reply_truncated: false, finish_reason: 'stop', tokens_in: 120, tokens_out: 30, cost_usd: null, latency_ms: 12, usage_recorded: true, truncated: false }
+    expect(result({ ok: true, status: 200, result: turn }).errors).toEqual([])
+    expect(result({ ok: true, status: 200, result: { ...turn, cost_usd: '0.000600', tokens_in: null, tokens_out: null, finish_reason: null } }).errors).toEqual([])
+    for (const bad of [{ ...turn, cost_usd: 0 }, { ...turn, api_key: RAW_KEY }, { ...turn, base_url: 'http://127.0.0.1:1' }, { ...turn, reply: 'x'.repeat(32_001) }, { ...turn, provider_kind: 'azure' }, { ...turn, usage_recorded: undefined }]) {
+      expect(result({ ok: true, status: 200, result: bad }).ok, JSON.stringify(bad).slice(0, 60)).toBe(false)
+    }
+  })
+  it('a refusal names its code, the provider and secret_ref to fix, and the gate\'s counts, never a key or address', () => {
+    const err = validator('WorkbenchChatError')
+    expect(err({ error: 'the provider\'s key is not available to loop-engine', reason: 'secret_unavailable', status: 503, code: 'secret_not_mounted', detail: 'provider secrets directory is not mounted', provider_id: 'anthropic', provider_name: 'Anthropic', secret_ref: 'openbao:c1/providers/anthropic', model_id: 'claude-opus-5-5' }).errors).toEqual([])
+    expect(err({ error: 'the agent is over a ceiling of its policy', reason: 'budget_exceeded', status: 429, code: 'rpm_exceeded', detail: 'the agent is at its requests-a-minute ceiling; try again in a minute', policy: { requests_last_60s: 30, rpm_limit: 30, daily_tokens: 1200, daily_tokens_limit: 1000000, daily_cost_usd: '0.000600', daily_cost_usd_limit: null } }).errors).toEqual([])
+    expect(err({ error: 'loop-engine could not be reached', reason: 'loop_api_unreachable' }).errors).toEqual([])
+    for (const bad of [{ error: 'x', reason: 'secret_unavailable', secret_ref: RAW_KEY }, { error: 'x', reason: 'provider_error', key: RAW_KEY }, { error: 'x', reason: 'provider_error', code: 'made_up' },
+      { error: 'x', reason: 'budget_exceeded', policy: { pinned_ip: '203.0.113.7' } }, { error: 'x', reason: 'nope' }]) {
+      expect(err(bad).ok, JSON.stringify(bad).slice(0, 60)).toBe(false)
+    }
+  })
+  it('a provider may say whether its key is mounted, and a model its price; neither is ever the key or a 0 for unknown', () => {
+    const at2 = at
+    const provider = { provider_id: 'anthropic', display_name: 'Anthropic', kind: 'anthropic', base_url: 'https://api.anthropic.com', secret_ref: 'openbao:c1/providers/anthropic', key_hint: null, enabled: true, status: 'unknown', latency_ms: null, last_checked_at: null, has_secret_ref: true, created_at: at2, updated_at: at2 }
+    const providers = validator('WorkbenchProvidersResult')
+    for (const s of ['ready', 'not_required', 'not_mounted', 'missing_ref', 'disallowed']) expect(providers({ ok: true, status: 200, result: { providers: [{ ...provider, secret_status: s }], count: 1 } }).errors).toEqual([])
+    expect(providers({ ok: true, status: 200, result: { providers: [{ ...provider, secret_status: RAW_KEY }], count: 1 } }).ok).toBe(false)
+    expect(validator('WorkbenchProviderInput')({ provider_id: 'gw', display_name: 'Gateway', kind: 'openai_compatible', base_url: 'http://127.0.0.1:8000/v1' }).errors).toEqual([])
+    const model = { model_id: 'gpt-6-mini', provider_id: 'openai', display_name: 'GPT', context_window: null, capabilities: [], enabled: true, updated_at: at2 }
+    const models = validator('WorkbenchModelsResult')
+    expect(models({ ok: true, status: 200, result: { models: [{ ...model, input_cost_per_mtok: '2.500000', output_cost_per_mtok: null }], count: 1 } }).errors).toEqual([])
+    expect(models({ ok: true, status: 200, result: { models: [{ ...model, input_cost_per_mtok: 0 }], count: 1 } }).ok).toBe(false)
+    const input = validator('WorkbenchModelInput')
+    expect(input({ model_id: 'm', provider_id: 'p', display_name: 'M', input_cost_per_mtok: '2.5', output_cost_per_mtok: 10 }).errors).toEqual([])
+    expect(input({ model_id: 'm', provider_id: 'p', display_name: 'M', input_cost_per_mtok: '-1' }).ok).toBe(false)
   })
 })

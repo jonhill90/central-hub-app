@@ -7,8 +7,8 @@ import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Activity, Cpu, KeyRound, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
-  CONNECTORS, CONNECT_TABS, HUB_MCP_TOOL_COUNT, KIND_LABELS, PROVIDER_KIND_CHOICES, SKILLS, SKILL_CATEGORIES, STATUS_LABELS, TOOLS,
-  costText, ctx, filterModels, filterSkills, looksLikeKey, money, monogram, num, unsavedSlots,
+  CONNECTORS, CONNECT_TABS, COST_RE, HUB_MCP_TOOL_COUNT, KIND_LABELS, PROVIDER_KIND_CHOICES, SECRET_STATUS_LABELS, SKILLS, SKILL_CATEGORIES, STATUS_LABELS, TOOLS,
+  costText, ctx, filterModels, filterSkills, looksLikeKey, money, monogram, num, priceText, unsavedSlots,
   type ConnectTab, type ProviderKind, type ProviderSlot, type WbAgent, type WbModel, type WbProvider, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { modelPath, providerPath, send, sentence } from './workbench-api'
@@ -94,7 +94,8 @@ export function ConnectClient({ view, initialTab, initialModal }: { view: Workbe
               <div><dt>Models</dt><dd>{models.filter((m) => m.provider_id === p.provider_id).length}</dd></div>
               <div><dt>Enabled</dt><dd>{p.enabled ? 'yes' : 'no'}</dd></div>
             </dl>
-            <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" /><code>{p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}</p>
+            <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" /><code>{p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}
+              {p.secret_status && <span className={`wb-tag wb-secret ${p.secret_status === 'ready' || p.secret_status === 'not_required' ? 'ok' : 'warn'}`} title="Whether loop-engine can find this provider's key now (spec 0038)">{SECRET_STATUS_LABELS[p.secret_status]}</span>}</p>
             <div className="wb-pv-foot">
               <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? 'Probe the provider\'s model list once, with no key' : READ_ONLY} onClick={() => test(p.provider_id)}><RefreshCw size={14} aria-hidden="true" />{busy === `test:${p.provider_id}` ? 'Testing…' : 'Test'}</button>
               <button type="button" className="btn sm" disabled={!canWrite} title={canWrite ? undefined : READ_ONLY} onClick={() => setForm(formFor(p, 'edit'))}>Configure</button>
@@ -223,7 +224,7 @@ function ModelsTab({ live, note, providers, models, setModels, canWrite }: {
   const [adding, setAdding] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [nm, setNm] = useState({ model_id: '', provider_id: providers[0]?.provider_id ?? '', display_name: '', context_window: '', capabilities: '' })
+  const [nm, setNm] = useState({ model_id: '', provider_id: providers[0]?.provider_id ?? '', display_name: '', context_window: '', capabilities: '', input_cost: '', output_cost: '' })
   if (!live) return <p className="wb-empty-s">Not connected: the models are read from loop-engine once loop control is on.</p>
   if (note) return <p className="needs">The models cannot be read: {note}.</p>
   const shown = filterModels(models, q, pv, on)
@@ -247,15 +248,18 @@ function ModelsTab({ live, note, providers, models, setModels, canWrite }: {
     const cw = nm.context_window.trim()
     if (cw && !/^\d{1,9}$/.test(cw)) { setErr('Context window is a whole number of tokens, or empty'); return }
     const caps = nm.capabilities.split(/[\s,]+/).map((c) => c.trim().toLowerCase()).filter(Boolean)
+    const prices = [nm.input_cost.trim(), nm.output_cost.trim()]
+    if (prices.some((v) => v && !COST_RE.test(v))) { setErr('A price is US dollars a million tokens, up to 9999.999999, or empty (unpriced)'); return }
     setBusy('add'); setErr(null)
     const r = await send<{ model: WbModel }>('POST', '/api/v1/workbench/models', {
       model_id: nm.model_id.trim(), provider_id: providerId, display_name: nm.display_name.trim() || nm.model_id.trim(),
       ...(cw ? { context_window: Number(cw) } : {}), capabilities: caps,
+      input_cost_per_mtok: prices[0] || null, output_cost_per_mtok: prices[1] || null,
     })
     setBusy(null)
     if (!r.ok) { setErr(sentence(r.status === 409 ? `a model ${nm.model_id} already exists` : r.error)); return }
     setModels((ms) => [...ms, r.result.model].sort((a, b) => a.provider_id.localeCompare(b.provider_id) || a.model_id.localeCompare(b.model_id)))
-    setNm({ ...nm, model_id: '', display_name: '', context_window: '', capabilities: '' }); setAdding(false)
+    setNm({ ...nm, model_id: '', display_name: '', context_window: '', capabilities: '', input_cost: '', output_cost: '' }); setAdding(false)
   }
   const name = (id: string) => providers.find((p) => p.provider_id === id)?.display_name ?? id
 
@@ -277,19 +281,22 @@ function ModelsTab({ live, note, providers, models, setModels, canWrite }: {
           <label className="wb-fld"><span>Display Name</span><input value={nm.display_name} maxLength={128} onChange={(e) => setNm({ ...nm, display_name: e.target.value })} placeholder="Claude Sonnet 5.5" /></label>
           <label className="wb-fld"><span>Context Window</span><input inputMode="numeric" value={nm.context_window} onChange={(e) => setNm({ ...nm, context_window: e.target.value })} placeholder="200000" /></label>
           <label className="wb-fld"><span>Capabilities</span><input value={nm.capabilities} onChange={(e) => setNm({ ...nm, capabilities: e.target.value })} placeholder="tools, vision" /></label>
+          <label className="wb-fld"><span>$ / Mtok in</span><input inputMode="decimal" value={nm.input_cost} onChange={(e) => setNm({ ...nm, input_cost: e.target.value })} placeholder="Unpriced" /></label>
+          <label className="wb-fld"><span>$ / Mtok out</span><input inputMode="decimal" value={nm.output_cost} onChange={(e) => setNm({ ...nm, output_cost: e.target.value })} placeholder="Unpriced" /></label>
           <button type="submit" className="btn primary sm" disabled={busy === 'add'}>{busy === 'add' ? 'Adding…' : 'Add'}</button>
         </form>
       )}
       {err && <p className="wb-note error" role="alert">{err}</p>}
       <div className="wb-table-scroll">
         <table className="wb-mt">
-          <thead><tr><th>Model</th><th>Provider</th><th className="num">Context</th><th>Capabilities</th><th>Enabled</th><th><span className="sr-only">Delete</span></th></tr></thead>
+          <thead><tr><th>Model</th><th>Provider</th><th className="num">Context</th><th className="num">$ / Mtok in / out</th><th>Capabilities</th><th>Enabled</th><th><span className="sr-only">Delete</span></th></tr></thead>
           <tbody>
             {shown.map((m) => (
               <tr key={m.model_id} className={m.enabled ? undefined : 'dis'}>
                 <td><code className="wb-mid">{m.model_id}</code><small className="muted">{m.display_name}</small></td>
                 <td><span className={`wb-pmono xs k-${providers.find((p) => p.provider_id === m.provider_id)?.kind ?? 'none'}`} aria-hidden="true">{monogram(name(m.provider_id))}</span>{name(m.provider_id)}</td>
                 <td className="num">{ctx(m.context_window)}</td>
+                <td className={`num${priceText(m) === 'Unpriced' ? ' muted' : ''}`}>{priceText(m)}</td>
                 <td><span className="wb-caps">{m.capabilities.length ? m.capabilities.map((c) => <span key={c} className="wb-cap">{c}</span>) : <span className="muted">—</span>}</span></td>
                 <td><button type="button" role="switch" aria-checked={m.enabled} aria-label={`${m.enabled ? 'Disable' : 'Enable'} ${m.model_id}`} className="wb-switch" disabled={!canWrite || busy !== null} title={canWrite ? undefined : READ_ONLY} onClick={() => flip(m)} /></td>
                 <td><button type="button" className="wb-ibtn x" aria-label={`Delete ${m.model_id}`} disabled={!canWrite || busy !== null} title={canWrite ? 'Delete' : READ_ONLY} onClick={() => drop(m)}><Trash2 size={14} aria-hidden="true" /></button></td>

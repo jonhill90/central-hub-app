@@ -13,6 +13,7 @@ const SECTIONS: NavSection[] = [
   { id: 'operate', label: 'Operate', links: [
     { id: 'hub', label: 'Home', href: '/' },
     { id: 'runs', label: 'Loops', href: '/runs' },
+    { id: 'chat', label: 'Chat', href: '/chat' },
     { id: 'work', label: 'Work', href: '/work' },
     { id: 'systems', label: 'Systems', href: '/systems' },
   ] },

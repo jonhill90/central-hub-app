@@ -222,6 +222,11 @@ CREATE TABLE IF NOT EXISTS loop.workbench_models (
   enabled           BOOLEAN NOT NULL DEFAULT TRUE,
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Spec 0038: a model's price in US dollars a million tokens, NULL when unpriced (never 0 for unknown); a chat call is
+-- priced only when both are set.
+ALTER TABLE loop.workbench_models
+  ADD COLUMN IF NOT EXISTS input_cost_per_mtok  NUMERIC(10,6) CHECK (input_cost_per_mtok IS NULL OR input_cost_per_mtok >= 0),
+  ADD COLUMN IF NOT EXISTS output_cost_per_mtok NUMERIC(10,6) CHECK (output_cost_per_mtok IS NULL OR output_cost_per_mtok >= 0);
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON loop.workbench_models (provider_id);
 
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$

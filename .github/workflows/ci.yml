@@ -338,7 +338,7 @@ jobs:
             le() { sudo -u "$SUDO_USER" env PYTHONPATH=src "$0" -B -m loop_engine "$@"; }
             le validate --validate-only graphs/*.json
             for f in graphs/*.json; do
-              # Exit 3 is PAUSED_ASK: spec 0040's plan-decompose and infra-change ask their owner on the happy path.
+              # Exit 3 is PAUSED_ASK: spec 0040 plan-decompose and infra-change ask their owner on the happy path.
               le run --dry-run "$f" || [ $? -eq 3 ]
               # Exit 3 is PAUSED_ASK: a high-risk change may stop at the sign-off ask by design (spec 0026).
               le run --dry-run "$f" --changed-file hosts/x.yaml || [ $? -eq 3 ]

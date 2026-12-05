@@ -20,6 +20,9 @@ and spec 0038's (a live chat turn with a workbench agent, against a stand-in Ope
 that this script serves, written to loop.usage_ledger; a key not mounted and a ceiling reached, refused with no call)
 and spec 0039's (the shared task board: a task made, claimed, refused to a second agent, handed off and commented on
 through hub-mcp's work_* tools and serve, its timeline read back through facts_reader, and the schema's grants)
+and spec 0041's (the knowledge graph: a delivered run's receipt facts in loop.runtime_facts, hub-mcp's ontology_read,
+facts_assert through serve, facts_neighbors, facts_blast_radius, facts_path and facts_contradictions over the notebook's
+and the runtime facts, a supersession, and rag_search, audited through serve and read-only through facts_reader)
 before the teardown. Whatever happens, it stops
 every process it started and drops what it made. Exit 0 when every check passed, 1 when one failed, 2 when it could
 not set up. No output holds a password, the token or the DSN.
@@ -643,6 +646,10 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         n += 1
         ok(str(n), "task board", work_check(db))
 
+        # 11. Spec 0041: the knowledge graph, through hub-mcp's tools and serve, read back as facts_reader.
+        n += 1
+        ok(str(n), "knowledge graph", knowledge_check(url, le.token, db, pr_run, pr["run"]["receipt_sha256"]))
+
     # The teardown, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the
     # rest).
     expect(proc.returncode is not None and not port_open(url), "serve is still listening")
@@ -703,6 +710,105 @@ def work_check(db: Database) -> str:
     return (f"work_create, work_claim (a second agent 409 conflict, a stale version 409), work_handoff rex -> codex "
             f"to review, work_comment through serve; work_get as facts_reader reads the 4 events in order; "
             f"facts_reader cannot write the board and an event cannot be deleted")
+
+
+# --- spec 0041: the knowledge graph ------------------------------------------------------------------------------------
+
+
+def knowledge_check(url: str, token: str, db: Database, pr_run: str, receipt_sha256: str) -> str:
+    # The delivered run's receipt facts, appended by serve when the run was DELIVERED, read as facts_reader.
+    with db.connect("facts_reader") as con:
+        receipt = sorted(con.execute("SELECT predicate, object, trust_grade, evidence_kind, evidence_sha256 FROM"
+                                     " loop.runtime_facts WHERE source_run_id = %s", (pr_run,)).fetchall())
+    expect(receipt == [("delivered_receipt", receipt_sha256[:16], "measured_live", "run_receipt", receipt_sha256),
+                       ("status", "delivered", "measured_live", "run_receipt", receipt_sha256),
+                       ("verdict", "DELIVERED", "measured_live", "run_receipt", receipt_sha256)],
+           f"the delivered run's receipt facts are {receipt}")
+    onto = server.ontology_read()
+    status, live = get_json(url + "/workbench/ontology", token)
+    expect(onto.get("version") == "2.0" and status == 200 and live == onto["ontology"],
+           "ontology_read is not loop-engine's GET /workbench/ontology")
+    sha = "e2e0" + "0" * 60
+    base = {"trust_grade": "measured_live", "evidence_kind": "probe", "evidence_ref": "probe:e2e", "evidence_sha256": sha}
+    with caller(VIEWERS):
+        expect(server.facts_assert("svc:loop-engine", "runs_on", "host:e2e-node", **base)
+               == {"available": False, "reason": "forbidden_admin_required"}, "facts_assert for lab-viewers")
+    made = {}
+    with caller(ADMINS):
+        for key, (subject, predicate, obj) in {
+            "runs_on": ("svc:loop-engine", "runs_on", "host:e2e-node"),
+            "depends": ("svc:hub-mcp", "depends_on", "svc:loop-engine"),
+            "ready": ("host:e2e-node", "status", "ready"),
+            "degraded": ("host:e2e-node", "status", "degraded"),
+        }.items():
+            answer = server.facts_assert(subject, predicate, obj, **base, actor="e2e")
+            expect(answer.get("ok") is True and answer.get("status") == 201, f"facts_assert {key}: {answer}")
+            made[key] = answer["result"]["fact"]
+        refused = server.facts_assert("planet:earth", "status", "up", **base)
+        expect(refused.get("status") == 400 and refused.get("errors"), f"an ontology violation: {refused}")
+    hood = server.facts_neighbors("svc:loop-engine")
+    expect({"host:e2e-node", "svc:hub-mcp"} <= {x["entity"] for x in hood.get("nodes", [])}
+           and hood["sources"]["runtime"]["available"] and hood["sources"]["notebook"]["available"],
+           f"facts_neighbors: {hood.get('sources')}")
+    run_hood = server.facts_neighbors(f"loop-run:{pr_run}")
+    expect({(v["predicate"], v["object"]) for v in run_hood.get("values", [])} >= {("verdict", "DELIVERED")},
+           "facts_neighbors does not show the run's receipt facts")
+    blast = server.facts_blast_radius("host:e2e-node")
+    expect([i["entity"] for i in blast.get("impacted", [])] == ["svc:loop-engine", "svc:hub-mcp"],
+           f"facts_blast_radius: {blast.get('impacted')}")
+    path = server.facts_path("svc:hub-mcp", "host:e2e-node")
+    expect(path.get("hops") == 2, f"facts_path: {path.get('hops')}")
+    found = server.facts_contradictions()
+    expect([(c["subject"], c["objects"]) for c in found.get("contradictions", [])]
+           == [("host:e2e-node", ["degraded", "ready"])], f"facts_contradictions: {found.get('contradictions')}")
+    with caller(ADMINS):
+        resolved = server.facts_assert("host:e2e-node", "status", "degraded", **base,
+                                       supersedes_fact_id=made["ready"]["fact_id"])
+        twice = server.facts_assert("host:e2e-node", "status", "ready", **base,
+                                    supersedes_fact_id=made["ready"]["fact_id"])
+    expect(resolved.get("status") == 201 and (twice.get("status"), twice.get("reason")) == (409, "conflict"),
+           f"supersede: {resolved.get('status')}, then {twice.get('status')} {twice.get('reason')}")
+    expect(server.facts_contradictions().get("count") == 0, "the superseded fact still contradicts")
+    with db.connect("facts_reader") as con:
+        try:
+            con.execute("UPDATE loop.runtime_facts SET object = 'x'")
+        except psycopg.Error:
+            pass
+        else:
+            raise Failed("facts_reader can change loop.runtime_facts")
+    with db.connect_admin(db.name) as con:
+        try:
+            con.execute("DELETE FROM loop.runtime_facts")
+        except psycopg.Error:
+            pass
+        else:
+            raise Failed("a runtime fact was deleted")
+    status, ingested = post_json(url + "/workbench/rag/ingest", token, {
+        "source_ref": "doc:e2e", "text": "hub-mcp depends on loop-engine; loop-engine runs on the e2e node."})
+    expect(status == 201 and ingested.get("chunks") == 1, f"POST /workbench/rag/ingest answered {status}")
+    with caller(VIEWERS):
+        audited = server.rag_search("what does hub-mcp depend on", top_k=3)
+    expect(audited.get("mode") == "audited" and audited.get("ok") is True
+           and audited["result"]["retrieval_recorded"] is True and audited["result"]["count"] == 1,
+           f"rag_search through serve: {audited.get('reason')}")
+    with db.connect_admin(db.name) as con:
+        logged = con.execute("SELECT count(*) FROM loop.rag_retrievals").fetchone()[0]
+    saved = os.environ.pop(loop_control.URL_ENV)
+    try:
+        quiet = server.rag_search("what does hub-mcp depend on", top_k=3)
+    finally:
+        os.environ[loop_control.URL_ENV] = saved
+    expect(quiet.get("mode") == "read_only" and quiet.get("retrieval_recorded") is False and quiet.get("count") == 1
+           and quiet["hits"][0]["source_ref"] == "doc:e2e", f"rag_search read-only: {quiet.get('reason')}")
+    with db.connect_admin(db.name) as con:
+        expect(con.execute("SELECT count(*) FROM loop.rag_retrievals").fetchone()[0] == logged == 1,
+               "the read-only search wrote the retrieval log, or the audited one did not")
+    return (f"the delivered run {pr_run}'s 3 receipt facts read as facts_reader; ontology_read 2.0 = GET "
+            "/workbench/ontology; facts_assert refused for lab-viewers and for planet:earth (400), 4 facts made; "
+            "facts_neighbors, facts_blast_radius (2 impacted), facts_path (2 hops) over notebook and runtime facts; "
+            "facts_contradictions found host:e2e-node status, a supersession resolved it and a second was 409; "
+            "facts_reader cannot write and a row cannot be deleted; rag_search audited (1 retrieval logged) and "
+            "read-only (none)")
 
 
 # --- spec 0038: a stand-in model provider and the chat check -----------------------------------------------------------

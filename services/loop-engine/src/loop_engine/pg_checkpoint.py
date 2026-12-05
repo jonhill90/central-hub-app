@@ -1,5 +1,5 @@
-"""The checkpoint store, the usage ledger, the retrieval store, the workbench store and the task board on PostgreSQL 16,
-schema `loop` (specs 0020, 0032, 0033, 0035, 0039). The only module that imports psycopg.
+"""The checkpoint store, the usage ledger, the retrieval store, the workbench store, the task board and the runtime facts on
+PostgreSQL 16, schema `loop` (specs 0020, 0032, 0033, 0035, 0039, 0041). The only module that imports psycopg.
 
 `PgCheckpointStore` is `CheckpointStore` with its rows in `loop.runs`, `loop.steps`, `loop.events` and
 `loop.steer_inbox` (`sql/loop_schema.sql`, applied by the database's owner first) instead of a SQLite file. It keeps
@@ -57,6 +57,8 @@ from .checkpoint import (
 )
 from .policy_gate import LedgerError, UsageSummary, check_usage, utc_now, windows
 from .rag_store import FTS_CANDIDATES, Candidate, IngestResult, RagError, RagStore, VectorScorer, _retrieval, cosine
+from .runtime_facts import COLUMNS as FACT_COLUMNS
+from .runtime_facts import RuntimeFactsStore
 from .work_store import WorkStore
 from .workbench import WorkbenchConflict, WorkbenchError, WorkbenchInvalid, WorkbenchStore
 
@@ -875,4 +877,105 @@ class PgWorkStore(WorkStore):
                 raise WorkbenchError(UNREACHABLE) from None
             raise WorkbenchError(
                 f"the task board refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
+            ) from None
+
+
+_FACTS_TABLE = re.compile(r"\bruntime_facts\b")
+
+
+class PgRuntimeFactsStore(RuntimeFactsStore):
+    """The runtime facts on `loop.runtime_facts` (spec 0041), with its own connection. Appending is one transaction; the
+    schema's trigger refuses an UPDATE, DELETE or TRUNCATE, and its unique index refuses a second fact superseding the
+    same one, even from two writers at once (WorkbenchConflict). Errors name only the SQLSTATE."""
+
+    def __init__(self, dsn: str, *, env_name: str = DSN_ENV, clock: Callable[[], datetime.datetime] | None = None) -> None:
+        super().__init__(clock or utc_now)
+        try:
+            check_dsn(dsn, env_name)
+        except CheckpointError as exc:
+            raise WorkbenchError(str(exc)) from None
+        self._env_name = env_name
+        self._lock = threading.RLock()
+        self._depth = 0
+        try:
+            self._db = psycopg.connect(
+                dsn, autocommit=True, connect_timeout=CONNECT_TIMEOUT, application_name="loop-engine",
+                row_factory=dict_row,
+            )
+        except psycopg.Error:
+            raise WorkbenchError(UNREACHABLE) from None
+        try:
+            found = self._run(lambda: self._db.execute(
+                "SELECT to_regclass('loop.runtime_facts') IS NOT NULL AS ok").fetchone())
+            if not found or not found["ok"]:
+                raise WorkbenchError("the database has no loop.runtime_facts: apply sql/loop_schema.sql first")
+        except BaseException:
+            self.close()
+            raise
+
+    @classmethod
+    def from_env(cls, env_name: str = DSN_ENV, environ: Mapping[str, str] | None = None) -> PgRuntimeFactsStore:
+        env = os.environ if environ is None else environ
+        dsn = env.get(env_name, "")
+        if not dsn:
+            raise WorkbenchError(f"{env_name} is not set")
+        return cls(dsn, env_name=env_name)
+
+    def __repr__(self) -> str:
+        return f"PgRuntimeFactsStore(dsn=<from {self._env_name}>)"
+
+    def close(self) -> None:
+        with contextlib.suppress(psycopg.Error):
+            self._db.close()
+
+    @staticmethod
+    def _sql(sql: str) -> str:
+        return _FACTS_TABLE.sub("loop.runtime_facts", sql).replace("?", "%s")
+
+    @contextlib.contextmanager
+    def _tx(self) -> Iterator[None]:
+        """One transaction; a nested call joins the outer one."""
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            tx = self._run(lambda: self._db.transaction())
+            self._run(tx.__enter__)
+            self._depth = 1
+            try:
+                yield
+            except BaseException as exc:
+                self._depth = 0
+                with contextlib.suppress(psycopg.Error, psycopg.Rollback):
+                    tx.__exit__(type(exc), exc, exc.__traceback__)
+                raise
+            self._depth = 0
+            self._run(lambda: tx.__exit__(None, None, None))
+
+    def _rows(self, sql: str, params: tuple) -> list[dict]:
+        return self._run(lambda: self._db.execute(self._sql(sql), params).fetchall())
+
+    def _insert(self, values: tuple, *, ignore: bool) -> int:
+        conflict = " ON CONFLICT (fact_id) DO NOTHING" if ignore else ""
+        return self._run(lambda: self._db.execute(
+            f"INSERT INTO loop.runtime_facts ({', '.join(FACT_COLUMNS)}) VALUES ({', '.join(['%s'] * len(FACT_COLUMNS))})"
+            + conflict, values).rowcount)
+
+    def _run(self, work: Callable[[], Any]) -> Any:
+        try:
+            with self._lock:
+                return work()
+        except psycopg.errors.UniqueViolation:
+            raise WorkbenchConflict("the fact is already superseded; supersede the fact that replaced it") from None
+        except (psycopg.errors.CheckViolation, psycopg.errors.ForeignKeyViolation):
+            raise WorkbenchInvalid("the store refused a value (a CHECK or a reference)") from None
+        except psycopg.Error as exc:
+            if self._db.closed or (isinstance(exc, psycopg.OperationalError) and exc.sqlstate is None):
+                raise WorkbenchError(UNREACHABLE) from None
+            raise WorkbenchError(
+                f"the runtime facts refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
             ) from None

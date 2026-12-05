@@ -50,6 +50,10 @@ the same database: the --db file's work_tasks and work_events, or schema loop's,
 Spec 0040: `serve --graphs-dir DIR --allow-live-workbench` (or LOOP_ENGINE_ALLOW_LIVE_WORKBENCH=1) also starts live
 runs: each worker and judge runs as the workbench agent it names, through /chat's policy gate, the provider's pinned
 key and the usage ledger (workbench_live.py). Off by default, so a server starts dry runs only until it is turned on.
+
+Spec 0041: and the knowledge graph on the same database: `/workbench/ontology`, `/workbench/facts` (the append-only
+runtime facts, the --db file's runtime_facts or loop.runtime_facts, which `migrate` adds) and `/workbench/rag/*` (the
+retrieval store, its rag_* tables). With --graphs-dir, a run it takes to DELIVERED has its receipt's facts appended.
 """
 
 from __future__ import annotations
@@ -265,6 +269,32 @@ def _work_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: PgWorkStore(dsn, env_name=args.pg_dsn_env)
 
 
+def _facts_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's runtime facts (spec 0041), on the same database as its checkpoints, opened per request."""
+    if not args.pg_dsn_env:
+        from .runtime_facts import SqliteRuntimeFactsStore
+
+        path = args.db
+        return lambda: SqliteRuntimeFactsStore(path)
+    dsn = _pg_dsn(args.pg_dsn_env)
+    from .pg_checkpoint import PgRuntimeFactsStore
+
+    return lambda: PgRuntimeFactsStore(dsn, env_name=args.pg_dsn_env)
+
+
+def _rag_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's retrieval store (specs 0033, 0041), on the same database as its checkpoints, opened per request."""
+    if not args.pg_dsn_env:
+        from .rag_store import SqliteRagStore
+
+        path = args.db
+        return lambda: SqliteRagStore(path)
+    dsn = _pg_dsn(args.pg_dsn_env)
+    from .pg_checkpoint import PgRagStore
+
+    return lambda: PgRagStore(dsn, env_name=args.pg_dsn_env)
+
+
 def _chat(args: argparse.Namespace) -> Any:
     """serve's chat (spec 0038): one policy gate over the usage ledger on the same database as the workbench, opened
     per read or write."""
@@ -360,6 +390,7 @@ def _serve(args: argparse.Namespace) -> int:
         factory().close()  # reach the store once now, so a bad setting stops the start, not the first request
         chat = _chat(args)
         workbench = _workbench_factory(args)
+        facts = _facts_factory(args)
         dispatcher = None
         if args.graphs_dir:
             try:
@@ -371,12 +402,13 @@ def _serve(args: argparse.Namespace) -> int:
                     live=WorkbenchLive(workbench, factory, chat.gate) if live_on else None,
                     pressure=linux_probes() if gate else None,
                     reclaim_probes=linux_reclaim_probes(),
+                    runtime_facts=facts,
                 )
             except ValueError as exc:
                 raise _Usage(str(exc)) from None
         server = make_server(
             factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=workbench,
-            chat=chat, work_factory=_work_factory(args),
+            chat=chat, work_factory=_work_factory(args), facts_factory=facts, rag_factory=_rag_factory(args),
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)

@@ -4,8 +4,13 @@
 // readOnly, query_only and trusted_schema off, and closes it. Every caller value is a bound parameter. No message names
 // the file's path or any part of the DSN. The only module in src/ that imports node:sqlite, and the only one that
 // imports the PostgreSQL reader.
+//
+// Spec 0041: each fact says where it came from: `notebook` (the fact graph's own tables, which facts-db refreshes from
+// the notebook) or `runtime` (loop-engine's append-only loop.runtime_facts, read from the same PostgreSQL database when
+// it is there and granted). Both are read with the same filters and merged in the same order, so `limit` and
+// `truncated` hold for the merged answer; a runtime fact's evidence row is its own evidence reference and sha256.
 import { statSync } from 'node:fs'
-import { PgFactsError, pgFacts, pgStats } from './facts-pg'
+import { PgFactsError, pgFactsWithRuntime, pgStatsWithRuntime } from './facts-pg'
 
 // Highest first: measured_live > sourced > inferred > not_tested (G5).
 export const TRUST_GRADES = ['measured_live', 'sourced', 'inferred', 'not_tested'] as const
@@ -20,14 +25,22 @@ const FACT_COLUMNS = ['fact_id', 'subject_id', 'predicate', 'object_value', 'tru
 const SCHEMA = { entities: ENTITY_COLUMNS, evidence: EVIDENCE_COLUMNS, facts: FACT_COLUMNS }
 
 export interface Evidence { evidence_id: string; source_kind: string; source_ref: string; content_sha256: string | null; observed_at: string; notes: string | null }
+export type FactSource = 'notebook' | 'runtime'
 export interface Fact {
   fact_id: string; subject_id: string; predicate: string; object_value: string; trust_grade: TrustGrade; evidence_id: string
   valid_from: string; valid_to: string | null; recorded_at: string; superseded_at: string | null; superseded_by: string | null; evidence: Evidence
+  /** Spec 0041: the notebook's fact graph, or loop-engine's runtime facts. */
+  source?: FactSource
 }
 export interface FactQuery { subject: string | null; predicate: string | null; valid_at: string | null; recorded_at: string | null; min_trust: TrustGrade | null; limit: number }
 export type Unavailable = { available: false; reason: string }
 export type FactAnswer = Unavailable | { available: true; filters: Omit<FactQuery, 'limit'>; limit: number; count: number; truncated: boolean; facts: Fact[] }
-export type FactStats = Unavailable | { available: true; entities: number; evidence: number; facts: number; active_facts: number; superseded_facts: number; by_trust: Record<TrustGrade, number> }
+export interface RuntimeCounts { facts: number; active_facts: number; superseded_facts: number }
+export type FactStats = Unavailable | {
+  available: true; entities: number; evidence: number; facts: number; active_facts: number; superseded_facts: number; by_trust: Record<TrustGrade, number>
+  /** Spec 0041: the runtime facts' share of the counts above, when loop.runtime_facts was read. */
+  runtime?: RuntimeCounts
+}
 
 /** A refused parameter (400) or a graph that is present but cannot be read (500). The message never names the path. */
 export class FactsError extends Error {
@@ -196,7 +209,27 @@ function toFact(r: Record<string, unknown>): Fact {
     trust_grade: str(r.f_trust_grade) as TrustGrade, evidence_id: str(r.f_evidence_id), valid_from: str(r.f_valid_from), valid_to: opt(r.f_valid_to),
     recorded_at: str(r.f_recorded_at), superseded_at: opt(r.f_superseded_at), superseded_by: opt(r.f_superseded_by),
     evidence: { evidence_id: str(r.e_evidence_id), source_kind: str(r.e_source_kind), source_ref: str(r.e_source_ref), content_sha256: opt(r.e_content_sha256), observed_at: str(r.e_observed_at), notes: opt(r.e_notes) },
+    source: 'notebook',
   }
+}
+
+/** One loop.runtime_facts row (aliased r_<column>) as the API's fact: its evidence is its own reference and sha256. */
+export function runtimeFact(r: Record<string, unknown>): Fact {
+  const id = str(r.r_fact_id)
+  return {
+    fact_id: id, subject_id: str(r.r_subject), predicate: str(r.r_predicate), object_value: str(r.r_object),
+    trust_grade: str(r.r_trust_grade) as TrustGrade, evidence_id: `evidence:${id}`, valid_from: str(r.r_valid_from), valid_to: opt(r.r_valid_to),
+    recorded_at: str(r.r_recorded_at), superseded_at: opt(r.r_superseded_at), superseded_by: opt(r.r_superseded_by),
+    evidence: { evidence_id: `evidence:${id}`, source_kind: str(r.r_evidence_kind), source_ref: str(r.r_evidence_ref), content_sha256: opt(r.r_evidence_sha256), observed_at: str(r.r_recorded_at), notes: `runtime fact asserted by ${str(r.r_actor)}` },
+    source: 'runtime',
+  }
+}
+
+const byBytes = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return Buffer.compare(x, y) }
+/** The readers' order: grade rank, then subject, predicate, valid_from, recorded_at and fact id, compared by bytes. */
+export function factOrder(a: Fact, b: Fact): number {
+  return TRUST_GRADES.indexOf(a.trust_grade) - TRUST_GRADES.indexOf(b.trust_grade) || byBytes(a.subject_id, b.subject_id) || byBytes(a.predicate, b.predicate)
+    || byBytes(a.valid_from, b.valid_from) || byBytes(a.recorded_at, b.recorded_at) || byBytes(a.fact_id, b.fact_id)
 }
 
 export async function query(q: FactQuery): Promise<FactAnswer> {
@@ -205,19 +238,20 @@ export async function query(q: FactQuery): Promise<FactAnswer> {
   const maxRank = q.min_trust === null ? TRUST_GRADES.length - 1 : TRUST_GRADES.indexOf(q.min_trust)
   const where = store()
   if (!('path' in where || 'dsn' in where)) return where
-  let rows: Record<string, unknown>[]
+  let all: Fact[]
   if ('dsn' in where) {
     const dsn = where.dsn
-    rows = await fromPg(() => pgFacts(dsn, SCHEMA, TRUST_GRADES, { subject: q.subject, predicate: q.predicate, valid_at: q.valid_at, recorded_at: recordedAt, maxRank, fetch: q.limit + 1 }))
+    const got = await fromPg(() => pgFactsWithRuntime(dsn, SCHEMA, TRUST_GRADES, { subject: q.subject, predicate: q.predicate, valid_at: q.valid_at, recorded_at: recordedAt, maxRank, fetch: q.limit + 1 }))
+    all = [...got.notebook.map(toFact), ...(got.runtime ?? []).map(runtimeFact)].sort(factOrder)
   } else {
     const params = [q.subject, q.subject, q.predicate, q.predicate, q.valid_at, q.valid_at, q.valid_at, recordedAt, recordedAt, recordedAt, ...TRUST_GRADES, maxRank, ...TRUST_GRADES, q.limit + 1]
-    rows = await read(where.path, (db) => db.prepare(QUERY_SQL).all(...params))
+    all = (await read(where.path, (db) => db.prepare(QUERY_SQL).all(...params))).map(toFact)
   }
-  const facts = rows.slice(0, q.limit).map(toFact)
+  const facts = all.slice(0, q.limit)
   return {
     available: true as const,
     filters: { subject: q.subject, predicate: q.predicate, valid_at: q.valid_at, recorded_at: recordedAt, min_trust: q.min_trust },
-    limit: q.limit, count: facts.length, truncated: rows.length > q.limit, facts,
+    limit: q.limit, count: facts.length, truncated: all.length > q.limit, facts,
   }
 }
 
@@ -226,8 +260,15 @@ export async function stats(): Promise<FactStats> {
   if (!('path' in where || 'dsn' in where)) return where
   if ('dsn' in where) {
     const dsn = where.dsn
-    const { by_grade, ...n } = await fromPg(() => pgStats(dsn, SCHEMA, TRUST_GRADES))
-    return { available: true as const, ...n, by_trust: Object.fromEntries(TRUST_GRADES.map((g, i) => [g, by_grade[i]])) as Record<TrustGrade, number> }
+    const { notebook: { by_grade, ...n }, runtime: r } = await fromPg(() => pgStatsWithRuntime(dsn, SCHEMA, TRUST_GRADES))
+    const by_trust = Object.fromEntries(TRUST_GRADES.map((g, i) => [g, by_grade[i] + (r ? r.by_grade[i] : 0)])) as Record<TrustGrade, number>
+    if (!r) return { available: true as const, ...n, by_trust }
+    // A runtime fact is its own evidence row; an entity is counted once, so only the subjects the notebook lacks are added.
+    return {
+      available: true as const, entities: n.entities + r.new_subjects, evidence: n.evidence + r.facts, facts: n.facts + r.facts,
+      active_facts: n.active_facts + r.active_facts, superseded_facts: n.superseded_facts + r.superseded_facts, by_trust,
+      runtime: { facts: r.facts, active_facts: r.active_facts, superseded_facts: r.superseded_facts },
+    }
   }
   return read(where.path, (db) => {
     const count = (sql: string) => Number(db.prepare(sql).get()?.n ?? 0)

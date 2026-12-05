@@ -380,7 +380,9 @@ def test_live_streamable_http_mcp_session(oidc_server):
                     assert tools == {"hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats",
                              "loop_runs", "loop_run_detail", "loop_graphs", "loop_start", "loop_steer", "loop_approve", "loop_resume",
                              "work_list", "work_get", "work_create", "work_claim", "work_update", "work_handoff",
-                             "work_release", "work_comment"}
+                             "work_release", "work_comment",
+                             "ontology_read", "facts_neighbors", "facts_path", "facts_blast_radius", "facts_contradictions",
+                             "rag_search", "facts_assert"}
                     res = await session.call_tool("notebook_search", {"query": "zebra", "limit": 25})
                     assert not _attr(res, "is_error", "isError")
                     text = "".join(c.text for c in res.content if c.type == "text")

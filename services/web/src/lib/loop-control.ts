@@ -376,7 +376,13 @@ export async function call(path: string, body: Json | null, deps: Required<Pick<
   const reason = (STATUS_REASONS[res.status] ?? 'loop_api_error') as Reason
   const out: Json = { error: REASONS[reason], reason, status: res.status }
   if (isObj(answer) && typeof answer.error === 'string') out.error = scrub(answer.error, secrets) || REASONS[reason]
-  if (isObj(answer) && Array.isArray(answer.errors)) out.errors = answer.errors.slice(0, ERRORS_MAX).map((e) => scrub(String(e), secrets))
+  // Spec 0041: an ontology refusal's entries are {field, code, message}; those three are kept, each scrubbed.
+  const fieldError = (e: unknown) => isObj(e) && typeof e.field === 'string' && typeof e.code === 'string' && typeof e.message === 'string'
+  if (isObj(answer) && Array.isArray(answer.errors)) {
+    out.errors = answer.errors.slice(0, ERRORS_MAX).map((e) => fieldError(e)
+      ? { field: scrub((e as Json).field as string, secrets), code: scrub((e as Json).code as string, secrets), message: scrub((e as Json).message as string, secrets) }
+      : scrub(String(e), secrets))
+  }
   // Spec 0031: only this flag, never loop-engine's list of the other runs and their files.
   if (res.status === 409 && isObj(answer) && answer.reason === 'changed_files_conflict') out.collision = true
   // Spec 0038: a chat refusal's own fields, redacted here and checked field by field in workbench-chat.ts.

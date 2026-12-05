@@ -48,6 +48,11 @@ Spec 0031 adds two routes, each reading the store under the same lock:
 - `pressure_status()`, `GET /pressure`: the gate's verdict now, with the in-flight count `_launch` would use (read
   under the lock; the probes run after it, so a slow swap sample never holds a start); with the gate off,
   `enabled: false` and `ok: null`, never a pass that was not measured.
+
+Spec 0041: with `runtime_facts` (a factory of the runtime facts store, `runtime_facts.py`), a run this server takes to
+DELIVERED, started or resumed, has its receipt's facts appended once: `verdict DELIVERED`, `status delivered` and
+`delivered_receipt`, `measured_live` from a `run_receipt` whose sha256 is the one the run's row holds. They are written
+after the run is final, so a failure to write them is logged and never changes the run.
 """
 
 from __future__ import annotations
@@ -127,6 +132,7 @@ class Dispatcher:
         pressure: PressureProbes | None = None,
         pressure_limits: PressureLimits = PressureLimits(),
         reclaim_probes: ReclaimProbes | None = None,
+        runtime_facts: Callable[[], Any] | None = None,
     ) -> None:
         root = Path(graphs_dir)
         if not root.is_dir():
@@ -141,6 +147,7 @@ class Dispatcher:
         self.pressure = pressure
         self.pressure_limits = pressure_limits
         self.reclaim_probes = reclaim_probes
+        self.runtime_facts = runtime_facts
         self._slots = threading.BoundedSemaphore(max_concurrent)
         self._lock = threading.Lock()
         self._active: set[str] = set()
@@ -425,6 +432,8 @@ class Dispatcher:
                 # The lock is held already, so run_graph's lock_run holds it on; it lets it go when the run stops.
                 receipt = run_graph(data, store, executors, artifacts, run_id=run_id, resume=True, adopt=adopt)
             self._log(f"run {run_id} stopped {receipt.get('status')}")
+            if receipt.get("status") == "DELIVERED":
+                self.emit_receipt_facts(run_id)
         except Exception as exc:  # noqa: BLE001 - a fixed line, never the store's or driver's text
             if not started:
                 handoff.refuse(exc)
@@ -455,6 +464,24 @@ class Dispatcher:
             self._active.discard(run_id)
             self._claims.pop(run_id, None)
         self._slots.release()
+
+    def emit_receipt_facts(self, run_id: str) -> dict | None:
+        """A DELIVERED run's receipt facts into the runtime facts store, once (spec 0041); None when there is no store,
+        the run is not DELIVERED, or the write failed (logged as a fixed line)."""
+        if self.runtime_facts is None:
+            return None
+        try:
+            with contextlib.closing(self.store_factory()) as store:
+                run = store.get_run(run_id)
+            if run is None or run.status != "DELIVERED" or not run.receipt_sha256:
+                return None
+            with contextlib.closing(self.runtime_facts()) as facts:
+                done = facts.emit_run_receipt(run_id, run.receipt_sha256)
+        except Exception as exc:  # noqa: BLE001 - the run is final either way; a fixed line, never the store's text
+            self._log(f"run {run_id}: its receipt facts were not written ({exc.__class__.__name__})")
+            return None
+        self._log(f"run {run_id}: {done['emitted']} receipt facts written")
+        return done
 
     def _mark_failed(self, run_id: str) -> None:
         """A run whose thread died on an error (a lost store, say) is FAILED, so it can be resumed."""

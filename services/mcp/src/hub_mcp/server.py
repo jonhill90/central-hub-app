@@ -1,6 +1,6 @@
 """hub-mcp server. Read-only tools, plus opt-in loop control (spec 0024: admin-only actions; spec 0026: loop_graphs,
-read-only; spec 0039: the shared task board's admin-only changes); stdio by default, optional OIDC-guarded
-streamable-http."""
+read-only; spec 0039: the shared task board's admin-only changes; spec 0041: the knowledge graph's reads and its
+admin-only facts_assert); stdio by default, optional OIDC-guarded streamable-http."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import auth, c1, graph, loop_control, loops, notebook, orient, remote, work
+from hub_mcp import auth, c1, graph, knowledge, loop_control, loops, notebook, orient, remote, work
 
 mcp = MCPServer("hub-mcp")
 
@@ -305,6 +305,90 @@ def work_comment(task_id: str, actor: str, body: str) -> dict:
     Admin only and off by default, as loop_start.
     """
     return work.comment(task_id, actor, body)
+
+
+# The knowledge graph (spec 0041): the ontology, four reads over the notebook's facts and loop-engine's runtime facts
+# together (knowledge.py), a retrieval search, and one admin change through loop-engine serve's POST /workbench/facts.
+
+@mcp.tool()
+def ontology_read() -> dict:
+    """The fact graph's ontology, version 2.0: the entity kinds (an entity is <kind>:<slug>, such as svc:loop-engine or
+    loop-run:pr-42), the predicates with their domain, range and whether each is single-valued (status, version,
+    verdict, model, delivered_receipt), the trust grades with the evidence kinds that may carry each, the evidence
+    kinds, and the rules. Read it before facts_assert. Read-only.
+    """
+    return knowledge.ontology_read()
+
+
+@mcp.tool()
+def facts_neighbors(entity: str, depth: int = 1) -> dict:
+    """An entity's neighbourhood in the fact graph: the entities within depth (1 or 2) edges either way, the edges
+    (each fact with its predicate, trust grade and source: notebook or runtime) and the entity's own values (status,
+    version, ...). Reads the notebook's facts in force and loop-engine's runtime facts together; sources says what each
+    answered. Read-only.
+    """
+    return knowledge.facts_neighbors(entity, depth)
+
+
+@mcp.tool()
+def facts_path(source: str, target: str, max_hops: int = 6) -> dict:
+    """The shortest chain of active facts linking two entities (edges taken either way; max_hops 1..8), each hop with
+    its predicate, direction, trust grade and source; found false when none is within max_hops. Read-only.
+    """
+    return knowledge.facts_path(source, target, max_hops)
+
+
+@mcp.tool()
+def facts_blast_radius(entity: str, max_hops: int = 4) -> dict:
+    """What fails if entity fails: every entity that runs_on, reads, writes, depends_on, uses, is blocked_by or
+    includes it, hop by hop (max_hops 1..8), each with the fact it is hit through. Read-only.
+    """
+    return knowledge.facts_blast_radius(entity, max_hops)
+
+
+@mcp.tool()
+def facts_contradictions(limit: int = 50) -> dict:
+    """Active facts that disagree: each subject with two or more different objects for one single-valued predicate
+    (status, version, verdict, model, delivered_receipt), with every fact involved and its source. limit 1..200.
+    Read-only.
+    """
+    return knowledge.facts_contradictions(limit)
+
+
+@mcp.tool()
+def rag_search(query: str, top_k: int = 5) -> dict:
+    """Search loop-engine's retrieval chunks (top_k 1..20), best first, each with its source_ref and content_sha256.
+    With loop control on, loop-engine runs the hybrid search and writes it to its retrieval log (mode audited);
+    otherwise a read-only full-text search of loop.rag_chunks that records nothing (mode read_only,
+    retrieval_recorded false). Any signed-in caller.
+    """
+    return knowledge.rag_search(query, top_k)
+
+
+@mcp.tool()
+def facts_assert(
+    subject: str,
+    predicate: str,
+    object: str,  # noqa: A002 - the fact's own word
+    trust_grade: str,
+    evidence_kind: str,
+    evidence_ref: str,
+    evidence_sha256: str | None = None,
+    evidence_text: str | None = None,
+    supersedes_fact_id: str | None = None,
+    source_run_id: str | None = None,
+    actor: str | None = None,
+) -> dict:
+    """Append one runtime fact (POST /workbench/facts), checked by loop-engine against the ontology (ontology_read):
+    subject <kind>:<slug>; a predicate of the ontology; object an entity key or a value as the predicate allows;
+    trust_grade measured_live | sourced | inferred | not_tested with an evidence_kind it allows; evidence_ref where the
+    evidence is; evidence_sha256 (64 hex) or evidence_text (hashed, never kept), one of them. supersedes_fact_id replaces
+    a runtime fact of the same subject and predicate, once (a second is status 409, reason conflict). A refusal is ok
+    false, status 400, with errors naming each field. Text that looks like a credential is refused. Admin only and off
+    by default, as loop_start.
+    """
+    return knowledge.facts_assert(subject, predicate, object, trust_grade, evidence_kind, evidence_ref,
+                                  evidence_sha256, evidence_text, supersedes_fact_id, source_run_id, actor)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

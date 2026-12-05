@@ -95,7 +95,7 @@ describe('facts view (spec 0014)', () => {
     for (const f of all.facts) {
       expect(f.evidence.evidence_id).toBe(f.evidence_id)
       expect(f.evidence).toEqual(f.evidence_id === 'ev1' ? EV1 : EV2)
-      expect(Object.keys(f)).toEqual(['fact_id', 'subject_id', 'predicate', 'object_value', 'trust_grade', 'evidence_id', 'valid_from', 'valid_to', 'recorded_at', 'superseded_at', 'superseded_by', 'evidence'])
+      expect(Object.keys(f)).toEqual(['fact_id', 'subject_id', 'predicate', 'object_value', 'trust_grade', 'evidence_id', 'valid_from', 'valid_to', 'recorded_at', 'superseded_at', 'superseded_by', 'evidence', 'source']) // spec 0041: source
     }
     expect(ids(await query(Q({ subject: 'run:b', predicate: 'ghost' })))).toEqual([])
     const s = await stats()

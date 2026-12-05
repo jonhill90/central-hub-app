@@ -6,6 +6,10 @@
 // password, the host, the port, the database name or a file path. The only module in src/ that imports pg; facts.ts
 // and the runs view's reader runs-pg.ts (spec 0022) are the only modules that import this one, and this one imports
 // neither.
+//
+// Spec 0041: in the same read-only transaction it also reads loop-engine's runtime facts, `loop.runtime_facts`, which
+// facts-db's notebook refresh never touches, with the same filters; a database without that table, or a role not
+// granted it, reads as none (`null`), never as a failure, so an older facts-db still shows its notebook facts.
 import { readFileSync } from 'node:fs'
 import pg from 'pg'
 
@@ -177,5 +181,70 @@ export async function pgStats(dsn: string, columns: Columns, grades: readonly st
     const r = (await c.query<Row>(STATS_SQL, [...grades])).rows[0]
     const n = (k: string) => Number(r[k])
     return { entities: n('entities'), evidence: n('evidence'), facts: n('facts'), active_facts: n('active_facts'), superseded_facts: n('superseded_facts'), by_grade: [n('g0'), n('g1'), n('g2'), n('g3')] }
+  })
+}
+
+// --- spec 0041: loop-engine's runtime facts ---------------------------------------------------------------------------
+
+/** Whether loop.runtime_facts is there and this role may read it, from the catalogs (which never fail on a grant). */
+const RUNTIME_READABLE_SQL = 'SELECT COALESCE((SELECT has_schema_privilege(n.oid, \'USAGE\') AND has_table_privilege(c.oid, \'SELECT\')'
+  + ' FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace'
+  + ' WHERE n.nspname = \'loop\' AND c.relname = \'runtime_facts\' AND c.relkind = \'r\'), false) AS ok'
+const T = (expr: string) => `to_char(${expr} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
+
+/** The runtime facts in the shape and order of factsSql's rows: the same filters, the times as whole UTC seconds, each
+ *  fact's supersession derived from the fact naming it ($1..$10 as factsSql's). */
+export function runtimeFactsSql(): string {
+  const rank = `CASE ${C('f.trust_grade')} WHEN $5::text THEN 0 WHEN $6::text THEN 1 WHEN $7::text THEN 2 WHEN $8::text THEN 3 END`
+  return 'SELECT f.fact_id AS r_fact_id, f.subject AS r_subject, f.predicate AS r_predicate, f.object AS r_object, f.trust_grade AS r_trust_grade,'
+    + ' f.evidence_kind AS r_evidence_kind, f.evidence_ref AS r_evidence_ref, f.evidence_sha256 AS r_evidence_sha256, f.actor AS r_actor,'
+    + ` ${T('f.valid_from')} AS r_valid_from, ${T('f.valid_to')} AS r_valid_to, ${T('f.recorded_at')} AS r_recorded_at,`
+    + ` ${T('s.recorded_at')} AS r_superseded_at, s.fact_id AS r_superseded_by`
+    + ' FROM loop.runtime_facts AS f LEFT JOIN loop.runtime_facts AS s ON s.supersedes_fact_id = f.fact_id'
+    + ` WHERE ($1::text IS NULL OR ${C('f.subject')} = $1::text)`
+    + ` AND ($2::text IS NULL OR ${C('f.predicate')} = $2::text)`
+    + ' AND ($3::text IS NULL OR (f.valid_from <= $3::timestamptz AND (f.valid_to IS NULL OR f.valid_to > $3::timestamptz)))'
+    + ' AND ($4::text IS NULL OR (f.recorded_at <= $4::timestamptz AND (s.recorded_at IS NULL OR s.recorded_at > $4::timestamptz)))'
+    + ` AND ${rank} <= $9::int`
+    + ` ORDER BY ${rank}, ${C('f.subject')}, ${C('f.predicate')}, f.valid_from, f.recorded_at, ${C('f.fact_id')}`
+    + ' LIMIT $10::int'
+}
+
+const RUNTIME_STATS_SQL = 'SELECT COUNT(*) AS facts, COUNT(*) FILTER (WHERE s.fact_id IS NULL) AS active_facts,'
+  + ' COUNT(*) FILTER (WHERE s.fact_id IS NOT NULL) AS superseded_facts,'
+  + ` COUNT(*) FILTER (WHERE ${C('f.trust_grade')} = $1::text) AS g0, COUNT(*) FILTER (WHERE ${C('f.trust_grade')} = $2::text) AS g1,`
+  + ` COUNT(*) FILTER (WHERE ${C('f.trust_grade')} = $3::text) AS g2, COUNT(*) FILTER (WHERE ${C('f.trust_grade')} = $4::text) AS g3,`
+  + ' (SELECT COUNT(DISTINCT r.subject) FROM loop.runtime_facts AS r WHERE NOT EXISTS (SELECT 1 FROM entities AS e WHERE e.entity_id = r.subject)) AS new_subjects'
+  + ' FROM loop.runtime_facts AS f LEFT JOIN loop.runtime_facts AS s ON s.supersedes_fact_id = f.fact_id'
+
+async function runtimeReadable(c: pg.Client): Promise<boolean> {
+  const { rows } = await c.query<{ ok: boolean }>(RUNTIME_READABLE_SQL)
+  return rows[0]?.ok === true
+}
+
+/** The notebook's fact rows and, when loop.runtime_facts can be read, the runtime ones (else null), in one transaction. */
+export async function pgFactsWithRuntime(dsn: string, columns: Columns, grades: readonly string[], f: PgFilter): Promise<{ notebook: Row[]; runtime: Row[] | null }> {
+  return withReader(dsn, async (c) => {
+    await checkSchema(c, columns)
+    const params = [f.subject, f.predicate, f.valid_at, f.recorded_at, ...grades, f.maxRank, f.fetch]
+    const notebook = (await c.query<Row>(factsSql(columns), params)).rows
+    const runtime = (await runtimeReadable(c)) ? (await c.query<Row>(runtimeFactsSql(), params)).rows : null
+    return { notebook, runtime }
+  })
+}
+
+export interface PgRuntimeCounts { facts: number; active_facts: number; superseded_facts: number; by_grade: number[]; new_subjects: number }
+
+/** The notebook's counts and, when loop.runtime_facts can be read, the runtime ones (else null), in one transaction. */
+export async function pgStatsWithRuntime(dsn: string, columns: Columns, grades: readonly string[]): Promise<{ notebook: PgCounts; runtime: PgRuntimeCounts | null }> {
+  return withReader(dsn, async (c) => {
+    await checkSchema(c, columns)
+    const r = (await c.query<Row>(STATS_SQL, [...grades])).rows[0]
+    const n = (k: string) => Number(r[k])
+    const notebook = { entities: n('entities'), evidence: n('evidence'), facts: n('facts'), active_facts: n('active_facts'), superseded_facts: n('superseded_facts'), by_grade: [n('g0'), n('g1'), n('g2'), n('g3')] }
+    if (!(await runtimeReadable(c))) return { notebook, runtime: null }
+    const x = (await c.query<Row>(RUNTIME_STATS_SQL, [...grades])).rows[0]
+    const m = (k: string) => Number(x[k])
+    return { notebook, runtime: { facts: m('facts'), active_facts: m('active_facts'), superseded_facts: m('superseded_facts'), by_grade: [m('g0'), m('g1'), m('g2'), m('g3')], new_subjects: m('new_subjects') } }
   })
 }

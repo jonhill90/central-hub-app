@@ -6,15 +6,21 @@
 // pills in its toolbar keep one trust grade, and an as-of slider steps back through the instants the facts were recorded
 // or superseded at, all in the browser over the facts already read. The strip above them says how the facts are graded, how fresh
 // they are, how many are superseded and whether the answer was cut. Nothing here changes a fact.
+// Spec 0041: a fourth view, the ontology; each fact's source badge (notebook or runtime); a contradictions strip over the
+// facts shown, each with a Focus that opens it on the graph; and, for a picked entity, its blast radius and a path finder
+// that lights the shortest chain of facts on the graph (FactsKnowledge.tsx, kg.ts).
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Grid3x3, Network, Table2, X } from 'lucide-react'
+import { ArrowRight, Grid3x3, Network, Shapes, Table2, X } from 'lucide-react'
 import type { Fact, TrustGrade } from '@/lib/hub'
 import { FACTS_VIEWS, loadPrefs, type FactsView } from '@/lib/profile-prefs'
 import { ENTITY_KINDS, GRADES, asOfTicks, factsAsOf, factsOfGrade, layoutFactsGraph, neighbourhood, nodeFacts, proofTrail, type EntityKind, type FactsDisclosure } from '@/lib/facts-graph-layout'
+import { contradictions, shortestPath } from '@/lib/kg'
+import { BUNDLED_ONTOLOGY, type Ontology } from '@/lib/ontology'
+import { BlastAndPath, ContradictionsStrip, OntologyPanel, SourceBadge } from './FactsKnowledge'
 
-export const FACTS_VIEW_LABELS: Record<FactsView, string> = { graph: 'Knowledge graph', cells: 'Evidence cells', table: 'Table' }
-const VIEW_ICONS = { graph: Network, cells: Grid3x3, table: Table2 }
+export const FACTS_VIEW_LABELS: Record<FactsView, string> = { graph: 'Knowledge graph', cells: 'Evidence cells', table: 'Table', ontology: 'Ontology' }
+const VIEW_ICONS = { graph: Network, cells: Grid3x3, table: Table2, ontology: Shapes }
 const when = (t: string | null, open: string) => (t ? t.replace('T', ' ').replace('Z', ' UTC') : open)
 
 export function FactsTable({ rows }: { rows: Fact[] }) {
@@ -24,7 +30,7 @@ export function FactsTable({ rows }: { rows: Fact[] }) {
       <tbody>
         {rows.map((f) => (
           <tr key={f.fact_id}>
-            <td><span className={`pill grade grade-${f.trust_grade}`}>{f.trust_grade}</span></td>
+            <td><span className={`pill grade grade-${f.trust_grade}`}>{f.trust_grade}</span><br /><SourceBadge f={f} /></td>
             <td>{f.subject_id}<br /><small>{f.predicate} = {f.object_value}</small></td>
             <td>{when(f.valid_from, '')}<br /><small>to {when(f.valid_to, 'now')}</small></td>
             <td>{when(f.recorded_at, '')}<br /><small>{f.superseded_at ? `superseded ${when(f.superseded_at, '')}${f.superseded_by ? ` by ${f.superseded_by}` : ''}` : 'current'}</small></td>
@@ -71,7 +77,7 @@ function GradeLegend() {
 function FactLine({ f, self }: { f: Fact; self: string }) {
   return (
     <li className="insp-fact">
-      <span className={`pill grade grade-${f.trust_grade}`}>{f.trust_grade}</span>{' '}
+      <span className={`pill grade grade-${f.trust_grade}`}>{f.trust_grade}</span> <SourceBadge f={f} />{' '}
       {f.subject_id === self ? <><code>{f.predicate}</code> → {f.object_value}</> : <>{f.subject_id} <code>{f.predicate}</code> →</>}
       {f.superseded_at && <span className="chip">superseded</span>}
       <br /><small className="muted">{f.evidence.source_kind}: <code>{f.evidence.source_ref}</code>{f.evidence.content_sha256 ? ` · sha256 ${f.evidence.content_sha256.slice(0, 12)}` : ''}</small>
@@ -90,7 +96,10 @@ function KindLegend({ nodes }: { nodes: { ek: EntityKind | null }[] }) {
   )
 }
 
-function GraphView({ facts, query, initialGrade = null, initialAsOf = null }: { facts: Fact[]; query: Record<string, string>; initialGrade?: TrustGrade | null; initialAsOf?: number | null }) {
+function GraphView({ facts, query, initialGrade = null, initialAsOf = null, ontology = BUNDLED_ONTOLOGY, initialSelected = null, initialPathTo = null, contra = new Set<string>() }: {
+  facts: Fact[]; query: Record<string, string>; initialGrade?: TrustGrade | null; initialAsOf?: number | null
+  ontology?: Ontology; initialSelected?: string | null; initialPathTo?: string | null; contra?: Set<string>
+}) {
   const ticks = useMemo(() => asOfTicks(facts), [facts])
   const [grade, setGrade] = useState<TrustGrade | null>(initialGrade)
   const [asOf, setAsOf] = useState<number | null>(initialAsOf)
@@ -98,9 +107,12 @@ function GraphView({ facts, query, initialGrade = null, initialAsOf = null }: { 
   const known = useMemo(() => factsAsOf(facts, at), [facts, at])
   const shown = useMemo(() => factsOfGrade(known, grade), [known, grade])
   const g = useMemo(() => layoutFactsGraph(shown), [shown])
-  const [sel, setSel] = useState<string | null>(null)
+  const [sel, setSel] = useState<string | null>(initialSelected)
+  const [pathTo, setPathTo] = useState(initialPathTo ?? '')
   const node = sel ? g.nodes.find((n) => n.id === sel) ?? null : null
-  const hood = node ? neighbourhood(g, node.id) : null
+  const path = useMemo(() => (node?.kind === 'entity' && pathTo ? shortestPath(shown, node.id, pathTo, 6, ontology) : null), [node, pathTo, shown, ontology])
+  // Spec 0041: a found path is the spotlight; else the picked node's neighbours.
+  const hood = path?.found ? { nodes: new Set(path.path.flatMap((s) => [s.from, s.to])), edges: new Set(path.path.map((s) => `e:${s.fact.fact_id}`)) } : node ? neighbourhood(g, node.id) : null
   const own = node ? nodeFacts(g, shown, node.id) : null
   const subjectOf = node ? (node.kind === 'entity' ? node.id : own?.incoming[0]?.subject_id ?? null) : null
   const oldThen = known.filter((f) => f.superseded_at !== null).length
@@ -134,10 +146,10 @@ function GraphView({ facts, query, initialGrade = null, initialAsOf = null }: { 
       {!shown.length ? <p className="needs">No fact {grade ? `graded ${grade} ` : ''}was recorded by {at ? when(at, '') : 'now'}.</p> : (
         <div className={`fg-wrap${node ? ' has-insp' : ''}`}>
           <div className="graph-scroll">
-            <svg className={`graph-svg facts-svg${hood ? ' spot' : ''}`} viewBox={`0 0 ${g.width} ${g.height}`} style={{ aspectRatio: `${g.width} / ${g.height}`, minWidth: Math.min(g.width, Math.max(640, Math.round(g.width * 0.7))), maxWidth: g.width, margin: '0 auto' }} role="group" aria-label={`Fact graph: ${g.nodes.length} nodes, ${g.edges.length} edges`} onClick={() => setSel(null)}>
+            <svg className={`graph-svg facts-svg${hood ? ' spot' : ''}`} viewBox={`0 0 ${g.width} ${g.height}`} style={{ aspectRatio: `${g.width} / ${g.height}`, minWidth: Math.min(g.width, Math.max(640, Math.round(g.width * 0.7))), maxWidth: g.width, margin: '0 auto' }} role="group" aria-label={`Fact graph: ${g.nodes.length} nodes, ${g.edges.length} edges`} onClick={() => { setSel(null); setPathTo('') }}>
               <g className="fg-edges">
                 {g.edges.map((e) => (
-                  <path key={e.id} d={e.path} className={`fg-edge tg-${e.grade}${e.superseded ? ' fg-old' : ''}${hood && !hood.edges.has(e.id) ? ' dim' : ''}${hood?.edges.has(e.id) ? ' lit' : ''}`} />
+                  <path key={e.id} d={e.path} className={`fg-edge tg-${e.grade}${e.superseded ? ' fg-old' : ''}${hood && !hood.edges.has(e.id) ? ' dim' : ''}${hood?.edges.has(e.id) ? ' lit' : ''}${path?.found && hood?.edges.has(e.id) ? ' fg-path' : ''}`} />
                 ))}
               </g>
               <g className="fg-tags">
@@ -157,9 +169,9 @@ function GraphView({ facts, query, initialGrade = null, initialAsOf = null }: { 
                   const pick = () => setSel(sel === n.id ? null : n.id)
                   const k = n.ek ? ENTITY_KINDS.find((x) => x.id === n.ek)! : null
                   return (
-                    <g key={n.id} className={`fg-node fg-${n.kind}${sel === n.id ? ' on' : ''}${hood && !hood.nodes.has(n.id) ? ' dim' : ''}`} transform={`translate(${n.x},${n.y})`}
+                    <g key={n.id} className={`fg-node fg-${n.kind}${sel === n.id ? ' on' : ''}${hood && !hood.nodes.has(n.id) ? ' dim' : ''}${contra.has(n.id) ? ' fg-contra' : ''}${path?.found && hood?.nodes.has(n.id) ? ' fg-path' : ''}`} transform={`translate(${n.x},${n.y})`}
                       role="button" tabIndex={0} aria-pressed={sel === n.id} aria-label={`${n.kind === 'entity' ? `Entity (${k?.label ?? 'other'})` : 'Value'} ${n.label}, ${n.degree} ${n.degree === 1 ? 'fact' : 'facts'}`}
-                      onClick={(ev) => { ev.stopPropagation(); pick() }} onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick() } }}>
+                      onClick={(ev) => { ev.stopPropagation(); pick(); setPathTo('') }} onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); setPathTo('') } }}>
                       {n.kind === 'entity' ? <>
                         <circle r={n.r} className={`fg-dot fg-ek-${n.ek}`} />
                         <text y={4} textAnchor="middle" className="fg-ek-glyph" aria-hidden="true">{k?.glyph}</text>
@@ -178,10 +190,11 @@ function GraphView({ facts, query, initialGrade = null, initialAsOf = null }: { 
             <aside className="card inspector" aria-label="Selected node">
               <div className="insp-head">
                 <span className="muted small">{node.kind === 'entity' ? `Entity · ${ENTITY_KINDS.find((x) => x.id === node.ek)?.label ?? 'other'}` : 'Value'}</span>
-                <button type="button" className="tool" aria-label="Clear the selection" onClick={() => setSel(null)}><X size={16} aria-hidden="true" /></button>
+                <button type="button" className="tool" aria-label="Clear the selection" onClick={() => { setSel(null); setPathTo('') }}><X size={16} aria-hidden="true" /></button>
               </div>
               <h3><code className="wrap">{node.kind === 'entity' ? node.id : node.label}</code></h3>
               <p className="small muted">{own.outgoing.length} outgoing · {own.incoming.length} incoming · {(hood?.nodes.size ?? 1) - 1} {(hood?.nodes.size ?? 1) - 1 === 1 ? 'neighbour' : 'neighbours'}{at ? ` · as recorded at ${when(at, '')}` : ''}</p>
+              {node.kind === 'entity' && <BlastAndPath entity={node.id} facts={shown} ontology={ontology} pathTo={pathTo} setPathTo={setPathTo} path={path} />}
               {own.outgoing.length > 0 && <><h4>Outgoing</h4><ul className="insp-list">{own.outgoing.map((f) => <FactLine key={f.fact_id} f={f} self={node.id} />)}</ul></>}
               {own.incoming.length > 0 && <><h4>Incoming</h4><ul className="insp-list">{own.incoming.map((f) => <FactLine key={f.fact_id} f={f} self={node.id} />)}</ul></>}
               {subjectOf && <Link className="btn" href={`/facts?${new URLSearchParams({ subject: subjectOf, view: 'graph' })}`}>Filter by subject {subjectOf}</Link>}
@@ -236,7 +249,7 @@ function CellsView({ facts }: { facts: Fact[] }) {
                 <div className="cells" role="list">
                   {mine.map((f) => (
                     <button key={f.fact_id} type="button" role="listitem" className={`cell tg-${g}${f.superseded_at ? ' old' : ''}${pick === f.fact_id ? ' on' : ''}`} aria-pressed={pick === f.fact_id}
-                      title={`${f.subject_id} ${f.predicate} = ${f.object_value}${f.superseded_at ? ' (superseded)' : ''}`} aria-label={`${f.subject_id} ${f.predicate} = ${f.object_value}, ${g}${f.superseded_at ? ', superseded' : ''}`}
+                      title={`${f.subject_id} ${f.predicate} = ${f.object_value}${f.superseded_at ? ' (superseded)' : ''} · ${f.source ?? 'notebook'}`} aria-label={`${f.subject_id} ${f.predicate} = ${f.object_value}, ${g}${f.superseded_at ? ', superseded' : ''}`}
                       onClick={() => setPick(f.fact_id)} />
                   ))}
                 </div>
@@ -260,12 +273,17 @@ export function keepView(v: FactsView, doc: Pick<Document, 'querySelector' | 'cr
   field.value = v
 }
 
-export function FactsCockpit({ facts, view, explicit, query, disclosure, initialGrade, initialAsOf }: {
+export function FactsCockpit({ facts, view, explicit, query, disclosure, initialGrade, initialAsOf, ontology = BUNDLED_ONTOLOGY, ontologySource = 'bundled', ontologyNote = null, initialFocus = null, initialPathTo = null }: {
   facts: Fact[]; view: FactsView; explicit: boolean; query: Record<string, string>; disclosure: FactsDisclosure
   /** The graph's first trust-grade filter and as-of instant (an index into the facts' instants), else all and latest. */
   initialGrade?: TrustGrade | null; initialAsOf?: number | null
+  /** Spec 0041: the ontology shown and checked against, where it came from, and the graph's first picked entity and path target. */
+  ontology?: Ontology; ontologySource?: 'live' | 'bundled'; ontologyNote?: string | null; initialFocus?: string | null; initialPathTo?: string | null
 }) {
   const [shown, setShown] = useState<FactsView>(view)
+  const [focus, setFocus] = useState<{ id: string | null; n: number }>({ id: initialFocus, n: 0 })
+  const contra = useMemo(() => contradictions(facts, ontology), [facts, ontology])
+  const contraSubjects = useMemo(() => new Set(contra.map((c) => c.subject)), [contra])
   useEffect(() => {
     if (explicit) return setShown(view)
     const d = loadPrefs().defaultFactsView
@@ -274,14 +292,18 @@ export function FactsCockpit({ facts, view, explicit, query, disclosure, initial
   const href = (v: FactsView) => `/facts?${new URLSearchParams({ ...query, view: v })}`
   return (
     <>
-      <FactsDisclosureStrip d={disclosure} />
+      {facts.length > 0 && <FactsDisclosureStrip d={disclosure} />}
+      <ContradictionsStrip items={contra} onFocus={(id) => { setFocus((f) => ({ id, n: f.n + 1 })); setShown('graph'); keepView('graph'); window.history.replaceState(null, '', href('graph')) }} />
       <nav className="view-switch" aria-label="Views">
         {FACTS_VIEWS.map((v) => {
           const Icon = VIEW_ICONS[v]
           return <Link key={v} href={href(v)} aria-current={v === shown ? 'page' : undefined} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); setShown(v); keepView(v); window.history.replaceState(null, '', href(v)) } }}><Icon size={16} aria-hidden="true" />{FACTS_VIEW_LABELS[v]}</Link>
         })}
       </nav>
-      {shown === 'graph' ? <GraphView facts={facts} query={query} initialGrade={initialGrade} initialAsOf={initialAsOf} /> : shown === 'cells' ? <CellsView facts={facts} /> : <FactsTable rows={facts} />}
+      {shown === 'ontology' ? <OntologyPanel o={ontology} source={ontologySource} note={ontologyNote} />
+        : !facts.length ? <p>No fact matches these filters.</p>
+        : shown === 'graph' ? <GraphView key={focus.n} facts={facts} query={query} initialGrade={initialGrade} initialAsOf={initialAsOf} ontology={ontology} initialSelected={focus.id} initialPathTo={focus.n === 0 ? initialPathTo : null} contra={contraSubjects} />
+        : shown === 'cells' ? <CellsView facts={facts} /> : <FactsTable rows={facts} />}
     </>
   )
 }

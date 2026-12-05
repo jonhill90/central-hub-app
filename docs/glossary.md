@@ -24,6 +24,8 @@ Each word has one meaning. Status follows ISO 10241-1:
 |---|---|---|---|---|
 | area | preferred | A group of rooms shown as one card on the Hub home (for example Home lab). | [spec 0001](specs/0001-screen-shell-and-catalog.md) | |
 | room | preferred | One part of the lab (for example Keycloak), with a status, owner, docs link and exit path. | [spec 0001](specs/0001-screen-shell-and-catalog.md) | |
+| runtime fact | preferred | A fact an agent asserted or a delivered loop run proved while it worked, kept append-only in `loop.runtime_facts` beside the notebook's fact graph and checked against the ontology; superseded by a new fact, never changed. | [spec 0041](specs/0041-knowledge-graph-engine-ontology-and-runtime-facts.md) | live fact |
+| ontology | preferred | The fact graph's versioned vocabulary (`schemas/ontology.json` in loop-engine): entity kinds, predicates and which hold one value at a time, trust grades and the evidence each needs. | [spec 0041](specs/0041-knowledge-graph-engine-ontology-and-runtime-facts.md) | schema of facts |
 | catalog | preferred | The YAML files in `services/web/catalog/` that describe areas and rooms. Describing is all they do. | [D-0001](decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md) | |
 | seam | preferred | A place where a part can be swapped because it sits behind a plain contract. | [D-0001](decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md); [D-0003](decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md) | |
 | exit path | preferred | How to remove or replace a part. | [`AGENTS.md`](../AGENTS.md) rule 4 | |

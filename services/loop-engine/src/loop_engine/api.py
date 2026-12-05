@@ -45,6 +45,22 @@ task changed since `expected_version`, or another agent holds it):
     POST   /workbench/tasks/<id>/handoff     {"actor", "to_agent", "note", "status"?, "expected_version"?}
     POST   /workbench/tasks/<id>/comment     {"actor", "body"} (201)
 
+The knowledge graph (spec 0041), on the same database:
+
+    GET    /workbench/ontology               the versioned ontology (ontology.py), the same JSON every time
+    GET    /workbench/facts?subject&predicate&trust_grade&include_superseded&limit
+                                             the runtime facts, newest first, each with superseded_at, superseded_by,
+                                             active and source "runtime" (runtime_facts.py)
+    POST   /workbench/facts                  one fact, checked against the ontology and appended (201); 400 with
+                                             `errors` [{field, code, message}], 409 when the fact it supersedes already is
+    GET    /workbench/facts/analyze?op=neighbors|path|blast_radius|contradictions&entity&target&depth&max_hops
+                                             graph_analyze.py over the runtime facts
+    POST   /workbench/rag/ingest             {"source_ref", "text", "title"?, "target_tokens"?, "overlap_tokens"?}: the
+                                             text chunked (rag_chunker.py) and stored once by its sha256 (201, or 200
+                                             when it was there already); text that looks like a credential is 400
+    POST   /workbench/rag/search             {"query", "top_k"?, "run_id"?}: hybrid search (rag_store.py), each search
+                                             written to the retrieval log
+
 Spec 0040: a workbench change is recorded with its actor: the `X-Central-Hub-Actor` header the web app sends for its
 signed-in person (1 to 128 letters, digits, '.', '_', ':', '@' or '-'; anything else is 400), or `api` for a direct
 bearer call without it.
@@ -91,6 +107,13 @@ from .checkpoint import (
 )
 from .dispatch import PRESSURE_OFF, Dispatcher, DispatchRefused
 from .fault_localization import diagnose
+from .graph_analyze import MAX_DEPTH, MAX_HOPS, blast_radius, contradictions, neighbors, shortest_path
+from .ontology import GRADE_NAMES, ONTOLOGY, looks_like_a_credential
+from .rag_chunker import ChunkError, chunk_document
+from .rag_store import RagError, RagStore
+from .runtime_facts import LIST_DEFAULT as FACTS_DEFAULT
+from .runtime_facts import LIST_MAX as FACTS_MAX
+from .runtime_facts import FactInvalid, RuntimeFactsStore
 from .workbench import (
     CHANGE_KINDS,
     CHANGES_DEFAULT,
@@ -181,6 +204,18 @@ TASK_ROUTES = {
     (True, "comment"): ("POST",),
 }
 TASK_FILTERS = ("status", "assignee", "priority", "repo", "label", "limit")
+FACTS_OFF = "the runtime facts are off: serve was started without a runtime facts store"
+RAG_OFF = "retrieval is off: serve was started without a retrieval store"
+RAG_UNAVAILABLE = "the retrieval store is unavailable"
+FACT_FILTERS = ("subject", "predicate", "trust_grade", "include_superseded", "limit")
+ANALYZE_OPS = ("neighbors", "path", "blast_radius", "contradictions")
+ANALYZE_KEYS = ("op", "entity", "target", "depth", "max_hops")
+ENTITY_MAX = 256
+RAG_MAX_BODY = 512 * 1024
+RAG_TEXT_MAX = 200_000
+RAG_QUERY_MAX = 1000
+RAG_TOP_K = 20
+RAG_CONTENT_SHOWN = 4000
 
 
 def _int(value: str, name: str, low: int, high: int) -> int:
@@ -246,6 +281,8 @@ def make_handler(
     provider_probe: Probe = default_probe,
     chat: WorkbenchChat | None = None,
     work_factory: Callable[[], WorkStore] | None = None,
+    facts_factory: Callable[[], RuntimeFactsStore] | None = None,
+    rag_factory: Callable[[], RagStore] | None = None,
 ) -> type:
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
     live_enabled = dispatcher is not None and dispatcher.live_enabled
@@ -348,6 +385,8 @@ def make_handler(
                 return self._send(200, PRESSURE_OFF if dispatcher is None else dispatcher.pressure_status())
             if parts[:2] == ["workbench", "tasks"]:
                 return self._tasks(method, parts[2:], url.query)
+            if parts[:2] in (["workbench", "ontology"], ["workbench", "facts"], ["workbench", "rag"]):
+                return self._knowledge(method, parts[1:], url.query)
             if parts[:1] == ["workbench"]:
                 return self._workbench(method, parts[1:], url.query)
             if parts[:1] != ["runs"] or len(parts) > 3 or (len(parts) >= 2 and not parts[1]):
@@ -383,6 +422,8 @@ def make_handler(
                 self._send(exc.status, {**exc.extra, "error": exc.message})
             except ChatRefused as exc:
                 self._send(exc.status, exc.body())
+            except FactInvalid as exc:
+                self._send(400, {"error": str(exc), "errors": exc.errors})  # names fields, never their values
             except RunLockedError:
                 self._send(409, {"error": "a controller holds the run now; answer again once it stops"})
             except CheckpointError:
@@ -570,6 +611,87 @@ def make_handler(
                 answer = getattr(store, action)(key, body)
                 self._send(201 if action == "comment" else 200, answer)
 
+        # --- the knowledge graph (spec 0041) --------------------------------------------------------------------------
+
+        def _knowledge(self, method: str, rest: list[str], query: str) -> None:
+            if method not in ("POST",) and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            routes = {("ontology",): ("GET",), ("facts",): ("GET", "POST"), ("facts", "analyze"): ("GET",),
+                      ("rag", "ingest"): ("POST",), ("rag", "search"): ("POST",)}
+            methods = routes.get(tuple(rest))
+            if methods is None:
+                raise _Refused(404, "not found")
+            if method not in methods:
+                raise _Refused(405, "method not allowed")
+            if rest[0] == "ontology":
+                if query:
+                    raise _Refused(400, "GET /workbench/ontology takes no query")
+                return self._send(200, ONTOLOGY)
+            if rest[0] == "rag":
+                return self._rag(rest[1], query)
+            if facts_factory is None:
+                raise _Refused(503, FACTS_OFF)
+            if method == "POST":
+                if query:
+                    raise _Refused(400, "POST /workbench/facts takes no query")
+                body = self._body(MAX_BODY + 16 * 1024)  # evidence_text is up to 16,000 characters
+                try:
+                    actor = check_change_actor(self.headers.get(ACTOR_HEADER))
+                except WorkbenchInvalid:
+                    raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+                with contextlib.closing(facts_factory()) as store:
+                    fact = store.assert_fact(body, actor=actor)
+                return self._send(201, {"fact": fact}, {"Location": f"/workbench/facts?subject={urllib.parse.quote(fact['subject'], safe='')}"})
+            if len(rest) == 2:
+                return self._analyze(query)
+            with contextlib.closing(facts_factory()) as store:
+                return self._send(200, store.list_facts(**_fact_filters(query)))
+
+        def _analyze(self, query: str) -> None:
+            parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+            if set(parsed) - set(ANALYZE_KEYS) or any(len(v) != 1 for v in parsed.values()):
+                raise _Refused(400, f"the query takes {', '.join(ANALYZE_KEYS)}, once each")
+            op = parsed.get("op", [None])[0]
+            if op not in ANALYZE_OPS:
+                raise _Refused(400, f"op is one of {', '.join(ANALYZE_OPS)}")
+            given = {k: v[0] for k, v in parsed.items()}
+            for key in ("entity", "target"):
+                if key in given and not 1 <= len(given[key]) <= ENTITY_MAX:
+                    raise _Refused(400, f"{key} is 1 to {ENTITY_MAX} characters")
+            need = {"neighbors": ("entity",), "path": ("entity", "target"), "blast_radius": ("entity",),
+                    "contradictions": ()}[op]
+            if any(k not in given for k in need):
+                raise _Refused(400, f"op {op} needs {', '.join(need)}")
+            depth = _int(given["depth"], "depth", 1, MAX_DEPTH) if "depth" in given else 1
+            hops = _int(given["max_hops"], "max_hops", 1, MAX_HOPS) if "max_hops" in given else None
+            with contextlib.closing(facts_factory()) as store:  # type: ignore[misc]
+                facts = store.all_facts()
+            if op == "neighbors":
+                answer = neighbors(facts, given["entity"], depth)
+            elif op == "path":
+                answer = shortest_path(facts, given["entity"], given["target"], hops or 6)
+            elif op == "blast_radius":
+                answer = blast_radius(facts, given["entity"], hops or 4)
+            else:
+                found = contradictions(facts)
+                answer = {"contradictions": found, "count": len(found)}
+            self._send(200, {"op": op, "facts_read": len(facts), **answer})
+
+        def _rag(self, action: str, query: str) -> None:
+            if query:
+                raise _Refused(400, "the retrieval paths take no query")
+            if rag_factory is None:
+                raise _Refused(503, RAG_OFF)
+            body = self._body(RAG_MAX_BODY)
+            try:
+                if action == "ingest":
+                    status, answer = _rag_ingest(rag_factory, body)
+                else:
+                    status, answer = 200, _rag_search(rag_factory, body)
+            except (RagError, ChunkError):
+                raise _Refused(503, RAG_UNAVAILABLE) from None
+            self._send(status, answer)
+
         def _wb_agents(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, _: Any):
             if key is None and method == "GET":
                 agents = store.list_agents()
@@ -646,8 +768,9 @@ def make_handler(
 
 
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
-_LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks"})
+_LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
+_LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"})}
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
@@ -662,8 +785,10 @@ def _logged_route(target: str) -> str:
     root, shown = parts[1], [parts[1]]
     for i, p in enumerate(parts[2:]):
         tasks = root == "workbench" and parts[2:3] == ["tasks"]
+        known = _LOG_KNOWLEDGE_ACTIONS.get(parts[2]) if root == "workbench" and len(parts) > 2 else None
         keep = (root == "workbench" and ((i == 0 and p in _LOG_COLLECTIONS) or (i == 2 and p == "test" and not tasks)
-                                         or (i == 2 and tasks and p in _LOG_TASK_ACTIONS))) or (
+                                         or (i == 2 and tasks and p in _LOG_TASK_ACTIONS)
+                                         or (i == 1 and known is not None and p in known))) or (
             root == "runs" and i == 1 and p in _LOG_RUN_ACTIONS)
         shown.append(p if keep else "*")
     return "/" + "/".join(shown)
@@ -687,6 +812,84 @@ def _task_filters(query: str) -> dict:
     return out
 
 
+def _fact_filters(query: str) -> dict:
+    """GET /workbench/facts's query: each filter at most once; include_superseded is true or false."""
+    parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(parsed) - set(FACT_FILTERS) or any(len(v) != 1 for v in parsed.values()):
+        raise _Refused(400, f"the query takes {', '.join(FACT_FILTERS)}, once each")
+    out: dict[str, Any] = {}
+    for key in ("subject", "predicate"):
+        if key in parsed:
+            if not 1 <= len(parsed[key][0]) <= ENTITY_MAX:
+                raise _Refused(400, f"{key} is 1 to {ENTITY_MAX} characters")
+            out[key] = parsed[key][0]
+    if "trust_grade" in parsed:
+        if parsed["trust_grade"][0] not in GRADE_NAMES:
+            raise _Refused(400, f"trust_grade is one of {', '.join(GRADE_NAMES)}")
+        out["trust_grade"] = parsed["trust_grade"][0]
+    if "include_superseded" in parsed:
+        if parsed["include_superseded"][0] not in ("true", "false"):
+            raise _Refused(400, "include_superseded is true or false")
+        out["include_superseded"] = parsed["include_superseded"][0] == "true"
+    out["limit"] = _int(parsed["limit"][0], "limit", 1, FACTS_MAX) if "limit" in parsed else FACTS_DEFAULT
+    return out
+
+
+def _rag_ingest(factory: Callable[[], RagStore], body: dict) -> tuple[int, dict]:
+    """POST /workbench/rag/ingest: the text chunked and stored once; 201 when new, 200 when it was there."""
+    if set(body) - {"source_ref", "text", "title", "target_tokens", "overlap_tokens"} or "text" not in body:
+        raise _Refused(400, 'the body is {"source_ref", "text", "title"?, "target_tokens"?, "overlap_tokens"?}')
+    text = body["text"]
+    if not isinstance(text, str) or not 1 <= len(text) <= RAG_TEXT_MAX or not text.strip():
+        raise _Refused(400, f"text is 1 to {RAG_TEXT_MAX} characters, not only spaces")
+    if looks_like_a_credential(text):
+        raise _Refused(400, "text looks like it holds a credential; it is not stored")
+    sizes = {k: body[k] for k in ("target_tokens", "overlap_tokens") if k in body}
+    if any(type(v) is not int or not 0 <= v <= 2000 for v in sizes.values()):
+        raise _Refused(400, "target_tokens and overlap_tokens are whole numbers up to 2000")
+    try:
+        doc = chunk_document(text, body.get("source_ref"), **sizes)
+    except ChunkError as exc:
+        raise _Refused(400, str(exc)) from None
+    if not doc.chunks:
+        raise _Refused(400, "text has no words to store")
+    with contextlib.closing(factory()) as store:
+        try:
+            done = store.ingest(doc, title=body.get("title"))
+        except RagError as exc:
+            if "title" in str(exc) or "source_ref" in str(exc):
+                raise _Refused(400, str(exc)) from None
+            raise
+    return (201 if done.created else 200), {"doc_id": done.doc_id, "content_sha256": done.content_sha256,
+                                            "created": done.created, "chunk_ids": list(done.chunk_ids),
+                                            "chunks": len(done.chunk_ids)}
+
+
+def _rag_search(factory: Callable[[], RagStore], body: dict) -> dict:
+    """POST /workbench/rag/search: the best chunks for the query, its search written to the retrieval log."""
+    if set(body) - {"query", "top_k", "run_id"} or "query" not in body:
+        raise _Refused(400, 'the body is {"query", "top_k"?, "run_id"?}')
+    query = body["query"]
+    if not isinstance(query, str) or not 1 <= len(query) <= RAG_QUERY_MAX or not query.strip() or "\x00" in query:
+        raise _Refused(400, f"query is 1 to {RAG_QUERY_MAX} characters, not only spaces")
+    top_k = body.get("top_k", 5)
+    if type(top_k) is not int or not 1 <= top_k <= RAG_TOP_K:
+        raise _Refused(400, f"top_k is a whole number from 1 to {RAG_TOP_K}")
+    run_id = body.get("run_id")
+    if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
+        raise _Refused(400, "run_id is null or a run id")
+    with contextlib.closing(factory()) as store:
+        found = store.search(query, limit=top_k, run_id=run_id)
+    return {
+        "query": found.query, "top_k": top_k, "count": len(found.hits), "retrieval_id": found.retrieval_id,
+        "retrieval_recorded": found.retrieval_id is not None, "vector_search_ok": found.vector_search_ok,
+        "fallback_reason": found.fallback_reason,
+        "hits": [{"chunk_id": h.chunk_id, "doc_id": h.doc_id, "chunk_index": h.chunk_index, "source_ref": h.source_ref,
+                  "content_sha256": h.content_sha256, "content": h.content[:RAG_CONTENT_SHOWN],
+                  "score": round(h.score, 6), "fts_score": round(h.fts_score, 6)} for h in found.hits],
+    }
+
+
 def _same_id(body: dict | None, field: str, key: str) -> dict:
     """A PUT's body with the path's id; an id in the body must be the same one."""
     body = dict(body or {})
@@ -706,6 +909,8 @@ def make_server(
     provider_probe: Probe = default_probe,
     chat: WorkbenchChat | None = None,
     work_factory: Callable[[], WorkStore] | None = None,
+    facts_factory: Callable[[], RuntimeFactsStore] | None = None,
+    rag_factory: Callable[[], RagStore] | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -719,7 +924,8 @@ def make_server(
         server_class = _V6
     server = server_class(
         (host, port),
-        make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory),
+        make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
+                     facts_factory, rag_factory),
     )
     server.daemon_threads = True
     return server

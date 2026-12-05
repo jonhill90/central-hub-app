@@ -23,6 +23,10 @@ jobs:
         run: python3 -I docs/reference/images/build.py --check
       - name: hub-mcp's copy of loop-engine's schema is the same file (spec 0021)
         run: tail -n +3 services/mcp/tests/loop_schema.sql | cmp - services/loop-engine/sql/loop_schema.sql
+      - name: hub-mcp's and the web app's copies of loop-engine's ontology are the same file (spec 0041)
+        run: |
+          cmp services/loop-engine/schemas/ontology.json services/mcp/src/hub_mcp/ontology.json
+          cmp services/loop-engine/schemas/ontology.json services/web/src/lib/ontology.json
       - name: The web app's runs fixture uses only loop-engine's tables and columns (spec 0022)
         run: |
           python3 - <<'PY'
@@ -153,6 +157,9 @@ jobs:
           # Spec 0039: the task board likewise, a read and a change.
           test "$(code http://127.0.0.1:3002/api/v1/workbench/tasks)" = 503
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/tasks/t1/claim)" = 503
+          # Spec 0041: the ontology, the runtime facts and an assertion likewise.
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/ontology)" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/facts)" = 503
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307
@@ -183,6 +190,9 @@ jobs:
           # Spec 0039: the task board needs a session once on, for a read and a change.
           test "$(code http://127.0.0.1:3004/api/v1/workbench/tasks)" = 401
           test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/tasks/t1)" = 401
+          # Spec 0041: the knowledge graph needs a session once on, for a read and an assertion.
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/facts)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/facts)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!

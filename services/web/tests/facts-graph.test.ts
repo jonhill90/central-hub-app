@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createElement } from 'react'
 import Facts from '@/app/facts/page'
 import type { Fact, FactStats, TrustGrade } from '@/lib/hub'
-import { NODE_MAX, deriveFactsDisclosure, isEntity, layoutFactsGraph, literalId, neighbourhood, nodeFacts, proofTrail } from '@/lib/facts-graph-layout'
+import { ENTITY_KINDS, NODE_MAX, asOfTicks, deriveFactsDisclosure, entityKind, factsAsOf, factsOfGrade, isEntity, layoutFactsGraph, literalId, neighbourhood, nodeFacts, proofTrail } from '@/lib/facts-graph-layout'
 import { FactsCockpit, keepView } from '@/components/FactsCockpit'
 import { makeGraph } from './facts-fixture'
 
@@ -130,6 +130,85 @@ describe('the coverage and freshness disclosure (spec 0030)', () => {
     const none = deriveFactsDisclosure(null, [])
     expect([none.newestObserved, none.newestRecorded, none.total, none.activePct]).toEqual([null, null, 0, 0])
     expect(renderToStaticMarkup(createElement(FactsCockpit, { facts: [fact('a:b', 'p', 'o')], view: 'table', explicit: false, query: {}, disclosure: none }))).toContain('No timestamp')
+  })
+})
+
+// Spec 0037: entity-kind rings, the toolbar's grade pills and the as-of timeline.
+const timed = (): Fact[] => [
+  fact('agent:builder', 'runs_on', 'host:node-a', 'measured_live', { recorded_at: '2026-11-01T00:00:00Z' }),
+  fact('svc:api', 'depends_on', 'db:facts', 'sourced', { recorded_at: '2026-11-01T00:00:00Z' }),
+  fact('svc:api', 'version', '1.2', 'inferred', { recorded_at: '2026-11-03T00:00:00Z', superseded_at: '2026-11-05T00:00:00Z', superseded_by: 'fz' }),
+  fact('svc:api', 'version', '1.3', 'measured_live', { recorded_at: '2026-11-05T00:00:00Z' }),
+  fact('loop-run:r1', 'touched', 'svc:api', 'not_tested', { recorded_at: '2026-11-07T00:00:00Z' }),
+  fact('widget', 'colour', 'blue', 'sourced', { recorded_at: '2026-11-07T00:00:00.000Z' }),
+]
+const graph = (facts: Fact[], extra: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(FactsCockpit, { facts, view: 'graph', explicit: true, query: {}, disclosure: deriveFactsDisclosure(null, facts), ...extra }))
+
+describe('the knowledge graph\'s kinds, grade pills and as-of timeline (spec 0037)', () => {
+  it('classifies an entity by its id\'s prefix, and draws its kind as a ring, a glyph and a legend pill', () => {
+    expect(['agent:builder', 'system:hub', 'svc:api', 'service:x', 'host:web-1', 'vm:a', 'db:facts', 'database:x', 'loop-run:r1', 'run:a', 'widget', 'thing:x', ':x'].map(entityKind))
+      .toEqual(['agent', 'system', 'system', 'system', 'host', 'host', 'db', 'db', 'run', 'run', 'other', 'other', 'other'])
+    expect(new Set(ENTITY_KINDS.map((k) => k.glyph)).size).toBe(ENTITY_KINDS.length)
+    const g = layoutFactsGraph(timed())
+    expect(Object.fromEntries(g.nodes.filter((x) => x.kind === 'entity').map((x) => [x.id, x.ek]))).toEqual({ 'agent:builder': 'agent', 'host:node-a': 'host', 'svc:api': 'system', 'db:facts': 'db', 'loop-run:r1': 'run', widget: 'other' })
+    expect(g.nodes.filter((x) => x.kind === 'literal').every((x) => x.ek === null)).toBe(true)
+    // Radii grow with degree: svc:api has four facts, agent:builder one.
+    const r = Object.fromEntries(g.nodes.map((x) => [x.id, x.r]))
+    expect(r['svc:api']).toBeGreaterThan(r['agent:builder'])
+    const h = graph(timed())
+    expect(h).toContain('class="fg-dot fg-ek-system"')
+    expect(h).toContain('class="fg-dot fg-ek-run"')
+    expect(h).toMatch(/<ul class="ek-legend" aria-label="Entity kinds"><li class="ek-pill ek-agent"><span class="ek-ring" aria-hidden="true">A<\/span>agent <strong>1<\/strong><\/li>/)
+    expect(h).toContain('<li class="ek-pill ek-db"><span class="ek-ring" aria-hidden="true">D</span>db <strong>1</strong></li>')
+    expect(h).toContain('aria-label="Entity (system / svc) svc:api, 4 facts"')
+  })
+  it('the toolbar\'s grade pills count each grade and keep one, in the browser', () => {
+    const facts = timed()
+    expect(factsOfGrade(facts, 'measured_live').map((f) => f.object_value)).toEqual(['host:node-a', '1.3'])
+    expect(factsOfGrade(facts, null)).toBe(facts)
+    const all = graph(facts)
+    expect(all).toMatch(/role="group" aria-label="Show one trust grade"><button type="button" aria-pressed="true">All <strong>6<\/strong><\/button>/)
+    expect(all).toMatch(/measured_live <strong>2<\/strong>/)
+    const one = graph(facts, { initialGrade: 'not_tested' })
+    expect(one).toMatch(/aria-pressed="true"><span class="dot tg-not_tested" aria-hidden="true"><\/span>not_tested <strong>1<\/strong>/)
+    expect(one.match(/class="fg-edge /g)).toHaveLength(1)
+    expect(one).toContain('1 fact as edges')
+  })
+  it('the as-of timeline steps through the facts\' own recorded and superseded instants, honestly', () => {
+    const facts = timed()
+    // 11-07 appears twice in two spellings; it is one instant.
+    expect(asOfTicks(facts)).toEqual(['2026-11-01T00:00:00Z', '2026-11-03T00:00:00Z', '2026-11-05T00:00:00Z', '2026-11-07T00:00:00Z'])
+    expect(asOfTicks([{ recorded_at: 'bad', superseded_at: null }])).toEqual([])
+    expect(factsAsOf(facts, null)).toBe(facts)
+    const early = factsAsOf(facts, '2026-11-03T00:00:00Z')
+    expect(early.map((f) => f.object_value)).toEqual(['host:node-a', 'db:facts', '1.2'])
+    // Superseded only on 11-05, so as of 11-03 the 1.2 version was current.
+    expect(early[2].superseded_at).toBeNull()
+    expect(factsAsOf(facts, '2026-11-05T00:00:00Z').find((f) => f.object_value === '1.2')!.superseded_at).toBe('2026-11-05T00:00:00Z')
+    const h = graph(facts)
+    expect(h).toContain('<label for="fg-asof-range" class="fg-asof-label">As recorded at</label>')
+    expect(h).toMatch(/type="range" min="0" max="3" step="1" aria-valuetext="latest" value="3"/)
+    expect(h).toContain('<strong>Latest</strong>')
+    expect(h).toContain('6 of 6 facts recorded by then · 1 superseded by then · 4 instants')
+    expect(h).toMatch(/<button type="button" class="btn sm" disabled="">Latest<\/button>/)
+    const then = graph(facts, { initialAsOf: 1 })
+    expect(then).toContain('<strong>2026-11-03 00:00:00 UTC</strong>')
+    expect(then).toContain('3 of 6 facts recorded by then · 0 superseded by then')
+    expect(then.match(/class="fg-edge /g)).toHaveLength(3)
+    expect(then).not.toMatch(/class="fg-edge [^"]*fg-old/)
+    expect(h).toMatch(/class="fg-edge tg-inferred fg-old"/)
+    expect(then).toMatch(/<button type="button" class="btn sm">Latest<\/button>/)
+    // The loaded answer lacks facts superseded before it was read: it says so, and links the fact graph's own answer then.
+    expect(h).toContain('A fact superseded before this answer was read is not among them')
+    expect(h).not.toContain('Load as recorded then</a>')
+    expect(renderToStaticMarkup(createElement(FactsCockpit, { facts, view: 'graph', explicit: true, query: { subject: 'svc:api' }, disclosure: deriveFactsDisclosure(null, facts), initialAsOf: 1 })))
+      .toContain('href="/facts?subject=svc%3Aapi&amp;recorded_at=2026-11-03T00%3A00%3A00Z&amp;view=graph">Load as recorded then</a>')
+    // A grade with nothing recorded by then says so instead of an empty drawing.
+    expect(graph(facts, { initialAsOf: 0, initialGrade: 'not_tested' })).toContain('No fact graded not_tested was recorded by 2026-11-01 00:00:00 UTC.')
+  })
+  it('hides the timeline when the facts have fewer than two instants', () => {
+    const one = [fact('a:b', 'p', 'o', 'sourced', { recorded_at: '2026-11-01T00:00:00Z' }), fact('a:b', 'q', 'o', 'sourced', { recorded_at: '2026-11-01T00:00:00Z' })]
+    expect(graph(one)).not.toContain('fg-asof')
   })
 })
 

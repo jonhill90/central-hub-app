@@ -3,6 +3,7 @@
 // { known: false } and shows as such, never as 0. The run buckets are derived from the run statuses each time, never
 // stored.
 import type { FactStats, RunList, RunStatus, RunSummary } from './hub'
+import { money, num, type WorkbenchView } from './workbench-catalog'
 
 export interface Metric { known: boolean; value: number | null; detail?: string }
 export const unknown = (detail: string): Metric => ({ known: false, value: null, detail })
@@ -82,4 +83,54 @@ export function waited(since: string, now = Date.now()): string {
   if (d) return h ? `${d}d ${h}h` : `${d}d`
   if (h) return min ? `${h}h ${min}m` : `${h}h`
   return `${min}m`
+}
+
+// --- the workbench pulse (spec 0037) ----------------------------------------------------------------------------------
+// The home page's three workbench tiles, from what /agents and /connect read on the server (spec 0036's WorkbenchView).
+// Loop control off, signed out or a list that failed is { known: false } with its reason; a number shown is one read.
+
+/** A tile's value: a count, or a phrase the source itself answered ("No calls today", "Not reported"). */
+export interface Pulse extends Metric { shown?: string }
+
+export type WorkbenchPulseView = Pick<WorkbenchView, 'state' | 'agents' | 'providers' | 'models' | 'usage' | 'notes'>
+const offReason = (v: WorkbenchPulseView, what: keyof WorkbenchView['notes']) =>
+  v.state === 'off' ? 'loop control is off' : v.state === 'signed_out' ? 'sign in to read the workbench' : v.notes[what] ?? 'the workbench cannot be read'
+
+/** The workbench's agents (with how many run and how many have a box), else the catalog's agent sheets. */
+export function agentPulse(v: WorkbenchPulseView, sheets: number | null): Pulse {
+  if (v.state === 'on' && v.agents) {
+    const running = v.agents.filter((a) => a.status === 'running').length
+    const boxes = v.agents.filter((a) => a.box_runtime !== 'none').length
+    return known(v.agents.length, `${running} running · ${boxes} ${boxes === 1 ? 'box' : 'boxes'} configured`)
+  }
+  if (sheets !== null) return known(sheets, `agent sheets in the catalog (${offReason(v, 'agents')})`)
+  return unknown('the agent sheets cannot be read')
+}
+
+/** Connected providers, with how many are saved and how many models are switched on. */
+export function providerPulse(v: WorkbenchPulseView): Pulse {
+  if (v.state !== 'on' || !v.providers) return unknown(offReason(v, 'providers'))
+  const connected = v.providers.filter((p) => p.status === 'connected').length
+  const models = v.models ? `${v.models.filter((m) => m.enabled).length} of ${v.models.length} models enabled` : 'models unavailable'
+  return known(connected, `of ${v.providers.length} saved connected · ${models}`)
+}
+
+/** Today's spend from the policy ledger: an amount, "Not reported" when no call carried a cost, "No calls today". */
+export function spendPulse(v: WorkbenchPulseView): Pulse {
+  if (v.state !== 'on' || !v.usage) return unknown(offReason(v, 'usage'))
+  const u = v.usage
+  if (u.calls === 0) return { ...known(0, 'the ledger has no call since midnight UTC'), shown: 'No calls today' }
+  const calls = `${num(u.calls)} ${u.calls === 1 ? 'call' : 'calls'} · ${num(u.tokens_total)} tokens`
+  return { ...known(u.calls, u.unpriced_calls ? `${calls} · ${u.unpriced_calls} unpriced` : calls), shown: money(u.cost_usd) }
+}
+
+/** The line under the heading: what is live right now, each part only when its source answered. */
+export function pulseLine(runs: RunList | null, v: WorkbenchPulseView): string {
+  const parts: string[] = []
+  if (runs && runs.available) {
+    const b = deriveRunBoard(runs.runs)
+    parts.push(`${b.counts.running} running`, `${b.counts.needs} waiting on you`, `${b.counts.delivered} delivered`)
+  } else parts.push('runs not connected')
+  parts.push(v.state === 'on' ? 'workbench live' : v.state === 'signed_out' ? 'workbench: sign in' : 'workbench off')
+  return parts.join(' · ')
 }

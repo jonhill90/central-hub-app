@@ -56,5 +56,13 @@ describe('theme contrast (WCAG 2.2 AA, 4.5:1)', () => {
         expect(ratio(t[fg], t[bg]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5)
       }
     })
+    it(`${name}: spec 0037: the entity-kind rings and script bars reach 3:1 as graphics; the badges' and glyphs' text 4.5:1`, () => {
+      // The three categorical hues are rings and bars (graphics, WCAG 1.4.11): 3:1 on every surface a node sits on.
+      for (const c of ['cat-1', 'cat-2', 'cat-3']) for (const bg of ['surface', 'raised', 'bg', 'surface-subtle']) expect(ratio(t[c], t[bg]), `${c} on ${bg}`).toBeGreaterThanOrEqual(3)
+      // A kind badge's label on its tint, a node id on the card's face, a glyph inside a ring.
+      for (const [fg, bg] of [['info', 'info-bg'], ['warn', 'warn-bg'], ['danger', 'danger-bg'], ['text', 'raised'], ['text', 'logo-badge'], ['text', 'surface'], ['text', 'surface-subtle'], ['muted', 'surface']]) {
+        expect(ratio(t[fg], t[bg]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+    })
   }
 })

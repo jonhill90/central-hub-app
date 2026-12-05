@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { Layers } from 'lucide-react'
 import { hub } from '@/lib/hub'
 import { API_SURFACE } from '@/lib/api-surface'
@@ -25,7 +24,6 @@ export default async function Harness() {
   const items = buildHarnessCatalog(input)
   return (
     <>
-      <p><Link href="/">Hub</Link></p>
       <h1><Layers size={24} aria-hidden="true" /> Harness</h1>
       <p className="needs">What the agents&apos; harness can do, from live sources only: the loop graphs loop-engine lists, the Hub API&apos;s operations and the seams between the services, and the agents, areas and rooms in the catalog. It shows and never changes anything.</p>
       <section className="tiles kpis" aria-label="Counts">

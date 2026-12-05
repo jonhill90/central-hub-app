@@ -306,7 +306,7 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--border); borde
 .k-swatch { display: inline-block; width: 5px; height: 14px; border-radius: calc(var(--radius) / 2); background: var(--muted); }
 .k-worker .k-swatch { background: var(--info); }
 .k-judge .k-swatch { background: var(--logo-light); }
-.k-branch .k-swatch, .k-deliver .k-swatch { background: var(--text); }
+.k-deliver .k-swatch { background: var(--text); }
 .k-ask .k-swatch { background: var(--warn); }
 .k-abort .k-swatch { background: var(--danger); }
 .graph-latest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; font-size: 14px; }
@@ -447,7 +447,6 @@ code.wrap { overflow-wrap: anywhere; }
 .fg-node:focus { outline: none; }
 .fg-node:focus-visible .fg-dot, .fg-node:focus-visible .fg-lit { stroke: var(--text); stroke-width: 3; }
 .fg-dot { fill: var(--raised); stroke: var(--text); stroke-width: 2; }
-.fg-node.on .fg-dot { fill: var(--info-bg); stroke: var(--info); stroke-width: 3.5; }
 .fg-label { fill: var(--text); font: 600 12px system-ui, sans-serif; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
 .fg-lit { fill: var(--bg); stroke: var(--border); stroke-width: 1.2; }
 .fg-node.on .fg-lit { stroke: var(--text); stroke-width: 2.5; }
@@ -808,3 +807,121 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   .wb-ro-list { max-height: 260px; }
   .wb-ed-acts { margin-left: 0; }
 }
+
+/* Spec 0037: the Command Center's head, tiles and panels; the Lab Map folded shut at the bottom of the home page. */
+.cc-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin: 0 0 16px; }
+.cc-head h1 { margin: 0; }
+.cc-pulse { margin: 4px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.cc-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cc-kpis { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.cc-kpis .tile.kpi { padding: 14px 16px; }
+.cc-kpis .tile .n { font-size: 26px; }
+.cc-kpis .tile.kpi.absent .n { font-size: 18px; }
+.cc-kpis .tile.kpi small { line-height: 1.35; }
+.cc-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 20px 0 8px; align-items: start; }
+.cc-panel { padding: 14px 18px; }
+.cc-panel h2 { margin: 0 0 10px; font-size: 17px; }
+.cc-panel .needs { margin: 0; }
+.cc-panel .ask-list { margin: 0; }
+.lab-map-disclosure { margin-top: 24px; padding: 0; }
+.lab-map-disclosure > summary { display: flex; align-items: center; gap: 8px; padding: 14px 18px; cursor: pointer; list-style-position: inside; }
+.lab-map-disclosure[open] > summary { border-bottom: 1px solid var(--border-subtle); }
+.lab-map-disclosure > .grid { padding: 16px 18px; }
+@media (max-width: 860px) {
+  .cc-grid { grid-template-columns: minmax(0, 1fr); }
+  .cc-head { align-items: flex-start; }
+}
+
+/* Spec 0037: the loop graph's cards. A kind's badge and bar: worker info blue, script the third categorical hue, a judge
+   or panel the logo grey, branch and deliver the text colour, ask warn amber, abort danger red. A picked step lights its
+   edges and dims the rest; a step a live run is at, or paused on, glows. */
+.g-face-top { stop-color: var(--face-top); }
+.g-face-bottom { stop-color: var(--face-bottom); }
+.g-depth { flood-color: rgb(0 0 0); flood-opacity: var(--depth); }
+.g-node, .g-judge { cursor: pointer; transition: opacity .15s; }
+.g-node:focus, .g-judge:focus { outline: none; }
+.g-node:focus-visible > .g-box, .g-judge:focus-visible > .g-judge-box { stroke: var(--info); stroke-width: 3; }
+.g-node.g-dim { opacity: .5; }
+.g-edge, .g-edge-label { transition: opacity .15s; }
+.g-edge.g-dim, .g-edge-label.g-dim { opacity: .22; }
+.g-edge.g-lit path { stroke-width: 2.8; }
+.g-sel > .g-box, .g-judge.g-sel > .g-judge-box { stroke: var(--text); stroke-width: 3; }
+.g-rail { fill: var(--muted); }
+.k-script > .g-rail, .k-script .k-swatch { fill: var(--cat-3); background: var(--cat-3); }
+.k-panel .k-swatch { background: var(--logo-light); }
+.k-diamond .k-swatch { background: var(--text); }
+.g-badge { fill: var(--raised); }
+.g-kind { fill: var(--text); font: 650 9.5px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; text-transform: none; }
+.k-worker .g-badge { fill: var(--info-bg); }
+.k-worker .g-kind { fill: var(--info); }
+.k-panel .g-badge, .k-judge .g-badge { fill: var(--logo-badge); }
+.k-ask .g-badge { fill: var(--warn-bg); }
+.k-ask .g-kind { fill: var(--warn); }
+.k-abort .g-badge { fill: var(--danger-bg); }
+.k-abort .g-kind { fill: var(--danger); }
+.g-id { font: 650 14px system-ui, sans-serif; }
+.g-ring { fill: none; stroke: var(--info); stroke-width: 3; animation: g-glow 1.8s ease-in-out infinite; }
+.g-ring.paused { stroke: var(--warn); }
+@keyframes g-glow { 0%, 100% { stroke-opacity: .9; } 50% { stroke-opacity: .3; } }
+.m-paused .g-mark { fill: var(--warn-bg); stroke: var(--warn); }
+.pill.verdict.m-paused { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .g-ring, .g-hi > .g-box { animation: none; } }
+.g-inspector { margin-top: 10px; padding: 12px 16px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); }
+.g-insp-hint { margin: 0; }
+.g-insp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.g-insp-id { font-size: 15px; font-weight: 650; }
+.g-insp-close { margin-left: auto; }
+.g-insp-kind { display: inline-block; padding: 1px 8px; border-radius: calc(var(--radius) / 2); font: 650 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; text-transform: uppercase; background: var(--raised); color: var(--text); border-left: 4px solid var(--muted); }
+.g-insp-kind.k-worker { background: var(--info-bg); color: var(--info); border-left-color: var(--info); }
+.g-insp-kind.k-script { border-left-color: var(--cat-3); }
+.g-insp-kind.k-panel, .g-insp-kind.k-judge { background: var(--logo-badge); border-left-color: var(--logo-light); }
+.g-insp-kind.k-diamond, .g-insp-kind.k-deliver { border-left-color: var(--text); }
+.g-insp-kind.k-ask { background: var(--warn-bg); color: var(--warn); border-left-color: var(--warn); }
+.g-insp-kind.k-abort { background: var(--danger-bg); color: var(--danger); border-left-color: var(--danger); }
+.g-insp-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 28px; margin-top: 8px; }
+.g-insp-col { min-width: 0; }
+.g-insp-col h4 { margin: 6px 0 4px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.g-insp-col .kv dd { overflow-wrap: anywhere; }
+.g-insp-steps { grid-column: 1 / -1; overflow-x: auto; }
+.g-trans, .g-members { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13.5px; }
+.g-members li { display: flex; align-items: center; gap: 8px; }
+.g-on { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+.g-trans .on-PASS .g-on, .g-trans .on-YES .g-on { color: var(--text); }
+.g-trans .on-FAIL .g-on, .g-trans .on-NO .g-on { color: var(--danger); }
+.g-trans .on-BLOCKED .g-on, .g-trans .on-ESCALATE .g-on, .g-trans .on-OTHERWISE .g-on { color: var(--warn); }
+.g-jump { padding: 0; border: 0; background: none; color: var(--text); font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.g-jump:hover { background: none; text-decoration-style: solid; }
+.g-steps { font-size: 13px; }
+.g-steps td, .g-steps th { padding: 4px 10px; white-space: nowrap; }
+
+/* Spec 0037: the fact graph's entity kinds, by ring and glyph: agent, system and host the three categorical hues, a db
+   the text colour doubled, a loop run muted and dashed, any other muted. The toolbar's grade pills and the as-of slider. */
+.fg-bar { align-items: center; }
+.fg-grades { margin: 0; }
+.fg-asof { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 10px; padding: 8px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface); }
+.fg-asof-label { font-size: 13px; font-weight: 600; }
+.fg-asof input[type="range"] { flex: 1 1 220px; min-width: 160px; accent-color: var(--text); }
+.fg-asof-at { font-variant-numeric: tabular-nums; font-size: 14px; }
+.fg-legends { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 0 8px; }
+.ek-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; font-size: 12.5px; }
+.ek-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 3px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--surface); }
+.ek-ring { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--muted); font: 700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); background: var(--raised); }
+.ek-agent .ek-ring { border-color: var(--cat-1); }
+.ek-system .ek-ring { border-color: var(--cat-2); }
+.ek-host .ek-ring { border-color: var(--cat-3); }
+.ek-db .ek-ring { border: 4px double var(--text); }
+.ek-run .ek-ring { border-style: dashed; }
+.fg-dot { stroke-width: 3; }
+.fg-ek-agent { stroke: var(--cat-1); }
+.fg-ek-system { stroke: var(--cat-2); }
+.fg-ek-host { stroke: var(--cat-3); }
+.fg-ek-db { stroke: var(--text); stroke-width: 4.5; }
+.fg-ek-run { stroke: var(--muted); stroke-dasharray: 5 3; }
+.fg-ek-other { stroke: var(--muted); }
+.fg-node.on .fg-dot { fill: var(--info-bg); stroke-width: 4.5; }
+.fg-ek-glyph { fill: var(--text); font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; }
+.fg-edge.fg-old { opacity: .7; }
+.fg-old-key { display: inline-flex; align-items: center; gap: 6px; }
+.fg-old-swatch { display: inline-block; width: 22px; border-top: 2px dashed var(--muted); }
+.fg-asof-note { flex: 1 1 100%; margin: 0; }
+.graph-bar label { min-width: 0; max-width: 100%; }

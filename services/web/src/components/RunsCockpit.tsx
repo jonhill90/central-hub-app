@@ -182,7 +182,7 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
           {list.graphs.map((g) => <option key={g.name} value={g.name} disabled={!g.valid}>{g.id ? `${g.id} (${g.name})` : `${g.name}${g.valid ? '' : ' (invalid)'}`}</option>)}
         </select></label>
         <ul className="kind-legend" aria-label="Step kinds">
-          {['script', 'worker', 'judge panel', 'branch', 'ask', 'deliver', 'abort'].map((k) => <li key={k} className={`k-${k.split(' ')[0]}`}><span className="k-swatch" aria-hidden="true" />{k}</li>)}
+          {([['script', 'script'], ['worker', 'worker'], ['panel', 'judge panel'], ['diamond', 'branch'], ['ask', 'ask'], ['deliver', 'deliver'], ['abort', 'abort']] as const).map(([k, l]) => <li key={k} className={`k-${k}`}><span className="k-swatch" aria-hidden="true" />{l}</li>)}
         </ul>
       </div>
       {error ? <p className="needs"><strong>Cannot draw it.</strong> {error}</p>
@@ -198,7 +198,7 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
               </> : <span className="muted">No run of this graph in the list.</span>}
               <span className="muted">· entry <code>{shown.entry}</code> · up to {shown.max_rounds} {shown.max_rounds === 1 ? 'retry' : 'retries'} on an edge</span>
             </div>
-            <GraphTopologySvg topology={shown} idPrefix="runs-graph" highlight={latest?.final_node ?? null} label={`${shown.id}: ${shown.nodes.length} steps, ${shown.edges.length} edges`} />
+            <GraphTopologySvg key={shown.name} topology={shown} idPrefix="runs-graph" highlight={latest?.final_node ?? null} status={latest?.status ?? null} label={`${shown.id}: ${shown.nodes.length} steps, ${shown.edges.length} edges`} />
             {mine.length > 1 && (
               <p className="small">Other runs of it: {mine.slice(1, 9).map((r) => <span key={r.run_id}><Link href={`/runs/${encodeURIComponent(r.run_id)}`}>{r.run_id}</Link> <RunPill status={r.status} />{' '}</span>)}</p>
             )}

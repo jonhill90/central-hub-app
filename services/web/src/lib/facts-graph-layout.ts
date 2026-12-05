@@ -12,7 +12,32 @@ export const NODE_MAX = 60
 const ENTITY_RE = /^[a-z][a-z0-9_-]*:[^\s]+$/
 
 export type NodeKind = 'entity' | 'literal'
-export interface GraphNode { id: string; kind: NodeKind; label: string; x: number; y: number; r: number; w: number; degree: number }
+export interface GraphNode {
+  id: string; kind: NodeKind; label: string; x: number; y: number; r: number; w: number; degree: number
+  /** An entity's kind, read from its id's prefix (spec 0037); null for a literal value. */
+  ek: EntityKind | null
+}
+
+// --- entity kinds (spec 0037) -------------------------------------------------------------------------------------------
+
+/** The kinds an entity id's prefix names, in the legend's order; the glyph is drawn inside the node, so the kind is never
+ *  told by colour alone. */
+export const ENTITY_KINDS = [
+  { id: 'agent', label: 'agent', glyph: 'A', prefixes: ['agent'] },
+  { id: 'system', label: 'system / svc', glyph: 'S', prefixes: ['system', 'svc', 'service'] },
+  { id: 'host', label: 'host', glyph: 'H', prefixes: ['host', 'node', 'vm'] },
+  { id: 'db', label: 'db', glyph: 'D', prefixes: ['db', 'database'] },
+  { id: 'run', label: 'loop-run', glyph: 'R', prefixes: ['loop-run', 'run'] },
+  { id: 'other', label: 'other', glyph: '·', prefixes: [] },
+] as const
+export type EntityKind = (typeof ENTITY_KINDS)[number]['id']
+
+/** An entity's kind from the prefix before its first colon (`host:web-1` is a host); anything else is `other`. */
+export function entityKind(id: string): EntityKind {
+  const i = id.indexOf(':')
+  const prefix = i > 0 ? id.slice(0, i).toLowerCase() : ''
+  return ENTITY_KINDS.find((k) => (k.prefixes as readonly string[]).includes(prefix))?.id ?? 'other'
+}
 export interface GraphEdge { id: string; factId: string; from: string; to: string; predicate: string; grade: TrustGrade; superseded: boolean; path: string; lx: number; ly: number }
 export interface FactsGraph {
   width: number; height: number; nodes: GraphNode[]; edges: GraphEdge[]
@@ -37,7 +62,7 @@ export function layoutFactsGraph(facts: Fact[], max = NODE_MAX): FactsGraph {
   const add = (id: string, kind: NodeKind, label: string) => {
     if (nodes.has(id)) return
     const shown = clip(label, kind === 'entity' ? 24 : 20)
-    nodes.set(id, { id, kind, label: shown, r: kind === 'entity' ? 16 : 0, w: kind === 'entity' ? 0 : textW(shown) + 16, degree: 0 })
+    nodes.set(id, { id, kind, label: shown, r: kind === 'entity' ? 16 : 0, w: kind === 'entity' ? 0 : textW(shown) + 16, degree: 0, ek: kind === 'entity' ? entityKind(id) : null })
   }
   for (const f of facts) {
     const to = isEntity(f.object_value, subjects) ? f.object_value : literalId(f.subject_id, f.object_value)
@@ -234,3 +259,28 @@ export function deriveFactsDisclosure(stats: FactStats | null, facts: Fact[], an
     shown: facts.length, truncated: answer?.truncated ?? false, limit: answer?.limit ?? null,
   }
 }
+
+// --- the as-of timeline (spec 0037) -------------------------------------------------------------------------------------
+// Transaction time: what the fact graph held at an instant is every fact recorded by then, and a fact superseded by then
+// is shown as superseded; one superseded later was still current then. The instants are the facts' own recorded_at and
+// superseded_at values, nothing made up.
+
+const ms = (t: string) => Date.parse(t)
+
+/** Every distinct instant the loaded facts were recorded or superseded at, oldest first (bad times left out). */
+export function asOfTicks(facts: Pick<Fact, 'recorded_at' | 'superseded_at'>[]): string[] {
+  const seen = new Map<number, string>()
+  for (const f of facts) for (const t of [f.recorded_at, f.superseded_at]) if (t && !Number.isNaN(ms(t)) && !seen.has(ms(t))) seen.set(ms(t), t)
+  return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(([, t]) => t)
+}
+
+/** The facts as the graph held them at `at`: those recorded by then, a supersession after then undone. Null is now. */
+export function factsAsOf(facts: Fact[], at: string | null): Fact[] {
+  if (at === null) return facts
+  const t = ms(at)
+  return facts.filter((f) => ms(f.recorded_at) <= t)
+    .map((f) => (f.superseded_at && ms(f.superseded_at) > t ? { ...f, superseded_at: null, superseded_by: null } : f))
+}
+
+/** The facts of one grade, or all with null. */
+export const factsOfGrade = (facts: Fact[], grade: TrustGrade | null) => (grade ? facts.filter((f) => f.trust_grade === grade) : facts)

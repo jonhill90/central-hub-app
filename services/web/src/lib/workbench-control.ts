@@ -14,7 +14,8 @@
 //
 // A refusal is a fixed reason and sentence (WB_REASONS): never loop-engine's text, its URL, the token or a path. A
 // provider never carries a key: only `secret_ref` (openbao:<path> or env:<VARIABLE>) and a masked `key_hint`, and text
-// that looks like a key is refused in both, here and in loop-engine.
+// that looks like a key is refused in both, here and in loop-engine. Spec 0039's task board (work-board.ts) answers with
+// these reasons and sentences too.
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
 import type { WbAgent, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
@@ -36,8 +37,8 @@ export const WB_REASONS = {
   loop_api_bad_response: 'loop-engine\'s answer could not be read',
   loop_api_unauthorized: 'loop-engine refused the app\'s token',
   loop_api_forbidden: 'loop-engine refused the action',
-  not_found: 'no such agent, provider or model',
-  conflict: 'the id is taken, or the row changed since it was read',
+  not_found: 'no such agent, provider, model or task',
+  conflict: 'the id is taken, the row changed since it was read, or another agent holds the task',
   loop_api_unavailable: 'loop-engine or its workbench store is unavailable',
   loop_api_error: 'loop-engine could not do the action',
   // Spec 0038: what a chat turn may answer besides the above (workbench-chat.ts).

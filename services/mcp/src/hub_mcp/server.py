@@ -1,5 +1,6 @@
 """hub-mcp server. Read-only tools, plus opt-in loop control (spec 0024: admin-only actions; spec 0026: loop_graphs,
-read-only); stdio by default, optional OIDC-guarded streamable-http."""
+read-only; spec 0039: the shared task board's admin-only changes); stdio by default, optional OIDC-guarded
+streamable-http."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import auth, c1, graph, loop_control, loops, notebook, orient, remote
+from hub_mcp import auth, c1, graph, loop_control, loops, notebook, orient, remote, work
 
 mcp = MCPServer("hub-mcp")
 
@@ -186,6 +187,119 @@ def loop_resume(run_id: str) -> dict:
     Admin only and off by default, as loop_start.
     """
     return loop_control.resume(run_id)
+
+
+# The shared task board (spec 0039): two reads from schema loop, as loop_runs reads it, and six admin changes, each one
+# call to loop-engine serve's /workbench/tasks/* through loop_control.py (off unless HUB_MCP_LOOP_API_URL is set).
+
+@mcp.tool()
+def work_list(status: str | None = None, assignee: str | None = None, priority: str | None = None,
+              repo: str | None = None, label: str | None = None, limit: int = 50) -> dict:
+    """The shared task board: tasks agents claim, hand off and finish, p0 first, then the last changed first, with
+    every status's count. Read-only, from schema loop (HUB_MCP_GRAPH_DSN) or HUB_MCP_LOOP_DB, as loop_runs.
+
+    status: backlog | ready | in_progress | review | blocked | done | cancelled. priority: p0..p3. assignee: an agent
+    id. repo, label: exact. limit 1..200. Each task: id, title, status, priority, assignee_agent_id, claimed_by,
+    run_id, repo, spec_ref, labels, acceptance and version (pass it as expected_version to work_update). Returns
+    available false with a reason (loop_schema_unavailable, ...) instead of failing.
+    """
+    return work.work_list(status, assignee, priority, repo, label, limit)
+
+
+@mcp.tool()
+def work_get(task_id: str) -> dict:
+    """One task of the board with its description and its newest 100 events in order (created, claimed, released,
+    handoff with from_agent and to_agent and the note, status_changed, run_linked, updated, comment). Read-only.
+    Returns available false with reason task_not_found when there is none.
+    """
+    return work.work_get(task_id)
+
+
+@mcp.tool()
+def work_create(
+    title: str,
+    description: str | None = None,
+    priority: str | None = None,
+    status: str | None = None,
+    assignee_agent_id: str | None = None,
+    repo: str | None = None,
+    spec_ref: str | None = None,
+    labels: list[str] | None = None,
+    acceptance: list[dict] | None = None,
+    task_id: str | None = None,
+    parent_task_id: str | None = None,
+    run_id: str | None = None,
+    actor: str | None = None,
+) -> dict:
+    """Add a task to the board (POST /workbench/tasks). title 1..200; description markdown up to 16,000 characters;
+    priority p0..p3 (p1); status backlog | ready (default) | in_progress | review | blocked; acceptance a list of
+    {"text", "done"}; labels up to 20; task_id optional (else made from the title); actor who creates it (owner).
+    Text that looks like a credential is refused. Admin only and off by default, as loop_start.
+    """
+    return work.create(title, description, priority, status, assignee_agent_id, repo, spec_ref, labels, acceptance,
+                       task_id, parent_task_id, run_id, actor)
+
+
+@mcp.tool()
+def work_claim(task_id: str, actor: str, expected_version: int | None = None, force: bool = False,
+               force_reason: str | None = None) -> dict:
+    """Claim a task as actor (POST /workbench/tasks/<id>/claim): actor becomes its holder and assignee, and a ready or
+    backlog task moves to in_progress. A task another agent holds is ok false, status 409, reason conflict; force
+    true with a force_reason takes it anyway, and the claimed event keeps the reason and the displaced holder.
+    Admin only and off by default, as loop_start.
+    """
+    return work.claim(task_id, actor, expected_version, force, force_reason)
+
+
+@mcp.tool()
+def work_update(
+    task_id: str,
+    expected_version: int,
+    status: str | None = None,
+    priority: str | None = None,
+    assignee_agent_id: str | None = None,
+    run_id: str | None = None,
+    acceptance: list[dict] | None = None,
+    description: str | None = None,
+    title: str | None = None,
+    labels: list[str] | None = None,
+    repo: str | None = None,
+    spec_ref: str | None = None,
+    actor: str | None = None,
+) -> dict:
+    """Change a task's fields (PATCH /workbench/tasks/<id>) if it is still at expected_version (the version
+    work_get or work_list showed); else ok false, status 409, reason conflict: read it again. done or cancelled clears
+    its holder; run_id links a loop run. Admin only and off by default, as loop_start.
+    """
+    return work.update(task_id, expected_version, status, priority, assignee_agent_id, run_id, acceptance,
+                       description, title, labels, repo, spec_ref, actor)
+
+
+@mcp.tool()
+def work_handoff(task_id: str, actor: str, to_agent: str, note: str, status: str | None = None,
+                 expected_version: int | None = None) -> dict:
+    """Hand a task to another agent with a note (POST /workbench/tasks/<id>/handoff): to_agent becomes its assignee,
+    the hold is cleared for them to claim, and the status is the one named (review, ready, ...), else ready for a task
+    in progress. Only its holder (or anyone when none) hands it off. Admin only and off by default, as loop_start.
+    """
+    return work.handoff(task_id, actor, to_agent, note, status, expected_version)
+
+
+@mcp.tool()
+def work_release(task_id: str, actor: str, note: str | None = None, expected_version: int | None = None,
+                 force: bool = False, force_reason: str | None = None) -> dict:
+    """Let go of a task actor holds (POST /workbench/tasks/<id>/release); in_progress goes back to ready. Another
+    agent's hold needs force and a force_reason. Admin only and off by default, as loop_start.
+    """
+    return work.release(task_id, actor, note, expected_version, force, force_reason)
+
+
+@mcp.tool()
+def work_comment(task_id: str, actor: str, body: str) -> dict:
+    """Add a comment (1 to 8,000 characters) to a task's append-only timeline (POST /workbench/tasks/<id>/comment).
+    Admin only and off by default, as loop_start.
+    """
+    return work.comment(task_id, actor, body)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

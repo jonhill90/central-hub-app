@@ -14,7 +14,11 @@ import type { FolderView, NoteMeta, NoteView, NotebookState } from './notebook'
 import * as factGraph from './facts'
 import { FactsError, type FactAnswer, type FactQuery, type FactStats } from './facts'
 import * as loopRuns from './runs'
-import { RunsError, type RunDetail, type RunList, type RunQuery } from './runs'
+import { RunsError, type RunDetail, type RunList, type RunQuery, type RunsUnavailable } from './runs'
+import type { WorkTaskList } from './work-board-catalog'
+
+/** Spec 0039: the task board read straight from schema loop (read-only), or why not. */
+export type TaskBoardRead = RunsUnavailable | { available: true; board: WorkTaskList }
 
 export type { FolderView, NoteMeta, NoteView, NotebookState }
 export { NotebookError } from './notebook'
@@ -32,7 +36,7 @@ export interface HubApi {
   systems: { proxmox(): Promise<SnapshotState<{ snapshot: ProxmoxSnapshot }>> }
   work(): Promise<SnapshotState<{ graph: WorkGraph }>>
   facts: { query(q: FactQuery): Promise<FactAnswer>; stats(): Promise<FactStats> }
-  runs: { list(q: RunQuery): Promise<RunList>; get(runId: string): Promise<RunDetail> }
+  runs: { list(q: RunQuery): Promise<RunList>; get(runId: string): Promise<RunDetail>; tasks(): Promise<TaskBoardRead> }
   notebook: {
     state(): Promise<NotebookState>
     folder(path: string): Promise<FolderView>
@@ -47,7 +51,7 @@ export const localHub: HubApi = {
   systems: { proxmox: async () => getProxmox() },
   work: async () => getWork(),
   facts: { query: (q) => factGraph.query(q), stats: () => factGraph.stats() },
-  runs: { list: (q) => loopRuns.list(q), get: (id) => loopRuns.get(id) },
+  runs: { list: (q) => loopRuns.list(q), get: (id) => loopRuns.get(id), tasks: () => loopRuns.workBoard() },
   notebook: {
     state: async () => nb.state(),
     folder: async (p) => nb.getFolder(p),
@@ -103,6 +107,8 @@ export function httpHub(baseUrl: string, fetchFn: typeof fetch = fetch): HubApi 
         return getRuns<RunList>('/api/v1/runs?' + p.toString())
       },
       get: (id) => getRuns<RunDetail>('/api/v1/runs/' + encodeURIComponent(id)),
+      // The contract serves the board only through loop-engine (/api/v1/workbench/tasks), so a remote backend has no copy.
+      tasks: async () => ({ available: false, reason: 'loop_schema_unavailable', detail: 'the task board is read through loop-engine only' }),
     },
     notebook: {
       state: () => get<NotebookState>('/api/v1/notebook'),

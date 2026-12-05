@@ -22,6 +22,7 @@ from loop_engine.checkpoint import CheckpointStore
 from loop_engine.policy_gate import SqliteUsageLedger
 from loop_engine.rag_store import SqliteRagStore
 from loop_engine.runner import run_graph
+from loop_engine.work_store import SqliteWorkStore
 from loop_engine.workbench import SqliteWorkbenchStore
 
 SCHEMA = SERVICE / "sql" / "loop_schema.sql"
@@ -154,17 +155,19 @@ def test_the_schema_applies_cleanly_on_postgres_16(server, db):
     )
     assert tables == (
         "events,rag_chunks,rag_documents,rag_retrievals,runs,steer_inbox,steps,usage_ledger,"
-        "workbench_agents,workbench_models,workbench_providers"
+        "work_events,work_tasks,workbench_agents,workbench_models,workbench_providers"
     )
 
 
 def test_columns_match_the_sqlite_store(server, db):
     tables = ("runs", "steps", "events", "steer_inbox", "usage_ledger", "rag_documents", "rag_chunks", "rag_retrievals",
-              "workbench_agents", "workbench_providers", "workbench_models")
-    with CheckpointStore() as store, SqliteUsageLedger() as ledger, SqliteRagStore() as rag, SqliteWorkbenchStore() as wb:
+              "workbench_agents", "workbench_providers", "workbench_models", "work_tasks", "work_events")
+    with CheckpointStore() as store, SqliteUsageLedger() as ledger, SqliteRagStore() as rag, \
+            SqliteWorkbenchStore() as wb, SqliteWorkStore() as work:
         for table in tables:
             local = (ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_")
-                     else wb._db if table.startswith("workbench_") else store._db)
+                     else wb._db if table.startswith("workbench_") else work._db if table.startswith("work_")
+                     else store._db)
             sqlite_columns = [r[1] for r in local.execute(f"PRAGMA table_info({table})")]
             pg_columns = server.run(
                 "SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns "

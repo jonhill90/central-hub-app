@@ -70,3 +70,16 @@ export async function pgRun(dsn: string, runId: string, max: number): Promise<{ 
     return { run, steps, events, counts }
   })
 }
+
+// Spec 0039: the task board, read-only, for /work while loop control is off. loop.work_tasks' columns, times as above.
+// $1 rows to fetch. p0 first, then the last changed first, as loop-engine's own list orders.
+export const TASKS_SQL = 'SELECT id, title, description, status, priority, assignee_agent_id, created_by, claimed_by,'
+  + ` CASE WHEN claimed_at IS NULL THEN NULL ELSE ${T('claimed_at')} END AS claimed_at, parent_task_id, run_id, repo, spec_ref,`
+  + ` labels, acceptance, version, ${T('created_at')} AS created_at, ${T('updated_at')} AS updated_at`
+  + ' FROM loop.work_tasks ORDER BY priority, updated_at DESC, id LIMIT $1::int'
+export const TASK_COUNTS_SQL = 'SELECT status, COUNT(*)::text AS n FROM loop.work_tasks GROUP BY status'
+
+/** At most `fetch` tasks of the board and every task's count by status. */
+export async function pgWorkTasks(dsn: string, fetch: number): Promise<{ tasks: Row[]; counts: Row[] }> {
+  return read(dsn, async (c) => ({ tasks: (await c.query<Row>(TASKS_SQL, [fetch])).rows, counts: (await c.query<Row>(TASK_COUNTS_SQL)).rows }))
+}

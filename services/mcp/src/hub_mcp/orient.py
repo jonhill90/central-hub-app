@@ -66,6 +66,8 @@ TOOLS = {
     "github_read": "PRs, issues or commits of an allowlisted repo",
     "loop_runs": "loop-engine's newest runs and their status",
     "loop_run_detail": "one loop run's receipt, steps and events",
+    "work_list": "the shared task board: tasks, holders, status counts",
+    "work_get": "one task with its claim and handoff timeline",
 }
 # Listed only in mode read+loop-control (spec 0024).
 CONTROL_TOOLS = {
@@ -74,6 +76,12 @@ CONTROL_TOOLS = {
     "loop_steer": "admin: queue a note for a run's next worker",
     "loop_approve": "admin: answer a paused run's question YES or NO",
     "loop_resume": "admin: resume an answered or failed run",
+    "work_create": "admin: add a task to the board",
+    "work_claim": "admin: claim a task (force with a reason)",
+    "work_update": "admin: change a task at its expected_version",
+    "work_handoff": "admin: hand a task to another agent with a note",
+    "work_release": "admin: let go of a claimed task",
+    "work_comment": "admin: comment on a task's timeline",
 }
 
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")

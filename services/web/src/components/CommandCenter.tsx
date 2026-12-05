@@ -30,7 +30,7 @@ export const WORKSPACES = [
   { href: '/harness', label: 'Harness', text: 'Loop graphs, API endpoints, agents and rooms', Icon: Layers },
   { href: '/connect', label: 'Connect', text: 'Model providers, models, connectors and spend', Icon: Plug },
   { href: '/systems', label: 'Systems', text: 'Hosts and their state', Icon: Server },
-  { href: '/work', label: 'Work', text: 'Findings, threads and tasks', Icon: ListChecks },
+  { href: '/work', label: 'Work', text: 'Live task board: claims, handoffs and their history', Icon: ListChecks },
   { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },
 ]
 

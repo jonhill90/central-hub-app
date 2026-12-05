@@ -1,5 +1,5 @@
-"""The checkpoint store, the usage ledger, the retrieval store and the workbench store on PostgreSQL 16, schema `loop`
-(specs 0020, 0032, 0033, 0035). The only module that imports psycopg.
+"""The checkpoint store, the usage ledger, the retrieval store, the workbench store and the task board on PostgreSQL 16,
+schema `loop` (specs 0020, 0032, 0033, 0035, 0039). The only module that imports psycopg.
 
 `PgCheckpointStore` is `CheckpointStore` with its rows in `loop.runs`, `loop.steps`, `loop.events` and
 `loop.steer_inbox` (`sql/loop_schema.sql`, applied by the database's owner first) instead of a SQLite file. It keeps
@@ -57,6 +57,7 @@ from .checkpoint import (
 )
 from .policy_gate import LedgerError, UsageSummary, check_usage, utc_now, windows
 from .rag_store import FTS_CANDIDATES, Candidate, IngestResult, RagError, RagStore, VectorScorer, _retrieval, cosine
+from .work_store import WorkStore
 from .workbench import WorkbenchConflict, WorkbenchError, WorkbenchInvalid, WorkbenchStore
 
 DSN_ENV = "LOOP_ENGINE_PG_DSN"
@@ -706,4 +707,122 @@ class PgWorkbenchStore(WorkbenchStore):
                 raise WorkbenchError(UNREACHABLE) from None
             raise WorkbenchError(
                 f"the workbench store refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
+            ) from None
+
+
+_WORK_TABLE = re.compile(r"\bwork_(tasks|events)\b")
+
+
+class PgWorkStore(WorkStore):
+    """The task board on `loop.work_tasks` and `loop.work_events` (spec 0039), with its own connection. Each change is
+    one transaction that reads the task `FOR UPDATE`, so two claims of one task at once take turns and the second sees
+    the first's holder; the events go in the same transaction, and the schema's trigger refuses to change or delete
+    one. Errors name only the SQLSTATE: a taken id is WorkbenchConflict, a refused CHECK WorkbenchInvalid."""
+
+    def __init__(self, dsn: str, *, env_name: str = DSN_ENV, clock: Callable[[], datetime.datetime] | None = None) -> None:
+        super().__init__(clock or utc_now)
+        try:
+            check_dsn(dsn, env_name)
+        except CheckpointError as exc:
+            raise WorkbenchError(str(exc)) from None
+        self._env_name = env_name
+        self._lock = threading.RLock()
+        self._depth = 0
+        try:
+            self._db = psycopg.connect(
+                dsn, autocommit=True, connect_timeout=CONNECT_TIMEOUT, application_name="loop-engine",
+                row_factory=dict_row,
+            )
+        except psycopg.Error:
+            raise WorkbenchError(UNREACHABLE) from None
+        try:
+            found = self._run(lambda: self._db.execute(
+                "SELECT to_regclass('loop.work_events') IS NOT NULL AS ok").fetchone())
+            if not found or not found["ok"]:
+                raise WorkbenchError("the database has no loop.work_* tables: apply sql/loop_schema.sql first")
+        except BaseException:
+            self.close()
+            raise
+
+    @classmethod
+    def from_env(cls, env_name: str = DSN_ENV, environ: Mapping[str, str] | None = None) -> PgWorkStore:
+        env = os.environ if environ is None else environ
+        dsn = env.get(env_name, "")
+        if not dsn:
+            raise WorkbenchError(f"{env_name} is not set")
+        return cls(dsn, env_name=env_name)
+
+    def __repr__(self) -> str:
+        return f"PgWorkStore(dsn=<from {self._env_name}>)"
+
+    def close(self) -> None:
+        with contextlib.suppress(psycopg.Error):
+            self._db.close()
+
+    def _param(self, value: Any) -> Any:
+        return value  # psycopg takes datetime and bool as they are
+
+    def _has_label_sql(self) -> str:
+        return "(CAST(? AS TEXT) IS NULL OR jsonb_exists(labels, CAST(? AS TEXT)))"
+
+    def _for_update(self) -> str:
+        return " FOR UPDATE"
+
+    @staticmethod
+    def _sql(sql: str) -> str:
+        return _WORK_TABLE.sub(r"loop.work_\1", sql).replace("?", "%s")
+
+    @contextlib.contextmanager
+    def _tx(self) -> Iterator[None]:
+        """One transaction; a nested call joins the outer one."""
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            tx = self._run(lambda: self._db.transaction())
+            self._run(tx.__enter__)
+            self._depth = 1
+            try:
+                yield
+            except BaseException as exc:
+                self._depth = 0
+                with contextlib.suppress(psycopg.Error, psycopg.Rollback):
+                    tx.__exit__(type(exc), exc, exc.__traceback__)
+                raise
+            self._depth = 0
+            self._run(lambda: tx.__exit__(None, None, None))
+
+    def _rows(self, sql: str, params: tuple) -> list[dict]:
+        return self._run(lambda: self._db.execute(self._sql(sql), params).fetchall())
+
+    def _write(self, sql: str, params: tuple) -> int:
+        return self._run(lambda: self._db.execute(self._sql(sql), params).rowcount)
+
+    def _insert_event(self, values: tuple) -> int:
+        row = self._run(lambda: self._db.execute(
+            "INSERT INTO loop.work_events (task_id, kind, actor, from_agent, to_agent, body, meta, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s) RETURNING seq",
+            values,
+        ).fetchone())
+        return int(row["seq"])
+
+    def _run(self, work: Callable[[], Any]) -> Any:
+        try:
+            with self._lock:
+                return work()
+        except psycopg.errors.UniqueViolation:
+            raise WorkbenchConflict("the id is taken") from None
+        except psycopg.errors.ForeignKeyViolation:
+            raise WorkbenchInvalid("the task names no task") from None
+        except psycopg.errors.CheckViolation:
+            raise WorkbenchInvalid("the store refused a value (a CHECK constraint)") from None
+        except psycopg.Error as exc:
+            if self._db.closed or (isinstance(exc, psycopg.OperationalError) and exc.sqlstate is None):
+                raise WorkbenchError(UNREACHABLE) from None
+            raise WorkbenchError(
+                f"the task board refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
             ) from None

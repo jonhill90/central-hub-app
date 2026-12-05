@@ -4,7 +4,7 @@ kind: runbook
 title: Build and test the web app
 status: draft
 created: 2026-12-01
-updated: 2026-12-04
+updated: 2026-12-05
 mode: manual
 trigger: before opening a pull request that touches services/web, or when CI's app or image job fails and you want to see it locally
 runner: anyone with a checkout, the owner or an agent lane
@@ -12,7 +12,7 @@ outcome: the web app is installed from its lock, audited, type-checked, unit-tes
 needs: Node 22 and npm; Docker for step 5's throwaway PostgreSQL 16 server and for steps 10 and 11
 private-values: []
 files: [services/web/package.json, services/web/package-lock.json, services/web/Dockerfile, services/web/vitest.config.ts, services/web/vitest.contract.config.ts, .github/workflows/ci.yml]
-last-tested: "2026-12-05, builder lane (spec 0038), steps 1, 3, 4 and 5 together (360 tests, none skipped, against a throwaway UTF-8 PostgreSQL 16.16 server in HUB_FACTS_TEST_DSN; 44 contract tests against the built app); before that, 2026-12-04, builder lane (spec 0035), steps 1, 3, 4 and 5 together (293 tests, none skipped, against a throwaway UTF-8 PostgreSQL 16.16 cluster in HUB_FACTS_TEST_DSN), 6, 7 (40 contract tests) and step 8's workbench checks on a macOS checkout with Node 26; earlier, builder lane (spec 0030), steps 3, 4, 6 and 7 on a macOS checkout with Node 26; earlier on 2026-12-04, steps 3, 4, 5 (against a throwaway Homebrew PostgreSQL 16.16 cluster in place of the container), 6, 7 and 8 on a macOS checkout with Node 26; 2026-12-01, builder lane, steps 1 to 9 on a macOS checkout with Node 26; step 5's tests ran against a Homebrew PostgreSQL 16.16 server in place of the container, with a stand-in for docker; steps 10 and 11 ran only with a stand-in for docker (no Docker daemon), and CI's image job runs them for real on every pull request"
+last-tested: "2026-12-05, builder lane (spec 0039), steps 1, 3, 4 and 5 together (378 tests, none skipped, against a throwaway PostgreSQL 16.16 server in HUB_FACTS_TEST_DSN; 48 contract tests against the built app) and step 8's task board checks on a macOS checkout with Node 26; before that, 2026-12-05, builder lane (spec 0038), steps 1, 3, 4 and 5 together (360 tests, none skipped, against a throwaway UTF-8 PostgreSQL 16.16 server in HUB_FACTS_TEST_DSN; 44 contract tests against the built app); before that, 2026-12-04, builder lane (spec 0035), steps 1, 3, 4 and 5 together (293 tests, none skipped, against a throwaway UTF-8 PostgreSQL 16.16 cluster in HUB_FACTS_TEST_DSN), 6, 7 (40 contract tests) and step 8's workbench checks on a macOS checkout with Node 26; earlier, builder lane (spec 0030), steps 3, 4, 6 and 7 on a macOS checkout with Node 26; earlier on 2026-12-04, steps 3, 4, 5 (against a throwaway Homebrew PostgreSQL 16.16 cluster in place of the container), 6, 7 and 8 on a macOS checkout with Node 26; 2026-12-01, builder lane, steps 1 to 9 on a macOS checkout with Node 26; step 5's tests ran against a Homebrew PostgreSQL 16.16 server in place of the container, with a stand-in for docker; steps 10 and 11 ran only with a stand-in for docker (no Docker daemon), and CI's image job runs them for real on every pull request"
 superseded-by:
 ---
 
@@ -113,6 +113,8 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      check "$(code http://127.0.0.1:3002/api/v1/workbench/agents)" 503 "GET the workbench's agents with loop control off"
      check "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/models/m1)" 503 "DELETE a workbench model with loop control off"
      check "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/chat)" 503 "POST a chat turn with loop control off"
+     check "$(code http://127.0.0.1:3002/api/v1/workbench/tasks)" 503 "GET the task board with loop control off"
+     check "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/tasks/t1/claim)" 503 "POST a claim with loop control off"
      check "$(code http://127.0.0.1:3002/profile)" 307 "profile without a session"
      curl -s -D - -o /dev/null -H 'Host: hub.example.com' http://127.0.0.1:3002/areas/x | grep -qi '^location: https://hub.example.com/auth/login?next=%2Fareas%2Fx'
      loc=$(curl -s -D - -o /dev/null http://127.0.0.1:3002/auth/login | tr -d '\r' | grep -i '^location:')
@@ -130,6 +132,8 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      check "$(code http://127.0.0.1:3004/api/v1/workbench/agents)" 401 "GET the workbench's agents with loop control on, without a session"
      check "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/providers/p/test)" 401 "POST a provider probe with loop control on, without a session"
      check "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/chat)" 401 "POST a chat turn with loop control on, without a session"
+     check "$(code http://127.0.0.1:3004/api/v1/workbench/tasks)" 401 "GET the task board with loop control on, without a session"
+     check "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/tasks/t1)" 401 "PATCH a task with loop control on, without a session"
      check "$(code http://127.0.0.1:3003/api/v1/health)" 200 "health with no settings"
      curl -sf http://127.0.0.1:3003/api/v1/health | grep -q 'not configured'
      check "$(code http://127.0.0.1:3003/)" 503 "home with no settings"

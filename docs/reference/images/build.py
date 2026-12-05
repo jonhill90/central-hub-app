@@ -265,9 +265,9 @@ MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
 # ---------------------------------------------------------------- 1. the three services and what they use
 OVERVIEW = dict(
     file="central-hub-app-overview.svg", title="central-hub-app: three services and what they use", size=(1640, 980),
-    sub="A person uses the web cockpit, an agent uses hub-mcp's 14 tools, and both reach loop-engine only through its HTTP API. Every store below is the platform's.",
+    sub="A person uses the web cockpit, an agent uses hub-mcp's 22 tools, and both reach loop-engine only through its HTTP API. Every store below is the platform's.",
     desc="Blocks: a person in a browser reaches the web app's pages (/, /runs, /facts, /agents, /harness, /profile) through its sign-in guard, "
-         "which signs in against the platform's Keycloak. An agent reaches hub-mcp with a bearer token; hub-mcp has 9 read tools and 5 opt-in loop tools. "
+         "which signs in against the platform's Keycloak. An agent reaches hub-mcp with a bearer token; hub-mcp has 11 read tools and 11 opt-in tools: 5 for loops, 6 for the shared task board. "
          "The web app's API and hub-mcp's loop tools call loop-engine's serve API, which runs the 6 loop graphs with checkpoints, judge panels through OmniRoute, "
          "and emit-facts. The web app, hub-mcp and loop-engine use facts-db, PostgreSQL 16 holding the bi-temporal fact graph and the schema loop.",
     groups={
@@ -291,11 +291,11 @@ OVERVIEW = dict(
         "graphs": dict(x=685, y=270, w=310, h=116, t="6 loop graphs", s="pr-review · bugfix-reproduce|deep-research-verify|high-risk-security-audit|scheduled-eval · supervised-lane", glyph="branch", kind="git"),
         "runner": dict(x=685, y=412, w=310, h=100, t="Runner", s="checkpointed script, worker, diamond|blind parallel judge panels|PAUSED_ASK, steer, resume", glyph="scales", kind="git"),
         "emit": dict(x=685, y=538, w=310, h=80, t="emit-facts", s="a SHA-256 receipt|as append-only SQL", glyph="receipt", kind="data"),
-        "read": dict(x=1075, y=144, w=310, h=132, t="Read tools: 9", s="hub_orient · notebook_search|notebook_read · c1_read|github_read · graph_query|graph_stats · loop_runs|loop_run_detail", glyph="doc"),
-        "loop": dict(x=1075, y=300, w=310, h=116, t="Loop tools: 5", s="loop_graphs (signed in)|loop_start · loop_steer|loop_approve · loop_resume|admins only, off unless set", glyph="sync", kind="ctl"),
-        "oauth": dict(x=1075, y=440, w=310, h=84, t="OAuth bearer check", s="tokens issued by Keycloak|a refusal names its metadata", glyph="shield", kind="id"),
+        "read": dict(x=1075, y=144, w=310, h=150, t="Read tools: 11", s="hub_orient · notebook_search|notebook_read · c1_read|github_read · graph_query|graph_stats · loop_runs|loop_run_detail · work_list|work_get", glyph="doc"),
+        "loop": dict(x=1075, y=312, w=310, h=150, t="Loop and task tools: 11", s="loop_graphs (signed in)|loop_start · loop_steer|loop_approve · loop_resume|work_create · claim · update|handoff · release · comment|admins only, off unless set", glyph="sync", kind="ctl"),
+        "oauth": dict(x=1075, y=484, w=310, h=84, t="OAuth bearer check", s="tokens issued by Keycloak|a refusal names its metadata", glyph="shield", kind="id"),
         "kc": dict(x=256, y=812, w=200, h=92, t="Keycloak", s="OIDC sign-in|hub-mcp's tokens", glyph="key", kind="id"),
-        "fdb": dict(x=496, y=812, w=420, h=92, t="facts-db: PostgreSQL 16", s="bi-temporal fact graph: entities, facts, evidence|schema loop: runs, steps, events|read-only roles for the web app and hub-mcp", glyph="db", kind="data"),
+        "fdb": dict(x=496, y=812, w=420, h=92, t="facts-db: PostgreSQL 16", s="bi-temporal fact graph: entities, facts, evidence|schema loop: runs, steps, events, work_tasks|read-only roles for the web app and hub-mcp", glyph="db", kind="data"),
         "omni": dict(x=956, y=812, w=200, h=92, t="OmniRoute", s="judges and workers|OpenAI-compatible", glyph="cloud", kind="git"),
         "src": dict(x=1196, y=812, w=190, h=92, t="Read sources", s="notebook checkout|c1 API · GitHub", glyph="doc"),
     },

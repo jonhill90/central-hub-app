@@ -170,7 +170,7 @@ Spec 0031 adds two routes, with `--graphs-dir`:
 
 Costs are `NULL` when not reported, never 0: `record_step(..., cost_usd=None, by_model=None)`, and `GET /runs/<id>` shows each step's `cost_usd`. `src/loop_engine/stall.py`'s `assess_stall(events, threshold=3)` tells a moving loop from a stall that is new (escalate once) or already escalated (do not repeat).
 
-Spec 0035 adds the workbench's routes, on the same database as the checkpoints (the `--db` file, or the `loop.workbench_*` tables that `migrate` adds): see [The workbench](#the-workbench). Spec 0038 adds `POST /workbench/chat`, a live chat turn behind the policy gate, its usage in the same database's ledger: see [The chat](#the-chat).
+Spec 0035 adds the workbench's routes, on the same database as the checkpoints (the `--db` file, or the `loop.workbench_*` tables that `migrate` adds): see [The workbench](#the-workbench). Spec 0038 adds `POST /workbench/chat`, a live chat turn behind the policy gate, its usage in the same database's ledger: see [The chat](#the-chat). Spec 0039 adds `/workbench/tasks/*`, the shared task board: see [The task board](#the-task-board).
 
 It listens on `127.0.0.1:8090`; any other host needs `--bearer-token-env`, the name of a variable holding a token of 16 characters or more, which every path but `/healthz` then requires (`401` otherwise). Plain HTTP: put a TLS proxy in front off loopback. No answer or log holds the token, the DSN or a stack trace. Since spec 0038 the access log shows each request as its method, route and status only: the server's own path names, each only in its own place, every id or other segment as `*` (`PUT /workbench/agents/*`, `POST /runs/*/steer`), and no query. The routes and their refusals: [spec 0021](../../docs/specs/0021-loop-engine-control-api-facts-emitter-and-mcp-loop-reads.md#3-the-read-and-control-api).
 
@@ -267,6 +267,25 @@ A public provider is called through `safe_fetch.safe_request` (the pinned fetche
 
 Each provider answer's `secret_status` says which applies now: `ready`, `not_required`, `not_mounted` (or not usable), `missing_ref` or `disallowed`; never the key.
 
+## The task board
+
+Spec 0039: one shared queue for every agent, kept by `serve` in `loop.work_tasks` and `loop.work_events` (or the same tables in the `--db` file), which `migrate` adds. A task changes in place, its `version` growing by one with each change; its events are append-only, guarded like `loop.events` (no `UPDATE`, `DELETE` or `TRUNCATE`), so a task with history is closed as `done` or `cancelled`, never deleted. [`src/loop_engine/work_store.py`](src/loop_engine/work_store.py) checks every value before any statement and holds the rules once for both stores; each change is one transaction that reads the task (`FOR UPDATE` on PostgreSQL), checks the version and appends its events.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /workbench/tasks?status&assignee&priority&repo&label&limit` | | `{"tasks", "count", "total", "limit", "counts_by_status"}`: p0 first, then the last changed first; `limit` 1 to 500 (200); `counts_by_status` counts the whole board |
+| `POST /workbench/tasks` | `title`, and `id`, `description`, `status`, `priority`, `assignee_agent_id`, `parent_task_id`, `run_id`, `repo`, `spec_ref`, `labels`, `acceptance`, `actor` | `201` `{"task", "events"}` with its `created` event; `409` when the id is taken |
+| `GET /workbench/tasks/<id>` | | `{"task", "events", "events_total"}`: its newest 200 events, in order |
+| `PATCH /workbench/tasks/<id>` | `expected_version` (required), the fields to change, `actor` | `{"task", "events"}`: `status_changed`, `run_linked` or one `updated` naming the fields; `409` when the task changed since that version |
+| `POST /workbench/tasks/<id>/claim` | `actor`, and `expected_version`, `force`, `force_reason` | `{"task", "events"}`: the actor holds it and is its assignee, `backlog` or `ready` moves to `in_progress`; `409` when another agent holds it, unless `force` with a reason |
+| `POST /workbench/tasks/<id>/release` | `actor`, and `expected_version`, `note`, `force`, `force_reason` | `{"task", "events"}`: the hold goes, `in_progress` back to `ready` |
+| `POST /workbench/tasks/<id>/handoff` | `actor`, `to_agent`, `note`, and `status`, `expected_version` | `{"task", "events"}`: `to_agent` is the assignee, the hold is cleared for them to claim, the status the one named (or `ready` for a task in progress); `409` when someone else holds it |
+| `POST /workbench/tasks/<id>/comment` | `actor`, `body` | `201` `{"task", "events"}` |
+
+A task's fields: `id` (lower-case letters, digits, `.`, `_` and `-`, 1 to 80; made from the title when not given), `title` (1 to 200, one line), `description` (markdown, at most 16,000), `status` (`ready`; `backlog`, `in_progress`, `review`, `blocked`, `done`, `cancelled`; a new task is never closed), `priority` (`p1`; `p0` to `p3`), `assignee_agent_id`, `parent_task_id` (a task that exists), `run_id` (a run id, not checked against `loop.runs`), `repo`, `spec_ref`, `labels` (at most 20 slugs) and `acceptance` (at most 30 `{"text", "done"}`). Agents and actors are slugs of 1 to 64 (`owner` by default), loose text, so a catalog agent or an outside harness can hold a task. Moving to `done` or `cancelled` clears the hold. Text that looks like a credential (`sk-`, `ghp_`, `Bearer ` and a token, a private key block) is refused; a commit SHA is not. No refusal repeats a value or an unknown field's name.
+
+**Grants:** where facts-db's roles exist when `migrate` runs, the schema grants `facts_reader` `SELECT` on both tables and `facts_loader` `SELECT, INSERT, UPDATE` on tasks and `SELECT, INSERT` on events; `USAGE` on schema loop is the platform's.
+
 ## Change it
 
 - **The format:** edit `JSON_SCHEMA` in `src/loop_engine/schema.py`, then regenerate the published copy with `PYTHONPATH=src python3 -m loop_engine schema > schemas/graph.schema.json`. `tests/test_schema.py` fails until the two agree, and checks the result with jsonschema.
@@ -291,7 +310,7 @@ Each provider answer's `secret_status` says which applies now: `ready`, `not_req
 | `src/loop_engine/validator.py` | `validate_graph(data) -> list[ValidationError]`, `validate_file(path)`, checks V01 to V08 |
 | `src/loop_engine/risk.py` | The risk facts from changed paths, and a diamond's YES or NO |
 | `src/loop_engine/checkpoint.py` | `CheckpointStore`: runs, append-only steps and events, steer inbox, asks, the recovery frontier (SQLite) |
-| `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, the per-run advisory lock, and `migrate`; `PgUsageLedger` on `loop.usage_ledger`; `PgRagStore` on the `loop.rag_*` tables; `PgWorkbenchStore` on the `loop.workbench_*` tables; the only module that imports psycopg |
+| `src/loop_engine/pg_checkpoint.py` | `PgCheckpointStore`: the same on PostgreSQL's schema `loop`, the per-run advisory lock, and `migrate`; `PgUsageLedger` on `loop.usage_ledger`; `PgRagStore` on the `loop.rag_*` tables; `PgWorkbenchStore` on the `loop.workbench_*` tables; `PgWorkStore` on `loop.work_tasks` and `loop.work_events`; the only module that imports psycopg |
 | `src/loop_engine/policy_gate.py` | `PolicySpec`, `narrow_policy`, `PolicyGate` and `usage_write_gaps`, `SqliteUsageLedger`, `GatedProvider`, `truncate_disclosed` (spec 0032) |
 | `src/loop_engine/rag_chunker.py` | `chunk_document`: deterministic overlapping token windows and the document's `content_sha256` (spec 0033) |
 | `src/loop_engine/rag_store.py` | `SqliteRagStore`, the hybrid ranking (`0.6` vector, `0.4` text), `vector_search_ok` and its `fallback_reason`, the citation trail (spec 0033) |
@@ -300,7 +319,8 @@ Each provider answer's `secret_status` says which applies now: `ready`, `not_req
 | `src/loop_engine/secret_resolver.py` | `resolve_provider_secret` and `describe_provider_secret_status`: a provider's key from its `secret_ref`, at the call (spec 0038) |
 | `src/loop_engine/workbench_chat.py` | `run_workbench_chat` and `WorkbenchChat`: one chat turn behind the policy gate, the four kinds' requests and replies, its price and ledger row (spec 0038) |
 | `src/loop_engine/facts_emit.py` | `facts_sql(store, run_id)`: a finished run's receipt as append-only SQL for the fact graph |
-| `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`), and the workbench's `/workbench/*` (spec 0035) with its chat (spec 0038) |
+| `src/loop_engine/api.py` | `make_server`: the read and control API (`serve`), and the workbench's `/workbench/*` (spec 0035) with its chat (spec 0038) and the task board's `/workbench/tasks/*` (spec 0039) |
+| `src/loop_engine/work_store.py` | The task board's checks and rules and `SqliteWorkStore` (spec 0039); `PgWorkStore` is in `pg_checkpoint.py` |
 | `src/loop_engine/dispatch.py` | `Dispatcher`: `POST /runs` and `POST /runs/<id>/resume`, graphs from `--graphs-dir` only, runs on bounded threads; the collision check, pressure gate and `UNKNOWN` slots under its lock; `catalog()` for `GET /graphs`, `topology()` for `GET /graphs/<name>`; `reclaim()` for `POST /runs/<id>/reclaim` and `pressure_status()` for `GET /pressure` (spec 0031) |
 | `src/loop_engine/pressure.py` | `check(probes, limits)`: the fail-closed pressure gate, and Linux `/proc` readers |
 | `src/loop_engine/reclaim.py` | `assess(record, probes)`: whether an `UNKNOWN` run's slot may be freed, on evidence only, keyed by harness |

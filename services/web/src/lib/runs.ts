@@ -3,7 +3,8 @@
 // the facts view is. Until that database has schema `loop` readable by the login, every answer is
 // { available: false, reason: 'loop_schema_unavailable' }, never an error. No message names any part of the DSN.
 // The only module in src/ that imports the runs reader.
-import { LoopAbsent, LoopReadError, pgRun, pgRuns } from './runs-pg'
+import { LoopAbsent, LoopReadError, pgRun, pgRuns, pgWorkTasks } from './runs-pg'
+import { LIST_DEFAULT, TASK_STATUSES, taskListOut, type WorkTaskList } from './work-board-catalog'
 
 export const RUN_STATUSES = ['RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN'] as const
 export type RunStatus = (typeof RUN_STATUSES)[number]
@@ -124,4 +125,19 @@ export async function get(runId: string): Promise<RunDetail> {
     events: found.events.map((e) => ({ kind: str(e.kind), node_id: opt(e.node_id), step_index: e.step_index === null || e.step_index === undefined ? null : num(e.step_index), created_at: str(e.created_at) })),
     events_total: num(found.counts.events),
   }
+}
+
+/** Spec 0039: the task board straight from schema loop, read-only, for /work while loop control is off: its first
+ *  LIST_DEFAULT tasks and every task's count by status, each row checked as loop-engine's answer is. */
+export async function workBoard(): Promise<RunsUnavailable | { available: true; board: WorkTaskList }> {
+  const where = store()
+  if (!('dsn' in where)) return where
+  const found = await fromPg(() => pgWorkTasks(where.dsn, LIST_DEFAULT))
+  if (absent(found)) return found
+  const counts = Object.fromEntries(TASK_STATUSES.map((st) => [st, 0])) as Record<string, number>
+  for (const r of found.counts) if (String(r.status) in counts) counts[String(r.status)] = num(r.n)
+  const total = Object.values(counts).reduce((a, b) => a + b, 0)
+  const board = taskListOut({ tasks: found.tasks.map((t) => ({ ...t, version: num(t.version) })), total, limit: LIST_DEFAULT, counts_by_status: counts })
+  if (!board) throw new RunsError(500, 'the task board holds a row this app cannot read')
+  return { available: true, board }
 }

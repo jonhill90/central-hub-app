@@ -317,7 +317,7 @@ function ConnectorsTab() {
       <article className="wb-sys wb-hubmcp">
         <div className="wb-sys-r1">
           <span className="icon-box"><Plug size={18} aria-hidden="true" /></span>
-          <span className="wb-pv-t"><b>hub-mcp</b><small>The Central Hub&apos;s MCP server in this repository (D-0009): {HUB_MCP_TOOL_COUNT} tools, read-only but for four opt-in loop tools</small></span>
+          <span className="wb-pv-t"><b>hub-mcp</b><small>The Central Hub&apos;s MCP server in this repository (D-0009): {HUB_MCP_TOOL_COUNT} tools, read-only but for ten opt-in loop and task board tools</small></span>
           <span className="wb-tag ok">Built</span><span className="wb-tag">Read-Only</span>
         </div>
         <div className="wb-chiprow">{hub.map((t) => <span key={t.id} className={`wb-cap${t.writes ? ' w' : ''}`}>{t.id}</span>)}</div>

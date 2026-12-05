@@ -31,6 +31,7 @@ import contextlib
 import datetime
 import http.client
 import json
+import re
 import ssl
 import time
 import unicodedata
@@ -116,9 +117,9 @@ def check_chat_request(body: Any) -> tuple[str, list[dict], str | None]:
     """(agent_id, messages, model_id or None), or ChatRefused(400) naming the field, never its value."""
     if not isinstance(body, dict):
         raise _bad("the body is a JSON object")
-    unknown = sorted(k for k in body if k not in ("agent_id", "messages", "model_id"))
-    if unknown:
-        raise _bad("unknown field: " + ", ".join(str(k)[:64] for k in unknown[:5]))
+    if any(k not in ("agent_id", "messages", "model_id") for k in body):
+        # A fixed sentence: a field's name is the caller's text, and could carry anything.
+        raise _bad("the body takes only agent_id, messages and model_id")
     agent_id = body.get("agent_id")
     if not isinstance(agent_id, str) or not SLUG.match(agent_id):
         raise _bad("agent_id is 1 to 64 lower-case letters, digits, '_' or '-'")
@@ -325,9 +326,14 @@ def _reason(value: Any) -> str | None:
     return clean or None
 
 
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
+_ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b|\[?\b(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\b\]?")
+
+
 def _detail(text: str, key: str | None) -> str:
-    """Error text as the page may show it: redacted of the key and of every word that looks like one, one line, short."""
-    text = redact(text, [key] if key else [])
+    """Error text as the page may show it: redacted of the key and of every word that looks like one, with no URL or
+    address, one line, short."""
+    text = _ADDRESS.sub("[address]", _URL.sub("[url]", redact(text, [key] if key else [])))
     words = ["[redacted]" if looks_like_a_key(w) else w for w in text.split()]
     out = " ".join(words)
     return out if len(out) <= DETAIL_MAX else out[: DETAIL_MAX - 1] + "…"

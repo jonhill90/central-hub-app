@@ -50,6 +50,7 @@ import contextlib
 import hmac
 import ipaddress
 import json
+import re
 import sys
 import urllib.parse
 from http import HTTPStatus
@@ -216,9 +217,11 @@ def make_handler(
         # --- plumbing ----------------------------------------------------------------------------------------------
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the base class's name
-            # The request line and status only (never a header, so never the token); the path is the client's own.
+            # The request line and status only (never a header, so never the token), and the path without its query
+            # (spec 0038): a query is the client's text and could carry anything.
             if not quiet:
-                sys.stderr.write("loop-engine serve: %s %s\n" % (self.address_string(), format % args))
+                line = re.sub(r"\?[^ \"]*", "", format % args)
+                sys.stderr.write("loop-engine serve: %s %s\n" % (self.address_string(), line))
 
         def _send(self, status: int, body: dict, extra: dict | None = None) -> None:
             data = (json.dumps(body, sort_keys=True, default=str) + "\n").encode("utf-8")

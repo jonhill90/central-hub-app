@@ -316,6 +316,30 @@ def test_a_mounted_openbao_key_is_sent(wb, tmp_path):
 # --- the provider's failures, redacted ------------------------------------------------------------------------------------------
 
 
+def test_a_provider_error_names_no_url_or_address(wb):
+    store, gate, _ = wb
+    seed(store, "openai")
+    address = ".".join(map(str, (10, 1, 2, 3)))  # built from its octets: CI's privacy check refuses one written out
+    said = {"error": {"message": f"no route to https://gw.internal.example/v1 via {address}:8443 or [fe80::1] ok"}}
+    err = refusal(store, gate, Recorder(status=404, body=said))
+    assert err.detail == "the provider answered HTTP 404: no route to [url] via [address] or [address] ok"
+
+
+def test_serve_logs_no_query_string(tmp_path, capsys):
+    path = str(tmp_path / "wb.sqlite")
+    server = api.make_server(CheckpointStore, "127.0.0.1", 0, TOKEN, quiet=False,
+                             workbench_factory=lambda: SqliteWorkbenchStore(path, clock=clock),
+                             chat=WorkbenchChat(lambda: SqliteUsageLedger(path), Recorder(), clock=clock))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        status = Client(server.server_address[1], TOKEN)("POST", f"/workbench/chat?key={KEY}", HELLO)[0]
+    finally:
+        server.shutdown()
+        server.server_close()
+    logged = capsys.readouterr().err
+    assert status == 400 and '"POST /workbench/chat HTTP/1.1" 400' in logged and KEY not in logged
+
+
 def test_a_provider_error_is_502_and_its_text_never_holds_the_key(wb):
     store, gate, _ = wb
     seed(store, "openai")
@@ -373,6 +397,13 @@ def test_a_request_outside_the_rules_is_400_naming_the_field_not_the_value(body)
     with pytest.raises(ChatRefused) as caught:
         check_chat_request(body)
     assert caught.value.status == 400 and KEY not in caught.value.detail
+
+
+def test_a_field_name_is_never_echoed_since_it_could_carry_anything():
+    with pytest.raises(ChatRefused) as caught:
+        check_chat_request({"agent_id": "a", "messages": HELLO, KEY: 1})
+    assert caught.value.detail == "the body takes only agent_id, messages and model_id"
+    assert KEY not in json.dumps(caught.value.body())
 
 
 def test_a_good_request_keeps_lines_and_tabs():

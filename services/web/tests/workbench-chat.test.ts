@@ -107,6 +107,9 @@ describe('/api/v1/workbench/chat (spec 0038)', () => {
       expect([status, body.reason], JSON.stringify(b).slice(0, 50)).toEqual([400, 'bad_request'])
       expect(JSON.stringify(body)).not.toContain(RAW_KEY)
     }
+    // A field's name is never echoed: it could carry anything.
+    const named = await json(await chat(req({ ...HELLO, [RAW_KEY]: 1 })))
+    expect([named.status, named.body.error]).toEqual([400, 'the body takes only agent_id, messages and model_id'])
     expect((await json(await chat(req(null, { raw: '{' })))).status).toBe(400)
     expect((await json(await chat(req(HELLO, { query: '?debug=1' })))).status).toBe(400)
     expect((await json(await chat(req(HELLO, { headers: { 'content-type': 'text/plain' } })))).status).toBe(400)
@@ -140,6 +143,9 @@ describe('/api/v1/workbench/chat (spec 0038)', () => {
     expect(s.body).toMatchObject({ status: 503, reason: 'secret_unavailable', code: 'secret_not_mounted', provider_id: 'anthropic', provider_name: 'Anthropic', secret_ref: 'openbao:c1/providers/anthropic', model_id: 'claude-opus-5-5' })
     expect(s.body).not.toHaveProperty('path')
     expect(JSON.stringify(s.body)).not.toMatch(new RegExp(`${RAW_KEY}|127\\.0\\.0\\.1|${TOKEN}`))
+    reply = () => ({ status: 502, body: { refusal: { code: 'provider_error', detail: 'the provider answered HTTP 404: no route https://gw.internal.example/v1/chat from 203.0.113.7:8443 or [fe80::1]' } } })
+    const masked = await json(await chat(req(HELLO)))
+    expect(masked.body.detail).toBe('the provider answered HTTP 404: no route [url] from [address] or [address]')
     reply = () => ({ status: 503, body: { refusal: { code: 'secret_ref_disallowed', secret_ref: RAW_KEY, provider_id: 'Not A Slug' } } })
     const dropped = await json(await chat(req(HELLO)))
     expect(dropped.body).not.toHaveProperty('secret_ref')

@@ -258,9 +258,10 @@ export function agentOut(r: unknown): Json | null {
 
 export function providerOut(r: unknown): Json | null {
   if (!isObj(r)) return null
-  const keyFree = (v: unknown) => v === null || (typeof v === 'string' && !looksLikeAKey(v))
+  // The request rules again: a reference that is not one, or a hint that shows too much, is never passed on.
+  const passes = (check: (v: unknown) => unknown, v: unknown) => { try { check(v); return true } catch { return false } }
   const ok = SLUG.test(String(r.provider_id)) && str(r.display_name, 128) && (PROVIDER_KINDS as readonly unknown[]).includes(r.kind)
-    && str(r.base_url, 512) && strOrNull(r.secret_ref, 140) && keyFree(r.secret_ref) && strOrNull(r.key_hint, 16) && keyFree(r.key_hint)
+    && str(r.base_url, 512) && passes(checkSecretRef, r.secret_ref) && passes(checkKeyHint, r.key_hint)
     && typeof r.enabled === 'boolean' && (PROVIDER_STATUSES as readonly unknown[]).includes(r.status) && intOrNull(r.latency_ms)
     && (r.last_checked_at === null || time(r.last_checked_at)) && typeof r.has_secret_ref === 'boolean' && time(r.created_at) && time(r.updated_at)
   return ok ? pick(r, [...PROVIDER_FIELDS, 'status', 'latency_ms', 'last_checked_at', 'has_secret_ref', 'created_at', 'updated_at']) : null

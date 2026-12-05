@@ -198,6 +198,7 @@ describe('the workbench routes (spec 0035)', () => {
     expect([dropped.status, dropped.body.result]).toEqual([200, { agent: AGENT }])
     for (const answer of [
       { agent: { ...AGENT, rpm_limit: -1 } }, { agent: { ...AGENT, created_at: 'yesterday' } }, { agents: 'x' }, ['x'], { provider: { ...PROVIDER, secret_ref: RAW_KEY } },
+      { provider: { ...PROVIDER, secret_ref: 'plain-secret' } }, { provider: { ...PROVIDER, secret_ref: 'env:lower_case' } }, { provider: { ...PROVIDER, key_hint: 'abcdefg' } },
     ]) {
       reply = () => ({ status: 200, body: answer })
       const send = 'provider' in (answer as object) ? () => updateProvider(req('PUT', '/api/v1/workbench/providers/anthropic', { enabled: true }), params('providerId', 'anthropic')) : () => getAgent(req('GET', '/api/v1/workbench/agents/builder'), params('agentId', 'builder'))

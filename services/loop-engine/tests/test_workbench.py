@@ -338,6 +338,20 @@ def test_the_sqlite_workbench_shares_a_checkpoint_file_without_touching_its_tabl
     f" VALUES ('p1', 'P', 'openai', 'https://x', '{RAW_KEY}')",
     "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, key_hint)"
     " VALUES ('p1', 'P', 'openai', 'https://x', '0123456789abcdef0')",
+    "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, secret_ref)"
+    " VALUES ('p1', 'P', 'openai', 'https://x', 'openbao:sk-example')",
+    "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, secret_ref)"
+    " VALUES ('p1', 'P', 'openai', 'https://x', 'env:lower_case')",
+    "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, secret_ref)"
+    " VALUES ('p1', 'P', 'openai', 'https://x', 'openbao:c1/../x')",
+    "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, secret_ref)"
+    f" VALUES ('p1', 'P', 'openai', 'https://x', 'openbao:c1/{'ab12' * 10}')",
+    "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, key_hint)"
+    " VALUES ('p1', 'P', 'openai', 'https://x', 'abcdefg')",
+    "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, key_hint)"
+    " VALUES ('p1', 'P', 'openai', 'https://x', 'Bearer x')",
+    "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, key_hint)"
+    " VALUES ('p1', 'P', 'openai', 'https://x', 'ghp_1')",
     "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url)"
     " VALUES ('p1', 'P', 'azure', 'https://x')",
     "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, status)"
@@ -361,6 +375,15 @@ def test_the_sqlite_workbench_shares_a_checkpoint_file_without_touching_its_tabl
 def test_postgres_checks_refuse_a_bad_workbench_row(pg_db, sql):
     with pytest.raises(psycopg.Error):
         pg(pg_db, sql)
+
+
+def test_postgres_takes_what_the_store_takes(pg_db):
+    """The no-key CHECK does not refuse a good reference or hint: each is written straight to the table."""
+    for i, (ref, hint) in enumerate([("openbao:c1/providers/anthropic", "••••7Q2f"), ("env:ANTHROPIC_API_KEY", "…7Q2f"),
+                                     ("openbao:kv/risk-models", "****abcd"), (None, None)]):
+        pg(pg_db, "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, secret_ref, key_hint)"
+                  " VALUES (%s, 'P', 'openai', 'https://x', %s, %s)", f"p{i}", ref, hint)
+    assert pg(pg_db, "SELECT count(*) FROM loop.workbench_providers") == [(4,)]
 
 
 def test_the_workbench_tables_change_in_place_and_the_ledgers_stay_append_only(pg_db):

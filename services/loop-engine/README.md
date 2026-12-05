@@ -222,7 +222,7 @@ result.vector_search_ok, result.fallback_reason                  # False, "no_qu
 
 ## The workbench
 
-Spec 0035: the agents, model providers and models the web app's workbench edits, and today's usage, kept by `serve` in `loop.workbench_agents`, `loop.workbench_providers` and `loop.workbench_models` (or the same tables in the `--db` file). They are configuration, changed in place: no append-only trigger, and the ledgers and run tables keep theirs. [`src/loop_engine/workbench.py`](src/loop_engine/workbench.py) checks every value before any statement, so the SQLite and PostgreSQL stores refuse the same input with the same sentence, which names the field and never its value.
+Spec 0035: the agents, model providers and models the web app's workbench edits, and today's usage, kept by `serve` in `loop.workbench_agents`, `loop.workbench_providers` and `loop.workbench_models` (or the same tables in the `--db` file). They are configuration, changed in place: no append-only trigger, and the ledgers and run tables keep theirs. A CHECK, `workbench_providers_no_key`, restates the no-key rule below in SQL, so a row written around the store cannot hold a key either. [`src/loop_engine/workbench.py`](src/loop_engine/workbench.py) checks every value before any statement, so the SQLite and PostgreSQL stores refuse the same input with the same sentence, which names the field and never its value.
 
 | Route | Body | Answer |
 |---|---|---|

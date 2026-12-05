@@ -200,6 +200,20 @@ CREATE TABLE IF NOT EXISTS loop.workbench_providers (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- The store's rule again, so a row written around it cannot hold a key either: a reference is an upper-case variable
+-- or a path of segments, neither holds a key's prefix or a long hex or token run, and a hint shows at most 6 letters
+-- or digits. Replaced with the same text each time.
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_no_key;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_no_key CHECK (
+  (secret_ref IS NULL
+   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
+       AND secret_ref !~ '[:/]\.\.?(/|$)'
+       AND secret_ref !~* '[:/](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
+       AND secret_ref !~ '[0-9a-fA-F]{32}' AND secret_ref !~ '[A-Za-z0-9+_=-]{40}'))
+  AND (key_hint IS NULL
+   OR (key_hint !~* '(^|[[:space:]:/=])(sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer[[:space:]])'
+       AND length(regexp_replace(key_hint, '[^[:alnum:]]', '', 'g')) <= 6))
+);
 
 CREATE TABLE IF NOT EXISTS loop.workbench_models (
   model_id          TEXT PRIMARY KEY CHECK (length(model_id) BETWEEN 1 AND 256),

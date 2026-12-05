@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, Bot, BookOpen, Layers, ListChecks, Map as MapIcon, Server, UserRound, Waypoints, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Home, Menu, Search, type LucideIcon } from 'lucide-react'
+import { Activity, Bot, BookOpen, Layers, ListChecks, Map as MapIcon, Plug, Server, UserRound, Waypoints, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Home, Menu, Search, type LucideIcon } from 'lucide-react'
 import { breadcrumb, currentLink, labMapOpen, type Nav } from '@/lib/nav'
 import type { PendingAsks, Viewer } from '@/lib/viewer'
 import { areaIcon } from './icons'
@@ -12,7 +12,7 @@ import { filterLinks, flattenNav, groupOpen } from '@/lib/palette'
 
 /** Presentation only: each workspace's icon. A link with no entry here gets the home icon. */
 const LINK_ICONS: Record<string, LucideIcon> = {
-  runs: Activity, work: ListChecks, systems: Server, agents: Bot, facts: Waypoints, notebook: BookOpen, harness: Layers, profile: UserRound,
+  runs: Activity, work: ListChecks, systems: Server, agents: Bot, facts: Waypoints, notebook: BookOpen, harness: Layers, connect: Plug, profile: UserRound,
 }
 
 /** The side menu's open or shut state, kept in this browser (spec 0034); the key before spec 0034 is still read once. */

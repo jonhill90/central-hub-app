@@ -50,5 +50,11 @@ describe('theme contrast (WCAG 2.2 AA, 4.5:1)', () => {
         expect(ratio(t.text, t[`${s}-bg`]), `text on ${s}-bg`).toBeGreaterThanOrEqual(4.5)
       }
     })
+    it(`${name}: spec 0036: the studio's and Connect's text on their tints reaches 4.5:1`, () => {
+      // The version chip, capability tags and sheet monograms; a chosen skill, tool or target; monograms and buttons.
+      for (const [fg, bg] of [['text', 'logo-badge'], ['text', 'accent-soft'], ['muted', 'accent-soft'], ['text', 'raised'], ['muted', 'raised'], ['muted', 'bg'], ['text', 'bg'], ['text', 'warn-bg'], ['warn', 'warn-bg'], ['info', 'info-bg'], ['danger', 'danger-bg'], ['muted', 'surface-subtle']]) {
+        expect(ratio(t[fg], t[bg]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+    })
   }
 })

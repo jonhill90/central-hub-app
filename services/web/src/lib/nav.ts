@@ -2,7 +2,7 @@ import type { Catalog } from './types'
 
 export interface NavLink { id: string; label: string; href: string }
 export interface NavGroup { id: string; label: string; href: string; children: NavLink[] }
-/** A labelled block of the side menu (spec 0034): Operate, Build or Account. */
+/** A labelled block of the side menu (spec 0034): Operate, Build, Connect (spec 0036) or Account. */
 export interface NavSection { id: string; label: string; links: NavLink[] }
 /** `sections` is the side menu's workspaces; `top` is the same links in order, flat; `areas` is the Lab Map. */
 export interface Nav { sections: NavSection[]; top: NavLink[]; areas: NavGroup[] }
@@ -21,6 +21,9 @@ const SECTIONS: NavSection[] = [
     { id: 'facts', label: 'Facts', href: '/facts' },
     { id: 'notebook', label: 'Notebook', href: '/notebook' },
     { id: 'harness', label: 'Harness', href: '/harness' },
+  ] },
+  { id: 'connect', label: 'Connect', links: [
+    { id: 'connect', label: 'Connect', href: '/connect' },
   ] },
   { id: 'account', label: 'Account', links: [
     { id: 'profile', label: 'Profile', href: '/profile' },

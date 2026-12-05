@@ -1,0 +1,465 @@
+'use client'
+// /agents, the A1 Agents Studio (spec 0036): a roster of the workbench's agents on the left and the selected one's
+// tabbed workbench on the right, read on the server through /api/v1/workbench/* and changed through it. Only an admin
+// with loop control on may change anything; anyone else sees the same studio read-only. The agent sheets from the
+// catalog are listed below the roster, each linking to its full page, so the page says something true with loop
+// control off.
+import Link from 'next/link'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Bot, Box, Cpu, FileText, Lock, LockOpen, Plus, Save, Search, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import {
+  AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, TEMPLATES, TOOLS,
+  draftBody, filterSkills, formatRule, money, monogram, newAgentBody, num, parseRule, toDraft, toggle,
+  type AgentDraft, type AgentTab, type SkillCategory, type WbAgent, type WbModel, type WorkbenchView,
+} from '@/lib/workbench-catalog'
+import { agentPath, send, sentence } from './workbench-api'
+
+export interface SheetRef { id: string; name: string; purpose: string }
+
+const TAB_ICONS: Record<AgentTab, typeof Bot> = { identity: FileText, skills: Sparkles, tools: Wrench, policy: Cpu, box: Box }
+
+const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
+const TARGET_NOTES: Record<string, string> = { c1: 'The lab\'s C1 cluster', talos: 'The Talos cluster', azure: 'Azure, through OpenTofu' }
+const RUNTIME_NOTES: Record<string, string> = { 'k8s-job': 'One Kubernetes Job per run', container: 'One container per run', none: 'No box: runs in the engine' }
+
+type Feedback = { kind: 'ok' | 'error'; text: string } | null
+
+export function StatusPill({ status }: { status: string }) {
+  return <span className={`wb-pill st-${status}`}><span className="wb-dot" aria-hidden="true" />{status}</span>
+}
+
+export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew }: {
+  view: WorkbenchView; sheets: SheetRef[]; sheetsNote: string | null; initialAgent?: string; initialTab?: AgentTab; initialNew?: boolean
+}) {
+  const live = view.state === 'on' && view.agents !== null
+  const [agents, setAgents] = useState<WbAgent[]>(view.agents ?? [])
+  const [selected, setSelected] = useState<string | null>(() => (view.agents?.find((a) => a.agent_id === initialAgent) ?? view.agents?.[0])?.agent_id ?? null)
+  const [tab, setTab] = useState<AgentTab>(initialTab ?? 'identity')
+  const [q, setQ] = useState('')
+  const [drawer, setDrawer] = useState(Boolean(initialNew) && view.canWrite)
+  const [notice, setNotice] = useState<string | null>(null)
+  const agent = agents.find((a) => a.agent_id === selected) ?? null
+  const shown = agents.filter((a) => `${a.display_name} ${a.handle} ${a.agent_id} ${a.primary_model ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()))
+  const sheetIds = new Set(sheets.map((s) => s.id))
+  const boxes = agents.filter((a) => a.box_runtime !== 'none').length
+  const usage = view.usage
+
+  const added = (a: WbAgent) => { setAgents((xs) => [...xs, a].sort((x, y) => x.agent_id.localeCompare(y.agent_id))); setSelected(a.agent_id); setTab('identity'); setDrawer(false); setNotice(`Created ${a.agent_id}.`) }
+  const replaced = (a: WbAgent) => { setAgents((xs) => xs.map((x) => (x.agent_id === a.agent_id ? a : x))); setNotice(`Saved ${a.agent_id} as v${a.version}.`) }
+  const removed = (id: string) => {
+    const rest = agents.filter((x) => x.agent_id !== id)
+    setAgents(rest); setSelected(rest[0]?.agent_id ?? null); setNotice(`Deleted ${id}.`)
+  }
+  const pick = (id: string) => { setSelected(id); setNotice(null) }
+
+  return (
+    <div className="wb-studio">
+      <aside className="wb-roster" aria-label="Agents">
+        <div className="wb-ro-head">
+          <div className="wb-ro-r1">
+            <strong>Agents</strong><span className="wb-count">{live ? agents.length : '—'}</span>
+            <button type="button" className="btn primary sm wb-new" disabled={!view.canWrite} title={view.canWrite ? 'Create a workbench agent' : READ_ONLY} onClick={() => setDrawer(true)}>
+              <Plus size={15} aria-hidden="true" />New Agent
+            </button>
+          </div>
+          <label className="wb-search"><Search size={14} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter agents…" aria-label="Filter agents" /></label>
+        </div>
+        <div className="wb-ro-list">
+          {live && shown.map((a) => (
+            <div key={a.agent_id} className={`wb-ag${a.agent_id === selected ? ' on' : ''}`}>
+              <button type="button" className="wb-ag-pick" aria-pressed={a.agent_id === selected} onClick={() => pick(a.agent_id)}>
+                <span className={`wb-mono st-${a.status}`} aria-hidden="true">{monogram(a.display_name)}</span>
+                <span className="wb-ag-t"><b>{a.display_name}</b><small>{a.handle} · {a.primary_model ?? 'no model'}</small></span>
+                <span className={`wb-sdot st-${a.status}`} title={a.status} aria-label={a.status} />
+              </button>
+              {sheetIds.has(a.agent_id) && <Link className="wb-ag-sheet" href={`/agents/${encodeURIComponent(a.agent_id)}`} aria-label={`${a.display_name}'s full sheet`} title="Open the full sheet"><FileText size={14} aria-hidden="true" /></Link>}
+            </div>
+          ))}
+          {live && agents.length > 0 && shown.length === 0 && <p className="wb-empty-s">Nothing matches.</p>}
+          {live && agents.length === 0 && <p className="wb-empty-s">No workbench agent yet.</p>}
+          {!live && <p className="wb-empty-s">Workbench agents appear here once loop control is on.</p>}
+          {sheets.length > 0 && (
+            <>
+              <p className="wb-ro-sec">Agent sheets <span className="muted">read-only</span></p>
+              {sheets.map((s) => (
+                <Link key={s.id} className="wb-ag wb-sheet" href={`/agents/${encodeURIComponent(s.id)}`}>
+                  <span className="wb-mono sheet" aria-hidden="true">{monogram(s.name)}</span>
+                  <span className="wb-ag-t"><b>{s.name}</b><small>{s.purpose}</small></span>
+                </Link>
+              ))}
+            </>
+          )}
+          {sheetsNote && <p className="wb-empty-s">Agent sheets: {sheetsNote}</p>}
+        </div>
+        <dl className="wb-ro-foot" aria-label="Fleet summary">
+          <div><dt>Spend today</dt><dd>{usage ? (usage.calls === 0 ? 'No calls yet' : money(usage.cost_usd)) : 'Unavailable'}</dd></div>
+          <div><dt>Calls today</dt><dd>{usage ? num(usage.calls) : 'Unavailable'}</dd></div>
+          <div><dt>Configured boxes</dt><dd>{live ? boxes : 'Unavailable'}</dd></div>
+        </dl>
+      </aside>
+
+      <section className="wb-editor" aria-label="Agent workbench">
+        {notice && <p className="wb-note ok wb-notice" role="status">{notice}</p>}
+        {!live ? <Absence view={view} />
+          : agent ? <AgentEditor key={`${agent.agent_id}:${agent.version}`} agent={agent} models={view.models ?? []} modelsNote={view.notes.models ?? null} canWrite={view.canWrite} tab={tab} setTab={setTab} onSaved={replaced} onDeleted={removed} />
+          : (
+            <div className="wb-empty">
+              <span className="icon-box"><Bot size={22} aria-hidden="true" /></span>
+              <h2>No workbench agent yet</h2>
+              <p className="muted">An agent here is a row in loop-engine&apos;s workbench: its identity, skills, tools, model, ceilings and box.</p>
+              <button type="button" className="btn primary" disabled={!view.canWrite} title={view.canWrite ? undefined : READ_ONLY} onClick={() => setDrawer(true)}><Plus size={16} aria-hidden="true" />New Agent</button>
+            </div>
+          )}
+      </section>
+      {drawer && <NewAgentDrawer taken={agents.map((a) => a.agent_id)} onClose={() => setDrawer(false)} onCreated={added} />}
+    </div>
+  )
+}
+
+/** Why there is no live workbench: loop control off, no session, or the agents' read failed. */
+function Absence({ view }: { view: WorkbenchView }) {
+  const text = view.state === 'off' ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so the app keeps no workbench agents. The agent sheets on the left still open.'
+    : view.state === 'signed_out' ? 'Sign in to read the workbench.'
+    : `The workbench agents cannot be read: ${view.notes.agents ?? 'loop-engine could not be reached'}.`
+  return (
+    <div className="wb-empty">
+      <span className="icon-box"><Bot size={22} aria-hidden="true" /></span>
+      <h2>Not connected</h2>
+      <p className="muted">{text}</p>
+    </div>
+  )
+}
+
+function AgentEditor({ agent, models, modelsNote, canWrite, tab, setTab, onSaved, onDeleted }: {
+  agent: WbAgent; models: WbModel[]; modelsNote: string | null; canWrite: boolean; tab: AgentTab; setTab: (t: AgentTab) => void
+  onSaved: (a: WbAgent) => void; onDeleted: (id: string) => void
+}) {
+  const base = useMemo(() => toDraft(agent), [agent])
+  const [d, setD] = useState<AgentDraft>(base)
+  const [busy, setBusy] = useState(false)
+  const [fb, setFb] = useState<Feedback>(null)
+  const [confirm, setConfirm] = useState(false)
+  const dirty = JSON.stringify(d) !== JSON.stringify(base)
+  const set = <K extends keyof AgentDraft>(k: K, v: AgentDraft[K]) => { setD((x) => ({ ...x, [k]: v })); setFb(null) }
+
+  async function save() {
+    const b = draftBody(d, agent.version)
+    if ('error' in b) { setFb({ kind: 'error', text: b.error }); return }
+    setBusy(true)
+    const r = await send<{ agent: WbAgent }>('PUT', agentPath(agent.agent_id), b.body)
+    setBusy(false)
+    if (r.ok) { onSaved(r.result.agent); return }
+    setFb({ kind: 'error', text: r.status === 409 ? 'This agent changed since it was read; reload the page to see the new version.' : sentence(r.error) })
+  }
+  async function remove() {
+    setBusy(true)
+    const r = await send('DELETE', agentPath(agent.agent_id))
+    setBusy(false)
+    if (r.ok) onDeleted(agent.agent_id)
+    else { setConfirm(false); setFb({ kind: 'error', text: sentence(r.error) }) }
+  }
+
+  return (
+    <>
+      <header className="wb-ed-head">
+        <span className={`wb-mono lg st-${d.status}`} aria-hidden="true">{monogram(d.display_name || agent.display_name)}</span>
+        <div className="wb-ed-t">
+          <div className="wb-ed-nm"><h2>{d.display_name || agent.display_name}</h2><StatusPill status={d.status} /><span className="wb-ver">v{agent.version}</span></div>
+          <small className="muted">{d.handle} · {agent.agent_id} · owner {d.owner}</small>
+        </div>
+        <div className="wb-ed-acts">
+          {dirty && canWrite && <span className="wb-dirty">Unsaved changes</span>}
+          {confirm ? (
+            <span className="wb-confirm" role="group" aria-label="Confirm delete">
+              <span>Delete {agent.agent_id}?</span>
+              <button type="button" className="btn sm danger" disabled={busy} onClick={remove}>Delete</button>
+              <button type="button" className="btn sm" onClick={() => setConfirm(false)}>Keep</button>
+            </span>
+          ) : (
+            <button type="button" className="btn sm" disabled={!canWrite || busy} title={canWrite ? 'Delete this agent' : READ_ONLY} onClick={() => setConfirm(true)}><Trash2 size={15} aria-hidden="true" />Delete</button>
+          )}
+          <button type="button" className="btn primary sm" disabled={!canWrite || busy || !dirty} title={canWrite ? (dirty ? 'Save to loop-engine' : 'Nothing to save') : READ_ONLY} onClick={save}><Save size={15} aria-hidden="true" />{busy ? 'Saving…' : 'Save'}</button>
+        </div>
+      </header>
+      {fb && <p className={`wb-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>}
+      <div className="wb-tabs" role="tablist" aria-label="Agent workbench">
+        {AGENT_TABS.map((t) => {
+          const Icon = TAB_ICONS[t.id]
+          return (
+          <button key={t.id} type="button" role="tab" id={`wb-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="wb-panel" onClick={() => setTab(t.id)}>
+            <Icon size={15} aria-hidden="true" />{t.label}
+            {t.id === 'skills' && <span className="wb-n">{d.skills.length}</span>}
+            {t.id === 'tools' && <span className="wb-n">{d.tools.length}</span>}
+          </button>
+          )
+        })}
+      </div>
+      <div className="wb-panel" id="wb-panel" role="tabpanel" aria-labelledby={`wb-tab-${tab}`}>
+        {tab === 'skills' ? <SkillsTab chosen={d.skills} onChange={(v) => set('skills', v)} ro={!canWrite} />
+          : (
+            <fieldset className="wb-fs" disabled={!canWrite}>
+              {tab === 'identity' && <IdentityTab d={d} set={set} />}
+              {tab === 'tools' && <ToolsTab chosen={d.tools} onChange={(v) => set('tools', v)} />}
+              {tab === 'policy' && <PolicyTab d={d} set={set} models={models} modelsNote={modelsNote} />}
+              {tab === 'box' && <BoxTab d={d} set={set} />}
+            </fieldset>
+          )}
+      </div>
+    </>
+  )
+}
+
+type Setter = <K extends keyof AgentDraft>(k: K, v: AgentDraft[K]) => void
+
+function Field({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+  return <label className={`wb-fld${wide ? ' wide' : ''}`}><span>{label}</span>{children}</label>
+}
+
+function IdentityTab({ d, set }: { d: AgentDraft; set: Setter }) {
+  const [rule, setRule] = useState('')
+  const rules = d.rules.map(parseRule)
+  const addRule = () => { const t = rule.trim(); if (!t) return; set('rules', [...d.rules, t]); setRule('') }
+  return (
+    <div className="wb-idgrid">
+      <section className="wb-box">
+        <h3>Identity</h3>
+        <div className="wb-frow">
+          <Field label="Display Name"><input value={d.display_name} maxLength={128} onChange={(e) => set('display_name', e.target.value)} /></Field>
+          <Field label="Handle"><input value={d.handle} maxLength={65} onChange={(e) => set('handle', e.target.value)} spellCheck={false} /></Field>
+        </div>
+        <div className="wb-frow">
+          <Field label="Role" wide><input value={d.role} maxLength={500} onChange={(e) => set('role', e.target.value)} placeholder="What this agent is for" /></Field>
+        </div>
+        <div className="wb-frow">
+          <Field label="Status"><select value={d.status} onChange={(e) => set('status', e.target.value as AgentDraft['status'])}>{AGENT_STATUS_CHOICES.map((s) => <option key={s} value={s}>{s}</option>)}</select></Field>
+          <Field label="Owner"><input value={d.owner} maxLength={128} onChange={(e) => set('owner', e.target.value)} /></Field>
+        </div>
+      </section>
+      <section className="wb-box wb-soul">
+        <h3>SOUL.md <small>persona, voice and judgment</small></h3>
+        <textarea aria-label="SOUL.md" value={d.soul_md} maxLength={16000} onChange={(e) => set('soul_md', e.target.value)} spellCheck={false} placeholder="Who this agent is, in its own words." />
+        <p className="wb-hint">{[...d.soul_md].length.toLocaleString('en-US')} / 16,000 characters</p>
+      </section>
+      <section className="wb-box">
+        <h3>RULES.md <small>hard constraints</small><span className="wb-hint r"><Lock size={12} aria-hidden="true" /> locked = kept as policy</span></h3>
+        {rules.length ? (
+          <ol className="wb-rules">
+            {rules.map((r, i) => (
+              <li key={i} className={r.locked ? 'locked' : undefined}>
+                <span className="wb-rule-t">{r.text}</span>
+                <button type="button" className="wb-ibtn" aria-pressed={r.locked} aria-label={r.locked ? `Unlock rule ${i + 1}` : `Lock rule ${i + 1}`} title={r.locked ? 'Locked: unlock to remove' : 'Lock as policy'}
+                  onClick={() => set('rules', d.rules.map((x, j) => (j === i ? formatRule(r.text, !r.locked) : x)))}>
+                  {r.locked ? <Lock size={13} aria-hidden="true" /> : <LockOpen size={13} aria-hidden="true" />}
+                </button>
+                <button type="button" className="wb-ibtn x" disabled={r.locked} aria-label={`Remove rule ${i + 1}`} title={r.locked ? 'Unlock before removing' : 'Remove'} onClick={() => set('rules', d.rules.filter((_, j) => j !== i))}><X size={13} aria-hidden="true" /></button>
+              </li>
+            ))}
+          </ol>
+        ) : <p className="wb-hint">No rule yet.</p>}
+        <div className="wb-addrule">
+          <input value={rule} maxLength={500} onChange={(e) => setRule(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addRule() } }} placeholder="Add a rule…" aria-label="New rule" />
+          <button type="button" className="btn sm" disabled={!rule.trim() || d.rules.length >= 64} onClick={addRule}><Plus size={14} aria-hidden="true" />Add</button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function SkillsTab({ chosen, onChange, ro }: { chosen: string[]; onChange: (v: string[]) => void; ro: boolean }) {
+  const [q, setQ] = useState('')
+  const [cat, setCat] = useState<SkillCategory | 'all'>('all')
+  const [only, setOnly] = useState(false)
+  const shown = filterSkills(q, cat, chosen, only)
+  const unknown = chosen.filter((s) => !filterSkills('', 'all').some((x) => x.slug === s))
+  return (
+    <>
+      <div className="wb-tools-bar">
+        <label className="wb-search"><Search size={14} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search skills…" aria-label="Search skills" /></label>
+        <div className="wb-chips" role="group" aria-label="Category">
+          {[{ id: 'all', label: 'All' } as const, ...SKILL_CATEGORIES].map((c) => <button key={c.id} type="button" className="wb-chip" aria-pressed={cat === c.id} onClick={() => setCat(c.id)}>{c.label}</button>)}
+        </div>
+        <button type="button" className="wb-chip" aria-pressed={only} onClick={() => setOnly(!only)}>Selected only</button>
+        <span className="wb-cnt"><b>{chosen.length}</b> selected</span>
+      </div>
+      <fieldset className="wb-fs wb-skgrid" disabled={ro}>
+        {shown.map((s) => {
+          const on = chosen.includes(s.slug)
+          return (
+            <button key={s.slug} type="button" className={`wb-sk${on ? ' on' : ''}`} aria-pressed={on} onClick={() => onChange(toggle(chosen, s.slug))}>
+              <span className="wb-ck" aria-hidden="true" />
+              <span className="wb-sk-t"><b>{s.slug}</b><small>{s.summary}</small></span>
+              <span className="wb-cat">{s.category}</span>
+            </button>
+          )
+        })}
+      </fieldset>
+      {shown.length === 0 && <p className="wb-hint">No skill matches.</p>}
+      {unknown.length > 0 && <p className="wb-hint">Also saved, not in this list: {unknown.map((s) => <button key={s} type="button" className="wb-chip" aria-pressed="true" disabled={ro} onClick={() => onChange(toggle(chosen, s))}>{s} <X size={12} aria-hidden="true" /></button>)}</p>}
+    </>
+  )
+}
+
+function Switch({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
+  return <button type="button" role="switch" aria-checked={on} aria-label={label} className="wb-switch" onClick={onClick} />
+}
+
+function ToolsTab({ chosen, onChange }: { chosen: string[]; onChange: (v: string[]) => void }) {
+  const groups = [
+    { id: 'hub-mcp', title: 'hub-mcp', note: 'the Central Hub\'s MCP server; the four loop tools are opt-in and change state' },
+    { id: 'worker', title: 'Worker tools', note: 'what the agent\'s box runs itself' },
+  ] as const
+  return (
+    <>
+      {groups.map((g) => {
+        const tools = TOOLS.filter((t) => t.group === g.id)
+        return (
+          <section key={g.id} className="wb-tgroup">
+            <h3>{g.title} <small>{tools.filter((t) => chosen.includes(t.id)).length} / {tools.length} granted · {g.note}</small></h3>
+            <div className="wb-tgrid">
+              {tools.map((t) => (
+                <div key={t.id} className={`wb-trow${chosen.includes(t.id) ? ' on' : ''}`}>
+                  <span className="wb-sk-t"><b>{t.id}</b><small>{t.summary}</small></span>
+                  {t.writes && <span className="wb-tag warn">writes</span>}
+                  <Switch on={chosen.includes(t.id)} label={`Grant ${t.id}`} onClick={() => onChange(toggle(chosen, t.id))} />
+                </div>
+              ))}
+            </div>
+          </section>
+        )
+      })}
+    </>
+  )
+}
+
+const CUSTOM = '__custom__'
+
+function ModelPick({ label, value, models, onChange }: { label: string; value: string; models: WbModel[]; onChange: (v: string) => void }) {
+  const known = value === '' || models.some((m) => m.model_id === value)
+  const [custom, setCustom] = useState(!known)
+  return (
+    <Field label={label}>
+      <select value={custom ? CUSTOM : value} onChange={(e) => { if (e.target.value === CUSTOM) { setCustom(true) } else { setCustom(false); onChange(e.target.value) } }}>
+        <option value="">None</option>
+        {models.map((m) => <option key={m.model_id} value={m.model_id}>{m.model_id} · {m.provider_id}{m.enabled ? '' : ' (off)'}</option>)}
+        <option value={CUSTOM}>Custom model id…</option>
+      </select>
+      {custom && <input aria-label={`${label}: custom model id`} value={value} maxLength={256} onChange={(e) => onChange(e.target.value)} placeholder="provider/model-id" spellCheck={false} />}
+    </Field>
+  )
+}
+
+function PolicyTab({ d, set, models, modelsNote }: { d: AgentDraft; set: Setter; models: WbModel[]; modelsNote: string | null }) {
+  return (
+    <div className="wb-pgrid">
+      <section className="wb-box">
+        <h3>Model <small>routing and fallback</small></h3>
+        <div className="wb-frow"><ModelPick label="Primary Model" value={d.primary_model} models={models} onChange={(v) => set('primary_model', v)} /></div>
+        <div className="wb-frow"><ModelPick label="Fallback Model" value={d.fallback_model} models={models} onChange={(v) => set('fallback_model', v)} /></div>
+        <p className="wb-hint">{modelsNote ? `The models cannot be read: ${modelsNote}.` : models.length ? `${models.filter((m) => m.enabled).length} of ${models.length} models switched on, from /connect.` : 'No model yet: add one on /connect.'}</p>
+      </section>
+      <section className="wb-box">
+        <h3>Policy ceiling <small>enforced by the policy gate</small></h3>
+        <div className="wb-frow">
+          <Field label="Requests / min"><input inputMode="numeric" value={d.rpm_limit} onChange={(e) => set('rpm_limit', e.target.value)} /></Field>
+          <Field label="Daily tokens"><input inputMode="numeric" value={d.daily_tokens_limit} onChange={(e) => set('daily_tokens_limit', e.target.value)} /></Field>
+        </div>
+        <div className="wb-frow">
+          <Field label="Daily USD cap"><input inputMode="decimal" value={d.daily_cost_usd_limit} onChange={(e) => set('daily_cost_usd_limit', e.target.value)} placeholder="Unset" /></Field>
+          <Field label="Max delegation depth"><select value={d.max_delegation_depth} onChange={(e) => set('max_delegation_depth', e.target.value)}>{Array.from({ length: MAX_DEPTH + 1 }, (_, i) => <option key={i} value={String(i)}>{i}</option>)}</select></Field>
+        </div>
+        <p className="wb-hint">An empty USD cap is unset, not zero: only the token and request ceilings apply. A delegate never gets more than its parent.</p>
+      </section>
+    </div>
+  )
+}
+
+function BoxTab({ d, set }: { d: AgentDraft; set: Setter }) {
+  return (
+    <div className="wb-pgrid">
+      <section className="wb-box">
+        <h3>Runtime</h3>
+        <div className="wb-tgts" role="radiogroup" aria-label="Runtime">
+          {BOX_RUNTIME_CHOICES.map((r) => <button key={r} type="button" role="radio" aria-checked={d.box_runtime === r} className="wb-tgt" onClick={() => set('box_runtime', r)}><b>{r}</b><small>{RUNTIME_NOTES[r]}</small></button>)}
+        </div>
+        <h3 className="wb-sub">Compute Target</h3>
+        <div className="wb-tgts" role="radiogroup" aria-label="Compute target">
+          {BOX_TARGET_CHOICES.map((t) => <button key={t} type="button" role="radio" aria-checked={d.box_target === t} className="wb-tgt" onClick={() => set('box_target', t)}><b>{t}</b><small>{TARGET_NOTES[t]}</small></button>)}
+        </div>
+        <label className={`wb-gui${d.box_gui_vnc ? ' on' : ''}`}>
+          <input type="checkbox" checked={d.box_gui_vnc} onChange={(e) => set('box_gui_vnc', e.target.checked)} />
+          <span><b>GUI / VNC profile</b><small>Opt-in: a desktop beside the box, for a browser or a GUI test.</small></span>
+        </label>
+      </section>
+      <section className="wb-box">
+        <h3>Status</h3>
+        <dl className="wb-kv">
+          <div><dt>Runtime</dt><dd>{d.box_runtime}</dd></div>
+          <div><dt>Target</dt><dd>{d.box_target}</dd></div>
+          <div><dt>GUI / VNC</dt><dd>{d.box_gui_vnc ? 'on' : 'off'}</dd></div>
+          <div><dt>Dispatch</dt><dd>Not live yet</dd></div>
+        </dl>
+        <p className="wb-note info">Saving keeps this agent&apos;s execution spec in PostgreSQL (loop.workbench_agents). Nothing is started from here: live Kubernetes Job dispatch comes with C5d.</p>
+      </section>
+    </div>
+  )
+}
+
+function NewAgentDrawer({ taken, onClose, onCreated }: { taken: string[]; onClose: () => void; onCreated: (a: WbAgent) => void }) {
+  const [tpl, setTpl] = useState(TEMPLATES[0])
+  const [id, setId] = useState('')
+  const [name, setName] = useState('')
+  const [handle, setHandle] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const first = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    first.current?.focus()
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  async function create() {
+    const b = newAgentBody(tpl, id, name, handle)
+    if ('error' in b) { setErr(b.error); return }
+    if (taken.includes(id)) { setErr(`An agent ${id} already exists`); return }
+    setBusy(true)
+    const r = await send<{ agent: WbAgent }>('POST', '/api/v1/workbench/agents', b.body)
+    setBusy(false)
+    if (r.ok) onCreated(r.result.agent)
+    else setErr(sentence(r.status === 409 ? `an agent ${id} already exists` : r.error))
+  }
+  return (
+    <>
+      <div className="wb-scrim" onClick={onClose} />
+      <aside className="wb-slide" role="dialog" aria-modal="true" aria-labelledby="wb-new-title">
+        <header className="wb-sh">
+          <span className="icon-box"><Bot size={20} aria-hidden="true" /></span>
+          <div><h2 id="wb-new-title">New Agent</h2><small className="muted">Saved in loop-engine&apos;s workbench; loop-engine fills what a template leaves out.</small></div>
+          <button type="button" className="wb-ibtn" aria-label="Close" onClick={onClose}><X size={18} aria-hidden="true" /></button>
+        </header>
+        <form className="wb-sb" onSubmit={(e) => { e.preventDefault(); create() }}>
+          <h3>Start from</h3>
+          <div className="wb-tpls" role="radiogroup" aria-label="Template">
+            {TEMPLATES.map((t) => <button key={t.id} type="button" role="radio" aria-checked={tpl.id === t.id} className="wb-tgt" onClick={() => setTpl(t)}><b>{t.label}</b><small>{t.summary}</small></button>)}
+          </div>
+          <Field label="Agent id"><input ref={first} value={id} maxLength={64} onChange={(e) => { setId(e.target.value); setErr(null) }} placeholder="builder-2" spellCheck={false} autoCapitalize="none" /></Field>
+          <Field label="Display Name"><input value={name} maxLength={128} onChange={(e) => { setName(e.target.value); setErr(null) }} placeholder="Builder Two" /></Field>
+          <Field label="Handle"><input value={handle} maxLength={65} onChange={(e) => { setHandle(e.target.value); setErr(null) }} placeholder={id ? `@${id}` : '@builder-2'} spellCheck={false} autoCapitalize="none" /></Field>
+          {tpl.id !== 'blank' && (
+            <dl className="wb-kv">
+              <div><dt>Skills</dt><dd>{(tpl.fields.skills as string[]).join(', ')}</dd></div>
+              <div><dt>Tools</dt><dd>{(tpl.fields.tools as string[]).join(', ')}</dd></div>
+              <div><dt>Rules</dt><dd>{(tpl.fields.rules as string[]).length}</dd></div>
+            </dl>
+          )}
+          {err && <p className="wb-note error" role="alert">{err}</p>}
+          <footer className="wb-sf">
+            <span className="wb-hint">Starts as draft.</span>
+            <button type="button" className="btn sm" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn primary sm" disabled={busy}><Plus size={15} aria-hidden="true" />{busy ? 'Creating…' : 'Create agent'}</button>
+          </footer>
+        </form>
+      </aside>
+    </>
+  )
+}

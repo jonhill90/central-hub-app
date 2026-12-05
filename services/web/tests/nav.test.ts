@@ -21,6 +21,9 @@ describe('nav builder', () => {
   it('has the Runs link (spec 0022)', () => {
     expect(buildNav(c).top.map((l) => l.href)).toContain('/runs')
   })
+  it('has the Connect link (spec 0036)', () => {
+    expect(buildNav(c).top.map((l) => l.href)).toContain('/connect')
+  })
   it('has the Harness link (spec 0030)', () => {
     expect(buildNav(c).top.map((l) => l.href)).toContain('/harness')
   })
@@ -34,10 +37,12 @@ describe('nav builder', () => {
 // Spec 0034: the workspaces in three groups, the Lab Map for the catalog, and the top bar's breadcrumb.
 describe('grouped workbench menu (spec 0034)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('groups the workspaces as Operate, Build and Account, in order, each page once', () => {
+  it('groups the workspaces as Operate, Build, Connect and Account, in order, each page once', () => {
+    // Spec 0036 adds the Connect section, between Build and Account.
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
       ['Operate', ['Home /', 'Loops /runs', 'Work /work', 'Systems /systems']],
       ['Build', ['Agents /agents', 'Facts /facts', 'Notebook /notebook', 'Harness /harness']],
+      ['Connect', ['Connect /connect']],
       ['Account', ['Profile /profile']],
     ])
     expect(nav.top).toEqual(nav.sections.flatMap((s) => s.links))
@@ -67,6 +72,7 @@ describe('grouped workbench menu (spec 0034)', () => {
     expect(breadcrumb(nav, '/')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Home' }])
     expect(breadcrumb(nav, '/runs')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops' }])
     expect(breadcrumb(nav, '/agents')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Agents' }])
+    expect(breadcrumb(nav, '/connect')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Connect' }])
     expect(breadcrumb(nav, '/runs/run%201')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops', href: '/runs' }, { label: 'run 1' }])
     expect(breadcrumb(nav, '/notebook/a/%E0%A4')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Notebook', href: '/notebook' }, { label: '%E0%A4' }])
     const a = nav.areas.find((x) => x.children.length > 0)!

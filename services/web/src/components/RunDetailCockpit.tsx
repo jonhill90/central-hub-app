@@ -1,9 +1,12 @@
 'use client'
 // One run's visual cockpit on /runs/[runId] (spec 0029): its graph with each step's latest verdict on it, the receipt
 // stamp once delivered, and one timeline of its steps and events, oldest first. The tables tab holds the page's step
-// and event tables unchanged; both are in the page, and the tab only chooses which shows.
+// and event tables unchanged; both are in the page, and the tab only chooses which shows. Spec 0040: above the graph, the
+// Diagnosis & Recovery Frontier card shows loop-engine's stall assessment and fault localization, and the graph rings
+// the frontier node.
 import { useState, type ReactNode } from 'react'
-import { Network, Table2 } from 'lucide-react'
+import { Activity, CircleAlert, CircleCheck, LifeBuoy, Network, ShieldCheck, Table2 } from 'lucide-react'
+import type { RunDiagnostics } from '@/lib/run-diagnostics'
 import type { RunEvent, RunStep, RunSummary } from '@/lib/hub'
 import type { GraphTopology } from '@/lib/loop-control'
 import { nodeMarks } from '@/lib/graph-layout'
@@ -62,8 +65,60 @@ function EventTimeline({ steps, events }: { steps: RunStep[]; events: RunEvent[]
   )
 }
 
-export function RunDetailCockpit({ run, steps, events, topology, topologyNote, tables }: {
+const ACTION_TEXT: Record<string, string> = {
+  retry: 'Retry it where it failed: the step crashed, timed out or answered malformed.',
+  rework: 'Rework from the worker whose output the gate judged; the gate runs again on the new output.',
+  decide: 'A person decides: the check was answered BLOCKED or ESCALATE, not crashed.',
+}
+const STALL_LABEL: Record<string, string> = { moving: 'Moving', stalled_unacknowledged: 'Stalled', stalled_already_escalated: 'Stalled, escalated', unreadable: 'Unreadable' }
+
+/** Spec 0040: where the run deviated, what is safe to keep, what is affected, and the node to resume from. */
+export function DiagnosisCard({ d, note }: { d: RunDiagnostics | null; note: string }) {
+  if (!d) return <section className="dx-card" aria-label="Diagnosis and recovery frontier"><h2><LifeBuoy size={18} aria-hidden="true" />Diagnosis &amp; Recovery Frontier</h2><p className="muted small">{note}</p></section>
+  const f = d.fault
+  const healthy = f.first_deviation_node === null
+  // A run that is not running is not "moving": the stall reading is of its steps, said so only while it runs.
+  const stallLabel = !d.stall.active && d.stall.state === 'moving' ? 'Stopped' : STALL_LABEL[d.stall.state]
+  const stallText = d.stall.active ? d.stall.reason : 'it is not running now'
+  return (
+    <section className={`dx-card${healthy ? ' ok' : ''}`} aria-label="Diagnosis and recovery frontier">
+      <h2><LifeBuoy size={18} aria-hidden="true" />Diagnosis &amp; Recovery Frontier
+        <span className={`dx-stall s-${d.stall.active ? d.stall.state : `${d.stall.state} idle`}`} title={d.stall.reason}><Activity size={13} aria-hidden="true" />{stallLabel}{d.stall.idle_steps ? ` · ${d.stall.idle_steps} idle step${d.stall.idle_steps === 1 ? '' : 's'}` : ''}</span>
+        {d.dry_run !== null && <span className={`dx-mode${d.dry_run ? '' : ' live'}`}>{d.dry_run ? 'dry run' : 'live run'}</span>}
+      </h2>
+      <p className="dx-summary">{f.summary}</p>
+      {healthy ? (
+        <p className="dx-ok"><CircleCheck size={15} aria-hidden="true" />No unrecovered deviation{f.checkpoint_next_node ? <> · the checkpoint resumes at <code>{f.checkpoint_next_node}</code></> : null}.</p>
+      ) : (
+        <div className="dx-grid">
+          <div className="dx-cell dx-dev">
+            <span className="dx-k"><CircleAlert size={13} aria-hidden="true" />First deviation</span>
+            <code className="dx-node">{f.first_deviation_node}</code>
+            {f.first_deviation && <small className="muted">step {f.first_deviation.step_index ?? '?'} · {f.first_deviation.verdict ?? f.first_deviation.status}{f.first_deviation.panel ? ` · in ${f.first_deviation.panel}` : ''}</small>}
+          </div>
+          <div className="dx-cell dx-frontier">
+            <span className="dx-k"><LifeBuoy size={13} aria-hidden="true" />Recovery frontier</span>
+            <code className="dx-node">{f.recovery_frontier_node ?? '—'}</code>
+            {f.recovery_action && <small>{f.recovery_action}: {ACTION_TEXT[f.recovery_action]}</small>}
+          </div>
+          <div className="dx-cell">
+            <span className="dx-k"><ShieldCheck size={13} aria-hidden="true" />Trusted, kept ({f.trusted_nodes.length})</span>
+            <span className="dx-chips">{f.trusted_nodes.length ? f.trusted_nodes.map((n) => <code key={n} className="dx-chip ok">{n}</code>) : <small className="muted">none upstream</small>}</span>
+          </div>
+          <div className="dx-cell">
+            <span className="dx-k"><CircleAlert size={13} aria-hidden="true" />Affected downstream ({f.affected_nodes.length})</span>
+            <span className="dx-chips">{f.affected_nodes.map((n) => <code key={n} className={`dx-chip${n === f.recovery_frontier_node ? ' frontier' : ''}`}>{n}</code>)}</span>
+          </div>
+        </div>
+      )}
+      <p className="muted small dx-foot">From the run&apos;s recorded steps{f.basis === 'graph' ? ' and its graph' : ' (its graph file is not on loop-engine now)'}; {stallText}.{f.checkpoint_next_node && !healthy ? <> The checkpoint&apos;s own next node is <code>{f.checkpoint_next_node}</code>.</> : null}</p>
+    </section>
+  )
+}
+
+export function RunDetailCockpit({ run, steps, events, topology, topologyNote, tables, diagnostics = null, diagnosticsNote = '' }: {
   run: RunSummary; steps: RunStep[]; events: RunEvent[]; topology: GraphTopology | null; topologyNote: string; tables: ReactNode
+  diagnostics?: RunDiagnostics | null; diagnosticsNote?: string
 }) {
   const [tab, setTab] = useState<'cockpit' | 'tables'>('cockpit')
   const marks = nodeMarks(steps, events, run.status)
@@ -75,9 +130,10 @@ export function RunDetailCockpit({ run, steps, events, topology, topologyNote, t
       </div>
       <section id="panel-cockpit" role="tabpanel" aria-labelledby="tab-cockpit" hidden={tab !== 'cockpit'}>
         {run.status === 'DELIVERED' && run.receipt_sha256 && <ReceiptStamp sha={run.receipt_sha256} />}
+        <DiagnosisCard d={diagnostics} note={diagnosticsNote} />
         <h2>Graph</h2>
         {topology
-          ? <GraphTopologySvg topology={topology} marks={marks} highlight={run.final_node} status={run.status} steps={steps} idPrefix="run-graph" label={`${topology.id} with this run's latest verdict on each step`} />
+          ? <GraphTopologySvg topology={topology} marks={marks} highlight={run.final_node} frontier={diagnostics?.fault.recovery_frontier_node ?? null} status={run.status} steps={steps} idPrefix="run-graph" label={`${topology.id} with this run's latest verdict on each step`} />
           : <p className="needs">{topologyNote}</p>}
         <h2>Timeline</h2>
         <EventTimeline steps={steps} events={events} />

@@ -1,0 +1,136 @@
+{
+ "name": "research-synthesize-loop.json",
+ "valid": true,
+ "id": "research-synthesize-loop/v1",
+ "description": "Gather sources for a question, have two blind judges cross-check them, synthesize an answer from what passed, and check the synthesis against its sources. Deliver when the synthesis is faithful; otherwise gather or synthesize again within bounds, or ask the owner.",
+ "node_count": 8,
+ "max_rounds": 2,
+ "format": "loop-engine-graph/v1",
+ "entry": "gather",
+ "nodes": [
+  {
+   "id": "gather",
+   "kind": "worker",
+   "description": "Collect primary sources for the question and record each with its locator and the passage relied on.",
+   "agent": "researcher",
+   "model": "researcher"
+  },
+  {
+   "id": "coverage_check",
+   "kind": "judge",
+   "description": "Do the sources cover every part of the question, from more than one independent origin? Blind to the other judge.",
+   "criteria": "source_coverage",
+   "agent": "reviewer",
+   "model": "judge-coverage"
+  },
+  {
+   "id": "contradiction_check",
+   "kind": "judge",
+   "description": "Does any source contradict another, or is any outdated? Sees the sources, never the other judge's verdict.",
+   "criteria": "contradiction_scan",
+   "agent": "reviewer",
+   "model": "judge-contradiction"
+  },
+  {
+   "id": "synthesize",
+   "kind": "worker",
+   "description": "Write the answer from the cross-checked sources only; every claim cites the source and passage it rests on.",
+   "agent": "synthesizer",
+   "model": "builder"
+  },
+  {
+   "id": "fidelity_check",
+   "kind": "judge",
+   "description": "Does each claim of the synthesis say no more than its cited passage supports? On another model family than the writer's.",
+   "criteria": "synthesis_fidelity",
+   "agent": "reviewer",
+   "model": "judge-fidelity"
+  },
+  {
+   "id": "owner_decides",
+   "kind": "ask",
+   "description": "The owner decides when the sources or the synthesis cannot be verified within the rounds, or a check blocks or escalates.",
+   "question": "The research could not be fully cross-checked within its rounds. Deliver the synthesis marked as partly unverified?",
+   "deadline_days": 7
+  },
+  {
+   "id": "deliver_synthesis",
+   "kind": "deliver",
+   "description": "Publish the synthesis with its source list and the judges' receipts.",
+   "action": "publish_synthesis"
+  },
+  {
+   "id": "declined",
+   "kind": "abort",
+   "description": "The owner declined to deliver a partly unverified synthesis.",
+   "reason": "unverified_synthesis_declined"
+  }
+ ],
+ "panels": [
+  {
+   "id": "cross_check",
+   "description": "Coverage and contradictions, in parallel and blind to each other; both must pass.",
+   "judges": [
+    "coverage_check",
+    "contradiction_check"
+   ],
+   "join": "all"
+  }
+ ],
+ "edges": [
+  {
+   "from": "gather",
+   "to": "cross_check",
+   "on": null
+  },
+  {
+   "from": "cross_check",
+   "to": "synthesize",
+   "on": "PASS"
+  },
+  {
+   "from": "cross_check",
+   "to": "gather",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "owner_decides"
+  },
+  {
+   "from": "cross_check",
+   "to": "owner_decides",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "synthesize",
+   "to": "fidelity_check",
+   "on": null
+  },
+  {
+   "from": "fidelity_check",
+   "to": "deliver_synthesis",
+   "on": "PASS"
+  },
+  {
+   "from": "fidelity_check",
+   "to": "synthesize",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "owner_decides"
+  },
+  {
+   "from": "fidelity_check",
+   "to": "owner_decides",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "owner_decides",
+   "to": "deliver_synthesis",
+   "on": "YES"
+  },
+  {
+   "from": "owner_decides",
+   "to": "declined",
+   "on": "NO"
+  }
+ ]
+}

@@ -39,7 +39,7 @@ describe('/runs pages with loop control (spec 0025)', () => {
     for (const html of [await render(), await renderRun('r-paused'), await renderRun('r-failed')]) {
       expect(html).not.toContain('run-control')
       // No control button; the views' own buttons (spec 0029's verdict sorter and tabs) change nothing.
-      expect(html).not.toMatch(/Approve \(YES\)|Reject \(NO\)|Resume \(dry run\)|Send steer|Start<\/button>/)
+      expect(html).not.toMatch(/Approve \(YES\)|Reject \(NO\)|Resume \(|Send steer|Start<\/button>/)
     }
     expect(await render()).toContain('It shows and never changes anything.')
     expect(jar.reads).toBe(0)
@@ -61,7 +61,9 @@ describe('/runs pages with loop control (spec 0025)', () => {
     jar.value = session(['lab-admins'])
     const list = await render()
     expect(list).toContain('aria-label="Start a run"')
-    expect(list).toContain('<input type="checkbox" name="dry_run" checked=""/>')
+    // Spec 0040: loop-engine is not reachable here, so it has not said live runs are on: dry run only, and said so.
+    expect(list).toContain('<input type="checkbox" disabled="" name="dry_run" checked=""/>')
+    expect(list).toContain('Live runs: off')
     expect(list).toContain('name="graph"')
     expect(list).toContain('<textarea name="changed_files"')  // spec 0031: a dry run's changed files
     expect(list).not.toContain('Override reason')  // the override shows only after a collision
@@ -71,7 +73,7 @@ describe('/runs pages with loop control (spec 0025)', () => {
     expect(paused).toContain('Send steer')
     expect(paused).not.toContain('Resume')
     const failed = await renderRun('r-failed')
-    expect(failed).toContain('Resume (dry run)')
+    expect(failed).toContain('Resume (as it started)')  // spec 0040: its mode is loop-engine's to say
     expect(failed).not.toContain('Approve')
     expect(failed).not.toContain('Send steer')
     const running = await renderRun('r-running')

@@ -1,10 +1,12 @@
 """loop-engine's read and control API over HTTP (spec 0021). Standard library only (`http.server`).
 
-    GET  /healthz                 200 {"status": "ok"}; never needs a token
-    GET  /graphs                  the graphs in --graphs-dir, validated and summed up, no path (spec 0026)
+    GET  /healthz                 200 {"status": "ok", "live_enabled": bool}; never needs a token
+    GET  /graphs                  the graphs in --graphs-dir, validated and summed up, no path (spec 0026), and
+                                  whether this server starts live runs (`live_enabled`, spec 0040)
     GET  /graphs/<file>.json      one graph's entry, nodes, panels and edges, to draw it; no path (spec 0028)
     GET  /runs?limit=N&status=S   the newest runs (limit 1 to 50, default 20)
-    GET  /runs/<run id>           one run: status, steps, events, frontier, pending ask and receipt
+    GET  /runs/<run id>           one run: status, steps, events, frontier, pending ask, receipt and (spec 0040) its
+                                  `diagnostics`: stall and fault localization (fault_localization.py)
     POST /runs/<run id>/steer     {"message": "..."}: a note for the run's next worker (enqueue_steer)
     POST /runs/<run id>/answer    {"answer": "YES" | "NO"}: the person's answer to a PAUSED_ASK run (answer_ask)
     POST /runs                    {"graph": "<file>.json", "run_id"?, "inputs"?, "dry_run"?, "changed_files"?,
@@ -24,6 +26,7 @@ The workbench (spec 0035), on the store's own database (`workbench.py`), each an
     GET    /workbench/models                 every model;  POST: a new one of a provider that exists
     PATCH  /workbench/models/<id>            {"enabled": true | false};  DELETE
     GET    /workbench/usage                  today's (UTC) calls, tokens and reported cost from loop.usage_ledger
+    GET    /workbench/changes?kind&id&limit  the append-only trail of agent, provider and model changes (spec 0040)
     POST   /workbench/chat                   {"agent_id", "messages", "model_id"?}: one live chat turn behind the
                                              policy gate, written to the usage ledger (spec 0038, workbench_chat.py)
 
@@ -41,6 +44,10 @@ task changed since `expected_version`, or another agent holds it):
     POST   /workbench/tasks/<id>/release     {"actor", "expected_version"?, "note"?, "force"?, "force_reason"?}
     POST   /workbench/tasks/<id>/handoff     {"actor", "to_agent", "note", "status"?, "expected_version"?}
     POST   /workbench/tasks/<id>/comment     {"actor", "body"} (201)
+
+Spec 0040: a workbench change is recorded with its actor: the `X-Central-Hub-Actor` header the web app sends for its
+signed-in person (1 to 128 letters, digits, '.', '_', ':', '@' or '-'; anything else is 400), or `api` for a direct
+bearer call without it.
 
 Spec 0038: each provider answer also carries `secret_status` (ready, not_required, not_mounted, missing_ref or
 disallowed; secret_resolver.py), whether its key can be found now, never the key. Without a `chat` (no usage ledger)
@@ -83,13 +90,18 @@ from .checkpoint import (
     RunLockedError,
 )
 from .dispatch import PRESSURE_OFF, Dispatcher, DispatchRefused
+from .fault_localization import diagnose
 from .workbench import (
+    CHANGE_KINDS,
+    CHANGES_DEFAULT,
+    CHANGES_MAX,
     Probe,
     WorkbenchConflict,
     WorkbenchError,
     WorkbenchInvalid,
     WorkbenchNotFound,
     WorkbenchStore,
+    check_change_actor,
     check_model_id,
     check_slug,
     default_probe,
@@ -153,7 +165,10 @@ WORKBENCH_ROUTES = {
     ("models", True, None): ("PATCH", "DELETE"),
     ("usage", False, None): ("GET",),
     ("chat", False, None): ("POST",),
+    ("changes", False, None): ("GET",),
 }
+ACTOR_HEADER = "X-Central-Hub-Actor"
+CHANGE_FILTERS = ("kind", "id", "limit")
 CHAT_OFF = "chat is off: serve was started without a usage ledger"
 TASKS_OFF = "the task board is off: serve was started without a task store"
 # The task board's paths (spec 0039): (has an id, action) and their methods.
@@ -174,9 +189,10 @@ def _int(value: str, name: str, low: int, high: int) -> int:
     return int(value)
 
 
-def run_detail(store: CheckpointStore, run_id: str) -> dict | None:
+def run_detail(store: CheckpointStore, run_id: str, graph: dict | None = None) -> dict | None:
     """What GET /runs/<id> answers: the run (without its inputs), its last DETAIL_MAX steps (without their output)
-    and events, its frontier, its waiting question and its receipt."""
+    and events, its frontier, its waiting question, its receipt and (spec 0040) its diagnostics, from its `graph`
+    when the server has it."""
     summary = store.run_summary(run_id)
     if summary is None:
         return None
@@ -186,7 +202,7 @@ def run_detail(store: CheckpointStore, run_id: str) -> dict | None:
     events = store.events(run_id)
     ask = store.pending_ask(run_id)
     return {
-        "run": {**summary, "graph_sha256": run.graph_sha256},  # type: ignore[union-attr]
+        "run": {**summary, "graph_sha256": run.graph_sha256, "dry_run": run.dry_run},  # type: ignore[union-attr]
         "frontier": {
             "settled_steps": len(frontier.completed),
             "next_step_index": frontier.next_step_index,
@@ -217,6 +233,7 @@ def run_detail(store: CheckpointStore, run_id: str) -> dict | None:
         "events_total": len(events),
         "events": [dict(e) for e in events[-DETAIL_MAX:]],
         "receipt": run.receipt,  # type: ignore[union-attr]
+        "diagnostics": diagnose(summary["status"], steps, events, frontier.next_node, graph),
     }
 
 
@@ -231,6 +248,7 @@ def make_handler(
     work_factory: Callable[[], WorkStore] | None = None,
 ) -> type:
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
+    live_enabled = dispatcher is not None and dispatcher.live_enabled
     if chat is not None:
         secret_status = chat.secret_status
     else:
@@ -302,7 +320,7 @@ def make_handler(
             url = urllib.parse.urlsplit(self.path)
             parts = url.path.split("/")[1:]
             if method == "GET" and url.path == "/healthz":
-                return self._send(200, {"status": "ok"})
+                return self._send(200, {"status": "ok", "live_enabled": live_enabled})
             if not self._authorized():
                 # Any body stays unread, so the connection closes after the answer.
                 self.close_connection = True
@@ -413,12 +431,14 @@ def make_handler(
 
         def _graphs(self) -> None:
             if dispatcher is None:
-                return self._send(200, {"graphs": [], "graphs_dir_configured": False})
-            self._send(200, {"graphs": dispatcher.catalog(), "graphs_dir_configured": True})
+                return self._send(200, {"graphs": [], "graphs_dir_configured": False, "live_enabled": False})
+            self._send(200, {"graphs": dispatcher.catalog(), "graphs_dir_configured": True, "live_enabled": live_enabled})
 
         def _detail(self, run_id: str) -> None:
             with contextlib.closing(store_factory()) as store:
-                detail = run_detail(store, run_id)
+                run = store.get_run(run_id)
+                graph = None if run is None or dispatcher is None else dispatcher.graph_for(run.graph_sha256)
+                detail = run_detail(store, run_id, graph)
             if detail is None:
                 raise _Refused(404, "no such run")
             self._send(200, detail)
@@ -490,8 +510,13 @@ def make_handler(
                 raise _Refused(405, "method not allowed")
             if workbench_factory is None:
                 raise _Refused(503, WORKBENCH_OFF)
-            if query:
+            if query and rest[0] != "changes":
                 raise _Refused(400, "the workbench paths take no query")
+            try:
+                self._actor = check_change_actor(self.headers.get(ACTOR_HEADER))
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+            self._query = query
             collection = rest[0]
             key = None
             if len(rest) >= 2:
@@ -550,7 +575,7 @@ def make_handler(
                 agents = store.list_agents()
                 return 200, {"agents": agents, "count": len(agents)}, None
             if key is None:
-                agent = store.upsert_agent(body, mode="create")
+                agent = store.upsert_agent(body, mode="create", actor=self._actor)
                 return 201, {"agent": agent}, {"Location": f"/workbench/agents/{agent['agent_id']}"}
             if method == "GET":
                 agent = store.get_agent(key)
@@ -558,8 +583,9 @@ def make_handler(
                     raise WorkbenchNotFound("no such agent")
                 return 200, {"agent": agent}, None
             if method == "PUT":
-                return 200, {"agent": store.upsert_agent(_same_id(body, "agent_id", key), mode="update")}, None
-            store.delete_agent(key)
+                return 200, {"agent": store.upsert_agent(_same_id(body, "agent_id", key), mode="update",
+                                                         actor=self._actor)}, None
+            store.delete_agent(key, actor=self._actor)
             return 200, {"deleted": True, "agent_id": key}, None
 
         def _wb_providers(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, action: Any):
@@ -570,16 +596,16 @@ def make_handler(
                 providers = [shown(p) for p in store.list_providers()]
                 return 200, {"providers": providers, "count": len(providers)}, None
             if key is None:
-                provider = shown(store.upsert_provider(body, mode="create"))
+                provider = shown(store.upsert_provider(body, mode="create", actor=self._actor))
                 return 201, {"provider": provider}, {"Location": f"/workbench/providers/{provider['provider_id']}"}
             if action == "test":
                 if body:
                     raise _Refused(400, "the body is {} and nothing else")
                 return 200, probe_provider(store, key, provider_probe), None
             if method == "PUT":
-                changed = store.upsert_provider(_same_id(body, "provider_id", key), mode="update")
+                changed = store.upsert_provider(_same_id(body, "provider_id", key), mode="update", actor=self._actor)
                 return 200, {"provider": shown(changed)}, None
-            store.delete_provider(key)
+            store.delete_provider(key, actor=self._actor)
             return 200, {"deleted": True, "provider_id": key}, None
 
         def _wb_models(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, _: Any):
@@ -587,17 +613,27 @@ def make_handler(
                 models = store.list_models()
                 return 200, {"models": models, "count": len(models)}, None
             if key is None:
-                model = store.upsert_model(body, mode="create")
+                model = store.upsert_model(body, mode="create", actor=self._actor)
                 return 201, {"model": model}, {"Location": f"/workbench/models/{urllib.parse.quote(model['model_id'], safe='')}"}
             if method == "PATCH":
                 if set(body or {}) != {"enabled"}:
                     raise _Refused(400, 'the body is {"enabled": true | false} and nothing else')
-                return 200, {"model": store.set_model_enabled(key, body["enabled"])}, None  # type: ignore[index]
-            store.delete_model(key)
+                return 200, {"model": store.set_model_enabled(key, body["enabled"], actor=self._actor)}, None  # type: ignore[index]
+            store.delete_model(key, actor=self._actor)
             return 200, {"deleted": True, "model_id": key}, None
 
         def _wb_usage(self, store: WorkbenchStore, *_: Any):
             return 200, store.usage_summary(), None
+
+        def _wb_changes(self, store: WorkbenchStore, *_: Any):
+            parsed = urllib.parse.parse_qs(self._query, keep_blank_values=True)
+            if set(parsed) - set(CHANGE_FILTERS) or any(len(v) != 1 for v in parsed.values()):
+                raise _Refused(400, f"the query takes {', '.join(CHANGE_FILTERS)}, once each")
+            kind = parsed.get("kind", [None])[0]
+            if kind is not None and kind not in CHANGE_KINDS:
+                raise _Refused(400, f"kind is one of {', '.join(CHANGE_KINDS)}")
+            limit = _int(parsed["limit"][0], "limit", 1, CHANGES_MAX) if "limit" in parsed else CHANGES_DEFAULT
+            return 200, store.list_changes(entity_kind=kind, entity_id=parsed.get("id", [None])[0], limit=limit), None
 
         def _wb_chat(self, store: WorkbenchStore, method: str, key: Any, body: dict | None, _: Any):
             answer = chat.run(store, body)  # type: ignore[union-attr]

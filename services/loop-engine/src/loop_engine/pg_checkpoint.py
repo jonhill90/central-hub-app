@@ -142,9 +142,14 @@ class PgCheckpointStore(CheckpointStore):
             raise CheckpointError(UNREACHABLE) from None
         try:
             with self._guard():
-                found = self._db.execute("SELECT to_regclass('loop.runs') IS NOT NULL AS ok").fetchone()
+                found = self._db.execute(
+                    "SELECT to_regclass('loop.runs') IS NOT NULL AS ok, EXISTS (SELECT 1 FROM information_schema.columns"
+                    " WHERE table_schema = 'loop' AND table_name = 'runs' AND column_name = 'dry_run') AS dry_run"
+                ).fetchone()
             if not found or not found["ok"]:
                 raise CheckpointError("the database has no schema loop: apply sql/loop_schema.sql first")
+            # Spec 0040: a schema not yet migrated has no runs.dry_run; its runs read as dry, and a live one is refused.
+            self._dry_run_column = bool(found["dry_run"])
         except BaseException:
             self._quiet_close()
             raise
@@ -187,17 +192,28 @@ class PgCheckpointStore(CheckpointStore):
     # --- runs --------------------------------------------------------------------------------------------------------
 
     def create_run(
-        self, run_id: str, graph_id: str, graph_sha256: str, inputs: dict, changed_files: tuple[str, ...] = ()
+        self,
+        run_id: str,
+        graph_id: str,
+        graph_sha256: str,
+        inputs: dict,
+        changed_files: tuple[str, ...] = (),
+        *,
+        dry_run: bool = True,
     ) -> RunRecord:
-        _check_new_run(run_id, graph_sha256, inputs, changed_files)
+        _check_new_run(run_id, graph_sha256, inputs, changed_files, dry_run)
+        if not self._dry_run_column and not dry_run:
+            raise CheckpointError("loop.runs has no dry_run column: apply sql/loop_schema.sql before a live run")
         now = self._clock()
+        column, mark = (", dry_run", ", %s") if self._dry_run_column else ("", "")
         try:
             with self._guard(), self._db.transaction():
                 self._db.execute(
                     "INSERT INTO loop.runs (run_id, graph_id, graph_sha256, inputs, status, created_at, updated_at,"
-                    " changed_files_json) VALUES (%s, %s, %s, %s::jsonb, 'RUNNING', %s::timestamptz, %s::timestamptz,"
-                    " %s)",
-                    (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files)),
+                    f" changed_files_json{column}) VALUES (%s, %s, %s, %s::jsonb, 'RUNNING', %s::timestamptz,"
+                    f" %s::timestamptz, %s{mark})",
+                    (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files),
+                     *((dry_run,) if self._dry_run_column else ())),
                 )
                 self._event(run_id, "created", {"graph_id": graph_id, "graph_sha256": graph_sha256})
         except _Duplicate:
@@ -206,7 +222,10 @@ class PgCheckpointStore(CheckpointStore):
 
     def get_run(self, run_id: str) -> RunRecord | None:
         with self._guard():
-            row = self._db.execute(f"SELECT {_RUN_COLUMNS} FROM loop.runs WHERE run_id = %s", (run_id,)).fetchone()
+            dry = "dry_run" if self._dry_run_column else "TRUE AS dry_run"
+            row = self._db.execute(
+                f"SELECT {_RUN_COLUMNS}, {dry} FROM loop.runs WHERE run_id = %s", (run_id,)
+            ).fetchone()
         if row is None:
             return None
         changed = row.pop("changed_files_json")
@@ -622,7 +641,7 @@ class PgRagStore(RagStore):
             raise RagError(f"the retrieval store refused the request (SQLSTATE {exc.sqlstate or 'unknown'})") from None
 
 
-_WORKBENCH_TABLE = re.compile(r"\bworkbench_(agents|providers|models)\b")
+_WORKBENCH_TABLE = re.compile(r"\bworkbench_(agents|providers|models|changes)\b")
 
 
 class PgWorkbenchStore(WorkbenchStore):
@@ -637,7 +656,8 @@ class PgWorkbenchStore(WorkbenchStore):
         except CheckpointError as exc:
             raise WorkbenchError(str(exc)) from None
         self._env_name = env_name
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._depth = 0
         try:
             self._db = psycopg.connect(
                 dsn, autocommit=True, connect_timeout=CONNECT_TIMEOUT, application_name="loop-engine",
@@ -671,6 +691,30 @@ class PgWorkbenchStore(WorkbenchStore):
 
     def _param(self, value: Any) -> Any:
         return value  # psycopg takes datetime, bool and Decimal as they are
+
+    @contextlib.contextmanager
+    def _tx(self) -> Iterator[None]:
+        """Spec 0040: a change and its loop.workbench_changes row in one transaction; a nested call joins the outer."""
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            tx = self._run(lambda: self._db.transaction())
+            self._run(tx.__enter__)
+            self._depth = 1
+            try:
+                yield
+            except BaseException as exc:
+                self._depth = 0
+                with contextlib.suppress(psycopg.Error, psycopg.Rollback):
+                    tx.__exit__(type(exc), exc, exc.__traceback__)
+                raise
+            self._depth = 0
+            self._run(lambda: tx.__exit__(None, None, None))
 
     @staticmethod
     def _sql(sql: str) -> str:
@@ -768,6 +812,11 @@ class PgWorkStore(WorkStore):
 
     def _for_update(self) -> str:
         return " FOR UPDATE"
+
+    def _lock_dependencies(self) -> None:
+        # Spec 0040: one transaction-level lock for every dependency check of the board ('work' in ASCII): the second of
+        # two changes at once waits, then reads the first's committed edges (READ COMMITTED reads per statement).
+        self._run(lambda: self._db.execute("SELECT pg_advisory_xact_lock(2003792491)"))
 
     @staticmethod
     def _sql(sql: str) -> str:

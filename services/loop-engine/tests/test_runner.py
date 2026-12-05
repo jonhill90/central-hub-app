@@ -471,9 +471,17 @@ def test_an_executors_known_secret_never_reaches_a_checkpoint_or_receipt():
 
 
 @pytest.mark.parametrize("path", GRAPHS, ids=lambda p: p.stem)
-def test_cli_dry_run_delivers_every_starter_graph(path, capsys):
-    assert cli.main(["run", "--dry-run", "--json", "--run-id", "d1", str(path)]) == 0
+def test_cli_dry_run_delivers_every_starter_graph(path, capsys, tmp_path):
+    # A graph whose happy path asks its owner (spec 0040's plan-decompose and infra-change) pauses there on a dry run
+    # too; answered YES, it delivers.
+    db = str(tmp_path / "d.sqlite")
+    code = cli.main(["run", "--dry-run", "--json", "--db", db, "--run-id", "d1", str(path)])
     receipt = json.loads(capsys.readouterr().out)
+    while code == 3:
+        assert receipt["status"] == "PAUSED_ASK"
+        code = cli.main(["run", "--dry-run", "--json", "--db", db, "--resume", "d1", "--answer", "YES", str(path)])
+        receipt = json.loads(capsys.readouterr().out)
+    assert code == 0
     assert receipt["status"] == "DELIVERED"
     assert receipt["total_tokens_in"] == 0
 

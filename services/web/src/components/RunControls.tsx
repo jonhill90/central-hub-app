@@ -4,7 +4,10 @@
 // X-Central-Hub-Action header those routes require, and shows the answer inline. No data is read here: the page passes
 // the start form its graph list (spec 0026), and with none the form takes a typed file name. Spec 0031: a dry run may name
 // its changed files; when loop-engine refuses the start because an open run changes one of them (409, collision), the
-// form says so and offers to start again with an override reason, which loop-engine records.
+// form says so and offers to start again with an override reason, which loop-engine records. Spec 0040: the live-run
+// choice is offered only when loop-engine says it starts live runs (`live_enabled`); off, the form says so and every
+// start is a dry run. A resume sends no dry_run, so loop-engine resumes the run as it started (a live run is never
+// resumed dry).
 import { useState, type FormEvent } from 'react'
 
 /** A graph the start form offers (loop-engine's GET /graphs, valid ones only). */
@@ -83,7 +86,7 @@ export function CollisionOverride({ reason, busy, onReason, onStart }: { reason:
   )
 }
 
-export function StartRun({ graphs = null }: { graphs?: GraphChoice[] | null }) {
+export function StartRun({ graphs = null, liveEnabled = false }: { graphs?: GraphChoice[] | null; liveEnabled?: boolean }) {
   const [fb, setFb] = useState<Feedback>(null)
   const [collided, setCollided] = useState<Record<string, unknown> | null>(null)
   const [reason, setReason] = useState('')
@@ -105,7 +108,7 @@ export function StartRun({ graphs = null }: { graphs?: GraphChoice[] | null }) {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
     setReason('')
-    await send(startBody({ graph: String(f.get('graph') ?? ''), runId: String(f.get('run_id') ?? ''), dryRun: f.get('dry_run') === 'on', changedFiles: String(f.get('changed_files') ?? '') }))
+    await send(startBody({ graph: String(f.get('graph') ?? ''), runId: String(f.get('run_id') ?? ''), dryRun: !liveEnabled || f.get('dry_run') === 'on', changedFiles: String(f.get('changed_files') ?? '') }))
   }
   function override() {
     const body = collided && overrideBody(collided, reason)
@@ -113,11 +116,11 @@ export function StartRun({ graphs = null }: { graphs?: GraphChoice[] | null }) {
   }
   return (
     <section className="run-control" aria-label="Start a run">
-      <h2>Start a run</h2>
+      <h2>Start a run <span className={`live-mode${liveEnabled ? ' on' : ''}`} title={liveEnabled ? 'loop-engine runs live workers and judges as their workbench agents, behind the policy gate' : 'loop-engine was started without --allow-live-workbench: dry runs only'}>{liveEnabled ? 'Live runs: on (gated)' : 'Live runs: off'}</span></h2>
       <form className="facts-filter" onSubmit={submit}>
         <GraphField graphs={graphs ?? []} />
         <label>Run id (optional) <input name="run_id" placeholder="generated" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,127}" maxLength={128} /></label>
-        <label className="inline"><span><input name="dry_run" type="checkbox" defaultChecked /> Dry run</span></label>
+        <label className="inline" title={liveEnabled ? undefined : 'Live runs are off on this loop-engine'}><span><input name="dry_run" type="checkbox" defaultChecked disabled={!liveEnabled} /> Dry run{liveEnabled ? '' : ' (only: live is off)'}</span></label>
         <label className="grow">Changed files (optional, a dry run's, one per line) <textarea name="changed_files" rows={2} placeholder="docs/guide.md" /></label>
         <button type="submit" disabled={fb?.kind === 'busy'}>Start</button>
       </form>
@@ -128,7 +131,7 @@ export function StartRun({ graphs = null }: { graphs?: GraphChoice[] | null }) {
 }
 
 /** Approve and Reject while a question waits, Resume once answered or failed, Steer while the run is not final. */
-export function RunActions({ runId, canAnswer, canResume, canSteer }: { runId: string; canAnswer: boolean; canResume: boolean; canSteer: boolean }) {
+export function RunActions({ runId, canAnswer, canResume, canSteer, dryRun = null }: { runId: string; canAnswer: boolean; canResume: boolean; canSteer: boolean; dryRun?: boolean | null }) {
   const [fb, setFb] = useState<Feedback>(null)
   const [message, setMessage] = useState('')
   const base = `/api/v1/runs/${encodeURIComponent(runId)}`
@@ -148,7 +151,7 @@ export function RunActions({ runId, canAnswer, canResume, canSteer }: { runId: s
         <div className="run-control-row">
           {canAnswer && <button type="button" className="btn primary" disabled={busy} onClick={() => act(`${base}/approve`, { answer: 'YES' }, 'Answered YES.')}>Approve (YES)</button>}
           {canAnswer && <button type="button" className="btn" disabled={busy} onClick={() => act(`${base}/approve`, { answer: 'NO' }, 'Answered NO.')}>Reject (NO)</button>}
-          {canResume && <button type="button" className="btn" disabled={busy} onClick={() => act(`${base}/resume`, { dry_run: true }, 'Resumed as a dry run.')}>Resume (dry run)</button>}
+          {canResume && <button type="button" className="btn" disabled={busy} onClick={() => act(`${base}/resume`, {}, 'Resumed as it started.')}>{dryRun === false ? 'Resume (live)' : dryRun ? 'Resume (dry run)' : 'Resume (as it started)'}</button>}
         </div>
       )}
       {canSteer && (

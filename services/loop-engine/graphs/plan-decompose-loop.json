@@ -1,0 +1,95 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "plan-decompose-loop/v1",
+  "description": "Take in a goal, decompose it into a task graph (each task with its dependencies), check the graph is acyclic and complete, have feasibility and risk judges review it in parallel, and deliver the plan only once the owner signs it off.",
+  "entry": "intake",
+  "connections": {
+    "omniroute": {
+      "adapter": "openai-compatible",
+      "description": "The model routing layer. Its endpoint and credential are bound by the runner at run time, never written here."
+    }
+  },
+  "nodes": [
+    {
+      "id": "intake",
+      "kind": "worker",
+      "description": "Restate the goal, its constraints and its done-when criteria; name what is out of scope.",
+      "runner": {"connection": "omniroute", "model": "planner"},
+      "agent": "planner"
+    },
+    {
+      "id": "decompose",
+      "kind": "worker",
+      "description": "Decompose the goal into tasks, each with acceptance criteria and the tasks it depends on, so independent tracks can run in parallel.",
+      "runner": {"connection": "omniroute", "model": "planner"},
+      "agent": "planner"
+    },
+    {
+      "id": "dag_check",
+      "kind": "script",
+      "description": "Deterministic: the task graph is acyclic, every dependency names a task in the plan, and every task has acceptance criteria.",
+      "check": "task_dag_valid"
+    },
+    {
+      "id": "feasibility",
+      "kind": "judge",
+      "description": "Can each task be done as written, by the agents and tools there are, in the order its dependencies allow?",
+      "runner": {"connection": "omniroute", "model": "judge-feasibility"},
+      "criteria": "plan_feasibility",
+      "agent": "reviewer"
+    },
+    {
+      "id": "risk",
+      "kind": "judge",
+      "description": "What could go wrong: a missing dependency, a task too large, a step with no rollback? Blind to the feasibility judge.",
+      "runner": {"connection": "omniroute", "model": "judge-risk"},
+      "criteria": "plan_risk",
+      "agent": "reviewer"
+    },
+    {
+      "id": "owner_signoff",
+      "kind": "ask",
+      "description": "The owner signs the plan off before any task goes on the board.",
+      "question": "Sign off on this plan and its task graph, so its tasks go on the board?",
+      "deadline_days": 7
+    },
+    {
+      "id": "deliver_plan",
+      "kind": "deliver",
+      "description": "Put the plan's tasks, with their dependencies, on the shared task board.",
+      "action": "publish_task_graph"
+    },
+    {
+      "id": "not_signed_off",
+      "kind": "abort",
+      "description": "The owner did not sign the plan off.",
+      "reason": "plan_not_signed_off"
+    },
+    {
+      "id": "not_feasible",
+      "kind": "abort",
+      "description": "The plan could not be made valid and feasible within its rounds.",
+      "reason": "plan_not_feasible"
+    }
+  ],
+  "panels": [
+    {
+      "id": "plan_review",
+      "description": "Feasibility and risk, in parallel and blind to each other; both must pass.",
+      "judges": ["feasibility", "risk"],
+      "join": "all"
+    }
+  ],
+  "edges": [
+    {"from": "intake", "to": "decompose"},
+    {"from": "decompose", "to": "dag_check"},
+    {"from": "dag_check", "on": "PASS", "to": "plan_review"},
+    {"from": "dag_check", "on": "FAIL", "to": "decompose", "max_rounds": 2, "on_exhausted": "not_feasible"},
+    {"from": "dag_check", "on": "OTHERWISE", "to": "not_feasible"},
+    {"from": "plan_review", "on": "PASS", "to": "owner_signoff"},
+    {"from": "plan_review", "on": "FAIL", "to": "decompose", "max_rounds": 2, "on_exhausted": "not_feasible"},
+    {"from": "plan_review", "on": "OTHERWISE", "to": "owner_signoff"},
+    {"from": "owner_signoff", "on": "YES", "to": "deliver_plan"},
+    {"from": "owner_signoff", "on": "NO", "to": "not_signed_off"}
+  ]
+}

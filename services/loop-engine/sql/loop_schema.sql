@@ -14,7 +14,8 @@
 -- to FAILED, which a reclaim_freed event records (spec 0031). The usage ledger (spec 0032) is append-only too, as
 -- is the retrieval log (spec 0033), and the task board's events (spec 0039). No table needs an extension: embeddings are JSON text, so stock PostgreSQL 16
 -- applies this file. The workbench tables (spec 0035) are configuration, changed in place, so no trigger guards them;
--- a provider holds only a reference to its key (secret_ref) and a masked hint, never the key.
+-- a provider holds only a reference to its key (secret_ref) and a masked hint, never the key. Their change trail
+-- (spec 0040, loop.workbench_changes) is append-only.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -51,6 +52,10 @@ ALTER TABLE loop.runs
 ALTER TABLE loop.runs DROP CONSTRAINT IF EXISTS runs_status_check;
 ALTER TABLE loop.runs ADD CONSTRAINT runs_status_check
   CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN'));
+-- Spec 0040: whether the run was started as a dry run (stub executors), so a resume never turns a live run into a dry
+-- one. A row made before this column is taken as a dry run, the only kind a server started then.
+ALTER TABLE loop.runs
+  ADD COLUMN IF NOT EXISTS dry_run BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE TABLE IF NOT EXISTS loop.steps (
   seq                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -72,6 +77,10 @@ ALTER TABLE loop.steps
   ADD COLUMN IF NOT EXISTS cost_usd      NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0),
   ADD COLUMN IF NOT EXISTS by_model_json TEXT;
 CREATE INDEX IF NOT EXISTS steps_run_index ON loop.steps (run_id, step_index);
+-- Spec 0040: a step index settles once a run. A crashed worker's row is unsettled and its retry is a new row at the
+-- same index, so the rule holds for settled rows only (status ok, or a verdict): two controllers cannot both settle it.
+CREATE UNIQUE INDEX IF NOT EXISTS steps_run_step_uniq ON loop.steps (run_id, step_index)
+  WHERE status = 'ok' OR verdict IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS loop.events (
   event_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -199,6 +208,10 @@ CREATE TABLE IF NOT EXISTS loop.workbench_providers (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Spec 0040: a probe answered 401 or 403 is auth_required, never connected. Replaced with the same text each time.
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_status_check;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_status_check
+  CHECK (status IN ('connected', 'auth_required', 'not_connected', 'degraded', 'unknown'));
 -- The store's rule again, so a row written around it cannot hold a key either: a reference is an upper-case variable
 -- or a path of segments, neither holds a key's prefix or a long hex or token run, and a hint shows at most 6 letters
 -- or digits. Replaced with the same text each time.
@@ -230,6 +243,21 @@ ALTER TABLE loop.workbench_models
   ADD COLUMN IF NOT EXISTS output_cost_per_mtok NUMERIC(10,6) CHECK (output_cost_per_mtok IS NULL OR output_cost_per_mtok >= 0);
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON loop.workbench_models (provider_id);
 
+-- Spec 0040: every change to an agent, provider or model, append-only (guarded below). The same columns as
+-- SqliteWorkbenchStore's workbench_changes. `summary` holds only safe metadata (the fields changed, a base_url's host,
+-- a secret_ref, which names where a key is kept), never a key or a field's free text.
+CREATE TABLE IF NOT EXISTS loop.workbench_changes (
+  seq            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model')),
+  entity_id      TEXT NOT NULL CHECK (length(entity_id) BETWEEN 1 AND 256),
+  op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted')),
+  actor          TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
+  changed_fields JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(changed_fields) = 'array'),
+  summary        TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 1000),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
+
 -- Spec 0039: the shared task board. The same columns as SqliteWorkStore in src/loop_engine/work_store.py. A task changes
 -- in place, its version growing by one with each change (optimistic concurrency); it is closed as done or cancelled,
 -- never deleted while it has events. Who assigned, claimed or handed it off is loose text, not a foreign key, so an
@@ -259,6 +287,10 @@ CREATE TABLE IF NOT EXISTS loop.work_tasks (
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK ((claimed_by IS NULL) = (claimed_at IS NULL))
 );
+-- Spec 0040: the ids of the tasks this one waits on (at most 20, no cycle; work_store.py checks both).
+ALTER TABLE loop.work_tasks
+  ADD COLUMN IF NOT EXISTS depends_on JSONB NOT NULL DEFAULT '[]'::jsonb
+    CHECK (jsonb_typeof(depends_on) = 'array' AND jsonb_array_length(depends_on) <= 20);
 CREATE INDEX IF NOT EXISTS work_tasks_board ON loop.work_tasks (status, priority, updated_at DESC);
 CREATE INDEX IF NOT EXISTS work_tasks_assignee ON loop.work_tasks (assignee_agent_id);
 CREATE INDEX IF NOT EXISTS work_tasks_run ON loop.work_tasks (run_id);
@@ -311,6 +343,10 @@ CREATE OR REPLACE TRIGGER work_events_append_only BEFORE UPDATE OR DELETE ON loo
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER work_events_no_truncate BEFORE TRUNCATE ON loop.work_events
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER workbench_changes_append_only BEFORE UPDATE OR DELETE ON loop.workbench_changes
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER workbench_changes_no_truncate BEFORE TRUNCATE ON loop.workbench_changes
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -329,8 +365,8 @@ CREATE OR REPLACE FUNCTION loop.run_identity_fixed() RETURNS trigger LANGUAGE pl
 BEGIN
   IF NEW.run_id <> OLD.run_id OR NEW.graph_id <> OLD.graph_id OR NEW.graph_sha256 <> OLD.graph_sha256
      OR NEW.inputs <> OLD.inputs OR NEW.created_at <> OLD.created_at
-     OR NEW.changed_files_json <> OLD.changed_files_json THEN
-    RAISE EXCEPTION 'loop.runs: a run''s identity, graph, inputs and changed files never change';
+     OR NEW.changed_files_json <> OLD.changed_files_json OR NEW.dry_run <> OLD.dry_run THEN
+    RAISE EXCEPTION 'loop.runs: a run''s identity, graph, inputs and changed files never change, nor dry_run';
   END IF;
   IF OLD.status IN ('DELIVERED', 'ABORTED') THEN
     RAISE EXCEPTION 'loop.runs: a % run is final', OLD.status;
@@ -344,15 +380,19 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- Spec 0039: the task board's least privilege, for the platform's two facts-db roles where they exist (this file still
 -- creates no role, and USAGE on schema loop stays the platform's to grant): facts_reader reads the board, facts_loader
 -- reads and writes tasks (no DELETE: a task is closed, never removed) and only appends events. GRANT again is a no-op.
+-- Spec 0040: the same for the workbench's change trail: facts_reader reads it, facts_loader only appends to it.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
     GRANT SELECT ON loop.work_tasks, loop.work_events TO facts_reader;
+    GRANT SELECT ON loop.workbench_changes TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
     GRANT SELECT, INSERT ON loop.work_events TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
+    GRANT SELECT, INSERT ON loop.workbench_changes TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.workbench_changes_seq_seq TO facts_loader;
   END IF;
 END
 $$;

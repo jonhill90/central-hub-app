@@ -45,7 +45,7 @@ CREATE TABLE work_tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, description T
   status TEXT NOT NULL, priority TEXT NOT NULL, assignee_agent_id TEXT, created_by TEXT NOT NULL, claimed_by TEXT,
   claimed_at TEXT, parent_task_id TEXT, run_id TEXT, repo TEXT NOT NULL DEFAULT '', spec_ref TEXT NOT NULL DEFAULT '',
   labels TEXT NOT NULL DEFAULT '[]', acceptance TEXT NOT NULL DEFAULT '[]', version INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, depends_on TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE work_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES work_tasks (id),
   kind TEXT NOT NULL, actor TEXT NOT NULL, from_agent TEXT, to_agent TEXT, body TEXT NOT NULL DEFAULT '',
   meta TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
@@ -478,3 +478,35 @@ def test_a_viewer_is_refused_every_change_but_reads_over_oidc(tasks_api, lite):
     assert [r["path"] for r in tasks_api.requests] == [
         "/workbench/tasks", "/workbench/tasks/board-ui/claim", "/workbench/tasks/board-ui",
         "/workbench/tasks/board-ui/handoff", "/workbench/tasks/board-ui/release", "/workbench/tasks/board-ui/comment"]
+
+
+# ---------- spec 0040: the task organization graph ----------
+
+def test_reads_derive_blocked_by_and_dag_ready_from_depends_on(clean_env, tmp_path):
+    path = tmp_path / "dag.sqlite"
+    build_sqlite(path)
+    con = sqlite3.connect(path)
+    con.execute("UPDATE work_tasks SET depends_on = ? WHERE id = 'notes'", (json.dumps(["schema", "mcp-tools"]),))
+    con.execute("UPDATE work_tasks SET depends_on = ? WHERE id = 'board-ui'", (json.dumps(["schema"]),))
+    con.commit()
+    con.close()
+    clean_env.setenv(LOOP_ENV, str(path))
+    tasks = {t["id"]: t for t in work.work_list()["tasks"]}
+    assert (tasks["notes"]["depends_on"], tasks["notes"]["blocked_by"], tasks["notes"]["dag_ready"]) == (
+        ["schema", "mcp-tools"], ["mcp-tools"], False)
+    assert (tasks["board-ui"]["blocked_by"], tasks["board-ui"]["dag_ready"]) == ([], False)  # in review, not ready
+    assert (tasks["schema"]["depends_on"], tasks["schema"]["blocked_by"]) == ([], [])
+    one = work.work_get("notes")["task"]
+    assert (one["blocked_by"], one["dag_ready"]) == (["mcp-tools"], False)
+
+
+def test_create_and_update_send_depends_on_and_refuse_a_bad_one_before_any_call(tasks_api):
+    work.create("Wire the DAG", task_id="dag", depends_on=["schema", "board-ui"])
+    work.update("dag", expected_version=1, depends_on=[])
+    assert [(r["method"], r["body"].get("depends_on")) for r in tasks_api.requests] == [
+        ("POST", ["schema", "board-ui"]), ("PATCH", [])]
+    for bad in (lambda: work.create("x", depends_on="schema"), lambda: work.create("x", depends_on=["Bad Id"]),
+                lambda: work.update("dag", 1, depends_on=[f"t{i}" for i in range(21)])):
+        with pytest.raises(ValueError):
+            bad()
+    assert len(tasks_api.requests) == 2

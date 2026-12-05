@@ -91,7 +91,7 @@ describe('GET /api/v1/runs/graphs (spec 0026)', () => {
       const res = await get(cookie)
       expect(res.status).toBe(200)
       expect(res.headers.get('cache-control')).toBe('no-store')
-      expect(await res.json()).toEqual({ ok: true, status: 200, result: CATALOG })
+      expect(await res.json()).toEqual({ ok: true, status: 200, result: { ...CATALOG, live_enabled: false } })
     }
     expect(seen).toHaveLength(2)
     for (const s of seen) expect(s).toEqual({ method: 'GET', url: '/graphs', auth: `Bearer ${TOKEN}`, type: undefined, body: '' })
@@ -106,7 +106,7 @@ describe('GET /api/v1/runs/graphs (spec 0026)', () => {
       { name: 'odd.json', valid: true, id: 'Not An Id', node_count: -1, max_rounds: 1.5 },
     ] } })
     const body = await (await get(ADMIN)).json()
-    expect(body.result).toEqual({ graphs_dir_configured: true, graphs: [
+    expect(body.result).toEqual({ graphs_dir_configured: true, live_enabled: false, graphs: [
       { name: 'ok.json', valid: true, id: 'ok-loop/v1', description: 'see [redacted] with Bearer [redacted] ', node_count: 3, max_rounds: 2 },
       { name: 'bad.json', valid: false, error_codes: ['V01', 'V08'] },
       { name: 'odd.json', valid: true },
@@ -135,7 +135,7 @@ describe('GET /api/v1/runs/graphs (spec 0026)', () => {
   it('an unconfigured graphs folder is an empty list', async () => {
     setEnv()
     reply = () => ({ status: 200, body: { graphs: [], graphs_dir_configured: false } })
-    expect((await (await get(VIEWER)).json()).result).toEqual({ graphs: [], graphs_dir_configured: false })
+    expect((await (await get(VIEWER)).json()).result).toEqual({ graphs: [], graphs_dir_configured: false, live_enabled: false })
     expect(await graphChoices(VIEWER)).toEqual([])
   })
 

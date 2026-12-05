@@ -41,7 +41,7 @@ export default async function Work({ searchParams }: { searchParams: Promise<{ p
         <h1><ListChecks size={24} aria-hidden="true" /> Work &amp; Coordination</h1>
         <p className="muted">One shared queue for every agent and the owner: claim a task, hand it off with a note, link its loop run. Every change is kept in the task&apos;s append-only history.</p>
       </div>
-      <WorkBoardClient view={board} initialView={sp.view === 'table' ? 'table' : 'board'} initialTask={task} initialDetail={detail} />
+      <WorkBoardClient view={board} initialView={sp.view === 'table' ? 'table' : sp.view === 'dag' ? 'dag' : 'board'} initialTask={task} initialDetail={detail} />
       <details className="wk-legacy" open={Boolean(project) || undefined}>
       <summary>Legacy Catalog Threads <small className="muted">the notebook&apos;s work graph</small></summary>
       <p className="needs">Every open task and plan step the agents&apos; notebook tracks, with its owner thread, its state and what is stuck. It shows and never changes anything.</p>

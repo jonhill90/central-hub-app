@@ -15,6 +15,10 @@ then makes it FAILED and records a `reclaim_freed` event in one transaction (spe
 when the harness did not report one, never 0. Columns added since a table's first release (`ADDED_COLUMNS`) are added
 to an older SQLite file when it is opened; its status and event-kind CHECKs stay as they were made, so an older file
 refuses UNKNOWN, collision_override and reclaim_freed until it is made again.
+
+Spec 0040: a run row records whether it was started as a dry run (`dry_run`, true for a row made before the column),
+and a step index settles once: a unique index over the settled rows (status ok, or a verdict) refuses a second, while a
+crashed worker's unsettled row and its retry at the same index are both kept.
 """
 
 from __future__ import annotations
@@ -128,11 +132,17 @@ ADDED_COLUMNS = (
     ("runs", "cost_usd", "NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0)"),
     ("steps", "cost_usd", "NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0)"),
     ("steps", "by_model_json", "TEXT"),
+    ("runs", "dry_run", "INTEGER NOT NULL DEFAULT 1 CHECK (dry_run IN (0, 1))"),
 )
 CHANGED_FILES_FIXED = """
+CREATE UNIQUE INDEX IF NOT EXISTS steps_run_step_uniq ON steps (run_id, step_index)
+  WHERE status = 'ok' OR verdict IS NOT NULL;
 CREATE TRIGGER IF NOT EXISTS runs_changed_files_fixed BEFORE UPDATE OF changed_files_json ON runs
   WHEN NEW.changed_files_json IS NOT OLD.changed_files_json
   BEGIN SELECT RAISE(ABORT, 'a run''s changed files never change'); END;
+CREATE TRIGGER IF NOT EXISTS runs_dry_run_fixed BEFORE UPDATE OF dry_run ON runs
+  WHEN NEW.dry_run IS NOT OLD.dry_run
+  BEGIN SELECT RAISE(ABORT, 'a run''s dry_run never changes'); END;
 """
 
 
@@ -205,6 +215,7 @@ class RunRecord:
     receipt_sha256: str | None
     changed_files: tuple[str, ...] = ()
     harness: str | None = None  # the harness its turns run as (spec 0028), which reclaim.py keys on; None when unknown
+    dry_run: bool = True  # started with stub executors (spec 0040); a resume keeps it, and never makes a live run dry
 
 
 @dataclass(frozen=True)
@@ -279,16 +290,24 @@ class CheckpointStore:
     # --- runs --------------------------------------------------------------------------------------------------------
 
     def create_run(
-        self, run_id: str, graph_id: str, graph_sha256: str, inputs: dict, changed_files: tuple[str, ...] = ()
+        self,
+        run_id: str,
+        graph_id: str,
+        graph_sha256: str,
+        inputs: dict,
+        changed_files: tuple[str, ...] = (),
+        *,
+        dry_run: bool = True,
     ) -> RunRecord:
-        _check_new_run(run_id, graph_sha256, inputs, changed_files)
+        _check_new_run(run_id, graph_sha256, inputs, changed_files, dry_run)
         now = self._clock()
         try:
             with self._tx():
                 self._db.execute(
                     "INSERT INTO runs (run_id, graph_id, graph_sha256, inputs, status, created_at, updated_at,"
-                    " changed_files_json) VALUES (?, ?, ?, ?, 'RUNNING', ?, ?, ?)",
-                    (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files)),
+                    " changed_files_json, dry_run) VALUES (?, ?, ?, ?, 'RUNNING', ?, ?, ?, ?)",
+                    (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files),
+                     int(dry_run)),
                 )
                 self._event(run_id, "created", {"graph_id": graph_id, "graph_sha256": graph_sha256})
         except sqlite3.IntegrityError as exc:
@@ -310,6 +329,7 @@ class CheckpointStore:
             receipt_sha256=row["receipt_sha256"],
             changed_files=tuple(json.loads(row["changed_files_json"])),
             harness=row["harness"],
+            dry_run=bool(row["dry_run"]),
         )
 
     def open_runs(self) -> list[dict]:
@@ -566,7 +586,7 @@ class CheckpointStore:
         return _Transaction(self._db)
 
 
-def _check_new_run(run_id: Any, graph_sha256: Any, inputs: Any, changed_files: Any) -> None:
+def _check_new_run(run_id: Any, graph_sha256: Any, inputs: Any, changed_files: Any, dry_run: Any = True) -> None:
     if not isinstance(run_id, str) or not RUN_ID.match(run_id):
         raise CheckpointError("a run id is 1 to 128 letters, digits, '.', '_' or '-', starting with a letter or digit")
     if not SHA256.match(graph_sha256 or ""):
@@ -575,6 +595,8 @@ def _check_new_run(run_id: Any, graph_sha256: Any, inputs: Any, changed_files: A
         raise CheckpointError("inputs must be a JSON object")
     if not isinstance(changed_files, tuple) or not all(isinstance(p, str) for p in changed_files):
         raise CheckpointError("changed_files is a tuple of paths")
+    if type(dry_run) is not bool:
+        raise CheckpointError("dry_run is True or False")
 
 
 def _check_step(

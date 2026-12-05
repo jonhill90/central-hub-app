@@ -11,8 +11,12 @@ seconds, and tokens and reported cost since midnight UTC. Any error reading the 
 (`budget_probe_error`): blindness is never a pass. `record_usage` never raises: a write the ledger refuses adds one
 to `usage_write_gaps`, so a lost billing row is counted, not silent. A cost is None when it was not reported, never 0.
 
-Admission does not reserve: two processes may both be admitted on the same last request or token. Within one process
-the gate's lock makes each admission read a settled ledger.
+Spec 0040: admission reserves. One lock per principal serializes its admissions, and an admitted call asked with
+`reserve=True` holds an in-flight slot (one request, its estimated tokens and its estimated cost) until `release`;
+each admission counts the principal's in-flight slots with its ledger rows, so N calls at once cannot together pass
+`rpm_limit`, `daily_tokens_limit` or, as far as the estimates go, `daily_cost_usd_limit`. A principal with a dollar ceiling is refused a model that has no price (`cost_unpriced`): a call
+that cannot be priced can never slip past a cost cap. Two processes still share only the ledger: the reservation is
+this process's.
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ DENY_REASONS = (
     "daily_tokens_exceeded",
     "daily_cost_exceeded",
     "tool_not_allowed",
+    "cost_unpriced",
 )
 
 
@@ -353,10 +358,26 @@ class SqliteUsageLedger:
 
 
 @dataclass(frozen=True)
+class Reservation:
+    """An admitted call's in-flight slot: one request and its estimated tokens, held until `PolicyGate.release`."""
+
+    principal: str
+    tokens: int
+    slot: int
+    cost: Decimal = Decimal(0)
+
+
+@dataclass(frozen=True)
 class GateDecision:
     allowed: bool
     reason: str
     snapshot: dict = field(default_factory=dict)
+    reservation: Reservation | None = None
+
+
+def estimate_tokens(*texts: str | None) -> int:
+    """A conservative token count for text a provider did not count: a quarter of its characters, at least 1."""
+    return max(1, sum(len(t) for t in texts if t) // 4)
 
 
 class PolicyGate:
@@ -366,7 +387,10 @@ class PolicyGate:
     def __init__(self, ledger: UsageLedger, clock: Callable[[], datetime.datetime] = utc_now) -> None:
         self._ledger = ledger
         self._clock = clock
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # guards the maps below; each principal's own lock serializes its admissions
+        self._principal_locks: dict[str, threading.Lock] = {}
+        self._in_flight: dict[str, dict[int, tuple[int, Decimal]]] = {}
+        self._slots = 0
         self._gaps_lock = threading.Lock()
         self._gaps = 0
 
@@ -378,10 +402,39 @@ class PolicyGate:
     def health_snapshot(self) -> dict:
         return {"usage_write_gaps": self.usage_write_gaps}
 
+    def _principal_lock(self, principal: str) -> threading.Lock:
+        with self._lock:
+            return self._principal_locks.setdefault(principal, threading.Lock())
+
+    def in_flight(self, principal: str) -> tuple[int, int]:
+        """(requests, estimated tokens) the principal's admitted calls hold now."""
+        with self._lock:
+            slots = self._in_flight.get(principal, {})
+            return len(slots), sum(t for t, _ in slots.values())
+
+    def in_flight_cost(self, principal: str) -> Decimal:
+        """The estimated US dollars the principal's admitted calls hold now."""
+        with self._lock:
+            return sum((c for _, c in self._in_flight.get(principal, {}).values()), Decimal(0))
+
     def admit_model(
-        self, policy: PolicySpec, model: str, estimated_tokens: int = 0, now: datetime.datetime | None = None
+        self,
+        policy: PolicySpec,
+        model: str,
+        estimated_tokens: int = 0,
+        now: datetime.datetime | None = None,
+        *,
+        priced: bool = True,
+        reserve: bool = False,
+        estimated_cost: Decimal | None = None,
     ) -> GateDecision:
+        """Admit one model call. `priced` says whether the model has both prices (spec 0040: a principal with a dollar
+        ceiling is refused an unpriced one); with `reserve`, an admitted call holds an in-flight slot, with its
+        `estimated_cost`, until `release`."""
         if not isinstance(policy, PolicySpec) or type(estimated_tokens) is not int or estimated_tokens < 0:
+            return GateDecision(False, "policy_invalid")
+        if estimated_cost is not None and (not isinstance(estimated_cost, Decimal) or not estimated_cost.is_finite()
+                                           or estimated_cost < 0):
             return GateDecision(False, "policy_invalid")
         if not isinstance(model, str) or model not in policy.allowed_models:
             return GateDecision(False, "model_not_allowed")
@@ -389,31 +442,57 @@ class PolicyGate:
             return GateDecision(False, "rpm_denied")
         if policy.daily_tokens_limit <= 0:
             return GateDecision(False, "tokens_denied")
-        with self._lock:
+        if policy.daily_cost_usd_limit is not None and priced is not True:
+            return GateDecision(False, "cost_unpriced")
+        with self._principal_lock(policy.principal):
             try:
                 at = as_utc(self._clock() if now is None else now)
                 usage = check_summary(self._ledger.summarize(policy.principal, at))
             except Exception:  # noqa: BLE001 - any failure to read the budget refuses the call
                 return GateDecision(False, "budget_probe_error")
-        snapshot = {
-            "requests_last_60s": usage.requests_last_60s,
-            "rpm_limit": policy.rpm_limit,
-            "daily_tokens": usage.daily_tokens,
-            "estimated_tokens": estimated_tokens,
-            "daily_tokens_limit": policy.daily_tokens_limit,
-            "daily_cost_usd": str(usage.daily_cost_usd),
-            "daily_unpriced": usage.daily_unpriced,
-            "daily_cost_usd_limit": None if policy.daily_cost_usd_limit is None else str(policy.daily_cost_usd_limit),
-        }
-        if usage.requests_last_60s >= policy.rpm_limit:
-            return GateDecision(False, "rpm_exceeded", snapshot)
-        if usage.daily_tokens >= policy.daily_tokens_limit or (
-            usage.daily_tokens + estimated_tokens > policy.daily_tokens_limit
-        ):
-            return GateDecision(False, "daily_tokens_exceeded", snapshot)
-        if policy.daily_cost_usd_limit is not None and usage.daily_cost_usd >= policy.daily_cost_usd_limit:
-            return GateDecision(False, "daily_cost_exceeded", snapshot)
-        return GateDecision(True, ALLOWED, snapshot)
+            held_requests, held_tokens = self.in_flight(policy.principal)
+            held_cost = self.in_flight_cost(policy.principal)
+            asked_cost = estimated_cost or Decimal(0)
+            snapshot = {
+                "requests_last_60s": usage.requests_last_60s,
+                "rpm_limit": policy.rpm_limit,
+                "daily_tokens": usage.daily_tokens,
+                "estimated_tokens": estimated_tokens,
+                "in_flight_requests": held_requests,
+                "in_flight_tokens": held_tokens,
+                "in_flight_cost_usd": str(held_cost),
+                "daily_tokens_limit": policy.daily_tokens_limit,
+                "daily_cost_usd": str(usage.daily_cost_usd),
+                "daily_unpriced": usage.daily_unpriced,
+                "daily_cost_usd_limit": None if policy.daily_cost_usd_limit is None else str(policy.daily_cost_usd_limit),
+            }
+            tokens = usage.daily_tokens + held_tokens
+            if usage.requests_last_60s + held_requests >= policy.rpm_limit:
+                return GateDecision(False, "rpm_exceeded", snapshot)
+            if tokens >= policy.daily_tokens_limit or tokens + estimated_tokens > policy.daily_tokens_limit:
+                return GateDecision(False, "daily_tokens_exceeded", snapshot)
+            spent = usage.daily_cost_usd + held_cost
+            if policy.daily_cost_usd_limit is not None and (
+                spent >= policy.daily_cost_usd_limit or spent + asked_cost > policy.daily_cost_usd_limit
+            ):
+                return GateDecision(False, "daily_cost_exceeded", snapshot)
+            reservation = None
+            if reserve:
+                with self._lock:
+                    self._slots += 1
+                    reservation = Reservation(policy.principal, estimated_tokens, self._slots, asked_cost)
+                    self._in_flight.setdefault(policy.principal, {})[reservation.slot] = (estimated_tokens, asked_cost)
+            return GateDecision(True, ALLOWED, snapshot, reservation)
+
+    def release(self, reservation: Reservation | None) -> None:
+        """Let an admitted call's in-flight slot go, once its usage row is written (or it failed). None is a no-op."""
+        if reservation is None:
+            return
+        with self._lock:
+            slots = self._in_flight.get(reservation.principal, {})
+            slots.pop(reservation.slot, None)
+            if not slots:
+                self._in_flight.pop(reservation.principal, None)
 
     def admit_tool(self, policy: PolicySpec, tool: str) -> GateDecision:
         if not isinstance(policy, PolicySpec):
@@ -451,7 +530,12 @@ class GatedProvider:
 
     A refused call raises `PolicyDeniedError` without calling the inner executor; the runner records it as a crash, so
     a judge is BLOCKED. Wrap model executors (workers, judges) only: a request with no model is refused. `cost_of`
-    reads a result's reported cost, or None when it reported none; with no `cost_of`, every cost is None."""
+    reads a result's reported cost, or None when it reported none; with no `cost_of`, every cost is None.
+
+    Spec 0040: under a dollar cap the wrapper must be able to price both ends: `cost_of` for what a call spent and
+    `estimate_cost(request, estimated_tokens)` for what an admitted call holds while in flight (its reservation).
+    Without either, or when the estimate is None, the call is `cost_unpriced` (fail closed); and a call whose `cost_of`
+    reports nothing under a cap is recorded at its reserved estimate, so no admitted call's spend is missing."""
 
     def __init__(
         self,
@@ -460,6 +544,7 @@ class GatedProvider:
         policy: PolicySpec,
         run_id: str | None = None,
         cost_of: Callable[[NodeResult], Decimal | None] | None = None,
+        estimate_cost: Callable[[NodeRequest, int], Decimal | None] | None = None,
     ) -> None:
         if not isinstance(policy, PolicySpec):
             raise PolicyError("policy is a PolicySpec")
@@ -468,27 +553,42 @@ class GatedProvider:
         self._policy = policy
         self._run_id = run_id
         self._cost_of = cost_of
+        self._estimate_cost = estimate_cost
 
     def redaction_values(self) -> tuple[str, ...]:
         return tuple(getattr(self._inner, "redaction_values", lambda: ())() or ())
 
     def execute(self, request: NodeRequest) -> NodeResult:
         model = request.model or ""
-        decision = self._gate.admit_model(self._policy, model)
+        estimate = estimate_tokens(request.description, request.artifact, *map(str, request.inputs.values()))
+        try:
+            cost = None if self._estimate_cost is None else self._estimate_cost(request, estimate)
+        except Exception:  # noqa: BLE001 - an estimate that cannot be had is no estimate
+            cost = None
+        capped = self._policy.daily_cost_usd_limit is not None
+        reserved = cost if isinstance(cost, Decimal) else None
+        priced = self._cost_of is not None and (not capped or reserved is not None)
+        decision = self._gate.admit_model(self._policy, model, estimate, priced=priced, reserve=True,
+                                          estimated_cost=reserved)
         if not decision.allowed:
             raise PolicyDeniedError(decision.reason, decision.snapshot)
-        result = self._inner.execute(request)
-        if isinstance(result, NodeResult):
-            try:
-                cost = None if self._cost_of is None else self._cost_of(result)
-            except Exception:  # noqa: BLE001 - an unreadable cost is unreported, never 0
-                cost = None
-            self._gate.record_usage(
-                self._policy.principal,
-                model,
-                result.tokens_in,
-                result.tokens_out,
-                cost,
-                self._run_id or request.run_id,
-            )
-        return result
+        try:
+            result = self._inner.execute(request)
+            if isinstance(result, NodeResult):
+                try:
+                    cost = None if self._cost_of is None else self._cost_of(result)
+                except Exception:  # noqa: BLE001 - an unreadable cost is unreported, never 0
+                    cost = None
+                if cost is None and capped:
+                    cost = reserved  # under a cap, an unreported spend is the reservation, never missing
+                self._gate.record_usage(
+                    self._policy.principal,
+                    model,
+                    result.tokens_in,
+                    result.tokens_out,
+                    cost,
+                    self._run_id or request.run_id,
+                )
+            return result
+        finally:
+            self._gate.release(decision.reservation)

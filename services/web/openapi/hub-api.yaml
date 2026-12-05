@@ -536,7 +536,7 @@ paths:
   /api/v1/runs/{runId}/resume:
     post:
       operationId: resumeRun
-      summary: Run an answered PAUSED_ASK or a FAILED run again, a dry run unless dry_run is false. Opt-in, admins only (spec 0025)
+      summary: Run an answered PAUSED_ASK or a FAILED run again, as it started unless dry_run says otherwise; a live run is never resumed as a dry one (409, spec 0040). Opt-in, admins only (spec 0025)
       parameters:
         - {name: runId, in: path, required: true, schema: {$ref: '#/components/schemas/RunId'}}
       requestBody:
@@ -826,7 +826,7 @@ paths:
         '200': {description: The reply and its receipt; cost_usd null when unpriced, never 0 for unknown, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatResult'}}}}
         '400': {description: 'A body that is not allowed (bad_request, no call), or loop-engine refused it (code bad_request or no_model_configured)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '401': {description: No valid session (sign_in_required); no call, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
-        '403': {description: 'Not from this site or not an admin (no call), or the policy gate refused it (policy_denied: model_not_allowed, rpm_denied, tokens_denied, policy_invalid)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '403': {description: 'Not from this site or not an admin (no call), or the policy gate refused it (policy_denied: model_not_allowed, rpm_denied, tokens_denied, policy_invalid, and spec 0040''s cost_unpriced: an unpriced model for an agent with a dollar cap)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '404': {description: No such agent (not_found), content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '422': {description: 'The model or its provider is missing or switched off (model_not_available: model_not_available, provider_disabled)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '429': {description: 'A ceiling is reached (budget_exceeded: rpm_exceeded, daily_tokens_exceeded, daily_cost_exceeded), with the gate''s reading of the ledger', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
@@ -1408,7 +1408,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        dry_run: {type: boolean, default: true}
+        dry_run: {type: boolean, description: "left out, loop-engine resumes the run as it started (spec 0040); true for a live run, or false for a dry run, is 409"}
     LoopControlReason:
       enum: [loop_control_not_configured, forbidden_cross_origin, sign_in_required, forbidden_admin_required, bad_request, loop_control_misconfigured, loop_api_unreachable, loop_api_timeout, loop_api_redirect_refused, loop_api_bad_response, loop_api_unauthorized, loop_api_forbidden, not_found, conflict, invalid_graph, too_many_runs, loop_api_unavailable, loop_api_error]
     LoopControlResult:
@@ -1442,9 +1442,10 @@ components:
         result:
           type: object
           additionalProperties: false
-          required: [graphs_dir_configured, graphs]
+          required: [graphs_dir_configured, graphs, live_enabled]
           properties:
             graphs_dir_configured: {type: boolean, description: false when loop-engine serve runs without --graphs-dir; graphs is then empty}
+            live_enabled: {type: boolean, description: "spec 0040: whether loop-engine starts live runs (serve --allow-live-workbench); false when it does not say"}
             graphs: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/LoopGraph'}}
     LoopGraphNode:
       type: object
@@ -1655,7 +1656,7 @@ components:
         secret_ref: {$ref: '#/components/schemas/WorkbenchSecretRef'}
         key_hint: {$ref: '#/components/schemas/WorkbenchKeyHint'}
         enabled: {type: boolean}
-    WorkbenchProviderStatus: {enum: [connected, not_connected, degraded, unknown]}
+    WorkbenchProviderStatus: {enum: [connected, auth_required, not_connected, degraded, unknown], description: "spec 0040: auth_required is a probe answered 401 or 403 (the probe sends no key); any other 4xx is not_connected"}
     WorkbenchProvider:
       type: object
       additionalProperties: false
@@ -1897,11 +1898,12 @@ components:
             reply: {type: string, maxLength: 32000}
             reply_truncated: {type: boolean, description: the reply was cut at 32,000 characters}
             finish_reason: {type: [string, 'null'], pattern: '^[A-Za-z0-9_.-]{1,64}$'}
-            tokens_in: {type: [integer, 'null'], minimum: 0, description: null when the provider reported none}
+            tokens_in: {type: [integer, 'null'], minimum: 0, description: "the provider's count, or (spec 0040) loop-engine's estimate when it reported none"}
             tokens_out: {type: [integer, 'null'], minimum: 0}
             cost_usd: {type: [string, 'null'], pattern: '^\d{1,15}\.\d{6}$', description: "priced only when the model has both prices and the provider reported both counts; null otherwise, never 0 for unknown"}
             latency_ms: {type: integer, minimum: 0}
             usage_recorded: {type: boolean, description: "false when the ledger lost the row (counted in loop-engine's usage_write_gaps)"}
+            tokens_estimated: {type: boolean, description: "spec 0040: a count the provider did not report is loop-engine's estimate (a quarter of the characters, at least 1), never 0"}
             truncated: {type: boolean, description: "the agent's system prompt was cut at 16 KiB"}
     WorkbenchChatError:
       type: object
@@ -1912,7 +1914,7 @@ components:
         error: {type: string, minLength: 1, maxLength: 300}
         reason: {$ref: '#/components/schemas/WorkbenchReason'}
         status: {type: integer, minimum: 100, maximum: 599, description: "loop-engine's own status, when it answered"}
-        code: {enum: [bad_request, no_model_configured, agent_not_found, model_not_allowed, rpm_denied, tokens_denied, policy_invalid, rpm_exceeded, daily_tokens_exceeded, daily_cost_exceeded, budget_probe_error, model_not_available, provider_disabled, secret_not_mounted, secret_ref_missing, secret_ref_disallowed, secret_invalid, provider_error]}
+        code: {enum: [bad_request, no_model_configured, agent_not_found, model_not_allowed, rpm_denied, tokens_denied, policy_invalid, cost_unpriced, rpm_exceeded, daily_tokens_exceeded, daily_cost_exceeded, budget_probe_error, model_not_available, provider_disabled, secret_not_mounted, secret_ref_missing, secret_ref_disallowed, secret_invalid, provider_error]}
         detail: {type: string, minLength: 1, maxLength: 300}
         provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
         provider_name: {type: string, minLength: 1, maxLength: 128}
@@ -1963,6 +1965,7 @@ components:
         repo: {type: string, pattern: '^$|^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$'}
         spec_ref: {type: string, pattern: '^$|^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,63}$'}
         labels: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/WorkLabel'}}
+        depends_on: {type: array, maxItems: 20, uniqueItems: true, items: {$ref: '#/components/schemas/WorkTaskId'}, description: "spec 0040: the tasks this one waits on; one that is missing or closes a cycle is 400 (dependency_cycle)"}
         acceptance:
           type: array
           maxItems: 30
@@ -2022,7 +2025,7 @@ components:
     WorkTask:
       type: object
       additionalProperties: false
-      required: [id, title, description, status, priority, assignee_agent_id, created_by, claimed_by, claimed_at, parent_task_id, run_id, repo, spec_ref, labels, acceptance, version, created_at, updated_at]
+      required: [id, title, description, status, priority, assignee_agent_id, created_by, claimed_by, claimed_at, parent_task_id, run_id, repo, spec_ref, labels, acceptance, version, created_at, updated_at, depends_on, blocked_by, dag_ready]
       properties:
         id: {$ref: '#/components/schemas/WorkTaskId'}
         title: {type: string, minLength: 1, maxLength: 200}
@@ -2042,6 +2045,9 @@ components:
         version: {type: integer, minimum: 1}
         created_at: {$ref: '#/components/schemas/WorkbenchTime'}
         updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        depends_on: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/WorkTaskId'}, description: spec 0040, the tasks it waits on}
+        blocked_by: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/WorkTaskId'}, description: derived, the tasks it waits on that are not done}
+        dag_ready: {type: boolean, description: derived, true when it is in backlog or ready and waits on nothing}
     WorkEvent:
       type: object
       additionalProperties: false

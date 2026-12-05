@@ -1,7 +1,8 @@
 // What the /runs pages offer an admin (spec 0025). The routes check everything again; this only decides what to show.
 import { cookies } from 'next/headers'
 import { SESSION_COOKIE } from '@/lib/auth/guard'
-import { canControl, configured, getGraph, graphChoices, graphTopologyFor, graphsNote, listGraphs, GRAPHS_OFF, type GraphEntry, type GraphList, type GraphTopology } from '@/lib/loop-control'
+import { canControl, configured, getGraph, graphTopologyFor, graphsNote, listGraphs, startChoices, GRAPHS_OFF, type GraphEntry, type GraphList, type GraphTopology } from '@/lib/loop-control'
+import { runDiagnostics, type RunDiagnostics } from '@/lib/run-diagnostics'
 import type { RunEvent, RunStatus } from '@/lib/hub'
 import { runOfGraph } from '@/lib/graph-layout'
 
@@ -11,9 +12,17 @@ export async function controlAllowed(): Promise<boolean> {
   return canControl((await cookies()).get(SESSION_COOKIE)?.value)
 }
 
-/** The valid graphs for an admin's start form (spec 0026), or null to fall back to typing a file name. */
-export async function startGraphs(): Promise<GraphEntry[] | null> {
-  return graphChoices((await cookies()).get(SESSION_COOKIE)?.value)
+/** The valid graphs for an admin's start form (spec 0026), or null to fall back to typing a file name, and whether
+ *  loop-engine starts live runs (spec 0040), from one GET /graphs. */
+export async function startGraphs(): Promise<{ graphs: GraphEntry[] | null; liveEnabled: boolean }> {
+  return startChoices((await cookies()).get(SESSION_COOKIE)?.value)
+}
+
+/** The run's diagnosis (spec 0040), or why there is none. */
+export async function runDiagnosis(runId: string): Promise<{ diagnostics: RunDiagnostics | null; note: string }> {
+  if (!configured()) return runDiagnostics(runId, () => undefined)  // off: no cookie read, no call
+  const jar = await cookies()
+  return runDiagnostics(runId, () => jar.get(SESSION_COOKIE)?.value)
 }
 
 /** Answer while the newest ask has no answer; resume once it has one, or after a failure; steer while not final. */

@@ -17,7 +17,7 @@ import { SESSION_COOKIE, type Session } from './auth/guard'
 import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
 import { WB_MAX_REQUEST, WB_REASONS, readWorkbench, refusal, type WbReason } from './workbench-control'
 import {
-  ACCEPTANCE_MAX, ACTOR_RE, BODY_MAX, CREDENTIAL_RE, CRITERION_MAX, DESCRIPTION_MAX, LABELS_MAX, LABEL_RE, LIST_DEFAULT, LIST_MAX,
+  ACCEPTANCE_MAX, ACTOR_RE, BODY_MAX, CREDENTIAL_RE, CRITERION_MAX, DEPENDS_MAX, DESCRIPTION_MAX, LABELS_MAX, LABEL_RE, LIST_DEFAULT, LIST_MAX,
   PRIORITIES, REASON_MAX, REPO_RE, RUN_ID_RE, SPEC_REF_RE, TASK_ID_RE, TASK_STATUSES, TITLE_MAX,
   taskDetailOut, taskListOut, taskWriteOut, type BoardAgent, type WorkBoardView, type WorkTaskDetail, type WorkTaskList,
 } from './work-board-catalog'
@@ -87,6 +87,18 @@ function acceptance(v: unknown): { text: string; done: boolean }[] {
   })
 }
 
+/** Spec 0040: the tasks this one waits on, at most DEPENDS_MAX ids, each once; loop-engine refuses one that is missing
+ *  or closes a cycle (400, dependency_cycle). */
+function dependsOn(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > DEPENDS_MAX) bad(`depends_on is a list of at most ${DEPENDS_MAX} task ids`)
+  const out: string[] = []
+  for (const d of v as unknown[]) {
+    checkTaskId(d, 'each of depends_on')
+    if (!out.includes(d as string)) out.push(d as string)
+  }
+  return out
+}
+
 const CHECKS: Record<string, (v: unknown) => unknown> = {
   id: (v) => checkTaskId(v),
   title: (v) => text(v, 'title', 1, TITLE_MAX),
@@ -98,9 +110,9 @@ const CHECKS: Record<string, (v: unknown) => unknown> = {
   run_id: (v) => pattern(v, 'run_id', RUN_ID_RE, '1 to 128 letters, digits, \'.\', \'_\' or \'-\'', { nullable: true }),
   repo: (v) => pattern(v, 'repo', REPO_RE, '1 to 100 letters, digits, \'.\', \'_\', \'/\' or \'-\'', { empty: true }),
   spec_ref: (v) => pattern(v, 'spec_ref', SPEC_REF_RE, '1 to 64 letters, digits, \'.\', \'_\', \':\', \'/\', \'#\' or \'-\'', { empty: true }),
-  labels, acceptance,
+  labels, acceptance, depends_on: dependsOn,
 }
-const TASK_FIELDS = ['id', 'title', 'description', 'status', 'priority', 'assignee_agent_id', 'parent_task_id', 'run_id', 'repo', 'spec_ref', 'labels', 'acceptance']
+const TASK_FIELDS = ['id', 'title', 'description', 'status', 'priority', 'assignee_agent_id', 'parent_task_id', 'run_id', 'repo', 'spec_ref', 'labels', 'acceptance', 'depends_on']
 const PATCH_FIELDS = TASK_FIELDS.filter((f) => f !== 'id')
 
 function known(body: Json, allowed: readonly string[]) {

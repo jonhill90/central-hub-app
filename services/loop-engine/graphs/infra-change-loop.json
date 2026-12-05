@@ -1,0 +1,123 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "infra-change-loop/v1",
+  "description": "Change infrastructure safely: preflight checks, a planned change rehearsed as a dry run, a safety panel on its blast radius and rollback, a mandatory owner approval, then the apply and a live verification. Anything unsafe or unverified aborts.",
+  "entry": "preflight",
+  "connections": {
+    "omniroute": {
+      "adapter": "openai-compatible",
+      "description": "The model routing layer. Its endpoint and credential are bound by the runner at run time, never written here."
+    }
+  },
+  "nodes": [
+    {
+      "id": "preflight",
+      "kind": "script",
+      "description": "Deterministic: the target is reachable, healthy and not mid-change, and its current state is captured for rollback.",
+      "check": "infra_preflight"
+    },
+    {
+      "id": "plan_change",
+      "kind": "worker",
+      "description": "Write the change as code with its rollback, and name every resource it touches.",
+      "runner": {"connection": "omniroute", "model": "operator"},
+      "agent": "operator"
+    },
+    {
+      "id": "rehearse",
+      "kind": "script",
+      "description": "Deterministic: rehearse the change as a dry run (plan or diff mode) and refuse anything outside the resources it names.",
+      "check": "dry_run_rehearsal"
+    },
+    {
+      "id": "blast_radius",
+      "kind": "judge",
+      "description": "What does the rehearsal show the change would touch, and is that only what the plan names?",
+      "runner": {"connection": "omniroute", "model": "judge-blast-radius"},
+      "criteria": "blast_radius",
+      "agent": "reviewer"
+    },
+    {
+      "id": "rollback_check",
+      "kind": "judge",
+      "description": "Is there a tested way back to the captured state, and does it undo every part of the change? Blind to the other judge.",
+      "runner": {"connection": "omniroute", "model": "judge-rollback"},
+      "criteria": "rollback_ready",
+      "agent": "reviewer"
+    },
+    {
+      "id": "owner_approval",
+      "kind": "ask",
+      "description": "Mandatory: the owner approves the rehearsed, reviewed change before it is applied.",
+      "question": "The change was rehearsed and passed the safety panel. Apply it to the live infrastructure now?",
+      "deadline_days": 3
+    },
+    {
+      "id": "apply_change",
+      "kind": "worker",
+      "description": "Apply exactly the approved change, nothing else, and record what was run.",
+      "runner": {"connection": "omniroute", "model": "operator"},
+      "agent": "operator"
+    },
+    {
+      "id": "live_verify",
+      "kind": "script",
+      "description": "Deterministic: the target is healthy after the change and its state is the planned one.",
+      "check": "live_verify"
+    },
+    {
+      "id": "deliver_change",
+      "kind": "deliver",
+      "description": "Record the applied change, its rehearsal and the verification receipts.",
+      "action": "record_applied_change"
+    },
+    {
+      "id": "preflight_failed",
+      "kind": "abort",
+      "description": "The target was not in a state to change.",
+      "reason": "preflight_failed"
+    },
+    {
+      "id": "unsafe",
+      "kind": "abort",
+      "description": "The change could not be rehearsed or cleared by the safety panel within its rounds.",
+      "reason": "change_not_cleared"
+    },
+    {
+      "id": "declined",
+      "kind": "abort",
+      "description": "The owner did not approve the change.",
+      "reason": "owner_declined"
+    },
+    {
+      "id": "verify_failed",
+      "kind": "abort",
+      "description": "The live verification failed: roll back to the captured state.",
+      "reason": "live_verify_failed_roll_back"
+    }
+  ],
+  "panels": [
+    {
+      "id": "safety_panel",
+      "description": "Blast radius and rollback, in parallel and blind to each other; both must pass.",
+      "judges": ["blast_radius", "rollback_check"],
+      "join": "all"
+    }
+  ],
+  "edges": [
+    {"from": "preflight", "on": "PASS", "to": "plan_change"},
+    {"from": "preflight", "on": "OTHERWISE", "to": "preflight_failed"},
+    {"from": "plan_change", "to": "rehearse"},
+    {"from": "rehearse", "on": "PASS", "to": "safety_panel"},
+    {"from": "rehearse", "on": "FAIL", "to": "plan_change", "max_rounds": 2, "on_exhausted": "unsafe"},
+    {"from": "rehearse", "on": "OTHERWISE", "to": "unsafe"},
+    {"from": "safety_panel", "on": "PASS", "to": "owner_approval"},
+    {"from": "safety_panel", "on": "FAIL", "to": "plan_change", "max_rounds": 2, "on_exhausted": "unsafe"},
+    {"from": "safety_panel", "on": "OTHERWISE", "to": "unsafe"},
+    {"from": "owner_approval", "on": "YES", "to": "apply_change"},
+    {"from": "owner_approval", "on": "NO", "to": "declined"},
+    {"from": "apply_change", "to": "live_verify"},
+    {"from": "live_verify", "on": "PASS", "to": "deliver_change"},
+    {"from": "live_verify", "on": "OTHERWISE", "to": "verify_failed"}
+  ]
+}

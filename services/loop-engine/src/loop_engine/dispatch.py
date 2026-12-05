@@ -14,7 +14,10 @@ name its change's paths in `changed_files` (as `loop-engine run --dry-run --chan
 them: at most MAX_CHANGED relative paths, each 1 to MAX_PATH printable ASCII characters with no leading '/', no
 backslash and no '..' segment; anything else, or changed files for a live run, is `422` before a graph is read. A
 resume runs with an empty change, as before. A caller of the library may pass `live`, a function giving the
-executors and diff source of a live run; without it a request for one is `403`. A resume finds the run's graph in `graphs_dir` by its sha256, so a graph that changed since the run
+executors and diff source of a live run (given the graph and the run id when it takes them, as workbench_live.py's
+does); without it a request for one is `403`. Spec 0040: the run row records `dry_run`; a resume with no `dry_run`
+keeps the run's own, and a run resumes only as it started: a live run asked to resume dry is `409`
+(`live_run_dry_resume`), and a dry run asked to resume live is `409` (`dry_run_live_resume`). A resume finds the run's graph in `graphs_dir` by its sha256, so a graph that changed since the run
 started is not used for it.
 
 `catalog()` is what `GET /graphs` answers (spec 0026): each plain `*.json` file in the folder (no link that leads
@@ -51,6 +54,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import inspect
 import math
 import re
 import sys
@@ -208,14 +212,22 @@ class Dispatcher:
             ],
         }
 
+    @property
+    def live_enabled(self) -> bool:
+        """Whether this server starts live runs (spec 0040): GET /healthz and GET /graphs say so."""
+        return self.live is not None
+
     def _bindings(
-        self, data: dict, dry_run: Any, changed_files: tuple[str, ...] = ()
+        self, data: dict, dry_run: Any, changed_files: tuple[str, ...] = (), *, run_id: str | None = None
     ) -> tuple[Executors, ArtifactSource]:
         if not isinstance(dry_run, bool):
             raise DispatchRefused(400, "dry_run is true or false")
         if not dry_run and self.live is None:
             raise DispatchRefused(403, "this server starts dry runs only; nothing was started")
-        executors, artifacts = dry_bindings(changed_files) if dry_run else self.live()  # type: ignore[misc]
+        if dry_run:
+            executors, artifacts = dry_bindings(changed_files)
+        else:
+            executors, artifacts = _live(self.live, data, run_id)  # type: ignore[arg-type]
         errors = preflight(data, executors)
         if errors:
             raise DispatchRefused(
@@ -241,15 +253,16 @@ class Dispatcher:
         if changed_files and body.get("dry_run", True) is False:
             raise DispatchRefused(422, "changed_files is for a dry run; a live run reads its own change")
         data = self.load(body["graph"])
-        executors, artifacts = self._bindings(data, body.get("dry_run", True), changed_files)
+        dry_run = body.get("dry_run", True)
         run_id = run_id or f"run-{uuid.uuid4().hex[:16]}"
+        executors, artifacts = self._bindings(data, dry_run, changed_files, run_id=run_id)
         overridden: list[dict] = []
 
         def create(store: CheckpointStore) -> None:
             if store.get_run(run_id) is not None:
                 raise DispatchRefused(409, "the run already exists")
             try:
-                store.create_run(run_id, data["graph"], graph_sha256(data), inputs, changed_files)
+                store.create_run(run_id, data["graph"], graph_sha256(data), inputs, changed_files, dry_run=dry_run)
             except CheckpointError:
                 if store.get_run(run_id) is not None:
                     raise DispatchRefused(409, "the run already exists") from None
@@ -272,15 +285,23 @@ class Dispatcher:
         return {"run_id": run_id, "graph_id": data["graph"], "status": "RUNNING"}
 
     def resume(self, run_id: str, body: dict) -> dict:
-        """POST /runs/<id>/resume: a PAUSED_ASK run whose question is answered, or a FAILED run, runs again."""
+        """POST /runs/<id>/resume: a PAUSED_ASK run whose question is answered, or a FAILED run, runs again. With no
+        `dry_run` it resumes as it started (spec 0040); a run is never resumed in the other mode (409)."""
         if set(body) - {"dry_run"}:
             raise DispatchRefused(400, 'the body is {} or {"dry_run": true|false}')
         with contextlib.closing(self.store_factory()) as store:
             run = _resumable(store, run_id)
+        dry_run = body.get("dry_run", run.dry_run)
+        if dry_run is True and not run.dry_run:
+            raise DispatchRefused(409, "cannot resume a live run as a dry run", {"reason": "live_run_dry_resume"})
+        if dry_run is False and run.dry_run:
+            # The row's dry_run never changes, so a dry run resumed live would be dry again at its next resume.
+            raise DispatchRefused(409, "cannot resume a dry run as a live run; start a live run instead",
+                                  {"reason": "dry_run_live_resume"})
         data = self.graph_for(run.graph_sha256)
         if data is None:
             raise DispatchRefused(409, "no graph in --graphs-dir is the one the run started from")
-        executors, artifacts = self._bindings(data, body.get("dry_run", True))
+        executors, artifacts = self._bindings(data, dry_run, run_id=run_id)
         self._launch(run_id, data, executors, artifacts, lambda store: _resumable(store, run_id), adopt=False)
         return {"run_id": run_id, "graph_id": run.graph_id, "status": "RUNNING"}
 
@@ -500,6 +521,16 @@ class _Handoff:
                 raise self._error
 
 
+def _live(live: Callable[..., Any], data: dict, run_id: str | None) -> tuple[Executors, ArtifactSource]:
+    """A live run's executors: `live(data, run_id)` when the factory takes the graph and run (workbench_live.py, spec
+    0040), else `live()` as spec 0023's factories are."""
+    try:
+        takes = len(inspect.signature(live).parameters)
+    except (TypeError, ValueError):
+        takes = 0
+    return live(data, run_id) if takes >= 2 else live()
+
+
 def _entry(path: Path) -> dict:
     entry: dict = {"name": path.name, "valid": False}
     try:
@@ -523,7 +554,8 @@ def _entry(path: Path) -> dict:
 
 
 NODE_FIELDS = (
-    "id", "kind", "description", "check", "criteria", "question", "deadline_days", "action", "reason", "condition"
+    "id", "kind", "description", "check", "criteria", "question", "deadline_days", "action", "reason", "condition",
+    "agent",
 )
 PANEL_FIELDS = ("id", "description", "judges", "join", "quorum")
 

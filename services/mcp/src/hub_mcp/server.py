@@ -200,8 +200,9 @@ def work_list(status: str | None = None, assignee: str | None = None, priority: 
 
     status: backlog | ready | in_progress | review | blocked | done | cancelled. priority: p0..p3. assignee: an agent
     id. repo, label: exact. limit 1..200. Each task: id, title, status, priority, assignee_agent_id, claimed_by,
-    run_id, repo, spec_ref, labels, acceptance and version (pass it as expected_version to work_update). Returns
-    available false with a reason (loop_schema_unavailable, ...) instead of failing.
+    run_id, repo, spec_ref, labels, acceptance, version (pass it as expected_version to work_update), depends_on
+    (the task ids it waits on), blocked_by (those not done yet) and dag_ready (backlog or ready, waiting on nothing:
+    safe to claim now). Returns available false with a reason (loop_schema_unavailable, ...) instead of failing.
     """
     return work.work_list(status, assignee, priority, repo, label, limit)
 
@@ -230,14 +231,16 @@ def work_create(
     parent_task_id: str | None = None,
     run_id: str | None = None,
     actor: str | None = None,
+    depends_on: list[str] | None = None,
 ) -> dict:
     """Add a task to the board (POST /workbench/tasks). title 1..200; description markdown up to 16,000 characters;
     priority p0..p3 (p1); status backlog | ready (default) | in_progress | review | blocked; acceptance a list of
-    {"text", "done"}; labels up to 20; task_id optional (else made from the title); actor who creates it (owner).
-    Text that looks like a credential is refused. Admin only and off by default, as loop_start.
+    {"text", "done"}; labels up to 20; task_id optional (else made from the title); actor who creates it (owner);
+    depends_on up to 20 ids of tasks it waits on (a cycle is refused, status 400, dependency_cycle). Text that looks
+    like a credential is refused. Admin only and off by default, as loop_start.
     """
     return work.create(title, description, priority, status, assignee_agent_id, repo, spec_ref, labels, acceptance,
-                       task_id, parent_task_id, run_id, actor)
+                       task_id, parent_task_id, run_id, actor, depends_on)
 
 
 @mcp.tool()
@@ -266,13 +269,15 @@ def work_update(
     repo: str | None = None,
     spec_ref: str | None = None,
     actor: str | None = None,
+    depends_on: list[str] | None = None,
 ) -> dict:
     """Change a task's fields (PATCH /workbench/tasks/<id>) if it is still at expected_version (the version
     work_get or work_list showed); else ok false, status 409, reason conflict: read it again. done or cancelled clears
-    its holder; run_id links a loop run. Admin only and off by default, as loop_start.
+    its holder; run_id links a loop run; depends_on replaces the ids it waits on ([] clears them; a cycle is status
+    400, dependency_cycle). Admin only and off by default, as loop_start.
     """
     return work.update(task_id, expected_version, status, priority, assignee_agent_id, run_id, acceptance,
-                       description, title, labels, repo, spec_ref, actor)
+                       description, title, labels, repo, spec_ref, actor, depends_on)
 
 
 @mcp.tool()

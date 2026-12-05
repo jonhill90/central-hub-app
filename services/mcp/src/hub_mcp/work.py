@@ -10,6 +10,11 @@ through loop_control.py, so they are off until HUB_MCP_LOOP_API_URL is set, need
 HTTP with sign-in, and get loop-engine's answer back redacted. loop-engine keeps the rules (one holder at a time,
 `expected_version`, the append-only events); this module restates only the shape of each argument (AGENTS.md rule 9:
 the routes, bodies and columns are the contract) and refuses a bad one with ValueError before any call.
+
+Spec 0040: a task names the tasks it waits on (`depends_on`, at most 20 ids); work_create and work_update take it, and
+loop-engine refuses one that names itself or closes a cycle (400, `dependency_cycle`). Every task read here carries the
+same two derived fields loop-engine answers: `blocked_by` (the tasks it waits on that are not done) and `dag_ready`
+(backlog or ready, and waiting on nothing).
 """
 
 from __future__ import annotations
@@ -33,6 +38,8 @@ TITLE_MAX = 200
 DESCRIPTION_MAX = 16_000
 BODY_MAX = 8_000
 REASON_MAX = 500
+DEPENDS_MAX = 20
+READY_STATUSES = ("backlog", "ready")
 TABLES = ("work_tasks", "work_events")
 TASK_NOT_FOUND = "task_not_found"
 REASONS = frozenset({*loops.REASONS - {loops.RUN_NOT_FOUND}, TASK_NOT_FOUND})
@@ -40,7 +47,7 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # control characters
 
 TASK_COLUMNS = ("id", "title", "description", "status", "priority", "assignee_agent_id", "created_by", "claimed_by",
                 "claimed_at", "parent_task_id", "run_id", "repo", "spec_ref", "labels", "acceptance", "version",
-                "created_at", "updated_at")
+                "created_at", "updated_at", "depends_on")
 LIST_COLUMNS = tuple(c for c in TASK_COLUMNS if c != "description")
 EVENT_COLUMNS = ("seq", "kind", "actor", "from_agent", "to_agent", "body", "meta", "created_at")
 
@@ -52,6 +59,7 @@ _STATEMENTS = {
             " AND ({t} IS NULL OR repo = {t}) AND ({t} IS NULL OR {label})"
             " ORDER BY priority, updated_at DESC, id{c} LIMIT {i}",
     "counts": "SELECT status, COUNT(*) FROM {p}work_tasks GROUP BY status",
+    "statuses": "SELECT id, status FROM {p}work_tasks",
     "task": "SELECT " + ", ".join(TASK_COLUMNS) + " FROM {p}work_tasks WHERE id{c} = {t}",
     "events_total": "SELECT COUNT(*) FROM {p}work_events WHERE task_id{c} = {t}",
     "events": "SELECT " + ", ".join(EVENT_COLUMNS) + " FROM (SELECT " + ", ".join(EVENT_COLUMNS)
@@ -69,13 +77,24 @@ PG_SQL = {k: v.format(p="loop.", t="%s::text", i="%s::integer", c=' COLLATE "C"'
 
 def _row(columns: tuple[str, ...], row) -> dict:
     out = dict(zip(columns, row))
-    for key in ("labels", "acceptance", "meta"):
+    for key in ("labels", "acceptance", "meta", "depends_on"):
         if key in out:
             out[key] = loops._json(out[key])
     for key in ("claimed_at", "created_at", "updated_at"):
         if key in out:
             out[key] = None if out[key] is None else loops._time(out[key])
     return out
+
+
+def _decorate(con, sql: dict, tasks: list[dict]) -> list[dict]:
+    """Each task with its derived blocked_by and dag_ready, as loop-engine's work_store.py answers them."""
+    wanted = {d for t in tasks for d in (t.get("depends_on") or [])}
+    status = {i: s for i, s in con.execute(sql["statuses"]).fetchall() if i in wanted} if wanted else {}
+    for t in tasks:
+        t["depends_on"] = list(t.get("depends_on") or [])
+        t["blocked_by"] = [d for d in t["depends_on"] if status.get(d) != "done"]
+        t["dag_ready"] = t["status"] in READY_STATUSES and not t["blocked_by"]
+    return tasks
 
 
 def _check(value, what: str, pattern: re.Pattern, rule: str) -> None:
@@ -114,7 +133,7 @@ def work_list(status: str | None = None, assignee: str | None = None, priority: 
 
     def run(con, sql: dict) -> dict:
         params = (status, status, assignee, assignee, priority, priority, repo, repo, label, label, limit + 1)
-        rows = [_row(LIST_COLUMNS, r) for r in con.execute(sql["list"], params).fetchall()]
+        rows = _decorate(con, sql, [_row(LIST_COLUMNS, r) for r in con.execute(sql["list"], params).fetchall()])
         counts = {s: 0 for s in STATUSES}
         for status_name, n in con.execute(sql["counts"]).fetchall():
             counts[status_name] = int(n)
@@ -137,7 +156,8 @@ def work_get(task_id: str) -> dict:
             raise loops._Absent(TASK_NOT_FOUND)
         events = [_row(EVENT_COLUMNS, r) for r in con.execute(sql["events"], (task_id, EVENTS_MAX)).fetchall()]
         total = con.execute(sql["events_total"], (task_id,)).fetchone()[0]
-        return {"task": _row(TASK_COLUMNS, row), "events_total": total, "events_truncated": total > len(events),
+        task = _decorate(con, sql, [_row(TASK_COLUMNS, row)])[0]
+        return {"task": task, "events_total": total, "events_truncated": total > len(events),
                 "events": events}
 
     return loops._read(run, TABLES, (SQLITE_SQL, PG_SQL))
@@ -192,6 +212,11 @@ def _check_fields(fields: dict) -> None:
                         or type(item.get("done", False)) is not bool):
                     raise ValueError('each acceptance criterion is {"text": "...", "done": true | false}')
                 _check_text(item["text"], "each acceptance criterion's text", 1, 500)
+        elif key == "depends_on":
+            if not isinstance(value, list) or len(value) > DEPENDS_MAX:
+                raise ValueError(f"depends_on is a list of at most {DEPENDS_MAX} task ids")
+            for item in value:
+                _check(item, "each of depends_on", TASK_ID, "1 to 80 lower-case letters, digits, '.', '_' or '-'")
         elif key == "actor":
             _check_actor(value)
         elif key == "expected_version":
@@ -210,11 +235,13 @@ def _path(task_id: str, action: str | None = None) -> str:
 def create(title: str, description: str | None = None, priority: str | None = None, status: str | None = None,
            assignee_agent_id: str | None = None, repo: str | None = None, spec_ref: str | None = None,
            labels: list[str] | None = None, acceptance: list[dict] | None = None, task_id: str | None = None,
-           parent_task_id: str | None = None, run_id: str | None = None, actor: str | None = None) -> dict:
+           parent_task_id: str | None = None, run_id: str | None = None, actor: str | None = None,
+           depends_on: list[str] | None = None) -> dict:
     """POST /workbench/tasks: a new task, and its `created` event."""
     body = _given(title=title, description=description, priority=priority, status=status,
                   assignee_agent_id=assignee_agent_id, repo=repo, spec_ref=spec_ref, labels=labels,
-                  acceptance=acceptance, parent_task_id=parent_task_id, run_id=run_id, actor=actor)
+                  acceptance=acceptance, parent_task_id=parent_task_id, run_id=run_id, actor=actor,
+                  depends_on=depends_on)
     if task_id is not None:
         body["id"] = task_id
 
@@ -271,11 +298,13 @@ def release(task_id: str, actor: str, note: str | None = None, expected_version:
 def update(task_id: str, expected_version: int, status: str | None = None, priority: str | None = None,
            assignee_agent_id: str | None = None, run_id: str | None = None, acceptance: list[dict] | None = None,
            description: str | None = None, title: str | None = None, labels: list[str] | None = None,
-           repo: str | None = None, spec_ref: str | None = None, actor: str | None = None) -> dict:
-    """PATCH /workbench/tasks/<id>: change the fields named, if the task is still at expected_version."""
+           repo: str | None = None, spec_ref: str | None = None, actor: str | None = None,
+           depends_on: list[str] | None = None) -> dict:
+    """PATCH /workbench/tasks/<id>: change the fields named, if the task is still at expected_version. depends_on
+    replaces the list ([] clears it)."""
     body = _given(expected_version=expected_version, status=status, priority=priority,
                   assignee_agent_id=assignee_agent_id, run_id=run_id, acceptance=acceptance, description=description,
-                  title=title, labels=labels, repo=repo, spec_ref=spec_ref, actor=actor)
+                  title=title, labels=labels, repo=repo, spec_ref=spec_ref, actor=actor, depends_on=depends_on)
 
     def check() -> None:
         _check_task_id(task_id)

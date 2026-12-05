@@ -5,6 +5,7 @@
 // picked by a click, or by Enter or Space on it: its edges light, the rest dim, and the inspector under the drawing says
 // what the graph file holds for it, where it goes next and, on a run's page, what the run recorded there. ReceiptStamp
 // marks a delivered run. The layout and the inspector's contents come from src/lib/graph-layout.ts, colours from the theme.
+// Spec 0040: a run's recovery frontier, the node fault localization says to resume from, wears a dashed accent ring.
 import { Fragment, useMemo, useState, type KeyboardEvent } from 'react'
 import { X } from 'lucide-react'
 import { KIND_LABEL, LABEL_LINE, inspectNode, layoutGraph, stepsAt, touchingEdges, type MarkTone, type NodeMark, type Topology } from '@/lib/graph-layout'
@@ -18,8 +19,10 @@ const stepTone = (s: InspectStep): MarkTone => (s.status !== 'ok' ? 'fail' : s.v
 /** A badge's width for its upper-case monospace label. */
 const badgeW = (s: string) => Math.round(s.length * 6 + 12)
 
-export function GraphTopologySvg({ topology, marks = {}, highlight = null, status = null, steps, initialSelected = null, idPrefix, label }: {
+export function GraphTopologySvg({ topology, marks = {}, highlight = null, frontier = null, status = null, steps, initialSelected = null, idPrefix, label }: {
   topology: Topology; marks?: Record<string, NodeMark>; highlight?: string | null
+  /** Spec 0040: the node to resume or re-execute from, ringed. */
+  frontier?: string | null
   /** The run's status: the highlighted step glows while the run is RUNNING or PAUSED_ASK. */
   status?: string | null
   /** A run's recorded steps, shown in the inspector for the picked step; leave out where no run is drawn. */
@@ -68,15 +71,16 @@ export function GraphTopologySvg({ topology, marks = {}, highlight = null, statu
           <g className="g-nodes">
             {l.nodes.map((n) => {
               const m = marks[n.id]
-              const cls = `g-node k-${n.kind}${m ? ` m-${m.tone}` : ''}${n.id === highlight ? ' g-hi' : ''}${n.entry ? ' g-entry' : ''}${sel === n.id ? ' g-sel' : ''}${ins && !near.has(n.id) ? ' g-dim' : ''}`
+              const cls = `g-node k-${n.kind}${m ? ` m-${m.tone}` : ''}${n.id === highlight ? ' g-hi' : ''}${n.id === frontier ? ' g-frontier' : ''}${n.entry ? ' g-entry' : ''}${sel === n.id ? ' g-sel' : ''}${ins && !near.has(n.id) ? ' g-dim' : ''}`
               const ring = (live && n.id === highlight) || m?.tone === 'paused'
               const kind = KIND_LABEL[n.kind].toUpperCase()
               const mark = m ? `${GLYPH[m.tone]} ${m.text}` : ''
               return (
                 <g key={n.id} className={cls} transform={`translate(${n.x},${n.y})`} role="button" tabIndex={0} aria-pressed={sel === n.id}
-                  aria-label={`${n.id}, ${KIND_LABEL[n.kind]}${m ? `, ${m.text} in round ${m.round}` : ''}`}
+                  aria-label={`${n.id}, ${KIND_LABEL[n.kind]}${m ? `, ${m.text} in round ${m.round}` : ''}${n.id === frontier ? ', recovery frontier' : ''}`}
                   onClick={(ev) => { ev.stopPropagation(); pick(n.id) }} onKeyDown={keys(n.id)}>
                   <title>{`${n.id} (${KIND_LABEL[n.kind]})${m ? `: ${m.text}, round ${m.round}` : ''}${desc.get(n.id) ? `. ${desc.get(n.id)}` : ''}`}</title>
+                  {n.id === frontier && <rect x={-9} y={-9} width={n.w + 18} height={n.h + 18} rx={14} className="g-frontier-ring" />}
                   {ring && <rect x={-5} y={-5} width={n.w + 10} height={n.h + 10} rx={12} className={`g-ring${m?.tone === 'paused' ? ' paused' : ''}`} />}
                   <rect width={n.w} height={n.h} rx={8} className="g-box" style={{ fill: `url(#${idPrefix}-face)` }} filter={`url(#${idPrefix}-depth)`} />
                   <rect width={4} height={n.h - 12} x={0} y={6} rx={2} className="g-rail" />

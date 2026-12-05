@@ -297,7 +297,8 @@ export function upstreamRequest(action: Action, runId: string | null, body: Json
     return { path: at('answer'), body: { answer: body.answer } }
   }
   onlyKeys(body, ['dry_run'], '{} or {"dry_run": true | false}')
-  return { path: at('resume'), body: { dry_run: checkDryRun(body.dry_run) } }
+  // Spec 0040: with no dry_run, loop-engine resumes the run as it started; a live run asked to resume dry is its 409.
+  return { path: at('resume'), body: body.dry_run === undefined ? {} : { dry_run: checkDryRun(body.dry_run) } }
 }
 
 // --- redaction ---------------------------------------------------------------------------------------------------------
@@ -335,15 +336,16 @@ async function readCapped(res: Response): Promise<Buffer | null> {
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
-/** One request to loop-engine: a GET with no body, a POST with one, or the method named. */
-export async function call(path: string, body: Json | null, deps: Required<Pick<Deps, 'env' | 'fetchFn' | 'readFile' | 'timeoutMs'>>, method?: Method): Promise<Answer> {
+/** One request to loop-engine: a GET with no body, a POST with one, or the method named. `extra` is a header the
+ *  caller has checked already, such as spec 0040's X-Central-Hub-Actor. */
+export async function call(path: string, body: Json | null, deps: Required<Pick<Deps, 'env' | 'fetchFn' | 'readFile' | 'timeoutMs'>>, method?: Method, extra: Record<string, string> = {}): Promise<Answer> {
   const { base, loopback } = baseUrl(deps.env)
   const token = readToken(loopback, deps.env, deps.readFile)
   const host = new URL(base).host
   // Longest first, so the base URL is cut whole before any shorter secret inside it.
   const secrets = [...new Set([token, base, new URL(base).origin, host, new URL(base).hostname, (deps.env[TOKEN_FILE_ENV] ?? '').trim()].filter((s): s is string => Boolean(s)))]
     .sort((a, b) => b.length - a.length)
-  const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'central-hub-app' }
+  const headers: Record<string, string> = { ...extra, accept: 'application/json', 'user-agent': 'central-hub-app' }
   if (body !== null) headers['content-type'] = 'application/json'
   if (token) headers.authorization = `Bearer ${token}`
   const verb = method ?? (body === null ? 'GET' : 'POST')
@@ -408,7 +410,8 @@ export async function control(req: Request, action: Action, runId: string | null
 // --- the graph list (spec 0026) ----------------------------------------------------------------------------------------
 
 export interface GraphEntry { name: string; valid: boolean; id?: string; description?: string; node_count?: number; max_rounds?: number; error_codes?: string[] }
-export interface GraphList { graphs_dir_configured: boolean; graphs: GraphEntry[] }
+/** Spec 0040: `live_enabled` is whether loop-engine starts live runs at all (false when it does not say). */
+export interface GraphList { graphs_dir_configured: boolean; graphs: GraphEntry[]; live_enabled: boolean }
 export const GRAPHS_MAX = 200
 const DESCRIPTION_MAX = 500
 const GRAPH_ID = /^[a-z][a-z0-9-]{0,63}\/v[0-9]{1,3}$/
@@ -433,7 +436,7 @@ export function graphList(result: unknown): GraphList | null {
     }
     graphs.push(entry)
   }
-  return { graphs_dir_configured: result.graphs_dir_configured, graphs }
+  return { graphs_dir_configured: result.graphs_dir_configured, graphs, live_enabled: result.live_enabled === true }
 }
 
 /** GET /api/v1/runs/graphs: off (503, no call), then a valid session of any admitted group (401), then one GET. */
@@ -454,8 +457,16 @@ export async function listGraphs(cookie: string | undefined, deps: Deps = {}): P
 
 /** The valid graphs for the start form's picker, or null when the list cannot be had (the form falls back to a text box). */
 export async function graphChoices(cookie: string | undefined, deps: Deps = {}): Promise<GraphEntry[] | null> {
+  return (await startChoices(cookie, deps)).graphs
+}
+
+/** The start form's picker and whether loop-engine starts live runs (spec 0040), from one GET /graphs; a list that
+ *  cannot be had is null, and then live is false: the form never offers what it cannot show is on. */
+export async function startChoices(cookie: string | undefined, deps: Deps = {}): Promise<{ graphs: GraphEntry[] | null; liveEnabled: boolean }> {
   const a = await listGraphs(cookie, deps)
-  return a.body.ok === true ? (a.body.result as GraphList).graphs.filter((g) => g.valid) : null
+  if (a.body.ok !== true) return { graphs: null, liveEnabled: false }
+  const list = a.body.result as GraphList
+  return { graphs: list.graphs.filter((g) => g.valid), liveEnabled: list.live_enabled }
 }
 
 export async function respondGraphs(req: Request): Promise<Response> {
@@ -472,6 +483,8 @@ export type EdgeOn = (typeof EDGE_ONS)[number]
 export interface TopologyNode {
   id: string; kind: NodeKind; description?: string; check?: string; criteria?: string; question?: string
   deadline_days?: number; action?: string; reason?: string; condition?: { any?: string[]; all?: string[] }; model?: string
+  /** Spec 0040: the workbench agent a live run's worker or judge runs as. */
+  agent?: string
 }
 export interface TopologyPanel { id: string; judges: string[]; join: 'all' | 'quorum'; description?: string; quorum?: number }
 export interface TopologyEdge { from: string; to: string; on: EdgeOn | null; max_rounds?: number; on_exhausted?: string }
@@ -484,6 +497,7 @@ export interface InvalidGraph { name: string; valid: false; error_codes: string[
 export const TOPOLOGY_MAX = 64
 const NODE_ID = /^[a-z][a-z0-9_]{0,63}$/
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
+const AGENT_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const FORMAT = /^loop-engine-graph\/v[0-9]{1,3}$/
 const TOUCHES = /^touches\.[a-z_]{1,32}$/
 const text = (v: unknown): string | undefined =>
@@ -501,6 +515,7 @@ function topologyNode(n: unknown): TopologyNode | null {
   if (question) out.question = question
   if (small(n.deadline_days, 365)) out.deadline_days = n.deadline_days
   if (typeof n.model === 'string' && MODEL.test(n.model)) out.model = n.model
+  if (typeof n.agent === 'string' && AGENT_SLUG.test(n.agent)) out.agent = n.agent
   if (isObj(n.condition)) {
     const c: { any?: string[]; all?: string[] } = {}
     for (const k of ['any', 'all'] as const) {

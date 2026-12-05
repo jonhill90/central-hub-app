@@ -198,7 +198,7 @@ def call(port, method, path, token=TOKEN):
 
 def test_get_graphs_without_a_graphs_dir_is_an_empty_unconfigured_list(served):
     port = served()
-    assert call(port, "GET", "/graphs") == (200, {"graphs": [], "graphs_dir_configured": False})
+    assert call(port, "GET", "/graphs") == (200, {"graphs": [], "graphs_dir_configured": False, "live_enabled": False})
 
 
 def test_get_graphs_is_behind_the_bearer_token_and_read_only(served, folder):
@@ -217,7 +217,7 @@ def test_get_graphs_is_behind_the_bearer_token_and_read_only(served, folder):
     assert str(folder) not in json.dumps(body) and LEAK[:12] not in json.dumps(body)
 
 
-def test_the_serve_command_lists_the_six_starter_graphs(tmp_path):
+def test_the_serve_command_lists_the_nine_starter_graphs(tmp_path):
     """`loop-engine serve --graphs-dir graphs` as a process: GET /graphs answers all six starter graphs, valid."""
     CheckpointStore(str(tmp_path / "runs.sqlite")).close()
     proc = subprocess.Popen(
@@ -239,6 +239,6 @@ def test_the_serve_command_lists_the_six_starter_graphs(tmp_path):
         proc.communicate(timeout=10)
     assert status == 200 and body["graphs_dir_configured"] is True
     assert [g["name"] for g in body["graphs"]] == [p.name for p in GRAPHS]
-    assert len(GRAPHS) == 6 and all(g["valid"] for g in body["graphs"])
+    assert len(GRAPHS) == 9 and all(g["valid"] for g in body["graphs"])
     assert {g["id"] for g in body["graphs"]} >= {f"{RESEARCH}/v1", f"{AUDIT}/v1"}
     assert str(SERVICE) not in json.dumps(body)

@@ -15,6 +15,7 @@ const TASK = {
   id: 'spec-0039', title: 'Build the board', description: 'Kanban.\nAnd a queue.', status: 'in_progress', priority: 'p0', assignee_agent_id: 'rex',
   created_by: 'owner', claimed_by: 'rex', claimed_at: AT, parent_task_id: null, run_id: 'run-42', repo: 'central-hub-app', spec_ref: 'SPEC-0039',
   labels: ['ui'], acceptance: [{ text: 'Kanban', done: true }], version: 2, created_at: AT, updated_at: AT,
+  depends_on: ['loop-schema'], blocked_by: [], dag_ready: false,
 }
 const EVENT = { seq: 3, task_id: 'spec-0039', kind: 'handoff', actor: 'rex', from_agent: 'rex', to_agent: 'neon', body: 'Over to you.', meta: { status_from: 'in_progress', status_to: 'review' }, created_at: AT }
 

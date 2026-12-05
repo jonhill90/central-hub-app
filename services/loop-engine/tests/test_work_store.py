@@ -422,6 +422,14 @@ def test_the_pg_board_refuses_a_password_a_schema_without_its_tables_and_a_lost_
             PgWorkStore(pg_server.dsn(old))
     finally:
         pg_server.drop_db(old)
+    half = pg_server.fresh_db()  # the events table without the tasks table is not the board either
+    try:
+        pg(pg_server.dsn(half), "DROP TABLE loop.work_tasks CASCADE")
+        assert pg(pg_server.dsn(half), "SELECT to_regclass('loop.work_events') IS NOT NULL") == [(True,)]
+        with pytest.raises(WorkbenchError, match="apply sql/loop_schema.sql first"):
+            PgWorkStore(pg_server.dsn(half))
+    finally:
+        pg_server.drop_db(half)
     store = PgWorkStore(pg_db)
     assert "dsn=<from LOOP_ENGINE_PG_DSN>" in repr(store)
     store._db.close()

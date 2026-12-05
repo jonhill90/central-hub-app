@@ -136,6 +136,21 @@ def test_work_list_orders_p0_first_counts_every_status_and_filters(lite):
     assert (cut["count"], cut["truncated"]) == (2, True)
 
 
+def test_a_label_is_matched_in_the_statement_so_no_task_is_cut_off(lite):
+    """The label filter is the store's own JSON test, before the limit: a labelled task behind 5,000 others is found."""
+    con = sqlite3.connect(lite)
+    con.executemany(
+        "INSERT INTO work_tasks (id, title, status, priority, created_by, labels, created_at, updated_at)"
+        " VALUES (?, 'filler', 'ready', 'p0', 'owner', '[\"bulk\"]', ?, ?)",
+        [(f"bulk-{i:05d}", at(59), at(59)) for i in range(5000)])
+    con.commit()
+    con.close()
+    rare = work.work_list(label="docs", limit=1)
+    assert ([t["id"] for t in rare["tasks"]], rare["truncated"]) == (["notes"], False)
+    bulk = work.work_list(label="bulk", limit=200)
+    assert (bulk["count"], bulk["truncated"]) == (200, True)
+
+
 def test_work_get_has_the_task_and_its_handoff_timeline_in_order(lite):
     answer = work.work_get("board-ui")
     task = answer["task"]

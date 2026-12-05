@@ -737,7 +737,8 @@ class PgWorkStore(WorkStore):
             raise WorkbenchError(UNREACHABLE) from None
         try:
             found = self._run(lambda: self._db.execute(
-                "SELECT to_regclass('loop.work_events') IS NOT NULL AS ok").fetchone())
+                "SELECT to_regclass('loop.work_tasks') IS NOT NULL AND to_regclass('loop.work_events') IS NOT NULL AS ok"
+            ).fetchone())
             if not found or not found["ok"]:
                 raise WorkbenchError("the database has no loop.work_* tables: apply sql/loop_schema.sql first")
         except BaseException:

@@ -45,19 +45,23 @@ LIST_COLUMNS = tuple(c for c in TASK_COLUMNS if c != "description")
 EVENT_COLUMNS = ("seq", "kind", "actor", "from_agent", "to_agent", "body", "meta", "created_at")
 
 # Each statement once, as in loops.py: {p} the table prefix, {t} a text parameter, {i} an integer one, {c} a byte-order
-# collation for PostgreSQL.
+# collation for PostgreSQL, {label} whether the task's labels hold a text parameter (each store's own JSON test).
 _STATEMENTS = {
     "list": "SELECT " + ", ".join(LIST_COLUMNS) + " FROM {p}work_tasks WHERE ({t} IS NULL OR status = {t})"
             " AND ({t} IS NULL OR assignee_agent_id = {t}) AND ({t} IS NULL OR priority = {t})"
-            " AND ({t} IS NULL OR repo = {t}) ORDER BY priority, updated_at DESC, id{c} LIMIT {i}",
+            " AND ({t} IS NULL OR repo = {t}) AND ({t} IS NULL OR {label})"
+            " ORDER BY priority, updated_at DESC, id{c} LIMIT {i}",
     "counts": "SELECT status, COUNT(*) FROM {p}work_tasks GROUP BY status",
     "task": "SELECT " + ", ".join(TASK_COLUMNS) + " FROM {p}work_tasks WHERE id{c} = {t}",
     "events_total": "SELECT COUNT(*) FROM {p}work_events WHERE task_id{c} = {t}",
     "events": "SELECT " + ", ".join(EVENT_COLUMNS) + " FROM (SELECT " + ", ".join(EVENT_COLUMNS)
               + " FROM {p}work_events WHERE task_id{c} = {t} ORDER BY seq DESC LIMIT {i}) AS e ORDER BY seq",
 }
-SQLITE_SQL = {k: v.format(p="", t="?", i="?", c="") for k, v in _STATEMENTS.items()}
-PG_SQL = {k: v.format(p="loop.", t="%s::text", i="%s::integer", c=' COLLATE "C"') for k, v in _STATEMENTS.items()}
+SQLITE_SQL = {k: v.format(p="", t="?", i="?", c="",
+                           label="EXISTS (SELECT 1 FROM json_each(work_tasks.labels) WHERE json_each.value = ?)")
+              for k, v in _STATEMENTS.items()}
+PG_SQL = {k: v.format(p="loop.", t="%s::text", i="%s::integer", c=' COLLATE "C"', label="jsonb_exists(labels, %s::text)")
+          for k, v in _STATEMENTS.items()}
 
 
 # --- the reads -----------------------------------------------------------------------------------------------------------
@@ -109,13 +113,8 @@ def work_list(status: str | None = None, assignee: str | None = None, priority: 
         raise ValueError(f"limit must be an integer from 1 to {LIMIT_MAX}")
 
     def run(con, sql: dict) -> dict:
-        # The label is matched here, in Python, so the statement is the same on both stores; at most LIMIT_MAX * 20
-        # rows are read for it.
-        fetch = limit + 1 if label is None else LIMIT_MAX * 20
-        params = (status, status, assignee, assignee, priority, priority, repo, repo, fetch)
+        params = (status, status, assignee, assignee, priority, priority, repo, repo, label, label, limit + 1)
         rows = [_row(LIST_COLUMNS, r) for r in con.execute(sql["list"], params).fetchall()]
-        if label is not None:
-            rows = [r for r in rows if isinstance(r["labels"], list) and label in r["labels"]]
         counts = {s: 0 for s in STATUSES}
         for status_name, n in con.execute(sql["counts"]).fetchall():
             counts[status_name] = int(n)

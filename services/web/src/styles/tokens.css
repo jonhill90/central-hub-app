@@ -1,27 +1,34 @@
-/* The slate theme (docs/standards/0002-slate-theme.md): the one place colours live. */
+/* The slate theme (docs/standards/0002-slate-theme.md): the one place colours live. The second line of each block is
+   spec 0034's refinement tokens; they add to the palette and change none of its values. */
 :root, :root[data-theme="dark"] {
   --bg: #11171a; --surface: #1a2227; --raised: #232d33; --border: #3c4a52;
   --text: #e2e8ec; --muted: #9aabb2; --accent: #6db33a; --accent-hover: #86c653;
   --accent-fill: #4a8024; --on-accent: #ffffff;
-  --logo-light: #7a8e96; --logo-dark: #4c5a63;
+  --logo-light: #7a8e96; --logo-dark: #4c5a63; --logo-badge: #1a2a39;
   --warn: #fbbf24; --warn-bg: #2d2a1d; --radius: 8px;
   --info: #8fbcf0; --info-bg: #1a2a3b; --danger: #f4978e; --danger-bg: #3a1e20;
+  --surface-subtle: #151c20; --border-subtle: #29343a; --accent-soft: #213124; --canvas-dot: #2f3c43;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35), 0 6px 16px -10px rgb(0 0 0 / 0.6);
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     --bg: #eef1f3; --surface: #ffffff; --raised: #e4e9ec; --border: #c3cdd2;
     --text: #1c2428; --muted: #4c5a63; --accent: #3b7316; --accent-hover: #2c5a0f;
     --accent-fill: #3b7316; --on-accent: #ffffff;
-    --logo-light: #7a8e96; --logo-dark: #4c5a63;
+    --logo-light: #7a8e96; --logo-dark: #4c5a63; --logo-badge: #e3ebf2;
     --warn: #7a4b00; --warn-bg: #fff1c9; --radius: 8px;
     --info: #1d5a9e; --info-bg: #e2edfa; --danger: #a4261c; --danger-bg: #fde4e1;
+    --surface-subtle: #f7f9fa; --border-subtle: #dce3e7; --accent-soft: #e4ece3; --canvas-dot: #cfd8dd;
+    --shadow-sm: 0 1px 2px rgb(16 32 48 / 0.06), 0 6px 18px -8px rgb(16 32 48 / 0.12);
   }
 }
 :root[data-theme="light"] {
   --bg: #eef1f3; --surface: #ffffff; --raised: #e4e9ec; --border: #c3cdd2;
   --text: #1c2428; --muted: #4c5a63; --accent: #3b7316; --accent-hover: #2c5a0f;
   --accent-fill: #3b7316; --on-accent: #ffffff;
-  --logo-light: #7a8e96; --logo-dark: #4c5a63;
+  --logo-light: #7a8e96; --logo-dark: #4c5a63; --logo-badge: #e3ebf2;
   --warn: #7a4b00; --warn-bg: #fff1c9; --radius: 8px;
   --info: #1d5a9e; --info-bg: #e2edfa; --danger: #a4261c; --danger-bg: #fde4e1;
+  --surface-subtle: #f7f9fa; --border-subtle: #dce3e7; --accent-soft: #e4ece3; --canvas-dot: #cfd8dd;
+  --shadow-sm: 0 1px 2px rgb(16 32 48 / 0.06), 0 6px 18px -8px rgb(16 32 48 / 0.12);
 }

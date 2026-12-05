@@ -35,6 +35,14 @@ The app shows the Central Hub lab as a map: **areas** (home lab, VPS apps, noteb
 | Serve pages from one container (`output: standalone`) | Hold a secret, a hostname or a private network name; sign-in reads them at run time from files the platform mounts |
 | With `HUB_AUTH=oidc`, ask visitors to sign in with an OpenID Connect provider and keep a signed, HttpOnly cookie (`hub_session`, 8 hours) and, while signing in, `hub_login` (10 minutes). It stores nothing on disk | Keep a user list, a password or a token of its own |
 
+## The shell
+
+Every page sits in one shell (`src/components/Shell.tsx`, [spec 0034](../specs/0034-rolling-hill-logo-grouped-hybrid-nav-and-augmented-slate.md)): a top bar with the mark, a breadcrumb, the search box (`⌘K` or `Ctrl K`), the bell, the theme toggle and the account menu, over a side menu that folds from 232px to a 64px icon rail. The menu's workspaces are grouped as Operate, Build and Account; the catalog's areas and rooms are in the Lab Map at its bottom, shut except on an area or room page.
+
+- **Add a page to the menu:** add its link to a section of `SECTIONS` in `src/lib/nav.ts` and its icon to `LINK_ICONS` in `Shell.tsx`; the breadcrumb and the command palette follow. `tests/nav.test.ts` lists the sections in order, so update it in the same change.
+- **The browser keeps** the folded or open menu in `localStorage` under `hub_sidebar_collapsed`, and the theme under `theme`.
+- **The mark** is `src/components/hill-paths.ts`, drawn by `HillLogo.tsx`; the tab icon `src/app/icon.svg` is the same drawing in the dark theme's colours, and `tests/shell.test.ts` keeps the two and `tokens.css` in step.
+
 ## Sign-in (optional, off by default)
 
 `HUB_AUTH=oidc` makes every page and `/api/v1/*` call need a session, except `/auth/*`, `/api/v1/health` and Next's static files. Visitors without one go to the identity provider (authorization code flow with PKCE S256), and come back to `/auth/callback`; the app checks the ID token's signature (RS256), issuer, audience, expiry and nonce. If it is on and anything is missing, the app answers 503 to everything and never falls back to open. `/auth/logout` ends the session and the provider's.

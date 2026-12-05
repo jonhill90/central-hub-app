@@ -23,6 +23,16 @@ describe('command palette matching', () => {
   })
 })
 
+describe('the palette after the menu was grouped (spec 0034)', () => {
+  it('still reaches every workspace, area and room, each once', () => {
+    const hrefs = links.map((l) => l.href)
+    const want = [...nav.sections.flatMap((s) => s.links.map((l) => l.href)), ...nav.areas.flatMap((a) => [a.href, ...a.children.map((c) => c.href)])]
+    expect(hrefs.sort()).toEqual(want.sort())
+    expect(new Set(hrefs).size).toBe(hrefs.length)
+    expect(filterLinks(links, 'loops').map((l) => l.href)).toContain('/runs')
+  })
+})
+
 describe('which menu group is open', () => {
   it('opens the group of the current room or area, none on home (req 3)', () => {
     const a = nav.areas.find((x) => x.children.length > 0)!

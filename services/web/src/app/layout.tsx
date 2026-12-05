@@ -5,8 +5,8 @@ import { buildNav } from '@/lib/nav'
 import { readPendingAsks, readViewer } from '@/lib/viewer'
 import { Shell } from '@/components/Shell'
 
-// No icon file: an empty one keeps the browser from asking for /favicon.ico, which the app does not serve.
-export const metadata = { title: 'Central Hub', description: 'A map of the Central Hub lab, built from catalog files', icons: { icon: 'data:,' } }
+// The tab icon is src/app/icon.svg, the H1 mark (spec 0034); Next links it from every page.
+export const metadata = { title: 'Central Hub', description: 'A map of the Central Hub lab, built from catalog files' }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // Spec 0029: who is signed in and which runs wait on a question, read here on the server for the top bar.

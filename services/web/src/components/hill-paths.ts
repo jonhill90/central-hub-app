@@ -1,5 +1,6 @@
-export const HILL_TRACE_TRANSFORM = 'translate(0 297) scale(0.1 -0.1)';
-
-export const HILL_RIGHT = 'M1983 2022 c-77 -28 -132 -75 -439 -379 -155 -153 -565 -559 -913 -902 l-631 -624 0 -59 0 -58 1134 0 c999 0 1135 2 1140 15 3 8 16 15 29 15 91 0 262 72 412 173 89 60 695 647 695 672 0 6 -246 256 -547 556 -620 618 -600 602 -748 607 -58 2 -94 -3 -132 -16z';
-export const HILL_LEFT = 'M3524 2951 c-28 -10 -71 -31 -95 -46 -51 -31 -893 -869 -888 -883 6 -16 996 -1012 1006 -1012 4 0 64 57 133 126 69 69 161 156 205 193 348 292 713 377 1087 251 101 -35 310 -132 372 -175 124 -85 -1 50 -686 738 -730 733 -744 746 -822 783 -98 47 -224 57 -312 25z';
-export const HILL_FRONT = 'M4494 1625 c-214 -33 -406 -126 -609 -295 -44 -37 -305 -292 -580 -567 -526 -525 -575 -567 -752 -656 -64 -33 -187 -71 -252 -79 -14 -2 -26 -9 -29 -15 -3 -10 435 -13 2167 -13 l2171 0 0 80 0 80 -102 108 c-304 318 -1097 1112 -1111 1112 -9 0 -33 12 -54 26 -21 14 -92 52 -158 84 -268 130 -471 170 -691 135z';
+// The H1 "Twin Rolling Hills" mark (spec 0034), on a 64 by 64 grid. Every curve is a cubic Bezier (C) whose
+// tangents meet level or in line at the joins, so no hill has a peak; the rest are straight edges below the badge.
+export const HILL_VIEWBOX = '0 0 64 64'
+export const HILL_BADGE = { x: 2, y: 2, size: 60, r: 15 }
+export const HILL_BACK = 'M-2 44 C6 30 16 20 26 20 C36 20 44 34 66 34 V66 H-2 Z'
+export const HILL_FRONT = 'M-2 54 C14 54 26 36 42 36 C54 36 60 44 66 46 V66 H-2 Z'

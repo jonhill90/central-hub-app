@@ -35,6 +35,15 @@ describe('theme contrast (WCAG 2.2 AA, 4.5:1)', () => {
       expect(ratio(t['accent-hover'], mix(t.accent, t.surface, 0.15)), 'current item hover').toBeGreaterThanOrEqual(4.5)
       // the menu sits on --bg, the muted label must still read there
       expect(ratio(t.muted, t.bg)).toBeGreaterThanOrEqual(4.5)
+      // Spec 0034: the side menu and top bar sit on --surface-subtle; the current item is --text with an --accent icon
+      // and bar on --accent-soft (the bar and the logo's front hill are graphics: 3:1).
+      for (const fg of ['text', 'muted', 'accent']) expect(ratio(t[fg], t['surface-subtle']), `${fg} on surface-subtle`).toBeGreaterThanOrEqual(4.5)
+      expect(ratio(t.text, t['accent-soft']), 'current item').toBeGreaterThanOrEqual(4.5)
+      expect(ratio(t['accent-hover'], t['accent-soft']), 'current item link hover').toBeGreaterThanOrEqual(4.5)
+      expect(ratio(t.accent, t['accent-soft']), 'current item icon').toBeGreaterThanOrEqual(4.5)
+      expect(ratio(t.accent, t['surface-subtle']), 'current item bar').toBeGreaterThanOrEqual(3)
+      expect(ratio(t.accent, t['logo-badge']), 'front hill on the badge').toBeGreaterThanOrEqual(3)
+      expect(ratio(t.muted, t.raised), 'Lab Map count').toBeGreaterThanOrEqual(4.5)
       // Spec 0029: doing blue and blocked red, as chips on their own fill and as text or strokes on every surface.
       for (const s of ['info', 'danger', 'warn']) {
         for (const bg of [`${s}-bg`, 'surface', 'raised', 'bg']) expect(ratio(t[s], t[bg]), `${s} on ${bg}`).toBeGreaterThanOrEqual(4.5)

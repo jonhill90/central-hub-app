@@ -2,13 +2,21 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, Bot, BookOpen, Layers, ListChecks, Server, UserRound, Waypoints, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Home, Menu, Search } from 'lucide-react'
-import type { Nav } from '@/lib/nav'
+import { Activity, Bot, BookOpen, Layers, ListChecks, Map as MapIcon, Server, UserRound, Waypoints, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Home, Menu, Search, type LucideIcon } from 'lucide-react'
+import { breadcrumb, currentLink, labMapOpen, type Nav } from '@/lib/nav'
 import type { PendingAsks, Viewer } from '@/lib/viewer'
 import { areaIcon } from './icons'
 import { HillLogo } from './HillLogo'
 import { Avatar, Bell_, ThemeToggle } from './TopBarTools'
 import { filterLinks, flattenNav, groupOpen } from '@/lib/palette'
+
+/** Presentation only: each workspace's icon. A link with no entry here gets the home icon. */
+const LINK_ICONS: Record<string, LucideIcon> = {
+  runs: Activity, work: ListChecks, systems: Server, agents: Bot, facts: Waypoints, notebook: BookOpen, harness: Layers, profile: UserRound,
+}
+
+/** The side menu's open or shut state, kept in this browser (spec 0034); the key before spec 0034 is still read once. */
+const COLLAPSED_KEY = 'hub_sidebar_collapsed'
 
 function Group({ id, label, href, open, collapsed, expand, children }: { id: string; label: string; href: string; open: boolean; collapsed: boolean; expand: () => void; children: { id: string; label: string; href: string }[] }) {
   const path = usePathname()
@@ -18,7 +26,7 @@ function Group({ id, label, href, open, collapsed, expand, children }: { id: str
   return (
     <details open={isOpen} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} data-group={id}>
       <summary title={collapsed ? label : undefined} onClick={(e) => { if (collapsed) { e.preventDefault(); expand(); setOpen(true) } }}>
-        <Icon size={20} aria-hidden="true" />
+        <Icon size={18} aria-hidden="true" />
         <span className="lbl">{label}</span>
         <ChevronRight size={16} aria-hidden="true" className="chev closed" />
         <ChevronDown size={16} aria-hidden="true" className="chev opened" />
@@ -75,10 +83,16 @@ export function Shell({ nav, viewer, asks, children }: { nav: Nav; viewer?: View
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
   const [palette, setPalette] = useState(false)
+  const [mac, setMac] = useState(false)
   const menuBtn = useRef<HTMLButtonElement>(null)
   const open = groupOpen(nav, path)
+  const here = currentLink(nav, path)
+  const trail = breadcrumb(nav, path)
 
-  useEffect(() => { setJs(true) }, [])
+  useEffect(() => {
+    setJs(true)
+    setMac(/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent))
+  }, [])
   const beforePalette = useRef<HTMLElement | null>(null)
   const paletteOpen = useRef(false)
   const openPalette = useCallback(() => {
@@ -126,17 +140,37 @@ export function Shell({ nav, viewer, asks, children }: { nav: Nav; viewer?: View
   const hits = filterLinks(flattenNav(nav), sq)
   const showHits = sOpen && sq.trim().length > 0
   const [collapsed, setCollapsed] = useState(false)
-  useEffect(() => { try { setCollapsed(localStorage.getItem('sidebar-collapsed') === 'true') } catch { /* private window */ } }, [])
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(COLLAPSED_KEY) ?? localStorage.getItem('sidebar-collapsed')
+      setCollapsed(saved === 'true')
+    } catch { /* private window */ }
+  }, [])
   const setCollapse = useCallback((v: boolean) => {
     setCollapsed(v)
-    try { localStorage.setItem('sidebar-collapsed', String(v)) } catch { /* private window */ }
+    try { localStorage.setItem(COLLAPSED_KEY, String(v)) } catch { /* private window */ }
   }, [])
+
+  // Spec 0034: the Lab Map (every area and room) stays shut unless an area or room page is showing.
+  const [lab, setLab] = useState(labMapOpen(path))
+  useEffect(() => { setLab(labMapOpen(path)) }, [path])
 
   return (
     <div className={`shell${js ? ' js' : ''}${drawer ? ' drawer' : ''}${collapsed ? ' collapsed' : ''}`}>
       <header className="topbar">
-        <button ref={menuBtn} type="button" className="menu-btn" aria-label="Open menu" aria-expanded={drawer} aria-controls="side" onClick={() => setDrawer(!drawer)}><Menu size={22} aria-hidden="true" /></button>
-        <Link href="/" className="logo-link" aria-label="Central Hub home"><HillLogo /></Link>
+        <div className="bar-start">
+          <button ref={menuBtn} type="button" className="menu-btn" aria-label="Open menu" aria-expanded={drawer} aria-controls="side" onClick={() => setDrawer(!drawer)}><Menu size={22} aria-hidden="true" /></button>
+          <Link href="/" className="logo-link" aria-label="Central Hub home"><HillLogo size={30} /></Link>
+          <nav className="crumbs" aria-label="Breadcrumb">
+            <ol>
+              {trail.map((c, n) => (
+                <li key={`${n}-${c.label}`}>
+                  {c.href ? <Link href={c.href}>{c.label}</Link> : <span aria-current={n === trail.length - 1 ? 'page' : undefined}>{c.label}</span>}
+                </li>
+              ))}
+            </ol>
+          </nav>
+        </div>
         <div className="search" role="search">
           <Search size={16} aria-hidden="true" />
           <input
@@ -147,7 +181,7 @@ export function Shell({ nav, viewer, asks, children }: { nav: Nav; viewer?: View
             aria-controls="search-list"
             aria-label="Search the hub"
             aria-activedescendant={showHits && hits[hi] ? `sr-${hi}` : undefined}
-            placeholder="Search areas, rooms, agents..."
+            placeholder="Search or jump to..."
             value={sq}
             onChange={(e) => { setSq(e.target.value); setHi(0); setSOpen(true) }}
             onFocus={() => setSOpen(true)}
@@ -159,7 +193,7 @@ export function Shell({ nav, viewer, asks, children }: { nav: Nav; viewer?: View
               else if (e.key === 'Escape') { setSOpen(false); searchIn.current?.blur() }
             }}
           />
-          <kbd>Ctrl K</kbd>
+          <kbd>{mac ? '⌘K' : 'Ctrl K'}</kbd>
           <button type="button" className="search-icon" aria-label="Search" onClick={openPalette}><Search size={20} aria-hidden="true" /></button>
           {showHits && (
             <ul id="search-list" role="listbox" className="hits">
@@ -176,23 +210,42 @@ export function Shell({ nav, viewer, asks, children }: { nav: Nav; viewer?: View
       </header>
       {drawer && <div className="scrim" onClick={closeDrawer} />}
       <nav id="side" className="side" aria-label="Main">
-        <ul className="top">
-          {nav.top.map((l) => {
-            const Icon = l.id === 'agents' ? Bot : l.id === 'notebook' ? BookOpen : l.id === 'systems' ? Server : l.id === 'work' ? ListChecks : l.id === 'facts' ? Waypoints : l.id === 'runs' ? Activity : l.id === 'harness' ? Layers : l.id === 'profile' ? UserRound : Home
-            return (
-              <li key={l.id}>
-                <Link href={l.href} title={collapsed ? l.label : undefined} aria-current={path === l.href || (l.href !== '/' && path.startsWith(l.href + '/')) ? 'page' : undefined}>
-                  <Icon size={20} aria-hidden="true" /><span className="lbl">{l.label}</span>
-                </Link>
-              </li>
-            )
-          })}
-        </ul>
-        {nav.areas.map((g) => (
-          <Group key={g.id} id={g.id} label={g.label} href={g.href} open={open === g.id} collapsed={collapsed} expand={() => setCollapse(false)}>{g.children}</Group>
-        ))}
-        <button type="button" className="collapse" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapse(!collapsed)}>
+        <div className="side-scroll">
+          {nav.sections.map((s) => (
+            <div key={s.id} className="nav-sec" data-section={s.id}>
+              <p className="nav-head" id={`nav-${s.id}`}>{s.label}</p>
+              <ul aria-labelledby={`nav-${s.id}`}>
+                {s.links.map((l) => {
+                  const Icon = LINK_ICONS[l.id] ?? Home
+                  return (
+                    <li key={l.id}>
+                      <Link href={l.href} title={collapsed ? l.label : undefined} aria-current={here?.id === l.id ? 'page' : undefined}>
+                        <Icon size={18} aria-hidden="true" /><span className="lbl">{l.label}</span>
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ))}
+          <details className="lab-map" open={lab} onToggle={(e) => setLab((e.target as HTMLDetailsElement).open)}>
+            <summary title={collapsed ? 'Lab Map' : undefined} onClick={(e) => { if (collapsed) { e.preventDefault(); setCollapse(false); setLab(true) } }}>
+              <MapIcon size={18} aria-hidden="true" />
+              <span className="lbl">Lab Map</span>
+              <span className="lab-count">{nav.areas.length}</span>
+              <ChevronRight size={16} aria-hidden="true" className="chev closed" />
+              <ChevronDown size={16} aria-hidden="true" className="chev opened" />
+            </summary>
+            <div className="lab-body">
+              {nav.areas.map((g) => (
+                <Group key={g.id} id={g.id} label={g.label} href={g.href} open={open === g.id} collapsed={collapsed} expand={() => setCollapse(false)}>{g.children}</Group>
+              ))}
+            </div>
+          </details>
+        </div>
+        <button type="button" className="collapse" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : undefined} onClick={() => setCollapse(!collapsed)}>
           {collapsed ? <ChevronsRight size={18} aria-hidden="true" /> : <ChevronsLeft size={18} aria-hidden="true" />}
+          <span className="lbl">Collapse</span>
         </button>
       </nav>
       <main>{children}</main>

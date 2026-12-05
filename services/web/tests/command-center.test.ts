@@ -179,7 +179,7 @@ describe('the workbench pulse (spec 0037)', () => {
     const cut: RunList = { ...old, truncated: true }
     expect(askMetric(cut)).toEqual({ known: true, value: 1, detail: 'paused on a question; more than 50 wait' })
     expect(pulseLine(newest, ON, cut)).toContain('1+ waiting on you')
-    expect(center(ON, newest, cut)).toContain('50 shown of more, the most recently paused;')
+    expect(center(ON, newest, cut)).toContain('50 shown of more, the most recently paused; <a href="/runs?status=PAUSED_ASK&amp;limit=200">see up to 200 on Loops</a>')
     expect(askMetric(null).known).toBe(false)
     expect(askMetric({ available: false, reason: 'sign_in_off', detail: 'closed' })).toEqual({ known: false, value: null, detail: 'closed' })
     expect(readFileSync('src/app/page.tsx', 'utf8')).toContain("api.runs.list({ status: 'PAUSED_ASK', limit: 50 })")

@@ -87,7 +87,7 @@ export function CommandCenter({ areas, rooms, sheets, list, asked = list, stats,
                   </li>
                 ))}
               </ul>
-              {liveAsks.truncated && <p className="muted small">{liveAsks.limit} shown of more, the most recently paused; <Link href="/runs?status=PAUSED_ASK&amp;limit=200">see them all</Link>.</p>}
+              {liveAsks.truncated && <p className="muted small">{liveAsks.limit} shown of more, the most recently paused; <Link href="/runs?status=PAUSED_ASK&amp;limit=200">see up to 200 on Loops</Link>.</p>}
               </>
             )}
         </section>

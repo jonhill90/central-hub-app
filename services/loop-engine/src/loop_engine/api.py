@@ -541,17 +541,24 @@ def make_handler(
 
 
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
-_LOG_NAMES = frozenset({"agents", "providers", "models", "usage", "chat", "test", "steer", "answer", "resume", "reclaim"})
+_LOG_COLLECTIONS = frozenset(c for c, _, _ in WORKBENCH_ROUTES)
+_LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
 
 def _logged_route(target: str) -> str:
-    """The route a request went to, as the log shows it: the server's own path names kept, every other segment (an id,
-    or anything a client typed) as '*', and the query left out. A path the server has no route under is '/*'."""
+    """The route a request went to, as the log shows it: each of the server's own path names only in its own place (a
+    workbench collection second, a probe's `test` fourth, a run's action third), every other segment (an id, or
+    anything a client typed, even when it reads like a name) as '*', and no query. A path with no route is '/*'."""
     parts = target.split("?", 1)[0].split("#", 1)[0].split("/")
     if len(parts) < 2 or parts[0] or parts[1] not in _LOG_ROOTS:
         return "/*"
-    return "/" + "/".join(p if i == 0 or p in _LOG_NAMES else "*" for i, p in enumerate(parts[1:]))
+    root, shown = parts[1], [parts[1]]
+    for i, p in enumerate(parts[2:]):
+        keep = (root == "workbench" and ((i == 0 and p in _LOG_COLLECTIONS) or (i == 2 and p == "test"))) or (
+            root == "runs" and i == 1 and p in _LOG_RUN_ACTIONS)
+        shown.append(p if keep else "*")
+    return "/" + "/".join(shown)
 
 
 def _logged_line(requestline: str) -> str:

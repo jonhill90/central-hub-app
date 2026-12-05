@@ -357,6 +357,17 @@ def test_serve_logs_no_query_string(tmp_path, capsys):
         assert leaked not in logged
 
 
+@pytest.mark.parametrize("target, shown", [
+    ("/workbench/chat", "/workbench/chat"), ("/workbench/providers/chat", "/workbench/providers/*"),
+    ("/workbench/providers/anthropic/test", "/workbench/providers/*/test"), ("/workbench/agents/test/test", "/workbench/agents/*/test"),
+    ("/workbench/chat/agents", "/workbench/chat/*"), ("/workbench/secrets", "/workbench/*"), ("/runs/agents", "/runs/*"),
+    ("/runs/r-1/steer", "/runs/*/steer"), ("/runs/steer/x", "/runs/*/*"), ("/graphs/x.json", "/graphs/*"),
+    ("/healthz", "/healthz"), ("/Users/someone/secret", "/*"), ("relative", "/*"), ("/runs?x=1", "/runs"),
+])
+def test_the_log_keeps_each_route_name_only_in_its_own_place(target, shown):
+    assert api._logged_route(target) == shown
+
+
 def test_a_provider_error_is_502_and_its_text_never_holds_the_key(wb):
     store, gate, _ = wb
     seed(store, "openai")

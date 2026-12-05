@@ -55,7 +55,8 @@ export function labMapOpen(pathname: string): boolean {
 const segment = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
 
 /** The top bar's trail: `Central Hub / Loops`, `Central Hub / Loops / <run>`, `Central Hub / Lab Map / <area> / <room>`.
- *  Every label comes from the nav or the path; the last crumb is the current page and has no link. */
+ *  Every label comes from the nav or the path. The last crumb is the current page and has no link, and neither has
+ *  `Lab Map`, which has no page of its own. */
 export function breadcrumb(nav: Nav, pathname: string): Crumb[] {
   const trail: Crumb[] = [{ label: 'Central Hub', href: '/' }]
   if (labMapOpen(pathname)) {

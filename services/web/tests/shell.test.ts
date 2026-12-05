@@ -127,6 +127,9 @@ describe('the augmented slate polish (spec 0034)', () => {
   it('the current item has a 3px emerald bar on a soft tint, and section heads are small tracked capitals', () => {
     expect(app).toMatch(/\.side a\[aria-current="page"\] \{ background: var\(--accent-soft\);/)
     expect(app).toMatch(/\.side a\[aria-current="page"\]::before \{[^}]*width: 3px;[^}]*background: var\(--accent\);/)
+    // An area or room in the open Lab Map gets the same bar, moved out to the menu's edge, never hidden.
+    expect(app).toMatch(/\.lab-body a\[aria-current="page"\]::before \{ left: -16px; \}/)
+    expect(app).not.toMatch(/a\[aria-current="page"\]::before \{[^}]*display: none/)
     expect(app).toMatch(/\.nav-head, \.lab-map > summary \.lbl \{[^}]*letter-spacing: \.1em; text-transform: uppercase;/)
   })
   it('the loop graph and the fact graph sit on a dotted canvas', () => {

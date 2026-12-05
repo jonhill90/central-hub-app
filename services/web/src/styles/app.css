@@ -66,7 +66,7 @@ h2 { font-size: 19px; letter-spacing: -.01em; margin: 28px 0 10px; }
 .lab-map > summary { margin-top: 2px; }
 .lab-count { min-width: 20px; padding: 0 7px; border-radius: 999px; background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
 .lab-body { display: grid; gap: 2px; padding: 4px 0 4px 6px; }
-.lab-body a[aria-current="page"]::before { display: none; }
+.lab-body a[aria-current="page"]::before { left: -16px; }
 .collapse { flex: none; margin: 8px 10px 12px; align-items: center; justify-content: center; gap: 8px; padding: 7px; font-size: 13px; color: var(--muted); background: var(--surface); border: 1px solid var(--border-subtle); display: none; }
 .collapse:hover { background: var(--raised); color: var(--text); border-color: var(--border); }
 .shell.js .collapse { display: flex; }

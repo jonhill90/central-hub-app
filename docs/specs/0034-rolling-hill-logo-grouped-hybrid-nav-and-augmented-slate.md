@@ -42,7 +42,7 @@ No new dependency, and only the web app changes (AGENTS.md rule 9).
 - `Nav.sections`: Operate (Home `/`, Loops `/runs`, Work `/work`, Systems `/systems`), Build (Agents `/agents`, Facts `/facts`, Notebook `/notebook`, Harness `/harness`) and Account (Profile `/profile`). `Nav.top` is the same links in that order, flat, so the command palette and the earlier tests read it as before. The links "Hub" and "Runs" are now "Home" and "Loops"; the pages and their titles are unchanged.
 - `currentLink(nav, pathname)`: the link a page is or is under (`/runs/<id>` is under Loops); Home only on `/`.
 - `labMapOpen(pathname)`: true only under `/areas/` or `/rooms/`.
-- `breadcrumb(nav, pathname)`: `Central Hub`, then the page's link and, below it, the last path segment, decoded (`Central Hub / Loops / <run>`); on an area or room `Central Hub / Lab Map / <area> / <room>`; on any other path `Central Hub` alone. Every crumb but the last is a link.
+- `breadcrumb(nav, pathname)`: `Central Hub`, then the page's link and, below it, the last path segment, decoded (`Central Hub / Loops / <run>`); on an area or room `Central Hub / Lab Map / <area> / <room>`; on any other path `Central Hub` alone. Every crumb but the last is a link, except `Lab Map`, which has no page of its own and is plain text.
 
 `Nav.areas` is unchanged; `flattenNav` and `groupOpen` are unchanged, so the palette still reaches every page, area and room.
 
@@ -67,7 +67,7 @@ No new dependency, and only the web app changes (AGENTS.md rule 9).
 | `--canvas-dot` | `#2f3c43` | `#cfd8dd` | the dots of the graph canvas |
 | `--shadow-sm` | two dark shadows | two light shadows | the small elevation of cards, tiles, the search box and the graph canvas |
 
-`src/styles/app.css` uses them: the current menu item is `--text` on `--accent-soft`, its icon `--accent`, with a 3px `--accent` bar at the menu's left edge; section headings are 11px capitals spaced `.1em`; cards and tiles have `--border-subtle` borders, the small shadow and a `--border` hover; `.graph-scroll`, the frame of the loop graph on `/runs` and `/runs/<id>` and of the fact graph on `/facts`, is a dotted canvas (a `radial-gradient` dot every 18px); stat numbers, chips, pills, badges, table cells and graph labels use `font-variant-numeric: tabular-nums`; headings are a little tighter. On a phone the start form's graph picker stays inside its card.
+`src/styles/app.css` uses them: the current menu item, a workspace or an area or room in the open Lab Map, is `--text` on `--accent-soft`, its icon `--accent`, with a 3px `--accent` bar at the menu's left edge; section headings are 11px capitals spaced `.1em`; cards and tiles have `--border-subtle` borders, the small shadow and a `--border` hover; `.graph-scroll`, the frame of the loop graph on `/runs` and `/runs/<id>` and of the fact graph on `/facts`, is a dotted canvas (a `radial-gradient` dot every 18px); stat numbers, chips, pills, badges, table cells and graph labels use `font-variant-numeric: tabular-nums`; headings are a little tighter. On a phone the start form's graph picker stays inside its card.
 
 The slate standard ([STD-0002](../standards/0002-slate-theme.md)) lists the new tokens, and its rules 3 and 5 now name the mark's front hill and the current item's bar and icon as places green is used.
 
@@ -87,7 +87,7 @@ None added, so [the component register](../standards/0001-components.md) is unch
 
 ### Automated
 
-Each test is in `services/web/tests/`.
+Each test is in `services/web/tests/` unless named otherwise.
 
 1. The mark is drawn with cubic Bezier curves only, smooth where they meet, with every corner outside the badge, and is coloured only by classes from the tokens; the tab icon is the same drawing in the dark tokens' values, and the layout no longer sets an empty icon. `shell.test.ts` "the H1 Twin Rolling Hills mark (spec 0034)": `draws each hill with cubic Bezier curves only, smooth at every join, and every corner outside the badge`, `the logo is the badge, the back hill, the front hill and the edge, coloured only by classes`, `the tab icon is the same drawing in the dark theme's token values`.
 2. The menu's sections, in `nav.test.ts` "grouped workbench menu (spec 0034)": `groups the workspaces as Operate, Build and Account, in order, each page once`, `keeps every area and room out of the sections, in the Lab Map only`, `opens the Lab Map only on an area or room page`, `marks the workspace a page is under, home only on /`, `builds the breadcrumb from the nav and the path, the last crumb unlinked`. The earlier `nav builder` tests still pass.
@@ -96,7 +96,7 @@ Each test is in `services/web/tests/`.
 5. The polish, in `shell.test.ts` "the augmented slate polish (spec 0034)": `the current item has a 3px emerald bar on a soft tint, and section heads are small tracked capitals`, `the loop graph and the fact graph sit on a dotted canvas`, `numbers use tabular figures, and cards and tiles have hairline borders and the small shadow`.
 6. The theme's rules: `slate.test.ts` `token values equal the standard table (req 5)` now includes the five new colour tokens, `--accent is used only on links, the current menu item, icon boxes, the focused search box and the mark's front hill (req 3)`, `spec 0034: --shadow-sm is defined in both themes and names no hex colour`, and `no hex colour outside tokens.css (req 4)`. `topbar.test.ts` `the chosen light theme has the same values as the system light theme (req 1)` covers the new tokens.
 7. Contrast, in `contrast.test.ts` "theme contrast (WCAG 2.2 AA, 4.5:1)", both themes: text, muted and accent on `--surface-subtle`; the current item's text, link hover and icon on `--accent-soft`; and the muted Lab Map count on `--raised` reach 4.5:1; the current item's bar on `--surface-subtle` and the front hill on the badge reach 3:1 (graphics).
-8. `npm run lint`, `npm test`, `npm run build` and `npm run contract` pass in `services/web/`; CI's `app` job's step "Menu is plain links without scripts" still finds at least 15 links in `<nav id="side">` without scripts. Every doc passes `python3 scripts/check_docs.py` and `scripts/check-links.py`.
+8. The built app, in `.github/workflows/ci.yml`: the `app` job's steps `npm run lint`, `npm test`, `npm run build` and "Contract tests against the running app" pass, and its step "Menu is plain links without scripts" still finds at least 15 links in `<nav id="side">`, the Lab Map's areas and rooms among them, without scripts. The `docs` job's steps "Docs follow doc-standards (front matter, sections, decisions index; docs/README.md)" and "Relative links in markdown resolve" pass.
 
 ### Manual (what the owner checks)
 

@@ -320,9 +320,11 @@ def test_a_provider_error_names_no_url_or_address(wb):
     store, gate, _ = wb
     seed(store, "openai")
     address = ".".join(map(str, (10, 1, 2, 3)))  # built from its octets: CI's privacy check refuses one written out
-    said = {"error": {"message": f"no route to https://gw.internal.example/v1 via {address}:8443 or [fe80::1] ok"}}
+    said = {"error": {"message": f"no route to https://gw.internal.example/v1 via {address}:8443 or [fe80::1] ok;"
+                                 " cannot read /run/secrets/provider-key, ~/.config/key or C:\\keys\\k.txt and/or HTTP/1.1"}}
     err = refusal(store, gate, Recorder(status=404, body=said))
-    assert err.detail == "the provider answered HTTP 404: no route to [url] via [address] or [address] ok"
+    assert err.detail == ("the provider answered HTTP 404: no route to [url] via [address] or [address] ok; cannot read "
+                          "[path] [path] or [path] and/or HTTP/1.1")
 
 
 def test_serve_logs_no_query_string(tmp_path, capsys):
@@ -331,13 +333,21 @@ def test_serve_logs_no_query_string(tmp_path, capsys):
                              workbench_factory=lambda: SqliteWorkbenchStore(path, clock=clock),
                              chat=WorkbenchChat(lambda: SqliteUsageLedger(path), Recorder(), clock=clock))
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
     try:
-        status = Client(server.server_address[1], TOKEN)("POST", f"/workbench/chat?key={KEY}", HELLO)[0]
+        status = Client(port, TOKEN)("POST", f"/workbench/chat?key={KEY}", HELLO)[0]
+        Client(port, TOKEN)("GET", f'/workbench/chat?note="{KEY}')
+        import socket
+
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:  # a malformed line, spaces in its query
+            raw.sendall(f"GET /workbench/chat?a {KEY} b HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+            raw.recv(4096)
     finally:
         server.shutdown()
         server.server_close()
     logged = capsys.readouterr().err
-    assert status == 400 and '"POST /workbench/chat HTTP/1.1" 400' in logged and KEY not in logged
+    assert status == 400 and '"POST /workbench/chat HTTP/1.1" 400' in logged and '"GET /workbench/chat HTTP/1.1" 405' in logged
+    assert KEY not in logged
 
 
 def test_a_provider_error_is_502_and_its_text_never_holds_the_key(wb):

@@ -97,13 +97,14 @@ export function chatOut(r: unknown): Json | null {
 const POLICY_KEYS = ['requests_last_60s', 'rpm_limit', 'daily_tokens', 'daily_tokens_limit', 'daily_cost_usd', 'daily_cost_usd_limit'] as const
 
 const URL_TEXT = /[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+/g
+const FILE_PATH = /(?<![\w.:/])(?:~|\.{1,2})?\/[^\s"'<>]+|\b[A-Za-z]:\\[^\s"'<>]+/g
 const ADDRESS = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b|\[?\b(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\b\]?/g
 
-/** A refusal's detail as the page may show it: one line, short, no URL or address, and any word that looks like a key
- *  masked again (loop-engine masks them too). */
+/** A refusal's detail as the page may show it: one line, short, no URL, address or file path, and any word that looks
+ *  like a key masked again (loop-engine masks them too). */
 function cleanDetail(v: unknown): string | null {
   if (typeof v !== 'string' || !v.trim()) return null
-  const plain = v.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(URL_TEXT, '[url]').replace(ADDRESS, '[address]')
+  const plain = v.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(URL_TEXT, '[url]').replace(ADDRESS, '[address]').replace(FILE_PATH, '[path]')
   const line = plain.split(/\s+/).map((w) => (looksLikeAKey(w) ? '[redacted]' : w)).join(' ').trim()
   return line.length > DETAIL_MAX ? line.slice(0, DETAIL_MAX - 1) + '…' : line
 }

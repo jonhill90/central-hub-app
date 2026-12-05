@@ -217,11 +217,14 @@ def make_handler(
         # --- plumbing ----------------------------------------------------------------------------------------------
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the base class's name
-            # The request line and status only (never a header, so never the token), and the path without its query
-            # (spec 0038): a query is the client's text and could carry anything.
+            # The request line and status only (never a header, so never the token), the line rebuilt from its method,
+            # path and version (spec 0038): a query, or anything after it, is the client's text and could carry anything.
             if not quiet:
-                line = re.sub(r"\?[^ \"]*", "", format % args)
-                sys.stderr.write("loop-engine serve: %s %s\n" % (self.address_string(), line))
+                text = format % args
+                raw = getattr(self, "requestline", "")
+                if raw:
+                    text = text.replace(raw, _logged_line(raw))
+                sys.stderr.write("loop-engine serve: %s %s\n" % (self.address_string(), re.sub(r"\?\S*", "", text)))
 
         def _send(self, status: int, body: dict, extra: dict | None = None) -> None:
             data = (json.dumps(body, sort_keys=True, default=str) + "\n").encode("utf-8")
@@ -534,6 +537,15 @@ def make_handler(
             return 200, answer, None
 
     return Handler
+
+
+def _logged_line(requestline: str) -> str:
+    """A request line as the log shows it: the method, the path without its query and an HTTP version, nothing else."""
+    words = requestline.split(" ")
+    if len(words) < 2:
+        return requestline.split("?", 1)[0]
+    version = words[-1] if len(words) >= 3 and re.fullmatch(r"HTTP/\d(\.\d)?", words[-1]) else ""
+    return " ".join(w for w in (words[0].split("?", 1)[0], words[1].split("?", 1)[0], version) if w)
 
 
 def _same_id(body: dict | None, field: str, key: str) -> dict:

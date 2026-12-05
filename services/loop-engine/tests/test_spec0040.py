@@ -163,6 +163,11 @@ def test_the_runner_refuses_a_dry_resume_of_a_live_run_too():
         store.answer_ask("d", "YES")
         with pytest.raises(ResumeError, match="started dry; it resumes only as it started"):
             run_graph(data, store, executors, artifacts, run_id="d", resume=True, dry_run=False)
+        # Even a finished run is not answered in the other mode.
+        receipt = run_graph(data, store, executors, artifacts, run_id="d", resume=True)
+        assert receipt["status"] == "DELIVERED"
+        with pytest.raises(ResumeError, match="resumes only as it started"):
+            run_graph(data, store, executors, artifacts, run_id="d", resume=True, dry_run=False)
 
 
 def test_dry_run_is_kept_on_postgres_and_a_step_settles_once(pg_db):

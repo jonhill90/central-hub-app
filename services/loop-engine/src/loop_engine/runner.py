@@ -150,11 +150,11 @@ def _start(
             raise ResumeError(f"no run {run_id!r} to resume")
         if run.graph_sha256 != digest:
             raise ResumeError(f"run {run_id!r} started from another graph (its sha256 differs); resume refused")
-        if run.status in FINAL_STATUSES:
-            return dict(run.receipt or {})
         if dry_run is not None and dry_run != run.dry_run:
             started = "dry" if run.dry_run else "live"
             raise ResumeError(f"run {run_id!r} was started {started}; it resumes only as it started")
+        if run.status in FINAL_STATUSES:
+            return dict(run.receipt or {})
         if not (adopt and run.status == "RUNNING"):
             store.record_event(run_id, "resumed", {"from_status": run.status})
             store.set_run_status(run_id, "RUNNING")

@@ -65,13 +65,15 @@ describe('the restated rules agree with the server\'s (spec 0036)', () => {
     expect([...PROVIDER_KIND_CHOICES]).toEqual([...PROVIDER_KINDS])
     expect([AGENT_ID_RE.source, HANDLE_RE.source, MODEL_ID_RE.source]).toEqual([SLUG.source, HANDLE.source, MODEL_ID.source])
   })
-  it('grants hub-mcp\'s fourteen tools by name, and every skill and tool is a short unique slug', () => {
+  it('grants hub-mcp\'s tools by name, and every skill and tool is a short unique slug', () => {
     expect(TOOLS.filter((t) => t.group === 'hub-mcp').map((t) => t.id)).toEqual([
       'hub_orient', 'notebook_search', 'notebook_read', 'c1_read', 'github_read', 'graph_query', 'graph_stats',
       'loop_runs', 'loop_run_detail', 'loop_graphs', 'loop_start', 'loop_steer', 'loop_approve', 'loop_resume',
+      'work_list', 'work_get', 'work_create', 'work_claim', 'work_update', 'work_handoff', 'work_release', 'work_comment',
     ])
     expect(TOOLS.filter((t) => t.group === 'worker').map((t) => t.id)).toEqual(['git_worktree', 'test_runner', 'safe_fetch', 'rag_search'])
-    expect(TOOLS.filter((t) => t.writes).map((t) => t.id)).toEqual(['loop_start', 'loop_steer', 'loop_approve', 'loop_resume', 'git_worktree'])
+    expect(TOOLS.filter((t) => t.writes).map((t) => t.id)).toEqual(['loop_start', 'loop_steer', 'loop_approve', 'loop_resume',
+      'work_create', 'work_claim', 'work_update', 'work_handoff', 'work_release', 'work_comment', 'git_worktree'])
     const ids = [...SKILLS.map((s) => s.slug), ...TOOLS.map((t) => t.id)]
     expect(new Set(ids).size).toBe(ids.length)
     for (const id of ids) expect(id).toMatch(/^[a-z][a-z0-9_-]{1,40}$/)
@@ -171,7 +173,7 @@ describe('the A1 Agents Studio (spec 0036)', () => {
     expect(skills).toMatch(/class="wb-sk on" aria-pressed="true"><span class="wb-ck" aria-hidden="true"><\/span><span class="wb-sk-t"><b>git-worktree<\/b>/)
     expect(skills).toMatch(/<span class="wb-cnt"><b>2<\/b> selected<\/span>/)
     const tools = studio(view(), { initialTab: 'tools' })
-    expect(tools).toMatch(/hub-mcp <small>1 \/ 14 granted/)
+    expect(tools).toMatch(/hub-mcp <small>1 \/ 22 granted/)
     expect(tools).toContain('role="switch" aria-checked="true" aria-label="Grant hub_orient"')
     expect(tools).toContain('role="switch" aria-checked="false" aria-label="Grant loop_start"')
     const policy = studio(view(), { initialTab: 'policy' })
@@ -233,7 +235,7 @@ describe('C1 Connect & Guardrails (spec 0036)', () => {
     expect(html).toContain('<td class="num">200K</td>')
     expect(html).toMatch(/<span class="wb-cnt"><b>1<\/b> \/ 2 on<\/span>/)
     const mcp = connect(view(), 'connectors')
-    expect(mcp).toContain('14 tools')
+    expect(mcp).toContain('22 tools')
     for (const c of CONNECTORS) expect(mcp).toContain(`<b>${c.name}</b>`)
     expect(mcp.match(/Planned seam/g)?.length).toBe(CONNECTORS.length)
     expect(mcp).not.toMatch(/uptime|p50|99\.9/)

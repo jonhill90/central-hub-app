@@ -70,9 +70,9 @@ PG_SQL = {k: v.format(p="loop.", t="%s::text", i="%s::integer", c=' COLLATE "C"'
 # gets an answer here, and is told loop_schema_unreadable when it then reads a table.
 PG_TABLES_SQL = (
     "SELECT c.relname::text FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace"
-    " WHERE n.nspname = 'loop' AND c.relkind IN ('r', 'p', 'v') AND c.relname IN (%s::text, %s::text, %s::text)"
+    " WHERE n.nspname = 'loop' AND c.relkind IN ('r', 'p', 'v') AND c.relname = ANY(%s::text[])"
 )
-SQLITE_TABLES_SQL = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name IN (?, ?, ?)"
+SQLITE_TABLES_SQL = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name IN (SELECT value FROM json_each(?))"
 
 
 class _Absent(Exception):
@@ -120,7 +120,7 @@ def _store() -> str:
     raise _Absent(NOT_CONFIGURED)
 
 
-def _read_sqlite(fn):
+def _read_sqlite(fn, tables: tuple[str, ...] = TABLES, statements: dict = SQLITE_SQL):
     path = os.environ[LOOP_DB_ENV].strip()
     if not os.path.isfile(path):
         raise _Absent(UNREACHABLE)
@@ -132,24 +132,24 @@ def _read_sqlite(fn):
     try:
         con.execute("PRAGMA query_only = ON")
         con.execute("PRAGMA trusted_schema = OFF")
-        found = {r[0] for r in con.execute(SQLITE_TABLES_SQL, TABLES)}
-        if found != set(TABLES):
+        found = {r[0] for r in con.execute(SQLITE_TABLES_SQL, (json.dumps(list(tables)),))}
+        if found != set(tables):
             raise _Absent(SCHEMA_UNAVAILABLE)
-        return fn(con, SQLITE_SQL)
+        return fn(con, statements)
     except sqlite3.Error:
         raise _Absent(STORE_ERROR) from None
     finally:
         con.close()
 
 
-def _read_pg(fn):
+def _read_pg(fn, tables: tuple[str, ...] = TABLES, statements: dict = PG_SQL):
     from hub_mcp import graph_pg  # psycopg is imported only when a DSN is set
 
     def run(con, _statements):
-        found = {r[0] for r in con.execute(PG_TABLES_SQL, TABLES)}
-        if found != set(TABLES):
+        found = {r[0] for r in con.execute(PG_TABLES_SQL, (list(tables),))}
+        if found != set(tables):
             raise _Absent(SCHEMA_UNAVAILABLE)
-        return fn(con, PG_SQL)
+        return fn(con, statements)
 
     try:
         return graph_pg.read(os.environ[graph.GRAPH_DSN_ENV].strip(), run, check=None)
@@ -163,11 +163,15 @@ def _read_pg(fn):
         raise _Absent(MISCONFIGURED) from None
 
 
-def _read(fn) -> dict:
-    """fn(con, statements) on the configured store, or the absent answer; never raises for the store's state."""
+def _read(fn, tables: tuple[str, ...] = TABLES, statements: tuple[dict, dict] = (SQLITE_SQL, PG_SQL)) -> dict:
+    """fn(con, statements) on the configured store once `tables` are there, with that store's form of `statements`
+    (SQLite's, PostgreSQL's), or the absent answer; never raises for the store's state."""
     try:
         store = _store()
-        out = (_read_sqlite if store == "sqlite" else _read_pg)(fn)
+        if store == "sqlite":
+            out = _read_sqlite(fn, tables, statements[0])
+        else:
+            out = _read_pg(fn, tables, statements[1])
     except _Absent as exc:
         return _absent(exc.reason)
     return {"available": True, "store": store, **out}

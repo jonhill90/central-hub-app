@@ -8,12 +8,13 @@
 -- missing (IF NOT EXISTS) or replaces a function, trigger or CHECK constraint with the same text (OR REPLACE, or
 -- DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and a transaction-level advisory lock makes two
 -- migrations at once take turns.
--- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role.
+-- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
+-- grants only the task board's table rights (spec 0039) to facts-db's facts_reader and facts_loader, where they exist.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
 -- to FAILED, which a reclaim_freed event records (spec 0031). The usage ledger (spec 0032) is append-only too, as
--- is the retrieval log (spec 0033). No table needs an extension: embeddings are JSON text, so stock PostgreSQL 16
+-- is the retrieval log (spec 0033), and the task board's events (spec 0039). No table needs an extension: embeddings are JSON text, so stock PostgreSQL 16
 -- applies this file. The workbench tables (spec 0035) are configuration, changed in place, so no trigger guards them;
 -- a provider holds only a reference to its key (secret_ref) and a masked hint, never the key.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
@@ -231,6 +232,53 @@ ALTER TABLE loop.workbench_models
   ADD COLUMN IF NOT EXISTS output_cost_per_mtok NUMERIC(10,6) CHECK (output_cost_per_mtok IS NULL OR output_cost_per_mtok >= 0);
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON loop.workbench_models (provider_id);
 
+-- Spec 0039: the shared task board. The same columns as SqliteWorkStore in src/loop_engine/work_store.py. A task changes
+-- in place, its version growing by one with each change (optimistic concurrency); it is closed as done or cancelled,
+-- never deleted while it has events. Who assigned, claimed or handed it off is loose text, not a foreign key, so an
+-- agent of the catalog or an outside harness (an MCP client) can hold a task as a workbench agent can. Its events are
+-- append-only, guarded below like loop.events.
+CREATE TABLE IF NOT EXISTS loop.work_tasks (
+  id                TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9._-]{0,79}$'),
+  title             TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+  description       TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 16000),
+  status            TEXT NOT NULL DEFAULT 'ready'
+                    CHECK (status IN ('backlog', 'ready', 'in_progress', 'review', 'blocked', 'done', 'cancelled')),
+  priority          TEXT NOT NULL DEFAULT 'p1' CHECK (priority IN ('p0', 'p1', 'p2', 'p3')),
+  assignee_agent_id TEXT CHECK (assignee_agent_id IS NULL OR assignee_agent_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  created_by        TEXT NOT NULL DEFAULT 'owner' CHECK (created_by ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  claimed_by        TEXT CHECK (claimed_by IS NULL OR claimed_by ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  claimed_at        TIMESTAMPTZ,
+  parent_task_id    TEXT CHECK (parent_task_id IS NULL OR parent_task_id ~ '^[a-z0-9][a-z0-9._-]{0,79}$'),
+  run_id            TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  repo              TEXT NOT NULL DEFAULT '' CHECK (length(repo) <= 100),
+  spec_ref          TEXT NOT NULL DEFAULT '' CHECK (length(spec_ref) <= 64),
+  labels            JSONB NOT NULL DEFAULT '[]'::jsonb
+                    CHECK (jsonb_typeof(labels) = 'array' AND jsonb_array_length(labels) <= 20),
+  acceptance        JSONB NOT NULL DEFAULT '[]'::jsonb
+                    CHECK (jsonb_typeof(acceptance) = 'array' AND jsonb_array_length(acceptance) <= 30),
+  version           INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((claimed_by IS NULL) = (claimed_at IS NULL))
+);
+CREATE INDEX IF NOT EXISTS work_tasks_board ON loop.work_tasks (status, priority, updated_at DESC);
+CREATE INDEX IF NOT EXISTS work_tasks_assignee ON loop.work_tasks (assignee_agent_id);
+CREATE INDEX IF NOT EXISTS work_tasks_run ON loop.work_tasks (run_id);
+
+CREATE TABLE IF NOT EXISTS loop.work_events (
+  seq        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  task_id    TEXT NOT NULL REFERENCES loop.work_tasks (id) ON DELETE RESTRICT,
+  kind       TEXT NOT NULL CHECK (kind IN ('created', 'updated', 'claimed', 'released', 'handoff', 'status_changed',
+                                           'comment', 'run_linked')),
+  actor      TEXT NOT NULL CHECK (actor ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  from_agent TEXT CHECK (from_agent IS NULL OR from_agent ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  to_agent   TEXT CHECK (to_agent IS NULL OR to_agent ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  body       TEXT NOT NULL DEFAULT '' CHECK (length(body) <= 8000),
+  meta       JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(meta) = 'object'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS work_events_task ON loop.work_events (task_id, seq);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -261,6 +309,10 @@ CREATE OR REPLACE TRIGGER rag_retrievals_append_only BEFORE UPDATE OR DELETE ON 
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER rag_retrievals_no_truncate BEFORE TRUNCATE ON loop.rag_retrievals
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER work_events_append_only BEFORE UPDATE OR DELETE ON loop.work_events
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER work_events_no_truncate BEFORE TRUNCATE ON loop.work_events
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -290,5 +342,21 @@ END
 $$;
 CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
   FOR EACH ROW EXECUTE FUNCTION loop.run_identity_fixed();
+
+-- Spec 0039: the task board's least privilege, for the platform's two facts-db roles where they exist (this file still
+-- creates no role, and USAGE on schema loop stays the platform's to grant): facts_reader reads the board, facts_loader
+-- reads and writes tasks (no DELETE: a task is closed, never removed) and only appends events. GRANT again is a no-op.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
+    GRANT SELECT ON loop.work_tasks, loop.work_events TO facts_reader;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
+    GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
+    GRANT SELECT, INSERT ON loop.work_events TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
+  END IF;
+END
+$$;
 
 COMMIT;

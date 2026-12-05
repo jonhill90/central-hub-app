@@ -114,8 +114,8 @@ export const SKILLS: SkillEntry[] = [
 export type ToolGroup = 'hub-mcp' | 'worker'
 export interface ToolEntry { id: string; group: ToolGroup; summary: string; writes: boolean }
 
-/** hub-mcp's fourteen tools (spec 0017 and on) and the worker's own tools. The four loop control tools change state
- *  and are behind hub-mcp's own setting. */
+/** hub-mcp's twenty-two tools (spec 0017 and on) and the worker's own tools. The four loop control tools and the six
+ *  task board changes (spec 0039) change state and are behind hub-mcp's own setting. */
 export const TOOLS: ToolEntry[] = [
   { id: 'hub_orient', group: 'hub-mcp', summary: 'Where things are: repos, docs, notebook', writes: false },
   { id: 'notebook_search', group: 'hub-mcp', summary: 'Search the agent notebook', writes: false },
@@ -131,6 +131,14 @@ export const TOOLS: ToolEntry[] = [
   { id: 'loop_steer', group: 'hub-mcp', summary: 'Steer a running loop (opt-in)', writes: true },
   { id: 'loop_approve', group: 'hub-mcp', summary: 'Answer a paused ask (opt-in)', writes: true },
   { id: 'loop_resume', group: 'hub-mcp', summary: 'Resume a run (opt-in)', writes: true },
+  { id: 'work_list', group: 'hub-mcp', summary: 'The shared task board (spec 0039)', writes: false },
+  { id: 'work_get', group: 'hub-mcp', summary: 'One task and its handoff timeline', writes: false },
+  { id: 'work_create', group: 'hub-mcp', summary: 'Add a task to the board (opt-in)', writes: true },
+  { id: 'work_claim', group: 'hub-mcp', summary: 'Claim a task (opt-in)', writes: true },
+  { id: 'work_update', group: 'hub-mcp', summary: 'Change a task at its version (opt-in)', writes: true },
+  { id: 'work_handoff', group: 'hub-mcp', summary: 'Hand a task to another agent (opt-in)', writes: true },
+  { id: 'work_release', group: 'hub-mcp', summary: 'Let go of a claimed task (opt-in)', writes: true },
+  { id: 'work_comment', group: 'hub-mcp', summary: 'Comment on a task\'s timeline (opt-in)', writes: true },
   { id: 'git_worktree', group: 'worker', summary: 'A worktree of its own per run', writes: true },
   { id: 'test_runner', group: 'worker', summary: 'Run the tests in the worktree', writes: false },
   { id: 'safe_fetch', group: 'worker', summary: 'The SSRF-pinned fetcher (spec 0033)', writes: false },

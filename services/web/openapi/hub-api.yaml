@@ -833,6 +833,138 @@ paths:
         '502': {description: 'The provider failed (provider_error, redacted), or loop-engine could not be reached or answered badly', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '503': {description: 'Off (loop_control_not_configured, no call), the ledger unreadable (budget_unavailable), or the key not available (secret_unavailable: secret_not_mounted, secret_ref_missing, secret_ref_disallowed, secret_invalid)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '504': {description: loop-engine did not answer in 120 seconds (loop_api_timeout), content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+  /api/v1/workbench/tasks:
+    get:
+      operationId: listWorkTasks
+      summary: The shared task board, p0 first then the last changed first, with every task's count by status (loop-engine GET /workbench/tasks). Read-only, any signed-in caller (spec 0039)
+      description: >
+        Opt-in like the workbench: with LOOP_ENGINE_API_URL unset every task path answers 503
+        loop_control_not_configured and makes no call. Filters, each at most once and checked before any call.
+      parameters:
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/WorkTaskStatus'}}
+        - {name: assignee, in: query, schema: {$ref: '#/components/schemas/WorkActor'}}
+        - {name: priority, in: query, schema: {$ref: '#/components/schemas/WorkTaskPriority'}}
+        - {name: repo, in: query, schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$'}}
+        - {name: label, in: query, schema: {$ref: '#/components/schemas/WorkLabel'}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 200}}
+      responses:
+        '200': {description: The tasks, kept to the named fields, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskListResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: createWorkTask
+      summary: A new task and its created event, written as the signed-in person (loop-engine POST /workbench/tasks). Opt-in, admins only (spec 0039)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskInput'}}}}
+      responses:
+        '201': {description: The task as stored, version 1, and its created event, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskWriteResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/tasks/{taskId}:
+    get:
+      operationId: getWorkTask
+      summary: One task with its newest 200 events, oldest first (loop-engine GET /workbench/tasks/<id>). Read-only, any signed-in caller (spec 0039)
+      parameters:
+        - {name: taskId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkTaskId'}}
+      responses:
+        '200': {description: The task and its append-only history, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskDetailResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    patch:
+      operationId: updateWorkTask
+      summary: Change the fields named of a task, given the version read; a stale version is 409 (loop-engine PATCH /workbench/tasks/<id>). Opt-in, admins only (spec 0039)
+      parameters:
+        - {name: taskId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkTaskId'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskChange'}}}}
+      responses:
+        '200': {description: The task as stored and the events the change appended, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskWriteResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/tasks/{taskId}/claim:
+    post:
+      operationId: claimWorkTask
+      summary: Claim a task as the signed-in person; one another agent holds needs force and a force_reason, which its event keeps (loop-engine POST /workbench/tasks/<id>/claim). Opt-in, admins only (spec 0039)
+      parameters:
+        - {name: taskId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkTaskId'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskClaimInput'}}}}
+      responses:
+        '200': {description: The task as stored and the event appended, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskWriteResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/tasks/{taskId}/release:
+    post:
+      operationId: releaseWorkTask
+      summary: Let the signed-in person's claim go, or another's with force and a force_reason (loop-engine POST /workbench/tasks/<id>/release). Opt-in, admins only (spec 0039)
+      parameters:
+        - {name: taskId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkTaskId'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskReleaseInput'}}}}
+      responses:
+        '200': {description: The task as stored and the event appended, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskWriteResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/tasks/{taskId}/handoff:
+    post:
+      operationId: handoffWorkTask
+      summary: Hand a task to another agent with a note; its claim is cleared for that agent to take (loop-engine POST /workbench/tasks/<id>/handoff). Opt-in, admins only (spec 0039)
+      parameters:
+        - {name: taskId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkTaskId'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskHandoffInput'}}}}
+      responses:
+        '200': {description: The task as stored and the event appended, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskWriteResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/tasks/{taskId}/comment:
+    post:
+      operationId: commentWorkTask
+      summary: Append a comment to a task's events (loop-engine POST /workbench/tasks/<id>/comment). Opt-in, admins only (spec 0039)
+      parameters:
+        - {name: taskId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkTaskId'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskCommentInput'}}}}
+      responses:
+        '201': {description: The task as stored and the event appended, content: {application/json: {schema: {$ref: '#/components/schemas/WorkTaskWriteResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
     Status:
@@ -1797,6 +1929,192 @@ components:
             daily_tokens_limit: {type: integer, minimum: 0}
             daily_cost_usd: {type: [string, 'null'], pattern: '^\d{1,15}(\.\d{1,6})?$'}
             daily_cost_usd_limit: {type: [string, 'null'], pattern: '^\d{1,15}(\.\d{1,6})?$'}
+    WorkTaskId: {type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,79}$'}
+    WorkActor: {type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,63}$', description: an agent or person, as loop-engine keeps it}
+    WorkTaskStatus: {enum: [backlog, ready, in_progress, review, blocked, done, cancelled]}
+    WorkTaskPriority: {enum: [p0, p1, p2, p3]}
+    WorkLabel: {type: string, pattern: '^[a-z0-9][a-z0-9._:/-]{0,39}$'}
+    WorkRunId: {type: [string, 'null'], pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}
+    WorkLine:
+      type: string
+      description: one line, no control character, nothing that looks like a credential (a key's prefix, Bearer and a token, a private key block)
+      pattern: '^(?![\s\S]*(?:sk-[A-Za-z0-9_-]{8}|sk_live_|sk_test_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|[Bb]earer\s+[A-Za-z0-9._~+/=-]{8}|-----BEGIN [A-Z ]*PRIVATE KEY-----))[^\x00-\x1f\x7f-\x9f]*$'
+    WorkMultiline:
+      type: string
+      description: tabs and line breaks allowed, no other control character, nothing that looks like a credential
+      pattern: '^(?![\s\S]*(?:sk-[A-Za-z0-9_-]{8}|sk_live_|sk_test_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|[Bb]earer\s+[A-Za-z0-9._~+/=-]{8}|-----BEGIN [A-Z ]*PRIVATE KEY-----))[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]*$'
+    WorkCriterion:
+      type: object
+      additionalProperties: false
+      required: [text, done]
+      properties:
+        text: {allOf: [{$ref: '#/components/schemas/WorkLine'}], minLength: 1, maxLength: 500}
+        done: {type: boolean}
+    WorkTaskFields:
+      type: object
+      properties:
+        title: {allOf: [{$ref: '#/components/schemas/WorkLine'}], minLength: 1, maxLength: 200, pattern: '\S'}
+        description: {allOf: [{$ref: '#/components/schemas/WorkMultiline'}], maxLength: 16000}
+        status: {$ref: '#/components/schemas/WorkTaskStatus'}
+        priority: {$ref: '#/components/schemas/WorkTaskPriority'}
+        assignee_agent_id: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkActor'}]}
+        parent_task_id: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkTaskId'}]}
+        run_id: {$ref: '#/components/schemas/WorkRunId'}
+        repo: {type: string, pattern: '^$|^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$'}
+        spec_ref: {type: string, pattern: '^$|^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,63}$'}
+        labels: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/WorkLabel'}}
+        acceptance:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [text]
+            properties:
+              text: {allOf: [{$ref: '#/components/schemas/WorkLine'}], minLength: 1, maxLength: 500}
+              done: {type: boolean, default: false}
+    WorkTaskInput:
+      allOf: [{$ref: '#/components/schemas/WorkTaskFields'}]
+      type: object
+      required: [title]
+      unevaluatedProperties: false
+      description: A new task. The actor is never sent by the page; the app writes as the signed-in person.
+      properties:
+        id: {$ref: '#/components/schemas/WorkTaskId', description: optional; made from the title when absent}
+        status: {enum: [backlog, ready, in_progress, review, blocked], default: ready}
+    WorkTaskChange:
+      allOf: [{$ref: '#/components/schemas/WorkTaskFields'}]
+      type: object
+      required: [expected_version]
+      unevaluatedProperties: false
+      properties:
+        expected_version: {type: integer, minimum: 1, description: the version read; a change made since is refused (409)}
+    WorkTaskClaimInput:
+      type: object
+      additionalProperties: false
+      properties:
+        expected_version: {type: integer, minimum: 1}
+        force: {type: boolean, description: take a task another agent holds; needs force_reason}
+        force_reason: {allOf: [{$ref: '#/components/schemas/WorkLine'}], minLength: 1, maxLength: 500}
+    WorkTaskReleaseInput:
+      type: object
+      additionalProperties: false
+      properties:
+        expected_version: {type: integer, minimum: 1}
+        force: {type: boolean}
+        force_reason: {allOf: [{$ref: '#/components/schemas/WorkLine'}], minLength: 1, maxLength: 500}
+        note: {allOf: [{$ref: '#/components/schemas/WorkMultiline'}], maxLength: 8000}
+    WorkTaskHandoffInput:
+      type: object
+      additionalProperties: false
+      required: [to_agent, note]
+      properties:
+        to_agent: {$ref: '#/components/schemas/WorkActor'}
+        note: {allOf: [{$ref: '#/components/schemas/WorkMultiline'}], minLength: 1, maxLength: 8000}
+        status: {enum: [backlog, ready, in_progress, review, blocked]}
+        expected_version: {type: integer, minimum: 1}
+    WorkTaskCommentInput:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: {allOf: [{$ref: '#/components/schemas/WorkMultiline'}], minLength: 1, maxLength: 8000}
+    WorkTask:
+      type: object
+      additionalProperties: false
+      required: [id, title, description, status, priority, assignee_agent_id, created_by, claimed_by, claimed_at, parent_task_id, run_id, repo, spec_ref, labels, acceptance, version, created_at, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/WorkTaskId'}
+        title: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 16000}
+        status: {$ref: '#/components/schemas/WorkTaskStatus'}
+        priority: {$ref: '#/components/schemas/WorkTaskPriority'}
+        assignee_agent_id: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkActor'}]}
+        created_by: {$ref: '#/components/schemas/WorkActor'}
+        claimed_by: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkActor'}], description: who holds the task now; null when nobody does}
+        claimed_at: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkbenchTime'}]}
+        parent_task_id: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkTaskId'}]}
+        run_id: {$ref: '#/components/schemas/WorkRunId'}
+        repo: {type: string, maxLength: 100}
+        spec_ref: {type: string, maxLength: 64}
+        labels: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/WorkLabel'}}
+        acceptance: {type: array, maxItems: 30, items: {$ref: '#/components/schemas/WorkCriterion'}}
+        version: {type: integer, minimum: 1}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    WorkEvent:
+      type: object
+      additionalProperties: false
+      required: [seq, task_id, kind, actor, from_agent, to_agent, body, meta, created_at]
+      description: One entry of a task's append-only history; loop-engine refuses to change or delete one
+      properties:
+        seq: {type: integer, minimum: 1}
+        task_id: {$ref: '#/components/schemas/WorkTaskId'}
+        kind: {enum: [created, updated, claimed, released, handoff, status_changed, comment, run_linked]}
+        actor: {$ref: '#/components/schemas/WorkActor'}
+        from_agent: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkActor'}]}
+        to_agent: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkActor'}]}
+        body: {type: string, maxLength: 8000}
+        meta: {type: object, maxProperties: 20, description: 'what the event changed: status from and to, a forced claim''s reason, a linked run, the fields changed (never their values)'}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    WorkStatusCounts:
+      type: object
+      additionalProperties: false
+      required: [backlog, ready, in_progress, review, blocked, done, cancelled]
+      properties:
+        backlog: {type: integer, minimum: 0}
+        ready: {type: integer, minimum: 0}
+        in_progress: {type: integer, minimum: 0}
+        review: {type: integer, minimum: 0}
+        blocked: {type: integer, minimum: 0}
+        done: {type: integer, minimum: 0}
+        cancelled: {type: integer, minimum: 0}
+    WorkTaskListResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [tasks, count, total, limit, counts_by_status]
+          properties:
+            tasks: {type: array, maxItems: 500, items: {$ref: '#/components/schemas/WorkTask'}}
+            count: {type: integer, minimum: 0}
+            total: {type: integer, minimum: 0, description: how many tasks match the filters}
+            limit: {type: integer, minimum: 1, maximum: 500}
+            counts_by_status: {$ref: '#/components/schemas/WorkStatusCounts', description: every task on the board, whatever the filters}
+    WorkTaskDetailResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [task, events, events_total]
+          properties:
+            task: {$ref: '#/components/schemas/WorkTask'}
+            events: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/WorkEvent'}}
+            events_total: {type: integer, minimum: 0}
+    WorkTaskWriteResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result:
+          type: object
+          additionalProperties: false
+          required: [task, events]
+          properties:
+            task: {$ref: '#/components/schemas/WorkTask'}
+            events: {type: array, maxItems: 10, items: {$ref: '#/components/schemas/WorkEvent'}, description: the events this write appended; none when nothing changed}
     WorkbenchError:
       type: object
       additionalProperties: false
@@ -1817,10 +2135,10 @@ components:
       description: A change not from this site (forbidden_cross_origin), a caller outside LOOP_ENGINE_ADMIN_GROUPS (forbidden_admin_required), both with no call, or loop-engine refused it (loop_api_forbidden)
       content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
     WorkbenchNotFound:
-      description: loop-engine has no such agent, provider or model (reason not_found)
+      description: loop-engine has no such agent, provider, model or task (reason not_found)
       content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
     WorkbenchConflict:
-      description: The id is taken, or the agent changed since the version read (reason conflict)
+      description: The id is taken, the agent or task changed since the version read, or another agent holds the task (reason conflict)
       content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
     WorkbenchBadGateway:
       description: loop-engine could not be reached, redirected, answered badly (not the contract's shape), refused the token or failed

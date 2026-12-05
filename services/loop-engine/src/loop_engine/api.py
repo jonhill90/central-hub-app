@@ -27,6 +27,21 @@ The workbench (spec 0035), on the store's own database (`workbench.py`), each an
     POST   /workbench/chat                   {"agent_id", "messages", "model_id"?}: one live chat turn behind the
                                              policy gate, written to the usage ledger (spec 0038, workbench_chat.py)
 
+The task board (spec 0039, `work_store.py`), on the same database: every write answers `{"task", "events"}`, the task as
+stored and the events it appended, and every refusal is 400 (a field, never its value), 404 (no such task) or 409 (the
+task changed since `expected_version`, or another agent holds it):
+
+    GET    /workbench/tasks?status&assignee&priority&repo&label&limit   {"tasks", "count", "total", "limit",
+                                             "counts_by_status"}, p0 first, then the last changed first
+    POST   /workbench/tasks                  a new task and its `created` event (201)
+    GET    /workbench/tasks/<id>             {"task", "events", "events_total"}: its newest 200 events, in order
+    PATCH  /workbench/tasks/<id>             {"expected_version", ...the fields to change}: status_changed,
+                                             run_linked or updated events
+    POST   /workbench/tasks/<id>/claim       {"actor", "expected_version"?, "force"?, "force_reason"?}
+    POST   /workbench/tasks/<id>/release     {"actor", "expected_version"?, "note"?, "force"?, "force_reason"?}
+    POST   /workbench/tasks/<id>/handoff     {"actor", "to_agent", "note", "status"?, "expected_version"?}
+    POST   /workbench/tasks/<id>/comment     {"actor", "body"} (201)
+
 Spec 0038: each provider answer also carries `secret_status` (ready, not_required, not_mounted, missing_ref or
 disallowed; secret_resolver.py), whether its key can be found now, never the key. Without a `chat` (no usage ledger)
 POST /workbench/chat is 503. A chat refusal is `{"error": <sentence>, "refusal": {"code", "detail", ...}}`, its status
@@ -80,6 +95,9 @@ from .workbench import (
     default_probe,
     probe_provider,
 )
+from .work_store import LIST_DEFAULT as TASKS_DEFAULT
+from .work_store import LIST_MAX as TASKS_MAX
+from .work_store import WorkStore, check_task_id
 from .workbench_chat import MAX_BODY as CHAT_MAX_BODY
 from .workbench_chat import ChatRefused, WorkbenchChat
 
@@ -137,6 +155,17 @@ WORKBENCH_ROUTES = {
     ("chat", False, None): ("POST",),
 }
 CHAT_OFF = "chat is off: serve was started without a usage ledger"
+TASKS_OFF = "the task board is off: serve was started without a task store"
+# The task board's paths (spec 0039): (has an id, action) and their methods.
+TASK_ROUTES = {
+    (False, None): ("GET", "POST"),
+    (True, None): ("GET", "PATCH"),
+    (True, "claim"): ("POST",),
+    (True, "release"): ("POST",),
+    (True, "handoff"): ("POST",),
+    (True, "comment"): ("POST",),
+}
+TASK_FILTERS = ("status", "assignee", "priority", "repo", "label", "limit")
 
 
 def _int(value: str, name: str, low: int, high: int) -> int:
@@ -199,6 +228,7 @@ def make_handler(
     workbench_factory: Callable[[], WorkbenchStore] | None = None,
     provider_probe: Probe = default_probe,
     chat: WorkbenchChat | None = None,
+    work_factory: Callable[[], WorkStore] | None = None,
 ) -> type:
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
     if chat is not None:
@@ -298,6 +328,8 @@ def make_handler(
                 if url.query:
                     raise _Refused(400, "GET /pressure takes no query")
                 return self._send(200, PRESSURE_OFF if dispatcher is None else dispatcher.pressure_status())
+            if parts[:2] == ["workbench", "tasks"]:
+                return self._tasks(method, parts[2:], url.query)
             if parts[:1] == ["workbench"]:
                 return self._workbench(method, parts[1:], url.query)
             if parts[:1] != ["runs"] or len(parts) > 3 or (len(parts) >= 2 and not parts[1]):
@@ -476,6 +508,43 @@ def make_handler(
                 status, answer, extra = getattr(self, f"_wb_{collection}")(store, method, key, body, route[2])
             self._send(status, answer, extra)
 
+        # --- the task board (spec 0039) ------------------------------------------------------------------------------
+
+        def _tasks(self, method: str, rest: list[str], query: str) -> None:
+            if method not in ("POST", "PATCH") and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if len(rest) > 2 or not all(rest):
+                raise _Refused(404, "not found")
+            route = (len(rest) >= 1, rest[1] if len(rest) == 2 else None)
+            methods = TASK_ROUTES.get(route)
+            if methods is None:
+                raise _Refused(404, "not found")
+            if method not in methods:
+                raise _Refused(405, "method not allowed")
+            if work_factory is None:
+                raise _Refused(503, TASKS_OFF)
+            key = check_task_id(urllib.parse.unquote(rest[0])) if rest else None
+            if query and not (key is None and method == "GET"):
+                raise _Refused(400, "only the task list takes a query")
+            body = self._body(WORKBENCH_MAX_BODY) if method in ("POST", "PATCH") else None
+            filters = _task_filters(query) if key is None and method == "GET" else None
+            with contextlib.closing(work_factory()) as store:
+                if filters is not None:
+                    return self._send(200, store.list_tasks(**filters))
+                if key is None:
+                    made = store.create_task(body)
+                    return self._send(201, made, {"Location": f"/workbench/tasks/{made['task']['id']}"})
+                if method == "GET":
+                    detail = store.task_detail(key)
+                    if detail is None:
+                        raise WorkbenchNotFound("no such task")
+                    return self._send(200, detail)
+                if method == "PATCH":
+                    return self._send(200, store.update_task(key, body))
+                action = route[1]
+                answer = getattr(store, action)(key, body)
+                self._send(201 if action == "comment" else 200, answer)
+
         def _wb_agents(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, _: Any):
             if key is None and method == "GET":
                 agents = store.list_agents()
@@ -541,21 +610,24 @@ def make_handler(
 
 
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
-_LOG_COLLECTIONS = frozenset(c for c, _, _ in WORKBENCH_ROUTES)
+_LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks"})
+_LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
 
 def _logged_route(target: str) -> str:
     """The route a request went to, as the log shows it: each of the server's own path names only in its own place (a
-    workbench collection second, a probe's `test` fourth, a run's action third), every other segment (an id, or
+    workbench collection second, a probe's `test` or a task's action fourth, a run's action third), every other segment (an id, or
     anything a client typed, even when it reads like a name) as '*', and no query. A path with no route is '/*'."""
     parts = target.split("?", 1)[0].split("#", 1)[0].split("/")
     if len(parts) < 2 or parts[0] or parts[1] not in _LOG_ROOTS:
         return "/*"
     root, shown = parts[1], [parts[1]]
     for i, p in enumerate(parts[2:]):
-        keep = (root == "workbench" and ((i == 0 and p in _LOG_COLLECTIONS) or (i == 2 and p == "test"))) or (
+        tasks = root == "workbench" and parts[2:3] == ["tasks"]
+        keep = (root == "workbench" and ((i == 0 and p in _LOG_COLLECTIONS) or (i == 2 and p == "test" and not tasks)
+                                         or (i == 2 and tasks and p in _LOG_TASK_ACTIONS))) or (
             root == "runs" and i == 1 and p in _LOG_RUN_ACTIONS)
         shown.append(p if keep else "*")
     return "/" + "/".join(shown)
@@ -567,6 +639,16 @@ def _logged_line(requestline: str) -> str:
     method = words[0] if words and words[0] in _LOG_METHODS else "-"
     version = words[-1] if len(words) >= 3 and re.fullmatch(r"HTTP/\d(\.\d)?", words[-1]) else ""
     return " ".join(w for w in (method, _logged_route(words[1]) if len(words) >= 2 else "/*", version) if w)
+
+
+def _task_filters(query: str) -> dict:
+    """GET /workbench/tasks's query: each filter at most once, limit 1 to TASKS_MAX (default TASKS_DEFAULT)."""
+    parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(parsed) - set(TASK_FILTERS) or any(len(v) != 1 for v in parsed.values()):
+        raise _Refused(400, f"the query takes {', '.join(TASK_FILTERS)}, once each")
+    out: dict[str, Any] = {k: v[0] for k, v in parsed.items() if k != "limit"}
+    out["limit"] = _int(parsed["limit"][0], "limit", 1, TASKS_MAX) if "limit" in parsed else TASKS_DEFAULT
+    return out
 
 
 def _same_id(body: dict | None, field: str, key: str) -> dict:
@@ -587,6 +669,7 @@ def make_server(
     workbench_factory: Callable[[], WorkbenchStore] | None = None,
     provider_probe: Probe = default_probe,
     chat: WorkbenchChat | None = None,
+    work_factory: Callable[[], WorkStore] | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -599,7 +682,8 @@ def make_server(
 
         server_class = _V6
     server = server_class(
-        (host, port), make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat)
+        (host, port),
+        make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory),
     )
     server.daemon_threads = True
     return server

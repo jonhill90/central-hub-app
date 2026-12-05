@@ -43,6 +43,9 @@ Spec 0038: and `POST /workbench/chat`, one live chat turn with a workbench agent
 written to the same database's ledger (the --db file's usage_ledger, or loop.usage_ledger). A provider's key is read
 at the call from the environment variable or the file under LOOP_ENGINE_PROVIDER_SECRETS_DIR its secret_ref names
 (secret_resolver.py); none is ever stored.
+
+Spec 0039: and `/workbench/tasks/*`, the shared task board (tasks, claims, handoffs and their append-only events), on
+the same database: the --db file's work_tasks and work_events, or schema loop's, which `migrate` adds.
 """
 
 from __future__ import annotations
@@ -244,6 +247,19 @@ def _workbench_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: PgWorkbenchStore(dsn, env_name=args.pg_dsn_env)
 
 
+def _work_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's task board (spec 0039), on the same database as its checkpoints, opened per request."""
+    if not args.pg_dsn_env:
+        from .work_store import SqliteWorkStore
+
+        path = args.db
+        return lambda: SqliteWorkStore(path)
+    dsn = _pg_dsn(args.pg_dsn_env)
+    from .pg_checkpoint import PgWorkStore
+
+    return lambda: PgWorkStore(dsn, env_name=args.pg_dsn_env)
+
+
 def _chat(args: argparse.Namespace) -> Any:
     """serve's chat (spec 0038): one policy gate over the usage ledger on the same database as the workbench, opened
     per read or write."""
@@ -346,7 +362,7 @@ def _serve(args: argparse.Namespace) -> int:
                 raise _Usage(str(exc)) from None
         server = make_server(
             factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=_workbench_factory(args),
-            chat=_chat(args),
+            chat=_chat(args), work_factory=_work_factory(args),
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)

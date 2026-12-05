@@ -18,6 +18,8 @@ and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line 
 pressure gate's typed absence, a collision overridden through loop_start with an audited force_reason, and reclaim)
 and spec 0038's (a live chat turn with a workbench agent, against a stand-in OpenAI-compatible provider on loopback
 that this script serves, written to loop.usage_ledger; a key not mounted and a ceiling reached, refused with no call)
+and spec 0039's (the shared task board: a task made, claimed, refused to a second agent, handed off and commented on
+through hub-mcp's work_* tools and serve, its timeline read back through facts_reader, and the schema's grants)
 before the teardown. Whatever happens, it stops
 every process it started and drops what it made. Exit 0 when every check passed, 1 when one failed, 2 when it could
 not set up. No output holds a password, the token or the DSN.
@@ -637,11 +639,70 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
             n += 1
             ok(str(n), "workbench chat", chat_check(url, le.token, provider_url, heard, db))
 
+        # 10. Spec 0039: the shared task board, through hub-mcp's work_* tools and serve, read back as facts_reader.
+        n += 1
+        ok(str(n), "task board", work_check(db))
+
     # The teardown, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the
     # rest).
     expect(proc.returncode is not None and not port_open(url), "serve is still listening")
     expect(mcp_proc.returncode is not None and not port_open(mcp_url), "hub-mcp is still listening")
     return n + 1
+
+
+# --- spec 0039: the task board's lifecycle ---------------------------------------------------------------------------
+
+
+def work_check(db: Database) -> str:
+    task_id = f"e2e-board-{secrets.token_hex(4)}"
+    with caller(VIEWERS):
+        expect(server.work_claim(task_id, "rex") == {"available": False, "reason": "forbidden_admin_required"},
+               "work_claim for lab-viewers was not refused")
+    with caller(ADMINS):
+        made = server.work_create("E2E: coordinate the board", task_id=task_id, priority="p0", repo="central-hub-app",
+                                  spec_ref="SPEC-0039", labels=["e2e"],
+                                  acceptance=[{"text": "claimed", "done": False}, {"text": "handed off"}],
+                                  actor="owner")
+        expect(made.get("ok") is True and made.get("status") == 201, f"work_create: {made.get('status')}")
+        claimed = server.work_claim(task_id, "rex", expected_version=1)
+        expect(claimed.get("ok") is True and claimed["result"]["task"]["claimed_by"] == "rex"
+               and claimed["result"]["task"]["status"] == "in_progress", f"work_claim: {claimed.get('status')}")
+        second = server.work_claim(task_id, "codex")
+        expect(second.get("ok") is False and second.get("status") == 409 and second.get("reason") == "conflict",
+               f"a second agent's claim: {second.get('status')} {second.get('reason')}")
+        stale = server.work_update(task_id, expected_version=1, status="blocked", actor="codex")
+        expect(stale.get("status") == 409, f"a stale update: {stale.get('status')}")
+        handed = server.work_handoff(task_id, "rex", "codex", "Built and tested; please review.", status="review")
+        expect(handed.get("ok") is True and handed["result"]["task"]["assignee_agent_id"] == "codex"
+               and handed["result"]["task"]["claimed_by"] is None, f"work_handoff: {handed.get('status')}")
+        commented = server.work_comment(task_id, "codex", "Reviewing now.")
+        expect(commented.get("status") == 201, f"work_comment: {commented.get('status')}")
+    # The reads go straight to schema loop as facts_reader, whose SELECT the schema itself granted.
+    listed = server.work_list(label="e2e")
+    detail = server.work_get(task_id)
+    expect(listed.get("available") is True and [t["id"] for t in listed["tasks"]] == [task_id], "work_list as reader")
+    trail = [(e["kind"], e["actor"], e["from_agent"], e["to_agent"]) for e in detail.get("events", [])]
+    expect(trail == [("created", "owner", None, None), ("claimed", "rex", None, "rex"),
+                     ("handoff", "rex", "rex", "codex"), ("comment", "codex", None, None)],
+           f"the timeline read back is {trail}")
+    expect(detail["task"]["status"] == "review" and detail["task"]["version"] == 3, "the task read back")
+    with db.connect("facts_reader") as con:
+        try:
+            con.execute("UPDATE loop.work_tasks SET title = 'x'")
+        except psycopg.Error:
+            pass
+        else:
+            raise Failed("facts_reader can change loop.work_tasks")
+    with db.connect_admin(db.name) as con:
+        try:
+            con.execute("DELETE FROM loop.work_events WHERE task_id = %s", (task_id,))
+        except psycopg.Error:
+            pass
+        else:
+            raise Failed("an event of loop.work_events was deleted")
+    return (f"work_create, work_claim (a second agent 409 conflict, a stale version 409), work_handoff rex -> codex "
+            f"to review, work_comment through serve; work_get as facts_reader reads the 4 events in order; "
+            f"facts_reader cannot write the board and an event cannot be deleted")
 
 
 # --- spec 0038: a stand-in model provider and the chat check -----------------------------------------------------------

@@ -197,9 +197,9 @@ def _scrub(text: str, secrets: tuple[str, ...]) -> str:
     return text[: DETAIL_MAX - 1] + "…" if len(text) > DETAIL_MAX else text
 
 
-def _call(path: str, body: dict | None) -> dict:
-    """POST body as JSON to loop-engine at path, or GET it when body is None; the tool's answer. Never raises for
-    loop-engine's state."""
+def _call(path: str, body: dict | None, method: str | None = None) -> dict:
+    """POST body as JSON to loop-engine at path (or `method`, such as PATCH, spec 0039), or GET it when body is None;
+    the tool's answer. Never raises for loop-engine's state."""
     base, loopback = _base_url()
     token = _token(loopback)
     headers = {"Accept": "application/json", "User-Agent": "hub-mcp"}
@@ -208,7 +208,8 @@ def _call(path: str, body: dict | None) -> dict:
     if token:
         headers["Authorization"] = f"Bearer {token}"
     data = None if body is None else json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(base + path, data=data, headers=headers, method="GET" if body is None else "POST")
+    method = method or ("GET" if body is None else "POST")
+    req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
     try:
         with _opener().open(req, timeout=TIMEOUT_SECONDS) as resp:
             status, raw = resp.status, resp.read(MAX_BODY + 1)
@@ -262,9 +263,9 @@ def _control(check_args, path_and_body, admin: bool = True) -> dict:
     except _Absent as exc:
         return _absent(exc.reason)
     check_args()
-    path, body = path_and_body()
+    path, body, *method = path_and_body()
     try:
-        return _call(path, body)
+        return _call(path, body, *method)
     except _Absent as exc:
         return _absent(exc.reason)
 

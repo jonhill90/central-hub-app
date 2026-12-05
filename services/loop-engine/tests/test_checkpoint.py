@@ -10,6 +10,7 @@ from conftest import SERVICE
 from loop_engine.checkpoint import CheckpointError, CheckpointStore
 from loop_engine.policy_gate import SqliteUsageLedger
 from loop_engine.rag_store import SqliteRagStore
+from loop_engine.work_store import SqliteWorkStore
 from loop_engine.workbench import SqliteWorkbenchStore
 
 SHA = "a" * 64
@@ -211,13 +212,14 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
     pg = _pg_columns()
     assert set(pg) == {
         "runs", "steps", "events", "steer_inbox", "usage_ledger", "rag_documents", "rag_chunks", "rag_retrievals",
-        "workbench_agents", "workbench_providers", "workbench_models",
+        "workbench_agents", "workbench_providers", "workbench_models", "work_tasks", "work_events",
     }
-    # Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's and spec 0035's
-    # workbench_* tables the workbench store's, not the checkpoint store's.
-    with SqliteUsageLedger() as ledger, SqliteRagStore() as rag, SqliteWorkbenchStore() as wb:
+    # Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's, spec 0035's
+    # workbench_* tables the workbench store's and spec 0039's work_* tables the task board's, not the checkpoint store's.
+    with SqliteUsageLedger() as ledger, SqliteRagStore() as rag, SqliteWorkbenchStore() as wb, SqliteWorkStore() as work:
         for table, columns in pg.items():
             db = (ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_")
-                  else wb._db if table.startswith("workbench_") else store._db)
+                  else wb._db if table.startswith("workbench_") else work._db if table.startswith("work_")
+                  else store._db)
             sqlite_columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
             assert sqlite_columns == columns, table

@@ -65,9 +65,9 @@ def aborted(store, run_id="emit-abort-1"):
 def test_migrate_runs_twice_on_postgres_16_and_keeps_every_row(empty_db, monkeypatch, capsys):
     monkeypatch.setenv(ENV, empty_db)
     assert main(["migrate", "--pg-dsn-env", ENV]) == 0
-    assert "schema loop ready (events, rag_chunks, rag_documents, rag_retrievals, runs, steer_inbox, steps, usage_ledger, workbench_agents, workbench_models, workbench_providers)" in capsys.readouterr().out
+    assert "schema loop ready (events, rag_chunks, rag_documents, rag_retrievals, runs, steer_inbox, steps, usage_ledger, work_events, work_tasks, workbench_agents, workbench_models, workbench_providers)" in capsys.readouterr().out
     first = schema_objects(empty_db)
-    assert len(first[3]) == 14  # every trigger of the file; the workbench tables (spec 0035) have none
+    assert len(first[3]) == 16  # every trigger of the file; the workbench tables (spec 0035) and tasks have none
     with PgCheckpointStore(empty_db) as store:
         receipt = delivered(store, "kept-1")
         store.create_run("kept-2", "g/v1", "a" * 64, {})
@@ -115,7 +115,7 @@ def test_two_migrations_at_once_take_turns(empty_db):
     assert errors == []
     assert results == [
         ["events", "rag_chunks", "rag_documents", "rag_retrievals", "runs", "steer_inbox", "steps", "usage_ledger",
-         "workbench_agents", "workbench_models", "workbench_providers"]
+         "work_events", "work_tasks", "workbench_agents", "workbench_models", "workbench_providers"]
     ] * 3
 
 

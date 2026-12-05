@@ -5,9 +5,20 @@ import { SESSION_COOKIE } from '@/lib/auth/guard'
 import { configured } from '@/lib/loop-control'
 import { loadWorkbench } from '@/lib/workbench-control'
 import type { WorkbenchView } from '@/lib/workbench-catalog'
+import { loadCoordinationWork } from '@/lib/work-board'
+import type { CoordinationWork } from '@/lib/coordination-graph'
 
 export async function workbenchView(extras: readonly ('connectors' | 'marketplace')[] = []): Promise<WorkbenchView> {
   if (!configured()) return loadWorkbench(() => undefined, {}, extras)
   const jar = await cookies()
   return loadWorkbench(() => jar.get(SESSION_COOKIE)?.value, {}, extras)
+}
+
+/** Spec 0043: what /agents reads: the workbench with its connectors, and the /work board's tasks and handoffs for the
+ *  coordination graph, on one cookie read. With loop control off nothing is read or called. */
+export async function agentsView(): Promise<{ view: WorkbenchView; work: CoordinationWork }> {
+  if (!configured()) return { view: await loadWorkbench(() => undefined, {}, ['connectors']), work: await loadCoordinationWork(undefined) }
+  const c = (await cookies()).get(SESSION_COOKIE)?.value
+  const [view, work] = await Promise.all([loadWorkbench(() => c, {}, ['connectors']), loadCoordinationWork(c)])
+  return { view, work }
 }

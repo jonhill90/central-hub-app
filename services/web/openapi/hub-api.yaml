@@ -821,18 +821,83 @@ paths:
         The gate is asked before anything else is read or called; the provider's key is read by loop-engine from the
         provider's secret_ref at the call and never sent here. A refusal names loop-engine's code and, for a key,
         the provider and secret_ref to fix. The app waits up to 120 seconds; loop-engine gives the provider 90.
+        Spec 0043: every turn is kept in a thread (thread_id, or a new one), the prompt and the reply appended in one
+        transaction with the reply's usage ledger row; a refusal after the agent and thread are known is kept as a
+        system receipt, and its answer names the thread too.
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatInput'}}}}
       responses:
         '200': {description: The reply and its receipt; cost_usd null when unpriced, never 0 for unknown, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatResult'}}}}
         '400': {description: 'A body that is not allowed (bad_request, no call), or loop-engine refused it (code bad_request or no_model_configured)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '401': {description: No valid session (sign_in_required); no call, content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '403': {description: 'Not from this site or not an admin (no call), or the policy gate refused it (policy_denied: model_not_allowed, rpm_denied, tokens_denied, policy_invalid, and spec 0040''s cost_unpriced: an unpriced model for an agent with a dollar cap)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
-        '404': {description: No such agent (not_found), content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '404': {description: 'No such agent, or (spec 0043) no such thread (not_found: agent_not_found, thread_not_found)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+        '409': {description: 'Spec 0043: the thread is archived or another agent''s (conflict: thread_archived, thread_agent_mismatch); nothing is called or kept', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '422': {description: 'The model or its provider is missing or switched off (model_not_available: model_not_available, provider_disabled)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '429': {description: 'A ceiling is reached (budget_exceeded: rpm_exceeded, daily_tokens_exceeded, daily_cost_exceeded), with the gate''s reading of the ledger', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '502': {description: 'The provider failed (provider_error, redacted), or loop-engine could not be reached or answered badly', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '503': {description: 'Off (loop_control_not_configured, no call), the ledger unreadable (budget_unavailable), or the key not available (secret_unavailable: secret_not_mounted, secret_ref_missing, secret_ref_disallowed, secret_invalid)', content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
         '504': {description: loop-engine did not answer in 120 seconds (loop_api_timeout), content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchChatError'}}}}
+  /api/v1/workbench/chat/threads:
+    get:
+      operationId: listChatThreads
+      summary: /chat's threads, the last changed first, by agent and with or without the archived ones (loop-engine GET /workbench/chat/threads). Admins only (spec 0043)
+      description: >
+        A transcript is what an admin typed and was answered, so reading threads needs an admin too; no same-origin
+        header is needed to read. Off (503, no call) while LOOP_ENGINE_API_URL is unset.
+      parameters:
+        - {name: agent_id, in: query, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+        - {name: include_archived, in: query, schema: {enum: ['true', 'false'], default: 'false'}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 100}}
+      responses:
+        '200': {description: The threads, kept to the named fields, content: {application/json: {schema: {$ref: '#/components/schemas/ChatThreadListResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: createChatThread
+      summary: A new, empty thread of a workbench agent, titled "Chat with <agent>" unless a title is given (loop-engine POST /workbench/chat/threads). Opt-in, admins only (spec 0043)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ChatThreadInput'}}}}
+      responses:
+        '201': {description: The thread as stored, content: {application/json: {schema: {$ref: '#/components/schemas/ChatThreadResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/chat/threads/{threadId}:
+    get:
+      operationId: getChatThread
+      summary: One thread with its append-only messages in order, the newest 1,000 (loop-engine GET /workbench/chat/threads/<id>). Admins only (spec 0043)
+      parameters:
+        - {name: threadId, in: path, required: true, schema: {$ref: '#/components/schemas/ChatThreadId'}}
+      responses:
+        '200': {description: The thread and its messages, content: {application/json: {schema: {$ref: '#/components/schemas/ChatThreadDetailResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    patch:
+      operationId: updateChatThread
+      summary: Rename a thread, archive or restore it, or link (null unlinks) a task or a run; its messages never change (loop-engine PATCH /workbench/chat/threads/<id>). Opt-in, admins only (spec 0043)
+      parameters:
+        - {name: threadId, in: path, required: true, schema: {$ref: '#/components/schemas/ChatThreadId'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ChatThreadChange'}}}}
+      responses:
+        '200': {description: The thread as stored, content: {application/json: {schema: {$ref: '#/components/schemas/ChatThreadResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
   /api/v1/workbench/tasks:
     get:
       operationId: listWorkTasks
@@ -2082,6 +2147,7 @@ components:
         agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
         messages: {type: array, minItems: 1, maxItems: 40, items: {$ref: '#/components/schemas/WorkbenchChatMessage'}}
         model_id: {oneOf: [{$ref: '#/components/schemas/WorkbenchModelId'}, {type: 'null'}], description: "the agent's primary when absent; any other than its primary or fallback is refused by the gate (403)"}
+        thread_id: {oneOf: [{$ref: '#/components/schemas/ChatThreadId'}, {type: 'null'}], description: "spec 0043: the thread to append to (the agent's, not archived); a new thread, titled from the prompt, when absent"}
     WorkbenchChatResult:
       type: object
       additionalProperties: false
@@ -2110,6 +2176,132 @@ components:
             usage_recorded: {type: boolean, description: "false when the ledger lost the row (counted in loop-engine's usage_write_gaps)"}
             tokens_estimated: {type: boolean, description: "spec 0040: a count the provider did not report is loop-engine's estimate (a quarter of the characters, at least 1), never 0"}
             truncated: {type: boolean, description: "the agent's system prompt was cut at 16 KiB"}
+            thread_id: {oneOf: [{$ref: '#/components/schemas/ChatThreadId'}, {type: 'null'}], description: "spec 0043: the thread the turn was kept in; null when it was not kept"}
+            user_message_id: {oneOf: [{$ref: '#/components/schemas/ChatMessageId'}, {type: 'null'}]}
+            assistant_message_id: {oneOf: [{$ref: '#/components/schemas/ChatMessageId'}, {type: 'null'}]}
+            thread_created: {type: boolean, description: "spec 0043: the turn made a new thread"}
+            history_recorded: {type: boolean, description: "spec 0043: the prompt and reply were kept; false means the thread could not be written (the usage row is still kept)"}
+            usage_id: {type: [string, 'null'], pattern: '^[0-9]{1,19}$', description: "spec 0043: the reply's row in the usage ledger"}
+    ChatThreadId: {type: string, pattern: '^ct-[0-9a-f]{8,64}$'}
+    ChatMessageId: {type: string, pattern: '^cm-[0-9a-f]{8,64}$'}
+    ChatThreadTitle: {type: string, minLength: 1, maxLength: 120, pattern: '^[^\x00-\x1f\x7f-\x9f]*\S[^\x00-\x1f\x7f-\x9f]*$', description: "one line; text that looks like a key is refused"}
+    ChatTaskLink: {type: [string, 'null'], pattern: '^[a-z0-9][a-z0-9._-]{0,79}$'}
+    ChatRunLink: {type: [string, 'null'], pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}
+    ChatThread:
+      type: object
+      additionalProperties: false
+      required: [thread_id, agent_id, title, task_id, run_id, archived, message_count, last_message_at, created_at, updated_at]
+      description: "Spec 0043: one agent's conversation, changed in place (renamed, archived, linked), never deleted"
+      properties:
+        thread_id: {$ref: '#/components/schemas/ChatThreadId'}
+        agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        title: {type: string, minLength: 1, maxLength: 120}
+        task_id: {$ref: '#/components/schemas/ChatTaskLink'}
+        run_id: {$ref: '#/components/schemas/ChatRunLink'}
+        archived: {type: boolean}
+        message_count: {type: integer, minimum: 0}
+        last_message_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ChatThreadMessage:
+      type: object
+      additionalProperties: false
+      required: [message_id, thread_id, seq, role, status, content, provider_id, model_id, usage_id, tokens_in, tokens_out, cost_usd, created_at, metadata]
+      description: "Spec 0043: an append-only message: a prompt, a reply (with its usage ledger row), or a system receipt of a refused (blocked) or failed (error) turn. Kept redacted of anything that looks like a credential"
+      properties:
+        message_id: {$ref: '#/components/schemas/ChatMessageId'}
+        thread_id: {$ref: '#/components/schemas/ChatThreadId'}
+        seq: {type: integer, minimum: 1}
+        role: {enum: [user, assistant, system]}
+        status: {enum: [ok, blocked, error], description: "blocked and error only on a system receipt"}
+        content: {type: string, maxLength: 32000}
+        provider_id: {oneOf: [{$ref: '#/components/schemas/WorkbenchSlug'}, {type: 'null'}]}
+        model_id: {oneOf: [{$ref: '#/components/schemas/WorkbenchModelId'}, {type: 'null'}]}
+        usage_id: {type: [string, 'null'], pattern: '^[0-9]{1,19}$'}
+        tokens_in: {type: integer, minimum: 0}
+        tokens_out: {type: integer, minimum: 0}
+        cost_usd: {type: [string, 'null'], pattern: '^\d{1,15}\.\d{6}$'}
+        created_at: {type: string, format: date-time}
+        metadata:
+          type: object
+          additionalProperties: false
+          properties:
+            provider_name: {type: string, maxLength: 128}
+            provider_kind: {type: string, maxLength: 128}
+            finish_reason: {type: string, maxLength: 128}
+            latency_ms: {type: integer, minimum: 0}
+            tokens_estimated: {type: boolean}
+            reply_truncated: {type: boolean}
+            truncated: {type: boolean}
+            code: {type: string, maxLength: 128}
+            http_status: {type: integer}
+            provider_id: {type: string, maxLength: 128}
+            model_id: {type: string, maxLength: 128}
+            redacted: {type: boolean, description: "something that looked like a credential was taken out before it was kept"}
+    ChatThreadInput:
+      type: object
+      additionalProperties: false
+      required: [agent_id]
+      properties:
+        agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        title: {oneOf: [{$ref: '#/components/schemas/ChatThreadTitle'}, {type: 'null'}]}
+        task_id: {$ref: '#/components/schemas/ChatTaskLink'}
+        run_id: {$ref: '#/components/schemas/ChatRunLink'}
+    ChatThreadChange:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: {$ref: '#/components/schemas/ChatThreadTitle'}
+        archived: {type: boolean}
+        task_id: {$ref: '#/components/schemas/ChatTaskLink'}
+        run_id: {$ref: '#/components/schemas/ChatRunLink'}
+    ChatThreadResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result: {type: object, additionalProperties: false, required: [thread], properties: {thread: {$ref: '#/components/schemas/ChatThread'}}}
+    ChatThreadListResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [threads, count, total, filters]
+          properties:
+            threads: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/ChatThread'}}
+            count: {type: integer, minimum: 0}
+            total: {type: integer, minimum: 0}
+            filters:
+              type: object
+              additionalProperties: false
+              required: [agent_id, include_archived]
+              properties:
+                agent_id: {oneOf: [{$ref: '#/components/schemas/WorkbenchSlug'}, {type: 'null'}]}
+                include_archived: {type: boolean}
+    ChatThreadDetailResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [thread, messages, messages_total, truncated]
+          properties:
+            thread: {$ref: '#/components/schemas/ChatThread'}
+            messages: {type: array, maxItems: 1000, items: {$ref: '#/components/schemas/ChatThreadMessage'}}
+            messages_total: {type: integer, minimum: 0}
+            truncated: {type: boolean, description: "more messages are kept than the newest 1,000 shown"}
     WorkbenchChatError:
       type: object
       additionalProperties: false
@@ -2119,7 +2311,12 @@ components:
         error: {type: string, minLength: 1, maxLength: 300}
         reason: {$ref: '#/components/schemas/WorkbenchReason'}
         status: {type: integer, minimum: 100, maximum: 599, description: "loop-engine's own status, when it answered"}
-        code: {enum: [bad_request, no_model_configured, agent_not_found, model_not_allowed, rpm_denied, tokens_denied, policy_invalid, cost_unpriced, rpm_exceeded, daily_tokens_exceeded, daily_cost_exceeded, budget_probe_error, model_not_available, provider_disabled, secret_not_mounted, secret_ref_missing, secret_ref_disallowed, secret_invalid, provider_error]}
+        code: {enum: [bad_request, no_model_configured, agent_not_found, model_not_allowed, rpm_denied, tokens_denied, policy_invalid, cost_unpriced, rpm_exceeded, daily_tokens_exceeded, daily_cost_exceeded, budget_probe_error, model_not_available, provider_disabled, secret_not_mounted, secret_ref_missing, secret_ref_disallowed, secret_invalid, provider_error, thread_not_found, thread_archived, thread_agent_mismatch]}
+        thread_id: {$ref: '#/components/schemas/ChatThreadId', description: "spec 0043: the thread the refusal was kept in, as the prompt and a system receipt"}
+        user_message_id: {$ref: '#/components/schemas/ChatMessageId'}
+        assistant_message_id: {$ref: '#/components/schemas/ChatMessageId', description: "the receipt's id"}
+        thread_created: {type: boolean}
+        history_recorded: {type: boolean}
         detail: {type: string, minLength: 1, maxLength: 300}
         provider_id: {$ref: '#/components/schemas/WorkbenchSlug'}
         provider_name: {type: string, minLength: 1, maxLength: 128}

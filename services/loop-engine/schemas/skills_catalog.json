@@ -1,8 +1,8 @@
 {
   "format": "central-hub-skills-catalog/v1",
   "source_repo": "jonhill90/skills",
-  "pinned_ref": "8f57ba5",
-  "pinned_commit": "8f57ba5bf41394b836923f53e22249df0529c79f",
+  "pinned_ref": "dc7989d",
+  "pinned_commit": "dc7989df24790858f510aa98f8f6d03ca0c48435",
   "categories": [
     {
       "id": "planning",
@@ -62,9 +62,9 @@
       "slug": "central-hub-mcp",
       "name": "central-hub-mcp",
       "category": "integrations",
-      "description": "Orient on Central Hub through its read-only hub-mcp server — call hub_orient first, then only the targeted tool the answer still needs — and connect an AI harness to hub-mcp.",
+      "description": "Orient on Central Hub through its hub-mcp server (29 tools, 18 read and 11 admin-gated control) — call hub_orient first, then only the targeted tool the answer still needs — and connect an AI harness to hub-mcp.",
       "path": "skills/central-hub-mcp/SKILL.md",
-      "sha256": "254f232b5629be0721c7cc8ad652098ba409675e804d0ef1ad97e43ebbb48e3e"
+      "sha256": "658bb5556bac6972a0d9687cc000e8df95f7d914069f98119690707903869a95"
     },
     {
       "id": "skill:close-the-loop",
@@ -424,7 +424,7 @@
       "category": "orchestration",
       "description": "Run a long-lived supervisor loop over one or more worker agent lanes — recurring health gate, a named defect family as the work seam, and verification standards that let work merge without the human reading diffs.",
       "path": "skills/supervised-lane-loop/SKILL.md",
-      "sha256": "1c2d71ffb4dbabe12a054fa201264d721b741b2913e9f35d1ebc2176cf40516a"
+      "sha256": "63abbd87ecb87e72cccfcb4623dfd7e871177264caf3182f1de57b86ec6d36ac"
     },
     {
       "id": "skill:tdd",

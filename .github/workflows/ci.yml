@@ -169,6 +169,10 @@ jobs:
           test "$(code http://127.0.0.1:3002/api/v1/workbench/marketplace)" = 503
           test "$(code http://127.0.0.1:3002/api/v1/workbench/agents/builder/box-spec)" = 503
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/plugins)" = 503
+          # Spec 0043: /chat's threads likewise.
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/chat/threads)" = 503
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/chat/threads/ct-0123456789abcdef)" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/chat/threads)" = 503
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307

@@ -297,18 +297,18 @@ def _rag_factory(args: argparse.Namespace) -> Callable[[], Any]:
 
 def _chat(args: argparse.Namespace) -> Any:
     """serve's chat (spec 0038): one policy gate over the usage ledger on the same database as the workbench, opened
-    per read or write."""
+    per read or write; a turn's usage row is written in its messages' transaction (spec 0043)."""
     from .workbench_chat import WorkbenchChat
 
     if not args.pg_dsn_env:
         from .policy_gate import SqliteUsageLedger
 
         path = args.db
-        return WorkbenchChat(lambda: SqliteUsageLedger(path))
+        return WorkbenchChat(lambda: SqliteUsageLedger(path), usage_in_store=True)
     dsn = _pg_dsn(args.pg_dsn_env)
     from .pg_checkpoint import PgUsageLedger
 
-    return WorkbenchChat(lambda: PgUsageLedger(dsn, env_name=args.pg_dsn_env))
+    return WorkbenchChat(lambda: PgUsageLedger(dsn, env_name=args.pg_dsn_env), usage_in_store=True)
 
 
 def _store(args: argparse.Namespace) -> CheckpointStore:

@@ -19,6 +19,9 @@ const OPS: [string, string][] = [
   ['DELETE', '/api/v1/workbench/connectors/proxmox'], ['POST', '/api/v1/workbench/connectors/proxmox/test'],
   ['GET', '/api/v1/workbench/plugins'], ['POST', '/api/v1/workbench/plugins'], ['PATCH', '/api/v1/workbench/plugins/skill%3Atdd'],
   ['DELETE', '/api/v1/workbench/plugins/skill%3Atdd'], ['GET', '/api/v1/workbench/marketplace'], ['GET', '/api/v1/workbench/agents/builder/box-spec'],
+  // Spec 0043.
+  ['GET', '/api/v1/workbench/chat/threads'], ['POST', '/api/v1/workbench/chat/threads'],
+  ['GET', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['PATCH', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'],
 ]
 const RAW_KEY = 'sk-ant-api03-' + 'Zq9'.repeat(20)
 
@@ -41,7 +44,7 @@ describe('/api/v1/workbench/* (spec 0035)', () => {
     }
   })
   it('a method a path does not take is 405, and a path it does not have is 404', async () => {
-    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/connectors/proxmox'], ['GET', '/api/v1/workbench/connectors/proxmox/test'], ['POST', '/api/v1/workbench/marketplace'], ['POST', '/api/v1/workbench/agents/builder/box-spec'], ['GET', '/api/v1/workbench/plugins/skill%3Atdd']]) {
+    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/connectors/proxmox'], ['GET', '/api/v1/workbench/connectors/proxmox/test'], ['POST', '/api/v1/workbench/marketplace'], ['POST', '/api/v1/workbench/agents/builder/box-spec'], ['GET', '/api/v1/workbench/plugins/skill%3Atdd'], ['PUT', '/api/v1/workbench/chat/threads'], ['DELETE', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/chat/threads/ct-0123456789abcdef']]) {
       expect((await fetch(BASE + path, { method })).status, `${method} ${path}`).toBe(405)
     }
     expect((await fetch(BASE + '/api/v1/workbench/secrets/x/y')).status).toBe(404)
@@ -144,5 +147,43 @@ describe('/api/v1/workbench/chat (spec 0038)', () => {
     const input = validator('WorkbenchModelInput')
     expect(input({ model_id: 'm', provider_id: 'p', display_name: 'M', input_cost_per_mtok: '2.5', output_cost_per_mtok: 10 }).errors).toEqual([])
     expect(input({ model_id: 'm', provider_id: 'p', display_name: 'M', input_cost_per_mtok: '-1' }).ok).toBe(false)
+  })
+})
+
+describe('/api/v1/workbench/chat/threads (spec 0043)', () => {
+  const at = '2026-12-05T12:00:00.000000+00:00'
+  const thread = { thread_id: 'ct-0123456789abcdef', agent_id: 'builder-core', title: 'Plan the release', task_id: null, run_id: null, archived: false, message_count: 2, last_message_at: at, created_at: at, updated_at: at }
+  const message = { message_id: 'cm-0123456789abcdef', thread_id: thread.thread_id, seq: 1, role: 'user', status: 'ok', content: 'Plan the release', provider_id: null, model_id: null, usage_id: null, tokens_in: 0, tokens_out: 0, cost_usd: null, created_at: at, metadata: { redacted: false } }
+  it('a thread and its messages are valid; a receipt is a system message, and a message keeps no key or unknown field', () => {
+    expect(validator('ChatThreadListResult')({ ok: true, status: 200, result: { threads: [thread], count: 1, total: 1, filters: { agent_id: 'builder-core', include_archived: false } } }).errors).toEqual([])
+    const receipt = { ...message, message_id: 'cm-fedcba9876543210', seq: 2, role: 'system', status: 'blocked', content: 'the agent\'s requests-a-minute ceiling is 0', metadata: { code: 'rpm_denied', http_status: 403, redacted: false } }
+    const reply = { ...message, message_id: 'cm-aaaaaaaaaaaaaaaa', seq: 2, role: 'assistant', provider_id: 'openai', model_id: 'gpt-6-sol', usage_id: '7', tokens_in: 120, tokens_out: 30, cost_usd: '0.000600', metadata: { finish_reason: 'stop', latency_ms: 12 } }
+    const detail = validator('ChatThreadDetailResult')
+    expect(detail({ ok: true, status: 200, result: { thread, messages: [message, receipt], messages_total: 2, truncated: false } }).errors).toEqual([])
+    expect(detail({ ok: true, status: 200, result: { thread, messages: [message, reply], messages_total: 2, truncated: false } }).errors).toEqual([])
+    for (const bad of [{ ...message, role: 'tool' }, { ...message, status: 'maybe' }, { ...message, api_key: RAW_KEY }, { ...message, metadata: { secret: RAW_KEY } }, { ...message, cost_usd: 0 }, { ...message, message_id: 'x' }]) {
+      expect(detail({ ok: true, status: 200, result: { thread, messages: [bad], messages_total: 1, truncated: false } }).ok, JSON.stringify(bad).slice(0, 60)).toBe(false)
+    }
+    expect(validator('ChatThreadResult')({ ok: true, status: 201, result: { thread: { ...thread, title: '' } } }).ok).toBe(false)
+  })
+  it('a new thread names its agent and may name a title, task and run; a change names at least one field it takes', () => {
+    const input = validator('ChatThreadInput')
+    expect(input({ agent_id: 'builder-core', title: 'Release plan', task_id: 'spec-0043.tasks', run_id: null }).errors).toEqual([])
+    for (const bad of [{}, { agent_id: 'Bad Id' }, { agent_id: 'a', title: 'two\nlines' }, { agent_id: 'a', title: 'x'.repeat(121) }, { agent_id: 'a', task_id: 'Not A Task' }, { agent_id: 'a', archived: true }]) {
+      expect(input(bad).ok, JSON.stringify(bad)).toBe(false)
+    }
+    const change = validator('ChatThreadChange')
+    expect(change({ archived: true, task_id: null }).errors).toEqual([])
+    for (const bad of [{}, { message_count: 0 }, { archived: 'yes' }, { agent_id: 'other' }]) expect(change(bad).ok, JSON.stringify(bad)).toBe(false)
+  })
+  it('a chat turn may name its thread, and its answer and refusals name the thread they were kept in', () => {
+    expect(validator('WorkbenchChatInput')({ agent_id: 'builder-core', thread_id: thread.thread_id, messages: [{ role: 'user', content: 'hi' }] }).errors).toEqual([])
+    expect(validator('WorkbenchChatInput')({ agent_id: 'builder-core', thread_id: 'ct-NOPE', messages: [{ role: 'user', content: 'hi' }] }).ok).toBe(false)
+    const turn = { agent_id: 'builder-core', agent_name: 'Builder Core', provider_id: 'openai', provider_name: 'OpenAI', provider_kind: 'openai', model_id: 'gpt-6-sol', reply: 'hello', reply_truncated: false, finish_reason: 'stop', tokens_in: 120, tokens_out: 30, cost_usd: null, latency_ms: 12, usage_recorded: true, truncated: false }
+    expect(validator('WorkbenchChatResult')({ ok: true, status: 200, result: { ...turn, thread_id: thread.thread_id, user_message_id: 'cm-0123456789abcdef', assistant_message_id: 'cm-fedcba9876543210', thread_created: true, history_recorded: true, usage_id: '7' } }).errors).toEqual([])
+    expect(validator('WorkbenchChatResult')({ ok: true, status: 200, result: { ...turn, thread_id: null, user_message_id: null, assistant_message_id: null, thread_created: false, history_recorded: false, usage_id: null } }).errors).toEqual([])
+    const err = validator('WorkbenchChatError')
+    expect(err({ error: 'the id is taken, the row changed since it was read, or another agent holds the task', reason: 'conflict', status: 409, code: 'thread_archived', detail: 'the thread is archived; restore it or start a new one' }).errors).toEqual([])
+    expect(err({ error: 'the policy gate refused the call', reason: 'policy_denied', status: 403, code: 'rpm_denied', thread_id: thread.thread_id, user_message_id: 'cm-0123456789abcdef', assistant_message_id: 'cm-fedcba9876543210', thread_created: false, history_recorded: true }).errors).toEqual([])
   })
 })

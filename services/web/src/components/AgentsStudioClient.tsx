@@ -5,15 +5,19 @@
 // catalog are listed below the roster, each linking to its full page, so the page says something true with loop
 // control off. Spec 0042: the Skills tab is jonhill90/skills at the pinned commit, and a saved slug outside it is marked
 // unverified; the Box tab shows the agent's Job and NetworkPolicy as loop-engine builds them (GET .../box-spec).
+// Spec 0043: a view switch above it, Roster & Studio | Coordination Graph (?view=graph, kept in the address with
+// history.replaceState), the graph drawn by CoordinationGraphSvg.tsx from the same read and the /work board's tasks.
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Bot, Box, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { AlertTriangle, Bot, Box, Network, LayoutGrid, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
   AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, SKILLS_CATALOG, SKILLS_PINNED_REF, TEMPLATES, TOOLS,
   draftBody, filterSkills, formatRule, isPinnedSkill, money, monogram, newAgentBody, num, parseRule, toDraft, toggle,
   type AgentDraft, type AgentTab, type BoxSpec, type SkillCategory, type WbAgent, type WbModel, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { agentPath, boxSpecPath, send, sentence } from './workbench-api'
+import { CoordinationGraphView } from './CoordinationGraphSvg'
+import { cgFilter, nodeId, type CgFilter, type CoordinationWork } from '@/lib/coordination-graph'
 
 export interface SheetRef { id: string; name: string; purpose: string }
 
@@ -29,9 +33,20 @@ export function StatusPill({ status }: { status: string }) {
   return <span className={`wb-pill st-${status}`}><span className="wb-dot" aria-hidden="true" />{status}</span>
 }
 
-export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew }: {
+export type StudioView = 'studio' | 'graph'
+
+/** The address with one query value set, or dropped when null; the others kept. */
+function remember(values: Record<string, string | null>) {
+  const u = new URL(window.location.href)
+  for (const [k, v] of Object.entries(values)) { if (v === null) u.searchParams.delete(k); else u.searchParams.set(k, v) }
+  window.history.replaceState(window.history.state, '', u)
+}
+
+export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'studio', initialFilter }: {
   view: WorkbenchView; sheets: SheetRef[]; sheetsNote: string | null; initialAgent?: string; initialTab?: AgentTab; initialNew?: boolean
+  work?: CoordinationWork; initialView?: StudioView; initialFilter?: string
 }) {
+  const [mode, setMode] = useState<StudioView>(initialView)
   const live = view.state === 'on' && view.agents !== null
   const [agents, setAgents] = useState<WbAgent[]>(view.agents ?? [])
   const [selected, setSelected] = useState<string | null>(() => (view.agents?.find((a) => a.agent_id === initialAgent) ?? view.agents?.[0])?.agent_id ?? null)
@@ -52,8 +67,20 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
     setAgents(rest); setSelected(rest[0]?.agent_id ?? null); setNotice(`Deleted ${id}.`)
   }
   const pick = (id: string) => { setSelected(id); setNotice(null) }
+  const switchTo = (m: StudioView) => { setMode(m); remember({ view: m === 'graph' ? 'graph' : null }) }
+  const editInStudio = (id: string) => { setSelected(id); setTab('identity'); setNotice(null); setMode('studio'); remember({ view: null, agent: id, filter: null }) }
 
   return (
+    <>
+    <div className="cg-switch" role="tablist" aria-label="Agents view">
+      <button type="button" role="tab" id="cg-view-studio" aria-selected={mode === 'studio'} onClick={() => switchTo('studio')}><LayoutGrid size={15} aria-hidden="true" />Roster &amp; Studio</button>
+      <button type="button" role="tab" id="cg-view-graph" aria-selected={mode === 'graph'} onClick={() => switchTo('graph')}><Network size={15} aria-hidden="true" />Coordination Graph</button>
+    </div>
+    {mode === 'graph' ? (
+      <CoordinationGraphView view={view} agents={agents} work={work} initialFilter={cgFilter(initialFilter)}
+        initialSelected={initialAgent && agents.some((a) => a.agent_id === initialAgent) ? nodeId('agent', initialAgent) : null}
+        onEdit={editInStudio} onFilter={(f: CgFilter) => remember({ filter: f === 'all' ? null : f })} />
+    ) : (
     <div className="wb-studio">
       <aside className="wb-roster" aria-label="Agents">
         <div className="wb-ro-head">
@@ -114,6 +141,8 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
       </section>
       {drawer && <NewAgentDrawer taken={agents.map((a) => a.agent_id)} onClose={() => setDrawer(false)} onCreated={added} />}
     </div>
+    )}
+    </>
   )
 }
 

@@ -299,7 +299,12 @@ def test_a_key_that_is_not_mounted_is_503_naming_the_provider_and_its_ref_never_
     transport = Recorder(body=REPLIES["anthropic"])
     err = refusal(store, gate, transport, environ={})
     assert (err.status, err.code) == (503, "secret_not_mounted")
-    assert err.body() == {"error": "provider secrets directory is not mounted", "refusal": {
+    body = err.body()
+    # Spec 0043: the refusal also names the thread it was kept in, as a blocked receipt.
+    kept = {k: body["refusal"].pop(k) for k in ("thread_id", "user_message_id", "assistant_message_id",
+                                                 "thread_created", "history_recorded")}
+    assert kept["thread_created"] is True and kept["history_recorded"] is True
+    assert body == {"error": "provider secrets directory is not mounted", "refusal": {
         "code": "secret_not_mounted", "detail": "provider secrets directory is not mounted", "agent_id": "builder-core",
         "model_id": "m-1", "provider_id": "anthropic", "provider_name": "Anthropic",
         "secret_ref": "openbao:c1/providers/anthropic"}}
@@ -434,7 +439,7 @@ def test_a_request_outside_the_rules_is_400_naming_the_field_not_the_value(body)
 def test_a_field_name_is_never_echoed_since_it_could_carry_anything():
     with pytest.raises(ChatRefused) as caught:
         check_chat_request({"agent_id": "a", "messages": HELLO, KEY: 1})
-    assert caught.value.detail == "the body takes only agent_id, messages and model_id"
+    assert caught.value.detail == "the body takes only agent_id, messages, model_id and thread_id"
     assert KEY not in json.dumps(caught.value.body())
 
 

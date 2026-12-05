@@ -24,7 +24,7 @@ class SkillsCatalogCopies(unittest.TestCase):
         d = json.loads(COPIES[0].read_text(encoding="utf-8"))
         self.assertEqual(d["format"], "central-hub-skills-catalog/v1")
         self.assertEqual(d["source_repo"], "jonhill90/skills")
-        self.assertEqual(d["pinned_ref"], "8f57ba5")
+        self.assertEqual(d["pinned_ref"], "dc7989d")
         self.assertTrue(d["pinned_commit"].startswith(d["pinned_ref"]))
         self.assertEqual(len(d["skills"]), 44)
         cats = {c["id"] for c in d["categories"]}

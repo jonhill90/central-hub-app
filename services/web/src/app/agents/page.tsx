@@ -2,7 +2,7 @@ import { Bot } from 'lucide-react'
 import { hub } from '@/lib/hub'
 import { AgentsStudioClient, type SheetRef } from '@/components/AgentsStudioClient'
 import { agentTab } from '@/lib/workbench-catalog'
-import { workbenchView } from '../workbench-view'
+import { agentsView } from '../workbench-view'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,10 +11,11 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 
 // Spec 0036: the A1 Agents Studio. The workbench's agents, models and usage come from loop-engine on this request; the
 // agent sheets from the catalog are listed too, read-only, so the page says something true with loop control off.
+// Spec 0043: ?view=graph opens the Coordination Graph, drawn from the same read and the /work board's tasks.
 export default async function Agents({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams
-  const [view, sheets] = await Promise.all([
-    workbenchView(),
+  const [{ view, work }, sheets] = await Promise.all([
+    agentsView(),
     hub().getAgents().then((a): { list: SheetRef[]; note: string | null } => ({ list: a.map((x) => ({ id: x.id, name: x.name, purpose: x.purpose })), note: null }))
       .catch(() => ({ list: [], note: 'the agent sheets cannot be read' })),
   ])
@@ -24,7 +25,8 @@ export default async function Agents({ searchParams }: { searchParams: Search })
         <h1><Bot size={24} aria-hidden="true" /> Agents Studio</h1>
         <p className="muted">Each workbench agent is kept in loop-engine: who it is, what it may use, its model and ceilings, and its box. Sheets are what an agent is <strong>meant to be</strong>.</p>
       </div>
-      <AgentsStudioClient view={view} sheets={sheets.list} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'} />
+      <AgentsStudioClient view={view} sheets={sheets.list} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
+        work={work} initialView={one(sp.view) === 'graph' ? 'graph' : 'studio'} initialFilter={one(sp.filter)} />
     </>
   )
 }

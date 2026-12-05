@@ -76,7 +76,6 @@ def factory(request, tmp_path):
     ("http://localhost:27123", None, "http://localhost:27123"),
     ("http://grafana.monitoring.svc.cluster.local:3000", None, "http://grafana.monitoring.svc.cluster.local:3000"),
     ("https://grafana.monitoring.svc.cluster.local", "env:HUB_CONNECTOR_GRAFANA", "https://grafana.monitoring.svc.cluster.local"),
-    ("https://1.1.1.1", None, "https://1.1.1.1"),
 ])
 def test_an_endpoint_is_https_or_a_keyless_local_http(url, secret_ref, stored):
     assert check_endpoint_url(url, secret_ref) == stored
@@ -86,8 +85,11 @@ def test_an_endpoint_is_https_or_a_keyless_local_http(url, secret_ref, stored):
     ("http://grafana.example.com", None, "http is only for a keyless connector"),
     ("http://localhost:8080", "openbao:c1/connectors/x", "a key never goes in plaintext"),
     ("http://grafana.monitoring.svc.cluster.local", "env:HUB_CONNECTOR_GRAFANA", "a key never goes in plaintext"),
-    ("https://192.168.1.10", None, "not a public one"),
-    ("https://169.254.169.254/latest", None, "not a public one"),
+    ("https://192.168.1.10", None, "names a host, not an address"),
+    ("https://169.254.169.254/latest", None, "names a host, not an address"),
+    ("https://1.1.1.1", None, "names a host, not an address"),
+    ("https://grafana.example.com/sk-" + "Q" * 30, None, "endpoint_url holds no key"),
+    ("https://grafana.example.com/hook/" + "a" * 40, None, "endpoint_url holds no key"),
     ("https://user:pw@grafana.example.com", None, "no user, password"),
     ("https://grafana.example.com/?token=x", None, "no user, password, query"),
     ("ftp://grafana.example.com", None, "an https URL with a host"),
@@ -209,6 +211,9 @@ def test_postgres_refuses_a_key_or_a_mismatched_kind_written_around_the_store(pg
                       ("openbao:c1/../x", None)):
         with pytest.raises(psycopg.errors.CheckViolation):
             pg(pg_db, insert, ref, hint)
+    for url in ("https://x/sk-abcdef", "https://x/" + "a" * 40, "https://x/" + "0f" * 16):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            pg(pg_db, "INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url) VALUES ('u', 'U', 'grafana', %s)", url)
     pg(pg_db, insert, "openbao:c1/connectors/grafana", "••••7Q2f")
     with pytest.raises(psycopg.errors.CheckViolation):
         pg(pg_db, "INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url) VALUES ('d', 'D', 'grafana', 'ftp://x')")

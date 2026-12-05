@@ -131,6 +131,7 @@ describe('the connector and plugin checks restate loop-engine\'s (spec 0042)', (
       [{ ...base, endpoint_url: 'http://grafana.example.com' }, 'http is only for a keyless connector'],
       [{ ...base, endpoint_url: 'http://localhost:3000', secret_ref: 'env:HUB_CONNECTOR_GRAFANA' }, 'a key never goes in plaintext'],
       [{ ...base, endpoint_url: 'https://192.168.1.4' }, 'names a host, not an address'],
+      [{ ...base, endpoint_url: 'https://grafana.example.com/sk-' + 'Q'.repeat(30) }, 'endpoint_url holds no key'],
       [{ ...base, kind: 'ssh' }, 'kind is one of'],
       [{ ...base, notes: `token ${RAW_KEY}` }, 'notes holds no key'],
       [{ ...base, password: 'x' }, 'unknown field: password'],
@@ -179,9 +180,15 @@ describe('/api/v1/workbench/connectors, plugins, marketplace and box-spec (spec 
     expect(seen.at(-1)).toMatchObject({ method: 'PATCH', body: { enabled: false, version: 2 } })
     expect((await json(await patchConnector(req('PATCH', '/api/v1/workbench/connectors/proxmox', { id: 'other' }), params('connectorId', 'proxmox')))).status).toBe(400)
     expect(await json(await deleteConnector(req('DELETE', '/api/v1/workbench/connectors/proxmox'), params('connectorId', 'proxmox')))).toMatchObject({ status: 200, body: { result: { deleted: true, id: 'proxmox' } } })
-    // A reply that carries a key-like hint is not passed on.
-    reply = () => ({ status: 200, body: { connectors: [{ ...CONNECTOR, key_hint: 'sk-abcdefgh' }], count: 1 } })
-    expect((await json(await listConnectors(req('GET', '/api/v1/workbench/connectors')))).body.reason).toBe('loop_api_bad_response')
+    // A reply loop-engine's own rules would refuse is not passed on: a key-like hint, a key in the endpoint, an env
+    // reference off the connectors' allowlist, an http endpoint with a key, an address literal.
+    for (const bad of [{ key_hint: 'sk-abcdefgh' }, { endpoint_url: `https://pve.example.com/${RAW_KEY}` }, { secret_ref: 'env:ANTHROPIC_API_KEY' },
+      { endpoint_url: 'http://localhost:8006' }, { endpoint_url: 'https://172.16.2.3' }]) {
+      reply = () => ({ status: 200, body: { connectors: [{ ...CONNECTOR, ...bad }], count: 1 } })
+      const r = await json(await listConnectors(req('GET', '/api/v1/workbench/connectors')))
+      expect(r.body.reason, JSON.stringify(bad)).toBe('loop_api_bad_response')
+      expect(JSON.stringify(r.body)).not.toContain(RAW_KEY)
+    }
   })
   it('installs, switches and uninstalls a plugin by its encoded id, and reads the marketplace', async () => {
     reply = (s) => (s.url === '/workbench/marketplace' ? { status: 200, body: liveMarket() }

@@ -259,10 +259,12 @@ export function checkConnectorSecretRef(v: unknown): string | null {
 }
 
 /** A connector's endpoint: https to a named host, or http or https to loopback or a cluster Service, and http only
- *  with no secret_ref; no user, password, query, fragment or address literal. loop-engine checks it again. */
+ *  with no secret_ref; no user, password, query, fragment, address literal or anything that looks like a key.
+ *  loop-engine checks it again. */
 export function checkEndpointUrl(v: unknown, secretRef: string | null): string {
   const s = text(v, 'endpoint_url', 1, 512)
   if (/[^\x21-\x7e]/.test(s) || s.includes('\\')) bad('endpoint_url holds only printable ASCII, with no space or backslash')
+  if (looksLikeAKey(s)) bad('endpoint_url holds no key: name where it is kept in secret_ref')
   let u: URL
   try { u = new URL(s) } catch { return bad('endpoint_url cannot be parsed') }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') bad('endpoint_url is an https URL with a host')
@@ -457,8 +459,11 @@ const passes = (check: (v: unknown) => unknown, v: unknown) => { try { check(v);
 
 export function connectorOut(r: unknown): Json | null {
   if (!isObj(r)) return null
-  const ok = SLUG.test(String(r.id)) && str(r.name, 120) && (CONNECTOR_KINDS as readonly unknown[]).includes(r.kind) && str(r.endpoint_url, 512)
-    && (ACCESS_MODES as readonly unknown[]).includes(r.access_mode) && passes(checkSecretRef, r.secret_ref) && passes(checkKeyHint, r.key_hint)
+  // The request rules again: an endpoint, reference or hint loop-engine would refuse is never passed on.
+  const ref = passes(checkConnectorSecretRef, r.secret_ref) ? (r.secret_ref as string | null) : undefined
+  const ok = SLUG.test(String(r.id)) && str(r.name, 120) && (CONNECTOR_KINDS as readonly unknown[]).includes(r.kind)
+    && ref !== undefined && passes((u) => checkEndpointUrl(u, ref), r.endpoint_url)
+    && (ACCESS_MODES as readonly unknown[]).includes(r.access_mode) && passes(checkKeyHint, r.key_hint)
     && typeof r.enabled === 'boolean' && str(r.notes, 1000) && (CONNECTOR_STATUSES as readonly unknown[]).includes(r.status) && intOrNull(r.last_latency_ms)
     && (r.last_checked_at === null || time(r.last_checked_at)) && typeof r.has_secret_ref === 'boolean' && int(r.version, 1) && time(r.updated_at)
     && (SECRET_STATUSES as readonly unknown[]).includes(r.secret_status)

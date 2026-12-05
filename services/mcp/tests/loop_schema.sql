@@ -287,10 +287,13 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   version         INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
--- workbench_providers_no_key's rule again, for a connector. Replaced with the same text each time.
+-- workbench_providers_no_key's rule again, for a connector, and for its endpoint_url too (a key in a URL's path is still
+-- a key). Replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_no_key;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_no_key CHECK (
-  (secret_ref IS NULL
+  endpoint_url !~* '[:/=](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
+  AND endpoint_url !~ '[0-9a-fA-F]{32}' AND endpoint_url !~ '[A-Za-z0-9+_=-]{40}'
+  AND (secret_ref IS NULL
    OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
        AND secret_ref !~ '[:/]\.\.?(/|$)'
        AND secret_ref !~* '[:/](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'

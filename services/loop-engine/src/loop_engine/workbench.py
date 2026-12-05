@@ -333,12 +333,15 @@ def check_connector_secret_ref(value: Any) -> str | None:
 
 
 def check_endpoint_url(value: Any, secret_ref: str | None) -> str:
-    """Spec 0042, a connector's endpoint: https to a host that is not local and, when it is an address, a public one;
-    or http or https to loopback or a cluster Service. http only for a connector with no secret_ref, so a key never
-    goes in plaintext. A path is kept (a Keycloak realm, say); no user, password, query or fragment."""
+    """Spec 0042, a connector's endpoint: https to a named host that is not local, or http or https to loopback or a
+    cluster Service; never an address literal other than loopback (the web app's rule too). http only for a connector
+    with no secret_ref, so a key never goes in plaintext. A path is kept (a Keycloak realm, say); no user, password,
+    query or fragment, and nothing that looks like a key anywhere in it."""
     _text(value, "endpoint_url", 1, MAX_URL)
     if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in value) or "\\" in value:
         raise WorkbenchInvalid("endpoint_url holds only printable ASCII, with no space or backslash")
+    if looks_like_a_key(value):
+        raise WorkbenchInvalid("endpoint_url holds no key: name where it is kept in secret_ref")
     try:
         split = urlsplit(value)
         host = split.hostname
@@ -363,10 +366,7 @@ def check_endpoint_url(value: Any, secret_ref: str | None) -> str:
         except ValueError:
             pass  # a name: safe_fetch checks every address it resolves to, at each probe
         else:
-            try:
-                validate_public_ip(host)
-            except SsrfBlockedError:
-                raise WorkbenchInvalid("endpoint_url's address is not a public one") from None
+            raise WorkbenchInvalid("endpoint_url names a host, not an address")
     return value.rstrip("/") if split.path not in ("", "/") else f"{scheme}://{split.netloc}"
 
 

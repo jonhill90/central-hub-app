@@ -79,10 +79,10 @@ describe('the H1 Twin Rolling Hills mark (spec 0034)', () => {
 })
 
 describe('the grouped side menu and the Lab Map (spec 0034)', () => {
-  it('shows Operate, Build and Account with their links, and the Lab Map shut on home', () => {
+  it('shows Operate, Build, Connect and Account with their links, and the Lab Map shut on home', () => {
     const html = side(render('/'))
     const heads = [...html.matchAll(/<p class="nav-head" id="nav-(\w+)">([^<]+)<\/p>/g)].map((m) => m[2])
-    expect(heads).toEqual(['Operate', 'Build', 'Account'])
+    expect(heads).toEqual(['Operate', 'Build', 'Connect', 'Account'])
     for (const l of nav.top) expect(html).toContain(`href="${l.href}"`)
     expect(html).toMatch(/<details class="lab-map"><summary>/)
     expect(html).toContain('<span class="lbl">Lab Map</span>')
@@ -91,7 +91,7 @@ describe('the grouped side menu and the Lab Map (spec 0034)', () => {
     for (const a of nav.areas) { expect(lab).toContain(`href="${a.href}"`); for (const r of a.children) expect(lab).toContain(`href="${r.href}"`) }
   })
   it('marks exactly the current workspace, also under it', () => {
-    for (const [p, href] of [['/', '/'], ['/runs', '/runs'], ['/runs/run-1', '/runs'], ['/facts', '/facts'], ['/profile', '/profile']]) {
+    for (const [p, href] of [['/', '/'], ['/runs', '/runs'], ['/runs/run-1', '/runs'], ['/facts', '/facts'], ['/connect', '/connect'], ['/profile', '/profile']]) {
       const html = side(render(p))
       const current = [...html.matchAll(/<a [^>]*>/g)].map((m) => m[0]).filter((a) => a.includes('aria-current="page"')).map((a) => a.match(/href="([^"]+)"/)?.[1])
       expect(current, p).toEqual([href])

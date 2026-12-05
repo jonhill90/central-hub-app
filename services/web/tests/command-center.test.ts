@@ -67,7 +67,7 @@ describe('the Command Center page (spec 0029)', () => {
     expect(html).toContain('href="/runs/r-paused">Review &amp; answer</a>')
     expect(html).toContain('aria-label="Running 1, Needs Jon 1, Delivered 1, Blocked / Failed 2, Unknown 0"')
     for (const s of RUN_STATUSES) expect(html).toContain(`href="/runs?status=${s}"`)
-    for (const href of ['/runs', '/facts', '/agents', '/harness', '/systems', '/work', '/profile']) expect(html).toContain(`class="card jump-card" href="${href}"`)
+    for (const href of ['/runs', '/facts', '/agents', '/harness', '/connect', '/systems', '/work', '/profile']) expect(html).toContain(`class="card jump-card" href="${href}"`)
     // The fact graph answers nothing the mock knows: Unavailable, not 0.
     expect(html).toMatch(/Verified facts<\/div><div class="n">Unavailable<\/div>/)
     expect(html).toContain('id="areas"')

@@ -16,7 +16,8 @@
 // provider never carries a key: only `secret_ref` (openbao:<path> or env:<VARIABLE>) and a masked `key_hint`, and text
 // that looks like a key is refused in both, here and in loop-engine.
 import { SESSION_COOKIE } from './auth/guard'
-import { Refused, call, callDeps, configured, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
+import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
+import type { WbAgent, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
 
 export const WB_MAX_REQUEST = 64 * 1024 // an agent's soul_md is up to 16,000 characters
 export const LIST_MAX = 1000
@@ -385,16 +386,60 @@ export async function workbench(req: Request, op: Op, id: string | null, deps: D
     if (new URL(req.url).search) bad('the workbench paths take no query')
     const key = spec.id ? spec.id(id) : ''
     const body = spec.body ? spec.body(await readBody(req), spec.id ? key : null) : null
-    const a = await call(spec.path(key), body, callDeps(env, deps), spec.method)
-    if (a.body.ok !== true) {
-      const reason = (typeof a.body.reason === 'string' && a.body.reason in WB_REASONS ? a.body.reason : 'loop_api_error') as WbReason
-      return { status: a.status, body: { error: WB_REASONS[reason], reason, ...(typeof a.body.status === 'number' ? { status: a.body.status } : {}) } }
-    }
-    const result = spec.result(a.body.result)
-    if (!result) refuse(502, 'loop_api_bad_response')
-    return { status: a.status, body: { ok: true, status: a.status, result } }
+    return answer(await call(spec.path(key), body, callDeps(env, deps), spec.method), spec)
   } catch (e) {
     return refusal(e)
+  }
+}
+
+/** loop-engine's answer as the app passes it on: its refusal as the app's fixed sentence, a success rebuilt and checked. */
+function answer(a: Answer, spec: OpSpec): Answer {
+  if (a.body.ok !== true) {
+    const reason = (typeof a.body.reason === 'string' && a.body.reason in WB_REASONS ? a.body.reason : 'loop_api_error') as WbReason
+    return { status: a.status, body: { error: WB_REASONS[reason], reason, ...(typeof a.body.status === 'number' ? { status: a.body.status } : {}) } }
+  }
+  const result = spec.result(a.body.result)
+  if (!result) refuse(502, 'loop_api_bad_response')
+  return { status: a.status, body: { ok: true, status: a.status, result } }
+}
+
+// --- the pages' first read (spec 0036) ----------------------------------------------------------------------------------
+
+export type ReadOp = 'agents.list' | 'providers.list' | 'models.list' | 'usage'
+
+/** One of the four list reads for a page, by the route's rules: off (503, no call), a valid session (401), one GET. */
+export async function readWorkbench(op: ReadOp, cookie: string | undefined, deps: Deps = {}): Promise<Answer> {
+  const env = deps.env ?? process.env
+  try {
+    if (!configured(env)) refuse(503, 'loop_control_not_configured')
+    if (!sessionFrom(cookie, env, deps.now)) refuse(401, 'sign_in_required')
+    return answer(await call(OPS[op].path(''), null, callDeps(env, deps), 'GET'), OPS[op])
+  } catch (e) {
+    return refusal(e)
+  }
+}
+
+/** What /agents and /connect show on first paint: with LOOP_ENGINE_API_URL unset, `off`, no cookie read and no call;
+ *  with no valid session, `signed_out` and no call; else the four reads at once, each list null with its reason's
+ *  sentence when it failed. `canWrite` is spec 0025's: loop control on (its token readable) and the person an admin. */
+export async function loadWorkbench(cookie: () => string | undefined, deps: Deps = {}): Promise<WorkbenchView> {
+  const env = deps.env ?? process.env
+  const view: WorkbenchView = { state: 'off', canWrite: false, agents: null, providers: null, models: null, usage: null, notes: {} }
+  if (!configured(env)) return view
+  const c = cookie()
+  const session = sessionFrom(c, env, deps.now)
+  if (!session) return { ...view, state: 'signed_out' }
+  const [agents, providers, models, usage] = await Promise.all((['agents.list', 'providers.list', 'models.list', 'usage'] as const).map((op) => readWorkbench(op, c, deps)))
+  const pick = <T,>(a: Answer, key: keyof WorkbenchView['notes'], list?: string): T | null => {
+    if (a.body.ok === true) return (list ? (a.body.result as Json)[list] : a.body.result) as T
+    view.notes[key] = typeof a.body.error === 'string' ? a.body.error : WB_REASONS.loop_api_error
+    return null
+  }
+  return {
+    ...view, state: 'on',
+    canWrite: controlState(env, deps.readFile) === 'on' && isAdmin(session, env),
+    agents: pick<WbAgent[]>(agents, 'agents', 'agents'), providers: pick<WbProvider[]>(providers, 'providers', 'providers'),
+    models: pick<WbModel[]>(models, 'models', 'models'), usage: pick<WbUsage>(usage, 'usage'),
   }
 }
 

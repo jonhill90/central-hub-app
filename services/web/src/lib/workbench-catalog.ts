@@ -93,37 +93,45 @@ export const isPinnedSkill = (slug: string) => SKILL_SLUGS.has(slug)
 export type ToolGroup = 'hub-mcp' | 'worker'
 export interface ToolEntry { id: string; group: ToolGroup; summary: string; writes: boolean }
 
-/** hub-mcp's twenty-two tools (spec 0017 and on) and the worker's own tools. The four loop control tools and the six
- *  task board changes (spec 0039) change state and are behind hub-mcp's own setting. */
+/** hub-mcp's 29 tools, in the order services/mcp/src/hub_mcp/server.py registers them (spec 0043): 18 read-only, and
+ *  11 admin-gated control tools (writes: the four loop controls, the six task board changes and facts_assert), each off
+ *  unless hub-mcp's loop control is set and refused to a caller outside its admin groups. Then the worker's own tools. */
 export const TOOLS: ToolEntry[] = [
-  { id: 'hub_orient', group: 'hub-mcp', summary: 'Where things are: repos, docs, notebook', writes: false },
-  { id: 'notebook_search', group: 'hub-mcp', summary: 'Search the agent notebook', writes: false },
+  { id: 'hub_orient', group: 'hub-mcp', summary: 'Start here: a compact summary of the hub', writes: false },
+  { id: 'notebook_search', group: 'hub-mcp', summary: 'Search the notebook\'s clean subtrees', writes: false },
   { id: 'notebook_read', group: 'hub-mcp', summary: 'Read one notebook note', writes: false },
   { id: 'c1_read', group: 'hub-mcp', summary: 'Read the C1 cluster\'s state', writes: false },
-  { id: 'github_read', group: 'hub-mcp', summary: 'Read repositories, issues and pull requests', writes: false },
+  { id: 'github_read', group: 'hub-mcp', summary: 'Read a repository\'s pull requests and issues', writes: false },
   { id: 'graph_query', group: 'hub-mcp', summary: 'Query the fact graph', writes: false },
   { id: 'graph_stats', group: 'hub-mcp', summary: 'The fact graph\'s counts', writes: false },
-  { id: 'loop_runs', group: 'hub-mcp', summary: 'List loop runs', writes: false },
-  { id: 'loop_run_detail', group: 'hub-mcp', summary: 'One run\'s steps and events', writes: false },
-  { id: 'loop_graphs', group: 'hub-mcp', summary: 'The loop graphs loop-engine lists', writes: false },
-  { id: 'loop_start', group: 'hub-mcp', summary: 'Start a run (opt-in)', writes: true },
-  { id: 'loop_steer', group: 'hub-mcp', summary: 'Steer a running loop (opt-in)', writes: true },
-  { id: 'loop_approve', group: 'hub-mcp', summary: 'Answer a paused ask (opt-in)', writes: true },
-  { id: 'loop_resume', group: 'hub-mcp', summary: 'Resume a run (opt-in)', writes: true },
-  { id: 'work_list', group: 'hub-mcp', summary: 'The shared task board (spec 0039)', writes: false },
+  { id: 'loop_runs', group: 'hub-mcp', summary: 'loop-engine\'s newest runs', writes: false },
+  { id: 'loop_run_detail', group: 'hub-mcp', summary: 'One run\'s receipt, steps and events', writes: false },
+  { id: 'loop_graphs', group: 'hub-mcp', summary: 'The loop graphs loop_start can run', writes: false },
+  { id: 'loop_start', group: 'hub-mcp', summary: 'Start a run, a dry run by default (admin)', writes: true },
+  { id: 'loop_steer', group: 'hub-mcp', summary: 'Queue a note for a run\'s next worker (admin)', writes: true },
+  { id: 'loop_approve', group: 'hub-mcp', summary: 'Answer a paused ask YES or NO (admin)', writes: true },
+  { id: 'loop_resume', group: 'hub-mcp', summary: 'Resume a paused or failed run (admin)', writes: true },
+  { id: 'work_list', group: 'hub-mcp', summary: 'The shared task board', writes: false },
   { id: 'work_get', group: 'hub-mcp', summary: 'One task and its handoff timeline', writes: false },
-  { id: 'work_create', group: 'hub-mcp', summary: 'Add a task to the board (opt-in)', writes: true },
-  { id: 'work_claim', group: 'hub-mcp', summary: 'Claim a task (opt-in)', writes: true },
-  { id: 'work_update', group: 'hub-mcp', summary: 'Change a task at its version (opt-in)', writes: true },
-  { id: 'work_handoff', group: 'hub-mcp', summary: 'Hand a task to another agent (opt-in)', writes: true },
-  { id: 'work_release', group: 'hub-mcp', summary: 'Let go of a claimed task (opt-in)', writes: true },
-  { id: 'work_comment', group: 'hub-mcp', summary: 'Comment on a task\'s timeline (opt-in)', writes: true },
+  { id: 'work_create', group: 'hub-mcp', summary: 'Add a task to the board (admin)', writes: true },
+  { id: 'work_claim', group: 'hub-mcp', summary: 'Claim a task (admin)', writes: true },
+  { id: 'work_update', group: 'hub-mcp', summary: 'Change a task at its version (admin)', writes: true },
+  { id: 'work_handoff', group: 'hub-mcp', summary: 'Hand a task to another agent (admin)', writes: true },
+  { id: 'work_release', group: 'hub-mcp', summary: 'Let go of a claimed task (admin)', writes: true },
+  { id: 'work_comment', group: 'hub-mcp', summary: 'Comment on a task\'s timeline (admin)', writes: true },
+  { id: 'ontology_read', group: 'hub-mcp', summary: 'The fact graph\'s ontology 2.0', writes: false },
+  { id: 'facts_neighbors', group: 'hub-mcp', summary: 'An entity\'s neighbourhood in the fact graph', writes: false },
+  { id: 'facts_path', group: 'hub-mcp', summary: 'The shortest chain of facts between two entities', writes: false },
+  { id: 'facts_blast_radius', group: 'hub-mcp', summary: 'What fails if an entity fails', writes: false },
+  { id: 'facts_contradictions', group: 'hub-mcp', summary: 'Active facts that disagree', writes: false },
+  { id: 'rag_search', group: 'hub-mcp', summary: 'Search loop-engine\'s retrieval chunks, with citations', writes: false },
+  { id: 'facts_assert', group: 'hub-mcp', summary: 'Append one runtime fact, checked against the ontology (admin)', writes: true },
   { id: 'git_worktree', group: 'worker', summary: 'A worktree of its own per run', writes: true },
   { id: 'test_runner', group: 'worker', summary: 'Run the tests in the worktree', writes: false },
   { id: 'safe_fetch', group: 'worker', summary: 'The SSRF-pinned fetcher (spec 0033)', writes: false },
-  { id: 'rag_search', group: 'worker', summary: 'Hybrid retrieval with citations (spec 0033)', writes: false },
 ]
 export const HUB_MCP_TOOL_COUNT = TOOLS.filter((t) => t.group === 'hub-mcp').length
+export const HUB_MCP_ADMIN_TOOL_COUNT = TOOLS.filter((t) => t.group === 'hub-mcp' && t.writes).length
 
 /** The skills whose slug, category or summary has every word of the query; with `only`, just the chosen ones. */
 export function filterSkills(query: string, category: SkillCategory, chosen: readonly string[] = [], only = false): SkillEntry[] {
@@ -407,11 +415,16 @@ export interface WbChatResult {
   agent_id: string; agent_name: string; provider_id: string; provider_name: string; provider_kind: ProviderKind; model_id: string
   reply: string; reply_truncated: boolean; finish_reason: string | null; tokens_in: number | null; tokens_out: number | null
   cost_usd: string | null; latency_ms: number; usage_recorded: boolean; truncated: boolean
+  /** Spec 0043: the thread the turn was kept in and its two messages (null when it was not kept). */
+  thread_id?: string | null; user_message_id?: string | null; assistant_message_id?: string | null; thread_created?: boolean
+  history_recorded?: boolean; usage_id?: string | null
 }
 /** A refused turn: the app's sentence and reason, and loop-engine's code, detail and what to fix, when it said. */
 export interface WbChatError {
   status: number; error: string; reason: string | null; code?: string; detail?: string
   provider_id?: string; provider_name?: string; secret_ref?: string; model_id?: string
+  /** Spec 0043: a refusal kept in its thread as the prompt and a system receipt. */
+  thread_id?: string; user_message_id?: string; assistant_message_id?: string; thread_created?: boolean; history_recorded?: boolean
   policy?: Partial<Record<'requests_last_60s' | 'rpm_limit' | 'daily_tokens' | 'daily_tokens_limit', number>> & Partial<Record<'daily_cost_usd' | 'daily_cost_usd_limit', string | null>>
 }
 

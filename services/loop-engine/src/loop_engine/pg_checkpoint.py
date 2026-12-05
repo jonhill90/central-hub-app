@@ -486,13 +486,13 @@ class PgUsageLedger:
         cost_usd: Decimal | None,
         run_id: str | None,
         recorded_at: datetime.datetime,
-    ) -> None:
+    ) -> int:
         cost, at = check_usage(principal, model, tokens_in, tokens_out, cost_usd, run_id, recorded_at)
-        self._run(
+        return int(self._run(
             "INSERT INTO loop.usage_ledger (principal, run_id, model, tokens_in, tokens_out, cost_usd, recorded_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING usage_id",
             (principal, run_id, model, tokens_in, tokens_out, cost, at),
-        )
+        ).fetchone()[0])
 
     def summarize(self, principal: str, now: datetime.datetime) -> UsageSummary:
         rpm_from, day = windows(now)
@@ -644,6 +644,7 @@ class PgRagStore(RagStore):
 
 
 _WORKBENCH_TABLE = re.compile(r"\bworkbench_(agents|providers|models|changes|connectors|plugins)\b")
+_CHAT_TABLE = re.compile(r"\bchat_(threads|messages)\b")
 
 
 class PgWorkbenchStore(WorkbenchStore):
@@ -720,7 +721,7 @@ class PgWorkbenchStore(WorkbenchStore):
 
     @staticmethod
     def _sql(sql: str) -> str:
-        return _WORKBENCH_TABLE.sub(r"loop.workbench_\1", sql).replace("?", "%s")
+        return _CHAT_TABLE.sub(r"loop.chat_\1", _WORKBENCH_TABLE.sub(r"loop.workbench_\1", sql)).replace("?", "%s")
 
     def _rows(self, sql: str, params: tuple) -> list[dict]:
         return self._run(lambda: self._db.execute(self._sql(sql), params).fetchall())
@@ -737,6 +738,16 @@ class PgWorkbenchStore(WorkbenchStore):
         ).fetchall())
         return [(r["principal"], int(r["calls"]), int(r["t_in"]), int(r["t_out"]), r["cost"], int(r["priced"]))
                 for r in rows]
+
+    def _append_usage(self, principal: str, model: str, tokens_in: int, tokens_out: int, cost_usd: Decimal | None,
+                      recorded_at: datetime.datetime) -> int:
+        """Spec 0043: a chat turn's usage row on this connection, so it commits or rolls back with the turn's messages."""
+        row = self._run(lambda: self._db.execute(
+            "INSERT INTO loop.usage_ledger (principal, run_id, model, tokens_in, tokens_out, cost_usd, recorded_at)"
+            " VALUES (%s, NULL, %s, %s, %s, %s, %s) RETURNING usage_id",
+            (principal, model, tokens_in, tokens_out, cost_usd, recorded_at),
+        ).fetchone())
+        return int(row["usage_id"])
 
     def _run(self, work: Callable[[], Any]) -> Any:
         try:

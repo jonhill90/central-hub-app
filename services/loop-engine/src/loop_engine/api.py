@@ -27,8 +27,17 @@ The workbench (spec 0035), on the store's own database (`workbench.py`), each an
     PATCH  /workbench/models/<id>            {"enabled": true | false};  DELETE
     GET    /workbench/usage                  today's (UTC) calls, tokens and reported cost from loop.usage_ledger
     GET    /workbench/changes?kind&id&limit  the append-only trail of agent, provider and model changes (spec 0040)
-    POST   /workbench/chat                   {"agent_id", "messages", "model_id"?}: one live chat turn behind the
-                                             policy gate, written to the usage ledger (spec 0038, workbench_chat.py)
+    POST   /workbench/chat                   {"agent_id", "messages", "model_id"?, "thread_id"?}: one live chat turn
+                                             behind the policy gate, written to the usage ledger (spec 0038,
+                                             workbench_chat.py) and kept in its thread (spec 0043)
+
+Spec 0043, on the same store: /chat's threads (chat_threads.py), each an agent's conversation, its messages append-only:
+
+    GET    /workbench/chat/threads?agent_id&include_archived&limit   {"threads", "count", "total", "limit", "filters"},
+                                             the last changed first
+    POST   /workbench/chat/threads           {"agent_id", "title"?, "task_id"?, "run_id"?}: a new, empty thread (201)
+    GET    /workbench/chat/threads/<id>      {"thread", "messages", "messages_total", "truncated"}, messages in order
+    PATCH  /workbench/chat/threads/<id>      {"title"?, "archived"?, "task_id"?, "run_id"?}: rename, archive or link
 
 Spec 0042, on the same store: the systems agents may reach, the skills and plugins installed for them, and an agent's box:
 
@@ -143,6 +152,7 @@ from .workbench import (
     probe_provider,
 )
 from .box_runner import box_spec
+from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import marketplace
 from .work_store import LIST_DEFAULT as TASKS_DEFAULT
 from .work_store import LIST_MAX as TASKS_MAX
@@ -410,6 +420,8 @@ def make_handler(
                 return self._send(200, PRESSURE_OFF if dispatcher is None else dispatcher.pressure_status())
             if parts[:2] == ["workbench", "tasks"]:
                 return self._tasks(method, parts[2:], url.query)
+            if parts[:3] == ["workbench", "chat", "threads"]:
+                return self._chat_threads(method, parts[3:], url.query)
             if parts[:2] in (["workbench", "ontology"], ["workbench", "facts"], ["workbench", "rag"]):
                 return self._knowledge(method, parts[1:], url.query)
             if parts[:1] == ["workbench"]:
@@ -638,6 +650,36 @@ def make_handler(
                 answer = getattr(store, action)(key, body)
                 self._send(201 if action == "comment" else 200, answer)
 
+        # --- /chat's threads (spec 0043) -----------------------------------------------------------------------------
+
+        def _chat_threads(self, method: str, rest: list[str], query: str) -> None:
+            if method not in ("POST", "PATCH") and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if len(rest) > 1 or not all(rest):
+                raise _Refused(404, "not found")
+            if method not in (("GET", "PATCH") if rest else ("GET", "POST")):
+                raise _Refused(405, "method not allowed")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            key = check_thread_id(urllib.parse.unquote(rest[0])) if rest else None
+            if query and not (key is None and method == "GET"):
+                raise _Refused(400, "only the thread list takes a query")
+            try:
+                check_change_actor(self.headers.get(ACTOR_HEADER))
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+            body = self._body() if method in ("POST", "PATCH") else None
+            filters = thread_filters(urllib.parse.parse_qs(query, keep_blank_values=True)) if key is None and method == "GET" else None
+            with contextlib.closing(workbench_factory()) as store:
+                if filters is not None:
+                    return self._send(200, list_threads(store, **filters))
+                if key is None:
+                    made = create_thread(store, body)
+                    return self._send(201, {"thread": made}, {"Location": f"/workbench/chat/threads/{made['thread_id']}"})
+                if method == "GET":
+                    return self._send(200, thread_detail(store, key))
+                return self._send(200, {"thread": update_thread(store, key, body)})
+
         # --- the knowledge graph (spec 0041) --------------------------------------------------------------------------
 
         def _knowledge(self, method: str, rest: list[str], query: str) -> None:
@@ -836,7 +878,8 @@ def make_handler(
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
 _LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
-_LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"})}
+_LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
+                          "chat": frozenset({"threads"})}
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 

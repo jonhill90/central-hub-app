@@ -219,7 +219,7 @@ class UsageLedger(Protocol):
         cost_usd: Decimal | None,
         run_id: str | None,
         recorded_at: datetime.datetime,
-    ) -> None: ...
+    ) -> int | None: ...  # spec 0043: the row's usage_id, when the ledger has one
 
     def summarize(self, principal: str, now: datetime.datetime) -> UsageSummary: ...
 
@@ -309,15 +309,15 @@ class SqliteUsageLedger:
         cost_usd: Decimal | None,
         run_id: str | None,
         recorded_at: datetime.datetime,
-    ) -> None:
+    ) -> int:
         cost, at = check_usage(principal, model, tokens_in, tokens_out, cost_usd, run_id, recorded_at)
         try:
             with self._lock:
-                self._db.execute(
+                return self._db.execute(
                     "INSERT INTO usage_ledger (principal, run_id, model, tokens_in, tokens_out, cost_usd, recorded_at)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (principal, run_id, model, tokens_in, tokens_out, None if cost is None else str(cost), _iso(at)),
-                )
+                ).lastrowid
         except sqlite3.Error as exc:
             raise LedgerError(f"the usage ledger refused the row ({exc.__class__.__name__})") from None
 
@@ -401,6 +401,10 @@ class PolicyGate:
 
     def health_snapshot(self) -> dict:
         return {"usage_write_gaps": self.usage_write_gaps}
+
+    def now(self) -> datetime.datetime:
+        """The gate's clock: the time a usage row it did not write itself is recorded at (spec 0043)."""
+        return as_utc(self._clock())
 
     def _principal_lock(self, principal: str) -> threading.Lock:
         with self._lock:
@@ -512,14 +516,27 @@ class PolicyGate:
         now: datetime.datetime | None = None,
     ) -> bool:
         """Append one usage row. False, and one more `usage_write_gaps`, when it could not be written."""
+        return self.record_usage_row(principal, model, tokens_in, tokens_out, cost_usd, run_id, now)[0]
+
+    def record_usage_row(
+        self,
+        principal: str,
+        model: str,
+        tokens_in: int,
+        tokens_out: int,
+        cost_usd: Decimal | None = None,
+        run_id: str | None = None,
+        now: datetime.datetime | None = None,
+    ) -> tuple[bool, int | None]:
+        """`record_usage`, and the row's usage_id when the ledger answers one (spec 0043), else None."""
         try:
             at = self._clock() if now is None else now
-            self._ledger.append(principal, model, tokens_in, tokens_out, cost_usd, run_id, at)
+            usage_id = self._ledger.append(principal, model, tokens_in, tokens_out, cost_usd, run_id, at)
         except Exception:  # noqa: BLE001 - a lost write is counted, never raised into a finished step
             with self._gaps_lock:
                 self._gaps += 1
-            return False
-        return True
+            return False, None
+        return True, usage_id if type(usage_id) is int else None
 
 
 # --- The provider wrapper --------------------------------------------------------------------------------------------

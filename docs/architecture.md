@@ -14,7 +14,7 @@ How the parts fit today. This file is living: it changes with each pull request 
 
 Status: the code on `main` as of 2026-12-04. Three services: the web app and hub-mcp, both read-only apart from the web app's pickup loop and both services' opt-in, admin-only loop control, which the platform repository, `jonhill90/central-hub`, deploys; and loop-engine, a validator for loop graphs and a runner that executes them with checkpoints, run from a checkout or CI and not deployed.
 
-![The three services and what they use: a person reaches the web cockpit, an agent reaches hub-mcp's 22 tools, both reach loop-engine only through its HTTP API, and the stores below are the platform's](reference/images/central-hub-app-overview.svg)
+![The three services and what they use: a person reaches the web cockpit, an agent reaches hub-mcp's 29 tools (18 read-only, 11 admin-gated), both reach loop-engine only through its HTTP API, and the stores below are the platform's](reference/images/central-hub-app-overview.svg)
 
 The drawings on this page come from [`reference/images/build.py`](reference/images/README.md); the Mermaid diagrams below hold the full detail.
 

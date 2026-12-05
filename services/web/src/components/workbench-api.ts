@@ -33,7 +33,7 @@ export const sentence = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
 export const CHAT_API = '/api/v1/workbench/chat'
 
 /** One chat turn (spec 0038): the reply and its receipt, or the refusal with everything the route said about it. */
-export async function sendChat(body: { agent_id: string; messages: ChatMessage[]; model_id?: string }): Promise<{ ok: true; result: WbChatResult } | { ok: false; error: WbChatError }> {
+export async function sendChat(body: { agent_id: string; messages: ChatMessage[]; model_id?: string; thread_id?: string }): Promise<{ ok: true; result: WbChatResult } | { ok: false; error: WbChatError }> {
   try {
     const res = await fetch(CHAT_API, {
       method: 'POST', credentials: 'same-origin', cache: 'no-store',
@@ -48,6 +48,9 @@ export async function sendChat(body: { agent_id: string; messages: ChatMessage[]
       error: {
         status: res.status, error: pick('error') ?? 'the turn failed', reason: pick('reason') ?? null, code: pick('code'), detail: pick('detail'),
         provider_id: pick('provider_id'), provider_name: pick('provider_name'), secret_ref: pick('secret_ref'), model_id: pick('model_id'),
+        // Spec 0043: where the refusal was kept, as the prompt and a system receipt.
+        thread_id: pick('thread_id'), user_message_id: pick('user_message_id'), assistant_message_id: pick('assistant_message_id'),
+        thread_created: data.thread_created === true, history_recorded: data.history_recorded === true,
         policy: typeof data.policy === 'object' && data.policy !== null ? data.policy as WbChatError['policy'] : undefined,
       },
     }

@@ -127,7 +127,7 @@ def test_a_connector_with_a_bad_field_is_refused_naming_the_field_never_the_valu
     ({"id": "tdd", "name": "tdd"}, "id is <kind>:<name>"),
     ({"id": "skill:tdd", "name": "tdd", "sha256": "abc"}, "sha256 is empty or 64"),
     ({"id": "skill:tdd", "name": "tdd", "source_repo": "not a repo"}, "source_repo is empty or <owner>/<repository>"),
-    ({"id": "skill:tdd", "name": "tdd", "pinned_ref": "8f57ba5; rm -rf /"}, "pinned_ref is a commit or tag"),
+    ({"id": "skill:tdd", "name": "tdd", "pinned_ref": "dc7989d; rm -rf /"}, "pinned_ref is a commit or tag"),
     ({"id": "skill:tdd", "name": "tdd", "category": "Big Category"}, "category is 1 to 40"),
     ({"id": "skill:tdd", "name": "tdd", "description": "use " + RAW_KEY}, "description holds no key"),
 ])
@@ -185,7 +185,7 @@ def test_a_refused_change_writes_neither_the_row_nor_its_change(factory):
 def test_plugins_are_installed_toggled_at_their_version_and_uninstalled_with_a_change_row(factory):
     with factory() as store:
         made = store.create_plugin({"id": "skill:tdd", "name": "tdd", "source_repo": "jonhill90/skills",
-                                    "pinned_ref": "8f57ba5", "sha256": SHA, "category": "engineering"}, actor="web:jon")
+                                    "pinned_ref": "dc7989d", "sha256": SHA, "category": "engineering"}, actor="web:jon")
         assert (made["kind"], made["installed_by"], made["enabled"], made["version"]) == ("skill", "web:jon", True, 1)
         off = store.update_plugin({"id": "skill:tdd", "enabled": False, "version": 1})
         assert (off["enabled"], off["version"]) == (False, 2)
@@ -200,7 +200,7 @@ def test_plugins_are_installed_toggled_at_their_version_and_uninstalled_with_a_c
         trail = store.list_changes(entity_kind="plugin")["changes"]
         assert [(c["entity_id"], c["op"], c["summary"]) for c in trail] == [
             ("skill:tdd", "deleted", ""), ("mcp_bundle:hub-mcp", "created", "kind mcp_bundle; pinned_ref none; enabled true"),
-            ("skill:tdd", "updated", "enabled false"), ("skill:tdd", "created", "kind skill; pinned_ref 8f57ba5; enabled true")]
+            ("skill:tdd", "updated", "enabled false"), ("skill:tdd", "created", "kind skill; pinned_ref dc7989d; enabled true")]
     assert set(CHANGE_KINDS) == {"agent", "provider", "model", "connector", "plugin"}
 
 
@@ -368,10 +368,10 @@ def test_a_connectors_secret_status_says_where_its_key_is_never_the_key(tmp_path
 # --- the catalog and the marketplace -------------------------------------------------------------------------------------
 
 
-def test_the_catalog_is_44_skills_pinned_at_8f57ba5_and_published_byte_for_byte():
+def test_the_catalog_is_44_skills_pinned_at_dc7989d_and_published_byte_for_byte():
     assert (SERVICE / "schemas" / "skills_catalog.json").read_text(encoding="utf-8") == catalog_text()
     data = catalog()
-    assert (data["source_repo"], data["pinned_ref"], len(data["skills"])) == ("jonhill90/skills", "8f57ba5", 44)
+    assert (data["source_repo"], data["pinned_ref"], len(data["skills"])) == ("jonhill90/skills", "dc7989d", 44)
     items = catalog_items(data)
     assert len(items) == 47 and [i["kind"] for i in items[-3:]] == ["plugin", "mcp_bundle", "plugin"]
     for item in items:
@@ -383,7 +383,7 @@ def test_the_marketplace_merges_the_catalog_with_what_is_installed_and_hides_not
     items = {i["id"]: i for i in catalog_items()}
     tdd = items["skill:tdd"]
     rows = [
-        {"id": "skill:tdd", "kind": "skill", "name": "tdd", "source_repo": "jonhill90/skills", "pinned_ref": "8f57ba5",
+        {"id": "skill:tdd", "kind": "skill", "name": "tdd", "source_repo": "jonhill90/skills", "pinned_ref": "dc7989d",
          "sha256": tdd["sha256"], "category": "engineering", "description": "", "enabled": True, "version": 1},
         {"id": "skill:spec", "kind": "skill", "name": "spec", "source_repo": "jonhill90/skills", "pinned_ref": "0000000",
          "sha256": "", "category": "planning", "description": "", "enabled": False, "version": 3},
@@ -604,7 +604,7 @@ def test_the_spec_0042_routes_connect_test_install_list_and_build_a_box(serve, f
     assert (status, body["plugin"]["enabled"], body["plugin"]["version"]) == (200, False, 2)
     status, body, _ = call("GET", "/workbench/marketplace")
     item = next(i for i in body["items"] if i["id"] == "skill:tdd")
-    assert (status, body["pinned_ref"], body["skills"], body["installed"]) == (200, "8f57ba5", 44, 1)
+    assert (status, body["pinned_ref"], body["skills"], body["installed"]) == (200, "dc7989d", 44, 1)
     assert (item["installed"], item["enabled"], item["pin_matches"]) == (True, False, True)
     assert call("GET", "/workbench/plugins")[1]["count"] == 1
     assert call("DELETE", "/workbench/plugins/skill%3Atdd")[:2] == (200, {"deleted": True, "id": "skill:tdd"})

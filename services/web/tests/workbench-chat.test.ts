@@ -109,7 +109,7 @@ describe('/api/v1/workbench/chat (spec 0038)', () => {
     }
     // A field's name is never echoed: it could carry anything.
     const named = await json(await chat(req({ ...HELLO, [RAW_KEY]: 1 })))
-    expect([named.status, named.body.error]).toEqual([400, 'the body takes only agent_id, messages and model_id'])
+    expect([named.status, named.body.error]).toEqual([400, 'the body takes only agent_id, messages, model_id and thread_id'])
     expect((await json(await chat(req(null, { raw: '{' })))).status).toBe(400)
     expect((await json(await chat(req(HELLO, { query: '?debug=1' })))).status).toBe(400)
     expect((await json(await chat(req(HELLO, { headers: { 'content-type': 'text/plain' } })))).status).toBe(400)
@@ -118,7 +118,8 @@ describe('/api/v1/workbench/chat (spec 0038)', () => {
   it('an admin\'s turn reaches loop-engine once with the token, and its answer is kept to the contract', async () => {
     reply = () => ({ status: 200, body: { ...TURN, base_url: BASE, api_key: RAW_KEY } })
     const { status, body } = await json(await chat(req({ ...HELLO, model_id: 'stub-model' })))
-    expect([status, body.ok, body.result]).toEqual([200, true, TURN])
+    // Spec 0043: an answer that names no thread says it was not kept, never invents one.
+    expect([status, body.ok, body.result]).toEqual([200, true, { ...TURN, thread_id: null, user_message_id: null, assistant_message_id: null, thread_created: false, usage_id: null, history_recorded: false }])
     expect(seen.map((s) => [s.method, s.url, s.auth, s.body])).toEqual([['POST', '/workbench/chat', `Bearer ${TOKEN}`, { ...HELLO, model_id: 'stub-model' }]])
     expect(chatOut({ ...TURN, reply_truncated: undefined })).toMatchObject({ reply_truncated: false })
     for (const bad of [{ ...TURN, cost_usd: 0 }, { ...TURN, reply: 'x'.repeat(32_001) }, { ...TURN, tokens_in: -1 }, { ...TURN, provider_kind: 'azure' }, { ...TURN, usage_recorded: 'yes' }]) {

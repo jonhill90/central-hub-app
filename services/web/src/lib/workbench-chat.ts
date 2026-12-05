@@ -9,12 +9,17 @@
 //    user's, and an optional model_id), else 400 naming the field;
 // 5. one request, allowed CHAT_TIMEOUT_MS since a model may think; the answer kept to the contract's fields.
 //
+// Spec 0043: a turn may name `thread_id`, and every answer (a reply or a refusal kept as a receipt) names the thread it
+// was kept in and its two messages' ids. /api/v1/workbench/chat/threads lists, makes, reads and changes the threads
+// (loop-engine's /workbench/chat/threads, chat_threads.py) by the same order, every one of them admins only, since a
+// transcript is what an admin typed and was answered; reads need no same-origin header, changes do.
+//
 // A refusal carries the app's fixed sentence for its reason and, when loop-engine said why, its `code` and `detail`
 // (a fixed sentence, or a provider's error redacted of the key) and the provider and secret_ref to fix. No key is ever
 // sent here, received or shown.
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Reason } from './loop-control'
-import { MODEL_ID, PROVIDER_KINDS, SLUG, WB_REASONS, checkSecretRef, chars, isObj, looksLikeAKey, moneyText, refusal, type WbReason } from './workbench-control'
+import { ACTOR_HEADER, MODEL_ID, PROVIDER_KINDS, SLUG, WB_REASONS, changeActor, checkSecretRef, chars, isObj, looksLikeAKey, moneyText, refusal, type WbReason } from './workbench-control'
 
 export const CHAT_PATH = '/workbench/chat'
 export const CHAT_MAX_REQUEST = 1024 * 1024 // loop-engine's MAX_BODY: 200,000 characters of up to 4 bytes, and the JSON
@@ -46,22 +51,36 @@ export const CHAT_CODES: Record<string, { status: number; reason: WbReason }> = 
   secret_ref_disallowed: { status: 503, reason: 'secret_unavailable' },
   secret_invalid: { status: 503, reason: 'secret_unavailable' },
   provider_error: { status: 502, reason: 'provider_error' },
+  // Spec 0043: the thread a turn names.
+  thread_not_found: { status: 404, reason: 'not_found' },
+  thread_archived: { status: 409, reason: 'conflict' },
+  thread_agent_mismatch: { status: 409, reason: 'conflict' },
 }
 
 type Json = Record<string, unknown>
 const bad = (detail: string): never => { throw new Refused(400, 'bad_request', detail) }
+
+// Spec 0043: loop-engine's ids (chat_threads.py).
+export const THREAD_ID = /^ct-[0-9a-f]{8,64}$/
+export const MESSAGE_ID = /^cm-[0-9a-f]{8,64}$/
+const USAGE_ID = /^[0-9]{1,19}$/
+export const THREAD_TITLE_MAX = 120
+const TASK_ID = /^[a-z0-9][a-z0-9._-]{0,79}$/
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const threadId = (v: unknown): string => (typeof v === 'string' && THREAD_ID.test(v) ? v : bad('thread_id is ct- and 8 to 64 lower-case hex digits'))
 const CONTROL_BUT_LINES = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cs}]/u
 
 /** The request loop-engine takes, checked: its fields, never their values, in any refusal. */
 export function checkChat(body: Json): Json {
   // A fixed sentence: a field's name is the caller's text, and could carry anything.
-  if (Object.keys(body).some((k) => !['agent_id', 'messages', 'model_id'].includes(k))) bad('the body takes only agent_id, messages and model_id')
+  if (Object.keys(body).some((k) => !['agent_id', 'messages', 'model_id', 'thread_id'].includes(k))) bad('the body takes only agent_id, messages, model_id and thread_id')
   if (typeof body.agent_id !== 'string' || !SLUG.test(body.agent_id)) bad('agent_id is 1 to 64 lower-case letters, digits, \'_\' or \'-\'')
   const out: Json = { agent_id: body.agent_id }
   if (body.model_id !== undefined && body.model_id !== null) {
     if (typeof body.model_id !== 'string' || !MODEL_ID.test(body.model_id)) bad('model_id is a model id: letters, digits and . _ : / @ + -')
     out.model_id = body.model_id
   }
+  if (body.thread_id !== undefined && body.thread_id !== null) out.thread_id = threadId(body.thread_id)
   const messages = body.messages
   if (!Array.isArray(messages) || messages.length < 1 || messages.length > CHAT_MAX_MESSAGES) return bad(`messages is a list of 1 to ${CHAT_MAX_MESSAGES} messages`)
   let total = 0
@@ -95,7 +114,20 @@ export function chatOut(r: unknown): Json | null {
   const keys = ['agent_id', 'agent_name', 'provider_id', 'provider_name', 'provider_kind', 'model_id', 'reply', 'finish_reason', 'tokens_in', 'tokens_out', 'cost_usd', 'latency_ms', 'usage_recorded', 'truncated']
   // Spec 0040: whether a count is loop-engine's estimate (the provider reported none); kept when it is sent.
   if (typeof r.tokens_estimated === 'boolean') keys.push('tokens_estimated')
-  return { ...Object.fromEntries(keys.map((k) => [k, r[k]])), reply_truncated: r.reply_truncated === true }
+  return { ...Object.fromEntries(keys.map((k) => [k, r[k]])), reply_truncated: r.reply_truncated === true, ...keptIn(r) }
+}
+
+/** Spec 0043: the thread a turn was kept in and its two messages' ids, each null when loop-engine did not keep it;
+ *  `history_recorded` is true only when all three are named. */
+function keptIn(r: Json): Json {
+  const id = (v: unknown, re: RegExp) => (typeof v === 'string' && re.test(v) ? v : null)
+  const out: Json = {
+    thread_id: id(r.thread_id, THREAD_ID), user_message_id: id(r.user_message_id, MESSAGE_ID),
+    assistant_message_id: id(r.assistant_message_id, MESSAGE_ID), thread_created: r.thread_created === true,
+    usage_id: id(r.usage_id, USAGE_ID),
+  }
+  out.history_recorded = r.history_recorded === true && out.thread_id !== null && out.user_message_id !== null && out.assistant_message_id !== null
+  return out
 }
 
 const POLICY_KEYS = ['requests_last_60s', 'rpm_limit', 'daily_tokens', 'daily_tokens_limit', 'daily_cost_usd', 'daily_cost_usd_limit'] as const
@@ -126,6 +158,9 @@ function chatRefusal(a: Answer): Answer | null {
   if (str(r.provider_name, 128) && !CONTROL_BUT_LINES.test(r.provider_name)) body.provider_name = r.provider_name
   if (typeof r.secret_ref === 'string') { try { body.secret_ref = checkSecretRef(r.secret_ref) } catch { /* not a reference: left out */ } }
   if (typeof r.model_id === 'string' && MODEL_ID.test(r.model_id)) body.model_id = r.model_id
+  const kept = keptIn(r)
+  body.history_recorded = kept.history_recorded
+  if (kept.history_recorded) Object.assign(body, { thread_id: kept.thread_id, user_message_id: kept.user_message_id, assistant_message_id: kept.assistant_message_id, thread_created: kept.thread_created })
   if (isObj(r.policy)) {
     const p = r.policy
     const policy = Object.fromEntries(POLICY_KEYS.filter((k) => int(p[k]) || p[k] === null || (typeof p[k] === 'string' && /^\d{1,15}(\.\d{1,6})?$/.test(p[k] as string))).map((k) => [k, p[k]]))
@@ -174,5 +209,163 @@ export async function workbenchChat(req: Request, deps: Deps = {}): Promise<Answ
 /** The route's answer: the JSON body, never cached. */
 export async function respondChat(req: Request): Promise<Response> {
   const a = await workbenchChat(req)
+  return Response.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
+}
+
+// --- the threads (spec 0043) ---------------------------------------------------------------------------------------------
+
+export type ThreadOp = 'threads.list' | 'threads.create' | 'threads.get' | 'threads.update'
+const THREAD_LIST_MAX = 200
+const MESSAGES_MAX = 1000
+export const THREAD_ROLES = ['user', 'assistant', 'system'] as const
+export const THREAD_STATUSES = ['ok', 'blocked', 'error'] as const
+const META_KEYS = ['provider_name', 'provider_kind', 'finish_reason', 'latency_ms', 'tokens_estimated', 'reply_truncated', 'truncated', 'code', 'http_status', 'provider_id', 'model_id', 'redacted'] as const
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/
+const time = (v: unknown) => typeof v === 'string' && TIME.test(v)
+const KEY_LIKE = /(?:^|[\s:/=])(?:sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer\s)/i
+
+/** A thread's title as loop-engine takes it: 1 to 120 characters on one line, not only spaces, nothing like a key. */
+export function checkTitle(v: unknown): string {
+  if (typeof v !== 'string' || chars(v) < 1 || chars(v) > THREAD_TITLE_MAX || !v.trim()) bad(`title is 1 to ${THREAD_TITLE_MAX} characters, not only spaces`)
+  if (/[\p{Cc}\p{Cs}]/u.test(v as string)) bad('title is one line with no control character')
+  if (looksLikeAKey(v as string) || KEY_LIKE.test(v as string)) bad('title looks like it holds a key; it is not stored')
+  return v as string
+}
+const link = (v: unknown, what: string, re: RegExp, rule: string): string | null => (v === null ? null : typeof v === 'string' && re.test(v) ? v : bad(`${what} is null or ${rule}`))
+const taskLink = (v: unknown) => link(v, 'task_id', TASK_ID, 'a task id: 1 to 80 lower-case letters, digits, \'.\', \'_\' or \'-\'')
+const runLink = (v: unknown) => link(v, 'run_id', RUN_ID, 'a run id: 1 to 128 letters, digits, \'.\', \'_\' or \'-\'')
+
+/** POST's body: an agent, and optionally a title, a task and a run. */
+export function checkThreadCreate(body: Json): Json {
+  if (Object.keys(body).some((k) => !['agent_id', 'title', 'task_id', 'run_id'].includes(k))) bad('a thread takes only agent_id, title, task_id and run_id')
+  if (typeof body.agent_id !== 'string' || !SLUG.test(body.agent_id)) bad('agent_id is 1 to 64 lower-case letters, digits, \'_\' or \'-\'')
+  const out: Json = { agent_id: body.agent_id }
+  if (body.title !== undefined && body.title !== null) out.title = checkTitle(body.title)
+  if (body.task_id !== undefined) out.task_id = taskLink(body.task_id)
+  if (body.run_id !== undefined) out.run_id = runLink(body.run_id)
+  return out
+}
+
+/** PATCH's body: at least one of a new title, archived, a task or a run (null unlinks). */
+export function checkThreadPatch(body: Json): Json {
+  const keys = Object.keys(body)
+  if (!keys.length) bad('the body names at least one of title, archived, task_id and run_id')
+  if (keys.some((k) => !['title', 'archived', 'task_id', 'run_id'].includes(k))) bad('a thread\'s change takes only title, archived, task_id and run_id')
+  const out: Json = {}
+  if ('title' in body) out.title = checkTitle(body.title)
+  if ('archived' in body) { if (typeof body.archived !== 'boolean') bad('archived is true or false'); out.archived = body.archived }
+  if ('task_id' in body) out.task_id = taskLink(body.task_id)
+  if ('run_id' in body) out.run_id = runLink(body.run_id)
+  return out
+}
+
+/** The list's query: agent_id, include_archived and limit, each at most once and checked; the query loop-engine is sent. */
+export function checkThreadQuery(search: URLSearchParams): string {
+  const out = new URLSearchParams()
+  for (const [k, v] of search) {
+    if (!['agent_id', 'include_archived', 'limit'].includes(k)) bad('the query takes agent_id, include_archived and limit')
+    if (out.has(k)) bad(`${k} is given more than once`)
+    if (k === 'agent_id' && !SLUG.test(v)) bad('agent_id is 1 to 64 lower-case letters, digits, \'_\' or \'-\'')
+    if (k === 'include_archived' && v !== 'true' && v !== 'false') bad('include_archived is true or false')
+    if (k === 'limit' && (!/^[0-9]{1,3}$/.test(v) || Number(v) < 1 || Number(v) > THREAD_LIST_MAX)) bad(`limit is a whole number from 1 to ${THREAD_LIST_MAX}`)
+    out.set(k, v)
+  }
+  const q = out.toString()
+  return q ? `?${q}` : ''
+}
+
+/** A thread as loop-engine answers it, each field checked; null when one is not what it should be. */
+export function threadOut(r: unknown): Json | null {
+  if (!isObj(r)) return null
+  const ok = typeof r.thread_id === 'string' && THREAD_ID.test(r.thread_id) && typeof r.agent_id === 'string' && SLUG.test(r.agent_id)
+    && typeof r.title === 'string' && chars(r.title) >= 1 && chars(r.title) <= THREAD_TITLE_MAX && !CONTROL_BUT_LINES.test(r.title) && !/[\n\r\t]/.test(r.title)
+    && (r.task_id === null || (typeof r.task_id === 'string' && TASK_ID.test(r.task_id))) && (r.run_id === null || (typeof r.run_id === 'string' && RUN_ID.test(r.run_id)))
+    && typeof r.archived === 'boolean' && int(r.message_count) && (r.last_message_at === null || time(r.last_message_at)) && time(r.created_at) && time(r.updated_at)
+  return ok ? Object.fromEntries(['thread_id', 'agent_id', 'title', 'task_id', 'run_id', 'archived', 'message_count', 'last_message_at', 'created_at', 'updated_at'].map((k) => [k, r[k]])) : null
+}
+
+/** One message, each field checked; its metadata kept to the keys and plain values loop-engine writes. */
+export function messageOut(r: unknown): Json | null {
+  if (!isObj(r)) return null
+  const ok = typeof r.message_id === 'string' && MESSAGE_ID.test(r.message_id) && typeof r.thread_id === 'string' && THREAD_ID.test(r.thread_id)
+    && int(r.seq) && (r.seq as number) >= 1 && (THREAD_ROLES as readonly unknown[]).includes(r.role) && (THREAD_STATUSES as readonly unknown[]).includes(r.status)
+    && typeof r.content === 'string' && chars(r.content) <= CHAT_MAX_CONTENT && (r.status === 'ok' || r.role === 'system')
+    && (r.provider_id === null || (typeof r.provider_id === 'string' && SLUG.test(r.provider_id))) && (r.model_id === null || (typeof r.model_id === 'string' && MODEL_ID.test(r.model_id)))
+    && (r.usage_id === null || (typeof r.usage_id === 'string' && USAGE_ID.test(r.usage_id))) && int(r.tokens_in) && int(r.tokens_out) && moneyText(r.cost_usd)
+    && isObj(r.metadata) && time(r.created_at)
+  if (!ok) return null
+  const meta = r.metadata as Json
+  const metadata = Object.fromEntries(META_KEYS.filter((k) => ['string', 'number', 'boolean'].includes(typeof meta[k]) && (typeof meta[k] !== 'string' || chars(meta[k] as string) <= 128)).map((k) => [k, meta[k]]))
+  const content = r.role === 'system' ? cleanDetail(r.content) ?? '' : r.content
+  return { ...Object.fromEntries(['message_id', 'thread_id', 'seq', 'role', 'status', 'provider_id', 'model_id', 'usage_id', 'tokens_in', 'tokens_out', 'cost_usd', 'created_at'].map((k) => [k, r[k]])), content, metadata }
+}
+
+function threadListOut(r: unknown): Json | null {
+  if (!isObj(r) || !Array.isArray(r.threads) || r.threads.length > THREAD_LIST_MAX || !int(r.total)) return null
+  const threads = r.threads.map(threadOut)
+  if (!threads.every(Boolean)) return null
+  const f = isObj(r.filters) ? r.filters : {}
+  return { threads, count: threads.length, total: r.total, filters: { agent_id: typeof f.agent_id === 'string' && SLUG.test(f.agent_id) ? f.agent_id : null, include_archived: f.include_archived === true } }
+}
+
+function threadDetailOut(r: unknown): Json | null {
+  if (!isObj(r) || !Array.isArray(r.messages) || r.messages.length > MESSAGES_MAX || !int(r.messages_total)) return null
+  const thread = threadOut(r.thread)
+  const messages = r.messages.map(messageOut)
+  if (!thread || !messages.every(Boolean) || messages.some((m) => (m as Json).thread_id !== thread.thread_id)) return null
+  return { thread, messages, messages_total: r.messages_total, truncated: r.truncated === true }
+}
+
+const oneThread = (r: unknown): Json | null => { const t = isObj(r) ? threadOut(r.thread) : null; return t ? { thread: t } : null }
+const THREADS = '/workbench/chat/threads'
+const THREAD_OPS: Record<ThreadOp, { method: 'GET' | 'POST' | 'PATCH'; id: boolean; body?: (b: Json) => Json; result: (r: unknown) => Json | null }> = {
+  'threads.list': { method: 'GET', id: false, result: threadListOut },
+  'threads.create': { method: 'POST', id: false, body: checkThreadCreate, result: oneThread },
+  'threads.get': { method: 'GET', id: true, result: threadDetailOut },
+  'threads.update': { method: 'PATCH', id: true, body: checkThreadPatch, result: oneThread },
+}
+
+async function readThreadBody(req: Request): Promise<Json> {
+  const type = (req.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  const raw = await req.text()
+  if (type !== 'application/json') bad('the body must be application/json')
+  if (Buffer.byteLength(raw) > 16 * 1024) bad('the body is at most 16384 bytes')
+  let body: unknown
+  try { body = JSON.parse(raw) } catch { return bad('the body is not JSON') }
+  if (!isObj(body)) bad('the body must be a JSON object')
+  return body as Json
+}
+
+/** One thread request, in the fixed order: off (503, no call), a change from this site (403), a session (401) of an
+ *  admin (403), the id, query and body checked (400), then one call, its answer rebuilt to the contract's fields. */
+export async function chatThreads(req: Request, op: ThreadOp, id: string | null = null, deps: Deps = {}): Promise<Answer> {
+  const env = deps.env ?? process.env
+  const spec = THREAD_OPS[op]
+  const write = spec.method !== 'GET'
+  try {
+    if (!configured(env)) throw new Refused(503, 'loop_control_not_configured')
+    if (write && !sameOrigin(req.headers, req.url, env)) throw new Refused(403, 'forbidden_cross_origin')
+    const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env, deps.now)
+    if (!session) throw new Refused(401, 'sign_in_required')
+    if (!isAdmin(session, env)) throw new Refused(403, 'forbidden_admin_required' as Reason, 'only an admin may read or change chat threads')
+    const search = new URL(req.url).searchParams
+    const query = op === 'threads.list' ? checkThreadQuery(search) : ([...search].length ? bad('only the thread list takes a query') : '')
+    const path = spec.id ? `${THREADS}/${encodeURIComponent(threadId(id))}` : THREADS
+    const body = spec.body ? spec.body(await readThreadBody(req)) : null
+    const a = await call(path + query, body, callDeps(env, deps), spec.method, write ? { [ACTOR_HEADER]: changeActor(session) } : {})
+    if (a.body.ok !== true) {
+      const reason = (typeof a.body.reason === 'string' && a.body.reason in WB_REASONS ? a.body.reason : 'loop_api_error') as WbReason
+      return { status: a.status, body: { error: WB_REASONS[reason], reason, ...(typeof a.body.status === 'number' ? { status: a.body.status } : {}) } }
+    }
+    const result = spec.result(a.body.result)
+    if (!result) throw new Refused(502, 'loop_api_bad_response')
+    return { status: a.status, body: { ok: true, status: a.status, result } }
+  } catch (e) {
+    return refusal(e)
+  }
+}
+
+export async function respondChatThreads(req: Request, op: ThreadOp, id: string | null = null): Promise<Response> {
+  const a = await chatThreads(req, op, id)
   return Response.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
 }

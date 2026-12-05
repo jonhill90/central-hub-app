@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Boxes, KeyRound, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus, X } from 'lucide-react'
 import {
   ACCESS_MODE_CHOICES, ACCESS_MODE_LABELS, CONNECTOR_KIND_CHOICES, CONNECTOR_KIND_LABELS, CONNECTOR_STATUS_LABELS, CONNECTOR_TEMPLATES,
-  HUB_MCP_TOOL_COUNT, SECRET_STATUS_LABELS, TOOLS, bundledMarketplace, filterMarket, installBody, looksLikeKey, monogram, num,
+  HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, SECRET_STATUS_LABELS, SKILLS_CATALOG, TOOLS, bundledMarketplace, filterMarket, installBody, looksLikeKey, monogram, num,
   type AccessMode, type ConnectorKind, type ConnectorStatus, type ConnectorTemplate, type MarketItem, type WbAgent, type WbConnector, type WbMarketplace, type WbPlugin, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { agentPath, connectorPath, pluginPath, send, sentence } from './workbench-api'
@@ -40,6 +40,10 @@ export function ConnectorsTab({ view }: { view: WorkbenchView }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
   const hub = TOOLS.filter((t) => t.group === 'hub-mcp')
+  const hubGroups = [
+    { id: 'ro', label: `Read-only (${HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT})`, tools: hub.filter((t) => !t.writes) },
+    { id: 'admin', label: `Admin-gated control (${HUB_MCP_ADMIN_TOOL_COUNT})`, tools: hub.filter((t) => t.writes) },
+  ]
   const templates = CONNECTOR_TEMPLATES.filter((t) => !connectors.some((c) => c.id === t.id || c.kind === t.kind))
 
   async function test(id: string) {
@@ -65,10 +69,16 @@ export function ConnectorsTab({ view }: { view: WorkbenchView }) {
       <article className="wb-sys wb-hubmcp">
         <div className="wb-sys-r1">
           <span className="icon-box"><Plug size={18} aria-hidden="true" /></span>
-          <span className="wb-pv-t"><b>hub-mcp</b><small>The Central Hub&apos;s MCP server in this repository (D-0009): {HUB_MCP_TOOL_COUNT} tools, read-only but for ten opt-in loop and task board tools</small></span>
-          <span className="wb-tag ok">Built</span><span className="wb-tag">Read-Only</span>
+          <span className="wb-pv-t"><b>hub-mcp</b><small>The Central Hub&apos;s MCP server in this repository (D-0009): {HUB_MCP_TOOL_COUNT} tools, {HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT} read-only and {HUB_MCP_ADMIN_TOOL_COUNT} admin-gated control tools, each off unless loop control is set and refused to a caller outside its admin groups</small></span>
+          <span className="wb-tag ok">Built</span>
+          <span className="wb-pin" title={`The central-hub-mcp skill that teaches these tools: ${SKILLS_CATALOG.pinned_commit}`}><Pin size={13} aria-hidden="true" />{SKILLS_CATALOG.source_repo} @ <code>{SKILLS_CATALOG.pinned_ref}</code></span>
         </div>
-        <div className="wb-chiprow">{hub.map((t) => <span key={t.id} className={`wb-cap${t.writes ? ' w' : ''}`}>{t.id}</span>)}</div>
+        {hubGroups.map((g) => (
+          <div key={g.id} className={`wb-hubmcp-g ${g.id}`}>
+            <span className="wb-hubmcp-gl">{g.label}</span>
+            <div className="wb-chiprow" role="list" aria-label={`hub-mcp ${g.label}`}>{g.tools.map((t) => <span key={t.id} role="listitem" className={`wb-cap${t.writes ? ' w' : ''}`} title={t.summary}>{t.id}</span>)}</div>
+          </div>
+        ))}
       </article>
 
       <div className="wb-cx-head wb-cn-head">

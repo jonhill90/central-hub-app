@@ -40,6 +40,10 @@ masked key_hint. Its endpoint_url is https, or http to loopback or a cluster Ser
 secret_ref. `probe_connector` asks its kind's keyless path once through the same probe as a provider's and records
 `connected`, `auth_required`, `unreachable` or `error`. Both tables change in place with a version, as an agent does,
 and every create, change and delete appends a `connector` or `plugin` row to the change trail.
+
+Spec 0043: the same database keeps /chat's threads (`chat_threads`, changed in place) and their append-only messages
+(`chat_messages`); `chat_threads.py` reads and writes them through this store, and `_append_usage` lets a chat turn write
+its usage ledger row in the same transaction as its messages.
 """
 
 from __future__ import annotations
@@ -1095,6 +1099,11 @@ class WorkbenchStore:
         """(principal, calls, tokens_in, tokens_out, sum of reported costs, calls that reported one) per principal."""
         raise NotImplementedError
 
+    def _append_usage(self, principal: str, model: str, tokens_in: int, tokens_out: int, cost_usd: Decimal | None,
+                      recorded_at: datetime.datetime) -> int:
+        """Spec 0043: one checked usage ledger row on this store's connection, inside its transaction; its usage_id."""
+        raise NotImplementedError
+
 
 def _differs(before: dict | None, after: dict | None, fields: Iterable[str]) -> list[str]:
     """The fields whose value changed, by name."""
@@ -1323,6 +1332,41 @@ CREATE TABLE IF NOT EXISTS workbench_plugins (
   updated_at   TEXT NOT NULL,
   CHECK (substr(id, 1, length(kind) + 1) = kind || ':')
 );
+CREATE TABLE IF NOT EXISTS chat_threads (
+  thread_id       TEXT PRIMARY KEY CHECK (length(thread_id) BETWEEN 11 AND 67),
+  agent_id        TEXT NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
+  title           TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  task_id         TEXT CHECK (task_id IS NULL OR length(task_id) BETWEEN 1 AND 80),
+  run_id          TEXT CHECK (run_id IS NULL OR length(run_id) BETWEEN 1 AND 128),
+  archived        INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+  message_count   INTEGER NOT NULL DEFAULT 0 CHECK (message_count >= 0),
+  last_message_at TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_threads_agent ON chat_threads (agent_id, archived, updated_at);
+CREATE TABLE IF NOT EXISTS chat_messages (
+  message_id    TEXT PRIMARY KEY CHECK (length(message_id) BETWEEN 11 AND 67),
+  thread_id     TEXT NOT NULL REFERENCES chat_threads (thread_id) ON DELETE RESTRICT,
+  seq           INTEGER NOT NULL CHECK (seq >= 1),
+  role          TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+  content       TEXT NOT NULL CHECK (length(content) <= 32000),
+  provider_id   TEXT,
+  model_id      TEXT CHECK (model_id IS NULL OR length(model_id) BETWEEN 1 AND 256),
+  usage_id      TEXT,
+  tokens_in     INTEGER NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+  tokens_out    INTEGER NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+  cost_usd      TEXT,
+  status        TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'blocked', 'error')),
+  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_type(metadata_json) = 'object'),
+  created_at    TEXT NOT NULL,
+  UNIQUE (thread_id, seq),
+  CHECK (status = 'ok' OR role = 'system')
+);
+CREATE TRIGGER IF NOT EXISTS chat_messages_no_update BEFORE UPDATE ON chat_messages
+  BEGIN SELECT RAISE(ABORT, 'chat_messages is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS chat_messages_no_delete BEFORE DELETE ON chat_messages
+  BEGIN SELECT RAISE(ABORT, 'chat_messages is append-only'); END;
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
@@ -1494,6 +1538,19 @@ class SqliteWorkbenchStore(WorkbenchStore):
                 g[3] += cost
                 g[4] += 1
         return [(p, *g) for p, g in groups.items()]
+
+    def _append_usage(self, principal: str, model: str, tokens_in: int, tokens_out: int, cost_usd: Decimal | None,
+                      recorded_at: datetime.datetime) -> int:
+        try:
+            with self._lock:
+                return int(self._db.execute(
+                    "INSERT INTO usage_ledger (principal, run_id, model, tokens_in, tokens_out, cost_usd, recorded_at)"
+                    " VALUES (?, NULL, ?, ?, ?, ?, ?)",
+                    (principal, model, tokens_in, tokens_out, None if cost_usd is None else str(cost_usd),
+                     _iso(recorded_at)),
+                ).lastrowid)
+        except sqlite3.Error as exc:
+            raise WorkbenchError(f"the usage ledger refused the row ({exc.__class__.__name__})") from None
 
 
 # --- the probe -----------------------------------------------------------------------------------------------------------

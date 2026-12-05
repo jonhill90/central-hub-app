@@ -35,7 +35,7 @@ describe('the spec 0042 schemas (openapi/hub-api.yaml)', () => {
     expect(input({ ...base, kind: 'ssh' }).ok).toBe(false)
     const row = { ...base, access_mode: 'read_only', secret_ref: null, key_hint: null, enabled: true, notes: '', status: 'auth_required', last_latency_ms: 38, last_checked_at: AT, has_secret_ref: false, version: 1, updated_at: AT, secret_status: 'not_required' }
     expect(validator('WorkbenchConnectorsResult')({ ok: true, status: 200, result: { connectors: [row], count: 1 } }).errors).toEqual([])
-    const plugin = { id: 'skill:tdd', kind: 'skill', name: 'tdd', source_repo: 'jonhill90/skills', pinned_ref: '8f57ba5', sha256: catalog.skills.find((s: { slug: string }) => s.slug === 'tdd').sha256, category: 'engineering', description: '', enabled: true, installed_by: 'web:jon', version: 1, updated_at: AT }
+    const plugin = { id: 'skill:tdd', kind: 'skill', name: 'tdd', source_repo: 'jonhill90/skills', pinned_ref: 'dc7989d', sha256: catalog.skills.find((s: { slug: string }) => s.slug === 'tdd').sha256, category: 'engineering', description: '', enabled: true, installed_by: 'web:jon', version: 1, updated_at: AT }
     expect(validator('WorkbenchPluginResult')({ ok: true, status: 201, result: { plugin } }).errors).toEqual([])
     expect(validator('WorkbenchPluginChange')({ kind: 'plugin' }).ok).toBe(false)
   })

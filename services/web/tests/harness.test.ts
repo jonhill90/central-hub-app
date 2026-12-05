@@ -33,6 +33,9 @@ describe('the harness catalog (spec 0030)', () => {
       'DELETE /api/v1/workbench/models/{modelId}',
       // Spec 0038: a chat turn spends money, so it is an admin's.
       'POST /api/v1/workbench/chat',
+      // Spec 0043: a transcript is an admin's, so every thread operation is, its reads too.
+      'GET /api/v1/workbench/chat/threads', 'POST /api/v1/workbench/chat/threads', 'GET /api/v1/workbench/chat/threads/{threadId}',
+      'PATCH /api/v1/workbench/chat/threads/{threadId}',
       // Spec 0039: every change to the task board; its reads are any signed-in caller's.
       'POST /api/v1/workbench/tasks', 'PATCH /api/v1/workbench/tasks/{taskId}', 'POST /api/v1/workbench/tasks/{taskId}/claim',
       'POST /api/v1/workbench/tasks/{taskId}/release', 'POST /api/v1/workbench/tasks/{taskId}/handoff', 'POST /api/v1/workbench/tasks/{taskId}/comment',
@@ -76,7 +79,7 @@ describe('the harness catalog (spec 0030)', () => {
     expect(html).toContain('LOOP_ENGINE_API_URL is not set')
     expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
     expect(html).toContain('href="/agents/builder"')
-    expect(html).toMatch(/API operations<\/div><div class="n">56<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041) and the capabilities' 11 (spec 0042)
+    expect(html).toMatch(/API operations<\/div><div class="n">60<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042) and the chat threads' 4 (spec 0043)
     expect(html).toMatch(/Loop graphs<\/div><div class="n">Unavailable<\/div>/)
   })
   it('is in the menu, the palette and the Command Center\'s workspaces', () => {

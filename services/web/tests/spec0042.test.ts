@@ -87,7 +87,7 @@ const CONNECTOR: WbConnector = {
   secret_ref: 'openbao:c1/connectors/proxmox', key_hint: '••••7Q2f', enabled: true, notes: '', status: 'auth_required', last_latency_ms: 38,
   last_checked_at: AT, has_secret_ref: true, version: 2, updated_at: AT, secret_status: 'ready',
 }
-const PLUGIN = { id: 'skill:tdd', kind: 'skill', name: 'tdd', source_repo: 'jonhill90/skills', pinned_ref: '8f57ba5', sha256: SKILLS.find((s) => s.slug === 'tdd')!.sha256, category: 'engineering', description: 'Write a failing test first.', enabled: true, installed_by: 'web:jon-admin', version: 1, updated_at: AT }
+const PLUGIN = { id: 'skill:tdd', kind: 'skill', name: 'tdd', source_repo: 'jonhill90/skills', pinned_ref: 'dc7989d', sha256: SKILLS.find((s) => s.slug === 'tdd')!.sha256, category: 'engineering', description: 'Write a failing test first.', enabled: true, installed_by: 'web:jon-admin', version: 1, updated_at: AT }
 function liveMarket(): WbMarketplace {
   const m = bundledMarketplace()
   const items = m.items.map((i) => (['skill:tdd', 'skill:spec', 'mcp_bundle:hub-mcp'].includes(i.id) ? { ...i, installed: true, enabled: i.id !== 'skill:spec', installed_version: 1, installed_ref: i.pinned_ref, pin_matches: true } : i))
@@ -100,8 +100,8 @@ const AGENT: WbAgent = {
 }
 
 describe('the pinned skills catalog (spec 0042)', () => {
-  it('bundles jonhill90/skills @ 8f57ba5: 44 skills, each with its SKILL.md sha256 (CI compares the copies byte for byte)', () => {
-    expect([SKILLS_CATALOG.format, SKILLS_CATALOG.source_repo, SKILLS_PINNED_REF]).toEqual(['central-hub-skills-catalog/v1', 'jonhill90/skills', '8f57ba5'])
+  it('bundles jonhill90/skills @ dc7989d: 44 skills, each with its SKILL.md sha256 (CI compares the copies byte for byte)', () => {
+    expect([SKILLS_CATALOG.format, SKILLS_CATALOG.source_repo, SKILLS_PINNED_REF]).toEqual(['central-hub-skills-catalog/v1', 'jonhill90/skills', 'dc7989d'])
     expect(SKILLS).toHaveLength(44)
     for (const s of SKILLS) expect(s.sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(SKILLS_CATALOG.plugins.map((p) => p.id)).toEqual(['plugin:chrome-devtools', 'mcp_bundle:hub-mcp', 'plugin:agent-box-k8s'])
@@ -196,7 +196,7 @@ describe('/api/v1/workbench/connectors, plugins, marketplace and box-spec (spec 
         : s.method === 'DELETE' ? { status: 200, body: { deleted: true, id: 'skill:tdd' } }
           : { status: s.method === 'POST' ? 201 : 200, body: { plugin: { ...PLUGIN, enabled: s.method === 'POST' } } })
     const m = await json(await marketplace(req('GET', '/api/v1/workbench/marketplace', undefined, { cookie: VIEWER })))
-    expect(m.body.result).toMatchObject({ pinned_ref: '8f57ba5', skills: 44, installed: 3, count: 47 })
+    expect(m.body.result).toMatchObject({ pinned_ref: 'dc7989d', skills: 44, installed: 3, count: 47 })
     expect(await json(await listPlugins(req('GET', '/api/v1/workbench/plugins')))).toMatchObject({ status: 200, body: { result: { count: 1 } } })
     const tdd = bundledMarketplace().items.find((i) => i.id === 'skill:tdd')!
     expect((await json(await installPlugin(req('POST', '/api/v1/workbench/plugins', installBody(tdd))))).status).toBe(201)
@@ -257,7 +257,7 @@ describe('/connect and /agents show the capabilities (spec 0042)', () => {
   })
   it('Marketplace & Skills shows all 44 pinned skills and the plugins, with installed switches, sha256 and Assign to agent', () => {
     const html = connect(view(), 'marketplace')
-    expect(html).toContain('jonhill90/skills @ <code>8f57ba5</code>')
+    expect(html).toContain('jonhill90/skills @ <code>dc7989d</code>')
     expect(html.match(/class="wb-mk[ "]/g)?.length).toBe(47)
     expect(html).toContain('role="switch" aria-checked="true" aria-label="Disable skill:tdd"')
     expect(html).toContain('role="switch" aria-checked="false" aria-label="Enable skill:spec"')
@@ -272,7 +272,7 @@ describe('/connect and /agents show the capabilities (spec 0042)', () => {
   })
   it('the Skills tab badges pinned skills and warns of a saved slug the catalog does not have', () => {
     const html = studio(view(), 'skills')
-    expect(html).toContain('pinned @ <code>8f57ba5</code>')
+    expect(html).toContain('pinned @ <code>dc7989d</code>')
     expect(html.match(/class="wb-sk-pin"/g)?.length).toBe(44)
     expect(html).toContain('<span class="wb-unv-l">unverified slug</span> git-worktree')
     expect(html).not.toContain('unverified slug</span> tdd')

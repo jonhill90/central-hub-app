@@ -22,6 +22,17 @@ Standard library only.
     the text's characters (at least 1), never 0, and `tokens_estimated` says so (spec 0040); a priced model's call is
     priced from those counts, so it still spends against a dollar cap.
 
+Spec 0043: every turn is kept in a thread (chat_threads.py). The body may name `thread_id`, a thread of the same agent
+that is not archived (else 404 thread_not_found, 409 thread_archived or 409 thread_agent_mismatch, and nothing is
+called or kept); without one a new thread is made, titled from the prompt. Once the agent and thread are known, the
+prompt and the reply are appended to the thread in one transaction with its counts, and the answer names `thread_id`,
+`user_message_id`, `assistant_message_id`, `thread_created` and `history_recorded`. A refusal from step 2 on is kept as a
+`system` receipt (`blocked`, or `error` for a provider's failure) and its refusal names the same ids. With
+`usage_in_store` (serve: the ledger is the workbench's database) the reply's usage ledger row is written in that same
+transaction, so the row, the prompt and the reply are kept or lost together; should that transaction fail, the usage
+row is written alone through the gate (a lost bill is worse than a lost transcript) and `history_recorded` is false.
+Without it the gate writes the row first and the reply names its `usage_id`.
+
 A provider is reached through `transport`, a parameter, so tests never leave loopback. The default sends a public
 provider through `safe_fetch.safe_request` (every address the name resolves to must be public, the first is pinned,
 no redirect is followed) and an `ollama` or `openai_compatible` provider on loopback or a cluster Service straight
@@ -55,12 +66,15 @@ from .policy_gate import (
     truncate_disclosed,
     utc_now,
 )
+from .chat_threads import ChatThreadRefused, append_turn, check_thread_id, resolve_thread
 from .providers import redact
 from .safe_fetch import USER_AGENT, FetchError, RedirectRefusedError, safe_request
 from .secret_resolver import SecretResolutionError, describe_provider_secret_status, resolve_provider_secret
 from .workbench import (
     LOCAL_KINDS,
     SLUG,
+    WorkbenchConflict,
+    WorkbenchError,
     WorkbenchInvalid,
     WorkbenchStore,
     check_base_url,
@@ -125,9 +139,9 @@ def check_chat_request(body: Any) -> tuple[str, list[dict], str | None]:
     """(agent_id, messages, model_id or None), or ChatRefused(400) naming the field, never its value."""
     if not isinstance(body, dict):
         raise _bad("the body is a JSON object")
-    if any(k not in ("agent_id", "messages", "model_id") for k in body):
+    if any(k not in ("agent_id", "messages", "model_id", "thread_id") for k in body):
         # A fixed sentence: a field's name is the caller's text, and could carry anything.
-        raise _bad("the body takes only agent_id, messages and model_id")
+        raise _bad("the body takes only agent_id, messages, model_id and thread_id")
     agent_id = body.get("agent_id")
     if not isinstance(agent_id, str) or not SLUG.match(agent_id):
         raise _bad("agent_id is 1 to 64 lower-case letters, digits, '_' or '-'")
@@ -158,6 +172,16 @@ def check_chat_request(body: Any) -> tuple[str, list[dict], str | None]:
     if out[-1]["role"] != "user":
         raise _bad("the last message is the user's")
     return agent_id, out, model_id
+
+
+def check_thread_ref(body: dict) -> str | None:
+    """Spec 0043: the thread a turn appends to, or None for a new one; ChatRefused(400) when it is not a thread id."""
+    if body.get("thread_id") is None:
+        return None
+    try:
+        return check_thread_id(body["thread_id"])
+    except WorkbenchInvalid as exc:
+        raise _bad(str(exc)) from None
 
 
 # --- the agent's policy and prompt ---------------------------------------------------------------------------------------
@@ -389,12 +413,37 @@ def run_workbench_chat(
     environ: Mapping[str, str] | None = None,
     secrets_dir: str | None = None,
     timer: Callable[[], float] = time.monotonic,
+    usage_in_store: bool = False,
 ) -> dict:
-    """One chat turn, in the order the module names; ChatRefused for every refusal or failure."""
+    """One chat turn, in the order the module names, kept in its thread; ChatRefused for every refusal or failure."""
     agent_id, messages, asked = check_chat_request(body)
+    thread_id = check_thread_ref(body)
     agent = store.get_agent(agent_id)
     if agent is None:
         raise ChatRefused(404, "agent_not_found", "no such agent")
+    try:
+        thread = resolve_thread(store, thread_id, agent_id)
+    except ChatThreadRefused as exc:
+        raise ChatRefused(exc.status, exc.code, exc.detail, agent_id=agent_id) from None
+    prompt = messages[-1]["content"]
+    try:
+        answer, usage, reservation = _admitted(agent, agent_id, asked, messages, store, gate, transport, environ,
+                                               secrets_dir, timer)
+    except ChatRefused as exc:
+        exc.extra.update(_keep_refusal(store, thread, agent, prompt, exc))
+        raise
+    try:
+        kept = _keep_turn(store, gate, thread, agent, prompt, answer, usage, usage_in_store)
+    finally:
+        gate.release(reservation)
+    return {**answer, **kept}
+
+
+def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messages: list[dict], store: WorkbenchStore,
+              gate: PolicyGate, transport: Transport, environ: Mapping[str, str] | None, secrets_dir: str | None,
+              timer: Callable[[], float]) -> tuple[dict, tuple, Any]:
+    """Steps 2 to 6 but the ledger: the answer, its usage row's values and the gate's reservation, which the caller lets
+    go once the row is written. The reservation is let go here when the turn is refused."""
     model_id = asked or agent.get("primary_model")
     if not model_id:
         raise ChatRefused(400, "no_model_configured", "the agent has no primary model; set one on /agents")
@@ -416,17 +465,20 @@ def run_workbench_chat(
                           GATE_DETAIL.get(decision.reason, "the policy gate refused the call"), **named,
                           policy=_snapshot(decision.snapshot))
     try:
-        return _turn(agent, agent_id, model, model_id, named, policy, system, truncated, messages, prompt_tokens,
-                     store, gate, transport, environ, secrets_dir, timer)
-    finally:
+        answer, usage = _turn(agent, agent_id, model, model_id, named, policy, system, truncated, messages,
+                              prompt_tokens, store, transport, environ, secrets_dir, timer)
+    except BaseException:
         gate.release(decision.reservation)
+        raise
+    return answer, usage, decision.reservation
 
 
 def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | None, model_id: str, named: dict,
           policy: PolicySpec, system: str, truncated: bool, messages: list[dict], prompt_tokens: int,
-          store: WorkbenchStore, gate: PolicyGate, transport: Transport, environ: Mapping[str, str] | None,
-          secrets_dir: str | None, timer: Callable[[], float]) -> dict:
-    """Steps 4 to 6, once the gate has admitted the call and holds its slot."""
+          store: WorkbenchStore, transport: Transport, environ: Mapping[str, str] | None,
+          secrets_dir: str | None, timer: Callable[[], float]) -> tuple[dict, tuple]:
+    """Steps 4 to 6, once the gate has admitted the call and holds its slot: the answer and the usage row's values
+    (principal, model, tokens_in, tokens_out, cost), which `_keep_turn` writes."""
     if model is None or not model["enabled"]:
         raise ChatRefused(422, "model_not_available", "the model is not in the workbench or is switched off", **named)
     provider = store.get_provider(model["provider_id"])
@@ -470,7 +522,6 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
     # Spec 0040: a priced model's call is priced from the counts recorded, estimated or not, so a provider that reports
     # no counts still spends against the agent's dollar cap.
     cost = price(model, tokens_in, tokens_out)
-    recorded = gate.record_usage(policy.principal, model_id, tokens_in, tokens_out, cost)
     text = reply.text.replace(key, "[redacted]") if key else reply.text
     return {
         "agent_id": agent_id, "agent_name": agent["display_name"], "provider_id": provider["provider_id"],
@@ -478,9 +529,66 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
         "reply": text[:REPLY_MAX], "reply_truncated": len(text) > REPLY_MAX, "finish_reason": reply.finish_reason,
         "tokens_in": tokens_in, "tokens_out": tokens_out,
         "tokens_estimated": reply.tokens_in is None or reply.tokens_out is None,
-        "cost_usd": None if cost is None else str(cost), "latency_ms": latency, "usage_recorded": recorded,
+        "cost_usd": None if cost is None else str(cost), "latency_ms": latency,
         "truncated": truncated,
-    }
+    }, (policy.principal, model_id, tokens_in, tokens_out, cost)
+
+
+_KEPT_FAILURES = (WorkbenchError, WorkbenchInvalid, WorkbenchConflict, PolicyError)
+
+
+def _no_history() -> dict:
+    return {"thread_id": None, "user_message_id": None, "assistant_message_id": None, "thread_created": False,
+            "history_recorded": False}
+
+
+def _keep_turn(store: WorkbenchStore, gate: PolicyGate, thread: dict | None, agent: Mapping[str, Any], prompt: str,
+               answer: dict, usage: tuple, usage_in_store: bool) -> dict:
+    """The usage row written and the turn kept in its thread: one transaction with `usage_in_store`, else the gate's row
+    first. What the answer adds: usage_recorded, usage_id, the thread's ids, thread_created and history_recorded."""
+    reply = {"role": "assistant", "content": answer["reply"], "status": "ok", "provider_id": answer["provider_id"],
+             "model_id": answer["model_id"], "tokens_in": answer["tokens_in"], "tokens_out": answer["tokens_out"],
+             "cost_usd": answer["cost_usd"],
+             "metadata": {k: answer[k] for k in ("provider_name", "provider_kind", "finish_reason", "latency_ms",
+                                                 "tokens_estimated", "reply_truncated", "truncated")}}
+    if usage_in_store:
+        try:
+            kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=reply,
+                               usage=(*usage, gate.now()))
+            return {**_ids(kept), "usage_recorded": True, "usage_id": kept["usage_id"], "history_recorded": True}
+        except _KEPT_FAILURES:
+            recorded, usage_id = gate.record_usage_row(*usage)
+            return {**_no_history(), "usage_recorded": recorded, "usage_id": _text_id(usage_id)}
+    recorded, usage_id = gate.record_usage_row(*usage)
+    try:
+        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=reply, usage_id=usage_id)
+    except _KEPT_FAILURES:
+        return {**_no_history(), "usage_recorded": recorded, "usage_id": _text_id(usage_id)}
+    return {**_ids(kept), "usage_recorded": recorded, "usage_id": kept["usage_id"], "history_recorded": True}
+
+
+def _keep_refusal(store: WorkbenchStore, thread: dict | None, agent: Mapping[str, Any], prompt: str,
+                  refused: ChatRefused) -> dict:
+    """A refused or failed turn kept as the prompt and a `system` receipt (blocked, or error for a provider's failure);
+    the ids the refusal names, history_recorded false when it could not be kept."""
+    meta = {"code": refused.code, "http_status": refused.status,
+            **{k: refused.extra[k] for k in ("provider_id", "model_id") if isinstance(refused.extra.get(k), str)}}
+    receipt = {"role": "system", "content": refused.detail, "status": "error" if refused.status == 502 else "blocked",
+               "model_id": refused.extra.get("model_id"), "provider_id": refused.extra.get("provider_id"),
+               "metadata": meta}
+    try:
+        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=receipt)
+    except _KEPT_FAILURES:
+        return _no_history()
+    return {**_ids(kept), "history_recorded": True}
+
+
+def _ids(kept: dict) -> dict:
+    return {k: kept[k] for k in ("thread_id", "user_message_id", "assistant_message_id", "thread_created")}
+
+
+def _text_id(usage_id: int | None) -> str | None:
+    return None if usage_id is None else str(usage_id)
 
 
 _SNAPSHOT_KEYS = ("requests_last_60s", "rpm_limit", "daily_tokens", "daily_tokens_limit", "daily_cost_usd",
@@ -503,9 +611,9 @@ class OpeningLedger:
         self._factory = factory
 
     def append(self, principal: str, model: str, tokens_in: int, tokens_out: int, cost_usd: Decimal | None,
-               run_id: str | None, recorded_at: datetime.datetime) -> None:
+               run_id: str | None, recorded_at: datetime.datetime) -> int | None:
         with contextlib.closing(self._factory()) as ledger:
-            ledger.append(principal, model, tokens_in, tokens_out, cost_usd, run_id, recorded_at)
+            return ledger.append(principal, model, tokens_in, tokens_out, cost_usd, run_id, recorded_at)
 
     def summarize(self, principal: str, now: datetime.datetime) -> UsageSummary:
         with contextlib.closing(self._factory()) as ledger:
@@ -523,15 +631,18 @@ class WorkbenchChat:
         environ: Mapping[str, str] | None = None,
         secrets_dir: str | None = None,
         clock: Callable[[], datetime.datetime] = utc_now,
+        usage_in_store: bool = False,
     ) -> None:
         self.gate = PolicyGate(OpeningLedger(ledger_factory), clock)
         self._transport = transport
         self._environ = environ
         self._secrets_dir = secrets_dir
+        # Spec 0043: serve's ledger is the workbench's own database, so a turn's usage row joins its messages' transaction.
+        self._usage_in_store = usage_in_store
 
     def run(self, store: WorkbenchStore, body: Any) -> dict:
         return run_workbench_chat(body, store, self.gate, self._transport, environ=self._environ,
-                                  secrets_dir=self._secrets_dir)
+                                  secrets_dir=self._secrets_dir, usage_in_store=self._usage_in_store)
 
     def secret_status(self, provider: Mapping[str, Any]) -> str:
         return describe_provider_secret_status(provider["kind"], provider["base_url"], provider["secret_ref"],

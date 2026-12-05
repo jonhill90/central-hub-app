@@ -15,7 +15,8 @@
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
 -- to FAILED, which a reclaim_freed event records (spec 0031). The usage ledger (spec 0032) is append-only too, as
--- is the retrieval log (spec 0033), the task board's events (spec 0039) and the runtime facts (spec 0041). No table needs an extension: embeddings are JSON text, so stock PostgreSQL 16
+-- is the retrieval log (spec 0033), the task board's events (spec 0039), the runtime facts (spec 0041) and /chat's
+-- messages (spec 0043). No table needs an extension: embeddings are JSON text, so stock PostgreSQL 16
 -- applies this file. The workbench tables (spec 0035) are configuration, changed in place, so no trigger guards them;
 -- a provider holds only a reference to its key (secret_ref) and a masked hint, never the key. Their change trail
 -- (spec 0040, loop.workbench_changes) is append-only.
@@ -402,6 +403,45 @@ CREATE UNIQUE INDEX IF NOT EXISTS runtime_facts_supersedes_once ON loop.runtime_
   WHERE supersedes_fact_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS runtime_facts_run ON loop.runtime_facts (source_run_id);
 
+-- Spec 0043: /chat's threads and their messages, on the workbench's database. The same columns as SqliteWorkbenchStore's
+-- (src/loop_engine/chat_threads.py reads and writes them). A thread is one agent's conversation and changes in place
+-- (renamed, archived, linked to a task or a run, loose text as the task board's links are); it is never deleted. Its
+-- messages are append-only (guarded below), numbered by seq within the thread: a user prompt, an assistant reply with
+-- its usage ledger row's usage_id, or a system receipt of a turn refused (blocked) or failed (error). What is kept is
+-- redacted of anything that looks like a credential. No grant: a transcript is read only through loop-engine.
+CREATE TABLE IF NOT EXISTS loop.chat_threads (
+  thread_id       TEXT PRIMARY KEY CHECK (thread_id ~ '^ct-[0-9a-f]{8,64}$'),
+  agent_id        TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  title           TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  task_id         TEXT CHECK (task_id IS NULL OR task_id ~ '^[a-z0-9][a-z0-9._-]{0,79}$'),
+  run_id          TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  archived        BOOLEAN NOT NULL DEFAULT FALSE,
+  message_count   INTEGER NOT NULL DEFAULT 0 CHECK (message_count >= 0),
+  last_message_at TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_threads_agent ON loop.chat_threads (agent_id, archived, updated_at);
+
+CREATE TABLE IF NOT EXISTS loop.chat_messages (
+  message_id    TEXT PRIMARY KEY CHECK (message_id ~ '^cm-[0-9a-f]{8,64}$'),
+  thread_id     TEXT NOT NULL REFERENCES loop.chat_threads (thread_id) ON DELETE RESTRICT,
+  seq           INTEGER NOT NULL CHECK (seq >= 1),
+  role          TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+  content       TEXT NOT NULL CHECK (length(content) <= 32000),
+  provider_id   TEXT CHECK (provider_id IS NULL OR provider_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  model_id      TEXT CHECK (model_id IS NULL OR length(model_id) BETWEEN 1 AND 256),
+  usage_id      TEXT CHECK (usage_id IS NULL OR usage_id ~ '^[0-9]{1,19}$'),
+  tokens_in     INTEGER NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+  tokens_out    INTEGER NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+  cost_usd      NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0),
+  status        TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'blocked', 'error')),
+  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(metadata_json::jsonb) = 'object'),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (thread_id, seq),
+  CHECK (status = 'ok' OR role = 'system')
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -443,6 +483,10 @@ CREATE OR REPLACE TRIGGER workbench_changes_no_truncate BEFORE TRUNCATE ON loop.
 CREATE OR REPLACE TRIGGER runtime_facts_append_only BEFORE UPDATE OR DELETE ON loop.runtime_facts
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER runtime_facts_no_truncate BEFORE TRUNCATE ON loop.runtime_facts
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER chat_messages_append_only BEFORE UPDATE OR DELETE ON loop.chat_messages
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER chat_messages_no_truncate BEFORE TRUNCATE ON loop.chat_messages
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$

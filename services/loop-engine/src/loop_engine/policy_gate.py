@@ -12,9 +12,9 @@ seconds, and tokens and reported cost since midnight UTC. Any error reading the 
 to `usage_write_gaps`, so a lost billing row is counted, not silent. A cost is None when it was not reported, never 0.
 
 Spec 0040: admission reserves. One lock per principal serializes its admissions, and an admitted call asked with
-`reserve=True` holds an in-flight slot (one request, and its estimated tokens) until `release`; each admission counts
-the principal's in-flight slots with its ledger rows, so N calls at once cannot together pass `rpm_limit` or
-`daily_tokens_limit`. A principal with a dollar ceiling is refused a model that has no price (`cost_unpriced`): a call
+`reserve=True` holds an in-flight slot (one request, its estimated tokens and its estimated cost) until `release`;
+each admission counts the principal's in-flight slots with its ledger rows, so N calls at once cannot together pass
+`rpm_limit`, `daily_tokens_limit` or, as far as the estimates go, `daily_cost_usd_limit`. A principal with a dollar ceiling is refused a model that has no price (`cost_unpriced`): a call
 that cannot be priced can never slip past a cost cap. Two processes still share only the ledger: the reservation is
 this process's.
 """
@@ -364,6 +364,7 @@ class Reservation:
     principal: str
     tokens: int
     slot: int
+    cost: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True)
@@ -388,7 +389,7 @@ class PolicyGate:
         self._clock = clock
         self._lock = threading.Lock()  # guards the maps below; each principal's own lock serializes its admissions
         self._principal_locks: dict[str, threading.Lock] = {}
-        self._in_flight: dict[str, dict[int, int]] = {}
+        self._in_flight: dict[str, dict[int, tuple[int, Decimal]]] = {}
         self._slots = 0
         self._gaps_lock = threading.Lock()
         self._gaps = 0
@@ -409,7 +410,12 @@ class PolicyGate:
         """(requests, estimated tokens) the principal's admitted calls hold now."""
         with self._lock:
             slots = self._in_flight.get(principal, {})
-            return len(slots), sum(slots.values())
+            return len(slots), sum(t for t, _ in slots.values())
+
+    def in_flight_cost(self, principal: str) -> Decimal:
+        """The estimated US dollars the principal's admitted calls hold now."""
+        with self._lock:
+            return sum((c for _, c in self._in_flight.get(principal, {}).values()), Decimal(0))
 
     def admit_model(
         self,
@@ -420,10 +426,15 @@ class PolicyGate:
         *,
         priced: bool = True,
         reserve: bool = False,
+        estimated_cost: Decimal | None = None,
     ) -> GateDecision:
         """Admit one model call. `priced` says whether the model has both prices (spec 0040: a principal with a dollar
-        ceiling is refused an unpriced one); with `reserve`, an admitted call holds an in-flight slot until `release`."""
+        ceiling is refused an unpriced one); with `reserve`, an admitted call holds an in-flight slot, with its
+        `estimated_cost`, until `release`."""
         if not isinstance(policy, PolicySpec) or type(estimated_tokens) is not int or estimated_tokens < 0:
+            return GateDecision(False, "policy_invalid")
+        if estimated_cost is not None and (not isinstance(estimated_cost, Decimal) or not estimated_cost.is_finite()
+                                           or estimated_cost < 0):
             return GateDecision(False, "policy_invalid")
         if not isinstance(model, str) or model not in policy.allowed_models:
             return GateDecision(False, "model_not_allowed")
@@ -440,6 +451,8 @@ class PolicyGate:
             except Exception:  # noqa: BLE001 - any failure to read the budget refuses the call
                 return GateDecision(False, "budget_probe_error")
             held_requests, held_tokens = self.in_flight(policy.principal)
+            held_cost = self.in_flight_cost(policy.principal)
+            asked_cost = estimated_cost or Decimal(0)
             snapshot = {
                 "requests_last_60s": usage.requests_last_60s,
                 "rpm_limit": policy.rpm_limit,
@@ -447,6 +460,7 @@ class PolicyGate:
                 "estimated_tokens": estimated_tokens,
                 "in_flight_requests": held_requests,
                 "in_flight_tokens": held_tokens,
+                "in_flight_cost_usd": str(held_cost),
                 "daily_tokens_limit": policy.daily_tokens_limit,
                 "daily_cost_usd": str(usage.daily_cost_usd),
                 "daily_unpriced": usage.daily_unpriced,
@@ -457,14 +471,17 @@ class PolicyGate:
                 return GateDecision(False, "rpm_exceeded", snapshot)
             if tokens >= policy.daily_tokens_limit or tokens + estimated_tokens > policy.daily_tokens_limit:
                 return GateDecision(False, "daily_tokens_exceeded", snapshot)
-            if policy.daily_cost_usd_limit is not None and usage.daily_cost_usd >= policy.daily_cost_usd_limit:
+            spent = usage.daily_cost_usd + held_cost
+            if policy.daily_cost_usd_limit is not None and (
+                spent >= policy.daily_cost_usd_limit or spent + asked_cost > policy.daily_cost_usd_limit
+            ):
                 return GateDecision(False, "daily_cost_exceeded", snapshot)
             reservation = None
             if reserve:
                 with self._lock:
                     self._slots += 1
-                    reservation = Reservation(policy.principal, estimated_tokens, self._slots)
-                    self._in_flight.setdefault(policy.principal, {})[reservation.slot] = estimated_tokens
+                    reservation = Reservation(policy.principal, estimated_tokens, self._slots, asked_cost)
+                    self._in_flight.setdefault(policy.principal, {})[reservation.slot] = (estimated_tokens, asked_cost)
             return GateDecision(True, ALLOWED, snapshot, reservation)
 
     def release(self, reservation: Reservation | None) -> None:

@@ -216,15 +216,31 @@ def test_concurrent_admissions_reserve_and_cannot_burst_past_the_ceilings():
 def test_a_priced_call_with_no_reported_counts_still_spends_against_the_dollar_cap():
     # Codex review: an estimate is priced, so a provider that reports no counts cannot slip past a cost cap.
     with SqliteWorkbenchStore(clock=clock) as store:
-        _seed_chat(store, cost_limit="0.000002", prices=("1", "1"))
+        # $1 a million tokens: one call reserves its prompt and 1,024 reply tokens (about $0.00106) and fits under
+        # $0.0012; its 4,000-character reply is priced as 1,000 tokens, so the next reservation no longer fits.
+        _seed_chat(store, cost_limit="0.0012", prices=("1", "1"))
         ledger = SqliteUsageLedger()
         gate = PolicyGate(ledger, clock)
-        quiet = lambda call: ProviderAnswer(200, json.dumps({"choices": [{"message": {"content": "x" * 40}}]}).encode())
+        quiet = lambda call: ProviderAnswer(200, json.dumps({"choices": [{"message": {"content": "x" * 4000}}]}).encode())
         first = run_workbench_chat({"agent_id": "a", "messages": [{"role": "user", "content": "hi"}]}, store, gate, quiet)
         assert first["tokens_estimated"] is True and Decimal(first["cost_usd"]) > 0
         with pytest.raises(ChatRefused) as caught:
             run_workbench_chat({"agent_id": "a", "messages": [{"role": "user", "content": "hi"}]}, store, gate, quiet)
         assert (caught.value.status, caught.value.code) == (429, "daily_cost_exceeded")
+
+
+def test_concurrent_priced_calls_reserve_their_estimated_cost():
+    # Codex review: in-flight calls hold their estimated dollars too, so two at once cannot pass the cap together.
+    gate = PolicyGate(SqliteUsageLedger(), clock)
+    capped = PolicySpec("agent:e", frozenset({"m"}), rpm_limit=10, daily_tokens_limit=10_000,
+                        daily_cost_usd_limit=Decimal("1"))
+    first = gate.admit_model(capped, "m", 10, reserve=True, estimated_cost=Decimal("0.6"))
+    assert first.allowed and gate.in_flight_cost("agent:e") == Decimal("0.6")
+    second = gate.admit_model(capped, "m", 10, reserve=True, estimated_cost=Decimal("0.6"))
+    assert (second.allowed, second.reason, second.snapshot["in_flight_cost_usd"]) == (False, "daily_cost_exceeded", "0.6")
+    gate.release(first.reservation)
+    assert gate.admit_model(capped, "m", 10, reserve=True, estimated_cost=Decimal("0.6")).allowed
+    assert gate.admit_model(capped, "m", estimated_cost=Decimal("-1")).reason == "policy_invalid"
 
 
 def test_a_dollar_cap_refuses_an_unpriced_model():

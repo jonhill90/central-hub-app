@@ -48,6 +48,7 @@ from .secret_resolver import SecretResolutionError, resolve_provider_secret
 from .workbench import WorkbenchInvalid, WorkbenchStore
 from .workbench_chat import (
     GATE_DETAIL,
+    RESERVED_REPLY_TOKENS,
     Transport,
     agent_policy,
     default_transport,
@@ -146,7 +147,10 @@ class WorkbenchNodeExecutor:
         priced = model is None or (model.get("input_cost_per_mtok") is not None
                                     and model.get("output_cost_per_mtok") is not None)
         prompt_tokens = estimate_tokens(system, messages[0]["content"])
-        decision = self._gate.admit_model(policy, model_id, prompt_tokens, priced=priced, reserve=True)
+        decision = self._gate.admit_model(
+            policy, model_id, prompt_tokens, priced=priced, reserve=True,
+            estimated_cost=None if model is None else price(model, prompt_tokens, RESERVED_REPLY_TOKENS),
+        )
         if not decision.allowed:
             raise _Refused("crash", f"the policy gate refused the call ({decision.reason})")
         try:

@@ -75,6 +75,8 @@ MAX_TOTAL = 200_000
 MAX_BODY = 1024 * 1024  # 200,000 characters of up to 4 bytes, and the JSON around them
 SYSTEM_PROMPT_MAX = 16 * 1024
 REPLY_MAX = MAX_CONTENT  # a reply fits in the next turn's history
+# Spec 0040: the output a call's reservation prices before the reply is known (Anthropic's max_tokens below).
+RESERVED_REPLY_TOKENS = 1024
 PROVIDER_TIMEOUT = 90.0
 MAX_RESPONSE = 4 * 1024 * 1024
 ANTHROPIC_MAX_TOKENS = 1024
@@ -407,7 +409,8 @@ def run_workbench_chat(
                                 and model.get("output_cost_per_mtok") is not None)
     system, truncated = system_prompt(agent)
     prompt_tokens = estimate_tokens(system, *(m["content"] for m in messages))
-    decision = gate.admit_model(policy, model_id, prompt_tokens, priced=priced, reserve=True)
+    decision = gate.admit_model(policy, model_id, prompt_tokens, priced=priced, reserve=True,
+                                estimated_cost=None if model is None else price(model, prompt_tokens, RESERVED_REPLY_TOKENS))
     if not decision.allowed:
         raise ChatRefused(GATE_STATUS.get(decision.reason, 403), decision.reason,
                           GATE_DETAIL.get(decision.reason, "the policy gate refused the call"), **named,

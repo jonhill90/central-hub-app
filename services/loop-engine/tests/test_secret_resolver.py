@@ -90,6 +90,12 @@ def test_a_key_of_more_than_one_line_is_refused_so_it_can_never_fold_a_header():
     no_leak(err, KEY)
 
 
+def test_an_env_key_is_held_to_the_same_4096_bytes_as_a_file():
+    assert resolve_provider_secret(*PUBLIC, "env:ANTHROPIC_API_KEY", environ={"ANTHROPIC_API_KEY": "k" * MAX_KEY_BYTES})
+    refused("secret_invalid", *PUBLIC, "env:ANTHROPIC_API_KEY", environ={"ANTHROPIC_API_KEY": "k" * (MAX_KEY_BYTES + 1)})
+    refused("secret_invalid", *PUBLIC, "env:ANTHROPIC_API_KEY", environ={"ANTHROPIC_API_KEY": "é" * 2049})  # 4,098 bytes
+
+
 @pytest.mark.parametrize("ref", ["sk-ant-api03-" + "Zq9" * 20, "env:lower", "env:A B", "vault:x", "openbao:../etc",
                                  "openbao:a/../../b", "openbao:", "env:"])
 def test_a_stored_ref_that_is_not_a_reference_is_refused_and_not_echoed(ref):
@@ -163,6 +169,23 @@ def test_a_link_that_leaves_the_directory_is_refused_and_the_target_never_read(s
     os.symlink("/etc", secrets / "etc")
     refused("secret_ref_disallowed", *PUBLIC, "openbao:etc/passwd", secrets_dir=str(secrets))
     assert describe_provider_secret_status(*PUBLIC, "openbao:etc/passwd", secrets_dir=str(secrets)) == "disallowed"
+    # A relative link that climbs out, or climbs at all, is refused the same way, as is one to an absolute path inside.
+    os.symlink("../outside/token", secrets / "climbs")
+    refused("secret_ref_disallowed", *PUBLIC, "openbao:climbs", secrets_dir=str(secrets))
+    (secrets / "inside").mkdir()
+    (secrets / "inside" / "k").write_text(KEY)
+    os.symlink("inside/../inside/k", secrets / "wanders")
+    refused("secret_ref_disallowed", *PUBLIC, "openbao:wanders", secrets_dir=str(secrets))
+    os.symlink(secrets / "inside" / "k", secrets / "absolute")
+    refused("secret_ref_disallowed", *PUBLIC, "openbao:absolute", secrets_dir=str(secrets))
+    os.symlink("inside/k", secrets / "descends")
+    assert resolve_provider_secret(*PUBLIC, "openbao:descends", secrets_dir=str(secrets)) == KEY
+
+
+def test_a_link_loop_is_refused_not_followed_forever(secrets):
+    os.symlink("b", secrets / "a")
+    os.symlink("a", secrets / "b")
+    refused("secret_ref_disallowed", *PUBLIC, "openbao:a", secrets_dir=str(secrets))
 
 
 def test_a_directory_where_the_key_should_be_is_not_mounted(secrets):

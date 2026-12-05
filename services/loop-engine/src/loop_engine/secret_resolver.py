@@ -11,10 +11,12 @@ A provider row names where its key is kept, never the key (spec 0035). `resolve_
                        it; or, since a Secret's keys cannot hold '/', the one file named by the path with each '/' as
                        '__' (openbao:c1/providers/anthropic is c1/providers/anthropic or c1__providers__anthropic).
 
-A file is read only when every segment stays inside the directory: a symbolic link is followed only when its target,
-resolved, is inside it too (a Secret volume's own `..data` links are), and the file is opened by its resolved path
-without following a link, so nothing outside can be read through a link. It holds one line, at most 4,096 bytes of
-UTF-8, with no space or control character inside once trimmed.
+The file is found by walking from the directory one segment at a time on directory file descriptors (`openat`), each
+opened without following a link, so nothing can be swapped between a check and the open. A symbolic link on the way is
+followed only when its target is relative and only descends (no absolute path, no `..` segment), as a Secret
+volume's own `<key>` to `..data/<key>` and `..data` to its timestamped folder are; any other link refuses the
+reference. A key, from a file or a variable, is one line of at most 4,096 bytes of UTF-8 with no space or control
+character inside once trimmed.
 
 A provider needs no key when it is `ollama`, or `openai_compatible` on loopback or a cluster Service; any other with
 no secret_ref is refused before a call. Every refusal is `SecretResolutionError(code, detail)`, and no detail names a
@@ -26,7 +28,7 @@ disallowed a provider is in, for the pages.
 from __future__ import annotations
 
 import os
-from pathlib import Path
+import stat
 from typing import Mapping
 from urllib.parse import urlsplit
 
@@ -36,6 +38,7 @@ ALLOWED_ENV_PREFIXES = ("LOOP_ENGINE_PROVIDER_", "HUB_PROVIDER_")
 ALLOWED_ENV_EXACT = frozenset({"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "OMNIROUTE_API_KEY"})
 SECRETS_DIR_ENV = "LOOP_ENGINE_PROVIDER_SECRETS_DIR"
 MAX_KEY_BYTES = 4096
+MAX_LINKS = 8  # links followed in one walk: a Secret volume needs two
 SECRET_CODES = ("secret_not_mounted", "secret_ref_missing", "secret_ref_disallowed", "secret_invalid")
 SECRET_STATUSES = ("ready", "not_required", "not_mounted", "missing_ref", "disallowed")
 _STATUS_OF = {
@@ -117,6 +120,8 @@ def describe_provider_secret_status(
 def _one_line(text: str, missing: str) -> str:
     if not text:
         raise SecretResolutionError("secret_not_mounted", missing)
+    if len(text.encode("utf-8", errors="surrogatepass")) > MAX_KEY_BYTES:
+        raise SecretResolutionError("secret_invalid", f"provider secret is over {MAX_KEY_BYTES} bytes")
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
         raise SecretResolutionError("secret_invalid", "provider secret is not one line of text")
     return text
@@ -127,42 +132,77 @@ def _from_file(rel: str, environ: Mapping[str, str] | None, secrets_dir: str | o
     named = str(secrets_dir) if secrets_dir is not None else env.get(SECRETS_DIR_ENV, "").strip()
     if not named or not os.path.isdir(named):
         raise SecretResolutionError("secret_not_mounted", "provider secrets directory is not mounted")
-    root = Path(named)
-    real_root = root.resolve()
-    for segments in (rel.split("/"), [rel.replace("/", "__")]):
-        path = _walk(root, real_root, segments)
-        if path is not None:
-            return _read(path)
+    try:
+        root = os.open(named, os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
+    except OSError:
+        raise SecretResolutionError("secret_not_mounted", "provider secrets directory is not mounted") from None
+    try:
+        for segments in (rel.split("/"), [rel.replace("/", "__")]):
+            fd = _open_inside(root, segments, 0)
+            if fd is not None:
+                return _read(fd)
+    finally:
+        os.close(root)
     raise SecretResolutionError("secret_not_mounted", "provider secret is not mounted")
 
 
-def _walk(root: Path, real_root: Path, segments: list[str]) -> Path | None:
-    """The resolved file the segments name under root, or None when it is not there; SecretResolutionError when a
-    segment would leave root."""
-    path = root
-    for segment in segments:
-        if not segment or segment in (".", "..") or "/" in segment or "\0" in segment:
-            raise SecretResolutionError("secret_ref_disallowed", "secret_ref leaves the provider secrets directory")
-        path = path / segment
-        if path.is_symlink() and not _inside(path.resolve(), real_root):
-            raise SecretResolutionError("secret_ref_disallowed", "secret_ref leaves the provider secrets directory")
-        if not path.exists():
-            return None
-    real = path.resolve()
-    if not _inside(real, real_root):
-        raise SecretResolutionError("secret_ref_disallowed", "secret_ref leaves the provider secrets directory")
-    return real if real.is_file() else None
+_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
-def _inside(path: Path, root: Path) -> bool:
-    return path == root or path.is_relative_to(root)
+def _leaves() -> SecretResolutionError:
+    return SecretResolutionError("secret_ref_disallowed", "secret_ref leaves the provider secrets directory")
 
 
-def _read(real: Path) -> str:
+def _open_inside(parent: int, segments: list[str], links: int) -> int | None:
+    """An open descriptor of the regular file the segments name below the directory `parent`, or None when it is not
+    there. Each step is relative to the last directory's descriptor and opened with O_NOFOLLOW; a link is read and its
+    target walked from the same directory only when it is relative and only descends."""
+    cur = os.dup(parent)
     try:
-        fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
-    except OSError:
-        raise SecretResolutionError("secret_not_mounted", "provider secret cannot be read") from None
+        for i, segment in enumerate(segments):
+            if segment in ("", ".", "..") or "\0" in segment:
+                raise _leaves()
+            try:
+                st = os.stat(segment, dir_fd=cur, follow_symlinks=False)
+            except FileNotFoundError:
+                return None
+            except OSError:
+                raise SecretResolutionError("secret_not_mounted", "provider secret cannot be read") from None
+            if stat.S_ISLNK(st.st_mode):
+                if links >= MAX_LINKS:
+                    raise _leaves()
+                try:
+                    target = os.readlink(segment, dir_fd=cur)
+                except OSError:
+                    raise SecretResolutionError("secret_not_mounted", "provider secret cannot be read") from None
+                parts = target.split("/")
+                if target.startswith("/") or ".." in parts:
+                    raise _leaves()
+                return _open_inside(cur, [x for x in parts if x not in ("", ".")] + segments[i + 1:], links + 1)
+            last = i == len(segments) - 1
+            if last and not stat.S_ISREG(st.st_mode):
+                return None
+            if not last and not stat.S_ISDIR(st.st_mode):
+                return None
+            flags = os.O_RDONLY | _NOFOLLOW | _CLOEXEC | (0 if last else os.O_DIRECTORY)
+            try:
+                nxt = os.open(segment, flags, dir_fd=cur)
+            except OSError:  # swapped for a link or removed since the check: never followed
+                raise SecretResolutionError("secret_not_mounted", "provider secret cannot be read") from None
+            if last:
+                if not stat.S_ISREG(os.fstat(nxt).st_mode):
+                    os.close(nxt)
+                    return None
+                return nxt
+            os.close(cur)
+            cur = nxt
+        return None
+    finally:
+        os.close(cur)
+
+
+def _read(fd: int) -> str:
     try:
         with os.fdopen(fd, "rb") as handle:
             data = handle.read(MAX_KEY_BYTES + 1)

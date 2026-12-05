@@ -263,7 +263,7 @@ A public provider is called through `safe_fetch.safe_request` (the pinned fetche
 |---|---|
 | none | nothing, for `ollama`, and `openai_compatible` on loopback or a cluster Service (`not_required`); any other is refused `secret_ref_missing` |
 | `env:<VARIABLE>` | `serve`'s environment, only for `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `OMNIROUTE_API_KEY`, or a name starting `LOOP_ENGINE_PROVIDER_` or `HUB_PROVIDER_`; any other is `secret_ref_disallowed`, so no row can send `serve`'s token or DSN to a provider |
-| `openbao:<path>` | a file under `LOOP_ENGINE_PROVIDER_SECRETS_DIR`: `<path>` as folders, or the one file named by the path with each `/` as `__` (`openbao:c1/providers/anthropic` is `c1/providers/anthropic` or `c1__providers__anthropic`), as the platform's OpenBao agent or a Kubernetes Secret volume renders it. A link is followed only inside the folder; one line of at most 4,096 bytes |
+| `openbao:<path>` | a file under `LOOP_ENGINE_PROVIDER_SECRETS_DIR`: `<path>` as folders, or the one file named by the path with each `/` as `__` (`openbao:c1/providers/anthropic` is `c1/providers/anthropic` or `c1__providers__anthropic`), as the platform's OpenBao agent or a Kubernetes Secret volume renders it, walked on directory descriptors with no link followed but a relative one that only descends (a Secret volume's `..data` links); one line of at most 4,096 bytes |
 
 Each provider answer's `secret_status` says which applies now: `ready`, `not_required`, `not_mounted` (or not usable), `missing_ref` or `disallowed`; never the key.
 

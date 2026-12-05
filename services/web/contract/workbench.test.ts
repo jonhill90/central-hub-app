@@ -120,7 +120,7 @@ describe('/api/v1/workbench/chat (spec 0038)', () => {
     expect(err({ error: 'the agent is over a ceiling of its policy', reason: 'budget_exceeded', status: 429, code: 'rpm_exceeded', detail: 'the agent is at its requests-a-minute ceiling; try again in a minute', policy: { requests_last_60s: 30, rpm_limit: 30, daily_tokens: 1200, daily_tokens_limit: 1000000, daily_cost_usd: '0.000600', daily_cost_usd_limit: null } }).errors).toEqual([])
     expect(err({ error: 'loop-engine could not be reached', reason: 'loop_api_unreachable' }).errors).toEqual([])
     for (const bad of [{ error: 'x', reason: 'secret_unavailable', secret_ref: RAW_KEY }, { error: 'x', reason: 'provider_error', key: RAW_KEY }, { error: 'x', reason: 'provider_error', code: 'made_up' },
-      { error: 'x', reason: 'budget_exceeded', policy: { pinned_ip: '93.184.216.34' } }, { error: 'x', reason: 'nope' }]) {
+      { error: 'x', reason: 'budget_exceeded', policy: { pinned_ip: '203.0.113.7' } }, { error: 'x', reason: 'nope' }]) {
       expect(err(bad).ok, JSON.stringify(bad).slice(0, 60)).toBe(false)
     }
   })

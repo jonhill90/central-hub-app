@@ -144,7 +144,7 @@ describe('/api/v1/workbench/chat (spec 0038)', () => {
     const dropped = await json(await chat(req(HELLO)))
     expect(dropped.body).not.toHaveProperty('secret_ref')
     expect(dropped.body).not.toHaveProperty('provider_id')
-    reply = () => ({ status: 429, body: { refusal: { code: 'rpm_exceeded', policy: { requests_last_60s: 30, rpm_limit: 30, daily_tokens: 9, daily_tokens_limit: 99, daily_cost_usd: '0', daily_cost_usd_limit: null, pinned_ip: '93.184.216.34' } } } })
+    reply = () => ({ status: 429, body: { refusal: { code: 'rpm_exceeded', policy: { requests_last_60s: 30, rpm_limit: 30, daily_tokens: 9, daily_tokens_limit: 99, daily_cost_usd: '0', daily_cost_usd_limit: null, pinned_ip: '203.0.113.7' } } } })
     const p = await json(await chat(req(HELLO)))
     expect(p.body.policy).toEqual({ requests_last_60s: 30, rpm_limit: 30, daily_tokens: 9, daily_tokens_limit: 99, daily_cost_usd: '0', daily_cost_usd_limit: null })
     for (const [code, reason] of [[401, 'loop_api_unauthorized'], [503, 'loop_api_unavailable'], [500, 'loop_api_error']] as const) {

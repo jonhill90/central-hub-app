@@ -542,6 +542,8 @@ def test_serve_builds_its_chat_on_the_same_database(tmp_path, pg_db, monkeypatch
 def test_safe_request_posts_its_body_and_headers_to_the_pinned_address_only(stub):
     import socket
 
+    from test_rag_and_safe_fetch import PUBLIC_V4
+
     from loop_engine.safe_fetch import safe_request
 
     pinned = []
@@ -552,8 +554,8 @@ def test_safe_request_posts_its_body_and_headers_to_the_pinned_address_only(stub
 
     page = safe_request("http://api.example.test/v1/chat/completions", method="POST", body=b'{"model": "m"}',
                         headers={"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"},
-                        allow_http=True, resolver=lambda host, port: ["9.9.9.9"], connector=connector)
-    assert (page.status, pinned) == (200, [("9.9.9.9", 80)])
+                        allow_http=True, resolver=lambda host, port: [PUBLIC_V4], connector=connector)
+    assert (page.status, pinned) == (200, [(PUBLIC_V4, 80)])
     assert _Stub.seen[0] == ("/v1/chat/completions", f"Bearer {KEY}", {"model": "m"})
     for kwargs in ({"method": "PUT"}, {"body": "text"}, {"headers": {"X": "a\r\nInjected: 1"}},
                    {"headers": {"Host": "evil.example"}}, {"headers": {"Content-Length": "1"}}):

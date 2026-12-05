@@ -219,3 +219,63 @@ export function nodeMarks(
   }
   return out
 }
+
+// --- the node inspector (spec 0037) ---------------------------------------------------------------------------------
+
+export const KIND_LABEL: Record<VertexKind, string> = { worker: 'worker', judge: 'judge', script: 'script', diamond: 'branch', ask: 'ask', deliver: 'deliver', abort: 'abort', panel: 'judge panel' }
+
+export interface Transition { on: EdgeOn | null; text: string; other: string }
+export interface NodeInspection {
+  id: string; kind: VertexKind; entry: boolean
+  /** What the graph file says about the step: its description, then its kind's own fields, each as a label and value. */
+  facts: { label: string; value: string }[]
+  /** A panel's judges and how they join; a judge's panel. */
+  members: string[]; join: string | null; panel: string | null
+  outgoing: Transition[]; incoming: Transition[]
+}
+
+const onText = (on: EdgeOn | null, max?: number) => (on ? `on ${on}${max ? ` (≤${max})` : ''}` : 'then')
+
+/** Everything the graph file says about one step or panel, and the edges into and out of it; null for an unknown id. */
+export function inspectNode(t: Topology, id: string): NodeInspection | null {
+  const node = t.nodes.find((n) => n.id === id)
+  const panel = t.panels.find((p) => p.id === id)
+  if (!node && !panel) return null
+  const facts: { label: string; value: string }[] = []
+  const desc = node?.description ?? panel?.description
+  if (desc) facts.push({ label: 'Description', value: desc })
+  if (node) {
+    const fields: [keyof typeof node, string][] = [['model', 'Model'], ['criteria', 'Criteria'], ['check', 'Check'], ['question', 'Question'], ['action', 'Action'], ['reason', 'Reason']]
+    for (const [k, label] of fields) if (typeof node[k] === 'string') facts.push({ label, value: node[k] as string })
+    if (node.deadline_days !== undefined) facts.push({ label: 'Deadline', value: `${node.deadline_days} ${node.deadline_days === 1 ? 'day' : 'days'}` })
+    if (node.condition?.any) facts.push({ label: 'When any', value: node.condition.any.join(', ') })
+    if (node.condition?.all) facts.push({ label: 'When all', value: node.condition.all.join(', ') })
+  }
+  const outgoing: Transition[] = [], incoming: Transition[] = []
+  for (const e of t.edges) {
+    if (e.from === id) {
+      outgoing.push({ on: e.on, text: onText(e.on, e.max_rounds), other: e.to })
+      if (e.on_exhausted) outgoing.push({ on: e.on, text: `on ${e.on ?? 'it'}, retries exhausted`, other: e.on_exhausted })
+    }
+    if (e.to === id) incoming.push({ on: e.on, text: onText(e.on, e.max_rounds), other: e.from })
+    if (e.on_exhausted === id) incoming.push({ on: e.on, text: `on ${e.on ?? 'it'}, retries exhausted`, other: e.from })
+  }
+  const join = panel ? (panel.join === 'quorum' ? `Quorum: ${panel.quorum ?? '?'} of ${panel.judges.length} judges must PASS` : `All ${panel.judges.length} judges must PASS`) : null
+  return {
+    id, kind: panel ? 'panel' : node!.kind, entry: id === t.entry, facts,
+    members: panel?.judges ?? [], join, panel: panel ? null : t.panels.find((p) => p.judges.includes(id))?.id ?? null,
+    outgoing, incoming,
+  }
+}
+
+/** The edges a picked step touches, by layout key: in or out of it, or of the panel it sits in. */
+export function touchingEdges(l: Pick<Layout, 'edges'>, t: Pick<Topology, 'panels'>, id: string): Set<string> {
+  const ends = new Set([id, ...t.panels.filter((p) => p.judges.includes(id)).map((p) => p.id)])
+  return new Set(l.edges.filter((e) => ends.has(e.from) || ends.has(e.to)).map((e) => e.key))
+}
+
+/** A run's recorded steps at one step, or at any judge of a panel, in order. */
+export function stepsAt<S extends { step_index: number; node_id: string }>(steps: S[], t: Pick<Topology, 'panels'>, id: string): S[] {
+  const ids = new Set([id, ...(t.panels.find((p) => p.id === id)?.judges ?? [])])
+  return steps.filter((s) => ids.has(s.node_id)).sort((a, b) => a.step_index - b.step_index)
+}

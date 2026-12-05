@@ -72,7 +72,7 @@ describe('the harness catalog (spec 0030)', () => {
     const nav = buildNav(catalog)
     expect(nav.top.map((l) => l.href)).toContain('/harness')
     expect(flattenNav(nav).find((l) => l.href === '/harness')?.label).toBe('Harness')
-    expect(readFileSync('src/app/page.tsx', 'utf8')).toContain("href: '/harness'")
+    expect(readFileSync('src/components/CommandCenter.tsx', 'utf8')).toContain("href: '/harness'")
   })
 })
 

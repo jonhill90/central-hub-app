@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { Waypoints } from 'lucide-react'
 import { FactsError, TRUST_GRADES, hub, parseFactQuery, type Fact } from '@/lib/hub'
@@ -39,7 +38,6 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   const disclosure = (a: { facts: Fact[]; truncated: boolean; limit: number }) => deriveFactsDisclosure(failed(stats) ? null : stats, a.facts, a)
   return (
     <>
-      <p><Link href="/">Hub</Link></p>
       <h1><Waypoints size={24} aria-hidden="true" /> Facts</h1>
       <p className="needs">The agents&apos; fact graph: what was true at a time, as known at a time, with each fact&apos;s trust grade and the evidence it came from. Show it as a knowledge graph, as evidence-grade cells with each fact&apos;s proof trail, or as a table. It shows and never changes anything.</p>
       {failed(stats) ? <p className="needs"><strong>The fact graph cannot be read.</strong> {stats.error}.</p>

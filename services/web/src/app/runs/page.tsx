@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { Activity } from 'lucide-react'
 import { RUN_STATUSES, RunsError, hub, parseRunQuery } from '@/lib/hub'
@@ -47,8 +46,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
   const query = Object.fromEntries(runQuery)
   return (
     <>
-      <p><Link href="/">Hub</Link></p>
-      <h1><Activity size={24} aria-hidden="true" /> Runs</h1>
+      <h1><Activity size={24} aria-hidden="true" /> Loops</h1>
       <p className="needs">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Show them as a graph, a terminal tree, a night-shift grid or a verdict-sorted table; open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
       {control && <StartRun graphs={graphs} />}
       <form method="get" action="/runs" className="facts-filter">

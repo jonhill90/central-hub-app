@@ -1,5 +1,8 @@
 /* The slate theme (docs/standards/0002-slate-theme.md): the one place colours live. The second line of each block is
-   spec 0034's refinement tokens; they add to the palette and change none of its values. */
+   spec 0034's refinement tokens; they add to the palette and change none of its values. The last line is spec 0037's:
+   three categorical hues for the fact graph's entity kinds and the loop graph's script steps (validated all-pairs on
+   each theme's surface and raised fill, 3:1 against both; in light the aqua-orange pair sits in the colour-vision warn
+   band, so every kind also carries its glyph and label), and a node card's face and depth. */
 :root, :root[data-theme="dark"] {
   --bg: #11171a; --surface: #1a2227; --raised: #232d33; --border: #3c4a52;
   --text: #e2e8ec; --muted: #9aabb2; --accent: #6db33a; --accent-hover: #86c653;
@@ -9,6 +12,7 @@
   --info: #8fbcf0; --info-bg: #1a2a3b; --danger: #f4978e; --danger-bg: #3a1e20;
   --surface-subtle: #151c20; --border-subtle: #29343a; --accent-soft: #213124; --canvas-dot: #2f3c43;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35), 0 6px 16px -10px rgb(0 0 0 / 0.6);
+  --cat-1: #3987e5; --cat-2: #d95926; --cat-3: #199e70; --face-top: var(--raised); --face-bottom: var(--surface); --depth: 0.45;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
@@ -20,6 +24,7 @@
     --info: #1d5a9e; --info-bg: #e2edfa; --danger: #a4261c; --danger-bg: #fde4e1;
     --surface-subtle: #f7f9fa; --border-subtle: #dce3e7; --accent-soft: #e4ece3; --canvas-dot: #cfd8dd;
     --shadow-sm: 0 1px 2px rgb(16 32 48 / 0.06), 0 6px 18px -8px rgb(16 32 48 / 0.12);
+    --cat-1: #2a78d6; --cat-2: #d95926; --cat-3: #168a62; --face-top: var(--surface); --face-bottom: var(--surface-subtle); --depth: 0.14;
   }
 }
 :root[data-theme="light"] {
@@ -31,4 +36,5 @@
   --info: #1d5a9e; --info-bg: #e2edfa; --danger: #a4261c; --danger-bg: #fde4e1;
   --surface-subtle: #f7f9fa; --border-subtle: #dce3e7; --accent-soft: #e4ece3; --canvas-dot: #cfd8dd;
   --shadow-sm: 0 1px 2px rgb(16 32 48 / 0.06), 0 6px 18px -8px rgb(16 32 48 / 0.12);
+  --cat-1: #2a78d6; --cat-2: #d95926; --cat-3: #168a62; --face-top: var(--surface); --face-bottom: var(--surface-subtle); --depth: 0.14;
 }

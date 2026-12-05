@@ -1,0 +1,143 @@
+// The Command Center on / (spec 0029, spec 0037): the live workbench pulse, the asks waiting on a person, the run board,
+// the workspaces and, folded shut at the bottom, the Lab Map of areas and rooms. It draws only what the page read on the
+// server and passes in; every tile carries whether its number is known (data-known) and says why when it is not.
+import Link from 'next/link'
+import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Layers, ListChecks, Map as MapIcon, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
+import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
+import type { Area, Room } from '@/lib/types'
+import { BOARD, agentPulse, askMetric, deriveRunBoard, factMetric, providerPulse, pulseLine, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
+import { StatusBadge } from './StatusBadge'
+import { RunPill, when } from './RunParts'
+import { areaIcon } from './icons'
+
+const roomsText = (n: number) => (n === 1 ? '1 room' : `${n} rooms`)
+
+function Kpi({ label, m, Icon, href, alert }: { label: string; m: Pulse; Icon: typeof Activity; href: string; alert?: boolean }) {
+  return (
+    <Link href={href} className={`tile kpi${alert ? ' alert' : ''}${m.known ? '' : ' absent'}`} data-known={m.known ? 'true' : 'false'}>
+      <div className="head"><span className="icon-box"><Icon size={20} aria-hidden="true" /></span>{label}</div>
+      <div className="n">{m.known ? m.shown ?? m.value : 'Unavailable'}</div>
+      <small className="muted">{m.known ? m.detail : `Not connected: ${m.detail}`}</small>
+    </Link>
+  )
+}
+
+export const WORKSPACES = [
+  { href: '/runs', label: 'Loops', text: 'Loop cockpit: graph, tree, grid and verdicts', Icon: Activity },
+  { href: '/facts', label: 'Facts', text: 'The fact graph as a graph, cells or a table', Icon: Waypoints },
+  { href: '/agents', label: 'Agents', text: 'Agents Studio: identity, skills, tools, model and box', Icon: Bot },
+  { href: '/harness', label: 'Harness', text: 'Loop graphs, API endpoints, agents and rooms', Icon: Layers },
+  { href: '/connect', label: 'Connect', text: 'Model providers, models, connectors and spend', Icon: Plug },
+  { href: '/systems', label: 'Systems', text: 'Hosts and their state', Icon: Server },
+  { href: '/work', label: 'Work', text: 'Findings, threads and tasks', Icon: ListChecks },
+  { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },
+]
+
+export function CommandCenter({ areas, rooms, sheets, list, asked = list, stats, view, now }: {
+  areas: Area[]; rooms: Room[]; sheets: number | null
+  /** The newest runs, for the board; and the runs paused on a question, read on their own so none is missed. */
+  list: RunList | null; asked?: RunList | null
+  stats: FactStats | null; view: WorkbenchPulseView; now: number
+}) {
+  const needs = askMetric(asked)
+  const live = list && list.available ? list : null
+  const liveAsks = asked && asked.available ? asked : null
+  const board = deriveRunBoard(live?.runs ?? [])
+  const asks = waitingAsks(liveAsks?.runs ?? [])
+  const statusCount = (s: string) => live?.runs.filter((r) => r.status === s).length ?? 0
+  return (
+    <>
+      <div className="cc-head">
+        <div>
+          <h1>Command Center</h1>
+          <p className="muted cc-pulse">{pulseLine(list, view, asked)}</p>
+        </div>
+        <nav className="cc-actions" aria-label="Quick actions">
+          <Link className="btn primary sm" href="/agents?new=1"><Plus size={16} aria-hidden="true" />New Agent</Link>
+          <Link className="btn sm" href="/connect?connect=1"><Plug size={16} aria-hidden="true" />Connect Provider</Link>
+          <Link className="btn sm" href="/runs"><Activity size={16} aria-hidden="true" />Loops</Link>
+        </nav>
+      </div>
+      <section className="tiles kpis cc-kpis" aria-label="Key numbers">
+        <Kpi label="Agents" m={agentPulse(view, sheets)} Icon={Bot} href="/agents" />
+        <Kpi label="Needs Jon" m={needs} Icon={BellRing} href="/runs?status=PAUSED_ASK" alert={needs.known && (needs.value ?? 0) > 0} />
+        <Kpi label="Providers & Models" m={providerPulse(view)} Icon={Cpu} href="/connect" />
+        <Kpi label="Verified Facts" m={factMetric(stats)} Icon={Waypoints} href="/facts" />
+        <Kpi label="Spend Today" m={spendPulse(view)} Icon={CircleDollarSign} href="/connect?tab=policies" />
+      </section>
+
+      <div className="cc-grid">
+        <section className="card cc-panel" aria-labelledby="cc-asks">
+          <h2 id="cc-asks">Asks waiting on you</h2>
+          {!liveAsks ? <p className="needs"><strong>Not connected.</strong> {asked && !asked.available ? asked.detail : 'the runs cannot be read'}; asks appear here once the runs database is readable.</p>
+            : asks.length === 0 ? <p className="needs calm"><CheckCircle2 size={18} aria-hidden="true" /> <strong>All clear: no runs waiting on you.</strong></p>
+            : (
+              <>
+              <ul className="ask-list">
+                {asks.map((a) => (
+                  <li key={a.run_id} className="ask">
+                    <div className="ask-main">
+                      <RunPill status={a.status} />
+                      <strong>{a.graph_id}</strong>
+                      <code>{a.run_id}</code>
+                      <span className="muted">waiting {waited(a.updated_at, now)} (since {when(a.updated_at, '')})</span>
+                    </div>
+                    <p className="ask-default">Default if no reply: stays paused (fail-closed). Nothing runs until a person answers.</p>
+                    <Link className="btn primary" href={`/runs/${encodeURIComponent(a.run_id)}`}>Review &amp; answer</Link>
+                  </li>
+                ))}
+              </ul>
+              {liveAsks.truncated && <p className="muted small">{liveAsks.limit} shown of more, the most recently paused; <Link href="/runs?status=PAUSED_ASK&amp;limit=200">see up to 200 on Loops</Link>.</p>}
+              </>
+            )}
+        </section>
+
+        <section className="card cc-panel" aria-labelledby="cc-board">
+          <h2 id="cc-board">Run board</h2>
+          {!live ? <p className="needs"><strong>Not connected.</strong> The board is worked out from the runs once they can be read.</p>
+            : board.total === 0 ? <p className="needs">No run yet.</p>
+            : (
+              <>
+                <div className="dist" role="img" aria-label={BOARD.map((b) => `${b.label} ${board.counts[b.id]}`).join(', ')}>
+                  {BOARD.filter((b) => board.counts[b.id]).map((b) => <span key={b.id} className={`seg b-${b.id}`} style={{ flexGrow: board.counts[b.id] }} title={`${b.label}: ${board.counts[b.id]}`} />)}
+                </div>
+                <ul className="legend">
+                  {BOARD.map((b) => <li key={b.id}><span className={`dot b-${b.id}`} aria-hidden="true" />{b.label} <strong>{board.counts[b.id]}</strong> <span className="muted">{board.share[b.id]}%</span></li>)}
+                </ul>
+                <nav className="filter-pills" aria-label="Open runs by status">
+                  {RUN_STATUSES.map((s) => <Link key={s} href={`/runs?status=${s}`} className={`pill run run-${s}`}>{s} {statusCount(s)}</Link>)}
+                </nav>
+                <p className="muted small">Of the newest {live.limit} runs{live.truncated ? '; more exist' : ''}.</p>
+              </>
+            )}
+        </section>
+      </div>
+
+      <h2>Workspaces</h2>
+      <div className="jump">
+        {WORKSPACES.map(({ href, label, text, Icon }) => (
+          <Link key={href} href={href} className="card jump-card">
+            <span className="icon-box"><Icon size={20} aria-hidden="true" /></span>
+            <span><strong>{label}</strong><small className="muted">{text}</small></span>
+          </Link>
+        ))}
+      </div>
+
+      <details className="card lab-map-disclosure" id="areas">
+        <summary><MapIcon size={18} aria-hidden="true" /><strong>Lab Map</strong> <span className="muted">· {areas.length} {areas.length === 1 ? 'area' : 'areas'}, {roomsText(rooms.length)}</span></summary>
+        <div className="grid compact">
+          {areas.map((a) => {
+            const Icon = areaIcon(a.id)
+            return (
+              <article className="card" key={a.id}>
+                <div className="head"><span className="icon-box"><Icon size={20} aria-hidden="true" /></span><h3><Link href={`/areas/${a.id}`}>{a.name}</Link></h3></div>
+                <p>{a.summary}</p>
+                <StatusBadge status={a.status} /> <small>{roomsText(rooms.filter((r) => r.area === a.id).length)}</small>
+              </article>
+            )
+          })}
+        </div>
+      </details>
+    </>
+  )
+}

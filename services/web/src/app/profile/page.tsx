@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { UserRound } from 'lucide-react'
 import { readViewer } from '@/lib/viewer'
 import { ProfileClient } from '@/components/ProfileClient'
@@ -11,7 +10,6 @@ export default async function Profile() {
   const viewer = await readViewer()
   return (
     <>
-      <p><Link href="/">Hub</Link></p>
       <h1><UserRound size={24} aria-hidden="true" /> Profile &amp; preferences</h1>
       <ProfileClient viewer={viewer} />
     </>

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { deriveKey, seal } from '@/lib/auth/crypto'
 import { graphTopology, type GraphTopology } from '@/lib/loop-control'
-import { graphFileFor, nodeMarks, runOfGraph } from '@/lib/graph-layout'
+import { graphFileFor, inspectNode, layoutGraph, nodeMarks, runOfGraph, stepsAt, touchingEdges } from '@/lib/graph-layout'
 import type { RunSummary } from '@/lib/hub'
 import { RunsCockpit } from '@/components/RunsCockpit'
 import { GraphTopologySvg } from '@/components/GraphTopologySvg'
@@ -79,6 +79,8 @@ describe('the /runs views (spec 0029)', () => {
     for (const id of ['health_gate', 'lane_worker', 'diff_judges', 'deliver_or_park']) expect(h).toContain(`>${id}</text>`)
     expect(h).toMatch(/>FAIL ≤3<\/tspan>/)
     expect(h).toContain('class="g-edge g-above on-FAIL"')
+    // Spec 0037: the main heading's kind legend names the kinds as the badges do.
+    expect(h).toContain('<li class="k-panel"><span class="k-swatch" aria-hidden="true"></span>judge panel</li>')
   })
   it('a delivered run gets the verified receipt stamp on its graph', () => {
     const t = graphTopology(read('pr-review-loop.json')) as GraphTopology
@@ -125,6 +127,96 @@ describe('runs on the drawing (spec 0029)', () => {
       [{ kind: 'finished', node_id: null, step_index: null, created_at: '2026-12-01T10:05:00Z' }, { kind: 'created', node_id: null, step_index: null, created_at: '2026-12-01T10:01:00Z' }],
     )
     expect(t.map((x) => x.event?.kind ?? x.step?.node_id)).toEqual(['created', 'build', 'finished'])
+  })
+})
+
+// Spec 0037: the loop graph's cards and its node inspector.
+const svg = (props: Partial<Parameters<typeof GraphTopologySvg>[0]>) => renderToStaticMarkup(createElement(GraphTopologySvg, { topology: LANE, idPrefix: 't', label: 'x', ...props }))
+const STEPS = [
+  { step_index: 0, node_id: 'external_gate', round_num: 1, status: 'ok', verdict: 'FAIL', tokens_in: 120, tokens_out: 30, receipt_sha256: 'd'.repeat(64) },
+  { step_index: 1, node_id: 'lane_worker', round_num: 2, status: 'ok', verdict: null, tokens_in: 4000, tokens_out: 900, receipt_sha256: 'e'.repeat(64) },
+  { step_index: 2, node_id: 'external_gate', round_num: 2, status: 'ok', verdict: 'PASS', tokens_in: 130, tokens_out: 25, receipt_sha256: 'f'.repeat(64) },
+  { step_index: 3, node_id: 'diff_scope', round_num: 1, status: 'ok', verdict: 'BLOCKED', tokens_in: 800, tokens_out: 60, receipt_sha256: '9'.repeat(64) },
+]
+
+describe('the loop graph\'s cards and node inspector (spec 0037)', () => {
+  it('draws each step as a card with its kind badge, accent bar, face gradient and depth, and status glyphs on its mark', () => {
+    const h = svg({ marks: nodeMarks(STEPS, [], 'RUNNING') })
+    for (const k of ['SCRIPT', 'WORKER', 'JUDGE PANEL', 'ASK', 'DELIVER', 'ABORT']) expect(h).toContain(`${k}</text>`)
+    expect(h).toContain('▶ SCRIPT</text>')
+    expect(h).toContain('<linearGradient id="t-face"')
+    expect(h).toContain('<filter id="t-depth"')
+    expect(h).toMatch(/class="g-box" style="fill:url\(#t-face\)" filter="url\(#t-depth\)"/)
+    expect(h).toContain('class="g-rail"')
+    expect(h).toContain('>✓ PASS</text>')
+    expect(h).toContain('>✓ DONE</text>')
+    // The graph is a group of buttons, not one image: each step and each judge in a panel is reachable by the keyboard.
+    expect(h).toContain('role="group" aria-labelledby="t-title"')
+    expect(h.match(/role="button" tabindex="0"/g)!.length).toBe(LANE.nodes.length + 1)
+    expect(h).toContain('aria-label="external_gate, script, PASS in round 2"')
+  })
+  it('rings the step a live run is at, or paused on, and only then', () => {
+    expect(svg({ highlight: 'lane_worker', status: 'RUNNING' })).toMatch(/class="g-node k-worker g-hi"[^>]*>.*?<rect x="-5" y="-5" width="170" height="66" rx="12" class="g-ring"/)
+    expect(svg({ highlight: 'lane_worker', status: 'DELIVERED' })).not.toContain('g-ring')
+    expect(svg({ marks: nodeMarks([], [{ kind: 'ask', node_id: 'escalate' }], 'PAUSED_ASK') })).toContain('class="g-ring paused"')
+  })
+  it('with nothing picked, says how to pick a step, and no edge is dimmed', () => {
+    const h = svg({})
+    expect(h).toContain('aria-label="Node inspector"')
+    expect(h).toContain('Pick a step (click it, or focus it and press Enter)')
+    expect(h).not.toMatch(/g-dim|g-lit|aria-pressed="true"/)
+  })
+  it('a picked step lights its edges, dims the rest, and opens the inspector with its transitions', () => {
+    const l = layoutGraph(LANE)
+    const edges = touchingEdges(l, LANE, 'external_gate')
+    expect([...edges].map((k) => k.split('#')[0]).sort()).toEqual(['external_gate>diff_judges', 'external_gate>escalate', 'external_gate>lane_worker', 'lane_worker>external_gate'])
+    const h = svg({ initialSelected: 'external_gate' })
+    expect(h).toContain('class="graph-svg g-focus"')
+    expect(h).toContain('class="g-node k-script g-sel" transform')
+    expect(h).toContain('aria-pressed="true" aria-label="external_gate, script"')
+    expect(h.match(/class="g-edge [^"]*g-lit"/g)).toHaveLength(edges.size)
+    expect(h.match(/class="g-edge [^"]*g-dim"/g)).toHaveLength(l.edges.length - edges.size)
+    expect(h).toContain('class="g-node k-deliver g-dim"')
+    expect(h).toContain('<code class="g-insp-id">external_gate</code>')
+    expect(h).toMatch(/<span class="g-on">on PASS<\/span> → <button type="button" class="g-jump">diff_judges<\/button>/)
+    expect(h).toMatch(/<span class="g-on">on FAIL \(≤3\)<\/span> → <button type="button" class="g-jump">lane_worker<\/button>/)
+    expect(h).toMatch(/<span class="g-on">on FAIL, retries exhausted<\/span> → <button type="button" class="g-jump">escalate<\/button>/)
+    // On /runs no run's steps are passed, so the inspector has no recorded-steps column.
+    expect(h).not.toContain('Recorded in this run')
+  })
+  it('a judge panel shows its members and rule; a judge names its panel; the graph file\'s fields are listed', () => {
+    const p = inspectNode(LANE, 'diff_judges')!
+    expect(p).toMatchObject({ kind: 'panel', members: ['diff_correctness', 'diff_scope', 'diff_claims'], join: 'All 3 judges must PASS', panel: null })
+    expect(p.facts[0].label).toBe('Description')
+    expect(inspectNode(LANE, 'diff_scope')).toMatchObject({ kind: 'judge', panel: 'diff_judges', outgoing: [] })
+    expect(inspectNode({ ...LANE, panels: [{ ...LANE.panels[0], join: 'quorum', quorum: 2 }] }, 'diff_judges')!.join).toBe('Quorum: 2 of 3 judges must PASS')
+    expect(inspectNode(LANE, 'nope')).toBeNull()
+    expect(inspectNode(LANE, 'rejected')!.outgoing).toEqual([])
+    const h = svg({ initialSelected: 'diff_judges' })
+    expect(h).toContain('<p class="small"><strong>All 3 judges must PASS</strong></p>')
+    expect(h).toMatch(/<ul class="g-members"><li><button type="button" class="g-jump">diff_correctness<\/button><\/li>/)
+    expect(svg({ initialSelected: 'diff_scope' })).toContain('in panel <button type="button" class="g-jump">diff_judges</button>')
+    expect(svg({ initialSelected: 'rejected' })).toContain('None: the run ends here.')
+  })
+  it('on a run\'s page, the picked step lists what the run recorded there: round, verdict, tokens and receipt', () => {
+    expect(stepsAt(STEPS, LANE, 'external_gate').map((s) => s.step_index)).toEqual([0, 2])
+    expect(stepsAt(STEPS, LANE, 'diff_judges').map((s) => s.node_id)).toEqual(['diff_scope'])
+    const marks = nodeMarks(STEPS, [], 'RUNNING')
+    const h = svg({ marks, steps: STEPS, initialSelected: 'external_gate' })
+    expect(h).toContain('<h4>Recorded in this run</h4>')
+    expect(h).toContain('<span class="pill verdict m-pass">✓ PASS</span>')
+    expect(h).toMatch(/<td>0<\/td><td><code>external_gate<\/code><\/td><td>1<\/td><td><span class="pill verdict m-fail">✗ FAIL<\/span><\/td><td>120 \/ 30<\/td><td><code title="sha256 d{64}">d{12}<\/code><\/td>/)
+    expect(h).toMatch(/<td>2<\/td><td><code>external_gate<\/code><\/td><td>2<\/td>/)
+    expect(svg({ marks, steps: STEPS, initialSelected: 'diff_judges' })).toContain('<td><code>diff_scope</code></td>')
+    expect(svg({ marks, steps: STEPS, initialSelected: 'escalate' })).toContain('No step recorded here in this run.')
+  })
+  it('picks by click and by Enter or Space, and Escape clears: every step and judge has both handlers', () => {
+    const src = readFileSync('src/components/GraphTopologySvg.tsx', 'utf8')
+    expect(src.startsWith("'use client'")).toBe(true)
+    expect(src).toMatch(/ev\.key === 'Enter' \|\| ev\.key === ' '/)
+    expect(src).toMatch(/ev\.key === 'Escape'/)
+    expect(src.match(/onClick=\{\(ev\) => \{ ev\.stopPropagation\(\); pick\(/g)).toHaveLength(2)
+    expect(src.match(/onKeyDown=\{keys\(/g)).toHaveLength(2)
   })
 })
 

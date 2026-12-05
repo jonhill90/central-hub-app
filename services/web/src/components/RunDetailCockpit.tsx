@@ -77,7 +77,7 @@ export function RunDetailCockpit({ run, steps, events, topology, topologyNote, t
         {run.status === 'DELIVERED' && run.receipt_sha256 && <ReceiptStamp sha={run.receipt_sha256} />}
         <h2>Graph</h2>
         {topology
-          ? <GraphTopologySvg topology={topology} marks={marks} highlight={run.final_node} idPrefix="run-graph" label={`${topology.id} with this run's latest verdict on each step`} />
+          ? <GraphTopologySvg topology={topology} marks={marks} highlight={run.final_node} status={run.status} steps={steps} idPrefix="run-graph" label={`${topology.id} with this run's latest verdict on each step`} />
           : <p className="needs">{topologyNote}</p>}
         <h2>Timeline</h2>
         <EventTimeline steps={steps} events={events} />

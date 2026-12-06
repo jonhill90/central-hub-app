@@ -66,6 +66,7 @@ LIMIT_DEFAULT = 10
 LIMIT_MAX = 20
 LIST_MAX = 200
 PATH_MAX = 512
+ENCODED_REFUSED = re.compile(r"%(?:2e|2f|5c|00)", re.IGNORECASE)
 QUERY_MAX = 200
 USER_AGENT = "central-hub-loop-engine/1"
 OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
@@ -133,21 +134,30 @@ def _state(params: Mapping[str, Any]) -> str:
 def check_path(value: Any, what: str = "path", *, folder: bool = False) -> list[str]:
     """A path inside the repository or vault, as its segments: no leading '/', no backslash, no control character, no
     empty, '.' or '..' segment (so nothing climbs out of the folder it names). A folder may be '' (the root) and may end
-    with '/'."""
+    with '/'. The same holds of the path percent-decoded (up to three times, until it stops changing), and no encoded
+    '.', '/', '\\' or NUL is taken at all, so an upstream that decodes again still finds nothing that climbs."""
     if not isinstance(value, str) or len(value) > PATH_MAX:
         raise _bad(f"{what} is a string of at most {PATH_MAX} characters")
     if folder:
         value = value[:-1] if value.endswith("/") else value
         if value == "":
             return []
-    if not value or value.startswith("/") or "\\" in value:
-        raise _bad(f"{what} is relative: no leading '/' and no backslash")
-    if any(unicodedata.category(ch) in ("Cc", "Cs") for ch in value):
-        raise _bad(f"{what} has a control character")
-    segments = value.split("/")
-    if any(s in ("", ".", "..") for s in segments):
-        raise _bad(f"{what} has no empty, '.' or '..' segment")
-    return segments
+    forms = [value]
+    for _ in range(3):
+        decoded = urllib.parse.unquote(forms[-1])
+        if decoded == forms[-1]:
+            break
+        forms.append(decoded)
+    for form in forms:
+        if ENCODED_REFUSED.search(form):
+            raise _bad(f"{what} has no percent-encoded '.', '/', '\\' or NUL")
+        if not form or form.startswith("/") or "\\" in form:
+            raise _bad(f"{what} is relative: no leading '/' and no backslash")
+        if any(unicodedata.category(ch) in ("Cc", "Cs") for ch in form):
+            raise _bad(f"{what} has a control character")
+        if any(s in ("", ".", "..") for s in form.split("/")):
+            raise _bad(f"{what} has no empty, '.' or '..' segment")
+    return value.split("/")
 
 
 def _quoted(segments: list[str]) -> str:

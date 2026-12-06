@@ -475,7 +475,8 @@ def _serve(args: argparse.Namespace) -> int:
         from .box_live import BoxController, BoxError
 
         try:  # spec 0046: live boxes only when asked, and never with a cluster setting that cannot be used
-            boxes = BoxController.from_env(live=True if args.allow_live_boxes else None)
+            boxes = BoxController.from_env(live=True if args.allow_live_boxes else None,
+                                           secrets=tuple(t for t in (token, worker_token) if t))
         except BoxError as exc:
             raise _Usage(f"the agent boxes: {exc.detail}") from None
         factory = _existing_store(args, "serve")

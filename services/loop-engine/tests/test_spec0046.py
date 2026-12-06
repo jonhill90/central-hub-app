@@ -28,7 +28,7 @@ from conftest import SERVICE
 
 from loop_engine import api
 from loop_engine.box_live import (BoxController, BoxError, BoxRefused, K8sClient, get_box, job_name, manifests_for_box,
-                                  parse_command)
+                                  parse_command, scrub_private_keys)
 from loop_engine.box_runner import box_spec
 from loop_engine.checkpoint import CheckpointStore
 from loop_engine.connector_exec import ConnectorExecutor, ConnectorRefused, check_path
@@ -39,6 +39,8 @@ from loop_engine.workbench import SqliteWorkbenchStore, WorkbenchConflict, Workb
 TOKEN = "spec46-" + "t" * 24 + "-not-a-real-token"
 SA_TOKEN = "sa-jwt-box-" + "j" * 24
 GH_KEY = "ghp_" + "G" * 30 + "spec46"
+PEM_BODY = ["MIIEowIBAAKCAQEAs3cr3tB0dyL1neOne", "c2Vjb25kU2VjcmV0Qm9keUxpbmVUd28=", "dGhpcmQ="]
+PEM_LINES = "\n".join(["-----BEGIN RSA PRIVATE KEY-----", *PEM_BODY, "-----END RSA PRIVATE KEY-----", "after"]) + "\n"
 OB_KEY = "obsidian-local-rest-" + "k" * 24 + "46"
 NOW = datetime.datetime(2026, 12, 6, 12, 0, tzinfo=datetime.timezone.utc)
 PUBLIC_IP = "93.184.216.34"  # what the injected resolver says a public name is; the connector dials loopback instead
@@ -188,6 +190,9 @@ class _K8s(_Base):
             out += _frame(b"\x02cat: /workspace/missing: No such file or directory\n")
             out += _frame(b"\x03" + json.dumps({"status": "Failure", "reason": "NonZeroExitCode", "details": {
                 "causes": [{"reason": "ExitCode", "message": "1"}]}}).encode())
+        elif argv[0] == "whoami":
+            out += _frame(b"\x01box\nauth " + SA_TOKEN.encode() + b"\n" + PEM_LINES.encode())
+            out += _frame(b"\x03" + json.dumps({"status": "Success"}).encode())
         elif argv[0] == "echo":
             out += _frame(b"\x01token=" + GH_KEY.encode() + b"\n")
             out += _frame(b"\x03" + json.dumps({"status": "Success"}).encode())
@@ -522,6 +527,45 @@ def test_a_command_runs_over_the_exec_websocket_and_its_output_is_kept_redacted(
         "note", "command echo", "command cat", "command ls"]
 
 
+def test_a_multi_line_private_key_is_one_redacted_line_even_split_across_reads():
+    pgp = ["-----BEGIN PGP PRIVATE KEY BLOCK-----", "", "lQOYBGVzZWNyZXQ=", "=abcd", "-----END PGP PRIVATE KEY BLOCK-----"]
+    assert scrub_private_keys(["before", *PEM_LINES.splitlines(), *pgp, "done"]) == [
+        "before", "<redacted private key>", "after", "<redacted private key>", "done"]
+    assert scrub_private_keys(["k=-----BEGIN OPENSSH PRIVATE KEY-----abc-----END OPENSSH PRIVATE KEY----- ok"]) == [
+        "k=<redacted private key> ok"]
+    assert scrub_private_keys(["-----BEGIN EC PRIVATE KEY-----", "Zm9v", "still key"]) == ["<redacted private key>"]
+    assert scrub_private_keys(["Zm9v", "-----END PRIVATE KEY-----", "out"], inside=True) == ["out"]
+    assert scrub_private_keys(["-----BEGIN CERTIFICATE-----", "TUlJ", ""]) == ["-----BEGIN CERTIFICATE-----", "TUlJ", ""]
+
+
+def test_a_box_s_log_and_commands_never_keep_the_sa_token_a_runtime_secret_or_a_key_body(k8s, store):
+    _, _, state = k8s
+    state["log"] = "box: up\n-----BEGIN PRIVATE KEY-----\n" + "\n".join(PEM_BODY[:2]) + "\n"
+    boxes = controller(k8s, secrets=("serve-bearer-" + "b" * 20,))
+    box = boxes.launch(store, {"agent_id": "builder"})["box"]
+    assert box["log_lines_read"] == 4  # read inside the key: its body is counted, never kept
+    pod = box["pod_name"]
+    state["logs"][pod] += f"{PEM_BODY[2]}\n-----END PRIVATE KEY-----\nsa {SA_TOKEN}\n"
+    after = boxes.detail(store, box["box_id"])
+    assert after["box"]["log_lines_read"] == 7
+    assert [e["line"] for e in after["events"] if e["kind"] == "stdout"] == [
+        "box: up", "<redacted private key>", "sa [redacted]"]
+    ran = boxes.exec(store, box["box_id"], {"command": "whoami"})
+    assert [e["line"] for e in ran["events"] if e["kind"] == "stdout"] == [
+        "box", "auth [redacted]", "<redacted private key>", "after"]
+    boxes.exec(store, box["box_id"], {"note": "bearer is serve-bearer-" + "b" * 20})
+    stored = json.dumps(store._rows("SELECT line FROM box_events", ()))
+    for secret in (SA_TOKEN, "serve-bearer-" + "b" * 20, *PEM_BODY):
+        assert secret not in stored
+    refused = boxes._refused(502, BoxError("k8s_unreachable", f"failed with {SA_TOKEN}"))
+    assert SA_TOKEN not in json.dumps(refused.body()) and "[redacted]" in refused.detail
+    (k8s[1] / "token").write_text("rotated-sa-token-" + "r" * 20)  # a rotated token is redacted once it is read
+    boxes.detail(store, box["box_id"])
+    assert "rotated-sa-token-" + "r" * 20 in boxes._secrets() and SA_TOKEN in boxes._secrets()
+    built = BoxController.from_env(environ={"LOOP_ENGINE_PG_DSN": "postgresql://u:pw@db/hub"}, secrets=("tok-" + "t" * 8,))
+    assert set(built._secrets()) == {"postgresql://u:pw@db/hub", "tok-" + "t" * 8}
+
+
 @pytest.mark.parametrize("command, rule", [
     ("rm -rf /workspace", "one of"), ("ls; cat /etc/passwd", "no shell"), ("cat /etc/passwd", "under /workspace"),
     ("ls ../..", "climbs"), ("cat /workspace/../etc/shadow", "climbs"), ("ls $HOME", "no shell"), ("echo `id`", "no shell"),
@@ -837,6 +881,14 @@ def test_obsidian_actions_reach_a_loopback_vault_and_its_key_never_shows(connect
     ("notes", "read_note", {"path": "a\nb"}, "control character"),
     ("notes", "search_notes", {"query": ""}, "1 to 200"),
     ("notes", "search_notes", {"query": "hub", "limit": 21}, "limit"),
+    ("notes", "read_note", {"path": "%2e%2e/secret"}, "percent-encoded"),
+    ("notes", "read_note", {"path": "%252e%252e/secret"}, "percent-encoded"),
+    ("notes", "read_note", {"path": "a%2f..%2fb"}, "percent-encoded"),
+    ("notes", "list_folder", {"path": "%2E%2E/"}, "percent-encoded"),
+    ("github", "read_file", {"owner": "octo", "repo": "hello", "path": "%2e%2e/secret"}, "percent-encoded"),
+    ("github", "read_file", {"owner": "octo", "repo": "hello", "path": "%252e%252e/secret"}, "percent-encoded"),
+    ("github", "read_file", {"owner": "octo", "repo": "hello", "path": "a%2f..%2fb"}, "percent-encoded"),
+    ("github", "read_file", {"owner": "octo", "repo": "hello", "path": "a%5cb"}, "percent-encoded"),
     ("github", "read_file", {"owner": "octo", "repo": "hello", "path": "../../x"}, "'..'"),
     ("github", "read_file", {"owner": "octo", "repo": "hello", "path": "x", "ref": "../main"}, "ref"),
     ("github", "repo_info", {"owner": "octo/evil", "repo": "hello"}, "owner"),
@@ -864,6 +916,15 @@ def test_a_public_name_that_resolves_to_a_private_or_loopback_address_is_refused
         executor.execute(store, "github", {"action": "repo_info", "params": {"owner": "octo", "repo": "hello"}})
     assert state["seen"] == []
     assert check_path("Projects/Hub Plan.md") == ["Projects", "Hub Plan.md"]
+
+
+def test_a_path_decoded_once_twice_or_three_times_still_never_climbs():
+    for path in ("%2e%2e/secret", "%252e%252e/secret", "%25252e%25252e/secret", "a%2f..%2fb", "%2fetc", "a%00b",
+                 "%25%32%65%25%32%65/x", "a/%2E/b"):
+        with pytest.raises(ConnectorRefused):
+            check_path(path)
+    assert check_path("100% done.md") == ["100% done.md"]  # a '%' that encodes nothing is a name's own
+    assert check_path("a%20b/c.md") == ["a%20b", "c.md"]  # kept as written; _quoted sends it literally
 
 
 def test_writes_off_switches_and_missing_keys_are_refused_by_mode_and_never_called(connectors, tmp_path):

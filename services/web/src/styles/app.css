@@ -1580,7 +1580,10 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .bxw-feed .k-lifecycle .bxw-k, .bxw-feed .k-stderr .bxw-k, .bxw-feed .k-terminal .bxw-k { color: inherit; opacity: .85; }
 .bxw-term { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-top: 1px solid var(--border-subtle); background: var(--surface-subtle); }
 .bxw-term > span { font: 700 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--cat-2); }
-.bxw-term input { flex: 1; min-width: 0; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.bxw-term input { flex: 1; min-width: 0; padding: 6px 10px; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
+.bxw-term input::placeholder { color: var(--muted); opacity: 1; }
+.bxw-term input:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; border-color: var(--info); }
+.bxw-term input:disabled { opacity: .75; }
 .bxw-empty { padding: 24px 12px; text-align: center; font-size: 13px; color: var(--muted); }
 .bxw-auto { display: inline-flex; align-items: center; gap: 6px; }
 .cn-run { display: grid; gap: 10px; }
@@ -1594,6 +1597,8 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .wb-cnbind { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 @media (max-width: 860px) {
   .bxw-grid { grid-template-columns: minmax(0, 1fr); }
-  .bxw-list { max-height: 180px; }
+  /* A short list flows whole above the watch panel; a long one scrolls, with room to show it does. */
+  .bxw-list { max-height: none; overflow: visible; }
+  .bxw-list:has(> li:nth-child(5)) { max-height: 340px; overflow: auto; padding-bottom: 4px; }
   .bxw-feed { height: 260px; }
 }

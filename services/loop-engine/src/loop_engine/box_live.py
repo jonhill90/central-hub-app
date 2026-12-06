@@ -3,7 +3,10 @@
 `box_runner.py` (spec 0042) builds an agent's hardened Job and default-deny NetworkPolicy; this module applies them to
 a Kubernetes API server and keeps what happens on the workbench's database: one `box_executions` row a box, changed in
 place, and its append-only `box_events` (`lifecycle`, `stdout`, `stderr`, `terminal`), each line redacted of anything
-shaped like a key and cut to 4,000 characters before it is written.
+shaped like a key, of the ServiceAccount token the client has read and of the runtime secrets the controller was given
+(serve's bearer and worker tokens, the PostgreSQL DSN), and cut to 4,000 characters before it is written. A PEM or PGP
+private key a box prints across many lines is kept as one `<redacted private key>` line, from its BEGIN line to its END
+line (or the end of the output), even when a log read starts inside it. A refusal's detail is redacted the same way.
 
 **Off by default.** `serve --allow-live-boxes` (or LOOP_ENGINE_ALLOW_LIVE_BOXES=1) turns live boxes on; without it a
 launch is `503 boxes_disabled` unless it asks for `dry_run`, which builds both manifests, records them and applies
@@ -62,7 +65,7 @@ import struct
 import time
 import unicodedata
 import urllib.parse
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .box_runner import NAMESPACE, box_spec
 from .checkpoint import iso_utc
@@ -76,6 +79,7 @@ SA_DIR_ENV = "LOOP_ENGINE_BOX_SA_DIR"
 NAMESPACE_ENV = "LOOP_ENGINE_BOX_NAMESPACE"
 TARGET_ENV = "LOOP_ENGINE_BOX_TARGET"
 MAX_ACTIVE_ENV = "LOOP_ENGINE_BOX_MAX_ACTIVE"
+PG_DSN_ENV = "LOOP_ENGINE_PG_DSN"
 K8S_API = "https://kubernetes.default.svc"
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 
@@ -110,6 +114,10 @@ COMMAND_MAX = 500
 ARGS_MAX = 16
 ARG_MAX = 256
 USER_AGENT = "loop-engine-box/1"
+TOKENS_KEPT = 4
+PRIVATE_KEY = "<redacted private key>"
+PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 # The programs a command may run, and git's read-only subcommands; nothing that writes outside the box's own emptyDir
@@ -174,10 +182,20 @@ class K8sClient:
         self._prefix = split.path.rstrip("/")
         self._token_file = token_file
         self._timeout = timeout
-        _read_small(token_file, "ServiceAccount token")  # a missing token stops serve's start, not the first launch
+        self._tokens: list[str] = []  # the tokens read, the latest last: a rotated one is still never written out
+        self._keep(_read_small(token_file, "ServiceAccount token"))  # a missing token stops serve's start
+
+    def _keep(self, token: str) -> str:
+        if token not in self._tokens:
+            self._tokens = (self._tokens + [token])[-TOKENS_KEPT:]
+        return token
+
+    def known_secrets(self) -> tuple[str, ...]:
+        """The ServiceAccount tokens this client has read, for redaction only."""
+        return tuple(self._tokens)
 
     def _auth(self) -> str:
-        return "Bearer " + _read_small(self._token_file, "ServiceAccount token")
+        return "Bearer " + self._keep(_read_small(self._token_file, "ServiceAccount token"))
 
     def call(self, method: str, path: str, body: Any = None, *, accept: str = "application/json",
              max_bytes: int = MAX_ANSWER) -> tuple[int, bytes]:
@@ -437,14 +455,51 @@ def _last_seq(store: WorkbenchStore, box_id: str) -> int:
     return int(rows[0]["seq"] or 0) if rows else 0
 
 
-def _clean(text: str) -> str:
-    """One stored line: control characters but tab as '?', anything shaped like a key redacted, at most LINE_MAX."""
+def _clean(text: str, secrets: Sequence[str] = ()) -> str:
+    """One stored line: control characters but tab as '?', the known secrets and anything shaped like a key redacted,
+    at most LINE_MAX."""
     text = "".join("?" if unicodedata.category(ch) in ("Cc", "Cs") and ch != "\t" else ch for ch in text)
-    return redact(text)[:LINE_MAX]
+    return redact(text, secrets)[:LINE_MAX]
 
 
-def _append(store: WorkbenchStore, box_id: str, kind: str, line: str, now: datetime.datetime) -> None:
-    store._insert("box_events", {"box_id": box_id, "kind": kind, "line": _clean(line), "created_at": now})
+def _append(store: WorkbenchStore, box_id: str, kind: str, line: str, now: datetime.datetime,
+            secrets: Sequence[str] = ()) -> None:
+    store._insert("box_events", {"box_id": box_id, "kind": kind, "line": _clean(line, secrets), "created_at": now})
+
+
+def _key_open(lines: Sequence[str]) -> bool:
+    """Whether `lines` end inside a private key: a BEGIN line not yet followed by its END."""
+    inside = False
+    for line in lines:
+        for mark in re.finditer(f"{PEM_BEGIN.pattern}|{PEM_END.pattern}", line):
+            inside = mark.group().startswith("-----BEGIN")
+    return inside
+
+
+def scrub_private_keys(lines: Sequence[str], inside: bool = False) -> list[str]:
+    """`lines` with each PEM or PGP private key, its BEGIN line to its END line, as one PRIVATE_KEY line; `inside`
+    when the lines start within a key whose BEGIN line came before (its marker is then already kept). A key whose END
+    never comes runs to the end of the lines: nothing after an unclosed BEGIN is kept."""
+    out: list[str] = []
+    for line in lines:
+        kept, rest = "", line
+        while rest:
+            if inside:
+                end = PEM_END.search(rest)
+                if end is None:
+                    rest = ""
+                    break
+                inside, rest = False, rest[end.end():]
+                continue
+            begin = PEM_BEGIN.search(rest)
+            if begin is None:
+                kept, rest = kept + rest, ""
+                break
+            kept += rest[:begin.start()] + PRIVATE_KEY
+            inside, rest = True, rest[begin.end():]
+        if kept or (not line and not inside):
+            out.append(kept)
+    return out
 
 
 def job_name(agent_id: str, box_id: str) -> str:
@@ -475,7 +530,8 @@ class BoxController:
 
     def __init__(self, *, live: bool = False, client: K8sClient | None = None, namespace: str = NAMESPACE,
                  target: str = "c1", max_active: int = DEFAULT_MAX_ACTIVE,
-                 clock: Callable[[], datetime.datetime] = utc_now, timer: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], datetime.datetime] = utc_now, timer: Callable[[], float] = time.monotonic,
+                 secrets: Sequence[str] = ()) -> None:
         if live and client is None:
             raise BoxError("k8s_misconfigured", "live boxes need a Kubernetes API client")
         if not K8S_NAME.match(namespace or ""):
@@ -487,11 +543,25 @@ class BoxController:
         self.live, self._client = live, client
         self.namespace, self.target, self.max_active = namespace, target, max_active
         self._clock, self._timer = clock, timer
+        self._runtime_secrets = tuple(s for s in secrets if isinstance(s, str) and s)
+
+    def _secrets(self) -> tuple[str, ...]:
+        """What a line or a refusal is redacted of: the ServiceAccount tokens read and the runtime secrets given."""
+        known = self._client.known_secrets() if self._client is not None else ()
+        return (*known, *self._runtime_secrets)
+
+    def _append(self, store: WorkbenchStore, box_id: str, kind: str, line: str, now: datetime.datetime) -> None:
+        _append(store, box_id, kind, line, now, self._secrets())
+
+    def _refused(self, status: int, exc: BoxError) -> BoxRefused:
+        return BoxRefused(status, exc.code, redact(exc.detail, self._secrets()))
 
     @classmethod
-    def from_env(cls, live: bool | None = None, environ: Mapping[str, str] | None = None) -> BoxController:
+    def from_env(cls, live: bool | None = None, environ: Mapping[str, str] | None = None,
+                 secrets: Sequence[str] = ()) -> BoxController:
         """The controller the environment names; live only when asked (`live`, or LOOP_ENGINE_ALLOW_LIVE_BOXES=1), and
-        then with the API server's address, the ServiceAccount's token and CA, or BoxError."""
+        then with the API server's address, the ServiceAccount's token and CA, or BoxError. `secrets` (serve's tokens)
+        and the PostgreSQL DSN, when set, are redacted from every line and refusal."""
         env = os.environ if environ is None else environ
         on = (str(env.get(LIVE_ENV, "") or "") == "1") if live is None else live
         namespace = str(env.get(NAMESPACE_ENV, "") or "").strip() or NAMESPACE
@@ -505,7 +575,9 @@ class BoxController:
             sa = str(env.get(SA_DIR_ENV, "") or "").strip() or SA_DIR
             client = K8sClient(str(env.get(API_ENV, "") or "").strip() or K8S_API,
                                token_file=os.path.join(sa, "token"), ca_file=os.path.join(sa, "ca.crt"))
-        return cls(live=on, client=client, namespace=namespace, target=target, max_active=max_active)
+        dsn = str(env.get(PG_DSN_ENV, "") or "")
+        return cls(live=on, client=client, namespace=namespace, target=target, max_active=max_active,
+                   secrets=(*secrets, dsn))
 
     def _now(self) -> datetime.datetime:
         return self._clock()
@@ -598,28 +670,28 @@ class BoxController:
                 "created_by": actor, "dry_run": dry_run, "log_lines_read": 0, "started_at": None, "finished_at": None,
                 "created_at": now, "updated_at": now,
             })
-            _append(store, box_id, "lifecycle", f"queued by {actor}: agent {agent_id}, target {target}, namespace"
+            self._append(store, box_id, "lifecycle", f"queued by {actor}: agent {agent_id}, target {target}, namespace"
                     f" {self.namespace}, Job {name} ({mode})", now)
             store.record_box_change(box_id, "created", f"agent {agent_id}; target {target}; {mode}", actor=actor)
         checks = f"{spec['checks_passed']}/{spec['checks_total']} security checks pass"
         if dry_run:
             with store._tx():
-                _append(store, box_id, "lifecycle", f"dry run: Job {name} and NetworkPolicy {policy['metadata']['name']}"
+                self._append(store, box_id, "lifecycle", f"dry run: Job {name} and NetworkPolicy {policy['metadata']['name']}"
                         f" built, {checks}{'' if spec['image_pinned'] else '; the image is not pinned by digest'}", now)
-                _append(store, box_id, "lifecycle", "dry run: nothing was applied to a cluster; the box ends here", now)
+                self._append(store, box_id, "lifecycle", "dry run: nothing was applied to a cluster; the box ends here", now)
                 self._set(store, box_id, ("queued",), status="succeeded", started_at=now, finished_at=now)
             return self.detail(store, box_id)
         with store._tx():
             self._set(store, box_id, ("queued",), status="creating")
-            _append(store, box_id, "lifecycle", f"applying NetworkPolicy {policy['metadata']['name']} and Job {name}"
+            self._append(store, box_id, "lifecycle", f"applying NetworkPolicy {policy['metadata']['name']} and Job {name}"
                     f" ({checks})", now)
         failure = self._apply(job, policy)
         with store._tx():
             if failure:
-                _append(store, box_id, "lifecycle", failure, self._now())
+                self._append(store, box_id, "lifecycle", failure, self._now())
                 self._set(store, box_id, ("creating",), status="failed", finished_at=self._now())
             else:
-                _append(store, box_id, "lifecycle", f"Job {name} created; waiting for its pod", self._now())
+                self._append(store, box_id, "lifecycle", f"Job {name} created; waiting for its pod", self._now())
         if not failure:
             with contextlib.suppress(BoxError):
                 self._refresh(store, _need(store, box_id))
@@ -639,7 +711,7 @@ class BoxController:
                     self._client.call("DELETE", f"{policies}/{policy['metadata']['name']}")  # type: ignore[union-attr]
                 return f"the Kubernetes API refused the Job ({status}); its NetworkPolicy was removed again"
         except BoxError as exc:
-            return f"the box could not be applied: {exc.detail}"
+            return f"the box could not be applied: {redact(exc.detail, self._secrets())}"
         return None
 
     # --- watching -----------------------------------------------------------------------------------------------------
@@ -671,7 +743,7 @@ class BoxController:
             if gone == 404 and box["status"] != "queued":
                 with contextlib.suppress(_Stale), store._tx():
                     self._set(store, box_id, (box["status"],), status="failed", finished_at=now)
-                    _append(store, box_id, "lifecycle", f"the Job {job} is gone (deleted outside the hub, or past its"
+                    self._append(store, box_id, "lifecycle", f"the Job {job} is gone (deleted outside the hub, or past its"
                             " TTL); the box ends failed", now)
             return
         pod = sorted(items, key=lambda p: str((p.get("metadata") or {}).get("creationTimestamp", "")))[-1]
@@ -683,7 +755,7 @@ class BoxController:
             phase, box["status"])
         exit_code, waiting = _container_state(pod)
         lines: list[str] = []
-        read = box["log_lines_read"]
+        read, taken = box["log_lines_read"], 0
         if phase in ("Running", "Succeeded", "Failed"):
             code, raw = client.call(  # type: ignore[union-attr]
                 "GET", f"/api/v1/namespaces/{ns}/pods/{pod_name}/log?container={CONTAINER}&limitBytes={LOG_MAX_BYTES}",
@@ -694,7 +766,9 @@ class BoxController:
                 # While the pod runs its last line may be half written: only whole lines are kept until it ends.
                 if every and (phase == "Running" or text.endswith("\n")):
                     every = every[:-1]
-                lines = every[read:read + LOG_LINES_PER_READ]
+                fresh = every[read:read + LOG_LINES_PER_READ]
+                taken = len(fresh)
+                lines = scrub_private_keys(fresh, _key_open(every[:read]))
         events: list[tuple[str, str]] = []
         if pod_name != box["pod_name"]:
             events.append(("lifecycle", f"pod {pod_name} scheduled"))
@@ -704,9 +778,9 @@ class BoxController:
             extra += f", exit {exit_code}" if new_status in FINAL and exit_code is not None else ""
             events.append(("lifecycle", f"pod {pod_name} is {what}{extra}"))
         events.extend(("stdout", line) for line in lines)
-        if not events:
+        if not events and not taken:
             return
-        fields: dict[str, Any] = {"pod_name": pod_name, "status": new_status, "log_lines_read": read + len(lines)}
+        fields: dict[str, Any] = {"pod_name": pod_name, "status": new_status, "log_lines_read": read + taken}
         if new_status in ("running", "succeeded", "failed") and box["started_at"] is None:
             fields["started_at"] = now
         if new_status in FINAL:
@@ -720,7 +794,7 @@ class BoxController:
             if changed != 1:
                 raise _Stale()
             for kind, line in events:
-                _append(store, box_id, kind, line, now)
+                self._append(store, box_id, kind, line, now)
 
     # --- commands and stopping ----------------------------------------------------------------------------------------
 
@@ -736,7 +810,7 @@ class BoxController:
                     unicodedata.category(ch) in ("Cc", "Cs") for ch in note):
                 raise BoxRefused(400, "invalid_body", f"a note is one line of 1 to {NOTE_MAX} characters")
             with store._tx():
-                _append(store, box_id, "terminal", f"# {note}", self._now())
+                self._append(store, box_id, "terminal", f"# {note}", self._now())
                 store.record_box_change(box_id, "executed", "note", actor=actor)
             return {"box": _need(store, box_id), "events": box_events(store, box_id, last), "exit_code": None,
                     "duration_ms": None}
@@ -750,7 +824,7 @@ class BoxController:
             raise BoxRefused(409, "box_not_running", f"the box is {box['status']}; a command runs in a running box")
         shown = shlex.join(argv)
         with store._tx():
-            _append(store, box_id, "terminal", f"$ {shown}", self._now())
+            self._append(store, box_id, "terminal", f"$ {shown}", self._now())
             store.record_box_change(box_id, "executed", f"command {argv[0]}", actor=actor)
         query = urllib.parse.urlencode([("container", CONTAINER), ("stdout", "true"), ("stderr", "true"),
                                         *[("command", a) for a in argv]])
@@ -760,20 +834,20 @@ class BoxController:
                 f"/api/v1/namespaces/{box['k8s_namespace']}/pods/{box['pod_name']}/exec?{query}")
         except BoxError as exc:
             with store._tx():
-                _append(store, box_id, "lifecycle", f"the command could not be run: {exc.detail}", self._now())
-            raise BoxRefused(502, exc.code, exc.detail) from None
+                self._append(store, box_id, "lifecycle", f"the command could not be run: {exc.detail}", self._now())
+            raise self._refused(502, exc) from None
         ms = max(0, int(round((self._timer() - started) * 1000)))
-        streams = [("stdout", line) for line in out.decode("utf-8", errors="replace").splitlines()]
-        streams += [("stderr", line) for line in err.decode("utf-8", errors="replace").splitlines()]
+        streams = [("stdout", line) for line in scrub_private_keys(out.decode("utf-8", errors="replace").splitlines())]
+        streams += [("stderr", line) for line in scrub_private_keys(err.decode("utf-8", errors="replace").splitlines())]
         if len(streams) > EXEC_LINES_MAX:
             streams, cut = streams[:EXEC_LINES_MAX], True
         now = self._now()
         with store._tx():
             for kind, line in streams:
-                _append(store, box_id, kind, line, now)
+                self._append(store, box_id, kind, line, now)
             if cut:
-                _append(store, box_id, "lifecycle", f"[output cut at {EXEC_LINES_MAX} lines or 64 KiB]", now)
-            _append(store, box_id, "lifecycle", f"exit {'unknown' if code is None else code} · {ms} ms", now)
+                self._append(store, box_id, "lifecycle", f"[output cut at {EXEC_LINES_MAX} lines or 64 KiB]", now)
+            self._append(store, box_id, "lifecycle", f"exit {'unknown' if code is None else code} · {ms} ms", now)
         return {"box": _need(store, box_id), "events": box_events(store, box_id, last), "exit_code": code,
                 "duration_ms": ms}
 
@@ -800,18 +874,18 @@ class BoxController:
                     notes.append(f"the NetworkPolicy {policy} was not deleted ({status})")
             except BoxError as exc:
                 with store._tx():
-                    _append(store, box_id, "lifecycle", f"stop failed: {exc.detail}", self._now())
-                raise BoxRefused(502, exc.code, exc.detail) from None
+                    self._append(store, box_id, "lifecycle", f"stop failed: {exc.detail}", self._now())
+                raise self._refused(502, exc) from None
         box = _need(store, box_id)
         if box["status"] in FINAL:  # it ended while the log was read: the Job is deleted all the same
             return self.detail(store, box_id)
         now = self._now()
         with store._tx():
             self._set(store, box_id, (box["status"],), status="stopped", finished_at=now)
-            _append(store, box_id, "lifecycle", f"stopped by {actor}: Job {box['k8s_job_name']} and its pod deleted,"
+            self._append(store, box_id, "lifecycle", f"stopped by {actor}: Job {box['k8s_job_name']} and its pod deleted,"
                     f" NetworkPolicy {policy} deleted", now)
             for note in notes:
-                _append(store, box_id, "lifecycle", note, now)
+                self._append(store, box_id, "lifecycle", note, now)
             store.record_box_change(box_id, "updated", "stopped", actor=actor)
         return self.detail(store, box_id)
 

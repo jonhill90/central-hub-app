@@ -8,9 +8,11 @@
 // Spec 0045: with loop-engine's secret vault writable, every provider form (the Anthropic, OpenAI, OmniRoute and
 // OpenRouter slots and a custom one) takes the key in a password field (VaultKeyField.tsx) and Save & Test stores it in
 // the vault, saves the provider with its vault:providers/<id> reference and probes it; the key itself never reaches a
-// row, a log or this page again.
+// row, a log or this page again. Spec 0047: each provider card and model row carries its Speed / Lane badge
+// (LaneBadge.tsx), the form takes the lane, and a Fast Open-Weight section offers quick-connect presets (open-weight.ts)
+// whose key goes through the same vault field and whose suggested models are added with one button.
 import { useEffect, useRef, useState } from 'react'
-import { Activity, Cpu, KeyRound, Plug, Plus, RefreshCw, Search, ShieldCheck, Store, Trash2, X } from 'lucide-react'
+import { Activity, Cpu, KeyRound, Plug, Plus, RefreshCw, Search, ShieldCheck, Store, Trash2, X, Zap } from 'lucide-react'
 import {
   ACPX_HARNESS_CHOICES, CONNECT_TABS, COST_RE, KIND_LABELS, PROVIDER_KIND_CHOICES, isHarnessKind, SECRET_STATUS_LABELS, SKILLS_CATALOG, STATUS_LABELS,
   costText, ctx, filterModels, looksLikeKey, money, monogram, num, priceText, unsavedSlots,
@@ -21,19 +23,26 @@ import { ConnectorsTab, MarketplaceTab } from './ConnectCapabilities'
 import { HarnessWorkersCard } from './HarnessWorkers'
 import { modelPath, providerPath, send, sentence } from './workbench-api'
 import { VaultKeyField, vaultWritable } from './VaultKeyField'
+import { LaneBadge } from './LaneBadge'
+import { OPEN_WEIGHT_PRESETS, laneOf, missingModels, modelLane, presetModelBody, type Lane, type OpenWeightPreset } from '@/lib/open-weight'
 import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultStored, type VaultView } from '@/lib/vault'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
 const TAB_ICONS: Record<ConnectTab, typeof Cpu> = { models: Cpu, connectors: Plug, marketplace: Store, policies: ShieldCheck }
 
 type Feedback = { kind: 'ok' | 'error'; text: string } | null
-interface ProviderForm { mode: 'create' | 'edit'; provider_id: string; display_name: string; kind: ProviderKind; base_url: string; secret_ref: string; key_hint: string }
+interface ProviderForm { mode: 'create' | 'edit'; provider_id: string; display_name: string; kind: ProviderKind; base_url: string; secret_ref: string; key_hint: string; lane: Exclude<Lane, 'subscription'> }
 
 const formFor = (p: WbProvider | ProviderSlot, mode: ProviderForm['mode']): ProviderForm => ({
   mode, provider_id: p.provider_id, display_name: p.display_name, kind: p.kind, base_url: p.base_url,
-  secret_ref: p.secret_ref ?? '', key_hint: 'key_hint' in p ? p.key_hint ?? '' : '',
+  secret_ref: p.secret_ref ?? '', key_hint: 'key_hint' in p ? p.key_hint ?? '' : '', lane: 'lane' in p && p.lane === 'open_weight_fast' ? 'open_weight_fast' : 'api',
 })
-const BLANK: ProviderForm = { mode: 'create', provider_id: '', display_name: '', kind: 'openai_compatible', base_url: 'https://', secret_ref: 'openbao:c1/providers/', key_hint: '' }
+/** Spec 0047: a Fast Open-Weight preset as the provider form, its lane open_weight_fast; a local server names no key. */
+export const presetForm = (p: OpenWeightPreset): ProviderForm => ({
+  mode: 'create', provider_id: p.provider_id, display_name: p.display_name, kind: p.kind, base_url: p.base_url,
+  secret_ref: p.keyed ? `vault:providers/${p.provider_id}` : '', key_hint: '', lane: 'open_weight_fast',
+})
+const BLANK: ProviderForm = { mode: 'create', provider_id: '', display_name: '', kind: 'openai_compatible', base_url: 'https://', secret_ref: 'openbao:c1/providers/', key_hint: '', lane: 'api' }
 
 /** The status as a pill: connected, auth required (spec 0040: it answered 401 or 403 to a probe that sends no key),
  *  not connected, degraded or unknown, each its own look. */
@@ -119,8 +128,10 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
               <span className="wb-pv-t"><b>{p.display_name}</b><small>{KIND_LABELS[p.kind]} · {p.provider_id}</small></span>
               <ProviderStatusPill status={p.status} />
             </div>
+            <p className="wb-pv-lane"><LaneBadge lane={laneOf(p)} tokens_per_sec={p.tokens_per_sec} /></p>
             <dl className="wb-pv-meta">
               <div><dt>Latency</dt><dd>{p.latency_ms !== null ? `${num(p.latency_ms)} ms` : p.last_checked_at ? 'No answer' : 'Not tested'}</dd></div>
+              <div><dt>Speed</dt><dd>{typeof p.tokens_per_sec === 'number' ? `${p.tokens_per_sec >= 100 ? Math.round(p.tokens_per_sec) : p.tokens_per_sec.toFixed(1)} tok/s` : 'Not measured'}</dd></div>
               <div><dt>Models</dt><dd>{models.filter((m) => m.provider_id === p.provider_id).length}</dd></div>
               <div><dt>Enabled</dt><dd>{p.enabled ? 'yes' : 'no'}</dd></div>
             </dl>
@@ -153,6 +164,9 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
           </article>
         ))}
       </div>
+
+      <OpenWeightPresets providers={providers} models={models} canWrite={canWrite} onConnect={(p) => setForm(presetForm(p))}
+        onModel={(m) => setModels((ms) => [...ms.filter((x) => x.model_id !== m.model_id), m].sort((a, b) => a.provider_id.localeCompare(b.provider_id) || a.model_id.localeCompare(b.model_id)))} />
 
       <HarnessWorkersCard harness={harness} providers={providers} models={models} canWrite={canWrite}
         onProvider={(p) => setProviders((ps) => [...ps.filter((x) => x.provider_id !== p.provider_id), p].sort((a, b) => a.provider_id.localeCompare(b.provider_id)))}
@@ -236,6 +250,8 @@ function ProviderModal({ form, vault, onVault, onClose, onSaved, onChanged }: {
       setF((x) => ({ ...x, secret_ref: secretRef ?? '', key_hint: keyHint ?? '' }))
     }
     const body: Record<string, unknown> = { display_name: f.display_name.trim(), kind: f.kind, base_url: f.base_url.trim(), secret_ref: secretRef, key_hint: keyHint }
+    // Spec 0047: the lane, sent for any provider but a harness (whose lane is always subscription).
+    if (!harness) body.lane = f.lane
     if (f.mode === 'create') body.provider_id = slug
     const r = f.mode === 'create'
       ? await send<{ provider: WbProvider }>('POST', '/api/v1/workbench/providers', body)
@@ -284,6 +300,11 @@ function ProviderModal({ form, vault, onVault, onClose, onSaved, onChanged }: {
                 <label className="wb-fld"><span>Harness</span><select value={f.base_url} onChange={(e) => set('base_url', e.target.value)}>{ACPX_HARNESS_CHOICES.map((h) => <option key={h} value={`acpx://${h}`}>acpx://{h}</option>)}</select></label>
               ) : <label className="wb-fld"><span>Base URL</span><input value={f.base_url} maxLength={512} onChange={(e) => set('base_url', e.target.value)} placeholder="https://api.example.com" spellCheck={false} autoCapitalize="none" /></label>}
             </div>
+            {!harness && (
+              <div className="wb-frow">
+                <label className="wb-fld"><span>Lane</span><select value={f.lane} onChange={(e) => set('lane', e.target.value as ProviderForm['lane'])}><option value="api">API</option><option value="open_weight_fast">Open-Weight · fast</option></select></label>
+              </div>
+            )}
             {harness ? (
               <p className="wb-note info wb-callout"><ShieldCheck size={16} aria-hidden="true" /><span><strong>A subscription harness has no API key.</strong> An acpx worker signed in to the subscription runs it off the cluster; loop-engine sends it each turn as a job. No secret_ref or key hint is kept.</span></p>
             ) : (
@@ -383,12 +404,13 @@ function ModelsTab({ live, note, providers, models, setModels, canWrite }: {
       {err && <p className="wb-note error" role="alert">{err}</p>}
       <div className="wb-table-scroll">
         <table className="wb-mt">
-          <thead><tr><th>Model</th><th>Provider</th><th className="num">Context</th><th className="num">$ / Mtok in / out</th><th>Capabilities</th><th>Enabled</th><th><span className="sr-only">Delete</span></th></tr></thead>
+          <thead><tr><th>Model</th><th>Provider</th><th>Lane / speed</th><th className="num">Context</th><th className="num">$ / Mtok in / out</th><th>Capabilities</th><th>Enabled</th><th><span className="sr-only">Delete</span></th></tr></thead>
           <tbody>
             {shown.map((m) => (
               <tr key={m.model_id} className={m.enabled ? undefined : 'dis'}>
                 <td><code className="wb-mid">{m.model_id}</code><small className="muted">{m.display_name}</small></td>
                 <td><span className={`wb-pmono xs k-${providers.find((p) => p.provider_id === m.provider_id)?.kind ?? 'none'}`} aria-hidden="true">{monogram(name(m.provider_id))}</span>{name(m.provider_id)}</td>
+                <td>{(() => { const lane = modelLane(m, providers); return lane ? <LaneBadge lane={lane} latency_ms={m.latency_ms} tokens_per_sec={m.tokens_per_sec} /> : <span className="muted">—</span> })()}</td>
                 <td className="num">{ctx(m.context_window)}</td>
                 <td className={`num${priceText(m) === 'Unpriced' ? ' muted' : ''}`}>{priceText(m)}</td>
                 <td><span className="wb-caps">{m.capabilities.length ? m.capabilities.map((c) => <span key={c} className="wb-cap">{c}</span>) : <span className="muted">—</span>}</span></td>
@@ -453,5 +475,59 @@ function PoliciesTab({ view }: { view: WorkbenchView }) {
         )}
       </section>
     </div>
+  )
+}
+
+/** Spec 0047: the Fast Open-Weight quick-connect presets. Connect opens the provider form filled in (its key in the vault,
+ *  a local server none); once saved, its suggested models are added with one button. */
+export function OpenWeightPresets({ providers, models, canWrite, onConnect, onModel }: {
+  providers: WbProvider[]; models: WbModel[]; canWrite: boolean; onConnect: (p: OpenWeightPreset) => void; onModel: (m: WbModel) => void
+}) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [fb, setFb] = useState<Feedback>(null)
+  async function addModels(p: OpenWeightPreset) {
+    setBusy(p.provider_id); setFb(null)
+    let added = 0
+    for (const model of missingModels(p, models)) {
+      const r = await send<{ model: WbModel }>('POST', '/api/v1/workbench/models', presetModelBody(p, model))
+      if (!r.ok) { setBusy(null); setFb({ kind: 'error', text: `${model.model_id}: ${sentence(r.error)}` }); return }
+      onModel(r.result.model); added += 1
+    }
+    setBusy(null); setFb({ kind: 'ok', text: `Added ${added} model${added === 1 ? '' : 's'} of ${p.display_name}.` })
+  }
+  return (
+    <section className="ow-panel" aria-labelledby="ow-title">
+      <div className="wb-cx-head">
+        <h2 id="ow-title"><Zap size={18} aria-hidden="true" /> Fast Open-Weight <small className="muted">high tokens a second, zero CLI: the key goes to the vault</small></h2>
+      </div>
+      {fb && <p className={`wb-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>}
+      <div className="wb-pvgrid">
+        {OPEN_WEIGHT_PRESETS.map((p) => {
+          const saved = providers.find((x) => x.provider_id === p.provider_id)
+          const missing = missingModels(p, models)
+          return (
+            <article key={p.provider_id} className={`wb-pv ow-card${saved ? '' : ' off'}`} data-preset={p.provider_id}>
+              <div className="wb-pv-top">
+                <span className={`wb-pmono k-${p.kind}`} aria-hidden="true">{monogram(p.display_name)}</span>
+                <span className="wb-pv-t"><b>{p.display_name}</b><small>{p.hint}</small></span>
+                <ProviderStatusPill status={saved ? saved.status : 'unsaved'} />
+              </div>
+              <p className="wb-pv-lane"><LaneBadge lane="open_weight_fast" tokens_per_sec={saved?.tokens_per_sec} /></p>
+              <p className="wb-pv-key"><KeyRound size={13} aria-hidden="true" /><code>{p.keyed ? `vault:providers/${p.provider_id}` : 'no key needed'}</code></p>
+              <p className="ow-models">{p.models.map((x) => <code key={x.model_id} className={`wb-cap${models.some((y) => y.model_id === x.model_id) ? ' on' : ''}`}>{x.model_id}</code>)}</p>
+              <div className="wb-pv-foot">
+                {saved ? (
+                  <button type="button" className="btn sm" disabled={!canWrite || busy !== null || missing.length === 0} title={canWrite ? undefined : READ_ONLY} onClick={() => addModels(p)}>
+                    <Plus size={14} aria-hidden="true" />{busy === p.provider_id ? 'Adding…' : missing.length ? `Add ${missing.length} suggested model${missing.length === 1 ? '' : 's'}` : 'Models added'}
+                  </button>
+                ) : (
+                  <button type="button" className="btn sm primary" disabled={!canWrite} title={canWrite ? `Connect ${p.display_name}` : READ_ONLY} onClick={() => onConnect(p)}><Plug size={14} aria-hidden="true" />Connect</button>
+                )}
+              </div>
+            </article>
+          )
+        })}
+      </div>
+    </section>
   )
 }

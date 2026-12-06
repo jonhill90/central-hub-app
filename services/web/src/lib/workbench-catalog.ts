@@ -49,11 +49,15 @@ export interface WbProvider {
   secret_status?: SecretStatus
   /** Spec 0044: an acpx_harness provider's harness, else null; absent from a loop-engine before it. */
   harness?: AcpxHarness | null
+  /** Spec 0047: its lane (api, open_weight_fast or subscription) and the last live call's tokens a second. */
+  lane?: 'api' | 'open_weight_fast' | 'subscription'; tokens_per_sec?: number | null; measured_at?: string | null
 }
 export interface WbModel {
   model_id: string; provider_id: string; display_name: string; context_window: number | null; capabilities: string[]; enabled: boolean; updated_at: string
   /** Spec 0038: US dollars a million tokens, null when unpriced; absent from a loop-engine before it. */
   input_cost_per_mtok?: string | null; output_cost_per_mtok?: string | null
+  /** Spec 0047: the last live call's latency and tokens a second, null until one was measured. */
+  latency_ms?: number | null; tokens_per_sec?: number | null; measured_at?: string | null
 }
 export interface WbUsageRow { principal: string; calls: number; tokens_in: number; tokens_out: number; tokens_total: number; priced_calls: number; unpriced_calls: number; cost_usd: string | null }
 export interface WbUsage {
@@ -429,6 +433,8 @@ export interface WbChatResult {
   agent_id: string; agent_name: string; provider_id: string; provider_name: string; provider_kind: ProviderKind; model_id: string
   reply: string; reply_truncated: boolean; finish_reason: string | null; tokens_in: number | null; tokens_out: number | null
   cost_usd: string | null; latency_ms: number; usage_recorded: boolean; truncated: boolean
+  /** Spec 0047: tokens a second of the reply, null when unmeasured; absent from a loop-engine before it. */
+  tokens_per_sec?: number | null
   /** Spec 0043: the thread the turn was kept in and its two messages (null when it was not kept). */
   thread_id?: string | null; user_message_id?: string | null; assistant_message_id?: string | null; thread_created?: boolean
   history_recorded?: boolean; usage_id?: string | null
@@ -499,10 +505,10 @@ export function chatHistory(turns: readonly ChatMessage[], next: string): ChatMe
 }
 
 /** One reply's receipt: the model, its tokens (or "tokens unreported"), latency and cost (or "unpriced"). */
-export function receipt(r: Pick<WbChatResult, 'model_id' | 'tokens_in' | 'tokens_out' | 'latency_ms' | 'cost_usd' | 'usage_recorded' | 'truncated'>): string {
+export function receipt(r: Pick<WbChatResult, 'model_id' | 'tokens_in' | 'tokens_out' | 'latency_ms' | 'cost_usd' | 'usage_recorded' | 'truncated'> & { tokens_per_sec?: number | null }): string {
   const tokens = r.tokens_in === null || r.tokens_out === null ? 'tokens unreported' : `${num(r.tokens_in)} in / ${num(r.tokens_out)} out tokens`
   const cost = r.cost_usd === null ? 'unpriced' : `$${Number(r.cost_usd).toFixed(Number(r.cost_usd) !== 0 && Number(r.cost_usd) < 0.01 ? 6 : 4)}`
-  const parts = [r.model_id, tokens, `${num(r.latency_ms)}ms`, cost]
+  const parts = [r.model_id, tokens, `${num(r.latency_ms)}ms`, ...(typeof r.tokens_per_sec === 'number' ? [`${r.tokens_per_sec.toFixed(1)} tok/s`] : []), cost]
   if (!r.usage_recorded) parts.push('not recorded in the ledger')
   if (r.truncated) parts.push('prompt cut at 16 KiB')
   return parts.join(' · ')

@@ -1,0 +1,85 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "error-recovery/v1",
+  "description": "G-Recover, Fig. 8 of arXiv:2608.21156v2: inspect a failed, aborted or unobserved run's receipt, classify its failure (transient_network, lease_expired, judge_fail, policy_blocked), make a bounded recovery attempt, verify the recovered run, or escalate to a person's approval.",
+  "entry": "inspect_run",
+  "nodes": [
+    {
+      "id": "inspect_run",
+      "kind": "script",
+      "description": "Deterministic: read the run named by inputs.failed_run_id. PASS for FAILED, ABORTED or UNKNOWN; FAIL for a run that needs no recovery; BLOCKED when there is no such run.",
+      "check": "recovery_inspect"
+    },
+    {
+      "id": "classify_failure",
+      "kind": "script",
+      "description": "Deterministic: classify the failure from the run's events, steps and receipt. PASS for one a retry may fix (transient_network, lease_expired); FAIL for one a person decides (judge_fail, policy_blocked, unknown).",
+      "check": "recovery_classify"
+    },
+    {
+      "id": "recovery_attempt",
+      "kind": "script",
+      "description": "Deterministic: resume a FAILED run (an UNKNOWN one first freed when its lease ran out), or start an ABORTED run's graph again with its inputs. Nothing is started in a dry run.",
+      "check": "recovery_attempt"
+    },
+    {
+      "id": "verify_recovery",
+      "kind": "script",
+      "description": "Deterministic recovery check: PASS when the recovered run is DELIVERED or waiting on its own ask, FAIL when it failed or aborted again, BLOCKED while it is still running.",
+      "check": "recovery_verify"
+    },
+    {
+      "id": "owner_gate",
+      "kind": "ask",
+      "description": "Escalation: a person approves one more attempt or dismisses the recovery.",
+      "question": "The run's failure needs a person (a judge failed, a policy refused it, or an attempt did not recover it). Approve one more recovery attempt?",
+      "deadline_days": 7
+    },
+    {
+      "id": "recovered",
+      "kind": "deliver",
+      "description": "The run was recovered.",
+      "action": "run_recovered"
+    },
+    {
+      "id": "nothing_to_recover",
+      "kind": "abort",
+      "description": "The run is delivered, running or paused on its ask: nothing to recover.",
+      "reason": "nothing_to_recover"
+    },
+    {
+      "id": "run_not_found",
+      "kind": "abort",
+      "description": "No run was named, or the store has none by that id.",
+      "reason": "run_not_found"
+    },
+    {
+      "id": "recovery_dismissed",
+      "kind": "abort",
+      "description": "A person dismissed the recovery.",
+      "reason": "recovery_dismissed"
+    },
+    {
+      "id": "recovery_exhausted",
+      "kind": "abort",
+      "description": "Every attempt this run may make was made.",
+      "reason": "recovery_exhausted"
+    }
+  ],
+  "edges": [
+    {"from": "inspect_run", "on": "PASS", "to": "classify_failure"},
+    {"from": "inspect_run", "on": "FAIL", "to": "nothing_to_recover"},
+    {"from": "inspect_run", "on": "BLOCKED", "to": "run_not_found"},
+    {"from": "classify_failure", "on": "PASS", "to": "recovery_attempt"},
+    {"from": "classify_failure", "on": "FAIL", "to": "owner_gate"},
+    {"from": "classify_failure", "on": "BLOCKED", "to": "owner_gate"},
+    {"from": "recovery_attempt", "on": "PASS", "to": "verify_recovery"},
+    {"from": "recovery_attempt", "on": "FAIL", "to": "owner_gate"},
+    {"from": "recovery_attempt", "on": "BLOCKED", "to": "owner_gate"},
+    {"from": "verify_recovery", "on": "PASS", "to": "recovered"},
+    {"from": "verify_recovery", "on": "FAIL", "to": "recovery_attempt", "max_rounds": 2, "on_exhausted": "owner_gate"},
+    {"from": "verify_recovery", "on": "BLOCKED", "to": "owner_gate"},
+    {"from": "owner_gate", "on": "YES", "to": "recovery_attempt", "max_rounds": 1, "on_exhausted": "recovery_exhausted"},
+    {"from": "owner_gate", "on": "NO", "to": "recovery_dismissed"}
+  ]
+}

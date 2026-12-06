@@ -1,0 +1,151 @@
+{
+ "name": "task-dag-execute.json",
+ "valid": true,
+ "id": "task-dag-execute/v1",
+ "description": "G-Exec (arXiv:2608.21156v2): read a parent task's sub-task DAG from the board, compute its topological waves (a cycle is refused), dispatch the ready sub-tasks of each wave up to max_parallel, verify each wave before the next, and put the parent up for review once every sub-task is done.",
+ "node_count": 11,
+ "max_rounds": 10,
+ "format": "loop-engine-graph/v1",
+ "entry": "plan_waves",
+ "nodes": [
+  {
+   "id": "plan_waves",
+   "kind": "script",
+   "description": "Deterministic: read the parent task (inputs.parent_task_id) and its sub-tasks, and compute topological waves from depends_on. A cycle FAILs; no parent, no sub-task or no task board is BLOCKED.",
+   "check": "task_dag_plan"
+  },
+  {
+   "id": "dispatch_wave",
+   "kind": "script",
+   "description": "Deterministic: move the ready sub-tasks (every dependency done) to in_progress in wave order, never more than inputs.max_parallel (default 3) open at once, each linked to this run. FAIL when none is ready now.",
+   "check": "task_dag_dispatch"
+  },
+  {
+   "id": "verify_wave",
+   "kind": "script",
+   "description": "Deterministic wave check: PASS when every sub-task is done or cancelled, FAIL when another sub-task is ready, BLOCKED while a dispatched one is still open or the DAG is stuck on a blocked one.",
+   "check": "task_dag_verify"
+  },
+  {
+   "id": "await_wave",
+   "kind": "ask",
+   "description": "The dispatched sub-tasks are worked by their agents; the run waits for a person to say they are finished.",
+   "question": "Sub-tasks of this wave are still open (or the DAG is stuck on a blocked one). Check the board again now?",
+   "deadline_days": 7
+  },
+  {
+   "id": "close_parent",
+   "kind": "script",
+   "description": "Deterministic: move the parent task to review with a comment naming this run, its waves and its sub-tasks.",
+   "check": "task_dag_close"
+  },
+  {
+   "id": "dag_done",
+   "kind": "deliver",
+   "description": "Every sub-task is closed and the parent is up for review.",
+   "action": "task_dag_completed"
+  },
+  {
+   "id": "dag_cycle",
+   "kind": "abort",
+   "description": "The sub-tasks' dependencies close a cycle, so no wave order exists.",
+   "reason": "task_dag_cycle"
+  },
+  {
+   "id": "dag_unreadable",
+   "kind": "abort",
+   "description": "No parent task, no sub-task, or the task board could not be read or written.",
+   "reason": "task_dag_unreadable"
+  },
+  {
+   "id": "dag_round_limit",
+   "kind": "abort",
+   "description": "The run dispatched as many waves as one run may; start it again to go on from the board as it is.",
+   "reason": "task_dag_round_limit"
+  },
+  {
+   "id": "dag_stalled",
+   "kind": "abort",
+   "description": "The board was checked again too many times with the wave still open.",
+   "reason": "task_dag_stalled"
+  },
+  {
+   "id": "dag_stopped",
+   "kind": "abort",
+   "description": "A person stopped the run.",
+   "reason": "task_dag_stopped"
+  }
+ ],
+ "panels": [],
+ "edges": [
+  {
+   "from": "plan_waves",
+   "to": "dispatch_wave",
+   "on": "PASS"
+  },
+  {
+   "from": "plan_waves",
+   "to": "dag_cycle",
+   "on": "FAIL"
+  },
+  {
+   "from": "plan_waves",
+   "to": "dag_unreadable",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "dispatch_wave",
+   "to": "verify_wave",
+   "on": "PASS"
+  },
+  {
+   "from": "dispatch_wave",
+   "to": "verify_wave",
+   "on": "FAIL"
+  },
+  {
+   "from": "dispatch_wave",
+   "to": "dag_unreadable",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "verify_wave",
+   "to": "close_parent",
+   "on": "PASS"
+  },
+  {
+   "from": "verify_wave",
+   "to": "dispatch_wave",
+   "on": "FAIL",
+   "max_rounds": 10,
+   "on_exhausted": "dag_round_limit"
+  },
+  {
+   "from": "verify_wave",
+   "to": "await_wave",
+   "on": "BLOCKED",
+   "max_rounds": 10,
+   "on_exhausted": "dag_stalled"
+  },
+  {
+   "from": "await_wave",
+   "to": "verify_wave",
+   "on": "YES"
+  },
+  {
+   "from": "await_wave",
+   "to": "dag_stopped",
+   "on": "NO"
+  },
+  {
+   "from": "close_parent",
+   "to": "dag_done",
+   "on": "PASS"
+  },
+  {
+   "from": "close_parent",
+   "to": "dag_unreadable",
+   "on": "OTHERWISE"
+  }
+ ]
+}

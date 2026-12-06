@@ -13,7 +13,7 @@ PostgreSQL 16's initdb and pg_ctl under /tmp, on a Unix socket only, removed aft
 
 In that database it applies facts-db's three tables with facts_loader's and facts_reader's grants, and loop-engine's
 schema with `migrate`, run twice. Every role signs in with a random password from a libpq password file, so no DSN
-holds one. Then it starts `serve` on a free loopback port with a random bearer token and the nine starter graphs,
+holds one. Then it starts `serve` on a free loopback port with a random bearer token and the twelve starter graphs,
 and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line each), with spec 0031's check (the
 pressure gate's typed absence, a collision overridden through loop_start with an audited force_reason, and reclaim)
 and spec 0038's (a live chat turn with a workbench agent, against a stand-in OpenAI-compatible provider on loopback
@@ -24,7 +24,9 @@ and spec 0041's (the knowledge graph: a delivered run's receipt facts in loop.ru
 facts_assert through serve, facts_neighbors, facts_blast_radius, facts_path and facts_contradictions over the notebook's
 and the runtime facts, a supersession, and rag_search, audited through serve and read-only through facts_reader)
 and spec 0046's (a connector bound to an agent, a box launched as a dry run and a live one refused with live boxes
-off, read back through facts_reader, which reads the boxes and never their events) before the teardown. Whatever happens, it stops
+off, read back through facts_reader, which reads the boxes and never their events) and spec 0047's (a scheduled trigger
+of contradiction-resolve made, enabled and run now through serve with its scheduler off, its run started, read back
+through facts_reader, which may not change it) before the teardown. Whatever happens, it stops
 every process it started and drops what it made. Exit 0 when every check passed, 1 when one failed, 2 when it could
 not set up. No output holds a password, the token or the DSN.
 """
@@ -429,13 +431,13 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         ok(str(n), "auth", "serve: /healthz 200, /graphs 401 without or with a wrong token, 200 with it; hub-mcp: "
            "wrong token loop_api_unauthorized, lab-viewers may loop_graphs, loop_start forbidden_admin_required")
 
-        # 3. loop_graphs: the nine starter graphs from live GET /graphs, and one's topology from GET /graphs/<name>.
+        # 3. loop_graphs: the twelve starter graphs from live GET /graphs, and one's topology from GET /graphs/<name>.
         with caller(ADMINS):
             listed = server.loop_graphs()
         expect(listed.get("ok") is True, f"loop_graphs: {listed.get('reason')}")
         entries = listed["result"]["graphs"]
         files = sorted(p.name for p in GRAPHS.glob("*.json"))
-        expect(len(files) == 9 and sorted(e.get("name") for e in entries) == files,
+        expect(len(files) == 12 and sorted(e.get("name") for e in entries) == files,
                f"loop_graphs lists {[e.get('file') for e in entries]}, the folder {files}")
         expect(all(e.get("valid") is True for e in entries), "a starter graph is not valid in GET /graphs")
         # Spec 0028: the real nodes and edges of the supervised lane, as the file has them, and no path.
@@ -569,11 +571,11 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
             d = mcp_tool(client, 11, "loop_run_detail", {"run_id": audit_run})
             s = mcp_tool(client, 12, "graph_stats", {})
         expect(names == smoke.EXPECTED_TOOLS and len(listed_tools) == len(names), f"tools/list over MCP: {sorted(names)}")
-        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 9, "loop_graphs over MCP")
+        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 12, "loop_graphs over MCP")
         expect(d.get("run", {}).get("status") == "DELIVERED", "loop_run_detail over MCP")
         expect(s.get("facts") == stats["facts"], "graph_stats over MCP")
         n += 1
-        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (9), "
+        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (12), "
            "loop_run_detail (DELIVERED), "
            f"graph_stats ({s['facts']} facts) through hub-mcp's streamable HTTP")
 
@@ -655,11 +657,57 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         n += 1
         ok(str(n), "agent boxes", box_check(url, le.token, db))
 
+        # 13. Spec 0047: a scheduled trigger made, enabled and run now through serve, read as facts_reader.
+        n += 1
+        ok(str(n), "scheduled loops", schedule_check(url, le.token, db))
+
     # The teardown, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the
     # rest).
     expect(proc.returncode is not None and not port_open(url), "serve is still listening")
     expect(mcp_proc.returncode is not None and not port_open(mcp_url), "hub-mcp is still listening")
     return n + 1
+
+
+# --- spec 0047: scheduled loop triggers -------------------------------------------------------------------------------
+
+
+def schedule_check(url: str, token: str, db: Database) -> str:
+    status, listing = get_json(url + "/workbench/schedules", token)
+    expect(status == 200 and listing.get("scheduler_enabled") is False and listing.get("dispatch_enabled") is True,
+           f"GET /workbench/schedules: {status} {listing}")
+    status, _ = post_json(url + "/workbench/schedules", token, {"name": "e2e", "graph_id": "nope.json",
+                                                                "interval_seconds": 3600})
+    expect(status == 400, f"a schedule of a graph that is not there answered {status}")
+    status, made = post_json(url + "/workbench/schedules", token, {
+        "name": "e2e contradictions", "graph_id": "contradiction-resolve/v1", "interval_seconds": 3600, "enabled": True,
+        "payload": {"inputs": {"subject": "svc:e2e-none"}}})
+    schedule = made.get("schedule", {})
+    expect(status == 201 and schedule.get("graph_id") == "contradiction-resolve.json" and schedule.get("next_run_at"),
+           f"POST /workbench/schedules answered {status}")
+    status, fired = post_json(url + f"/workbench/schedules/{schedule['schedule_id']}/trigger", token, {})
+    run_id = fired.get("run_id", "")
+    expect(status == 202 and run_id.startswith(schedule["schedule_id"]), f"Run Now answered {status}")
+    deadline = time.monotonic() + 30
+    detail: dict = {}
+    while time.monotonic() < deadline:
+        detail = get_json(url + f"/runs/{run_id}", token)[1]
+        if detail.get("run", {}).get("status") not in (None, "RUNNING"):
+            break
+        time.sleep(0.2)
+    run = detail.get("run", {})
+    expect((run.get("status"), run.get("final_node")) == ("DELIVERED", "nothing_to_resolve"),
+           f"the scheduled run ended {run.get('status')} at {run.get('final_node')}")
+    with db.connect("facts_reader") as con:
+        rows = con.execute("SELECT graph_id, enabled, last_run_id FROM loop.scheduled_triggers").fetchall()
+        try:
+            con.execute("UPDATE loop.scheduled_triggers SET enabled = FALSE")
+            raise Failed("facts_reader changed loop.scheduled_triggers")
+        except (psycopg.errors.InsufficientPrivilege, psycopg.errors.ReadOnlySqlTransaction):
+            pass
+    expect(rows == [("contradiction-resolve.json", True, run_id)], f"facts_reader read the triggers as {rows}")
+    return (f"scheduler off and said so; a missing graph refused (400); {schedule['schedule_id']} made and enabled, Run "
+            f"Now started {run_id}, DELIVERED at nothing_to_resolve; facts_reader reads loop.scheduled_triggers and may "
+            "not change it")
 
 
 # --- spec 0046: connectors bound to agents, and their boxes ------------------------------------------------------------

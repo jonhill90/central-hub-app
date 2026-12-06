@@ -192,6 +192,14 @@ jobs:
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"command":"ls"}' http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/exec)" = 503
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/stop)" = 503
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"action":"list_prs"}' http://127.0.0.1:3002/api/v1/workbench/connectors/github/execute)" = 503
+          # Spec 0047: the scheduled loop triggers likewise, reads and changes, and /loops sends a signed-out visitor to sign in.
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/schedules)" = 503
+          curl -s http://127.0.0.1:3002/api/v1/workbench/schedules | grep -q '"reason":"loop_control_not_configured"'
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","graph_id":"task-dag-execute.json","interval_seconds":600}' http://127.0.0.1:3002/api/v1/workbench/schedules)" = 503
+          test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"enabled":true}' http://127.0.0.1:3002/api/v1/workbench/schedules/sch-0123456789abcdef)" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/schedules/sch-0123456789abcdef/trigger)" = 503
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/schedules/sch-0123456789abcdef)" = 503
+          test "$(code http://127.0.0.1:3002/loops)" = 307
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307
@@ -244,6 +252,12 @@ jobs:
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"command":"ls"}' http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/exec)" = 401
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/stop)" = 401
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"action":"list_prs"}' http://127.0.0.1:3004/api/v1/workbench/connectors/github/execute)" = 401
+          # Spec 0047: the schedules need a session once on, for a read and a change.
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/schedules)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","graph_id":"task-dag-execute.json","interval_seconds":600}' http://127.0.0.1:3004/api/v1/workbench/schedules)" = 401
+          test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"enabled":true}' http://127.0.0.1:3004/api/v1/workbench/schedules/sch-0123456789abcdef)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/schedules/sch-0123456789abcdef/trigger)" = 401
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3004/api/v1/workbench/schedules/sch-0123456789abcdef)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!

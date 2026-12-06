@@ -259,15 +259,18 @@ describe('the /runs graph view and the run page cockpit, served (spec 0029)', ()
     expect(h).toContain('<option value="supervised-lane-loop.json" selected="">supervised-lane-loop/v1 (supervised-lane-loop.json)</option>')
     expect(h).toContain('>health_gate</text>')
     expect(h).toContain('<input type="hidden" name="view" value="graph"/>')
-    expect(asked).toEqual(['GET /graphs', 'GET /graphs/supervised-lane-loop.json'])
+    // Spec 0047: the Scheduled Loops panel's list is an admin's, so a viewer's page never asks for it.
+    const graphCalls = () => asked.filter((a) => a !== 'GET /workbench/schedules')
+    expect(asked.filter((a) => a === 'GET /workbench/schedules')).toHaveLength(0)
+    expect(graphCalls()).toEqual(['GET /graphs', 'GET /graphs/supervised-lane-loop.json'])
     asked = []
     for (const view of ['table', 'tree', 'grid']) await page({ view })
-    expect(asked).toEqual([])
+    expect(graphCalls()).toEqual([])
     // The view and graph never reach the runs query, and a bad graph name is not asked for.
     asked = []
     const bad = await page({ view: 'graph', graph: '../x.json', status: 'RUNNING' })
     expect(bad).toContain('1 run with status RUNNING.')
-    expect(asked).toEqual(['GET /graphs', 'GET /graphs/pr-review-loop.json'])
+    expect(graphCalls()).toEqual(['GET /graphs', 'GET /graphs/pr-review-loop.json'])
   })
   it('says why there is no drawing while loop control is off, reading no cookie', async () => {
     const h = await page({ view: 'graph' })

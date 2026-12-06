@@ -1,0 +1,84 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "contradiction-resolve/v1",
+  "description": "G-Contradict: pull the runtime facts' live contradictions (a single-valued predicate with two active values), weigh each value's provenance and validity window, draft a superseding resolution, and change no fact until a person approves it.",
+  "entry": "pull_conflicts",
+  "nodes": [
+    {
+      "id": "pull_conflicts",
+      "kind": "script",
+      "description": "Deterministic: graph_analyze.contradictions over the runtime facts, narrowed by inputs.subject and inputs.predicate. PASS when there is one to resolve, FAIL when there is none, BLOCKED without a facts store.",
+      "check": "contradictions_pull"
+    },
+    {
+      "id": "evaluate_provenance",
+      "kind": "script",
+      "description": "Deterministic: rank each contradiction's values by trust grade, then the newest valid_from, then an open validity window, then the newest record. PASS when each has one winner, FAIL when a tie is left to the person.",
+      "check": "contradictions_evaluate"
+    },
+    {
+      "id": "draft_resolution",
+      "kind": "script",
+      "description": "Deterministic: the superseding plan (each losing fact replaced by the winner's value, inferred from this run) and its sha256. Nothing is written.",
+      "check": "contradictions_draft"
+    },
+    {
+      "id": "owner_approval",
+      "kind": "ask",
+      "description": "The human approval gate: no fact changes before a person approves the drafted plan.",
+      "question": "Apply the drafted resolution, superseding each losing fact with the winning value?",
+      "deadline_days": 14
+    },
+    {
+      "id": "apply_resolution",
+      "kind": "script",
+      "description": "Deterministic: draft the plan again from the facts as they are now; when its sha256 is the approved one, append the superseding facts (append-only), else FAIL. Nothing is written in a dry run.",
+      "check": "contradictions_apply"
+    },
+    {
+      "id": "resolved",
+      "kind": "deliver",
+      "description": "The approved plan was applied.",
+      "action": "contradictions_resolved"
+    },
+    {
+      "id": "nothing_to_resolve",
+      "kind": "deliver",
+      "description": "No live contradiction matched.",
+      "action": "no_contradictions"
+    },
+    {
+      "id": "facts_unavailable",
+      "kind": "abort",
+      "description": "The runtime facts could not be read or written.",
+      "reason": "facts_unavailable"
+    },
+    {
+      "id": "resolution_rejected",
+      "kind": "abort",
+      "description": "A person rejected the plan; no fact was changed.",
+      "reason": "resolution_rejected"
+    },
+    {
+      "id": "conflicts_changed",
+      "kind": "abort",
+      "description": "The facts changed after approval twice over; nothing more was applied.",
+      "reason": "conflicts_changed"
+    }
+  ],
+  "edges": [
+    {"from": "pull_conflicts", "on": "PASS", "to": "evaluate_provenance"},
+    {"from": "pull_conflicts", "on": "FAIL", "to": "nothing_to_resolve"},
+    {"from": "pull_conflicts", "on": "BLOCKED", "to": "facts_unavailable"},
+    {"from": "evaluate_provenance", "on": "PASS", "to": "draft_resolution"},
+    {"from": "evaluate_provenance", "on": "FAIL", "to": "draft_resolution"},
+    {"from": "evaluate_provenance", "on": "BLOCKED", "to": "facts_unavailable"},
+    {"from": "draft_resolution", "on": "PASS", "to": "owner_approval"},
+    {"from": "draft_resolution", "on": "OTHERWISE", "to": "facts_unavailable"},
+    {"from": "owner_approval", "on": "YES", "to": "apply_resolution"},
+    {"from": "owner_approval", "on": "NO", "to": "resolution_rejected"},
+    {"from": "apply_resolution", "on": "PASS", "to": "resolved"},
+    {"from": "apply_resolution", "on": "FAIL", "to": "pull_conflicts", "max_rounds": 1, "on_exhausted": "conflicts_changed"},
+    {"from": "apply_resolution", "on": "BLOCKED", "to": "facts_unavailable"}
+  ]
+}

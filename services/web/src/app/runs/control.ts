@@ -5,6 +5,8 @@ import { canControl, configured, getGraph, graphTopologyFor, graphsNote, listGra
 import { runDiagnostics, type RunDiagnostics } from '@/lib/run-diagnostics'
 import type { RunEvent, RunStatus } from '@/lib/hub'
 import { runOfGraph } from '@/lib/graph-layout'
+import { loadSchedules } from '@/lib/schedules-control'
+import type { SchedulesView } from '@/lib/schedules'
 
 /** Loop control on and the signed-in person an admin. With LOOP_ENGINE_API_URL unset no cookie is even read. */
 export async function controlAllowed(): Promise<boolean> {
@@ -62,4 +64,12 @@ export async function runTopology(graphId: string): Promise<{ topology: GraphTop
   if (t && t.valid) return { topology: null, note: `${name} is now ${t.id}, not this run's ${graphId}, so it is not drawn.` }
   if (t) return { topology: null, note: `${name} is not a valid graph now, so it is not drawn.` }
   return { topology: null, note: a.body.reason === 'not_found' ? `loop-engine has no graph file ${name}.` : graphsNote(a.body.reason) }
+}
+
+/** Spec 0047: the Scheduled Loops panel's first read, for any signed-in person; `canWrite` is an admin's with loop
+ *  control on. With loop control off no cookie is read and nothing is called. */
+export async function viewSchedules(canWrite: boolean): Promise<SchedulesView> {
+  if (!configured()) return { state: 'off', list: null, note: null, canWrite: false }
+  const jar = await cookies()
+  return loadSchedules(() => jar.get(SESSION_COOKIE)?.value, canWrite)
 }

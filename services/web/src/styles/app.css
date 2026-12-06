@@ -1602,3 +1602,70 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   .bxw-list:has(> li:nth-child(5)) { max-height: 340px; overflow: auto; padding-bottom: 4px; }
   .bxw-feed { height: 260px; }
 }
+
+/* Spec 0047: the Speed / Lane badge (/connect, /agents), the Fast Open-Weight presets, the Scheduled Loops panel and the
+   graph catalog on /loops, and Run Task DAG on /work. Theme tokens only, so dark and light follow. */
+.lane-badge { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; font-size: 11.5px; font-weight: 650; white-space: nowrap; border-radius: 999px; border: 1px solid var(--border); background: var(--raised); color: var(--muted); }
+.lane-badge.lane-open_weight_fast { color: var(--warn); background: var(--warn-bg); border-color: var(--warn); }
+.lane-badge.lane-subscription { color: var(--info); background: var(--info-bg); border-color: var(--info); }
+.lane-badge .lane-speed { padding-left: 6px; margin-left: 2px; border-left: 1px solid currentColor; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wb-pv-lane { margin: 2px 0 0; }
+.wb-ag-t .lane-badge { margin-top: 3px; align-self: flex-start; }
+.ow-panel { margin: 22px 0 8px; }
+.ow-panel h2 { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ow-panel h2 small { font-size: 12.5px; font-weight: 500; }
+.ow-card .ow-models { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; }
+.ow-card .ow-models .wb-cap { font-size: 11px; overflow-wrap: anywhere; }
+.ow-card .ow-models .wb-cap.on { color: var(--text); background: var(--accent-soft); }
+.gc-panel, .sch-panel { border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 12px 16px; background: var(--surface); margin: 0 0 20px; }
+.gc-panel h2, .sch-panel h2 { margin: 0 0 10px; font-size: 16px; display: inline-flex; align-items: center; gap: 8px; }
+.gc-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.gc-list a { display: grid; gap: 2px; padding: 8px 10px; height: 100%; box-sizing: border-box; text-decoration: none; color: var(--text); background: var(--raised); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.gc-list a:hover { border-color: var(--info); }
+.gc-list b { font-size: 13px; overflow-wrap: anywhere; }
+.gc-list small { font-size: 12px; }
+.gc-op a { border-color: var(--info); background: var(--info-bg); }
+.gc-tag { justify-self: start; margin-top: 2px; padding: 0 7px; font-size: 11px; font-weight: 650; border-radius: 999px; color: var(--info); border: 1px solid var(--info); }
+.sch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.sch-head h2 { margin: 0; }
+.sch-head .btn { margin-left: auto; }
+.sch-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; font-size: 12px; font-weight: 650; border-radius: 999px; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn); }
+.sch-badge.on { color: var(--text); background: var(--accent-soft); border-color: var(--border); }
+.sch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sch-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) auto; align-items: center; gap: 8px 16px; padding: 10px 12px; background: var(--raised); border: 1px solid var(--border-subtle); border-left: 3px solid var(--border); border-radius: var(--radius); }
+.sch-row.on { border-left-color: var(--info); }
+.sch-main { display: grid; gap: 2px; min-width: 0; }
+.sch-main small { overflow-wrap: anywhere; }
+.sch-inputs { display: flex; flex-wrap: wrap; gap: 4px; }
+.sch-inputs code { font-size: 11px; padding: 0 5px; border-radius: calc(var(--radius) / 2); background: var(--surface); border: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
+.sch-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 12px; margin: 0; font-size: 12.5px; }
+.sch-meta div { min-width: 0; }
+.sch-meta dt { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.sch-meta dd { margin: 0; overflow-wrap: anywhere; }
+.sch-meta .sch-err { grid-column: 1 / -1; }
+.sch-meta .sch-err dd { color: var(--danger); }
+.sch-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: flex-end; }
+.sch-state { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); min-width: 62px; }
+.sch-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 12px; align-items: end; padding: 12px; margin: 0 0 12px; background: var(--raised); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.sch-form .wide { grid-column: 1 / -1; }
+.sch-form .inline { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.sch-form-head, .sch-form-foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sch-form-foot { justify-content: flex-end; }
+.wk-card-dag, .wk-dag-run { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.wk-dag-run { padding: 8px 10px; background: var(--raised); border: 1px solid var(--border-subtle); border-radius: var(--radius); font-size: 13px; }
+.dag-run { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* Spec 0047: the button keeps its words on one line, even in a Kanban column's narrow card. */
+.dag-run { max-width: 100%; }
+.dag-run .dag-btn { white-space: nowrap; max-width: 100%; display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 5px; }
+.dag-btn { border-color: var(--info); color: var(--info); }
+.dag-btn .dag-mode { margin-left: 4px; padding: 0 6px; font-size: 10.5px; font-weight: 650; border-radius: 999px; background: var(--info-bg); }
+.dag-par { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.dag-par input { width: 52px; }
+.dag-note { font-size: 12px; overflow-wrap: anywhere; }
+.dag-note.error { color: var(--danger); }
+.dag-note a { display: inline-flex; align-items: center; gap: 3px; }
+@media (max-width: 860px) {
+  .sch-row { grid-template-columns: minmax(0, 1fr); }
+  .sch-acts { justify-content: flex-start; }
+  .sch-head .btn { margin-left: 0; }
+}

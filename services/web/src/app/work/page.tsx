@@ -3,6 +3,7 @@ import { ListChecks } from 'lucide-react'
 import { hub, type WorkItem } from '@/lib/hub'
 import { WorkBoardClient } from '@/components/WorkBoardClient'
 import { workBoardView, workTaskDetail } from '../work-board-view'
+import { controlAllowed, startGraphs } from '../runs/control'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,7 +34,9 @@ function Table({ rows }: { rows: WorkItem[] }) {
 export default async function Work({ searchParams }: { searchParams: Promise<{ project?: string; view?: string; task?: string }> }) {
   const sp = await searchParams
   const task = (sp.task ?? '').slice(0, 80) || undefined
-  const [w, board, detail] = await Promise.all([hub().work(), workBoardView(), workTaskDetail(task)])
+  const [w, board, detail, control] = await Promise.all([hub().work(), workBoardView(), workTaskDetail(task), controlAllowed()])
+  // Spec 0047: Run Task DAG for an admin, live when loop-engine runs live runs, else a dry run.
+  const dagRun = control ? { liveEnabled: (await startGraphs()).liveEnabled } : null
   const project = (sp.project ?? '').slice(0, 40)
   return (
     <>
@@ -41,7 +44,7 @@ export default async function Work({ searchParams }: { searchParams: Promise<{ p
         <h1><ListChecks size={24} aria-hidden="true" /> Work &amp; Coordination</h1>
         <p className="muted">One shared queue for every agent and the owner: claim a task, hand it off with a note, link its loop run. Every change is kept in the task&apos;s append-only history.</p>
       </div>
-      <WorkBoardClient view={board} initialView={sp.view === 'table' ? 'table' : sp.view === 'dag' ? 'dag' : 'board'} initialTask={task} initialDetail={detail} />
+      <WorkBoardClient view={board} initialView={sp.view === 'table' ? 'table' : sp.view === 'dag' ? 'dag' : 'board'} initialTask={task} initialDetail={detail} dagRun={dagRun} />
       <details className="wk-legacy" open={Boolean(project) || undefined}>
       <summary>Legacy Catalog Threads <small className="muted">the notebook&apos;s work graph</small></summary>
       <p className="needs">Every open task and plan step the agents&apos; notebook tracks, with its owner thread, its state and what is stuck. It shows and never changes anything.</p>

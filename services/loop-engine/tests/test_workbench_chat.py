@@ -369,7 +369,7 @@ def test_serve_logs_no_query_string(tmp_path, capsys):
 @pytest.mark.parametrize("target, shown", [
     ("/workbench/chat", "/workbench/chat"), ("/workbench/providers/chat", "/workbench/providers/*"),
     ("/workbench/providers/anthropic/test", "/workbench/providers/*/test"), ("/workbench/agents/test/test", "/workbench/agents/*/test"),
-    ("/workbench/chat/agents", "/workbench/chat/*"), ("/workbench/secrets", "/workbench/*"), ("/runs/agents", "/runs/*"),
+    ("/workbench/chat/agents", "/workbench/chat/*"), ("/workbench/vault", "/workbench/*"), ("/runs/agents", "/runs/*"),
     ("/runs/r-1/steer", "/runs/*/steer"), ("/runs/steer/x", "/runs/*/*"), ("/graphs/x.json", "/graphs/*"),
     ("/healthz", "/healthz"), ("/Users/someone/secret", "/*"), ("relative", "/*"), ("/runs?x=1", "/runs"),
 ])

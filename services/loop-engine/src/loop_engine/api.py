@@ -100,6 +100,23 @@ The knowledge graph (spec 0041), on the same database:
     POST   /workbench/rag/search             {"query", "top_k"?, "run_id"?}: hybrid search (rag_store.py), each search
                                              written to the retrieval log
 
+Spec 0045, the workbench's write-only secret vault (secret_vault.py) and the ontology's projection:
+
+    GET    /workbench/secrets/status         {"backend", "writable", "refs"}: the vault's backend (disabled, file,
+                                             k8s-secret or openbao), whether it takes a write now, and the vault:
+                                             references stored; never a value
+    POST   /workbench/secrets                {"namespace": "providers" | "connectors", "slug", "value"}: the value
+                                             written to the vault (201 {"secret_ref", "stored": true, "hint"}, hint the
+                                             last 4 characters of a value of 12 or more, else null); 400 for a bad
+                                             namespace, slug or value, 503 with the vault off or unreachable
+    DELETE /workbench/secrets/<namespace>/<slug>   {"secret_ref", "deleted": true}
+    GET    /workbench/ontology               also carries `projection` (and db_projected, db_sha256, synced_at): whether
+                                             the store's loop.ontology_* tables hold this ontology.json, by its sha256
+
+A vault write or removal appends a `secret` row to the change trail ("secret saved" or "secret removed", never the
+value or its hint) in the same transaction; a write the vault refuses leaves no row. No answer, error or log line holds
+a value: the log shows the route only, never a body.
+
 Spec 0040: a workbench change is recorded with its actor: the `X-Central-Hub-Actor` header the web app sends for its
 signed-in person (1 to 128 letters, digits, '.', '_', ':', '@' or '-'; anything else is 400), or `api` for a direct
 bearer call without it.
@@ -153,7 +170,9 @@ from .dispatch import LEASE_TTL
 from .dispatch import PRESSURE_OFF, Dispatcher, DispatchRefused
 from .fault_localization import diagnose
 from .graph_analyze import MAX_DEPTH, MAX_HOPS, blast_radius, contradictions, neighbors, shortest_path
-from .ontology import GRADE_NAMES, ONTOLOGY, looks_like_a_credential
+from .ontology import GRADE_NAMES, ONTOLOGY, looks_like_a_credential, projection_status
+from . import secret_vault
+from .secret_vault import Vault, VaultError
 from .rag_chunker import ChunkError, chunk_document
 from .rag_store import RagError, RagStore
 from .runtime_facts import LIST_DEFAULT as FACTS_DEFAULT
@@ -286,6 +305,7 @@ RAG_TEXT_MAX = 200_000
 RAG_QUERY_MAX = 1000
 RAG_TOP_K = 20
 RAG_CONTENT_SHOWN = 4000
+VAULT_STATUS = {"vault_invalid": 400, "vault_disabled": 503, "vault_unavailable": 503}
 
 
 def _int(value: str, name: str, low: int, high: int) -> int:
@@ -368,6 +388,7 @@ def make_handler(
     rag_factory: Callable[[], RagStore] | None = None,
     connector_probe: Probe = default_probe,
     worker_token: str | None = None,
+    vault: Vault | None = None,
 ) -> type:
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
     worker_expected = None if worker_token is None else f"Bearer {worker_token}".encode("utf-8")
@@ -378,8 +399,11 @@ def make_handler(
         from .secret_resolver import describe_provider_secret_status
 
         def secret_status(p: dict) -> str:
-            return describe_provider_secret_status(p["kind"], p["base_url"], p["secret_ref"])
-    from .secret_resolver import describe_connector_secret_status
+            return describe_provider_secret_status(p["kind"], p["base_url"], p["secret_ref"], vault=vault)
+    from .secret_resolver import describe_connector_secret_status as _connector_status
+
+    def describe_connector_secret_status(ref: str | None) -> str:
+        return _connector_status(ref, vault=vault)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "loop-engine"
@@ -483,6 +507,8 @@ def make_handler(
                 return self._tasks(method, parts[2:], url.query)
             if parts[:3] == ["workbench", "chat", "threads"]:
                 return self._chat_threads(method, parts[3:], url.query)
+            if parts[:2] == ["workbench", "secrets"]:
+                return self._secrets(method, parts[2:], url.query)
             if parts[:2] in (["workbench", "ontology"], ["workbench", "facts"], ["workbench", "rag"]):
                 return self._knowledge(method, parts[1:], url.query)
             if parts[:1] == ["workbench"]:
@@ -524,6 +550,9 @@ def make_handler(
                 self._send(exc.status, exc.body())
             except HarnessRefused as exc:
                 self._send(exc.status, exc.body())
+            except VaultError as exc:
+                # A fixed sentence that names no value (secret_vault.py); never the request's body.
+                self._send(VAULT_STATUS.get(exc.code, 503), {"error": exc.detail, "code": exc.code})
             except FactInvalid as exc:
                 self._send(400, {"error": str(exc), "errors": exc.errors})  # names fields, never their values
             except RunLockedError:
@@ -695,6 +724,53 @@ def make_handler(
                 status, answer, extra = getattr(self, f"_wb_{collection}")(store, method, key, body, route[2])
             self._send(status, answer, extra)
 
+        # --- the secret vault (spec 0045) -----------------------------------------------------------------------------
+
+        def _secrets(self, method: str, rest: list[str], query: str) -> None:
+            if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if rest == ["status"]:
+                allowed = ("GET",)
+            elif rest == []:
+                allowed = ("POST",)
+            elif len(rest) == 2 and all(rest):
+                allowed = ("DELETE",)
+            else:
+                raise _Refused(404, "not found")
+            if method not in allowed:
+                raise _Refused(405, "method not allowed")
+            if query:
+                raise _Refused(400, "the secret vault's paths take no query")
+            try:
+                actor = check_change_actor(self.headers.get(ACTOR_HEADER))
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+            current = vault if vault is not None else secret_vault.default_vault()
+            if method == "GET":
+                return self._send(200, current.status())
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)  # a write is audited, so it needs the change trail
+            if method == "POST":
+                body = self._body()
+                if set(body) != {"namespace", "slug", "value"}:
+                    raise _Refused(400, 'the body is {"namespace", "slug", "value"} and nothing else')
+                namespace, slug = body["namespace"], body["slug"]
+            else:
+                namespace, slug = (urllib.parse.unquote(p) for p in rest)
+            secret_vault.check_namespace(namespace)
+            secret_vault.check_slug(slug)
+            with contextlib.closing(workbench_factory()) as store, store._tx():
+                # The trail's row and the write together: a write the vault refuses rolls the row back.
+                if method == "POST":
+                    store.record_secret_change(namespace, slug, "updated", actor=actor)
+                    answer = current.put(namespace, slug, body["value"])
+                else:
+                    store.record_secret_change(namespace, slug, "deleted", actor=actor)
+                    answer = current.delete(namespace, slug)
+            if method == "POST":
+                return self._send(201, answer)
+            self._send(200, answer)
+
         # --- the task board (spec 0039) ------------------------------------------------------------------------------
 
         def _tasks(self, method: str, rest: list[str], query: str) -> None:
@@ -821,7 +897,10 @@ def make_handler(
             if rest[0] == "ontology":
                 if query:
                     raise _Refused(400, "GET /workbench/ontology takes no query")
-                return self._send(200, ONTOLOGY)
+                # Spec 0045: and whether the store's loop.ontology_* tables hold it (never an error: a status).
+                projection = projection_status(workbench_factory)
+                return self._send(200, {**ONTOLOGY, "projection": projection,
+                                        **{k: projection[k] for k in ("db_projected", "db_sha256", "synced_at")}})
             if rest[0] == "rag":
                 return self._rag(rest[1], query)
             if facts_factory is None:
@@ -1007,10 +1086,12 @@ def make_handler(
 
 
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
-_LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness"})
+_LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness",
+                              "secrets"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
-                          "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"})}
+                          "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"}),
+                          "secrets": frozenset({"status"})}
 _LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
@@ -1142,6 +1223,12 @@ def _same_id(body: dict | None, field: str, key: str) -> dict:
     return {**body, field: key}
 
 
+class _Server(ThreadingHTTPServer):
+    # Spec 0045: a page such as /connect asks for seven or eight reads at once; the default backlog of 5 let the
+    # kernel refuse some of them before a thread could take them.
+    request_queue_size = 64
+
+
 def make_server(
     store_factory: Callable[[], CheckpointStore],
     host: str = DEFAULT_HOST,
@@ -1157,6 +1244,7 @@ def make_server(
     rag_factory: Callable[[], RagStore] | None = None,
     connector_probe: Probe = default_probe,
     worker_token: str | None = None,
+    vault: Vault | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -1166,18 +1254,18 @@ def make_server(
             raise StartupError("a worker token needs --bearer-token-env too; refusing to start")
         if len(worker_token) < MIN_TOKEN or hmac.compare_digest(worker_token.encode("utf-8"), token.encode("utf-8")):
             raise StartupError(f"the worker token must be at least {MIN_TOKEN} characters and not the bearer token")
-    server_class = ThreadingHTTPServer
+    server_class: type[ThreadingHTTPServer] = _Server
     if ":" in host:
         import socket
 
-        class _V6(ThreadingHTTPServer):
+        class _V6(_Server):
             address_family = socket.AF_INET6
 
         server_class = _V6
     server = server_class(
         (host, port),
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
-                     facts_factory, rag_factory, connector_probe, worker_token),
+                     facts_factory, rag_factory, connector_probe, worker_token, vault),
     )
     server.daemon_threads = True
     return server

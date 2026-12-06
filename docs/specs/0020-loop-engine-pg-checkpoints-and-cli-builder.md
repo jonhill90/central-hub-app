@@ -2,12 +2,12 @@
 id: SPEC-0020
 kind: spec
 title: loop-engine slice 3a, a PostgreSQL checkpoint store with a per-run advisory lock, and a CLI builder in its own git worktree
-status: proposed
+status: done
 date: 2026-12-03
 created: 2026-12-03
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #22, commit 948b84e"
+done-evidence: "PR #22, commit 948b84e"
 supersedes: []
 superseded-by:
 ---

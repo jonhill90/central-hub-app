@@ -2,9 +2,11 @@
 id: SPEC-0002
 kind: spec
 title: The read-only agent sheet page
-status: proposed
+status: done
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-06
+accepted-evidence: "PR #3, commit 3dd2bc0"
+done-evidence: "PR #4, commit 4b3b51b"
 ---
 # Spec 0002: the read-only agent sheet page (frozen once merged)
 

@@ -201,7 +201,7 @@ def test_plugins_are_installed_toggled_at_their_version_and_uninstalled_with_a_c
         assert [(c["entity_id"], c["op"], c["summary"]) for c in trail] == [
             ("skill:tdd", "deleted", ""), ("mcp_bundle:hub-mcp", "created", "kind mcp_bundle; pinned_ref none; enabled true"),
             ("skill:tdd", "updated", "enabled false"), ("skill:tdd", "created", "kind skill; pinned_ref dc7989d; enabled true")]
-    assert set(CHANGE_KINDS) == {"agent", "provider", "model", "connector", "plugin"}
+    assert set(CHANGE_KINDS) == {"agent", "provider", "model", "connector", "plugin", "secret"}  # spec 0045
 
 
 def test_postgres_refuses_a_key_or_a_mismatched_kind_written_around_the_store(pg_db):
@@ -223,7 +223,7 @@ def test_postgres_refuses_a_key_or_a_mismatched_kind_written_around_the_store(pg
         pg(pg_db, "INSERT INTO loop.workbench_plugins (id, kind, name, sha256) VALUES ('skill:tdd', 'skill', 'tdd', 'abc')")
     pg(pg_db, "INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('plugin', 'skill:tdd', 'created', 'api')")
     with pytest.raises(psycopg.errors.CheckViolation):
-        pg(pg_db, "INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('secret', 'x', 'created', 'api')")
+        pg(pg_db, "INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('vault', 'x', 'created', 'api')")
 
 
 def test_the_grants_give_facts_reader_select_and_facts_loader_change_rights_on_connectors_and_plugins(pg_server):

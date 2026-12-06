@@ -2,12 +2,12 @@
 id: SPEC-0022
 kind: spec
 title: a read-only runs view, /runs and /api/v1/runs, over loop-engine's schema loop in PostgreSQL 16
-status: proposed
+status: done
 date: 2026-12-03
 created: 2026-12-03
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #24, commit 8248e18"
+done-evidence: "PR #24, commit 8248e18"
 supersedes: []
 superseded-by:
 ---

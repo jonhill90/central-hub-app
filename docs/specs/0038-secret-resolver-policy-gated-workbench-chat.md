@@ -2,11 +2,11 @@
 id: SPEC-0038
 kind: spec
 title: A safe secret-ref resolver, a policy-gated live POST /workbench/chat written to loop.usage_ledger, and the web app's /chat workspace
-status: proposed
+status: done
 created: 2026-12-05
-updated: 2026-12-05
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #44, commit 66d3cfd"
+done-evidence: "PR #44, commit 66d3cfd"
 supersedes: []
 superseded-by:
 ---

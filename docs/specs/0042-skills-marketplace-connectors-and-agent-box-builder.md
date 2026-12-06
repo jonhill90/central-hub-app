@@ -2,11 +2,11 @@
 id: SPEC-0042
 kind: spec
 title: The capability substrate — a pinned skills marketplace (jonhill90/skills, 44 skills), persisted system connectors with an honest keyless probe, and a hardened agent-box Kubernetes Job and NetworkPolicy builder
-status: proposed
+status: done
 created: 2026-12-05
-updated: 2026-12-05
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #48, commit 1755f1d"
+done-evidence: "PR #48, commit 1755f1d"
 supersedes: []
 superseded-by:
 ---

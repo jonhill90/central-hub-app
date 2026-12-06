@@ -2,11 +2,11 @@
 id: SPEC-0027
 kind: spec
 title: A cross-service proof of hub-mcp, loop-engine serve, PostgreSQL 16 and the fact graph, with no mocks
-status: proposed
+status: done
 created: 2026-12-03
-updated: 2026-12-04
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #31, commit bec33ce"
+done-evidence: "PR #31, commit bec33ce"
 supersedes: []
 superseded-by:
 ---

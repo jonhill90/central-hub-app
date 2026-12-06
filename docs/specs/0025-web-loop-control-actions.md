@@ -2,12 +2,12 @@
 id: SPEC-0025
 kind: spec
 title: The web app's opt-in, admin-only loop control, start, steer, approve and resume on /runs
-status: proposed
+status: done
 date: 2026-12-03
 created: 2026-12-03
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #28, commit 57d39a5"
+done-evidence: "PR #28, commit 57d39a5"
 supersedes: []
 superseded-by:
 ---

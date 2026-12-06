@@ -13,6 +13,26 @@ export interface EvidenceKindDef { kind: string; description: string }
 export interface Ontology {
   format: string; version: string; entity_key: string; entity_kinds: EntityKindDef[]; predicates: PredicateDef[]
   trust_grades: TrustGradeDef[]; evidence_kinds: EvidenceKindDef[]; dependency_predicates: string[]; rules: { id: string; rule: string }[]
+  /** Spec 0045: loop-engine's generated PostgreSQL projection of this file (loop.ontology_meta, loop.ontology_kinds and
+   *  loop.ontology_predicates); absent from the bundled copy and from a loop-engine older than spec 0045. */
+  projection?: OntologyProjection
+}
+export interface OntologyProjection {
+  db_projected: boolean; db_sha256: string | null; synced_at: string | null; source_sha256: string; version: string
+  kind_count: number; predicate_count: number; in_sync: boolean
+}
+
+const PROJ_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/
+/** A projection as loop-engine answers it, each field checked, or null when it is absent or not that shape. */
+export function projectionOut(v: unknown): OntologyProjection | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null
+  const p = v as Record<string, unknown>
+  const sha = (x: unknown) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x)
+  const count = (x: unknown) => Number.isSafeInteger(x) && (x as number) >= 0
+  const ok = typeof p.db_projected === 'boolean' && (p.db_sha256 === null || sha(p.db_sha256)) && (p.synced_at === null || (typeof p.synced_at === 'string' && PROJ_TIME.test(p.synced_at)))
+    && sha(p.source_sha256) && typeof p.version === 'string' && /^[0-9]{1,3}(\.[0-9]{1,3}){1,2}$/.test(p.version) && count(p.kind_count) && count(p.predicate_count) && typeof p.in_sync === 'boolean'
+  if (!ok) return null
+  return { db_projected: p.db_projected as boolean, db_sha256: p.db_sha256 as string | null, synced_at: p.synced_at as string | null, source_sha256: p.source_sha256 as string, version: p.version as string, kind_count: p.kind_count as number, predicate_count: p.predicate_count as number, in_sync: p.in_sync as boolean }
 }
 
 export const BUNDLED_ONTOLOGY = data as Ontology

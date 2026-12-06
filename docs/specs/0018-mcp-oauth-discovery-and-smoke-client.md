@@ -2,12 +2,12 @@
 id: SPEC-0018
 kind: spec
 title: hub-mcp OAuth discovery (RFC 9728) and a standard-library smoke client
-status: proposed
+status: done
 date: 2026-12-02
 created: 2026-12-02
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #18, commit 5b5e830"
+done-evidence: "PR #18, commit 5b5e830"
 supersedes: []
 superseded-by:
 ---

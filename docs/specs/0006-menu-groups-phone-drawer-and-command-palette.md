@@ -2,9 +2,11 @@
 id: SPEC-0006
 kind: spec
 title: Menu groups, the phone drawer and the command palette
-status: proposed
+status: done
 created: 2026-11-20
-updated: 2026-12-01
+updated: 2026-12-06
+accepted-evidence: "PR #11, commit 06008af"
+done-evidence: "PR #12, commit 85d1503"
 ---
 # Spec 0006: menu groups, the phone drawer and the command palette (frozen once merged)
 

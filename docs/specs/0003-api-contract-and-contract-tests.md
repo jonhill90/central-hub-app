@@ -2,9 +2,11 @@
 id: SPEC-0003
 kind: spec
 title: The Hub API contract and the contract tests
-status: proposed
+status: done
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-06
+accepted-evidence: "PR #5, commit a67a55b"
+done-evidence: "PR #6, commit 20d4229"
 ---
 # Spec 0003: the Hub API contract and the contract tests (frozen once merged)
 

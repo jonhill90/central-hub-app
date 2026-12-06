@@ -47,6 +47,8 @@ describe('the harness catalog (spec 0030)', () => {
       'DELETE /api/v1/workbench/plugins/{pluginId}',
       // Spec 0044: a harness job names an admin's thread and reply, so the workers and a job are an admin's to read.
       'GET /api/v1/workbench/harness/workers', 'GET /api/v1/workbench/harness/jobs/{jobId}',
+      // Spec 0045: the secret vault is an admin's, its status too.
+      'GET /api/v1/workbench/secrets/status', 'POST /api/v1/workbench/secrets', 'DELETE /api/v1/workbench/secrets/{namespace}/{slug}',
     ])
   })
   it('lists every graph with its validity and a topology link, the API, the seams, the agents, areas and rooms', () => {
@@ -81,7 +83,7 @@ describe('the harness catalog (spec 0030)', () => {
     expect(html).toContain('LOOP_ENGINE_API_URL is not set')
     expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
     expect(html).toContain('href="/agents/builder"')
-    expect(html).toMatch(/API operations<\/div><div class="n">62<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043) and the harness workers and jobs' 2 (spec 0044)
+    expect(html).toMatch(/API operations<\/div><div class="n">65<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043), the harness workers and jobs' 2 (spec 0044) and the secret vault's 3 (spec 0045)
     expect(html).toMatch(/Loop graphs<\/div><div class="n">Unavailable<\/div>/)
   })
   it('is in the menu, the palette and the Command Center\'s workspaces', () => {

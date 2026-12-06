@@ -2,12 +2,12 @@
 id: SPEC-0021
 kind: spec
 title: loop-engine slice 3b, an idempotent schema migration, a receipt-to-facts emitter, a read and control API, and hub-mcp's read-only loop tools
-status: proposed
+status: done
 date: 2026-12-03
 created: 2026-12-03
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #23, commit 3ae50f5"
+done-evidence: "PR #23, commit 3ae50f5"
 supersedes: []
 superseded-by:
 ---

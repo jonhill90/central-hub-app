@@ -726,8 +726,17 @@ def knowledge_check(url: str, token: str, db: Database, pr_run: str, receipt_sha
            f"the delivered run's receipt facts are {receipt}")
     onto = server.ontology_read()
     status, live = get_json(url + "/workbench/ontology", token)
+    # Spec 0045: the answer also says whether serve's start projected the ontology into loop.ontology_*.
+    projection = live.pop("projection", {}) if isinstance(live, dict) else {}
+    for key in ("db_projected", "db_sha256", "synced_at"):
+        live.pop(key, None)
     expect(onto.get("version") == "2.0" and status == 200 and live == onto["ontology"],
            "ontology_read is not loop-engine's GET /workbench/ontology")
+    with db.connect("facts_reader") as con:  # read as facts_reader: its SELECT grant
+        stored = con.execute("SELECT sha256, kind_count, predicate_count FROM loop.ontology_meta").fetchall()
+    expect(projection.get("db_projected") is True and projection.get("in_sync") is True
+           and stored == [(projection.get("source_sha256"), 14, 18)],
+           f"serve's start did not project the ontology into loop.ontology_* ({stored})")
     sha = "e2e0" + "0" * 60
     base = {"trust_grade": "measured_live", "evidence_kind": "probe", "evidence_ref": "probe:e2e", "evidence_sha256": sha}
     with caller(VIEWERS):

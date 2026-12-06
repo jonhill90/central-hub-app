@@ -2,9 +2,11 @@
 id: SPEC-0014
 kind: spec
 title: The facts view
-status: proposed
+status: done
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-06
+accepted-evidence: "PR #9, commit 7331e98"
+done-evidence: "PR #10, commit 450d86c"
 ---
 # Spec 0014: the facts view
 

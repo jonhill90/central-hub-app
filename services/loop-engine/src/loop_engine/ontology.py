@@ -19,6 +19,15 @@ The ontology is data, `ONTOLOGY`, and the same data is published as JSON (`ontol
 `validate_fact` checks one fact against it, and refuses text that looks like a credential in any field (a key's prefix,
 `Bearer `, a private key block): a fact names where a secret is kept, never the secret. A long hex run is allowed, since
 a commit SHA or a sha256 is one.
+
+Spec 0045: `ontology.json` stays the one source, versioned in git; `sync_ontology_projection(store)` writes a generated
+projection of it into the workbench store's database (`loop.ontology_meta`, `loop.ontology_kinds` and
+`loop.ontology_predicates` in PostgreSQL, the same tables without the schema in SQLite), so facts-db's readers can join
+on the kinds and predicates in SQL. It is deterministic and idempotent: when the stored sha256 is the source's and every
+row is what the source makes, it writes nothing; otherwise it replaces all three tables' rows in one transaction, so a
+row of an older version, or one changed by hand, never outlives a sync. `serve` runs it at its start and
+`python -m loop_engine ontology-sync` on demand; `projection_status` says what the store holds, for GET
+/workbench/ontology.
 """
 
 from __future__ import annotations
@@ -27,7 +36,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from typing import Any
+from typing import Any, Callable
 
 VERSION = "2.0"
 FORMAT = "central-hub-ontology/v2"
@@ -233,3 +242,111 @@ def validate_fact(subject: Any, predicate_name: Any, obj: Any, trust_grade: Any,
     if not isinstance(evidence_sha256, str) or not SHA256_HEX.match(evidence_sha256):
         errors.append(_err("evidence_sha256", "invalid_sha256", "is 64 lower-case hex digits"))
     return errors
+
+
+# --- the projection into the database (spec 0045) ------------------------------------------------------------------------
+
+# A label for each kind, for a reader of the tables; the projection's own, so ontology.json does not change.
+KIND_LABELS = {
+    "system": "System", "svc": "Service", "host": "Host", "db": "Database", "agent": "Agent", "loop-run": "Loop run",
+    "task": "Task", "repo": "Repository", "skill": "Skill", "provider": "Provider", "model": "Model",
+    "connector": "Connector", "spec": "Spec", "decision": "Decision",
+}
+
+
+def source_sha256() -> str:
+    """The sha256 of ontology.json's text, as published (`ontology_json()`)."""
+    return hashlib.sha256(ontology_json().encode("utf-8")).hexdigest()
+
+
+def _kinds_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def projection_rows() -> tuple[list[dict], list[dict]]:
+    """The rows the source makes: (kinds, predicates), without the version and time each row is stamped with."""
+    kinds = [{"kind": k["kind"], "label": KIND_LABELS.get(k["kind"], k["kind"]), "description": k["description"]}
+             for k in ENTITY_KINDS]
+    predicates = [{
+        "predicate": p["predicate"], "subject_kinds_json": _kinds_json(p["domain"]),
+        "object_kinds_json": _kinds_json(p["range"]["entity_kinds"]), "object_scalar": bool(p["range"]["scalar"]),
+        "cardinality": "one" if p["single_valued"] else "many", "description": p["description"],
+    } for p in PREDICATES]
+    return kinds, predicates
+
+
+def _stored(store: Any) -> tuple[list[dict], list[dict], list[dict]]:
+    meta = store._rows("SELECT version, sha256, kind_count, predicate_count, synced_at FROM ontology_meta", ())
+    kinds = store._rows("SELECT kind, label, description, version FROM ontology_kinds ORDER BY kind", ())
+    predicates = store._rows(
+        "SELECT predicate, subject_kinds_json, object_kinds_json, object_scalar, cardinality, description, version"
+        " FROM ontology_predicates ORDER BY predicate", ())
+    return meta, kinds, predicates
+
+
+def _matches(meta: list[dict], kinds: list[dict], predicates: list[dict], sha: str) -> bool:
+    """Whether the stored rows are exactly what the source makes: one meta row of this version and sha256, and every
+    kind and predicate row the same, none missing, none extra."""
+    want_kinds, want_predicates = projection_rows()
+    if len(meta) != 1 or meta[0]["version"] != VERSION or meta[0]["sha256"] != sha:
+        return False
+    if int(meta[0]["kind_count"]) != len(want_kinds) or int(meta[0]["predicate_count"]) != len(want_predicates):
+        return False
+    have_k = [{k: r[k] for k in ("kind", "label", "description")} for r in kinds if r["version"] == VERSION]
+    have_p = [{**{k: r[k] for k in ("predicate", "subject_kinds_json", "object_kinds_json", "cardinality",
+                                     "description")}, "object_scalar": bool(r["object_scalar"])}
+              for r in predicates if r["version"] == VERSION]
+    return (len(have_k) == len(kinds) and len(have_p) == len(predicates)
+            and have_k == sorted(want_kinds, key=lambda r: r["kind"])
+            and have_p == sorted(want_predicates, key=lambda r: r["predicate"]))
+
+
+def sync_ontology_projection(store: Any) -> dict:
+    """Write ontology.json's projection into the store's database, or nothing when it is there already. `store` is a
+    WorkbenchStore (SQLite or PostgreSQL). Answers {"changed", "version", "sha256", "kind_count", "predicate_count",
+    "synced_at"}; the store's own error when its database refuses (a database not yet migrated, say)."""
+    from .checkpoint import iso_utc
+
+    sha = source_sha256()
+    kinds, predicates = projection_rows()
+    with store._tx():
+        meta, have_k, have_p = _stored(store)
+        if _matches(meta, have_k, have_p, sha):
+            return {"changed": False, "version": VERSION, "sha256": sha, "kind_count": len(kinds),
+                    "predicate_count": len(predicates), "synced_at": iso_utc(meta[0]["synced_at"])}
+        now = store._now()
+        for table in ("ontology_predicates", "ontology_kinds", "ontology_meta"):
+            store._write(f"DELETE FROM {table}", ())
+        for row in kinds:
+            store._insert("ontology_kinds", {**row, "version": VERSION, "synced_at": now})
+        for row in predicates:
+            store._insert("ontology_predicates", {**row, "version": VERSION, "synced_at": now})
+        store._insert("ontology_meta", {"version": VERSION, "sha256": sha, "kind_count": len(kinds),
+                                        "predicate_count": len(predicates), "synced_at": now})
+    return {"changed": True, "version": VERSION, "sha256": sha, "kind_count": len(kinds),
+            "predicate_count": len(predicates), "synced_at": iso_utc(now)}
+
+
+def projection_status(store_factory: Callable[[], Any] | None) -> dict:
+    """What the store's projection holds against the source, never an error: db_projected is whether it holds this
+    version at all, in_sync whether every row is the source's, db_sha256 and synced_at what its meta row says."""
+    import contextlib
+
+    sha = source_sha256()
+    out = {"version": VERSION, "source_sha256": sha, "kind_count": len(ENTITY_KINDS),
+           "predicate_count": len(PREDICATES), "db_projected": False, "db_sha256": None, "synced_at": None,
+           "in_sync": False}
+    if store_factory is None:
+        return out
+    try:
+        from .checkpoint import iso_utc
+
+        with contextlib.closing(store_factory()) as store:
+            meta, kinds, predicates = _stored(store)
+    except Exception:  # noqa: BLE001 - a status, never an error: no store, or one not migrated yet
+        return out
+    if len(meta) == 1:
+        out.update(db_projected=meta[0]["version"] == VERSION, db_sha256=meta[0]["sha256"],
+                   synced_at=iso_utc(meta[0]["synced_at"]))
+    out["in_sync"] = _matches(meta, kinds, predicates, sha)
+    return out

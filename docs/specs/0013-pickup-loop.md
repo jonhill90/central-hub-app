@@ -2,9 +2,11 @@
 id: SPEC-0013
 kind: spec
 title: The pickup loop
-status: proposed
+status: done
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-12-06
+accepted-evidence: "PR #6, commit e0ccbf9"
+done-evidence: "PR #6, commit e0ccbf9"
 ---
 # Spec 0013: the pickup loop
 

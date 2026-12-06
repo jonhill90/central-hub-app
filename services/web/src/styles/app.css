@@ -1520,3 +1520,30 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   .hx-q .btn, .hx-q .wb-pill { margin-left: auto; }
   .og-badge { white-space: normal; }
 }
+
+/* Spec 0045: the ontology's PostgreSQL projection badge on /facts?view=ontology, and the secret vault's key field, saved
+   pill and Advanced disclosure in /connect's provider and connector forms. */
+.onto-proj { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; }
+.proj-badge { display: inline-flex; align-items: center; font-size: 12px; font-weight: 650; padding: 1px 10px; border-radius: 999px; border: 1px dashed var(--border); color: var(--muted); background: var(--raised); white-space: nowrap; }
+.proj-badge.ok { border-style: solid; border-color: var(--cat-3); color: var(--text); background: var(--accent-soft); }
+.proj-badge.warn { border-style: solid; border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+.proj-sha { font-size: 12px; padding: 1px 8px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--surface-subtle); color: var(--text); }
+.vault-key { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-subtle); }
+.vault-key-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.vault-key-row .wb-fld { flex: 1 1 220px; }
+.vault-pw { position: relative; display: block; }
+.wb-fld .vault-pw input { padding-right: 38px; }
+.vault-pw .wb-ibtn { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); }
+.vault-key > .wb-fld { flex: none; }
+.vault-saved { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.vault-saved .wb-hintkey { margin-left: 0; }
+.vault-acts { display: inline-flex; gap: 8px; margin-left: auto; }
+.vault-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; font-size: 12px; font-weight: 650; border-radius: 999px; border: 1px solid var(--cat-3); color: var(--text); background: var(--accent-soft); white-space: nowrap; }
+.vault-pill svg { color: var(--cat-3); }
+.wb-pv-key .vault-pill { padding: 0 7px; font-size: 11px; }
+.vault-pill code { font-size: 12px; color: var(--text); }
+.vault-off { margin: 0; font-size: 13px; }
+.vault-adv { border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 0 12px; }
+.vault-adv > summary { cursor: pointer; padding: 8px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.vault-adv[open] { padding-bottom: 12px; }
+.vault-adv .wb-frow { margin-top: 4px; }

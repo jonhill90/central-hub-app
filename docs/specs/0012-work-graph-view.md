@@ -2,9 +2,11 @@
 id: SPEC-0012
 kind: spec
 title: The work graph view
-status: proposed
+status: done
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-12-06
+accepted-evidence: "PR #5, commit df07df3"
+done-evidence: "PR #5, commit df07df3"
 ---
 # Spec 0012: the work graph view
 

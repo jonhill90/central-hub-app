@@ -2,9 +2,11 @@
 id: SPEC-0008
 kind: spec
 title: The owner's earlier look, on slate
-status: proposed
+status: done
 created: 2026-11-21
-updated: 2026-12-01
+updated: 2026-12-06
+accepted-evidence: "PR #14, commit 5677a13"
+done-evidence: "PR #14, commit 5677a13"
 ---
 # Spec 0008: the owner's earlier look, on slate (frozen once merged)
 

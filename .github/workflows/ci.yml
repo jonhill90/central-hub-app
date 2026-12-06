@@ -177,6 +177,13 @@ jobs:
           test "$(code http://127.0.0.1:3002/api/v1/workbench/harness/workers)" = 503
           curl -s http://127.0.0.1:3002/api/v1/workbench/harness/workers | grep -q '"reason":"loop_control_not_configured"'
           test "$(code http://127.0.0.1:3002/api/v1/workbench/harness/jobs/hj-0123456789abcdef)" = 503
+          # Spec 0045: the secret vault likewise, its status, a write (its body never echoed) and a delete.
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/secrets/status)" = 503
+          curl -s http://127.0.0.1:3002/api/v1/workbench/secrets/status | grep -q '"reason":"loop_control_not_configured"'
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"namespace":"providers","slug":"anthropic","value":"ci-test-only-not-a-key-0045"}' http://127.0.0.1:3002/api/v1/workbench/secrets)" = 503
+          if curl -s -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"namespace":"providers","slug":"anthropic","value":"ci-test-only-not-a-key-0045"}' http://127.0.0.1:3002/api/v1/workbench/secrets | grep -q 'ci-test-only-not-a-key-0045'; then echo "the vault echoed a value"; exit 1; fi
+          curl -s -D - -o /dev/null http://127.0.0.1:3002/api/v1/workbench/secrets/status | grep -qi '^cache-control: no-store'
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/secrets/providers/anthropic)" = 503
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307
@@ -217,6 +224,10 @@ jobs:
           # Spec 0044: the acpx workers and a harness job need a session once on.
           test "$(code http://127.0.0.1:3004/api/v1/workbench/harness/workers)" = 401
           test "$(code http://127.0.0.1:3004/api/v1/workbench/harness/jobs/hj-0123456789abcdef)" = 401
+          # Spec 0045: the secret vault needs a session once on, for its status, a write and a delete.
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/secrets/status)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"namespace":"providers","slug":"anthropic","value":"ci-test-only-not-a-key-0045"}' http://127.0.0.1:3004/api/v1/workbench/secrets)" = 401
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3004/api/v1/workbench/secrets/providers/anthropic)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!

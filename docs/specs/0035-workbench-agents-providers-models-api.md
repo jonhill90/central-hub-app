@@ -2,11 +2,11 @@
 id: SPEC-0035
 kind: spec
 title: The workbench's agents, model providers and models in loop-engine (loop.workbench_*), its /workbench/* API with a pinned provider probe and today's usage, and the web app's /api/v1/workbench/* proxy and contract
-status: proposed
+status: done
 created: 2026-12-04
-updated: 2026-12-04
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #41, commit 3a94e36"
+done-evidence: "PR #41, commit 3a94e36"
 supersedes: []
 superseded-by:
 ---

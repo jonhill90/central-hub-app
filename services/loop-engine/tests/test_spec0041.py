@@ -428,6 +428,10 @@ def serve():
 def test_the_routes_serve_the_ontology_assert_list_and_analyze(serve, factory):
     call = serve(factory)
     status, body, _ = call("GET", "/workbench/ontology")
+    # Spec 0045: the ontology as published, and beside it what the store's projection holds.
+    projection = body.pop("projection")
+    assert (body.pop("db_projected"), body.pop("db_sha256"), body.pop("synced_at")) == (
+        projection["db_projected"], projection["db_sha256"], projection["synced_at"])
     assert status == 200 and body == json.loads(ontology_json())
     status, body, headers = call("POST", "/workbench/facts", fact("svc:loop-engine", "runs_on", "host:node-b"),
                                  headers={"X-Central-Hub-Actor": "web:jon"})

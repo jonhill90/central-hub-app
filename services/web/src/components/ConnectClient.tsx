@@ -5,6 +5,10 @@
 // kept (secret_ref) and may show a masked hint; a key is never typed here, sent or shown. Spec 0042: the connectors and
 // the marketplace are live (ConnectCapabilities.tsx). Spec 0044: the Subscription Harnesses card (HarnessWorkers.tsx), and
 // an acpx_harness provider in the form: its base_url one of the acpx:// harnesses, and no secret_ref or key hint at all.
+// Spec 0045: with loop-engine's secret vault writable, every provider form (the Anthropic, OpenAI, OmniRoute and
+// OpenRouter slots and a custom one) takes the key in a password field (VaultKeyField.tsx) and Save & Test stores it in
+// the vault, saves the provider with its vault:providers/<id> reference and probes it; the key itself never reaches a
+// row, a log or this page again.
 import { useEffect, useRef, useState } from 'react'
 import { Activity, Cpu, KeyRound, Plug, Plus, RefreshCw, Search, ShieldCheck, Store, Trash2, X } from 'lucide-react'
 import {
@@ -16,6 +20,8 @@ import type { HarnessView } from '@/lib/acpx'
 import { ConnectorsTab, MarketplaceTab } from './ConnectCapabilities'
 import { HarnessWorkersCard } from './HarnessWorkers'
 import { modelPath, providerPath, send, sentence } from './workbench-api'
+import { VaultKeyField, vaultWritable } from './VaultKeyField'
+import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultStored, type VaultView } from '@/lib/vault'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
 const TAB_ICONS: Record<ConnectTab, typeof Cpu> = { models: Cpu, connectors: Plug, marketplace: Store, policies: ShieldCheck }
@@ -37,9 +43,24 @@ function ProviderStatusPill({ status }: { status: WbProvider['status'] | 'unsave
 }
 
 const HARNESS_OFF: HarnessView = { state: 'off', workers: null, note: null }
+const VAULT_OFF: VaultView = { state: 'off', status: null, note: null }
 
-export function ConnectClient({ view, harness = HARNESS_OFF, initialTab, initialModal }: { view: WorkbenchView; harness?: HarnessView; initialTab: ConnectTab; initialModal?: boolean }) {
+/** The vault's status with a reference added (a key stored) or taken out (a key removed), as the page now knows it. */
+export function withRef(v: VaultView, ref: string, present: boolean): VaultView {
+  if (!v.status) return v
+  const refs = v.status.refs.filter((r) => r !== ref)
+  return { ...v, status: { ...v.status, refs: present ? [...refs, ref].sort() : refs } }
+}
+
+type Probe = { status: WbProvider['status']; latency_ms: number | null; reason: string | null; checked_at: string; harness?: string; workers_online?: number }
+const probeText = (id: string, r: Probe) => {
+  const workers = r.workers_online !== undefined ? `, ${r.workers_online} ${r.harness ?? 'acpx'} worker${r.workers_online === 1 ? '' : 's'} online` : ''
+  return `${id}: ${STATUS_LABELS[r.status]}${r.latency_ms !== null ? `, ${r.latency_ms} ms` : ''}${workers}${r.reason ? ` (${r.reason})` : ''}`
+}
+
+export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault = VAULT_OFF, initialTab, initialModal }: { view: WorkbenchView; harness?: HarnessView; vault?: VaultView; initialTab: ConnectTab; initialModal?: boolean }) {
   const live = view.state === 'on'
+  const [vault, setVault] = useState<VaultView>(initialVault)
   const [providers, setProviders] = useState<WbProvider[]>(view.providers ?? [])
   const [models, setModels] = useState<WbModel[]>(view.models ?? [])
   const [tab, setTabState] = useState<ConnectTab>(initialTab)
@@ -57,13 +78,12 @@ export function ConnectClient({ view, harness = HARNESS_OFF, initialTab, initial
 
   async function test(id: string) {
     setBusy(`test:${id}`); setFb(null)
-    const r = await send<{ status: WbProvider['status']; latency_ms: number | null; reason: string | null; checked_at: string; harness?: string; workers_online?: number }>('POST', `${providerPath(id)}/test`, {})
+    const r = await send<Probe>('POST', `${providerPath(id)}/test`, {})
     setBusy(null)
     if (!r.ok) { setFb({ kind: 'error', text: sentence(r.error) }); return }
     setProviders((ps) => ps.map((p) => (p.provider_id === id ? { ...p, status: r.result.status, latency_ms: r.result.latency_ms, last_checked_at: r.result.checked_at } : p)))
     // Spec 0044: a subscription harness's probe counts the workers online for it.
-    const workers = r.result.workers_online !== undefined ? `, ${r.result.workers_online} ${r.result.harness ?? 'acpx'} worker${r.result.workers_online === 1 ? '' : 's'} online` : ''
-    setFb({ kind: r.result.status === 'connected' ? 'ok' : 'error', text: `${id}: ${STATUS_LABELS[r.result.status]}${r.result.latency_ms !== null ? `, ${r.result.latency_ms} ms` : ''}${workers}${r.result.reason ? ` (${r.result.reason})` : ''}` })
+    setFb({ kind: r.result.status === 'connected' ? 'ok' : 'error', text: probeText(id, r.result) })
   }
   async function removeProvider(id: string) {
     setBusy(`rm:${id}`); setFb(null)
@@ -104,7 +124,7 @@ export function ConnectClient({ view, harness = HARNESS_OFF, initialTab, initial
               <div><dt>Models</dt><dd>{models.filter((m) => m.provider_id === p.provider_id).length}</dd></div>
               <div><dt>Enabled</dt><dd>{p.enabled ? 'yes' : 'no'}</dd></div>
             </dl>
-            <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" /><code>{isHarnessKind(p.kind) ? p.base_url : p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}
+            <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" />{storedInVault(p.secret_ref, vault.status) && <span className="vault-pill">In vault</span>}<code>{isHarnessKind(p.kind) ? p.base_url : p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}
               {p.secret_status && <span className={`wb-tag wb-secret ${['ready', 'not_required', 'subscription_harness'].includes(p.secret_status) ? 'ok' : 'warn'}`} title="Whether loop-engine can find this provider's key now (spec 0038)">{SECRET_STATUS_LABELS[p.secret_status]}</span>}</p>
             <div className="wb-pv-foot">
               <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? 'Probe the provider\'s model list once, with no key' : READ_ONLY} onClick={() => test(p.provider_id)}><RefreshCw size={14} aria-hidden="true" />{busy === `test:${p.provider_id}` ? 'Testing…' : 'Test'}</button>
@@ -153,24 +173,39 @@ export function ConnectClient({ view, harness = HARNESS_OFF, initialTab, initial
         </div>
         <div className="wb-cbody" id="cx-panel" role="tabpanel" aria-labelledby={`cx-tab-${tab}`}>
           {tab === 'models' && <ModelsTab live={live} note={view.notes.models ?? null} providers={providers} models={models} setModels={setModels} canWrite={canWrite} />}
-          {tab === 'connectors' && <ConnectorsTab view={view} />}
+          {tab === 'connectors' && <ConnectorsTab view={view} vault={vault} onVault={(ref, present) => setVault((v) => withRef(v, ref, present))} />}
           {tab === 'marketplace' && <MarketplaceTab view={view} />}
           {tab === 'policies' && <PoliciesTab view={view} />}
         </div>
       </section>
 
-      {form && <ProviderModal form={form} onClose={() => setForm(null)} onSaved={(p) => {
-        setProviders((ps) => (ps.some((x) => x.provider_id === p.provider_id) ? ps.map((x) => (x.provider_id === p.provider_id ? p : x)) : [...ps, p].sort((a, b) => a.provider_id.localeCompare(b.provider_id))))
-        setForm(null); setFb({ kind: 'ok', text: `Saved ${p.provider_id}. Test it to see if it answers.` })
-      }} />}
+      {form && <ProviderModal form={form} vault={vault} onVault={(ref, present) => setVault((v) => withRef(v, ref, present))} onClose={() => setForm(null)}
+        onChanged={(p) => setProviders((ps) => (ps.some((x) => x.provider_id === p.provider_id) ? ps.map((x) => (x.provider_id === p.provider_id ? p : x)) : [...ps, p].sort((a, b) => a.provider_id.localeCompare(b.provider_id))))}
+        onSaved={(p, note) => {
+          setProviders((ps) => (ps.some((x) => x.provider_id === p.provider_id) ? ps.map((x) => (x.provider_id === p.provider_id ? p : x)) : [...ps, p].sort((a, b) => a.provider_id.localeCompare(b.provider_id))))
+          setForm(null); setFb(note ?? { kind: 'ok', text: `Saved ${p.provider_id}. Test it to see if it answers.` })
+        }} />}
     </>
   )
 }
 
-function ProviderModal({ form, onClose, onSaved }: { form: ProviderForm; onClose: () => void; onSaved: (p: WbProvider) => void }) {
-  const [f, setF] = useState(form)
+function ProviderModal({ form, vault, onVault, onClose, onSaved, onChanged }: {
+  form: ProviderForm; vault: VaultView; onVault: (ref: string, present: boolean) => void; onClose: () => void
+  onSaved: (p: WbProvider, note?: Feedback) => void; onChanged: (p: WbProvider) => void
+}) {
+  // Spec 0045: with the vault writable, a new provider starts with no reference: the key field fills it, and a custom
+  // one is the Advanced disclosure's.
+  const [f, setF] = useState(() => (vaultWritable(vault) && form.mode === 'create' ? { ...form, secret_ref: '' } : form))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // Spec 0045: the key typed into the password field, held only until Save & Test sends it, and cleared then.
+  const [key, setKey] = useState('')
+  const [replacing, setReplacing] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const writable = vaultWritable(vault)
+  const slug = f.provider_id.trim()
+  const ownRef = slug ? vaultRef('providers', slug) : 'vault:providers/<id>'
+  const stored = !replacing && f.secret_ref === ownRef && storedInVault(f.secret_ref, vault.status)
   const first = useRef<HTMLInputElement>(null)
   useEffect(() => {
     first.current?.focus()
@@ -185,20 +220,48 @@ function ProviderModal({ form, onClose, onSaved }: { form: ProviderForm; onClose
     setF((x) => ({ ...x, kind, ...(isHarnessKind(kind) ? { base_url: x.base_url.startsWith('acpx://') ? x.base_url : `acpx://${ACPX_HARNESS_CHOICES[0]}`, secret_ref: '', key_hint: '' } : x.base_url.startsWith('acpx://') ? { base_url: 'https://' } : {}) }))
     setErr(null)
   }
-  async function save() {
+  async function save(andTest: boolean) {
+    const typed = writable && !harness ? key : ''
+    setKey('') // spec 0045: the key leaves the page's state now, whatever happens next
     if (!harness && (looksLikeKey(f.secret_ref) || looksLikeKey(f.key_hint))) { setErr('That looks like a key. Raw API keys are never sent or stored: name where it is kept instead.'); return }
-    const body: Record<string, unknown> = {
-      display_name: f.display_name.trim(), kind: f.kind, base_url: f.base_url.trim(),
-      secret_ref: harness ? null : f.secret_ref.trim() || null, key_hint: harness ? null : f.key_hint.trim() || null,
+    let secretRef = harness ? null : f.secret_ref.trim() || null
+    let keyHint = harness ? null : f.key_hint.trim() || null
+    setBusy(true); setErr(null)
+    if (typed) {
+      if (!slug) { setBusy(false); setErr('Name the provider ID first: the key is kept under it.'); return }
+      const s = await send<VaultStored>('POST', SECRETS_API, { namespace: 'providers', slug, value: typed })
+      if (!s.ok) { setBusy(false); setErr(`The key was not saved: ${s.error}. Type it again to retry.`); return }
+      secretRef = s.result.secret_ref; keyHint = maskedHint(s.result.hint)
+      onVault(secretRef, true); setReplacing(false)
+      setF((x) => ({ ...x, secret_ref: secretRef ?? '', key_hint: keyHint ?? '' }))
     }
-    if (f.mode === 'create') body.provider_id = f.provider_id.trim()
-    setBusy(true)
+    const body: Record<string, unknown> = { display_name: f.display_name.trim(), kind: f.kind, base_url: f.base_url.trim(), secret_ref: secretRef, key_hint: keyHint }
+    if (f.mode === 'create') body.provider_id = slug
     const r = f.mode === 'create'
       ? await send<{ provider: WbProvider }>('POST', '/api/v1/workbench/providers', body)
       : await send<{ provider: WbProvider }>('PUT', providerPath(f.provider_id), body)
+    if (!r.ok) { setBusy(false); setErr(sentence(r.status === 409 ? `a provider ${f.provider_id} already exists` : r.error)); return }
+    const saved = r.result.provider
+    if (!andTest) { setBusy(false); onSaved(saved); return }
+    const t = await send<Probe>('POST', `${providerPath(saved.provider_id)}/test`, {})
     setBusy(false)
-    if (r.ok) onSaved(r.result.provider)
-    else setErr(sentence(r.status === 409 ? `a provider ${f.provider_id} already exists` : r.error))
+    if (!t.ok) { onSaved(saved, { kind: 'error', text: `Saved ${saved.provider_id}${typed ? ' with its key in the vault' : ''}, but the test failed: ${t.error}` }); return }
+    onSaved({ ...saved, status: t.result.status, latency_ms: t.result.latency_ms, last_checked_at: t.result.checked_at },
+      { kind: t.result.status === 'connected' ? 'ok' : 'error', text: `Saved${typed ? ' with its key in the vault' : ''}. ${probeText(saved.provider_id, t.result)}` })
+  }
+  /** Spec 0045: take the key out of the vault, then the reference off a saved provider. */
+  async function removeKey() {
+    setRemoving(true); setErr(null)
+    const d = await send('DELETE', secretPath('providers', slug))
+    if (!d.ok) { setRemoving(false); setErr(`The key was not removed: ${d.error}`); return }
+    onVault(ownRef, false)
+    setF((x) => ({ ...x, secret_ref: '', key_hint: '' }))
+    if (f.mode === 'edit') {
+      const r = await send<{ provider: WbProvider }>('PUT', providerPath(f.provider_id), { secret_ref: null, key_hint: null })
+      if (r.ok) onChanged(r.result.provider)
+      else setErr(`The key is out of the vault, but the provider still names it: ${r.error}`)
+    }
+    setRemoving(false)
   }
   return (
     <>
@@ -210,7 +273,7 @@ function ProviderModal({ form, onClose, onSaved }: { form: ProviderForm; onClose
             <div><h2 id="wb-pm-title">{f.mode === 'create' ? 'Connect a provider' : `Configure ${f.provider_id}`}</h2><small className="muted">Saved in loop-engine&apos;s workbench; test it after saving.</small></div>
             <button type="button" className="wb-ibtn" aria-label="Close" onClick={onClose}><X size={18} aria-hidden="true" /></button>
           </header>
-          <form className="wb-sb" onSubmit={(e) => { e.preventDefault(); save() }}>
+          <form className="wb-sb" onSubmit={(e) => { e.preventDefault(); save(writable && !harness) }}>
             <div className="wb-frow">
               <label className="wb-fld"><span>Provider ID</span><input ref={first} value={f.provider_id} disabled={f.mode === 'edit'} maxLength={64} onChange={(e) => set('provider_id', e.target.value)} placeholder="my-gateway" spellCheck={false} autoCapitalize="none" /></label>
               <label className="wb-fld"><span>Display Name</span><input value={f.display_name} maxLength={128} onChange={(e) => set('display_name', e.target.value)} placeholder="My Gateway" /></label>
@@ -224,18 +287,20 @@ function ProviderModal({ form, onClose, onSaved }: { form: ProviderForm; onClose
             {harness ? (
               <p className="wb-note info wb-callout"><ShieldCheck size={16} aria-hidden="true" /><span><strong>A subscription harness has no API key.</strong> An acpx worker signed in to the subscription runs it off the cluster; loop-engine sends it each turn as a job. No secret_ref or key hint is kept.</span></p>
             ) : (
-              <>
-                <div className="wb-frow">
-                  <label className="wb-fld"><span>Secret Ref</span><input value={f.secret_ref} maxLength={140} onChange={(e) => set('secret_ref', e.target.value)} placeholder="openbao:c1/providers/<id> or env:VARIABLE" spellCheck={false} autoCapitalize="none" /></label>
-                  <label className="wb-fld"><span>Key Hint (masked, optional)</span><input value={f.key_hint} maxLength={16} onChange={(e) => set('key_hint', e.target.value)} placeholder="••••7Q2f" spellCheck={false} autoComplete="off" /></label>
-                </div>
-                <p className="wb-note info wb-callout"><ShieldCheck size={16} aria-hidden="true" /><span><strong>Raw API keys are never sent to or stored in PostgreSQL; reference a secret in OpenBao or an environment variable.</strong> A key hint shows at most 6 letters or digits. Text that looks like a key is refused here and by loop-engine.</span></p>
-              </>
+              <VaultKeyField vault={vault} stored={stored} storedRef={ownRef} keyHint={f.key_hint} value={key} onValue={(v) => { setKey(v); setErr(null) }}
+                secretRef={f.secret_ref} onSecretRef={(v) => set('secret_ref', v)} onKeyHint={(v) => set('key_hint', v)}
+                onReplace={() => setReplacing(true)} onRemove={removeKey} busy={removing || busy}
+                refPlaceholder="openbao:c1/providers/<id> or env:VARIABLE" rule="Raw API keys are never sent to or stored in PostgreSQL; reference a secret in OpenBao or an environment variable." />
             )}
             {err && <p className="wb-note error" role="alert">{err}</p>}
             <footer className="wb-sf">
               <button type="button" className="btn sm" onClick={onClose}>Cancel</button>
-              <button type="submit" className="btn primary sm" disabled={busy}>{busy ? 'Saving…' : f.mode === 'create' ? 'Connect provider' : 'Save changes'}</button>
+              {writable && !harness ? (
+                <>
+                  <button type="button" className="btn sm" disabled={busy || removing} onClick={() => save(false)}>{f.mode === 'create' ? 'Save only' : 'Save without test'}</button>
+                  <button type="submit" className="btn primary sm" disabled={busy || removing}>{busy ? 'Saving…' : 'Save & Test'}</button>
+                </>
+              ) : <button type="submit" className="btn primary sm" disabled={busy}>{busy ? 'Saving…' : f.mode === 'create' ? 'Connect provider' : 'Save changes'}</button>}
             </footer>
           </form>
         </div>

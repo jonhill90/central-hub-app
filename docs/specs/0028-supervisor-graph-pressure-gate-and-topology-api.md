@@ -2,11 +2,11 @@
 id: SPEC-0028
 kind: spec
 title: The supervised-lane-loop graph, a fail-closed pressure gate, UNKNOWN and reclaim, a collision check, nullable costs, a stall detector and GET /graphs/<name>
-status: proposed
+status: done
 created: 2026-12-04
-updated: 2026-12-04
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #33, commit 8b32100"
+done-evidence: "PR #33, commit 8b32100"
 supersedes: []
 superseded-by:
 ---

@@ -6,6 +6,7 @@ import { configured } from '@/lib/loop-control'
 import { loadWorkbench } from '@/lib/workbench-control'
 import { loadHarness } from '@/lib/harness-workers'
 import type { HarnessView } from '@/lib/acpx'
+import { loadVault, type VaultView } from '@/lib/secret-vault'
 import type { WorkbenchView } from '@/lib/workbench-catalog'
 import { loadCoordinationWork } from '@/lib/work-board'
 import type { CoordinationWork } from '@/lib/coordination-graph'
@@ -26,11 +27,13 @@ export async function agentsView(): Promise<{ view: WorkbenchView; work: Coordin
 }
 
 /** Spec 0044: what /connect reads: the workbench with its connectors and marketplace, and the acpx workers an admin is
- *  shown, on one cookie read. With loop control off nothing is read or called. */
-export async function connectView(): Promise<{ view: WorkbenchView; harness: HarnessView }> {
+ *  shown, on one cookie read. Spec 0045: and, for an admin, the secret vault's status. With loop control off nothing is
+ *  read or called. */
+export async function connectView(): Promise<{ view: WorkbenchView; harness: HarnessView; vault: VaultView }> {
   const extras = ['connectors', 'marketplace'] as const
-  if (!configured()) return { view: await loadWorkbench(() => undefined, {}, extras), harness: await loadHarness(() => undefined) }
+  if (!configured()) return { view: await loadWorkbench(() => undefined, {}, extras), harness: await loadHarness(() => undefined), vault: await loadVault(() => undefined) }
   const c = (await cookies()).get(SESSION_COOKIE)?.value
   const [view, harness] = await Promise.all([loadWorkbench(() => c, {}, extras), loadHarness(() => c)])
-  return { view, harness }
+  // After the seven reads above, not beside them: loop-engine's server takes a bounded burst of new connections.
+  return { view, harness, vault: await loadVault(() => c) }
 }

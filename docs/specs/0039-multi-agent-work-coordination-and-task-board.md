@@ -2,11 +2,11 @@
 id: SPEC-0039
 kind: spec
 title: A shared task board for agents, loop.work_tasks with an append-only loop.work_events, loop-engine's /workbench/tasks/*, hub-mcp's work_* tools and the web app's live /work board
-status: proposed
+status: done
 created: 2026-12-05
-updated: 2026-12-05
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #45, commit be7a2c5"
+done-evidence: "PR #45, commit be7a2c5"
 supersedes: []
 superseded-by:
 ---

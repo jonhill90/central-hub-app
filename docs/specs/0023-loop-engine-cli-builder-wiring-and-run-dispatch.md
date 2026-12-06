@@ -2,12 +2,12 @@
 id: SPEC-0023
 kind: spec
 title: loop-engine slice 3c, the CLI builder bound by `loop-engine run`, resumed across processes, and `POST /runs` on `loop-engine serve`
-status: proposed
+status: done
 date: 2026-12-03
 created: 2026-12-03
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #25, commit 8853173"
+done-evidence: "PR #25, commit 8853173"
 supersedes: []
 superseded-by:
 ---

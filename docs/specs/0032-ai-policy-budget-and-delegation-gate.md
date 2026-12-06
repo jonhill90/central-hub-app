@@ -2,11 +2,11 @@
 id: SPEC-0032
 kind: spec
 title: An AI policy gate in loop-engine, with deny-all policies, delegation that only narrows, a usage ledger without Redis, counted write gaps and disclosed truncation
-status: proposed
+status: done
 created: 2026-12-04
-updated: 2026-12-04
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #38, commit bbf5268"
+done-evidence: "PR #38, commit bbf5268"
 supersedes: []
 superseded-by:
 ---

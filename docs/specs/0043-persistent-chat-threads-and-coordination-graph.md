@@ -2,11 +2,11 @@
 id: SPEC-0043
 kind: spec
 title: Persisted /chat threads with append-only turns and one-click Create Task and Assert Fact, an agent coordination and capability graph on /agents, and hub-mcp's 29 tools on /connect
-status: proposed
+status: done
 created: 2026-12-05
-updated: 2026-12-05
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #49, commit 7cffc1b"
+done-evidence: "PR #49, commit 7cffc1b"
 supersedes: []
 superseded-by:
 ---

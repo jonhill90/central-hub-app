@@ -2,11 +2,11 @@
 id: SPEC-0031
 kind: spec
 title: Live reclaim of an UNKNOWN run, a GET /pressure snapshot, and the audited collision override through hub-mcp and the web app
-status: proposed
+status: done
 created: 2026-12-04
-updated: 2026-12-04
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #37, commit 2041397"
+done-evidence: "PR #37, commit 2041397"
 supersedes: []
 superseded-by:
 ---

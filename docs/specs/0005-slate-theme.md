@@ -2,9 +2,11 @@
 id: SPEC-0005
 kind: spec
 title: The slate theme
-status: proposed
+status: done
 created: 2026-11-20
-updated: 2026-12-01
+updated: 2026-12-06
+accepted-evidence: "PR #10, commit b1a0925"
+done-evidence: "PR #11, commit 06008af"
 ---
 # Spec 0005: the slate theme (frozen once merged)
 

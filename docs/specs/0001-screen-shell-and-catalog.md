@@ -2,9 +2,11 @@
 id: SPEC-0001
 kind: spec
 title: The screen shell and a Hub home built from the catalog
-status: proposed
+status: done
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-06
+accepted-evidence: "PR #1, commit a421d0b"
+done-evidence: "PR #2, commit b55a8fd"
 ---
 # Spec 0001: the screen shell and a Hub home built from the catalog (frozen once merged)
 

@@ -230,6 +230,88 @@ def test_a_saga_the_board_moved_under_is_asked_again_and_a_rejection_changes_not
     assert _board_state(stores) == before
 
 
+def _saga_marks(stores):
+    with stores["work"]() as board:
+        return [(t["id"], e["body"]) for t in board.list_tasks()["tasks"] for e in board.task_detail(t["id"])["events"]
+                if e["kind"] == "comment" and e["body"].startswith(SAGA_MARK)]
+
+
+def _versions(stores):
+    with stores["work"]() as board:
+        return {t["id"]: t["version"] for t in board.list_tasks()["tasks"]}
+
+
+def test_a_saga_whose_failed_run_changed_status_after_approval_compensates_nothing(stores):
+    _failed_run(stores)
+    _saga_board(stores)
+    before, versions = _board_state(stores), _versions(stores)
+    d = dispatcher(stores)
+    run_to_stop(d, start={"graph": "saga-compensate.json", "run_id": "saga-4", "dry_run": False,
+                          "inputs": {"failed_run_id": "victim", "parent_task_id": "epic"}})
+    assert outputs(d, "saga-4")["plan_compensation"]["failed_run_status"] == "FAILED"
+    with stores["runs"]() as store:  # still compensable, but not the run the person approved
+        store.set_run_status("victim", "UNKNOWN")
+    run = run_to_stop(d, resume="saga-4", answer="YES")
+    assert (run.status, run.final_node) == ("PAUSED_ASK", "owner_approval")  # drafted again, asked again
+    assert outputs(d, "saga-4")["plan_compensation"]["failed_run_status"] == "UNKNOWN"
+    with stores["runs"]() as store:  # the failed run resumes before the second YES
+        store.set_run_status("victim", "RUNNING")
+    run = run_to_stop(d, resume="saga-4", answer="YES")
+    assert (run.status, run.final_node) == ("ABORTED", "saga_changed")
+    with d.store_factory() as store:
+        applied = [s.output for s in store.steps("saga-4") if s.node_id == "apply_compensation"]
+    assert [(a["failed_run_status"], a["approved_run_status"], a["applied"]) for a in applied] == [
+        ("UNKNOWN", "FAILED", False), ("RUNNING", "UNKNOWN", False)]
+    assert all(a["reason"].endswith("nothing was compensated") for a in applied)
+    assert _board_state(stores) == before and _versions(stores) == versions and _saga_marks(stores) == []
+    with stores["facts"]() as facts:
+        assert facts.list_facts(subject="loop-run:victim")["facts"] == []
+
+
+def test_a_board_edit_racing_the_compensation_rolls_back_the_whole_batch(stores):
+    _failed_run(stores)
+    _saga_board(stores)
+    raced = []
+
+    class Racing:
+        """The board, but another writer edits `api` just as the compensation opens its transaction: after the plan
+        was checked, before the first write. api comes after epic and ui in the plan, so they are written first."""
+
+        def __init__(self):
+            self.board = stores["work"]()
+
+        def __getattr__(self, name):
+            return getattr(self.board, name)
+
+        def atomic(self):
+            if not raced:
+                raced.append("api")
+                with stores["work"]() as other:
+                    task = other.get_task("api")
+                    other.update_task("api", {"expected_version": task["version"], "title": "Edited meanwhile",
+                                              "actor": "builder"})
+            return self.board.atomic()
+
+    d = Dispatcher(stores["runs"], GRAPHS_DIR, 4, live=live_stub, quiet=True, work_factory=Racing,
+                   runtime_facts=stores["facts"], workbench_factory=stores["wb"])
+    run_to_stop(d, start={"graph": "saga-compensate.json", "run_id": "saga-5", "dry_run": False,
+                          "inputs": {"failed_run_id": "victim", "parent_task_id": "epic"}})
+    before, versions = _board_state(stores), _versions(stores)
+    run = run_to_stop(d, resume="saga-5", answer="YES")
+    assert raced == ["api"]
+    assert (run.status, run.final_node) == ("PAUSED_ASK", "owner_approval")  # drafted again, asked again
+    with d.store_factory() as store:
+        applied = [s.output for s in store.steps("saga-5") if s.node_id == "apply_compensation"]
+    assert applied[0]["applied"] is False and applied[0]["reason"].startswith("api changed since the plan was approved")
+    assert _board_state(stores) == before and _saga_marks(stores) == []  # epic and ui were undone with api
+    assert {k: v for k, v in _versions(stores).items() if k != "api"} == {k: v for k, v in versions.items() if k != "api"}
+    with stores["facts"]() as facts:
+        assert facts.list_facts(subject="loop-run:victim")["facts"] == []
+    run = run_to_stop(d, resume="saga-5", answer="YES")  # the plan drafted again applies whole
+    assert (run.status, run.final_node) == ("DELIVERED", "compensated")
+    assert outputs(d, "saga-5")["apply_compensation"]["compensated"] == ["epic", "ui", "api"]
+
+
 def test_a_saga_needs_a_failed_run_or_a_parent_and_a_delivered_run_has_nothing_to_compensate(stores):
     _failed_run(stores)
     d = dispatcher(stores)

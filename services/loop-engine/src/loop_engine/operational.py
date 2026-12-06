@@ -407,14 +407,21 @@ class OpsExecutor:
         run, parent, tasks, compensated = self._saga_scope(request)
         plan = compensation_plan(parent, tasks, compensated)
         counts = {a: sum(1 for s in plan if s["action"] == a) for a in SAGA_ALL_ACTIONS}
-        return "PASS", {"failed_run_id": run.run_id if run else None, "parent_task_id": parent["id"] if parent else None,
-                        "plan": plan[:LISTED], "counts": counts, "plan_sha256": sha256_hex(plan), "applied": False}
+        return "PASS", {"failed_run_id": run.run_id if run else None, "failed_run_status": run.status if run else None,
+                        "parent_task_id": parent["id"] if parent else None, "plan": plan[:LISTED], "counts": counts,
+                        "plan_sha256": _saga_sha256(run, plan), "applied": False}
 
     def _saga_compensate(self, request: NodeRequest) -> tuple[str, dict]:
-        drafted = self._last_output(request.run_id, "saga_plan").get("plan_sha256")
+        approved = self._last_output(request.run_id, "saga_plan")
+        drafted = approved.get("plan_sha256")
         run, parent, tasks, compensated = self._saga_scope(request)
+        status = run.status if run else None
+        if run is not None and (status not in RECOVERABLE_STATUSES or status != approved.get("failed_run_status")):
+            return "FAIL", {"failed_run_status": status, "approved_run_status": approved.get("failed_run_status"),
+                            "applied": False, "reason": f"the failed run is {status} now, not the "
+                            f"{approved.get('failed_run_status')} run the plan was approved for: nothing was compensated"}
         plan = compensation_plan(parent, tasks, compensated)
-        digest = sha256_hex(plan)
+        digest = _saga_sha256(run, plan)
         if digest != drafted:
             return "FAIL", {"plan_sha256": digest, "approved_sha256": drafted,
                             "reason": "the board changed since the compensation plan was drafted and approved"}
@@ -425,23 +432,33 @@ class OpsExecutor:
                             "irreversible": [s["task_id"] for s in plan if s["action"] == "irreversible"][:LISTED]}
         note = f"{SAGA_MARK} run {request.run_id}" + (f" (failed run {run.run_id})" if run else "")
         done = []
-        with contextlib.closing(self.context.work_factory()) as board:  # type: ignore[misc]
-            for step in plan:
-                if step["action"] not in (*SAGA_ACTIONS, "irreversible"):
-                    continue
-                if step["action"] == "irreversible":
-                    board.comment(step["task_id"], {"actor": ACTOR, "body": f"{note}: done work is kept, not undone; "
-                                                                            "a person decides what to do with it."})
-                    continue
-                task = board.get_task(step["task_id"])
-                if task["claimed_by"] is not None:
-                    task = board.release(task["id"], {"actor": ACTOR, "force": True,
-                                                      "force_reason": f"{note}: compensating"})["task"]
-                if task["status"] != step["to"]:
-                    board.update_task(task["id"], {"expected_version": task["version"], "status": step["to"],
-                                                   "actor": ACTOR})
-                board.comment(task["id"], {"actor": ACTOR, "body": f"{note}: {step['from']} -> {step['to']}."})
-                done.append(task["id"])
+        try:
+            # One transaction: every step names the version the approved plan read, so a task changed meanwhile undoes
+            # the whole batch, never a part of it.
+            with contextlib.closing(self.context.work_factory()) as board, board.atomic():  # type: ignore[misc]
+                for step in plan:
+                    if step["action"] not in (*SAGA_ACTIONS, "irreversible"):
+                        continue
+                    task = board.get_task(step["task_id"])
+                    if task is None or (task["version"], task["status"]) != (step["version"], step["from"]):
+                        raise WorkbenchConflict(f"{step['task_id']} changed since the plan was approved")
+                    if step["action"] == "irreversible":
+                        board.comment(task["id"], {"actor": ACTOR, "body": f"{note}: done work is kept, not undone; "
+                                                                           "a person decides what to do with it."})
+                        continue
+                    if task["claimed_by"] is not None:
+                        task = board.release(task["id"], {"actor": ACTOR, "expected_version": task["version"],
+                                                          "force": True, "force_reason": f"{note}: compensating"})["task"]
+                    if task["status"] != step["to"]:
+                        board.update_task(task["id"], {"expected_version": task["version"], "status": step["to"],
+                                                       "actor": ACTOR})
+                    board.comment(task["id"], {"actor": ACTOR, "body": f"{note}: {step['from']} -> {step['to']}."})
+                    done.append(task["id"])
+                if run is not None and self._run_status(run.run_id) != status:  # the last moment before the commit
+                    raise WorkbenchConflict("the failed run changed status while the compensation was applied")
+        except (WorkbenchConflict, WorkbenchNotFound) as exc:
+            return "FAIL", {"plan_sha256": digest, "applied": False, "reason": f"{exc}: the whole compensation was "
+                            "undone and nothing was compensated"}
         superseded = self._saga_fact(request, run, digest)
         return "PASS", {"plan_sha256": digest, "applied": True, "compensated": done[:LISTED],
                         "irreversible": [s["task_id"] for s in plan if s["action"] == "irreversible"][:LISTED],
@@ -507,6 +524,11 @@ class OpsExecutor:
                            and any(e["kind"] == "comment" and (e["body"] or "").startswith(SAGA_MARK)
                                    for e in (board.task_detail(i) or {}).get("events", []))}
         return run, parent, sorted(tasks.values(), key=lambda t: t["id"]), compensated
+
+    def _run_status(self, run_id: str) -> str | None:
+        with contextlib.closing(self.context.store_factory()) as store:  # type: ignore[misc]
+            run = store.get_run(run_id)
+        return run.status if run else None
 
     def _saga_fact(self, request: NodeRequest, run: Any, digest: str) -> str | None:
         """A failed run's `status compensated` runtime fact, superseding its active status fact: None without one."""
@@ -831,10 +853,12 @@ def compensation_plan(parent: dict | None, tasks: list[dict], compensated: set[s
     review last), then the sub-tasks' topological waves backwards, so a task is undone before what it waited on.
     Each step's action: `reopen` (in progress or in review: back to ready, its hold let go), `irreversible` (done: kept,
     flagged for a person), `already_compensated` (ready again with a saga's comment), `not_started` (backlog or ready),
-    `skip` (blocked or cancelled). Pure: the same board gives the same plan."""
+    `skip` (blocked or cancelled). Each step names the task's `version`, which applying it expects. Pure: the same board
+    gives the same plan."""
     plan = []
     if parent is not None and parent["status"] == "review":
-        plan.append({"task_id": parent["id"], "from": "review", "action": "reopen_parent", "to": "in_progress"})
+        plan.append({"task_id": parent["id"], "from": "review", "action": "reopen_parent", "to": "in_progress",
+                     "version": parent.get("version")})
     waves, cycle = topological_waves(tasks)
     ordered = [t for w in waves for t in w] + [t for t in tasks if t["id"] in cycle]
     for task in reversed(ordered):
@@ -847,8 +871,14 @@ def compensation_plan(parent: dict | None, tasks: list[dict], compensated: set[s
             action, to = ("already_compensated" if task["id"] in compensated else "not_started"), status
         else:
             action, to = "skip", status
-        plan.append({"task_id": task["id"], "from": status, "action": action, "to": to})
+        plan.append({"task_id": task["id"], "from": status, "action": action, "to": to, "version": task.get("version")})
     return plan
+
+
+def _saga_sha256(run: Any, plan: list[dict]) -> str:
+    """The approved plan's sha256, over the failed run's status as well as the board's steps and versions."""
+    return sha256_hex({"failed_run_id": run.run_id if run else None, "failed_run_status": run.status if run else None,
+                       "plan": plan})
 
 
 def ontology_gaps(facts: list[dict], min_count: int) -> dict:

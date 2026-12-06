@@ -326,6 +326,11 @@ class WorkStore:
     def _now(self) -> datetime.datetime:
         return as_utc(self._clock())
 
+    def atomic(self) -> Any:
+        """One transaction around several changes: each change made inside joins it, and an error raised inside undoes
+        them all, events too. A change naming an `expected_version` still raises WorkbenchConflict when it is stale."""
+        return self._tx()
+
     # --- reads -------------------------------------------------------------------------------------------------------
 
     def list_tasks(self, *, status: str | None = None, assignee: str | None = None, priority: str | None = None,

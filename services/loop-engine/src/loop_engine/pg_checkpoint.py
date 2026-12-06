@@ -723,6 +723,7 @@ _WORKBENCH_TABLE = re.compile(r"\bworkbench_(agents|providers|models|changes|con
 _CHAT_TABLE = re.compile(r"\bchat_(threads|messages)\b")
 _HARNESS_TABLE = re.compile(r"\bharness_(workers|jobs)\b")
 _ONTOLOGY_TABLE = re.compile(r"\bontology_(meta|kinds|predicates)\b")
+_BOX_TABLE = re.compile(r"\bbox_(executions|events)\b")
 
 
 class PgWorkbenchStore(WorkbenchStore):
@@ -801,6 +802,7 @@ class PgWorkbenchStore(WorkbenchStore):
     def _sql(sql: str) -> str:
         sql = _HARNESS_TABLE.sub(r"loop.harness_\1", _WORKBENCH_TABLE.sub(r"loop.workbench_\1", sql))
         sql = _ONTOLOGY_TABLE.sub(r"loop.ontology_\1", sql)  # spec 0045
+        sql = _BOX_TABLE.sub(r"loop.box_\1", sql)  # spec 0046
         return _CHAT_TABLE.sub(r"loop.chat_\1", sql).replace("?", "%s")
 
     def _claim_lock(self) -> str:

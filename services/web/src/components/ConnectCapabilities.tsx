@@ -6,10 +6,11 @@
 // needs an admin with loop control on; anyone else reads the same tabs. A key is never shown. Spec 0045: with
 // loop-engine's secret vault writable, every connector form (Proxmox VE, Grafana, OPNsense, Keycloak, Obsidian, Azure
 // OpenTofu and a custom one) takes the key in a password field and Save & Test stores it in the vault, saves the
-// connector with its vault:connectors/<id> reference and probes it (VaultKeyField.tsx).
+// connector with its vault:connectors/<id> reference and probes it (VaultKeyField.tsx). Spec 0046: a GitHub or Obsidian
+// card has Run Action, which opens ConnectorRunAction.tsx's drawer.
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { Boxes, KeyRound, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus, X } from 'lucide-react'
+import { Boxes, KeyRound, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus, X, Zap } from 'lucide-react'
 import {
   ACCESS_MODE_CHOICES, ACCESS_MODE_LABELS, CONNECTOR_KIND_CHOICES, CONNECTOR_KIND_LABELS, CONNECTOR_STATUS_LABELS, CONNECTOR_TEMPLATES,
   HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, SECRET_STATUS_LABELS, SKILLS_CATALOG, TOOLS, bundledMarketplace, filterMarket, installBody, looksLikeKey, monogram, num,
@@ -17,6 +18,7 @@ import {
 } from '@/lib/workbench-catalog'
 import { agentPath, connectorPath, pluginPath, send, sentence } from './workbench-api'
 import { VaultKeyField, vaultWritable } from './VaultKeyField'
+import { ConnectorRunDrawer, canRun } from './ConnectorRunAction'
 import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultStored, type VaultView } from '@/lib/vault'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
@@ -48,6 +50,7 @@ export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefin
   const [fb, setFb] = useState<Feedback>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
+  const [running, setRunning] = useState<WbConnector | null>(null)
   const hub = TOOLS.filter((t) => t.group === 'hub-mcp')
   const hubGroups = [
     { id: 'ro', label: `Read-only (${HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT})`, tools: hub.filter((t) => !t.writes) },
@@ -116,6 +119,7 @@ export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefin
               <div className="wb-pv-foot">
                 <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? 'Ask its keyless health path once' : READ_ONLY} onClick={() => test(c.id)}><RefreshCw size={14} aria-hidden="true" />{busy === `test:${c.id}` ? 'Testing…' : 'Test'}</button>
                 <button type="button" className="btn sm" disabled={!canWrite} title={canWrite ? undefined : READ_ONLY} onClick={() => setForm(fromConnector(c))}>Configure</button>
+                {canRun(c) && <button type="button" className="btn sm" disabled={!canWrite || !c.enabled} title={!canWrite ? READ_ONLY : c.enabled ? 'Run one of its read actions with its key' : 'Switched off'} onClick={() => setRunning(c)}><Zap size={14} aria-hidden="true" />Run Action</button>}
                 {!c.enabled && <span className="wb-tag">off</span>}
                 {confirm === c.id ? (
                   <>
@@ -145,6 +149,7 @@ export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefin
         ))}
       </div>
 
+      {running && <ConnectorRunDrawer connector={running} onClose={() => setRunning(null)} />}
       {form && <ConnectorDrawer form={form} taken={connectors.map((c) => c.id)} vault={vault} onVault={onVault} onClose={() => setForm(null)}
         onChanged={(c) => setConnectors((cs) => cs.map((x) => (x.id === c.id ? c : x)))}
         onSaved={(c, note) => {

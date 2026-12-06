@@ -29,6 +29,11 @@
 // Spec 0044: an `acpx_harness` provider is a subscription harness run by an off-cluster acpx worker: its base_url is
 // exactly acpx://<harness> (ACPX_HARNESSES), it has no key, so a secret_ref or key_hint is refused, its answer names the
 // harness and its secret_status is `subscription_harness`, and its probe counts the workers online for that harness.
+//
+// Spec 0046: an agent names the saved connectors bound to it (`connector_ids`, at most 32 distinct connector ids, which
+// loop-engine checks are saved), and POST .../connectors/<id>/execute runs one GitHub or Obsidian action with the
+// connector's key (checkExecute, executeOut: the answer's data is passed on as loop-engine bounded and redacted it,
+// and refused whole when anything in it still looks like a key).
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
 import type { WbAgent, WbConnector, WbMarketplace, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
@@ -63,6 +68,41 @@ export const WB_REASONS = {
   provider_error: 'the model provider did not answer as it should',
 } as const
 export type WbReason = keyof typeof WB_REASONS
+
+/** Spec 0046: loop-engine's refusal codes for a box or a connector's action, each with the app's own sentence; a code
+ *  not here is dropped and the reason's sentence stands. */
+export const ACTION_CODES: Readonly<Record<string, string>> = {
+  boxes_disabled: 'live boxes are off in loop-engine (serve --allow-live-boxes); a dry run builds the manifests and applies nothing',
+  no_box_configured: 'the agent\'s box runtime is none: it runs in the engine, with no box',
+  target_not_attached: 'the agent\'s box target is not the cluster this loop-engine launches boxes on',
+  too_many_boxes: 'as many live boxes as loop-engine allows are active; stop one first',
+  box_not_running: 'the box is not running: a command runs only in a running live box',
+  box_ended: 'the box has already ended',
+  command_refused: 'the command is not one a box runs: an allowlisted program, no shell, paths under /workspace or /tmp',
+  invalid_body: 'the request is not one loop-engine takes',
+  invalid_box_id: 'that is not a box id',
+  invalid_query: 'the query is not one loop-engine takes',
+  k8s_unreachable: 'the Kubernetes API cannot be reached',
+  k8s_refused: 'the Kubernetes API refused the action',
+  k8s_redirect: 'the Kubernetes API answered with a redirect, which is never followed',
+  exec_timeout: 'the command ran past its time limit',
+  invalid_params: 'a parameter is not one the action takes',
+  unknown_action: 'the connector has no such action',
+  action_not_supported: 'this kind of connector has no actions yet: GitHub and Obsidian do',
+  connector_disabled: 'the connector is switched off',
+  read_only_connector: 'the action writes, and the connector is read-only',
+  approval_required: 'the action writes: an approval-gated connector waits for a person, and there is no approval queue yet',
+  ssrf_blocked: 'the connector\'s host resolves to an address that is not public',
+  secret_ref_missing: 'the connector needs a key: save one on /connect',
+  secret_not_mounted: 'the connector\'s key is not available to loop-engine',
+  secret_ref_disallowed: 'the connector\'s key reference is not one loop-engine reads',
+  secret_invalid: 'the connector\'s key is not usable',
+  connector_ca_unreadable: 'loop-engine cannot read the connector CA it was given',
+  redaction_failed: 'the answer could not be cleaned of the key, so it was not passed on',
+}
+/** The `code` and its sentence, when loop-engine named one the app knows. */
+export const knownCode = (b: Record<string, unknown>): Record<string, string> =>
+  typeof b.code === 'string' && Object.hasOwn(ACTION_CODES, b.code) ? { code: b.code, error: ACTION_CODES[b.code] } : {}
 
 type Json = Record<string, unknown>
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -229,7 +269,16 @@ export function changeActor(session: { name?: string; sub?: string } | null): st
   return `web:${cut || 'owner'}`
 }
 
-const AGENT_FIELDS = ['agent_id', 'display_name', 'handle', 'role', 'status', 'owner', 'soul_md', 'rules', 'skills', 'tools', 'primary_model', 'fallback_model', 'rpm_limit', 'daily_tokens_limit', 'daily_cost_usd_limit', 'max_delegation_depth', 'box_runtime', 'box_target', 'box_gui_vnc'] as const
+const AGENT_FIELDS = ['agent_id', 'display_name', 'handle', 'role', 'status', 'owner', 'soul_md', 'rules', 'skills', 'tools', 'primary_model', 'fallback_model', 'rpm_limit', 'daily_tokens_limit', 'daily_cost_usd_limit', 'max_delegation_depth', 'box_runtime', 'box_target', 'box_gui_vnc', 'connector_ids'] as const
+export const MAX_BOUND_CONNECTORS = 32
+
+/** Spec 0046: the connectors bound to an agent, at most 32 connector ids, each once. */
+export function checkConnectorIds(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > MAX_BOUND_CONNECTORS) bad(`connector_ids is a list of at most ${MAX_BOUND_CONNECTORS} connector ids`)
+  const ids = (v as unknown[]).map((x) => slug(x, 'each of connector_ids'))
+  if (new Set(ids).size !== ids.length) bad('connector_ids names each connector once')
+  return ids
+}
 const AGENT_CHECKS: Record<(typeof AGENT_FIELDS)[number], (v: unknown) => unknown> = {
   agent_id: (v) => slug(v, 'agent_id'),
   display_name: (v) => text(v, 'display_name', 1, 128),
@@ -250,6 +299,7 @@ const AGENT_CHECKS: Record<(typeof AGENT_FIELDS)[number], (v: unknown) => unknow
   box_runtime: (v) => choice(v, 'box_runtime', BOX_RUNTIMES),
   box_target: (v) => choice(v, 'box_target', BOX_TARGETS),
   box_gui_vnc: (v) => flag(v, 'box_gui_vnc'),
+  connector_ids: checkConnectorIds,
 }
 // --- spec 0042: connectors and plugins, loop-engine's rules restated ------------------------------------------------------
 
@@ -453,7 +503,9 @@ export function agentOut(r: unknown): Json | null {
     && (r.max_delegation_depth as number) <= 5 && (BOX_RUNTIMES as readonly unknown[]).includes(r.box_runtime)
     && (BOX_TARGETS as readonly unknown[]).includes(r.box_target) && typeof r.box_gui_vnc === 'boolean' && int(r.version, 1)
     && time(r.created_at) && time(r.updated_at)
-  return ok ? pick(r, [...AGENT_FIELDS, 'version', 'created_at', 'updated_at']) : null
+    // Spec 0046; absent from a loop-engine before it.
+    && (r.connector_ids === undefined || (Array.isArray(r.connector_ids) && r.connector_ids.length <= MAX_BOUND_CONNECTORS && r.connector_ids.every((x) => SLUG.test(String(x)))))
+  return ok ? pick(r, [...AGENT_FIELDS.filter((k) => k !== 'connector_ids' || r.connector_ids !== undefined), 'version', 'created_at', 'updated_at']) : null
 }
 
 export function providerOut(r: unknown): Json | null {
@@ -514,6 +566,58 @@ function connectorProbeOut(r: unknown): Json | null {
     && (r.http_status === null || (int(r.http_status, 100) && (r.http_status as number) <= 599))
     && (r.reason === null || (typeof r.reason === 'string' && /^[a-z_]{1,40}$/.test(r.reason))) && time(r.checked_at)
   return ok ? pick(r, ['id', 'status', 'latency_ms', 'http_status', 'reason', 'checked_at']) : null
+}
+
+// --- spec 0046: a connector's actions -----------------------------------------------------------------------------------
+
+/** What loop-engine's connector_exec.py runs, by kind: each action's parameters, and whether it writes (never run). */
+export const CONNECTOR_ACTIONS: Readonly<Record<string, Readonly<Record<string, { params: readonly string[]; writes: boolean }>>>> = {
+  git_forge: {
+    repo_info: { params: ['owner', 'repo'], writes: false }, list_prs: { params: ['owner', 'repo', 'state', 'limit'], writes: false },
+    list_issues: { params: ['owner', 'repo', 'state', 'limit'], writes: false }, read_file: { params: ['owner', 'repo', 'path', 'ref'], writes: false },
+    comment_issue: { params: ['owner', 'repo', 'number', 'body'], writes: true },
+  },
+  obsidian: {
+    list_folder: { params: ['path'], writes: false }, read_note: { params: ['path'], writes: false },
+    search_notes: { params: ['query', 'limit'], writes: false }, append_note: { params: ['path', 'text'], writes: true },
+  },
+}
+export const EXECUTE_OUTCOMES = ['ok', 'auth_required', 'not_found', 'rate_limited', 'upstream_error', 'unreachable', 'unsupported'] as const
+const EXECUTE_DATA_MAX = 128 * 1024
+/** The shapes loop-engine's redaction removes (its validator's SECRET_PATTERNS): one left over means it failed. */
+export const LEFT_KEY = /\bsk-[A-Za-z0-9_-]{16,}|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bglpat-[A-Za-z0-9_-]{20,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|BEGIN (?:[A-Z0-9]+ )*PRIVATE\s+KEY|\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}|\bbearer\s+[A-Za-z0-9._~+/-]{16,}/i
+
+/** One param: a string of at most 512 characters with no control character, or a whole number (limit, number). */
+function execParam(k: string, v: unknown): unknown {
+  if (typeof v === 'number') return whole(v, k, 0, MAX_INT)
+  const s = text(v, k, k === 'path' ? 0 : 1, k === 'body' || k === 'text' ? 4000 : 512)
+  if (k === 'path' && (s.startsWith('/') || s.includes('\\') || s.split('/').some((x, i, all) => x === '..' || x === '.' || (x === '' && i < all.length - 1)))) bad('path is relative, with no empty, \'.\' or \'..\' segment')
+  return s
+}
+
+/** POST .../execute's body: {action, params?}, the action one its kind has (loop-engine checks it against the kind). */
+export function checkExecute(body: Json): Json {
+  known(body, ['action', 'params'])
+  const action = matched(body.action, 'action', /^[a-z][a-z_]{1,31}$/, 'an action name: lower-case letters and \'_\'')
+  if (!Object.values(CONNECTOR_ACTIONS).some((a) => action in a)) bad(`action is one of ${[...new Set(Object.values(CONNECTOR_ACTIONS).flatMap((a) => Object.keys(a)))].join(', ')}`)
+  const params = body.params === undefined ? {} : body.params
+  if (!isObj(params)) return bad('params is a JSON object')
+  const allowed = new Set(Object.values(CONNECTOR_ACTIONS).flatMap((a) => (a[action]?.params ?? []) as string[]))
+  known(params, [...allowed])
+  return { action, params: Object.fromEntries(Object.entries(params).map(([k, v]) => [k, execParam(k, v)])) }
+}
+
+export function executeOut(r: unknown): Json | null {
+  if (!isObj(r)) return null
+  const ok = SLUG.test(String(r.connector_id)) && (CONNECTOR_KINDS as readonly unknown[]).includes(r.kind) && typeof r.action === 'string' && /^[a-z][a-z_]{1,31}$/.test(r.action)
+    && (EXECUTE_OUTCOMES as readonly unknown[]).includes(r.status) && (r.http_status === null || (int(r.http_status, 100) && (r.http_status as number) <= 599))
+    && intOrNull(r.latency_ms) && (r.reason === null || (typeof r.reason === 'string' && /^[a-z0-9_]{1,40}$/.test(r.reason)))
+    && typeof r.truncated === 'boolean' && (r.data === null || typeof r.data === 'object')
+  if (!ok) return null
+  const data = JSON.stringify(r.data)
+  // The data is the upstream's, bounded and redacted by loop-engine; anything still shaped like a key refuses it whole.
+  if (data.length > EXECUTE_DATA_MAX || LEFT_KEY.test(data)) return null
+  return pick(r, ['connector_id', 'kind', 'action', 'status', 'http_status', 'latency_ms', 'reason', 'data', 'truncated'])
 }
 
 const pluginShape = (r: Json) => typeof r.id === 'string' && r.id.length <= 80 && PLUGIN_ID.test(r.id) && (PLUGIN_KINDS as readonly unknown[]).includes(r.kind)
@@ -612,7 +716,7 @@ export type Op =
   | 'providers.list' | 'providers.create' | 'providers.update' | 'providers.delete' | 'providers.test'
   | 'models.list' | 'models.create' | 'models.patch' | 'models.delete' | 'usage'
   | 'connectors.list' | 'connectors.create' | 'connectors.update' | 'connectors.delete' | 'connectors.test'
-  | 'plugins.list' | 'plugins.create' | 'plugins.update' | 'plugins.delete' | 'marketplace' | 'agents.boxspec'
+  | 'plugins.list' | 'plugins.create' | 'plugins.update' | 'plugins.delete' | 'marketplace' | 'agents.boxspec' | 'connectors.execute'
 
 interface OpSpec {
   method: Method
@@ -664,6 +768,8 @@ export const OPS: Record<Op, OpSpec> = {
   'plugins.delete': { method: 'DELETE', id: pluginId, path: at('/workbench/plugins'), result: deletedOut('id', PLUGIN_ID) },
   'marketplace': { method: 'GET', path: () => '/workbench/marketplace', result: marketplaceOut },
   'agents.boxspec': { method: 'GET', id: agentId, path: (id) => `${at('/workbench/agents')(id)}/box-spec`, result: boxSpecOut },
+  // Spec 0046: a POST, so admins only and from this site.
+  'connectors.execute': { method: 'POST', id: (v) => slug(v, 'id'), path: (id) => `${at('/workbench/connectors')(id)}/execute`, body: (b) => checkExecute(b), result: executeOut },
 }
 
 async function readBody(req: Request): Promise<Json> {
@@ -707,7 +813,7 @@ export async function workbench(req: Request, op: Op, id: string | null, deps: D
 function answer(a: Answer, spec: OpSpec): Answer {
   if (a.body.ok !== true) {
     const reason = (typeof a.body.reason === 'string' && a.body.reason in WB_REASONS ? a.body.reason : 'loop_api_error') as WbReason
-    return { status: a.status, body: { error: WB_REASONS[reason], reason, ...(typeof a.body.status === 'number' ? { status: a.body.status } : {}) } }
+    return { status: a.status, body: { error: WB_REASONS[reason], reason, ...(typeof a.body.status === 'number' ? { status: a.body.status } : {}), ...knownCode(a.body) } }
   }
   const result = spec.result(a.body.result)
   if (!result) refuse(502, 'loop_api_bad_response')

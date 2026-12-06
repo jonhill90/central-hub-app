@@ -4,7 +4,8 @@
 // runs on, and the handoffs and collaborations between them that /work records, as one pure-SVG layered graph
 // (coordination-graph.ts lays it out). A filter keeps it uncluttered; a click, Enter or Space on a node lights its
 // neighbourhood and opens the Node Inspector beside it; Escape clears. Everything shown was read on the server for
-// this request: nothing is sampled or made up, and what could not be read is said.
+// this request: nothing is sampled or made up, and what could not be read is said. Spec 0046: an agent's bound
+// connectors are real Agent -> Connector edges, and the Node Inspector lists them.
 import Link from 'next/link'
 import { useMemo, useState, type KeyboardEvent } from 'react'
 import { AlertTriangle, Check, ExternalLink, Pencil, X } from 'lucide-react'
@@ -16,7 +17,7 @@ import { STATUS_LABELS as TASK_STATUS_LABELS } from '@/lib/work-board-catalog'
 import { ACCESS_MODE_LABELS, CONNECTOR_KIND_LABELS, isPinnedSkill, monogram, type WbAgent, type WorkbenchView } from '@/lib/workbench-catalog'
 
 const KIND_LABELS: Record<CgNode['kind'], string> = { agent: 'Agent', skill: 'Skill', tool: 'Tool', connector: 'Connector', model: 'Model', box: 'Box', provider: 'Provider' }
-const EDGE_ORDER: CgEdgeKind[] = ['handoff', 'depends', 'claim', 'delegates', 'primary', 'fallback', 'box', 'served_by', 'uses']
+const EDGE_ORDER: CgEdgeKind[] = ['handoff', 'depends', 'claim', 'delegates', 'bound', 'primary', 'fallback', 'box', 'served_by', 'uses']
 const lead = (kinds: CgEdgeKind[]) => EDGE_ORDER.find((k) => kinds.includes(k)) ?? 'uses'
 const RUNTIME_NOTES: Record<string, string> = { 'k8s-job': 'one Kubernetes Job per run', container: 'one container per run', none: 'no box: runs in the engine' }
 
@@ -55,7 +56,7 @@ export function CoordinationGraphView({ view, agents, work, initialFilter = 'all
           ))}
         </div>
         <p className="cg-sum">
-          <b>{c.agents}</b> agent{c.agents === 1 ? '' : 's'} · <b>{c.skills}</b> skill{c.skills === 1 ? '' : 's'} · <b>{c.tools}</b> tool{c.tools === 1 ? '' : 's'} · <b>{c.connectors}</b> connector{c.connectors === 1 ? '' : 's'} · <b>{c.models}</b> model{c.models === 1 ? '' : 's'} · <b>{c.providers}</b> provider{c.providers === 1 ? '' : 's'} · <b>{c.boxes}</b> box{c.boxes === 1 ? '' : 'es'} · <b>{c.agentEdges}</b> agent link{c.agentEdges === 1 ? '' : 's'}{work?.tasks ? <> from <b>{c.tasksRead}</b> task{c.tasksRead === 1 ? '' : 's'}</> : null}
+          <b>{c.agents}</b> agent{c.agents === 1 ? '' : 's'} · <b>{c.skills}</b> skill{c.skills === 1 ? '' : 's'} · <b>{c.tools}</b> tool{c.tools === 1 ? '' : 's'} · <b>{c.connectors}</b> connector{c.connectors === 1 ? '' : 's'} (<b>{c.bindings}</b> bound) · <b>{c.models}</b> model{c.models === 1 ? '' : 's'} · <b>{c.providers}</b> provider{c.providers === 1 ? '' : 's'} · <b>{c.boxes}</b> box{c.boxes === 1 ? '' : 'es'} · <b>{c.agentEdges}</b> agent link{c.agentEdges === 1 ? '' : 's'}{work?.tasks ? <> from <b>{c.tasksRead}</b> task{c.tasksRead === 1 ? '' : 's'}</> : null}
         </p>
       </div>
       {notes.length > 0 && <ul className="cg-notes" role="status">{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
@@ -127,6 +128,7 @@ export function CoordinationGraphView({ view, agents, work, initialFilter = 'all
         <li><span className="cg-line h" aria-hidden="true" />handoff (a /work handoff event)</li>
         <li><span className="cg-line d" aria-hidden="true" />dependency between their tasks</li>
         <li><span className="cg-line c" aria-hidden="true" />assigned to one, claimed or created by another</li>
+        <li><span className="cg-line b" aria-hidden="true" />bound connector (the agent&apos;s connector_ids)</li>
         <li><span className="cg-line u" aria-hidden="true" />uses, runs on or is served by</li>
         <li><span className="wb-tag warn">unverified</span>not in the pinned catalog, not saved or switched off</li>
       </ul>
@@ -171,6 +173,7 @@ function Inspector({ node, graph, agents, view, work, onPick, onClear, onEdit }:
       return m ? `${id} · ${p?.display_name ?? m.provider_id}${m.enabled ? '' : ' (switched off)'}` : `${id}${view.models ? ' (not in the workbench)' : ''}`
     }
     const connectors = view.connectors ?? null
+    const bound = agent.connector_ids ?? []
     return (
       <aside className="cg-insp" aria-label="Node inspector">
         {head}
@@ -191,10 +194,16 @@ function Inspector({ node, graph, agents, view, work, onPick, onClear, onEdit }:
         ) : <p className="wb-hint">No skill.</p>}
         <h4>Tools <span className="muted">{agent.tools.length}</span></h4>
         {agent.tools.length ? <ul className="cg-tags">{agent.tools.map((t) => <li key={t} className="wb-tag">{t}</li>)}</ul> : <p className="wb-hint">No tool granted.</p>}
-        <h4>Connectors</h4>
-        <p className="wb-hint">{connectors === null ? `Connectors cannot be read${view.notes.connectors ? `: ${view.notes.connectors}` : ''}.`
-          : connectors.length ? `The workbench binds no connector to one agent; ${connectors.length} saved on /connect: ${connectors.map((x) => x.name).join(', ')}.`
-            : 'No connector saved on /connect.'}</p>
+        <h4>Connectors <span className="muted">{bound.length}</span></h4>
+        {bound.length ? (
+          <ul className="cg-tasks">
+            {bound.map((id) => {
+              const c = connectors?.find((x) => x.id === id)
+              return <li key={id}><button type="button" className="cg-link" onClick={() => onPick(nodeId('connector', id))}>{c?.name ?? id}</button> <span className="muted">{c ? `${CONNECTOR_KIND_LABELS[c.kind]} · ${ACCESS_MODE_LABELS[c.access_mode]}` : 'not saved on /connect'}</span></li>
+            })}
+          </ul>
+        ) : <p className="wb-hint">{connectors === null ? `Connectors cannot be read${view.notes.connectors ? `: ${view.notes.connectors}` : ''}.`
+          : connectors.length ? `No connector bound to this agent; ${connectors.length} saved on /connect. Bind one in Tools & MCP.` : 'No connector saved on /connect.'}</p>}
         <h4>Active tasks <span className="muted">{work?.tasks ? tasks.length : '—'}</span></h4>
         {!work?.tasks ? <p className="wb-hint">Tasks unavailable: {work?.note ?? 'the board was not read'}.</p>
           : tasks.length ? (
@@ -223,7 +232,7 @@ function Inspector({ node, graph, agents, view, work, onPick, onClear, onEdit }:
   const connector = node.kind === 'connector' ? view.connectors?.find((x) => nodeId('connector', x.id) === node.id) ?? null : null
   const what: Record<CgNode['kind'], string> = {
     agent: '', skill: node.warn ? 'A skill slug an agent names that is not a skill of jonhill90/skills at the pinned commit: unverified.' : 'A skill of jonhill90/skills at the pinned commit.',
-    tool: 'A hub-mcp or worker tool the agents below are granted.', connector: 'A system saved on /connect for the workbench.',
+    tool: 'A hub-mcp or worker tool the agents below are granted.', connector: 'A system saved on /connect; the agents below are bound to it, and their prompts list it and its actions.',
     model: 'A model the agents below name, as primary or fallback.', box: 'Where the agents below run: a compute target and its runtime.',
     provider: 'The provider that serves the models these agents name.',
   }
@@ -246,7 +255,7 @@ function Inspector({ node, graph, agents, view, work, onPick, onClear, onEdit }:
         <ul className="cg-tasks">
           {node.agents.map((id) => <li key={id}><button type="button" className="cg-link" onClick={() => onPick(nodeId('agent', id))}>{labelOf(graph, nodeId('agent', id))}</button> <span className="muted">{id}</span></li>)}
         </ul>
-      ) : <p className="wb-hint">{node.kind === 'connector' ? 'No agent: the workbench does not bind a connector to an agent yet.' : 'No agent.'}</p>}
+      ) : <p className="wb-hint">{node.kind === 'connector' ? 'No agent is bound to this connector yet: bind it on /agents, in Tools & MCP.' : 'No agent.'}</p>}
     </aside>
   )
 }

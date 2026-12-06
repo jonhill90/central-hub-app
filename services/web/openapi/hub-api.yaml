@@ -1312,8 +1312,291 @@ paths:
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/boxes/status:
+    get:
+      operationId: getBoxStatus
+      summary: Whether loop-engine launches live agent boxes (Kubernetes Jobs) or dry runs only, on which target and namespace, and how many are active (loop-engine GET /workbench/boxes/status). Admins only (spec 0046)
+      description: >
+        Admins only, even to read. Off (503, no call) while LOOP_ENGINE_API_URL is unset. Never cached.
+      responses:
+        '200': {description: The box controller's status, content: {application/json: {schema: {$ref: '#/components/schemas/BoxStatusResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/boxes:
+    get:
+      operationId: listBoxes
+      summary: The boxes launched for agents, the newest first, by agent_id and status (loop-engine GET /workbench/boxes). Admins only (spec 0046)
+      description: Admins only, even to read; a box's log and terminal are an admin's. Never cached.
+      parameters:
+        - {name: agent_id, in: query, required: false, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+        - {name: status, in: query, required: false, schema: {$ref: '#/components/schemas/BoxStatus'}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200}}
+      responses:
+        '200': {description: The boxes, kept to the named fields, content: {application/json: {schema: {$ref: '#/components/schemas/BoxListResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: launchBox
+      summary: Launch an agent's box, its hardened Job and default-deny NetworkPolicy applied to the cluster, or with dry_run built and nothing applied; 503 while live boxes are off unless dry_run (loop-engine POST /workbench/boxes). Opt-in, admins only (spec 0046)
+      description: >
+        From this site only (X-Central-Hub-Action and a same-origin Origin). A refusal may carry loop-engine's fixed code
+        (boxes_disabled, no_box_configured, target_not_attached, too_many_boxes) with the app's own sentence.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BoxLaunch'}}}
+      responses:
+        '201': {description: The box and its first events, content: {application/json: {schema: {$ref: '#/components/schemas/BoxDetailResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/boxes/{boxId}:
+    get:
+      operationId: getBox
+      summary: One box and its lifecycle, stdout, stderr and terminal lines after after_seq, in order, to watch it (loop-engine GET /workbench/boxes/<id>). Admins only (spec 0046)
+      parameters:
+        - {name: boxId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxId'}}
+        - {name: after_seq, in: query, required: false, schema: {type: integer, minimum: 0}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 2000}}
+      responses:
+        '200': {description: The box and its events, content: {application/json: {schema: {$ref: '#/components/schemas/BoxDetailResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/boxes/{boxId}/exec:
+    post:
+      operationId: execInBox
+      summary: Run one allowlisted command (no shell; paths under /workspace or /tmp) in the box's pod, or append a note, to its terminal feed with the command's output (loop-engine POST /workbench/boxes/<id>/exec). Opt-in, admins only (spec 0046)
+      parameters:
+        - {name: boxId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxId'}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BoxExec'}}}
+      responses:
+        '200': {description: The lines it appended and the exit code, content: {application/json: {schema: {$ref: '#/components/schemas/BoxExecResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/boxes/{boxId}/stop:
+    post:
+      operationId: stopBox
+      summary: Stop a box, its Job, pod and NetworkPolicy deleted and its status stopped (loop-engine POST /workbench/boxes/<id>/stop). Opt-in, admins only (spec 0046)
+      parameters:
+        - {name: boxId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxId'}}
+      responses:
+        '200': {description: The stopped box and its events, content: {application/json: {schema: {$ref: '#/components/schemas/BoxDetailResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/connectors/{connectorId}/execute:
+    post:
+      operationId: executeConnectorAction
+      summary: Run one GitHub (repo_info, list_prs, list_issues, read_file) or Obsidian (list_folder, read_note, search_notes) action with the connector's key, which is never answered; the answer bounded and redacted, the run on the change trail (loop-engine POST /workbench/connectors/<id>/execute). Opt-in, admins only (spec 0046)
+      description: >
+        From this site only. A write (comment_issue, append_note) is refused: 403 read_only_connector on a read-only
+        connector, 409 approval_required on an approval-gated one. A path with an empty, '.' or '..' segment is 400, and
+        a host that resolves to an address that is not public 403 ssrf_blocked.
+      parameters:
+        - {name: connectorId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ConnectorExecute'}}}
+      responses:
+        '200': {description: The action's outcome and its data, content: {application/json: {schema: {$ref: '#/components/schemas/ConnectorExecuteResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
+    BoxId: {type: string, pattern: '^bx-[0-9a-f]{8,64}$'}
+    BoxStatus: {enum: [queued, creating, running, succeeded, failed, stopped]}
+    BoxLaunch:
+      type: object
+      additionalProperties: false
+      required: [agent_id]
+      properties:
+        agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        run_id: {type: [string, 'null'], pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}
+        dry_run: {type: boolean, default: false, description: "build the Job and NetworkPolicy, and apply nothing"}
+    BoxExec:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      maxProperties: 1
+      properties:
+        command: {type: string, minLength: 1, maxLength: 500, pattern: '^[^;&|`$<>(){}\x00-\x1f\x7f]+$', description: "one allowlisted program and its arguments, no shell"}
+        note: {type: string, minLength: 1, maxLength: 500, pattern: '^[^\x00-\x1f\x7f]+$'}
+    WbBox:
+      type: object
+      additionalProperties: false
+      required: [box_id, agent_id, run_id, target, k8s_namespace, k8s_job_name, pod_name, status, exit_code, command_summary, created_by, dry_run, log_lines_read, started_at, finished_at, created_at, updated_at]
+      properties:
+        box_id: {$ref: '#/components/schemas/BoxId'}
+        agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        run_id: {type: [string, 'null']}
+        target: {enum: [c1, talos, azure, local]}
+        k8s_namespace: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+        k8s_job_name: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+        pod_name: {type: [string, 'null'], maxLength: 253}
+        status: {$ref: '#/components/schemas/BoxStatus'}
+        exit_code: {type: [integer, 'null'], minimum: 0, maximum: 255}
+        command_summary: {type: string, maxLength: 200}
+        created_by: {type: string, maxLength: 128}
+        dry_run: {type: boolean}
+        log_lines_read: {type: integer, minimum: 0}
+        started_at: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkbenchTime'}]}
+        finished_at: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/WorkbenchTime'}]}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    WbBoxEvent:
+      type: object
+      additionalProperties: false
+      required: [seq, kind, line, created_at]
+      properties:
+        seq: {type: integer, minimum: 1}
+        kind: {enum: [lifecycle, stdout, stderr, terminal]}
+        line: {type: string, maxLength: 4000, description: "redacted of anything shaped like a key before it was kept"}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    BoxStatusResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [live_enabled, target, target_namespace, active_count, max_active]
+          properties:
+            live_enabled: {type: boolean, description: "false unless loop-engine runs with --allow-live-boxes"}
+            target: {enum: [c1, local]}
+            target_namespace: {type: string}
+            active_count: {type: integer, minimum: 0}
+            max_active: {type: integer, minimum: 1}
+    BoxListResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [boxes, count, limit, live_enabled, active_count]
+          properties:
+            boxes: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/WbBox'}}
+            count: {type: integer, minimum: 0}
+            limit: {type: integer, minimum: 1}
+            live_enabled: {type: boolean}
+            active_count: {type: integer, minimum: 0}
+    BoxDetailResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result:
+          type: object
+          additionalProperties: false
+          required: [box, events, last_seq, more, live_enabled, refresh_error]
+          properties:
+            box: {$ref: '#/components/schemas/WbBox'}
+            events: {type: array, maxItems: 2000, items: {$ref: '#/components/schemas/WbBoxEvent'}}
+            last_seq: {type: integer, minimum: 0, description: "the after_seq of the next read"}
+            more: {type: boolean}
+            live_enabled: {type: boolean}
+            refresh_error: {type: [string, 'null'], pattern: '^[a-z_]{1,40}$'}
+    BoxExecResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [box, events, exit_code, duration_ms]
+          properties:
+            box: {$ref: '#/components/schemas/WbBox'}
+            events: {type: array, maxItems: 2000, items: {$ref: '#/components/schemas/WbBoxEvent'}}
+            exit_code: {type: [integer, 'null'], minimum: 0, maximum: 255}
+            duration_ms: {type: [integer, 'null'], minimum: 0}
+    ConnectorExecute:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: {enum: [repo_info, list_prs, list_issues, read_file, comment_issue, list_folder, read_note, search_notes, append_note]}
+        params:
+          type: object
+          additionalProperties: false
+          properties:
+            owner: {type: string, pattern: '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$'}
+            repo: {type: string, pattern: '^[A-Za-z0-9._-]{1,100}$'}
+            state: {enum: [open, closed, all]}
+            limit: {type: integer, minimum: 1, maximum: 20}
+            path: {type: string, maxLength: 512, description: "relative, with no empty, '.' or '..' segment"}
+            ref: {type: string, pattern: '^[A-Za-z0-9._/-]{1,128}$'}
+            query: {type: string, minLength: 1, maxLength: 200}
+            number: {type: integer, minimum: 1}
+            body: {type: string, maxLength: 4000}
+            text: {type: string, maxLength: 4000}
+    ConnectorExecuteResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [connector_id, kind, action, status, http_status, latency_ms, reason, data, truncated]
+          properties:
+            connector_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+            kind: {enum: [git_forge, obsidian]}
+            action: {type: string, pattern: '^[a-z][a-z_]{1,31}$'}
+            status: {enum: [ok, auth_required, not_found, rate_limited, upstream_error, unreachable, unsupported]}
+            http_status: {type: [integer, 'null'], minimum: 100, maximum: 599}
+            latency_ms: {type: [integer, 'null'], minimum: 0}
+            reason: {type: [string, 'null'], pattern: '^[a-z0-9_]{1,40}$'}
+            data: {type: [object, 'null'], description: "the upstream's answer kept to named fields, bounded and redacted; null unless status is ok"}
+            truncated: {type: boolean}
     VaultNamespace: {enum: [providers, connectors]}
     VaultSlug: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
     VaultRef: {type: string, pattern: '^vault:(providers|connectors)/[a-z0-9][a-z0-9_-]{0,63}$'}
@@ -2014,6 +2297,7 @@ components:
         box_runtime: {enum: [k8s-job, container, none], default: k8s-job}
         box_target: {enum: [c1, talos, azure], default: c1}
         box_gui_vnc: {type: boolean, default: false}
+        connector_ids: {type: array, maxItems: 32, uniqueItems: true, items: {$ref: '#/components/schemas/WorkbenchSlug'}, description: "spec 0046: the saved connectors bound to the agent"}
     WorkbenchAgentInput:
       allOf: [{$ref: '#/components/schemas/WorkbenchAgentFields'}]
       type: object
@@ -2052,6 +2336,7 @@ components:
         box_runtime: {enum: [k8s-job, container, none]}
         box_target: {enum: [c1, talos, azure]}
         box_gui_vnc: {type: boolean}
+        connector_ids: {type: array, maxItems: 32, items: {$ref: '#/components/schemas/WorkbenchSlug'}, description: "spec 0046; absent from a loop-engine before it"}
         version: {type: integer, minimum: 1}
         created_at: {$ref: '#/components/schemas/WorkbenchTime'}
         updated_at: {$ref: '#/components/schemas/WorkbenchTime'}

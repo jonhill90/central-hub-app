@@ -7,8 +7,9 @@
 -- DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and a transaction-level advisory lock makes two
 -- migrations at once take turns.
 -- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
--- grants only the task board's, change trail's, runtime facts', connectors', plugins', chat's, harness queue's and
--- ontology projection's table rights (specs 0039 to 0045) to facts-db's facts_reader and facts_loader, where they exist.
+-- grants only the task board's, change trail's, runtime facts', connectors', plugins', chat's, harness queue's,
+-- ontology projection's and boxes' table rights (specs 0039 to 0046) to facts-db's facts_reader and facts_loader, where
+-- they exist.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
@@ -21,7 +22,10 @@
 -- harness queue's workers and jobs (spec 0044) change in place. Spec 0045: a secret_ref may also be
 -- vault:providers/<slug> or vault:connectors/<slug>, a key the workbench's own vault holds (never this database), and
 -- loop.ontology_meta, loop.ontology_kinds and loop.ontology_predicates are a generated projection of ontology.json,
--- replaced whole by `loop-engine ontology-sync` and serve's start whenever the file's sha256 changes.
+-- replaced whole by `loop-engine ontology-sync` and serve's start whenever the file's sha256 changes. Spec 0046: an agent
+-- names the connectors bound to it (connector_ids_json), loop.box_executions holds each box launched for an agent (a
+-- Kubernetes Job, or a dry run that applied nothing) and loop.box_events its append-only lifecycle, log and terminal
+-- lines; a connector's executed action and a box's launch, command and stop are rows of the change trail too.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -207,6 +211,10 @@ CREATE TABLE IF NOT EXISTS loop.workbench_agents (
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Spec 0046: the saved connectors (loop.workbench_connectors' ids) bound to the agent, which its prompts list; the store
+-- checks each names a connector that exists, and a bound connector cannot be deleted.
+ALTER TABLE loop.workbench_agents
+  ADD COLUMN IF NOT EXISTS connector_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(connector_ids_json::jsonb) = 'array');
 
 CREATE TABLE IF NOT EXISTS loop.workbench_providers (
   provider_id     TEXT PRIMARY KEY CHECK (provider_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
@@ -293,7 +301,12 @@ CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (e
 -- `secret` row ("secret saved" or "secret removed", never the value). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
 ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
-  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret'));
+  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box'));
+-- Spec 0046: a connector's action run (op executed: its action, status and latency, never its parameters or answer),
+-- and a box launched (created), sent a command (executed) or stopped (updated). Replaced with the same text each time.
+ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_op_check;
+ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_op_check
+  CHECK (op IN ('created', 'updated', 'deleted', 'executed'));
 
 -- Spec 0042: the systems agents may reach (connectors) and the skills and plugins installed for them. The same columns
 -- as SqliteWorkbenchStore's. Mutable configuration, as the agents are: a row changes in place and its version grows by
@@ -555,6 +568,47 @@ CREATE TABLE IF NOT EXISTS loop.ontology_predicates (
   synced_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Spec 0046: the boxes launched for agents (src/loop_engine/box_live.py), the same columns as SqliteWorkbenchStore's. A
+-- box is one hardened Kubernetes Job and its default-deny NetworkPolicy in k8s_namespace (box_runner.py builds both),
+-- or, with dry_run, the two built and nothing applied. It changes in place (its status, pod, exit code and how many of
+-- its pod's log lines are kept, log_lines_read) and is never deleted. dry_run and log_lines_read are this spec's own
+-- additions to the approved columns: without them a dry run could not be told from a real one, nor a log read again
+-- without repeating lines. Its events are append-only (guarded below), each one line of at most 4,000 characters,
+-- redacted before it is written: lifecycle (what loop-engine did and saw), stdout and stderr (the pod's log and a
+-- command's output) and terminal (a command an admin sent, or a note). facts_reader reads the boxes, never the events.
+CREATE TABLE IF NOT EXISTS loop.box_executions (
+  box_id          TEXT PRIMARY KEY CHECK (box_id ~ '^bx-[0-9a-f]{8,64}$'),
+  agent_id        TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  run_id          TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  target          TEXT NOT NULL CHECK (target IN ('c1', 'talos', 'azure', 'local')),
+  k8s_namespace   TEXT NOT NULL CHECK (k8s_namespace ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  k8s_job_name    TEXT NOT NULL CHECK (k8s_job_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  pod_name        TEXT CHECK (pod_name IS NULL OR pod_name ~ '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$'),
+  status          TEXT NOT NULL DEFAULT 'queued'
+                  CHECK (status IN ('queued', 'creating', 'running', 'succeeded', 'failed', 'stopped')),
+  exit_code       INTEGER CHECK (exit_code IS NULL OR exit_code BETWEEN 0 AND 255),
+  command_summary TEXT NOT NULL DEFAULT '' CHECK (length(command_summary) <= 200),
+  created_by      TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  dry_run         BOOLEAN NOT NULL DEFAULT FALSE,
+  log_lines_read  INTEGER NOT NULL DEFAULT 0 CHECK (log_lines_read >= 0),
+  started_at      TIMESTAMPTZ,
+  finished_at     TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((status IN ('succeeded', 'failed', 'stopped')) = (finished_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS box_executions_agent ON loop.box_executions (agent_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS box_executions_status ON loop.box_executions (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.box_events (
+  seq        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  box_id     TEXT NOT NULL REFERENCES loop.box_executions (box_id) ON DELETE RESTRICT,
+  kind       TEXT NOT NULL CHECK (kind IN ('lifecycle', 'stdout', 'stderr', 'terminal')),
+  line       TEXT NOT NULL CHECK (length(line) <= 4000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS box_events_box ON loop.box_events (box_id, seq);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -600,6 +654,10 @@ CREATE OR REPLACE TRIGGER runtime_facts_no_truncate BEFORE TRUNCATE ON loop.runt
 CREATE OR REPLACE TRIGGER chat_messages_append_only BEFORE UPDATE OR DELETE ON loop.chat_messages
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER chat_messages_no_truncate BEFORE TRUNCATE ON loop.chat_messages
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER box_events_append_only BEFORE UPDATE OR DELETE ON loop.box_events
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER box_events_no_truncate BEFORE TRUNCATE ON loop.box_events
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -647,6 +705,9 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- no address) and never the jobs, whose prompts may be an admin's chat.
 -- Spec 0045: the ontology projection: facts_reader reads it, facts_loader (loop-engine) reads and replaces it (DELETE
 -- too, so a sync removes a kind or predicate the source no longer has).
+-- Spec 0046: the boxes, for loop-engine: it reads, launches and changes box executions (no DELETE: a box is stopped,
+-- never removed) and only appends their events. facts_reader reads the executions (an agent, a target, a status) and
+-- never the events, whose log and terminal lines are read only through loop-engine, by an admin.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -656,6 +717,7 @@ BEGIN
     GRANT SELECT ON loop.workbench_connectors, loop.workbench_plugins TO facts_reader;
     GRANT SELECT ON loop.harness_workers TO facts_reader;
     GRANT SELECT ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates TO facts_reader;
+    GRANT SELECT ON loop.box_executions TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -670,6 +732,9 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE ON loop.harness_workers, loop.harness_jobs TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates
       TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.box_executions TO facts_loader;
+    GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
   END IF;
 END
 $$;

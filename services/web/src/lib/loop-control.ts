@@ -383,6 +383,9 @@ export async function call(path: string, body: Json | null, deps: Required<Pick<
       ? { field: scrub((e as Json).field as string, secrets), code: scrub((e as Json).code as string, secrets), message: scrub((e as Json).message as string, secrets) }
       : scrub(String(e), secrets))
   }
+  // Spec 0046: loop-engine's fixed refusal code (box_live.py, connector_exec.py), a word, never its text; the caller
+  // keeps it only when it is one it knows.
+  if (isObj(answer) && typeof answer.code === 'string' && /^[a-z_]{1,40}$/.test(answer.code)) out.code = answer.code
   // Spec 0031: only this flag, never loop-engine's list of the other runs and their files.
   if (res.status === 409 && isObj(answer) && answer.reason === 'changed_files_conflict') out.collision = true
   // Spec 0038: a chat refusal's own fields, redacted here and checked field by field in workbench-chat.ts.

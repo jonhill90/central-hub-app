@@ -184,6 +184,14 @@ jobs:
           if curl -s -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"namespace":"providers","slug":"anthropic","value":"ci-test-only-not-a-key-0045"}' http://127.0.0.1:3002/api/v1/workbench/secrets | grep -q 'ci-test-only-not-a-key-0045'; then echo "the vault echoed a value"; exit 1; fi
           curl -s -D - -o /dev/null http://127.0.0.1:3002/api/v1/workbench/secrets/status | grep -qi '^cache-control: no-store'
           test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/secrets/providers/anthropic)" = 503
+          # Spec 0046: an agent's boxes and a connector's actions likewise, reads and changes.
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/boxes/status)" = 503
+          curl -s http://127.0.0.1:3002/api/v1/workbench/boxes | grep -q '"reason":"loop_control_not_configured"'
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"agent_id":"builder","dry_run":true}' http://127.0.0.1:3002/api/v1/workbench/boxes)" = 503
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef)" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"command":"ls"}' http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/exec)" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/stop)" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"action":"list_prs"}' http://127.0.0.1:3002/api/v1/workbench/connectors/github/execute)" = 503
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307
@@ -228,6 +236,14 @@ jobs:
           test "$(code http://127.0.0.1:3004/api/v1/workbench/secrets/status)" = 401
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"namespace":"providers","slug":"anthropic","value":"ci-test-only-not-a-key-0045"}' http://127.0.0.1:3004/api/v1/workbench/secrets)" = 401
           test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3004/api/v1/workbench/secrets/providers/anthropic)" = 401
+          # Spec 0046: the boxes and a connector's actions need a session once on, for a read and a change.
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/boxes/status)" = 401
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/boxes)" = 401
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"agent_id":"builder"}' http://127.0.0.1:3004/api/v1/workbench/boxes)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"command":"ls"}' http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/exec)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/stop)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"action":"list_prs"}' http://127.0.0.1:3004/api/v1/workbench/connectors/github/execute)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!

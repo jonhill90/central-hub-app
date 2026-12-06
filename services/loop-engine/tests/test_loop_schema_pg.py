@@ -155,7 +155,7 @@ def test_the_schema_applies_cleanly_on_postgres_16(server, db):
         db,
     )
     assert tables == (
-        "chat_messages,chat_threads,events,harness_jobs,harness_workers,ontology_kinds,ontology_meta,ontology_predicates,rag_chunks,rag_documents,rag_retrievals,runs,runtime_facts,"
+        "box_events,box_executions,chat_messages,chat_threads,events,harness_jobs,harness_workers,ontology_kinds,ontology_meta,ontology_predicates,rag_chunks,rag_documents,rag_retrievals,runs,runtime_facts,"
         "steer_inbox,steps,usage_ledger,"
         "work_events,work_tasks,workbench_agents,workbench_changes,workbench_connectors,workbench_models,workbench_plugins,workbench_providers"
     )
@@ -165,12 +165,13 @@ def test_columns_match_the_sqlite_store(server, db):
     tables = ("runs", "steps", "events", "steer_inbox", "usage_ledger", "rag_documents", "rag_chunks", "rag_retrievals",
               "workbench_agents", "workbench_providers", "workbench_models", "workbench_changes", "work_tasks",
               "work_events", "runtime_facts", "workbench_connectors", "workbench_plugins", "chat_threads", "chat_messages",
-              "harness_workers", "harness_jobs", "ontology_meta", "ontology_kinds", "ontology_predicates")
+              "harness_workers", "harness_jobs", "ontology_meta", "ontology_kinds", "ontology_predicates",
+              "box_executions", "box_events")
     with CheckpointStore() as store, SqliteUsageLedger() as ledger, SqliteRagStore() as rag, \
             SqliteWorkbenchStore() as wb, SqliteWorkStore() as work, SqliteRuntimeFactsStore() as facts:
         for table in tables:
             local = (ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_")
-                     else wb._db if table.startswith(("workbench_", "chat_", "harness_", "ontology_")) else work._db if table.startswith("work_")
+                     else wb._db if table.startswith(("workbench_", "chat_", "harness_", "ontology_", "box_")) else work._db if table.startswith("work_")
                      else facts._db if table == "runtime_facts" else store._db)
             sqlite_columns = [r[1] for r in local.execute(f"PRAGMA table_info({table})")]
             pg_columns = server.run(

@@ -23,7 +23,8 @@ through hub-mcp's work_* tools and serve, its timeline read back through facts_r
 and spec 0041's (the knowledge graph: a delivered run's receipt facts in loop.runtime_facts, hub-mcp's ontology_read,
 facts_assert through serve, facts_neighbors, facts_blast_radius, facts_path and facts_contradictions over the notebook's
 and the runtime facts, a supersession, and rag_search, audited through serve and read-only through facts_reader)
-before the teardown. Whatever happens, it stops
+and spec 0046's (a connector bound to an agent, a box launched as a dry run and a live one refused with live boxes
+off, read back through facts_reader, which reads the boxes and never their events) before the teardown. Whatever happens, it stops
 every process it started and drops what it made. Exit 0 when every check passed, 1 when one failed, 2 when it could
 not set up. No output holds a password, the token or the DSN.
 """
@@ -650,11 +651,49 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         n += 1
         ok(str(n), "knowledge graph", knowledge_check(url, le.token, db, pr_run, pr["run"]["receipt_sha256"]))
 
+        # 12. Spec 0046: a connector bound to an agent, and the agent's box, through serve, read as facts_reader.
+        n += 1
+        ok(str(n), "agent boxes", box_check(url, le.token, db))
+
     # The teardown, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the
     # rest).
     expect(proc.returncode is not None and not port_open(url), "serve is still listening")
     expect(mcp_proc.returncode is not None and not port_open(mcp_url), "hub-mcp is still listening")
     return n + 1
+
+
+# --- spec 0046: connectors bound to agents, and their boxes ------------------------------------------------------------
+
+
+def box_check(url: str, token: str, db: Database) -> str:
+    status, _ = post_json(url + "/workbench/connectors", token, {"id": "e2e-github", "name": "GitHub", "kind": "git_forge",
+                                                                 "endpoint_url": "https://api.github.com"})
+    expect(status == 201, f"POST /workbench/connectors answered {status}")
+    status, made = post_json(url + "/workbench/agents", token, {"agent_id": "e2e-boxer", "display_name": "E2E Boxer",
+                                                                "connector_ids": ["e2e-github", "e2e-missing"]})
+    expect(status == 400, f"an agent bound to a connector that is not saved answered {status}")
+    status, made = post_json(url + "/workbench/agents", token, {"agent_id": "e2e-boxer", "display_name": "E2E Boxer",
+                                                                "connector_ids": ["e2e-github"]})
+    expect(status == 201 and made["agent"]["connector_ids"] == ["e2e-github"], f"the bound agent answered {status}")
+    status, box_status = get_json(url + "/workbench/boxes/status", token)
+    expect(status == 200 and box_status.get("live_enabled") is False, f"GET /workbench/boxes/status: {box_status}")
+    status, off = post_json(url + "/workbench/boxes", token, {"agent_id": "e2e-boxer"})
+    expect((status, off.get("code")) == (503, "boxes_disabled"), f"a live launch with boxes off answered {status} {off}")
+    status, dry = post_json(url + "/workbench/boxes", token, {"agent_id": "e2e-boxer", "dry_run": True})
+    box_id = dry.get("box", {}).get("box_id")
+    expect(status == 201 and dry["box"]["status"] == "succeeded" and dry["box"]["dry_run"] is True,
+           f"a dry-run launch answered {status}")
+    with db.connect("facts_reader") as con:
+        rows = con.execute("SELECT box_id, agent_id, status, dry_run FROM loop.box_executions WHERE agent_id = 'e2e-boxer'").fetchall()
+        try:
+            con.execute("SELECT line FROM loop.box_events")
+            raise Failed("facts_reader read loop.box_events")
+        except psycopg.errors.InsufficientPrivilege:
+            pass
+    expect(rows == [(box_id, "e2e-boxer", "succeeded", True)], f"facts_reader read the boxes as {rows}")
+    return (f"e2e-boxer bound to e2e-github (an unsaved connector refused, 400); boxes off: a live launch 503 "
+            f"boxes_disabled, a dry run {box_id} succeeded with nothing applied; facts_reader reads loop.box_executions "
+            "and is refused loop.box_events")
 
 
 # --- spec 0039: the task board's lifecycle ---------------------------------------------------------------------------

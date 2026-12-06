@@ -48,7 +48,7 @@ from typing import Any, Callable, Mapping
 from decimal import Decimal
 
 from .checkpoint import CheckpointStore
-from .context_builder import build_context, context_summary, read_facts
+from .context_builder import bound_connectors, build_context, context_summary, read_facts
 from .dispatch import DispatchRefused
 from .graph_analyze import blast_radius, contradictions
 from .harness_dispatch import cancel_job, enqueue_job, online_workers, wait_for_job
@@ -169,13 +169,14 @@ class WorkbenchNodeExecutor:
                 raise _Refused("crash", "the node's workbench agent has no primary model")
             model = store.get_model(model_id)
             provider = store.get_provider(model["provider_id"]) if model is not None else None
+            connectors = bound_connectors(store, agent)  # spec 0046
         try:
             policy = agent_policy(agent)
         except Exception:  # noqa: BLE001 - a policy that cannot be built refuses the call
             raise _Refused("crash", GATE_DETAIL["policy_invalid"]) from None
         system, _ = system_prompt(agent)
         brief = _brief(request)
-        bundle = build_context(agent, brief, self._facts)
+        bundle = build_context(agent, brief, self._facts, connectors=connectors)
         system = f"{system}\n\n{bundle.text}\n\n{_instructions(request)}"
         messages = [{"role": "user", "content": brief}]
         subscription = provider is not None and provider["kind"] == "acpx_harness"  # spec 0044: costs 0

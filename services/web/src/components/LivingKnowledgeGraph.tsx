@@ -22,8 +22,8 @@ import { BUNDLED_ONTOLOGY, type Ontology } from '@/lib/ontology'
 import { THEME_EVENT, PREFS_EVENT, loadPrefs } from '@/lib/profile-prefs'
 import { brandMark, isBrandSlug } from '@/lib/brand-icons'
 import {
-  NODE_CAP, TOUCH_KINDS, agentTouches, blastRadius, bounds, buildLivingGraph, factsValidAt, fitView, hash01, searchNodes, settle, stepLayout,
-  validTicks, zoomAt, type BlastRadius, type LgEdge, type LivingGraph, type Touch,
+  NODE_CAP, TOUCH_KINDS, agentTouches, blastRadius, bounds, buildLivingGraph, factsValidAt, fitView, graphMetrics, hash01, searchNodes, settle, stepLayout,
+  validTicks, zoomAt, type BlastRadius, type GraphMetrics, type LabelBox, type LgEdge, type LivingGraph, type Touch,
 } from '@/lib/living-graph'
 import { BlastAndPath, SourceBadge } from './FactsKnowledge'
 
@@ -98,6 +98,12 @@ const pathCache = new Map<string, Path2D | null>()
 function markPath(slug: string): Path2D | null {
   if (!pathCache.has(slug)) { try { pathCache.set(slug, typeof Path2D === 'undefined' ? null : new Path2D(brandMark(slug).d)) } catch { pathCache.set(slug, null) } }
   return pathCache.get(slug) ?? null
+}
+
+/** Spec 0051: what the last frame drew, for the real-data harness to read as window.__HUB_GRAPH_METRICS__. A measurement
+ *  only: it reads the frame's own numbers and changes nothing drawn. */
+function publishMetrics(graph: LivingGraph, v: { k: number }, w: number, h: number, labels: LabelBox[], simAlpha: number) {
+  (window as unknown as { __HUB_GRAPH_METRICS__?: GraphMetrics }).__HUB_GRAPH_METRICS__ = Object.freeze(graphMetrics(graph, v.k, w, h, labels, simAlpha))
 }
 
 interface StageProps {
@@ -285,6 +291,7 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     }
     // Nodes.
     const labelAll = v.k >= 0.75
+    const labelBoxes: LabelBox[] = []
     for (const n of graph.nodes) {
       const dim = dimNode(n.id)
       const hop = br?.hops.get(n.id)
@@ -345,6 +352,8 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
         const lx = n.kind === 'literal' ? n.x + n.r + 4 : n.x, ly = n.kind === 'literal' ? n.y - fs / 2 : n.y + n.r + 5
         ctx.lineWidth = 4 / v.k; ctx.strokeStyle = glow ? pal.bg : pal.surface; ctx.lineJoin = 'round'
         ctx.strokeText(n.label, lx, ly); ctx.fillStyle = n.kind === 'literal' ? pal.muted : pal.text; ctx.fillText(n.label, lx, ly)
+        const tw = ctx.measureText(n.label).width
+        labelBoxes.push({ x: v.x + (n.kind === 'literal' ? lx : lx - tw / 2) * v.k, y: v.y + ly * v.k, w: tw * v.k, h: fs * v.k })
       }
       ctx.globalAlpha = 1
     }
@@ -363,9 +372,10 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
       }
     }
     ctx.restore()
+    publishMetrics(graph, v, w, h, labelBoxes, sim.current.alpha)
   }
 
-  const local = (e: { clientX: number; clientY: number }) => { const r = canvas.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
+  const local =(e: { clientX: number; clientY: number }) => { const r = canvas.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
   return (
     <div className={`lkg-stage${hologram ? ' holo' : ''}`} ref={wrap}>
       <canvas ref={canvas} className="lkg-canvas" tabIndex={0} role="img"

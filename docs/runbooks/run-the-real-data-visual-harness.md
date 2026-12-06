@@ -1,0 +1,75 @@
+---
+id: RB-run-the-real-data-visual-harness
+kind: runbook
+title: Run the real-data visual harness
+status: draft
+created: 2026-12-06
+updated: 2026-12-06
+mode: manual
+trigger: before opening a pull request that changes how a default page looks (Wave 1 and later), or to take a new baseline after the notebook's fact dump changes
+runner: anyone with a checkout and the notebook's facts-graph.sql, the owner or an agent lane
+outcome: one PNG of the first screen and one of the whole page for each of nine default routes in three viewports, metrics.json with each page's DOM numbers and /facts' canvas numbers, and proof-manifest.json binding them to the commit and the dump's sha256, with Wave 1's /facts assertions passed or failed
+needs: Node 22 or later with npm; PostgreSQL 16's psql, initdb and pg_ctl (or a throwaway server's superuser URI); uv; playwright-core installed outside this repository with a Chromium or chrome-headless-shell; the notebook's facts-graph.sql
+private-values: [the path of the notebook's facts-graph.sql, passed on the command line only]
+files: [scripts/realdata_visual_harness.py, scripts/realdata_playwright.mjs, scripts/test_realdata_visual_harness.py, services/web/src/lib/living-graph.ts, services/web/src/components/LivingKnowledgeGraph.tsx]
+last-tested: "2026-12-06, builder lane (spec 0051), steps 1 to 4 on a macOS checkout with Node 26, Homebrew PostgreSQL 16.16, playwright-core from the global @playwright/cli install and the cached chrome-headless-shell 151: baseline exit 0 and gate exit 1 against the notebook's dump (224 entities, 224 evidence, 858 facts, 0 loop rows)"
+superseded-by:
+---
+
+# Run the real-data visual harness
+
+The harness ([spec 0051](../specs/0051-real-data-visual-verification-harness.md)) loads the notebook's real fact dump into a throwaway PostgreSQL 16 database. Schema `loop` stays empty, as on the live cluster. The harness then runs `loop-engine serve` and the web app's production server signed in, and photographs and measures the default pages with no click. Every command runs from the repository root.
+
+## Prerequisites
+
+- `psql --version`, and `initdb --version` or a PostgreSQL 16 folder the harness knows (`/opt/homebrew/opt/postgresql@16/bin`, `/usr/local/opt/postgresql@16/bin`, `/usr/lib/postgresql/16/bin`), print 16.
+  - **No `initdb`?** Set `REALDATA_PG_DSN` to a throwaway server's superuser URI instead, for example a `postgres:16.10-bookworm` container on a loopback port. The harness makes the database `hub_facts` and the roles `loop_engine`, `facts_loader` and `facts_reader` there, so use no other server.
+- `playwright-core` is installed outside this repository, for example with `npm install -g playwright-core` or as part of `@playwright/cli`. Chromium is installed with `npx playwright install chromium-headless-shell` or is already in Playwright's cache.
+  - **Somewhere else?** Pass `--playwright-module <its folder>` and `--chromium <the browser>`.
+- The notebook's `facts-graph.sql` is on this machine. Its path is passed with `--facts-sql` and never written in this repository.
+
+## Steps
+
+1. Give loop-engine its PostgreSQL driver: `(cd services/loop-engine && uv sync --extra pg --frozen)`.
+   why: `loop-engine migrate` and `serve` need psycopg, the `pg` extra. The harness uses `services/loop-engine/.venv` unless `--loop-engine-python` names another interpreter.
+   expect: `.venv` made from the lock, no error.
+
+2. Run the harness's own tests: `python3 -I -m unittest discover -s scripts -p 'test_realdata*.py'`.
+   why: they check the manifest, the sha256 binding, gate mode's refusal of the current `/facts` numbers and the sealed cookie without starting anything. They use a made-up fixture, which is never a proof.
+   expect: `OK`.
+
+3. Take a baseline.
+   ```
+   python3 -I scripts/realdata_visual_harness.py --facts-sql <path to facts-graph.sql> \
+     --out <a folder outside the repository> --mode baseline --expect-counts 224,224,858
+   ```
+   why: the harness builds the web app (`npm ci` if needed, then `next build`), loads the dump and drives Chromium over nine routes in three viewports. It prints a summary, the counts and `/facts`' numbers with every failed assertion. `--expect-counts` stops the run if the database holds a different dump; drop it, or change the numbers, when the notebook's export grows. `--skip-build` reuses a build already made.
+   ※ needs step 1.
+   expect: exit 0. The folder holds 54 PNGs, `metrics.json` and `proof-manifest.json`, and the manifest's `counts_match_header` and `loop_workbench_empty` are `true`.
+
+4. Gate a change: the same command with `--mode gate`.
+   why: Wave 1 and later must pass the `/facts` assertions (at least 150 entity nodes, at most 10% kind `other`, no value leaves, at least 0.8 entity edges per entity node, at least 12 labels at the fitted zoom, at most 5% label overlap), every page's health checks and an empty schema `loop`.
+   ※ the same inputs as step 3.
+   expect: exit 0 once the change passes. Before Wave 1 it exits 1, and `facts_failures` names each failing number.
+
+## If it fails
+
+- **Exit 2, `could not set up`:** the line says why. `MISSING_SOURCE` means `--facts-sql` names no file; `--out must be outside the repository` means what it says; `psql as ... exited` carries the server's last words.
+- **`no playwright-core`:** install it outside this repository (Prerequisites), or pass `--playwright-module`.
+- **The browser does not start:** pass `--chromium` with a Chromium or `chrome-headless-shell` that runs, from Playwright's cache for example.
+- **`the web app did not start` or `loop-engine serve did not start`:** the logs are in a temporary folder that is removed. Run step 1 of [build and test the web app](build-and-test-web.md) or [run and test loop-engine](run-and-test-loop-engine.md) to see the error.
+- **On macOS, the cluster stops at once:** pass `--pg-locale` with a locale this machine has, as `LC_ALL` must name one.
+
+## Cleanup
+
+The harness stops `serve`, the web server and the cluster it made, and removes the cluster and its temporary folder, whatever happens. With `REALDATA_PG_DSN`, drop the database `hub_facts` and the three roles by hand, or remove the container. The output folder is yours: it is never committed.
+
+## Afterwards
+
+- In the pull request, name the command, the manifest's `git_sha`, `facts_sql_sha256`, `db_counts`, `assert_facts_pass` and `gate_pass`.
+- Look at the PNGs yourself. The numbers say what was drawn, not whether it reads well.
+
+## Related
+
+- [Spec 0051](../specs/0051-real-data-visual-verification-harness.md): what the harness measures and why.
+- [Build and test the web app](build-and-test-web.md) and [run and test loop-engine](run-and-test-loop-engine.md): the services it starts.

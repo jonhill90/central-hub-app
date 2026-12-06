@@ -13,3 +13,4 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Run and test loop-engine](run-and-test-loop-engine.md) | `services/loop-engine` | manual | draft |
 | [Connect a harness to hub-mcp](connect-harnesses-to-hub-mcp.md) | `services/mcp` | manual | draft |
 | [Run an acpx harness worker](run-an-acpx-harness-worker.md) | `services/loop-engine` | manual | draft |
+| [Run the real-data visual harness](run-the-real-data-visual-harness.md) | `services/web`, `services/loop-engine` | manual | draft |

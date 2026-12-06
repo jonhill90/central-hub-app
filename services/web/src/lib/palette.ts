@@ -1,15 +1,14 @@
 import type { Nav } from './nav'
+import { CONNECT_TABS } from './workbench-catalog'
 
 export interface PaletteLink { label: string; href: string; group?: string }
 
-/** Every link of the menu as one flat list, each room tagged with its area's name. */
+/** Every link of the menu as one flat list, and the Connect workspace's sections under it. Spec 0049: spec 0001's areas
+ *  and rooms are no longer offered (the Lab Map is gone). */
 export function flattenNav(nav: Nav): PaletteLink[] {
   return [
     ...nav.top.map((l) => ({ label: l.label, href: l.href })),
-    ...nav.areas.flatMap((a) => [
-      { label: a.label, href: a.href },
-      ...a.children.map((c) => ({ label: c.label, href: c.href, group: a.label })),
-    ]),
+    ...CONNECT_TABS.filter((t) => t.href !== '/connect').map((t) => ({ label: t.label, href: t.href, group: 'Connect' })),
   ]
 }
 
@@ -20,12 +19,4 @@ export function filterLinks(links: PaletteLink[], query: string): PaletteLink[] 
   const hits = links.filter((l) => l.label.toLowerCase().includes(q))
   const starts = hits.filter((l) => l.label.toLowerCase().startsWith(q))
   return [...starts, ...hits.filter((l) => !starts.includes(l))]
-}
-
-/** The id of the area group that holds the current page, or null (home, agents, unknown). */
-export function groupOpen(nav: Nav, pathname: string): string | null {
-  for (const a of nav.areas) {
-    if (pathname === a.href || a.children.some((c) => pathname === c.href)) return a.id
-  }
-  return null
 }

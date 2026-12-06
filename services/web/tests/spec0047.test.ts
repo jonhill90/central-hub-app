@@ -22,7 +22,7 @@ import { TASK_DAG_GRAPH, isDagParent, subTasks, taskDagRunBody } from '@/lib/tas
 import type { WorkBoardView, WorkTask } from '@/lib/work-board-catalog'
 import { graphTopology, type GraphEntry, type GraphTopology } from '@/lib/loop-control'
 import { ScheduledLoops } from '@/components/ScheduledLoops'
-import { ConnectClient, OpenWeightPresets, presetForm } from '@/components/ConnectClient'
+import { ConnectClient, presetForm } from '@/components/ConnectClient'
 import { LaneBadge } from '@/components/LaneBadge'
 import { GraphCatalog } from '@/components/GraphCatalog'
 import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
@@ -241,8 +241,8 @@ describe('the graphs and the /loops page (spec 0047; sixteen since spec 0048)', 
   it('the catalog lists every valid graph and marks the operational ones; /loops is the Loops page', () => {
     const entries: GraphEntry[] = names.map((n) => ({ name: n, valid: true, id: load(n).id, node_count: load(n).nodes.length }))
     const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: [...entries, { name: 'broken.json', valid: false }] }))
-    expect(html).toContain('<span class="wb-count">16</span>')
-    expect(html).toContain('G-Exec · parallel task DAG')
+    expect(html).toContain(' Loop Definitions (16)</h2>')
+    expect(html).toContain('G-Exec · task DAG waves')
     expect(html).toContain('href="/runs?view=graph&amp;graph=error-recovery.json"')
     expect(html).not.toContain('broken.json')
     expect(LoopsPage).toBe(RunsPage)
@@ -304,7 +304,7 @@ describe('the Fast Open-Weight lane and the Speed / Lane badge (spec 0047)', () 
     expect(chatOut(chat)).not.toHaveProperty('tokens_per_sec')
     expect(receipt({ ...chat, tokens_per_sec: 400 })).toContain('400.0 tok/s')
   })
-  it('/connect shows the Fast Open-Weight presets beside the subscription and API providers, each badged', () => {
+  it('/connect shows the open-weight presets beside the subscription and API providers in one grid, each badged', () => {
     const view: WorkbenchView = {
       state: 'on', canWrite: true, agents: [], usage: null, notes: {},
       providers: [
@@ -315,7 +315,8 @@ describe('the Fast Open-Weight lane and the Speed / Lane badge (spec 0047)', () 
       models: [model('llama-3.3-70b-versatile', 'groq', { latency_ms: 610, tokens_per_sec: 498.6 })],
     }
     const html = renderToStaticMarkup(createElement(ConnectClient, { view, initialTab: 'models' }))
-    expect(html).toContain('Fast Open-Weight')
+    // Spec 0049: open-weight is a lane of the one grid, not a section of its own.
+    expect(html).not.toContain('Fast Open-Weight')
     expect(html).toContain('Subscription · acpx')
     expect(html).toContain('Open-Weight · fast')
     expect(html).toContain('>API<')
@@ -323,8 +324,8 @@ describe('the Fast Open-Weight lane and the Speed / Lane badge (spec 0047)', () 
     expect(html).toContain('610 ms · 499 tok/s')
     expect(html).toContain('data-preset="cerebras"')
     expect(html).toContain('Add 1 suggested model')  // groq is saved, one of its two suggested models is there
-    const ro = renderToStaticMarkup(createElement(OpenWeightPresets, { providers: [], models: [], canWrite: false, onConnect: () => undefined, onModel: () => undefined }))
-    expect(ro).toMatch(/<button type="button" class="btn sm primary" disabled="" title="Read-only/)
+    const ro = renderToStaticMarkup(createElement(ConnectClient, { view: { ...view, canWrite: false, providers: [], models: [] }, initialTab: 'models' }))
+    expect(ro).toMatch(/data-preset="groq">[\s\S]*?<button type="button" class="btn sm" disabled="" title="Read-only/)
   })
 })
 

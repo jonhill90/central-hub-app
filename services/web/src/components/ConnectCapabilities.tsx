@@ -7,19 +7,23 @@
 // loop-engine's secret vault writable, every connector form (Proxmox VE, Grafana, OPNsense, Keycloak, Obsidian, Azure
 // OpenTofu and a custom one) takes the key in a password field and Save & Test stores it in the vault, saves the
 // connector with its vault:connectors/<id> reference and probes it (VaultKeyField.tsx). Spec 0046: a GitHub or Obsidian
-// card has Run Action, which opens ConnectorRunAction.tsx's drawer.
+// card has Run Action, which opens ConnectorRunAction.tsx's drawer. Spec 0049: this is /connect/systems, Systems &
+// Infrastructure; every system has its brand mark (BrandIcon.tsx), and OpenBao, Kubernetes (c1), Paperclip, Tailscale
+// and GitHub are quick-connect cards beside spec 0042's six.
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Boxes, KeyRound, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus, X, Zap } from 'lucide-react'
 import {
   ACCESS_MODE_CHOICES, ACCESS_MODE_LABELS, CONNECTOR_KIND_CHOICES, CONNECTOR_KIND_LABELS, CONNECTOR_STATUS_LABELS, CONNECTOR_TEMPLATES,
-  HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, SECRET_STATUS_LABELS, SKILLS_CATALOG, TOOLS, bundledMarketplace, filterMarket, installBody, looksLikeKey, monogram, num,
+  HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, SECRET_STATUS_LABELS, SKILLS_CATALOG, TOOLS, bundledMarketplace, filterMarket, installBody, looksLikeKey, num,
   type AccessMode, type ConnectorKind, type ConnectorStatus, type ConnectorTemplate, type MarketItem, type WbAgent, type WbConnector, type WbMarketplace, type WbPlugin, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { agentPath, connectorPath, pluginPath, send, sentence } from './workbench-api'
 import { VaultKeyField, vaultWritable } from './VaultKeyField'
 import { ConnectorRunDrawer, canRun } from './ConnectorRunAction'
 import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultStored, type VaultView } from '@/lib/vault'
+import { connectorSlug } from '@/lib/brand-icons'
+import { BrandIcon, BrandTile } from './BrandIcon'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
 type Feedback = { kind: 'ok' | 'error'; text: string } | null
@@ -80,7 +84,7 @@ export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefin
       {fb && <p className={`wb-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>}
       <article className="wb-sys wb-hubmcp">
         <div className="wb-sys-r1">
-          <span className="icon-box"><Plug size={18} aria-hidden="true" /></span>
+          <span className="wb-pmono brand-tile cx-hub-mark" aria-hidden="true"><BrandIcon slug="hub-mcp" size={20} /></span>
           <span className="wb-pv-t"><b>hub-mcp</b><small>The Central Hub&apos;s MCP server in this repository (D-0009): {HUB_MCP_TOOL_COUNT} tools, {HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT} read-only and {HUB_MCP_ADMIN_TOOL_COUNT} admin-gated control tools, each off unless loop control is set and refused to a caller outside its admin groups</small></span>
           <span className="wb-tag ok">Built</span>
           <span className="wb-pin" title={`The central-hub-mcp skill that teaches these tools: ${SKILLS_CATALOG.pinned_commit}`}><Pin size={13} aria-hidden="true" />{SKILLS_CATALOG.source_repo} @ <code>{SKILLS_CATALOG.pinned_ref}</code></span>
@@ -105,7 +109,7 @@ export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefin
           {connectors.map((c) => (
             <article key={c.id} className={`wb-pv wb-cn${c.access_mode === 'approval_gated' ? ' gated' : ''}${c.enabled ? '' : ' dis'}`}>
               <div className="wb-pv-top">
-                <span className={`wb-pmono kc-${c.kind}`} aria-hidden="true">{monogram(c.name)}</span>
+                <BrandTile slug={connectorSlug(c.kind)} />
                 <span className="wb-pv-t"><b>{c.name}</b><small>{CONNECTOR_KIND_LABELS[c.kind]} · {c.id}</small></span>
                 <ConnectorPill status={c.status} />
               </div>
@@ -136,9 +140,9 @@ export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefin
       {templates.length > 0 && <h3 className="wb-sub">Quick connect <small className="muted">a starting form for each; replace the example endpoint</small></h3>}
       <div className="wb-sysgrid">
         {templates.map((t) => (
-          <article key={t.id} className={`wb-sys${t.access_mode === 'approval_gated' ? ' gated' : ''}`}>
+          <article key={t.id} className={`wb-sys${t.access_mode === 'approval_gated' ? ' gated' : ''}`} data-kind={t.kind}>
             <div className="wb-sys-r1">
-              <span className={`wb-pmono kc-${t.kind}`} aria-hidden="true">{monogram(t.name)}</span>
+              <BrandTile slug={connectorSlug(t.kind)} />
               <span className="wb-pv-t"><b>{t.name}</b><small>{t.summary}</small></span>
             </div>
             <div className="wb-chiprow">

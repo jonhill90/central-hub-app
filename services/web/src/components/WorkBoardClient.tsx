@@ -7,9 +7,11 @@
 // database is shown when there is one, else "Not connected". Spec 0040: a third view, the Task DAG (WorkDagSvg.tsx), draws
 // the tasks by what each waits on, and the new-task drawer and the inspector take the tasks a task depends on.
 // Spec 0047: a parent task with sub-tasks offers an admin Run Task DAG (RunTaskDag.tsx), on its card and in the inspector.
+// Spec 0049: the new-task drawer and the inspector set a task's Parent Task / Epic (parent_task_id) and its Depends On
+// list, the inspector adds a sub-task to an epic in one step, and Auto-refresh (5s) reads the board again while it is on.
 import Link from 'next/link'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ArrowRight, CircleDot, Columns3, Eye, GitBranch, Lock, MessageSquare, Network, Plus, Rows3, Search, Send, UserRound, X } from 'lucide-react'
+import { ArrowRight, CircleDot, Columns3, Eye, GitBranch, Layers, Lock, MessageSquare, Network, Plus, RefreshCw, Rows3, Search, Send, UserRound, X } from 'lucide-react'
 import {
   ACCEPTANCE_MAX, BODY_MAX, CLOSED_STATUSES, DEPENDS_MAX, NO_FILTER, PRIORITIES, STATUS_LABELS, TASK_STATUSES, TITLE_MAX,
   columns, countsLine, eventLine, filterTasks, looksLikeCredential, parseDependsOn, progress,
@@ -18,7 +20,7 @@ import {
 import { send, sentence } from './workbench-api'
 import { WorkDagSvg } from './WorkDagSvg'
 import { RunTaskDag } from './RunTaskDag'
-import { isDagParent, subTasks } from '@/lib/task-dag-run'
+import { AUTO_REFRESH_KEY, AUTO_REFRESH_MS, isDagParent, parentChoices, subTasks } from '@/lib/task-dag-run'
 
 /** Spec 0047: Run Task DAG is offered (an admin with loop control on); `liveEnabled` is whether loop-engine runs live. */
 export interface DagRun { liveEnabled: boolean }
@@ -87,8 +89,11 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
   const [filter, setFilter] = useState<BoardFilter>(NO_FILTER)
   const [open, setOpen] = useState<string | null>(initialTask && first?.tasks.some((t) => t.id === initialTask) ? initialTask : null)
   const [detail, setDetail] = useState<WorkTaskDetail | null>(initialDetail && initialDetail.task.id === open ? initialDetail : null)
-  const [creating, setCreating] = useState(false)
+  // Spec 0049: a new task's drawer, opened blank (true) or as a sub-task of a parent (its id).
+  const [creating, setCreating] = useState<boolean | string>(false)
   const [notice, setNotice] = useState<Notice>(null)
+  const [auto, setAuto] = useState(false)
+  const [readAt, setReadAt] = useState<string | null>(null)
   const agents = view.agents ?? []
   const shown = useMemo(() => filterTasks(tasks, filter), [tasks, filter])
   const repos = useMemo(() => [...new Set(tasks.map((t) => t.repo).filter(Boolean))].sort(), [tasks])
@@ -99,7 +104,7 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
 
   async function reload(id: string | null = open) {
     const list = await send<WorkTaskList>('GET', `${API}?limit=200`)
-    if (list.ok) { setTasks(list.result.tasks); setCounts(list.result.counts_by_status); setTotal(list.result.total) }
+    if (list.ok) { setTasks(list.result.tasks); setCounts(list.result.counts_by_status); setTotal(list.result.total); setReadAt(new Date().toISOString()) }
     if (id) {
       const d = await send<WorkTaskDetail>('GET', taskPath(id))
       setDetail(d.ok ? d.result : null)
@@ -126,6 +131,20 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
     if (open && live && detail === null) void send<WorkTaskDetail>('GET', taskPath(open)).then((d) => d.ok && setDetail(d.result))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- once, for a task named in the address
 
+  // Spec 0049: the auto-refresh choice is the browser's, kept across visits; it is off until chosen.
+  useEffect(() => { try { setAuto(localStorage.getItem(AUTO_REFRESH_KEY) === 'on') } catch { /* private window */ } }, [])
+  const flipAuto = () => {
+    const next = !auto
+    setAuto(next)
+    try { localStorage.setItem(AUTO_REFRESH_KEY, next ? 'on' : 'off') } catch { /* private window */ }
+  }
+  // While it is on, the live board (and the open task's history) is read every 5 seconds, skipped while the tab is hidden.
+  useEffect(() => {
+    if (!auto || !live) return
+    const tick = setInterval(() => { if (!document.hidden) void reload() }, AUTO_REFRESH_MS)
+    return () => clearInterval(tick)
+  }, [auto, live, open]) // eslint-disable-line react-hooks/exhaustive-deps -- reload reads the latest open task
+
   const task = tasks.find((t) => t.id === open) ?? detail?.task ?? null
   const state = view.state === 'off' ? (copy ? 'copy' : 'off') : view.state === 'signed_out' ? 'signed_out' : live ? 'live' : 'error'
 
@@ -141,6 +160,11 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
           <button type="button" className="wb-chip" aria-pressed={mode === 'table'} onClick={() => setMode('table')}><Rows3 size={13} aria-hidden="true" />Table / Queue</button>
           <button type="button" className="wb-chip" aria-pressed={mode === 'dag'} onClick={() => setMode('dag')}><Network size={13} aria-hidden="true" />Task DAG</button>
         </div>
+        <button type="button" className="wb-chip wk-auto" aria-pressed={auto} disabled={!live} onClick={flipAuto}
+          title={live ? 'Read the board again every 5 seconds while this tab is showing' : 'Auto-refresh reads the live board, which is not connected'}>
+          <RefreshCw size={13} aria-hidden="true" className={auto && live ? 'spin-slow' : undefined} />Auto-refresh (5s)
+        </button>
+        {auto && live && readAt && <small className="muted wk-read-at">Updated {readAt.slice(11, 19)} UTC</small>}
         <button type="button" className="btn primary sm" disabled={!view.canWrite} title={view.canWrite ? 'Add a task to the board' : READ_ONLY} onClick={() => setCreating(true)}>
           <Plus size={15} aria-hidden="true" />New Task
         </button>
@@ -211,9 +235,10 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
 
       {task && (
         <Inspector key={`${task.id}:${task.version}`} task={task} tasks={tasks} detail={detail?.task.id === task.id ? detail : null} live={live} canWrite={view.canWrite}
-          dagRun={runDag} actor={view.actor} agents={agents} notice={notice} onClose={() => { setOpen(null); setDetail(null); setNotice(null) }} act={act} />
+          dagRun={runDag} actor={view.actor} agents={agents} notice={notice} onClose={() => { setOpen(null); setDetail(null); setNotice(null) }} act={act}
+          onSubTask={(id) => { setOpen(null); setDetail(null); setNotice(null); setCreating(id) }} />
       )}
-      {creating && <NewTask agents={agents} tasks={tasks} onClose={() => setCreating(false)} act={async (body) => { const ok = await act('POST', API, body, 'Task created.'); if (ok) setCreating(false); return ok }} />}
+      {creating !== false && <NewTask agents={agents} tasks={tasks} parent={typeof creating === 'string' ? creating : null} onClose={() => setCreating(false)} act={async (body) => { const ok = await act('POST', API, body, 'Task created.'); if (ok) setCreating(false); return ok }} />}
     </div>
   )
 }
@@ -224,19 +249,34 @@ function Field({ label, wide, children }: { label: string; wide?: boolean; child
 
 type Act = (method: 'POST' | 'PATCH', path: string, body: object, done: string) => Promise<boolean>
 
-/** Spec 0040: the tasks a task waits on, typed as ids (comma-separated) or added from a picker of the board's others. */
+/** Spec 0049: a task's Parent Task / Epic: none (a top-level task) or one open task that is not itself nor below it. */
+function ParentPicker({ value, onChange, tasks, self, disabled }: { value: string; onChange: (v: string) => void; tasks: WorkTask[]; self: string | null; disabled?: boolean }) {
+  const choices = parentChoices(tasks, self)
+  const known = !value || choices.some((t) => t.id === value)
+  return (
+    <Field label="Parent Task / Epic" wide>
+      <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} aria-describedby="wk-parent-hint">
+        <option value="">None: a top-level task or epic</option>
+        {!known && <option value={value}>{value} (not on this board)</option>}
+        {choices.map((t) => <option key={t.id} value={t.id}>{subTasks(tasks, t.id).length ? '◆ Epic · ' : ''}{t.title} ({t.id})</option>)}
+      </select>
+      <small id="wk-parent-hint" className="muted">A task with sub-tasks is an epic: Run Task DAG runs its sub-tasks wave by wave.</small>
+    </Field>
+  )
+}
+
+/** Spec 0040: the tasks a task waits on, typed as ids (comma-separated) or added from a picker of the board's others.
+ *  Spec 0049: a multi-selector, Depends On, whose chosen tasks are chips; the ids may still be typed. */
 function DependsOn({ value, onChange, tasks, self, disabled }: { value: string; onChange: (v: string) => void; tasks: WorkTask[]; self: string | null; disabled?: boolean }) {
   const ids = parseDependsOn(value)
   const title = new Map(tasks.map((t) => [t.id, t]))
   const choices = tasks.filter((t) => t.id !== self && !ids.includes(t.id) && t.status !== 'cancelled')
   return (
-    <div className="wk-deps">
-      <Field label={`Depends on (task ids, comma-separated, at most ${DEPENDS_MAX})`} wide>
-        <input value={value} disabled={disabled} placeholder="schema-migration, api-routes" onChange={(e) => onChange(e.target.value)} />
-      </Field>
+    <div className="wk-deps" role="group" aria-label="Depends On">
+      <p className="wk-deps-h"><b>Depends On</b> <small className="muted">{ids.length} of at most {DEPENDS_MAX}: the tasks that must be done first</small></p>
       <div className="wk-deps-row">
         <select aria-label="Add a dependency" value="" disabled={disabled || ids.length >= DEPENDS_MAX} onChange={(e) => { if (e.target.value) onChange([...ids, e.target.value].join(', ')) }}>
-          <option value="">Add a dependency…</option>
+          <option value="">Add a task it depends on…</option>
           {choices.map((t) => <option key={t.id} value={t.id}>{t.title} ({t.id})</option>)}
         </select>
         {ids.map((d) => {
@@ -249,17 +289,20 @@ function DependsOn({ value, onChange, tasks, self, disabled }: { value: string; 
           )
         })}
       </div>
+      <Field label="Or type task ids, comma-separated" wide>
+        <input value={value} disabled={disabled} placeholder="schema-migration, api-routes" onChange={(e) => onChange(e.target.value)} />
+      </Field>
       {ids.length > DEPENDS_MAX && <p className="wb-note error">At most {DEPENDS_MAX} dependencies.</p>}
     </div>
   )
 }
 
-function Inspector({ task, tasks, detail, live, canWrite, dagRun = null, actor, agents, notice, onClose, act }: {
+function Inspector({ task, tasks, detail, live, canWrite, dagRun = null, actor, agents, notice, onClose, act, onSubTask }: {
   task: WorkTask; tasks: WorkTask[]; detail: WorkTaskDetail | null; live: boolean; canWrite: boolean; dagRun?: DagRun | null; actor: string | null; agents: BoardAgent[]
-  notice: Notice; onClose: () => void; act: Act
+  notice: Notice; onClose: () => void; act: Act; onSubTask?: (parentId: string) => void
 }) {
   const ro = !canWrite || !live
-  const [draft, setDraft] = useState({ title: task.title, description: task.description, status: task.status, priority: task.priority, repo: task.repo, spec_ref: task.spec_ref, run_id: task.run_id ?? '', depends_on: task.depends_on.join(', ') })
+  const [draft, setDraft] = useState({ title: task.title, description: task.description, status: task.status, priority: task.priority, repo: task.repo, spec_ref: task.spec_ref, run_id: task.run_id ?? '', depends_on: task.depends_on.join(', '), parent_task_id: task.parent_task_id ?? '' })
   const [to, setTo] = useState('')
   const [toStatus, setToStatus] = useState<TaskStatus | ''>('review')
   const [note, setNote] = useState('')
@@ -270,8 +313,10 @@ function Inspector({ task, tasks, detail, live, canWrite, dagRun = null, actor, 
   const held = task.claimed_by !== null && !mine
   const v = task.version
   const deps = parseDependsOn(draft.depends_on)
-  const changes = Object.fromEntries(Object.entries(draft).filter(([k, val]) => (k === 'run_id' ? (val || null) !== task.run_id : k === 'depends_on' ? deps.join(',') !== task.depends_on.join(',') : val !== task[k as keyof WorkTask]))
-    .map(([k, val]) => [k, k === 'run_id' ? (val || null) : k === 'depends_on' ? deps : val]))
+  const nullable = (k: string) => k === 'run_id' || k === 'parent_task_id'
+  const changes = Object.fromEntries(Object.entries(draft).filter(([k, val]) => (nullable(k) ? (val || null) !== task[k as 'run_id' | 'parent_task_id'] : k === 'depends_on' ? deps.join(',') !== task.depends_on.join(',') : val !== task[k as keyof WorkTask]))
+    .map(([k, val]) => [k, nullable(k) ? (val || null) : k === 'depends_on' ? deps : val]))
+  const subs = subTasks(tasks, task.id)
   const dirty = Object.keys(changes).length > 0
   const credential = [draft.title, draft.description, note, comment, force].some(looksLikeCredential)
 
@@ -305,10 +350,14 @@ function Inspector({ task, tasks, detail, live, canWrite, dagRun = null, actor, 
           </div>
           {dagRun && isDagParent(task, tasks) && (
             <div className="wk-dag-run">
-              <span className="muted">{subTasks(tasks, task.id).length} sub-tasks: run them as a DAG, wave by wave</span>
-              <RunTaskDag parentId={task.id} subTaskCount={subTasks(tasks, task.id).length} liveEnabled={dagRun.liveEnabled} withParallel />
+              <span className="muted">{subs.length} sub-tasks: run them as a DAG, wave by wave</span>
+              <RunTaskDag parentId={task.id} subTaskCount={subs.length} liveEnabled={dagRun.liveEnabled} withParallel />
             </div>
           )}
+          <div className="wk-epic">
+            <span className="muted"><Layers size={13} aria-hidden="true" />{subs.length ? `Epic: ${subs.length} sub-task${subs.length === 1 ? '' : 's'}${task.parent_task_id ? ` · under ${task.parent_task_id}` : ''}` : task.parent_task_id ? `Sub-task of ${task.parent_task_id}` : 'A top-level task'}</span>
+            {onSubTask && <button type="button" className="btn sm" disabled={ro || closed} title={ro ? READ_ONLY : 'A new task with this one as its parent'} onClick={() => onSubTask(task.id)}><Plus size={13} aria-hidden="true" />Add sub-task</button>}
+          </div>
           {held && !ro && <Field label={`Reason to take it from ${task.claimed_by} (kept in the history)`} wide><input value={force} maxLength={500} onChange={(e) => setForce(e.target.value)} /></Field>}
 
           <div className="wk-insp">
@@ -322,6 +371,7 @@ function Inspector({ task, tasks, detail, live, canWrite, dagRun = null, actor, 
             <Field label="Repo"><input value={draft.repo} disabled={ro} onChange={(e) => setDraft({ ...draft, repo: e.target.value })} /></Field>
             <Field label="Spec"><input value={draft.spec_ref} disabled={ro} onChange={(e) => setDraft({ ...draft, spec_ref: e.target.value })} /></Field>
             <Field label="Linked loop run" wide><input value={draft.run_id} disabled={ro} placeholder="run id" onChange={(e) => setDraft({ ...draft, run_id: e.target.value })} /></Field>
+            <ParentPicker value={draft.parent_task_id} onChange={(v) => setDraft({ ...draft, parent_task_id: v })} tasks={tasks} self={task.id} disabled={ro} />
           </div>
           <DependsOn value={draft.depends_on} onChange={(v) => setDraft({ ...draft, depends_on: v })} tasks={tasks} self={task.id} disabled={ro} />
           {task.depends_on.length > 0 && (
@@ -397,8 +447,9 @@ export function Timeline({ events }: { events: WorkEvent[] }) {
   )
 }
 
-function NewTask({ agents, tasks, onClose, act }: { agents: BoardAgent[]; tasks: WorkTask[]; onClose: () => void; act: (body: object) => Promise<boolean> }) {
-  const [d, setD] = useState({ title: '', description: '', priority: 'p1' as Priority, status: 'ready' as TaskStatus, assignee: '', repo: '', spec_ref: '', labels: '', acceptance: '', depends_on: '' })
+export function NewTask({ agents, tasks, parent = null, onClose, act }: { agents: BoardAgent[]; tasks: WorkTask[]; parent?: string | null; onClose: () => void; act: (body: object) => Promise<boolean> }) {
+  const from = parent ? tasks.find((t) => t.id === parent) : undefined
+  const [d, setD] = useState({ title: '', description: '', priority: (from?.priority ?? 'p1') as Priority, status: 'ready' as TaskStatus, assignee: '', repo: from?.repo ?? '', spec_ref: from?.spec_ref ?? '', labels: '', acceptance: '', depends_on: '', parent_task_id: parent ?? '' })
   const deps = parseDependsOn(d.depends_on)
   const criteria = d.acceptance.split('\n').map((s) => s.trim()).filter(Boolean)
   const labels = d.labels.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
@@ -409,7 +460,7 @@ function NewTask({ agents, tasks, onClose, act }: { agents: BoardAgent[]; tasks:
     ...(d.assignee ? { assignee_agent_id: d.assignee } : {}), ...(d.repo.trim() ? { repo: d.repo.trim() } : {}),
     ...(d.spec_ref.trim() ? { spec_ref: d.spec_ref.trim() } : {}), ...(labels.length ? { labels } : {}),
     ...(criteria.length ? { acceptance: criteria.map((text) => ({ text, done: false })) } : {}),
-    ...(deps.length ? { depends_on: deps } : {}),
+    ...(deps.length ? { depends_on: deps } : {}), ...(d.parent_task_id ? { parent_task_id: d.parent_task_id } : {}),
   }
   return (
     <>
@@ -417,7 +468,7 @@ function NewTask({ agents, tasks, onClose, act }: { agents: BoardAgent[]; tasks:
       <aside className="wb-slide wk-slide" role="dialog" aria-modal="true" aria-labelledby="wk-new-title">
         <header className="wb-sh">
           <Plus size={18} aria-hidden="true" />
-          <div><h2 id="wk-new-title">New Task</h2><small className="muted">It goes on the shared board with its first history event.</small></div>
+          <div><h2 id="wk-new-title">{parent ? 'New Sub-task' : 'New Task'}</h2><small className="muted">{parent ? `Under ${from?.title ?? parent}; it` : 'It'} goes on the shared board with its first history event.</small></div>
           <button type="button" className="btn sm" onClick={onClose} aria-label="Close"><X size={15} aria-hidden="true" /></button>
         </header>
         <div className="wb-sb">
@@ -432,6 +483,7 @@ function NewTask({ agents, tasks, onClose, act }: { agents: BoardAgent[]; tasks:
             <Field label="Labels (comma-separated)"><input value={d.labels} onChange={(e) => setD({ ...d, labels: e.target.value })} placeholder="ui, backend" /></Field>
             <Field label={`Acceptance criteria, one a line (at most ${ACCEPTANCE_MAX})`} wide><textarea value={d.acceptance} rows={4} onChange={(e) => setD({ ...d, acceptance: e.target.value })} /></Field>
           </div>
+          <div className="wk-form"><ParentPicker value={d.parent_task_id} onChange={(v) => setD({ ...d, parent_task_id: v })} tasks={tasks} self={null} /></div>
           <DependsOn value={d.depends_on} onChange={(v) => setD({ ...d, depends_on: v })} tasks={tasks} self={null} />
           {credential && <p className="wb-note error">That text looks like a credential; name where it is kept instead.</p>}
           <footer className="wb-sf">

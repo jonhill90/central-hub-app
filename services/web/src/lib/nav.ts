@@ -4,7 +4,9 @@ export interface NavLink { id: string; label: string; href: string }
 export interface NavGroup { id: string; label: string; href: string; children: NavLink[] }
 /** A labelled block of the side menu (spec 0034): Operate, Build, Connect (spec 0036) or Account. */
 export interface NavSection { id: string; label: string; links: NavLink[] }
-/** `sections` is the side menu's workspaces; `top` is the same links in order, flat; `areas` is the Lab Map. */
+/** `sections` is the side menu's workspaces; `top` is the same links in order, flat; `areas` is spec 0001's catalog of
+ *  areas and rooms, which spec 0049 takes out of the menu, the home page and the palette (its static rooms disagreed with
+ *  the live connectors): only the breadcrumb of an /areas or /rooms page, still served, names them. */
 export interface Nav { sections: NavSection[]; top: NavLink[]; areas: NavGroup[] }
 export interface Crumb { label: string; href?: string }
 
@@ -12,6 +14,7 @@ export interface Crumb { label: string; href?: string }
 const SECTIONS: NavSection[] = [
   { id: 'operate', label: 'Operate', links: [
     { id: 'hub', label: 'Home', href: '/' },
+    // Spec 0049: the runs of the loop definitions; /loops is the same page, its catalog headed Loop Definitions.
     { id: 'runs', label: 'Loops', href: '/runs' },
     { id: 'chat', label: 'Chat', href: '/chat' },
     { id: 'work', label: 'Work', href: '/work' },
@@ -51,20 +54,25 @@ export function currentLink(nav: Nav, pathname: string): NavLink | null {
   return nav.top.find((l) => pathname === l.href || (l.href !== '/' && pathname.startsWith(l.href + '/'))) ?? null
 }
 
-/** The Lab Map opens by itself only on an area or room page. */
-export function labMapOpen(pathname: string): boolean {
+/** Whether a page is one of spec 0001's catalog pages, an area or a room. */
+export function catalogPage(pathname: string): boolean {
   return pathname.startsWith('/areas/') || pathname.startsWith('/rooms/')
 }
 
 const segment = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
+/** Spec 0049: the Connect workspace's sub-routes, by name. */
+const SECTION_LABELS: Record<string, string> = {
+  '/connect/identity': 'Identity & Access', '/connect/systems': 'Systems & Infrastructure',
+  '/connect/extensions': 'Marketplaces, Plugins & Skills', '/connect/guardrails': 'Guardrails & Vault',
+}
 
-/** The top bar's trail: `Central Hub / Loops`, `Central Hub / Loops / <run>`, `Central Hub / Lab Map / <area> / <room>`.
+/** The top bar's trail: `Central Hub / Loops`, `Central Hub / Loops / <run>`, `Central Hub / Catalog / <area> / <room>`.
  *  Every label comes from the nav or the path. The last crumb is the current page and has no link, and neither has
- *  `Lab Map`, which has no page of its own. */
+ *  `Catalog`, which has no page of its own. Spec 0049: a Connect section is named, not its path segment. */
 export function breadcrumb(nav: Nav, pathname: string): Crumb[] {
   const trail: Crumb[] = [{ label: 'Central Hub', href: '/' }]
-  if (labMapOpen(pathname)) {
-    trail.push({ label: 'Lab Map' })
+  if (catalogPage(pathname)) {
+    trail.push({ label: 'Catalog' })
     const area = nav.areas.find((a) => pathname === a.href || a.children.some((c) => c.href === pathname))
     if (area) {
       trail.push({ label: area.label, href: area.href })
@@ -76,7 +84,7 @@ export function breadcrumb(nav: Nav, pathname: string): Crumb[] {
     if (link) {
       trail.push({ label: link.label, href: link.href })
       const rest = pathname.slice(link.href.length).split('/').filter(Boolean)
-      if (rest.length > 0) trail.push({ label: segment(rest[rest.length - 1]), href: pathname })
+      if (rest.length > 0) trail.push({ label: SECTION_LABELS[pathname] ?? segment(rest[rest.length - 1]), href: pathname })
     }
   }
   trail[trail.length - 1] = { label: trail[trail.length - 1].label }

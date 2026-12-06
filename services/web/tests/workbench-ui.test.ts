@@ -12,11 +12,12 @@ import {
 } from '@/lib/workbench-control'
 import {
   AGENT_ID_RE, AGENT_STATUS_CHOICES, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, CONNECTOR_TEMPLATES, HANDLE_RE, LOCK_PREFIX, MODEL_ID_RE, PROVIDER_KIND_CHOICES,
-  PROVIDER_SLOTS, SKILLS, TEMPLATES, TOOLS, agentTab, connectTab, draftBody, filterModels, filterSkills, formatRule, looksLikeKey, money, monogram, newAgentBody,
+  PROVIDER_SLOTS, SKILLS, TEMPLATES, TOOLS, agentTab, connectTab, draftBody, filterModels, filterSkills, formatRule, looksLikeKey, money, newAgentBody,
   parseRule, toDraft, unsavedSlots, type WbAgent, type WbModel, type WbProvider, type WbUsage, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { AgentsStudioClient } from '@/components/AgentsStudioClient'
 import { ConnectClient } from '@/components/ConnectClient'
+import { PROVIDER_CATALOG } from '@/lib/connect-catalog'
 
 // Spec 0036: the A1 Agents Studio (/agents) and C1 Connect & Guardrails (/connect), their server-side first read, and
 // the client rules they restate. The pages render on the server here; a loopback mock stands in for `loop-engine serve`.
@@ -26,6 +27,7 @@ vi.mock('next/headers', () => ({
 }))
 const { default: AgentsPage } = await import('@/app/agents/page')
 const { default: ConnectPage } = await import('@/app/connect/page')
+const { default: GuardrailsPage } = await import('@/app/connect/guardrails/page')
 
 const SECRET = 'oidc-workbench-ui-secret'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-wb-ui-'))
@@ -117,15 +119,14 @@ describe('the restated rules agree with the server\'s (spec 0036)', () => {
     expect(() => checkKeyHint('••••7Q2f')).not.toThrow()
     expect(looksLikeKey('sk-ant-api03-' + 'Zq9'.repeat(20))).toBe(true)
     expect(looksLikeKey('ghp_abcdef')).toBe(true)
-    expect(unsavedSlots([{ provider_id: 'anthropic' }]).map((s) => s.provider_id)).toEqual(['openai', 'omniroute', 'ollama', 'openrouter'])
+    // Spec 0049: the local Ollama server is offered once, as the open-weight preset local-ollama, not as a slot too.
+    expect(unsavedSlots([{ provider_id: 'anthropic' }]).map((s) => s.provider_id)).toEqual(['openai', 'omniroute', 'openrouter'])
   })
   it('money says "Not reported" for an unknown cost, never a made-up amount', () => {
     expect(money(null)).toBe('Not reported')
     expect(money('0.000000')).toBe('$0.00')
     expect(money('14.750000')).toBe('$14.75')
     expect(money('0.004200')).toBe('$0.0042')
-    expect(monogram('Local Ollama')).toBe('LO')
-    expect(monogram('builder')).toBe('BU')
     expect(connectTab('policies')).toBe('policies')
     expect(connectTab('nope')).toBe('models')
     expect(agentTab('box')).toBe('box')
@@ -143,10 +144,11 @@ describe('the restated rules agree with the server\'s (spec 0036)', () => {
 })
 
 describe('the A1 Agents Studio (spec 0036)', () => {
-  it('shows the roster with monograms, handles, models and status, the selected agent\'s workbench and the fleet summary', () => {
+  it('shows the roster with brand marks, handles, models and status, the selected agent\'s workbench and the fleet summary', () => {
     const html = studio(view())
     expect(html).toMatch(/<strong>Agents<\/strong><span class="wb-count">2<\/span>/)
-    expect(html).toContain('<span class="wb-mono st-idle" aria-hidden="true">BU</span>')
+    // Spec 0049: the agent's tile is its model's maker's mark (Anthropic for claude-sonnet-5-5), never its initials.
+    expect(html).toMatch(/<span class="wb-mono st-idle" aria-hidden="true"><svg viewBox="0 0 24 24"[^>]*data-brand="anthropic"/)
     expect(html).toContain('<small>@builder · claude-sonnet-5-5</small>')
     expect(html).toContain('href="/agents/builder"')
     expect(html).toMatch(/class="wb-ag on"/)
@@ -216,7 +218,7 @@ describe('the A1 Agents Studio (spec 0036)', () => {
 
 describe('C1 Connect & Guardrails (spec 0036)', () => {
   it('shows each saved provider with its live status, latency and reference, and a slot for each common one not saved', () => {
-    const html = connect(view({ providers: [provider('anthropic'), provider('openai', { display_name: 'OpenAI', kind: 'openai', status: 'not_connected', latency_ms: null, last_checked_at: null, key_hint: null }), provider('ollama', { display_name: 'Local Ollama', kind: 'ollama', status: 'not_connected', latency_ms: null, secret_ref: null, key_hint: null })] }))
+    const html = connect(view({ providers: [provider('anthropic'), provider('openai', { display_name: 'OpenAI', kind: 'openai', status: 'not_connected', latency_ms: null, last_checked_at: null, key_hint: null }), provider('ollama', { display_name: 'Local Ollama', kind: 'ollama', base_url: 'http://localhost:11434', status: 'not_connected', latency_ms: null, secret_ref: null, key_hint: null })] }))
     expect(html).toContain('<b>Anthropic</b><small>Anthropic API · anthropic</small>')
     expect(html).toContain('<span class="wb-pill ps-connected"><span class="wb-dot" aria-hidden="true"></span>connected</span>')
     expect(html).toContain('<dd>412 ms</dd>')
@@ -227,14 +229,17 @@ describe('C1 Connect & Guardrails (spec 0036)', () => {
     expect(html).toContain('<code>no secret_ref</code>')
     expect(html).toContain('<code>openbao:c1/providers/anthropic</code><span class="wb-hintkey">••••7Q2f</span>')
     for (const s of ['OmniRoute Gateway', 'OpenRouter']) expect(html).toContain(`<b>${s}</b>`)
-    expect(html.match(/class="wb-pv off"/g)?.length).toBe(2)
+    // Spec 0049: one grid: every catalog entry not saved (the saved ollama, a local server, takes local-ollama's place too).
+    expect(html.match(/class="wb-pv off"/g)?.length).toBe(PROVIDER_CATALOG.length - 3)
     expect(html).toMatch(/>Test<\/button>/)
     expect(html).toMatch(/>Configure<\/button>/)
     expect(html).toContain('aria-label="Remove anthropic"')
   })
-  it('lists the models with real switches and the four tabs, honouring ?tab=', () => {
+  it('lists the models with real switches and the five sections\' tab strip, each section its own route', () => {
     const html = connect(view())
-    for (const t of ['Available Models', 'MCP &amp; Connectors', 'Marketplace &amp; Skills', 'Policies &amp; Spend']) expect(html).toContain(t)
+    for (const t of ['AI Models &amp; Harnesses', 'Identity &amp; Access', 'Systems &amp; Infrastructure', 'Marketplaces, Plugins &amp; Skills', 'Guardrails &amp; Vault']) expect(html).toContain(t)
+    for (const h of ['/connect/identity', '/connect/systems', '/connect/extensions', '/connect/guardrails']) expect(html).toContain(`href="${h}"`)
+    expect(html).toContain('Available Models')
     expect(html).toContain('role="switch" aria-checked="true" aria-label="Disable claude-sonnet-5-5"')
     expect(html).toContain('role="switch" aria-checked="false" aria-label="Enable claude-haiku-5-5"')
     expect(html).toContain('<td class="num">200K</td>')
@@ -275,7 +280,7 @@ describe('C1 Connect & Guardrails (spec 0036)', () => {
   it('with loop control off, says Not connected, shows the slots to connect and no number', () => {
     const html = connect(OFF)
     expect(html).toContain('<strong>Not connected.</strong> Loop control is off: LOOP_ENGINE_API_URL is not set')
-    expect(html.match(/class="wb-pv off"/g)?.length).toBe(PROVIDER_SLOTS.length)
+    expect(html.match(/class="wb-pv off"/g)?.length).toBe(PROVIDER_CATALOG.length)
     expect(html).toContain('Not connected: the models are read from loop-engine once loop control is on.')
     const pol = connect(OFF, 'policies')
     expect(pol).toContain('<strong>Unavailable.</strong>')
@@ -320,12 +325,13 @@ describe('the pages\' server-side read (spec 0036)', () => {
     jar.value = session(['lab-admins'])
     expect(await loadWorkbench(() => { throw new Error('read the cookie') })).toEqual(OFF)
     const a = renderToStaticMarkup(await AgentsPage({ searchParams: Promise.resolve({}) }))
-    const c = renderToStaticMarkup(await ConnectPage({ searchParams: Promise.resolve({ tab: 'policies' }) }))
+    // Spec 0049: spec 0036's ?tab=policies is sent on to its own section, which reads the same.
+    await expect(ConnectPage({ searchParams: Promise.resolve({ tab: 'policies' }) })).rejects.toMatchObject({ digest: expect.stringContaining(';/connect/guardrails;') })
+    const c = renderToStaticMarkup(await GuardrailsPage())
     expect(a).toContain('<h2>Not connected</h2>')
     expect(a).toContain('href="/agents/builder"')
     expect(c).toContain('<strong>Not connected.</strong>')
-    expect(c).toContain('aria-selected="true" aria-controls="cx-panel"><svg')
-    expect(c).toMatch(/id="cx-tab-policies" aria-selected="true"/)
+    expect(c).toContain('<a aria-current="page" href="/connect/guardrails">')
     expect(jar.reads).toBe(0)
     expect(calls).toEqual([])
     expect((await readWorkbench('agents.list', session(['lab-admins']))).status).toBe(503)
@@ -368,7 +374,7 @@ describe('the pages\' server-side read (spec 0036)', () => {
     jar.value = session(['lab-admins'])
     const a = renderToStaticMarkup(await AgentsPage({ searchParams: Promise.resolve({ agent: 'scout', tab: 'skills' }) }))
     expect(a).toContain('<h1>')
-    expect(a).toMatch(/class="wb-ag on"><button type="button" class="wb-ag-pick" aria-pressed="true"><span class="wb-mono st-paused" aria-hidden="true">SC<\/span>/)
+    expect(a).toMatch(/class="wb-ag on"><button type="button" class="wb-ag-pick" aria-pressed="true"><span class="wb-mono st-paused" aria-hidden="true"><svg[^>]*data-brand="anthropic"/)
     expect(a).toMatch(/id="wb-tab-skills" aria-selected="true"/)
     expect(a).toMatch(/class="btn primary sm wb-new" title="Create a workbench agent"/)
     const c = renderToStaticMarkup(await ConnectPage({ searchParams: Promise.resolve({}) }))

@@ -1,7 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "ontology-evolve/v1",
-  "description": "G-Onto, Layer 7: scan the runtime facts and the ontology projection for predicates, entity kinds and domains the ontology does not name, draft a backward-compatible additive ontology.json patch, validate it, wait for a person's approval and record the proposal (and a task to apply it by pull request). ontology.json itself is never written.",
+  "description": "G-Onto, one of Central Hub's own deterministic operational loops (not the paper's): scan the runtime facts and the ontology projection for predicates, entity kinds and domains the ontology does not name, draft a backward-compatible additive ontology.json patch, validate it, wait for a person's approval and record the proposal (and a task to apply it by pull request). ontology.json itself is never written.",
   "entry": "scan_facts",
   "nodes": [
     {

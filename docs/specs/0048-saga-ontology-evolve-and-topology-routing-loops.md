@@ -1,11 +1,11 @@
 ---
 id: SPEC-0048
 kind: spec
-title: The paper's last four operational loops (compensating rollback, ontology evolution, graph metrics and reliability-weighted routing) and the sixteen-graph catalog with its filter
+title: Four more operational loops of the hub's own (compensating rollback, ontology evolution, graph metrics and reliability-weighted routing) and the sixteen-graph catalog with its filter
 status: done
 created: 2026-12-06
 updated: 2026-12-06
-accepted-evidence: "Owner approval 2026-12-06: the final four missing arXiv:2608.21156v2 operational loops, no new third-party part"
+accepted-evidence: "Owner approval 2026-12-06: four more operational loops (first framed as the paper's; corrected by spec 0049), no new third-party part"
 done-evidence: "This spec's pull request, feat/spec0048-remaining-pdf-loops"
 supersedes: []
 superseded-by:
@@ -15,7 +15,9 @@ superseded-by:
 
 ## Context
 
-[Spec 0047](0047-operational-loops-scheduler-and-open-weight-lane.md) built three of the operational loops the paper the loop graphs follow (arXiv:2608.21156v2) names: G-Exec, G-Recover and G-Contradict. Four were still missing. Nothing undid the board work a failed run left in flight (G-Saga); nothing noticed when the runtime facts used a predicate or an entity kind the ontology does not name (G-Onto, the paper's Layer 7); nothing read the runs' own telemetry to say which graph needs tuning (G-Evolve); and spec 0047 measured each model's speed but did not use it, or any run's outcome, to choose a model (G-Topology).
+> **Correction (spec 0049).** This spec first called these the paper's last four operational loops. arXiv:2608.21156v2 defines no operational loop, and no G-Saga, G-Onto, G-Evolve or G-Topology; it has no "Layer 7" either (its Fig. 4 has an Ontology panel ❼). These are Central Hub's own deterministic loops. G-Saga is loosely inspired by SagaLLM's compensation; the G-* names are the hub's.
+
+[Spec 0047](0047-operational-loops-scheduler-and-open-weight-lane.md) built three operational loops of the hub's own: G-Exec, G-Recover and G-Contradict. Four were still missing. Nothing undid the board work a failed run left in flight (G-Saga); nothing noticed when the runtime facts used a predicate or an entity kind the ontology does not name (G-Onto); nothing read the runs' own telemetry to say which graph needs tuning (G-Evolve); and spec 0047 measured each model's speed but did not use it, or any run's outcome, to choose a model (G-Topology).
 
 The owner approved, on 2026-12-06, these four as this spec, with no new third-party part (STD-0006) and no schema change. `/loops` grows to sixteen graphs, so its catalog gains a filter.
 

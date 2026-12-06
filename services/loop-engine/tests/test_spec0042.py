@@ -201,7 +201,8 @@ def test_plugins_are_installed_toggled_at_their_version_and_uninstalled_with_a_c
         assert [(c["entity_id"], c["op"], c["summary"]) for c in trail] == [
             ("skill:tdd", "deleted", ""), ("mcp_bundle:hub-mcp", "created", "kind mcp_bundle; pinned_ref none; enabled true"),
             ("skill:tdd", "updated", "enabled false"), ("skill:tdd", "created", "kind skill; pinned_ref dc7989d; enabled true")]
-    assert set(CHANGE_KINDS) == {"agent", "provider", "model", "connector", "plugin", "secret", "box", "schedule"}  # spec 0045, 0046, 0047
+    assert set(CHANGE_KINDS) == {"agent", "provider", "model", "connector", "plugin", "secret", "box", "schedule",
+                                 "skill_source"}  # spec 0045, 0046, 0047, 0049
 
 
 def test_postgres_refuses_a_key_or_a_mismatched_kind_written_around_the_store(pg_db):

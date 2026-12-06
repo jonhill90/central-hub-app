@@ -145,6 +145,17 @@ is started with --enable-scheduler (or LOOP_ENGINE_ENABLE_SCHEDULER=1):
                                              the dispatcher's refusal as POST /runs answers it, kept in last_error
     DELETE /workbench/schedules/<id>         {"deleted": true, "schedule_id"}
 
+Spec 0049, skill sources (skill_sources.py) on the same store: the git marketplaces, plugin repositories and custom
+skills an admin adds beside the pinned catalog. Registering one fetches nothing; none holds a key:
+
+    GET    /workbench/skill-sources          {"skill_sources", "count"}: every source, by name
+    POST   /workbench/skill-sources          {"name", "kind", "repo_url"?, "ref"?, "description"?, "skill_markdown"?,
+                                             "enabled"?}: a new source (201 {"skill_source"}); a git_marketplace or
+                                             plugin_repo names an https repo_url to a public host, a custom_skill its
+                                             skill_markdown and no URL or ref
+    PATCH  /workbench/skill-sources/<id>     the fields named (never kind): 200 {"skill_source"}
+    DELETE /workbench/skill-sources/<id>     {"deleted": true, "source_id"}
+
 A vault write or removal appends a `secret` row to the change trail ("secret saved" or "secret removed", never the
 value or its hint) in the same transaction; a write the vault refuses leaves no row. No answer, error or log line holds
 a value: the log shows the route only, never a body.
@@ -246,6 +257,7 @@ from .harness_dispatch import (
     register_worker,
 )
 from .scheduler import Scheduler, SchedulerOff, check_schedule_id
+from .skill_sources import SkillSources, check_source_id
 from .work_store import LIST_DEFAULT as TASKS_DEFAULT
 from .work_store import LIST_MAX as TASKS_MAX
 from .work_store import WorkStore, check_task_id
@@ -433,6 +445,7 @@ def make_handler(
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     schedules = scheduler if scheduler is not None else Scheduler(workbench_factory, dispatcher)  # spec 0047: off
+    sources = SkillSources()  # spec 0049
     executor = connector_executor if connector_executor is not None else ConnectorExecutor(vault=vault)
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
     worker_expected = None if worker_token is None else f"Bearer {worker_token}".encode("utf-8")
@@ -555,6 +568,8 @@ def make_handler(
                 return self._secrets(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "boxes"]:
                 return self._boxes(method, parts[2:], url.query)
+            if parts[:2] == ["workbench", "skill-sources"]:
+                return self._skill_sources(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "schedules"]:
                 return self._schedules(method, parts[2:], url.query)
             if parts[:2] in (["workbench", "ontology"], ["workbench", "facts"], ["workbench", "rag"]):
@@ -901,6 +916,40 @@ def make_handler(
                     raise _Refused(400, "the body is {} and nothing else")
                 return self._send(202, schedules.trigger(store, schedule_id, actor=actor))
 
+        # --- skill sources (spec 0049) --------------------------------------------------------------------------------
+
+        def _skill_sources(self, method: str, rest: list[str], query: str) -> None:
+            if method not in ("POST", "PATCH") and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if rest == []:
+                allowed = ("GET", "POST")
+            elif len(rest) == 1 and rest[0]:
+                allowed = ("PATCH", "DELETE")
+            else:
+                raise _Refused(404, "not found")
+            if method not in allowed:
+                raise _Refused(405, "method not allowed")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            if query:
+                raise _Refused(400, "the skill source paths take no query")
+            try:
+                actor = check_change_actor(self.headers.get(ACTOR_HEADER))
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+            source_id = check_source_id(urllib.parse.unquote(rest[0])) if rest else None
+            body = self._body() if method in ("POST", "PATCH") else None
+            with contextlib.closing(workbench_factory()) as store:
+                if source_id is None and method == "GET":
+                    return self._send(200, sources.listing(store))
+                if source_id is None:
+                    made = sources.create(store, body, actor=actor)
+                    return self._send(201, {"skill_source": made},
+                                      {"Location": f"/workbench/skill-sources/{made['source_id']}"})
+                if method == "PATCH":
+                    return self._send(200, {"skill_source": sources.update(store, source_id, body, actor=actor)})
+                return self._send(200, sources.delete(store, source_id, actor=actor))
+
         # --- the task board (spec 0039) ------------------------------------------------------------------------------
 
         def _tasks(self, method: str, rest: list[str], query: str) -> None:
@@ -1219,7 +1268,7 @@ def make_handler(
 
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
 _LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness",
-                              "secrets", "boxes", "schedules"})
+                              "secrets", "boxes", "schedules", "skill-sources"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
                           "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"}),

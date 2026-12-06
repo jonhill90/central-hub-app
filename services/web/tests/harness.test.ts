@@ -55,6 +55,8 @@ describe('the harness catalog (spec 0030)', () => {
       // Spec 0047: every change to a schedule; the list holds no secret, so it is any signed-in caller's.
       'GET /api/v1/workbench/schedules', 'POST /api/v1/workbench/schedules', 'PATCH /api/v1/workbench/schedules/{scheduleId}', 'DELETE /api/v1/workbench/schedules/{scheduleId}',
       'POST /api/v1/workbench/schedules/{scheduleId}/trigger',
+      // Spec 0049: the skill source registry is an admin's, its reads too.
+      'GET /api/v1/workbench/skill-sources', 'POST /api/v1/workbench/skill-sources', 'PATCH /api/v1/workbench/skill-sources/{sourceId}', 'DELETE /api/v1/workbench/skill-sources/{sourceId}',
     ])
   })
   it('lists every graph with its validity and a topology link, the API, the seams, the agents, areas and rooms', () => {
@@ -89,7 +91,7 @@ describe('the harness catalog (spec 0030)', () => {
     expect(html).toContain('LOOP_ENGINE_API_URL is not set')
     expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
     expect(html).toContain('href="/agents/builder"')
-    expect(html).toMatch(/API operations<\/div><div class="n">77<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043), the harness workers and jobs' 2 (spec 0044), the secret vault's 3 (spec 0045) and the boxes' 6 and a connector's execute (spec 0046) and the schedules' 5 (spec 0047)
+    expect(html).toMatch(/API operations<\/div><div class="n">81<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043), the harness workers and jobs' 2 (spec 0044), the secret vault's 3 (spec 0045) and the boxes' 6 and a connector's execute (spec 0046) and the schedules' 5 (spec 0047) and the skill sources' 4 (spec 0049)
     expect(html).toMatch(/Loop graphs<\/div><div class="n">Unavailable<\/div>/)
   })
   it('is in the menu, the palette and the Command Center\'s workspaces', () => {

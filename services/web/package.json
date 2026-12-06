@@ -2,7 +2,7 @@
   "name": "central-hub-app",
   "version": "0.1.0",
   "private": true,
-  "description": "The Central Hub web app: a map of areas and rooms built from catalog files",
+  "description": "The Central Hub web app: the agents' workbench and cockpit",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

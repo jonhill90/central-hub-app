@@ -12,9 +12,9 @@ const settle = async <T,>(p: Promise<T>): Promise<T | null> => { try { return aw
 export default async function Hub() {
   const api = hub()
   // The asks are read on their own (spec 0037), so a paused run older than the newest 50 is never missed.
-  const [catalog, agents, list, asked, stats, view] = await Promise.all([
-    api.getCatalog(), settle(api.getAgents()), settle<RunList>(api.runs.list({ status: null, limit: 50 })), settle<RunList>(api.runs.list({ status: 'PAUSED_ASK', limit: 50 })),
+  const [agents, list, asked, stats, view] = await Promise.all([
+    settle(api.getAgents()), settle<RunList>(api.runs.list({ status: null, limit: 50 })), settle<RunList>(api.runs.list({ status: 'PAUSED_ASK', limit: 50 })),
     settle<FactStats>(api.facts.stats()), workbenchView(),
   ])
-  return <CommandCenter areas={catalog.areas} rooms={catalog.rooms} sheets={agents ? agents.length : null} list={list} asked={asked} stats={stats} view={view} now={Date.now()} />
+  return <CommandCenter sheets={agents ? agents.length : null} list={list} asked={asked} stats={stats} view={view} now={Date.now()} />
 }

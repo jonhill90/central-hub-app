@@ -1,7 +1,9 @@
-// The seven operational graphs of arXiv:2608.21156v2 (specs 0047 and 0048), by graph file, each with the badge /loops
-// and a run's page show. Every other graph is a delivery loop. Data only, no call.
+// The seven operational loops (specs 0047 and 0048), by loop definition file, each with the badge /loops and a run's page
+// show. Every other definition is a delivery loop. Spec 0049: these are Central Hub's own deterministic loops, loosely
+// inspired by the runtime-state ideas of arXiv:2608.21156v2 (Fig. 8) and SagaLLM; the paper names none of them, and the
+// G-* short names are the hub's. Data only, no call.
 export const OPERATIONAL_GRAPHS: Readonly<Record<string, string>> = {
-  'task-dag-execute.json': 'G-Exec · parallel task DAG',
+  'task-dag-execute.json': 'G-Exec · task DAG waves',
   'error-recovery.json': 'G-Recover · error recovery',
   'contradiction-resolve.json': 'G-Contradict · contradictions',
   'saga-compensate.json': 'G-Saga · compensating rollback',

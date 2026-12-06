@@ -305,7 +305,8 @@ const AGENT_CHECKS: Record<(typeof AGENT_FIELDS)[number], (v: unknown) => unknow
 }
 // --- spec 0042: connectors and plugins, loop-engine's rules restated ------------------------------------------------------
 
-export const CONNECTOR_KINDS = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge'] as const
+// Spec 0049: and openbao, kubernetes, paperclip and tailscale (loop-engine's CONNECTOR_KINDS).
+export const CONNECTOR_KINDS = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip', 'tailscale'] as const
 export const ACCESS_MODES = ['read_only', 'approval_gated'] as const
 export const CONNECTOR_STATUSES = ['not_tested', 'connected', 'auth_required', 'unreachable', 'error'] as const
 export const PLUGIN_KINDS = ['skill', 'plugin', 'mcp_bundle'] as const

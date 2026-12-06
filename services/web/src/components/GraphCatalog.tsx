@@ -1,7 +1,9 @@
 'use client'
-// /loops' graph catalog (specs 0047 and 0048): every graph loop-engine can start, from the GET /graphs the page made
-// already (an admin's start form, or the graph view), each linking to its drawing. The seven operational graphs of
-// arXiv:2608.21156v2 carry their badge, and the pills above the list show all, the operational or the delivery graphs.
+// /loops' Loop Definitions (specs 0047, 0048 and 0049): every loop definition loop-engine can start, from the GET /graphs
+// the page made already (an admin's start form, or the graph view), each linking to its drawing. A loop definition is one
+// bounded state machine a single controller runs, written down as a graph file; it is not the Knowledge Graph of facts
+// (/facts) or the Coordination Graph of agents (/agents), and the heading says so. The seven operational loops (Central
+// Hub's own, operational-graphs.ts) carry their badge, and the pills show all, the operational or the delivery loops.
 // The filter is the browser's own state; no call of its own.
 import { useState } from 'react'
 import Link from 'next/link'
@@ -17,8 +19,8 @@ export function GraphCatalog({ graphs }: { graphs: GraphEntry[] }) {
   return (
     <section className="gc-panel" aria-labelledby="gc-title">
       <div className="gc-head">
-        <h2 id="gc-title"><Workflow size={18} aria-hidden="true" /> Graph catalog <span className="wb-count">{valid.length}</span></h2>
-        <div className="gc-pills" role="group" aria-label="Show graphs">
+        <h2 id="gc-title"><Workflow size={18} aria-hidden="true" /> Loop Definitions ({valid.length})</h2>
+        <div className="gc-pills" role="group" aria-label="Show loop definitions">
           {CATALOG_FILTERS.map((f) => (
             <button key={f} type="button" className="gc-pill" aria-pressed={filter === f} onClick={() => setFilter(f)}>
               {CATALOG_FILTER_LABELS[f]} <b>{filterGraphs(valid, f).length}</b>
@@ -26,6 +28,7 @@ export function GraphCatalog({ graphs }: { graphs: GraphEntry[] }) {
           ))}
         </div>
       </div>
+      <p className="gc-note muted">Each is one bounded loop a run follows, drawn as a graph of steps. Not the <Link href="/facts">Knowledge Graph</Link> of facts, nor the <Link href="/agents?view=graph">Coordination Graph</Link> of agents.</p>
       <ul className="gc-list">
         {shown.map((g) => (
           <li key={g.name} className={isOperational(g.name) ? 'gc-op' : undefined}>

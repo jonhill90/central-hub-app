@@ -130,7 +130,7 @@ LOCAL_KINDS = ("ollama", "openai_compatible")
 PINNED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
 ALLOWED_HOSTS_ENV = "LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS"
 HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
-CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret", "box", "schedule")
+CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret", "box", "schedule", "skill_source")
 CHANGE_OPS = ("created", "updated", "deleted", "executed")
 CHANGE_ACTOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 DEFAULT_CHANGE_ACTOR = "api"
@@ -142,14 +142,17 @@ PROBE_PATHS = {"anthropic": "/v1/models", "openai": "/models", "openai_compatibl
 PROBE_TIMEOUT = 5.0
 PROBE_MAX_BYTES = 65_536
 
-# Spec 0042: the systems an agent may reach (connectors) and the skills and plugins installed for agents.
-CONNECTOR_KINDS = ("proxmox", "grafana", "opnsense", "keycloak", "obsidian", "azure_tofu", "mcp_server", "git_forge")
+# Spec 0042: the systems an agent may reach (connectors) and the skills and plugins installed for agents. Spec 0049: and
+# the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API.
+CONNECTOR_KINDS = ("proxmox", "grafana", "opnsense", "keycloak", "obsidian", "azure_tofu", "mcp_server", "git_forge",
+                   "openbao", "kubernetes", "paperclip", "tailscale")
 CONNECTOR_STATUSES = ("not_tested", "connected", "auth_required", "unreachable", "error")
 ACCESS_MODES = ("read_only", "approval_gated")
 # What a connector's probe asks under its endpoint_url: a path each system answers without a key ('' is the URL itself).
 CONNECTOR_PROBE_PATHS = {
     "proxmox": "/api2/json/version", "grafana": "/api/health", "opnsense": "/api/core/firmware/status",
     "keycloak": "/.well-known/openid-configuration", "obsidian": "/", "azure_tofu": "", "mcp_server": "", "git_forge": "",
+    "openbao": "/v1/sys/health", "kubernetes": "/version", "paperclip": "", "tailscale": "/api/v2",
 }
 # A connector's env: secret_ref names one of these and nothing else (secret_resolver.py reads them), never a variable
 # named for a place or a connection.
@@ -1453,7 +1456,7 @@ CREATE INDEX IF NOT EXISTS workbench_models_provider ON workbench_models (provid
 CREATE TABLE IF NOT EXISTS workbench_changes (
   seq            INTEGER PRIMARY KEY AUTOINCREMENT,
   entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box',
-                                                     'schedule')),
+                                                     'schedule', 'skill_source')),
   entity_id      TEXT NOT NULL CHECK (length(entity_id) BETWEEN 1 AND 256),
   op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted', 'executed')),
   actor          TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
@@ -1465,7 +1468,8 @@ CREATE TABLE IF NOT EXISTS workbench_connectors (
   id              TEXT PRIMARY KEY,
   name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
-                                               'mcp_server', 'git_forge')),
+                                               'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip',
+                                               'tailscale')),
   endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512),
   access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
   secret_ref      TEXT,
@@ -1643,6 +1647,21 @@ CREATE TABLE IF NOT EXISTS scheduled_triggers (
   CHECK (enabled = (next_run_at IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS scheduled_triggers_due ON scheduled_triggers (enabled, next_run_at);
+CREATE TABLE IF NOT EXISTS skill_sources (
+  source_id      TEXT PRIMARY KEY CHECK (length(source_id) BETWEEN 12 AND 68),
+  name           TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+  kind           TEXT NOT NULL CHECK (kind IN ('git_marketplace', 'plugin_repo', 'custom_skill')),
+  repo_url       TEXT CHECK (repo_url IS NULL OR length(repo_url) BETWEEN 1 AND 512),
+  ref            TEXT CHECK (ref IS NULL OR length(ref) BETWEEN 1 AND 128),
+  description    TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+  skill_markdown TEXT CHECK (skill_markdown IS NULL OR length(skill_markdown) BETWEEN 1 AND 65536),
+  enabled        INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  created_by     TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  CHECK ((kind = 'custom_skill') = (skill_markdown IS NOT NULL) AND (kind = 'custom_skill') = (repo_url IS NULL)
+         AND (kind <> 'custom_skill' OR ref IS NULL))
+);
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
@@ -1692,6 +1711,32 @@ def _allow_auth_required(db: sqlite3.Connection) -> None:
         db.execute("PRAGMA foreign_keys = ON")
 
 
+def _allow_new_connector_kinds(db: sqlite3.Connection) -> None:
+    """Spec 0049: a file made before the openbao, kubernetes, paperclip and tailscale connectors has the old kind CHECK, which
+    SQLite cannot alter; the table is made again with the new one and its rows copied in order (foreign keys off for the
+    swap, and checked after), as _allow_auth_required does for the providers."""
+    row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_connectors'").fetchone()
+    if row is None or "'tailscale'" in row["sql"]:
+        return
+    create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_connectors (", 1)[1].split(");", 1)[0]
+    db.execute("PRAGMA foreign_keys = OFF")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute(f"CREATE TABLE workbench_connectors_0049 ({create})")
+            db.execute("INSERT INTO workbench_connectors_0049 SELECT * FROM workbench_connectors ORDER BY rowid")
+            db.execute("DROP TABLE workbench_connectors")
+            db.execute("ALTER TABLE workbench_connectors_0049 RENAME TO workbench_connectors")
+            if db.execute("PRAGMA foreign_key_check").fetchall():
+                raise sqlite3.IntegrityError("foreign key check failed")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
+    finally:
+        db.execute("PRAGMA foreign_keys = ON")
+
+
 def _allow_new_change_kinds(db: sqlite3.Connection) -> None:
     """Spec 0042: a file made before connectors and plugins has the change trail's old entity_kind CHECK; the table is
     made again with the new one and every row copied (an INSERT, which the guards allow; DROP TABLE fires no trigger),
@@ -1699,7 +1744,8 @@ def _allow_new_change_kinds(db: sqlite3.Connection) -> None:
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_changes'").fetchone()
     # Spec 0045: and a file made before the vault's `secret` rows is made again the same way; spec 0046: and one made
     # before the `box` kind and the `executed` op; spec 0047: and one made before the `schedule` kind.
-    if row is None or all(word in row["sql"] for word in ("'secret'", "'box'", "'executed'", "'schedule'")):
+    # Spec 0049: and one made before the `skill_source` kind.
+    if row is None or all(word in row["sql"] for word in ("'secret'", "'box'", "'executed'", "'schedule'", "'skill_source'")):
         return
     create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_changes (", 1)[1].split(");", 1)[0]
     db.execute("BEGIN IMMEDIATE")
@@ -1740,6 +1786,7 @@ class SqliteWorkbenchStore(WorkbenchStore):
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             _allow_auth_required(self._db)
             _allow_new_change_kinds(self._db)
+            _allow_new_connector_kinds(self._db)
         except sqlite3.Error as exc:
             raise WorkbenchError(f"the workbench store cannot be opened ({exc.__class__.__name__})") from None
 

@@ -1,7 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "error-recovery/v1",
-  "description": "G-Recover, Fig. 8 of arXiv:2608.21156v2: inspect a failed, aborted or unobserved run's receipt, classify its failure (transient_network, lease_expired, judge_fail, policy_blocked), make a bounded recovery attempt, verify the recovered run, or escalate to a person's approval.",
+  "description": "G-Recover, one of Central Hub's own deterministic operational loops (Fig. 8-inspired, not the paper's): inspect a failed, aborted or unobserved run's receipt, classify its failure (transient_network, lease_expired, judge_fail, policy_blocked), make a bounded recovery attempt, verify the recovered run, or escalate to a person's approval.",
   "entry": "inspect_run",
   "nodes": [
     {

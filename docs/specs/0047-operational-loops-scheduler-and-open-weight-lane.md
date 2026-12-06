@@ -1,11 +1,11 @@
 ---
 id: SPEC-0047
 kind: spec
-title: The paper's operational loops (task DAG execution, error recovery, contradiction resolution), an opt-in loop scheduler, and a fast open-weight inference lane with measured speed
+title: Three operational loops of the hub's own (task DAG execution, error recovery, contradiction resolution), an opt-in loop scheduler, and a fast open-weight inference lane with measured speed
 status: done
 created: 2026-12-06
 updated: 2026-12-06
-accepted-evidence: "Owner approval 2026-12-06: Decision #2A and the missing arXiv:2608.21156v2 operational loops"
+accepted-evidence: "Owner approval 2026-12-06: Decision #2A and three operational loops (first framed as the paper's; corrected by spec 0049)"
 done-evidence: "This spec's pull request, feat/spec0047-pdf-loops-and-open-weight"
 supersedes: []
 superseded-by:
@@ -15,11 +15,13 @@ superseded-by:
 
 ## Context
 
-The paper the loop graphs follow (arXiv:2608.21156v2) names three operational loops the hub did not have: an executor that runs a decomposed plan's task DAG wave by wave (G-Exec), the error-recovery loop of its Fig. 8 (G-Recover), and a loop that resolves contradictions in a bi-temporal fact graph (G-Contradict). `plan-decompose-loop` put a task graph on the board, but nothing ran it; a FAILED or UNKNOWN run waited for a person to read its receipt; and the contradictions `graph_analyze` finds were only shown. `scheduled-eval-loop` declared a cron `trigger`, but nothing started a graph on a schedule.
+> **Correction (spec 0049).** This spec first said the paper the loop graphs cite (arXiv:2608.21156v2) names these loops. It does not: the paper defines no operational loop and no graph called G-Exec, G-Recover or G-Contradict. These are Central Hub's own deterministic loops. G-Recover is loosely inspired by the runtime-state ideas of the paper's Fig. 8; the G-* names are the hub's.
+
+The hub lacked three operational loops: an executor that runs a decomposed plan's task DAG wave by wave (G-Exec), an error-recovery loop inspired by the paper's Fig. 8 (G-Recover), and a loop that resolves contradictions in a bi-temporal fact graph (G-Contradict). `plan-decompose-loop` put a task graph on the board, but nothing ran it; a FAILED or UNKNOWN run waited for a person to read its receipt; and the contradictions `graph_analyze` finds were only shown. `scheduled-eval-loop` declared a cron `trigger`, but nothing started a graph on a schedule.
 
 Separately, every model provider looked the same on `/connect`: a subscription harness (spec 0044), a metered API and a fast open-weight host (Groq, Cerebras, Together, an OmniRoute open-weight proxy, a local vLLM or Ollama) were told apart only by name, and no call's speed was kept.
 
-The owner approved, on 2026-12-06, Decision #2A (a fast open-weight inference lane with OmniRoute presets) and the paper's missing operational loops, as this spec. No third-party part is added (STD-0006).
+The owner approved, on 2026-12-06, Decision #2A (a fast open-weight inference lane with OmniRoute presets) and these three operational loops, as this spec. No third-party part is added (STD-0006).
 
 ### What and why
 

@@ -4,7 +4,7 @@ kind: glossary
 title: Glossary
 status: accepted
 created: 2026-11-19
-updated: 2026-12-04
+updated: 2026-12-06
 ---
 # Glossary
 
@@ -29,12 +29,18 @@ Each word has one meaning. Status follows ISO 10241-1:
 | catalog | preferred | The YAML files in `services/web/catalog/` that describe areas and rooms. Describing is all they do. | [D-0001](decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md) | |
 | seam | preferred | A place where a part can be swapped because it sits behind a plain contract. | [D-0001](decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md); [D-0003](decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md) | |
 | exit path | preferred | How to remove or replace a part. | [`AGENTS.md`](../AGENTS.md) rule 4 | |
-| parked | preferred | Shown on the map but not in use. | [spec 0001](specs/0001-screen-shell-and-catalog.md) | |
+| parked | preferred | A catalog room's status: described but not in use. | [spec 0001](specs/0001-screen-shell-and-catalog.md) | |
 | bi-temporal fact graph | preferred | The agents' store of facts about entities, each fact with two time ranges: when it held in the world (`valid_from` to `valid_to`) and when the store believed it (`recorded_at` to `superseded_at`). A replaced fact is closed, never deleted. | [spec 0014](specs/0014-facts-view.md) G3; SQL:2011 application-time and system-time periods | fact database; knowledge base |
 | fact graph | admitted | Short for bi-temporal fact graph, where the two time ranges are not the point. | [spec 0014](specs/0014-facts-view.md) | |
 | trust grade | preferred | How a fact is known, highest first: `measured_live`, `sourced`, `inferred`, `not_tested`. A grade outside these four is never returned. | [spec 0014](specs/0014-facts-view.md) G5 | confidence; confidence score |
 | evidence | preferred | The row a fact names as its proof: `source_kind`, `source_ref`, `content_sha256` and when it was observed. A fact whose evidence row is missing is never returned. | [spec 0014](specs/0014-facts-view.md) G4 | |
 | loop graph | preferred | A JSON file of nodes (`script`, `worker`, `judge`, `ask`, `diamond`, `deliver`, `abort`), judge panels and edges that loop-engine validates and runs. | [spec 0016](specs/0016-loop-engine-graph-schema-and-validator.md) | workflow; pipeline |
+| loop definition | admitted | What `/loops` calls a loop graph (spec 0049): one bounded loop a single controller runs, as a file. Sixteen ship: nine delivery loops and seven operational loops. | [spec 0049](specs/0049-brand-logos-connect-workspace-custom-marketplaces-and-work-epics.md) | |
+| operational loop | preferred | One of the seven loop graphs of deterministic script checks and a person's approval (`task-dag-execute`, `error-recovery`, `contradiction-resolve`, `saga-compensate`, `ontology-evolve`, `graph-evolve`, `topology-route`). They are Central Hub's own; the paper the loops cite names none of them. | [spec 0047](specs/0047-operational-loops-scheduler-and-open-weight-lane.md); [spec 0049](specs/0049-brand-logos-connect-workspace-custom-marketplaces-and-work-epics.md) | the paper's loops |
+| knowledge graph | admitted | The view of the bi-temporal fact graph on `/facts`. It is not a loop graph. | [spec 0030](specs/0030-facts-knowledge-graph-agent-character-spec-and-harness-catalog.md) | |
+| coordination graph | preferred | The drawing on `/agents?view=graph` of the agents, what each may use and the handoffs between them. It is not a loop graph. | [spec 0043](specs/0043-persistent-chat-threads-and-coordination-graph.md) | |
+| skill source | preferred | A place an agent's skills may come from, registered on `/connect/extensions` in `loop.skill_sources`: a git marketplace, a plugin repository or a custom skill written in the browser. | [spec 0049](specs/0049-brand-logos-connect-workspace-custom-marketplaces-and-work-epics.md) | |
+| brand mark | preferred | The 24 by 24 drawing shown beside a provider, harness, identity provider or connector in place of initials. | [brand-icons-provenance](reference/brand-icons-provenance.md) | logo; monogram |
 | receipt | preferred | The record every stopped run returns and stores: its status, final node, rounds, tokens and every settled step with its verdict, hashed with SHA-256 so the result can be checked. It holds no time, so the same run gives the same receipt. | [spec 0019](specs/0019-loop-engine-runtime-and-checkpoints.md) | proof file |
 | judge panel | preferred | A group of judges that review the same change at the same time, each blind to the others' verdicts and to the worker's notes, joined by the panel's rule. | [spec 0019](specs/0019-loop-engine-runtime-and-checkpoints.md) | |
 | pressure gate | preferred | `serve`'s optional check before `POST /runs` takes a slot: it refuses (`503`) while the machine shows load, low memory or swapping, and also when it cannot read them (fail-closed). | [spec 0028](specs/0028-supervisor-graph-pressure-gate-and-topology-api.md) | |

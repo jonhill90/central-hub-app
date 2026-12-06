@@ -1,7 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "saga-compensate/v1",
-  "description": "G-Saga: inspect a failed run's or a parent task's completed steps, build a reverse-order compensation plan (done work flagged irreversible, steps already compensated skipped), wait for a person's approval, then put the in-flight steps back to ready and verify the board's invariants. A dry run changes nothing.",
+  "description": "G-Saga, one of Central Hub's own deterministic operational loops (SagaLLM-inspired, not the paper's): inspect a failed run's or a parent task's completed steps, build a reverse-order compensation plan (done work flagged irreversible, steps already compensated skipped), wait for a person's approval, then put the in-flight steps back to ready and verify the board's invariants. A dry run changes nothing.",
   "entry": "inspect_saga",
   "nodes": [
     {

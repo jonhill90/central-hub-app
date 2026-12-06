@@ -1,7 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "contradiction-resolve/v1",
-  "description": "G-Contradict: pull the runtime facts' live contradictions (a single-valued predicate with two active values), weigh each value's provenance and validity window, draft a superseding resolution, and change no fact until a person approves it.",
+  "description": "G-Contradict, one of Central Hub's own deterministic operational loops (not the paper's): pull the runtime facts' live contradictions (a single-valued predicate with two active values), weigh each value's provenance and validity window, draft a superseding resolution, and change no fact until a person approves it.",
   "entry": "pull_conflicts",
   "nodes": [
     {

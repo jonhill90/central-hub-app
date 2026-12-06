@@ -146,7 +146,8 @@ describe('the connector and plugin checks restate loop-engine\'s (spec 0042)', (
     expect(checkPlugin({ enabled: false, version: 2 }, 'skill:tdd')).toEqual({ enabled: false, version: 2 })
   })
   it('the quick-connect templates make bodies the server takes', () => {
-    expect(CONNECTOR_TEMPLATES.map((t) => t.kind)).toEqual(['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu'])
+    // Spec 0049: and GitHub, OpenBao, Kubernetes (c1), Paperclip and Tailscale.
+    expect(CONNECTOR_TEMPLATES.map((t) => t.kind)).toEqual(['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'git_forge', 'openbao', 'kubernetes', 'paperclip', 'tailscale'])
     for (const t of CONNECTOR_TEMPLATES) expect(() => checkConnector({ id: t.id, name: t.name, kind: t.kind, endpoint_url: t.endpoint, access_mode: t.access_mode, secret_ref: t.secret_ref || null }, null)).not.toThrow()
   })
 })

@@ -166,13 +166,6 @@ export const formatRule = (text: string, locked: boolean) => (locked ? LOCK_PREF
 
 // --- agents -----------------------------------------------------------------------------------------------------------
 
-/** Two capital letters for a badge: the first letters of the first two words, or the first two of one word. */
-export function monogram(name: string): string {
-  const words = name.trim().split(/[\s_-]+/).filter(Boolean)
-  const m = words.length >= 2 ? words[0][0] + words[1][0] : (words[0] ?? '?').slice(0, 2)
-  return m.toUpperCase()
-}
-
 /** The form's copy of an agent: numbers as typed text, the cost limit '' when unset. */
 export interface AgentDraft {
   display_name: string; handle: string; role: string; status: AgentStatus; owner: string; soul_md: string
@@ -274,23 +267,31 @@ export const agentTab = (v: unknown): AgentTab => (AGENT_TABS.some((t) => t.id =
 
 // --- connect ----------------------------------------------------------------------------------------------------------
 
+/** Spec 0049: the Connect workspace's five sections, each its own route under /connect with the same tab strip on top.
+ *  The ids are spec 0036's ?tab= values (models, connectors, marketplace, policies), kept so an old link still lands. */
 export const CONNECT_TABS = [
-  { id: 'models', label: 'Available Models' }, { id: 'connectors', label: 'MCP & Connectors' },
-  { id: 'marketplace', label: 'Marketplace & Skills' }, { id: 'policies', label: 'Policies & Spend' },
+  { id: 'models', label: 'AI Models & Harnesses', href: '/connect' },
+  { id: 'identity', label: 'Identity & Access', href: '/connect/identity' },
+  { id: 'connectors', label: 'Systems & Infrastructure', href: '/connect/systems' },
+  { id: 'marketplace', label: 'Marketplaces, Plugins & Skills', href: '/connect/extensions' },
+  { id: 'policies', label: 'Guardrails & Vault', href: '/connect/guardrails' },
 ] as const
 export type ConnectTab = (typeof CONNECT_TABS)[number]['id']
-/** ?tab= on /connect; spec 0036's `skills` is now the marketplace. */
-export const connectTab = (v: unknown): ConnectTab => (v === 'skills' ? 'marketplace' : CONNECT_TABS.some((t) => t.id === v) ? v as ConnectTab : 'models')
+const TAB_ALIASES: Record<string, ConnectTab> = { skills: 'marketplace', ai: 'models', systems: 'connectors', extensions: 'marketplace', guardrails: 'policies' }
+/** ?tab= on /connect: a section's id, or a word for it (spec 0036's `skills` is the marketplace); anything else, models. */
+export const connectTab = (v: unknown): ConnectTab => (typeof v === 'string' && v in TAB_ALIASES ? TAB_ALIASES[v] : CONNECT_TABS.some((t) => t.id === v) ? v as ConnectTab : 'models')
+/** A section's route. */
+export const connectHref = (t: ConnectTab): string => CONNECT_TABS.find((x) => x.id === t)!.href
 
 export interface ProviderSlot { provider_id: string; display_name: string; kind: ProviderKind; base_url: string; secret_ref: string; hint: string }
 
-/** The providers offered before they are saved; one saved under the same id takes its slot. */
+/** The direct-API providers offered before they are saved; one saved under the same id takes its slot. */
 // Spec 0038: an OpenAI-style base_url ends at its API version (/v1), as loop-engine posts to <base_url>/chat/completions.
+// Spec 0049: the local Ollama server is offered once, as spec 0047's `local-ollama` preset (open-weight.ts), not here too.
 export const PROVIDER_SLOTS: ProviderSlot[] = [
   { provider_id: 'anthropic', display_name: 'Anthropic', kind: 'anthropic', base_url: 'https://api.anthropic.com', secret_ref: 'openbao:c1/providers/anthropic', hint: 'Direct API' },
   { provider_id: 'openai', display_name: 'OpenAI', kind: 'openai', base_url: 'https://api.openai.com/v1', secret_ref: 'openbao:c1/providers/openai', hint: 'Direct API' },
   { provider_id: 'omniroute', display_name: 'OmniRoute Gateway', kind: 'openai_compatible', base_url: 'https://omniroute.example.com/v1', secret_ref: 'openbao:c1/providers/omniroute', hint: 'OpenAI-compatible gateway' },
-  { provider_id: 'ollama', display_name: 'Local Ollama', kind: 'ollama', base_url: 'http://localhost:11434', secret_ref: '', hint: 'Self-hosted, no key' },
   { provider_id: 'openrouter', display_name: 'OpenRouter', kind: 'openai_compatible', base_url: 'https://openrouter.ai/api/v1', secret_ref: 'openbao:c1/providers/openrouter', hint: 'Aggregator' },
 ]
 export const unsavedSlots = (saved: readonly { provider_id: string }[]) => PROVIDER_SLOTS.filter((s) => !saved.some((p) => p.provider_id === s.provider_id))
@@ -302,7 +303,8 @@ export const STATUS_LABELS: Record<ProviderStatus, string> = { connected: 'conne
 
 // --- connectors, plugins and the agent box (spec 0042) ----------------------------------------------------------------------
 
-export const CONNECTOR_KIND_CHOICES = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge'] as const
+// Spec 0049: and OpenBao, Kubernetes, Paperclip and Tailscale.
+export const CONNECTOR_KIND_CHOICES = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip', 'tailscale'] as const
 export type ConnectorKind = (typeof CONNECTOR_KIND_CHOICES)[number]
 export type ConnectorStatus = 'not_tested' | 'connected' | 'auth_required' | 'unreachable' | 'error'
 export const ACCESS_MODE_CHOICES = ['read_only', 'approval_gated'] as const
@@ -340,7 +342,7 @@ export interface BoxSpec {
 
 export const CONNECTOR_KIND_LABELS: Record<ConnectorKind, string> = {
   proxmox: 'Proxmox', grafana: 'Grafana', opnsense: 'OPNsense', keycloak: 'Keycloak', obsidian: 'Obsidian', azure_tofu: 'Azure OpenTofu',
-  mcp_server: 'MCP server', git_forge: 'Git forge',
+  mcp_server: 'MCP server', git_forge: 'Git forge', openbao: 'OpenBao', kubernetes: 'Kubernetes', paperclip: 'Paperclip', tailscale: 'Tailscale',
 }
 export const CONNECTOR_STATUS_LABELS: Record<ConnectorStatus, string> = {
   not_tested: 'not tested', connected: 'connected', auth_required: 'auth required', unreachable: 'unreachable', error: 'error',
@@ -349,7 +351,8 @@ export const ACCESS_MODE_LABELS: Record<AccessMode, string> = { read_only: 'Read
 
 export interface ConnectorTemplate { kind: ConnectorKind; id: string; name: string; summary: string; endpoint: string; access_mode: AccessMode; secret_ref: string }
 
-/** The quick-connect cards on /connect: a starting form for each system, every endpoint a placeholder to replace. */
+/** The quick-connect cards on /connect/systems: a starting form for each system, every endpoint a placeholder to replace.
+ *  Spec 0049: GitHub, OpenBao, the c1 Kubernetes API, Paperclip and Tailscale beside spec 0042's six. */
 export const CONNECTOR_TEMPLATES: ConnectorTemplate[] = [
   { kind: 'proxmox', id: 'proxmox', name: 'Proxmox VE', summary: 'VM and container lifecycle', endpoint: 'https://pve.example.com:8006', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/proxmox' },
   { kind: 'grafana', id: 'grafana', name: 'Grafana', summary: 'Dashboards, panels and alerts', endpoint: 'https://grafana.example.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/grafana' },
@@ -357,6 +360,11 @@ export const CONNECTOR_TEMPLATES: ConnectorTemplate[] = [
   { kind: 'keycloak', id: 'keycloak', name: 'Keycloak', summary: 'Realms, clients and sessions', endpoint: 'https://sso.example.com/realms/lab', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/keycloak' },
   { kind: 'obsidian', id: 'obsidian', name: 'Obsidian', summary: 'Vault notes through the Local REST API', endpoint: 'http://localhost:27123', access_mode: 'read_only', secret_ref: '' },
   { kind: 'azure_tofu', id: 'azure-tofu', name: 'Azure OpenTofu', summary: 'Plan and apply on Azure', endpoint: 'https://management.azure.com', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/azure-tofu' },
+  { kind: 'git_forge', id: 'github', name: 'GitHub', summary: 'Repositories, pull requests and issues', endpoint: 'https://api.github.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/github' },
+  { kind: 'openbao', id: 'openbao', name: 'OpenBao', summary: 'Secrets engine health and seal status', endpoint: 'https://bao.example.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/openbao' },
+  { kind: 'kubernetes', id: 'kubernetes-c1', name: 'Kubernetes (c1)', summary: 'The c1 cluster\'s API: nodes, workloads and jobs', endpoint: 'https://k8s.example.com:6443', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/kubernetes-c1' },
+  { kind: 'paperclip', id: 'paperclip', name: 'Paperclip', summary: 'Agent company orchestration: goals, tickets and budgets', endpoint: 'https://paperclip.example.com', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/paperclip' },
+  { kind: 'tailscale', id: 'tailscale', name: 'Tailscale', summary: 'The tailnet\'s devices, ACLs and keys', endpoint: 'https://api.tailscale.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/tailscale' },
 ]
 
 /** The marketplace items whose name, slug, category or description has every word, of one category (or all), installed only when asked. */

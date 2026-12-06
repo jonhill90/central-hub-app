@@ -4,7 +4,7 @@ kind: standard
 title: Component register
 status: accepted
 created: 2026-11-19
-updated: 2026-12-04
+updated: 2026-12-06
 ---
 # Component register
 
@@ -17,6 +17,7 @@ Every part, its licence and its pin. Licences are the fields in each package's `
 | next | 16.4.5 | Web framework | Any React renderer or a plain SPA behind the same catalog module |
 | react, react-dom | 19.0.0 | UI | Same |
 | lucide-react | 1.68.0 | Icons in the menu, tiles and cards (ISC; published 2026-11-04, 17 days before use; peer react ^19 holds; `npm audit --omit=dev` reports 0 vulnerabilities) | Inline SVG files; imported only in `services/web/src/components/` and the page files; swapping it touches those imports |
+| Brand mark path data (vendored, no package) | Simple Icons 16.37.0 (CC0-1.0, released 2026-11-08) and `@lobehub/icons-static-svg` 1.104.0 (MIT, released 2026-11-18), both fetched 2026-12-06, at least 14 days after release | The `path` strings of the brand marks the web app draws beside providers, harnesses, identity providers and connectors (spec 0049). They are copied unchanged into `services/web/src/lib/brand-icons.ts`, and nothing is installed. Each mark's source, licence and upstream file is listed in [brand-icons-provenance](../reference/brand-icons-provenance.md), with Lobe Icons' MIT notice. Marks with no CC0 or MIT file are drawn here | The drawn fallback box (`FALLBACK_MARK`): delete an entry and its card draws the box; or swap the path data for any other set behind `BrandIcon.tsx` |
 | marked | 18.1.3 | Turns a notebook note's markdown into HTML (MIT; published 2026-11-02, 21 days before use; no dependencies; `npm audit --omit=dev` reports 0 vulnerabilities). Raw HTML is escaped by the app's renderer, not trusted to the library | Any markdown parser behind `services/web/src/lib/notebook-render.ts` |
 | yaml | 2.9.1 | Reads catalog files | Any YAML parser |
 | pg | 8.23.1 | The facts view's PostgreSQL 16 reader, imported only by `services/web/src/lib/facts-pg.ts` (spec 0015; MIT, npm and GitHub `brianc/node-postgres`; published 2026-09-30, 62 days before use). It installs 13 dependencies, each MIT or ISC and published at least 14 days before use: `pg-cloudflare` 1.4.1 (optional), `pg-connection-string` 2.14.1, `pg-int8` 1.0.1 (ISC), `pg-pool` 3.14.0, `pg-protocol` 1.16.1, `pg-types` 2.2.0, `pgpass` 1.0.5, `postgres-array` 2.0.0, `postgres-bytea` 1.0.1, `postgres-date` 1.0.7, `postgres-interval` 1.2.0, `split2` 4.2.0 (ISC), `xtend` 4.0.2. `pg-native` is an optional peer and is not installed. `npm audit --omit=dev` reports 0 vulnerabilities | Another PostgreSQL client or a `hub-mcp` client behind `services/web/src/lib/facts-pg.ts`; removing it: delete the module and `pg`, and unset `HUB_FACTS_DSN` (spec 0014's SQLite reader stays) |

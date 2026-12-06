@@ -95,7 +95,7 @@ describe('the Command Center page (spec 0029)', () => {
   })
 })
 
-// Spec 0037: the Command Center's workbench pulse, quick actions and the Lab Map folded shut.
+// Spec 0037: the Command Center's workbench pulse and quick actions; spec 0049 took out its Lab Map.
 const T = '2026-12-05T09:00:00.000000Z'
 const wbAgent = (id: string, status: WbAgent['status'], box: WbAgent['box_runtime']): WbAgent => ({
   agent_id: id, display_name: id, handle: `@${id}`, role: '', status, owner: 'lab', soul_md: '', rules: [], skills: [], tools: [], primary_model: null, fallback_model: null,
@@ -118,7 +118,6 @@ const ON: WorkbenchPulseView = {
 const OFF: WorkbenchPulseView = { state: 'off', notes: {}, agents: null, providers: null, models: null, usage: null }
 const LIST: RunList = { available: true, filters: { status: null }, limit: 50, count: 2, truncated: false, runs: [run('a', 'PAUSED_ASK'), run('b', 'RUNNING')] }
 const center = (view: WorkbenchPulseView, list: RunList | null = LIST, asked: RunList | null = list) => renderToStaticMarkup(createElement(CommandCenter, {
-  areas: [{ id: 'home-lab', name: 'Home lab', summary: 'x', status: 'connected' }] as never, rooms: [{ id: 'r1', area: 'home-lab' }, { id: 'r2', area: 'home-lab' }] as never,
   sheets: 4, list, asked, stats: { available: true, entities: 9, evidence: 20, facts: 18, active_facts: 15, superseded_facts: 3, by_trust: { measured_live: 6, sourced: 5, inferred: 4, not_tested: 3 } }, view, now: Date.parse(T),
 }))
 
@@ -141,7 +140,7 @@ describe('the workbench pulse (spec 0037)', () => {
     expect(agentPulse(OFF, null).known).toBe(false)
     expect(pulseLine(null, OFF)).toBe('runs not connected · workbench off')
   })
-  it('renders five tiles, each with its known bit, the quick actions and the Lab Map folded shut', () => {
+  it('renders five tiles, each with its known bit, the quick actions and no Lab Map', () => {
     const h = center(ON)
     expect(h.match(/class="tile kpi[^"]*" data-known="true"/g)).toHaveLength(5)
     expect(h).toMatch(/Agents<\/div><div class="n">3<\/div><small class="muted">1 running · 2 boxes configured<\/small>/)
@@ -150,11 +149,10 @@ describe('the workbench pulse (spec 0037)', () => {
     expect(h).toMatch(/Spend Today<\/div><div class="n">\$0\.42<\/div>/)
     expect(h).toContain('class="tile kpi alert" data-known="true" href="/runs?status=PAUSED_ASK"')
     expect(h).toMatch(/<nav class="cc-actions" aria-label="Quick actions"><a class="btn primary sm" href="\/agents\?new=1">.*New Agent<\/a><a class="btn sm" href="\/connect\?connect=1">.*Connect Provider<\/a><a class="btn sm" href="\/runs">.*Loops<\/a><\/nav>/)
-    expect(h).toMatch(/<details class="card lab-map-disclosure" id="areas"><summary>.*<strong>Lab Map<\/strong> <span class="muted">· 1 area, 2 rooms<\/span><\/summary>/)
-    expect(h).not.toMatch(/<details[^>]* open/)
-    expect(h).toContain('href="/areas/home-lab"')
-    // The Lab Map is the last thing on the page, below the asks, the board and the workspaces.
-    expect(h.indexOf('lab-map-disclosure')).toBeGreaterThan(h.indexOf('<h2>Workspaces</h2>'))
+    // Spec 0049: the static Lab Map (whose rooms said "not connected" whatever was live) is gone from the home page.
+    expect(h).not.toContain('Lab Map')
+    expect(h).not.toContain('lab-map')
+    expect(h).not.toContain('href="/areas/')
     expect(h.indexOf('id="cc-asks"')).toBeLessThan(h.indexOf('<h2>Workspaces</h2>'))
   })
   it('with the workbench off, three tiles say Not connected and why, and none shows a number it did not read', () => {

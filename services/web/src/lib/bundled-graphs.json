@@ -1,0 +1,2418 @@
+{
+ "format": "central-hub-bundled-graphs/v1",
+ "source": "services/loop-engine/graphs",
+ "graphs": [
+  {
+   "name": "bugfix-reproduce-loop.json",
+   "valid": true,
+   "id": "bugfix-reproduce-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "reproduce",
+   "max_rounds": 3,
+   "nodes": [
+    {
+     "id": "reproduce",
+     "kind": "script",
+     "description": "Run the report's reproduction against the base commit. PASS means the bug showed itself.",
+     "check": "reproduce_report"
+    },
+    {
+     "id": "fix",
+     "kind": "worker",
+     "description": "Fix the bug and add a test that fails before the fix and passes after it.",
+     "agent": "builder",
+     "model": "builder"
+    },
+    {
+     "id": "tests",
+     "kind": "script",
+     "description": "The repository's tests, with the new regression test.",
+     "check": "repo_gate"
+    },
+    {
+     "id": "acceptance",
+     "kind": "judge",
+     "description": "Is the reported bug gone, and does the new test prove it?",
+     "criteria": "acceptance",
+     "agent": "reviewer",
+     "model": "judge-acceptance"
+    },
+    {
+     "id": "code_review",
+     "kind": "judge",
+     "description": "Correctness and clarity, on a model family other than the builder's.",
+     "criteria": "code_review",
+     "agent": "reviewer",
+     "model": "judge-code-review"
+    },
+    {
+     "id": "escalate",
+     "kind": "ask",
+     "description": "A person decides when the fix cannot pass on its own.",
+     "question": "The fix did not pass its tests or review within its rounds, or a judge escalated. Approve it for delivery as it is?",
+     "deadline_days": 7
+    },
+    {
+     "id": "deliver_fix",
+     "kind": "deliver",
+     "description": "Mark the fix's pull request ready for its owner's merge.",
+     "action": "ready_pull_request"
+    },
+    {
+     "id": "cannot_reproduce",
+     "kind": "abort",
+     "description": "The bug did not show itself, or the reproduction could not run.",
+     "reason": "cannot_reproduce"
+    },
+    {
+     "id": "rejected",
+     "kind": "abort",
+     "description": "A person declined the fix.",
+     "reason": "rejected_by_person"
+    }
+   ],
+   "panels": [
+    {
+     "id": "review_panel",
+     "description": "Acceptance and code review, in parallel; both must pass.",
+     "judges": [
+      "acceptance",
+      "code_review"
+     ],
+     "join": "all"
+    }
+   ],
+   "edges": [
+    {
+     "from": "reproduce",
+     "to": "fix",
+     "on": "PASS"
+    },
+    {
+     "from": "reproduce",
+     "to": "cannot_reproduce",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "fix",
+     "to": "tests",
+     "on": null
+    },
+    {
+     "from": "tests",
+     "to": "review_panel",
+     "on": "PASS"
+    },
+    {
+     "from": "tests",
+     "to": "fix",
+     "on": "FAIL",
+     "max_rounds": 3,
+     "on_exhausted": "escalate"
+    },
+    {
+     "from": "tests",
+     "to": "escalate",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "review_panel",
+     "to": "deliver_fix",
+     "on": "PASS"
+    },
+    {
+     "from": "review_panel",
+     "to": "fix",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "escalate"
+    },
+    {
+     "from": "review_panel",
+     "to": "escalate",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "escalate",
+     "to": "deliver_fix",
+     "on": "YES"
+    },
+    {
+     "from": "escalate",
+     "to": "rejected",
+     "on": "NO"
+    }
+   ],
+   "description": "Reproduce a reported bug first; stop if it cannot be reproduced. Otherwise fix it, run the tests, review the fix with a parallel panel, then deliver, retry within bounds, or ask a person."
+  },
+  {
+   "name": "contradiction-resolve.json",
+   "valid": true,
+   "id": "contradiction-resolve/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "pull_conflicts",
+   "max_rounds": 1,
+   "nodes": [
+    {
+     "id": "pull_conflicts",
+     "kind": "script",
+     "description": "Deterministic: graph_analyze.contradictions over the runtime facts, narrowed by inputs.subject and inputs.predicate. PASS when there is one to resolve, FAIL when there is none, BLOCKED without a facts store.",
+     "check": "contradictions_pull"
+    },
+    {
+     "id": "evaluate_provenance",
+     "kind": "script",
+     "description": "Deterministic: rank each contradiction's values by trust grade, then the newest valid_from, then an open validity window, then the newest record. PASS when each has one winner, FAIL when a tie is left to the person.",
+     "check": "contradictions_evaluate"
+    },
+    {
+     "id": "draft_resolution",
+     "kind": "script",
+     "description": "Deterministic: the superseding plan (each losing fact replaced by the winner's value, inferred from this run) and its sha256. Nothing is written.",
+     "check": "contradictions_draft"
+    },
+    {
+     "id": "owner_approval",
+     "kind": "ask",
+     "description": "The human approval gate: no fact changes before a person approves the drafted plan.",
+     "question": "Apply the drafted resolution, superseding each losing fact with the winning value?",
+     "deadline_days": 14
+    },
+    {
+     "id": "apply_resolution",
+     "kind": "script",
+     "description": "Deterministic: draft the plan again from the facts as they are now; when its sha256 is the approved one, append the superseding facts (append-only), else FAIL. Nothing is written in a dry run.",
+     "check": "contradictions_apply"
+    },
+    {
+     "id": "resolved",
+     "kind": "deliver",
+     "description": "The approved plan was applied.",
+     "action": "contradictions_resolved"
+    },
+    {
+     "id": "nothing_to_resolve",
+     "kind": "deliver",
+     "description": "No live contradiction matched.",
+     "action": "no_contradictions"
+    },
+    {
+     "id": "facts_unavailable",
+     "kind": "abort",
+     "description": "The runtime facts could not be read or written.",
+     "reason": "facts_unavailable"
+    },
+    {
+     "id": "resolution_rejected",
+     "kind": "abort",
+     "description": "A person rejected the plan; no fact was changed.",
+     "reason": "resolution_rejected"
+    },
+    {
+     "id": "conflicts_changed",
+     "kind": "abort",
+     "description": "The facts changed after approval twice over; nothing more was applied.",
+     "reason": "conflicts_changed"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "pull_conflicts",
+     "to": "evaluate_provenance",
+     "on": "PASS"
+    },
+    {
+     "from": "pull_conflicts",
+     "to": "nothing_to_resolve",
+     "on": "FAIL"
+    },
+    {
+     "from": "pull_conflicts",
+     "to": "facts_unavailable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "evaluate_provenance",
+     "to": "draft_resolution",
+     "on": "PASS"
+    },
+    {
+     "from": "evaluate_provenance",
+     "to": "draft_resolution",
+     "on": "FAIL"
+    },
+    {
+     "from": "evaluate_provenance",
+     "to": "facts_unavailable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "draft_resolution",
+     "to": "owner_approval",
+     "on": "PASS"
+    },
+    {
+     "from": "draft_resolution",
+     "to": "facts_unavailable",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "owner_approval",
+     "to": "apply_resolution",
+     "on": "YES"
+    },
+    {
+     "from": "owner_approval",
+     "to": "resolution_rejected",
+     "on": "NO"
+    },
+    {
+     "from": "apply_resolution",
+     "to": "resolved",
+     "on": "PASS"
+    },
+    {
+     "from": "apply_resolution",
+     "to": "pull_conflicts",
+     "on": "FAIL",
+     "max_rounds": 1,
+     "on_exhausted": "conflicts_changed"
+    },
+    {
+     "from": "apply_resolution",
+     "to": "facts_unavailable",
+     "on": "BLOCKED"
+    }
+   ],
+   "description": "G-Contradict, one of Central Hub's own deterministic operational loops (not the paper's): pull the runtime facts' live contradictions (a single-valued predicate with two active values), weigh each value's provenance and validity window, draft a superseding resolution, and change no fact until a person approves it."
+  },
+  {
+   "name": "deep-research-verify-loop.json",
+   "valid": true,
+   "id": "deep-research-verify-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "gather",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "gather",
+     "kind": "worker",
+     "description": "Collect primary sources for the brief's question and record each one with its locator and the passage relied on.",
+     "agent": "researcher",
+     "model": "researcher"
+    },
+    {
+     "id": "synthesize",
+     "kind": "worker",
+     "description": "Write the report from the gathered sources only; every claim cites the source and passage it rests on.",
+     "agent": "synthesizer",
+     "model": "builder"
+    },
+    {
+     "id": "citations",
+     "kind": "script",
+     "description": "Deterministic: every citation resolves to a gathered source and its quoted passage appears in that source.",
+     "check": "citations_resolve"
+    },
+    {
+     "id": "source_check",
+     "kind": "judge",
+     "description": "Does each claim say no more than its cited passage supports? On a model family other than the writers'.",
+     "criteria": "source_fidelity",
+     "agent": "reviewer",
+     "model": "judge-source-check"
+    },
+    {
+     "id": "counter_check",
+     "kind": "judge",
+     "description": "Is any key claim contradicted, outdated or missing an obvious counter-source? Sees the report, never the other judge's verdict.",
+     "criteria": "counter_evidence",
+     "agent": "reviewer",
+     "model": "judge-counter-check"
+    },
+    {
+     "id": "unverifiable",
+     "kind": "ask",
+     "description": "A person decides when the claims cannot be verified within the rounds, or a check is blocked or escalates.",
+     "question": "The report's claims could not be verified against their sources on their own. Deliver it marked as unverified?",
+     "deadline_days": 7
+    },
+    {
+     "id": "deliver_report",
+     "kind": "deliver",
+     "description": "Publish the report with its source list and the verifiers' receipts.",
+     "action": "publish_report"
+    },
+    {
+     "id": "abandoned",
+     "kind": "abort",
+     "description": "A person declined to deliver an unverified report.",
+     "reason": "unverified_report_declined"
+    }
+   ],
+   "panels": [
+    {
+     "id": "verify_panel",
+     "description": "Source fidelity and counter-evidence, in parallel and blind to each other; both must pass.",
+     "judges": [
+      "source_check",
+      "counter_check"
+     ],
+     "join": "all"
+    }
+   ],
+   "edges": [
+    {
+     "from": "gather",
+     "to": "synthesize",
+     "on": null
+    },
+    {
+     "from": "synthesize",
+     "to": "citations",
+     "on": null
+    },
+    {
+     "from": "citations",
+     "to": "verify_panel",
+     "on": "PASS"
+    },
+    {
+     "from": "citations",
+     "to": "synthesize",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "unverifiable"
+    },
+    {
+     "from": "citations",
+     "to": "unverifiable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "verify_panel",
+     "to": "deliver_report",
+     "on": "PASS"
+    },
+    {
+     "from": "verify_panel",
+     "to": "gather",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "unverifiable"
+    },
+    {
+     "from": "verify_panel",
+     "to": "unverifiable",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "unverifiable",
+     "to": "deliver_report",
+     "on": "YES"
+    },
+    {
+     "from": "unverifiable",
+     "to": "abandoned",
+     "on": "NO"
+    }
+   ],
+   "description": "Gather sources, synthesize a cited report, check every citation resolves, then have two independent judges verify the claims against their sources. Deliver only when both pass; otherwise research again within bounds, or ask a person when the claims cannot be verified."
+  },
+  {
+   "name": "error-recovery.json",
+   "valid": true,
+   "id": "error-recovery/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "inspect_run",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "inspect_run",
+     "kind": "script",
+     "description": "Deterministic: read the run named by inputs.failed_run_id. PASS for FAILED, ABORTED or UNKNOWN; FAIL for a run that needs no recovery; BLOCKED when there is no such run.",
+     "check": "recovery_inspect"
+    },
+    {
+     "id": "classify_failure",
+     "kind": "script",
+     "description": "Deterministic: classify the failure from the run's events, steps and receipt. PASS for one a retry may fix (transient_network, lease_expired); FAIL for one a person decides (judge_fail, policy_blocked, unknown).",
+     "check": "recovery_classify"
+    },
+    {
+     "id": "recovery_attempt",
+     "kind": "script",
+     "description": "Deterministic: resume a FAILED run (an UNKNOWN one first freed when its lease ran out), or start an ABORTED run's graph again with its inputs. Nothing is started in a dry run.",
+     "check": "recovery_attempt"
+    },
+    {
+     "id": "verify_recovery",
+     "kind": "script",
+     "description": "Deterministic recovery check: PASS when the recovered run is DELIVERED or waiting on its own ask, FAIL when it failed or aborted again, BLOCKED while it is still running.",
+     "check": "recovery_verify"
+    },
+    {
+     "id": "owner_gate",
+     "kind": "ask",
+     "description": "Escalation: a person approves one more attempt or dismisses the recovery.",
+     "question": "The run's failure needs a person (a judge failed, a policy refused it, or an attempt did not recover it). Approve one more recovery attempt?",
+     "deadline_days": 7
+    },
+    {
+     "id": "recovered",
+     "kind": "deliver",
+     "description": "The run was recovered.",
+     "action": "run_recovered"
+    },
+    {
+     "id": "nothing_to_recover",
+     "kind": "abort",
+     "description": "The run is delivered, running or paused on its ask: nothing to recover.",
+     "reason": "nothing_to_recover"
+    },
+    {
+     "id": "run_not_found",
+     "kind": "abort",
+     "description": "No run was named, or the store has none by that id.",
+     "reason": "run_not_found"
+    },
+    {
+     "id": "recovery_dismissed",
+     "kind": "abort",
+     "description": "A person dismissed the recovery.",
+     "reason": "recovery_dismissed"
+    },
+    {
+     "id": "recovery_exhausted",
+     "kind": "abort",
+     "description": "Every attempt this run may make was made.",
+     "reason": "recovery_exhausted"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "inspect_run",
+     "to": "classify_failure",
+     "on": "PASS"
+    },
+    {
+     "from": "inspect_run",
+     "to": "nothing_to_recover",
+     "on": "FAIL"
+    },
+    {
+     "from": "inspect_run",
+     "to": "run_not_found",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "classify_failure",
+     "to": "recovery_attempt",
+     "on": "PASS"
+    },
+    {
+     "from": "classify_failure",
+     "to": "owner_gate",
+     "on": "FAIL"
+    },
+    {
+     "from": "classify_failure",
+     "to": "owner_gate",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "recovery_attempt",
+     "to": "verify_recovery",
+     "on": "PASS"
+    },
+    {
+     "from": "recovery_attempt",
+     "to": "owner_gate",
+     "on": "FAIL"
+    },
+    {
+     "from": "recovery_attempt",
+     "to": "owner_gate",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "verify_recovery",
+     "to": "recovered",
+     "on": "PASS"
+    },
+    {
+     "from": "verify_recovery",
+     "to": "recovery_attempt",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "owner_gate"
+    },
+    {
+     "from": "verify_recovery",
+     "to": "owner_gate",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "owner_gate",
+     "to": "recovery_attempt",
+     "on": "YES",
+     "max_rounds": 1,
+     "on_exhausted": "recovery_exhausted"
+    },
+    {
+     "from": "owner_gate",
+     "to": "recovery_dismissed",
+     "on": "NO"
+    }
+   ],
+   "description": "G-Recover, one of Central Hub's own deterministic operational loops (Fig. 8-inspired, not the paper's): inspect a failed, aborted or unobserved run's receipt, classify its failure (transient_network, lease_expired, judge_fail, policy_blocked), make a bounded recovery attempt, verify the recovered run, or escalate to a person's approval."
+  },
+  {
+   "name": "graph-evolve.json",
+   "valid": true,
+   "id": "graph-evolve/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "collect_metrics",
+   "max_rounds": 0,
+   "nodes": [
+    {
+     "id": "collect_metrics",
+     "kind": "script",
+     "description": "Deterministic: up to inputs.limit (default and at most 50) ended runs and their steps, optionally only inputs.graph_id, summed up by graph. PASS when there is a run to read, FAIL when there is none.",
+     "check": "evolve_collect"
+    },
+    {
+     "id": "classify_opportunities",
+     "kind": "script",
+     "description": "Deterministic rules over each graph with at least inputs.min_runs (default 3) runs: low_pass_rate, unstable, excessive_rounds, noisy_judge. PASS when one is found, FAIL when every graph is healthy.",
+     "check": "evolve_classify"
+    },
+    {
+     "id": "draft_tuning",
+     "kind": "script",
+     "description": "Deterministic: one bounded change for each opportunity (max_rounds up by one, never past 10; a judge's rubric made explicit; the heavy lane; an error-recovery schedule) and the proposal's sha256.",
+     "check": "evolve_draft"
+    },
+    {
+     "id": "record_recommendation",
+     "kind": "script",
+     "description": "Deterministic: the audited recommendation receipt and, live with a board, a /work task listing the changes. A dry run records would_create_task only; no graph file is ever written.",
+     "check": "evolve_record"
+    },
+    {
+     "id": "recommended",
+     "kind": "deliver",
+     "description": "The tuning proposal was recorded.",
+     "action": "graph_tuning_recommended"
+    },
+    {
+     "id": "graphs_healthy",
+     "kind": "deliver",
+     "description": "No graph needs tuning, or no run has ended yet.",
+     "action": "graphs_healthy"
+    },
+    {
+     "id": "telemetry_unavailable",
+     "kind": "abort",
+     "description": "The runs could not be read, or the recommendation could not be recorded.",
+     "reason": "telemetry_unavailable"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "collect_metrics",
+     "to": "classify_opportunities",
+     "on": "PASS"
+    },
+    {
+     "from": "collect_metrics",
+     "to": "graphs_healthy",
+     "on": "FAIL"
+    },
+    {
+     "from": "collect_metrics",
+     "to": "telemetry_unavailable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "classify_opportunities",
+     "to": "draft_tuning",
+     "on": "PASS"
+    },
+    {
+     "from": "classify_opportunities",
+     "to": "graphs_healthy",
+     "on": "FAIL"
+    },
+    {
+     "from": "classify_opportunities",
+     "to": "telemetry_unavailable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "draft_tuning",
+     "to": "record_recommendation",
+     "on": "PASS"
+    },
+    {
+     "from": "draft_tuning",
+     "to": "telemetry_unavailable",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "record_recommendation",
+     "to": "recommended",
+     "on": "PASS"
+    },
+    {
+     "from": "record_recommendation",
+     "to": "telemetry_unavailable",
+     "on": "OTHERWISE"
+    }
+   ],
+   "description": "G-Evolve, one of Central Hub's own deterministic operational loops (not the paper's): read the recent runs' and steps' telemetry (completion, abort and failure rates, rounds, exhausted bounds, the slowest and flakiest node of each graph), classify the optimization opportunities by fixed rules, draft a bounded tuning proposal and record it as an audited recommendation. No graph file is changed."
+  },
+  {
+   "name": "high-risk-security-audit-loop.json",
+   "valid": true,
+   "id": "high-risk-security-audit-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "scan",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "scan",
+     "kind": "script",
+     "description": "Deterministic scanners on the diff: secret patterns, dependency advisories and the public-hygiene grep.",
+     "check": "security_scan"
+    },
+    {
+     "id": "risk",
+     "kind": "diamond",
+     "description": "Does the diff touch hosts/, secrets, .github/, migrations or the FOSS register? Computed from the diff, never by a model.",
+     "condition": {
+      "any": [
+       "touches.hosts",
+       "touches.secrets",
+       "touches.ci",
+       "touches.migrations",
+       "touches.foss_register"
+      ]
+     }
+    },
+    {
+     "id": "security",
+     "kind": "judge",
+     "description": "Secrets, injection, authentication and network exposure.",
+     "criteria": "security",
+     "agent": "reviewer",
+     "model": "judge-security"
+    },
+    {
+     "id": "privacy",
+     "kind": "judge",
+     "description": "Personal data, hostnames, logs and anything a public repository must not hold.",
+     "criteria": "privacy",
+     "agent": "reviewer",
+     "model": "judge-privacy"
+    },
+    {
+     "id": "least_privilege",
+     "kind": "judge",
+     "description": "Every role, token, scope and permission is the smallest the change needs.",
+     "criteria": "least_privilege",
+     "agent": "reviewer",
+     "model": "judge-least-privilege"
+    },
+    {
+     "id": "remediate",
+     "kind": "worker",
+     "description": "Fix the scanners' and judges' findings on the task branch; never weaken a check to pass it.",
+     "agent": "builder",
+     "model": "builder"
+    },
+    {
+     "id": "signoff",
+     "kind": "ask",
+     "description": "A person signs off every high-risk change, and decides when a judge escalates.",
+     "question": "The security audit passed or escalated on a high-risk change. Approve it for delivery?",
+     "deadline_days": 7
+    },
+    {
+     "id": "deliver_audit",
+     "kind": "deliver",
+     "description": "Mark the audited pull request ready for its owner's merge, with the panel's receipts.",
+     "action": "ready_pull_request"
+    },
+    {
+     "id": "audit_blocked",
+     "kind": "abort",
+     "description": "A scanner or judge could not finish: the audit fails closed.",
+     "reason": "audit_blocked"
+    },
+    {
+     "id": "findings_unresolved",
+     "kind": "abort",
+     "description": "The findings remained after the remediation rounds.",
+     "reason": "findings_unresolved"
+    },
+    {
+     "id": "rejected",
+     "kind": "abort",
+     "description": "A person declined the change.",
+     "reason": "rejected_by_person"
+    }
+   ],
+   "panels": [
+    {
+     "id": "audit_panel",
+     "description": "Low-risk diffs: security, privacy and least privilege, in parallel and blind to each other; all must pass.",
+     "judges": [
+      "security",
+      "privacy",
+      "least_privilege"
+     ],
+     "join": "all"
+    },
+    {
+     "id": "high_risk_panel",
+     "description": "High-risk diffs: the same three judges, all must pass, then a person signs off.",
+     "judges": [
+      "security",
+      "privacy",
+      "least_privilege"
+     ],
+     "join": "all"
+    }
+   ],
+   "edges": [
+    {
+     "from": "scan",
+     "to": "risk",
+     "on": "PASS"
+    },
+    {
+     "from": "scan",
+     "to": "remediate",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "findings_unresolved"
+    },
+    {
+     "from": "scan",
+     "to": "audit_blocked",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "remediate",
+     "to": "scan",
+     "on": null
+    },
+    {
+     "from": "risk",
+     "to": "high_risk_panel",
+     "on": "YES"
+    },
+    {
+     "from": "risk",
+     "to": "audit_panel",
+     "on": "NO"
+    },
+    {
+     "from": "audit_panel",
+     "to": "deliver_audit",
+     "on": "PASS"
+    },
+    {
+     "from": "audit_panel",
+     "to": "remediate",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "findings_unresolved"
+    },
+    {
+     "from": "audit_panel",
+     "to": "audit_blocked",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "audit_panel",
+     "to": "signoff",
+     "on": "ESCALATE"
+    },
+    {
+     "from": "high_risk_panel",
+     "to": "signoff",
+     "on": "PASS"
+    },
+    {
+     "from": "high_risk_panel",
+     "to": "remediate",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "findings_unresolved"
+    },
+    {
+     "from": "high_risk_panel",
+     "to": "audit_blocked",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "high_risk_panel",
+     "to": "signoff",
+     "on": "ESCALATE"
+    },
+    {
+     "from": "signoff",
+     "to": "deliver_audit",
+     "on": "YES"
+    },
+    {
+     "from": "signoff",
+     "to": "rejected",
+     "on": "NO"
+    }
+   ],
+   "description": "Scan a change, classify its risk from the diff, and audit it with a blind three-judge panel (security, privacy, least privilege) that must all pass. A blocked judge aborts (fail closed); a high-risk change also needs a person's sign-off before it is delivered."
+  },
+  {
+   "name": "infra-change-loop.json",
+   "valid": true,
+   "id": "infra-change-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "preflight",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "preflight",
+     "kind": "script",
+     "description": "Deterministic: the target is reachable, healthy and not mid-change, and its current state is captured for rollback.",
+     "check": "infra_preflight"
+    },
+    {
+     "id": "plan_change",
+     "kind": "worker",
+     "description": "Write the change as code with its rollback, and name every resource it touches.",
+     "agent": "operator",
+     "model": "operator"
+    },
+    {
+     "id": "rehearse",
+     "kind": "script",
+     "description": "Deterministic: rehearse the change as a dry run (plan or diff mode) and refuse anything outside the resources it names.",
+     "check": "dry_run_rehearsal"
+    },
+    {
+     "id": "blast_radius",
+     "kind": "judge",
+     "description": "What does the rehearsal show the change would touch, and is that only what the plan names?",
+     "criteria": "blast_radius",
+     "agent": "reviewer",
+     "engine": "blast_radius",
+     "model": "judge-blast-radius"
+    },
+    {
+     "id": "rollback_check",
+     "kind": "judge",
+     "description": "Is there a tested way back to the captured state, and does it undo every part of the change? Blind to the other judge.",
+     "criteria": "rollback_ready",
+     "agent": "reviewer",
+     "model": "judge-rollback"
+    },
+    {
+     "id": "owner_approval",
+     "kind": "ask",
+     "description": "Mandatory: the owner approves the rehearsed, reviewed change before it is applied.",
+     "question": "The change was rehearsed and passed the safety panel. Apply it to the live infrastructure now?",
+     "deadline_days": 3
+    },
+    {
+     "id": "apply_change",
+     "kind": "worker",
+     "description": "Apply exactly the approved change, nothing else, and record what was run.",
+     "agent": "operator",
+     "model": "operator"
+    },
+    {
+     "id": "live_verify",
+     "kind": "script",
+     "description": "Deterministic: the target is healthy after the change and its state is the planned one.",
+     "check": "live_verify"
+    },
+    {
+     "id": "deliver_change",
+     "kind": "deliver",
+     "description": "Record the applied change, its rehearsal and the verification receipts.",
+     "action": "record_applied_change"
+    },
+    {
+     "id": "preflight_failed",
+     "kind": "abort",
+     "description": "The target was not in a state to change.",
+     "reason": "preflight_failed"
+    },
+    {
+     "id": "unsafe",
+     "kind": "abort",
+     "description": "The change could not be rehearsed or cleared by the safety panel within its rounds.",
+     "reason": "change_not_cleared"
+    },
+    {
+     "id": "declined",
+     "kind": "abort",
+     "description": "The owner did not approve the change.",
+     "reason": "owner_declined"
+    },
+    {
+     "id": "verify_failed",
+     "kind": "abort",
+     "description": "The live verification failed: roll back to the captured state.",
+     "reason": "live_verify_failed_roll_back"
+    }
+   ],
+   "panels": [
+    {
+     "id": "safety_panel",
+     "description": "Blast radius and rollback, in parallel and blind to each other; both must pass.",
+     "judges": [
+      "blast_radius",
+      "rollback_check"
+     ],
+     "join": "all"
+    }
+   ],
+   "edges": [
+    {
+     "from": "preflight",
+     "to": "plan_change",
+     "on": "PASS"
+    },
+    {
+     "from": "preflight",
+     "to": "preflight_failed",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "plan_change",
+     "to": "rehearse",
+     "on": null
+    },
+    {
+     "from": "rehearse",
+     "to": "safety_panel",
+     "on": "PASS"
+    },
+    {
+     "from": "rehearse",
+     "to": "plan_change",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "unsafe"
+    },
+    {
+     "from": "rehearse",
+     "to": "unsafe",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "safety_panel",
+     "to": "owner_approval",
+     "on": "PASS"
+    },
+    {
+     "from": "safety_panel",
+     "to": "plan_change",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "unsafe"
+    },
+    {
+     "from": "safety_panel",
+     "to": "unsafe",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "owner_approval",
+     "to": "apply_change",
+     "on": "YES"
+    },
+    {
+     "from": "owner_approval",
+     "to": "declined",
+     "on": "NO"
+    },
+    {
+     "from": "apply_change",
+     "to": "live_verify",
+     "on": null
+    },
+    {
+     "from": "live_verify",
+     "to": "deliver_change",
+     "on": "PASS"
+    },
+    {
+     "from": "live_verify",
+     "to": "verify_failed",
+     "on": "OTHERWISE"
+    }
+   ],
+   "description": "Change infrastructure safely: preflight checks, a planned change rehearsed as a dry run, a safety panel on its blast radius and rollback, a mandatory owner approval, then the apply and a live verification. Anything unsafe or unverified aborts."
+  },
+  {
+   "name": "ontology-evolve.json",
+   "valid": true,
+   "id": "ontology-evolve/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "scan_facts",
+   "max_rounds": 1,
+   "nodes": [
+    {
+     "id": "scan_facts",
+     "kind": "script",
+     "description": "Deterministic: the runtime facts' unmapped predicates and entity kinds and known predicates used outside their domain, each seen at least inputs.min_count times (default 2), and whether loop.ontology_* is in sync. PASS when there is a gap, FAIL when the ontology covers every fact.",
+     "check": "ontology_scan"
+    },
+    {
+     "id": "draft_patch",
+     "kind": "script",
+     "description": "Deterministic: the additive patch (new kinds, new many-valued predicates, widened domains; nothing removed or renamed) against the current ontology's sha256, and the patch's own sha256.",
+     "check": "ontology_draft"
+    },
+    {
+     "id": "validate_patch",
+     "kind": "script",
+     "description": "Deterministic schema rules: names the ontology's own patterns accept and it does not have yet, no removal or rename, no new single-valued predicate, every kind used known or added, drafted against the ontology as it is now.",
+     "check": "ontology_validate"
+    },
+    {
+     "id": "owner_approval",
+     "kind": "ask",
+     "description": "The human approval gate: the proposal is recorded only when a person approves it.",
+     "question": "Record the drafted ontology patch as an approved proposal (and a task to apply it by pull request)?",
+     "deadline_days": 14
+    },
+    {
+     "id": "record_proposal",
+     "kind": "script",
+     "description": "Deterministic: draft the patch again; when its sha256 is the approved one, record the receipt and (live, unless inputs.create_task is false) a /work task to apply it. ontology.json is not written. A dry run records would_create_task only.",
+     "check": "ontology_propose"
+    },
+    {
+     "id": "proposed",
+     "kind": "deliver",
+     "description": "The approved patch was recorded as a proposal.",
+     "action": "ontology_patch_proposed"
+    },
+    {
+     "id": "ontology_current",
+     "kind": "deliver",
+     "description": "Every runtime fact fits the ontology; nothing to propose.",
+     "action": "ontology_current"
+    },
+    {
+     "id": "facts_unavailable",
+     "kind": "abort",
+     "description": "The runtime facts could not be read.",
+     "reason": "facts_unavailable"
+    },
+    {
+     "id": "patch_invalid",
+     "kind": "abort",
+     "description": "The drafted patch is not a backward-compatible addition.",
+     "reason": "patch_invalid"
+    },
+    {
+     "id": "proposal_rejected",
+     "kind": "abort",
+     "description": "A person rejected the proposal; nothing was recorded.",
+     "reason": "proposal_rejected"
+    },
+    {
+     "id": "facts_changed",
+     "kind": "abort",
+     "description": "The facts changed after approval twice over; nothing was recorded.",
+     "reason": "facts_changed"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "scan_facts",
+     "to": "draft_patch",
+     "on": "PASS"
+    },
+    {
+     "from": "scan_facts",
+     "to": "ontology_current",
+     "on": "FAIL"
+    },
+    {
+     "from": "scan_facts",
+     "to": "facts_unavailable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "draft_patch",
+     "to": "validate_patch",
+     "on": "PASS"
+    },
+    {
+     "from": "draft_patch",
+     "to": "facts_unavailable",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "validate_patch",
+     "to": "owner_approval",
+     "on": "PASS"
+    },
+    {
+     "from": "validate_patch",
+     "to": "patch_invalid",
+     "on": "FAIL"
+    },
+    {
+     "from": "validate_patch",
+     "to": "facts_unavailable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "owner_approval",
+     "to": "record_proposal",
+     "on": "YES"
+    },
+    {
+     "from": "owner_approval",
+     "to": "proposal_rejected",
+     "on": "NO"
+    },
+    {
+     "from": "record_proposal",
+     "to": "proposed",
+     "on": "PASS"
+    },
+    {
+     "from": "record_proposal",
+     "to": "scan_facts",
+     "on": "FAIL",
+     "max_rounds": 1,
+     "on_exhausted": "facts_changed"
+    },
+    {
+     "from": "record_proposal",
+     "to": "facts_unavailable",
+     "on": "BLOCKED"
+    }
+   ],
+   "description": "G-Onto, one of Central Hub's own deterministic operational loops (not the paper's): scan the runtime facts and the ontology projection for predicates, entity kinds and domains the ontology does not name, draft a backward-compatible additive ontology.json patch, validate it, wait for a person's approval and record the proposal (and a task to apply it by pull request). ontology.json itself is never written."
+  },
+  {
+   "name": "plan-decompose-loop.json",
+   "valid": true,
+   "id": "plan-decompose-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "intake",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "intake",
+     "kind": "worker",
+     "description": "Restate the goal, its constraints and its done-when criteria; name what is out of scope.",
+     "agent": "planner",
+     "model": "planner"
+    },
+    {
+     "id": "decompose",
+     "kind": "worker",
+     "description": "Decompose the goal into tasks, each with acceptance criteria and the tasks it depends on, so independent tracks can run in parallel.",
+     "agent": "planner",
+     "model": "planner"
+    },
+    {
+     "id": "dag_check",
+     "kind": "script",
+     "description": "Deterministic: the structured plan (inputs.plan, or the planner's fenced json block) is valid: unique keys, every dependency a task of the plan, no cycle, no credential-shaped text.",
+     "check": "task_dag_valid"
+    },
+    {
+     "id": "feasibility",
+     "kind": "judge",
+     "description": "Can each task be done as written, by the agents and tools there are, in the order its dependencies allow?",
+     "criteria": "plan_feasibility",
+     "agent": "reviewer",
+     "model": "judge-feasibility"
+    },
+    {
+     "id": "risk",
+     "kind": "judge",
+     "description": "What could go wrong: a missing dependency, a task too large, a step with no rollback? Blind to the feasibility judge.",
+     "criteria": "plan_risk",
+     "agent": "reviewer",
+     "model": "judge-risk"
+    },
+    {
+     "id": "owner_signoff",
+     "kind": "ask",
+     "description": "The owner signs the plan off before any task goes on the board.",
+     "question": "Sign off on this plan and its task graph, so its tasks go on the board?",
+     "deadline_days": 7
+    },
+    {
+     "id": "deliver_plan",
+     "kind": "deliver",
+     "description": "Put the plan on the shared task board: an epic, its sub-tasks and their depends_on edges, once per run (a dry run creates nothing and lists what it would).",
+     "action": "publish_task_graph"
+    },
+    {
+     "id": "not_signed_off",
+     "kind": "abort",
+     "description": "The owner did not sign the plan off.",
+     "reason": "plan_not_signed_off"
+    },
+    {
+     "id": "not_feasible",
+     "kind": "abort",
+     "description": "The plan could not be made valid and feasible within its rounds.",
+     "reason": "plan_not_feasible"
+    }
+   ],
+   "panels": [
+    {
+     "id": "plan_review",
+     "description": "Feasibility and risk, in parallel and blind to each other; both must pass.",
+     "judges": [
+      "feasibility",
+      "risk"
+     ],
+     "join": "all"
+    }
+   ],
+   "edges": [
+    {
+     "from": "intake",
+     "to": "decompose",
+     "on": null
+    },
+    {
+     "from": "decompose",
+     "to": "dag_check",
+     "on": null
+    },
+    {
+     "from": "dag_check",
+     "to": "plan_review",
+     "on": "PASS"
+    },
+    {
+     "from": "dag_check",
+     "to": "decompose",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "not_feasible"
+    },
+    {
+     "from": "dag_check",
+     "to": "not_feasible",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "plan_review",
+     "to": "owner_signoff",
+     "on": "PASS"
+    },
+    {
+     "from": "plan_review",
+     "to": "decompose",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "not_feasible"
+    },
+    {
+     "from": "plan_review",
+     "to": "owner_signoff",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "owner_signoff",
+     "to": "deliver_plan",
+     "on": "YES"
+    },
+    {
+     "from": "owner_signoff",
+     "to": "not_signed_off",
+     "on": "NO"
+    }
+   ],
+   "description": "Take in a goal, decompose it into a task graph (each task with its dependencies), check the graph is acyclic and complete, have feasibility and risk judges review it in parallel, and deliver the plan only once the owner signs it off."
+  },
+  {
+   "name": "pr-review-loop.json",
+   "valid": true,
+   "id": "pr-review-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "build",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "build",
+     "kind": "worker",
+     "description": "Make the change the brief asks for and commit it on the task branch.",
+     "agent": "builder",
+     "model": "builder"
+    },
+    {
+     "id": "gate",
+     "kind": "script",
+     "description": "The repository's own checks: lint, tests, link check and the public-hygiene grep.",
+     "check": "repo_gate"
+    },
+    {
+     "id": "risk",
+     "kind": "diamond",
+     "description": "Does the diff touch hosts/, secrets, .github/ or migrations? Computed from the diff, never by a model.",
+     "condition": {
+      "any": [
+       "touches.hosts",
+       "touches.secrets",
+       "touches.ci",
+       "touches.migrations"
+      ]
+     }
+    },
+    {
+     "id": "acceptance",
+     "kind": "judge",
+     "description": "Does the change meet the brief's acceptance criteria?",
+     "criteria": "acceptance",
+     "agent": "reviewer",
+     "model": "judge-acceptance"
+    },
+    {
+     "id": "code_review",
+     "kind": "judge",
+     "description": "Correctness and clarity, on a model family other than the builder's.",
+     "criteria": "code_review",
+     "agent": "reviewer",
+     "model": "judge-code-review"
+    },
+    {
+     "id": "security",
+     "kind": "judge",
+     "description": "Secrets, privilege and network policy; only for risky diffs.",
+     "criteria": "security",
+     "agent": "reviewer",
+     "model": "judge-security"
+    },
+    {
+     "id": "escalate",
+     "kind": "ask",
+     "description": "A person decides when a judge escalates, a judge is blocked, or the rounds run out.",
+     "question": "The review could not finish on its own. Approve this change for delivery as it is?",
+     "deadline_days": 7
+    },
+    {
+     "id": "deliver_pr",
+     "kind": "deliver",
+     "description": "Mark the pull request ready for its owner's merge.",
+     "action": "ready_pull_request"
+    },
+    {
+     "id": "gate_failed",
+     "kind": "abort",
+     "description": "The deterministic gate still fails after two more builds.",
+     "reason": "gate_attempts_exhausted"
+    },
+    {
+     "id": "rejected",
+     "kind": "abort",
+     "description": "A person declined the change.",
+     "reason": "rejected_by_person"
+    }
+   ],
+   "panels": [
+    {
+     "id": "base_panel",
+     "description": "Every diff: acceptance and code review, in parallel.",
+     "judges": [
+      "acceptance",
+      "code_review"
+     ],
+     "join": "all"
+    },
+    {
+     "id": "full_panel",
+     "description": "Risky diffs: the base panel plus security, in parallel.",
+     "judges": [
+      "acceptance",
+      "code_review",
+      "security"
+     ],
+     "join": "all"
+    }
+   ],
+   "edges": [
+    {
+     "from": "build",
+     "to": "gate",
+     "on": null
+    },
+    {
+     "from": "gate",
+     "to": "risk",
+     "on": "PASS"
+    },
+    {
+     "from": "gate",
+     "to": "build",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "gate_failed"
+    },
+    {
+     "from": "gate",
+     "to": "escalate",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "risk",
+     "to": "full_panel",
+     "on": "YES"
+    },
+    {
+     "from": "risk",
+     "to": "base_panel",
+     "on": "NO"
+    },
+    {
+     "from": "base_panel",
+     "to": "deliver_pr",
+     "on": "PASS"
+    },
+    {
+     "from": "base_panel",
+     "to": "build",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "escalate"
+    },
+    {
+     "from": "base_panel",
+     "to": "escalate",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "full_panel",
+     "to": "deliver_pr",
+     "on": "PASS"
+    },
+    {
+     "from": "full_panel",
+     "to": "build",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "escalate"
+    },
+    {
+     "from": "full_panel",
+     "to": "escalate",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "escalate",
+     "to": "deliver_pr",
+     "on": "YES"
+    },
+    {
+     "from": "escalate",
+     "to": "rejected",
+     "on": "NO"
+    }
+   ],
+   "description": "Build a change, pass the deterministic gate, route by risk to a two- or three-judge panel, then deliver, send it back to the builder at most twice, or ask a person."
+  },
+  {
+   "name": "research-synthesize-loop.json",
+   "valid": true,
+   "id": "research-synthesize-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "gather",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "gather",
+     "kind": "worker",
+     "description": "Collect primary sources for the question and record each with its locator and the passage relied on.",
+     "agent": "researcher",
+     "model": "researcher"
+    },
+    {
+     "id": "coverage_check",
+     "kind": "judge",
+     "description": "Do the sources cover every part of the question, from more than one independent origin? Blind to the other judge.",
+     "criteria": "source_coverage",
+     "agent": "reviewer",
+     "model": "judge-coverage"
+    },
+    {
+     "id": "contradiction_check",
+     "kind": "judge",
+     "description": "Does any source contradict another, or is any outdated? Sees the sources, never the other judge's verdict.",
+     "criteria": "contradiction_scan",
+     "agent": "reviewer",
+     "engine": "contradictions",
+     "model": "judge-contradiction"
+    },
+    {
+     "id": "synthesize",
+     "kind": "worker",
+     "description": "Write the answer from the cross-checked sources only; every claim cites the source and passage it rests on.",
+     "agent": "synthesizer",
+     "model": "builder"
+    },
+    {
+     "id": "fidelity_check",
+     "kind": "judge",
+     "description": "Does each claim of the synthesis say no more than its cited passage supports? On another model family than the writer's.",
+     "criteria": "synthesis_fidelity",
+     "agent": "reviewer",
+     "model": "judge-fidelity"
+    },
+    {
+     "id": "owner_decides",
+     "kind": "ask",
+     "description": "The owner decides when the sources or the synthesis cannot be verified within the rounds, or a check blocks or escalates.",
+     "question": "The research could not be fully cross-checked within its rounds. Deliver the synthesis marked as partly unverified?",
+     "deadline_days": 7
+    },
+    {
+     "id": "deliver_synthesis",
+     "kind": "deliver",
+     "description": "Publish the synthesis with its source list and the judges' receipts.",
+     "action": "publish_synthesis"
+    },
+    {
+     "id": "declined",
+     "kind": "abort",
+     "description": "The owner declined to deliver a partly unverified synthesis.",
+     "reason": "unverified_synthesis_declined"
+    }
+   ],
+   "panels": [
+    {
+     "id": "cross_check",
+     "description": "Coverage and contradictions, in parallel and blind to each other; both must pass.",
+     "judges": [
+      "coverage_check",
+      "contradiction_check"
+     ],
+     "join": "all"
+    }
+   ],
+   "edges": [
+    {
+     "from": "gather",
+     "to": "cross_check",
+     "on": null
+    },
+    {
+     "from": "cross_check",
+     "to": "synthesize",
+     "on": "PASS"
+    },
+    {
+     "from": "cross_check",
+     "to": "gather",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "owner_decides"
+    },
+    {
+     "from": "cross_check",
+     "to": "owner_decides",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "synthesize",
+     "to": "fidelity_check",
+     "on": null
+    },
+    {
+     "from": "fidelity_check",
+     "to": "deliver_synthesis",
+     "on": "PASS"
+    },
+    {
+     "from": "fidelity_check",
+     "to": "synthesize",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "owner_decides"
+    },
+    {
+     "from": "fidelity_check",
+     "to": "owner_decides",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "owner_decides",
+     "to": "deliver_synthesis",
+     "on": "YES"
+    },
+    {
+     "from": "owner_decides",
+     "to": "declined",
+     "on": "NO"
+    }
+   ],
+   "description": "Gather sources for a question, have two blind judges cross-check them, synthesize an answer from what passed, and check the synthesis against its sources. Deliver when the synthesis is faithful; otherwise gather or synthesize again within bounds, or ask the owner."
+  },
+  {
+   "name": "saga-compensate.json",
+   "valid": true,
+   "id": "saga-compensate/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "inspect_saga",
+   "max_rounds": 1,
+   "nodes": [
+    {
+     "id": "inspect_saga",
+     "kind": "script",
+     "description": "Deterministic: the run named by inputs.failed_run_id (FAILED, ABORTED or UNKNOWN) and the tasks linked to it, or inputs.parent_task_id's sub-tasks. PASS when a step can be compensated, FAIL when none can, BLOCKED without a board or a target.",
+     "check": "saga_inspect"
+    },
+    {
+     "id": "plan_compensation",
+     "kind": "script",
+     "description": "Deterministic: the compensation plan in reverse order (the parent first, then the sub-task waves backwards): reopen what is in flight, flag done work as irreversible, skip what is compensated already; and its sha256. Nothing is written.",
+     "check": "saga_plan"
+    },
+    {
+     "id": "owner_approval",
+     "kind": "ask",
+     "description": "The human approval gate: nothing on the board changes before a person approves the plan.",
+     "question": "Apply the compensation plan, putting each in-flight step back to ready (done work is kept)?",
+     "deadline_days": 14
+    },
+    {
+     "id": "apply_compensation",
+     "kind": "script",
+     "description": "Deterministic: draft the plan again from the board as it is now; when its sha256 is the approved one, release and reopen each step in the plan's order with a comment, flag the irreversible ones, and supersede the failed run's status fact with compensated. A dry run records would_compensate and writes nothing.",
+     "check": "saga_compensate"
+    },
+    {
+     "id": "verify_invariants",
+     "kind": "script",
+     "description": "Deterministic post-rollback invariants: every compensated step is ready and unclaimed, no step is in flight for the failed run, done work is untouched, and the parent is not up for review.",
+     "check": "saga_verify"
+    },
+    {
+     "id": "compensated",
+     "kind": "deliver",
+     "description": "The approved compensation was applied and its invariants hold.",
+     "action": "saga_compensated"
+    },
+    {
+     "id": "nothing_to_compensate",
+     "kind": "deliver",
+     "description": "No completed step to compensate, or the run did not fail.",
+     "action": "no_compensation"
+    },
+    {
+     "id": "saga_unreadable",
+     "kind": "abort",
+     "description": "The run, the board or the parent task could not be read.",
+     "reason": "saga_unreadable"
+    },
+    {
+     "id": "compensation_rejected",
+     "kind": "abort",
+     "description": "A person rejected the plan; nothing was changed.",
+     "reason": "compensation_rejected"
+    },
+    {
+     "id": "saga_changed",
+     "kind": "abort",
+     "description": "The board changed after approval twice over; nothing more was applied.",
+     "reason": "saga_changed"
+    },
+    {
+     "id": "invariant_broken",
+     "kind": "abort",
+     "description": "A post-rollback invariant does not hold: a person looks at the board.",
+     "reason": "saga_invariant_broken"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "inspect_saga",
+     "to": "plan_compensation",
+     "on": "PASS"
+    },
+    {
+     "from": "inspect_saga",
+     "to": "nothing_to_compensate",
+     "on": "FAIL"
+    },
+    {
+     "from": "inspect_saga",
+     "to": "saga_unreadable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "plan_compensation",
+     "to": "owner_approval",
+     "on": "PASS"
+    },
+    {
+     "from": "plan_compensation",
+     "to": "saga_unreadable",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "owner_approval",
+     "to": "apply_compensation",
+     "on": "YES"
+    },
+    {
+     "from": "owner_approval",
+     "to": "compensation_rejected",
+     "on": "NO"
+    },
+    {
+     "from": "apply_compensation",
+     "to": "verify_invariants",
+     "on": "PASS"
+    },
+    {
+     "from": "apply_compensation",
+     "to": "inspect_saga",
+     "on": "FAIL",
+     "max_rounds": 1,
+     "on_exhausted": "saga_changed"
+    },
+    {
+     "from": "apply_compensation",
+     "to": "saga_unreadable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "verify_invariants",
+     "to": "compensated",
+     "on": "PASS"
+    },
+    {
+     "from": "verify_invariants",
+     "to": "invariant_broken",
+     "on": "FAIL"
+    },
+    {
+     "from": "verify_invariants",
+     "to": "saga_unreadable",
+     "on": "BLOCKED"
+    }
+   ],
+   "description": "G-Saga, one of Central Hub's own deterministic operational loops (SagaLLM-inspired, not the paper's): inspect a failed run's or a parent task's completed steps, build a reverse-order compensation plan (done work flagged irreversible, steps already compensated skipped), wait for a person's approval, then put the in-flight steps back to ready and verify the board's invariants. A dry run changes nothing."
+  },
+  {
+   "name": "scheduled-eval-loop.json",
+   "valid": true,
+   "id": "scheduled-eval-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "run_suite",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "run_suite",
+     "kind": "script",
+     "description": "Deterministic: over the ended live runs of the last window_days, per graph, pass@1, pass@k and pass^k (unbiased estimators); FAIL when one fell more than tolerance below the kept baseline; the judge still compares.",
+     "check": "eval_passk"
+    },
+    {
+     "id": "keep_base",
+     "kind": "judge",
+     "description": "KEEP_BASE: PASS when pass^k is no worse than the kept baseline on every task, FAIL on any regression.",
+     "criteria": "keep_base",
+     "agent": "reviewer",
+     "model": "judge-eval"
+    },
+    {
+     "id": "alert",
+     "kind": "ask",
+     "description": "Tell a person through the alert path and wait for an answer.",
+     "question": "pass^k regressed against the kept baseline, or the check could not finish. Record the result as facts and open a fix task?",
+     "deadline_days": 7
+    },
+    {
+     "id": "ingest",
+     "kind": "deliver",
+     "description": "Write the pass^k result as facts, each with its sha256-backed evidence.",
+     "action": "ingest_facts"
+    },
+    {
+     "id": "suite_blocked",
+     "kind": "abort",
+     "description": "The suite could not run three times in a row.",
+     "reason": "eval_suite_blocked"
+    },
+    {
+     "id": "dismissed",
+     "kind": "abort",
+     "description": "A person dismissed the alert.",
+     "reason": "regression_dismissed"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "run_suite",
+     "to": "keep_base",
+     "on": "PASS"
+    },
+    {
+     "from": "run_suite",
+     "to": "keep_base",
+     "on": "FAIL"
+    },
+    {
+     "from": "run_suite",
+     "to": "run_suite",
+     "on": "BLOCKED",
+     "max_rounds": 2,
+     "on_exhausted": "suite_blocked"
+    },
+    {
+     "from": "keep_base",
+     "to": "ingest",
+     "on": "PASS"
+    },
+    {
+     "from": "keep_base",
+     "to": "alert",
+     "on": "FAIL"
+    },
+    {
+     "from": "keep_base",
+     "to": "alert",
+     "on": "ESCALATE"
+    },
+    {
+     "from": "keep_base",
+     "to": "run_suite",
+     "on": "BLOCKED",
+     "max_rounds": 1,
+     "on_exhausted": "alert"
+    },
+    {
+     "from": "alert",
+     "to": "ingest",
+     "on": "YES"
+    },
+    {
+     "from": "alert",
+     "to": "dismissed",
+     "on": "NO"
+    }
+   ],
+   "description": "The scheduled pass^k regression check: measure pass@1, pass@k and pass^k per graph over the recorded runs, judge the result against the kept baseline (KEEP_BASE), then ingest the result as facts or alert a person."
+  },
+  {
+   "name": "supervised-lane-loop.json",
+   "valid": true,
+   "id": "supervised-lane-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "health_gate",
+   "max_rounds": 3,
+   "nodes": [
+    {
+     "id": "health_gate",
+     "kind": "script",
+     "description": "The named list of health checks. PASS means every one is healthy; FAIL means degraded, which a person decides on; BLOCKED means it could not be checked.",
+     "check": "lane_health"
+    },
+    {
+     "id": "health_degraded_ask",
+     "kind": "ask",
+     "description": "A person decides whether a lane may start while health is degraded.",
+     "question": "Health is degraded. Start the lane anyway?",
+     "deadline_days": 1
+    },
+    {
+     "id": "read_do_not_relearn",
+     "kind": "script",
+     "description": "Load the settled conclusions and the seam's context, so the lane does not learn again what is already known.",
+     "check": "load_settled_context"
+    },
+    {
+     "id": "lane_worker",
+     "kind": "worker",
+     "description": "Fix one defect-family seam, in its own worktree, on a surface no other open lane changes.",
+     "agent": "builder",
+     "model": "builder"
+    },
+    {
+     "id": "external_gate",
+     "kind": "script",
+     "description": "Positive-control tests and CI, run independently of the builder: the tests must fail without the fix and pass with it.",
+     "check": "external_gate"
+    },
+    {
+     "id": "diff_correctness",
+     "kind": "judge",
+     "description": "Is the fix correct, judged against the actual git diff and not the pull request's own words?",
+     "criteria": "diff_correctness",
+     "agent": "reviewer",
+     "model": "judge-code-review"
+    },
+    {
+     "id": "diff_scope",
+     "kind": "judge",
+     "description": "Does the diff stay within the one seam, with nothing else changed?",
+     "criteria": "diff_scope",
+     "agent": "reviewer",
+     "model": "judge-scope"
+    },
+    {
+     "id": "diff_claims",
+     "kind": "judge",
+     "description": "Is every claim in the pull request's description true of the diff?",
+     "criteria": "diff_claims",
+     "agent": "reviewer",
+     "model": "judge-acceptance"
+    },
+    {
+     "id": "escalate",
+     "kind": "ask",
+     "description": "A person decides when the lane cannot pass its gates or panel on its own.",
+     "question": "The lane did not pass its gates or panel within its rounds, or a gate was blocked. Deliver or park it as it is?",
+     "deadline_days": 7
+    },
+    {
+     "id": "deliver_or_park",
+     "kind": "deliver",
+     "description": "Merge-ready pull request, or the finding parked as an issue with its evidence.",
+     "action": "deliver_or_park"
+    },
+    {
+     "id": "health_unavailable",
+     "kind": "abort",
+     "description": "Health could not be checked, or a person declined to start while degraded.",
+     "reason": "health_gate_refused"
+    },
+    {
+     "id": "context_unavailable",
+     "kind": "abort",
+     "description": "The settled conclusions or seam context could not be loaded.",
+     "reason": "context_unavailable"
+    },
+    {
+     "id": "rejected",
+     "kind": "abort",
+     "description": "A person declined to deliver or park the lane.",
+     "reason": "rejected_by_person"
+    }
+   ],
+   "panels": [
+    {
+     "id": "diff_judges",
+     "description": "Correctness, scope and claims, in parallel and blind to each other, on the actual diff; all must pass, and anything else fails closed.",
+     "judges": [
+      "diff_correctness",
+      "diff_scope",
+      "diff_claims"
+     ],
+     "join": "all"
+    }
+   ],
+   "edges": [
+    {
+     "from": "health_gate",
+     "to": "read_do_not_relearn",
+     "on": "PASS"
+    },
+    {
+     "from": "health_gate",
+     "to": "health_degraded_ask",
+     "on": "FAIL"
+    },
+    {
+     "from": "health_gate",
+     "to": "health_unavailable",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "health_degraded_ask",
+     "to": "read_do_not_relearn",
+     "on": "YES"
+    },
+    {
+     "from": "health_degraded_ask",
+     "to": "health_unavailable",
+     "on": "NO"
+    },
+    {
+     "from": "read_do_not_relearn",
+     "to": "lane_worker",
+     "on": "PASS"
+    },
+    {
+     "from": "read_do_not_relearn",
+     "to": "context_unavailable",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "lane_worker",
+     "to": "external_gate",
+     "on": null
+    },
+    {
+     "from": "external_gate",
+     "to": "diff_judges",
+     "on": "PASS"
+    },
+    {
+     "from": "external_gate",
+     "to": "lane_worker",
+     "on": "FAIL",
+     "max_rounds": 3,
+     "on_exhausted": "escalate"
+    },
+    {
+     "from": "external_gate",
+     "to": "escalate",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "diff_judges",
+     "to": "deliver_or_park",
+     "on": "PASS"
+    },
+    {
+     "from": "diff_judges",
+     "to": "lane_worker",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "escalate"
+    },
+    {
+     "from": "diff_judges",
+     "to": "escalate",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "escalate",
+     "to": "deliver_or_park",
+     "on": "YES"
+    },
+    {
+     "from": "escalate",
+     "to": "rejected",
+     "on": "NO"
+    }
+   ],
+   "description": "One lane under supervision: health is a hard gate, settled conclusions are read first, one defect-family seam is fixed in its own worktree, gates run independently of the builder, and a blind panel judges the actual diff. Then deliver or park, retry within bounds, or ask a person."
+  },
+  {
+   "name": "task-dag-execute.json",
+   "valid": true,
+   "id": "task-dag-execute/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "plan_waves",
+   "max_rounds": 10,
+   "nodes": [
+    {
+     "id": "plan_waves",
+     "kind": "script",
+     "description": "Deterministic: read the parent task (inputs.parent_task_id) and its sub-tasks, and compute topological waves from depends_on. A cycle FAILs; no parent, no sub-task or no task board is BLOCKED.",
+     "check": "task_dag_plan"
+    },
+    {
+     "id": "dispatch_wave",
+     "kind": "script",
+     "description": "Deterministic: move the ready sub-tasks (every dependency done) to in_progress in wave order, never more than inputs.max_parallel (default 3) open at once, each linked to this run; with inputs.dispatch_child_runs, start a child run for each through the dispatcher and link it instead. FAIL when none is ready now.",
+     "check": "task_dag_dispatch"
+    },
+    {
+     "id": "verify_wave",
+     "kind": "script",
+     "description": "Deterministic wave check: with child runs, a delivered child closes its sub-task and a failed one blocks it; PASS when every sub-task is done or cancelled, FAIL when another sub-task is ready, BLOCKED while a dispatched one is still open or the DAG is stuck on a blocked one.",
+     "check": "task_dag_verify"
+    },
+    {
+     "id": "await_wave",
+     "kind": "ask",
+     "description": "The dispatched sub-tasks are worked by their agents; the run waits for a person to say they are finished.",
+     "question": "Sub-tasks of this wave are still open (or the DAG is stuck on a blocked one). Check the board again now?",
+     "deadline_days": 7
+    },
+    {
+     "id": "close_parent",
+     "kind": "script",
+     "description": "Deterministic: move the parent task to review with a comment naming this run, its waves and its sub-tasks.",
+     "check": "task_dag_close"
+    },
+    {
+     "id": "dag_done",
+     "kind": "deliver",
+     "description": "Every sub-task is closed and the parent is up for review.",
+     "action": "task_dag_completed"
+    },
+    {
+     "id": "dag_cycle",
+     "kind": "abort",
+     "description": "The sub-tasks' dependencies close a cycle, so no wave order exists.",
+     "reason": "task_dag_cycle"
+    },
+    {
+     "id": "dag_unreadable",
+     "kind": "abort",
+     "description": "No parent task, no sub-task, or the task board could not be read or written.",
+     "reason": "task_dag_unreadable"
+    },
+    {
+     "id": "dag_round_limit",
+     "kind": "abort",
+     "description": "The run dispatched as many waves as one run may; start it again to go on from the board as it is.",
+     "reason": "task_dag_round_limit"
+    },
+    {
+     "id": "dag_stalled",
+     "kind": "abort",
+     "description": "The board was checked again too many times with the wave still open.",
+     "reason": "task_dag_stalled"
+    },
+    {
+     "id": "dag_stopped",
+     "kind": "abort",
+     "description": "A person stopped the run.",
+     "reason": "task_dag_stopped"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "plan_waves",
+     "to": "dispatch_wave",
+     "on": "PASS"
+    },
+    {
+     "from": "plan_waves",
+     "to": "dag_cycle",
+     "on": "FAIL"
+    },
+    {
+     "from": "plan_waves",
+     "to": "dag_unreadable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "dispatch_wave",
+     "to": "verify_wave",
+     "on": "PASS"
+    },
+    {
+     "from": "dispatch_wave",
+     "to": "verify_wave",
+     "on": "FAIL"
+    },
+    {
+     "from": "dispatch_wave",
+     "to": "dag_unreadable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "verify_wave",
+     "to": "close_parent",
+     "on": "PASS"
+    },
+    {
+     "from": "verify_wave",
+     "to": "dispatch_wave",
+     "on": "FAIL",
+     "max_rounds": 10,
+     "on_exhausted": "dag_round_limit"
+    },
+    {
+     "from": "verify_wave",
+     "to": "await_wave",
+     "on": "BLOCKED",
+     "max_rounds": 10,
+     "on_exhausted": "dag_stalled"
+    },
+    {
+     "from": "await_wave",
+     "to": "verify_wave",
+     "on": "YES"
+    },
+    {
+     "from": "await_wave",
+     "to": "dag_stopped",
+     "on": "NO"
+    },
+    {
+     "from": "close_parent",
+     "to": "dag_done",
+     "on": "PASS"
+    },
+    {
+     "from": "close_parent",
+     "to": "dag_unreadable",
+     "on": "OTHERWISE"
+    }
+   ],
+   "description": "G-Exec, one of Central Hub's own deterministic operational loops (not the paper's): read a parent task's sub-task DAG from the board, compute its topological waves (a cycle is refused), dispatch the ready sub-tasks of each wave up to max_parallel, verify each wave before the next, and put the parent up for review once every sub-task is done."
+  },
+  {
+   "name": "topology-route.json",
+   "valid": true,
+   "id": "topology-route/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "collect_topology",
+   "max_rounds": 1,
+   "nodes": [
+    {
+     "id": "collect_topology",
+     "kind": "script",
+     "description": "Deterministic: the providers, models and agents, and each agent's and model's calls and successes over up to inputs.limit (default and at most 50) recent runs. PASS when a model is usable, FAIL when none is, BLOCKED without a workbench.",
+     "check": "topology_collect"
+    },
+    {
+     "id": "score_routes",
+     "kind": "script",
+     "description": "Deterministic: each usable model's reliability ((ok + 1) / (calls + 2)) x its provider's health x its measured speed, and each agent's reliability and lane.",
+     "check": "topology_score"
+    },
+    {
+     "id": "recommend_routing",
+     "kind": "script",
+     "description": "Deterministic: each lane's primary and fallback (a fallback on another provider), the agents whose models would change, and the plan's sha256. PASS when inputs.apply is true and an agent would change; FAIL when the plan is a recommendation only.",
+     "check": "topology_recommend"
+    },
+    {
+     "id": "owner_approval",
+     "kind": "ask",
+     "description": "The human approval gate: no agent's routing changes before a person approves it.",
+     "question": "Set each listed agent's primary and fallback model to its lane's recommendation?",
+     "deadline_days": 14
+    },
+    {
+     "id": "apply_routing",
+     "kind": "script",
+     "description": "Deterministic: draft the plan again; when its sha256 is the approved one, update each agent's primary_model and fallback_model at the version read (the change trail names loop-engine). A dry run records would_update only.",
+     "check": "topology_apply"
+    },
+    {
+     "id": "routing_applied",
+     "kind": "deliver",
+     "description": "The approved routing was applied.",
+     "action": "routing_applied"
+    },
+    {
+     "id": "routing_recommended",
+     "kind": "deliver",
+     "description": "The routing was recommended; nothing was changed (inputs.apply was not true, or every agent already routes so).",
+     "action": "routing_recommended"
+    },
+    {
+     "id": "no_usable_model",
+     "kind": "abort",
+     "description": "No enabled model of an enabled provider to route to.",
+     "reason": "no_usable_model"
+    },
+    {
+     "id": "workbench_unavailable",
+     "kind": "abort",
+     "description": "The workbench could not be read or written.",
+     "reason": "workbench_unavailable"
+    },
+    {
+     "id": "routing_rejected",
+     "kind": "abort",
+     "description": "A person rejected the routing; nothing was changed.",
+     "reason": "routing_rejected"
+    },
+    {
+     "id": "routing_changed",
+     "kind": "abort",
+     "description": "The agents, models or outcomes changed after approval twice over; nothing more was applied.",
+     "reason": "routing_changed"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "collect_topology",
+     "to": "score_routes",
+     "on": "PASS"
+    },
+    {
+     "from": "collect_topology",
+     "to": "no_usable_model",
+     "on": "FAIL"
+    },
+    {
+     "from": "collect_topology",
+     "to": "workbench_unavailable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "score_routes",
+     "to": "recommend_routing",
+     "on": "PASS"
+    },
+    {
+     "from": "score_routes",
+     "to": "workbench_unavailable",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "recommend_routing",
+     "to": "owner_approval",
+     "on": "PASS"
+    },
+    {
+     "from": "recommend_routing",
+     "to": "routing_recommended",
+     "on": "FAIL"
+    },
+    {
+     "from": "recommend_routing",
+     "to": "workbench_unavailable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "owner_approval",
+     "to": "apply_routing",
+     "on": "YES"
+    },
+    {
+     "from": "owner_approval",
+     "to": "routing_rejected",
+     "on": "NO"
+    },
+    {
+     "from": "apply_routing",
+     "to": "routing_applied",
+     "on": "PASS"
+    },
+    {
+     "from": "apply_routing",
+     "to": "collect_topology",
+     "on": "FAIL",
+     "max_rounds": 1,
+     "on_exhausted": "routing_changed"
+    },
+    {
+     "from": "apply_routing",
+     "to": "workbench_unavailable",
+     "on": "BLOCKED"
+    }
+   ],
+   "description": "G-Topology, one of Central Hub's own deterministic operational loops (not the paper's): read the workbench's providers, models (lane, tokens a second, latency) and agents and the recent steps' outcomes, score each model reliability x health x speed, recommend a primary and a fallback for the fast, heavy and verify lanes, and, when inputs.apply is true and a person approves, set each agent's models to its lane's (a dry run previews)."
+  }
+ ]
+}

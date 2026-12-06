@@ -29,6 +29,9 @@ import type { BoxTemplatesRead } from '@/lib/box-templates'
 import type { RunSummary } from '@/lib/hub'
 import { AgentBoxWatch } from './AgentBoxWatch'
 import { LaneBadge } from './LaneBadge'
+import { StarterBlueprints } from './StarterBlueprints'
+import { RolePictogram } from './RolePictogram'
+import { STARTER_BLUEPRINTS, STARTER_STATUS } from '@/lib/starter-blueprints'
 import { BrandIcon } from './BrandIcon'
 import { agentSlug } from '@/lib/brand-icons'
 import { modelLane } from '@/lib/open-weight'
@@ -136,8 +139,17 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
             </div>
           ))}
           {live && agents.length > 0 && shown.length === 0 && <p className="wb-empty-s">Nothing matches.</p>}
-          {live && agents.length === 0 && <p className="wb-empty-s">No workbench agent yet.</p>}
-          {!live && <p className="wb-empty-s">Workbench agents appear here once loop control is on.</p>}
+          {(!live || agents.length === 0) && (
+            <>
+              <p className="wb-ro-sec">Starter blueprints <span className="muted">not yet activated</span></p>
+              {STARTER_BLUEPRINTS.map((b) => (
+                <div key={b.id} className="wb-ag wb-blueprint" title={STARTER_STATUS}>
+                  <span className="wb-mono blueprint" aria-hidden="true"><RolePictogram role={b.role} size={22} /></span>
+                  <span className="wb-ag-t"><b>{b.name}</b><small>{b.handle} · blueprint</small></span>
+                </div>
+              ))}
+            </>
+          )}
           {sheets.length > 0 && (
             <>
               <p className="wb-ro-sec">Agent sheets <span className="muted">read-only</span></p>
@@ -160,15 +172,13 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
 
       <section className="wb-editor" aria-label="Agent workbench">
         {notice && <p className="wb-note ok wb-notice" role="status">{notice}</p>}
-        {!live ? <Absence view={view} />
+        {!live ? (
+          <StarterBlueprints why={<><strong>Not connected.</strong> {absenceText(view)} These are the starter agents the bundled loop graphs name.</>} />
+        )
           : agent ? <AgentEditor key={`${agent.agent_id}:${agent.version}`} agent={agent} models={view.models ?? []} providers={view.providers ?? []} modelsNote={view.notes.models ?? null} connectors={view.connectors ?? null} connectorsNote={view.notes.connectors ?? null} canWrite={view.canWrite} tab={tab} setTab={setTab} onSaved={replaced} onDeleted={removed} />
           : (
-            <div className="wb-empty">
-              <span className="icon-box"><Bot size={22} aria-hidden="true" /></span>
-              <h2>No workbench agent yet</h2>
-              <p className="muted">An agent here is a row in loop-engine&apos;s workbench: its identity, skills, tools, model, ceilings and box.</p>
-              <button type="button" className="btn primary" disabled={!view.canWrite} title={view.canWrite ? undefined : READ_ONLY} onClick={() => setDrawer(true)}><Plus size={16} aria-hidden="true" />New Agent</button>
-            </div>
+            <StarterBlueprints why="No workbench agent yet. An agent here is a row in loop-engine's workbench: its identity, skills, tools, model, ceilings and box. These three are what the bundled loop graphs expect."
+              action={<button type="button" className="btn primary sm" disabled={!view.canWrite} title={view.canWrite ? undefined : READ_ONLY} onClick={() => setDrawer(true)}><Plus size={16} aria-hidden="true" />New Agent</button>} />
           )}
       </section>
       {drawer && <NewAgentDrawer taken={agents.map((a) => a.agent_id)} onClose={() => setDrawer(false)} onCreated={added} />}
@@ -179,17 +189,10 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
 }
 
 /** Why there is no live workbench: loop control off, no session, or the agents' read failed. */
-function Absence({ view }: { view: WorkbenchView }) {
-  const text = view.state === 'off' ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so the app keeps no workbench agents. The agent sheets on the left still open.'
+function absenceText(view: WorkbenchView): string {
+  return view.state === 'off' ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so the app keeps no workbench agents. The agent sheets on the left still open.'
     : view.state === 'signed_out' ? 'Sign in to read the workbench.'
     : `The workbench agents cannot be read: ${view.notes.agents ?? 'loop-engine could not be reached'}.`
-  return (
-    <div className="wb-empty">
-      <span className="icon-box"><Bot size={22} aria-hidden="true" /></span>
-      <h2>Not connected</h2>
-      <p className="muted">{text}</p>
-    </div>
-  )
 }
 
 function AgentEditor({ agent, models, providers = [], modelsNote, connectors, connectorsNote, canWrite, tab, setTab, onSaved, onDeleted }: {

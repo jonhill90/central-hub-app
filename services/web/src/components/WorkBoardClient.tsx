@@ -13,6 +13,7 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowRight, CircleDot, Columns3, Eye, GitBranch, Layers, Lock, MessageSquare, Network, Plus, RefreshCw, Rows3, Search, Send, UserRound, X } from 'lucide-react'
 import {
+  COLUMNS,
   ACCEPTANCE_MAX, BODY_MAX, CLOSED_STATUSES, DEPENDS_MAX, NO_FILTER, PRIORITIES, STATUS_LABELS, TASK_STATUSES, TITLE_MAX,
   columns, countsLine, eventLine, filterTasks, looksLikeCredential, parseDependsOn, progress,
   type BoardAgent, type BoardFilter, type Priority, type StatusCounts, type TaskStatus, type WorkBoardView, type WorkEvent, type WorkTask, type WorkTaskDetail, type WorkTaskList, type WorkTaskWrite,
@@ -20,6 +21,8 @@ import {
 import { send, sentence } from './workbench-api'
 import { WorkDagSvg } from './WorkDagSvg'
 import { RunTaskDag } from './RunTaskDag'
+import { EmptyStateVisual } from './EmptyStateVisual'
+import { NightShiftPreview } from './NightShiftPreview'
 import { AUTO_REFRESH_KEY, AUTO_REFRESH_MS, isDagParent, parentChoices, subTasks } from '@/lib/task-dag-run'
 
 /** Spec 0047: Run Task DAG is offered (an admin with loop control on); `liveEnabled` is whether loop-engine runs live. */
@@ -178,7 +181,24 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
       {view.notes.agents && <p className="wb-hint">The agents for the pickers cannot be read: {view.notes.agents}.</p>}
       {notice && !open && <p className={`wb-note ${notice.kind}`} role="status">{notice.text}</p>}
 
-      {first && (
+      {/* Spec 0053: an empty board is one illustrated panel (ghost lanes, the night-shift strip and New Task), not six
+          columns of "Nothing here."; the full Kanban columns come back with the first task. */}
+      {tasks.length === 0 ? (
+        <EmptyStateVisual art="board" title={live ? 'No task yet' : 'No task to show'}
+          text={live ? 'The board is empty. Add the first task, or let a loop file its plan here; claims, handoffs and their history follow.'
+            : 'Nothing could be read for this board yet; once loop-engine keeps tasks, they appear here in their lanes.'}
+          extra={live ? <button type="button" className="btn primary sm" disabled={!view.canWrite} title={view.canWrite ? 'Add a task to the board' : READ_ONLY} onClick={() => setCreating(true)}><Plus size={15} aria-hidden="true" />New Task</button> : null}>
+          <div className="wk-ghost" aria-hidden="true">
+            {COLUMNS.map((c, i) => (
+              <div key={c.status} className={`wk-ghost-lane s-${c.status}`}>
+                <span className="wk-ghost-h">{c.label}</span>
+                {Array.from({ length: i % 3 === 0 ? 2 : 1 }, (_, j) => <span key={j} className="wk-ghost-card" />)}
+              </div>
+            ))}
+          </div>
+          <NightShiftPreview caption="When agents claim tasks overnight, their jobs fill this strip." />
+        </EmptyStateVisual>
+      ) : first && (
         <>
           <div className="wk-filters">
             <label className="wb-search"><Search size={14} aria-hidden="true" /><input type="search" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} placeholder="Search tasks…" aria-label="Search tasks" /></label>
@@ -204,7 +224,7 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
                 <section key={c.status} className={`wk-col s-${c.status}`} aria-label={c.label}>
                   <h2><span>{c.label}</span><span className="wb-count">{counts ? counts[c.status] : c.tasks.length}</span>{c.status === 'done' && cancelled > 0 && <small className="muted">+{cancelled} cancelled</small>}</h2>
                   {c.tasks.map((t) => <TaskCard key={t.id} t={t} onInspect={inspect} subs={subsOf(t)} dagRun={runDag} />)}
-                  {c.tasks.length === 0 && <p className="wb-empty-s">Nothing here.</p>}
+                  {c.tasks.length === 0 && <p className="wb-empty-s wk-lane-empty">{shown.length < tasks.length ? 'None match the filter' : 'Empty lane'}</p>}
                 </section>
               ))}
             </div>

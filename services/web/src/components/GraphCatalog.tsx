@@ -4,14 +4,15 @@
 // bounded state machine a single controller runs, written down as a graph file; it is not the Knowledge Graph of facts
 // (/facts) or the Coordination Graph of agents (/agents), and the heading says so. The seven operational loops (Central
 // Hub's own, operational-graphs.ts) carry their badge, and the pills show all, the operational or the delivery loops.
-// The filter is the browser's own state; no call of its own.
+// The filter is the browser's own state; no call of its own. Spec 0053: every visitor sees it, the bundled graphs when
+// loop-engine's own list cannot be read, and its head says which list it is.
 import { useState } from 'react'
 import Link from 'next/link'
 import { Workflow } from 'lucide-react'
 import type { GraphEntry } from '@/lib/loop-control'
 import { CATALOG_FILTERS, CATALOG_FILTER_LABELS, OPERATIONAL_GRAPHS, filterGraphs, isOperational, type CatalogFilter } from '@/lib/operational-graphs'
 
-export function GraphCatalog({ graphs }: { graphs: GraphEntry[] }) {
+export function GraphCatalog({ graphs, source = 'live' }: { graphs: GraphEntry[]; source?: 'live' | 'bundled' }) {
   const [filter, setFilter] = useState<CatalogFilter>('all')
   const valid = graphs.filter((g) => g.valid)
   if (!valid.length) return null
@@ -20,6 +21,7 @@ export function GraphCatalog({ graphs }: { graphs: GraphEntry[] }) {
     <section className="gc-panel" aria-labelledby="gc-title">
       <div className="gc-head">
         <h2 id="gc-title"><Workflow size={18} aria-hidden="true" /> Loop Definitions ({valid.length})</h2>
+        {source === 'bundled' && <span className="pill" title="loop-engine's own list cannot be read here">bundled with this build</span>}
         <div className="gc-pills" role="group" aria-label="Show loop definitions">
           {CATALOG_FILTERS.map((f) => (
             <button key={f} type="button" className="gc-pill" aria-pressed={filter === f} onClick={() => setFilter(f)}>

@@ -2,14 +2,16 @@
 // An agent's page as four tabs (spec 0030): the character spec (who it is meant to be, in five sections, each "Not yet
 // defined in sheet" when the sheet does not say), the stat sheet (counts and coverage from the sheet, the catalog and the
 // live runs and facts, never a level or score), its activity (facts about it and the runs they link, newest first) and
-// the raw sheet, as the page showed it before. ?tab= picks the tab, so each works with no script too.
+// the raw sheet, as the page showed it before. ?tab= picks the tab, so each works with no script too. Spec 0053: the page
+// opens on the agent's identity header (its one h1, a role pictogram, capability tags and a status pill) above the tabs,
+// in place of the page's own h1 and the monogram that repeated the name.
 import Link from 'next/link'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Activity as ActivityIcon, BarChart3, Compass, FileText, Fingerprint, Hammer, Scale, Sparkles, UserRound, Wrench } from 'lucide-react'
 import type { Section } from '@/lib/sheet'
 import type { AgentCharacter, AgentTab, CharacterKey } from '@/lib/agent-character'
 import type { Metric } from '@/lib/command-center'
-import { initials } from '@/lib/profile-prefs'
+import { RolePictogram, roleOf } from './RolePictogram'
 import { RunPill, when } from './RunParts'
 
 // The same four as AGENT_TABS in src/lib/agent-character.ts, which a client module cannot import (node:crypto).
@@ -40,13 +42,30 @@ export function RawSheet({ sections, notes }: { sections: Section[]; notes: stri
   )
 }
 
-function Hero({ c }: { c: AgentCharacter }) {
+/** The capability tags: the skills and tools the sheet names (at most 8), else the sections it defines. */
+export function capabilityTags(c: AgentCharacter): string[] {
+  const named = c.sections.filter((s) => s.key === 'skills' || s.key === 'tools')
+    .flatMap((s) => s.fields.filter((f) => f.value && f.value !== 'unknown' && f.value !== 'none listed').flatMap((f) => f.value.split(/[,;]\s*/)))
+    .map((x) => x.trim()).filter((x) => x && x.length <= 40)
+  const tags = [...new Set(named)].slice(0, 8)
+  return tags.length ? tags : c.sections.filter((s) => s.present).map((s) => s.title)
+}
+
+/** Spec 0053: the agent's identity header, the page's only h1. */
+export function AgentIdentity({ c }: { c: AgentCharacter }) {
+  const role = roleOf(c.id, c.name)
+  const tags = capabilityTags(c)
   return (
-    <section className="card agent-hero">
-      <span className="monogram" aria-hidden="true">{initials(c.name) || '?'}</span>
+    <section className="card agent-hero agent-id" aria-labelledby="agent-id-name">
+      <RolePictogram role={role} size={76} />
       <div className="hero-main">
-        <h2>{c.name}</h2>
+        <div className="agent-id-top">
+          <h1 id="agent-id-name">{c.name}</h1>
+          <span className="pill agent-role">{role === 'agent' ? 'agent' : role}</span>
+          <span className="pill parked" title="This page reads the agent's sheet; a live workbench agent is kept on /agents">sheet · meant to be</span>
+        </div>
         <p>{c.purpose}</p>
+        {tags.length > 0 && <ul className="cap-chips" aria-label="Capabilities">{tags.map((t) => <li key={t} className="chip">{t}</li>)}</ul>}
         <div className="hero-chips">
           <span className="badge">revision {c.revision}</span>
           <span className="badge">owner {c.owner}</span>
@@ -63,7 +82,6 @@ function Hero({ c }: { c: AgentCharacter }) {
 function SpecTab({ c, raw }: { c: AgentCharacter; raw: ReactNode }) {
   return (
     <>
-      <Hero c={c} />
       <div className="char-grid">
         {c.sections.map((s) => {
           const Icon = SECTION_ICONS[s.key]
@@ -166,6 +184,7 @@ export function AgentCharacterView({ c, tab, raw }: { c: AgentCharacter; tab: Ag
   const href = (t: AgentTab) => `/agents/${encodeURIComponent(c.id)}?tab=${t}`
   return (
     <>
+      <AgentIdentity c={c} />
       <nav className="view-switch" aria-label="Agent tabs">
         {TABS.map((t) => {
           const Icon = TAB_ICONS[t]

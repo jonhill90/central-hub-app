@@ -10,7 +10,10 @@ export default async function Profile() {
   const viewer = await readViewer()
   return (
     <>
-      <h1><UserRound size={24} aria-hidden="true" /> Profile &amp; preferences</h1>
+      <div className="wb-page-head">
+        <h1><UserRound size={24} aria-hidden="true" /> Profile &amp; preferences</h1>
+        <p className="muted">Who is signed in, where to change the password, and this browser&apos;s display choices.</p>
+      </div>
       <ProfileClient viewer={viewer} />
     </>
   )

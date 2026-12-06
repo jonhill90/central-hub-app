@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { hub, type FactAnswer, type RunList } from '@/lib/hub'
 import { agentTab, buildAgentCharacter } from '@/lib/agent-character'
@@ -25,10 +24,9 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
   const character = buildAgentCharacter(agent, catalog, runs, facts)
   return (
     <>
-      <p><Link href="/">Hub</Link> / <Link href="/agents">Agents</Link></p>
-      <h1>{agent.name}</h1>
-      <p className="needs">This sheet shows what the agent is <strong>meant to be</strong>, not what it is running as. Authority is a ceiling: the effective permission is the intersection with the dispatch record and the session policy, so it can only be narrower. Unknown stays unknown.</p>
+      {/* Spec 0053: the shell's breadcrumb is the page's only one, and AgentCharacterView's identity header its only h1. */}
       <AgentCharacterView c={character} tab={tab} raw={<RawSheet sections={agent.sections} notes={agent.notes} />} />
+      <p className="needs small">This sheet shows what the agent is <strong>meant to be</strong>, not what it is running as. Authority is a ceiling: the effective permission is the intersection with the dispatch record and the session policy, so it can only be narrower. Unknown stays unknown.</p>
     </>
   )
 }

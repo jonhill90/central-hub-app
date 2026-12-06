@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { Activity } from 'lucide-react'
 import { RunsError, hub, type RunDetail } from '@/lib/hub'
@@ -28,8 +27,8 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
   const dx = 'failed' in answer || !answer.available ? null : await runDiagnosis(answer.run.run_id)
   return (
     <>
-      <p><Link href="/">Hub</Link> / <Link href="/runs">Runs</Link></p>
-      <h1><Activity size={24} aria-hidden="true" /> Run</h1>
+      {/* Spec 0053: the shell's breadcrumb (Central Hub / Loops / <run>) is the page's only one. */}
+      <div className="wb-page-head"><h1><Activity size={24} aria-hidden="true" /> Run</h1></div>
       {'failed' in answer ? (answer.status === 400 ? <p className="needs"><strong>This is not a run id.</strong> {answer.error}.</p> : <p className="needs"><strong>The run cannot be read.</strong> {answer.error}.</p>)
         : !answer.available ? <p className="needs"><strong>Not connected.</strong> {answer.detail}.</p>
         : (

@@ -194,7 +194,10 @@ describe('the A1 Agents Studio (spec 0036)', () => {
   })
   it('with no workbench agent, prompts New Agent; the drawer offers the four templates', () => {
     const empty = studio(view({ agents: [] }))
-    expect(empty).toContain('<h2>No workbench agent yet</h2>')
+    // Spec 0053: the empty roster shows the three starter blueprints, each marked not yet activated.
+    expect(empty).toContain('No workbench agent yet.')
+    expect(empty).toContain('data-starter-blueprints="3"')
+    expect(empty.match(/Starter blueprint · not yet activated/g)?.length).toBeGreaterThanOrEqual(3)
     expect(empty).toMatch(/<span class="wb-count">0<\/span>/)
     expect(empty).toContain('<dt>Configured boxes</dt><dd>0</dd>')
     const drawer = studio(view(), { initialNew: true })
@@ -205,7 +208,8 @@ describe('the A1 Agents Studio (spec 0036)', () => {
   })
   it('with loop control off or no session, says Not connected and still lists the agent sheets', () => {
     const off = studio(OFF)
-    expect(off).toContain('<h2>Not connected</h2>')
+    expect(off).toContain('<strong>Not connected.</strong> Loop control is off')
+    expect(off).toContain('data-starter-blueprints="3"')
     expect(off).toContain('LOOP_ENGINE_API_URL is not set')
     expect(off).toMatch(/<span class="wb-count">—<\/span>/)
     expect(off).toContain('<dt>Spend today</dt><dd>Unavailable</dd>')
@@ -328,7 +332,7 @@ describe('the pages\' server-side read (spec 0036)', () => {
     // Spec 0049: spec 0036's ?tab=policies is sent on to its own section, which reads the same.
     await expect(ConnectPage({ searchParams: Promise.resolve({ tab: 'policies' }) })).rejects.toMatchObject({ digest: expect.stringContaining(';/connect/guardrails;') })
     const c = renderToStaticMarkup(await GuardrailsPage())
-    expect(a).toContain('<h2>Not connected</h2>')
+    expect(a).toContain('<strong>Not connected.</strong>')
     expect(a).toContain('href="/agents/builder"')
     expect(c).toContain('<strong>Not connected.</strong>')
     expect(c).toContain('<a aria-current="page" href="/connect/guardrails">')

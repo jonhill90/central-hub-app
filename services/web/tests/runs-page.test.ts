@@ -57,8 +57,13 @@ describe('/runs pages (spec 0022)', () => {
     // Migrated, but no run yet.
     vi.spyOn(pg.Client.prototype, 'query').mockImplementation((async () => ({ rows: [] })) as never)
     const empty = await render()
-    expect(empty).toContain('0 runs.')
-    expect(empty).toContain('No run matches yet.')
+    // Spec 0053: the cockpit always renders (its view switcher stays), with one illustrated empty state, never
+    // "0 runs." and "No run matches yet." both; the loop definitions stay listed for any visitor.
+    expect(empty).not.toContain('0 runs.')
+    expect(empty).not.toContain('No run matches yet.')
+    expect(empty).toContain('<nav class="view-switch" aria-label="Views">')
+    expect(empty).toContain('data-empty-state="runs"')
+    expect(empty).toMatch(/Loop Definitions \(16\)/)
     expect(empty).not.toContain('<table')
     vi.restoreAllMocks()
     mockLoop(Object.assign(new Error('x'), { code: '3F000' }))

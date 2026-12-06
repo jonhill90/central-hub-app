@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import { Search } from 'lucide-react'
 import { hub } from '@/lib/hub'
 import { NotebookSearch } from '@/components/NotebookSearch'
 import { NoteRows } from '@/components/NotebookList'
@@ -11,8 +11,7 @@ export default async function Results({ searchParams }: { searchParams: Promise<
   const notes = st.connected && q.trim() ? await hub().notebook.search(q) : []
   return (
     <>
-      <p><Link href="/">Hub</Link> / <Link href="/notebook">Notebook</Link></p>
-      <h1>Search</h1>
+      <div className="wb-page-head"><h1><Search size={24} aria-hidden="true" /> Search the notebook</h1></div>
       <NotebookSearch q={q} />
       {!st.connected ? <p className="needs">No notebook is connected. {st.reason}.</p>
         : !q.trim() ? <p>Type a word or two.</p>

@@ -8,6 +8,7 @@ import { RunsCockpit } from '@/components/RunsCockpit'
 import { StartRun } from '@/components/RunControls'
 import { ScheduledLoops } from '@/components/ScheduledLoops'
 import { GraphCatalog } from '@/components/GraphCatalog'
+import { bundledTopology, graphsOrBundled } from '@/lib/bundled-graphs'
 import { controlAllowed, startGraphs, viewGraphs, viewSchedules, viewTopology } from './control'
 
 export const dynamic = 'force-dynamic'
@@ -40,20 +41,27 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
   // Spec 0047: the Scheduled Loops panel, on /runs and /loops alike.
   const schedules = await viewSchedules(control)
   // The graph view's list and first drawing are read only when the address asks for it, so the other views call nothing.
-  const cockpit = view === 'graph' && asked === 'graph' ? await viewGraphs() : null
+  // Spec 0053: when loop-engine's list cannot be read, the graph view and the catalog show the bundled graphs, to any
+  // visitor, so the catalog is never gated out by having no run or no admin.
+  const live = view === 'graph' && asked === 'graph' ? await viewGraphs() : null
+  const fallback = graphsOrBundled(live?.graphs)
+  const cockpit = live ? (fallback.source === 'live' ? live : { graphs: fallback.graphs, note: live.note }) : null
+  const catalog = graphsOrBundled(start?.graphs ?? cockpit?.graphs)
   const listed = cockpit?.graphs?.filter((g) => g.valid) ?? []
   const runs = !failed(answer) && answer.available ? answer.runs : []
   const wanted = value('graph')
   const selected = listed.find((g) => g.name === wanted && GRAPH_FILE.test(wanted))?.name
     ?? runs.map((r) => graphFileFor(r.graph_id, listed)).find((n) => n !== null) ?? listed[0]?.name ?? null
-  const topology = selected ? await viewTopology(selected) : null
+  const topology = selected ? (fallback.source === 'live' ? await viewTopology(selected) : bundledTopology(selected)) : null
   const query = Object.fromEntries(runQuery)
   return (
     <>
-      <h1><Activity size={24} aria-hidden="true" /> Loops</h1>
-      <p className="needs">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Show them as a graph, a terminal tree, a night-shift grid or a verdict-sorted table; open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
+      <div className="wb-page-head">
+        <h1><Activity size={24} aria-hidden="true" /> Loops</h1>
+        <p className="muted">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Show them as a graph, a terminal tree, a night-shift grid or a verdict-sorted table; open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
+      </div>
       {control && <StartRun graphs={start?.graphs ?? null} liveEnabled={start?.liveEnabled ?? false} />}
-      <GraphCatalog graphs={start?.graphs ?? cockpit?.graphs ?? []} />
+      <GraphCatalog graphs={catalog.graphs} source={catalog.source} />
       <ScheduledLoops view={schedules} graphs={(start?.graphs ?? []).map((g) => ({ name: g.name, id: g.id }))} />
       <form method="get" action="/runs" className="facts-filter">
         {asked && view === asked && <input type="hidden" name="view" value={view} />}
@@ -65,9 +73,10 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
         : !answer.available ? <p className="needs"><strong>Not connected.</strong> {answer.detail}{answer.reason === 'loop_schema_unavailable' ? '; the runs appear here once loop-engine’s schema loop is migrated and readable' : ''}.</p>
         : (
           <>
-            <p>{answer.count} {answer.count === 1 ? 'run' : 'runs'}{answer.filters.status ? ` with status ${answer.filters.status}` : ''}.{answer.truncated && <strong> More runs match than the limit of {answer.limit}.</strong>}</p>
-            {answer.count || cockpit ? <RunsCockpit runs={answer.runs} view={view} explicit={view === asked} query={query} graphs={cockpit} selected={selected} topology={topology} /> : null}
-            {!answer.count && <p>No run matches{answer.filters.status ? ' this status' : ' yet'}.</p>}
+            {answer.count > 0 && <p>{answer.count} {answer.count === 1 ? 'run' : 'runs'}{answer.filters.status ? ` with status ${answer.filters.status}` : ''}.{answer.truncated && <strong> More runs match than the limit of {answer.limit}.</strong>}</p>}
+            {/* Spec 0053: always the cockpit, its own empty state inside, so the view switcher never vanishes. */}
+            <RunsCockpit runs={answer.runs} view={view} explicit={view === asked} query={query} graphs={cockpit} selected={selected} topology={topology}
+              filtered={Boolean(answer.filters.status)} canStart={control} />
           </>
         )}
     </>

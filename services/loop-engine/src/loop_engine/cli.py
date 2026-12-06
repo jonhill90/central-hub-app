@@ -14,7 +14,7 @@
                                 [--worker-token-env VAR] [--chat-harness-wait SECONDS]
                                 [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate] [--allow-live-workbench]]
     python -m loop_engine worker --hub-url URL --token-file FILE --worker-id ID --harnesses H[,H...]
-                                 [--command-template T] [--prompt-arg] [--workdir DIR] [--job-timeout S] [--max-jobs N]
+                                 [--command-template T] [--workdir DIR] [--job-timeout S] [--max-jobs N]
 
 `validate` exits 0 when every file is a valid graph, 1 when any is not (each problem printed with its code and
 location), and 2 for a usage error. `run` validates first and runs nothing when the graph is invalid (exit 1); then it
@@ -59,7 +59,8 @@ runtime facts, the --db file's runtime_facts or loop.runtime_facts, which `migra
 retrieval store, its rag_* tables). With --graphs-dir, a run it takes to DELIVERED has its receipt's facts appended.
 
 Spec 0044: `serve` also keeps the subscription meta-harness's pull queue (`/workbench/harness/*`, harness_dispatch.py)
-on the same database; `--worker-token-env VAR` names a second bearer token that reaches only the worker routes, and
+on the same database; `--worker-token-env VAR` names a second bearer token that reaches only the worker routes
+(it needs `--bearer-token-env` too, with a different token), and
 `--chat-harness-wait` how long /chat waits for a harness turn before it answers 202 (default 25 seconds). A chat turn's
 and a live step's prompt carry the context context_builder.py assembles, its facts read from the same runtime facts.
 Each run it starts holds a lease it renews, and an expired one is reclaimed before the next start. `worker` is the

@@ -25,7 +25,7 @@ An `acpx_harness` provider ([spec 0044](../specs/0044-acpx-meta-harness-leases-a
 ## Prerequisites
 
 - On the box, each harness answers by itself: `acpx --approve-reads claude exec <<< "say ok"` (and `codex`, `gemini` for the others) prints a reply. ※ the worker's default command, [harness_worker.py](../../services/loop-engine/src/loop_engine/harness_worker.py).
-- loop-engine's `serve` runs with `--worker-token-env VAR` (and its own `--bearer-token-env`); the worker token is not the admin token. ※ [loop-engine's README](../../services/loop-engine/README.md#the-subscription-harnesses).
+- loop-engine's `serve` runs with `--worker-token-env VAR` and its own `--bearer-token-env` (serve refuses a worker token without one); the worker token is not the admin token. ※ [loop-engine's README](../../services/loop-engine/README.md#the-subscription-harnesses).
 - A checkout of this repository on the box (the worker is the standard library: no install).
 
 ## Steps
@@ -47,7 +47,7 @@ An `acpx_harness` provider ([spec 0044](../specs/0044-acpx-meta-harness-leases-a
        --harnesses claude-acpx,codex-acpx
    )
    ```
-   why: it registers, then polls for jobs of those harnesses; each runs as `acpx --approve-reads <agent> exec` with the prompt on stdin, in a new empty folder. ※ `--command-template` changes the command (only `{agent}` and `{harness}`).
+   why: it registers, then polls for jobs of those harnesses; each runs as `acpx --approve-reads <agent> exec` with the prompt on stdin only (never in argv, where `ps` would show it to other users), in a new empty folder. ※ `--command-template` changes the command (only `{agent}` and `{harness}`).
    expect: `loop-engine worker: agent-box-1 registered for claude-acpx, codex-acpx`, then nothing until a job comes.
 
 3. See it on `/connect`, and add the subscriptions.

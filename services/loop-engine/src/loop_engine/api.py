@@ -424,7 +424,7 @@ def make_handler(
                 self._worker_only = True  # spec 0044: the worker routes only
                 return True
             if expected is None:
-                return True
+                return worker_expected is None  # make_server refuses this pairing; fail closed all the same
             return hmac.compare_digest(given, expected)
 
         def _body(self, limit: int = MAX_BODY) -> dict:
@@ -1160,8 +1160,12 @@ def make_server(
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
-    if worker_token is not None and (len(worker_token) < MIN_TOKEN or worker_token == token):
-        raise StartupError(f"the worker token must be at least {MIN_TOKEN} characters and not the bearer token")
+    if worker_token is not None:
+        # Without an admin token, _authorized() would let anyone through; a worker token only narrows a guarded server.
+        if token is None:
+            raise StartupError("a worker token needs --bearer-token-env too; refusing to start")
+        if len(worker_token) < MIN_TOKEN or hmac.compare_digest(worker_token.encode("utf-8"), token.encode("utf-8")):
+            raise StartupError(f"the worker token must be at least {MIN_TOKEN} characters and not the bearer token")
     server_class = ThreadingHTTPServer
     if ":" in host:
         import socket

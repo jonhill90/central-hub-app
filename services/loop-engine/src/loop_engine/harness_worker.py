@@ -8,8 +8,8 @@ It registers with loop-engine (`POST /workbench/harness/workers/register`), then
 for a job of its harnesses. A job is run as one acpx command, from `--command-template` (default
 `acpx --approve-reads {agent} exec`): the template is split into an argv once (shlex, no shell ever), `{agent}` is the
 harness's agent (claude, codex, gemini) and `{harness}` its name, and no other placeholder is taken. The prompt is
-never put in the command: it goes on the child's stdin (or, with `--prompt-arg`, as one more argv element, still never
-through a shell). The child runs in `--workdir` (a new empty folder by default), with `--job-timeout` seconds.
+never put in the command: it goes on the child's stdin only, so no other user on the box can read it from `ps` or
+`/proc/<pid>/cmdline`. The child runs in `--workdir` (a new empty folder by default), with `--job-timeout` seconds.
 
 While it runs, a background thread renews the job's lease (`POST .../jobs/<id>/heartbeat`) every quarter of the lease;
 if loop-engine answers 409 (the lease was lost, or the job was cancelled) the child is stopped. The child's stdout is
@@ -62,9 +62,9 @@ def agent_of(harness: str) -> str:
     return harness.rsplit("-acpx", 1)[0]
 
 
-def command_for(template: str, harness: str, prompt: str | None = None) -> list[str]:
-    """The argv for one job: the template split once, `{agent}` and `{harness}` filled in each element, the prompt
-    appended as its own element only when given. WorkerError for any other placeholder or an empty template."""
+def command_for(template: str, harness: str) -> list[str]:
+    """The argv for one job: the template split once, `{agent}` and `{harness}` filled in each element. The prompt is
+    never in it (stdin carries it). WorkerError for any other placeholder or an empty template."""
     try:
         argv = shlex.split(template)
     except ValueError:
@@ -77,7 +77,7 @@ def command_for(template: str, harness: str, prompt: str | None = None) -> list[
         if unknown:
             raise WorkerError("--command-template takes only the {agent} and {harness} placeholders")
         out.append(arg.replace("{agent}", agent_of(harness)).replace("{harness}", harness))
-    return out + ([prompt] if prompt is not None else [])
+    return out
 
 
 def check_hub_url(url: str) -> urllib.parse.SplitResult:
@@ -161,7 +161,7 @@ class HarnessWorker:
     """Register, poll, run, heartbeat, complete; `run()` until stopped, `run_once()` for one poll."""
 
     def __init__(self, client: HubClient, worker_id: str, harnesses: list[str], *, display_name: str | None = None,
-                 host_label: str = "agent-box", template: str = DEFAULT_TEMPLATE, prompt_arg: bool = False,
+                 host_label: str = "agent-box", template: str = DEFAULT_TEMPLATE,
                  workdir: str | None = None, job_timeout: float = 900.0, poll_interval: float = 2.0,
                  log: Callable[[str], None] | None = None) -> None:
         if not WORKER_ID.match(worker_id):
@@ -174,7 +174,7 @@ class HarnessWorker:
             command_for(template, harness)  # refuse a bad template before the first job
         self.client, self.worker_id, self.harnesses = client, worker_id, list(harnesses)
         self.display_name, self.host_label = display_name or worker_id, host_label
-        self.template, self.prompt_arg = template, prompt_arg
+        self.template = template
         self.workdir = workdir or tempfile.mkdtemp(prefix="acpx-worker-")
         self.job_timeout, self.poll_interval = job_timeout, poll_interval
         self.stopping = threading.Event()
@@ -237,7 +237,7 @@ class HarnessWorker:
     def _execute(self, job: dict, lost: threading.Event) -> tuple[str, str | None, str | None]:
         prompt = job.get("prompt_text") or ""
         try:
-            argv = command_for(self.template, job["harness"], prompt if self.prompt_arg else None)
+            argv = command_for(self.template, job["harness"])
         except WorkerError as exc:
             return "failed", None, str(exc)
         try:
@@ -249,7 +249,7 @@ class HarnessWorker:
         with self._child_lock:
             self._child = child
         try:
-            out, err = child.communicate(None if self.prompt_arg else prompt, timeout=self.job_timeout)
+            out, err = child.communicate(prompt, timeout=self.job_timeout)
         except subprocess.TimeoutExpired:
             self._stop_child()
             child.communicate()
@@ -345,7 +345,6 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--command-template", default=DEFAULT_TEMPLATE,
                         help="the acpx command, split once with no shell; {agent} and {harness} only "
                              f"(default '{DEFAULT_TEMPLATE}'); the prompt goes on stdin")
-    parser.add_argument("--prompt-arg", action="store_true", help="pass the prompt as the last argument, not on stdin")
     parser.add_argument("--workdir", help="the folder the harness runs in (default a new empty one)")
     parser.add_argument("--job-timeout", type=float, default=900.0, help="seconds one job may run (default 900)")
     parser.add_argument("--poll-interval", type=float, default=2.0, help="seconds between empty polls (default 2)")
@@ -359,7 +358,7 @@ def main(args: argparse.Namespace) -> int:
         worker = HarnessWorker(
             client, args.worker_id, [h.strip() for h in args.harnesses.split(",") if h.strip()],
             display_name=args.display_name, host_label=args.host_label, template=args.command_template,
-            prompt_arg=args.prompt_arg, workdir=args.workdir, job_timeout=args.job_timeout,
+            workdir=args.workdir, job_timeout=args.job_timeout,
             poll_interval=args.poll_interval)
     except WorkerError as exc:
         print(f"loop-engine worker: {exc}", file=sys.stderr)

@@ -4,6 +4,7 @@ PostgreSQL 16 (conftest's `pg_server`) where a test takes a store; the end-to-en
 worker and a stub acpx on loopback.
 """
 
+import argparse
 import contextlib
 import datetime
 import http.client
@@ -26,7 +27,8 @@ from loop_engine import api, chat_threads, harness_dispatch
 from loop_engine.checkpoint import CheckpointStore, LeaseHeld, RunNotOpen
 from loop_engine.context_builder import CONTEXT_MAX, build_context, pick_facts
 from loop_engine.dispatch import Dispatcher
-from loop_engine.harness_worker import HarnessWorker, HubClient, WorkerError, check_hub_url, command_for, read_token
+from loop_engine.harness_worker import (HarnessWorker, HubClient, WorkerError, add_arguments, check_hub_url, command_for,
+                                        read_token)
 from loop_engine.policy_gate import PolicyGate, SqliteUsageLedger
 from loop_engine.providers import NodeRequest, NodeResult, StaticArtifact
 from loop_engine.runner import Executors
@@ -723,9 +725,15 @@ def test_a_live_graph_whose_agent_runs_on_a_harness_with_no_online_worker_is_ref
 
 def test_the_command_is_split_once_and_the_prompt_never_reaches_a_shell_or_the_argv():
     assert command_for("acpx --approve-reads {agent} exec", "codex-acpx") == ["acpx", "--approve-reads", "codex", "exec"]
-    hostile = "$(touch /tmp/pwned); rm -rf ~ && `id` | tee x"
     assert command_for("acpx {agent} exec", "claude-acpx") == ["acpx", "claude", "exec"]  # stdin carries the prompt
-    assert command_for("acpx {agent} exec", "claude-acpx", hostile)[-1] == hostile  # --prompt-arg: one argv element
+    with pytest.raises(TypeError):
+        command_for("acpx {agent} exec", "claude-acpx", "a prompt")  # no way to put a prompt in argv
+    with pytest.raises(TypeError):
+        HarnessWorker(HubClient("https://loop-engine.example", WORKER_TOKEN), "w", ["claude-acpx"], prompt_arg=True)
+    parser = argparse.ArgumentParser(exit_on_error=False)
+    add_arguments(parser)
+    required = ["--hub-url", "https://x", "--token-file", "f", "--worker-id", "w", "--harnesses", "claude-acpx"]
+    assert parser.parse_known_args(required + ["--prompt-arg"])[1] == ["--prompt-arg"]  # not an option any more
     for bad in ("acpx {prompt}", "acpx {agent} {0}", "", "acpx 'unclosed"):
         with pytest.raises(WorkerError):
             command_for(bad, "claude-acpx")
@@ -807,6 +815,31 @@ def test_the_harness_routes_need_a_token_and_the_worker_token_reaches_only_the_w
         server.server_close()
     with pytest.raises(api.StartupError):
         api.make_server(lambda: CheckpointStore(db), "127.0.0.1", 0, TOKEN, worker_token=TOKEN)
+    for host in ("127.0.0.1", "0.0.0.0"):
+        with pytest.raises(api.StartupError):  # a worker token alone would leave _authorized() open to anyone
+            api.make_server(lambda: CheckpointStore(db), host, 0, None, worker_token=WORKER_TOKEN)
+
+
+def test_every_harness_route_is_401_without_a_token_once_tokens_are_set(tmp_path):
+    db = str(tmp_path / "r.sqlite")
+    CheckpointStore(db).close()
+    with SqliteWorkbenchStore(db) as store:
+        seed_harness(store)
+    server = api.make_server(lambda: CheckpointStore(db), "127.0.0.1", 0, TOKEN, quiet=True,
+                             workbench_factory=lambda: SqliteWorkbenchStore(db), worker_token=WORKER_TOKEN)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    anon = _client(server.server_address[1], None)
+    try:
+        body = {"worker_id": "agent-box-1", "harnesses": ["claude-acpx"], "host_label": "agent-box"}
+        for path in ("/workbench/harness/workers/register", "/workbench/harness/poll",
+                     "/workbench/harness/jobs/hj-00000000/heartbeat", "/workbench/harness/jobs/hj-00000000/complete"):
+            assert anon("POST", path, body)[0] == 401, path
+            assert anon("POST", path, body, headers={"Authorization": "Bearer " + "x" * 32})[0] == 401, path
+        for path in ("/workbench/harness/workers", "/workbench/harness/jobs/hj-00000000"):
+            assert anon("GET", path)[0] == 401, path
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_the_log_names_the_harness_routes_and_hides_every_id():

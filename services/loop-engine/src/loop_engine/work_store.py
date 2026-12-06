@@ -369,6 +369,14 @@ class WorkStore:
             rows = self._rows(f"SELECT {_TASK_COLUMNS} FROM work_tasks WHERE id = ?", (task_id,))
             return self._decorate([_task(rows[0])])[0] if rows else None
 
+    def subtasks(self, parent_task_id: str) -> list[dict]:
+        """Spec 0047: every task whose parent_task_id is this one, by id, each with blocked_by and dag_ready."""
+        check_task_id(parent_task_id, "parent_task_id")
+        with self._tx():
+            rows = self._rows(f"SELECT {_TASK_COLUMNS} FROM work_tasks WHERE parent_task_id = ? ORDER BY id LIMIT ?",
+                              (parent_task_id, LIST_MAX))
+            return self._decorate([_task(r) for r in rows])
+
     def task_detail(self, task_id: str) -> dict | None:
         """The task, its newest EVENTS_MAX events in order, and how many it has in all."""
         check_task_id(task_id)

@@ -339,7 +339,8 @@ describe('the /work coordination board (spec 0039)', () => {
     expect(html).toContain('3 ready · 2 in progress · 1 in review · 1 blocked')
     expect(html).toContain('rex → neon')
     expect(html).toMatch(/<details class="wk-legacy"><summary>Legacy Catalog Threads/)
-    expect(seen.map((s) => s.url).sort()).toEqual(['/workbench/agents', '/workbench/tasks/spec-0039-board', '/workbench/tasks?limit=200'])
+    // Spec 0047: an admin's page also asks GET /graphs, whether Run Task DAG starts live runs.
+    expect(seen.map((s) => s.url).sort()).toEqual(['/graphs', '/workbench/agents', '/workbench/tasks/spec-0039-board', '/workbench/tasks?limit=200'])
     setEnv(false)
     seen = []
     const off = renderToStaticMarkup(await WorkPage({ searchParams: Promise.resolve({}) }))

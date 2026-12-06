@@ -66,7 +66,7 @@ from .providers import (
 from .runner import Executors
 from .safe_fetch import FetchError
 from .secret_resolver import SecretResolutionError, resolve_provider_secret
-from .workbench import WorkbenchInvalid, WorkbenchStore, provider_harness
+from .workbench import WorkbenchError, WorkbenchInvalid, WorkbenchStore, provider_harness, tokens_per_second
 from .workbench_chat import (
     GATE_DETAIL,
     RESERVED_REPLY_TOKENS,
@@ -224,9 +224,12 @@ class WorkbenchNodeExecutor:
             recorded = self._gate.record_usage(policy.principal, model_id, tokens_in, tokens_out, cost, request.run_id)
         finally:
             self._gate.release(decision.reservation)
+        speed = tokens_per_second(tokens_out, latency)
+        self._record_speed(model_id, latency, speed)
         meta = {
             "agent": agent["agent_id"], "model": model_id, "provider_id": provider["provider_id"],
-            "cost_usd": None if cost is None else str(cost), "latency_ms": latency, "usage_recorded": recorded,
+            "cost_usd": None if cost is None else str(cost), "latency_ms": latency, "tokens_per_sec": speed,
+            "usage_recorded": recorded,
             "tokens_estimated": reply.tokens_in is None or reply.tokens_out is None,
             "context": context_summary(bundle.meta),
         }
@@ -253,13 +256,21 @@ class WorkbenchNodeExecutor:
         tokens_in, tokens_out = job["tokens_in"], job["tokens_out"]
         recorded = self._gate.record_usage(policy.principal, model_id, tokens_in, tokens_out, Decimal("0"),
                                            request.run_id)
+        speed = tokens_per_second(tokens_out, job["duration_ms"])
+        self._record_speed(model_id, job["duration_ms"], speed)
         meta = {
             "agent": agent["agent_id"], "model": model_id, "provider_id": provider["provider_id"], "cost_usd": "0.000000",
-            "latency_ms": job["duration_ms"], "usage_recorded": recorded, "tokens_estimated": False,
+            "latency_ms": job["duration_ms"], "tokens_per_sec": speed, "usage_recorded": recorded, "tokens_estimated": False,
             "harness": harness, "harness_job_id": job["job_id"], "worker_id": job["claimed_by"],
             "context": context_summary(context),
         }
         return text, tokens_in, tokens_out, meta
+
+
+    def _record_speed(self, model_id: str, latency: Any, speed: float | None) -> None:
+        """Spec 0047: the step's measured speed on its model and provider; a store that cannot keep it fails no step."""
+        with contextlib.suppress(WorkbenchError, WorkbenchInvalid), contextlib.closing(self._factory()) as store:
+            store.record_call_speed(model_id, latency, speed)
 
 
 def engine_judge(request: NodeRequest, facts_factory: Callable[[], Any] | None) -> NodeResult:

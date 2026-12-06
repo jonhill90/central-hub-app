@@ -6,6 +6,7 @@
 // anything; anyone else reads the same board. With loop control off, a read-only copy of the board from the facts
 // database is shown when there is one, else "Not connected". Spec 0040: a third view, the Task DAG (WorkDagSvg.tsx), draws
 // the tasks by what each waits on, and the new-task drawer and the inspector take the tasks a task depends on.
+// Spec 0047: a parent task with sub-tasks offers an admin Run Task DAG (RunTaskDag.tsx), on its card and in the inspector.
 import Link from 'next/link'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowRight, CircleDot, Columns3, Eye, GitBranch, Lock, MessageSquare, Network, Plus, Rows3, Search, Send, UserRound, X } from 'lucide-react'
@@ -16,6 +17,11 @@ import {
 } from '@/lib/work-board-catalog'
 import { send, sentence } from './workbench-api'
 import { WorkDagSvg } from './WorkDagSvg'
+import { RunTaskDag } from './RunTaskDag'
+import { isDagParent, subTasks } from '@/lib/task-dag-run'
+
+/** Spec 0047: Run Task DAG is offered (an admin with loop control on); `liveEnabled` is whether loop-engine runs live. */
+export interface DagRun { liveEnabled: boolean }
 
 type View = 'board' | 'table' | 'dag'
 
@@ -42,7 +48,7 @@ function Who({ t }: { t: WorkTask }) {
   )
 }
 
-export function TaskCard({ t, onInspect }: { t: WorkTask; onInspect: (id: string) => void }) {
+export function TaskCard({ t, onInspect, subs = 0, dagRun = null }: { t: WorkTask; onInspect: (id: string) => void; subs?: number; dagRun?: DagRun | null }) {
   const done = progress(t)
   return (
     <article className={`wk-card${t.claimed_by ? ' held' : ''}`} data-task={t.id}>
@@ -58,12 +64,18 @@ export function TaskCard({ t, onInspect }: { t: WorkTask; onInspect: (id: string
         {t.run_id && <Link className="wk-run" href={`/runs/${encodeURIComponent(t.run_id)}`} title={`Loop run ${t.run_id}`}><GitBranch size={12} aria-hidden="true" />{t.run_id}</Link>}
         <button type="button" className="btn sm wk-inspect" onClick={() => onInspect(t.id)} aria-label={`Inspect ${t.title}`}><Eye size={13} aria-hidden="true" />Inspect</button>
       </div>
+      {subs > 0 && (
+        <div className="wk-card-dag">
+          <span className="wk-ref" title="Sub-tasks: the tasks whose parent this is">{subs} sub-task{subs === 1 ? '' : 's'}</span>
+          {dagRun && <RunTaskDag parentId={t.id} subTaskCount={subs} liveEnabled={dagRun.liveEnabled} />}
+        </div>
+      )}
     </article>
   )
 }
 
-export function WorkBoardClient({ view, initialView = 'board', initialTask, initialDetail = null }: {
-  view: WorkBoardView; initialView?: View; initialTask?: string; initialDetail?: WorkTaskDetail | null
+export function WorkBoardClient({ view, initialView = 'board', initialTask, initialDetail = null, dagRun = null }: {
+  view: WorkBoardView; initialView?: View; initialTask?: string; initialDetail?: WorkTaskDetail | null; dagRun?: DagRun | null
 }) {
   const live = view.state === 'on' && view.board !== null
   const copy = !live && view.fallback?.board ? view.fallback.board : null
@@ -81,6 +93,9 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
   const shown = useMemo(() => filterTasks(tasks, filter), [tasks, filter])
   const repos = useMemo(() => [...new Set(tasks.map((t) => t.repo).filter(Boolean))].sort(), [tasks])
   const cancelled = counts?.cancelled ?? 0
+  // Spec 0047: Run Task DAG only on the live board, for an admin.
+  const runDag = live && view.canWrite ? dagRun : null
+  const subsOf = (t: WorkTask) => (isDagParent(t, tasks) ? subTasks(tasks, t.id).length : 0)
 
   async function reload(id: string | null = open) {
     const list = await send<WorkTaskList>('GET', `${API}?limit=200`)
@@ -164,7 +179,7 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
               {columns(shown).map((c) => (
                 <section key={c.status} className={`wk-col s-${c.status}`} aria-label={c.label}>
                   <h2><span>{c.label}</span><span className="wb-count">{counts ? counts[c.status] : c.tasks.length}</span>{c.status === 'done' && cancelled > 0 && <small className="muted">+{cancelled} cancelled</small>}</h2>
-                  {c.tasks.map((t) => <TaskCard key={t.id} t={t} onInspect={inspect} />)}
+                  {c.tasks.map((t) => <TaskCard key={t.id} t={t} onInspect={inspect} subs={subsOf(t)} dagRun={runDag} />)}
                   {c.tasks.length === 0 && <p className="wb-empty-s">Nothing here.</p>}
                 </section>
               ))}
@@ -183,7 +198,7 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
                       <td>{progress(t) ?? '—'}</td>
                       <td>{t.run_id ? <Link href={`/runs/${encodeURIComponent(t.run_id)}`}>{t.run_id}</Link> : '—'}</td>
                       <td><small>{when(t.updated_at)}</small></td>
-                      <td><button type="button" className="btn sm" onClick={() => inspect(t.id)} aria-label={`Inspect ${t.title}`}>Inspect</button></td>
+                      <td><button type="button" className="btn sm" onClick={() => inspect(t.id)} aria-label={`Inspect ${t.title}`}>Inspect</button>{runDag && subsOf(t) > 0 && <RunTaskDag parentId={t.id} subTaskCount={subsOf(t)} liveEnabled={runDag.liveEnabled} />}</td>
                     </tr>
                   ))}
                   {shown.length === 0 && <tr><td colSpan={8}>No task matches.</td></tr>}
@@ -196,7 +211,7 @@ export function WorkBoardClient({ view, initialView = 'board', initialTask, init
 
       {task && (
         <Inspector key={`${task.id}:${task.version}`} task={task} tasks={tasks} detail={detail?.task.id === task.id ? detail : null} live={live} canWrite={view.canWrite}
-          actor={view.actor} agents={agents} notice={notice} onClose={() => { setOpen(null); setDetail(null); setNotice(null) }} act={act} />
+          dagRun={runDag} actor={view.actor} agents={agents} notice={notice} onClose={() => { setOpen(null); setDetail(null); setNotice(null) }} act={act} />
       )}
       {creating && <NewTask agents={agents} tasks={tasks} onClose={() => setCreating(false)} act={async (body) => { const ok = await act('POST', API, body, 'Task created.'); if (ok) setCreating(false); return ok }} />}
     </div>
@@ -239,8 +254,8 @@ function DependsOn({ value, onChange, tasks, self, disabled }: { value: string; 
   )
 }
 
-function Inspector({ task, tasks, detail, live, canWrite, actor, agents, notice, onClose, act }: {
-  task: WorkTask; tasks: WorkTask[]; detail: WorkTaskDetail | null; live: boolean; canWrite: boolean; actor: string | null; agents: BoardAgent[]
+function Inspector({ task, tasks, detail, live, canWrite, dagRun = null, actor, agents, notice, onClose, act }: {
+  task: WorkTask; tasks: WorkTask[]; detail: WorkTaskDetail | null; live: boolean; canWrite: boolean; dagRun?: DagRun | null; actor: string | null; agents: BoardAgent[]
   notice: Notice; onClose: () => void; act: Act
 }) {
   const ro = !canWrite || !live
@@ -288,6 +303,12 @@ function Inspector({ task, tasks, detail, live, canWrite, actor, agents, notice,
               )}
             </span>
           </div>
+          {dagRun && isDagParent(task, tasks) && (
+            <div className="wk-dag-run">
+              <span className="muted">{subTasks(tasks, task.id).length} sub-tasks: run them as a DAG, wave by wave</span>
+              <RunTaskDag parentId={task.id} subTaskCount={subTasks(tasks, task.id).length} liveEnabled={dagRun.liveEnabled} withParallel />
+            </div>
+          )}
           {held && !ro && <Field label={`Reason to take it from ${task.claimed_by} (kept in the history)`} wide><input value={force} maxLength={500} onChange={(e) => setForce(e.target.value)} /></Field>}
 
           <div className="wk-insp">

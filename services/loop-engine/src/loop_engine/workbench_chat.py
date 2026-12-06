@@ -95,6 +95,7 @@ from .workbench import (
     check_model_id,
     is_local_host,
     looks_like_a_key,
+    tokens_per_second,
 )
 
 MAX_MESSAGES = 40
@@ -474,7 +475,14 @@ def run_workbench_chat(
         kept = _keep_turn(store, gate, thread, agent, prompt, answer, usage, usage_in_store)
     finally:
         gate.release(reservation)
+    _record_speed(store, answer)
     return {**answer, **kept}
+
+
+def _record_speed(store: WorkbenchStore, answer: dict) -> None:
+    """Spec 0047: the call's measured speed on its model and provider; a store that cannot keep it changes no answer."""
+    with contextlib.suppress(WorkbenchError, WorkbenchInvalid, WorkbenchConflict):
+        store.record_call_speed(answer["model_id"], answer.get("latency_ms"), answer.get("tokens_per_sec"))
 
 
 def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messages: list[dict], store: WorkbenchStore,
@@ -576,7 +584,7 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
         "tokens_in": tokens_in, "tokens_out": tokens_out,
         "tokens_estimated": reply.tokens_in is None or reply.tokens_out is None,
         "cost_usd": None if cost is None else str(cost), "latency_ms": latency,
-        "truncated": truncated,
+        "tokens_per_sec": tokens_per_second(tokens_out, latency), "truncated": truncated,
     }, (policy.principal, model_id, tokens_in, tokens_out, cost)
 
 
@@ -635,8 +643,11 @@ def _harness_turn(store: WorkbenchStore, via: _ViaHarness, thread: dict | None, 
                           **named, harness=harness, harness_job_id=job["job_id"], **ids,
                           assistant_message_id=done.get("assistant_message_id"))
     text = job["result_text"] or ""
+    speed = tokens_per_second(job["tokens_out"], job["duration_ms"])
+    with contextlib.suppress(WorkbenchError, WorkbenchInvalid, WorkbenchConflict):
+        store.record_call_speed(model_id, job["duration_ms"], speed)
     return {
-        **common, **ids, "status": "completed", "harness_job_id": job["job_id"], "worker_id": job["claimed_by"],
+        **common, **ids, "status": "completed", "tokens_per_sec": speed, "harness_job_id": job["job_id"], "worker_id": job["claimed_by"],
         "reply": text[:REPLY_MAX], "reply_truncated": len(text) > REPLY_MAX, "finish_reason": "stop",
         "tokens_in": job["tokens_in"], "tokens_out": job["tokens_out"],
         "tokens_estimated": _estimated(store, job["job_id"]),
@@ -664,7 +675,8 @@ def _keep_turn(store: WorkbenchStore, gate: PolicyGate, thread: dict | None, age
     reply = {"role": "assistant", "content": answer["reply"], "status": "ok", "provider_id": answer["provider_id"],
              "model_id": answer["model_id"], "tokens_in": answer["tokens_in"], "tokens_out": answer["tokens_out"],
              "cost_usd": answer["cost_usd"],
-             "metadata": {**{k: answer[k] for k in ("provider_name", "provider_kind", "finish_reason", "latency_ms",
+             "metadata": {**{k: answer.get(k) for k in ("provider_name", "provider_kind", "finish_reason", "latency_ms",
+                                                       "tokens_per_sec",
                                                    "tokens_estimated", "reply_truncated", "truncated")},
                           "context": answer.get("context")}}
     if usage_in_store:

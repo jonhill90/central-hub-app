@@ -13,7 +13,8 @@
     python -m loop_engine serve (--db FILE | --pg-dsn-env [VAR]) [--host HOST] [--port PORT] [--bearer-token-env VAR]
                                 [--worker-token-env VAR] [--chat-harness-wait SECONDS]
                                 [--vault-backend disabled|file|k8s-secret|openbao] [--allow-live-boxes]
-                                [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate] [--allow-live-workbench]]
+                                [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate] [--allow-live-workbench]
+                                 [--enable-scheduler [--scheduler-tick-seconds S]]]
     python -m loop_engine ontology-sync (--db FILE | --pg-dsn-env [VAR]) [--json]
     python -m loop_engine worker --hub-url URL --token-file FILE --worker-id ID --harnesses H[,H...]
                                  [--command-template T] [--workdir DIR] [--job-timeout S] [--max-jobs N]
@@ -82,6 +83,10 @@ LOOP_ENGINE_BOX_SA_DIR, LOOP_ENGINE_BOX_NAMESPACE, LOOP_ENGINE_BOX_TARGET, LOOP_
 launch is then a dry run or 503. serve refuses to start (exit 2) with live boxes on and a setting it cannot use. A
 connector's actions (POST /workbench/connectors/<id>/execute, connector_exec.py) trust LOOP_ENGINE_CONNECTOR_CA_FILE's CA
 besides the system's.
+
+Spec 0047: `serve --enable-scheduler` (or LOOP_ENGINE_ENABLE_SCHEDULER=1, with --graphs-dir) starts the scheduler thread
+(scheduler.py), which starts each enabled scheduled trigger's run every interval_seconds, claimed by compare and set so
+a firing starts once; off by default, GET /workbench/schedules says so and Run Now still starts a trigger's run.
 """
 
 from __future__ import annotations
@@ -484,7 +489,13 @@ def _serve(args: argparse.Namespace) -> int:
         workbench = _workbench_factory(args)
         synced = _sync_at_start(workbench)
         facts = _facts_factory(args)
+        work = _work_factory(args)
         chat = _chat(args, facts)
+        from .scheduler import ENV as SCHEDULER_ENV, TICK_MAX, TICK_MIN, Scheduler, enabled_from_env
+
+        scheduler_on = enabled_from_env(args.enable_scheduler)
+        if not TICK_MIN <= args.scheduler_tick_seconds <= TICK_MAX:
+            raise _Usage(f"--scheduler-tick-seconds is a whole number from {TICK_MIN} to {TICK_MAX}")
         dispatcher = None
         if args.graphs_dir:
             try:
@@ -497,13 +508,17 @@ def _serve(args: argparse.Namespace) -> int:
                     pressure=linux_probes() if gate else None,
                     reclaim_probes=linux_reclaim_probes(),
                     runtime_facts=facts,
+                    work_factory=work,
                 )
             except ValueError as exc:
                 raise _Usage(str(exc)) from None
+        if scheduler_on and dispatcher is None:
+            raise _Usage(f"--enable-scheduler ({SCHEDULER_ENV}=1) goes with --graphs-dir")
+        scheduler = Scheduler(workbench, dispatcher, enabled=scheduler_on, tick_seconds=args.scheduler_tick_seconds)
         server = make_server(
             factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=workbench,
-            chat=chat, work_factory=_work_factory(args), facts_factory=facts, rag_factory=_rag_factory(args),
-            worker_token=worker_token, vault=vault, box_controller=boxes,
+            chat=chat, work_factory=work, facts_factory=facts, rag_factory=_rag_factory(args),
+            worker_token=worker_token, vault=vault, box_controller=boxes, scheduler=scheduler,
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)
@@ -521,13 +536,17 @@ def _serve(args: argparse.Namespace) -> int:
     print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
     box_mode = (f"live on {boxes.target}, namespace {boxes.namespace}, at most {boxes.max_active} at once" if boxes.live
                 else "dry runs only (live boxes off)")
-    print(f"{synced}\nloop-engine serve: secret vault {vault.name}\nloop-engine serve: agent boxes {box_mode}",
-          file=sys.stderr, flush=True)
+    schedule_mode = (f"on, a tick every {scheduler.tick_seconds} s" if scheduler.enabled
+                     else "off (Run Now still starts a schedule's run)")
+    print(f"{synced}\nloop-engine serve: secret vault {vault.name}\nloop-engine serve: agent boxes {box_mode}"
+          f"\nloop-engine serve: scheduler {schedule_mode}", file=sys.stderr, flush=True)
+    scheduler.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        scheduler.stop()
         server.server_close()
     return 0
 
@@ -787,6 +806,15 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument(
         "--vault-backend", choices=("disabled", "file", "k8s-secret", "openbao"), default=None,
         help="the workbench's write-only secret vault (spec 0045); default LOOP_ENGINE_VAULT_BACKEND, else disabled",
+    )
+    serve.add_argument(
+        "--enable-scheduler", action="store_true",
+        help="start loop.scheduled_triggers' enabled loops every interval (spec 0047); off by default; also "
+        "LOOP_ENGINE_ENABLE_SCHEDULER=1; needs --graphs-dir",
+    )
+    serve.add_argument(
+        "--scheduler-tick-seconds", type=int, default=15, metavar="SECONDS",
+        help="how often the scheduler looks for due triggers (default 15)",
     )
     serve.add_argument(
         "--allow-live-boxes", action="store_true",

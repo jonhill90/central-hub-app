@@ -52,6 +52,12 @@ launched for agents (`box_executions`, `box_events`; box_live.py reads and write
 (connector_exec.py) and a box's launch, command and stop are rows of the change trail: op `executed`, or entity_kind
 `box`.
 
+Spec 0047: a provider names its lane, `api` (the default), `open_weight_fast` (a fast open-weight inference provider:
+Groq, Cerebras, Together, an OmniRoute open-weight proxy or a local vLLM or Ollama) or `subscription` (an acpx_harness
+provider, always, and no other); every answer carries the effective lane. `record_call_speed` keeps what a live call
+measured, latency_ms and tokens_per_sec (output tokens a second), on its model and tokens_per_sec on its provider, so
+/connect and /agents show each lane's speed. The same database keeps the scheduled triggers (scheduler.py).
+
 Spec 0043: the same database keeps /chat's threads (`chat_threads`, changed in place) and their append-only messages
 (`chat_messages`); `chat_threads.py` reads and writes them through this store, and `_append_usage` lets a chat turn write
 its usage ledger row in the same transaction as its messages.
@@ -90,6 +96,8 @@ PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "ollama", "acpx_ha
 # Spec 0044: the subscription harnesses an acpx_harness provider names, as acpx://<harness>.
 HARNESSES = ("claude-acpx", "codex-acpx", "gemini-acpx")
 HARNESS_SCHEME = "acpx://"
+# Spec 0047: a provider's lane; `subscription` is an acpx_harness provider's and only its.
+LANES = ("api", "open_weight_fast", "subscription")
 PROVIDER_STATUSES = ("connected", "auth_required", "not_connected", "degraded", "unknown")
 MAX_INT = 2**31 - 1  # INTEGER
 MAX_COST_LIMIT = Decimal("9999.999999")  # NUMERIC(10,6)
@@ -122,7 +130,7 @@ LOCAL_KINDS = ("ollama", "openai_compatible")
 PINNED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
 ALLOWED_HOSTS_ENV = "LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS"
 HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
-CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret", "box")
+CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret", "box", "schedule")
 CHANGE_OPS = ("created", "updated", "deleted", "executed")
 CHANGE_ACTOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 DEFAULT_CHANGE_ACTOR = "api"
@@ -517,7 +525,7 @@ AGENT_DEFAULTS: dict[str, Any] = {
     "daily_cost_usd_limit": None, "max_delegation_depth": 1, "box_runtime": "k8s-job", "box_target": "c1",
     "box_gui_vnc": False, "connector_ids": [],
 }
-PROVIDER_FIELDS = ("provider_id", "display_name", "kind", "base_url", "secret_ref", "key_hint", "enabled")
+PROVIDER_FIELDS = ("provider_id", "display_name", "kind", "base_url", "secret_ref", "key_hint", "enabled", "lane")
 MODEL_FIELDS = (
     "model_id", "provider_id", "display_name", "context_window", "capabilities", "enabled", "input_cost_per_mtok",
     "output_cost_per_mtok",
@@ -617,19 +625,41 @@ def check_provider(data: Any, *, partial: bool) -> dict:
         "secret_ref": check_secret_ref,
         "key_hint": check_key_hint,
         "enabled": lambda v: _flag(v, "enabled"),
+        "lane": lambda v: None if v is None else _choice(v, "lane", LANES),
     }
     out = {k: checks[k](v) for k, v in data.items()}
     if not partial:
         for required in ("provider_id", "display_name", "kind", "base_url"):
             if required not in out:
                 raise WorkbenchInvalid(f"a new provider names {required}")
-        out = {"secret_ref": None, "key_hint": None, "enabled": True, **out}
+        out = {"secret_ref": None, "key_hint": None, "enabled": True, "lane": None, **out}
     if "kind" in out and "base_url" in out:
         out["base_url"] = check_base_url(out["kind"], out["base_url"])
         if not partial:
             check_key_endpoint(out["kind"], out["base_url"], out["secret_ref"])
             check_keyless_harness(out["kind"], out["secret_ref"], out["key_hint"])
+            check_lane(out["kind"], out["lane"])
     return out
+
+
+def check_lane(kind: str, lane: Any) -> None:
+    """Spec 0047: `subscription` is an acpx_harness provider's lane, and only its."""
+    if lane is not None and (lane == "subscription") != (kind == "acpx_harness"):
+        raise WorkbenchInvalid("lane subscription is an acpx_harness provider's, and an acpx_harness provider's only")
+
+
+def effective_lane(provider: dict) -> str:
+    """The lane a provider answers: subscription for an acpx_harness one, else its own, else api."""
+    if provider.get("kind") == "acpx_harness":
+        return "subscription"
+    return provider.get("lane") or "api"
+
+
+def tokens_per_second(tokens_out: Any, latency_ms: Any) -> float | None:
+    """Output tokens a second over the call's wall time, to two places; None when either is unknown or zero."""
+    if type(tokens_out) is not int or type(latency_ms) is not int or tokens_out <= 0 or latency_ms <= 0:
+        return None
+    return min(round(tokens_out * 1000 / latency_ms, 2), 99_999_999.99)
 
 
 def check_model(data: Any) -> dict:
@@ -662,11 +692,11 @@ _AGENT_COLUMNS = (
 )
 _PROVIDER_COLUMNS = (
     "provider_id, display_name, kind, base_url, secret_ref, key_hint, enabled, status, latency_ms, last_checked_at,"
-    " created_at, updated_at"
+    " created_at, updated_at, lane, tokens_per_sec, measured_at"
 )
 _MODEL_COLUMNS = (
     "model_id, provider_id, display_name, context_window, capabilities_json, enabled, updated_at, input_cost_per_mtok,"
-    " output_cost_per_mtok"
+    " output_cost_per_mtok, latency_ms, tokens_per_sec, measured_at"
 )
 _CONNECTOR_COLUMNS = (
     "id, name, kind, endpoint_url, access_mode, secret_ref, key_hint, enabled, status, last_latency_ms, last_checked_at,"
@@ -812,6 +842,7 @@ class WorkbenchStore:
         merged["base_url"] = check_base_url(merged["kind"], merged["base_url"])
         check_key_endpoint(merged["kind"], merged["base_url"], merged["secret_ref"])
         check_keyless_harness(merged["kind"], merged["secret_ref"], merged["key_hint"])
+        check_lane(merged["kind"], merged["lane"])
         moved = merged["base_url"] != current["base_url"] or merged["kind"] != current["kind"]
         settable = [k for k in PROVIDER_FIELDS if k != "provider_id"]
         values = [merged[k] for k in settable] + [now]
@@ -845,6 +876,21 @@ class WorkbenchStore:
         if changed != 1:
             raise WorkbenchNotFound("no such provider")
         return self.get_provider(provider_id)  # type: ignore[return-value]
+
+    def record_call_speed(self, model_id: str, latency_ms: Any, tokens_per_sec: Any) -> None:
+        """Spec 0047: what a live call measured, kept on its model and (tokens_per_sec) its provider. A value that is not
+        a measure is kept as NULL; a model that is gone is no error (it was deleted meanwhile)."""
+        check_model_id(model_id)
+        latency = latency_ms if type(latency_ms) is int and 0 <= latency_ms <= MAX_INT else None
+        speed = (round(float(tokens_per_sec), 2) if isinstance(tokens_per_sec, (int, float))
+                 and not isinstance(tokens_per_sec, bool) and 0 <= tokens_per_sec < 1e8 else None)
+        now = self._param(self._now())
+        value = None if speed is None else self._param(Decimal(str(speed)))
+        with self._tx():
+            self._write("UPDATE workbench_models SET latency_ms = ?, tokens_per_sec = ?, measured_at = ? WHERE model_id = ?",
+                        (latency, value, now, model_id))
+            self._write("UPDATE workbench_providers SET tokens_per_sec = ?, measured_at = ? WHERE provider_id ="
+                        " (SELECT provider_id FROM workbench_models WHERE model_id = ?)", (value, now, model_id))
 
     # --- models ------------------------------------------------------------------------------------------------------
 
@@ -1321,9 +1367,15 @@ def _provider(row: dict) -> dict:
     out["status"], out["latency_ms"] = row["status"], row["latency_ms"]
     out["has_secret_ref"] = row["secret_ref"] is not None
     out["harness"] = provider_harness(out)
-    for key in ("last_checked_at", "created_at", "updated_at"):
+    out["lane"] = effective_lane(out)
+    out["tokens_per_sec"] = _speed(row["tokens_per_sec"])
+    for key in ("last_checked_at", "created_at", "updated_at", "measured_at"):
         out[key] = None if row[key] is None else iso_utc(row[key])
     return out
+
+
+def _speed(value: Any) -> float | None:
+    return None if value is None else round(float(value), 2)
 
 
 def _model(row: dict) -> dict:
@@ -1333,6 +1385,8 @@ def _model(row: dict) -> dict:
         "enabled": bool(row["enabled"]), "updated_at": iso_utc(row["updated_at"]),
         "input_cost_per_mtok": _money_text(row["input_cost_per_mtok"]),
         "output_cost_per_mtok": _money_text(row["output_cost_per_mtok"]),
+        "latency_ms": row["latency_ms"], "tokens_per_sec": _speed(row["tokens_per_sec"]),
+        "measured_at": None if row["measured_at"] is None else iso_utc(row["measured_at"]),
     }
 
 
@@ -1376,7 +1430,10 @@ CREATE TABLE IF NOT EXISTS workbench_providers (
   latency_ms      INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
   last_checked_at TEXT,
   created_at      TEXT NOT NULL,
-  updated_at      TEXT NOT NULL
+  updated_at      TEXT NOT NULL,
+  lane            TEXT CHECK (lane IS NULL OR lane IN ('api', 'open_weight_fast', 'subscription')),
+  tokens_per_sec  REAL CHECK (tokens_per_sec IS NULL OR tokens_per_sec >= 0),
+  measured_at     TEXT
 );
 CREATE TABLE IF NOT EXISTS workbench_models (
   model_id          TEXT PRIMARY KEY CHECK (length(model_id) BETWEEN 1 AND 256),
@@ -1387,12 +1444,16 @@ CREATE TABLE IF NOT EXISTS workbench_models (
   enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   updated_at        TEXT NOT NULL,
   input_cost_per_mtok  TEXT,
-  output_cost_per_mtok TEXT
+  output_cost_per_mtok TEXT,
+  latency_ms        INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
+  tokens_per_sec    REAL CHECK (tokens_per_sec IS NULL OR tokens_per_sec >= 0),
+  measured_at       TEXT
 );
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON workbench_models (provider_id);
 CREATE TABLE IF NOT EXISTS workbench_changes (
   seq            INTEGER PRIMARY KEY AUTOINCREMENT,
-  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box')),
+  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box',
+                                                     'schedule')),
   entity_id      TEXT NOT NULL CHECK (length(entity_id) BETWEEN 1 AND 256),
   op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted', 'executed')),
   actor          TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
@@ -1564,6 +1625,24 @@ CREATE TRIGGER IF NOT EXISTS box_events_no_update BEFORE UPDATE ON box_events
   BEGIN SELECT RAISE(ABORT, 'box_events is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS box_events_no_delete BEFORE DELETE ON box_events
   BEGIN SELECT RAISE(ABORT, 'box_events is append-only'); END;
+CREATE TABLE IF NOT EXISTS scheduled_triggers (
+  schedule_id      TEXT PRIMARY KEY CHECK (length(schedule_id) BETWEEN 12 AND 68),
+  name             TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+  graph_id         TEXT NOT NULL CHECK (length(graph_id) BETWEEN 6 AND 128),
+  agent_id         TEXT CHECK (agent_id IS NULL OR length(agent_id) BETWEEN 1 AND 64),
+  interval_seconds INTEGER NOT NULL CHECK (interval_seconds BETWEEN 60 AND 604800),
+  payload_json     TEXT NOT NULL DEFAULT '{}' CHECK (json_type(payload_json) = 'object' AND length(payload_json) <= 65536),
+  enabled          INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  last_run_id      TEXT CHECK (last_run_id IS NULL OR length(last_run_id) BETWEEN 1 AND 128),
+  last_run_at      TEXT,
+  next_run_at      TEXT,
+  last_error       TEXT CHECK (last_error IS NULL OR length(last_error) <= 500),
+  created_by       TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,
+  CHECK (enabled = (next_run_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS scheduled_triggers_due ON scheduled_triggers (enabled, next_run_at);
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
@@ -1573,10 +1652,17 @@ CREATE TRIGGER IF NOT EXISTS workbench_changes_no_delete BEFORE DELETE ON workbe
 # The change trail's index and guards, made again after _allow_new_change_kinds rebuilds the table.
 _SQLITE_CHANGES_GUARDS = SQLITE_WORKBENCH_SCHEMA[SQLITE_WORKBENCH_SCHEMA.index("CREATE INDEX IF NOT EXISTS workbench_changes_entity"):]
 # Spec 0038's price columns, added to a file made before them (SQLite has no ADD COLUMN IF NOT EXISTS).
-# Spec 0046's connector_ids_json likewise.
+# Spec 0046's connector_ids_json likewise, and spec 0047's lane and measured speed.
 _SQLITE_ADDED = (("workbench_models", "input_cost_per_mtok", "TEXT"), ("workbench_models", "output_cost_per_mtok", "TEXT"),
                  ("workbench_agents", "connector_ids_json",
-                  "TEXT NOT NULL DEFAULT '[]' CHECK (json_type(connector_ids_json) = 'array')"))
+                  "TEXT NOT NULL DEFAULT '[]' CHECK (json_type(connector_ids_json) = 'array')"),
+                 ("workbench_providers", "lane",
+                  "TEXT CHECK (lane IS NULL OR lane IN ('api', 'open_weight_fast', 'subscription'))"),
+                 ("workbench_providers", "tokens_per_sec", "REAL CHECK (tokens_per_sec IS NULL OR tokens_per_sec >= 0)"),
+                 ("workbench_providers", "measured_at", "TEXT"),
+                 ("workbench_models", "latency_ms", "INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0)"),
+                 ("workbench_models", "tokens_per_sec", "REAL CHECK (tokens_per_sec IS NULL OR tokens_per_sec >= 0)"),
+                 ("workbench_models", "measured_at", "TEXT"))
 
 
 def _allow_auth_required(db: sqlite3.Connection) -> None:
@@ -1612,8 +1698,8 @@ def _allow_new_change_kinds(db: sqlite3.Connection) -> None:
     then its index and guards are made again."""
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_changes'").fetchone()
     # Spec 0045: and a file made before the vault's `secret` rows is made again the same way; spec 0046: and one made
-    # before the `box` kind and the `executed` op.
-    if row is None or all(word in row["sql"] for word in ("'secret'", "'box'", "'executed'")):
+    # before the `box` kind and the `executed` op; spec 0047: and one made before the `schedule` kind.
+    if row is None or all(word in row["sql"] for word in ("'secret'", "'box'", "'executed'", "'schedule'")):
         return
     create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_changes (", 1)[1].split(");", 1)[0]
     db.execute("BEGIN IMMEDIATE")

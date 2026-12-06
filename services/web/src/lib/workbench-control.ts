@@ -122,6 +122,8 @@ export const PROVIDER_KINDS = ['anthropic', 'openai', 'openai_compatible', 'olla
 /** Spec 0044: the harnesses an acpx worker may advertise, each an acpx_harness provider's base_url `acpx://<harness>`. */
 export const ACPX_HARNESSES = ['claude-acpx', 'codex-acpx', 'gemini-acpx'] as const
 export const ACPX_URL = /^acpx:\/\/(claude-acpx|codex-acpx|gemini-acpx)$/
+/** Spec 0047: a provider's lane, which /connect and /agents badge. */
+export const LANES = ['api', 'open_weight_fast', 'subscription'] as const
 export const PROVIDER_STATUSES = ['connected', 'auth_required', 'not_connected', 'degraded', 'unknown'] as const
 /** Spec 0040: the one host a kind's key is for, unless the deployment allows another by name (loop-engine's rule). */
 export const PINNED_HOSTS: Readonly<Record<string, string>> = { anthropic: 'api.anthropic.com', openai: 'api.openai.com' }
@@ -439,7 +441,7 @@ export function checkAgent(body: Json, pathId: string | null): Json {
 }
 
 export function checkProvider(body: Json, pathId: string | null): Json {
-  known(body, PROVIDER_FIELDS)
+  known(body, [...PROVIDER_FIELDS, 'lane'])
   const out: Json = {}
   if ('provider_id' in body) out.provider_id = slug(body.provider_id, 'provider_id')
   if ('display_name' in body) out.display_name = text(body.display_name, 'display_name', 1, 128)
@@ -448,6 +450,11 @@ export function checkProvider(body: Json, pathId: string | null): Json {
   if ('secret_ref' in body) out.secret_ref = inNamespace(checkSecretRef(body.secret_ref), 'providers')
   if ('key_hint' in body) out.key_hint = checkKeyHint(body.key_hint)
   if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
+  // Spec 0047: the provider's lane; a subscription is an acpx harness's alone, and a harness is never another lane.
+  if ('lane' in body) {
+    out.lane = choice(body.lane, 'lane', LANES)
+    if (out.kind !== undefined && (out.lane === 'subscription') !== (out.kind === 'acpx_harness')) bad('lane subscription is an acpx_harness provider\'s, and only its')
+  }
   if (typeof out.kind === 'string' && typeof out.base_url === 'string') checkKeyEndpoint(out.kind, out.base_url, (out.secret_ref as string | null | undefined) ?? null)
   // Spec 0044: a subscription harness has no key, so nothing names one.
   if ((out.kind === 'acpx_harness' || (typeof out.base_url === 'string' && ACPX_URL.test(out.base_url))) && ((out.secret_ref ?? null) !== null || (out.key_hint ?? null) !== null)) {
@@ -491,6 +498,12 @@ const strList = (v: unknown, max: number): v is string[] => Array.isArray(v) && 
 const time = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/.test(v)
 const money = (v: unknown) => v === null || (typeof v === 'string' && /^\d{1,15}\.\d{6}$/.test(v))
 const pick = (r: Json, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, r[k]]))
+// Spec 0047: tokens a second, a number or (loop-engine's Decimal) a numeric string, 0 to 1,000,000; absent or null.
+const SPEED = /^\d{1,7}(\.\d{1,6})?$/
+const rate = (v: unknown): number | null | undefined => v === undefined ? undefined : v === null ? null
+  : typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e6 ? v : typeof v === 'string' && SPEED.test(v) && Number(v) <= 1e6 ? Number(v) : undefined
+const speedOk = (r: Json, k: string) => r[k] === undefined || rate(r[k]) !== undefined
+const speed = (r: Json, k: string): Json => (r[k] === undefined ? {} : { [k]: rate(r[k]) })
 
 export { isObj, refusal, chars, money as moneyText }
 
@@ -521,8 +534,12 @@ export function providerOut(r: unknown): Json | null {
     // Spec 0044: a subscription harness is acpx://<harness>, names no key and its harness; no other provider names one.
     && (!acpx || (ACPX_URL.test(String(r.base_url)) && r.secret_ref === null && r.key_hint === null && (r.harness === undefined || r.harness === String(r.base_url).slice(7))))
     && (acpx || r.harness === undefined || r.harness === null) && (acpx || r.secret_status !== 'subscription_harness')
-  // secret_status is spec 0038's and harness spec 0044's: each kept when loop-engine sends it.
-  return ok ? pick(r, [...PROVIDER_FIELDS, 'status', 'latency_ms', 'last_checked_at', 'has_secret_ref', 'created_at', 'updated_at', ...(['secret_status', 'harness'] as const).filter((k) => r[k] !== undefined)]) : null
+    // Spec 0047: the lane (a subscription is a harness's alone) and the last live call's speed.
+    && (r.lane === undefined || ((LANES as readonly unknown[]).includes(r.lane) && (r.lane === 'subscription') === acpx))
+    && speedOk(r, 'tokens_per_sec') && (r.measured_at === undefined || r.measured_at === null || time(r.measured_at))
+  if (!ok) return null
+  // secret_status is spec 0038's, harness spec 0044's and the lane and speed spec 0047's: each kept when loop-engine sends it.
+  return { ...pick(r, [...PROVIDER_FIELDS, 'status', 'latency_ms', 'last_checked_at', 'has_secret_ref', 'created_at', 'updated_at', ...(['secret_status', 'harness', 'lane', 'measured_at'] as const).filter((k) => r[k] !== undefined)]), ...speed(r, 'tokens_per_sec') }
 }
 
 export function modelOut(r: unknown): Json | null {
@@ -531,8 +548,10 @@ export function modelOut(r: unknown): Json | null {
     && intOrNull(r.context_window, 1) && Array.isArray(r.capabilities) && r.capabilities.length <= 32
     && r.capabilities.every((c) => typeof c === 'string' && CAPABILITY.test(c)) && typeof r.enabled === 'boolean' && time(r.updated_at)
     && PRICE_FIELDS.every((k) => r[k] === undefined || money(r[k]))
-  // The prices are spec 0038's: kept when loop-engine sends them.
-  return ok ? pick(r, [...MODEL_FIELDS, 'updated_at', ...PRICE_FIELDS.filter((k) => r[k] !== undefined)]) : null
+    && (r.latency_ms === undefined || intOrNull(r.latency_ms)) && speedOk(r, 'tokens_per_sec') && (r.measured_at === undefined || r.measured_at === null || time(r.measured_at))
+  if (!ok) return null
+  // The prices are spec 0038's and the last live call's latency and speed spec 0047's: kept when loop-engine sends them.
+  return { ...pick(r, [...MODEL_FIELDS, 'updated_at', ...PRICE_FIELDS.filter((k) => r[k] !== undefined), ...(['latency_ms', 'measured_at'] as const).filter((k) => r[k] !== undefined)]), ...speed(r, 'tokens_per_sec') }
 }
 
 function probeOut(r: unknown): Json | null {

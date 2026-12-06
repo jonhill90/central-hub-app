@@ -8,8 +8,8 @@
 -- migrations at once take turns.
 -- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
 -- grants only the task board's, change trail's, runtime facts', connectors', plugins', chat's, harness queue's,
--- ontology projection's and boxes' table rights (specs 0039 to 0046) to facts-db's facts_reader and facts_loader, where
--- they exist.
+-- ontology projection's, boxes' and scheduled triggers' table rights (specs 0039 to 0047) to facts-db's facts_reader
+-- and facts_loader, where they exist.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
@@ -26,6 +26,9 @@
 -- names the connectors bound to it (connector_ids_json), loop.box_executions holds each box launched for an agent (a
 -- Kubernetes Job, or a dry run that applied nothing) and loop.box_events its append-only lifecycle, log and terminal
 -- lines; a connector's executed action and a box's launch, command and stop are rows of the change trail too.
+-- Spec 0047: a provider names its lane (api, open_weight_fast or subscription) and, with its models, the speed its last
+-- live call measured (latency_ms, tokens_per_sec, measured_at); loop.scheduled_triggers holds the loops serve's opt-in
+-- scheduler starts every interval_seconds, each claimed by compare and set on next_run_at so one firing starts one run.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -248,6 +251,15 @@ ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_harness_
            AND secret_ref IS NULL AND key_hint IS NULL))
 );
 -- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
+-- Spec 0047: the provider's lane (NULL: api, or subscription for an acpx_harness one) and the speed its last live call
+-- measured, NULL until one did. An acpx_harness provider is the subscription lane and no other provider is.
+ALTER TABLE loop.workbench_providers
+  ADD COLUMN IF NOT EXISTS lane           TEXT CHECK (lane IS NULL OR lane IN ('api', 'open_weight_fast', 'subscription')),
+  ADD COLUMN IF NOT EXISTS tokens_per_sec NUMERIC(10,2) CHECK (tokens_per_sec IS NULL OR tokens_per_sec >= 0),
+  ADD COLUMN IF NOT EXISTS measured_at    TIMESTAMPTZ;
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_lane_kind;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_lane_kind
+  CHECK (lane IS NULL OR (lane = 'subscription') = (kind = 'acpx_harness'));
 ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_secret_ref_check;
 ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_secret_ref_check
   CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env|vault):[A-Za-z0-9/_.-]{1,128}$');
@@ -281,6 +293,11 @@ CREATE TABLE IF NOT EXISTS loop.workbench_models (
 ALTER TABLE loop.workbench_models
   ADD COLUMN IF NOT EXISTS input_cost_per_mtok  NUMERIC(10,6) CHECK (input_cost_per_mtok IS NULL OR input_cost_per_mtok >= 0),
   ADD COLUMN IF NOT EXISTS output_cost_per_mtok NUMERIC(10,6) CHECK (output_cost_per_mtok IS NULL OR output_cost_per_mtok >= 0);
+-- Spec 0047: what the model's last live call (a /chat turn or a live run's step) measured, NULL until one did.
+ALTER TABLE loop.workbench_models
+  ADD COLUMN IF NOT EXISTS latency_ms     INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
+  ADD COLUMN IF NOT EXISTS tokens_per_sec NUMERIC(10,2) CHECK (tokens_per_sec IS NULL OR tokens_per_sec >= 0),
+  ADD COLUMN IF NOT EXISTS measured_at    TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON loop.workbench_models (provider_id);
 
 -- Spec 0040: every change to an agent, provider or model, append-only (guarded below). The same columns as
@@ -298,10 +315,11 @@ CREATE TABLE IF NOT EXISTS loop.workbench_changes (
 );
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
 -- Spec 0042: connectors and plugins are changed and recorded the same way. Spec 0045: and a vault write or removal, a
--- `secret` row ("secret saved" or "secret removed", never the value). Replaced with the same text each time.
+-- `secret` row ("secret saved" or "secret removed", never the value); spec 0047: and a scheduled trigger made, changed,
+-- deleted or run now (`schedule`). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
 ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
-  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box'));
+  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box', 'schedule'));
 -- Spec 0046: a connector's action run (op executed: its action, status and latency, never its parameters or answer),
 -- and a box launched (created), sent a command (executed) or stopped (updated). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_op_check;
@@ -609,6 +627,31 @@ CREATE TABLE IF NOT EXISTS loop.box_events (
 );
 CREATE INDEX IF NOT EXISTS box_events_box ON loop.box_events (box_id, seq);
 
+-- Spec 0047: the loops serve's opt-in scheduler starts (src/loop_engine/scheduler.py), the same columns as
+-- SqliteWorkbenchStore's. Configuration changed in place, as the connectors are. graph_id is a graph file's name in
+-- serve's --graphs-dir; payload_json is the run's inputs and mode, {"inputs": {...}, "dry_run": bool}, checked to hold
+-- nothing shaped like a key, so facts_reader may read it. A due row is claimed by compare and set on next_run_at (the
+-- UPDATE names the next_run_at it read), so two ticks or two servers never start the same firing twice. next_run_at is
+-- NULL exactly when the trigger is off.
+CREATE TABLE IF NOT EXISTS loop.scheduled_triggers (
+  schedule_id      TEXT PRIMARY KEY CHECK (schedule_id ~ '^sch-[0-9a-f]{8,64}$'),
+  name             TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+  graph_id         TEXT NOT NULL CHECK (graph_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,122}\.json$'),
+  agent_id         TEXT CHECK (agent_id IS NULL OR agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  interval_seconds INTEGER NOT NULL CHECK (interval_seconds BETWEEN 60 AND 604800),
+  payload_json     TEXT NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(payload_json::jsonb) = 'object' AND length(payload_json) <= 65536),
+  enabled          BOOLEAN NOT NULL DEFAULT FALSE,
+  last_run_id      TEXT CHECK (last_run_id IS NULL OR last_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  last_run_at      TIMESTAMPTZ,
+  next_run_at      TIMESTAMPTZ,
+  last_error       TEXT CHECK (last_error IS NULL OR length(last_error) <= 500),
+  created_by       TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (enabled = (next_run_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS scheduled_triggers_due ON loop.scheduled_triggers (enabled, next_run_at);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -708,6 +751,8 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- Spec 0046: the boxes, for loop-engine: it reads, launches and changes box executions (no DELETE: a box is stopped,
 -- never removed) and only appends their events. facts_reader reads the executions (an agent, a target, a status) and
 -- never the events, whose log and terminal lines are read only through loop-engine, by an admin.
+-- Spec 0047: the scheduled triggers, for loop-engine: it reads, makes, changes and deletes them; facts_reader reads them
+-- (a name, a graph, an interval and a payload that holds no key).
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -718,6 +763,7 @@ BEGIN
     GRANT SELECT ON loop.harness_workers TO facts_reader;
     GRANT SELECT ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates TO facts_reader;
     GRANT SELECT ON loop.box_executions TO facts_reader;
+    GRANT SELECT ON loop.scheduled_triggers TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -735,6 +781,7 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE ON loop.box_executions TO facts_loader;
     GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
   END IF;
 END
 $$;

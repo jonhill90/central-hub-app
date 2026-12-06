@@ -126,6 +126,13 @@ export function chatOut(r: unknown): Json | null {
   const keys = ['agent_id', 'agent_name', 'provider_id', 'provider_name', 'provider_kind', 'model_id', 'reply', 'finish_reason', 'tokens_in', 'tokens_out', 'cost_usd', 'latency_ms', 'usage_recorded', 'truncated']
   // Spec 0040: whether a count is loop-engine's estimate (the provider reported none); kept when it is sent.
   if (typeof r.tokens_estimated === 'boolean') keys.push('tokens_estimated')
+  // Spec 0047: tokens a second of the reply (a number, or null when unmeasured); kept when it is sent, else refused whole.
+  const extraSpeed: Json = {}
+  if (r.tokens_per_sec !== undefined) {
+    const tps = typeof r.tokens_per_sec === 'string' && /^\d{1,7}(\.\d{1,6})?$/.test(r.tokens_per_sec) ? Number(r.tokens_per_sec) : r.tokens_per_sec
+    if (!(tps === null || (typeof tps === 'number' && Number.isFinite(tps) && tps >= 0 && tps <= 1e6))) return null
+    extraSpeed.tokens_per_sec = tps
+  }
   // Spec 0044: the injected context, and for a harness turn its job and worker; each kept when sent, and an answer
   // that sends one that is not what it should be is refused whole.
   const extra: Json = {}
@@ -136,7 +143,7 @@ export function chatOut(r: unknown): Json | null {
     if (typeof r.harness_job_id !== 'string' || !JOB_ID.test(r.harness_job_id) || typeof r.worker_id !== 'string' || !WORKER_ID.test(r.worker_id)) return null
     Object.assign(extra, { status: 'completed', harness: r.harness, harness_job_id: r.harness_job_id, worker_id: r.worker_id })
   }
-  return { ...Object.fromEntries(keys.map((k) => [k, r[k]])), reply_truncated: r.reply_truncated === true, ...keptIn(r), ...extra }
+  return { ...Object.fromEntries(keys.map((k) => [k, r[k]])), reply_truncated: r.reply_truncated === true, ...extraSpeed, ...keptIn(r), ...extra }
 }
 
 /** Spec 0044: a harness turn still running when loop-engine's wait ended (its 202), kept to the contract's fields. */
@@ -262,7 +269,7 @@ const THREAD_LIST_MAX = 200
 const MESSAGES_MAX = 1000
 export const THREAD_ROLES = ['user', 'assistant', 'system'] as const
 export const THREAD_STATUSES = ['ok', 'blocked', 'error'] as const
-const META_KEYS = ['provider_name', 'provider_kind', 'finish_reason', 'latency_ms', 'tokens_estimated', 'reply_truncated', 'truncated', 'code', 'http_status', 'provider_id', 'model_id', 'redacted', 'harness', 'harness_job_id', 'worker_id'] as const
+const META_KEYS = ['provider_name', 'provider_kind', 'finish_reason', 'latency_ms', 'tokens_per_sec', 'tokens_estimated', 'reply_truncated', 'truncated', 'code', 'http_status', 'provider_id', 'model_id', 'redacted', 'harness', 'harness_job_id', 'worker_id'] as const
 // Spec 0044: the harness keys' own rules, so no other text passes under their names.
 const META_RULES: Partial<Record<(typeof META_KEYS)[number], RegExp>> = { harness: /^(claude|codex|gemini)-acpx$/, harness_job_id: /^hj-[0-9a-f]{8,64}$/, worker_id: /^[a-z0-9][a-z0-9._-]{0,63}$/ }
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/

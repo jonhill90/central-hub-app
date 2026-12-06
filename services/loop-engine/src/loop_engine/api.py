@@ -132,6 +132,19 @@ Spec 0046, an agent's live box (box_live.py) and a connector's actions (connecto
                                              the change trail; 400, 403 read_only_connector or ssrf_blocked, 409
                                              connector_disabled, approval_required or a secret_* code
 
+Spec 0047, scheduled loop triggers (scheduler.py) on the same store; the scheduler that starts them is off unless serve
+is started with --enable-scheduler (or LOOP_ENGINE_ENABLE_SCHEDULER=1):
+
+    GET    /workbench/schedules              {"scheduler_enabled", "tick_seconds", "dispatch_enabled", "schedules",
+                                             "count"}: every trigger, by name
+    POST   /workbench/schedules              {"name", "graph_id", "interval_seconds", "agent_id"?, "payload"?,
+                                             "enabled"?}: a new trigger (201 {"schedule"}); 400 for a graph_id that names
+                                             no valid graph in --graphs-dir; 503 without --graphs-dir
+    PATCH  /workbench/schedules/<id>         the fields named: enable, pause, rename, a new interval or payload
+    POST   /workbench/schedules/<id>/trigger {}: Run Now, scheduler on or off (202 {"schedule", "run_id", "status"});
+                                             the dispatcher's refusal as POST /runs answers it, kept in last_error
+    DELETE /workbench/schedules/<id>         {"deleted": true, "schedule_id"}
+
 A vault write or removal appends a `secret` row to the change trail ("secret saved" or "secret removed", never the
 value or its hint) in the same transaction; a write the vault refuses leaves no row. No answer, error or log line holds
 a value: the log shows the route only, never a body.
@@ -232,6 +245,7 @@ from .harness_dispatch import (
     probe_harness_provider,
     register_worker,
 )
+from .scheduler import Scheduler, SchedulerOff, check_schedule_id
 from .work_store import LIST_DEFAULT as TASKS_DEFAULT
 from .work_store import LIST_MAX as TASKS_MAX
 from .work_store import WorkStore, check_task_id
@@ -301,7 +315,8 @@ WORKBENCH_ROUTES = {
     ("marketplace", False, None): ("GET",),
 }
 # The actions under an id, which the log names (every other segment there is '*').
-_WORKBENCH_ACTIONS = frozenset(a for _, _, a in WORKBENCH_ROUTES if a) | {"exec", "stop"}  # spec 0046: a box's
+# Spec 0046: a box's exec and stop; spec 0047: a schedule's trigger.
+_WORKBENCH_ACTIONS = frozenset(a for _, _, a in WORKBENCH_ROUTES if a) | {"exec", "stop", "trigger"}
 ACTOR_HEADER = "X-Central-Hub-Actor"
 CHANGE_FILTERS = ("kind", "id", "limit")
 CHAT_OFF = "chat is off: serve was started without a usage ledger"
@@ -414,8 +429,10 @@ def make_handler(
     vault: Vault | None = None,
     box_controller: BoxController | None = None,
     connector_executor: ConnectorExecutor | None = None,
+    scheduler: Scheduler | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
+    schedules = scheduler if scheduler is not None else Scheduler(workbench_factory, dispatcher)  # spec 0047: off
     executor = connector_executor if connector_executor is not None else ConnectorExecutor(vault=vault)
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
     worker_expected = None if worker_token is None else f"Bearer {worker_token}".encode("utf-8")
@@ -538,6 +555,8 @@ def make_handler(
                 return self._secrets(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "boxes"]:
                 return self._boxes(method, parts[2:], url.query)
+            if parts[:2] == ["workbench", "schedules"]:
+                return self._schedules(method, parts[2:], url.query)
             if parts[:2] in (["workbench", "ontology"], ["workbench", "facts"], ["workbench", "rag"]):
                 return self._knowledge(method, parts[1:], url.query)
             if parts[:1] == ["workbench"]:
@@ -581,6 +600,8 @@ def make_handler(
                 self._send(exc.status, exc.body())
             except (BoxRefused, ConnectorRefused) as exc:  # spec 0046: a fixed sentence and code, never a value
                 self._send(exc.status, exc.body())
+            except SchedulerOff as exc:  # spec 0047: no --graphs-dir, so no graph to name or start
+                self._send(503, {"error": str(exc)})
             except VaultError as exc:
                 # A fixed sentence that names no value (secret_vault.py); never the request's body.
                 self._send(VAULT_STATUS.get(exc.code, 503), {"error": exc.detail, "code": exc.code})
@@ -840,6 +861,45 @@ def make_handler(
                 if body:
                     raise _Refused(400, "the body is {} and nothing else")
                 return self._send(200, boxes.stop(store, box_id, actor=actor))
+
+        # --- scheduled triggers (spec 0047) --------------------------------------------------------------------------
+
+        def _schedules(self, method: str, rest: list[str], query: str) -> None:
+            if method not in ("POST", "PATCH") and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if rest == []:
+                allowed = ("GET", "POST")
+            elif len(rest) == 1 and rest[0]:
+                allowed = ("PATCH", "DELETE")
+            elif len(rest) == 2 and rest[0] and rest[1] == "trigger":
+                allowed = ("POST",)
+            else:
+                raise _Refused(404, "not found")
+            if method not in allowed:
+                raise _Refused(405, "method not allowed")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            if query:
+                raise _Refused(400, "the schedule paths take no query")
+            try:
+                actor = check_change_actor(self.headers.get(ACTOR_HEADER))
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+            schedule_id = check_schedule_id(urllib.parse.unquote(rest[0])) if rest else None
+            body = self._body() if method in ("POST", "PATCH") else None
+            with contextlib.closing(workbench_factory()) as store:
+                if schedule_id is None and method == "GET":
+                    return self._send(200, schedules.listing(store))
+                if schedule_id is None:
+                    made = schedules.create(store, body, actor=actor)
+                    return self._send(201, {"schedule": made}, {"Location": f"/workbench/schedules/{made['schedule_id']}"})
+                if method == "PATCH":
+                    return self._send(200, {"schedule": schedules.update(store, schedule_id, body, actor=actor)})
+                if method == "DELETE":
+                    return self._send(200, schedules.delete(store, schedule_id, actor=actor))
+                if body:
+                    raise _Refused(400, "the body is {} and nothing else")
+                return self._send(202, schedules.trigger(store, schedule_id, actor=actor))
 
         # --- the task board (spec 0039) ------------------------------------------------------------------------------
 
@@ -1159,7 +1219,7 @@ def make_handler(
 
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
 _LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness",
-                              "secrets", "boxes"})
+                              "secrets", "boxes", "schedules"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
                           "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"}),
@@ -1339,6 +1399,7 @@ def make_server(
     vault: Vault | None = None,
     box_controller: BoxController | None = None,
     connector_executor: ConnectorExecutor | None = None,
+    scheduler: Scheduler | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -1360,7 +1421,7 @@ def make_server(
         (host, port),
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
-                     connector_executor),
+                     connector_executor, scheduler),
     )
     server.daemon_threads = True
     return server

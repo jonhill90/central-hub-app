@@ -60,6 +60,11 @@ Spec 0041: with `runtime_facts` (a factory of the runtime facts store, `runtime_
 DELIVERED, started or resumed, has its receipt's facts appended once: `verdict DELIVERED`, `status delivered` and
 `delivered_receipt`, `measured_live` from a `run_receipt` whose sha256 is the one the run's row holds. They are written
 after the run is final, so a failure to write them is logged and never changes the run.
+
+Spec 0047: every run this server starts or resumes has operational.py's checks in front of its script executor, with
+the checkpoint store, the task board (`work_factory`), the runtime facts and this dispatcher, so task-dag-execute,
+error-recovery and contradiction-resolve run end to end, dry (reading, changing nothing) or live; every other check
+goes to the executor as before.
 """
 
 from __future__ import annotations
@@ -85,6 +90,7 @@ from .checkpoint import (
     RunLockedError,
     RunRecord,
 )
+from .operational import OpsContext, wrap as wrap_ops
 from .pressure import PressureLimits, PressureProbes, PressureVerdict, check as check_pressure
 from .providers import ArtifactSource, StaticArtifact, StubExecutor
 from .reclaim import ReclaimDecision, ReclaimProbes, ReclaimRecord, assess as assess_reclaim
@@ -144,6 +150,7 @@ class Dispatcher:
         runtime_facts: Callable[[], Any] | None = None,
         lease_ttl: int = LEASE_TTL,
         lease_owner: str | None = None,
+        work_factory: Callable[[], Any] | None = None,
     ) -> None:
         root = Path(graphs_dir)
         if not root.is_dir():
@@ -159,6 +166,7 @@ class Dispatcher:
         self.pressure_limits = pressure_limits
         self.reclaim_probes = reclaim_probes
         self.runtime_facts = runtime_facts
+        self.work_factory = work_factory
         if type(lease_ttl) is not int or not 1 <= lease_ttl <= 3600:
             raise ValueError("lease_ttl is a whole number of seconds from 1 to 3600")
         self.lease_ttl = lease_ttl
@@ -234,6 +242,11 @@ class Dispatcher:
             ],
         }
 
+    def ops_context(self) -> OpsContext:
+        """What operational.py's checks read and write (spec 0047)."""
+        return OpsContext(store_factory=self.store_factory, work_factory=self.work_factory,
+                          facts_factory=self.runtime_facts, dispatcher=self)
+
     @property
     def live_enabled(self) -> bool:
         """Whether this server starts live runs (spec 0040): GET /healthz and GET /graphs say so."""
@@ -250,6 +263,7 @@ class Dispatcher:
             executors, artifacts = dry_bindings(changed_files)
         else:
             executors, artifacts = _live(self.live, data, run_id)  # type: ignore[arg-type]
+        executors = wrap_ops(executors, self.ops_context(), dry_run=dry_run)  # spec 0047
         errors = preflight(data, executors)
         if errors:
             raise DispatchRefused(

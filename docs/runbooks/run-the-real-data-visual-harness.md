@@ -11,8 +11,8 @@ runner: anyone with a checkout and the notebook's facts-graph.sql, the owner or 
 outcome: one PNG of the first screen and one of the whole page for each of nine default routes in three viewports, metrics.json with each page's DOM numbers and /facts' canvas numbers, and proof-manifest.json binding them to the commit and the dump's sha256, with Wave 1's /facts assertions passed or failed
 needs: Node 22 or later with npm; PostgreSQL 16's psql, initdb and pg_ctl (or a throwaway server's superuser URI); uv; playwright-core installed outside this repository with a Chromium or chrome-headless-shell; the notebook's facts-graph.sql
 private-values: [the path of the notebook's facts-graph.sql, passed on the command line only]
-files: [scripts/realdata_visual_harness.py, scripts/realdata_playwright.mjs, scripts/test_realdata_visual_harness.py, services/web/src/lib/living-graph.ts, services/web/src/components/LivingKnowledgeGraph.tsx]
-last-tested: "2026-12-06, builder lane (spec 0051), steps 1 to 4 on a macOS checkout with Node 26, Homebrew PostgreSQL 16.16, playwright-core from the global @playwright/cli install and the cached chrome-headless-shell 151: baseline exit 0 and gate exit 1 against the notebook's dump (224 entities, 224 evidence, 858 facts, 0 loop rows)"
+files: [scripts/realdata_visual_harness.py, scripts/realdata_playwright.mjs, scripts/test_realdata_visual_harness.py, services/web/src/lib/living-graph.ts, services/web/src/components/LivingKnowledgeGraph.tsx, services/web/src/lib/facts.ts]
+last-tested: "2026-12-06, builder lane (spec 0052), steps 1 to 4 on a macOS checkout with Node 26, Homebrew PostgreSQL 16, playwright-core from the global @playwright/cli install and the cached chrome-headless-shell: baseline exit 0 and gate exit 0 (gate_pass true in all three viewports) against the notebook's dump (224 entities, 224 evidence, 858 facts, 0 loop rows); spec 0051's run before Wave 1 had gate exit 1"
 superseded-by:
 ---
 
@@ -50,7 +50,7 @@ The harness ([spec 0051](../specs/0051-real-data-visual-verification-harness.md)
 4. Gate a change: the same command with `--mode gate`.
    why: Wave 1 and later must pass the `/facts` assertions (at least 150 entity nodes, at most 10% kind `other`, no value leaves, at least 0.8 entity edges per entity node, at least 12 labels at the fitted zoom on desktop and 6 on mobile, at most 5% label overlap), every page's health checks and an empty schema `loop`.
    ※ the same inputs as step 3.
-   expect: exit 0 once the change passes. Before Wave 1 it exits 1, and `facts_failures` names each failing number.
+   expect: exit 0 and `gate_pass` true. Since [spec 0052](../specs/0052-real-data-facts-constellation-and-above-the-fold-ux.md) it passes on the notebook's export; before Wave 1 it exited 1. When it fails, `facts_failures` names each failing number.
 
 ## If it fails
 

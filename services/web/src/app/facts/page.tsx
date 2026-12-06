@@ -42,6 +42,12 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   const h = hub()
   const stats = await attempt(() => h.facts.stats())
   const answer = await attempt(() => h.facts.query(parseFactQuery(factQuery)))
+  // Spec 0052: the graph view reads its own answer, up to GRAPH_LIMIT facts (relationships first) and each entity's kind
+  // and label; the API and the table keep LIMIT_MAX. A limit in the query bounds the graph too.
+  const graphAnswer = view === 'graph' && !failed(answer) && answer.available
+    ? await attempt(() => { const q = parseFactQuery(factQuery); return h.facts.queryGraph({ ...q, limit: factQuery.some(([k]) => k === 'limit') ? q.limit : null }) })
+    : null
+  const graph = graphAnswer && !failed(graphAnswer) && graphAnswer.available ? graphAnswer : null
   // Spec 0041: the ontology (loop-engine's when loop control is on, else the bundled copy) and whether this person may
   // assert a fact; with loop control off no cookie is read and nothing is called.
   const control = await factsControlView()
@@ -49,41 +55,50 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   const touch = view === 'graph' || view !== asked ? await factsTouchView() : { runs: null, tasks: null, events: [] }
   const disclosure = (a: { facts: Fact[]; truncated: boolean; limit: number }) => deriveFactsDisclosure(failed(stats) ? null : stats, a.facts, a)
   const facts = !failed(answer) && answer.available ? answer.facts : []
+  const filtered = factQuery.length > 0
   const cockpit = (list: Fact[], d: ReturnType<typeof disclosure>) => (
     <FactsCockpit facts={list} view={view} explicit={view === asked} query={Object.fromEntries(factQuery)} disclosure={d}
+      graph={graph ? { facts: graph.facts, entities: graph.entities, disclosure: disclosure(graph) } : null}
       ontology={control.ontology} ontologySource={control.ontologySource} ontologyNote={control.note} initialFocus={focus} initialPathTo={pathTo}
       runs={touch.runs} tasks={touch.tasks} events={touch.events} />
   )
+  // Spec 0052: the head is one line (the title, the graph's size and Assert), the description and the filter fold away,
+  // so the graph starts on the first screen.
+  const shownAnswer = graph ?? (!failed(answer) && answer.available ? answer : null)
   return (
-    <>
+    <div className="facts-page">
       <div className="wb-page-head facts-head">
         <h1><Waypoints size={24} aria-hidden="true" /> Facts</h1>
+        {!failed(stats) && stats.available && <p className="facts-sum">{stats.entities} entities, {stats.evidence} evidence rows, {stats.facts} facts ({stats.active_facts} active, {stats.superseded_facts} superseded){stats.runtime ? <>; <strong>{stats.runtime.facts}</strong> of them runtime facts ({stats.runtime.active_facts} active)</> : ''}.</p>}
         {control.canAssert && <AssertFact ontology={control.ontology} facts={facts} initialOpen={value('assert') === '1'} />}
       </div>
-      <p className="needs">The agents&apos; fact graph: what was true at a time, as known at a time, with each fact&apos;s trust grade, the evidence it came from and its source, the notebook or the agents&apos; runtime. Show it as a living knowledge graph (pan, zoom, search; pick an entity for its blast radius, its provenance and a path; see which agents touched it lately), as evidence-grade cells with each fact&apos;s proof trail, as a table, or read the ontology every runtime fact is checked against.{control.canAssert ? ' Admins assert a runtime fact here; nothing is ever changed or deleted.' : ' It shows and never changes anything.'}</p>
       {failed(stats) ? <p className="needs"><strong>The fact graph cannot be read.</strong> {stats.error}.</p>
-        : !stats.available ? <p className="needs"><strong>Not connected.</strong> {stats.reason}.</p>
-        : <p>{stats.entities} entities, {stats.evidence} evidence rows, {stats.facts} facts ({stats.active_facts} active, {stats.superseded_facts} superseded){stats.runtime ? <>; <strong>{stats.runtime.facts}</strong> of them runtime facts ({stats.runtime.active_facts} active)</> : ''}.</p>}
-      <form method="get" action="/facts" className="facts-filter">
-        {asked && view === asked && <input type="hidden" name="view" value={view} />}
-        {/* FactsCockpit keeps this field to the view shown, so a filter keeps the view picked in the browser. */}
-        <label>Subject <input name="subject" defaultValue={value('subject')} maxLength={256} /></label>
-        <label>Predicate <input name="predicate" defaultValue={value('predicate')} maxLength={256} /></label>
-        <label>Valid at <input name="valid_at" defaultValue={value('valid_at')} placeholder="2026-12-01T00:00:00Z" /></label>
-        <label>Recorded at <input name="recorded_at" defaultValue={value('recorded_at')} placeholder="now" /></label>
-        <label>Lowest grade <select name="min_trust" defaultValue={value('min_trust')}><option value="">any</option>{TRUST_GRADES.map((g) => (<option key={g} value={g}>{g}</option>))}</select></label>
-        <label>Limit <input name="limit" type="number" min={1} max={200} defaultValue={value('limit')} placeholder="50" /></label>
-        <button type="submit">Show</button>
-      </form>
+        : !stats.available ? <p className="needs"><strong>Not connected.</strong> {stats.reason}.</p> : null}
+      <div className="facts-meta-row">
+        <details className="facts-fold facts-about">
+          <summary>About this view</summary>
+          <p className="needs">The agents&apos; fact graph: what was true at a time, as known at a time, with each fact&apos;s trust grade, the evidence it came from and its source, the notebook or the agents&apos; runtime. Show it as a living knowledge graph (pan, zoom, search; hover or pick an entity to spotlight its neighbours, see its attributes, its blast radius, its provenance and a path; see which agents touched it lately), as evidence-grade cells with each fact&apos;s proof trail, as a table, or read the ontology every runtime fact is checked against.{control.canAssert ? ' Admins assert a runtime fact here; nothing is ever changed or deleted.' : ' It shows and never changes anything.'}</p>
+        </details>
+        <details className="facts-fold facts-filter-box" open={filtered || undefined}>
+          <summary>Filter query{filtered ? <span className="muted small"> · {factQuery.length} set</span> : null}</summary>
+          <form method="get" action="/facts" className="facts-filter">
+            {asked && view === asked && <input type="hidden" name="view" value={view} />}
+            {/* FactsCockpit keeps this field to the view shown, so a filter keeps the view picked in the browser. */}
+            <label>Subject <input name="subject" defaultValue={value('subject')} maxLength={256} /></label>
+            <label>Predicate <input name="predicate" defaultValue={value('predicate')} maxLength={256} /></label>
+            <label>Valid at <input name="valid_at" defaultValue={value('valid_at')} placeholder="2026-12-01T00:00:00Z" /></label>
+            <label>Recorded at <input name="recorded_at" defaultValue={value('recorded_at')} placeholder="now" /></label>
+            <label>Lowest grade <select name="min_trust" defaultValue={value('min_trust')}><option value="">any</option>{TRUST_GRADES.map((g) => (<option key={g} value={g}>{g}</option>))}</select></label>
+            <label>Limit <input name="limit" type="number" min={1} max={200} defaultValue={value('limit')} placeholder="50" /></label>
+            <button type="submit">Show</button>
+          </form>
+        </details>
+        {shownAnswer && <p className="facts-count small">{shownAnswer.count} {shownAnswer.count === 1 ? 'fact' : 'facts'}{shownAnswer.filters.valid_at ? `, valid at ${when(shownAnswer.filters.valid_at, '')}` : ''}{shownAnswer.filters.recorded_at ? `, as recorded at ${when(shownAnswer.filters.recorded_at, '')}` : ''}.{shownAnswer.truncated && <strong> More facts match than the limit of {shownAnswer.limit}.</strong>}</p>}
+      </div>
       {failed(answer) ? (answer.status === 400 ? <p className="needs"><strong>This filter is not allowed.</strong> {answer.error}.</p> : failed(stats) ? null : <p className="needs"><strong>The fact graph cannot be read.</strong> {answer.error}.</p>)
         : !answer.available ? (view === 'ontology' ? cockpit([], deriveFactsDisclosure(null, [])) : null)
-        : (
-          <>
-            <p>{answer.count} {answer.count === 1 ? 'fact' : 'facts'}{answer.filters.valid_at ? `, valid at ${when(answer.filters.valid_at, '')}` : ''}{answer.filters.recorded_at ? `, as recorded at ${when(answer.filters.recorded_at, '')}` : ''}.{answer.truncated && <strong> More facts match than the limit of {answer.limit}.</strong>}</p>
-            {answer.count || view === 'ontology' ? cockpit(answer.facts, disclosure(answer))
-              : <><FactsDisclosureStrip d={disclosure(answer)} /><p>No fact matches these filters.</p></>}
-          </>
-        )}
-    </>
+        : answer.count || view === 'ontology' ? cockpit(answer.facts, disclosure(answer))
+        : <><FactsDisclosureStrip d={disclosure(answer)} /><p>No fact matches these filters.</p></>}
+    </div>
   )
 }

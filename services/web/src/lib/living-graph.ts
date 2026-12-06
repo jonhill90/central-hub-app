@@ -1,9 +1,13 @@
-// The Living Knowledge Graph on /facts (spec 0050): the facts the page read, as up to NODE_CAP nodes laid out by a
-// force-directed simulation over radial layers (one orbit per entity kind; a value hangs off its own subject as a leaf,
-// on a short spring and on no orbit, so two subjects that both say `status = ok` never look linked), with each node's blast
-// radius, a bi-temporal filter (valid time and recorded time) and the agents that recently touched each node. Pure: no
-// data is read here, nothing is random and no clock is read unless a caller passes one, so the server, the browser and a
-// test get the same answer for the same input. LivingKnowledgeGraph.tsx draws it on a canvas and steps the simulation.
+// The Living Knowledge Graph on /facts (spec 0050, spec 0052): the facts the page read, as up to NODE_CAP entities laid
+// out as constellations. A fact whose object is another entity is an edge; a fact whose object is a plain value
+// (description, status, url, …) is folded into its subject's attributes and shown in the inspector and the hover card,
+// never drawn as a node unless "Show values" asks for leaves. Each entity hangs off its busiest neighbour (a note off
+// its project or area, a project off a busier area), so a cluster gathers round its hub; the hubs are packed on a
+// spiral, then a force simulation (springs, repulsion, collision) settles it. Also: each node's blast radius, a
+// bi-temporal filter (valid time and recorded time), the agents that recently touched each node, and where the labels
+// go (greedy, never overlapping). Pure: no data is read here, nothing is random and no clock is read unless a caller
+// passes one, so the server, the browser and a test get the same answer for the same input. LivingKnowledgeGraph.tsx
+// draws it on a canvas and steps the simulation.
 //
 // What a "touch" is, from real rows only:
 // - asserted: a runtime fact (loop.runtime_facts) asserted by an actor, on its subject and its entity object;
@@ -11,117 +15,182 @@
 //   a DELIVERED run with a receipt that a node names;
 // - read: a loop run (loop.runs) still RUNNING or waiting at an ask that a node names (`loop-run:<id>`, `run:<id>`, or a
 //   fact whose evidence names the run), and a /work task's run that an agent holds (loop.work_tasks, its claim).
-import type { Fact, RunSummary, TrustGrade } from './hub'
+import type { EntityMeta, Fact, RunSummary, TrustGrade } from './hub'
 import type { WorkEvent, WorkTask } from './work-board-catalog'
 import { ENTITY_KINDS, GRADES, entityKind, isEntity, literalId, type EntityKind } from './facts-graph-layout'
 
 export const NODE_CAP = 250
-export const LAYER_ORDER = ['agent', 'system', 'host', 'db', 'run', 'other', 'literal'] as const
-export type Layer = (typeof LAYER_ORDER)[number]
-export const RING_BASE = 70
-export const RING_STEP = 105
+/** A label is cut to this many characters, with an ellipsis. */
+export const LABEL_MAX = 24
+/** Kinds that anchor a constellation when they tie with a neighbour on degree. */
+const ANCHOR: Partial<Record<EntityKind, number>> = { project: 3, area: 2, system: 2, host: 2, db: 1, repository: 1 }
 
+/** One value folded into its subject (spec 0052): the predicate, the value and the fact it came from. */
+export interface LgAttr { predicate: string; value: string; factId: string }
 export interface LgNode {
-  id: string; kind: 'entity' | 'literal'; ek: EntityKind | null; label: string; layer: number; degree: number
+  id: string; kind: 'entity' | 'literal'; ek: EntityKind | null
+  /** The human label (the entities table's, else the id), cut to LABEL_MAX; `name` is the whole of it. */
+  label: string; name: string; degree: number
   /** Position and velocity; the simulation changes them. */
   x: number; y: number; vx: number; vy: number; r: number
   /** Held where a person dragged it. */
   pinned: boolean
+  /** The values folded into it, in predicate order. */
+  attrs: LgAttr[]
+  /** The neighbour it hangs off in its constellation (null for a hub), and how far from it it was seeded. */
+  parent: string | null; rest: number
 }
 export interface LgEdge { id: string; factId: string; from: string; to: string; predicate: string; grade: TrustGrade; superseded: boolean }
 export interface LivingGraph {
   nodes: LgNode[]; edges: LgEdge[]
-  /** How many facts the input had and how many are drawn; how many distinct nodes the input names. */
+  /** How many facts the input had and how many are shown (an edge, or a value folded into a drawn entity, or a leaf); how
+   *  many distinct nodes the input names. */
   facts: number; drawnFacts: number; totalNodes: number
-  /** Each layer's orbit radius, for the lattice. */
-  rings: number[]
+  /** The constellations' hubs: entities nothing busier holds, with at least one member. */
+  hubs: string[]
+}
+export interface BuildOptions {
+  /** The entities table's kind and label for each entity it names (spec 0052). */
+  meta?: Readonly<Record<string, EntityMeta>>
+  /** Draw each value as a leaf of its subject, as spec 0050 did, instead of folding it in. */
+  showValues?: boolean
 }
 
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-/** A number from a string, for spreading nodes on their orbit the same way every time. */
+/** A number from a string, for spreading nodes the same way every time. */
 export function hash01(s: string): number {
   let h = 2166136261
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) }
   return ((h >>> 0) % 100000) / 100000
 }
 
-/** The facts as nodes and edges, every node placed on its kind's orbit. Facts that would take the nodes past `max` are
- *  left out (and counted), the most connected subjects first, so the cut keeps the busiest part of the graph. */
-export function buildLivingGraph(facts: readonly Fact[], max = NODE_CAP): LivingGraph {
+/** A node's radius from its degree: a leaf is small, a hub large. */
+export const radiusFor = (degree: number, literal = false) => (literal ? 6 : Math.min(22, 5 + 2.3 * Math.sqrt(degree)))
+
+/** The facts as entities, relationship edges and folded values, laid out as constellations. At most `max` nodes, the most
+ *  connected entities first, so the cut keeps the busiest part of the graph; the rest are counted. */
+export function buildLivingGraph(facts: readonly Fact[], max = NODE_CAP, o: BuildOptions = {}): LivingGraph {
+  const meta = o.meta ?? {}
+  const known = new Set(Object.keys(meta))
   const subjects = new Set(facts.map((f) => f.subject_id))
-  const weight = new Map<string, number>()
-  for (const f of facts) weight.set(f.subject_id, (weight.get(f.subject_id) ?? 0) + 1)
-  const ordered = [...facts].sort((a, b) => (weight.get(b.subject_id)! - weight.get(a.subject_id)!) || cmp(a.subject_id, b.subject_id) || cmp(a.fact_id, b.fact_id))
+  const rel: Fact[] = [], vals: Fact[] = []
+  for (const f of facts) (isEntity(f.object_value, subjects, known) ? rel : vals).push(f)
+  const degree = new Map<string, number>()
+  for (const id of subjects) degree.set(id, 0)
+  for (const f of rel) {
+    degree.set(f.subject_id, (degree.get(f.subject_id) ?? 0) + 1)
+    if (f.object_value !== f.subject_id) degree.set(f.object_value, (degree.get(f.object_value) ?? 0) + 1)
+  }
+  const ranked = [...degree.keys()].sort((a, b) => degree.get(b)! - degree.get(a)! || cmp(a, b))
   const nodes = new Map<string, LgNode>()
+  const make = (id: string, literal: boolean, text: string): LgNode => {
+    const m = !literal && Object.hasOwn(meta, id) ? meta[id] : null
+    const name = m?.label || text
+    return { id, kind: literal ? 'literal' : 'entity', ek: literal ? null : entityKind(id, m?.kind), label: clip(name, literal ? 22 : LABEL_MAX), name, degree: 0, x: 0, y: 0, vx: 0, vy: 0, r: radiusFor(0, literal), pinned: false, attrs: [], parent: null, rest: 0 }
+  }
+  for (const id of ranked.slice(0, max)) nodes.set(id, make(id, false, id))
   const drawn: LgEdge[] = []
-  const all = new Set<string>()
-  const add = (id: string, literal: boolean, label: string) => {
-    if (nodes.has(id)) return
-    const ek = literal ? null : entityKind(id)
-    const layer = literal ? LAYER_ORDER.length - 1 : LAYER_ORDER.indexOf(ek as Layer)
-    nodes.set(id, { id, kind: literal ? 'literal' : 'entity', ek, label: clip(label, literal ? 22 : 28), layer, degree: 0, x: 0, y: 0, vx: 0, vy: 0, r: literal ? 7 : 14, pinned: false })
+  const edge = (f: Fact, to: string): LgEdge => ({ id: `e:${f.fact_id}`, factId: f.fact_id, from: f.subject_id, to, predicate: f.predicate, grade: f.trust_grade, superseded: f.superseded_at !== null })
+  for (const f of rel) if (nodes.has(f.subject_id) && nodes.has(f.object_value)) drawn.push(edge(f, f.object_value))
+  let shownVals = 0
+  const literals = new Set<string>()
+  for (const f of [...vals].sort((a, b) => cmp(a.subject_id, b.subject_id) || cmp(a.predicate, b.predicate) || cmp(a.fact_id, b.fact_id))) {
+    const owner = nodes.get(f.subject_id)
+    const lit = literalId(f.subject_id, f.object_value)
+    literals.add(lit)
+    if (!owner) continue
+    if (!o.showValues) { owner.attrs.push({ predicate: f.predicate, value: f.object_value, factId: f.fact_id }); shownVals++; continue }
+    if (!nodes.has(lit)) { if (nodes.size >= max) continue; nodes.set(lit, make(lit, true, f.object_value)) }
+    drawn.push(edge(f, lit)); shownVals++
   }
-  for (const f of ordered) {
-    const toEntity = isEntity(f.object_value, subjects)
-    const to = toEntity ? f.object_value : literalId(f.subject_id, f.object_value)
-    all.add(f.subject_id); all.add(to)
-    const need = [f.subject_id, to].filter((id) => !nodes.has(id)).length
-    if (nodes.size + need > max) continue
-    add(f.subject_id, false, f.subject_id)
-    add(to, !toEntity, toEntity ? to : f.object_value)
-    drawn.push({ id: `e:${f.fact_id}`, factId: f.fact_id, from: f.subject_id, to, predicate: f.predicate, grade: f.trust_grade, superseded: f.superseded_at !== null })
-  }
-  for (const e of drawn) { nodes.get(e.from)!.degree++; nodes.get(e.to)!.degree++ }
-  const list = [...nodes.values()].sort((a, b) => a.layer - b.layer || b.degree - a.degree || cmp(a.id, b.id))
-  const rings = seedRadial(list, drawn)
+  for (const e of drawn) { nodes.get(e.from)!.degree++; if (e.to !== e.from) nodes.get(e.to)!.degree++ }
+  for (const n of nodes.values()) n.r = radiusFor(n.degree, n.kind === 'literal')
+  const list = [...nodes.values()].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'entity' ? -1 : 1) || b.degree - a.degree || cmp(a.id, b.id))
   drawn.sort((a, b) => cmp(a.id, b.id))
-  return { nodes: list, edges: drawn, facts: facts.length, drawnFacts: drawn.length, totalNodes: all.size, rings }
+  const relDrawn = drawn.filter((e) => !e.to.startsWith('lit:')).length
+  const g: LivingGraph = { nodes: list, edges: drawn, facts: facts.length, drawnFacts: relDrawn + shownVals, totalNodes: degree.size + (o.showValues ? literals.size : 0), hubs: [] }
+  seedConstellation(g)
+  return g
 }
 
-/** Place each entity on its layer's orbit: the orbit grows with how many nodes share it, angles spread evenly with a
- *  fixed per-node offset; each value just outside its subject. Returns each entity layer's radius (0 for an empty layer,
- *  and for the values, which have no orbit). */
-export function seedRadial(list: LgNode[], edges: readonly Pick<LgEdge, 'from' | 'to'>[] = []): number[] {
-  const LIT = LAYER_ORDER.length - 1
-  const byLayer = LAYER_ORDER.map((_, i) => (i === LIT ? [] : list.filter((n) => n.layer === i)))
-  let radius = 0
-  const rings: number[] = []
-  byLayer.forEach((members, i) => {
-    if (!members.length) { rings.push(0); return }
-    const need = members.reduce((s, n) => s + n.r * 2 + (n.kind === 'entity' ? 70 : 40), 0) / (2 * Math.PI)
-    radius = Math.max(RING_BASE, radius + RING_STEP, need)
-    rings.push(radius)
-    members.forEach((n, k) => {
-      n.r = n.kind === 'entity' ? Math.min(26, 12 + 2 * n.degree) : 7
-      const a = (2 * Math.PI * k) / members.length + i * 0.61 + (hash01(n.id) - 0.5) * (0.5 / Math.max(members.length, 1))
-      n.x = Math.cos(a) * radius; n.y = Math.sin(a) * radius
-    })
-  })
-  rings.push(0)
-  const at = new Map(list.map((n) => [n.id, n]))
-  const leaves = new Map<string, number>()
-  for (const e of edges) {
-    const leaf = at.get(e.to), owner = at.get(e.from)
-    if (!leaf || !owner || leaf.kind !== 'literal') continue
-    const k = leaves.get(owner.id) ?? 0
-    leaves.set(owner.id, k + 1)
-    const base = Math.atan2(owner.y, owner.x) || hash01(owner.id) * 2 * Math.PI
-    const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.55
-    leaf.r = 7; leaf.x = owner.x + Math.cos(a) * LEAF_LENGTH; leaf.y = owner.y + Math.sin(a) * LEAF_LENGTH
+/** Spec 0052: seed the constellations. Each node hangs off its busiest neighbour (more connections, then an anchoring
+ *  kind, then id), which makes a forest whose roots are the hubs. Bottom up, each node gets a disc that holds its members
+ *  on a ring round it; the hubs' discs are packed on a spiral stretched to the stage's `aspect` (width over height), and
+ *  top down each member is placed on its parent's ring, facing away from the parent's own parent. Deterministic. */
+export function seedConstellation(g: Pick<LivingGraph, 'nodes' | 'edges' | 'hubs'>, aspect = 1.6): void {
+  const n = g.nodes
+  const at = new Map(n.map((x) => [x.id, x]))
+  const key = (x: LgNode) => x.degree * 8 + (x.ek ? ANCHOR[x.ek] ?? 0 : 0)
+  const above = (a: LgNode, b: LgNode) => key(a) > key(b) || (key(a) === key(b) && cmp(a.id, b.id) < 0)
+  const nbrs = new Map<string, LgNode[]>()
+  for (const e of g.edges) {
+    const a = at.get(e.from), b = at.get(e.to)
+    if (!a || !b || a === b) continue
+    nbrs.set(a.id, [...(nbrs.get(a.id) ?? []), b]); nbrs.set(b.id, [...(nbrs.get(b.id) ?? []), a])
   }
-  return rings
+  const kids = new Map<string, LgNode[]>()
+  for (const x of n) {
+    let best: LgNode | null = null
+    for (const y of nbrs.get(x.id) ?? []) if (above(y, x) && (!best || above(y, best))) best = y
+    x.parent = best?.id ?? null
+    if (best) kids.set(best.id, [...(kids.get(best.id) ?? []), x])
+  }
+  // Bottom up (a parent is always above its members): each node's disc, and the ring its members sit on.
+  const R = new Map<string, number>(), ring = new Map<string, number>()
+  const order = [...n].sort((a, b) => (above(a, b) ? 1 : above(b, a) ? -1 : 0))
+  for (const x of order) {
+    const ks = (kids.get(x.id) ?? []).sort((a, b) => R.get(b.id)! - R.get(a.id)! || cmp(a.id, b.id))
+    kids.set(x.id, ks)
+    if (!ks.length) { R.set(x.id, x.r + 9); continue }
+    const around = ks.reduce((s, k) => s + 2 * R.get(k.id)! + 4, 0) / (2 * Math.PI)
+    const rr = Math.max(x.r + R.get(ks[0].id)! + 16, around)
+    ring.set(x.id, rr)
+    R.set(x.id, rr + R.get(ks[0].id)!)
+  }
+  // The hubs, biggest first, each at the first spiral point where its disc overlaps none placed.
+  const roots = n.filter((x) => !x.parent).sort((a, b) => R.get(b.id)! - R.get(a.id)! || cmp(a.id, b.id))
+  const sx = Math.sqrt(Math.max(0.5, Math.min(2.6, aspect))), sy = 1 / sx
+  const placed: { x: number; y: number; r: number }[] = []
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5))
+  for (const x of roots) {
+    const r = R.get(x.id)!
+    for (let t = 0; ; t++) {
+      const d = 9 * Math.sqrt(t), a = t * GOLDEN
+      const px = Math.cos(a) * d * sx, py = Math.sin(a) * d * sy
+      if (placed.every((p) => Math.hypot(p.x - px, p.y - py) >= p.r + r + 12) || t > 40000) { x.x = px; x.y = py; placed.push({ x: px, y: py, r }); break }
+    }
+  }
+  // Top down: each member on its parent's ring, in a fan facing away from where the parent hangs.
+  const place = (x: LgNode, facing: number | null) => {
+    const ks = kids.get(x.id) ?? []
+    if (!ks.length) return
+    const rr = ring.get(x.id)!
+    const total = ks.reduce((s, k) => s + 2 * R.get(k.id)! + 4, 0)
+    const span = facing === null ? 2 * Math.PI : Math.min(2 * Math.PI, Math.max(Math.PI * 0.9, total / rr))
+    let a = (facing === null ? hash01(x.id) * 2 * Math.PI : facing) - span / 2
+    for (const k of ks) {
+      const share = ((2 * R.get(k.id)! + 4) / total) * span
+      const t = a + share / 2
+      k.x = x.x + Math.cos(t) * rr; k.y = x.y + Math.sin(t) * rr; k.rest = rr
+      a += share
+      place(k, t)
+    }
+  }
+  for (const x of roots) place(x, null)
+  for (const x of n) { x.vx = 0; x.vy = 0 }
+  g.hubs = roots.filter((x) => (kids.get(x.id) ?? []).length > 0).map((x) => x.id)
 }
-export const LEAF_LENGTH = 58
 
-export interface SimOptions { repulsion?: number; spring?: number; springLength?: number; radial?: number; damping?: number }
+export interface SimOptions { repulsion?: number; spring?: number; tie?: number; gravity?: number; damping?: number; aspect?: number }
 
-/** One step of the simulation at temperature `alpha` (1 hot, 0 still): every pair repels, each edge is a spring, each
- *  node is pulled toward its layer's orbit, and a pinned node does not move. Returns the total movement, so a caller can
- *  stop stepping when the graph has settled. */
-export function stepLayout(g: Pick<LivingGraph, 'nodes' | 'edges' | 'rings'>, alpha: number, o: SimOptions = {}): number {
-  const { repulsion = 5200, spring = 0.004, springLength = 120, radial = 0.22, damping = 0.8 } = o
+/** One step of the simulation at temperature `alpha` (1 hot, 0 still): every pair repels a little and no two discs
+ *  overlap, each member is held near its seeded distance from its parent, every other edge pulls gently, and a weak
+ *  gravity (stronger across the stage's short side) keeps the picture together. A pinned node does not move. Returns the
+ *  total movement, so a caller can stop stepping when the graph has settled. */
+export function stepLayout(g: Pick<LivingGraph, 'nodes' | 'edges'>, alpha: number, o: SimOptions = {}): number {
+  const { repulsion = 1400, spring = 0.08, tie = 0.0006, gravity = 0.003, damping = 0.72, aspect = 1.6 } = o
   const n = g.nodes, N = n.length
   const index = new Map(n.map((x, i) => [x.id, i]))
   const fx = new Float64Array(N), fy = new Float64Array(N)
@@ -130,11 +199,9 @@ export function stepLayout(g: Pick<LivingGraph, 'nodes' | 'edges' | 'rings'>, al
       let dx = n[i].x - n[j].x, dy = n[i].y - n[j].y
       if (dx === 0 && dy === 0) { dx = (j - i) * 0.31; dy = (i - j) * 0.17 }
       const d2 = Math.max(dx * dx + dy * dy, 25), d = Math.sqrt(d2)
-      const leaves = (n[i].kind === 'literal' ? 1 : 0) + (n[j].kind === 'literal' ? 1 : 0)
-      const minD = n[i].r + n[j].r + (leaves ? 18 : 34)
-      // Nodes on one orbit push each other harder, so a kind spreads round its ring instead of bunching on one side.
-      const sameRing = !leaves && n[i].layer === n[j].layer ? 4 : 1
-      const f = (repulsion * sameRing) / (leaves ? 6 : 1) / d2 + (d < minD ? (minD - d) * 0.5 : 0)
+      if (d > 420) continue
+      const minD = n[i].r + n[j].r + 7
+      const f = repulsion / d2 + (d < minD ? (minD - d) * 0.6 : 0)
       fx[i] += (dx / d) * f; fy[i] += (dy / d) * f
       fx[j] -= (dx / d) * f; fy[j] -= (dy / d) * f
     }
@@ -144,26 +211,21 @@ export function stepLayout(g: Pick<LivingGraph, 'nodes' | 'edges' | 'rings'>, al
     if (a === undefined || b === undefined || a === b) continue
     const dx = n[b].x - n[a].x, dy = n[b].y - n[a].y
     const d = Math.max(Math.hypot(dx, dy), 1)
-    // A value is a leaf: a short, stiff spring to its subject, and it pulls its subject only a little.
-    const leaf = n[b].kind === 'literal'
-    const f = leaf ? (d - LEAF_LENGTH) * 0.12 : (d - springLength) * spring
-    if (leaf) { fx[b] -= (dx / d) * f; fy[b] -= (dy / d) * f; fx[a] += (dx / d) * f * 0.1; fy[a] += (dy / d) * f * 0.1; continue }
+    // A member's own edge to its parent is a firm spring at its seeded length; any other edge only leans the two together.
+    const own = n[a].parent === n[b].id ? n[a] : n[b].parent === n[a].id ? n[b] : null
+    const f = own ? (d - own.rest) * spring : (d - 140) * tie
     fx[a] += (dx / d) * f; fy[a] += (dy / d) * f
     fx[b] -= (dx / d) * f; fy[b] -= (dy / d) * f
   }
+  const gx = gravity / Math.sqrt(aspect), gy = gravity * Math.sqrt(aspect)
   let moved = 0
   for (let i = 0; i < N; i++) {
     const p = n[i]
     if (p.pinned) { p.vx = 0; p.vy = 0; continue }
-    if (p.kind === 'entity') {
-      const ring = g.rings[p.layer] ?? 0
-      const d = Math.hypot(p.x, p.y) || 1
-      const pull = (ring - d) * radial
-      fx[i] += (p.x / d) * pull; fy[i] += (p.y / d) * pull
-    }
+    fx[i] -= p.x * gx; fy[i] -= p.y * gy
     p.vx = (p.vx + fx[i] * alpha) * damping
     p.vy = (p.vy + fy[i] * alpha) * damping
-    const sp = Math.hypot(p.vx, p.vy), cap = 30
+    const sp = Math.hypot(p.vx, p.vy), cap = 24
     if (sp > cap) { p.vx *= cap / sp; p.vy *= cap / sp }
     p.x += p.vx; p.y += p.vy
     moved += Math.abs(p.vx) + Math.abs(p.vy)
@@ -171,9 +233,9 @@ export function stepLayout(g: Pick<LivingGraph, 'nodes' | 'edges' | 'rings'>, al
   return moved
 }
 
-/** Settle a graph with a fixed number of steps (the server's and a test's picture; the browser animates instead). */
-export function settle(g: Pick<LivingGraph, 'nodes' | 'edges' | 'rings'>, steps = 160): void {
-  for (let s = 0; s < steps; s++) stepLayout(g, 1 - s / steps)
+/** Settle a graph with a fixed number of steps (the server's and a test's picture; the browser animates the rest). */
+export function settle(g: Pick<LivingGraph, 'nodes' | 'edges'>, steps = 160, o: SimOptions = {}): void {
+  for (let s = 0; s < steps; s++) stepLayout(g, 1 - s / steps, o)
 }
 
 /** The bounding box of the nodes, padded, for fitting the view. */
@@ -197,6 +259,84 @@ export function zoomAt(v: { x: number; y: number; k: number }, factor: number, s
   return { k, x: sx - (sx - v.x) * f, y: sy - (sy - v.y) * f }
 }
 
+// --- labels (spec 0052) -------------------------------------------------------------------------------------------------
+
+/** How strongly a node's label shows (0 none, 1 full), from hill90's degree × zoom fade: a node near the pointer or the
+ *  pick, and the `top` busiest, always; any other fades in with its degree and with the zoom, either one alone bringing it
+ *  most of the way. */
+export function labelAlpha(n: Pick<LgNode, 'degree' | 'kind'>, k: number, rank: number, near = false, top = 28): number {
+  if (near) return 1
+  if (n.kind === 'literal') return Math.min(Math.max((k - 1.1) / 0.6, 0), 1)
+  if (rank < top) return 1
+  const degreeAlpha = Math.min(n.degree / 6, 1) * 0.55
+  const zoomAlpha = Math.min(Math.max((k - 0.8) / 0.7, 0), 1) * 0.7
+  return Math.min(degreeAlpha + zoomAlpha, 1)
+}
+
+/** A label to draw, in stage pixels: its text box (x, y, w, h), where its text is anchored, and how strongly it shows. */
+export interface PlacedLabel extends LabelBox { id: string; text: string; alpha: number; tx: number; ty: number; align: 'center' | 'left' | 'right'; strong: boolean }
+export interface LabelOptions {
+  /** Nodes labelled first and in full: the picked or hovered one, its neighbours, search hits. */
+  near?: ReadonlySet<string>
+  /** Nodes not labelled (dimmed by a spotlight). */
+  hidden?: (id: string) => boolean
+  /** A text's width in pixels at `px`; by default about 0.56 em a character. */
+  measure?: (text: string, px: number) => number
+  /** The labels' size in pixels, and the least alpha worth drawing. */
+  px?: number; minAlpha?: number
+}
+
+/** Greedy label placement: nodes in order (near first, then busiest), each label tried below, above, right and left of its
+ *  disc and kept at the first spot that lies wholly on the stage and overlaps no label already kept (with a 2px gap). So
+ *  no two labels ever overlap, and the busiest nodes win the room. */
+export function placeLabels(nodes: readonly LgNode[], v: { x: number; y: number; k: number }, w: number, h: number, o: LabelOptions = {}): PlacedLabel[] {
+  const { near = new Set<string>(), hidden = () => false, measure = (t, px) => t.length * px * 0.56, px = 12, minAlpha = 0.45 } = o
+  const ranked = nodes.filter((n) => n.kind === 'entity').sort((a, b) => b.degree - a.degree || cmp(a.id, b.id))
+  const rank = new Map(ranked.map((n, i) => [n.id, i]))
+  const order = [...nodes].sort((a, b) => Number(near.has(b.id)) - Number(near.has(a.id)) || (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || cmp(a.id, b.id))
+  const kept: PlacedLabel[] = []
+  const GAP = 2, EDGE = 3
+  const clear = (b: LabelBox) => b.x >= EDGE && b.y >= EDGE && b.x + b.w <= w - EDGE && b.y + b.h <= h - EDGE
+    && kept.every((q) => b.x + b.w + GAP <= q.x || q.x + q.w + GAP <= b.x || b.y + b.h + GAP <= q.y || q.y + q.h + GAP <= b.y)
+  for (const n of order) {
+    const isNear = near.has(n.id)
+    if (!isNear && hidden(n.id)) continue
+    const alpha = labelAlpha(n, v.k, rank.get(n.id) ?? 1e9, isNear)
+    if (alpha < minAlpha) continue
+    const strong = isNear || (rank.get(n.id) ?? 1e9) < 12
+    const size = strong ? px : px - 1
+    const tw = Math.ceil(measure(n.label, size)), th = Math.ceil(size * 1.25)
+    const cx = v.x + n.x * v.k, cy = v.y + n.y * v.k, rs = n.r * v.k
+    const spots: [LabelBox, number, number, PlacedLabel['align']][] = [
+      [{ x: cx - tw / 2, y: cy + rs + 3, w: tw, h: th }, cx, cy + rs + 3, 'center'],
+      [{ x: cx - tw / 2, y: cy - rs - 3 - th, w: tw, h: th }, cx, cy - rs - 3 - th, 'center'],
+      [{ x: cx + rs + 5, y: cy - th / 2, w: tw, h: th }, cx + rs + 5, cy - th / 2, 'left'],
+      [{ x: cx - rs - 5 - tw, y: cy - th / 2, w: tw, h: th }, cx - rs - 5, cy - th / 2, 'right'],
+    ]
+    const spot = spots.find(([b]) => clear(b))
+    if (spot) kept.push({ ...spot[0], id: n.id, text: n.label, alpha, tx: spot[1], ty: spot[2], align: spot[3], strong })
+  }
+  return kept
+}
+
+/** Each node's neighbours (one edge away), for the spotlight. */
+export function neighbours(g: Pick<LivingGraph, 'edges'>): Map<string, Set<string>> {
+  const m = new Map<string, Set<string>>()
+  const add = (a: string, b: string) => { if (!m.has(a)) m.set(a, new Set()); m.get(a)!.add(b) }
+  for (const e of g.edges) { add(e.from, e.to); add(e.to, e.from) }
+  return m
+}
+
+/** Each entity kind's count among the entities the facts name (spec 0052: the entities table's kind first), in the
+ *  legend's order, the empty ones left out. */
+export function kindCounts(facts: readonly Fact[], meta: Readonly<Record<string, EntityMeta>> = {}): { id: EntityKind; label: string; glyph: string; n: number }[] {
+  const subjects = new Set(facts.map((f) => f.subject_id)), known = new Set(Object.keys(meta))
+  const ents = new Set(facts.flatMap((f) => [f.subject_id, ...(isEntity(f.object_value, subjects, known) ? [f.object_value] : [])]))
+  const count = new Map<EntityKind, number>()
+  for (const id of ents) { const k = entityKind(id, Object.hasOwn(meta, id) ? meta[id].kind : null); count.set(k, (count.get(k) ?? 0) + 1) }
+  return ENTITY_KINDS.map((k) => ({ id: k.id, label: k.label, glyph: k.glyph, n: count.get(k.id) ?? 0 })).filter((k) => k.n)
+}
+
 // --- the drawn frame's numbers (spec 0051) ------------------------------------------------------------------------------
 
 /** A label as drawn, in stage pixels. */
@@ -211,7 +351,7 @@ const overlaps = (a: LabelBox, b: LabelBox) => a.x < b.x + b.w && b.x < a.x + a.
 
 /** The frame's numbers: entity and value nodes, the edges between two entities, the share of entities of kind `other`,
  *  the labels whose centre is on the stage and the share of those that overlap another. Reads; changes nothing. */
-export function graphMetrics(g: Pick<LivingGraph, 'nodes' | 'edges' | 'facts' | 'drawnFacts'>, k: number, w: number, h: number, labels: readonly LabelBox[], simAlpha: number): GraphMetrics {
+export function graphMetrics(g: { nodes: readonly Pick<LgNode, 'id' | 'kind' | 'ek'>[]; edges: readonly Pick<LgEdge, 'from' | 'to'>[]; facts: number; drawnFacts: number }, k: number, w: number, h: number, labels: readonly LabelBox[], simAlpha: number): GraphMetrics {
   const entities = g.nodes.filter((n) => n.kind === 'entity')
   const ids = new Set(entities.map((n) => n.id))
   const kinds: Record<string, number> = {}
@@ -368,9 +508,13 @@ export function searchNodes(nodes: readonly Pick<LgNode, 'id' | 'label'>[], q: s
     .slice(0, limit).map((n) => n.id)
 }
 
-/** The facts kept by the kind and grade filters: a fact stays when its grade is allowed and its subject's kind is. */
-export function filterFacts(facts: readonly Fact[], kinds: ReadonlySet<EntityKind> | null, grades: ReadonlySet<TrustGrade> | null): Fact[] {
-  return facts.filter((f) => (!grades || grades.has(f.trust_grade)) && (!kinds || kinds.has(entityKind(f.subject_id))))
+/** The facts kept by the kind and grade filters: a fact stays when its grade is allowed and its subject's kind is, and,
+ *  when its object is an entity, the object's kind too (spec 0052: the entities table's kind first). */
+export function filterFacts(facts: readonly Fact[], kinds: ReadonlySet<EntityKind> | null, grades: ReadonlySet<TrustGrade> | null, meta: Readonly<Record<string, EntityMeta>> = {}): Fact[] {
+  const subjects = new Set(facts.map((f) => f.subject_id)), known = new Set(Object.keys(meta))
+  const kindOf = (id: string) => entityKind(id, Object.hasOwn(meta, id) ? meta[id].kind : null)
+  return facts.filter((f) => (!grades || grades.has(f.trust_grade))
+    && (!kinds || (kinds.has(kindOf(f.subject_id)) && (!isEntity(f.object_value, subjects, known) || kinds.has(kindOf(f.object_value))))))
 }
 
 export const KIND_IDS = ENTITY_KINDS.map((k) => k.id) as EntityKind[]

@@ -145,8 +145,12 @@ async function checkSchema(c: pg.Client, columns: Columns) {
 
 const C = (expr: string) => `${expr} COLLATE "C"`
 
-/** One fixed statement: the same filters, order and join as the SQLite reader, each value a typed bound parameter. */
-export function factsSql(columns: Columns): string {
+/** Spec 0052: the graph view's first sort key, 0 for a fact whose object is an entity (a relationship) and 1 for a value. */
+const edgeFirst = (object: string) => `CASE WHEN EXISTS (SELECT 1 FROM entities AS x WHERE ${C('x.entity_id')} = ${C(object)}) THEN 0 ELSE 1 END, `
+
+/** One fixed statement: the same filters, order and join as the SQLite reader, each value a typed bound parameter. With
+ *  `edgesFirst` (the graph view, spec 0052) the facts whose object is an entity come first, so a cut keeps the graph. */
+export function factsSql(columns: Columns, edgesFirst = false): string {
   // $1 subject, $2 predicate, $3 valid_at, $4 recorded_at, $5..$8 the four grades highest first, $9 lowest rank kept, $10 rows to fetch.
   const rank = `CASE ${C('f.trust_grade')} WHEN $5::text THEN 0 WHEN $6::text THEN 1 WHEN $7::text THEN 2 WHEN $8::text THEN 3 END`
   return 'SELECT ' + columns.facts.map((c) => `f.${c} AS f_${c}`).join(', ') + ', ' + columns.evidence.map((c) => `e.${c} AS e_${c}`).join(', ')
@@ -156,7 +160,7 @@ export function factsSql(columns: Columns): string {
     + ` AND ($3::text IS NULL OR (${C('f.valid_from')} <= $3::text AND (f.valid_to IS NULL OR ${C('f.valid_to')} > $3::text)))`
     + ` AND ($4::text IS NULL OR (${C('f.recorded_at')} <= $4::text AND (f.superseded_at IS NULL OR ${C('f.superseded_at')} > $4::text)))`
     + ` AND ${rank} <= $9::int`
-    + ` ORDER BY ${rank}, ${C('f.subject_id')}, ${C('f.predicate')}, ${C('f.valid_from')}, ${C('f.recorded_at')}, ${C('f.fact_id')}`
+    + ` ORDER BY ${edgesFirst ? edgeFirst('f.object_value') : ''}${rank}, ${C('f.subject_id')}, ${C('f.predicate')}, ${C('f.valid_from')}, ${C('f.recorded_at')}, ${C('f.fact_id')}`
     + ' LIMIT $10::int'
 }
 
@@ -194,7 +198,7 @@ const T = (expr: string) => `to_char(${expr} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"H
 
 /** The runtime facts in the shape and order of factsSql's rows: the same filters, the times as whole UTC seconds, each
  *  fact's supersession derived from the fact naming it ($1..$10 as factsSql's). */
-export function runtimeFactsSql(): string {
+export function runtimeFactsSql(edgesFirst = false): string {
   const rank = `CASE ${C('f.trust_grade')} WHEN $5::text THEN 0 WHEN $6::text THEN 1 WHEN $7::text THEN 2 WHEN $8::text THEN 3 END`
   return 'SELECT f.fact_id AS r_fact_id, f.subject AS r_subject, f.predicate AS r_predicate, f.object AS r_object, f.trust_grade AS r_trust_grade,'
     + ' f.evidence_kind AS r_evidence_kind, f.evidence_ref AS r_evidence_ref, f.evidence_sha256 AS r_evidence_sha256, f.actor AS r_actor,'
@@ -206,7 +210,7 @@ export function runtimeFactsSql(): string {
     + ' AND ($3::text IS NULL OR (f.valid_from <= $3::timestamptz AND (f.valid_to IS NULL OR f.valid_to > $3::timestamptz)))'
     + ' AND ($4::text IS NULL OR (f.recorded_at <= $4::timestamptz AND (s.recorded_at IS NULL OR s.recorded_at > $4::timestamptz)))'
     + ` AND ${rank} <= $9::int`
-    + ` ORDER BY ${rank}, ${C('f.subject')}, ${C('f.predicate')}, f.valid_from, f.recorded_at, ${C('f.fact_id')}`
+    + ` ORDER BY ${edgesFirst ? edgeFirst('f.object') : ''}${rank}, ${C('f.subject')}, ${C('f.predicate')}, f.valid_from, f.recorded_at, ${C('f.fact_id')}`
     + ' LIMIT $10::int'
 }
 
@@ -230,6 +234,23 @@ export async function pgFactsWithRuntime(dsn: string, columns: Columns, grades: 
     const notebook = (await c.query<Row>(factsSql(columns), params)).rows
     const runtime = (await runtimeReadable(c)) ? (await c.query<Row>(runtimeFactsSql(), params)).rows : null
     return { notebook, runtime }
+  })
+}
+
+/** Spec 0052: each named entity's own kind and label, read from the entities table (facts_reader holds SELECT on it). */
+export const ENTITY_META_SQL = `SELECT entity_id, kind, label FROM entities WHERE ${C('entity_id')} = ANY($1::text[]) ORDER BY ${C('entity_id')}`
+
+/** Spec 0052, the graph view: the notebook's and the runtime's facts, relationships first, and the kind and label of every
+ *  entity they name, in one read-only transaction. */
+export async function pgGraphWithRuntime(dsn: string, columns: Columns, grades: readonly string[], f: PgFilter): Promise<{ notebook: Row[]; runtime: Row[] | null; entities: Row[] }> {
+  return withReader(dsn, async (c) => {
+    await checkSchema(c, columns)
+    const params = [f.subject, f.predicate, f.valid_at, f.recorded_at, ...grades, f.maxRank, f.fetch]
+    const notebook = (await c.query<Row>(factsSql(columns, true), params)).rows
+    const runtime = (await runtimeReadable(c)) ? (await c.query<Row>(runtimeFactsSql(true), params)).rows : null
+    const ids = [...new Set([...notebook.map((r) => [r.f_subject_id, r.f_object_value]), ...(runtime ?? []).map((r) => [r.r_subject, r.r_object])].flat().map(String))]
+    const entities = ids.length ? (await c.query<Row>(ENTITY_META_SQL, [ids])).rows : []
+    return { notebook, runtime, entities }
   })
 }
 

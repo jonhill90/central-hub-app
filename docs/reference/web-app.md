@@ -267,13 +267,21 @@ Both follow the workbench's rules above (`src/lib/facts-control.ts`): off with n
 [Spec 0050](../specs/0050-living-knowledge-graph-visual-dictionary-box-builder-and-execution.md):
 
 - **`/facts`' living graph** (`src/components/LivingKnowledgeGraph.tsx`, model `src/lib/living-graph.ts`) is the page's default view.
-  - **The picture:** a canvas of up to 250 nodes. Each entity kind keeps an orbit; a value hangs off its subject. The server, and a browser with no script, draw spec 0030's static SVG.
+  - **The picture:** a canvas of up to 250 nodes. The server, and a browser with no script, draw spec 0030's static SVG. Spec 0052 replaced spec 0050's orbits and value leaves with constellations (below).
   - **Moving around:** drag the background to pan; zoom with the wheel, **+**, **−** or **Reset**; drag a node to pin it (double-click releases it).
   - **Filters:** **Search and focus…**, the kind pills, the grade pills, and the **Bi-temporal validity scrubber** (**Valid at** and **As recorded at**).
   - **Picking a node** ripples and lights its impact neighbourhood: every fact two hops each way, upstream in blue, downstream in `--cat-3`. The inspector shows that neighbourhood, the node's live agent touches, spec 0041's blast radius and path, and each fact's provenance.
   - **Hologram · Living Brain** (on by default) draws a lattice, glow, pulses on the active edges and agent touch rings in the dark theme, and a blueprint grid in the light one.
   - **Agent touch rings** come from runtime facts' actors, live and delivered runs (the 40 changed most recently, from `HUB_FACTS_DSN`) and, with loop control on, `/work` tasks and handoffs. The page reads them with its one cookie read.
   - **Motion:** `prefers-reduced-motion`, or Reduced motion on `/profile`, stops every animation.
+- **Spec 0052, the real graph** ([spec 0052](../specs/0052-real-data-facts-constellation-and-above-the-fold-ux.md)):
+  - **Its own read:** with `view=graph` the page also calls `queryGraph` (`src/lib/facts.ts`). It reads up to `GRAPH_LIMIT` (1000) facts, or the address's `limit`, with relationships (an object that is a row of `entities`) first, and each named entity's `kind` and `label` from `entities` in the same read-only transaction. `/api/v1/facts`, the table and the cells keep `LIMIT_MAX` (200). In `http` mode the graph gets the API's bounded answer and no labels.
+  - **Kinds and labels:** each node shows its `entities.label` (cut to 24 characters) and its `entities.kind`, else its id's prefix: the runtime's kinds and `project`, `area`, `note`, `research_batch`, `handbook_page`, `repository` (GitHub's mark), `decision` and `requirement`.
+  - **Values:** a fact with a plain value is folded into its entity, shown in the inspector and the hover card. **Show values** draws them as leaves.
+  - **Layout:** each entity hangs off its busiest neighbour, so notes, research batches and handbook pages gather round their project or area. The hubs are packed on a spiral fitted to the stage; springs, repulsion and collision settle it.
+  - **Labels:** placed greedily in stage pixels, never overlapping, the busiest first, fading in with degree and zoom.
+  - **Hover or pick:** the Neighbour Spotlight dims the rest to 0.12.
+  - **The first screen:** the description and the filter form fold into **About this view** and **Filter query**, the strip into one line beside the view switch, and the time scrubbers into **Time travel**. On 1440×900 the canvas starts at about 300 px.
 - **`/dictionary`** (`src/app/dictionary/page.tsx`, `src/components/VisualDictionaryClient.tsx`, `src/components/VisualDiagramSvg.tsx`, data `src/lib/visual-dictionary.ts`): 18 terms in four categories.
   - **Each card** has its own SVG diagram, a formula, a definition, a **Not to be confused with…** box, how much of it is built (`built`, `partial`, `not built`), its paper section and **Open in Hub →**.
   - **Filters:** search and the category pills filter in the browser; `?category=` and `?q=` set the first filter.

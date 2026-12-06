@@ -5,7 +5,7 @@ import { graphMetrics, type LabelBox, type LivingGraph } from '@/lib/living-grap
 // arithmetic is checked here; the harness reads the numbers from the real dump (scripts/realdata_visual_harness.py).
 
 const node = (id: string, kind: 'entity' | 'literal', ek: LivingGraph['nodes'][number]['ek']) =>
-  ({ id, kind, ek, label: id, layer: 0, degree: 1, x: 0, y: 0, vx: 0, vy: 0, r: 14, pinned: false })
+  ({ id, kind, ek, label: id, name: id, degree: 1, x: 0, y: 0, vx: 0, vy: 0, r: 14, pinned: false, attrs: [], parent: null, rest: 0 })
 const edge = (id: string, from: string, to: string) => ({ id, factId: id, from, to, predicate: 'p', grade: 'sourced' as const, superseded: false })
 const G = {
   facts: 5, drawnFacts: 4,

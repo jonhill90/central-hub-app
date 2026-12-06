@@ -5,18 +5,23 @@
 // the file's path or any part of the DSN. The only module in src/ that imports node:sqlite, and the only one that
 // imports the PostgreSQL reader.
 //
+// Spec 0052: the graph view reads through queryGraph, its own bound GRAPH_LIMIT (1000) with relationships first and every
+// named entity's kind and label from the entities table; LIMIT_MAX (200) still bounds the API and the table.
+//
 // Spec 0041: each fact says where it came from: `notebook` (the fact graph's own tables, which facts-db refreshes from
 // the notebook) or `runtime` (loop-engine's append-only loop.runtime_facts, read from the same PostgreSQL database when
 // it is there and granted). Both are read with the same filters and merged in the same order, so `limit` and
 // `truncated` hold for the merged answer; a runtime fact's evidence row is its own evidence reference and sha256.
 import { statSync } from 'node:fs'
-import { PgFactsError, pgFactsWithRuntime, pgStatsWithRuntime } from './facts-pg'
+import { PgFactsError, pgFactsWithRuntime, pgGraphWithRuntime, pgStatsWithRuntime } from './facts-pg'
 
 // Highest first: measured_live > sourced > inferred > not_tested (G5).
 export const TRUST_GRADES = ['measured_live', 'sourced', 'inferred', 'not_tested'] as const
 export type TrustGrade = (typeof TRUST_GRADES)[number]
 export const LIMIT_MAX = 200
 export const LIMIT_DEFAULT = 50
+/** Spec 0052: the graph view's own bound, never the API's. */
+export const GRAPH_LIMIT = 1000
 export const STRING_MAX = 256
 
 const ENTITY_COLUMNS = ['entity_id', 'kind', 'label', 'created_at'] as const
@@ -35,6 +40,9 @@ export interface Fact {
 export interface FactQuery { subject: string | null; predicate: string | null; valid_at: string | null; recorded_at: string | null; min_trust: TrustGrade | null; limit: number }
 export type Unavailable = { available: false; reason: string }
 export type FactAnswer = Unavailable | { available: true; filters: Omit<FactQuery, 'limit'>; limit: number; count: number; truncated: boolean; facts: Fact[] }
+/** Spec 0052: an entity's own kind and human label, from the entities table. */
+export interface EntityMeta { kind: string; label: string }
+export type GraphAnswer = Unavailable | (Extract<FactAnswer, { available: true }> & { entities: Record<string, EntityMeta> })
 export interface RuntimeCounts { facts: number; active_facts: number; superseded_facts: number }
 export type FactStats = Unavailable | {
   available: true; entities: number; evidence: number; facts: number; active_facts: number; superseded_facts: number; by_trust: Record<TrustGrade, number>
@@ -52,15 +60,20 @@ const broken = (message: string): never => { throw new FactsError(500, message) 
 // One fixed statement. Only the code's own column lists are joined in; the four trust-grade marks rank each fact, so a
 // grade outside the four ranks NULL and is never returned. The inner join drops any fact whose evidence row is missing (G4).
 const RANK = 'CASE f.trust_grade WHEN ? THEN 0 WHEN ? THEN 1 WHEN ? THEN 2 WHEN ? THEN 3 END'
-const QUERY_SQL = 'SELECT ' + FACT_COLUMNS.map((c) => `f.${c} AS f_${c}`).join(', ') + ', ' + EVIDENCE_COLUMNS.map((c) => `e.${c} AS e_${c}`).join(', ')
+const querySql = (edgesFirst: boolean) => 'SELECT ' + FACT_COLUMNS.map((c) => `f.${c} AS f_${c}`).join(', ') + ', ' + EVIDENCE_COLUMNS.map((c) => `e.${c} AS e_${c}`).join(', ')
   + ' FROM facts AS f INNER JOIN evidence AS e ON e.evidence_id = f.evidence_id'
   + ' WHERE (? IS NULL OR f.subject_id = ?)'
   + ' AND (? IS NULL OR f.predicate = ?)'
   + ' AND (? IS NULL OR (f.valid_from <= ? AND (f.valid_to IS NULL OR f.valid_to > ?)))'
   + ' AND (? IS NULL OR (f.recorded_at <= ? AND (f.superseded_at IS NULL OR f.superseded_at > ?)))'
   + ' AND ' + RANK + ' <= ?'
-  + ' ORDER BY ' + RANK + ', f.subject_id, f.predicate, f.valid_from, f.recorded_at, f.fact_id'
+  + ' ORDER BY ' + (edgesFirst ? EDGE_FIRST : '') + RANK + ', f.subject_id, f.predicate, f.valid_from, f.recorded_at, f.fact_id'
   + ' LIMIT ?'
+// Spec 0052, the graph view: relationships (an object that is an entity) first, then values.
+const EDGE_FIRST = 'CASE WHEN EXISTS (SELECT 1 FROM entities AS x WHERE x.entity_id = f.object_value) THEN 0 ELSE 1 END, '
+const QUERY_SQL = querySql(false)
+const GRAPH_SQL = querySql(true)
+const ENTITY_META_SQL = 'SELECT entity_id, kind, label FROM entities WHERE entity_id IN (SELECT value FROM json_each(?)) ORDER BY entity_id'
 
 const TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:Z|([+-])(\d{2}):(\d{2}))$/
 const pad = (n: number, w = 2) => String(n).padStart(w, '0')
@@ -252,6 +265,46 @@ export async function query(q: FactQuery): Promise<FactAnswer> {
     available: true as const,
     filters: { subject: q.subject, predicate: q.predicate, valid_at: q.valid_at, recorded_at: recordedAt, min_trust: q.min_trust },
     limit: q.limit, count: facts.length, truncated: all.length > q.limit, facts,
+  }
+}
+
+const isEdge = (meta: Record<string, EntityMeta>) => (f: Fact) => (Object.hasOwn(meta, f.object_value) ? 0 : 1)
+
+/**
+ * Spec 0052: the graph view's facts, at most `limit` (GRAPH_LIMIT unless the query names one), relationships first, then
+ * values, each part in the API's order; and the kind and label of every entity they name. The same filters as query().
+ */
+export async function queryGraph(q: Omit<FactQuery, 'limit'> & { limit?: number | null }): Promise<GraphAnswer> {
+  const limit = q.limit ?? GRAPH_LIMIT
+  if (!Number.isInteger(limit) || limit < 1 || limit > GRAPH_LIMIT) refuse(`limit must be a whole number from 1 to ${GRAPH_LIMIT}`)
+  const recordedAt = q.valid_at === null && q.recorded_at === null ? fmtUtc(new Date()) : q.recorded_at
+  const maxRank = q.min_trust === null ? TRUST_GRADES.length - 1 : TRUST_GRADES.indexOf(q.min_trust)
+  const where = store()
+  if (!('path' in where || 'dsn' in where)) return where
+  let all: Fact[]
+  let rows: Record<string, unknown>[]
+  if ('dsn' in where) {
+    const dsn = where.dsn
+    const got = await fromPg(() => pgGraphWithRuntime(dsn, SCHEMA, TRUST_GRADES, { subject: q.subject, predicate: q.predicate, valid_at: q.valid_at, recorded_at: recordedAt, maxRank, fetch: limit + 1 }))
+    all = [...got.notebook.map(toFact), ...(got.runtime ?? []).map(runtimeFact)]
+    rows = got.entities
+  } else {
+    const params = [q.subject, q.subject, q.predicate, q.predicate, q.valid_at, q.valid_at, q.valid_at, recordedAt, recordedAt, recordedAt, ...TRUST_GRADES, maxRank, ...TRUST_GRADES, limit + 1]
+    ;[all, rows] = await read(where.path, (db) => {
+      const facts = db.prepare(GRAPH_SQL).all(...params).map(toFact)
+      const ids = [...new Set(facts.flatMap((f) => [f.subject_id, f.object_value]))]
+      return [facts, ids.length ? db.prepare(ENTITY_META_SQL).all(JSON.stringify(ids)) : []] as [Fact[], Record<string, unknown>[]]
+    })
+  }
+  const entities: Record<string, EntityMeta> = {}
+  for (const r of rows) entities[str(r.entity_id)] = { kind: str(r.kind), label: str(r.label) }
+  const edge = isEdge(entities)
+  all.sort((a, b) => edge(a) - edge(b) || factOrder(a, b))
+  const facts = all.slice(0, limit)
+  return {
+    available: true as const,
+    filters: { subject: q.subject, predicate: q.predicate, valid_at: q.valid_at, recorded_at: recordedAt, min_trust: q.min_trust },
+    limit, count: facts.length, truncated: all.length > limit, facts, entities,
   }
 }
 

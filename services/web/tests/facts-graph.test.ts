@@ -146,7 +146,7 @@ const graph = (facts: Fact[], extra: Record<string, unknown> = {}) => renderToSt
 
 describe('the knowledge graph\'s kinds, grade pills and as-of timeline (spec 0037)', () => {
   it('classifies an entity by its id\'s prefix, and draws its kind as a ring, a glyph and a legend pill', () => {
-    expect(['agent:builder', 'system:hub', 'svc:api', 'service:x', 'host:web-1', 'vm:a', 'db:facts', 'database:x', 'loop-run:r1', 'run:a', 'widget', 'thing:x', ':x'].map(entityKind))
+    expect(['agent:builder', 'system:hub', 'svc:api', 'service:x', 'host:web-1', 'vm:a', 'db:facts', 'database:x', 'loop-run:r1', 'run:a', 'widget', 'thing:x', ':x'].map((id) => entityKind(id)))
       .toEqual(['agent', 'system', 'system', 'system', 'host', 'host', 'db', 'db', 'run', 'run', 'other', 'other', 'other'])
     expect(new Set(ENTITY_KINDS.map((k) => k.glyph)).size).toBe(ENTITY_KINDS.length)
     const g = layoutFactsGraph(timed())
@@ -173,7 +173,7 @@ describe('the knowledge graph\'s kinds, grade pills and as-of timeline (spec 003
     const one = graph(facts, { initialGrade: 'not_tested' })
     expect(one).toMatch(/aria-pressed="true"><span class="dot tg-not_tested" aria-hidden="true"><\/span>not_tested <strong>1<\/strong>/)
     expect(one.match(/class="fg-edge /g)).toHaveLength(1)
-    expect(one).toContain('1 fact as edges')
+    expect(one).toContain('2 entities, 1 relationship')
   })
   it('the as-of timeline steps through the facts\' own recorded and superseded instants, honestly', () => {
     const facts = timed()

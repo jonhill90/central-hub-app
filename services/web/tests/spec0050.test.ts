@@ -8,7 +8,7 @@ import type { WbBox } from '@/lib/boxes'
 import type { WorkEvent, WorkTask } from '@/lib/work-board-catalog'
 import type { WbAgent, WorkbenchView } from '@/lib/workbench-catalog'
 import {
-  LAYER_ORDER, LEAF_LENGTH, NODE_CAP, agentTouches, blastRadius, bounds, buildLivingGraph, factsValidAt, filterFacts, fitView, runOf, searchNodes, settle, stepLayout,
+  NODE_CAP, agentTouches, blastRadius, bounds, buildLivingGraph, factsValidAt, filterFacts, fitView, runOf, searchNodes, settle, stepLayout,
   validTicks, zoomAt,
 } from '@/lib/living-graph'
 import { DEFAULT_PREFS } from '@/lib/profile-prefs'
@@ -48,25 +48,24 @@ describe('the living knowledge graph model (spec 0050)', () => {
   it('draws up to 250 nodes, the busiest subjects first, and says how many it left out', () => {
     expect(NODE_CAP).toBe(250)
     const many = Array.from({ length: 200 }, (_, i) => fact(`m${i}`, `svc:s${i % 150}`, 'p', `v${i}`))
-    const g = buildLivingGraph(many)
+    // Spec 0052 folds values into their entity by default; Show values draws them as leaves, as spec 0050 did.
+    const g = buildLivingGraph(many, NODE_CAP, { showValues: true })
     expect(g.nodes.length).toBeLessThanOrEqual(250)
     expect(g.nodes.length).toBeGreaterThan(60)
     expect(g.drawnFacts).toBeLessThan(g.facts)
     expect(g.totalNodes).toBe(350)
   })
-  it('seeds each kind on its own orbit, deterministically, each value a leaf of its subject', () => {
+  it('seeds deterministically, each entity round the busiest neighbour it hangs off (spec 0052 replaced the orbits)', () => {
     const a = buildLivingGraph(GRAPH), b = buildLivingGraph(GRAPH)
     expect(a.nodes.map((n) => [n.id, n.x, n.y])).toEqual(b.nodes.map((n) => [n.id, n.x, n.y]))
-    const radius = (id: string) => { const n = a.nodes.find((x) => x.id === id)!; return Math.round(Math.hypot(n.x, n.y)) }
-    expect(radius('agent:builder')).toBeLessThan(radius('svc:api'))
-    expect(radius('svc:api')).toBeLessThan(radius('host:node-a'))
-    // A value has no orbit: it hangs off its own subject, a leaf.
-    const lit = a.nodes.find((n) => n.kind === 'literal' && n.id.startsWith('lit:svc:api'))!
-    const api = a.nodes.find((n) => n.id === 'svc:api')!
-    expect(lit.layer).toBe(LAYER_ORDER.length - 1)
-    expect(a.rings[LAYER_ORDER.length - 1]).toBe(0)
-    expect(Math.round(Math.hypot(lit.x - api.x, lit.y - api.y))).toBe(LEAF_LENGTH)
-    expect(a.rings.filter(Boolean).length).toBe(new Set(a.nodes.filter((n) => n.kind === 'entity').map((n) => n.layer)).size)
+    // svc:api has the most links, so it is the hub the rest hang off; its status is folded in, not drawn.
+    expect(a.hubs).toEqual(['svc:api'])
+    expect(a.nodes.find((n) => n.id === 'host:node-a')!.parent).toBe('svc:api')
+    expect(a.nodes.find((n) => n.id === 'svc:api')!.attrs.map((x) => `${x.predicate}=${x.value}`)).toEqual(['status=ok'])
+    expect(a.nodes.some((n) => n.kind === 'literal')).toBe(false)
+    // With Show values, a value hangs off its own subject as a leaf.
+    const v = buildLivingGraph(GRAPH, NODE_CAP, { showValues: true })
+    expect(v.nodes.find((n) => n.id === 'lit:svc:api\u0000ok')!.parent).toBe('svc:api')
   })
   it('steps the simulation toward rest, and a pinned node does not move', () => {
     const g = buildLivingGraph(GRAPH)
@@ -86,7 +85,7 @@ describe('the living knowledge graph model (spec 0050)', () => {
     expect(zoomAt(v, 1000, 0, 0).k).toBe(4)
   })
   it('gives a node\'s blast radius: downstream along its facts, upstream along facts naming it, two hops', () => {
-    const g = buildLivingGraph(GRAPH)
+    const g = buildLivingGraph(GRAPH, NODE_CAP, { showValues: true })
     const b = blastRadius(g, 'svc:api', 2)
     expect([...b.downstream].sort()).toEqual(['db:facts', 'lit:db:facts\u000016', 'lit:svc:api\u0000ok'])
     expect([...b.upstream].sort()).toEqual(['agent:builder', 'host:node-a', 'loop-run:r1'])
@@ -102,7 +101,9 @@ describe('the living knowledge graph model (spec 0050)', () => {
     expect(factsValidAt(GRAPH, '2026-11-10T00:00:00Z').map((f) => f.fact_id)).toEqual(['f6'])
     expect(factsValidAt(GRAPH, '2026-12-02T00:00:00Z').map((f) => f.fact_id)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5'])
     expect(factsValidAt(GRAPH, null)).toHaveLength(6)
-    expect(filterFacts(GRAPH, new Set(['system']), null).map((f) => f.fact_id)).toEqual(['f2', 'f4'])
+    // Spec 0052: an edge stays only when both its ends' kinds are kept.
+    expect(filterFacts(GRAPH, new Set(['system']), null).map((f) => f.fact_id)).toEqual(['f4'])
+    expect(filterFacts(GRAPH, new Set(['system', 'db']), null).map((f) => f.fact_id)).toEqual(['f2', 'f4', 'f6'])
     expect(filterFacts(GRAPH, null, new Set(['measured_live'])).map((f) => f.fact_id)).toEqual(['f4'])
   })
   it('rings the nodes agents touched, from runtime facts, verifying evidence, live runs and claimed tasks only', () => {

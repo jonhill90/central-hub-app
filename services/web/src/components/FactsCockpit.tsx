@@ -11,10 +11,12 @@
 // that lights the shortest chain of facts on the graph (FactsKnowledge.tsx, kg.ts).
 // Spec 0050: the graph view is the Living Knowledge Graph (LivingKnowledgeGraph.tsx), the page's default, and its
 // label says so; the table stays one click away.
+// Spec 0052: the graph view draws its own read (up to GRAPH_LIMIT facts with each entity's kind and label), the table and
+// cells keep the bounded answer; the strip is one line that opens, beside the view switch, so the graph starts high.
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Grid3x3, Network, Shapes, Table2 } from 'lucide-react'
-import type { Fact, RunSummary, TrustGrade } from '@/lib/hub'
+import type { EntityMeta, Fact, RunSummary, TrustGrade } from '@/lib/hub'
 import type { WorkEvent, WorkTask } from '@/lib/work-board-catalog'
 import { FACTS_VIEWS, loadPrefs, type FactsView } from '@/lib/profile-prefs'
 import { GRADES, proofTrail, type FactsDisclosure } from '@/lib/facts-graph-layout'
@@ -48,6 +50,19 @@ export function FactsTable({ rows }: { rows: Fact[] }) {
 }
 
 /** Grades, freshness, active against superseded, and the cut: the agent-estate disclosure strip. */
+/** Spec 0052: the strip folded to one line (its grades, how many are shown, how fresh), opening to the whole strip. */
+export function FactsDisclosureLine({ d }: { d: FactsDisclosure }) {
+  return (
+    <details className="fd-line">
+      <summary>
+        <span className="fd-grades">{d.grades.filter((g) => g.count).map((g) => <span key={g.grade}><span className={`dot tg-${g.grade}`} aria-hidden="true" />{g.grade} {g.pct}%</span>)}</span>
+        <span className="muted small">{d.shown} shown{d.truncated ? ` · more match than ${d.limit}` : ''}{d.newestObserved ? ` · newest evidence ${when(d.newestObserved, '').slice(0, 10)}` : ''} · {d.superseded} superseded</span>
+      </summary>
+      <FactsDisclosureStrip d={d} />
+    </details>
+  )
+}
+
 export function FactsDisclosureStrip({ d }: { d: FactsDisclosure }) {
   return (
     <section className="disclosure" aria-label="Coverage and freshness">
@@ -141,8 +156,10 @@ export function keepView(v: FactsView, doc: Pick<Document, 'querySelector' | 'cr
   field.value = v
 }
 
-export function FactsCockpit({ facts, view, explicit, query, disclosure, initialGrade, initialAsOf, ontology = BUNDLED_ONTOLOGY, ontologySource = 'bundled', ontologyNote = null, initialFocus = null, initialPathTo = null, runs = null, tasks = null, events = null }: {
+export function FactsCockpit({ facts, view, explicit, query, disclosure, initialGrade, initialAsOf, ontology = BUNDLED_ONTOLOGY, ontologySource = 'bundled', ontologyNote = null, initialFocus = null, initialPathTo = null, runs = null, tasks = null, events = null, graph = null }: {
   facts: Fact[]; view: FactsView; explicit: boolean; query: Record<string, string>; disclosure: FactsDisclosure
+  /** Spec 0052: the graph view's own read, when the page made one: its facts, each entity's kind and label, and its strip. */
+  graph?: { facts: Fact[]; entities: Readonly<Record<string, EntityMeta>>; disclosure: FactsDisclosure } | null
   /** The graph's first trust-grade filter and as-of instant (an index into the facts' instants), else all and latest. */
   initialGrade?: TrustGrade | null; initialAsOf?: number | null
   /** Spec 0041: the ontology shown and checked against, where it came from, and the graph's first picked entity and path target. */
@@ -152,7 +169,10 @@ export function FactsCockpit({ facts, view, explicit, query, disclosure, initial
 }) {
   const [shown, setShown] = useState<FactsView>(view)
   const [focus, setFocus] = useState<{ id: string | null; n: number }>({ id: initialFocus, n: 0 })
-  const contra = useMemo(() => contradictions(facts, ontology), [facts, ontology])
+  const onGraph = shown === 'graph' && graph !== null
+  const list = onGraph ? graph.facts : facts
+  const strip = onGraph ? graph.disclosure : disclosure
+  const contra = useMemo(() => contradictions(list, ontology), [list, ontology])
   const contraSubjects = useMemo(() => new Set(contra.map((c) => c.subject)), [contra])
   useEffect(() => {
     if (explicit) return setShown(view)
@@ -162,17 +182,20 @@ export function FactsCockpit({ facts, view, explicit, query, disclosure, initial
   const href = (v: FactsView) => `/facts?${new URLSearchParams({ ...query, view: v })}`
   return (
     <>
-      {facts.length > 0 && <FactsDisclosureStrip d={disclosure} />}
       <ContradictionsStrip items={contra} onFocus={(id) => { setFocus((f) => ({ id, n: f.n + 1 })); setShown('graph'); keepView('graph'); window.history.replaceState(null, '', href('graph')) }} />
-      <nav className="view-switch" aria-label="Views">
-        {FACTS_VIEWS.map((v) => {
-          const Icon = VIEW_ICONS[v]
-          return <Link key={v} href={href(v)} aria-current={v === shown ? 'page' : undefined} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); setShown(v); keepView(v); window.history.replaceState(null, '', href(v)) } }}><Icon size={16} aria-hidden="true" />{FACTS_VIEW_LABELS[v]}</Link>
-        })}
-      </nav>
+      <div className="facts-views-row">
+        {/* The graph picked here when the server read for another view loads the page again, so it gets the graph's own read. */}
+        <nav className="view-switch" aria-label="Views">
+          {FACTS_VIEWS.map((v) => {
+            const Icon = VIEW_ICONS[v]
+            return <Link key={v} href={href(v)} aria-current={v === shown ? 'page' : undefined} onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !(v === 'graph' && graph === null && view !== 'graph')) { e.preventDefault(); setShown(v); keepView(v); window.history.replaceState(null, '', href(v)) } }}><Icon size={16} aria-hidden="true" />{FACTS_VIEW_LABELS[v]}</Link>
+          })}
+        </nav>
+        {list.length > 0 && <FactsDisclosureLine d={strip} />}
+      </div>
       {shown === 'ontology' ? <OntologyPanel o={ontology} source={ontologySource} note={ontologyNote} />
-        : !facts.length ? <p>No fact matches these filters.</p>
-        : shown === 'graph' ? <LivingKnowledgeGraph key={focus.n} facts={facts} query={query} initialGrade={initialGrade} initialAsOf={initialAsOf} ontology={ontology} initialSelected={focus.id} initialPathTo={focus.n === 0 ? initialPathTo : null} contra={contraSubjects} runs={runs} tasks={tasks} events={events} />
+        : !list.length ? <p>No fact matches these filters.</p>
+        : shown === 'graph' ? <LivingKnowledgeGraph key={focus.n} facts={list} entityMeta={onGraph ? graph.entities : undefined} query={query} initialGrade={initialGrade} initialAsOf={initialAsOf} ontology={ontology} initialSelected={focus.id} initialPathTo={focus.n === 0 ? initialPathTo : null} contra={contraSubjects} runs={runs} tasks={tasks} events={events} />
         : shown === 'cells' ? <CellsView facts={facts} /> : <FactsTable rows={facts} />}
     </>
   )

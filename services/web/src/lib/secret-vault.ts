@@ -23,6 +23,8 @@ const REFS_MAX = 2000
 const MAX_REQUEST = 64 * 1024
 // Any control character (NUL, a newline, a tab, DEL, C1) or a lone surrogate: a key is one line of text.
 const CONTROL = /[\p{Cc}\p{Cs}]/u
+// What a value is trimmed of at both ends, as in secret_vault.py: ASCII spaces and tabs only.
+const TRIM = /^[ \t]+|[ \t]+$/g
 
 export * from './vault'
 
@@ -36,11 +38,13 @@ export function checkVaultSlug(v: unknown): string {
   if (typeof v !== 'string' || !SLUG.test(v)) bad('slug is 1 to 64 lower-case letters, digits, \'_\' or \'-\', starting with a letter or digit')
   return v as string
 }
-/** A secret's value: 1 to SECRET_MAX_BYTES bytes of UTF-8, not only spaces, with no NUL, newline or other control
- *  character. The sentence never repeats it. */
+/** A secret's value, trimmed of ASCII spaces and tabs at both ends (loop-engine's secret_vault.py TRIM, so the hint
+ *  both sides take is the same): 1 to SECRET_MAX_BYTES bytes of UTF-8 with no NUL, newline or other control character.
+ *  The sentence never repeats it. */
 export function checkSecretValue(v: unknown): string {
-  if (typeof v !== 'string' || v.length === 0 || !v.trim()) bad('value is a non-empty string')
-  const s = v as string
+  if (typeof v !== 'string') bad('value is a non-empty string')
+  const s = (v as string).replace(TRIM, '')
+  if (!s) bad('value is a non-empty string')
   if (Buffer.byteLength(s, 'utf8') > SECRET_MAX_BYTES) bad(`value is at most ${SECRET_MAX_BYTES} bytes`)
   if (CONTROL.test(s)) bad('value is one line with no NUL, newline or other control character')
   return s

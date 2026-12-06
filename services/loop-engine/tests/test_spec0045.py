@@ -60,6 +60,8 @@ def clock():
 
 def test_a_value_is_one_line_of_at_most_8192_bytes_and_a_refusal_never_repeats_it():
     assert check_value("  " + SECRET + " ") == SECRET
+    assert check_value("\t " + SECRET + " \t") == SECRET  # spaces and tabs at the ends, as the web app trims them
+    assert hint_of(check_value("  sk-test-1234567890abcd  ")) == "abcd"
     assert check_value("é" * 4096) == "é" * 4096  # 8,192 bytes of UTF-8
     for bad in ("", "   ", "a" * 8193, "é" * 4097, "ab\ncd", "ab\x00cd", "ab\rcd", "ab\tcd", "ab\x7fcd", 42, None):
         with pytest.raises(VaultError) as caught:
@@ -372,6 +374,23 @@ def test_the_openbao_vault_refuses_a_wrong_role_a_redirect_and_plain_http(mock, 
     assert not any(path == "/" for _, path, _ in state["seen"])
     with pytest.raises(VaultError):
         OpenBaoVault(url.replace("https", "http"), ca_file=ca, role="hub-workbench", jwt_file=sa_token)
+
+
+@pytest.mark.parametrize("field", ["auth_mount", "kv_mount", "prefix"])
+@pytest.mark.parametrize("value", [".", "..", "a/..", "../a", "a/./b", "c1/../../sys", "/a", "a/", "a//b", "", ".hidden",
+                                   "a b", "a" * 64])
+def test_the_openbao_vault_refuses_a_mount_or_prefix_that_is_not_plain_path_segments(sa_token, field, value):
+    with pytest.raises(VaultError) as caught:
+        OpenBaoVault("https://127.0.0.1:1", ca_file=None, role="hub-workbench", jwt_file=sa_token, **{field: value})
+    assert caught.value.code == "vault_unavailable"
+
+
+def test_the_openbao_vault_takes_plain_mounts_and_a_prefix_of_up_to_eight_segments(sa_token):
+    OpenBaoVault("https://127.0.0.1:1", ca_file=None, role="hub-workbench", jwt_file=sa_token, auth_mount="k8s-lab",
+                 kv_mount="kv.v2", prefix="/".join(["a1"] * 8))
+    with pytest.raises(VaultError):
+        OpenBaoVault("https://127.0.0.1:1", ca_file=None, role="hub-workbench", jwt_file=sa_token,
+                     prefix="/".join(["a1"] * 9))
 
 
 def test_resolve_secret_reads_each_backend_end_to_end_for_a_provider_and_a_connector(mock, sa_token, tmp_path):

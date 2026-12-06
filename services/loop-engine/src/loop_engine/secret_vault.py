@@ -74,7 +74,11 @@ K8S_API = "https://kubernetes.default.svc"
 K8S_SECRET = "workbench-secrets"
 DEFAULT_PREFIX = "c1/workbench"
 MOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-PREFIX = re.compile(r"^[A-Za-z0-9_.-]{1,64}(/[A-Za-z0-9_.-]{1,64}){0,7}$")
+# One segment of an OpenBao path (a mount, or a part of the prefix): never `.` or `..`, which the first character rules out.
+SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+PREFIX_SEGMENTS = 8
+# What a value is trimmed of at both ends, here and in the web app's secret-vault.ts: ASCII spaces and tabs.
+TRIM = " \t"
 K8S_NAME = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$")
 
 
@@ -102,11 +106,11 @@ def check_slug(value: Any) -> str:
 
 
 def check_value(value: Any) -> str:
-    """The value to store: a string of 1 to MAX_VALUE_BYTES bytes of UTF-8 once trimmed of spaces, with no control
-    character. The refusal never repeats it."""
+    """The value to store: a string of 1 to MAX_VALUE_BYTES bytes of UTF-8 once trimmed of TRIM (spaces and tabs) at both
+    ends, with no control character. The refusal never repeats it."""
     if not isinstance(value, str):
         raise VaultError("vault_invalid", "value is a string")
-    value = value.strip(" ")
+    value = value.strip(TRIM)
     if not value:
         raise VaultError("vault_invalid", "value is not empty")
     try:
@@ -117,6 +121,15 @@ def check_value(value: Any) -> str:
         raise VaultError("vault_invalid", f"value is at most {MAX_VALUE_BYTES} bytes")
     if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value):
         raise VaultError("vault_invalid", "value is one line with no control character (no NUL, no newline)")
+    return value
+
+
+def check_vault_path(value: Any, segments: int = 1) -> str:
+    """An OpenBao mount (one segment) or prefix (1 to `segments` segments joined by '/'): each segment SEGMENT, so no
+    `.`, `..`, empty segment or leading or trailing '/' can turn the path elsewhere."""
+    parts = value.split("/") if isinstance(value, str) else []
+    if not 1 <= len(parts) <= segments or not all(SEGMENT.match(p) and p not in (".", "..") for p in parts):
+        raise VaultError("vault_unavailable", "the vault's mounts and prefix are path segments")
     return value
 
 
@@ -443,13 +456,12 @@ class OpenBaoVault(Vault):
     def __init__(self, addr: str, *, ca_file: str | None, role: str, jwt_file: str, auth_mount: str = "kubernetes",
                  kv_mount: str = "secret", prefix: str = DEFAULT_PREFIX,
                  clock: Callable[[], float] = time.monotonic) -> None:
-        if not MOUNT.match(auth_mount or "") or not MOUNT.match(kv_mount or "") or not PREFIX.match(prefix or ""):
-            raise VaultError("vault_unavailable", "the vault's mounts and prefix are path segments")
+        check_vault_path(auth_mount), check_vault_path(kv_mount), check_vault_path(prefix, PREFIX_SEGMENTS)
         if not role or not MOUNT.match(role):
             raise VaultError("vault_unavailable", f"the openbao vault needs {ROLE_ENV}")
         self._http = _Https(addr, ca_file)
         self._role, self._jwt_file = role, jwt_file
-        self._auth_mount, self._kv, self._prefix = auth_mount, kv_mount, prefix.strip("/")
+        self._auth_mount, self._kv, self._prefix = auth_mount, kv_mount, prefix
         self._clock = clock
         self._token: str | None = None
         self._until = 0.0

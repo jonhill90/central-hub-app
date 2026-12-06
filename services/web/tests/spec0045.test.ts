@@ -141,6 +141,16 @@ describe('/api/v1/workbench/secrets* (spec 0045)', () => {
     expect(a.text).not.toContain(VALUE)
     expect(seen).toEqual([{ method: 'POST', url: '/workbench/secrets', auth: `Bearer ${TOKEN}`, actor: 'web:person', body: GOOD }])
   })
+  it('trims a pasted key of spaces and tabs at both ends before it is checked, sent and hinted, as loop-engine does', async () => {
+    reply = (s) => (s.url === '/workbench/secrets' ? { status: 201, body: { secret_ref: 'vault:providers/anthropic', stored: true, hint: 'abcd' } } : { status: 200, body: {} })
+    const a = await answer(await store({ ...GOOD, value: '  sk-test-1234567890abcd  ' }))
+    expect(a.status).toBe(201)
+    expect(JSON.parse(a.text)).toEqual({ ok: true, status: 201, result: { secret_ref: 'vault:providers/anthropic', stored: true, hint: 'abcd' } })
+    expect(seen.map((s) => (s.body as { value: string }).value)).toEqual(['sk-test-1234567890abcd'])
+    expect(checkSecretValue('\t ' + VALUE + ' \t')).toBe(VALUE)
+    expect(checkSecretValue(' ' + 'x'.repeat(8192) + ' ')).toHaveLength(8192)
+    expect(detailOf(() => checkSecretValue(' \t '))).toBe('value is a non-empty string')
+  })
   it('never passes on an answer that holds more of the key, another reference, or loop-engine\'s own words', async () => {
     for (const body of [
       { secret_ref: 'vault:providers/anthropic', stored: true, hint: VALUE }, // the whole value

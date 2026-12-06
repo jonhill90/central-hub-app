@@ -31,7 +31,8 @@
       "description": "Does any source contradict another, or is any outdated? Sees the sources, never the other judge's verdict.",
       "runner": {"connection": "omniroute", "model": "judge-contradiction"},
       "criteria": "contradiction_scan",
-      "agent": "reviewer"
+      "agent": "reviewer",
+      "engine": "contradictions"
     },
     {
       "id": "synthesize",

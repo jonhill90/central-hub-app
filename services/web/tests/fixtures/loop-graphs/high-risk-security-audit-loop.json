@@ -33,6 +33,7 @@
    "kind": "judge",
    "description": "Secrets, injection, authentication and network exposure.",
    "criteria": "security",
+   "agent": "reviewer",
    "model": "judge-security"
   },
   {
@@ -40,6 +41,7 @@
    "kind": "judge",
    "description": "Personal data, hostnames, logs and anything a public repository must not hold.",
    "criteria": "privacy",
+   "agent": "reviewer",
    "model": "judge-privacy"
   },
   {
@@ -47,12 +49,14 @@
    "kind": "judge",
    "description": "Every role, token, scope and permission is the smallest the change needs.",
    "criteria": "least_privilege",
+   "agent": "reviewer",
    "model": "judge-least-privilege"
   },
   {
    "id": "remediate",
    "kind": "worker",
    "description": "Fix the scanners' and judges' findings on the task branch; never weaken a check to pass it.",
+   "agent": "builder",
    "model": "builder"
   },
   {

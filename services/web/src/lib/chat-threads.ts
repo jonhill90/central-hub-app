@@ -3,7 +3,7 @@
 // and Assert Fact drawers. Nothing here reads or sends anything; the page does, through workbench-api.ts.
 import { CREDENTIAL_RE, ENTITY_KEY_RE, OBJECT_MAX, type Ontology, evidenceFor } from './ontology'
 import { DESCRIPTION_MAX, TITLE_MAX } from './work-board-catalog'
-import type { ChatMessage } from './workbench-catalog'
+import type { ChatMessage, WbChatContext } from './workbench-catalog'
 
 export interface WbChatThread {
   thread_id: string; agent_id: string; title: string; task_id: string | null; run_id: string | null; archived: boolean
@@ -12,7 +12,9 @@ export interface WbChatThread {
 export interface WbChatThreadMessage {
   message_id: string; thread_id: string; seq: number; role: 'user' | 'assistant' | 'system'; status: 'ok' | 'blocked' | 'error'
   content: string; provider_id: string | null; model_id: string | null; usage_id: string | null; tokens_in: number; tokens_out: number
-  cost_usd: string | null; created_at: string; metadata: Record<string, string | number | boolean>
+  cost_usd: string | null; created_at: string
+  /** Plain values by key; spec 0044's `context` is the one object, and `harness`, `harness_job_id` and `worker_id` name a harness turn. */
+  metadata: { [key: string]: string | number | boolean | WbChatContext | undefined; context?: WbChatContext }
 }
 export interface WbChatThreadList { threads: WbChatThread[]; count: number; total: number; filters: { agent_id: string | null; include_archived: boolean } }
 export interface WbChatThreadDetail { thread: WbChatThread; messages: WbChatThreadMessage[]; messages_total: number; truncated: boolean }

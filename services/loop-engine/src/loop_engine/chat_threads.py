@@ -13,6 +13,9 @@ turn that was refused (`blocked`) or failed (`error`). A reply carries its provi
   agent's), else ChatThreadRefused;
 - `append_turn`: the user's prompt and the reply (or the receipt) appended in one transaction with the thread's counts,
   and, when `usage` is given, the reply's usage ledger row too, so the three are kept or lost together.
+- `append_prompt` and `append_reply` (spec 0044): the same in two halves, for a turn a subscription harness answers
+  later: the prompt when its job is queued, the reply (or receipt) and its usage row when the job ends, in the
+  transaction that ends it.
 
 What is kept is redacted first (`providers.redact`: a key's prefix, a token, a credential in a URL or an assignment), so a
 key pasted into a prompt is not stored; a title is refused when it looks like a key. Every refusal names the field,
@@ -306,6 +309,65 @@ def append_turn(store: WorkbenchStore, *, thread: dict | None, agent: dict, prom
         })
     return {"thread_id": thread_id, "user_message_id": user_id, "assistant_message_id": reply_id,
             "usage_id": None if usage_id is None else str(usage_id), "thread_created": thread is None}
+
+
+def append_prompt(store: WorkbenchStore, *, thread: dict | None, agent: dict, prompt: str) -> dict:
+    """Spec 0044: the user's prompt alone, appended to `thread` or to a new thread of `agent` titled from it, in one
+    transaction with the thread's counts. Answers {"thread_id", "user_message_id", "thread_created"}."""
+    now = store._now()
+    thread_id = thread["thread_id"] if thread is not None else _new_id("ct")
+    user_id = _new_id("cm")
+    with store._tx():
+        if thread is None:
+            store._insert("chat_threads", {
+                "thread_id": thread_id, "agent_id": agent["agent_id"], "title": auto_title(prompt, agent["display_name"]),
+                "task_id": None, "run_id": None, "archived": False, "message_count": 0, "last_message_at": None,
+                "created_at": now, "updated_at": now,
+            })
+        seq = _next_seq(store, thread_id, 1, now)
+        store._insert("chat_messages", {
+            "thread_id": thread_id, "provider_id": None, "model_id": None, "usage_id": None, "tokens_in": 0,
+            "tokens_out": 0, "cost_usd": None, "created_at": now, "message_id": user_id, "seq": seq, "role": "user",
+            "content": kept_text(prompt), "status": "ok",
+            "metadata_json": canonical_json({"redacted": kept_text(prompt) != prompt[:CONTENT_MAX]}),
+        })
+    return {"thread_id": thread_id, "user_message_id": user_id, "thread_created": thread is None}
+
+
+def append_reply(store: WorkbenchStore, *, thread_id: str, reply: dict, usage: tuple | None = None) -> dict:
+    """Spec 0044: a reply (or receipt) alone, appended to an existing thread with its usage ledger row when `usage` is
+    given, inside the caller's transaction when there is one (the harness job's completion). Answers
+    {"assistant_message_id", "usage_id"}."""
+    if reply["role"] not in ROLES[1:] or reply["status"] not in STATUSES:
+        raise ValueError("a reply is an assistant's or a system receipt, ok, blocked or error")
+    now = store._now()
+    reply_id, usage_id = _new_id("cm"), None
+    with store._tx():
+        if usage is not None:
+            cost, at = check_usage(*usage[:5], None, usage[5])
+            usage_id = store._append_usage(usage[0], usage[1], usage[2], usage[3], cost, at)
+        seq = _next_seq(store, thread_id, 1, now)
+        content = reply["content"]
+        meta = {**reply.get("metadata", {}), "redacted": kept_text(content) != content[:CONTENT_MAX]}
+        store._insert("chat_messages", {
+            "thread_id": thread_id, "created_at": now, "message_id": reply_id, "seq": seq, "role": reply["role"],
+            "content": kept_text(content), "status": reply["status"], "provider_id": reply.get("provider_id"),
+            "model_id": reply.get("model_id"), "usage_id": None if usage_id is None else str(usage_id),
+            "tokens_in": reply.get("tokens_in") or 0, "tokens_out": reply.get("tokens_out") or 0,
+            "cost_usd": None if reply.get("cost_usd") is None else Decimal(str(reply["cost_usd"])),
+            "metadata_json": canonical_json(meta),
+        })
+    return {"assistant_message_id": reply_id, "usage_id": None if usage_id is None else str(usage_id)}
+
+
+def _next_seq(store: WorkbenchStore, thread_id: str, count: int, now: Any) -> int:
+    """The thread's counts moved on by `count` and the first seq they take. The UPDATE first, as append_turn does, so
+    two writers on one thread take turns on PostgreSQL."""
+    if store._write("UPDATE chat_threads SET message_count = message_count + ?, last_message_at = ?, updated_at = ?"
+                    " WHERE thread_id = ?", (count, store._param(now), store._param(now), thread_id)) != 1:
+        raise WorkbenchError("the thread is gone")
+    return int(store._rows("SELECT COALESCE(MAX(seq), 0) AS n FROM chat_messages WHERE thread_id = ?",
+                           (thread_id,))[0]["n"]) + 1
 
 
 def thread_filters(query: dict) -> dict:

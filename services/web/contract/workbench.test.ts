@@ -22,6 +22,8 @@ const OPS: [string, string][] = [
   // Spec 0043.
   ['GET', '/api/v1/workbench/chat/threads'], ['POST', '/api/v1/workbench/chat/threads'],
   ['GET', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['PATCH', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'],
+  // Spec 0044.
+  ['GET', '/api/v1/workbench/harness/workers'], ['GET', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'],
 ]
 const RAW_KEY = 'sk-ant-api03-' + 'Zq9'.repeat(20)
 
@@ -44,7 +46,7 @@ describe('/api/v1/workbench/* (spec 0035)', () => {
     }
   })
   it('a method a path does not take is 405, and a path it does not have is 404', async () => {
-    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/connectors/proxmox'], ['GET', '/api/v1/workbench/connectors/proxmox/test'], ['POST', '/api/v1/workbench/marketplace'], ['POST', '/api/v1/workbench/agents/builder/box-spec'], ['GET', '/api/v1/workbench/plugins/skill%3Atdd'], ['PUT', '/api/v1/workbench/chat/threads'], ['DELETE', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/chat/threads/ct-0123456789abcdef']]) {
+    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/connectors/proxmox'], ['GET', '/api/v1/workbench/connectors/proxmox/test'], ['POST', '/api/v1/workbench/marketplace'], ['POST', '/api/v1/workbench/agents/builder/box-spec'], ['GET', '/api/v1/workbench/plugins/skill%3Atdd'], ['PUT', '/api/v1/workbench/chat/threads'], ['DELETE', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/harness/workers'], ['DELETE', '/api/v1/workbench/harness/workers'], ['POST', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'], ['PATCH', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef']]) {
       expect((await fetch(BASE + path, { method })).status, `${method} ${path}`).toBe(405)
     }
     expect((await fetch(BASE + '/api/v1/workbench/secrets/x/y')).status).toBe(404)
@@ -185,5 +187,60 @@ describe('/api/v1/workbench/chat/threads (spec 0043)', () => {
     const err = validator('WorkbenchChatError')
     expect(err({ error: 'the id is taken, the row changed since it was read, or another agent holds the task', reason: 'conflict', status: 409, code: 'thread_archived', detail: 'the thread is archived; restore it or start a new one' }).errors).toEqual([])
     expect(err({ error: 'the policy gate refused the call', reason: 'policy_denied', status: 403, code: 'rpm_denied', thread_id: thread.thread_id, user_message_id: 'cm-0123456789abcdef', assistant_message_id: 'cm-fedcba9876543210', thread_created: false, history_recorded: true }).errors).toEqual([])
+  })
+})
+
+describe('the acpx subscription harnesses (spec 0044)', () => {
+  const at = '2026-12-06T12:00:00.000000+00:00'
+  const context = { skills_injected: 3, facts_injected: 4, ontology_version: '2.0', skills: ['tdd', 'code-review', 'release-notes'] }
+  const worker = { worker_id: 'agent-box-1', display_name: 'Agent box 1', host_label: 'agent-box', harnesses: ['claude-acpx', 'codex-acpx'], status: 'online', state: 'online', active_job_id: null, last_heartbeat_at: at, heartbeat_age_seconds: 12, created_at: at, updated_at: at }
+  const job = {
+    job_id: 'hj-0123456789abcdef', job_kind: 'chat', harness: 'claude-acpx', agent_id: 'builder-core', thread_id: 'ct-0123456789abcdef', run_id: null, step_id: null,
+    status: 'running', prompt_chars: 1200, context: { ...context, model_hint: 'claude-max-acpx/default' }, result_text: null, error_text: null, tokens_in: 0, tokens_out: 0,
+    duration_ms: 0, claimed_by: 'agent-box-1', progress_note: null, lease_expires_at: at, heartbeat_at: at, created_at: at, updated_at: at, completed_at: null,
+  }
+  it('the workers and the queue are valid; a worker names a generic host label and only known harnesses', () => {
+    const workers = validator('HarnessWorkersResult')
+    const ok = { ok: true, status: 200, result: { workers: [worker], count: 1, online: 1, stale_after_seconds: 90, queue: { queued: 1, claimed: 0, running: 1, by_harness: { 'claude-acpx': 2 } } } }
+    expect(workers(ok).errors).toEqual([])
+    expect(workers({ ...ok, result: { ...ok.result, workers: [], count: 0, online: 0 } }).errors).toEqual([])
+    for (const bad of [{ ...worker, host_label: 'Box One' }, { ...worker, harnesses: ['other-acpx'] }, { ...worker, state: 'asleep' }, { ...worker, worker_id: 'Agent Box' }, { ...worker, token: RAW_KEY }]) {
+      expect(workers({ ...ok, result: { ...ok.result, workers: [bad] } }).ok, JSON.stringify(bad).slice(0, 60)).toBe(false)
+    }
+    expect(workers({ ...ok, result: { ...ok.result, queue: { ...ok.result.queue, by_harness: { 'other-acpx': 1 } } } }).ok).toBe(false)
+  })
+  it('a job is valid without its prompt; a prompt or an unknown status is not', () => {
+    const one = validator('HarnessJobResult')
+    expect(one({ ok: true, status: 200, result: { job } }).errors).toEqual([])
+    expect(one({ ok: true, status: 200, result: { job: { ...job, status: 'completed', result_text: 'done', completed_at: at } } }).errors).toEqual([])
+    for (const bad of [{ ...job, prompt: 'the whole prompt' }, { ...job, status: 'lost' }, { ...job, job_id: 'job-1' }, { ...job, context }]) expect(one({ ok: true, status: 200, result: { job: bad } }).ok).toBe(false)
+  })
+  it('a harness turn\'s reply names its job and worker, a running one is a 202, and its refusals are codes the contract names', () => {
+    const turn = { agent_id: 'builder-core', agent_name: 'Builder Core', provider_id: 'claude-max-acpx', provider_name: 'Claude Max (acpx)', provider_kind: 'acpx_harness', model_id: 'claude-max-acpx/default', reply: 'hello', reply_truncated: false, finish_reason: 'stop', tokens_in: 10, tokens_out: 2, cost_usd: '0.000000', latency_ms: 9000, usage_recorded: true, truncated: false }
+    expect(validator('WorkbenchChatResult')({ ok: true, status: 200, result: { ...turn, context, status: 'completed', harness: 'claude-acpx', harness_job_id: job.job_id, worker_id: 'agent-box-1' } }).errors).toEqual([])
+    expect(validator('WorkbenchChatResult')({ ok: true, status: 200, result: { ...turn, provider_kind: 'openai', context } }).errors).toEqual([])
+    const queued = validator('WorkbenchChatQueuedResult')
+    const q = { status: 'running', job_id: job.job_id, harness: 'claude-acpx', agent_id: 'builder-core', agent_name: 'Builder Core', model_id: 'claude-max-acpx/default', provider_id: 'claude-max-acpx', provider_name: 'Claude Max (acpx)', provider_kind: 'acpx_harness', thread_id: 'ct-0123456789abcdef', user_message_id: 'cm-0123456789abcdef', thread_created: false, history_recorded: true, context }
+    expect(queued({ ok: true, status: 202, result: q }).errors).toEqual([])
+    expect(queued({ ok: true, status: 202, result: { ...q, status: 'completed' } }).ok).toBe(false)
+    expect(queued({ ok: true, status: 202, result: { ...q, reply: 'early' } }).ok).toBe(false)
+    const err = validator('WorkbenchChatError')
+    expect(err({ error: 'the model provider did not answer as it should', reason: 'provider_error', status: 502, code: 'harness_failed' }).errors).toEqual([])
+    expect(err({ error: 'the model or its provider is not available', reason: 'model_not_available', status: 503, code: 'harness_unavailable' }).errors).toEqual([])
+  })
+  it('an acpx_harness provider is acpx://<harness> with no key; its probe counts the workers online', () => {
+    const input = validator('WorkbenchProviderInput')
+    expect(input({ provider_id: 'claude-max-acpx', display_name: 'Claude Max (acpx)', kind: 'acpx_harness', base_url: 'acpx://claude-acpx', secret_ref: null, key_hint: null }).errors).toEqual([])
+    for (const base_url of ['acpx://other-acpx', 'acpx://claude-acpx/x', 'acpx://']) expect(input({ provider_id: 'p', display_name: 'P', kind: 'acpx_harness', base_url }).ok, base_url).toBe(false)
+    const provider = { provider_id: 'claude-max-acpx', display_name: 'Claude Max (acpx)', kind: 'acpx_harness', base_url: 'acpx://claude-acpx', secret_ref: null, key_hint: null, enabled: true, status: 'connected', latency_ms: null, last_checked_at: at, has_secret_ref: false, created_at: at, updated_at: at, secret_status: 'subscription_harness', harness: 'claude-acpx' }
+    expect(validator('WorkbenchProvidersResult')({ ok: true, status: 200, result: { providers: [provider], count: 1 } }).errors).toEqual([])
+    expect(validator('WorkbenchProbeResult')({ ok: true, status: 200, result: { provider_id: 'claude-max-acpx', status: 'not_connected', latency_ms: null, http_status: null, reason: 'worker_offline', checked_at: at, harness: 'claude-acpx', workers_online: 0 } }).errors).toEqual([])
+  })
+  it('a kept reply\'s metadata may name its context, harness, job and worker, and nothing else new', () => {
+    const thread = { thread_id: 'ct-0123456789abcdef', agent_id: 'builder-core', title: 'Plan', task_id: null, run_id: null, archived: false, message_count: 1, last_message_at: at, created_at: at, updated_at: at }
+    const reply = { message_id: 'cm-0123456789abcdef', thread_id: thread.thread_id, seq: 1, role: 'assistant', status: 'ok', content: 'done', provider_id: 'claude-max-acpx', model_id: 'claude-max-acpx/default', usage_id: '9', tokens_in: 10, tokens_out: 2, cost_usd: '0.000000', created_at: at, metadata: { context, harness: 'claude-acpx', harness_job_id: job.job_id, worker_id: 'agent-box-1' } }
+    const detail = validator('ChatThreadDetailResult')
+    expect(detail({ ok: true, status: 200, result: { thread, messages: [reply], messages_total: 1, truncated: false } }).errors).toEqual([])
+    expect(detail({ ok: true, status: 200, result: { thread, messages: [{ ...reply, metadata: { ...reply.metadata, prompt: 'x' } }], messages_total: 1, truncated: false } }).ok).toBe(false)
   })
 })

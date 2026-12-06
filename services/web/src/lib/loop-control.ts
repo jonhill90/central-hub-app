@@ -491,6 +491,8 @@ export interface TopologyNode {
   deadline_days?: number; action?: string; reason?: string; condition?: { any?: string[]; all?: string[] }; model?: string
   /** Spec 0040: the workbench agent a live run's worker or judge runs as. */
   agent?: string
+  /** Spec 0044: a judge decided by a deterministic engine rather than a model. */
+  engine?: 'blast_radius' | 'contradictions'
 }
 export interface TopologyPanel { id: string; judges: string[]; join: 'all' | 'quorum'; description?: string; quorum?: number }
 export interface TopologyEdge { from: string; to: string; on: EdgeOn | null; max_rounds?: number; on_exhausted?: string }
@@ -522,6 +524,7 @@ function topologyNode(n: unknown): TopologyNode | null {
   if (small(n.deadline_days, 365)) out.deadline_days = n.deadline_days
   if (typeof n.model === 'string' && MODEL.test(n.model)) out.model = n.model
   if (typeof n.agent === 'string' && AGENT_SLUG.test(n.agent)) out.agent = n.agent
+  if (n.engine === 'blast_radius' || n.engine === 'contradictions') out.engine = n.engine
   if (isObj(n.condition)) {
     const c: { any?: string[]; all?: string[] } = {}
     for (const k of ['any', 'all'] as const) {

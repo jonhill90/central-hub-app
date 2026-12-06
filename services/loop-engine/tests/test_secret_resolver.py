@@ -222,5 +222,6 @@ def test_the_status_is_only_ever_one_of_five_words(secrets):
         describe_provider_secret_status(*PUBLIC, "env:PGPASSWORD", environ={"PGPASSWORD": KEY}),
         describe_provider_secret_status(*PUBLIC, "openbao:x", secrets_dir=str(secrets)),
     }
-    assert seen == set(SECRET_STATUSES)
+    # Spec 0044's sixth, subscription_harness, is an acpx_harness provider's only (test_spec0044.py).
+    assert seen == set(SECRET_STATUSES) - {"subscription_harness"}
     assert KEY not in seen

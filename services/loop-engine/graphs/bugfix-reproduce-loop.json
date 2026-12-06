@@ -20,7 +20,8 @@
       "id": "fix",
       "kind": "worker",
       "description": "Fix the bug and add a test that fails before the fix and passes after it.",
-      "runner": {"connection": "omniroute", "model": "builder"}
+      "runner": {"connection": "omniroute", "model": "builder"},
+      "agent": "builder"
     },
     {
       "id": "tests",
@@ -33,14 +34,16 @@
       "kind": "judge",
       "description": "Is the reported bug gone, and does the new test prove it?",
       "runner": {"connection": "omniroute", "model": "judge-acceptance"},
-      "criteria": "acceptance"
+      "criteria": "acceptance",
+      "agent": "reviewer"
     },
     {
       "id": "code_review",
       "kind": "judge",
       "description": "Correctness and clarity, on a model family other than the builder's.",
       "runner": {"connection": "omniroute", "model": "judge-code-review"},
-      "criteria": "code_review"
+      "criteria": "code_review",
+      "agent": "reviewer"
     },
     {
       "id": "escalate",

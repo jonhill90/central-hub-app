@@ -35,7 +35,8 @@
       "description": "What does the rehearsal show the change would touch, and is that only what the plan names?",
       "runner": {"connection": "omniroute", "model": "judge-blast-radius"},
       "criteria": "blast_radius",
-      "agent": "reviewer"
+      "agent": "reviewer",
+      "engine": "blast_radius"
     },
     {
       "id": "rollback_check",

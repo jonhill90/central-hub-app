@@ -10,14 +10,18 @@ import catalogData from './skills-catalog.json'
 export const AGENT_STATUS_CHOICES = ['idle', 'running', 'paused', 'draft'] as const
 export const BOX_RUNTIME_CHOICES = ['k8s-job', 'container', 'none'] as const
 export const BOX_TARGET_CHOICES = ['c1', 'talos', 'azure'] as const
-export const PROVIDER_KIND_CHOICES = ['anthropic', 'openai', 'openai_compatible', 'ollama'] as const
+export const PROVIDER_KIND_CHOICES = ['anthropic', 'openai', 'openai_compatible', 'ollama', 'acpx_harness'] as const
+/** Spec 0044: the harnesses an acpx worker may run; an acpx_harness provider's base_url is acpx://<harness>. */
+export const ACPX_HARNESS_CHOICES = ['claude-acpx', 'codex-acpx', 'gemini-acpx'] as const
+export type AcpxHarness = (typeof ACPX_HARNESS_CHOICES)[number]
 export type AgentStatus = (typeof AGENT_STATUS_CHOICES)[number]
 export type BoxRuntime = (typeof BOX_RUNTIME_CHOICES)[number]
 export type BoxTarget = (typeof BOX_TARGET_CHOICES)[number]
 export type ProviderKind = (typeof PROVIDER_KIND_CHOICES)[number]
 export type ProviderStatus = 'connected' | 'auth_required' | 'not_connected' | 'degraded' | 'unknown'
-/** Whether a provider's key can be found now (spec 0038): ready, no key needed, or why not. Never the key. */
-export type SecretStatus = 'ready' | 'not_required' | 'not_mounted' | 'missing_ref' | 'disallowed'
+/** Whether a provider's key can be found now (spec 0038): ready, no key needed, or why not. Never the key. Spec 0044:
+ *  `subscription_harness` is an acpx_harness provider's, which has none. */
+export type SecretStatus = 'ready' | 'not_required' | 'not_mounted' | 'missing_ref' | 'disallowed' | 'subscription_harness'
 
 /** loop-engine's id and handle rules, restated for the forms (the server checks them again). */
 export const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -41,6 +45,8 @@ export interface WbProvider {
   created_at: string; updated_at: string
   /** Spec 0038; absent from a loop-engine before it. */
   secret_status?: SecretStatus
+  /** Spec 0044: an acpx_harness provider's harness, else null; absent from a loop-engine before it. */
+  harness?: AcpxHarness | null
 }
 export interface WbModel {
   model_id: string; provider_id: string; display_name: string; context_window: number | null; capabilities: string[]; enabled: boolean; updated_at: string
@@ -280,7 +286,9 @@ export const PROVIDER_SLOTS: ProviderSlot[] = [
 ]
 export const unsavedSlots = (saved: readonly { provider_id: string }[]) => PROVIDER_SLOTS.filter((s) => !saved.some((p) => p.provider_id === s.provider_id))
 
-export const KIND_LABELS: Record<ProviderKind, string> = { anthropic: 'Anthropic API', openai: 'OpenAI API', openai_compatible: 'OpenAI-compatible', ollama: 'Ollama' }
+export const KIND_LABELS: Record<ProviderKind, string> = { anthropic: 'Anthropic API', openai: 'OpenAI API', openai_compatible: 'OpenAI-compatible', ollama: 'Ollama', acpx_harness: 'Subscription harness (acpx)' }
+/** Whether a kind is a subscription harness (spec 0044): no key, and a base_url that is acpx://<harness>. */
+export const isHarnessKind = (k: string) => k === 'acpx_harness'
 export const STATUS_LABELS: Record<ProviderStatus, string> = { connected: 'connected', auth_required: 'auth required', not_connected: 'not connected', degraded: 'degraded', unknown: 'unknown' }
 
 // --- connectors, plugins and the agent box (spec 0042) ----------------------------------------------------------------------
@@ -398,6 +406,7 @@ export function looksLikeKey(s: string): boolean {
 /** A provider's key status as a short label for /connect and /chat (spec 0038). */
 export const SECRET_STATUS_LABELS: Record<SecretStatus, string> = {
   ready: 'Key mounted', not_required: 'No key needed', not_mounted: 'Key not mounted', missing_ref: 'No secret_ref', disallowed: 'secret_ref not allowed',
+  subscription_harness: 'Subscription · no key',
 }
 
 /** A model's price as "$2.50 / $10.00 per Mtok", or "Unpriced" unless both are set. */
@@ -418,6 +427,16 @@ export interface WbChatResult {
   /** Spec 0043: the thread the turn was kept in and its two messages (null when it was not kept). */
   thread_id?: string | null; user_message_id?: string | null; assistant_message_id?: string | null; thread_created?: boolean
   history_recorded?: boolean; usage_id?: string | null
+  /** Spec 0044: what loop-engine put in the prompt, and for a harness turn the job and the worker that ran it. */
+  context?: WbChatContext; status?: 'completed'; harness?: AcpxHarness; harness_job_id?: string; worker_id?: string
+}
+/** Spec 0044: the skills and facts loop-engine injected into a turn's prompt, by the ontology's version. */
+export interface WbChatContext { skills_injected: number; facts_injected: number; ontology_version: string; skills: string[] }
+/** Spec 0044: a harness turn still running when loop-engine's wait ended (202): its reply is kept in the thread later. */
+export interface WbChatQueued {
+  status: 'queued' | 'claimed' | 'running'; job_id: string; harness: AcpxHarness; agent_id: string; agent_name: string; model_id: string
+  provider_id: string; provider_name: string; provider_kind: 'acpx_harness'; thread_id: string | null; user_message_id: string | null
+  thread_created: boolean; history_recorded: boolean; context?: WbChatContext
 }
 /** A refused turn: the app's sentence and reason, and loop-engine's code, detail and what to fix, when it said. */
 export interface WbChatError {
@@ -457,6 +476,7 @@ export function readiness(a: WbAgent, models: readonly WbModel[] | null, provide
   if (!provider) return none(`${model.provider_id} is not a saved provider`, model)
   if (!provider.enabled) return none(`${provider.display_name} is switched off on /connect`, model, provider)
   const s = provider.secret_status
+  if (s === 'subscription_harness') return { state: 'ready', label: 'Ready', detail: `${provider.display_name}: a subscription harness run by an acpx worker, no key`, model, provider }
   if (s === 'ready' || s === 'not_required') return { state: 'ready', label: 'Ready', detail: `${provider.display_name}: ${SECRET_STATUS_LABELS[s].toLowerCase()}`, model, provider }
   if (s === undefined) return { state: 'unknown', label: 'Unknown', detail: 'loop-engine does not say whether the key is mounted', model, provider }
   return { state: 'key_needed', label: 'Key needed', detail: `${provider.display_name}: ${SECRET_STATUS_LABELS[s].toLowerCase()}`, model, provider }

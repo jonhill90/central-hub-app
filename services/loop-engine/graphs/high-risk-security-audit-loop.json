@@ -27,27 +27,31 @@
       "kind": "judge",
       "description": "Secrets, injection, authentication and network exposure.",
       "runner": {"connection": "omniroute", "model": "judge-security"},
-      "criteria": "security"
+      "criteria": "security",
+      "agent": "reviewer"
     },
     {
       "id": "privacy",
       "kind": "judge",
       "description": "Personal data, hostnames, logs and anything a public repository must not hold.",
       "runner": {"connection": "omniroute", "model": "judge-privacy"},
-      "criteria": "privacy"
+      "criteria": "privacy",
+      "agent": "reviewer"
     },
     {
       "id": "least_privilege",
       "kind": "judge",
       "description": "Every role, token, scope and permission is the smallest the change needs.",
       "runner": {"connection": "omniroute", "model": "judge-least-privilege"},
-      "criteria": "least_privilege"
+      "criteria": "least_privilege",
+      "agent": "reviewer"
     },
     {
       "id": "remediate",
       "kind": "worker",
       "description": "Fix the scanners' and judges' findings on the task branch; never weaken a check to pass it.",
-      "runner": {"connection": "omniroute", "model": "builder"}
+      "runner": {"connection": "omniroute", "model": "builder"},
+      "agent": "builder"
     },
     {
       "id": "signoff",

@@ -12,6 +12,7 @@
    "id": "build",
    "kind": "worker",
    "description": "Make the change the brief asks for and commit it on the task branch.",
+   "agent": "builder",
    "model": "builder"
   },
   {
@@ -38,6 +39,7 @@
    "kind": "judge",
    "description": "Does the change meet the brief's acceptance criteria?",
    "criteria": "acceptance",
+   "agent": "reviewer",
    "model": "judge-acceptance"
   },
   {
@@ -45,6 +47,7 @@
    "kind": "judge",
    "description": "Correctness and clarity, on a model family other than the builder's.",
    "criteria": "code_review",
+   "agent": "reviewer",
    "model": "judge-code-review"
   },
   {
@@ -52,6 +55,7 @@
    "kind": "judge",
    "description": "Secrets, privilege and network policy; only for risky diffs.",
    "criteria": "security",
+   "agent": "reviewer",
    "model": "judge-security"
   },
   {

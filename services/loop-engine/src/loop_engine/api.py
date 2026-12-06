@@ -14,6 +14,9 @@
                                   checked in dispatch.py, as are the collision check and pressure gate (spec 0028)
     POST /runs/<run id>/resume    {} or {"dry_run": ...}: run an answered PAUSED_ASK or a FAILED run again (spec 0023)
     POST /runs/<run id>/reclaim   {} or {"evidence": {...}}: free an UNKNOWN run's slot on evidence (spec 0031)
+    POST /runs/<run id>/heartbeat {"lease_owner", "ttl_seconds"?}: take or renew the run's lease for its controller
+                                  (spec 0044): 200 with the lease, 409 lease_held while another owner's has not run
+                                  out, 409 run_not_open for a DELIVERED, ABORTED or FAILED run
     GET  /pressure                the pressure gate's verdict now, or enabled false and ok null when it is off
 
 The workbench (spec 0035), on the store's own database (`workbench.py`), each answer the row as stored:
@@ -38,6 +41,23 @@ Spec 0043, on the same store: /chat's threads (chat_threads.py), each an agent's
     POST   /workbench/chat/threads           {"agent_id", "title"?, "task_id"?, "run_id"?}: a new, empty thread (201)
     GET    /workbench/chat/threads/<id>      {"thread", "messages", "messages_total", "truncated"}, messages in order
     PATCH  /workbench/chat/threads/<id>      {"title"?, "archived"?, "task_id"?, "run_id"?}: rename, archive or link
+
+Spec 0044, on the same store: the subscription meta-harness's pull queue (harness_dispatch.py). An off-cluster worker
+(harness_worker.py) runs acpx_harness turns and steps:
+
+    POST   /workbench/harness/workers/register  {"worker_id", "harnesses", "display_name"?, "host_label"?, "status"?}
+    GET    /workbench/harness/workers         {"workers", "count", "online", "stale_after_seconds", "queue"}
+    POST   /workbench/harness/poll            {"worker_id", "harnesses"?}: 200 {"job"} (claimed, with its prompt) or 204
+    POST   /workbench/harness/jobs/<id>/heartbeat  {"worker_id", "status"?, "note"?}: the lease renewed
+    POST   /workbench/harness/jobs/<id>/complete   {"worker_id", "status", "result_text"?, "error_text"?, "tokens_in"?,
+                                                  "tokens_out"?, "duration_ms"?}
+    GET    /workbench/harness/jobs/<id>       {"job"}: its status and result, never its prompt
+
+With `worker_token` (serve's --worker-token-env), that second bearer token reaches the four worker routes only (register,
+poll, heartbeat, complete) and every other path answers it 403, so the worker's box never holds the admin token. A
+refused heartbeat or completion is 409 with `reason` lease_lost or job_ended. POST /workbench/chat answers 202 for a
+harness turn still running (workbench_chat.py), and POST /workbench/providers/<id>/test of an acpx_harness provider asks
+the queue whether a worker that runs it is online.
 
 Spec 0042, on the same store: the systems agents may reach, the skills and plugins installed for them, and an agent's box:
 
@@ -116,14 +136,20 @@ from typing import Any, Callable
 
 from .checkpoint import (
     FINAL_STATUSES,
+    LEASE_OWNER,
+    LEASE_TTL_MAX,
+    LEASE_TTL_MIN,
     LIST_MAX,
     MAX_STEER,
     RUN_ID,
     RUN_STATUSES,
     CheckpointError,
     CheckpointStore,
+    LeaseHeld,
     RunLockedError,
+    RunNotOpen,
 )
+from .dispatch import LEASE_TTL
 from .dispatch import PRESSURE_OFF, Dispatcher, DispatchRefused
 from .fault_localization import diagnose
 from .graph_analyze import MAX_DEPTH, MAX_HOPS, blast_radius, contradictions, neighbors, shortest_path
@@ -154,6 +180,17 @@ from .workbench import (
 from .box_runner import box_spec
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import marketplace
+from .harness_dispatch import (
+    HarnessRefused,
+    check_job_id,
+    complete_job,
+    get_job,
+    heartbeat_job,
+    list_workers,
+    poll as poll_job,
+    probe_harness_provider,
+    register_worker,
+)
 from .work_store import LIST_DEFAULT as TASKS_DEFAULT
 from .work_store import LIST_MAX as TASKS_MAX
 from .work_store import WorkStore, check_task_id
@@ -269,8 +306,13 @@ def run_detail(store: CheckpointStore, run_id: str, graph: dict | None = None) -
     steps = store.steps(run_id)
     events = store.events(run_id)
     ask = store.pending_ask(run_id)
+    try:
+        lease = store.lease_of(run_id)
+    except CheckpointError:
+        lease = None
     return {
-        "run": {**summary, "graph_sha256": run.graph_sha256, "dry_run": run.dry_run},  # type: ignore[union-attr]
+        "run": {**summary, "graph_sha256": run.graph_sha256, "dry_run": run.dry_run,  # type: ignore[union-attr]
+                "lease": lease or {"owner": None, "expires_at": None, "heartbeat_at": None, "state": "none"}},
         "frontier": {
             "settled_steps": len(frontier.completed),
             "next_step_index": frontier.next_step_index,
@@ -295,6 +337,9 @@ def run_detail(store: CheckpointStore, run_id: str, graph: dict | None = None) -
                 "tokens_out": s.tokens_out,
                 "cost_usd": s.cost_usd,
                 "next_node": s.next_node,
+                # Spec 0044: a judge the engine decided (graph_analyze), or a step a subscription harness ran.
+                "engine": _named(s.output, "engine", ("blast_radius", "contradictions")),
+                "harness": _named(s.output, "harness", ("claude-acpx", "codex-acpx", "gemini-acpx")),
             }
             for s in steps[-DETAIL_MAX:]
         ],
@@ -303,6 +348,11 @@ def run_detail(store: CheckpointStore, run_id: str, graph: dict | None = None) -
         "receipt": run.receipt,  # type: ignore[union-attr]
         "diagnostics": diagnose(summary["status"], steps, events, frontier.next_node, graph),
     }
+
+
+def _named(output: Any, key: str, allowed: tuple[str, ...]) -> str | None:
+    value = output.get(key) if isinstance(output, dict) else None
+    return value if value in allowed else None
 
 
 def make_handler(
@@ -317,8 +367,10 @@ def make_handler(
     facts_factory: Callable[[], RuntimeFactsStore] | None = None,
     rag_factory: Callable[[], RagStore] | None = None,
     connector_probe: Probe = default_probe,
+    worker_token: str | None = None,
 ) -> type:
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
+    worker_expected = None if worker_token is None else f"Bearer {worker_token}".encode("utf-8")
     live_enabled = dispatcher is not None and dispatcher.live_enabled
     if chat is not None:
         secret_status = chat.secret_status
@@ -366,9 +418,13 @@ def make_handler(
             self._send(code, {"error": HTTPStatus(code).phrase.lower() if code in _PHRASES else INTERNAL})
 
         def _authorized(self) -> bool:
+            self._worker_only = False
+            given = self.headers.get("Authorization", "").encode("utf-8", errors="replace")
+            if worker_expected is not None and hmac.compare_digest(given, worker_expected):
+                self._worker_only = True  # spec 0044: the worker routes only
+                return True
             if expected is None:
                 return True
-            given = self.headers.get("Authorization", "").encode("utf-8", errors="replace")
             return hmac.compare_digest(given, expected)
 
         def _body(self, limit: int = MAX_BODY) -> dict:
@@ -397,6 +453,11 @@ def make_handler(
                 # Any body stays unread, so the connection closes after the answer.
                 self.close_connection = True
                 return self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": 'Bearer realm="loop-engine"'})
+            if parts[:2] == ["workbench", "harness"]:
+                return self._harness(method, parts[2:], url.query)
+            if self._worker_only:
+                self.close_connection = True
+                return self._send(403, {"error": "the worker token reaches the harness worker routes only"})
             if url.path == "/graphs":
                 if method != "GET":
                     raise _Refused(405, "method not allowed")
@@ -440,13 +501,15 @@ def make_handler(
                 return self._resume(run_id, self._body())  # type: ignore[arg-type]
             if method == "POST" and action == "reclaim":
                 return self._reclaim(run_id, self._body())  # type: ignore[arg-type]
+            if method == "POST" and action == "heartbeat":
+                return self._heartbeat(run_id, self._body())  # type: ignore[arg-type]
             if method == "GET" and action is None:
                 return self._detail(run_id)  # type: ignore[arg-type]
             if method == "POST" and action == "steer":
                 return self._steer(run_id, self._body())  # type: ignore[arg-type]
             if method == "POST" and action == "answer":
                 return self._answer(run_id, self._body())  # type: ignore[arg-type]
-            if action not in (None, "steer", "answer", "resume", "reclaim"):
+            if action not in (None, "steer", "answer", "resume", "reclaim", "heartbeat"):
                 raise _Refused(404, "not found")
             raise _Refused(405, "method not allowed")
 
@@ -458,6 +521,8 @@ def make_handler(
             except DispatchRefused as exc:
                 self._send(exc.status, {**exc.extra, "error": exc.message})
             except ChatRefused as exc:
+                self._send(exc.status, exc.body())
+            except HarnessRefused as exc:
                 self._send(exc.status, exc.body())
             except FactInvalid as exc:
                 self._send(400, {"error": str(exc), "errors": exc.errors})  # names fields, never their values
@@ -573,6 +638,23 @@ def make_handler(
                 raise _Refused(403, DISPATCH_OFF)
             self._send(200, dispatcher.reclaim(run_id, body))
 
+        def _heartbeat(self, run_id: str, body: dict) -> None:
+            owner, ttl = body.get("lease_owner"), body.get("ttl_seconds", LEASE_TTL)
+            if set(body) - {"lease_owner", "ttl_seconds"} or not isinstance(owner, str) or not LEASE_OWNER.match(owner):
+                raise _Refused(400, 'the body is {"lease_owner": "<1 to 128 letters, digits, . _ : ->", "ttl_seconds"?}')
+            if type(ttl) is not int or not LEASE_TTL_MIN <= ttl <= LEASE_TTL_MAX:
+                raise _Refused(400, f"ttl_seconds is a whole number from {LEASE_TTL_MIN} to {LEASE_TTL_MAX}")
+            with contextlib.closing(store_factory()) as store:
+                if store.get_run(run_id) is None:
+                    raise _Refused(404, "no such run")
+                try:
+                    lease = store.take_lease(run_id, owner, ttl)
+                except LeaseHeld:
+                    return self._send(409, {"error": "another controller holds the run's lease", "reason": "lease_held"})
+                except RunNotOpen:
+                    return self._send(409, {"error": "the run is not open; it takes no lease", "reason": "run_not_open"})
+            self._send(200, {"run_id": run_id, "lease": lease})
+
         # --- the workbench (spec 0035) -------------------------------------------------------------------------------
 
         def _workbench(self, method: str, rest: list[str], query: str) -> None:
@@ -649,6 +731,50 @@ def make_handler(
                 action = route[1]
                 answer = getattr(store, action)(key, body)
                 self._send(201 if action == "comment" else 200, answer)
+
+        # --- the harness queue (spec 0044) ---------------------------------------------------------------------------
+
+        def _harness(self, method: str, rest: list[str], query: str) -> None:
+            if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            routes = {("workers", "register"): "POST", ("workers",): "GET", ("poll",): "POST",
+                      ("jobs", "*", "heartbeat"): "POST", ("jobs", "*", "complete"): "POST", ("jobs", "*"): "GET"}
+            shape = tuple("*" if i == 1 and rest[:1] == ["jobs"] else p for i, p in enumerate(rest))
+            if shape not in routes or not all(rest):
+                raise _Refused(404, "not found")
+            if method != routes[shape]:
+                raise _Refused(405, "method not allowed")
+            if self._worker_only and method != "POST":
+                raise _Refused(403, "the worker token reaches the harness worker routes only")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            if query:
+                raise _Refused(400, "the harness paths take no query")
+            try:
+                check_change_actor(self.headers.get(ACTOR_HEADER))
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+            job_id = check_job_id(urllib.parse.unquote(rest[1])) if rest[0] == "jobs" else None
+            body = self._body(WORKBENCH_MAX_BODY) if method == "POST" else None
+            with contextlib.closing(workbench_factory()) as store:
+                if shape == ("workers",):
+                    return self._send(200, list_workers(store))
+                if shape == ("workers", "register"):
+                    return self._send(200, {"worker": register_worker(store, body)})
+                if shape == ("poll",):
+                    job = poll_job(store, body)
+                    return self._send(200, {"job": job}) if job is not None else self._empty(204)
+                if shape == ("jobs", "*"):
+                    return self._send(200, {"job": get_job(store, job_id)})  # type: ignore[arg-type]
+                if rest[2] == "heartbeat":
+                    return self._send(200, {"job": heartbeat_job(store, job_id, body)})  # type: ignore[arg-type]
+                return self._send(200, complete_job(store, job_id, body))  # type: ignore[arg-type]
+
+        def _empty(self, status: int) -> None:
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
 
         # --- /chat's threads (spec 0043) -----------------------------------------------------------------------------
 
@@ -797,6 +923,9 @@ def make_handler(
             if action == "test":
                 if body:
                     raise _Refused(400, "the body is {} and nothing else")
+                provider = store.get_provider(key)  # type: ignore[arg-type]
+                if provider is not None and provider["kind"] == "acpx_harness":
+                    return 200, probe_harness_provider(store, provider), None  # spec 0044: the queue, not a URL
                 return 200, probe_provider(store, key, provider_probe), None
             if method == "PUT":
                 changed = store.upsert_provider(_same_id(body, "provider_id", key), mode="update", actor=self._actor)
@@ -867,6 +996,8 @@ def make_handler(
 
         def _wb_chat(self, store: WorkbenchStore, method: str, key: Any, body: dict | None, _: Any):
             answer = chat.run(store, body)  # type: ignore[union-attr]
+            if answer.get("status") in ("queued", "claimed", "running"):
+                return 202, answer, None  # spec 0044: a harness turn still running; its reply is kept when it ends
             if not answer["usage_recorded"] and not quiet:
                 gaps = chat.gate.usage_write_gaps  # type: ignore[union-attr]
                 sys.stderr.write(f"loop-engine serve: a chat's usage row was not written (usage_write_gaps {gaps})\n")
@@ -876,11 +1007,12 @@ def make_handler(
 
 
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
-_LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag"})
+_LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
-                          "chat": frozenset({"threads"})}
-_LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim"})
+                          "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"})}
+_LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
+_LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
 
@@ -895,7 +1027,10 @@ def _logged_route(target: str) -> str:
     for i, p in enumerate(parts[2:]):
         tasks = root == "workbench" and parts[2:3] == ["tasks"]
         known = _LOG_KNOWLEDGE_ACTIONS.get(parts[2]) if root == "workbench" and len(parts) > 2 else None
-        keep = (root == "workbench" and ((i == 0 and p in _LOG_COLLECTIONS) or (i == 2 and p in _WORKBENCH_ACTIONS and not tasks)
+        harness = root == "workbench" and parts[2:3] == ["harness"]
+        keep = (root == "workbench" and ((i == 0 and p in _LOG_COLLECTIONS)
+                                         or (harness and i in (2, 3) and p in _LOG_HARNESS_ACTIONS)
+                                         or (i == 2 and p in _WORKBENCH_ACTIONS and not tasks and not harness)
                                          or (i == 2 and tasks and p in _LOG_TASK_ACTIONS)
                                          or (i == 1 and known is not None and p in known))) or (
             root == "runs" and i == 1 and p in _LOG_RUN_ACTIONS)
@@ -1021,9 +1156,12 @@ def make_server(
     facts_factory: Callable[[], RuntimeFactsStore] | None = None,
     rag_factory: Callable[[], RagStore] | None = None,
     connector_probe: Probe = default_probe,
+    worker_token: str | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
+    if worker_token is not None and (len(worker_token) < MIN_TOKEN or worker_token == token):
+        raise StartupError(f"the worker token must be at least {MIN_TOKEN} characters and not the bearer token")
     server_class = ThreadingHTTPServer
     if ":" in host:
         import socket
@@ -1035,7 +1173,7 @@ def make_server(
     server = server_class(
         (host, port),
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
-                     facts_factory, rag_factory, connector_probe),
+                     facts_factory, rag_factory, connector_probe, worker_token),
     )
     server.daemon_threads = True
     return server

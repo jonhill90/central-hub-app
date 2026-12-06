@@ -3,11 +3,13 @@
 // stamp once delivered, and one timeline of its steps and events, oldest first. The tables tab holds the page's step
 // and event tables unchanged; both are in the page, and the tab only chooses which shows. Spec 0040: above the graph, the
 // Diagnosis & Recovery Frontier card shows loop-engine's stall assessment and fault localization, and the graph rings
-// the frontier node.
+// the frontier node. Spec 0044: the Lease panel (who holds the run, its heartbeat and expiry), and each step a
+// deterministic engine decided or an acpx harness ran marked as such in the timeline and the steps table.
 import { useState, type ReactNode } from 'react'
-import { Activity, CircleAlert, CircleCheck, LifeBuoy, Network, ShieldCheck, Table2 } from 'lucide-react'
-import type { RunDiagnostics } from '@/lib/run-diagnostics'
-import type { RunEvent, RunStep, RunSummary } from '@/lib/hub'
+import { Activity, CircleAlert, CircleCheck, Cpu, HeartPulse, LifeBuoy, Lock, Network, ShieldCheck, Table2 } from 'lucide-react'
+import type { RunDiagnostics, StepOrigin } from '@/lib/run-diagnostics'
+import type { RunEvent, RunLease, RunStep, RunSummary } from '@/lib/hub'
+import { ageSeconds, heartbeatAge, originOf } from '@/lib/acpx'
 import type { GraphTopology } from '@/lib/loop-control'
 import { nodeMarks } from '@/lib/graph-layout'
 import { GraphTopologySvg, ReceiptStamp } from './GraphTopologySvg'
@@ -25,7 +27,38 @@ export function timeline(steps: RunStep[], events: RunEvent[]): Item[] {
   return items.sort((a, b) => a.at.localeCompare(b.at) || a.order - b.order)
 }
 
-function EventTimeline({ steps, events }: { steps: RunStep[]; events: RunEvent[] }) {
+const LEASE_TEXT: Record<RunLease['state'], string> = { active: 'held', expired: 'expired', released: 'released', ended: 'ended', none: 'no lease' }
+
+/** Spec 0044: the run's lease. `now` is the server's clock at render, so the page and the browser say the same age. */
+export function LeasePanel({ lease, now }: { lease: RunLease | null; now: number }) {
+  if (!lease) return null
+  const hb = now ? ageSeconds(lease.heartbeat_at, now) : null
+  const until = lease.expires_at ? Date.parse(lease.expires_at) : NaN
+  const left = now && !Number.isNaN(until) ? Math.max(0, Math.round((until - now) / 1000)) : null
+  return (
+    <section className={`lease-card l-${lease.state}`} aria-label="Lease">
+      <h2><Lock size={16} aria-hidden="true" />Lease <span className={`lease-pill l-${lease.state}`}><span className="wb-dot" aria-hidden="true" />{LEASE_TEXT[lease.state]}</span></h2>
+      <dl className="lease-kv">
+        <div><dt>Owner</dt><dd>{lease.owner ? <code>{lease.owner}</code> : <span className="muted">nobody</span>}</dd></div>
+        <div><dt><HeartPulse size={12} aria-hidden="true" /> Heartbeat</dt><dd title={lease.heartbeat_at ?? undefined}>{lease.heartbeat_at ? (hb !== null ? heartbeatAge(hb) : when(lease.heartbeat_at, '')) : <span className="muted">none</span>}</dd></div>
+        <div><dt>Expires</dt><dd title={lease.expires_at ?? undefined}>{lease.expires_at ? `${when(lease.expires_at, '')}${lease.state === 'active' && left !== null ? ` (in ${heartbeatAge(left).replace(' ago', '')})` : ''}` : <span className="muted">never set</span>}</dd></div>
+      </dl>
+    </section>
+  )
+}
+
+/** Spec 0044: a step's origin badge: "deterministic · blast_radius" for an engine, "via codex-acpx" for a harness. */
+export function OriginBadge({ origin }: { origin: StepOrigin | undefined }) {
+  if (!origin) return null
+  return (
+    <>
+      {origin.engine && <span className="og-badge det" title={`Decided by loop-engine's deterministic ${origin.engine} engine, not a model`}><ShieldCheck size={11} aria-hidden="true" />deterministic · {origin.engine}</span>}
+      {origin.harness && <span className="og-badge via" title={`Run by an acpx worker through ${origin.harness}`}><Cpu size={11} aria-hidden="true" />via {origin.harness}</span>}
+    </>
+  )
+}
+
+function EventTimeline({ steps, events, origins = [] }: { steps: RunStep[]; events: RunEvent[]; origins?: StepOrigin[] }) {
   const items = timeline(steps, events)
   if (!items.length) return <p className="muted">No step or event yet.</p>
   return (
@@ -52,6 +85,7 @@ function EventTimeline({ steps, events }: { steps: RunStep[]; events: RunEvent[]
               <div className="tl-head">
                 <span className="muted">#{s.step_index}</span> <strong>{s.node_id}</strong> <span className="muted">round {s.round_num}</span>
                 <span className={`pill verdict m-${tone}`}>{s.status !== 'ok' ? s.status : s.verdict ?? 'done'}</span>
+                <OriginBadge origin={originOf(origins, s)} />
               </div>
               <details>
                 <summary><small>{when(s.created_at, '')} · {s.tokens_in}/{s.tokens_out} tokens · receipt {short(s.receipt_sha256)}</small></summary>
@@ -116,9 +150,9 @@ export function DiagnosisCard({ d, note }: { d: RunDiagnostics | null; note: str
   )
 }
 
-export function RunDetailCockpit({ run, steps, events, topology, topologyNote, tables, diagnostics = null, diagnosticsNote = '' }: {
+export function RunDetailCockpit({ run, steps, events, topology, topologyNote, tables, diagnostics = null, diagnosticsNote = '', now = 0 }: {
   run: RunSummary; steps: RunStep[]; events: RunEvent[]; topology: GraphTopology | null; topologyNote: string; tables: ReactNode
-  diagnostics?: RunDiagnostics | null; diagnosticsNote?: string
+  diagnostics?: RunDiagnostics | null; diagnosticsNote?: string; now?: number
 }) {
   const [tab, setTab] = useState<'cockpit' | 'tables'>('cockpit')
   const marks = nodeMarks(steps, events, run.status)
@@ -130,13 +164,14 @@ export function RunDetailCockpit({ run, steps, events, topology, topologyNote, t
       </div>
       <section id="panel-cockpit" role="tabpanel" aria-labelledby="tab-cockpit" hidden={tab !== 'cockpit'}>
         {run.status === 'DELIVERED' && run.receipt_sha256 && <ReceiptStamp sha={run.receipt_sha256} />}
+        <LeasePanel lease={diagnostics?.lease ?? run.lease ?? null} now={now} />
         <DiagnosisCard d={diagnostics} note={diagnosticsNote} />
         <h2>Graph</h2>
         {topology
           ? <GraphTopologySvg topology={topology} marks={marks} highlight={run.final_node} frontier={diagnostics?.fault.recovery_frontier_node ?? null} status={run.status} steps={steps} idPrefix="run-graph" label={`${topology.id} with this run's latest verdict on each step`} />
           : <p className="needs">{topologyNote}</p>}
         <h2>Timeline</h2>
-        <EventTimeline steps={steps} events={events} />
+        <EventTimeline steps={steps} events={events} origins={diagnostics?.origins ?? []} />
       </section>
       <section id="panel-tables" role="tabpanel" aria-labelledby="tab-tables" hidden={tab !== 'tables'}>
         {tables}

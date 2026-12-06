@@ -4,6 +4,8 @@ import { cookies } from 'next/headers'
 import { SESSION_COOKIE } from '@/lib/auth/guard'
 import { configured } from '@/lib/loop-control'
 import { loadWorkbench } from '@/lib/workbench-control'
+import { loadHarness } from '@/lib/harness-workers'
+import type { HarnessView } from '@/lib/acpx'
 import type { WorkbenchView } from '@/lib/workbench-catalog'
 import { loadCoordinationWork } from '@/lib/work-board'
 import type { CoordinationWork } from '@/lib/coordination-graph'
@@ -21,4 +23,14 @@ export async function agentsView(): Promise<{ view: WorkbenchView; work: Coordin
   const c = (await cookies()).get(SESSION_COOKIE)?.value
   const [view, work] = await Promise.all([loadWorkbench(() => c, {}, ['connectors']), loadCoordinationWork(c)])
   return { view, work }
+}
+
+/** Spec 0044: what /connect reads: the workbench with its connectors and marketplace, and the acpx workers an admin is
+ *  shown, on one cookie read. With loop control off nothing is read or called. */
+export async function connectView(): Promise<{ view: WorkbenchView; harness: HarnessView }> {
+  const extras = ['connectors', 'marketplace'] as const
+  if (!configured()) return { view: await loadWorkbench(() => undefined, {}, extras), harness: await loadHarness(() => undefined) }
+  const c = (await cookies()).get(SESSION_COOKIE)?.value
+  const [view, harness] = await Promise.all([loadWorkbench(() => c, {}, extras), loadHarness(() => c)])
+  return { view, harness }
 }

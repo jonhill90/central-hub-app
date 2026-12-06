@@ -33,6 +33,7 @@
    "description": "What does the rehearsal show the change would touch, and is that only what the plan names?",
    "criteria": "blast_radius",
    "agent": "reviewer",
+   "engine": "blast_radius",
    "model": "judge-blast-radius"
   },
   {

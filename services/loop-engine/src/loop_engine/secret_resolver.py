@@ -54,7 +54,8 @@ DENIED_ENV_SUFFIXES = ("_DIR", "_PATH", "_FILE", "_URL", "_DSN")
 MAX_KEY_BYTES = 4096
 MAX_LINKS = 8  # links followed in one walk: a Secret volume needs two
 SECRET_CODES = ("secret_not_mounted", "secret_ref_missing", "secret_ref_disallowed", "secret_invalid")
-SECRET_STATUSES = ("ready", "not_required", "not_mounted", "missing_ref", "disallowed")
+# Spec 0044: subscription_harness, an acpx_harness provider, which needs no key at all (the worker's own sign-in runs it).
+SECRET_STATUSES = ("ready", "not_required", "not_mounted", "missing_ref", "disallowed", "subscription_harness")
 _STATUS_OF = {
     "secret_not_mounted": "not_mounted",
     "secret_invalid": "not_mounted",  # there, but not a usable key: the same to fix, mount a good one
@@ -72,8 +73,9 @@ class SecretResolutionError(Exception):
 
 
 def keyless(provider_kind: str, base_url: str) -> bool:
-    """Whether a provider may be called with no key: ollama, or openai_compatible on loopback or a cluster Service."""
-    if provider_kind == "ollama":
+    """Whether a provider may be called with no key: ollama, an acpx_harness (spec 0044), or openai_compatible on
+    loopback or a cluster Service."""
+    if provider_kind in ("ollama", "acpx_harness"):
         return True
     if provider_kind != "openai_compatible":
         return False
@@ -130,6 +132,8 @@ def describe_provider_secret_status(
     secrets_dir: str | os.PathLike | None = None,
 ) -> str:
     """One of SECRET_STATUSES; never the key."""
+    if provider_kind == "acpx_harness":
+        return "subscription_harness" if secret_ref is None else "disallowed"
     try:
         key = resolve_provider_secret(provider_kind, base_url, secret_ref, environ=environ, secrets_dir=secrets_dir)
     except SecretResolutionError as exc:

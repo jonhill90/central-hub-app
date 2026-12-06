@@ -3,15 +3,18 @@
 // saved, then four tabs (?tab=models|connectors|marketplace|policies). Read on the server through /api/v1/workbench/*,
 // changed through it by an admin with loop control on; anyone else sees it read-only. A provider names where its key is
 // kept (secret_ref) and may show a masked hint; a key is never typed here, sent or shown. Spec 0042: the connectors and
-// the marketplace are live (ConnectCapabilities.tsx).
+// the marketplace are live (ConnectCapabilities.tsx). Spec 0044: the Subscription Harnesses card (HarnessWorkers.tsx), and
+// an acpx_harness provider in the form: its base_url one of the acpx:// harnesses, and no secret_ref or key hint at all.
 import { useEffect, useRef, useState } from 'react'
 import { Activity, Cpu, KeyRound, Plug, Plus, RefreshCw, Search, ShieldCheck, Store, Trash2, X } from 'lucide-react'
 import {
-  CONNECT_TABS, COST_RE, KIND_LABELS, PROVIDER_KIND_CHOICES, SECRET_STATUS_LABELS, SKILLS_CATALOG, STATUS_LABELS,
+  ACPX_HARNESS_CHOICES, CONNECT_TABS, COST_RE, KIND_LABELS, PROVIDER_KIND_CHOICES, isHarnessKind, SECRET_STATUS_LABELS, SKILLS_CATALOG, STATUS_LABELS,
   costText, ctx, filterModels, looksLikeKey, money, monogram, num, priceText, unsavedSlots,
   type ConnectTab, type ProviderKind, type ProviderSlot, type WbAgent, type WbModel, type WbProvider, type WorkbenchView,
 } from '@/lib/workbench-catalog'
+import type { HarnessView } from '@/lib/acpx'
 import { ConnectorsTab, MarketplaceTab } from './ConnectCapabilities'
+import { HarnessWorkersCard } from './HarnessWorkers'
 import { modelPath, providerPath, send, sentence } from './workbench-api'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
@@ -33,7 +36,9 @@ function ProviderStatusPill({ status }: { status: WbProvider['status'] | 'unsave
   return <span className={`wb-pill ps-${status}`} title={title}><span className="wb-dot" aria-hidden="true" />{status === 'unsaved' ? 'not saved' : STATUS_LABELS[status]}</span>
 }
 
-export function ConnectClient({ view, initialTab, initialModal }: { view: WorkbenchView; initialTab: ConnectTab; initialModal?: boolean }) {
+const HARNESS_OFF: HarnessView = { state: 'off', workers: null, note: null }
+
+export function ConnectClient({ view, harness = HARNESS_OFF, initialTab, initialModal }: { view: WorkbenchView; harness?: HarnessView; initialTab: ConnectTab; initialModal?: boolean }) {
   const live = view.state === 'on'
   const [providers, setProviders] = useState<WbProvider[]>(view.providers ?? [])
   const [models, setModels] = useState<WbModel[]>(view.models ?? [])
@@ -52,11 +57,13 @@ export function ConnectClient({ view, initialTab, initialModal }: { view: Workbe
 
   async function test(id: string) {
     setBusy(`test:${id}`); setFb(null)
-    const r = await send<{ status: WbProvider['status']; latency_ms: number | null; reason: string | null; checked_at: string }>('POST', `${providerPath(id)}/test`, {})
+    const r = await send<{ status: WbProvider['status']; latency_ms: number | null; reason: string | null; checked_at: string; harness?: string; workers_online?: number }>('POST', `${providerPath(id)}/test`, {})
     setBusy(null)
     if (!r.ok) { setFb({ kind: 'error', text: sentence(r.error) }); return }
     setProviders((ps) => ps.map((p) => (p.provider_id === id ? { ...p, status: r.result.status, latency_ms: r.result.latency_ms, last_checked_at: r.result.checked_at } : p)))
-    setFb({ kind: r.result.status === 'connected' ? 'ok' : 'error', text: `${id}: ${STATUS_LABELS[r.result.status]}${r.result.latency_ms !== null ? `, ${r.result.latency_ms} ms` : ''}${r.result.reason ? ` (${r.result.reason})` : ''}` })
+    // Spec 0044: a subscription harness's probe counts the workers online for it.
+    const workers = r.result.workers_online !== undefined ? `, ${r.result.workers_online} ${r.result.harness ?? 'acpx'} worker${r.result.workers_online === 1 ? '' : 's'} online` : ''
+    setFb({ kind: r.result.status === 'connected' ? 'ok' : 'error', text: `${id}: ${STATUS_LABELS[r.result.status]}${r.result.latency_ms !== null ? `, ${r.result.latency_ms} ms` : ''}${workers}${r.result.reason ? ` (${r.result.reason})` : ''}` })
   }
   async function removeProvider(id: string) {
     setBusy(`rm:${id}`); setFb(null)
@@ -97,8 +104,8 @@ export function ConnectClient({ view, initialTab, initialModal }: { view: Workbe
               <div><dt>Models</dt><dd>{models.filter((m) => m.provider_id === p.provider_id).length}</dd></div>
               <div><dt>Enabled</dt><dd>{p.enabled ? 'yes' : 'no'}</dd></div>
             </dl>
-            <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" /><code>{p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}
-              {p.secret_status && <span className={`wb-tag wb-secret ${p.secret_status === 'ready' || p.secret_status === 'not_required' ? 'ok' : 'warn'}`} title="Whether loop-engine can find this provider's key now (spec 0038)">{SECRET_STATUS_LABELS[p.secret_status]}</span>}</p>
+            <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" /><code>{isHarnessKind(p.kind) ? p.base_url : p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}
+              {p.secret_status && <span className={`wb-tag wb-secret ${['ready', 'not_required', 'subscription_harness'].includes(p.secret_status) ? 'ok' : 'warn'}`} title="Whether loop-engine can find this provider's key now (spec 0038)">{SECRET_STATUS_LABELS[p.secret_status]}</span>}</p>
             <div className="wb-pv-foot">
               <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? 'Probe the provider\'s model list once, with no key' : READ_ONLY} onClick={() => test(p.provider_id)}><RefreshCw size={14} aria-hidden="true" />{busy === `test:${p.provider_id}` ? 'Testing…' : 'Test'}</button>
               <button type="button" className="btn sm" disabled={!canWrite} title={canWrite ? undefined : READ_ONLY} onClick={() => setForm(formFor(p, 'edit'))}>Configure</button>
@@ -126,6 +133,10 @@ export function ConnectClient({ view, initialTab, initialModal }: { view: Workbe
           </article>
         ))}
       </div>
+
+      <HarnessWorkersCard harness={harness} providers={providers} models={models} canWrite={canWrite}
+        onProvider={(p) => setProviders((ps) => [...ps.filter((x) => x.provider_id !== p.provider_id), p].sort((a, b) => a.provider_id.localeCompare(b.provider_id)))}
+        onModel={(m) => setModels((ms) => [...ms.filter((x) => x.model_id !== m.model_id), m].sort((a, b) => a.provider_id.localeCompare(b.provider_id) || a.model_id.localeCompare(b.model_id)))} />
 
       <section className="wb-cpanel">
         <div className="wb-tabs" role="tablist" aria-label="Connect">
@@ -168,11 +179,17 @@ function ProviderModal({ form, onClose, onSaved }: { form: ProviderForm; onClose
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
   const set = <K extends keyof ProviderForm>(k: K, v: ProviderForm[K]) => { setF((x) => ({ ...x, [k]: v })); setErr(null) }
+  const harness = isHarnessKind(f.kind)
+  /** Spec 0044: a subscription harness's base_url is one of the acpx:// harnesses and it has no key; leaving it, https. */
+  const setKind = (kind: ProviderKind) => {
+    setF((x) => ({ ...x, kind, ...(isHarnessKind(kind) ? { base_url: x.base_url.startsWith('acpx://') ? x.base_url : `acpx://${ACPX_HARNESS_CHOICES[0]}`, secret_ref: '', key_hint: '' } : x.base_url.startsWith('acpx://') ? { base_url: 'https://' } : {}) }))
+    setErr(null)
+  }
   async function save() {
-    if (looksLikeKey(f.secret_ref) || looksLikeKey(f.key_hint)) { setErr('That looks like a key. Raw API keys are never sent or stored: name where it is kept instead.'); return }
+    if (!harness && (looksLikeKey(f.secret_ref) || looksLikeKey(f.key_hint))) { setErr('That looks like a key. Raw API keys are never sent or stored: name where it is kept instead.'); return }
     const body: Record<string, unknown> = {
       display_name: f.display_name.trim(), kind: f.kind, base_url: f.base_url.trim(),
-      secret_ref: f.secret_ref.trim() || null, key_hint: f.key_hint.trim() || null,
+      secret_ref: harness ? null : f.secret_ref.trim() || null, key_hint: harness ? null : f.key_hint.trim() || null,
     }
     if (f.mode === 'create') body.provider_id = f.provider_id.trim()
     setBusy(true)
@@ -199,14 +216,22 @@ function ProviderModal({ form, onClose, onSaved }: { form: ProviderForm; onClose
               <label className="wb-fld"><span>Display Name</span><input value={f.display_name} maxLength={128} onChange={(e) => set('display_name', e.target.value)} placeholder="My Gateway" /></label>
             </div>
             <div className="wb-frow">
-              <label className="wb-fld"><span>Kind</span><select value={f.kind} onChange={(e) => set('kind', e.target.value as ProviderKind)}>{PROVIDER_KIND_CHOICES.map((k) => <option key={k} value={k}>{KIND_LABELS[k]}</option>)}</select></label>
-              <label className="wb-fld"><span>Base URL</span><input value={f.base_url} maxLength={512} onChange={(e) => set('base_url', e.target.value)} placeholder="https://api.example.com" spellCheck={false} autoCapitalize="none" /></label>
+              <label className="wb-fld"><span>Kind</span><select value={f.kind} onChange={(e) => setKind(e.target.value as ProviderKind)}>{PROVIDER_KIND_CHOICES.map((k) => <option key={k} value={k}>{KIND_LABELS[k]}</option>)}</select></label>
+              {harness ? (
+                <label className="wb-fld"><span>Harness</span><select value={f.base_url} onChange={(e) => set('base_url', e.target.value)}>{ACPX_HARNESS_CHOICES.map((h) => <option key={h} value={`acpx://${h}`}>acpx://{h}</option>)}</select></label>
+              ) : <label className="wb-fld"><span>Base URL</span><input value={f.base_url} maxLength={512} onChange={(e) => set('base_url', e.target.value)} placeholder="https://api.example.com" spellCheck={false} autoCapitalize="none" /></label>}
             </div>
-            <div className="wb-frow">
-              <label className="wb-fld"><span>Secret Ref</span><input value={f.secret_ref} maxLength={140} onChange={(e) => set('secret_ref', e.target.value)} placeholder="openbao:c1/providers/<id> or env:VARIABLE" spellCheck={false} autoCapitalize="none" /></label>
-              <label className="wb-fld"><span>Key Hint (masked, optional)</span><input value={f.key_hint} maxLength={16} onChange={(e) => set('key_hint', e.target.value)} placeholder="••••7Q2f" spellCheck={false} autoComplete="off" /></label>
-            </div>
-            <p className="wb-note info wb-callout"><ShieldCheck size={16} aria-hidden="true" /><span><strong>Raw API keys are never sent to or stored in PostgreSQL; reference a secret in OpenBao or an environment variable.</strong> A key hint shows at most 6 letters or digits. Text that looks like a key is refused here and by loop-engine.</span></p>
+            {harness ? (
+              <p className="wb-note info wb-callout"><ShieldCheck size={16} aria-hidden="true" /><span><strong>A subscription harness has no API key.</strong> An acpx worker signed in to the subscription runs it off the cluster; loop-engine sends it each turn as a job. No secret_ref or key hint is kept.</span></p>
+            ) : (
+              <>
+                <div className="wb-frow">
+                  <label className="wb-fld"><span>Secret Ref</span><input value={f.secret_ref} maxLength={140} onChange={(e) => set('secret_ref', e.target.value)} placeholder="openbao:c1/providers/<id> or env:VARIABLE" spellCheck={false} autoCapitalize="none" /></label>
+                  <label className="wb-fld"><span>Key Hint (masked, optional)</span><input value={f.key_hint} maxLength={16} onChange={(e) => set('key_hint', e.target.value)} placeholder="••••7Q2f" spellCheck={false} autoComplete="off" /></label>
+                </div>
+                <p className="wb-note info wb-callout"><ShieldCheck size={16} aria-hidden="true" /><span><strong>Raw API keys are never sent to or stored in PostgreSQL; reference a secret in OpenBao or an environment variable.</strong> A key hint shows at most 6 letters or digits. Text that looks like a key is refused here and by loop-engine.</span></p>
+              </>
+            )}
             {err && <p className="wb-note error" role="alert">{err}</p>}
             <footer className="wb-sf">
               <button type="button" className="btn sm" onClick={onClose}>Cancel</button>

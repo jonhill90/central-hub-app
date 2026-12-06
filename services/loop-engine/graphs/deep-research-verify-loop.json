@@ -14,13 +14,15 @@
       "id": "gather",
       "kind": "worker",
       "description": "Collect primary sources for the brief's question and record each one with its locator and the passage relied on.",
-      "runner": {"connection": "omniroute", "model": "researcher"}
+      "runner": {"connection": "omniroute", "model": "researcher"},
+      "agent": "researcher"
     },
     {
       "id": "synthesize",
       "kind": "worker",
       "description": "Write the report from the gathered sources only; every claim cites the source and passage it rests on.",
-      "runner": {"connection": "omniroute", "model": "builder"}
+      "runner": {"connection": "omniroute", "model": "builder"},
+      "agent": "synthesizer"
     },
     {
       "id": "citations",
@@ -33,14 +35,16 @@
       "kind": "judge",
       "description": "Does each claim say no more than its cited passage supports? On a model family other than the writers'.",
       "runner": {"connection": "omniroute", "model": "judge-source-check"},
-      "criteria": "source_fidelity"
+      "criteria": "source_fidelity",
+      "agent": "reviewer"
     },
     {
       "id": "counter_check",
       "kind": "judge",
       "description": "Is any key claim contradicted, outdated or missing an obvious counter-source? Sees the report, never the other judge's verdict.",
       "runner": {"connection": "omniroute", "model": "judge-counter-check"},
-      "criteria": "counter_evidence"
+      "criteria": "counter_evidence",
+      "agent": "reviewer"
     },
     {
       "id": "unverifiable",

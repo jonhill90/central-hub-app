@@ -33,6 +33,17 @@ transaction, so the row, the prompt and the reply are kept or lost together; sho
 row is written alone through the gate (a lost bill is worse than a lost transcript) and `history_recorded` is false.
 Without it the gate writes the row first and the reply names its `usage_id`.
 
+Spec 0044: the system prompt also carries the context `context_builder.build_context` assembles for the agent and the
+prompt (its verified skills' summaries, the most relevant runtime facts when `facts_factory` names the store, and the
+ontology's summary), and the answer and the reply's metadata say what was injected (`context`). An `acpx_harness`
+model's turn is not sent to a provider: once the gate admits it (its in-flight slot is let go at once, the worker's
+pace being the queue's) and a worker that runs the harness is online (else 503 harness_unavailable, kept as a
+receipt), the prompt is kept in the thread, the system prompt and the conversation are queued as a `chat` job
+(harness_dispatch.py) and the turn waits up to `harness_wait` seconds. Completed, the answer is the reply the job's
+completion kept (with its usage row, cost 0: a subscription) and names `harness_job_id`; failed or expired, 502
+harness_failed with its receipt; still open, the answer is 202 with `status` queued, claimed or running and `job_id`,
+and the reply is kept in the thread when the worker completes it.
+
 A provider is reached through `transport`, a parameter, so tests never leave loopback. The default sends a public
 provider through `safe_fetch.safe_request` (every address the name resolves to must be public, the first is pinned,
 no redirect is followed) and an `ollama` or `openai_compatible` provider on loopback or a cluster Service straight
@@ -66,13 +77,16 @@ from .policy_gate import (
     truncate_disclosed,
     utc_now,
 )
-from .chat_threads import ChatThreadRefused, append_turn, check_thread_id, resolve_thread
+from .chat_threads import ChatThreadRefused, append_prompt, append_turn, check_thread_id, resolve_thread
+from .context_builder import build_context, context_summary
+from .harness_dispatch import enqueue_job, job_finalized, online_workers, wait_for_job
 from .providers import redact
 from .safe_fetch import USER_AGENT, FetchError, RedirectRefusedError, safe_request
 from .secret_resolver import SecretResolutionError, describe_provider_secret_status, resolve_provider_secret
 from .workbench import (
     LOCAL_KINDS,
     SLUG,
+    provider_harness,
     WorkbenchConflict,
     WorkbenchError,
     WorkbenchInvalid,
@@ -96,6 +110,8 @@ MAX_RESPONSE = 4 * 1024 * 1024
 ANTHROPIC_MAX_TOKENS = 1024
 ANTHROPIC_VERSION = "2023-06-01"
 DETAIL_MAX = 240
+HARNESS_WAIT = 25.0  # seconds a /chat turn waits for its harness job before it answers 202 (spec 0044)
+HARNESS_PROMPT_MAX = 300_000
 CHAT_PATHS = {"openai": "/chat/completions", "openai_compatible": "/chat/completions", "anthropic": "/v1/messages",
               "ollama": "/api/chat"}
 
@@ -115,6 +131,15 @@ GATE_DETAIL = {
     "policy_invalid": "the agent's policy is not well formed",
     "cost_unpriced": "the model has no price and the agent has a daily US dollar cap; price the model first",
 }
+
+
+class _ViaHarness(Exception):
+    """Spec 0044: the turn's model is an acpx_harness provider's; what the queued turn needs (not an error)."""
+
+    def __init__(self, provider: dict, model_id: str, system: str, truncated: bool, context: dict) -> None:
+        super().__init__("via harness")
+        self.provider, self.model_id, self.system, self.truncated, self.context = (provider, model_id, system,
+                                                                                   truncated, context)
 
 
 class ChatRefused(Exception):
@@ -391,6 +416,14 @@ def _provider_message(raw: bytes) -> str:
 # --- the turn ------------------------------------------------------------------------------------------------------------
 
 
+def is_subscription(store: WorkbenchStore, model: Mapping[str, Any] | None) -> bool:
+    """Spec 0044: whether the model is an acpx_harness provider's, whose calls cost 0 (a subscription), never unpriced."""
+    if model is None:
+        return False
+    provider = store.get_provider(model["provider_id"])
+    return provider is not None and provider["kind"] == "acpx_harness"
+
+
 def price(model: Mapping[str, Any], tokens_in: int | None, tokens_out: int | None) -> Decimal | None:
     """The call's cost in US dollars: only when the model has both prices and the provider reported both counts;
     rounded up to the micro-dollar, never under-counted. None otherwise, never 0 for unknown."""
@@ -414,6 +447,9 @@ def run_workbench_chat(
     secrets_dir: str | None = None,
     timer: Callable[[], float] = time.monotonic,
     usage_in_store: bool = False,
+    facts_factory: Callable[[], Any] | None = None,
+    harness_wait: float = HARNESS_WAIT,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
     """One chat turn, in the order the module names, kept in its thread; ChatRefused for every refusal or failure."""
     agent_id, messages, asked = check_chat_request(body)
@@ -428,7 +464,9 @@ def run_workbench_chat(
     prompt = messages[-1]["content"]
     try:
         answer, usage, reservation = _admitted(agent, agent_id, asked, messages, store, gate, transport, environ,
-                                               secrets_dir, timer)
+                                               secrets_dir, timer, facts_factory)
+    except _ViaHarness as via:
+        return _harness_turn(store, via, thread, agent, messages, harness_wait, sleep)
     except ChatRefused as exc:
         exc.extra.update(_keep_refusal(store, thread, agent, prompt, exc))
         raise
@@ -441,7 +479,7 @@ def run_workbench_chat(
 
 def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messages: list[dict], store: WorkbenchStore,
               gate: PolicyGate, transport: Transport, environ: Mapping[str, str] | None, secrets_dir: str | None,
-              timer: Callable[[], float]) -> tuple[dict, tuple, Any]:
+              timer: Callable[[], float], facts_factory: Callable[[], Any] | None = None) -> tuple[dict, tuple, Any]:
     """Steps 2 to 6 but the ledger: the answer, its usage row's values and the gate's reservation, which the caller lets
     go once the row is written. The reservation is let go here when the turn is refused."""
     model_id = asked or agent.get("primary_model")
@@ -454,29 +492,34 @@ def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messag
     except (PolicyError, KeyError, InvalidOperation, TypeError):
         raise ChatRefused(403, "policy_invalid", GATE_DETAIL["policy_invalid"], **named) from None
     model = store.get_model(model_id)
-    priced = model is None or (model.get("input_cost_per_mtok") is not None
-                                and model.get("output_cost_per_mtok") is not None)
+    subscription = is_subscription(store, model)
+    priced = subscription or model is None or (model.get("input_cost_per_mtok") is not None
+                                               and model.get("output_cost_per_mtok") is not None)
     system, truncated = system_prompt(agent)
+    bundle = build_context(agent, messages[-1]["content"], facts_factory)  # spec 0044
+    system = f"{system}\n\n{bundle.text}"
     prompt_tokens = estimate_tokens(system, *(m["content"] for m in messages))
-    decision = gate.admit_model(policy, model_id, prompt_tokens, priced=priced, reserve=True,
-                                estimated_cost=None if model is None else price(model, prompt_tokens, RESERVED_REPLY_TOKENS))
+    estimated = Decimal(0) if subscription else None if model is None else price(model, prompt_tokens,
+                                                                                 RESERVED_REPLY_TOKENS)
+    decision = gate.admit_model(policy, model_id, prompt_tokens, priced=priced, reserve=True, estimated_cost=estimated)
     if not decision.allowed:
         raise ChatRefused(GATE_STATUS.get(decision.reason, 403), decision.reason,
                           GATE_DETAIL.get(decision.reason, "the policy gate refused the call"), **named,
                           policy=_snapshot(decision.snapshot))
     try:
         answer, usage = _turn(agent, agent_id, model, model_id, named, policy, system, truncated, messages,
-                              prompt_tokens, store, transport, environ, secrets_dir, timer)
+                              prompt_tokens, store, transport, environ, secrets_dir, timer, bundle.meta)
     except BaseException:
         gate.release(decision.reservation)
         raise
+    answer["context"] = context_summary(bundle.meta)
     return answer, usage, decision.reservation
 
 
 def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | None, model_id: str, named: dict,
           policy: PolicySpec, system: str, truncated: bool, messages: list[dict], prompt_tokens: int,
           store: WorkbenchStore, transport: Transport, environ: Mapping[str, str] | None,
-          secrets_dir: str | None, timer: Callable[[], float]) -> tuple[dict, tuple]:
+          secrets_dir: str | None, timer: Callable[[], float], context: dict | None = None) -> tuple[dict, tuple]:
     """Steps 4 to 6, once the gate has admitted the call and holds its slot: the answer and the usage row's values
     (principal, model, tokens_in, tokens_out, cost), which `_keep_turn` writes."""
     if model is None or not model["enabled"]:
@@ -486,6 +529,8 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
         raise ChatRefused(422, "provider_disabled", "the model's provider is missing or switched off", **named,
                           provider_id=model["provider_id"])
     where = {"provider_id": provider["provider_id"], "provider_name": provider["display_name"]}
+    if provider["kind"] == "acpx_harness":
+        raise _ViaHarness(provider, model_id, system, truncated, context or {})
     try:
         key = resolve_provider_secret(provider["kind"], provider["base_url"], provider["secret_ref"],
                                       environ=environ, secrets_dir=secrets_dir)
@@ -535,6 +580,75 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
 
 
 _KEPT_FAILURES = (WorkbenchError, WorkbenchInvalid, WorkbenchConflict, PolicyError)
+_PENDING = ("queued", "claimed", "running")
+
+
+def harness_prompt(system: str, messages: list[dict]) -> str:
+    """What a harness is sent for a chat turn: the system prompt, then the conversation, the last prompt last; cut
+    from the oldest turns first so the system prompt and the prompt always fit."""
+    turns = [f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content']}" for m in messages]
+    head = f"{system}\n\n## Conversation (answer the last user message)\n\n"
+    while len(turns) > 1 and len(head) + sum(len(t) + 2 for t in turns) > HARNESS_PROMPT_MAX:
+        turns.pop(0)
+    return (head + "\n\n".join(turns))[:HARNESS_PROMPT_MAX]
+
+
+def _harness_turn(store: WorkbenchStore, via: _ViaHarness, thread: dict | None, agent: Mapping[str, Any],
+                  messages: list[dict], wait: float, sleep: Callable[[float], None]) -> dict:
+    """Spec 0044: the turn queued for its harness, kept and waited for as the module says."""
+    provider, model_id = via.provider, via.model_id
+    harness = provider_harness(provider)
+    prompt = messages[-1]["content"]
+    named = {"agent_id": agent["agent_id"], "model_id": model_id, "provider_id": provider["provider_id"],
+             "provider_name": provider["display_name"]}
+    if harness is None or not online_workers(store, harness):
+        refused = ChatRefused(503, "harness_unavailable",
+                              f"no online worker runs {harness or 'the harness'}; start one (see /connect)", **named,
+                              harness=harness)
+        refused.extra.update(_keep_refusal(store, thread, agent, prompt, refused))
+        raise refused
+    try:
+        kept = append_prompt(store, thread=thread, agent=dict(agent), prompt=prompt)
+    except _KEPT_FAILURES:
+        raise ChatRefused(503, "harness_unavailable", "the turn could not be kept, so it was not queued", **named,
+                          harness=harness) from None
+    principal = f"agent:{agent['agent_id']}"
+    context = {**via.context, "model_hint": model_id,
+               "chat": {"user_message_id": kept["user_message_id"], "provider_id": provider["provider_id"],
+                        "provider_name": provider["display_name"], "model_id": model_id, "principal": principal,
+                        "system_truncated": via.truncated}}
+    job = enqueue_job(store, job_kind="chat", harness=harness, agent_id=agent["agent_id"],
+                      prompt_text=harness_prompt(via.system, messages), context=context, thread_id=kept["thread_id"])
+    job = wait_for_job(store, job["job_id"], wait, sleep=sleep)
+    ids = {"thread_id": kept["thread_id"], "user_message_id": kept["user_message_id"],
+           "thread_created": kept["thread_created"], "history_recorded": True}
+    common = {**named, "agent_name": agent["display_name"], "provider_kind": "acpx_harness", "harness": harness,
+              "context": context_summary(via.context)}
+    if job["status"] in _PENDING:
+        return {**common, **ids, "status": job["status"], "job_id": job["job_id"], "assistant_message_id": None,
+                "usage_recorded": False, "usage_id": None}
+    done = job_finalized(store, job["job_id"])
+    if job["status"] != "completed":
+        raise ChatRefused(502, "harness_failed", _detail(f"the {harness} harness job ended {job['status']}"
+                                                          + (f": {job['error_text']}" if job["error_text"] else ""), None),
+                          **named, harness=harness, harness_job_id=job["job_id"], **ids,
+                          assistant_message_id=done.get("assistant_message_id"))
+    text = job["result_text"] or ""
+    return {
+        **common, **ids, "status": "completed", "harness_job_id": job["job_id"], "worker_id": job["claimed_by"],
+        "reply": text[:REPLY_MAX], "reply_truncated": len(text) > REPLY_MAX, "finish_reason": "stop",
+        "tokens_in": job["tokens_in"], "tokens_out": job["tokens_out"],
+        "tokens_estimated": _estimated(store, job["job_id"]),
+        "cost_usd": "0.000000", "latency_ms": job["duration_ms"], "truncated": via.truncated,
+        "assistant_message_id": done.get("assistant_message_id"), "usage_id": done.get("usage_id"),
+        "usage_recorded": done.get("usage_id") is not None,
+    }
+
+
+def _estimated(store: WorkbenchStore, job_id: str) -> bool:
+    rows = store._rows("SELECT context_json FROM harness_jobs WHERE job_id = ?", (job_id,))
+    raw = rows[0]["context_json"] if rows else "{}"
+    return bool((json.loads(raw) if isinstance(raw, str) else raw).get("tokens_estimated"))
 
 
 def _no_history() -> dict:
@@ -549,8 +663,9 @@ def _keep_turn(store: WorkbenchStore, gate: PolicyGate, thread: dict | None, age
     reply = {"role": "assistant", "content": answer["reply"], "status": "ok", "provider_id": answer["provider_id"],
              "model_id": answer["model_id"], "tokens_in": answer["tokens_in"], "tokens_out": answer["tokens_out"],
              "cost_usd": answer["cost_usd"],
-             "metadata": {k: answer[k] for k in ("provider_name", "provider_kind", "finish_reason", "latency_ms",
-                                                 "tokens_estimated", "reply_truncated", "truncated")}}
+             "metadata": {**{k: answer[k] for k in ("provider_name", "provider_kind", "finish_reason", "latency_ms",
+                                                   "tokens_estimated", "reply_truncated", "truncated")},
+                          "context": answer.get("context")}}
     if usage_in_store:
         try:
             kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=reply,
@@ -632,8 +747,13 @@ class WorkbenchChat:
         secrets_dir: str | None = None,
         clock: Callable[[], datetime.datetime] = utc_now,
         usage_in_store: bool = False,
+        facts_factory: Callable[[], Any] | None = None,
+        harness_wait: float = HARNESS_WAIT,
     ) -> None:
         self.gate = PolicyGate(OpeningLedger(ledger_factory), clock)
+        # Spec 0044: where the context's facts are read, and how long a harness turn is waited for.
+        self.facts_factory = facts_factory
+        self.harness_wait = harness_wait
         self._transport = transport
         self._environ = environ
         self._secrets_dir = secrets_dir
@@ -642,7 +762,8 @@ class WorkbenchChat:
 
     def run(self, store: WorkbenchStore, body: Any) -> dict:
         return run_workbench_chat(body, store, self.gate, self._transport, environ=self._environ,
-                                  secrets_dir=self._secrets_dir, usage_in_store=self._usage_in_store)
+                                  secrets_dir=self._secrets_dir, usage_in_store=self._usage_in_store,
+                                  facts_factory=self.facts_factory, harness_wait=self.harness_wait)
 
     def secret_status(self, provider: Mapping[str, Any]) -> str:
         return describe_provider_secret_status(provider["kind"], provider["base_url"], provider["secret_ref"],

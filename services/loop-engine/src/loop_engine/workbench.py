@@ -41,6 +41,11 @@ secret_ref. `probe_connector` asks its kind's keyless path once through the same
 `connected`, `auth_required`, `unreachable` or `error`. Both tables change in place with a version, as an agent does,
 and every create, change and delete appends a `connector` or `plugin` row to the change trail.
 
+Spec 0044: an `acpx_harness` provider is a subscription harness (Claude Max through claude-acpx, Codex through
+codex-acpx, Gemini through gemini-acpx) run by a pull worker off the cluster (harness_dispatch.py, harness_worker.py): it
+holds no key and no URL, its base_url is `acpx://<harness>`, and its probe asks the harness queue whether a worker that
+runs the harness has heartbeated lately. The same database keeps the queue's workers and jobs.
+
 Spec 0043: the same database keeps /chat's threads (`chat_threads`, changed in place) and their append-only messages
 (`chat_messages`); `chat_threads.py` reads and writes them through this store, and `_append_usage` lets a chat turn write
 its usage ledger row in the same transaction as its messages.
@@ -75,7 +80,10 @@ CAPABILITY = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 AGENT_STATUSES = ("running", "idle", "paused", "draft")
 BOX_RUNTIMES = ("k8s-job", "container", "none")
 BOX_TARGETS = ("c1", "talos", "azure")
-PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "ollama")
+PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "ollama", "acpx_harness")
+# Spec 0044: the subscription harnesses an acpx_harness provider names, as acpx://<harness>.
+HARNESSES = ("claude-acpx", "codex-acpx", "gemini-acpx")
+HARNESS_SCHEME = "acpx://"
 PROVIDER_STATUSES = ("connected", "auth_required", "not_connected", "degraded", "unknown")
 MAX_INT = 2**31 - 1  # INTEGER
 MAX_COST_LIMIT = Decimal("9999.999999")  # NUMERIC(10,6)
@@ -263,6 +271,11 @@ def check_base_url(kind: str, value: Any) -> str:
     openai_compatible provider only, http or https to loopback or a cluster Service. No user, password, query or
     fragment. Returned without a trailing '/'."""
     _text(value, "base_url", 1, MAX_URL)
+    if kind == "acpx_harness" or value.startswith(HARNESS_SCHEME):
+        if kind != "acpx_harness" or value not in harness_urls():
+            raise WorkbenchInvalid("an acpx_harness provider's base_url is acpx://claude-acpx, acpx://codex-acpx or"
+                                   " acpx://gemini-acpx, and only it names one")
+        return value
     if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in value) or "\\" in value:
         raise WorkbenchInvalid("base_url holds only printable ASCII, with no space or backslash")
     try:
@@ -294,6 +307,25 @@ def check_base_url(kind: str, value: Any) -> str:
             except SsrfBlockedError:
                 raise WorkbenchInvalid("base_url's address is not a public one") from None
     return value.rstrip("/") if split.path not in ("", "/") else f"{scheme}://{split.netloc}"
+
+
+def harness_urls() -> tuple[str, ...]:
+    return tuple(HARNESS_SCHEME + h for h in HARNESSES)
+
+
+def provider_harness(provider: dict) -> str | None:
+    """The harness an acpx_harness provider names, else None."""
+    url = provider.get("base_url") or ""
+    if provider.get("kind") != "acpx_harness" or not url.startswith(HARNESS_SCHEME):
+        return None
+    harness = url[len(HARNESS_SCHEME):]
+    return harness if harness in HARNESSES else None
+
+
+def check_keyless_harness(kind: str, secret_ref: Any, key_hint: Any) -> None:
+    """Spec 0044: an acpx_harness provider holds no key, no reference to one and no hint."""
+    if kind == "acpx_harness" and (secret_ref is not None or key_hint is not None):
+        raise WorkbenchInvalid("an acpx_harness provider needs no key: its secret_ref and key_hint are null")
 
 
 def allowed_provider_hosts(environ: Any = None) -> frozenset[str]:
@@ -572,6 +604,7 @@ def check_provider(data: Any, *, partial: bool) -> dict:
         out["base_url"] = check_base_url(out["kind"], out["base_url"])
         if not partial:
             check_key_endpoint(out["kind"], out["base_url"], out["secret_ref"])
+            check_keyless_harness(out["kind"], out["secret_ref"], out["key_hint"])
     return out
 
 
@@ -740,6 +773,7 @@ class WorkbenchStore:
         merged = {**current, **changes}
         merged["base_url"] = check_base_url(merged["kind"], merged["base_url"])
         check_key_endpoint(merged["kind"], merged["base_url"], merged["secret_ref"])
+        check_keyless_harness(merged["kind"], merged["secret_ref"], merged["key_hint"])
         moved = merged["base_url"] != current["base_url"] or merged["kind"] != current["kind"]
         settable = [k for k in PROVIDER_FIELDS if k != "provider_id"]
         values = [merged[k] for k in settable] + [now]
@@ -1104,6 +1138,11 @@ class WorkbenchStore:
         """Spec 0043: one checked usage ledger row on this store's connection, inside its transaction; its usage_id."""
         raise NotImplementedError
 
+    def _claim_lock(self) -> str:
+        """Spec 0044: what a SELECT of the harness queue's next job adds so two workers never claim the same one. SQLite
+        adds nothing: `_tx` is BEGIN IMMEDIATE, so a second writer waits for the first's commit."""
+        return ""
+
 
 def _differs(before: dict | None, after: dict | None, fields: Iterable[str]) -> list[str]:
     """The fields whose value changed, by name."""
@@ -1221,6 +1260,7 @@ def _provider(row: dict) -> dict:
     out["enabled"] = bool(out["enabled"])
     out["status"], out["latency_ms"] = row["status"], row["latency_ms"]
     out["has_secret_ref"] = row["secret_ref"] is not None
+    out["harness"] = provider_harness(out)
     for key in ("last_checked_at", "created_at", "updated_at"):
         out[key] = None if row[key] is None else iso_utc(row[key])
     return out
@@ -1265,7 +1305,7 @@ CREATE TABLE IF NOT EXISTS workbench_agents (
 CREATE TABLE IF NOT EXISTS workbench_providers (
   provider_id     TEXT PRIMARY KEY,
   display_name    TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
-  kind            TEXT NOT NULL CHECK (kind IN ('anthropic', 'openai', 'openai_compatible', 'ollama')),
+  kind            TEXT NOT NULL CHECK (kind IN ('anthropic', 'openai', 'openai_compatible', 'ollama', 'acpx_harness')),
   base_url        TEXT NOT NULL CHECK (length(base_url) BETWEEN 1 AND 512),
   secret_ref      TEXT,
   key_hint        TEXT CHECK (key_hint IS NULL OR length(key_hint) BETWEEN 1 AND 16),
@@ -1367,6 +1407,44 @@ CREATE TRIGGER IF NOT EXISTS chat_messages_no_update BEFORE UPDATE ON chat_messa
   BEGIN SELECT RAISE(ABORT, 'chat_messages is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS chat_messages_no_delete BEFORE DELETE ON chat_messages
   BEGIN SELECT RAISE(ABORT, 'chat_messages is append-only'); END;
+CREATE TABLE IF NOT EXISTS harness_workers (
+  worker_id         TEXT PRIMARY KEY CHECK (length(worker_id) BETWEEN 1 AND 64),
+  display_name      TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  host_label        TEXT NOT NULL DEFAULT 'agent-box' CHECK (length(host_label) BETWEEN 1 AND 64),
+  harnesses_json    TEXT NOT NULL DEFAULT '[]' CHECK (json_type(harnesses_json) = 'array'),
+  status            TEXT NOT NULL DEFAULT 'online' CHECK (status IN ('online', 'busy', 'offline')),
+  active_job_id     TEXT,
+  last_heartbeat_at TEXT NOT NULL,
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS harness_jobs (
+  job_id           TEXT PRIMARY KEY CHECK (length(job_id) BETWEEN 11 AND 67),
+  job_kind         TEXT NOT NULL CHECK (job_kind IN ('chat', 'loop_step')),
+  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx')),
+  agent_id         TEXT NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
+  thread_id        TEXT,
+  run_id           TEXT,
+  step_id          TEXT CHECK (step_id IS NULL OR length(step_id) BETWEEN 1 AND 128),
+  status           TEXT NOT NULL DEFAULT 'queued'
+                   CHECK (status IN ('queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'expired')),
+  prompt_text      TEXT NOT NULL CHECK (length(prompt_text) BETWEEN 1 AND 400000),
+  context_json     TEXT NOT NULL DEFAULT '{}' CHECK (json_type(context_json) = 'object'),
+  result_text      TEXT CHECK (result_text IS NULL OR length(result_text) <= 64000),
+  error_text       TEXT CHECK (error_text IS NULL OR length(error_text) <= 1000),
+  tokens_in        INTEGER NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+  tokens_out       INTEGER NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+  duration_ms      INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+  claimed_by       TEXT,
+  lease_expires_at TEXT,
+  heartbeat_at     TEXT,
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,
+  completed_at     TEXT,
+  CHECK ((status IN ('queued', 'expired', 'cancelled')) OR claimed_by IS NOT NULL),
+  CHECK ((status IN ('completed', 'failed', 'cancelled', 'expired')) = (completed_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS harness_jobs_queue ON harness_jobs (status, harness, created_at);
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
@@ -1384,7 +1462,8 @@ def _allow_auth_required(db: sqlite3.Connection) -> None:
     made again with the new one and its rows copied, as SQLite's own procedure does it (foreign keys off for the swap,
     so no model is cascaded away, and checked after)."""
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_providers'").fetchone()
-    if row is None or "auth_required" in row["sql"]:
+    # Spec 0044: and a file made before acpx_harness has the old kind CHECK, made again the same way.
+    if row is None or ("auth_required" in row["sql"] and "'acpx_harness'" in row["sql"]):
         return
     create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_providers (", 1)[1].split(");", 1)[0]
     db.execute("PRAGMA foreign_keys = OFF")

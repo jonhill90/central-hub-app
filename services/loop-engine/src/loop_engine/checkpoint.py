@@ -19,6 +19,14 @@ refuses UNKNOWN, collision_override and reclaim_freed until it is made again.
 Spec 0040: a run row records whether it was started as a dry run (`dry_run`, true for a row made before the column),
 and a step index settles once: a unique index over the settled rows (status ok, or a verdict) refuses a second, while a
 crashed worker's unsettled row and its retry at the same index are both kept.
+
+Spec 0044 (Audit #11): a run holds a lease. `take_lease` takes or renews it for its owner (a controller's name) while the
+run is open and the lease is free, run out or already the owner's, in one statement, so two owners never both hold it
+(LeaseHeld otherwise). `expired_leases` names the RUNNING or UNKNOWN runs whose lease ran out, and
+`reclaim_expired_lease` makes one FAILED with a `reclaim_freed` event (`lease_expired`) in one transaction, after checking
+again; the caller holds the run's lock, so a controller that still holds it is never reclaimed. `release_lease` ends the
+lease of a run its controller stopped without finishing (paused or failed). `lease_of` reads it with its state:
+`active`, `expired`, `released`, `ended` (the run is DELIVERED, ABORTED or FAILED) or `none`.
 """
 
 from __future__ import annotations
@@ -46,6 +54,10 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_STEER = 4000
 LIST_MAX = 50
 SUMMARY_COLUMNS = ("run_id", "graph_id", "status", "final_node", "receipt_sha256", "created_at", "updated_at")
+LEASE_OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+LEASE_TTL_MIN, LEASE_TTL_MAX = 1, 3600
+# The runs a lease keeps in a slot: what reclaim_expired_lease frees when the lease runs out.
+LEASED_STATUSES = ("RUNNING", "UNKNOWN")
 MAX_COST_USD = 9999.999999  # NUMERIC(10,6)
 
 SCHEMA = """
@@ -133,6 +145,9 @@ ADDED_COLUMNS = (
     ("steps", "cost_usd", "NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0)"),
     ("steps", "by_model_json", "TEXT"),
     ("runs", "dry_run", "INTEGER NOT NULL DEFAULT 1 CHECK (dry_run IN (0, 1))"),
+    ("runs", "lease_owner", "TEXT"),
+    ("runs", "lease_expires_at", "TEXT"),
+    ("runs", "heartbeat_at", "TEXT"),
 )
 CHANGED_FILES_FIXED = """
 CREATE UNIQUE INDEX IF NOT EXISTS steps_run_step_uniq ON steps (run_id, step_index)
@@ -201,6 +216,46 @@ class CheckpointError(Exception):
 
 class RunLockedError(CheckpointError):
     """Another controller holds the run (spec 0020): nothing was run, read or written for it."""
+
+
+class LeaseHeld(CheckpointError):
+    """Another owner holds the run's lease and it has not run out (spec 0044): nothing was changed."""
+
+
+class RunNotOpen(CheckpointError):
+    """The run is not open (DELIVERED, ABORTED or FAILED), so it takes no lease (spec 0044)."""
+
+
+def check_lease(owner: Any, ttl_seconds: Any) -> None:
+    if not isinstance(owner, str) or not LEASE_OWNER.match(owner):
+        raise CheckpointError("lease_owner is 1 to 128 letters, digits, '.', '_', ':' or '-'")
+    if type(ttl_seconds) is not int or not LEASE_TTL_MIN <= ttl_seconds <= LEASE_TTL_MAX:
+        raise CheckpointError(f"ttl_seconds is a whole number from {LEASE_TTL_MIN} to {LEASE_TTL_MAX}")
+
+
+def _as_time(value: Any) -> datetime.datetime | None:
+    if isinstance(value, str):
+        try:
+            value = datetime.datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime.datetime) or value.tzinfo is None:
+        return None
+    return value
+
+
+def lease_view(status: str, owner: Any, expires_at: Any, heartbeat_at: Any, now: Any) -> dict:
+    """A run's lease as the API answers it: its owner, times (UTC ISO 8601) and state."""
+    expires, at = _as_time(expires_at), _as_time(now)
+    if owner is None:
+        state = "none"
+    elif status in TERMINAL_STATUSES:
+        state = "ended"
+    elif expires is None:
+        state = "released"
+    else:
+        state = "active" if at is not None and expires > at else "expired"
+    return {"owner": owner, "expires_at": iso_utc(expires_at), "heartbeat_at": iso_utc(heartbeat_at), "state": state}
 
 
 @dataclass(frozen=True)
@@ -395,6 +450,65 @@ class CheckpointStore:
                 return False
             self.set_run_status(run_id, "FAILED", run.final_node, run.receipt, run.receipt_sha256)
             self._event(run_id, "reclaim_freed", {"reason": reason, "source": source})
+        return True
+
+    # --- the run's lease (spec 0044) ------------------------------------------------------------------------------------
+
+    def take_lease(self, run_id: str, owner: str, ttl_seconds: int) -> dict:
+        """Take or renew the run's lease for `owner` until now + ttl_seconds; the lease as `lease_of` answers it.
+        CheckpointError for no run, RunNotOpen for a run that is not open, LeaseHeld while another owner's has not run
+        out."""
+        check_lease(owner, ttl_seconds)
+        now = self._clock()
+        until = _plus(now, ttl_seconds)
+        with self._tx():
+            row = self._db.execute("SELECT status, lease_owner, lease_expires_at FROM runs WHERE run_id = ?",
+                                   (run_id,)).fetchone()
+            if row is None:
+                raise CheckpointError(f"no run {run_id!r}")
+            _check_takeable(row["status"], row["lease_owner"], row["lease_expires_at"], owner, now)
+            self._db.execute("UPDATE runs SET lease_owner = ?, lease_expires_at = ?, heartbeat_at = ? WHERE run_id = ?",
+                             (owner, until, now, run_id))
+        return self.lease_of(run_id)  # type: ignore[return-value]
+
+    def release_lease(self, run_id: str, owner: str) -> bool:
+        """End `owner`'s lease of a run that is not final (paused or failed); False when it is not theirs or the run is
+        final."""
+        changed = self._db.execute(
+            "UPDATE runs SET lease_expires_at = NULL WHERE run_id = ? AND lease_owner = ? AND status NOT IN (?, ?)",
+            (run_id, owner, *FINAL_STATUSES),
+        ).rowcount
+        return changed == 1
+
+    def lease_of(self, run_id: str) -> dict | None:
+        row = self._db.execute("SELECT status, lease_owner, lease_expires_at, heartbeat_at FROM runs WHERE run_id = ?",
+                               (run_id,)).fetchone()
+        if row is None:
+            return None
+        return lease_view(row["status"], row["lease_owner"], row["lease_expires_at"], row["heartbeat_at"], self._clock())
+
+    def expired_leases(self) -> list[str]:
+        """The RUNNING or UNKNOWN runs whose lease has run out, by run id."""
+        now = _as_time(self._clock())
+        rows = self._db.execute(
+            "SELECT run_id, lease_expires_at FROM runs WHERE status IN (?, ?) AND lease_expires_at IS NOT NULL"
+            " ORDER BY run_id", LEASED_STATUSES).fetchall()
+        return [r["run_id"] for r in rows if _expired(r["lease_expires_at"], now)]
+
+    def reclaim_expired_lease(self, run_id: str) -> bool:
+        """A RUNNING or UNKNOWN run whose lease ran out becomes FAILED, keeping its final node and receipt, with a
+        `reclaim_freed` event (reason lease_expired, its last owner), in one transaction; False, changing nothing, when
+        it no longer is one. The caller holds the run's lock."""
+        with self._tx():
+            row = self._db.execute("SELECT status, lease_owner, lease_expires_at FROM runs WHERE run_id = ?",
+                                   (run_id,)).fetchone()
+            if row is None or row["status"] not in LEASED_STATUSES or not _expired(row["lease_expires_at"],
+                                                                                   _as_time(self._clock())):
+                return False
+            run = self.get_run(run_id)
+            self.set_run_status(run_id, "FAILED", run.final_node, run.receipt, run.receipt_sha256)  # type: ignore[union-attr]
+            self._event(run_id, "reclaim_freed", {"reason": "lease_expired", "source": "lease",
+                                                  "lease_owner": row["lease_owner"]})
         return True
 
     # --- steps -------------------------------------------------------------------------------------------------------
@@ -612,6 +726,26 @@ def _check_step(
     if by_model is not None and not isinstance(by_model, dict):
         raise CheckpointError("by_model is None or a JSON object")
     return check_cost(cost_usd)
+
+
+def _plus(now: str, seconds: int) -> str:
+    """`now` (the store's clock, ISO 8601) plus `seconds`, in the same form."""
+    at = _as_time(now)
+    if at is None:
+        raise CheckpointError("the store's clock is not an ISO 8601 time with an offset")
+    return (at + datetime.timedelta(seconds=seconds)).astimezone(datetime.timezone.utc).isoformat(timespec="microseconds")
+
+
+def _expired(expires_at: Any, now: datetime.datetime | None) -> bool:
+    expires = _as_time(expires_at)
+    return expires is not None and now is not None and expires <= now
+
+
+def _check_takeable(status: str, holder: Any, expires_at: Any, owner: str, now: Any) -> None:
+    if status not in OPEN_STATUSES:
+        raise RunNotOpen(f"the run is {status}; it takes no lease")
+    if holder is not None and holder != owner and not _expired(expires_at, _as_time(now)) and expires_at is not None:
+        raise LeaseHeld("another controller holds the run's lease and it has not run out")
 
 
 def _open_run(row: Any) -> dict:

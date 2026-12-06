@@ -14,12 +14,19 @@
 // (loop-engine's /workbench/chat/threads, chat_threads.py) by the same order, every one of them admins only, since a
 // transcript is what an admin typed and was answered; reads need no same-origin header, changes do.
 //
+// Spec 0044: every reply names the context loop-engine injected (skills and facts, by the ontology's version), and a
+// turn on an acpx_harness provider is a job an acpx worker runs: a reply within loop-engine's wait names the job and the
+// worker; one still running is passed on as loop-engine's 202 (`queued`, `claimed` or `running` and the job's id), and
+// its reply is kept in the thread when the worker completes, read back through /api/v1/workbench/harness/jobs/<id>
+// (harness-workers.ts) and the thread.
+//
 // A refusal carries the app's fixed sentence for its reason and, when loop-engine said why, its `code` and `detail`
 // (a fixed sentence, or a provider's error redacted of the key) and the provider and secret_ref to fix. No key is ever
 // sent here, received or shown.
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Reason } from './loop-control'
-import { ACTOR_HEADER, MODEL_ID, PROVIDER_KINDS, SLUG, WB_REASONS, changeActor, checkSecretRef, chars, isObj, looksLikeAKey, moneyText, refusal, type WbReason } from './workbench-control'
+import { contextOut } from './harness-workers'
+import { ACPX_HARNESSES, ACTOR_HEADER, MODEL_ID, PROVIDER_KINDS, SLUG, WB_REASONS, changeActor, checkSecretRef, chars, isObj, looksLikeAKey, moneyText, refusal, type WbReason } from './workbench-control'
 
 export const CHAT_PATH = '/workbench/chat'
 export const CHAT_MAX_REQUEST = 1024 * 1024 // loop-engine's MAX_BODY: 200,000 characters of up to 4 bytes, and the JSON
@@ -55,13 +62,18 @@ export const CHAT_CODES: Record<string, { status: number; reason: WbReason }> = 
   thread_not_found: { status: 404, reason: 'not_found' },
   thread_archived: { status: 409, reason: 'conflict' },
   thread_agent_mismatch: { status: 409, reason: 'conflict' },
+  // Spec 0044: a harness job that failed (a receipt in the thread, like provider_error), and no online worker for it.
+  harness_failed: { status: 502, reason: 'provider_error' },
+  harness_unavailable: { status: 503, reason: 'model_not_available' },
 }
 
 type Json = Record<string, unknown>
 const bad = (detail: string): never => { throw new Refused(400, 'bad_request', detail) }
 
-// Spec 0043: loop-engine's ids (chat_threads.py).
+// Spec 0043: loop-engine's ids (chat_threads.py); spec 0044's harness job and worker.
 export const THREAD_ID = /^ct-[0-9a-f]{8,64}$/
+const JOB_ID = /^hj-[0-9a-f]{8,64}$/
+const WORKER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/
 export const MESSAGE_ID = /^cm-[0-9a-f]{8,64}$/
 const USAGE_ID = /^[0-9]{1,19}$/
 export const THREAD_TITLE_MAX = 120
@@ -114,7 +126,32 @@ export function chatOut(r: unknown): Json | null {
   const keys = ['agent_id', 'agent_name', 'provider_id', 'provider_name', 'provider_kind', 'model_id', 'reply', 'finish_reason', 'tokens_in', 'tokens_out', 'cost_usd', 'latency_ms', 'usage_recorded', 'truncated']
   // Spec 0040: whether a count is loop-engine's estimate (the provider reported none); kept when it is sent.
   if (typeof r.tokens_estimated === 'boolean') keys.push('tokens_estimated')
-  return { ...Object.fromEntries(keys.map((k) => [k, r[k]])), reply_truncated: r.reply_truncated === true, ...keptIn(r) }
+  // Spec 0044: the injected context, and for a harness turn its job and worker; each kept when sent, and an answer
+  // that sends one that is not what it should be is refused whole.
+  const extra: Json = {}
+  if (r.context !== undefined) { const c = contextOut(r.context); if (!c) return null; extra.context = c }
+  const harnessTurn = r.harness !== undefined || r.harness_job_id !== undefined || r.worker_id !== undefined
+  if (harnessTurn || r.provider_kind === 'acpx_harness') {
+    if (r.provider_kind !== 'acpx_harness' || r.status !== 'completed' || !(ACPX_HARNESSES as readonly unknown[]).includes(r.harness)) return null
+    if (typeof r.harness_job_id !== 'string' || !JOB_ID.test(r.harness_job_id) || typeof r.worker_id !== 'string' || !WORKER_ID.test(r.worker_id)) return null
+    Object.assign(extra, { status: 'completed', harness: r.harness, harness_job_id: r.harness_job_id, worker_id: r.worker_id })
+  }
+  return { ...Object.fromEntries(keys.map((k) => [k, r[k]])), reply_truncated: r.reply_truncated === true, ...keptIn(r), ...extra }
+}
+
+/** Spec 0044: a harness turn still running when loop-engine's wait ended (its 202), kept to the contract's fields. */
+export function queuedOut(r: unknown): Json | null {
+  if (!isObj(r)) return null
+  const id = (v: unknown, re: RegExp) => v === null || (typeof v === 'string' && re.test(v))
+  const ok = ['queued', 'claimed', 'running'].includes(r.status as string) && typeof r.job_id === 'string' && JOB_ID.test(r.job_id)
+    && (ACPX_HARNESSES as readonly unknown[]).includes(r.harness) && typeof r.agent_id === 'string' && SLUG.test(r.agent_id) && str(r.agent_name, 128)
+    && typeof r.model_id === 'string' && MODEL_ID.test(r.model_id) && typeof r.provider_id === 'string' && SLUG.test(r.provider_id) && str(r.provider_name, 128)
+    && r.provider_kind === 'acpx_harness' && id(r.thread_id, THREAD_ID) && id(r.user_message_id, MESSAGE_ID) && typeof r.thread_created === 'boolean'
+    && typeof r.history_recorded === 'boolean'
+  if (!ok) return null
+  const out: Json = Object.fromEntries(['status', 'job_id', 'harness', 'agent_id', 'agent_name', 'model_id', 'provider_id', 'provider_name', 'provider_kind', 'thread_id', 'user_message_id', 'thread_created', 'history_recorded'].map((k) => [k, r[k]]))
+  if (r.context !== undefined) { const c = contextOut(r.context); if (!c) return null; out.context = c }
+  return out
 }
 
 /** Spec 0043: the thread a turn was kept in and its two messages' ids, each null when loop-engine did not keep it;
@@ -198,6 +235,12 @@ export async function workbenchChat(req: Request, deps: Deps = {}): Promise<Answ
       const reason = (typeof a.body.reason === 'string' && a.body.reason in WB_REASONS ? a.body.reason : 'loop_api_error') as WbReason
       return { status: a.status, body: { error: WB_REASONS[reason], reason, ...(typeof a.body.status === 'number' ? { status: a.body.status } : {}) } }
     }
+    // Spec 0044: a harness job still running is loop-engine's 202, passed on as one.
+    if (a.status === 202) {
+      const queued = queuedOut(a.body.result)
+      if (!queued) throw new Refused(502, 'loop_api_bad_response')
+      return { status: 202, body: { ok: true, status: 202, result: queued } }
+    }
     const result = chatOut(a.body.result)
     if (!result) throw new Refused(502, 'loop_api_bad_response')
     return { status: 200, body: { ok: true, status: 200, result } }
@@ -219,7 +262,9 @@ const THREAD_LIST_MAX = 200
 const MESSAGES_MAX = 1000
 export const THREAD_ROLES = ['user', 'assistant', 'system'] as const
 export const THREAD_STATUSES = ['ok', 'blocked', 'error'] as const
-const META_KEYS = ['provider_name', 'provider_kind', 'finish_reason', 'latency_ms', 'tokens_estimated', 'reply_truncated', 'truncated', 'code', 'http_status', 'provider_id', 'model_id', 'redacted'] as const
+const META_KEYS = ['provider_name', 'provider_kind', 'finish_reason', 'latency_ms', 'tokens_estimated', 'reply_truncated', 'truncated', 'code', 'http_status', 'provider_id', 'model_id', 'redacted', 'harness', 'harness_job_id', 'worker_id'] as const
+// Spec 0044: the harness keys' own rules, so no other text passes under their names.
+const META_RULES: Partial<Record<(typeof META_KEYS)[number], RegExp>> = { harness: /^(claude|codex|gemini)-acpx$/, harness_job_id: /^hj-[0-9a-f]{8,64}$/, worker_id: /^[a-z0-9][a-z0-9._-]{0,63}$/ }
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/
 const time = (v: unknown) => typeof v === 'string' && TIME.test(v)
 const KEY_LIKE = /(?:^|[\s:/=])(?:sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer\s)/i
@@ -295,7 +340,11 @@ export function messageOut(r: unknown): Json | null {
     && isObj(r.metadata) && time(r.created_at)
   if (!ok) return null
   const meta = r.metadata as Json
-  const metadata = Object.fromEntries(META_KEYS.filter((k) => ['string', 'number', 'boolean'].includes(typeof meta[k]) && (typeof meta[k] !== 'string' || chars(meta[k] as string) <= 128)).map((k) => [k, meta[k]]))
+  const metadata: Json = Object.fromEntries(META_KEYS.filter((k) => ['string', 'number', 'boolean'].includes(typeof meta[k]) && (typeof meta[k] !== 'string' || chars(meta[k] as string) <= 128)
+    && (!META_RULES[k] || (typeof meta[k] === 'string' && META_RULES[k]!.test(meta[k] as string)))).map((k) => [k, meta[k]]))
+  // Spec 0044: the context the reply was made with, rebuilt; left out when it is not that shape.
+  const context = meta.context === undefined ? null : contextOut(meta.context)
+  if (context) metadata.context = context
   const content = r.role === 'system' ? cleanDetail(r.content) ?? '' : r.content
   return { ...Object.fromEntries(['message_id', 'thread_id', 'seq', 'role', 'status', 'provider_id', 'model_id', 'usage_id', 'tokens_in', 'tokens_out', 'cost_usd', 'created_at'].map((k) => [k, r[k]])), content, metadata }
 }

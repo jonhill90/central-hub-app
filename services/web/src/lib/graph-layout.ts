@@ -245,7 +245,9 @@ export function inspectNode(t: Topology, id: string): NodeInspection | null {
   const desc = node?.description ?? panel?.description
   if (desc) facts.push({ label: 'Description', value: desc })
   if (node) {
-    const fields: [keyof typeof node, string][] = [['model', 'Model'], ['criteria', 'Criteria'], ['check', 'Check'], ['question', 'Question'], ['action', 'Action'], ['reason', 'Reason']]
+    // Spec 0040's agent and spec 0044's deterministic engine.
+    if (node.engine) facts.push({ label: 'Engine', value: `${node.engine} (deterministic, no model)` })
+    const fields: [keyof typeof node, string][] = [['agent', 'Agent'], ['model', 'Model'], ['criteria', 'Criteria'], ['check', 'Check'], ['question', 'Question'], ['action', 'Action'], ['reason', 'Reason']]
     for (const [k, label] of fields) if (typeof node[k] === 'string') facts.push({ label, value: node[k] as string })
     if (node.deadline_days !== undefined) facts.push({ label: 'Deadline', value: `${node.deadline_days} ${node.deadline_days === 1 ? 'day' : 'days'}` })
     if (node.condition?.any) facts.push({ label: 'When any', value: node.condition.any.join(', ') })

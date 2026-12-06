@@ -32,8 +32,15 @@ const RUN_SELECT = 'SELECT r.run_id, r.graph_id, r.status, r.final_node, r.recei
 
 // $1 status or NULL, $2 rows to fetch. Newest change first, as loop-engine's own list orders.
 export const LIST_SQL = `${RUN_SELECT} WHERE ($1::text IS NULL OR r.status = $1::text) ORDER BY r.updated_at DESC, r.run_id COLLATE "C" LIMIT $2::int`
+// Spec 0044: the run's lease, from loop.runs' lease_owner, lease_expires_at and heartbeat_at, read through to_jsonb so
+// a schema from before them reads as no lease rather than failing; its state as loop-engine's GET /runs/<id> names it.
+const L = (col: string) => `(to_jsonb(r) ->> '${col}')`
+const LT = (col: string) => `CASE WHEN ${L(col)} IS NULL THEN NULL ELSE ${T(`${L(col)}::timestamptz`)} END`
+const LEASE_SELECT = `, ${L('lease_owner')} AS lease_owner, ${LT('lease_expires_at')} AS lease_expires_at, ${LT('heartbeat_at')} AS heartbeat_at,`
+  + ` CASE WHEN ${L('lease_owner')} IS NULL AND ${L('lease_expires_at')} IS NULL THEN 'none' WHEN r.status IN ('DELIVERED', 'ABORTED', 'FAILED') THEN 'ended'`
+  + ` WHEN ${L('lease_expires_at')} IS NULL THEN 'released' WHEN ${L('lease_expires_at')}::timestamptz > now() THEN 'active' ELSE 'expired' END AS lease_state`
 // $1 run_id.
-export const RUN_SQL = `${RUN_SELECT} WHERE r.run_id = $1::text`
+export const RUN_SQL = `${RUN_SELECT.replace(' FROM loop.runs AS r', `${LEASE_SELECT} FROM loop.runs AS r`)} WHERE r.run_id = $1::text`
 // $1 run_id, $2 how many of the newest rows; returned oldest first.
 export const STEPS_SQL = `SELECT step_index, node_id, round_num, status, verdict, tokens_in::text AS tokens_in, tokens_out::text AS tokens_out, receipt_sha256, ${T('created_at')} AS created_at`
   + ' FROM (SELECT * FROM loop.steps WHERE run_id = $1::text ORDER BY seq DESC LIMIT $2::int) AS s ORDER BY step_index, seq'

@@ -20,6 +20,21 @@ Any refusal or failure is the node's: a worker `crash` (the run FAILED, to resum
 worker's reply, redacted, is the change its judges review (`ReplyArtifact`): its sha256 is what a PASS must name, and a
 resumed run finds it again in its last settled worker step. A live workbench run binds no script command, so a script
 node is BLOCKED (a person decides at the graph's ask). No output, receipt or error holds the key, a URL or an address.
+
+Spec 0044:
+
+- **Context.** A worker's or judge's system prompt carries `context_builder.build_context` for its agent and brief (the
+  verified skills' summaries, the most relevant runtime facts, the ontology), and its output says what was injected.
+- **Subscription harnesses.** An agent whose model is an `acpx_harness` provider's is run through the harness queue
+  (harness_dispatch.py): no key is read; the step is queued as a `loop_step` job (its run and node named) once a worker
+  that runs the harness is online, and waited for up to `harness_wait` seconds (then cancelled: a crash, to resume). A
+  completed job is the node's reply, recorded in the ledger with the run's id at cost 0; a failed one a crash. The
+  factory refuses (422) a graph whose agent runs a harness no online worker runs, before anything is written.
+- **Engine judges.** A judge naming `engine` is decided here, never by a model: `blast_radius` walks the runtime facts
+  from the run's `target` input (an entity key, graph_analyze.blast_radius) and PASSes only when the worker's reply
+  names every entity hit; `contradictions` (graph_analyze.contradictions) FAILs on each single-valued predicate with two
+  active values whose subject the reply or the inputs name. No facts store, or no target for blast_radius, is BLOCKED,
+  never a PASS. Such a judge needs no agent, and spends no token.
 """
 
 from __future__ import annotations
@@ -30,8 +45,14 @@ import threading
 import time
 from typing import Any, Callable, Mapping
 
+from decimal import Decimal
+
 from .checkpoint import CheckpointStore
+from .context_builder import build_context, context_summary, read_facts
 from .dispatch import DispatchRefused
+from .graph_analyze import blast_radius, contradictions
+from .harness_dispatch import cancel_job, enqueue_job, online_workers, wait_for_job
+from .ontology import parse_entity
 from .policy_gate import PolicyGate, estimate_tokens
 from .providers import (
     JUDGE_INSTRUCTIONS,
@@ -45,7 +66,7 @@ from .providers import (
 from .runner import Executors
 from .safe_fetch import FetchError
 from .secret_resolver import SecretResolutionError, resolve_provider_secret
-from .workbench import WorkbenchInvalid, WorkbenchStore
+from .workbench import WorkbenchInvalid, WorkbenchStore, provider_harness
 from .workbench_chat import (
     GATE_DETAIL,
     RESERVED_REPLY_TOKENS,
@@ -62,6 +83,9 @@ LIVE_ENV = "LOOP_ENGINE_ALLOW_LIVE_WORKBENCH"
 MODEL_KINDS = ("worker", "judge")
 REPLY_MAX = 16_000  # a worker's reply kept as its output and its judges' change
 BRIEF_MAX = 120_000  # characters of a node's brief: its task and feedback, or the change under review
+HARNESS_WAIT = 600.0  # seconds a live step waits for its harness job (spec 0044)
+BLAST_HOPS = 4
+FINDINGS_MAX = 50
 
 
 class ReplyArtifact:
@@ -100,6 +124,9 @@ class WorkbenchNodeExecutor:
         *,
         environ: Mapping[str, str] | None = None,
         secrets_dir: str | None = None,
+        facts_factory: Callable[[], Any] | None = None,
+        harness_wait: float = HARNESS_WAIT,
+        harness_interval: float = 0.5,
     ) -> None:
         self._factory = workbench_factory
         self._gate = gate
@@ -107,10 +134,15 @@ class WorkbenchNodeExecutor:
         self._transport = transport
         self._environ = environ
         self._secrets_dir = secrets_dir
+        self._facts = facts_factory
+        self._harness_wait = harness_wait
+        self._harness_interval = harness_interval
 
     def execute(self, request: NodeRequest) -> NodeResult:
         if request.kind == "script":
             return NodeResult("crash", "BLOCKED", {"error": "a live workbench run binds no script command; a person decides"})
+        if request.kind == "judge" and request.engine:
+            return engine_judge(request, self._facts)
         blocked = "BLOCKED" if request.kind == "judge" else None
         try:
             text, tokens_in, tokens_out, meta = self._call(request)
@@ -142,20 +174,26 @@ class WorkbenchNodeExecutor:
         except Exception:  # noqa: BLE001 - a policy that cannot be built refuses the call
             raise _Refused("crash", GATE_DETAIL["policy_invalid"]) from None
         system, _ = system_prompt(agent)
-        system = f"{system}\n\n{_instructions(request)}"
-        messages = [{"role": "user", "content": _brief(request)}]
-        priced = model is None or (model.get("input_cost_per_mtok") is not None
-                                    and model.get("output_cost_per_mtok") is not None)
+        brief = _brief(request)
+        bundle = build_context(agent, brief, self._facts)
+        system = f"{system}\n\n{bundle.text}\n\n{_instructions(request)}"
+        messages = [{"role": "user", "content": brief}]
+        subscription = provider is not None and provider["kind"] == "acpx_harness"  # spec 0044: costs 0
+        priced = subscription or model is None or (model.get("input_cost_per_mtok") is not None
+                                                   and model.get("output_cost_per_mtok") is not None)
         prompt_tokens = estimate_tokens(system, messages[0]["content"])
         decision = self._gate.admit_model(
             policy, model_id, prompt_tokens, priced=priced, reserve=True,
-            estimated_cost=None if model is None else price(model, prompt_tokens, RESERVED_REPLY_TOKENS),
+            estimated_cost=Decimal(0) if subscription else None if model is None else price(
+                model, prompt_tokens, RESERVED_REPLY_TOKENS),
         )
         if not decision.allowed:
             raise _Refused("crash", f"the policy gate refused the call ({decision.reason})")
         try:
             if model is None or not model["enabled"] or provider is None or not provider["enabled"]:
                 raise _Refused("crash", "the agent's model or its provider is missing or switched off")
+            if provider["kind"] == "acpx_harness":
+                return self._via_harness(request, agent, policy, model_id, provider, system, brief, bundle.meta)
             try:
                 key = resolve_provider_secret(provider["kind"], provider["base_url"], provider["secret_ref"],
                                               environ=self._environ, secrets_dir=self._secrets_dir)
@@ -189,8 +227,78 @@ class WorkbenchNodeExecutor:
             "agent": agent["agent_id"], "model": model_id, "provider_id": provider["provider_id"],
             "cost_usd": None if cost is None else str(cost), "latency_ms": latency, "usage_recorded": recorded,
             "tokens_estimated": reply.tokens_in is None or reply.tokens_out is None,
+            "context": context_summary(bundle.meta),
         }
         return text, tokens_in, tokens_out, meta
+
+    def _via_harness(self, request: NodeRequest, agent: dict, policy: Any, model_id: str, provider: dict, system: str,
+                     brief: str, context: dict) -> tuple[str, int, int, dict]:
+        """Spec 0044: the step as a loop_step job, waited for; the caller lets the gate's slot go."""
+        harness = provider_harness(provider)
+        step_id = f"{request.node_id}:r{request.round_num}"
+        with contextlib.closing(self._factory()) as store:
+            if harness is None or not online_workers(store, harness):
+                raise _Refused("crash", f"no online worker runs {harness or 'the harness'}")
+            job = enqueue_job(store, job_kind="loop_step", harness=harness, agent_id=agent["agent_id"],
+                              prompt_text=f"{system}\n\n## The step's brief (JSON)\n\n{brief}",
+                              context={**context, "model_hint": model_id}, run_id=request.run_id, step_id=step_id)
+            job = wait_for_job(store, job["job_id"], self._harness_wait, interval=self._harness_interval)
+            if job["status"] in ("queued", "claimed", "running"):
+                cancel_job(store, job["job_id"], f"the step waited {int(self._harness_wait)} seconds")
+                raise _Refused("timeout", f"the {harness} job did not end in {int(self._harness_wait)} seconds")
+        if job["status"] != "completed":
+            raise _Refused("crash", f"the {harness} job ended {job['status']}")
+        text = redact(job["result_text"] or "")[:REPLY_MAX]
+        tokens_in, tokens_out = job["tokens_in"], job["tokens_out"]
+        recorded = self._gate.record_usage(policy.principal, model_id, tokens_in, tokens_out, Decimal("0"),
+                                           request.run_id)
+        meta = {
+            "agent": agent["agent_id"], "model": model_id, "provider_id": provider["provider_id"], "cost_usd": "0.000000",
+            "latency_ms": job["duration_ms"], "usage_recorded": recorded, "tokens_estimated": False,
+            "harness": harness, "harness_job_id": job["job_id"], "worker_id": job["claimed_by"],
+            "context": context_summary(context),
+        }
+        return text, tokens_in, tokens_out, meta
+
+
+def engine_judge(request: NodeRequest, facts_factory: Callable[[], Any] | None) -> NodeResult:
+    """Spec 0044: a judge decided from the runtime facts, as the module says; BLOCKED, never a PASS, without them."""
+    engine = request.engine
+    out: dict[str, Any] = {"engine": engine, "judge": request.criteria or request.node_id,
+                           "reviewed_diff_sha256": request.reviewed_diff_sha256}
+    if facts_factory is None:
+        return NodeResult("ok", "BLOCKED", {**out, "verdict": "BLOCKED", "error": "no runtime facts store for the engine"})
+    facts, why = read_facts(facts_factory)
+    if why is not None:
+        return NodeResult("ok", "BLOCKED", {**out, "verdict": "BLOCKED", "error": why})
+    reviewed = request.artifact or ""
+    inputs = {k: v for k, v in request.inputs.items() if isinstance(v, str)}
+    out["facts_read"] = len(facts)
+    if engine == "blast_radius":
+        target = inputs.get("target") or inputs.get("entity")
+        if not target or parse_entity(target) is None:
+            return NodeResult("ok", "BLOCKED", {**out, "verdict": "BLOCKED",
+                                                "error": "the run names no target entity (inputs.target, such as svc:loop-engine)"})
+        found = blast_radius(facts, target, BLAST_HOPS)
+        missed = [i for i in found["impacted"] if i["entity"] not in reviewed]
+        findings = [{"severity": "high", "entity": i["entity"], "hops": i["hops"], "via": i["via"]["predicate"],
+                     "message": f"the plan does not name {i['entity']}, which fails with {target} "
+                                f"({i['hops']} hop(s) via {i['via']['predicate']})"} for i in missed[:FINDINGS_MAX]]
+        out.update(entity=target, impacted=found["count"], unnamed=len(missed),
+                   impacted_entities=[i["entity"] for i in found["impacted"][:FINDINGS_MAX]])
+    elif engine == "contradictions":
+        found = contradictions(facts)
+        named = reviewed + " " + " ".join(inputs.values())
+        hits = [c for c in found if c["subject"] in named]
+        findings = [{"severity": "high", "entity": c["subject"], "predicate": c["predicate"], "objects": c["objects"],
+                     "message": f"{c['subject']} {c['predicate']} has {len(c['objects'])} active values: "
+                                + ", ".join(c["objects"][:5])} for c in hits[:FINDINGS_MAX]]
+        out.update(contradictions_total=len(found), relevant=len(hits))
+    else:
+        return NodeResult("ok", "BLOCKED", {**out, "verdict": "BLOCKED", "error": "an engine this server does not know"})
+    verdict = "FAIL" if findings else "PASS"
+    feedback = "" if not findings else "Address each finding: " + "; ".join(f["message"] for f in findings[:10])
+    return NodeResult("ok", verdict, {**out, "verdict": verdict, "findings": findings, "feedback_for_builder": feedback})
 
 
 def _instructions(request: NodeRequest) -> str:
@@ -211,12 +319,13 @@ def _brief(request: NodeRequest) -> str:
     return json.dumps(body, ensure_ascii=False, sort_keys=True)[:BRIEF_MAX]
 
 
-def check_live_graph(data: dict, store: WorkbenchStore) -> list[str]:
+def check_live_graph(data: dict, store: WorkbenchStore, *, harness_online: bool = False) -> list[str]:
     """Every reason a graph cannot run live here: a worker or judge with no agent, or whose agent is missing or has
-    no primary model. Names node and agent ids only."""
+    no primary model; with `harness_online` (spec 0044), an agent whose model runs on a subscription harness no online
+    worker runs. An engine judge needs no agent. Names node, agent and harness ids only."""
     errors = []
     for node in data.get("nodes", []):
-        if node.get("kind") not in MODEL_KINDS:
+        if node.get("kind") not in MODEL_KINDS or (node.get("kind") == "judge" and node.get("engine")):
             continue
         agent_id = node.get("agent")
         if not agent_id:
@@ -227,6 +336,13 @@ def check_live_graph(data: dict, store: WorkbenchStore) -> list[str]:
             errors.append(f"{node['kind']} {node['id']!r}: no workbench agent {agent_id!r}")
         elif not agent.get("primary_model"):
             errors.append(f"{node['kind']} {node['id']!r}: agent {agent_id!r} has no primary model")
+        elif harness_online:
+            model = store.get_model(agent["primary_model"])
+            provider = store.get_provider(model["provider_id"]) if model is not None else None
+            harness = provider_harness(provider) if provider is not None else None
+            if harness is not None and not online_workers(store, harness):
+                errors.append(f"{node['kind']} {node['id']!r}: agent {agent_id!r} runs on {harness}, and no online"
+                              " worker runs it")
     return errors
 
 
@@ -256,6 +372,9 @@ class WorkbenchLive:
         *,
         environ: Mapping[str, str] | None = None,
         secrets_dir: str | None = None,
+        facts_factory: Callable[[], Any] | None = None,
+        harness_wait: float = HARNESS_WAIT,
+        harness_interval: float = 0.5,
     ) -> None:
         self._workbench = workbench_factory
         self._store = store_factory
@@ -263,10 +382,13 @@ class WorkbenchLive:
         self._transport = transport
         self._environ = environ
         self._secrets_dir = secrets_dir
+        self._facts = facts_factory
+        self._harness_wait = harness_wait
+        self._harness_interval = harness_interval
 
     def __call__(self, data: dict, run_id: str | None) -> tuple[Executors, ReplyArtifact]:
         with contextlib.closing(self._workbench()) as store:
-            errors = check_live_graph(data, store)
+            errors = check_live_graph(data, store, harness_online=True)
         if errors:
             raise DispatchRefused(422, "the graph cannot run live here; nothing was started", {"errors": errors})
         seed = ""
@@ -276,5 +398,7 @@ class WorkbenchLive:
                     seed = last_reply(checkpoints, run_id)
         artifact = ReplyArtifact(seed)
         executor = WorkbenchNodeExecutor(self._workbench, self.gate, artifact, self._transport,
-                                         environ=self._environ, secrets_dir=self._secrets_dir)
+                                         environ=self._environ, secrets_dir=self._secrets_dir,
+                                         facts_factory=self._facts, harness_wait=self._harness_wait,
+                                         harness_interval=self._harness_interval)
         return Executors(executor, executor, executor), artifact

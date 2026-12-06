@@ -33,7 +33,8 @@
       "id": "lane_worker",
       "kind": "worker",
       "description": "Fix one defect-family seam, in its own worktree, on a surface no other open lane changes.",
-      "runner": {"connection": "omniroute", "model": "builder"}
+      "runner": {"connection": "omniroute", "model": "builder"},
+      "agent": "builder"
     },
     {
       "id": "external_gate",
@@ -46,21 +47,24 @@
       "kind": "judge",
       "description": "Is the fix correct, judged against the actual git diff and not the pull request's own words?",
       "runner": {"connection": "omniroute", "model": "judge-code-review"},
-      "criteria": "diff_correctness"
+      "criteria": "diff_correctness",
+      "agent": "reviewer"
     },
     {
       "id": "diff_scope",
       "kind": "judge",
       "description": "Does the diff stay within the one seam, with nothing else changed?",
       "runner": {"connection": "omniroute", "model": "judge-scope"},
-      "criteria": "diff_scope"
+      "criteria": "diff_scope",
+      "agent": "reviewer"
     },
     {
       "id": "diff_claims",
       "kind": "judge",
       "description": "Is every claim in the pull request's description true of the diff?",
       "runner": {"connection": "omniroute", "model": "judge-acceptance"},
-      "criteria": "diff_claims"
+      "criteria": "diff_claims",
+      "agent": "reviewer"
     },
     {
       "id": "escalate",

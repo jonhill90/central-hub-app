@@ -346,6 +346,7 @@ class _Run:
             criteria=spec.get("criteria"),
             check=spec.get("check"),
             agent=spec.get("agent"),
+            engine=spec.get("engine"),
             inputs=dict(self.inputs),
             **extra,
         )

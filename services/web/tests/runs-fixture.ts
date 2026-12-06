@@ -52,6 +52,13 @@ export const EVENTS: [string, string, string | null, number | null, string][] = 
   ['r-paused', 'ask', 'judge', 0, '2026-12-02T08:00:00.000000Z'],
 ]
 export const FINAL = ['DELIVERED', 'ABORTED', 'FAILED']
+// Spec 0044: the leases RUN_SQL reads (loop.runs' lease_owner, lease_expires_at and heartbeat_at, added by ALTER TABLE in
+// loop-engine's schema, so LOOP_SQL above, from before them, shows they read as no lease when absent).
+export const LEASES: Record<string, Record<string, string | null>> = {
+  'r-running': { lease_owner: 'loop-engine:serve-1', lease_expires_at: '2026-12-02T09:02:30.000000Z', heartbeat_at: '2026-12-02T09:01:00.000000Z', lease_state: 'active' },
+  'r-failed': { lease_owner: 'loop-engine:serve-0', lease_expires_at: '2026-12-01T11:31:00.000000Z', heartbeat_at: '2026-12-01T11:30:00.000000Z', lease_state: 'ended' },
+}
+const NO_LEASE = { lease_owner: null, lease_expires_at: null, heartbeat_at: null, lease_state: 'none' }
 
 /** One run's row as the reader's RUN_SELECT returns it from pg: bigint sums as text, times as text. */
 export function runRow(r: (typeof RUNS)[number]): Record<string, unknown> {
@@ -80,7 +87,7 @@ export function mockLoop(fail?: object) {
     if (fail) throw fail
     const byUpdated = [...RUNS].sort((a, b) => b[6].localeCompare(a[6]) || (a[0] < b[0] ? -1 : 1))
     if (sql === LIST_SQL) return { rows: byUpdated.filter((r) => params[0] === null || r[2] === params[0]).slice(0, params[1] as number).map(runRow) }
-    if (sql === RUN_SQL) return { rows: RUNS.filter((r) => r[0] === params[0]).map(runRow) }
+    if (sql === RUN_SQL) return { rows: RUNS.filter((r) => r[0] === params[0]).map((r) => ({ ...runRow(r), ...(LEASES[r[0]] ?? NO_LEASE) })) }
     if (sql === STEPS_SQL) {
       return { rows: STEPS.filter((s) => s[0] === params[0]).slice(-(params[1] as number)).map((s) => ({
         step_index: s[1], node_id: s[2], round_num: s[3], status: s[4], verdict: s[5], receipt_sha256: s[6], tokens_in: String(s[7]), tokens_out: String(s[8]), created_at: s[9] })) }

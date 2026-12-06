@@ -31,6 +31,8 @@ jobs:
         run: |
           cmp services/loop-engine/schemas/skills_catalog.json services/loop-engine/src/loop_engine/skills_catalog.json
           cmp services/loop-engine/schemas/skills_catalog.json services/web/src/lib/skills-catalog.json
+      - name: The web app's copy of the bundled loop graphs is loop-engine's graphs (spec 0053)
+        run: python3 -I scripts/sync_bundled_graphs.py --check
       - name: The web app's runs fixture uses only loop-engine's tables and columns (spec 0022)
         run: |
           python3 - <<'PY'

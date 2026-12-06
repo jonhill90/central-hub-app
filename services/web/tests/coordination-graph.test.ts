@@ -223,7 +223,9 @@ describe('empty and sparse states say what is true (spec 0043)', () => {
     const html = renderToStaticMarkup(createElement(CoordinationGraphView, { view: OFF, agents: [], work, onEdit: () => {} }))
     expect(html).toContain('Workbench agents unavailable: loop control is off')
     expect(html).toContain('Tasks unavailable: loop control is off')
-    expect(html).toContain('Nothing to draw: no workbench agent could be read.')
+    // Spec 0053: the illustrated empty state, pointing to the starter blueprints.
+    expect(html).toContain('data-empty-state="agents"')
+    expect(html).toContain('No workbench agent could be read; the starter blueprints are in Roster &amp; Studio.')
     expect(html).not.toContain('<svg class="cg-svg"')
   })
   it('says there are no workbench agents yet, and no handoffs on /work yet', () => {

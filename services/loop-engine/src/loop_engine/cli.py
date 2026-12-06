@@ -16,6 +16,7 @@
                                 [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate] [--allow-live-workbench]
                                  [--enable-scheduler [--scheduler-tick-seconds S]]]
     python -m loop_engine ontology-sync (--db FILE | --pg-dsn-env [VAR]) [--json]
+    python -m loop_engine seed-starter (--db FILE | --pg-dsn-env [VAR]) [--json] [--dry-run]
     python -m loop_engine worker --hub-url URL --token-file FILE --worker-id ID --harnesses H[,H...]
                                  [--command-template T] [--workdir DIR] [--job-timeout S] [--max-jobs N]
 
@@ -87,6 +88,13 @@ besides the system's.
 Spec 0047: `serve --enable-scheduler` (or LOOP_ENGINE_ENABLE_SCHEDULER=1, with --graphs-dir) starts the scheduler thread
 (scheduler.py), which starts each enabled scheduled trigger's run every interval_seconds, claimed by compare and set so
 a firing starts once; off by default, GET /workbench/schedules says so and Run Now still starts a trigger's run.
+
+Spec 0053: `seed-starter` writes the starter rows (starter_seed.py) into the --db file or schema loop: three box
+templates, the jonhill90/skills source, the draft planner, reviewer and builder agents, three keyless providers turned
+off, one scheduled eval trigger turned off and set to dry run, and the starter plan's tasks. INSERT ... ON CONFLICT DO
+NOTHING in one transaction, so running it again writes nothing; `--dry-run` says what it would write and writes
+nothing. Only this command writes them: `migrate`, `serve` and the pages never do. Exit 0, 1 when the database refuses
+(nothing is written), 2 for a usage error.
 """
 
 from __future__ import annotations
@@ -374,6 +382,32 @@ def _migrate(args: argparse.Namespace) -> int:
         print(f"loop-engine migrate: {exc}", file=sys.stderr)
         return 1
     print(f"loop-engine migrate: schema loop ready ({', '.join(tables)})")
+    return 0
+
+
+def _seed_starter(args: argparse.Namespace) -> int:
+    from .starter_seed import SeedError, seed_pg, seed_sqlite
+
+    try:
+        if args.pg_dsn_env:
+            summary = seed_pg(_pg_dsn(args.pg_dsn_env), args.pg_dsn_env, dry_run=args.dry_run)
+        elif args.db:
+            summary = seed_sqlite(args.db, dry_run=args.dry_run)
+        else:
+            raise _Usage("name the workbench: --db FILE or --pg-dsn-env [VAR]")
+    except _Usage as exc:
+        print(f"loop-engine seed-starter: {exc}", file=sys.stderr)
+        return 2
+    except (SeedError, CheckpointError) as exc:
+        print(f"loop-engine seed-starter: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        json.dump({"dry_run": args.dry_run, "tables": summary}, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+    else:
+        verb = "would write" if args.dry_run else "wrote"
+        for table, n in summary.items():
+            print(f"loop-engine seed-starter: {table}: {verb} {n['inserted']}, {n['present']} present")
     return 0
 
 
@@ -826,6 +860,11 @@ def main(argv: list[str] | None = None) -> int:
     sync.add_argument("--db", help="the SQLite workbench file")
     pg_option(sync)
     sync.add_argument("--json", action="store_true", help="print the result as JSON")
+    seed = commands.add_parser("seed-starter", help="write the sourced, keyless starter rows once (spec 0053)")
+    seed.add_argument("--db", help="the SQLite workbench file")
+    pg_option(seed)
+    seed.add_argument("--json", action="store_true", help="print what was written as JSON")
+    seed.add_argument("--dry-run", action="store_true", help="say what would be written and write nothing")
     from .harness_worker import add_arguments as worker_arguments
 
     worker = commands.add_parser("worker", help="the subscription harness pull worker an agent box runs (spec 0044)")
@@ -847,6 +886,8 @@ def main(argv: list[str] | None = None) -> int:
         return _serve(args)
     if args.command == "ontology-sync":
         return _ontology_sync(args)
+    if args.command == "seed-starter":
+        return _seed_starter(args)
     if args.command == "worker":
         from .harness_worker import main as worker_main
 

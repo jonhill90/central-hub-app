@@ -1,9 +1,14 @@
 // The Command Center on / (spec 0029, spec 0037): the live workbench pulse, the asks waiting on a person, the run board
 // and the workspaces. Spec 0049 took out the Lab Map, whose static rooms disagreed with the live connectors. It draws only
 // what the page read on the server and passes in; every tile carries whether its number is known (data-known) and says
-// why when it is not.
+// why when it is not. Spec 0053: the first screen opens on the hero (HomeHero), drawn from the real counts, and an empty
+// run board shows the night-shift grid it will fill and how to start, never a bare "No run yet.".
 import Link from 'next/link'
-import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Layers, ListChecks, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
+import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Gauge, Layers, ListChecks, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
+import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
+import { HomeHero } from './HomeHero'
+import { NightShiftPreview } from './NightShiftPreview'
+import { EmptyStateVisual } from './EmptyStateVisual'
 import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
 import { BOARD, agentPulse, askMetric, deriveRunBoard, factMetric, providerPulse, pulseLine, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
 import { RunPill, when } from './RunParts'
@@ -30,8 +35,10 @@ export const WORKSPACES = [
   { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },
 ]
 
-export function CommandCenter({ sheets, list, asked = list, stats, view, now }: {
+export function CommandCenter({ sheets, list, asked = list, stats, view, now, loops = null }: {
   sheets: number | null
+  /** Spec 0053: the loop graphs, loop-engine's live list or the ones this build ships with. */
+  loops?: { count: number; source: 'live' | 'bundled' } | null
   /** The newest runs, for the board; and the runs paused on a question, read on their own so none is missed. */
   list: RunList | null; asked?: RunList | null
   stats: FactStats | null; view: WorkbenchPulseView; now: number
@@ -44,9 +51,9 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now }: 
   const statusCount = (s: string) => live?.runs.filter((r) => r.status === s).length ?? 0
   return (
     <>
-      <div className="cc-head">
+      <div className="cc-head wb-page-head">
         <div>
-          <h1>Command Center</h1>
+          <h1><Gauge size={24} aria-hidden="true" /> Command Center</h1>
           <p className="muted cc-pulse">{pulseLine(list, view, asked)}</p>
         </div>
         <nav className="cc-actions" aria-label="Quick actions">
@@ -55,6 +62,14 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now }: 
           <Link className="btn sm" href="/runs"><Activity size={16} aria-hidden="true" />Loops</Link>
         </nav>
       </div>
+      <HomeHero
+        facts={{ label: 'facts', value: stats && stats.available ? stats.facts : null, href: '/facts', detail: stats && stats.available ? `${stats.active_facts.toLocaleString('en-US')} active, every one with its evidence` : 'the fact graph cannot be read' }}
+        rings={[
+          { label: 'loop graphs', value: loops?.count ?? null, href: '/harness', detail: loops ? (loops.source === 'live' ? 'live from loop-engine' : 'bundled with this build') : 'not read' },
+          { label: 'hub-mcp tools', value: HUB_MCP_TOOL_COUNT, href: '/connect', detail: 'what an agent harness can call' },
+          { label: 'entities', value: stats && stats.available ? stats.entities : null, href: '/facts', detail: stats && stats.available ? 'the fact graph\'s nodes; a dot stands for several' : 'the fact graph cannot be read' },
+        ]}
+      />
       <section className="tiles kpis cc-kpis" aria-label="Key numbers">
         <Kpi label="Agents" m={agentPulse(view, sheets)} Icon={Bot} href="/agents" />
         <Kpi label="Needs Jon" m={needs} Icon={BellRing} href="/runs?status=PAUSED_ASK" alert={needs.known && (needs.value ?? 0) > 0} />
@@ -92,7 +107,13 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now }: 
         <section className="card cc-panel" aria-labelledby="cc-board">
           <h2 id="cc-board">Run board</h2>
           {!live ? <p className="needs"><strong>Not connected.</strong> The board is worked out from the runs once they can be read.</p>
-            : board.total === 0 ? <p className="needs">No run yet.</p>
+            : board.total === 0 ? (
+              <EmptyStateVisual compact headingLevel={3} art="runs" title="No run yet: the night shift is idle"
+                text={`Nothing has run on this hub yet. Start a loop from ${loops ? `the ${loops.count} definitions` : 'a loop definition'} and its jobs fill this grid.`}
+                action={{ href: '/runs', label: 'Start a run' }}>
+                <NightShiftPreview caption="A preview: nine slots, none taken." />
+              </EmptyStateVisual>
+            )
             : (
               <>
                 <div className="dist" role="img" aria-label={BOARD.map((b) => `${b.label} ${board.counts[b.id]}`).join(', ')}>

@@ -6,6 +6,7 @@
 // neighbourhood and opens the Node Inspector beside it; Escape clears. Everything shown was read on the server for
 // this request: nothing is sampled or made up, and what could not be read is said. Spec 0046: an agent's bound
 // connectors are real Agent -> Connector edges, and the Node Inspector lists them.
+import { EmptyStateVisual } from './EmptyStateVisual'
 import Link from 'next/link'
 import { useMemo, useState, type KeyboardEvent } from 'react'
 import { AlertTriangle, Check, ExternalLink, Pencil, X } from 'lucide-react'
@@ -64,7 +65,11 @@ export function CoordinationGraphView({ view, agents, work, initialFilter = 'all
       {notes.length > 0 && <ul className="cg-notes" role="status">{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
       <div className="cg-body">
         <div className="cg-canvas" onClick={(e) => { if (e.target === e.currentTarget) setSel(null) }}>
-          {shown.nodes.length === 0 ? <p className="wb-empty-s cg-empty">{live ? 'No workbench agents yet.' : 'Nothing to draw: no workbench agent could be read.'}</p> : (
+          {shown.nodes.length === 0 ? (
+            <EmptyStateVisual compact headingLevel={3} art="agents" title={live ? 'No workbench agent to draw yet' : 'Nothing to draw yet'}
+              text={live ? 'The graph links agents, their tasks and handoffs. Activate the starter planner, reviewer and builder in Roster & Studio, and they appear here.' : 'No workbench agent could be read; the starter blueprints are in Roster & Studio.'}
+              action={{ href: '/agents', label: 'Open Roster & Studio' }} />
+          ) : (
             <svg className="cg-svg" viewBox={`0 0 ${l.width} ${l.height}`} width="100%" style={{ maxWidth: l.width, minWidth: Math.min(l.width, 640), aspectRatio: `${l.width} / ${l.height}` }}
               role="group" aria-labelledby="cg-title" onClick={(e) => { if ((e.target as Element).tagName === 'svg') setSel(null) }}>
               <title id="cg-title">{`Coordination graph: ${shown.nodes.length} nodes in ${l.columns.length} columns, ${shown.edges.length} links`}</title>

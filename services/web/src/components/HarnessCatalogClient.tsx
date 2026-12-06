@@ -1,16 +1,18 @@
 'use client'
 // /harness' search and filter (spec 0030): one box and five filters over the items the page built on the server. With
-// no script every item shows, grouped by kind.
+// no script every item shows, grouped by kind. Spec 0053: the graphs' group is the page's gallery of loop graphs, each
+// with its picture, until a search narrows it to cards; a kind with nothing in it says why, with a picture.
 import Link from 'next/link'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Bot, Boxes, Cable, Network, Search, Workflow } from 'lucide-react'
+import { EmptyStateVisual } from './EmptyStateVisual'
 import { HARNESS_FILTERS, filterHarness, harnessCounts, type HarnessFilter, type HarnessItem, type HarnessKind } from '@/lib/harness-catalog'
 
 const KIND_LABELS: Record<HarnessKind, string> = { graph: 'Loop graphs', endpoint: 'Hub API endpoints', seam: 'Runtime seams', agent: 'Agents', room: 'Areas and rooms' }
 const KIND_ICONS: Record<HarnessKind, typeof Bot> = { graph: Workflow, endpoint: Network, seam: Cable, agent: Bot, room: Boxes }
 const ORDER: HarnessKind[] = ['graph', 'endpoint', 'seam', 'agent', 'room']
 
-export function HarnessCatalogClient({ items, graphsNote }: { items: HarnessItem[]; graphsNote: string | null }) {
+export function HarnessCatalogClient({ items, gallery = null }: { items: HarnessItem[]; gallery?: ReactNode }) {
   const [filter, setFilter] = useState<HarnessFilter>('all')
   const [q, setQ] = useState('')
   const counts = useMemo(() => harnessCounts(items), [items])
@@ -28,16 +30,12 @@ export function HarnessCatalogClient({ items, graphsNote }: { items: HarnessItem
         const Icon = KIND_ICONS[k]
         const inFilter = (HARNESS_FILTERS.find((f) => f.id === filter)!.kinds as readonly HarnessKind[]).includes(k)
         if (!inFilter) return null
-        if (k === 'graph' && graphsNote && !q) return (
-          <section key={k} className="harness-group" aria-label={KIND_LABELS[k]}>
-            <h2><Icon size={20} aria-hidden="true" /> {KIND_LABELS[k]}</h2>
-            <p className="needs"><strong>Loop control off / not connected.</strong> {graphsNote}</p>
-          </section>
-        )
+        if (k === 'graph' && gallery && !q) return <div key={k} className="harness-group">{gallery}</div>
         if (!mine.length) return q ? null : (
           <section key={k} className="harness-group" aria-label={KIND_LABELS[k]}>
             <h2><Icon size={20} aria-hidden="true" /> {KIND_LABELS[k]}</h2>
-            <p className="muted">None to show.</p>
+            <EmptyStateVisual compact headingLevel={3} art={k === 'room' ? 'branch' : k === 'agent' ? 'agents' : 'graph'} title={`No ${KIND_LABELS[k].toLowerCase()} listed yet`}
+              text={k === 'agent' ? 'The agent sheets list none; an agent appears here once its sheet is in the catalog.' : k === 'room' ? 'The catalog names no area or room yet.' : 'This build lists none.'} />
           </section>
         )
         return (

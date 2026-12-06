@@ -62,7 +62,9 @@ describe('the Command Center page (spec 0029)', () => {
 
   it('shows the live numbers, the ask waiting with its fail-closed default, the board and the workspaces', async () => {
     const html = await render()
-    expect(html).toContain('<h1>Command Center</h1>')
+    // Spec 0053: the head is the shared page head, its h1 with its icon; the hero opens the first screen.
+    expect(html).toMatch(/<h1><svg[^>]*lucide-gauge[^>]*>.*<\/svg> Command Center<\/h1>/)
+    expect(html).toContain('class="home-hero card"')
     expect(html).toContain('<p class="muted cc-pulse">1 running · 1 waiting on you · 1 delivered · workbench off</p>')
     expect(html).not.toContain('nothing is connected yet')
     expect(html).toContain('class="tile kpi alert" data-known="true" href="/runs?status=PAUSED_ASK"')
@@ -84,7 +86,12 @@ describe('the Command Center page (spec 0029)', () => {
     vi.spyOn(pg.Client.prototype, 'query').mockImplementation((async () => ({ rows: [] })) as never)
     const calm = await render()
     expect(calm).toContain('All clear: no runs waiting on you.')
-    expect(calm).toContain('No run yet.')
+    // Spec 0053: an empty board is the illustrated empty state with the idle night-shift grid and a way to start.
+    expect(calm).not.toContain('<p class="needs">No run yet.</p>')
+    expect(calm).toContain('data-empty-state="runs"')
+    expect(calm).toContain('No run yet: the night shift is idle')
+    expect(calm).toContain('data-night-shift="idle"')
+    expect(calm).toContain('href="/runs">Start a run</a>')
     delete process.env.HUB_ALLOW_OPEN_DATA
     const closed = await render()
     expect(closed).toMatch(/Needs Jon<\/div><div class="n">Unavailable<\/div><small class="muted">Not connected: the runs view is closed: sign-in is off<\/small>/)

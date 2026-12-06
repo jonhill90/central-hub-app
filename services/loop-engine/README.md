@@ -519,6 +519,26 @@ Spec 0050. An admin builds reusable agent boxes on `/agents`, kept in `loop.box_
 
 A template is `{"template_id": "bt-<16 hex>", "name", "description", "base_image", "command", "cpu_millicores", "memory_mb", "ephemeral_mb", "timeout_seconds", "egress_policy", "allowed_hosts", "connector_ids", "created_by", "created_at", "updated_at"}` (`command`, `allowed_hosts` and `connector_ids` are arrays). `POST /workbench/boxes` takes an optional `"template_id"` (`404` for none such) and builds the box from it; the box's `command_summary` names the image and argv. Each create, change and deletion is a `box_template` row of the change trail. **Grants:** `facts_loader` `SELECT, INSERT, UPDATE, DELETE` on `loop.box_templates`; `facts_reader` `SELECT` only.
 
+### Starter seed
+
+Spec 0053. An empty workbench stays empty: `migrate`, `serve` and the web app's pages never write a row. An admin who wants a starting point runs [`src/loop_engine/starter_seed.py`](src/loop_engine/starter_seed.py) once:
+
+```
+uv run loop-engine seed-starter --pg-dsn-env --dry-run   # what it would write; writes nothing
+uv run loop-engine seed-starter --pg-dsn-env --json      # or: --db FILE for a SQLite workbench file
+```
+
+| Table | Rows | What they are |
+|---|---|---|
+| `box_templates` | `python-research`, `node-web-builder`, `ops-readonly` | Python 3.12 slim (PyPI only), Node 22 slim (npm only) and Debian 12 slim (loop-engine only), each pinned by the digest the web app's Box Builder presets use |
+| `skill_sources` | `jonhill90/skills` | The skills marketplace, at the commit `skills_catalog.json` pins |
+| `workbench_agents` | `planner`, `reviewer`, `builder` | The agents the starter graphs' runners name, as `draft` with no model: pick one on `/agents` before a live run |
+| `workbench_providers` | `anthropic-acpx`, `openai-acpx`, `ollama-local` | Two subscription harnesses through the pull queue and a loopback Ollama, all turned off, none with a `secret_ref` or `key_hint` |
+| `scheduled_triggers` | `Nightly eval (dry run)` | `scheduled-eval-loop.json` every 86400 s, turned off, its payload `{"inputs": {}, "dry_run": true}` |
+| `work_tasks` | `starter-connect-a-provider`, `starter-pick-agent-models`, `starter-first-dry-run`, `starter-review-nightly-eval` | The starter plan on `/work`, labelled `starter`, each citing the document it comes from |
+
+Every row is checked by its store's own rules and refused if any value looks like a key, then written with `INSERT ... ON CONFLICT DO NOTHING` in one transaction, so a second run writes nothing and a row an admin has since changed is left as it is. A row it writes gets one `created` row on the change trail (a task, its board event), actor `starter-seed`. Exit 0, 1 when the database refuses (nothing is written; for PostgreSQL, run `migrate` first) and 2 for a usage error. Tested in `tests/test_spec0053_starter_seed.py` on SQLite and PostgreSQL 16, which also proves `migrate` alone leaves the six tables empty.
+
 ## Change it
 
 - **The format:** edit `JSON_SCHEMA` in `src/loop_engine/schema.py`, then regenerate the published copy with `PYTHONPATH=src python3 -m loop_engine schema > schemas/graph.schema.json`. `tests/test_schema.py` fails until the two agree, and checks the result with jsonschema.
@@ -540,6 +560,7 @@ A template is `{"template_id": "bt-<16 hex>", "name", "description", "base_image
 - **Box templates (spec 0050):** `src/loop_engine/box_templates.py`, the argv and egress rules in `box_runner.py`, the `box_templates` table in `sql/loop_schema.sql` and `SQLITE_WORKBENCH_SCHEMA` (keep them the same; copy the SQL file to hub-mcp's tests) and its routes in `api.py`, tested in `tests/test_spec0050_boxes.py` on SQLite and PostgreSQL 16; `tests/loop_schema_before_0050.sql` is the file it migrates over.
 - **Connectors, plugins or the box:** `src/loop_engine/workbench.py`, `marketplace.py`, `box_runner.py` and their routes in `api.py`, tested in `tests/test_spec0042.py` on SQLite and PostgreSQL 16. A new skills commit is a run of `scripts/sync_skills_catalog.py` (above); a new category is a line of its `CATEGORY`.
 - **The operational loops or the scheduler:** `src/loop_engine/operational.py` (a new check is a `_<check>` method and a name in `OPS_CHECKS`) and `scheduler.py`, the `scheduled_triggers` table in `sql/loop_schema.sql` and `SQLITE_WORKBENCH_SCHEMA` (keep them the same; copy the SQL file to hub-mcp's tests), tested in `tests/test_spec0047.py` and (spec 0048's four graphs) `tests/test_spec0048.py` on SQLite and PostgreSQL 16; `tests/loop_schema_before_0047.sql` is the file it migrates over. The web app restates the schedule checks in `src/lib/schedules-control.ts`.
+- **The starter seed (spec 0053):** the rows are the constants at the top of `src/loop_engine/starter_seed.py`; each goes through its store's checks, so a new column or rule shows up in `tests/test_spec0053_starter_seed.py`. Keep every row keyless and its id fixed, so a second run stays a no-op.
 - **A dependency:** follow the runbook's "Refresh the lock" steps and add the package to [the component register](../../docs/standards/0001-components.md).
 
 ## Code
@@ -556,6 +577,7 @@ A template is `{"template_id": "bt-<16 hex>", "name", "description", "base_image
 | `src/loop_engine/rag_store.py` | `SqliteRagStore`, the hybrid ranking (`0.6` vector, `0.4` text), `vector_search_ok` and its `fallback_reason`, the citation trail (spec 0033) |
 | `src/loop_engine/safe_fetch.py` | `validate_public_ip` and `safe_fetch`: one resolution, a connection pinned to the checked address, no redirect, a capped body (spec 0033); `safe_request`, the same with a `POST` body and headers (spec 0038) |
 | `src/loop_engine/operational.py` | `OpsExecutor`: the deterministic checks of task-dag-execute, error-recovery and contradiction-resolve (spec 0047), and saga-compensate, ontology-evolve, graph-evolve and topology-route (spec 0048); plan-decompose's plan check and delivery, task-dag-execute's child runs and scheduled-eval's pass@k (spec 0050) |
+| `src/loop_engine/starter_seed.py` | `seed_sqlite` and `seed_pg`: the keyless starter rows, written once with `ON CONFLICT DO NOTHING` (spec 0053) |
 | `src/loop_engine/scheduler.py` | `Scheduler`: scheduled triggers, their routes' rules, the compare-and-set claim and the opt-in tick thread (spec 0047) |
 | `src/loop_engine/workbench.py` | The workbench's checks, `SqliteWorkbenchStore`, `usage_summary` and the provider probe (`probe_provider`, `default_probe`) (spec 0035) |
 | `src/loop_engine/secret_resolver.py` | `resolve_provider_secret` and `describe_provider_secret_status`: a provider's key from its `secret_ref`, at the call (spec 0038) |

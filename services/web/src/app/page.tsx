@@ -1,6 +1,8 @@
 import { hub, type FactStats, type RunList } from '@/lib/hub'
 import { CommandCenter } from '@/components/CommandCenter'
+import { graphsOrBundled } from '@/lib/bundled-graphs'
 import { workbenchView } from './workbench-view'
+import { viewGraphs } from './runs/control'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,9 +14,12 @@ const settle = async <T,>(p: Promise<T>): Promise<T | null> => { try { return aw
 export default async function Hub() {
   const api = hub()
   // The asks are read on their own (spec 0037), so a paused run older than the newest 50 is never missed.
-  const [agents, list, asked, stats, view] = await Promise.all([
+  // Spec 0053: the loop graphs for the hero, loop-engine's list or else the ones this build ships with.
+  const [agents, list, asked, stats, view, graphs] = await Promise.all([
     settle(api.getAgents()), settle<RunList>(api.runs.list({ status: null, limit: 50 })), settle<RunList>(api.runs.list({ status: 'PAUSED_ASK', limit: 50 })),
-    settle<FactStats>(api.facts.stats()), workbenchView(),
+    settle<FactStats>(api.facts.stats()), workbenchView(), settle(viewGraphs()),
   ])
-  return <CommandCenter sheets={agents ? agents.length : null} list={list} asked={asked} stats={stats} view={view} now={Date.now()} />
+  const loops = graphsOrBundled(graphs?.graphs)
+  return <CommandCenter sheets={agents ? agents.length : null} list={list} asked={asked} stats={stats} view={view} now={Date.now()}
+    loops={{ count: loops.graphs.filter((g) => g.valid).length, source: loops.source }} />
 }

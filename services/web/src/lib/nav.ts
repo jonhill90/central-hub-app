@@ -51,9 +51,22 @@ export function buildNav(c: Catalog): Nav {
   }
 }
 
-/** The workspace a page belongs to: its own link, or the one whose path it is under. Home matches only `/`. */
+/** Spec 0053: a page served at a second address that belongs to a workspace's link: /loops is the Loops page. */
+const ALIASES: Record<string, string> = { '/loops': 'runs' }
+
+/** The workspace a page belongs to: its own link, the one whose path it is under, or the one it is an alias of. Home
+ *  matches only `/`. */
 export function currentLink(nav: Nav, pathname: string): NavLink | null {
+  const alias = ALIASES[pathname]
+  if (alias) return nav.top.find((l) => l.id === alias) ?? null
   return nav.top.find((l) => pathname === l.href || (l.href !== '/' && pathname.startsWith(l.href + '/'))) ?? null
+}
+
+/** Spec 0053: the graph, board and cockpit pages, whose main column may grow to 1440px (main.wide) so a drawing is not
+ *  cut to the reading width; every other page keeps 1180px. */
+const WIDE = ['/', '/facts', '/agents', '/runs', '/loops', '/work', '/harness', '/systems']
+export function widePage(pathname: string): boolean {
+  return WIDE.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')))
 }
 
 /** Whether a page is one of spec 0001's catalog pages, an area or a room. */
@@ -85,7 +98,7 @@ export function breadcrumb(nav: Nav, pathname: string): Crumb[] {
     const link = currentLink(nav, pathname)
     if (link) {
       trail.push({ label: link.label, href: link.href })
-      const rest = pathname.slice(link.href.length).split('/').filter(Boolean)
+      const rest = ALIASES[pathname] ? [] : pathname.slice(link.href.length).split('/').filter(Boolean)
       if (rest.length > 0) trail.push({ label: SECTION_LABELS[pathname] ?? segment(rest[rest.length - 1]), href: pathname })
     }
   }

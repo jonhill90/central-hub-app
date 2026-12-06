@@ -13,6 +13,7 @@
 // not a place. Then the models table and the acpx workers (HarnessWorkers.tsx). Spec 0045: a provider form takes its key
 // in a password field and Save & Test stores it in the vault (VaultKeyField.tsx). Spec 0044: an acpx_harness provider's
 // base_url is one of the acpx:// harnesses, and it has no secret_ref or key hint at all.
+import { PolicyGatePictogram, SpendGauge } from './GuardrailVisuals'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Activity, Cpu, Fingerprint, KeyRound, Lock, Plug, Plus, RefreshCw, Search, Server, ShieldCheck, Store, Trash2, X, Zap } from 'lucide-react'
@@ -568,10 +569,14 @@ const GATE_RULES = [
 export function PoliciesTab({ view }: { view: WorkbenchView }) {
   const u = view.usage
   const agents: WbAgent[] = view.agents ?? []
+  // Spec 0053: the gauge's cap is the sum of the agents' daily USD caps, null when none sets one.
+  const caps = agents.map((a) => (a.daily_cost_usd_limit === null ? NaN : Number(a.daily_cost_usd_limit))).filter((n) => Number.isFinite(n))
+  const cap = caps.length ? caps.reduce((a, b) => a + b, 0) : null
   return (
     <div className="wb-split">
       <section>
         <h3 className="wb-sub first"><Activity size={15} aria-hidden="true" /> Today&apos;s usage <small className="muted">{u ? `UTC day, as of ${u.as_of.slice(11, 16)} UTC` : ''}</small></h3>
+        <SpendGauge spent={u?.cost_usd ?? null} cap={cap} known={Boolean(u)} />
         {!u ? <p className="needs"><strong>Unavailable.</strong> {view.state === 'off' ? 'Loop control is off: LOOP_ENGINE_API_URL is not set.' : view.state === 'signed_out' ? 'Sign in to read the usage.' : `The usage cannot be read: ${view.notes.usage ?? 'loop-engine could not be reached'}.`}</p> : (
           <>
             <div className="wb-kpis">
@@ -592,6 +597,7 @@ export function PoliciesTab({ view }: { view: WorkbenchView }) {
       </section>
       <section>
         <h3 className="wb-sub first"><ShieldCheck size={15} aria-hidden="true" /> Policy gate <span className="wb-tag ok">deny-all</span></h3>
+        <PolicyGatePictogram />
         <ul className="wb-gate">{GATE_RULES.map((r) => <li key={r.t}><b>{r.t}</b><small className="muted">{r.s}</small></li>)}</ul>
         {agents.length > 0 && (
           <>

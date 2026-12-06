@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Activity, Bot, BookOpen, BookA, Layers, ListChecks, MessageSquare, Plug, Server, UserRound, Waypoints, ChevronsLeft, ChevronsRight, Home, Menu, Search, type LucideIcon } from 'lucide-react'
-import { breadcrumb, currentLink, type Nav } from '@/lib/nav'
+import { breadcrumb, currentLink, widePage, type Nav } from '@/lib/nav'
 import type { PendingAsks, Viewer } from '@/lib/viewer'
 import { HillLogo } from './HillLogo'
 import { Avatar, Bell_, ThemeToggle } from './TopBarTools'
@@ -205,7 +205,7 @@ export function Shell({ nav, viewer, asks, children }: { nav: Nav; viewer?: View
           <span className="lbl">Collapse</span>
         </button>
       </nav>
-      <main>{children}</main>
+      <main className={widePage(path) ? 'wide' : undefined}>{children}</main>
       {palette && <Palette nav={nav} onClose={closePalette} />}
     </div>
   )

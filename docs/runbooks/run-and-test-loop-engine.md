@@ -114,6 +114,19 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    ※ needs `psql` on `PATH`: the facts are loaded as the loader would load them.
    expect: fifteen `ok` lines (schema, auth, loop_graphs, dry run, pause and resume, facts, mcp over http, override, pressure and reclaim, workbench chat, task board, knowledge graph, agent boxes, scheduled loops, operational loops, teardown), then `e2e: 15 checks passed` and `e2e ok`; `ls -d /tmp/e2e-pg-*` then finds nothing.
 
+## Give a workbench its starter rows (optional)
+
+Spec 0053 ([spec](../specs/0053-honest-first-screens-and-starter-seeds.md)). An empty workbench stays empty on purpose: `migrate`, `serve` and the web app never write a row, and the real-data visual harness checks schema loop holds none. Run this only when you want a starting point, after `migrate`, from `services/loop-engine` with the DSN in `LOOP_ENGINE_PG_DSN` (or `--db FILE` for a SQLite workbench file):
+
+```
+uv run loop-engine seed-starter --pg-dsn-env --dry-run
+uv run loop-engine seed-starter --pg-dsn-env
+uv run loop-engine seed-starter --pg-dsn-env
+```
+
+It writes three box templates, the jonhill90/skills source, draft `planner`, `reviewer` and `builder` agents, three keyless providers turned off, one dry-run eval trigger turned off and four starter tasks; the rows are listed in [the README](../../services/loop-engine/README.md#starter-seed).
+expect: the dry run prints `would write` lines and changes nothing; the first run prints `wrote 3`, `wrote 1`, `wrote 3`, `wrote 3`, `wrote 1` and `wrote 4` for the six tables; the second prints `wrote 0` for each with the same `present` counts. Exit 1 means the database refused (no schema loop: run `migrate`) and nothing was written.
+
 ## Refresh the lock (a dependency changes)
 
 6. Move `exclude-newer` in `pyproject.toml`'s `[tool.uv]` table forward, to a time at least 14 days ago, and make any version change in `dependencies` or the `dev` group.

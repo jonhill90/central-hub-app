@@ -2,7 +2,9 @@
 // /runs' four views of the same runs (spec 0029): the graph, the terminal tree, the night-shift grid, and the verdict
 // sorter with the table. The page reads the runs and, for the graph view, the graph list and the first graph's topology
 // on the server; another graph's topology comes from GET /api/v1/runs/graphs/<name>. Which view shows: ?view= when the
-// address has one, else this browser's default from /profile, else the table. Nothing here changes a run.
+// address has one, else this browser's default from /profile, else the table. Nothing here changes a run. Spec 0053:
+// with no run the view switcher stays and the view shows the illustrated empty state and the night-shift grid it will
+// fill; the graph view falls back to the graphs this build ships with when loop-engine's own cannot be read.
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { LayoutGrid, ListTree, Network, Table2 } from 'lucide-react'
@@ -14,6 +16,11 @@ import { runOfGraph } from '@/lib/graph-layout'
 import { GraphTopologySvg, ReceiptStamp } from './GraphTopologySvg'
 import { RunPill, short, when } from './RunParts'
 import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
+import { BUNDLED_ENTRIES, bundledTopology } from '@/lib/bundled-graphs'
+import { EmptyStateVisual } from './EmptyStateVisual'
+import { NightShiftPreview } from './NightShiftPreview'
+
+const BUNDLED_NOTE = 'loop-engine\'s own list cannot be read here, so these are the graphs this build ships with.'
 
 export const VIEW_LABELS: Record<RunsView, string> = { graph: 'Graph', tree: 'Terminal tree', grid: 'Night-shift grid', table: 'Verdict & table' }
 const VIEW_ICONS = { graph: Network, tree: ListTree, grid: LayoutGrid, table: Table2 }
@@ -145,8 +152,8 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
     let live = true
     fetch('/api/v1/runs/graphs', { credentials: 'same-origin', cache: 'no-store' })
       .then(async (res) => ({ ok: res.ok, data: (await res.json().catch(() => ({}))) as { result?: { graphs?: GraphEntry[] }; error?: string } }))
-      .then(({ ok, data }) => { if (live) setList(ok && data.result?.graphs ? { graphs: data.result.graphs, note: null } : { graphs: null, note: `The graphs cannot be listed: ${data.error ?? 'no answer'}.` }) })
-      .catch(() => { if (live) setList({ graphs: null, note: 'The graphs cannot be listed: the app could not be reached.' }) })
+      .then(({ ok, data }) => { if (live) setList(ok && data.result?.graphs ? { graphs: data.result.graphs, note: null } : { graphs: [...BUNDLED_ENTRIES], note: BUNDLED_NOTE }) })
+      .catch(() => { if (live) setList({ graphs: [...BUNDLED_ENTRIES], note: BUNDLED_NOTE }) })
     return () => { live = false }
   }, [list])
   const valid = list?.graphs?.filter((g) => g.valid) ?? []
@@ -159,10 +166,12 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
       .then(async (res) => ({ ok: res.ok, data: (await res.json().catch(() => ({}))) as { result?: GraphTopology | { valid: false; error_codes: string[] }; error?: string } }))
       .then(({ ok, data }) => {
         if (!live) return
+        const bundled = bundledTopology(chosen)
         if (ok && data.result?.valid) setTopo(data.result as GraphTopology)
+        else if (!ok && bundled) setTopo(bundled)
         else setError(ok ? `${chosen} is not a valid graph (${(data.result as { error_codes?: string[] })?.error_codes?.join(', ') || 'no codes'}).` : `${chosen} cannot be read: ${data.error ?? 'no answer'}.`)
       })
-      .catch(() => { if (live) setError('The app could not be reached.') })
+      .catch(() => { if (!live) return; const bundled = bundledTopology(chosen); if (bundled) setTopo(bundled); else setError('The app could not be reached.') })
     return () => { live = false }
   }, [chosen, topo])
 
@@ -182,6 +191,7 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
         }}>
           {list.graphs.map((g) => <option key={g.name} value={g.name} disabled={!g.valid}>{g.id ? `${g.id} (${g.name})` : `${g.name}${g.valid ? '' : ' (invalid)'}`}{OPERATIONAL_GRAPHS[g.name] ? ` · ${OPERATIONAL_GRAPHS[g.name].split(' · ')[0]}` : ''}</option>)}
         </select></label>
+        {list.note && <span className="pill">bundled with this build</span>}
         <ul className="kind-legend" aria-label="Step kinds">
           {([['script', 'script'], ['worker', 'worker'], ['panel', 'judge panel'], ['diamond', 'branch'], ['ask', 'ask'], ['deliver', 'deliver'], ['abort', 'abort']] as const).map(([k, l]) => <li key={k} className={`k-${k}`}><span className="k-swatch" aria-hidden="true" />{l}</li>)}
         </ul>
@@ -209,8 +219,12 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
   )
 }
 
-export function RunsCockpit({ runs, view, explicit, query, graphs, selected, topology }: {
+export function RunsCockpit({ runs, view, explicit, query, graphs, selected, topology, filtered = false, canStart = false }: {
   runs: RunSummary[]; view: RunsView; explicit: boolean
+  /** Spec 0053: whether a status filter narrowed the list, so an empty list says "none matches", not "none yet". */
+  filtered?: boolean
+  /** Whether the person may start a run here (the start form is on the page). */
+  canStart?: boolean
   /** The status and limit the page shows, kept in each view's link. */
   query: Record<string, string>
   graphs: Loaded | null; selected: string | null; topology: GraphTopology | null
@@ -233,6 +247,13 @@ export function RunsCockpit({ runs, view, explicit, query, graphs, selected, top
         })}
       </nav>
       {shown === 'graph' ? <GraphView runs={runs} initial={graphs} selected={selected} topology={topology} />
+        : !runs.length ? (
+          <EmptyStateVisual art="runs" title={filtered ? 'No run matches this filter' : 'No run yet: the night shift is idle'}
+            text={filtered ? 'Clear the status filter to see every run.' : canStart ? 'Pick a loop definition in Start a run above; its jobs fill this grid and every view here.' : 'Nothing has run on this hub. An admin starts a loop here; meanwhile every loop definition is drawn below and in the graph view.'}
+            action={filtered ? { href: '/runs', label: 'Show every run' } : { href: href('graph'), label: 'See the loop graphs' }}>
+            {!filtered && <NightShiftPreview caption="A preview: nine slots, none taken." />}
+          </EmptyStateVisual>
+        )
         : shown === 'tree' ? <TreeView runs={runs} />
         : shown === 'grid' ? <GridView runs={runs} />
         : (

@@ -90,12 +90,16 @@ describe('the harness catalog (spec 0030)', () => {
   it('the page says loop control is off with no call, and still lists the API, agents and rooms', async () => {
     delete process.env.LOOP_ENGINE_API_URL
     const html = renderToStaticMarkup(await Harness())
-    expect(html).toContain('<strong>Loop control off / not connected.</strong>')
+    // Spec 0053: with loop control off the bundled graphs are drawn, each a thumbnail, and the page says why.
+    expect(html).not.toContain('None to show.')
+    expect(html).toContain('data-graph-source="bundled"')
+    expect(html).toContain('bundled with this build')
     expect(html).toContain('LOOP_ENGINE_API_URL is not set')
+    expect(html.match(/class="gthumb"/g)).toHaveLength(16)
     expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
     expect(html).toContain('href="/agents/builder"')
     expect(html).toMatch(/API operations<\/div><div class="n">86<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043), the harness workers and jobs' 2 (spec 0044), the secret vault's 3 (spec 0045) and the boxes' 6 and a connector's execute (spec 0046) and the schedules' 5 (spec 0047) and the skill sources' 4 (spec 0049) and the box templates' 5 (spec 0050)
-    expect(html).toMatch(/Loop graphs<\/div><div class="n">Unavailable<\/div>/)
+    expect(html).toMatch(/Loop graphs<\/div><div class="n">16<\/div><small class="muted">16 bundled; loop control off/)
   })
   it('is in the menu, the palette and the Command Center\'s workspaces', () => {
     const nav = buildNav(catalog)

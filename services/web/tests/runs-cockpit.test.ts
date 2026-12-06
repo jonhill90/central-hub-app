@@ -274,7 +274,9 @@ describe('the /runs graph view and the run page cockpit, served (spec 0029)', ()
   })
   it('says why there is no drawing while loop control is off, reading no cookie', async () => {
     const h = await page({ view: 'graph' })
-    expect(h).toContain('<strong>Read-only mode.</strong> Loop control is off')
+    // Spec 0053: the graph view draws the bundled graphs instead, and says so.
+    expect(h).toContain('bundled with this build')
+    expect(h).toContain('class="graph-svg')
     expect(jar.reads).toBe(0)
     const r = await runPage('r-delivered')
     expect(r).toContain('Loop control is off')

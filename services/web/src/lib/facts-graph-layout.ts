@@ -5,7 +5,7 @@
 // id (`host:web-1`, `agent:builder`); any other object is a literal value, drawn as a leaf of its own subject, so two
 // subjects that both say `status = ok` do not look linked. Positions come from a fixed number of force steps that start
 // from a circle in a sorted order.
-import type { Fact, FactStats, TrustGrade } from './hub'
+import type { EntityMeta, Fact, FactStats, TrustGrade } from './hub'
 
 export const GRADES = ['measured_live', 'sourced', 'inferred', 'not_tested'] as const satisfies readonly TrustGrade[]
 export const NODE_MAX = 60
@@ -18,25 +18,40 @@ export interface GraphNode {
   ek: EntityKind | null
 }
 
-// --- entity kinds (spec 0037) -------------------------------------------------------------------------------------------
+// --- entity kinds (spec 0037, spec 0052) --------------------------------------------------------------------------------
 
-/** The kinds an entity id's prefix names, in the legend's order; the glyph is drawn inside the node, so the kind is never
- *  told by colour alone. */
+/** The kinds an entity can be, in the legend's order: the runtime's (spec 0037) and the notebook's own (spec 0052, as its
+ *  entities table names them). The glyph is drawn inside the node, so the kind is never told by colour alone. */
 export const ENTITY_KINDS = [
   { id: 'agent', label: 'agent', glyph: 'A', prefixes: ['agent'] },
   { id: 'system', label: 'system / svc', glyph: 'S', prefixes: ['system', 'svc', 'service'] },
   { id: 'host', label: 'host', glyph: 'H', prefixes: ['host', 'node', 'vm'] },
   { id: 'db', label: 'db', glyph: 'D', prefixes: ['db', 'database'] },
   { id: 'run', label: 'loop-run', glyph: 'R', prefixes: ['loop-run', 'run'] },
+  { id: 'project', label: 'project', glyph: 'P', prefixes: ['project'] },
+  { id: 'area', label: 'area', glyph: '◎', prefixes: ['area'] },
+  { id: 'note', label: 'note', glyph: 'N', prefixes: ['note'] },
+  { id: 'research_batch', label: 'research batch', glyph: 'RB', prefixes: ['research_batch', 'research-batch', 'rb'] },
+  { id: 'handbook_page', label: 'handbook', glyph: 'HB', prefixes: ['handbook_page', 'handbook-page', 'handbook'] },
+  { id: 'repository', label: 'repository', glyph: 'G', prefixes: ['repository', 'repo'] },
+  { id: 'decision', label: 'decision', glyph: 'Δ', prefixes: ['decision', 'adr'] },
+  { id: 'requirement', label: 'requirement', glyph: '§', prefixes: ['requirement', 'req'] },
   { id: 'other', label: 'other', glyph: '·', prefixes: [] },
 ] as const
 export type EntityKind = (typeof ENTITY_KINDS)[number]['id']
 
-/** An entity's kind from the prefix before its first colon (`host:web-1` is a host); anything else is `other`. */
-export function entityKind(id: string): EntityKind {
+const kindOf = (name: string): EntityKind | null => {
+  const s = name.trim().toLowerCase()
+  return ENTITY_KINDS.find((k) => k.id === s || (k.prefixes as readonly string[]).includes(s))?.id ?? null
+}
+
+/** An entity's kind: the entities table's own `kind` when it names one (spec 0052), else the prefix before its id's first
+ *  colon (`host:web-1` is a host); anything else is `other`. */
+export function entityKind(id: string, kind?: string | null): EntityKind {
+  const own = typeof kind === 'string' && kind ? kindOf(kind) : null
+  if (own && own !== 'other') return own
   const i = id.indexOf(':')
-  const prefix = i > 0 ? id.slice(0, i).toLowerCase() : ''
-  return ENTITY_KINDS.find((k) => (k.prefixes as readonly string[]).includes(prefix))?.id ?? 'other'
+  return (i > 0 ? kindOf(id.slice(0, i)) : null) ?? 'other'
 }
 export interface GraphEdge { id: string; factId: string; from: string; to: string; predicate: string; grade: TrustGrade; superseded: boolean; path: string; lx: number; ly: number }
 export interface FactsGraph {
@@ -49,23 +64,28 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…'
 export const literalId = (subject: string, value: string) => `lit:${subject}\u0000${value}`
 const textW = (s: string, px = 6.6) => Math.round(s.length * px)
 
-/** Whether an object value names an entity (some fact's subject, or a kind-prefixed id) rather than a plain value. */
-export function isEntity(value: string, subjects: Set<string>): boolean {
-  return subjects.has(value) || ENTITY_RE.test(value)
+/** Whether an object value names an entity (some fact's subject, a row of the entities table when it was read, or a
+ *  kind-prefixed id that is not a URL) rather than a plain value. */
+export function isEntity(value: string, subjects: ReadonlySet<string>, known?: ReadonlySet<string> | null): boolean {
+  if (subjects.has(value) || known?.has(value)) return true
+  return !(known && known.size) && ENTITY_RE.test(value) && !value.includes('://')
 }
 
-/** The facts as nodes and edges, with fixed positions. At most NODE_MAX nodes; facts that would add more are left out. */
-export function layoutFactsGraph(facts: Fact[], max = NODE_MAX): FactsGraph {
+/** The facts as nodes and edges, with fixed positions. At most NODE_MAX nodes; facts that would add more are left out.
+ *  With the entities table's rows (spec 0052) an entity shows its own label and kind. */
+export function layoutFactsGraph(facts: Fact[], max = NODE_MAX, meta: Readonly<Record<string, EntityMeta>> = {}): FactsGraph {
   const subjects = new Set(facts.map((f) => f.subject_id))
+  const known = new Set(Object.keys(meta))
   const nodes = new Map<string, Omit<GraphNode, 'x' | 'y'>>()
   const drawn: { f: Fact; to: string }[] = []
   const add = (id: string, kind: NodeKind, label: string) => {
     if (nodes.has(id)) return
-    const shown = clip(label, kind === 'entity' ? 24 : 20)
-    nodes.set(id, { id, kind, label: shown, r: kind === 'entity' ? 16 : 0, w: kind === 'entity' ? 0 : textW(shown) + 16, degree: 0, ek: kind === 'entity' ? entityKind(id) : null })
+    const m = kind === 'entity' && Object.hasOwn(meta, id) ? meta[id] : null
+    const shown = clip(m?.label || label, kind === 'entity' ? 24 : 20)
+    nodes.set(id, { id, kind, label: shown, r: kind === 'entity' ? 16 : 0, w: kind === 'entity' ? 0 : textW(shown) + 16, degree: 0, ek: kind === 'entity' ? entityKind(id, m?.kind) : null })
   }
   for (const f of facts) {
-    const to = isEntity(f.object_value, subjects) ? f.object_value : literalId(f.subject_id, f.object_value)
+    const to = isEntity(f.object_value, subjects, known) ? f.object_value : literalId(f.subject_id, f.object_value)
     const need = [f.subject_id, to].filter((id) => !nodes.has(id)).length
     if (nodes.size + need > max) continue
     add(f.subject_id, 'entity', f.subject_id)
@@ -77,7 +97,7 @@ export function layoutFactsGraph(facts: Fact[], max = NODE_MAX): FactsGraph {
 
   // Every distinct subject and entity object, so the cap can be told about.
   const all = new Set<string>()
-  for (const f of facts) { all.add(f.subject_id); all.add(isEntity(f.object_value, subjects) ? f.object_value : literalId(f.subject_id, f.object_value)) }
+  for (const f of facts) { all.add(f.subject_id); all.add(isEntity(f.object_value, subjects, known) ? f.object_value : literalId(f.subject_id, f.object_value)) }
 
   const list = [...nodes.values()].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'entity' ? -1 : 1) || b.degree - a.degree || a.id.localeCompare(b.id))
   const idx = new Map(list.map((n, i) => [n.id, i]))

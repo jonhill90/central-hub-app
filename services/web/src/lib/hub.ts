@@ -12,7 +12,7 @@ import { getProxmox, type ProxmoxSnapshot, type SnapshotState } from './systems'
 import { getWork, type WorkGraph } from './work'
 import type { FolderView, NoteMeta, NoteView, NotebookState } from './notebook'
 import * as factGraph from './facts'
-import { FactsError, type FactAnswer, type FactQuery, type FactStats } from './facts'
+import { FactsError, LIMIT_MAX, type FactAnswer, type FactQuery, type FactStats, type GraphAnswer } from './facts'
 import * as loopRuns from './runs'
 import { RunsError, type RunDetail, type RunList, type RunQuery, type RunsUnavailable } from './runs'
 import type { WorkTaskList } from './work-board-catalog'
@@ -25,8 +25,8 @@ export { NotebookError } from './notebook'
 export const taskNotes = (folder: string): { path: string; props: Record<string, string> }[] => nb.folderProperties(folder)
 export type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './systems'
 export type { WorkGraph, WorkItem, WorkFinding, WorkThread, WorkTask } from './work'
-export { FactsError, parseFactQuery, TRUST_GRADES } from './facts'
-export type { Evidence, Fact, FactAnswer, FactQuery, FactStats, TrustGrade } from './facts'
+export { FactsError, GRAPH_LIMIT, parseFactQuery, TRUST_GRADES } from './facts'
+export type { EntityMeta, Evidence, Fact, FactAnswer, FactQuery, FactStats, GraphAnswer, TrustGrade } from './facts'
 export { RunsError, RUN_STATUSES, checkRunId, parseRunQuery } from './runs'
 export type { RunDetail, RunEvent, RunLease, RunList, RunQuery, RunStatus, RunStep, RunSummary, RunsUnavailable } from './runs'
 
@@ -35,7 +35,11 @@ export interface HubApi {
   getAgents(): Promise<AgentView[]>
   systems: { proxmox(): Promise<SnapshotState<{ snapshot: ProxmoxSnapshot }>> }
   work(): Promise<SnapshotState<{ graph: WorkGraph }>>
-  facts: { query(q: FactQuery): Promise<FactAnswer>; stats(): Promise<FactStats> }
+  facts: {
+    query(q: FactQuery): Promise<FactAnswer>; stats(): Promise<FactStats>
+    /** Spec 0052: the graph view's facts (up to GRAPH_LIMIT, relationships first) with each named entity's kind and label. */
+    queryGraph(q: Omit<FactQuery, 'limit'> & { limit?: number | null }): Promise<GraphAnswer>
+  }
   runs: { list(q: RunQuery): Promise<RunList>; get(runId: string): Promise<RunDetail>; tasks(): Promise<TaskBoardRead> }
   notebook: {
     state(): Promise<NotebookState>
@@ -50,7 +54,7 @@ export const localHub: HubApi = {
   getAgents: async () => readAgents(),
   systems: { proxmox: async () => getProxmox() },
   work: async () => getWork(),
-  facts: { query: (q) => factGraph.query(q), stats: () => factGraph.stats() },
+  facts: { query: (q) => factGraph.query(q), stats: () => factGraph.stats(), queryGraph: (q) => factGraph.queryGraph(q) },
   runs: { list: (q) => loopRuns.list(q), get: (id) => loopRuns.get(id), tasks: () => loopRuns.workBoard() },
   notebook: {
     state: async () => nb.state(),
@@ -99,6 +103,13 @@ export function httpHub(baseUrl: string, fetchFn: typeof fetch = fetch): HubApi 
         return getFacts<FactAnswer>('/api/v1/facts?' + p.toString())
       },
       stats: () => getFacts<FactStats>('/api/v1/facts/stats'),
+      // The contract has no graph read: a remote backend gives the API's own bounded answer and no entity labels.
+      queryGraph: async (q) => {
+        const p = new URLSearchParams()
+        for (const [k, v] of Object.entries({ ...q, limit: Math.min(q.limit ?? LIMIT_MAX, LIMIT_MAX) })) if (v !== null) p.set(k, String(v))
+        const a = await getFacts<FactAnswer>('/api/v1/facts?' + p.toString())
+        return a.available ? { ...a, entities: {} } : a
+      },
     },
     runs: {
       list: (q) => {

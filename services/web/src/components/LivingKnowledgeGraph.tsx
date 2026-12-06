@@ -1,34 +1,41 @@
 'use client'
-// /facts' Living Knowledge Graph (spec 0050), the page's default view. The facts read on the server are filtered in the
-// browser (search, entity kind, trust grade, and a bi-temporal scrubber: when a fact held in the world, valid time, and
-// when the graph knew it, recorded time), then drawn on a canvas: up to 250 nodes, a force-directed simulation over
-// radial layers (one orbit a kind), pan by dragging the background, zoom with the wheel or the + / - / Reset buttons,
-// drag a node to pin it (double-click releases it). Picking a node ripples out its impact neighbourhood (its blast
-// radius on the canvas: every fact two hops each way, upstream and downstream) and opens the provenance inspector. Hologram · Living Brain (on by default; a dark lattice with luminous edges in the dark
-// theme, a crisp blueprint grid in the light one) sends energy pulses along the active edges and rings each node the
-// agents recently touched (living-graph.ts says from which rows). prefers-reduced-motion, or Reduced motion on
-// /profile, stops every animation: the graph is settled before it is drawn and drawn again only when something changes.
+// /facts' Living Knowledge Graph (spec 0050, spec 0052), the page's default view. The facts read on the server are
+// filtered in the browser (search, entity kind, trust grade, and a bi-temporal scrubber: when a fact held in the world,
+// valid time, and when the graph knew it, recorded time), then drawn on a canvas: up to 250 entities as constellations
+// (each entity round the busiest neighbour it hangs off), each with its own label and kind from the entities table, its
+// plain values (description, status, url, …) folded into the inspector and the hover card, not drawn as nodes unless
+// Show values is on. Pan by dragging the background, zoom with the wheel or the + / - / Reset buttons, drag a node to pin
+// it (double-click releases it). Hovering or picking a node spotlights it and its neighbours (the rest dims to 0.12) and
+// picking opens the inspector with its blast radius and provenance. The backdrop is a plain dot grid on the theme's
+// canvas; Hologram · Living Brain (on by default) adds each kind's layered glow, the hubs' dashed guide rings, energy
+// pulses along the active edges and rings on each node the agents recently touched (living-graph.ts says from which
+// rows). Labels are placed greedily in screen pixels, never overlapping, the busiest first, fading in with degree and
+// zoom. prefers-reduced-motion, or Reduced motion on /profile, stops every animation: the graph is settled before it is
+// drawn and drawn again only when something changes.
 //
 // The server, and a browser with no script, draw spec 0030's static SVG of the same facts (at most 60 nodes); the canvas
 // takes its place once the page runs. Nothing here changes a fact.
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Crosshair, Minus, Plus, RotateCcw, Search, Sparkles, X } from 'lucide-react'
-import type { Fact, RunSummary, TrustGrade } from '@/lib/hub'
+import { Crosshair, History, Minus, Plus, RotateCcw, Search, Sparkles, Tags, X } from 'lucide-react'
+import type { EntityMeta, Fact, RunSummary, TrustGrade } from '@/lib/hub'
 import type { WorkEvent, WorkTask } from '@/lib/work-board-catalog'
-import { ENTITY_KINDS, GRADES, asOfTicks, entityKind, factsAsOf, isEntity, factsOfGrade, layoutFactsGraph, neighbourhood, type EntityKind, type FactsGraph } from '@/lib/facts-graph-layout'
+import { ENTITY_KINDS, GRADES, asOfTicks, entityKind, factsAsOf, factsOfGrade, layoutFactsGraph, neighbourhood, type EntityKind, type FactsGraph } from '@/lib/facts-graph-layout'
 import { shortestPath } from '@/lib/kg'
 import { BUNDLED_ONTOLOGY, type Ontology } from '@/lib/ontology'
 import { THEME_EVENT, PREFS_EVENT, loadPrefs } from '@/lib/profile-prefs'
 import { brandMark, isBrandSlug } from '@/lib/brand-icons'
 import {
-  NODE_CAP, TOUCH_KINDS, agentTouches, blastRadius, bounds, buildLivingGraph, factsValidAt, fitView, graphMetrics, hash01, searchNodes, settle, stepLayout,
-  validTicks, zoomAt, type BlastRadius, type GraphMetrics, type LabelBox, type LgEdge, type LivingGraph, type Touch,
+  NODE_CAP, TOUCH_KINDS, agentTouches, blastRadius, bounds, buildLivingGraph, factsValidAt, filterFacts, fitView, graphMetrics, hash01, kindCounts, neighbours,
+  placeLabels, searchNodes, seedConstellation, settle, stepLayout, validTicks, zoomAt, type BlastRadius, type GraphMetrics, type LgAttr, type LgEdge, type LgNode,
+  type LivingGraph, type PlacedLabel, type Touch,
 } from '@/lib/living-graph'
 import { BlastAndPath, SourceBadge } from './FactsKnowledge'
 
 const when = (t: string | null, open: string) => (t ? t.replace('T', ' ').replace('Z', ' UTC') : open)
 const TOUCH_LABEL = { read: 'read', asserted: 'asserted', verified: 'verified' } as const
+/** Spec 0052: the touch window the idle chip names. */
+const TOUCH_HOURS = 24
 
 function GradeLegend() {
   return <ul className="kind-legend" aria-label="Trust grades">{GRADES.map((g) => <li key={g} className={`tg-${g}`}><span className="tg-swatch" aria-hidden="true" />{g}</li>)}</ul>
@@ -42,6 +49,24 @@ function FactLine({ f, self }: { f: Fact; self: string }) {
       {f.superseded_at && <span className="chip">superseded</span>}
       <br /><small className="muted">{f.evidence.source_kind}: <code>{f.evidence.source_ref}</code>{f.evidence.content_sha256 ? ` · sha256 ${f.evidence.content_sha256.slice(0, 12)}` : ''}</small>
     </li>
+  )
+}
+
+/** Spec 0052: a node's folded values, the URL ones as links (http and https only). */
+function AttrList({ attrs, facts, limit = 99 }: { attrs: readonly LgAttr[]; facts?: ReadonlyMap<string, Fact>; limit?: number }) {
+  return (
+    <dl className="small lkg-attrs">
+      {attrs.slice(0, limit).map((a) => {
+        const f = facts?.get(a.factId)
+        return (
+          <div key={a.factId} className="lkg-attr">
+            <dt>{a.predicate.replaceAll('_', ' ')}</dt>
+            <dd>{/^https?:\/\//.test(a.value) ? <a href={a.value} rel="noreferrer noopener" target="_blank">{a.value}</a> : a.value}
+              {f && <small className="muted"> · {f.evidence.source_kind}: <code>{f.evidence.source_ref}</code></small>}</dd>
+          </div>
+        )
+      })}
+    </dl>
   )
 }
 
@@ -61,7 +86,7 @@ function factsOf(edges: readonly Pick<LgEdge, 'factId' | 'from' | 'to'>[], facts
 // --- the canvas ---------------------------------------------------------------------------------------------------------
 
 interface Palette {
-  bg: string; surface: string; text: string; muted: string; border: string; info: string; warn: string
+  bg: string; surface: string; text: string; muted: string; border: string; info: string; warn: string; dot: string
   /** The hologram's live colour: --cat-3 (STD-0002 keeps --accent for links and the menu). */
   accent: string; danger: string
   cat1: string; cat2: string; cat3: string; dark: boolean
@@ -74,36 +99,60 @@ function readPalette(el: Element): Palette {
   const m = /^#([0-9a-f]{6})$/i.exec(bg)
   const lum = m ? (() => { const n = parseInt(m[1], 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 })() : 0
   return {
-    bg, surface: v('--surface', 'black'), text: v('--text', 'white'), muted: v('--muted', 'gray'), border: v('--border', 'dimgray'),
+    bg, surface: v('--surface', 'black'), text: v('--text', 'white'), muted: v('--muted', 'gray'), border: v('--border', 'dimgray'), dot: v('--canvas-dot', 'dimgray'),
     info: v('--info', 'lightblue'), warn: v('--warn', 'gold'), accent: v('--cat-3', 'seagreen'), danger: v('--danger', 'salmon'),
     cat1: v('--cat-1', 'royalblue'), cat2: v('--cat-2', 'chocolate'), cat3: v('--cat-3', 'seagreen'), dark: lum < 0.5,
   }
 }
-const kindColor = (p: Palette, ek: EntityKind | null) => (ek === 'agent' ? p.cat1 : ek === 'system' ? p.cat2 : ek === 'host' ? p.cat3 : ek === 'db' ? p.text : ek === null ? p.border : p.muted)
+/** Each kind's colour token (spec 0052 adds the notebook's kinds; the glyph and brand mark tell them apart too). */
+const kindColor = (p: Palette, ek: EntityKind | null): string => {
+  switch (ek) {
+    case 'agent': case 'project': return p.cat1
+    case 'system': case 'decision': return p.cat2
+    case 'host': case 'area': return p.cat3
+    case 'research_batch': return p.info
+    case 'handbook_page': return p.warn
+    case 'requirement': return p.danger
+    case 'db': case 'repository': return p.text
+    case null: return p.border
+    default: return p.muted
+  }
+}
 const gradeColor = (p: Palette, g: TrustGrade) => (g === 'measured_live' ? p.text : g === 'sourced' ? p.info : g === 'inferred' ? p.muted : p.warn)
 const touchColor = (p: Palette, k: Touch['kind']) => (k === 'read' ? p.info : k === 'asserted' ? p.accent : p.warn)
 const GLYPH = Object.fromEntries(ENTITY_KINDS.map((k) => [k.id, k.glyph])) as Record<EntityKind, string>
+const KIND_LABEL = Object.fromEntries(ENTITY_KINDS.map((k) => [k.id, k.label])) as Record<EntityKind, string>
 const alpha = (hex: string, a: number) => {
   const m = /^#([0-9a-f]{6})$/i.exec(hex)
   if (!m) return hex
   const n = parseInt(m[1], 16)
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`
 }
-/** The brand mark a node's id names (`system:grafana`, `agent:claude-builder`), or null. */
-function brandOf(id: string): string | null {
-  const rest = id.includes(':') ? id.slice(id.indexOf(':') + 1) : id
-  return rest.toLowerCase().split(/[-_.:/@]/).find((t) => isBrandSlug(t)) ?? null
+/** hill90's layered glow: flat alpha discs under the node, cheaper than shadowBlur and with no fog. */
+const GLOW: readonly [number, number][] = [[2.4, 0.035], [1.8, 0.07], [1.35, 0.12]]
+const GLOW_FOCUS: readonly [number, number][] = [[3.0, 0.04], [2.3, 0.08], [1.7, 0.13], [1.3, 0.17]]
+/** The brand mark a node names (`system:grafana`, `agent:claude-builder`), or null; a repository is GitHub's (spec 0052). */
+function brandOf(n: Pick<LgNode, 'id' | 'ek'>): string | null {
+  const rest = n.id.includes(':') ? n.id.slice(n.id.indexOf(':') + 1) : n.id
+  const named = rest.toLowerCase().split(/[-_.:/@]/).find((t) => isBrandSlug(t)) ?? null
+  return named ?? (n.ek === 'repository' && isBrandSlug('github') ? 'github' : null)
 }
 const pathCache = new Map<string, Path2D | null>()
 function markPath(slug: string): Path2D | null {
   if (!pathCache.has(slug)) { try { pathCache.set(slug, typeof Path2D === 'undefined' ? null : new Path2D(brandMark(slug).d)) } catch { pathCache.set(slug, null) } }
   return pathCache.get(slug) ?? null
 }
+/** The control point of an edge's gentle curve: off the middle, to the side its id hashes to. */
+function bend(a: { x: number; y: number }, b: { x: number; y: number }, id: string) {
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, dx = b.x - a.x, dy = b.y - a.y
+  const s = (hash01(id) < 0.5 ? -1 : 1) * 0.1
+  return { cx: mx - dy * s, cy: my + dx * s }
+}
 
 /** Spec 0051: what the last frame drew, for the real-data harness to read as window.__HUB_GRAPH_METRICS__. A measurement
  *  only: it reads the frame's own numbers and changes nothing drawn. */
-function publishMetrics(graph: LivingGraph, v: { k: number }, w: number, h: number, labels: LabelBox[], simAlpha: number) {
-  (window as unknown as { __HUB_GRAPH_METRICS__?: GraphMetrics }).__HUB_GRAPH_METRICS__ = Object.freeze(graphMetrics(graph, v.k, w, h, labels, simAlpha))
+function publishMetrics(graph: LivingGraph, v: { k: number }, w: number, h: number, labels: PlacedLabel[], simAlpha: number) {
+  (window as unknown as { __HUB_GRAPH_METRICS__?: GraphMetrics }).__HUB_GRAPH_METRICS__ = Object.freeze(graphMetrics(graph, v.k, w, h, labels.map(({ x, y, w: bw, h: bh }) => ({ x, y, w: bw, h: bh })), simAlpha))
 }
 
 interface StageProps {
@@ -116,18 +165,28 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef({ x: 0, y: 0, k: 1 })
-  const sim = useRef({ alpha: 1 })
+  const sim = useRef({ alpha: 1, aspect: 1.6 })
+  /** Once a person pans, zooms or focuses, the view stays theirs; until then it follows the settling graph. */
+  const own = useRef(false)
   const hover = useRef<string | null>(null)
+  const [tip, setTip] = useState<{ id: string; x: number; y: number } | null>(null)
   const ripple = useRef<{ id: string; t0: number } | null>(null)
   const drag = useRef<{ mode: 'pan' | 'node'; id?: string; sx: number; sy: number; moved: number; vx: number; vy: number } | null>(null)
   const palette = useRef<Palette | null>(null)
   const dirty = useRef(true)
+  const widths = useRef(new Map<string, number>())
   const props = useRef({ selected, blast, touches, hologram, reduced, hits, pathEdges, contra })
   props.current = { selected, blast, touches, hologram, reduced, hits, pathEdges, contra }
   const byId = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph])
+  const nbrs = useMemo(() => neighbours(graph), [graph])
+  const members = useMemo(() => {
+    const m = new Map<string, LgNode[]>()
+    for (const n of graph.nodes) if (n.parent) m.set(n.parent, [...(m.get(n.parent) ?? []), n])
+    return m
+  }, [graph])
 
   const size = () => { const c = canvas.current; return c ? { w: c.clientWidth, h: c.clientHeight } : { w: 800, h: 560 } }
-  const fit = useCallback(() => { const { w, h } = size(); view.current = fitView(bounds(graph.nodes), w, h); dirty.current = true }, [graph])
+  const fit = useCallback(() => { const { w, h } = size(); view.current = fitView(bounds(graph.nodes, 24), w, h); dirty.current = true }, [graph])
   const hit = (sx: number, sy: number) => {
     const v = view.current, wx = (sx - v.x) / v.k, wy = (sy - v.y) / v.k
     let best: string | null = null, bd = Infinity
@@ -135,9 +194,15 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     return best
   }
 
-  // A new graph: settle it at once when motion is reduced, else let it move into place; then fit it.
+  // A new graph: seed its constellations for this stage's shape, settle it at once when motion is reduced, else let it
+  // drift the last part of the way; fit it either way.
   useEffect(() => {
-    if (reduced) { settle(graph, 220); sim.current.alpha = 0 } else { settle(graph, 40); sim.current.alpha = 0.6 }
+    const { w, h } = size()
+    const aspect = Math.max(0.5, Math.min(2.6, w / Math.max(h, 1)))
+    sim.current.aspect = aspect
+    seedConstellation(graph, aspect)
+    if (reduced) { settle(graph, 260, { aspect }); sim.current.alpha = 0 } else { settle(graph, 200, { aspect }); sim.current.alpha = 0.25 }
+    own.current = false
     fit()
   }, [graph, reduced, fit])
 
@@ -147,25 +212,26 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
   useEffect(() => {
     if (command.n === 0) return
     const { w, h } = size()
-    if (command.op === 'fit') fit()
-    else if (command.op === 'in' || command.op === 'out') view.current = zoomAt(view.current, command.op === 'in' ? 1.25 : 0.8, w / 2, h / 2)
+    if (command.op === 'fit') { fit(); own.current = false }
+    else if (command.op === 'in' || command.op === 'out') { view.current = zoomAt(view.current, command.op === 'in' ? 1.25 : 0.8, w / 2, h / 2); own.current = true }
     else if (command.op === 'focus' && command.id) {
       const n = byId.get(command.id)
-      if (n) { const k = Math.max(view.current.k, 0.9); view.current = { k, x: w / 2 - n.x * k, y: h / 2 - n.y * k } }
+      if (n) { const k = Math.max(view.current.k, 0.9); view.current = { k, x: w / 2 - n.x * k, y: h / 2 - n.y * k }; own.current = true }
     }
     dirty.current = true
   }, [command, fit, byId])
 
-  // Colours from the theme's tokens, read again when the theme changes.
+  // Colours from the theme's tokens, read again when the theme changes; a resized stage is fitted again unless the view
+  // is the person's own.
   useEffect(() => {
-    const read = () => { if (wrap.current) { palette.current = readPalette(wrap.current); dirty.current = true } }
+    const read = () => { if (wrap.current) { palette.current = readPalette(wrap.current); widths.current.clear(); dirty.current = true } }
     read()
     const mq = window.matchMedia?.('(prefers-color-scheme: light)')
     document.addEventListener(THEME_EVENT, read); mq?.addEventListener?.('change', read)
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { dirty.current = true })
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (!own.current) fit(); dirty.current = true })
     if (canvas.current) ro?.observe(canvas.current)
     return () => { document.removeEventListener(THEME_EVENT, read); mq?.removeEventListener?.('change', read); ro?.disconnect() }
-  }, [])
+  }, [fit])
 
   // The wheel zooms about the cursor; it is a non-passive listener so the page does not scroll under it.
   useEffect(() => {
@@ -175,19 +241,22 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
       e.preventDefault()
       const r = c.getBoundingClientRect()
       view.current = zoomAt(view.current, Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top)
-      dirty.current = true
+      own.current = true; dirty.current = true
     }
     c.addEventListener('wheel', wheel, { passive: false })
     return () => c.removeEventListener('wheel', wheel)
   }, [])
 
-  // The frame loop: the simulation while it is warm, then a redraw only when something changed, or every frame while
-  // the hologram's pulses or a ripple are animating (never with motion reduced).
+  // The frame loop: the simulation while it is warm (the view following it), then a redraw only when something changed,
+  // or every frame while the hologram's pulses or a ripple are animating (never with motion reduced).
   useEffect(() => {
     let raf = 0
     const frame = (now: number) => {
       const p = props.current
-      if (sim.current.alpha > 0.004) { stepLayout(graph, sim.current.alpha); sim.current.alpha *= 0.985; dirty.current = true }
+      if (sim.current.alpha > 0.004) {
+        stepLayout(graph, sim.current.alpha, { aspect: sim.current.aspect }); sim.current.alpha *= 0.96; dirty.current = true
+        if (!own.current) { const { w, h } = size(); view.current = fitView(bounds(graph.nodes, 24), w, h) }
+      }
       const animating = !p.reduced && (p.hologram || (ripple.current !== null && now - ripple.current.t0 < 1600))
       if (dirty.current || animating) { draw(now); dirty.current = false }
       raf = requestAnimationFrame(frame)
@@ -206,72 +275,70 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     if (!ctx) return
     const { selected: sel, blast: br, touches: tc, hologram: holo, reduced: still, hits: hs, pathEdges: pe, contra: ct } = props.current
     const v = view.current
-    const glow = holo && pal.dark
+    const px = (n: number) => n / v.k
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    // Backdrop: a deep radial field and an orbital lattice (dark), a blueprint grid (light), or the plain surface.
-    if (glow) {
-      const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.75)
-      g.addColorStop(0, alpha(pal.accent, 0.10)); g.addColorStop(0.5, pal.surface); g.addColorStop(1, pal.bg)
-      ctx.fillStyle = g
-    } else ctx.fillStyle = pal.surface
+    // Backdrop: the theme's canvas (deep slate in the dark theme, clean white in the light one) and a 24px dot grid.
+    ctx.fillStyle = pal.dark ? pal.bg : pal.surface
     ctx.fillRect(0, 0, w, h)
-    if (holo && !pal.dark) {
-      ctx.strokeStyle = alpha(pal.info, 0.10); ctx.lineWidth = 1
-      const step = 24 * v.k
-      if (step > 6) {
-        ctx.beginPath()
-        for (let x = ((v.x % step) + step) % step; x < w; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, h) }
-        for (let y = ((v.y % step) + step) % step; y < h; y += step) { ctx.moveTo(0, y); ctx.lineTo(w, y) }
-        ctx.stroke()
-      }
-    }
+    ctx.fillStyle = alpha(pal.dot, pal.dark ? 0.9 : 1)
+    const pitch = 24
+    for (let x = ((v.x % pitch) + pitch) % pitch; x < w; x += pitch) for (let y = ((v.y % pitch) + pitch) % pitch; y < h; y += pitch) ctx.fillRect(x - 0.5, y - 0.5, 1.2, 1.2)
     ctx.save()
     ctx.translate(v.x, v.y); ctx.scale(v.k, v.k)
+    // The Neighbour Spotlight: the hovered node, else the picked one, and its neighbours; the rest dims.
+    const focus = hover.current ?? sel
+    const near = focus ? nbrs.get(focus) ?? new Set<string>() : null
+    const lit = (id: string) => !focus || id === focus || near!.has(id)
+    const pathNodes = pe ? new Set(graph.edges.filter((e) => pe.has(e.id)).flatMap((e) => [e.from, e.to])) : null
+    const onPathNode = (id: string) => !pathNodes || pathNodes.has(id)
+    const turn = still ? 0 : now / 60000
+    // Each hub's dashed guide ring, round its members.
     if (holo) {
-      const turn = still ? 0 : now / 60000
-      ctx.lineWidth = 1 / v.k
-      for (const [i, r] of graph.rings.entries()) {
-        if (!r) continue
-        ctx.strokeStyle = alpha(pal.dark ? pal.accent : pal.info, pal.dark ? 0.16 : 0.22)
-        ctx.setLineDash(i % 2 ? [2 / v.k, 6 / v.k] : [8 / v.k, 6 / v.k]); ctx.lineDashOffset = turn * 400 * (i % 2 ? -1 : 1)
-        ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke()
+      ctx.lineWidth = px(1)
+      ctx.setLineDash([px(3), px(7)])
+      for (const id of graph.hubs) {
+        const hub = byId.get(id), ms = members.get(id)
+        if (!hub || !ms?.length) continue
+        const r = Math.max(...ms.map((m) => Math.hypot(m.x - hub.x, m.y - hub.y) + m.r)) + 8
+        ctx.strokeStyle = alpha(kindColor(pal, hub.ek), lit(id) ? (pal.dark ? 0.16 : 0.22) : 0.05)
+        ctx.lineDashOffset = turn * 300 * (hash01(id) < 0.5 ? -1 : 1)
+        ctx.beginPath(); ctx.arc(hub.x, hub.y, r, 0, Math.PI * 2); ctx.stroke()
       }
       ctx.setLineDash([])
-      const outer = Math.max(...graph.rings, 120)
-      ctx.strokeStyle = alpha(pal.dark ? pal.accent : pal.info, 0.08)
-      ctx.beginPath()
-      for (let a = 0; a < 12; a++) { const t = (a / 12) * Math.PI * 2 + turn; ctx.moveTo(0, 0); ctx.lineTo(Math.cos(t) * outer, Math.sin(t) * outer) }
-      ctx.stroke()
     }
-    const dimNode = (id: string) => (br ? !br.hops.has(id) : false)
     const touched = new Set(tc.keys())
-    // Edges.
+    // Edges: a gentle curve with a gradient between its two ends' kind colours, fainter the longer it is.
     for (const e of graph.edges) {
       const a = byId.get(e.from), b = byId.get(e.to)
       if (!a || !b) continue
       const way = br?.edges.get(e.id)
       const onPath = pe?.has(e.id) ?? false
-      const dim = (br && !way) || (pe && !onPath)
-      const col = onPath ? pal.accent : way === 'in' ? pal.info : way === 'out' ? pal.accent : gradeColor(pal, e.grade)
-      ctx.globalAlpha = dim ? 0.12 : e.superseded ? 0.55 : 0.9
-      ctx.strokeStyle = col
-      ctx.lineWidth = (way || onPath ? 2.6 : 1.3) / Math.sqrt(v.k)
-      ctx.setLineDash(e.superseded ? [5 / v.k, 4 / v.k] : [])
-      if (glow && !dim) { ctx.shadowColor = col; ctx.shadowBlur = way || onPath ? 14 : 6 }
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke()
-      ctx.shadowBlur = 0
-      // Travelling energy pulses on the active edges: the blast radius, or edges at a touched node.
-      const active = !dim && (way !== undefined || onPath || (!br && (touched.has(e.from) || touched.has(e.to))))
+      const incident = !!focus && (e.from === focus || e.to === focus)
+      const dim = (!!focus && !incident) || (!!pe && !onPath)
+      const len = Math.hypot(b.x - a.x, b.y - a.y)
+      const base = Math.max(0.1, Math.min(0.5, 140 / (len + 60))) * (e.superseded ? 0.6 : 1)
+      const al = onPath || incident ? 0.9 : dim ? base * 0.18 : base
+      const { cx, cy } = bend(a, b, e.id)
+      const ca = kindColor(pal, a.ek), cb = kindColor(pal, b.ek)
+      ctx.setLineDash(e.superseded ? [px(5), px(4)] : [])
+      if ((incident || onPath) && holo) {
+        // The lens streak: a wide, faint stroke under the lit edge.
+        ctx.strokeStyle = alpha(onPath ? pal.accent : way === 'in' ? pal.info : ca, pal.dark ? 0.18 : 0.12); ctx.lineWidth = px(7)
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(cx, cy, b.x, b.y); ctx.stroke()
+      }
+      const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y)
+      grad.addColorStop(0, alpha(onPath ? pal.accent : ca, al)); grad.addColorStop(1, alpha(onPath ? pal.accent : cb, al))
+      ctx.strokeStyle = grad
+      ctx.lineWidth = px(incident || onPath ? 2 : 1.1)
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(cx, cy, b.x, b.y); ctx.stroke()
+      // Travelling energy pulses on the active edges: the spotlight, the path, or edges at a touched node.
+      const active = !dim && (incident || onPath || way !== undefined || (!focus && (touched.has(e.from) || touched.has(e.to))))
       if (holo && active && !still) {
         for (const k of [0, 0.5]) {
-          const t = ((now / 1700 + hash01(e.id) + k) % 1)
-          const px = way === 'in' ? b.x + (a.x - b.x) * t : a.x + (b.x - a.x) * t
-          const py = way === 'in' ? b.y + (a.y - b.y) * t : a.y + (b.y - a.y) * t
-          ctx.globalAlpha = 0.95
-          ctx.fillStyle = col
-          if (glow) { ctx.shadowColor = col; ctx.shadowBlur = 12 }
-          ctx.beginPath(); ctx.arc(px, py, 2.6 / Math.sqrt(v.k), 0, Math.PI * 2); ctx.fill()
-          ctx.shadowBlur = 0
+          const t0 = (now / 1700 + hash01(e.id) + k) % 1, t = way === 'in' ? 1 - t0 : t0
+          const qx = (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * cx + t * t * b.x, qy = (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * cy + t * t * b.y
+          ctx.fillStyle = alpha(onPath ? pal.accent : cb, 0.95)
+          ctx.beginPath(); ctx.arc(qx, qy, px(2.4), 0, Math.PI * 2); ctx.fill()
         }
       }
     }
@@ -283,99 +350,107 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
       if (t < 1) for (const k of [0, 0.22, 0.44]) {
         const s = t - k
         if (s <= 0) continue
-        ctx.globalAlpha = Math.max(0, 0.7 * (1 - s))
-        ctx.strokeStyle = pal.accent; ctx.lineWidth = 2 / v.k
-        ctx.beginPath(); ctx.arc(n.x, n.y, n.r + s * 160, 0, Math.PI * 2); ctx.stroke()
+        ctx.globalAlpha = Math.max(0, 0.6 * (1 - s))
+        ctx.strokeStyle = kindColor(pal, n.ek); ctx.lineWidth = px(2)
+        ctx.beginPath(); ctx.arc(n.x, n.y, n.r + px(s * 120), 0, Math.PI * 2); ctx.stroke()
       }
       ctx.globalAlpha = 1
     }
-    // Nodes.
-    const labelAll = v.k >= 0.75
-    const labelBoxes: LabelBox[] = []
+    // Nodes: the kind's layered glow, a crisp disc with a rim, and the kind's glyph or brand mark once it is big enough.
     for (const n of graph.nodes) {
-      const dim = dimNode(n.id)
-      const hop = br?.hops.get(n.id)
+      const dim = !lit(n.id) || (!!pe && !onPathNode(n.id)) || (!focus && !!br && !br.hops.has(n.id))
       const col = kindColor(pal, n.ek)
-      ctx.globalAlpha = dim ? 0.18 : 1
+      ctx.globalAlpha = dim ? 0.12 : 1
       if (n.kind === 'literal') {
-        ctx.fillStyle = pal.surface; ctx.strokeStyle = hs.has(n.id) ? pal.accent : pal.border; ctx.lineWidth = 1.5 / v.k
+        ctx.fillStyle = pal.dark ? pal.bg : pal.surface; ctx.strokeStyle = hs.has(n.id) ? pal.warn : pal.border; ctx.lineWidth = px(1.2)
         ctx.beginPath(); ctx.moveTo(n.x, n.y - n.r); ctx.lineTo(n.x + n.r, n.y); ctx.lineTo(n.x, n.y + n.r); ctx.lineTo(n.x - n.r, n.y); ctx.closePath(); ctx.fill(); ctx.stroke()
-      } else {
-        // The kind's halo.
-        if (holo) {
-          const g = ctx.createRadialGradient(n.x, n.y, n.r * 0.6, n.x, n.y, n.r * (glow ? 2.4 : 1.7))
-          g.addColorStop(0, alpha(col, glow ? 0.45 : 0.22)); g.addColorStop(1, alpha(col, 0))
-          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(n.x, n.y, n.r * (glow ? 2.4 : 1.7), 0, Math.PI * 2); ctx.fill()
-        }
-        ctx.fillStyle = pal.surface
-        ctx.strokeStyle = n.id === sel ? pal.accent : hop !== undefined && br ? (br.upstream.has(n.id) ? pal.info : br.downstream.has(n.id) ? pal.accent : col) : col
-        ctx.lineWidth = (n.id === sel ? 4 : n.ek === 'db' ? 4 : 2.4) / Math.sqrt(v.k)
-        ctx.setLineDash(n.ek === 'run' ? [5, 3] : [])
-        if (glow) { ctx.shadowColor = col; ctx.shadowBlur = n.id === sel ? 22 : 10 }
-        ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
-        ctx.shadowBlur = 0; ctx.setLineDash([])
-        if (ct.has(n.id)) { ctx.strokeStyle = pal.danger; ctx.lineWidth = 2 / v.k; ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 4, 0, Math.PI * 2); ctx.stroke() }
-        // Its brand mark or kind glyph.
-        const slug = brandOf(n.id)
+        ctx.globalAlpha = 1
+        continue
+      }
+      if (holo && !dim) {
+        for (const [m, a] of n.id === focus ? GLOW_FOCUS : GLOW) { ctx.fillStyle = alpha(col, pal.dark ? a * 1.4 : a); ctx.beginPath(); ctx.arc(n.x, n.y, n.r * m, 0, Math.PI * 2); ctx.fill() }
+      }
+      ctx.fillStyle = col
+      ctx.strokeStyle = pal.dark ? pal.bg : pal.surface
+      ctx.lineWidth = px(1.4)
+      ctx.setLineDash(n.ek === 'run' ? [px(4), px(2)] : [])
+      ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+      ctx.setLineDash([])
+      if (n.id === sel) { ctx.strokeStyle = pal.text; ctx.lineWidth = px(2); ctx.beginPath(); ctx.arc(n.x, n.y, n.r + px(4), 0, Math.PI * 2); ctx.stroke() }
+      if (ct.has(n.id)) { ctx.strokeStyle = pal.danger; ctx.lineWidth = px(2); ctx.beginPath(); ctx.arc(n.x, n.y, n.r + px(7), 0, Math.PI * 2); ctx.stroke() }
+      const onScreen = n.r * v.k
+      if (onScreen >= 7) {
+        const slug = brandOf(n)
         const mark = slug ? markPath(slug) : null
-        if (mark) {
-          const s = (n.r * 1.15) / 24
+        const ink = pal.dark ? pal.bg : pal.surface
+        if (mark && slug) {
+          const s = (n.r * 1.2) / 24
           ctx.save(); ctx.translate(n.x - 12 * s, n.y - 12 * s); ctx.scale(s, s)
           const bm = brandMark(slug)
-          if (bm.stroke) { ctx.strokeStyle = pal.text; ctx.lineWidth = 1.75; ctx.stroke(mark) } else { ctx.fillStyle = pal.text; ctx.fill(mark, bm.evenodd ? 'evenodd' : 'nonzero') }
+          if (bm.stroke) { ctx.strokeStyle = ink; ctx.lineWidth = 1.75; ctx.stroke(mark) } else { ctx.fillStyle = ink; ctx.fill(mark, bm.evenodd ? 'evenodd' : 'nonzero') }
           ctx.restore()
         } else {
-          ctx.fillStyle = pal.text; ctx.font = `700 ${Math.round(n.r * 0.8)}px ui-monospace, SFMono-Regular, Menlo, monospace`
+          const glyph = GLYPH[n.ek ?? 'other']
+          ctx.fillStyle = ink; ctx.font = `700 ${n.r * (glyph.length > 1 ? 0.72 : 0.95)}px ui-monospace, SFMono-Regular, Menlo, monospace`
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-          ctx.fillText(GLYPH[n.ek ?? 'other'], n.x, n.y + 0.5)
+          ctx.fillText(glyph, n.x, n.y + n.r * 0.05)
         }
       }
       // Live agent touch rings: one arc per touch, coloured by what the agent did, turning slowly.
       const list = tc.get(n.id)
       if (list?.length && holo) {
         const span = (Math.PI * 2) / list.length
-        const turn = still ? 0 : now / 2400
+        const spin = still ? 0 : now / 2400
         list.forEach((t, i) => {
-          ctx.strokeStyle = touchColor(pal, t.kind); ctx.lineWidth = 2.2 / Math.sqrt(v.k)
-          if (glow) { ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 8 }
-          ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 7, turn + i * span + 0.12, turn + (i + 1) * span - 0.12); ctx.stroke()
-          ctx.shadowBlur = 0
+          ctx.strokeStyle = touchColor(pal, t.kind); ctx.lineWidth = px(2.2)
+          ctx.beginPath(); ctx.arc(n.x, n.y, n.r + px(6), spin + i * span + 0.12, spin + (i + 1) * span - 0.12); ctx.stroke()
         })
       }
       // Search hits.
-      if (hs.has(n.id)) { ctx.strokeStyle = pal.warn; ctx.lineWidth = 2 / v.k; ctx.setLineDash([3 / v.k, 3 / v.k]); ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 11, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]) }
-      // Its label.
-      const near = n.id === sel || n.id === hover.current || hs.has(n.id) || hop === 1
-      if ((labelAll && !dim) || near) {
-        const fs = 12 / Math.max(v.k, 0.75)
-        ctx.font = `600 ${fs}px system-ui, sans-serif`; ctx.textAlign = n.kind === 'literal' ? 'left' : 'center'; ctx.textBaseline = 'top'
-        const lx = n.kind === 'literal' ? n.x + n.r + 4 : n.x, ly = n.kind === 'literal' ? n.y - fs / 2 : n.y + n.r + 5
-        ctx.lineWidth = 4 / v.k; ctx.strokeStyle = glow ? pal.bg : pal.surface; ctx.lineJoin = 'round'
-        ctx.strokeText(n.label, lx, ly); ctx.fillStyle = n.kind === 'literal' ? pal.muted : pal.text; ctx.fillText(n.label, lx, ly)
-        const tw = ctx.measureText(n.label).width
-        labelBoxes.push({ x: v.x + (n.kind === 'literal' ? lx : lx - tw / 2) * v.k, y: v.y + ly * v.k, w: tw * v.k, h: fs * v.k })
-      }
+      if (hs.has(n.id)) { ctx.strokeStyle = pal.warn; ctx.lineWidth = px(2); ctx.setLineDash([px(3), px(3)]); ctx.beginPath(); ctx.arc(n.x, n.y, n.r + px(10), 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]) }
       ctx.globalAlpha = 1
     }
-    // Predicate labels of the edges at the hovered or picked node.
-    const focus = hover.current ?? sel
-    if (focus) {
-      ctx.font = `600 ${10.5 / Math.max(v.k, 0.75)}px ui-monospace, SFMono-Regular, Menlo, monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-      for (const e of graph.edges) {
-        if (e.from !== focus && e.to !== focus) continue
+    // Predicate tags on the spotlit node's edges.
+    if (focus && byId.has(focus)) {
+      ctx.font = `600 ${px(10.5)}px ui-monospace, SFMono-Regular, Menlo, monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+      const incident = graph.edges.filter((e) => e.from === focus || e.to === focus)
+      if (incident.length <= 24) for (const e of incident) {
         const a = byId.get(e.from)!, b = byId.get(e.to)!
-        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2
-        const tw = ctx.measureText(e.predicate).width + 12 / v.k, th = 16 / Math.max(v.k, 0.75)
-        ctx.fillStyle = glow ? alpha(pal.bg, 0.9) : pal.surface; ctx.strokeStyle = gradeColor(pal, e.grade); ctx.lineWidth = 1.2 / v.k
+        const { cx, cy } = bend(a, b, e.id)
+        const mx = 0.25 * a.x + 0.5 * cx + 0.25 * b.x, my = 0.25 * a.y + 0.5 * cy + 0.25 * b.y
+        const tw = ctx.measureText(e.predicate).width + px(12), th = px(16)
+        ctx.fillStyle = alpha(pal.dark ? pal.bg : pal.surface, 0.92); ctx.strokeStyle = gradeColor(pal, e.grade); ctx.lineWidth = px(1)
         ctx.beginPath(); ctx.roundRect?.(mx - tw / 2, my - th / 2, tw, th, th / 2); ctx.fill(); ctx.stroke()
-        ctx.fillStyle = pal.text; ctx.fillText(e.predicate, mx, my + 0.5)
+        ctx.fillStyle = pal.text; ctx.fillText(e.predicate, mx, my + px(0.5))
       }
     }
     ctx.restore()
-    publishMetrics(graph, v, w, h, labelBoxes, sim.current.alpha)
+    // Labels, in stage pixels so they stay crisp at any zoom: placed greedily (never overlapping, the busiest first),
+    // each with a halo in the canvas colour.
+    const nearSet = new Set<string>([...(focus ? [focus, ...near!] : []), ...hs, ...(sel ? [sel] : [])])
+    const font = (strong: boolean, size: number) => `${strong ? 600 : 500} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`
+    const measure = (t: string, size: number) => {
+      const key = `${size}|${t}`
+      let wv = widths.current.get(key)
+      if (wv === undefined) { ctx.font = font(size >= 12, size); wv = ctx.measureText(t).width; widths.current.set(key, wv) }
+      return wv
+    }
+    const labels = placeLabels(graph.nodes, v, w, h, { near: nearSet, hidden: (id) => !lit(id), measure })
+    ctx.textBaseline = 'top'; ctx.lineJoin = 'round'
+    for (const l of labels) {
+      ctx.font = font(l.strong, l.strong ? 12 : 11)
+      ctx.textAlign = l.align
+      ctx.globalAlpha = l.alpha
+      ctx.lineWidth = 3.5; ctx.strokeStyle = pal.dark ? pal.bg : pal.surface
+      ctx.strokeText(l.text, l.tx, l.ty + 1)
+      ctx.fillStyle = pal.text; ctx.fillText(l.text, l.tx, l.ty + 1)
+    }
+    ctx.globalAlpha = 1
+    publishMetrics(graph, v, w, h, labels, sim.current.alpha)
   }
 
-  const local =(e: { clientX: number; clientY: number }) => { const r = canvas.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
+  const local = (e: { clientX: number; clientY: number }) => { const r = canvas.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
+  const tipNode = tip ? byId.get(tip.id) : null
   return (
     <div className={`lkg-stage${hologram ? ' holo' : ''}`} ref={wrap}>
       <canvas ref={canvas} className="lkg-canvas" tabIndex={0} role="img"
@@ -391,37 +466,47 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
           if (!d) {
             const id = hit(p.x, p.y)
             if (id !== hover.current) { hover.current = id; dirty.current = true; canvas.current!.style.cursor = id ? 'pointer' : 'grab' }
+            setTip(id ? { id, x: p.x, y: p.y } : null)
             return
           }
           d.moved = Math.max(d.moved, Math.hypot(p.x - d.sx, p.y - d.sy))
-          if (d.mode === 'pan') { view.current = { ...view.current, x: d.vx + p.x - d.sx, y: d.vy + p.y - d.sy } } else if (d.id && d.moved > 3) {
+          if (d.mode === 'pan') { view.current = { ...view.current, x: d.vx + p.x - d.sx, y: d.vy + p.y - d.sy }; if (d.moved > 3) own.current = true } else if (d.id && d.moved > 3) {
             const n = byId.get(d.id)!, v = view.current
-            n.x = (p.x - v.x) / v.k; n.y = (p.y - v.y) / v.k; n.pinned = true
-            if (!reduced) sim.current.alpha = Math.max(sim.current.alpha, 0.25)
+            n.x = (p.x - v.x) / v.k; n.y = (p.y - v.y) / v.k; n.pinned = true; own.current = true
+            if (!reduced) sim.current.alpha = Math.max(sim.current.alpha, 0.2)
           }
           dirty.current = true
         }}
+        onPointerLeave={() => { if (hover.current) { hover.current = null; dirty.current = true } setTip(null) }}
         onPointerUp={(e) => {
           const d = drag.current
           drag.current = null
           canvas.current!.releasePointerCapture?.(e.pointerId)
           if (d && d.moved <= 3) onSelect(d.mode === 'node' && d.id ? (d.id === selected ? null : d.id) : null)
         }}
-        onDoubleClick={(e) => { const p = local(e), id = hit(p.x, p.y); if (id) { byId.get(id)!.pinned = false; if (!reduced) sim.current.alpha = 0.3; dirty.current = true } }}
+        onDoubleClick={(e) => { const p = local(e), id = hit(p.x, p.y); if (id) { byId.get(id)!.pinned = false; if (!reduced) sim.current.alpha = 0.2; dirty.current = true } }}
         onKeyDown={(e) => {
           const { w, h } = size()
           const step = 40
           if (e.key === '+' || e.key === '=') view.current = zoomAt(view.current, 1.25, w / 2, h / 2)
           else if (e.key === '-' || e.key === '_') view.current = zoomAt(view.current, 0.8, w / 2, h / 2)
-          else if (e.key === '0') fit()
+          else if (e.key === '0') { fit(); own.current = false; e.preventDefault(); return }
           else if (e.key === 'ArrowLeft') view.current = { ...view.current, x: view.current.x + step }
           else if (e.key === 'ArrowRight') view.current = { ...view.current, x: view.current.x - step }
           else if (e.key === 'ArrowUp') view.current = { ...view.current, y: view.current.y + step }
           else if (e.key === 'ArrowDown') view.current = { ...view.current, y: view.current.y - step }
           else if (e.key === 'Escape') onSelect(null)
           else return
+          own.current = e.key !== 'Escape' || own.current
           e.preventDefault(); dirty.current = true
         }} />
+      {tipNode && tip && (
+        <div className="lkg-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, Math.max(8, size().w - 300)), top: tip.y + 14 }}>
+          <strong>{tipNode.name}</strong>
+          <span className="muted small"> · {tipNode.kind === 'literal' ? 'value' : KIND_LABEL[tipNode.ek ?? 'other']} · {tipNode.degree} {tipNode.degree === 1 ? 'link' : 'links'}</span>
+          {tipNode.attrs.length > 0 && <AttrList attrs={tipNode.attrs.filter((a) => a.predicate !== 'label').map((a) => ({ ...a, value: a.value.length > 140 ? a.value.slice(0, 139) + '…' : a.value }))} limit={4} />}
+        </div>
+      )}
     </div>
   )
 }
@@ -491,9 +576,15 @@ export interface LivingGraphProps {
   runs?: RunSummary[] | null; tasks?: WorkTask[] | null; events?: WorkEvent[] | null
   /** Whether the hologram starts on; by default it does. */
   initialHologram?: boolean
+  /** Spec 0052: each entity's own kind and label, from the entities table. */
+  entityMeta?: Readonly<Record<string, EntityMeta>>
+  /** Spec 0052: whether values start drawn as leaves; by default they are folded into their entity. */
+  initialShowValues?: boolean
 }
 
-export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initialAsOf = null, ontology = BUNDLED_ONTOLOGY, initialSelected = null, initialPathTo = null, contra = new Set<string>(), runs = null, tasks = null, events = null, initialHologram = true }: LivingGraphProps) {
+const NO_META: Readonly<Record<string, EntityMeta>> = {}
+
+export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initialAsOf = null, ontology = BUNDLED_ONTOLOGY, initialSelected = null, initialPathTo = null, contra = new Set<string>(), runs = null, tasks = null, events = null, initialHologram = true, entityMeta = NO_META, initialShowValues = false }: LivingGraphProps) {
   const [live, setLive] = useState(false)
   const [reduced, setReduced] = useState(false)
   const [now, setNow] = useState<number | null>(null)
@@ -505,6 +596,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
     mq?.addEventListener?.('change', read); document.addEventListener(PREFS_EVENT, read)
     return () => { mq?.removeEventListener?.('change', read); document.removeEventListener(PREFS_EVENT, read) }
   }, [])
+  const meta = entityMeta
   const rTicks = useMemo(() => asOfTicks(facts), [facts])
   const vTicks = useMemo(() => validTicks(facts), [facts])
   const [grade, setGrade] = useState<TrustGrade | null>(initialGrade)
@@ -512,6 +604,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const [asOf, setAsOf] = useState<number | null>(initialAsOf)
   const [validIdx, setValidIdx] = useState<number | null>(null)
   const [hologram, setHologram] = useState(initialHologram)
+  const [showValues, setShowValues] = useState(initialShowValues)
   const [q, setQ] = useState('')
   const [cmd, setCmd] = useState<StageProps['command']>({ op: 'fit', n: 0 })
   const at = asOf === null || rTicks.length < 2 ? null : rTicks[Math.min(asOf, rTicks.length - 1)]
@@ -519,9 +612,9 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const known = useMemo(() => factsAsOf(facts, at), [facts, at])
   const valid = useMemo(() => factsValidAt(known, vAt), [known, vAt])
   const graded = useMemo(() => factsOfGrade(valid, grade), [valid, grade])
-  const shown = useMemo(() => (kinds ? graded.filter((f) => kinds.has(entityKind(f.subject_id))) : graded), [graded, kinds])
-  const lg = useMemo(() => (live ? buildLivingGraph(shown, NODE_CAP) : null), [live, shown])
-  const sg = useMemo(() => (live ? null : layoutFactsGraph(shown)), [live, shown])
+  const shown = useMemo(() => (kinds ? filterFacts(graded, kinds, null, meta) : graded), [graded, kinds, meta])
+  const lg = useMemo(() => (live ? buildLivingGraph(shown, NODE_CAP, { meta, showValues }) : null), [live, shown, meta, showValues])
+  const sg = useMemo(() => (live ? null : layoutFactsGraph(shown, undefined, meta)), [live, shown, meta])
   const [sel, setSel] = useState<string | null>(initialSelected)
   const [pathTo, setPathTo] = useState(initialPathTo ?? '')
   const nodeIds = useMemo(() => new Set((lg ?? sg)?.nodes.map((n) => n.id) ?? []), [lg, sg])
@@ -531,32 +624,36 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const pathEdges = path?.found ? new Set(path.path.map((s) => `e:${s.fact.fact_id}`)) : null
   const pathNodes = path?.found ? new Set(path.path.flatMap((s) => [s.from, s.to])) : null
   const blast = useMemo(() => (lg && sel && !path?.found ? blastRadius(lg, sel, 2) : null), [lg, sel, path?.found])
-  const touches = useMemo(() => agentTouches({ facts: shown, runs, tasks, events, now }), [shown, runs, tasks, events, now])
+  const touches = useMemo(() => agentTouches({ facts: shown, runs, tasks, events, now, windowHours: TOUCH_HOURS }), [shown, runs, tasks, events, now])
   const hits = useMemo(() => new Set(lg ? searchNodes(lg.nodes, q) : []), [lg, q])
   const oldThen = known.filter((f) => f.superseded_at !== null).length
+  // How many entities of each kind the grade and time filters leave, whichever kinds are switched off.
+  const counts = useMemo(() => kindCounts(graded, meta), [graded, meta])
   const toggleKind = (k: EntityKind) => setKinds((cur) => {
-    const next = new Set(cur ?? ENTITY_KINDS.map((x) => x.id))
+    const all = counts.map((x) => x.id)
+    const next = new Set(cur ?? all)
     if (next.has(k)) next.delete(k); else next.add(k)
-    return next.size === ENTITY_KINDS.length ? null : next
+    return all.every((x) => next.has(x)) ? null : next
   })
   const focusOn = (id: string) => { setSel(id); setPathTo(''); setCmd((c) => ({ op: 'focus', id, n: c.n + 1 })) }
   const own = sel && drawnSel ? factsOf((lg ?? sg)!.edges, shown, sel) : null
-  const selLabel = sel ? (sel.startsWith('lit:') ? sel.split('\u0000')[1] ?? sel : sel) : null
-  const selKind = sel && !sel.startsWith('lit:') ? ENTITY_KINDS.find((k) => k.id === entityKind(sel)) : null
+  const selNode = sel && lg ? lg.nodes.find((n) => n.id === sel) ?? null : null
+  const selMeta = sel && Object.hasOwn(meta, sel) ? meta[sel] : null
+  const selLabel = sel ? (sel.startsWith('lit:') ? sel.split('\u0000')[1] ?? sel : selNode?.name ?? selMeta?.label ?? sel) : null
+  const selKind = sel && !sel.startsWith('lit:') ? ENTITY_KINDS.find((k) => k.id === entityKind(sel, selMeta?.kind)) : null
   const subjectOf = sel ? (!sel.startsWith('lit:') ? sel : own?.incoming[0]?.subject_id ?? null) : null
   const myTouches = sel ? touches.get(sel) ?? [] : []
   const touchCount = [...touches.values()].reduce((s, l) => s + l.length, 0)
-  // How many entities of each kind the grade and time filters leave, whichever kinds are switched off.
-  const kindCounts = useMemo(() => {
-    const subjects = new Set(graded.map((f) => f.subject_id))
-    const ents = new Set(graded.flatMap((f) => [f.subject_id, ...(isEntity(f.object_value, subjects) ? [f.object_value] : [])]))
-    return ENTITY_KINDS.map((k) => ({ ...k, n: [...ents].filter((id) => entityKind(id) === k.id).length })).filter((k) => k.n)
-  }, [graded])
+  const factById = useMemo(() => new Map(shown.map((f) => [f.fact_id, f])), [shown])
+  const d = lg ?? sg!
+  const ents = d.nodes.filter((n) => n.kind === 'entity').length
+  const leaves = d.nodes.length - ents
+  const folded = lg ? lg.nodes.reduce((s, n) => s + n.attrs.length, 0) : 0
+  const rels = d.edges.filter((e) => !e.to.startsWith('lit:')).length
 
   return (
     <section className={`graph-view lkg${hologram ? ' lkg-holo' : ''}`} aria-label="Knowledge graph">
       <div className="graph-bar fg-bar lkg-bar">
-        {(() => { const d = lg ?? sg!; return <p className="muted small">{d.nodes.filter((n) => n.kind === 'entity').length} entities and {d.nodes.filter((n) => n.kind === 'literal').length} values, {d.drawnFacts} {d.drawnFacts === 1 ? 'fact' : 'facts'} as edges{lg ? ` (up to ${NODE_CAP} nodes)` : ''}. Pick a node for its blast radius and provenance.</p> })()}
         <div className="lkg-tools" role="toolbar" aria-label="Graph tools">
           <label className="lkg-search"><Search size={14} aria-hidden="true" /><span className="sr-only">Search the graph</span>
             <input type="search" value={q} placeholder="Search and focus…" maxLength={256} onChange={(e) => setQ(e.target.value)}
@@ -564,75 +661,53 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
           <button type="button" className="btn sm" aria-label="Zoom in" onClick={() => setCmd((c) => ({ op: 'in', n: c.n + 1 }))}><Plus size={14} aria-hidden="true" /></button>
           <button type="button" className="btn sm" aria-label="Zoom out" onClick={() => setCmd((c) => ({ op: 'out', n: c.n + 1 }))}><Minus size={14} aria-hidden="true" /></button>
           <button type="button" className="btn sm" onClick={() => setCmd((c) => ({ op: 'fit', n: c.n + 1 }))}><RotateCcw size={14} aria-hidden="true" /> Reset</button>
-          <button type="button" className="btn sm lkg-holo-toggle" aria-pressed={hologram} onClick={() => setHologram(!hologram)}><Sparkles size={14} aria-hidden="true" /> Hologram · Living Brain</button>
+          <button type="button" className="btn sm lkg-holo-toggle" aria-pressed={hologram} onClick={() => setHologram(!hologram)}><Sparkles size={14} aria-hidden="true" /> <span className="lkg-btn-text">Hologram · Living Brain</span></button>
+          <button type="button" className="btn sm lkg-values-toggle" aria-pressed={showValues} title="Draw each value as a leaf of its entity" onClick={() => setShowValues(!showValues)}><Tags size={14} aria-hidden="true" /> <span className="lkg-btn-text">Show values</span></button>
         </div>
         {q && lg && (
           <ul className="lkg-hits" aria-label="Search results">
-            {[...hits].map((id) => <li key={id}><button type="button" className="chip" onClick={() => focusOn(id)}><Crosshair size={12} aria-hidden="true" /> {id.startsWith('lit:') ? id.split('\u0000')[1] : id}</button></li>)}
+            {[...hits].map((id) => <li key={id}><button type="button" className="chip" onClick={() => focusOn(id)}><Crosshair size={12} aria-hidden="true" /> {lg.nodes.find((n) => n.id === id)?.name ?? id}</button></li>)}
             {!hits.size && <li className="muted small">No node matches.</li>}
           </ul>
         )}
-        <div className="sorter-buttons fg-grades" role="group" aria-label="Show one trust grade">
-          <button type="button" aria-pressed={grade === null} onClick={() => setGrade(null)}>All <strong>{valid.length}</strong></button>
-          {GRADES.map((x) => (
-            <button key={x} type="button" aria-pressed={grade === x} onClick={() => setGrade(grade === x ? null : x)}>
-              <span className={`dot tg-${x}`} aria-hidden="true" />{x} <strong>{valid.filter((f) => f.trust_grade === x).length}</strong>
-            </button>
-          ))}
-        </div>
-        {kindCounts.length > 1 && (
-          <div className="ek-legend lkg-kinds" role="group" aria-label="Filter by ontology kind">
-            {kindCounts.map((k) => (
-              <button key={k.id} type="button" className={`ek-pill ek-${k.id}`} aria-pressed={!kinds || kinds.has(k.id)} onClick={() => toggleKind(k.id)}>
-                <span className="ek-ring" aria-hidden="true">{k.glyph}</span>{k.label} <strong>{k.n}</strong>
+        <div className="lkg-pills">
+          <div className="sorter-buttons fg-grades" role="group" aria-label="Show one trust grade">
+            <button type="button" aria-pressed={grade === null} onClick={() => setGrade(null)}>All <strong>{valid.length}</strong></button>
+            {GRADES.map((x) => (
+              <button key={x} type="button" aria-pressed={grade === x} onClick={() => setGrade(grade === x ? null : x)}>
+                <span className={`dot tg-${x}`} aria-hidden="true" />{x} <strong>{valid.filter((f) => f.trust_grade === x).length}</strong>
               </button>
             ))}
           </div>
-        )}
-      </div>
-      {(rTicks.length >= 2 || vTicks.length >= 2) && (
-        <div className="lkg-time" role="group" aria-label="Bi-temporal validity scrubber">
-          {vTicks.length >= 2 && (
-            <div className="fg-asof lkg-valid">
-              <label htmlFor="fg-valid-range" className="fg-asof-label">Valid at</label>
-              <input id="fg-valid-range" type="range" min={0} max={vTicks.length - 1} step={1} value={validIdx ?? vTicks.length - 1}
-                aria-valuetext={vAt ? when(vAt, '') : 'any time'} onChange={(e) => { const i = Number(e.target.value); setValidIdx(i >= vTicks.length - 1 ? null : i) }} />
-              <output htmlFor="fg-valid-range" className="fg-asof-at"><strong>{vAt ? when(vAt, '') : 'Any time'}</strong></output>
-              <span className="muted small">{valid.length} of {known.length} facts held in the world then</span>
-              <button type="button" className="btn sm" disabled={vAt === null} onClick={() => setValidIdx(null)}>Any time</button>
-            </div>
-          )}
-          {rTicks.length >= 2 && (
-            <div className="fg-asof" role="group" aria-label="As-of timeline">
-              <label htmlFor="fg-asof-range" className="fg-asof-label">As recorded at</label>
-              <input id="fg-asof-range" type="range" min={0} max={rTicks.length - 1} step={1} value={asOf ?? rTicks.length - 1}
-                aria-valuetext={at ? when(at, '') : 'latest'} onChange={(e) => { const i = Number(e.target.value); setAsOf(i >= rTicks.length - 1 ? null : i) }} />
-              <output htmlFor="fg-asof-range" className="fg-asof-at"><strong>{at ? when(at, '') : 'Latest'}</strong></output>
-              <span className="muted small">{known.length} of {facts.length} facts recorded by then · {oldThen} superseded by then · {rTicks.length} instants</span>
-              <button type="button" className="btn sm" disabled={at === null} onClick={() => setAsOf(null)}>Latest</button>
-              {at && <Link className="btn sm" href={`/facts?${new URLSearchParams({ ...query, recorded_at: at, view: 'graph' })}`}>Load as recorded then</Link>}
-              <p className="muted small fg-asof-note">Valid time is when a fact held in the world; recorded time is when the graph knew it. It steps back through the facts loaded here. A fact superseded before this answer was read is not among them; <em>Load as recorded then</em> asks the fact graph itself for that instant.</p>
+          {counts.length > 1 && (
+            <div className="ek-legend lkg-kinds" role="group" aria-label="Filter by ontology kind">
+              {counts.map((k) => (
+                <button key={k.id} type="button" className={`ek-pill ek-${k.id}`} aria-pressed={!kinds || kinds.has(k.id)} onClick={() => toggleKind(k.id)}>
+                  <span className="ek-ring" aria-hidden="true">{k.glyph}</span>{k.label} <strong>{k.n}</strong>
+                </button>
+              ))}
             </div>
           )}
         </div>
-      )}
-      <div className="fg-legends">
-        <GradeLegend />
-        <span className="muted small fg-old-key"><span className="fg-old-swatch" aria-hidden="true" /> superseded</span>
-        {hologram && <ul className="kind-legend lkg-touch-legend" aria-label="Agent touches">{TOUCH_KINDS.map((k) => <li key={k} className={`lkg-t-${k}`}><span className="lkg-t-swatch" aria-hidden="true" />{TOUCH_LABEL[k]}</li>)}<li className="muted">{touchCount} recent {touchCount === 1 ? 'touch' : 'touches'}</li></ul>}
       </div>
       {!shown.length ? <p className="needs">No fact {grade ? `graded ${grade} ` : ''}{vAt ? `held at ${when(vAt, '')} ` : ''}was recorded by {at ? when(at, '') : 'now'}.</p> : (
         <div className={`fg-wrap${sel && own ? ' has-insp' : ''}`}>
           <div className="lkg-main">
             {lg ? <>
-              {lg.drawnFacts < lg.facts && <p className="needs"><strong>Not every fact is drawn.</strong> {lg.drawnFacts} of {lg.facts} facts and {lg.nodes.length} of {lg.totalNodes} nodes fit the graph&apos;s limit of {NODE_CAP}; the table and cells show them all.</p>}
               <LiveStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}
                 hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} />
               <ul className="sr-only" aria-label="Graph nodes">
-                {lg.nodes.map((n) => <li key={n.id}><button type="button" aria-pressed={sel === n.id} onClick={() => focusOn(n.id)}>{n.kind === 'entity' ? `${n.ek} ${n.id}` : `value ${n.label}`}, {n.degree} {n.degree === 1 ? 'fact' : 'facts'}{touches.get(n.id)?.length ? `, touched by ${touches.get(n.id)!.map((t) => `${t.agent} (${t.kind})`).join(', ')}` : ''}</button></li>)}
+                {lg.nodes.map((n) => <li key={n.id}><button type="button" aria-pressed={sel === n.id} onClick={() => focusOn(n.id)}>{n.kind === 'entity' ? `${KIND_LABEL[n.ek ?? 'other']} ${n.name} (${n.id})` : `value ${n.label}`}, {n.degree} {n.degree === 1 ? 'link' : 'links'}{touches.get(n.id)?.length ? `, touched by ${touches.get(n.id)!.map((t) => `${t.agent} (${t.kind})`).join(', ')}` : ''}</button></li>)}
               </ul>
-              <p className="muted small lkg-hint">Drag the background to pan, scroll or use + / − to zoom, drag a node to pin it (double-click releases it). {reduced ? 'Motion is reduced: nothing animates.' : ''}</p>
+              {lg.drawnFacts < lg.facts && <p className="needs"><strong>Not every fact is drawn.</strong> {lg.drawnFacts} of {lg.facts} facts and {lg.nodes.length} of {lg.totalNodes} nodes fit the graph&apos;s limit of {NODE_CAP}; the table and cells show them all.</p>}
             </> : <StaticGraph g={sg!} sel={sel} setSel={setSel} setPathTo={setPathTo} pathEdges={pathEdges} pathNodes={pathNodes} contra={contra} />}
+            <div className="fg-legends lkg-status">
+              <p className="muted small">{ents} entities, {rels} {rels === 1 ? 'relationship' : 'relationships'}{lg && !showValues ? `, ${folded} ${folded === 1 ? 'value' : 'values'} folded into their entities` : `, ${leaves} ${leaves === 1 ? 'value' : 'values'}`}{lg ? ` (up to ${NODE_CAP} nodes)` : ''}. Hover or pick a node to spotlight it.</p>
+              <GradeLegend />
+              <span className="muted small fg-old-key"><span className="fg-old-swatch" aria-hidden="true" /> superseded</span>
+              {hologram && <ul className="kind-legend lkg-touch-legend" aria-label="Agent touches">{TOUCH_KINDS.map((k) => <li key={k} className={`lkg-t-${k}`}><span className="lkg-t-swatch" aria-hidden="true" />{TOUCH_LABEL[k]}</li>)}<li className={touchCount ? 'muted' : 'lkg-idle'}>{touchCount ? `${touchCount} recent ${touchCount === 1 ? 'touch' : 'touches'}` : `No agent touched this graph in the last ${TOUCH_HOURS}h`}</li></ul>}
+            </div>
+            {lg && <p className="muted small lkg-hint">Drag the background to pan, scroll or use + / − to zoom, drag a node to pin it (double-click releases it). {reduced ? 'Motion is reduced: nothing animates.' : ''}</p>}
           </div>
           {sel && own && (
             <aside className="card inspector lkg-insp" aria-label="Selected node">
@@ -640,8 +715,10 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
                 <span className="muted small">{sel.startsWith('lit:') ? 'Value' : `Entity · ${selKind?.label ?? 'other'}`}</span>
                 <button type="button" className="tool" aria-label="Clear the selection" onClick={() => { setSel(null); setPathTo('') }}><X size={16} aria-hidden="true" /></button>
               </div>
-              <h3><code className="wrap">{selLabel}</code></h3>
+              <h3>{sel.startsWith('lit:') ? <code className="wrap">{selLabel}</code> : selLabel}</h3>
+              {!sel.startsWith('lit:') && selLabel !== sel && <p className="small muted"><code className="wrap">{sel}</code></p>}
               <p className="small muted">{own.outgoing.length} outgoing · {own.incoming.length} incoming{at ? ` · as recorded at ${when(at, '')}` : ''}{vAt ? ` · valid at ${when(vAt, '')}` : ''}</p>
+              {selNode && selNode.attrs.length > 0 && <><h4>Attributes</h4><AttrList attrs={selNode.attrs} facts={factById} /></>}
               {blast && (
                 <div className="lkg-blast" aria-label="Impact neighbourhood">
                   <h4>Impact neighbourhood <span className="muted small">(two hops, every fact)</span></h4>
@@ -662,6 +739,35 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
             </aside>
           )}
         </div>
+      )}
+      {(rTicks.length >= 2 || vTicks.length >= 2) && (
+        <details className="lkg-time-box" open={at !== null || vAt !== null || undefined}>
+          <summary><History size={14} aria-hidden="true" /> Time travel <span className="muted small">valid time and recorded time{at || vAt ? ' · on' : ''}</span></summary>
+          <div className="lkg-time" role="group" aria-label="Bi-temporal validity scrubber">
+            {vTicks.length >= 2 && (
+              <div className="fg-asof lkg-valid">
+                <label htmlFor="fg-valid-range" className="fg-asof-label">Valid at</label>
+                <input id="fg-valid-range" type="range" min={0} max={vTicks.length - 1} step={1} value={validIdx ?? vTicks.length - 1}
+                  aria-valuetext={vAt ? when(vAt, '') : 'any time'} onChange={(e) => { const i = Number(e.target.value); setValidIdx(i >= vTicks.length - 1 ? null : i) }} />
+                <output htmlFor="fg-valid-range" className="fg-asof-at"><strong>{vAt ? when(vAt, '') : 'Any time'}</strong></output>
+                <span className="muted small">{valid.length} of {known.length} facts held in the world then</span>
+                <button type="button" className="btn sm" disabled={vAt === null} onClick={() => setValidIdx(null)}>Any time</button>
+              </div>
+            )}
+            {rTicks.length >= 2 && (
+              <div className="fg-asof" role="group" aria-label="As-of timeline">
+                <label htmlFor="fg-asof-range" className="fg-asof-label">As recorded at</label>
+                <input id="fg-asof-range" type="range" min={0} max={rTicks.length - 1} step={1} value={asOf ?? rTicks.length - 1}
+                  aria-valuetext={at ? when(at, '') : 'latest'} onChange={(e) => { const i = Number(e.target.value); setAsOf(i >= rTicks.length - 1 ? null : i) }} />
+                <output htmlFor="fg-asof-range" className="fg-asof-at"><strong>{at ? when(at, '') : 'Latest'}</strong></output>
+                <span className="muted small">{known.length} of {facts.length} facts recorded by then · {oldThen} superseded by then · {rTicks.length} instants</span>
+                <button type="button" className="btn sm" disabled={at === null} onClick={() => setAsOf(null)}>Latest</button>
+                {at && <Link className="btn sm" href={`/facts?${new URLSearchParams({ ...query, recorded_at: at, view: 'graph' })}`}>Load as recorded then</Link>}
+                <p className="muted small fg-asof-note">Valid time is when a fact held in the world; recorded time is when the graph knew it. It steps back through the facts loaded here. A fact superseded before this answer was read is not among them; <em>Load as recorded then</em> asks the fact graph itself for that instant.</p>
+              </div>
+            )}
+          </div>
+        </details>
       )}
     </section>
   )

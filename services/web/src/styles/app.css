@@ -963,6 +963,15 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .ek-host .ek-ring { border-color: var(--cat-3); }
 .ek-db .ek-ring { border: 4px double var(--text); }
 .ek-run .ek-ring { border-style: dashed; }
+/* Spec 0052: the notebook's own kinds. */
+.ek-project .ek-ring { border-color: var(--cat-1); }
+.ek-area .ek-ring { border-color: var(--cat-3); }
+.ek-note .ek-ring { border-color: var(--muted); }
+.ek-research_batch .ek-ring { border-color: var(--info); font-size: 8px; }
+.ek-handbook_page .ek-ring { border-color: var(--warn); font-size: 8px; }
+.ek-repository .ek-ring { border-color: var(--text); }
+.ek-decision .ek-ring { border-color: var(--cat-2); }
+.ek-requirement .ek-ring { border-color: var(--danger); }
 .fg-dot { stroke-width: 3; }
 .fg-ek-agent { stroke: var(--cat-1); }
 .fg-ek-system { stroke: var(--cat-2); }
@@ -970,6 +979,14 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .fg-ek-db { stroke: var(--text); stroke-width: 4.5; }
 .fg-ek-run { stroke: var(--muted); stroke-dasharray: 5 3; }
 .fg-ek-other { stroke: var(--muted); }
+.fg-ek-project { stroke: var(--cat-1); }
+.fg-ek-area { stroke: var(--cat-3); }
+.fg-ek-note { stroke: var(--muted); }
+.fg-ek-research_batch { stroke: var(--info); }
+.fg-ek-handbook_page { stroke: var(--warn); }
+.fg-ek-repository { stroke: var(--text); }
+.fg-ek-decision { stroke: var(--cat-2); }
+.fg-ek-requirement { stroke: var(--danger); }
 .fg-node.on .fg-dot { fill: var(--info-bg); stroke-width: 4.5; }
 .fg-ek-glyph { fill: var(--text); font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; }
 .fg-edge.fg-old { opacity: .7; }
@@ -1743,7 +1760,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .lkg-kinds button.ek-pill[aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
 .lkg-time { display: grid; gap: 6px; margin: 8px 0; }
 .lkg-main { min-width: 0; }
-.lkg-stage { position: relative; height: clamp(420px, 62vh, 640px); border: 1px solid var(--border-subtle); border-radius: var(--radius); overflow: hidden; background: var(--surface); box-shadow: var(--shadow-sm); }
+.lkg-stage { position: relative; height: clamp(420px, 62vh, 680px); border: 1px solid var(--border-subtle); border-radius: var(--radius); overflow: hidden; background: var(--surface); box-shadow: var(--shadow-sm); }
 .lkg-stage.holo { border-color: var(--border); }
 .lkg-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .lkg-canvas:active { cursor: grabbing; }
@@ -1868,3 +1885,50 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .bb-yaml { margin: 0; max-height: 620px; overflow: auto; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-subtle); border: 1px solid var(--border-subtle); font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
 @media (max-width: 1100px) { .ag-with-timeline, .bb-grid { grid-template-columns: minmax(0, 1fr); } .ct { position: static; max-height: none; } }
 
+/* Spec 0052: /facts above the fold. The head is one line, the description and the filter fold away, the strip is one line
+   beside the view switch, and the graph's toolbar is two rows, so the canvas starts on the first screen; main is wider. */
+main:has(> .facts-page), main:has(.facts-page) { max-width: 1440px; padding-top: 20px; }
+.facts-page .facts-head { margin: 0 0 6px; justify-content: flex-start; }
+.facts-page .facts-head h1 { font-size: 24px; }
+.facts-page .facts-head .facts-sum { margin: 0; color: var(--muted); font-size: 13.5px; flex: 1 1 320px; }
+.facts-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 0 8px; }
+.facts-meta-row > details[open] { flex-basis: 100%; order: 2; }
+.facts-meta-row .facts-count { margin: 0; color: var(--muted); }
+.facts-fold > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); padding: 2px 0; }
+.facts-fold > summary:hover { color: var(--text); }
+.facts-fold[open] > summary { color: var(--text); margin-bottom: 6px; }
+.facts-fold .needs { margin: 0 0 8px; }
+.facts-fold .facts-filter { margin: 0 0 8px; }
+.facts-views-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 8px; }
+.facts-views-row .view-switch { margin: 0; padding: 3px; }
+.facts-views-row .view-switch a { padding: 4px 10px; font-size: 13.5px; }
+.facts-views-row > details[open] { flex-basis: 100%; }
+.fd-line > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; }
+.fd-line .fd-grades { display: inline-flex; gap: 10px; font-weight: 600; }
+.fd-line .fd-grades > span { display: inline-flex; align-items: center; gap: 5px; }
+.fd-line[open] > summary { margin-bottom: 8px; }
+.lkg-bar { gap: 6px; margin: 0 0 8px; }
+.lkg-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.lkg-pills .sorter-buttons { gap: 4px; }
+.lkg-pills .sorter-buttons button { font-size: 12.5px; padding: 3px 9px; }
+.lkg-pills .ek-legend { gap: 4px; }
+.lkg-values-toggle[aria-pressed="true"] { border-color: var(--text); background: var(--raised); }
+.lkg-status { margin: 8px 0 0; }
+.lkg-status > p { margin: 0; flex: 1 1 100%; }
+.lkg-idle { color: var(--muted); font-style: italic; }
+.lkg-time-box { margin: 8px 0 0; }
+.lkg-time-box > summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.lkg-time-box[open] > summary { color: var(--text); }
+.lkg-tip { position: absolute; z-index: 2; max-width: 300px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(4px); box-shadow: var(--shadow-sm); font-size: 12.5px; pointer-events: none; }
+.lkg-tip .lkg-attrs { margin: 6px 0 0; }
+.lkg-attrs { display: grid; gap: 4px; margin: 0; }
+.lkg-attr { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; }
+.lkg-attr dt { color: var(--muted); text-transform: capitalize; }
+.lkg-attr dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .facts-page .facts-head .facts-sum { flex-basis: 100%; }
+  .lkg-tools .lkg-search { flex-basis: 100%; }
+  /* The toggles keep their icon and their name for assistive tech; their words go, so the toolbar is one row. */
+  .lkg-btn-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .lkg-pills .sorter-buttons button { padding: 2px 7px; }
+}

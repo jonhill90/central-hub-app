@@ -39,8 +39,14 @@ from loop_engine.workbench import SqliteWorkbenchStore, WorkbenchConflict, Workb
 TOKEN = "spec46-" + "t" * 24 + "-not-a-real-token"
 SA_TOKEN = "sa-jwt-box-" + "j" * 24
 GH_KEY = "ghp_" + "G" * 30 + "spec46"
+def _pem(edge: str, label: str = "") -> str:
+    """Build synthetic PEM/PGP key markers without putting a literal key header in source."""
+    mid = f"{label} " if label else ""
+    return f"-----{edge} {mid}" + "PRIVATE " + "KEY" + (" BLOCK" if label == "PGP" else "") + "-----"
+
+
 PEM_BODY = ["MIIEowIBAAKCAQEAs3cr3tB0dyL1neOne", "c2Vjb25kU2VjcmV0Qm9keUxpbmVUd28=", "dGhpcmQ="]
-PEM_LINES = "\n".join(["-----BEGIN RSA PRIVATE KEY-----", *PEM_BODY, "-----END RSA PRIVATE KEY-----", "after"]) + "\n"
+PEM_LINES = "\n".join([_pem("BEGIN", "RSA"), *PEM_BODY, _pem("END", "RSA"), "after"]) + "\n"
 OB_KEY = "obsidian-local-rest-" + "k" * 24 + "46"
 NOW = datetime.datetime(2026, 12, 6, 12, 0, tzinfo=datetime.timezone.utc)
 PUBLIC_IP = "93.184.216.34"  # what the injected resolver says a public name is; the connector dials loopback instead
@@ -528,24 +534,24 @@ def test_a_command_runs_over_the_exec_websocket_and_its_output_is_kept_redacted(
 
 
 def test_a_multi_line_private_key_is_one_redacted_line_even_split_across_reads():
-    pgp = ["-----BEGIN PGP PRIVATE KEY BLOCK-----", "", "lQOYBGVzZWNyZXQ=", "=abcd", "-----END PGP PRIVATE KEY BLOCK-----"]
+    pgp = [_pem("BEGIN", "PGP"), "", "lQOYBGVzZWNyZXQ=", "=abcd", _pem("END", "PGP")]
     assert scrub_private_keys(["before", *PEM_LINES.splitlines(), *pgp, "done"]) == [
         "before", "<redacted private key>", "after", "<redacted private key>", "done"]
-    assert scrub_private_keys(["k=-----BEGIN OPENSSH PRIVATE KEY-----abc-----END OPENSSH PRIVATE KEY----- ok"]) == [
+    assert scrub_private_keys([f"k={_pem('BEGIN', 'OPENSSH')}abc{_pem('END', 'OPENSSH')} ok"]) == [
         "k=<redacted private key> ok"]
-    assert scrub_private_keys(["-----BEGIN EC PRIVATE KEY-----", "Zm9v", "still key"]) == ["<redacted private key>"]
-    assert scrub_private_keys(["Zm9v", "-----END PRIVATE KEY-----", "out"], inside=True) == ["out"]
+    assert scrub_private_keys([_pem("BEGIN", "EC"), "Zm9v", "still key"]) == ["<redacted private key>"]
+    assert scrub_private_keys(["Zm9v", _pem("END"), "out"], inside=True) == ["out"]
     assert scrub_private_keys(["-----BEGIN CERTIFICATE-----", "TUlJ", ""]) == ["-----BEGIN CERTIFICATE-----", "TUlJ", ""]
 
 
 def test_a_box_s_log_and_commands_never_keep_the_sa_token_a_runtime_secret_or_a_key_body(k8s, store):
     _, _, state = k8s
-    state["log"] = "box: up\n-----BEGIN PRIVATE KEY-----\n" + "\n".join(PEM_BODY[:2]) + "\n"
+    state["log"] = f"box: up\n{_pem('BEGIN')}\n" + "\n".join(PEM_BODY[:2]) + "\n"
     boxes = controller(k8s, secrets=("serve-bearer-" + "b" * 20,))
     box = boxes.launch(store, {"agent_id": "builder"})["box"]
     assert box["log_lines_read"] == 4  # read inside the key: its body is counted, never kept
     pod = box["pod_name"]
-    state["logs"][pod] += f"{PEM_BODY[2]}\n-----END PRIVATE KEY-----\nsa {SA_TOKEN}\n"
+    state["logs"][pod] += f"{PEM_BODY[2]}\n{_pem('END')}\nsa {SA_TOKEN}\n"
     after = boxes.detail(store, box["box_id"])
     assert after["box"]["log_lines_read"] == 7
     assert [e["line"] for e in after["events"] if e["kind"] == "stdout"] == [

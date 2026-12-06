@@ -312,7 +312,7 @@ Each box template route is an admin's, even to read, with loop control on. A cha
 - **A second address:** `ALIASES` in `src/lib/nav.ts` maps an address served by another page to its menu link: `/loops` → Loops.
 - **`/`:**
   - **The hero** (`src/components/HomeHero.tsx`): an orbit drawn from the fact count, the loop graphs, hub-mcp's tools and the entities, each read on the request, a dashed ring when one cannot be read. Under it are **Start a run** and **Explore facts**.
-  - **An empty run board:** shows the night-shift preview (`src/components/NightShiftPreview.tsx`).
+  - **An empty run board:** shows the night-shift grid, idle (spec 0054: `NightShiftDeck`, live once a job runs; `src/components/NightShiftPreview.tsx` remains `/runs`' and `/work`'s still preview).
 - **`/runs` and `/loops`:** `RunsCockpit` always renders, with its own empty state. Loop Definitions shows to every visitor: loop-engine's list, or the bundled graphs under a **bundled with this build** pill. With loop control off, the graph view draws a bundled topology.
 - **`/harness`:** the Loop graphs group is a gallery of thumbnails (`src/components/LoopGraphGallery.tsx`, `src/components/GraphThumb.tsx`, drawn with the same `layoutGraph` as `/runs`).
 - **`/work`:** an empty board is one panel, with ghost lanes, the night-shift strip and **New Task**. The six columns return with the first task.
@@ -324,6 +324,17 @@ Each box template route is an admin's, even to read, with loop control on. A cha
 - **`/notebook`:** an orbit card of the fact graph's entities by kind (`src/components/NotebookOrbitCard.tsx`, `src/lib/notebook-orbit.ts`), from the graph view's own read.
 - **The bundled graphs:** `src/lib/bundled-graphs.json` is `scripts/sync_bundled_graphs.py`'s copy of loop-engine's graphs, because the app never reads loop-engine's files. **When a graph changes,** run `python3 -I scripts/sync_bundled_graphs.py` in the same change; CI runs it with `--check`.
 - **The starter blueprints:** `src/lib/starter-blueprints.ts` writes out the agents loop-engine's `seed-starter` creates. **When the seed's agents change,** change it too; `scripts/test_spec0053_copies.py` compares the two. A page never writes a row: an admin seeds with `loop-engine seed-starter` ([the runbook](../runbooks/run-and-test-loop-engine.md)).
+
+## What the agents are doing (spec 0054)
+
+[Spec 0054](../specs/0054-x-research-live-visual-interactions.md) draws the agents' work on every default page from one event stream. Its coverage matrix names each pattern's component, event contract, route, reduced-motion and idle behaviour.
+
+- **The contract:** `src/lib/hub-activity-stream.ts` defines `HubActivityEvent` (21 kinds, each with a verb) and its normalizers (`fromRuns`, `fromRunDetail`, `fromWork`, `fromFacts`, `fromContradictions`, `fromBoxes`, `normalizeActivity`). The projections each component draws are pure functions there. **When loop-engine records a new run event kind,** map it in `RUN_EVENT_KIND` (a kind named like an activity kind passes through as it is) and add it to the test's recorded day.
+- **The server read:** `src/app/activity-view.ts`'s `activityView()` reads a page's first events: the newest runs, the steps of the few still going, and, with loop control on, the board's hand-offs. Pass in any source the page already read, so nothing is read twice.
+- **Live:** `src/components/useHubActivityStream.ts` polls `GET /api/v1/runs` and `GET /api/v1/runs/{runId}` every 20 s, only when the page's runs read answered (`poll`). It pauses on a hidden tab and stops on unmount. `useReducedMotion()` reads the system's setting and `/profile`'s.
+- **The components:** `src/components/interactions/`, one import from its `index.ts`. Each takes events (or a projection, or live counts) and draws its own idle state. Each route's deck (`decks.tsx`) calls the hook and lays out its parts: `HomeActivityDeck` and `NightShiftDeck` on `/`, `RunsActivityDeck` on `/runs` and `/loops`, `RunDetailActivityDeck` on `/runs/<id>`, `AgentsActivityDeck` on `/agents`, `AgentDetailDeck` on `/agents/<id>`, `WorkActivityDeck` on `/work`, `NotebookActivityDeck` on `/notebook`, and `HarnessFlowAtlas` in `HarnessCatalogClient`. `/facts` draws the same projections on its canvas with `interactions/canvas.ts`.
+- **Motion:** `src/styles/motion.css` (imported by `app/layout.tsx`) holds the eleven `hub-*` keyframes and their classes, the `--hub-dur*` and `--xr-*` tokens, and the components' `xr-*` styles. Its last block freezes them all under reduced motion. **For a new animation,** add a `hub-*` keyframe here, not in `app.css`, so the freeze covers it; `tests/spec0054.test.ts` refuses an animation that names another keyframe. Draw particles with a CSS motion path, never SMIL.
+- **The rule:** a component never invents an event, a timer or a random number (the test refuses all three in `interactions/`).
 
 ## The container image
 

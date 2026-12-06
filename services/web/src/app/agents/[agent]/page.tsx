@@ -2,6 +2,8 @@ import { notFound } from 'next/navigation'
 import { hub, type FactAnswer, type RunList } from '@/lib/hub'
 import { agentTab, buildAgentCharacter } from '@/lib/agent-character'
 import { AgentCharacterView, RawSheet } from '@/components/AgentCharacterView'
+import { activityView } from '../../activity-view'
+import { AgentDetailDeck } from '@/components/interactions/decks'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,10 +24,15 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
   ])
   const tab = agentTab(sp.tab)
   const character = buildAgentCharacter(agent, catalog, runs, facts)
+  // Spec 0054: what this agent is doing now and its 20-segment stat sheet, from the same runs read and the /work board.
+  const [activity, fleet] = await Promise.all([activityView({ runs: runs && runs.available ? runs.runs : null, work: true }), settle(api.getAgents())])
+  const st = character.stats
   return (
     <>
       {/* Spec 0053: the shell's breadcrumb is the page's only one, and AgentCharacterView's identity header its only h1. */}
-      <AgentCharacterView c={character} tab={tab} raw={<RawSheet sections={agent.sections} notes={agent.notes} />} />
+      <AgentCharacterView c={character} tab={tab} raw={<RawSheet sections={agent.sections} notes={agent.notes} />}
+        live={<AgentDetailDeck initial={activity.events} poll={activity.poll} now={activity.now} agent={agent.id} fleet={(fleet ?? []).map((a) => a.id)}
+          stats={{ sectionsDefined: st.coverage.defined, sectionsTotal: st.coverage.total, fieldsKnown: st.fieldsKnown.known, fieldsTotal: st.fieldsKnown.total, tools: st.tools, budgetLeft: null }} />} />
       <p className="needs small">This sheet shows what the agent is <strong>meant to be</strong>, not what it is running as. Authority is a ceiling: the effective permission is the intersection with the dispatch record and the session policy, so it can only be narrower. Unknown stays unknown.</p>
     </>
   )

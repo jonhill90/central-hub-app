@@ -10,6 +10,8 @@ import { ScheduledLoops } from '@/components/ScheduledLoops'
 import { GraphCatalog } from '@/components/GraphCatalog'
 import { bundledTopology, graphsOrBundled } from '@/lib/bundled-graphs'
 import { controlAllowed, startGraphs, viewGraphs, viewSchedules, viewTopology } from './control'
+import { activityView } from '../activity-view'
+import { RunsActivityDeck } from '@/components/interactions/decks'
 
 export const dynamic = 'force-dynamic'
 
@@ -54,12 +56,15 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
     ?? runs.map((r) => graphFileFor(r.graph_id, listed)).find((n) => n !== null) ?? listed[0]?.name ?? null
   const topology = selected ? (fallback.source === 'live' ? await viewTopology(selected) : bundledTopology(selected)) : null
   const query = Object.fromEntries(runQuery)
+  // Spec 0054: the agents' live loop activity, from the same runs read, the newest runs' steps and the /work board.
+  const activity = await activityView({ runs: !failed(answer) && answer.available ? answer.runs : null, work: true })
   return (
     <>
       <div className="wb-page-head">
         <h1><Activity size={24} aria-hidden="true" /> Loops</h1>
         <p className="muted">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Show them as a graph, a terminal tree, a night-shift grid or a verdict-sorted table; open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
       </div>
+      <RunsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} runs={runs} />
       {control && <StartRun graphs={start?.graphs ?? null} liveEnabled={start?.liveEnabled ?? false} />}
       <GraphCatalog graphs={catalog.graphs} source={catalog.source} />
       <ScheduledLoops view={schedules} graphs={(start?.graphs ?? []).map((g) => ({ name: g.name, id: g.id }))} />

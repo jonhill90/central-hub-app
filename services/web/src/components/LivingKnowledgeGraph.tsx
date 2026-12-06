@@ -15,6 +15,13 @@
 //
 // The server, and a browser with no script, draw spec 0030's static SVG of the same facts (at most 60 nodes); the canvas
 // takes its place once the page runs. Nothing here changes a fact.
+// Spec 0054: the agents' live activity (HubActivityEvents) shows its work on the graph: a verb tag (AGENT / VERB) and ring
+// pulse on each node an agent read, asserted, verified or contradicted (1436), each agent an orb gliding along the nodes
+// it touched (1438) with link pulses on the hops (759), a red dashed arc on a contradicted node (1046), a lens streak
+// through the spotlit node (1437), and above the stage each active agent's cursor and its TRIGGER -> ACT -> VERIFY ->
+// REPORT stage. The hologram stands on pedestal rings (#3), its nodes glossy spheres (#45 / #47), its hubs ringed like
+// an orrery (#4). With no event, none of these draws, and the status line says no agent touched the graph.
+
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Crosshair, History, Minus, Plus, RotateCcw, Search, Sparkles, Tags, X } from 'lucide-react'
@@ -31,6 +38,12 @@ import {
   type LivingGraph, type PlacedLabel, type Touch,
 } from '@/lib/living-graph'
 import { BlastAndPath, SourceBadge } from './FactsKnowledge'
+import { agentCursors, contradictionArcs, linkPulses, orbPaths, stepperStage, verbTags, type ContradictionArc as XrArc, type HubActivityEvent, type LinkPulse as XrPulse, type OrbPath, type VerbTag } from '@/lib/hub-activity-stream'
+import type { StreamStatus } from './useHubActivityStream'
+import { paintAgentOrbs, paintContradictions, paintGloss, paintLensStreak, paintLinkPulses, paintOrrery, paintPedestal, paintVerbTags, type Tones } from './interactions/canvas'
+import { ActivityStepper, AgentOrbLayer, ContradictionArc, NeighbourSpotlight, VerbTagOverlay, type OverlayNode } from './interactions/GraphOverlays'
+import { AgentCursor, LiveBadge } from './interactions/parts'
+import { ProofTrailPanel } from './interactions/Evidence'
 
 const when = (t: string | null, open: string) => (t ? t.replace('T', ' ').replace('Z', ' UTC') : open)
 const TOUCH_LABEL = { read: 'read', asserted: 'asserted', verified: 'verified' } as const
@@ -159,9 +172,25 @@ interface StageProps {
   graph: LivingGraph; selected: string | null; onSelect: (id: string | null) => void; blast: BlastRadius | null
   touches: Map<string, Touch[]>; hologram: boolean; reduced: boolean; hits: ReadonlySet<string>
   pathEdges: ReadonlySet<string> | null; contra: ReadonlySet<string>; command: { op: 'in' | 'out' | 'fit' | 'focus'; id?: string; n: number }
+  /** Spec 0054: the activity projections drawn on the graph. */
+  xr: XrLayers
+}
+interface XrLayers { tags: VerbTag[]; orbs: OrbPath[]; pulses: XrPulse[]; arcs: XrArc[] }
+const NO_XR: XrLayers = { tags: [], orbs: [], pulses: [], arcs: [] }
+const NO_EVENTS: HubActivityEvent[] = []
+/** A verb's colour from the theme's tokens. */
+const verbColor = (p: Palette) => (verb: string): string => {
+  switch (verb) {
+    case 'reading': case 'searching': case 'running': return p.info
+    case 'asserting': case 'delivering': return p.cat3
+    case 'verifying': case 'claiming': case 'coordinating': return p.cat1
+    case 'contradicting': return p.danger
+    case 'escalating': return p.warn
+    default: return p.cat2
+  }
 }
 
-function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduced, hits, pathEdges, contra, command }: StageProps) {
+function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduced, hits, pathEdges, contra, command, xr }: StageProps) {
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef({ x: 0, y: 0, k: 1 })
@@ -175,8 +204,8 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
   const palette = useRef<Palette | null>(null)
   const dirty = useRef(true)
   const widths = useRef(new Map<string, number>())
-  const props = useRef({ selected, blast, touches, hologram, reduced, hits, pathEdges, contra })
-  props.current = { selected, blast, touches, hologram, reduced, hits, pathEdges, contra }
+  const props = useRef({ selected, blast, touches, hologram, reduced, hits, pathEdges, contra, xr })
+  props.current = { selected, blast, touches, hologram, reduced, hits, pathEdges, contra, xr }
   const byId = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph])
   const nbrs = useMemo(() => neighbours(graph), [graph])
   const members = useMemo(() => {
@@ -206,7 +235,7 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     fit()
   }, [graph, reduced, fit])
 
-  useEffect(() => { dirty.current = true }, [selected, blast, touches, hologram, hits, pathEdges, contra])
+  useEffect(() => { dirty.current = true }, [selected, blast, touches, hologram, hits, pathEdges, contra, xr])
   useEffect(() => { if (selected && !reduced) ripple.current = { id: selected, t0: performance.now() } }, [selected, reduced])
 
   useEffect(() => {
@@ -257,7 +286,8 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
         stepLayout(graph, sim.current.alpha, { aspect: sim.current.aspect }); sim.current.alpha *= 0.96; dirty.current = true
         if (!own.current) { const { w, h } = size(); view.current = fitView(bounds(graph.nodes, 24), w, h) }
       }
-      const animating = !p.reduced && (p.hologram || (ripple.current !== null && now - ripple.current.t0 < 1600))
+      const xrLive = p.xr.tags.length + p.xr.orbs.length + p.xr.pulses.length > 0
+      const animating = !p.reduced && (p.hologram || xrLive || (ripple.current !== null && now - ripple.current.t0 < 1600))
       if (dirty.current || animating) { draw(now); dirty.current = false }
       raf = requestAnimationFrame(frame)
     }
@@ -273,7 +303,7 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr) }
     const ctx = c.getContext('2d')
     if (!ctx) return
-    const { selected: sel, blast: br, touches: tc, hologram: holo, reduced: still, hits: hs, pathEdges: pe, contra: ct } = props.current
+    const { selected: sel, blast: br, touches: tc, hologram: holo, reduced: still, hits: hs, pathEdges: pe, contra: ct, xr: layers } = props.current
     const v = view.current
     const px = (n: number) => n / v.k
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -283,6 +313,11 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     ctx.fillStyle = alpha(pal.dot, pal.dark ? 0.9 : 1)
     const pitch = 24
     for (let x = ((v.x % pitch) + pitch) % pitch; x < w; x += pitch) for (let y = ((v.y % pitch) + pitch) % pitch; y < h; y += pitch) ctx.fillRect(x - 0.5, y - 0.5, 1.2, 1.2)
+    // Spec 0054 (#3): the hologram's pedestal: thin projection rings at the graph's foot, in stage pixels.
+    if (holo && graph.nodes.length) {
+      const b = bounds(graph.nodes, 0)
+      paintPedestal(ctx, { minX: b.minX * v.k + v.x, maxX: b.maxX * v.k + v.x, maxY: b.maxY * v.k + v.y }, pal.accent, now, still, h)
+    }
     ctx.save()
     ctx.translate(v.x, v.y); ctx.scale(v.k, v.k)
     // The Neighbour Spotlight: the hovered node, else the picked one, and its neighbours; the rest dims.
@@ -305,6 +340,11 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
         ctx.beginPath(); ctx.arc(hub.x, hub.y, r, 0, Math.PI * 2); ctx.stroke()
       }
       ctx.setLineDash([])
+      // Spec 0054 (#4): each hub's orrery ring, a moon on it at the hub's own phase.
+      for (const id of graph.hubs) {
+        const hub = byId.get(id)
+        if (hub && lit(id) && hub.r * v.k >= 6) paintOrrery(ctx, hub.x, hub.y, hub.r + px(9), kindColor(pal, hub.ek), hash01(id), now, still, px(1))
+      }
     }
     const touched = new Set(tc.keys())
     // Edges: a gentle curve with a gradient between its two ends' kind colours, fainter the longer it is.
@@ -376,6 +416,8 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
       ctx.setLineDash(n.ek === 'run' ? [px(4), px(2)] : [])
       ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
       ctx.setLineDash([])
+      // Spec 0054 (#45 / #47): a glossy sphere in the hologram: a crisp highlight and rim, no blur.
+      if (holo && !dim) paintGloss(ctx, n.x, n.y, n.r, pal.dark)
       if (n.id === sel) { ctx.strokeStyle = pal.text; ctx.lineWidth = px(2); ctx.beginPath(); ctx.arc(n.x, n.y, n.r + px(4), 0, Math.PI * 2); ctx.stroke() }
       if (ct.has(n.id)) { ctx.strokeStyle = pal.danger; ctx.lineWidth = px(2); ctx.beginPath(); ctx.arc(n.x, n.y, n.r + px(7), 0, Math.PI * 2); ctx.stroke() }
       const onScreen = n.r * v.k
@@ -425,6 +467,13 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
       }
     }
     ctx.restore()
+    // Spec 0054: the agents' activity, in stage pixels: link pulses, contradiction arcs, the lens streak and the orbs.
+    const tone: Tones = { bg: pal.bg, surface: pal.dark ? pal.bg : pal.surface, text: pal.text, muted: pal.muted, danger: pal.danger, orb: pal.cat2, verb: verbColor(pal), dark: pal.dark }
+    const at = (id: string) => { const n = byId.get(id); return n ? { x: n.x * v.k + v.x, y: n.y * v.k + v.y, r: n.r * v.k } : null }
+    if (layers.pulses.length) paintLinkPulses(ctx, layers.pulses, at, tone, now, still)
+    if (layers.arcs.length) paintContradictions(ctx, layers.arcs, at, tone)
+    if (focus && holo && byId.has(focus)) paintLensStreak(ctx, at(focus)!, w, alpha(pal.info, 0.85))
+    if (layers.orbs.length) paintAgentOrbs(ctx, layers.orbs, at, tone, now, still)
     // Labels, in stage pixels so they stay crisp at any zoom: placed greedily (never overlapping, the busiest first),
     // each with a halo in the canvas colour.
     const nearSet = new Set<string>([...(focus ? [focus, ...near!] : []), ...hs, ...(sel ? [sel] : [])])
@@ -446,6 +495,8 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
       ctx.fillStyle = pal.text; ctx.fillText(l.text, l.tx, l.ty + 1)
     }
     ctx.globalAlpha = 1
+    // Spec 0054 (1436): the verb tags last, above the labels.
+    if (layers.tags.length) paintVerbTags(ctx, layers.tags, at, tone, now, still, w)
     publishMetrics(graph, v, w, h, labels, sim.current.alpha)
   }
 
@@ -513,12 +564,15 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
 
 // --- the static picture (server, no script) -------------------------------------------------------------------------
 
-function StaticGraph({ g, sel, setSel, setPathTo, pathEdges, pathNodes, contra }: {
+function StaticGraph({ g, sel, setSel, setPathTo, pathEdges, pathNodes, contra, xr = NO_XR, still = false }: {
   g: FactsGraph; sel: string | null; setSel: (id: string | null) => void; setPathTo: (v: string) => void
   pathEdges: Set<string> | null; pathNodes: Set<string> | null; contra: ReadonlySet<string>
+  /** Spec 0054: the activity overlays, and whether motion is reduced. */
+  xr?: XrLayers; still?: boolean
 }) {
   const node = sel ? g.nodes.find((n) => n.id === sel) ?? null : null
   const hood = pathEdges && pathNodes ? { nodes: pathNodes, edges: pathEdges } : node ? neighbourhood(g, node.id) : null
+  const at = new Map<string, OverlayNode>(g.nodes.map((n) => [n.id, { id: n.id, x: n.x, y: n.y, r: n.kind === 'entity' ? n.r : 11 }]))
   return (
     <>
       {g.drawnFacts < g.facts && <p className="needs"><strong>Not every fact is drawn.</strong> {g.drawnFacts} of {g.facts} facts and {g.nodes.length} of {g.totalNodes} nodes fit the graph&apos;s limit; the table and cells show them all.</p>}
@@ -561,6 +615,10 @@ function StaticGraph({ g, sel, setSel, setPathTo, pathEdges, pathNodes, contra }
               )
             })}
           </g>
+          <NeighbourSpotlight nodes={at} focus={node?.id ?? null} near={hood?.nodes ?? new Set()} width={g.width} height={g.height} id="fg-spot" dim={false} />
+          <ContradictionArc nodes={at} arcs={xr.arcs} />
+          <AgentOrbLayer nodes={at} paths={xr.orbs} pulses={xr.pulses} still={still} />
+          <VerbTagOverlay nodes={at} tags={xr.tags} still={still} />
         </svg>
       </div>
     </>
@@ -580,11 +638,13 @@ export interface LivingGraphProps {
   entityMeta?: Readonly<Record<string, EntityMeta>>
   /** Spec 0052: whether values start drawn as leaves; by default they are folded into their entity. */
   initialShowValues?: boolean
+  /** Spec 0054: the agents' live activity, and whether the stream is live, as read, paused or kept after a failed read. */
+  activity?: HubActivityEvent[]; streamStatus?: StreamStatus
 }
 
 const NO_META: Readonly<Record<string, EntityMeta>> = {}
 
-export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initialAsOf = null, ontology = BUNDLED_ONTOLOGY, initialSelected = null, initialPathTo = null, contra = new Set<string>(), runs = null, tasks = null, events = null, initialHologram = true, entityMeta = NO_META, initialShowValues = false }: LivingGraphProps) {
+export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initialAsOf = null, ontology = BUNDLED_ONTOLOGY, initialSelected = null, initialPathTo = null, contra = new Set<string>(), runs = null, tasks = null, events = null, initialHologram = true, entityMeta = NO_META, initialShowValues = false, activity = NO_EVENTS, streamStatus = 'recorded' }: LivingGraphProps) {
   const [live, setLive] = useState(false)
   const [reduced, setReduced] = useState(false)
   const [now, setNow] = useState<number | null>(null)
@@ -626,6 +686,10 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const blast = useMemo(() => (lg && sel && !path?.found ? blastRadius(lg, sel, 2) : null), [lg, sel, path?.found])
   const touches = useMemo(() => agentTouches({ facts: shown, runs, tasks, events, now, windowHours: TOUCH_HOURS }), [shown, runs, tasks, events, now])
   const hits = useMemo(() => new Set(lg ? searchNodes(lg.nodes, q) : []), [lg, q])
+  // Spec 0054: the activity projections over the nodes drawn, and the agents acting on them.
+  const xr = useMemo<XrLayers>(() => (activity.length ? { tags: verbTags(activity, nodeIds), orbs: orbPaths(activity, nodeIds), pulses: linkPulses(activity, nodeIds), arcs: contradictionArcs(activity, nodeIds) } : NO_XR), [activity, nodeIds])
+  const onGraph = useMemo(() => activity.filter((e) => [e.nodeId, e.target, e.runId ? `loop-run:${e.runId}` : null, e.runId ? `run:${e.runId}` : null].some((x) => !!x && nodeIds.has(x))), [activity, nodeIds])
+  const cursors = useMemo(() => agentCursors(onGraph, 6), [onGraph])
   const oldThen = known.filter((f) => f.superseded_at !== null).length
   // How many entities of each kind the grade and time filters leave, whichever kinds are switched off.
   const counts = useMemo(() => kindCounts(graded, meta), [graded, meta])
@@ -693,19 +757,26 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
       {!shown.length ? <p className="needs">No fact {grade ? `graded ${grade} ` : ''}{vAt ? `held at ${when(vAt, '')} ` : ''}was recorded by {at ? when(at, '') : 'now'}.</p> : (
         <div className={`fg-wrap${sel && own ? ' has-insp' : ''}`}>
           <div className="lkg-main">
+            {cursors.length > 0 && (
+              <div className="xr-agents-bar" aria-label="Agents working on this graph" data-agents-on-graph={cursors.length}>
+                <LiveBadge status={streamStatus} count={onGraph.length} />
+                {cursors.map((c) => <AgentCursor key={c.agent} agent={c.agent} verb={c.verb} target={c.target} />)}
+                <ActivityStepper stage={stepperStage(cursors[0].kind)} />
+              </div>
+            )}
             {lg ? <>
               <LiveStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}
-                hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} />
+                hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} />
               <ul className="sr-only" aria-label="Graph nodes">
                 {lg.nodes.map((n) => <li key={n.id}><button type="button" aria-pressed={sel === n.id} onClick={() => focusOn(n.id)}>{n.kind === 'entity' ? `${KIND_LABEL[n.ek ?? 'other']} ${n.name} (${n.id})` : `value ${n.label}`}, {n.degree} {n.degree === 1 ? 'link' : 'links'}{touches.get(n.id)?.length ? `, touched by ${touches.get(n.id)!.map((t) => `${t.agent} (${t.kind})`).join(', ')}` : ''}</button></li>)}
               </ul>
               {lg.drawnFacts < lg.facts && <p className="needs"><strong>Not every fact is drawn.</strong> {lg.drawnFacts} of {lg.facts} facts and {lg.nodes.length} of {lg.totalNodes} nodes fit the graph&apos;s limit of {NODE_CAP}; the table and cells show them all.</p>}
-            </> : <StaticGraph g={sg!} sel={sel} setSel={setSel} setPathTo={setPathTo} pathEdges={pathEdges} pathNodes={pathNodes} contra={contra} />}
+            </> : <StaticGraph g={sg!} sel={sel} setSel={setSel} setPathTo={setPathTo} pathEdges={pathEdges} pathNodes={pathNodes} contra={contra} xr={xr} still={reduced} />}
             <div className="fg-legends lkg-status">
               <p className="muted small">{ents} entities, {rels} {rels === 1 ? 'relationship' : 'relationships'}{lg && !showValues ? `, ${folded} ${folded === 1 ? 'value' : 'values'} folded into their entities` : `, ${leaves} ${leaves === 1 ? 'value' : 'values'}`}{lg ? ` (up to ${NODE_CAP} nodes)` : ''}. Hover or pick a node to spotlight it.</p>
               <GradeLegend />
               <span className="muted small fg-old-key"><span className="fg-old-swatch" aria-hidden="true" /> superseded</span>
-              {hologram && <ul className="kind-legend lkg-touch-legend" aria-label="Agent touches">{TOUCH_KINDS.map((k) => <li key={k} className={`lkg-t-${k}`}><span className="lkg-t-swatch" aria-hidden="true" />{TOUCH_LABEL[k]}</li>)}<li className={touchCount ? 'muted' : 'lkg-idle'}>{touchCount ? `${touchCount} recent ${touchCount === 1 ? 'touch' : 'touches'}` : `No agent touched this graph in the last ${TOUCH_HOURS}h`}</li></ul>}
+              {hologram && <ul className="kind-legend lkg-touch-legend" aria-label="Agent touches">{TOUCH_KINDS.map((k) => <li key={k} className={`lkg-t-${k}`}><span className="lkg-t-swatch" aria-hidden="true" />{TOUCH_LABEL[k]}</li>)}<li className={touchCount || onGraph.length ? 'muted' : 'lkg-idle'} data-graph-activity={onGraph.length}>{touchCount || onGraph.length ? `${touchCount} recent ${touchCount === 1 ? 'touch' : 'touches'} · ${xr.tags.length} verb ${xr.tags.length === 1 ? 'tag' : 'tags'} · ${xr.orbs.length} ${xr.orbs.length === 1 ? 'orb' : 'orbs'} · ${xr.arcs.length} ${xr.arcs.length === 1 ? 'contradiction' : 'contradictions'}` : `No agent touched this graph in the last ${TOUCH_HOURS}h`}</li></ul>}
             </div>
             {lg && <p className="muted small lkg-hint">Drag the background to pan, scroll or use + / − to zoom, drag a node to pin it (double-click releases it). {reduced ? 'Motion is reduced: nothing animates.' : ''}</p>}
           </div>
@@ -731,6 +802,9 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
                   <h4>Live agent touches</h4>
                   <ul className="insp-list">{myTouches.map((t) => <li key={`${t.agent}-${t.kind}-${t.via}`} className={`lkg-t-${t.kind}`}><span className="lkg-t-swatch" aria-hidden="true" /> <strong>{t.agent}</strong> {TOUCH_LABEL[t.kind]} <small className="muted">{when(t.at, '')} · <code>{t.via}</code></small></li>)}</ul>
                 </div>
+              )}
+              {(own.outgoing[0] ?? own.incoming[0] ?? (selNode?.attrs[0] ? factById.get(selNode.attrs[0].factId) : undefined)) && (
+                <ProofTrailPanel fact={own.outgoing[0] ?? own.incoming[0] ?? factById.get(selNode!.attrs[0].factId)!} events={activity} still={reduced} />
               )}
               {!sel.startsWith('lit:') && <BlastAndPath entity={sel} facts={shown} ontology={ontology} pathTo={pathTo} setPathTo={setPathTo} path={path} />}
               {own.outgoing.length > 0 && <><h4>Outgoing</h4><ul className="insp-list">{own.outgoing.map((f) => <FactLine key={f.fact_id} f={f} self={sel} />)}</ul></>}

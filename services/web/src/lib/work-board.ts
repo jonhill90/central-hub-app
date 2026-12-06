@@ -19,7 +19,7 @@ import { WB_MAX_REQUEST, WB_REASONS, readWorkbench, refusal, type WbReason } fro
 import {
   ACCEPTANCE_MAX, ACTOR_RE, BODY_MAX, CREDENTIAL_RE, CRITERION_MAX, DEPENDS_MAX, DESCRIPTION_MAX, LABELS_MAX, LABEL_RE, LIST_DEFAULT, LIST_MAX,
   PRIORITIES, REASON_MAX, REPO_RE, RUN_ID_RE, SPEC_REF_RE, TASK_ID_RE, TASK_STATUSES, TITLE_MAX,
-  taskDetailOut, taskListOut, taskWriteOut, type BoardAgent, type WorkBoardView, type WorkTaskDetail, type WorkTaskList,
+  taskDetailOut, taskListOut, taskWriteOut, type BoardAgent, type WorkBoardView, type WorkTask, type WorkTaskDetail, type WorkTaskList,
 } from './work-board-catalog'
 import { HANDOFF_READS, type CoordinationWork } from './coordination-graph'
 
@@ -295,18 +295,29 @@ export async function loadWorkBoard(cookie: () => string | undefined, deps: Deps
 /** Spec 0043: what /agents' coordination graph reads of the board, by the same rules as /work: the first LIST_DEFAULT
  *  tasks, then the timelines of at most HANDOFF_READS of them (the most recently changed that an agent holds or is
  *  assigned) for their handoff events. Off, signed out or refused: no tasks, and a sentence saying why. */
-export async function loadCoordinationWork(cookie: string | undefined, deps: Deps = {}): Promise<CoordinationWork> {
+export async function loadCoordinationWork(cookie: string | undefined, deps: Deps = {}, known: CoordinationKnown = {}): Promise<CoordinationWork> {
   const none = (note: string): CoordinationWork => ({ tasks: null, events: [], eventsFrom: 0, note })
   if (!configured(deps.env ?? process.env)) return none('loop control is off')
   const headers: Record<string, string> = cookie ? { cookie: `${SESSION_COOKIE}=${cookie}` } : {}
-  const list = await taskBoard(new Request(`http://app.invalid/api/v1/workbench/tasks?limit=${LIST_DEFAULT}`, { headers }), 'tasks.list', null, deps)
-  if (list.body.ok !== true) return none(String(list.body.error ?? WB_REASONS.loop_api_error))
-  const tasks = (list.body.result as WorkTaskList).tasks
+  let tasks = known.tasks ?? null
+  if (!tasks) {
+    const list = await taskBoard(new Request(`http://app.invalid/api/v1/workbench/tasks?limit=${LIST_DEFAULT}`, { headers }), 'tasks.list', null, deps)
+    if (list.body.ok !== true) return none(String(list.body.error ?? WB_REASONS.loop_api_error))
+    tasks = (list.body.result as WorkTaskList).tasks
+  }
   const read = tasks.filter((t) => t.assignee_agent_id || t.claimed_by).sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0)).slice(0, HANDOFF_READS)
-  const details = await Promise.all(read.map((t) => taskBoard(new Request(`http://app.invalid/api/v1/workbench/tasks/${encodeURIComponent(t.id)}`, { headers }), 'tasks.get', t.id, deps)))
-  const events = details.flatMap((d) => (d.body.ok === true ? (d.body.result as WorkTaskDetail).events.filter((e) => e.kind === 'handoff') : []))
+  const have = new Map((known.details ?? []).map((d) => [d.task.id, d]))
+  const details = await Promise.all(read.map(async (t): Promise<WorkTaskDetail | null> => {
+    if (have.has(t.id)) return have.get(t.id)!
+    const d = await taskBoard(new Request(`http://app.invalid/api/v1/workbench/tasks/${encodeURIComponent(t.id)}`, { headers }), 'tasks.get', t.id, deps)
+    return d.body.ok === true ? d.body.result as WorkTaskDetail : null
+  }))
+  const events = details.flatMap((d) => (d ? d.events.filter((e) => e.kind === 'handoff') : []))
   return { tasks, events, eventsFrom: read.length, note: null }
 }
+
+/** Spec 0054: what a page has already read of the board (its tasks, a task's history), so it is not read twice. */
+export interface CoordinationKnown { tasks?: WorkTask[] | null; details?: readonly WorkTaskDetail[] }
 
 /** One task with its history for /work?task=<id>, by the read's rules; null when off, signed out, refused or failed. */
 export async function loadTaskDetail(id: string, cookie: string | undefined, deps: Deps = {}): Promise<WorkTaskDetail | null> {

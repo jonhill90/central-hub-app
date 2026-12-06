@@ -7,6 +7,8 @@ import { OriginBadge, RunDetailCockpit } from '@/components/RunDetailCockpit'
 import { originOf } from '@/lib/acpx'
 import { controlAllowed, offers, runDiagnosis, runTopology } from '../control'
 import { operationalBadge } from '@/lib/operational-graphs'
+import { normalizeActivity } from '@/lib/hub-activity-stream'
+import { RunDetailActivityDeck } from '@/components/interactions/decks'
 
 export const dynamic = 'force-dynamic'
 
@@ -45,6 +47,9 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
                 <tr><th>Receipt</th><td>{answer.run.receipt_sha256 ? <code>sha256 {answer.run.receipt_sha256}</code> : <span className="muted">none yet</span>}</td></tr>
               </tbody>
             </table>
+            {/* Spec 0054: this run's escalation, checks and stamp, tree, judges and search, from its own steps and events. */}
+            <RunDetailActivityDeck initial={normalizeActivity({ runs: [answer.run], details: [{ run: answer.run, steps: answer.steps, events: answer.events }] })}
+              poll={answer.run.status === 'RUNNING' || answer.run.status === 'PAUSED_ASK'} now={Date.now()} run={answer.run} />
             {control && <RunActions runId={answer.run.run_id} dryRun={dx?.diagnostics?.dry_run ?? null} {...offers(answer.run.status, answer.events)} />}
             <RunDetailCockpit run={answer.run} steps={answer.steps} events={answer.events} topology={drawn?.topology ?? null} topologyNote={drawn?.note ?? ''}
               diagnostics={dx?.diagnostics ?? null} diagnosticsNote={dx?.note ?? ''} now={Date.now()} tables={<>

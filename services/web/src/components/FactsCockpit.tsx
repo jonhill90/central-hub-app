@@ -13,6 +13,9 @@
 // label says so; the table stays one click away.
 // Spec 0052: the graph view draws its own read (up to GRAPH_LIMIT facts with each entity's kind and label), the table and
 // cells keep the bounded answer; the strip is one line that opens, beside the view switch, so the graph starts high.
+// Spec 0054: the agents' live activity (useHubActivityStream over what the page read) drives the graph's verb tags,
+// orbs, link pulses and contradiction arcs; the cells view opens on the evidence-grade waffle of every fact the graph
+// read, and a picked cell's proof trail ends certified, rejected or waiting.
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Grid3x3, Network, Shapes, Table2 } from 'lucide-react'
@@ -24,6 +27,9 @@ import { contradictions } from '@/lib/kg'
 import { BUNDLED_ONTOLOGY, type Ontology } from '@/lib/ontology'
 import { ContradictionsStrip, OntologyPanel, SourceBadge } from './FactsKnowledge'
 import { LivingKnowledgeGraph } from './LivingKnowledgeGraph'
+import type { HubActivityEvent } from '@/lib/hub-activity-stream'
+import { useHubActivityStream, useReducedMotion } from './useHubActivityStream'
+import { EvidenceWaffle, ProofTrailPanel } from './interactions/Evidence'
 
 export const FACTS_VIEW_LABELS: Record<FactsView, string> = { graph: 'Living graph', cells: 'Evidence cells', table: 'Table', ontology: 'Ontology' }
 const VIEW_ICONS = { graph: Network, cells: Grid3x3, table: Table2, ontology: Shapes }
@@ -108,12 +114,14 @@ function ProofTrail({ f }: { f: Fact }) {
   )
 }
 
-function CellsView({ facts }: { facts: Fact[] }) {
+function CellsView({ facts, all = facts, events = [] }: { facts: Fact[]; all?: Fact[]; events?: readonly HubActivityEvent[] }) {
   const [only, setOnly] = useState<(typeof GRADES)[number] | null>(null)
   const [pick, setPick] = useState<string | null>(facts[0]?.fact_id ?? null)
-  const chosen = facts.find((f) => f.fact_id === pick) ?? null
+  const still = useReducedMotion()
+  const chosen = facts.find((f) => f.fact_id === pick) ?? all.find((f) => f.fact_id === pick) ?? null
   return (
     <section className="cells-view" aria-label="Evidence-grade cells">
+      <EvidenceWaffle facts={all} events={events} still={still} onPick={setPick} />
       <div className="sorter-buttons" role="group" aria-label="Show one grade">
         <button type="button" aria-pressed={only === null} onClick={() => setOnly(null)}>All <strong>{facts.length}</strong></button>
         {GRADES.map((g) => (
@@ -142,7 +150,7 @@ function CellsView({ facts }: { facts: Fact[] }) {
         })}
       </div>
       <p className="muted small"><span className="cell-key old" aria-hidden="true" /> a corner dot marks a superseded fact.</p>
-      {chosen ? <ProofTrail f={chosen} /> : <p className="needs">Pick a cell for its proof trail.</p>}
+      {chosen ? <><ProofTrailPanel fact={chosen} events={events} still={still} /><ProofTrail f={chosen} /></> : <p className="needs">Pick a cell for its proof trail.</p>}
     </section>
   )
 }
@@ -156,7 +164,7 @@ export function keepView(v: FactsView, doc: Pick<Document, 'querySelector' | 'cr
   field.value = v
 }
 
-export function FactsCockpit({ facts, view, explicit, query, disclosure, initialGrade, initialAsOf, ontology = BUNDLED_ONTOLOGY, ontologySource = 'bundled', ontologyNote = null, initialFocus = null, initialPathTo = null, runs = null, tasks = null, events = null, graph = null }: {
+export function FactsCockpit({ facts, view, explicit, query, disclosure, initialGrade, initialAsOf, ontology = BUNDLED_ONTOLOGY, ontologySource = 'bundled', ontologyNote = null, initialFocus = null, initialPathTo = null, runs = null, tasks = null, events = null, graph = null, activity = null }: {
   facts: Fact[]; view: FactsView; explicit: boolean; query: Record<string, string>; disclosure: FactsDisclosure
   /** Spec 0052: the graph view's own read, when the page made one: its facts, each entity's kind and label, and its strip. */
   graph?: { facts: Fact[]; entities: Readonly<Record<string, EntityMeta>>; disclosure: FactsDisclosure } | null
@@ -166,8 +174,11 @@ export function FactsCockpit({ facts, view, explicit, query, disclosure, initial
   ontology?: Ontology; ontologySource?: 'live' | 'bundled'; ontologyNote?: string | null; initialFocus?: string | null; initialPathTo?: string | null
   /** Spec 0050: the recent runs and /work rows the living graph's agent touch rings come from. */
   runs?: RunSummary[] | null; tasks?: WorkTask[] | null; events?: WorkEvent[] | null
+  /** Spec 0054: the agents' activity the page read, and whether the runs routes may be asked again. */
+  activity?: { initial: HubActivityEvent[]; poll: boolean } | null
 }) {
   const [shown, setShown] = useState<FactsView>(view)
+  const stream = useHubActivityStream({ initial: activity?.initial ?? [], poll: activity?.poll ?? false })
   const [focus, setFocus] = useState<{ id: string | null; n: number }>({ id: initialFocus, n: 0 })
   const onGraph = shown === 'graph' && graph !== null
   const list = onGraph ? graph.facts : facts
@@ -195,8 +206,8 @@ export function FactsCockpit({ facts, view, explicit, query, disclosure, initial
       </div>
       {shown === 'ontology' ? <OntologyPanel o={ontology} source={ontologySource} note={ontologyNote} />
         : !list.length ? <p>No fact matches these filters.</p>
-        : shown === 'graph' ? <LivingKnowledgeGraph key={focus.n} facts={list} entityMeta={onGraph ? graph.entities : undefined} query={query} initialGrade={initialGrade} initialAsOf={initialAsOf} ontology={ontology} initialSelected={focus.id} initialPathTo={focus.n === 0 ? initialPathTo : null} contra={contraSubjects} runs={runs} tasks={tasks} events={events} />
-        : shown === 'cells' ? <CellsView facts={facts} /> : <FactsTable rows={facts} />}
+        : shown === 'graph' ? <LivingKnowledgeGraph key={focus.n} facts={list} entityMeta={onGraph ? graph.entities : undefined} query={query} initialGrade={initialGrade} initialAsOf={initialAsOf} ontology={ontology} initialSelected={focus.id} initialPathTo={focus.n === 0 ? initialPathTo : null} contra={contraSubjects} runs={runs} tasks={tasks} events={events} activity={stream.events} streamStatus={stream.status} />
+        : shown === 'cells' ? <CellsView facts={facts} all={graph?.facts ?? facts} events={stream.events} /> : <FactsTable rows={facts} />}
     </>
   )
 }

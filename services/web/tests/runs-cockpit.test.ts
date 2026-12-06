@@ -260,7 +260,8 @@ describe('the /runs graph view and the run page cockpit, served (spec 0029)', ()
     expect(h).toContain('>health_gate</text>')
     expect(h).toContain('<input type="hidden" name="view" value="graph"/>')
     // Spec 0047: the Scheduled Loops panel's list is an admin's, so a viewer's page never asks for it.
-    const graphCalls = () => asked.filter((a) => a !== 'GET /workbench/schedules')
+    // Spec 0054: the live coordination deck reads the board's tasks; only the graph reads are counted here.
+    const graphCalls = () => asked.filter((a) => a !== 'GET /workbench/schedules' && !a.startsWith('GET /workbench/tasks'))
     expect(asked.filter((a) => a === 'GET /workbench/schedules')).toHaveLength(0)
     expect(graphCalls()).toEqual(['GET /graphs', 'GET /graphs/supervised-lane-loop.json'])
     asked = []

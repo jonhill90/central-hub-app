@@ -178,13 +178,16 @@ function ActivityTab({ c }: { c: AgentCharacter }) {
   )
 }
 
-export function AgentCharacterView({ c, tab, raw }: { c: AgentCharacter; tab: AgentTab; raw: ReactNode }) {
+export function AgentCharacterView({ c, tab, raw, live = null }: { c: AgentCharacter; tab: AgentTab; raw: ReactNode
+  /** Spec 0054: the agent's live deck (its holo card and 20-segment stat sheet), under the identity header. */
+  live?: ReactNode }) {
   const [shown, setShown] = useState<AgentTab>(tab)
   useEffect(() => { setShown(tab) }, [tab])
   const href = (t: AgentTab) => `/agents/${encodeURIComponent(c.id)}?tab=${t}`
   return (
     <>
       <AgentIdentity c={c} />
+      {live}
       <nav className="view-switch" aria-label="Agent tabs">
         {TABS.map((t) => {
           const Icon = TAB_ICONS[t]

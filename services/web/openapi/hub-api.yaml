@@ -91,6 +91,23 @@ paths:
               schema:
                 $ref: '#/components/schemas/NotebookSearch'
         '503': {description: No notebook is connected}
+  /api/v1/dictionary:
+    get:
+      operationId: getDictionary
+      summary: One page (24 cards) of the visual dictionary, the owner's 1,453 words and the 996 terms of arXiv:2608.21156v2, with the paper's word index for q (spec 0055)
+      parameters:
+        - {name: q, in: query, required: false, schema: {type: string, maxLength: 80}}
+        - {name: source, in: query, required: false, schema: {enum: [all, words, pdf, xr]}}
+        - {name: category, in: query, required: false, schema: {type: string}}
+        - {name: page, in: query, required: false, schema: {type: integer, minimum: 1}}
+        - {name: facets, in: query, required: false, schema: {enum: ['1']}, description: "1 adds each source's count and the source's categories"}
+      responses:
+        '200':
+          description: The page, clamped into range
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DictionaryPage'
   /api/v1/systems/proxmox:
     get:
       operationId: getProxmox
@@ -2378,6 +2395,65 @@ components:
               value: {type: string}
         html: {type: string}
         up: {type: string}
+    DictionaryCard:
+      type: object
+      additionalProperties: false
+      required: [key, source, num, term, aka, category, definition, when, context, pages, frequency, family, drawKey, group, seed]
+      properties:
+        key: {type: string, description: "w<n> for an inbox word, pdf-<slug> for a paper term"}
+        source: {enum: [words, pdf]}
+        num: {type: [integer, 'null'], minimum: 1, maximum: 1453}
+        term: {type: string}
+        aka: {type: string}
+        category: {type: string}
+        definition: {type: string}
+        when: {type: string}
+        context: {type: string}
+        pages: {type: array, items: {type: integer, minimum: 1}}
+        frequency: {type: integer, minimum: 0}
+        family: {enum: [graph_topology, agent_orchestration, pipeline_flow, memory_retrieval, evaluation_metric, security_boundary, network_packet, ui_layout, spatial_geometry, data_structure, state_machine, protocol_handshake, benchmark_radar, ontology_hierarchy, consensus_vote, probability_wave, x_research_motion]}
+        drawKey: {type: string}
+        group: {type: string}
+        seed: {type: integer, minimum: 0}
+    DictionaryPage:
+      type: object
+      additionalProperties: false
+      required: [q, source, category, page, pages, pageSize, total, cards, vocab]
+      properties:
+        q: {type: string}
+        source: {enum: [all, words, pdf, xr]}
+        category: {type: string}
+        page: {type: integer, minimum: 1}
+        pages: {type: integer, minimum: 1}
+        pageSize: {const: 24}
+        total: {type: integer, minimum: 0}
+        cards: {type: array, maxItems: 24, items: {$ref: '#/components/schemas/DictionaryCard'}}
+        vocab:
+          type: object
+          additionalProperties: false
+          required: [hits, together]
+          properties:
+            hits:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [word, pages, exact]
+                properties: {word: {type: string}, pages: {type: array, items: {type: integer, minimum: 1}}, exact: {type: boolean}}
+            together: {type: array, items: {type: integer, minimum: 1}}
+        facets:
+          type: object
+          additionalProperties: false
+          required: [sources, categories]
+          properties:
+            sources:
+              type: object
+              additionalProperties: false
+              required: [all, words, pdf, xr]
+              properties: {all: {type: integer}, words: {type: integer}, pdf: {type: integer}, xr: {type: integer}}
+            categories:
+              type: array
+              items: {type: object, additionalProperties: false, required: [name, count], properties: {name: {type: string}, count: {type: integer, minimum: 1}}}
     NotebookSearch:
       type: object
       additionalProperties: false

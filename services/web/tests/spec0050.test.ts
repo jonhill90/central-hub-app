@@ -12,10 +12,6 @@ import {
   validTicks, zoomAt,
 } from '@/lib/living-graph'
 import { DEFAULT_PREFS } from '@/lib/profile-prefs'
-import { DIAGRAMS, DICTIONARY, DICTIONARY_CATEGORIES, filterDictionary } from '@/lib/visual-dictionary'
-import { VisualDiagramSvg } from '@/components/VisualDiagramSvg'
-import { VisualDictionaryClient } from '@/components/VisualDictionaryClient'
-import Dictionary from '@/app/dictionary/page'
 import { buildNav } from '@/lib/nav'
 import { flattenNav, filterLinks } from '@/lib/palette'
 import { loadCatalog } from '@/lib/catalog'
@@ -162,52 +158,9 @@ describe('/facts: the living graph is the default view (spec 0050)', () => {
   })
 })
 
+// Spec 0055 replaced spec 0050's 18-term /dictionary (visual-dictionary.ts, VisualDictionaryClient, VisualDiagramSvg) with
+// the complete animated dictionary; tests/spec0055.test.ts proves the page. Its place in the menu is unchanged.
 describe('the visual dictionary (spec 0050)', () => {
-  it('has at least 14 entries in four categories, the six graph types among them, each with a picture, a contrast and a hub link', () => {
-    expect(DICTIONARY.length).toBeGreaterThanOrEqual(14)
-    expect(DICTIONARY_CATEGORIES.map((c) => c.label)).toEqual(['All', 'Execution & Loops', 'Graphs & Memory', 'Agents & Boxes', 'Connect & Security'])
-    for (const c of DICTIONARY_CATEGORIES.slice(1)) expect(DICTIONARY.some((e) => e.category === c.id), c.id).toBe(true)
-    expect(DICTIONARY.filter((e) => e.sixGraphs).map((e) => e.term)).toEqual(['Goal Decomposition Graph', 'Workflow Graph', 'Agent Capability Graph', 'Agent Team Graph', 'Communication Graph', 'State Evolution Graph'])
-    for (const t of ['Loop', 'Knowledge Graph & Layer ❼ Ontology', 'Coordination Graph', 'Harness', 'Agent-Box', 'Connector & Secret Vault', 'Task DAG & Waves', 'Judge Panel & Approval Gate']) expect(DICTIONARY.map((e) => e.term)).toContain(t)
-    expect(DICTIONARY.find((e) => e.id === 'loop')!.formula).toBe('Agent = Loop(LLM + Harness)')
-    for (const e of DICTIONARY) {
-      expect(DIAGRAMS).toContain(e.diagram)
-      expect(e.notToBeConfusedWith.why.length).toBeGreaterThan(20)
-      expect(e.hub.href.startsWith('/')).toBe(true)
-      expect(['built', 'partial', 'not built']).toContain(e.status)
-    }
-    expect(new Set(DICTIONARY.map((e) => e.id)).size).toBe(DICTIONARY.length)
-    // Honest: what is not built says so.
-    expect(DICTIONARY.find((e) => e.id === 'communication-graph')!.status).toBe('not built')
-  })
-  it('filters by category and by words in a term, an alias or a definition, terms that start with the query first', () => {
-    expect(filterDictionary(DICTIONARY, 'connect', '').map((e) => e.id)).toEqual(['connector-vault', 'policy-gate'])
-    expect(filterDictionary(DICTIONARY, 'all', 'vault')[0].id).toBe('connector-vault')
-    expect(filterDictionary(DICTIONARY, 'all', 'bi-temporal').map((e) => e.id)).toContain('knowledge-graph')
-    expect(filterDictionary(DICTIONARY, 'agents', 'loop')).not.toContainEqual(expect.objectContaining({ category: 'execution' }))
-    expect(filterDictionary(DICTIONARY, 'all', 'zzzz')).toEqual([])
-  })
-  it('draws every diagram as a named image with an arrowhead of its own', () => {
-    for (const k of DIAGRAMS) {
-      const h = renderToStaticMarkup(createElement(VisualDiagramSvg, { kind: k, label: `Diagram ${k}` }))
-      expect(h).toContain(`role="img" aria-label="Diagram ${k}" data-diagram="${k}"`)
-      expect(h).toMatch(/<marker id="vd-arrow-[A-Za-z0-9_-]+"/)
-      expect(h).not.toMatch(/fill="#|stroke="#/)
-    }
-  })
-  it('renders /dictionary with every card, the category pills and its first filter from the address', async () => {
-    const all = renderToStaticMarkup(await Dictionary({ searchParams: Promise.resolve({}) }))
-    expect(all).toContain('Visual Dictionary')
-    expect(all.match(/class="card vd-card /g)).toHaveLength(DICTIONARY.length)
-    expect(all.match(/Not to be confused with /g)!.length).toBeGreaterThanOrEqual(DICTIONARY.length)
-    expect(all.match(/>Open in Hub /g)).toHaveLength(DICTIONARY.length)
-    for (const c of DICTIONARY_CATEGORIES) expect(all).toContain(`>${c.label.replace('&', '&amp;')} <strong>`)
-    const some = renderToStaticMarkup(await Dictionary({ searchParams: Promise.resolve({ category: 'graphs', q: 'graph' }) }))
-    expect(some).toMatch(/aria-pressed="true">Graphs &amp; Memory/)
-    expect(some.match(/class="card vd-card /g)!.length).toBeLessThan(DICTIONARY.length)
-    const none = renderToStaticMarkup(createElement(VisualDictionaryClient, { entries: DICTIONARY, initialQuery: 'zzzz' }))
-    expect(none).toContain('No term matches')
-  })
   it('is in the side menu under Build and in the command palette', () => {
     const nav = buildNav(loadCatalog('catalog'))
     expect(nav.sections.find((s) => s.id === 'build')!.links.map((l) => l.href)).toContain('/dictionary')

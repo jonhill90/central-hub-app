@@ -282,10 +282,7 @@ Both follow the workbench's rules above (`src/lib/facts-control.ts`): off with n
   - **Labels:** placed greedily in stage pixels, never overlapping, the busiest first, fading in with degree and zoom.
   - **Hover or pick:** the Neighbour Spotlight dims the rest to 0.12.
   - **The first screen:** the description and the filter form fold into **About this view** and **Filter query**, the strip into one line beside the view switch, and the time scrubbers into **Time travel**. On 1440×900 the canvas starts at about 300 px.
-- **`/dictionary`** (`src/app/dictionary/page.tsx`, `src/components/VisualDictionaryClient.tsx`, `src/components/VisualDiagramSvg.tsx`, data `src/lib/visual-dictionary.ts`): 18 terms in four categories.
-  - **Each card** has its own SVG diagram, a formula, a definition, a **Not to be confused with…** box, how much of it is built (`built`, `partial`, `not built`), its paper section and **Open in Hub →**.
-  - **Filters:** search and the category pills filter in the browser; `?category=` and `?q=` set the first filter.
-  - **The menu:** it is under Build, and in the ⌘K palette.
+- **`/dictionary`:** spec 0050's 18 terms, each with its own SVG diagram, a "not to be confused with" box and how much of it is built. [Spec 0055](../specs/0055-complete-animated-visual-dictionary.md) replaced them (below).
 - **`/agents?view=boxes`, Box Builder & Templates** (`src/components/BoxTemplateBuilder.tsx`): an admin's saved templates, and a form for a new one:
   - **The form:** an image preset pinned by digest or your own `@sha256`, the argv keep-alive, sliders for CPU, memory, disk and timeout, the egress policy and its hosts, and the connectors it is for.
   - **The preview:** loop-engine's Job and NetworkPolicy with its checklist, or the browser's preview of the same shape (`src/lib/box-template-preview.ts`).
@@ -336,6 +333,33 @@ Each box template route is an admin's, even to read, with loop control on. A cha
 - **Motion:** `src/styles/motion.css` (imported by `app/layout.tsx`) holds the eleven `hub-*` keyframes and their classes, the `--hub-dur*` and `--xr-*` tokens, and the components' `xr-*` styles. Its last block freezes them all under reduced motion. **For a new animation,** add a `hub-*` keyframe here, not in `app.css`, so the freeze covers it; `tests/spec0054.test.ts` refuses an animation that names another keyframe. Draw particles with a CSS motion path, never SMIL.
 - **The rule:** a component never invents an event, a timer or a random number (the test refuses all three in `interactions/`).
 
+## The complete visual dictionary (spec 0055)
+
+[Spec 0055](../specs/0055-complete-animated-visual-dictionary.md) makes `/dictionary` every word of the owner's words inbox (1,453) and every term of the paper arXiv:2608.21156v2 (996), each with an animated picture, and the paper's 5,190-word page index.
+
+- **The data:** `src/lib/dictionary-data/` (`words-entries.json`, `pdf-terms.json`, `pdf-vocab-index.json`, `manifest-meta.json`), read only by `src/lib/dictionary.ts` on the server.
+  - **To refresh it** from the notebook's two manifests, from the repository root:
+
+    ```
+    python3 -I scripts/import_dictionary_data.py --owner-name <name> \
+      --words-manifest <dictionary-words-manifest.json> --pdf-manifest <dictionary-pdf-manifest.json>
+    ```
+
+    Pass the same three arguments with `--check` to prove the files are the manifests' byte for byte.
+  - **CI** runs `python3 -I scripts/import_dictionary_data.py --check` with no manifest: counts, ids 1 to 1,453, families and each file's sha256.
+- **The pictures:** `src/lib/dictionary-visual-engine.ts`, Canvas 2D only.
+  - **Sixteen seeded families**, and a routine of its own for each X-research word 1436 to 1453.
+  - **Text** is never under 11px; colours are the theme's tokens.
+  - **To add a family:** add it to `FAMILIES`, `FAMILY_LABELS`, `FACTORIES` and `FAMILY_PERIOD_MS`, and to the import's `FAMILIES` with its stems, then rerun the import.
+- **The animation:** `src/components/dictionary/AnimatedTermVisual.tsx` registers each canvas with the page's one scheduler.
+  - **Only on-screen canvases** are animated: one `IntersectionObserver` and one `requestAnimationFrame` loop.
+  - **Pixel ratio:** at most 2.
+  - **Reduced motion:** one still frame at t = 0.5 and no loop.
+  - **Metrics:** in `window.__HUB_DICTIONARY_METRICS__`.
+- **The page:** `src/app/dictionary/page.tsx` renders the first 24 cards for `?source=` (`all`, `words`, `pdf`, `xr`), `?category=`, `?q=` and `?page=`.
+  - **Every later page** comes from `GET /api/v1/dictionary` (same parameters; `facets=1` adds the counts and categories), drawn by `src/components/dictionary/DictionaryExplorer.tsx`.
+  - **On the page:** the coverage strip, source pills, a category menu, a debounced search with the paper's word index, a pager with jump-to-page, and a detail drawer with a larger picture, Pause and a scrub slider.
+
 ## The container image
 
 ```
@@ -347,7 +371,7 @@ The build context is `services/web` (the folder these commands run in) and holds
 
 ## The API and its contract
 
-Pages get data through one client, `src/lib/hub.ts`. It has a `local` mode (default) and an `http` mode (`HUB_API_MODE=http`, `HUB_API_URL=...`). The API is described in `openapi/hub-api.yaml` (`/api/v1/catalog`, `/api/v1/agents`, the notebook, systems and work paths, `/api/v1/facts` with `/api/v1/facts/stats`, and `/api/v1/runs` with `/api/v1/runs/{runId}`). It is read-only but for the four opt-in loop control `POST`s and the workbench's changes above, which the contract tests check answer `503` while loop control is off (`contract/loop-control.test.ts`, `contract/workbench.test.ts`). A replacement backend is acceptable when it passes the contract tests against its URL:
+Pages get data through one client, `src/lib/hub.ts`. It has a `local` mode (default) and an `http` mode (`HUB_API_MODE=http`, `HUB_API_URL=...`). The API is described in `openapi/hub-api.yaml` (`/api/v1/catalog`, `/api/v1/agents`, the notebook, systems and work paths, `/api/v1/facts` with `/api/v1/facts/stats`, `/api/v1/runs` with `/api/v1/runs/{runId}`, and `/api/v1/dictionary`). It is read-only but for the four opt-in loop control `POST`s and the workbench's changes above, which the contract tests check answer `503` while loop control is off (`contract/loop-control.test.ts`, `contract/workbench.test.ts`). A replacement backend is acceptable when it passes the contract tests against its URL:
 
 ```
 HUB_API_URL=http://127.0.0.1:3000 npm run contract

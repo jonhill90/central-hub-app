@@ -1,23 +1,29 @@
 import { BookA } from 'lucide-react'
-import { VisualDictionaryClient } from '@/components/VisualDictionaryClient'
-import { DICTIONARY, DICTIONARY_CATEGORIES, type DictionaryCategory } from '@/lib/visual-dictionary'
+import { DictionaryExplorer } from '@/components/dictionary/DictionaryExplorer'
+import { DICT_META, dictionaryFacets, queryDictionary } from '@/lib/dictionary'
 
-// Spec 0050: the Visual Dictionary. Every entry is in the page's first paint (a browser with no script reads them all);
-// ?category= and ?q= pick the first filter, and the browser filters from there. Nothing is read or called.
+// Spec 0055: the complete visual dictionary: the owner's 1,453 inbox words and the 996 terms of arXiv:2608.21156v2,
+// each with its own animated picture, and the paper's 5,190-word index. The server renders the first page of 24 cards
+// for the address (?source=, ?category=, ?q=, ?page=), so the page opens small and a browser with no script still
+// pages through every card with its links; the browser asks GET /api/v1/dictionary for every page after that.
 type Search = Promise<Record<string, string | string[] | undefined>>
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? ''
 
 export default async function Dictionary({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams
-  const asked = one(sp.category)
-  const category = (DICTIONARY_CATEGORIES.map((c) => c.id) as string[]).includes(asked) ? (asked as DictionaryCategory | 'all') : 'all'
+  const initial = queryDictionary({ q: one(sp.q), source: one(sp.source), category: one(sp.category), page: one(sp.page) })
+  const m = DICT_META
   return (
     <>
       <div className="wb-page-head">
         <h1><BookA size={24} aria-hidden="true" /> Visual Dictionary</h1>
-        <p className="muted">The hub&apos;s words, each with its picture. A <strong>Loop</strong> is how one agent keeps going until it is done; a <strong>Graph</strong> is how many things relate; a <strong>Run</strong> is one execution of a Loop. Each card says how much of it the hub has built.</p>
+        <p className="muted">Every word in the owner&apos;s words inbox and every term of the paper <em>{m.source_pdf_title}</em> (arXiv:{m.source_pdf_arxiv}), each drawn as its own live picture. Search any word of the paper to see every page it is on; open a card for the whole entry.</p>
       </div>
-      <VisualDictionaryClient entries={DICTIONARY} initialCategory={category} initialQuery={one(sp.q).slice(0, 80)} />
+      <DictionaryExplorer
+        initial={initial}
+        facets={dictionaryFacets(initial.source)}
+        counts={{ words: m.words, pdfTerms: m.pdf_terms, vocab: m.pdf_vocab_tokens, total: m.total_cards, arxiv: m.source_pdf_arxiv, title: m.source_pdf_title, xr: m.x_research_words }}
+      />
     </>
   )
 }

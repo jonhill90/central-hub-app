@@ -131,7 +131,7 @@ def test_a_live_plan_run_puts_the_epic_its_sub_tasks_and_their_edges_on_the_boar
                           inputs={"plan": json.dumps(PLAN)})
     again = executor.deliver(request, "publish_task_graph")
     assert again["created"] == [] and len(again["already_delivered"]) == 5 and len(tasks(stores)) == 5
-    assert executor.deliver(request, "ingest_facts") is None  # not this module's action
+    assert executor.deliver(request, "publish_report") is None  # not this module's action (ingest_facts is, spec 0056)
 
 
 def test_the_plan_is_read_from_the_planner_s_reply_when_the_inputs_name_none(stores):
@@ -268,8 +268,8 @@ def test_pass_at_k_and_pass_hat_k_are_the_unbiased_estimators():
     assert pass_at_k(2, 1, 3) is None and pass_hat_k(2, 1, 3) is None  # fewer runs than k
     metrics = eval_metrics([("g", "DELIVERED")] * 3 + [("g", "FAILED"), ("g", "ABORTED"), ("h", "DELIVERED")], 2)
     assert metrics == [
-        {"graph_id": "g", "n": 5, "c": 3, "pass_at_1": 0.6, "pass_at_k": 0.9, "pass_hat_k": 0.3},
-        {"graph_id": "h", "n": 1, "c": 1, "pass_at_1": 1.0, "pass_at_k": None, "pass_hat_k": None},
+        {"graph_id": "g", "n": 5, "c": 3, "assisted": 0, "pass_at_1": 0.6, "pass_at_k": 0.9, "pass_hat_k": 0.3},
+        {"graph_id": "h", "n": 1, "c": 1, "assisted": 0, "pass_at_1": 1.0, "pass_at_k": None, "pass_hat_k": None},
     ]
     assert regressions(metrics, {"g": 0.5, "h": 1.0}, 0.1) == [
         {"graph_id": "g", "baseline": 0.5, "now": 0.3, "drop": 0.2}]
@@ -300,8 +300,8 @@ def test_eval_passk_measures_the_recorded_runs_and_flags_a_regression(stores):
     _recorded(stores, ["RUNNING"], prefix="open")  # not ended: left out
     verdict, out = _eval(stores, "eval-1", {"k": "2"})
     assert verdict == "PASS" and out["runs"] == 5 and out["baseline_source"] == "none"
-    assert out["graphs"] == [{"graph_id": "pr-review-loop/v1", "n": 5, "c": 3, "pass_at_1": 0.6, "pass_at_k": 0.9,
-                              "pass_hat_k": 0.3}]
+    assert out["graphs"] == [{"graph_id": "pr-review-loop/v1", "n": 5, "c": 3, "assisted": 0, "pass_at_1": 0.6,
+                              "pass_at_k": 0.9, "pass_hat_k": 0.3}]
     verdict, out = _eval(stores, "eval-2", {"k": "2", "baseline": json.dumps({"pr-review-loop/v1": 0.6})})
     assert verdict == "FAIL" and out["regressions"] == [
         {"graph_id": "pr-review-loop/v1", "baseline": 0.6, "now": 0.3, "drop": 0.3}]

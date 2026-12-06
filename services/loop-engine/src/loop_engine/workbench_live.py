@@ -35,6 +35,19 @@ Spec 0044:
   names every entity hit; `contradictions` (graph_analyze.contradictions) FAILs on each single-valued predicate with two
   active values whose subject the reply or the inputs name. No facts store, or no target for blast_radius, is BLOCKED,
   never a PASS. Such a judge needs no agent, and spends no token.
+
+Spec 0056:
+
+- **The planner's schema.** A planner node (agent `planner`, or a node named decompose or plan) is given
+  `providers.PLANNER_INSTRUCTIONS`, so its reply ends with the fenced plan JSON task_dag_valid and deliver_plan read.
+- **The assignee.** A worker of a child run whose inputs name `assignee_agent_id` (operational.py's capability-based
+  choice) runs as that agent when it is an active agent with a primary model and is not one of the graph's judges (no
+  self-verification, V07); otherwise as the node's own agent, and its output says why (`assignee`).
+- **The repo gate.** A script node whose check the `repo_gate` (repo_gate.py, `serve --repo-gate-config`) binds runs
+  it and gets a real PASS or FAIL with its evidence receipt, recorded in the run's effect ledger; any other script node
+  is still BLOCKED.
+- **Tools.** A worker whose agent is granted connector actions calls them as structured tools (worker_tools.py), each
+  call through the policy gate and connector_exec, each recorded in the run's effect ledger.
 """
 
 from __future__ import annotations
@@ -53,10 +66,10 @@ from .dispatch import DispatchRefused
 from .graph_analyze import blast_radius, contradictions
 from .harness_dispatch import cancel_job, enqueue_job, online_workers, wait_for_job
 from .ontology import parse_entity
-from .policy_gate import PolicyGate, estimate_tokens
+from .policy_gate import PolicyGate, PolicySpec, estimate_tokens
 from .providers import (
     JUDGE_INSTRUCTIONS,
-    WORKER_INSTRUCTIONS,
+    worker_instructions,
     Artifact,
     NodeRequest,
     NodeResult,
@@ -64,6 +77,9 @@ from .providers import (
     redact,
 )
 from .runner import Executors
+from .worker_tools import MAX_CALLS as MAX_TOOL_CALLS
+from .worker_tools import MAX_ROUNDS as MAX_TOOL_ROUNDS
+from .worker_tools import TOOL_PROVIDER_KINDS, granted_tools, parse_tool_reply, result_messages, run_call, tool_definitions
 from .safe_fetch import FetchError
 from .secret_resolver import SecretResolutionError, resolve_provider_secret
 from .workbench import WorkbenchError, WorkbenchInvalid, WorkbenchStore, provider_harness, tokens_per_second
@@ -127,6 +143,10 @@ class WorkbenchNodeExecutor:
         facts_factory: Callable[[], Any] | None = None,
         harness_wait: float = HARNESS_WAIT,
         harness_interval: float = 0.5,
+        repo_gate: Any = None,
+        connectors: Any = None,
+        store_factory: Callable[[], Any] | None = None,
+        judge_agents: frozenset[str] = frozenset(),
     ) -> None:
         self._factory = workbench_factory
         self._gate = gate
@@ -137,9 +157,15 @@ class WorkbenchNodeExecutor:
         self._facts = facts_factory
         self._harness_wait = harness_wait
         self._harness_interval = harness_interval
+        self._repo_gate = repo_gate  # spec 0056
+        self._connectors = connectors
+        self._store = store_factory
+        self._judge_agents = judge_agents
 
     def execute(self, request: NodeRequest) -> NodeResult:
         if request.kind == "script":
+            if self._repo_gate is not None and self._repo_gate.handles(request.check):
+                return self._run_repo_gate(request)
             return NodeResult("crash", "BLOCKED", {"error": "a live workbench run binds no script command; a person decides"})
         if request.kind == "judge" and request.engine:
             return engine_judge(request, self._facts)
@@ -157,11 +183,46 @@ class WorkbenchNodeExecutor:
                               tokens_in, tokens_out)
         return NodeResult("ok", parsed["verdict"], {**parsed, **meta}, tokens_in, tokens_out)
 
+    def _run_repo_gate(self, request: NodeRequest) -> NodeResult:
+        """Spec 0056: the configured check, in its worktree, under the gate; its receipt is an effect of the run."""
+        result = self._repo_gate.run(request, self._gate)
+        receipt = result.output.get("repo_gate") if isinstance(result.output, dict) else None
+        if receipt is not None:
+            self._effect(request, "repo_gate", f"check:{request.check}", {
+                "verdict": result.verdict, "revision": receipt.get("revision"),
+                "receipt_sha256": receipt.get("receipt_sha256")}, status="recorded", key=request.round_num)
+        return result
+
+    def _effect(self, request: NodeRequest, kind: str, target: str, payload: dict, *, status: str = "recorded",
+                key: Any = None) -> str | None:
+        if self._store is None:
+            return None
+        try:
+            with contextlib.closing(self._store()) as store:
+                return store.record_effect(request.run_id, kind, target[:300], payload, status=status, key=key,
+                                           step_id=f"{request.node_id}:r{request.round_num}")["effect_id"]
+        except Exception:  # noqa: BLE001 - an older store keeps no ledger; the effect still happened
+            return None
+
+    def _agent_for(self, request: NodeRequest, store: WorkbenchStore) -> tuple[dict | None, dict]:
+        """The agent a node runs as (spec 0056): a worker's run may name its assignee; anything else, the node's."""
+        wanted = request.inputs.get("assignee_agent_id") if request.kind == "worker" else None
+        if isinstance(wanted, str) and wanted and wanted != request.agent:
+            agent = store.get_agent(wanted)
+            if wanted in self._judge_agents:
+                note = {"assignee": wanted, "used": False, "why": "the assignee judges this graph (no self-review)"}
+            elif agent is None or agent.get("status") in ("paused", "draft") or not agent.get("primary_model"):
+                note = {"assignee": wanted, "used": False, "why": "not an active agent with a primary model"}
+            else:
+                return agent, {"assignee": wanted, "used": True}
+            return store.get_agent(request.agent), note
+        return store.get_agent(request.agent), {}
+
     def _call(self, request: NodeRequest) -> tuple[str, int, int, dict]:
         if not request.agent:
             raise _Refused("crash", "the node names no workbench agent")
         with contextlib.closing(self._factory()) as store:
-            agent = store.get_agent(request.agent)
+            agent, assigned = self._agent_for(request, store)
             if agent is None:
                 raise _Refused("crash", "the node's workbench agent does not exist")
             model_id = agent.get("primary_model")
@@ -198,25 +259,25 @@ class WorkbenchNodeExecutor:
             try:
                 key = resolve_provider_secret(provider["kind"], provider["base_url"], provider["secret_ref"],
                                               environ=self._environ, secrets_dir=self._secrets_dir)
-                call = provider_call(provider, key, model_id, system, messages)
+                tools = self._tools(request, agent, provider, connectors)
+                call = provider_call(provider, key, model_id, system, messages,
+                                     tools=tool_definitions(provider["kind"], tools) if tools else None)
             except SecretResolutionError as exc:
                 raise _Refused("crash", f"the provider's key is not available ({exc.code})") from None
             except WorkbenchInvalid:
                 raise _Refused("crash", "the provider's base_url is not one the workbench allows") from None
             started = time.monotonic()
-            try:
-                answer = self._transport(call)
-            except FetchError as exc:
-                raise _Refused("crash", f"the provider could not be reached ({exc.reason})") from None
-            except Exception:  # noqa: BLE001 - a transport that fails in any other way is a failed call
-                raise _Refused("crash", "the provider could not be reached") from None
+            if tools:
+                reply, tool_audit = self._tool_loop(request, agent, policy, model_id, provider, key, system, messages,
+                                                    tools, call, priced, model)
+            else:
+                answer = self._send(call)
+                try:
+                    reply = parse_reply(provider["kind"], answer.body)
+                except (ValueError, UnicodeDecodeError, KeyError, TypeError, RecursionError):
+                    raise _Refused("malformed", f"the provider's answer is not a {provider['kind']} chat reply") from None
+                tool_audit = None
             latency = int(round((time.monotonic() - started) * 1000))
-            if not 200 <= answer.status < 300:
-                raise _Refused("crash", f"the provider answered HTTP {answer.status}")
-            try:
-                reply = parse_reply(provider["kind"], answer.body)
-            except (ValueError, UnicodeDecodeError, KeyError, TypeError, RecursionError):
-                raise _Refused("malformed", f"the provider's answer is not a {provider['kind']} chat reply") from None
             text = redact(reply.text, [key] if key else [])[:REPLY_MAX]
             tokens_in = reply.tokens_in if reply.tokens_in is not None else prompt_tokens
             tokens_out = reply.tokens_out if reply.tokens_out is not None else estimate_tokens(reply.text)
@@ -233,7 +294,75 @@ class WorkbenchNodeExecutor:
             "tokens_estimated": reply.tokens_in is None or reply.tokens_out is None,
             "context": context_summary(bundle.meta),
         }
+        if assigned:
+            meta["assignee"] = assigned
+        if tool_audit is not None:
+            meta["tool_calls"] = tool_audit
         return text, tokens_in, tokens_out, meta
+
+    def _send(self, call: Any) -> Any:
+        try:
+            answer = self._transport(call)
+        except FetchError as exc:
+            raise _Refused("crash", f"the provider could not be reached ({exc.reason})") from None
+        except Exception:  # noqa: BLE001 - a transport that fails in any other way is a failed call
+            raise _Refused("crash", "the provider could not be reached") from None
+        if not 200 <= answer.status < 300:
+            raise _Refused("crash", f"the provider answered HTTP {answer.status}")
+        return answer
+
+    def _tools(self, request: NodeRequest, agent: dict, provider: dict, connectors: list[dict]) -> dict:
+        """Spec 0056: the tools this worker step may call; none for a judge, another provider kind, or no executor."""
+        if request.kind != "worker" or self._connectors is None or provider["kind"] not in TOOL_PROVIDER_KINDS:
+            return {}
+        return granted_tools(agent, connectors)
+
+    def _tool_loop(self, request: NodeRequest, agent: dict, policy: Any, model_id: str, provider: dict,
+                   key: str | None, system: str, messages: list[dict], tools: dict, call: Any, priced: bool,
+                   model: Any) -> tuple[Any, list[dict]]:
+        """Spec 0056: up to MAX_ROUNDS model calls, each tool call run fail closed (worker_tools.run_call)."""
+        kind = provider["kind"]
+        tool_policy = PolicySpec(principal=policy.principal, allowed_tools=frozenset(tools))
+        convo = list(messages)
+        audit: list[dict] = []
+        tokens_in = tokens_out = 0
+        counted = True
+        for round_num in range(1, MAX_TOOL_ROUNDS + 1):
+            if round_num > 1:
+                again = self._gate.admit_model(policy, model_id, estimate_tokens(system, json.dumps(convo)[:BRIEF_MAX]),
+                                               priced=priced, reserve=False)
+                if not again.allowed:
+                    raise _Refused("crash", f"the policy gate refused a tool round ({again.reason})")
+                call = provider_call(provider, key, model_id, system, convo, tools=tool_definitions(kind, tools))
+            answer = self._send(call)
+            try:
+                reply = parse_tool_reply(kind, answer.body)
+            except (ValueError, UnicodeDecodeError, KeyError, TypeError, RecursionError):
+                raise _Refused("malformed", f"the provider's answer is not a {kind} chat reply") from None
+            if reply.tokens_in is None or reply.tokens_out is None:
+                counted = False
+            tokens_in += reply.tokens_in or 0
+            tokens_out += reply.tokens_out or 0
+            if not reply.calls or round_num == MAX_TOOL_ROUNDS:
+                if reply.calls:
+                    audit.append({"round": round_num, "status": "not_run", "reason": "the tool rounds ran out"})
+                break
+            results = []
+            with contextlib.closing(self._factory()) as store:
+                for item in reply.calls[:MAX_TOOL_CALLS]:
+                    answer_body, line = run_call(item, tools, self._gate, tool_policy, self._connectors, store,
+                                                 actor=f"agent:{agent['agent_id']}")
+                    if line.get("status") not in ("refused", "error"):
+                        line["effect_id"] = self._effect(request, "connector_call", f"connector:{tools[item.name].connector_id}",
+                                                         {"action": tools[item.name].action, "status": line.get("status"),
+                                                          "round": round_num}, key=[round_num, item.call_id])
+                    audit.append({"round": round_num, **line})
+                    results.append((item, answer_body, line.get("status") in ("refused", "error")))
+            convo += [reply.message, *result_messages(kind, results)]
+        from .workbench_chat import ProviderReply
+
+        final = ProviderReply(reply.text or "", None, tokens_in if counted else None, tokens_out if counted else None)
+        return final, audit
 
     def _via_harness(self, request: NodeRequest, agent: dict, policy: Any, model_id: str, provider: dict, system: str,
                      brief: str, context: dict) -> tuple[str, int, int, dict]:
@@ -316,7 +445,7 @@ def engine_judge(request: NodeRequest, facts_factory: Callable[[], Any] | None) 
 def _instructions(request: NodeRequest) -> str:
     if request.kind == "judge":
         return JUDGE_INSTRUCTIONS.format(criteria=request.criteria or request.node_id)
-    return WORKER_INSTRUCTIONS
+    return worker_instructions(request)  # spec 0056: a planner node is told the plan schema
 
 
 def _brief(request: NodeRequest) -> str:
@@ -387,7 +516,11 @@ class WorkbenchLive:
         facts_factory: Callable[[], Any] | None = None,
         harness_wait: float = HARNESS_WAIT,
         harness_interval: float = 0.5,
+        repo_gate: Any = None,
+        connectors: Any = None,
     ) -> None:
+        self.repo_gate = repo_gate  # spec 0056: serve's --repo-gate-config, or None (repo_gate stays BLOCKED)
+        self._connectors = connectors  # spec 0056: a ConnectorExecutor for workers' tool calls, or None
         self._workbench = workbench_factory
         self._store = store_factory
         self.gate = gate
@@ -409,8 +542,10 @@ class WorkbenchLive:
                 if checkpoints.get_run(run_id) is not None:
                     seed = last_reply(checkpoints, run_id)
         artifact = ReplyArtifact(seed)
+        judges = frozenset(n["agent"] for n in data.get("nodes", []) if n.get("kind") == "judge" and n.get("agent"))
         executor = WorkbenchNodeExecutor(self._workbench, self.gate, artifact, self._transport,
                                          environ=self._environ, secrets_dir=self._secrets_dir,
                                          facts_factory=self._facts, harness_wait=self._harness_wait,
-                                         harness_interval=self._harness_interval)
+                                         harness_interval=self._harness_interval, repo_gate=self.repo_gate,
+                                         connectors=self._connectors, store_factory=self._store, judge_agents=judges)
         return Executors(executor, executor, executor), artifact

@@ -24,7 +24,7 @@ export interface ActivityRead {
   facts?: Fact[] | null; contradictions?: ContradictionRows[] | null; boxes?: WbBox[] | null
 }
 
-const ACTIVE = new Set(['RUNNING', 'PAUSED_ASK'])
+const ACTIVE = new Set(['RUNNING', 'PAUSED_ASK', 'WAITING_CHILDREN'])
 
 export async function activityView(o: ActivityRead = {}): Promise<ActivityView> {
   const api = hub()

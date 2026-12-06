@@ -446,7 +446,7 @@ export interface TouchInput {
 
 const ASSERTED_BY = /asserted by (\S{1,128})$/
 const VERIFYING = new Set(['run_receipt', 'test_output', 'probe', 'receipt'])
-const ACTIVE_RUN = new Set(['RUNNING', 'PAUSED_ASK'])
+const ACTIVE_RUN = new Set(['RUNNING', 'PAUSED_ASK', 'WAITING_CHILDREN'])
 
 /** The run id a node names, or null: `loop-run:<id>` and `run:<id>`. */
 export function runOf(nodeId: string): string | null {

@@ -56,6 +56,7 @@ export const ANSWERS = ['YES', 'NO'] as const
 export const CHANGED_MAX = 200
 const CHANGED_PATH = /^[\x20-\x5b\x5d-\x7e]{1,256}$/ // printable ASCII but the backslash
 export const FORCE_REASON_MAX = 500
+export const FORK_STEP_MAX = 10_000 // spec 0056: a run's step index, under the runner's own step limit
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x1f\x7f]/
 const TOKEN_RE = /^[\x21-\x7e]+$/ // visible ASCII: nothing that could end or fold a header
@@ -94,7 +95,7 @@ export const REASONS = {
 } as const
 export type Reason = keyof typeof REASONS
 
-export type Action = 'start' | 'steer' | 'approve' | 'resume'
+export type Action = 'start' | 'steer' | 'approve' | 'resume' | 'fork'
 export type Env = Record<string, string | undefined>
 export interface Deps { env?: Env; fetchFn?: typeof fetch; readFile?: (f: string) => Buffer; timeoutMs?: number; now?: number }
 
@@ -188,9 +189,10 @@ export function sameOrigin(headers: Headers, url: string, env: Env = process.env
   return o.origin.toLowerCase() === `${proto}://${host}`
 }
 
-/** The four control POSTs (spec 0025), which the sign-in proxy lets through while loop control is off, so they answer 503. */
+/** The control POSTs (spec 0025; spec 0056's fork), which the sign-in proxy lets through while loop control is off, so
+ *  they answer 503. */
 export function isControlPost(method: string, pathname: string): boolean {
-  return method === 'POST' && (pathname === '/api/v1/runs' || /^\/api\/v1\/runs\/[^/]+\/(steer|approve|resume)$/.test(pathname))
+  return method === 'POST' && (pathname === '/api/v1/runs' || /^\/api\/v1\/runs\/[^/]+\/(steer|approve|resume|fork)$/.test(pathname))
 }
 
 /** The graph list (spec 0026), which the sign-in proxy also lets through while loop control is off, so it answers 503. */
@@ -295,6 +297,18 @@ export function upstreamRequest(action: Action, runId: string | null, body: Json
     onlyKeys(body, ['answer'], '{"answer": "YES" | "NO"}')
     if (!(ANSWERS as readonly unknown[]).includes(body.answer)) refuse(400, 'bad_request', 'answer is YES or NO')
     return { path: at('answer'), body: { answer: body.answer } }
+  }
+  if (action === 'fork') {
+    // Spec 0056: a new run holding this run's settled steps 0 to `step`, resumed from the next; the run is never changed.
+    onlyKeys(body, ['step', 'run_id', 'start'], '{"step": N, "run_id"?, "start"?}')
+    if (!Number.isInteger(body.step) || (body.step as number) < 0 || (body.step as number) > FORK_STEP_MAX) refuse(400, 'bad_request', `step is a whole number from 0 to ${FORK_STEP_MAX}`)
+    const out: Json = { step: body.step as number }
+    if (body.run_id !== undefined && body.run_id !== null && body.run_id !== '') out.run_id = checkRunId(body.run_id)
+    if (body.start !== undefined) {
+      if (typeof body.start !== 'boolean') refuse(400, 'bad_request', 'start is true or false')
+      out.start = body.start
+    }
+    return { path: at('fork'), body: out }
   }
   onlyKeys(body, ['dry_run'], '{} or {"dry_run": true | false}')
   // Spec 0040: with no dry_run, loop-engine resumes the run as it started; a live run asked to resume dry is its 409.

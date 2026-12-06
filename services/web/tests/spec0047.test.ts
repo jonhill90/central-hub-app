@@ -353,7 +353,7 @@ describe('Run Task DAG on /work (spec 0047)', () => {
     const html = renderToStaticMarkup(createElement(WorkBoardClient, { view: board(), dagRun: { liveEnabled: false } }))
     expect(html.match(/Run Task DAG/g)).toHaveLength(1)
     expect(html).toContain('2 sub-tasks')
-    expect(html).toContain('title="Run task-dag-execute over this task&#x27;s 2 sub-tasks (dry run)"')
+    expect(html).toContain('title="Run task-dag-execute over this task&#x27;s 2 sub-tasks (dry run, child runs of pr-review-loop.json)"')
     expect(renderToStaticMarkup(createElement(WorkBoardClient, { view: board({ canWrite: false }), dagRun: { liveEnabled: true } }))).not.toContain('Run Task DAG')
     expect(renderToStaticMarkup(createElement(WorkBoardClient, { view: board() }))).not.toContain('Run Task DAG')
     const live = renderToStaticMarkup(createElement(RunTaskDag, { parentId: 'epic', subTaskCount: 2, liveEnabled: true, withParallel: true }))

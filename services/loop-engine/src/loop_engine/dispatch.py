@@ -66,6 +66,23 @@ the checkpoint store, the task board (`work_factory`), the runtime facts and thi
 error-recovery and contradiction-resolve run end to end, dry (reading, changing nothing) or live; every other check
 goes to the executor as before. Spec 0048 adds the workbench store (`workbench_factory`), which topology-route reads
 and, approved and live, writes; saga-compensate, ontology-evolve and graph-evolve use the stores above.
+
+Spec 0056:
+
+- **Parents and parked runs.** `start(body, parent_run_id=...)` (operational.py's child runs and eval trials) records the
+  parent on the child's row. A run whose check parks it (`runner.ParkRun`) stops WAITING_CHILDREN and lets its slot go;
+  every time a run this server holds stops, `wake_parked` resumes each parked run none of whose children is RUNNING or
+  UNKNOWN (a refusal, a 429 say, leaves it parked for the next stop). `serve` calls it once at its start, for runs a
+  previous process parked. `join` waits for the runs those wakes started too.
+- **Cancel.** `cancel_run(run_id, reason)` stops a child for a rollback: a run going here is stopped before its next
+  node (ABORTED, `cancelled`); a PAUSED_ASK, WAITING_CHILDREN or FAILED one is made ABORTED at once; a run going on
+  another server, or UNKNOWN, is left and said so.
+- **Fork.** `fork(run_id, body)`, `POST /runs/<id>/fork` `{"step": N, "run_id"?, "start"?}`: a new run of the same graph
+  (found by its sha256) and mode, its inputs the source's plus `forked_from_run_id` and `forked_from_step`, holding a
+  copy of the source's settled steps 0 to N; then it is resumed from step N + 1 (unless `start` is false), so the
+  source is never touched. A fork that cannot start now (a 429) stays FAILED with its fork receipt, to resume later.
+- **Concurrency.** `serve`'s default is MAX_CONCURRENT_DEFAULT (8) runs at once, `--max-concurrent-runs` or
+  LOOP_ENGINE_MAX_CONCURRENT_RUNS overriding it, from 1 to MAX_CONCURRENT.
 """
 
 from __future__ import annotations
@@ -95,7 +112,7 @@ from .operational import OpsContext, wrap as wrap_ops
 from .pressure import PressureLimits, PressureProbes, PressureVerdict, check as check_pressure
 from .providers import ArtifactSource, StaticArtifact, StubExecutor
 from .reclaim import ReclaimDecision, ReclaimProbes, ReclaimRecord, assess as assess_reclaim
-from .runner import Executors, graph_sha256, preflight, run_graph
+from .runner import CancelRun, Executors, graph_sha256, preflight, run_graph
 from .validator import ValidationError, load_file, validate_graph
 
 GRAPH_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,122}\.json$")
@@ -103,6 +120,10 @@ INPUT_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 MAX_INPUTS = 32
 MAX_INPUT = 4000
 MAX_CONCURRENT = 64
+MAX_CONCURRENT_DEFAULT = 8  # spec 0056: serve's default (was 2), so a task DAG's wave runs its children side by side
+CONCURRENCY_ENV = "LOOP_ENGINE_MAX_CONCURRENT_RUNS"
+FORK_KEYS = frozenset({"step", "run_id", "start"})
+WAKE_STATUSES = ("RUNNING", "UNKNOWN")  # a parked run's child in one of these keeps it parked
 MAX_LISTED = 200
 MAX_GRAPH_BYTES = 1024 * 1024
 MAX_CHANGED = 200
@@ -121,6 +142,23 @@ PRESSURE_OFF = {"enabled": False, "known": False, "ok": None, "reasons": ["press
 LEASE_TTL = 120  # seconds a run's lease lasts unless renewed (spec 0044); renewed every third of it
 
 Bindings = Callable[[], "tuple[Executors, ArtifactSource]"]
+
+
+def serve_concurrency(flag: int | None, environ: Any = None) -> int:
+    """Spec 0056: serve's runs at once: the flag, else LOOP_ENGINE_MAX_CONCURRENT_RUNS, else MAX_CONCURRENT_DEFAULT;
+    ValueError unless it is a whole number from 1 to MAX_CONCURRENT."""
+    import os
+
+    env = os.environ if environ is None else environ
+    limit = flag
+    if limit is None:
+        raw = str(env.get(CONCURRENCY_ENV, "") or "").strip()
+        if raw and not raw.isdigit():
+            raise ValueError(f"{CONCURRENCY_ENV} is an integer from 1 to {MAX_CONCURRENT}")
+        limit = int(raw) if raw else MAX_CONCURRENT_DEFAULT
+    if type(limit) is not int or not 1 <= limit <= MAX_CONCURRENT:
+        raise ValueError(f"--max-concurrent-runs ({CONCURRENCY_ENV}) is an integer from 1 to {MAX_CONCURRENT}")
+    return limit
 
 
 class DispatchRefused(Exception):
@@ -179,6 +217,7 @@ class Dispatcher:
         self._active: set[str] = set()
         self._claims: dict[str, tuple[str, ...]] = {}  # changed files of runs starting here, until their row exists
         self._threads: list[threading.Thread] = []
+        self._cancelled: dict[str, str] = {}  # spec 0056: runs going here asked to stop, and why
 
     # --- the graph ---------------------------------------------------------------------------------------------------
 
@@ -267,6 +306,8 @@ class Dispatcher:
         else:
             executors, artifacts = _live(self.live, data, run_id)  # type: ignore[arg-type]
         executors = wrap_ops(executors, self.ops_context(), dry_run=dry_run)  # spec 0047
+        if run_id is not None:  # spec 0056: a run asked to stop stops before its next node
+            executors = _cancellable(executors, lambda: self._cancelled.get(run_id))
         errors = preflight(data, executors)
         if errors:
             raise DispatchRefused(
@@ -276,8 +317,9 @@ class Dispatcher:
 
     # --- the routes ----------------------------------------------------------------------------------------------------
 
-    def start(self, body: dict) -> dict:
-        """POST /runs: validate everything, take a slot, create the run row, and run it on a thread."""
+    def start(self, body: dict, *, parent_run_id: str | None = None) -> dict:
+        """POST /runs: validate everything, take a slot, create the run row, and run it on a thread. `parent_run_id`
+        (spec 0056, never from the body) is the run that starts this one."""
         unknown = set(body) - START_KEYS
         if unknown or "graph" not in body:
             raise DispatchRefused(
@@ -301,7 +343,8 @@ class Dispatcher:
             if store.get_run(run_id) is not None:
                 raise DispatchRefused(409, "the run already exists")
             try:
-                store.create_run(run_id, data["graph"], graph_sha256(data), inputs, changed_files, dry_run=dry_run)
+                store.create_run(run_id, data["graph"], graph_sha256(data), inputs, changed_files, dry_run=dry_run,
+                                 **({"parent_run_id": parent_run_id} if parent_run_id else {}))
             except CheckpointError:
                 if store.get_run(run_id) is not None:
                     raise DispatchRefused(409, "the run already exists") from None
@@ -343,6 +386,113 @@ class Dispatcher:
         executors, artifacts = self._bindings(data, dry_run, run_id=run_id)
         self._launch(run_id, data, executors, artifacts, lambda store: _resumable(store, run_id), adopt=False)
         return {"run_id": run_id, "graph_id": run.graph_id, "status": "RUNNING"}
+
+    def fork(self, run_id: str, body: dict) -> dict:
+        """POST /runs/<id>/fork (spec 0056): a new run holding the source's settled steps 0 to `step`, resumed from the
+        next one; the source is never changed."""
+        if not isinstance(body, dict) or set(body) - FORK_KEYS or "step" not in body:
+            raise DispatchRefused(400, 'the body is {"step": N, "run_id"?, "start"?}')
+        step, new_id, go = body["step"], body.get("run_id"), body.get("start", True)
+        if type(step) is not int or step < 0:
+            raise DispatchRefused(400, "step is a whole number, the last settled step to copy")
+        if new_id is not None and (not isinstance(new_id, str) or not RUN_ID.match(new_id)):
+            raise DispatchRefused(400, "a run id is 1 to 128 letters, digits, '.', '_' or '-'")
+        if not isinstance(go, bool):
+            raise DispatchRefused(400, "start is true or false")
+        with contextlib.closing(self.store_factory()) as store:
+            source = store.get_run(run_id)
+            if source is None:
+                raise DispatchRefused(404, "no such run")
+            frontier = store.load_frontier(run_id)
+        if step >= frontier.next_step_index:
+            raise DispatchRefused(409, f"the run has settled steps 0 to {frontier.next_step_index - 1} only; fork from "
+                                       "one of them", {"reason": "step_not_settled",
+                                                       "settled_steps": frontier.next_step_index})
+        data = self.graph_for(source.graph_sha256)
+        if data is None:
+            raise DispatchRefused(409, "no graph in --graphs-dir is the one the run started from")
+        if not source.dry_run and self.live is None:
+            raise DispatchRefused(403, "this server starts dry runs only; a live run's fork is live")
+        inputs = {k: v for k, v in source.inputs.items() if k not in ("forked_from_run_id", "forked_from_step")}
+        inputs.update(forked_from_run_id=run_id, forked_from_step=str(step))
+        inputs = _inputs(inputs)
+        new_id = new_id or f"{run_id[:100]}-fork-{uuid.uuid4().hex[:8]}"
+        receipt = {"format": "loop-engine-fork/v1", "run_id": new_id, "status": "FAILED",
+                   "forked_from_run_id": run_id, "forked_from_step": step,
+                   "note": "a fork waits to be resumed from the step after forked_from_step"}
+        with self._lock, contextlib.closing(self.store_factory()) as store:
+            if new_id in self._active or store.get_run(new_id) is not None:
+                raise DispatchRefused(409, "the run already exists")
+            store.create_run(new_id, data["graph"], source.graph_sha256, inputs, dry_run=source.dry_run)
+            copied = store.copy_steps(run_id, new_id, step)
+            from .runner import sha256_hex
+
+            store.set_run_status(new_id, "FAILED", None, receipt, sha256_hex(receipt))
+        out = {"run_id": new_id, "graph_id": data["graph"], "forked_from_run_id": run_id, "forked_from_step": step,
+               "copied_steps": copied, "dry_run": source.dry_run, "status": "FAILED", "started": False}
+        if not go:
+            return out
+        try:
+            self.resume(new_id, {})
+        except DispatchRefused as exc:
+            return {**out, "start_refused": f"{exc.status}: {exc.message}"}
+        return {**out, "status": "RUNNING", "started": True}
+
+    def cancel_run(self, run_id: str, reason: str) -> str:
+        """Stop a run for a rollback (spec 0056): `cancelling` (going here: it stops before its next node), `cancelled`
+        (PAUSED_ASK, WAITING_CHILDREN or FAILED, made ABORTED now), `already_ended`, `not_here` (RUNNING on another
+        server, or UNKNOWN: left as it is) or `missing`."""
+        with self._lock:
+            if run_id in self._active:
+                self._cancelled[run_id] = reason[:200]
+                return "cancelling"
+        with contextlib.closing(self.store_factory()) as store:
+            run = store.get_run(run_id)
+            if run is None:
+                return "missing"
+            if run.status in FINAL_STATUSES:
+                return "already_ended"
+            if run.status not in ("PAUSED_ASK", "WAITING_CHILDREN", "FAILED"):
+                return "not_here"
+            try:
+                store.lock_run(run_id)
+            except RunLockedError:
+                return "not_here"
+            try:
+                now = store.get_run(run_id)
+                if now is None or now.status not in ("PAUSED_ASK", "WAITING_CHILDREN", "FAILED"):
+                    return "already_ended" if now is not None and now.status in FINAL_STATUSES else "not_here"
+                _abort(store, now, reason)
+            finally:
+                store.unlock_run(run_id)
+        self._log(f"run {run_id} cancelled ({reason[:80]})")
+        return "cancelled"
+
+    def wake_parked(self) -> list[str]:
+        """Resume every WAITING_CHILDREN run none of whose children is RUNNING or UNKNOWN (spec 0056); the run ids
+        resumed. A refusal (a 429, a run another server holds) leaves it parked, for the next run that stops."""
+        try:
+            with contextlib.closing(self.store_factory()) as store:
+                parked = [(r, store.child_runs(r)) for r in store.parked_runs()]
+        except (CheckpointError, AttributeError) as exc:
+            self._log(f"parked runs were not read ({exc.__class__.__name__})")
+            return []
+        woken = []
+        for run_id, children in parked:
+            with self._lock:
+                busy = run_id in self._active or any(c["run_id"] in self._active for c in children)
+            if busy or any(c["status"] in WAKE_STATUSES for c in children):
+                continue
+            try:
+                self.resume(run_id, {})
+            except DispatchRefused as exc:
+                self._log(f"run {run_id} stays parked ({exc.status})")
+                continue
+            except Exception as exc:  # noqa: BLE001 - a wake never takes the server down
+                self._log(f"run {run_id} stays parked ({exc.__class__.__name__})")
+                continue
+            woken.append(run_id)
+        return woken
 
     def reclaim(self, run_id: str, body: dict) -> dict:
         """POST /runs/<id>/reclaim: free an UNKNOWN run's slot on evidence that its process is gone, or keep it."""
@@ -510,6 +660,8 @@ class Dispatcher:
             self._log(f"run {run_id} stopped {receipt.get('status')}")
             if receipt.get("status") == "DELIVERED":
                 self.emit_receipt_facts(run_id)
+            elif run_id in self._cancelled and receipt.get("status") not in FINAL_STATUSES:
+                self._abort_cancelled(run_id)  # it paused or parked before its next node: stopped now
         except Exception as exc:  # noqa: BLE001 - a fixed line, never the store's or driver's text
             if not started:
                 handoff.refuse(exc)
@@ -518,6 +670,10 @@ class Dispatcher:
             self._mark_failed(run_id)
         finally:
             self._release(run_id)
+            with self._lock:
+                self._cancelled.pop(run_id, None)
+        if started:
+            self.wake_parked()  # spec 0056: a parent parked on this run, or on runs that stopped before, goes on
 
     def _take_lease(self, store: CheckpointStore, run_id: str) -> bool:
         """The run's lease for this dispatcher (spec 0044); False, logged, when the store keeps none."""
@@ -577,6 +733,12 @@ class Dispatcher:
         self._log(f"run {run_id}: {done['emitted']} receipt facts written")
         return done
 
+    def _abort_cancelled(self, run_id: str) -> None:
+        with contextlib.suppress(Exception), contextlib.closing(self.store_factory()) as store:
+            run = store.get_run(run_id)
+            if run is not None and run.status not in FINAL_STATUSES:
+                _abort(store, run, self._cancelled.get(run_id) or "cancelled")
+
     def _mark_failed(self, run_id: str) -> None:
         """A run whose thread died on an error (a lost store, say) is FAILED, so it can be resumed."""
         with contextlib.suppress(Exception), contextlib.closing(self.store_factory()) as store:
@@ -597,11 +759,20 @@ class Dispatcher:
             return set(self._active)
 
     def join(self, timeout: float | None = None) -> None:
-        """Wait for the runs going now (tests, and a clean stop)."""
-        with self._lock:
-            threads = list(self._threads)
-        for thread in threads:
-            thread.join(timeout)
+        """Wait for the runs going now, and for those their ends wake (spec 0056) (tests, and a clean stop)."""
+        import time
+
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            with self._lock:
+                threads = [t for t in self._threads if t.is_alive()]
+            if not threads:
+                return
+            for thread in threads:
+                left = None if deadline is None else max(0.0, deadline - time.monotonic())
+                thread.join(left)
+            if deadline is not None and time.monotonic() >= deadline:
+                return
 
 
 class _Heartbeat:
@@ -808,12 +979,53 @@ def _resumable(store: CheckpointStore, run_id: str) -> RunRecord:
     run = store.get_run(run_id)
     if run is None:
         raise DispatchRefused(404, "no such run")
-    if run.status not in ("PAUSED_ASK", "FAILED"):
+    if run.status not in ("PAUSED_ASK", "FAILED", "WAITING_CHILDREN"):
         # UNKNOWN too: its process may still be running; it is reclaimed (reclaim.py) to FAILED first.
-        raise DispatchRefused(409, f"the run is {run.status}; only a PAUSED_ASK or FAILED run resumes")
+        raise DispatchRefused(409, f"the run is {run.status}; only a PAUSED_ASK, WAITING_CHILDREN or FAILED run "
+                                   "resumes")
     if run.status == "PAUSED_ASK" and store.pending_ask(run_id) is not None:
         raise DispatchRefused(409, "the run's question has no answer yet; answer it first")
     return run
+
+
+def _abort(store: CheckpointStore, run: RunRecord, reason: str) -> None:
+    """A run stopped for a rollback (spec 0056): ABORTED at the node it stood at, its receipt saying so."""
+    from .runner import sha256_hex
+
+    receipt = {**(run.receipt or {}), "format": "loop-engine-receipt/v1", "run_id": run.run_id, "status": "ABORTED",
+               "outcome": "cancelled", "cancelled": reason[:200]}
+    receipt.pop("receipt_sha256", None)
+    receipt["receipt_sha256"] = sha256_hex(receipt)
+    store.set_run_status(run.run_id, "ABORTED", run.final_node, receipt, receipt["receipt_sha256"])
+    store.record_event(run.run_id, "finished", {"status": "ABORTED", "cancelled": reason[:200]}, run.final_node)
+
+
+class _CancelGuard:
+    """An executor that raises CancelRun, before it runs a node, for a run asked to stop (spec 0056)."""
+
+    def __init__(self, inner: Any, why: Callable[[], str | None]) -> None:
+        self.inner, self._why = inner, why
+        for name in ("bound_checks", "deliver"):
+            if hasattr(inner, name):
+                setattr(self, name, getattr(inner, name))
+
+    def redaction_values(self) -> tuple:
+        return tuple(getattr(self.inner, "redaction_values", lambda: ())() or ())
+
+    def execute(self, request: Any) -> Any:
+        reason = self._why()
+        if reason is not None:
+            raise CancelRun(reason)
+        return self.inner.execute(request)
+
+
+def _cancellable(executors: Executors, why: Callable[[], str | None]) -> Executors:
+    guards: dict[int, _CancelGuard] = {}
+
+    def guard(ex: Any) -> _CancelGuard:  # one guard per executor, so a shared one stays shared
+        return guards.setdefault(id(ex), _CancelGuard(ex, why))
+
+    return Executors(guard(executors.worker), guard(executors.judge), guard(executors.script), executors.adapters)
 
 
 def _lock(store: CheckpointStore, run_id: str) -> None:

@@ -22,7 +22,7 @@ export interface TimelineInput {
 export const TIMELINE_MAX = 40
 /** A box's command from its summary (`<image> (<argv>)`, spec 0050), without the long image reference. */
 export const argvOf = (summary: string) => /\(([^()]*)\)$/.exec(summary)?.[1] ?? summary
-const ACTIVE_RUN = new Set(['RUNNING', 'PAUSED_ASK'])
+const ACTIVE_RUN = new Set(['RUNNING', 'PAUSED_ASK', 'WAITING_CHILDREN'])
 const ACTIVE_BOX = new Set(['queued', 'creating', 'running'])
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 

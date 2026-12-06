@@ -27,6 +27,17 @@ run is open and the lease is free, run out or already the owner's, in one statem
 again; the caller holds the run's lock, so a controller that still holds it is never reclaimed. `release_lease` ends the
 lease of a run its controller stopped without finishing (paused or failed). `lease_of` reads it with its state:
 `active`, `expired`, `released`, `ended` (the run is DELIVERED, ABORTED or FAILED) or `none`.
+
+Spec 0056: a run may be WAITING_CHILDREN, parked by its own check while the child runs it started go on: open (its
+changed files still count), never final, and holding no slot, so the children can take the slots it freed; the
+dispatcher resumes it when none of them is RUNNING any more. A run row names the run that started it
+(`parent_run_id`, NULL for a run a person or a trigger started), so `child_runs` lists a run's children. The effect
+ledger (`effect_ledger`) records every external or mutating effect a run had (a child run started, an epic or task
+created, a fact asserted, a connector called), append-only but for one change: an `applied` row may be marked
+`compensated` once, naming what compensated it. `record_effect` is idempotent by its effect id, which comes from the
+run, the kind and the target, so a resumed step records nothing twice. `copy_steps` copies a run's settled steps up
+to a step index into another run (a fork, `POST /runs/<id>/fork`), each row as it was. An older SQLite file keeps its
+status CHECK and so refuses WAITING_CHILDREN until it is made again.
 """
 
 from __future__ import annotations
@@ -38,14 +49,20 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-RUN_STATUSES = ("RUNNING", "PAUSED_ASK", "DELIVERED", "ABORTED", "FAILED", "UNKNOWN")
+RUN_STATUSES = ("RUNNING", "PAUSED_ASK", "DELIVERED", "ABORTED", "FAILED", "UNKNOWN", "WAITING_CHILDREN")
 FINAL_STATUSES = ("DELIVERED", "ABORTED")
 # A run in one of these holds no slot; UNKNOWN is not among them, so a run whose end was not seen keeps its slot.
 TERMINAL_STATUSES = ("DELIVERED", "ABORTED", "FAILED")
 # Runs that are still open: the collision check compares a new run's changed files with theirs (spec 0028).
-OPEN_STATUSES = ("RUNNING", "PAUSED_ASK", "UNKNOWN")
-# Runs that hold a slot: running on some server, or not seen to stop.
+OPEN_STATUSES = ("RUNNING", "PAUSED_ASK", "UNKNOWN", "WAITING_CHILDREN")
+# Runs that hold a slot: running on some server, or not seen to stop. A parked run (WAITING_CHILDREN, spec 0056) holds none.
 SLOT_STATUSES = ("RUNNING", "UNKNOWN")
+# Spec 0056: the effect ledger's kinds and statuses.
+EFFECT_KINDS = ("child_run", "task_created", "fact_asserted", "connector_call", "repo_gate", "rollback")
+EFFECT_STATUSES = ("applied", "compensated", "irreversible", "recorded")
+EFFECT_ID = re.compile(r"^fx-[0-9a-f]{24}$")
+EFFECT_TARGET_MAX = 300
+EFFECT_LIST_MAX = 500
 STEP_STATUSES = ("ok", "crash", "timeout", "malformed")
 STEP_VERDICTS = ("PASS", "FAIL", "BLOCKED", "ESCALATE", "YES", "NO")
 EVENT_KINDS = ("created", "resumed", "ask", "answer", "steer", "finished", "collision_override", "reclaim_freed")
@@ -66,7 +83,8 @@ CREATE TABLE IF NOT EXISTS runs (
   graph_id       TEXT NOT NULL,
   graph_sha256   TEXT NOT NULL CHECK (length(graph_sha256) = 64),
   inputs         TEXT NOT NULL,
-  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN')),
+  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN',
+                                                'WAITING_CHILDREN')),
   final_node     TEXT,
   receipt        TEXT,
   receipt_sha256 TEXT,
@@ -125,6 +143,28 @@ CREATE TRIGGER IF NOT EXISTS steer_inbox_consumed_once BEFORE UPDATE ON steer_in
   WHEN OLD.consumed_at IS NOT NULL OR NEW.steer_id IS NOT OLD.steer_id OR NEW.run_id IS NOT OLD.run_id
     OR NEW.message IS NOT OLD.message OR NEW.created_at IS NOT OLD.created_at
   BEGIN SELECT RAISE(ABORT, 'a steer message is consumed once and never changed'); END;
+CREATE TABLE IF NOT EXISTS effect_ledger (
+  effect_id      TEXT PRIMARY KEY CHECK (length(effect_id) = 27),
+  run_id         TEXT NOT NULL REFERENCES runs (run_id),
+  step_id        TEXT,
+  effect_kind    TEXT NOT NULL CHECK (effect_kind IN ('child_run', 'task_created', 'fact_asserted', 'connector_call',
+                                                      'repo_gate', 'rollback')),
+  target_ref     TEXT NOT NULL CHECK (length(target_ref) BETWEEN 1 AND 300),
+  payload_json   TEXT NOT NULL CHECK (json_type(payload_json) = 'object'),
+  status         TEXT NOT NULL CHECK (status IN ('applied', 'compensated', 'irreversible', 'recorded')),
+  compensated_by TEXT,
+  created_at     TEXT NOT NULL,
+  CHECK ((status = 'compensated') = (compensated_by IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS effect_ledger_run ON effect_ledger (run_id, created_at);
+CREATE TRIGGER IF NOT EXISTS effect_ledger_no_delete BEFORE DELETE ON effect_ledger
+  BEGIN SELECT RAISE(ABORT, 'effect_ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS effect_ledger_compensated_once BEFORE UPDATE ON effect_ledger
+  WHEN OLD.status IS NOT 'applied' OR NEW.status IS NOT 'compensated' OR NEW.effect_id IS NOT OLD.effect_id
+    OR NEW.run_id IS NOT OLD.run_id OR NEW.step_id IS NOT OLD.step_id OR NEW.effect_kind IS NOT OLD.effect_kind
+    OR NEW.target_ref IS NOT OLD.target_ref OR NEW.payload_json IS NOT OLD.payload_json
+    OR NEW.created_at IS NOT OLD.created_at
+  BEGIN SELECT RAISE(ABORT, 'an effect is marked compensated once and never changed otherwise'); END;
 CREATE TRIGGER IF NOT EXISTS runs_no_delete BEFORE DELETE ON runs
   BEGIN SELECT RAISE(ABORT, 'runs are never deleted'); END;
 CREATE TRIGGER IF NOT EXISTS runs_identity_fixed BEFORE UPDATE ON runs
@@ -148,6 +188,7 @@ ADDED_COLUMNS = (
     ("runs", "lease_owner", "TEXT"),
     ("runs", "lease_expires_at", "TEXT"),
     ("runs", "heartbeat_at", "TEXT"),
+    ("runs", "parent_run_id", "TEXT"),
 )
 CHANGED_FILES_FIXED = """
 CREATE UNIQUE INDEX IF NOT EXISTS steps_run_step_uniq ON steps (run_id, step_index)
@@ -271,6 +312,7 @@ class RunRecord:
     changed_files: tuple[str, ...] = ()
     harness: str | None = None  # the harness its turns run as (spec 0028), which reclaim.py keys on; None when unknown
     dry_run: bool = True  # started with stub executors (spec 0040); a resume keeps it, and never makes a live run dry
+    parent_run_id: str | None = None  # spec 0056: the run that started this one (a task-dag or eval child), or None
 
 
 @dataclass(frozen=True)
@@ -353,16 +395,18 @@ class CheckpointStore:
         changed_files: tuple[str, ...] = (),
         *,
         dry_run: bool = True,
+        parent_run_id: str | None = None,
     ) -> RunRecord:
         _check_new_run(run_id, graph_sha256, inputs, changed_files, dry_run)
+        _check_parent(run_id, parent_run_id)
         now = self._clock()
         try:
             with self._tx():
                 self._db.execute(
                     "INSERT INTO runs (run_id, graph_id, graph_sha256, inputs, status, created_at, updated_at,"
-                    " changed_files_json, dry_run) VALUES (?, ?, ?, ?, 'RUNNING', ?, ?, ?, ?)",
+                    " changed_files_json, dry_run, parent_run_id) VALUES (?, ?, ?, ?, 'RUNNING', ?, ?, ?, ?, ?)",
                     (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files),
-                     int(dry_run)),
+                     int(dry_run), parent_run_id),
                 )
                 self._event(run_id, "created", {"graph_id": graph_id, "graph_sha256": graph_sha256})
         except sqlite3.IntegrityError as exc:
@@ -385,7 +429,70 @@ class CheckpointStore:
             changed_files=tuple(json.loads(row["changed_files_json"])),
             harness=row["harness"],
             dry_run=bool(row["dry_run"]),
+            parent_run_id=row["parent_run_id"],
         )
+
+    def child_runs(self, parent_run_id: str) -> list[dict]:
+        """Spec 0056: the runs `parent_run_id` started, as {run_id, status}, by run id."""
+        rows = self._db.execute("SELECT run_id, status FROM runs WHERE parent_run_id = ? ORDER BY run_id",
+                                (parent_run_id,)).fetchall()
+        return [{"run_id": r["run_id"], "status": r["status"]} for r in rows]
+
+    def parked_runs(self) -> list[str]:
+        """Spec 0056: the runs parked WAITING_CHILDREN, by run id."""
+        rows = self._db.execute("SELECT run_id FROM runs WHERE status = 'WAITING_CHILDREN' ORDER BY run_id").fetchall()
+        return [r["run_id"] for r in rows]
+
+    # --- the effect ledger (spec 0056) ----------------------------------------------------------------------------------
+
+    def record_effect(self, run_id: str, effect_kind: str, target_ref: str, payload: dict | None = None, *,
+                      step_id: str | None = None, status: str = "applied", key: Any = None) -> dict:
+        """One effect of a run, once: its id comes from the run, the kind, the target and `key`, so the same effect
+        recorded again (a resumed step) adds nothing. The row as stored."""
+        effect_id, values = _effect_row(run_id, effect_kind, target_ref, payload, step_id, status, key)
+        self._require_run(run_id)
+        self._db.execute(
+            "INSERT OR IGNORE INTO effect_ledger (effect_id, run_id, step_id, effect_kind, target_ref, payload_json,"
+            " status, compensated_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)", (*values, self._clock()))
+        return self.get_effect(effect_id)  # type: ignore[return-value]
+
+    def get_effect(self, effect_id: str) -> dict | None:
+        row = self._db.execute("SELECT * FROM effect_ledger WHERE effect_id = ?", (effect_id,)).fetchone()
+        return None if row is None else _effect(row)
+
+    def effects(self, run_id: str, limit: int = EFFECT_LIST_MAX) -> list[dict]:
+        """A run's effects, oldest first."""
+        rows = self._db.execute("SELECT * FROM effect_ledger WHERE run_id = ? ORDER BY created_at, effect_id LIMIT ?",
+                                (run_id, _effect_limit(limit))).fetchall()
+        return [_effect(r) for r in rows]
+
+    def compensate_effect(self, effect_id: str, compensated_by: str) -> bool:
+        """Mark an `applied` effect compensated by `compensated_by` (a rollback's effect id or a run id), once; False
+        when it is not applied (compensated before, irreversible, or a record)."""
+        _check_compensator(compensated_by)
+        cursor = self._db.execute(
+            "UPDATE effect_ledger SET status = 'compensated', compensated_by = ? WHERE effect_id = ? AND status = 'applied'",
+            (compensated_by, effect_id))
+        return cursor.rowcount == 1
+
+    # --- a fork (spec 0056) ---------------------------------------------------------------------------------------------
+
+    def copy_steps(self, source_run_id: str, target_run_id: str, upto_step: int) -> int:
+        """Copy `source_run_id`'s settled steps with a step index up to `upto_step` into `target_run_id`, each row as
+        it was (its receipt, tokens, cost and route); the number copied. The steps must be an unbroken prefix."""
+        frontier = self.load_frontier(source_run_id)
+        if type(upto_step) is not int or not 0 <= upto_step < frontier.next_step_index:
+            raise CheckpointError("the step is not one of the run's settled steps")
+        copied = 0
+        for step in frontier.completed:
+            if step.step_index > upto_step:
+                break
+            self.record_step(target_run_id, step.step_index, step.node_id, step.round_num, step.status, step.verdict,
+                             step.output, step.receipt_sha256, step.tokens_in, step.tokens_out,
+                             reviewed_diff_sha256=step.reviewed_diff_sha256, next_node=step.next_node,
+                             cost_usd=step.cost_usd, by_model=step.by_model)
+            copied += 1
+        return copied
 
     def open_runs(self) -> list[dict]:
         """Every run that is still open (OPEN_STATUSES), as {run_id, status, changed_files}: what the dispatcher's
@@ -698,6 +805,58 @@ class CheckpointStore:
 
     def _tx(self) -> _Transaction:
         return _Transaction(self._db)
+
+
+def _check_parent(run_id: str, parent_run_id: Any) -> None:
+    if parent_run_id is not None and (not isinstance(parent_run_id, str) or not RUN_ID.match(parent_run_id)
+                                      or parent_run_id == run_id):
+        raise CheckpointError("parent_run_id is another run's id")
+
+
+def _effect_row(run_id: str, effect_kind: Any, target_ref: Any, payload: Any, step_id: Any, status: Any,
+                key: Any) -> tuple[str, tuple]:
+    """(effect id, the row's values but its time), every field checked."""
+    import hashlib
+
+    if not isinstance(run_id, str) or not RUN_ID.match(run_id):
+        raise CheckpointError("an effect names its run")
+    if effect_kind not in EFFECT_KINDS:
+        raise CheckpointError(f"effect_kind is one of {', '.join(EFFECT_KINDS)}")
+    if status not in EFFECT_STATUSES or status == "compensated":
+        raise CheckpointError("an effect is recorded applied, irreversible or recorded")
+    if not isinstance(target_ref, str) or not 1 <= len(target_ref) <= EFFECT_TARGET_MAX or "\x00" in target_ref:
+        raise CheckpointError(f"target_ref is 1 to {EFFECT_TARGET_MAX} characters")
+    if step_id is not None and (not isinstance(step_id, str) or not 1 <= len(step_id) <= 200):
+        raise CheckpointError("step_id is 1 to 200 characters")
+    payload = {} if payload is None else payload
+    if not isinstance(payload, dict):
+        raise CheckpointError("an effect's payload is a JSON object")
+    body = canonical_json(payload)
+    if len(body) > 20_000:
+        raise CheckpointError("an effect's payload is at most 20,000 characters of JSON")
+    digest = hashlib.sha256(canonical_json([run_id, effect_kind, target_ref, key]).encode("utf-8")).hexdigest()
+    effect_id = "fx-" + digest[:24]
+    return effect_id, (effect_id, run_id, step_id, effect_kind, target_ref, body, status)
+
+
+def _effect(row: Any) -> dict:
+    out = {k: row[k] for k in ("effect_id", "run_id", "step_id", "effect_kind", "target_ref", "status",
+                               "compensated_by")}
+    payload = row["payload_json"]
+    out["payload"] = json.loads(payload) if isinstance(payload, str) else payload
+    out["created_at"] = iso_utc(row["created_at"])
+    return out
+
+
+def _effect_limit(limit: Any) -> int:
+    if type(limit) is not int or not 1 <= limit <= EFFECT_LIST_MAX:
+        raise CheckpointError(f"limit is a whole number from 1 to {EFFECT_LIST_MAX}")
+    return limit
+
+
+def _check_compensator(value: Any) -> None:
+    if not isinstance(value, str) or not (EFFECT_ID.match(value) or RUN_ID.match(value)):
+        raise CheckpointError("compensated_by is an effect id or a run id")
 
 
 def _check_new_run(run_id: Any, graph_sha256: Any, inputs: Any, changed_files: Any, dry_run: Any = True) -> None:

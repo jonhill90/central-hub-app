@@ -8,7 +8,8 @@ import { LIST_DEFAULT, TASK_STATUSES, taskListOut, type WorkTaskList } from './w
 import { LEASE_STATES, type RunLease } from './acpx'
 export type { RunLease }
 
-export const RUN_STATUSES = ['RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN'] as const
+// Spec 0056: WAITING_CHILDREN is a run parked while the child runs it started go on; it holds no slot.
+export const RUN_STATUSES = ['RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN', 'WAITING_CHILDREN'] as const
 export type RunStatus = (typeof RUN_STATUSES)[number]
 /** loop.runs' own CHECK on run_id. */
 export const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/

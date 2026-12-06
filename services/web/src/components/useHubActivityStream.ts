@@ -26,7 +26,7 @@ export interface StreamOptions {
 }
 
 export const STREAM_INTERVAL_MS = 20_000
-const ACTIVE = new Set(['RUNNING', 'PAUSED_ASK'])
+const ACTIVE = new Set(['RUNNING', 'PAUSED_ASK', 'WAITING_CHILDREN'])
 
 /** One read of the runs routes as events; null when the routes do not answer a readable list. */
 export interface RunRead { events: HubActivityEvent[]; listed: Set<string>; detailed: Set<string> }

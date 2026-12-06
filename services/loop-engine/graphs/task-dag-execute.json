@@ -13,13 +13,13 @@
     {
       "id": "dispatch_wave",
       "kind": "script",
-      "description": "Deterministic: move the ready sub-tasks (every dependency done) to in_progress in wave order, never more than inputs.max_parallel (default 3) open at once, each linked to this run; with inputs.dispatch_child_runs, start a child run for each through the dispatcher and link it instead. FAIL when none is ready now.",
+      "description": "Deterministic: move the ready sub-tasks (every dependency done) to in_progress in wave order, never more than inputs.max_parallel (default 3) open at once, each linked to this run; with inputs.dispatch_child_runs, start a child run for each through the dispatcher (its parent recorded, its assignee or the agent whose capabilities cover its cap: labels named) and link it instead. FAIL when none is ready now.",
       "check": "task_dag_dispatch"
     },
     {
       "id": "verify_wave",
       "kind": "script",
-      "description": "Deterministic wave check: with child runs, a delivered child closes its sub-task and a failed one blocks it; PASS when every sub-task is done or cancelled, FAIL when another sub-task is ready, BLOCKED while a dispatched one is still open or the DAG is stuck on a blocked one.",
+      "description": "Deterministic wave check: with child runs, a delivered child closes its sub-task, a failed one blocks it and one paused on a question blocks it naming the question; while a child is still running the run parks (WAITING_CHILDREN, no slot held) and is woken when its children stop (spec 0056). PASS when every sub-task is done or cancelled, FAIL when another sub-task is ready, BLOCKED while a dispatched one is still open or the DAG is stuck on a blocked one.",
       "check": "task_dag_verify"
     },
     {

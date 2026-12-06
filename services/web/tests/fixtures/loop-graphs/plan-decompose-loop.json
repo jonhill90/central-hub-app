@@ -54,7 +54,7 @@
   {
    "id": "deliver_plan",
    "kind": "deliver",
-   "description": "Put the plan on the shared task board: an epic, its sub-tasks and their depends_on edges, once per run (a dry run creates nothing and lists what it would).",
+   "description": "Put the plan on the shared task board: an epic, its sub-tasks and their depends_on edges, once per run, each task an effect in the run's ledger; with inputs.start_dag, task-dag-execute is started on the epic with child runs (spec 0056) (a dry run creates nothing and lists what it would).",
    "action": "publish_task_graph"
   },
   {

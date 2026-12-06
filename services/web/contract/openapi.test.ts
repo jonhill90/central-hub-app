@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { spec } from './schema'
 
-const CONTROL = ['/api/v1/runs/{runId}/approve', '/api/v1/runs/{runId}/resume', '/api/v1/runs/{runId}/steer']
+const CONTROL = ['/api/v1/runs/{runId}/approve', '/api/v1/runs/{runId}/fork', '/api/v1/runs/{runId}/resume', '/api/v1/runs/{runId}/steer']
 // Spec 0035: the workbench's paths and the methods of each.
 const WORKBENCH: Record<string, string[]> = {
   '/api/v1/workbench/agents': ['get', 'post'],

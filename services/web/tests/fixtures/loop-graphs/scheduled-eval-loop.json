@@ -11,7 +11,7 @@
   {
    "id": "run_suite",
    "kind": "script",
-   "description": "Deterministic: over the ended live runs of the last window_days, per graph, pass@1, pass@k and pass^k (unbiased estimators); FAIL when one fell more than tolerance below the kept baseline; the judge still compares.",
+   "description": "Deterministic: with inputs.suite, n real trials of each fixed task as child runs (the run parks while they go), grouped by the task's inputs sha256, a trial a person answered counted assisted; else over the ended live runs of the last window_days, per graph. pass@1, pass@k and pass^k (unbiased estimators); FAIL when one fell more than tolerance below the kept baseline; the judge still compares.",
    "check": "eval_passk"
   },
   {
@@ -32,7 +32,7 @@
   {
    "id": "ingest",
    "kind": "deliver",
-   "description": "Write the pass^k result as facts, each with its sha256-backed evidence.",
+   "description": "Write the pass^k result as runtime facts, each with its sha256-backed evidence, all or none, a fact already kept skipped (spec 0056).",
    "action": "ingest_facts"
   },
   {

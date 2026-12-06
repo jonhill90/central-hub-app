@@ -12,7 +12,7 @@
     python -m loop_engine emit-facts RUN_ID (--db FILE | --pg-dsn-env [VAR])
     python -m loop_engine serve (--db FILE | --pg-dsn-env [VAR]) [--host HOST] [--port PORT] [--bearer-token-env VAR]
                                 [--worker-token-env VAR] [--chat-harness-wait SECONDS]
-                                [--vault-backend disabled|file|k8s-secret|openbao]
+                                [--vault-backend disabled|file|k8s-secret|openbao] [--allow-live-boxes]
                                 [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate] [--allow-live-workbench]]
     python -m loop_engine ontology-sync (--db FILE | --pg-dsn-env [VAR]) [--json]
     python -m loop_engine worker --hub-url URL --token-file FILE --worker-id ID --harnesses H[,H...]
@@ -75,6 +75,13 @@ DELETE /workbench/secrets/<namespace>/<slug>; serve refuses to start with a back
 also writes ontology.json's projection into the workbench store's loop.ontology_* tables (or the --db file's
 ontology_* tables), a no-op when they already hold this sha256; a store not yet migrated is reported on stderr and
 the start goes on. `ontology-sync` does the same once and exits 0 (1 when the database refuses, 2 for a usage error).
+
+Spec 0046: `serve --allow-live-boxes` (or LOOP_ENGINE_ALLOW_LIVE_BOXES=1) lets POST /workbench/boxes apply an agent's
+Job and NetworkPolicy to the Kubernetes API (box_live.py: LOOP_ENGINE_BOX_K8S_API, the ServiceAccount token and CA under
+LOOP_ENGINE_BOX_SA_DIR, LOOP_ENGINE_BOX_NAMESPACE, LOOP_ENGINE_BOX_TARGET, LOOP_ENGINE_BOX_MAX_ACTIVE); off by default, a
+launch is then a dry run or 503. serve refuses to start (exit 2) with live boxes on and a setting it cannot use. A
+connector's actions (POST /workbench/connectors/<id>/execute, connector_exec.py) trust LOOP_ENGINE_CONNECTOR_CA_FILE's CA
+besides the system's.
 """
 
 from __future__ import annotations
@@ -465,6 +472,13 @@ def _serve(args: argparse.Namespace) -> int:
         except secret_vault.VaultError as exc:
             raise _Usage(f"the secret vault: {exc.detail}") from None
         secret_vault.configure(vault)
+        from .box_live import BoxController, BoxError
+
+        try:  # spec 0046: live boxes only when asked, and never with a cluster setting that cannot be used
+            boxes = BoxController.from_env(live=True if args.allow_live_boxes else None,
+                                           secrets=tuple(t for t in (token, worker_token) if t))
+        except BoxError as exc:
+            raise _Usage(f"the agent boxes: {exc.detail}") from None
         factory = _existing_store(args, "serve")
         factory().close()  # reach the store once now, so a bad setting stops the start, not the first request
         workbench = _workbench_factory(args)
@@ -489,7 +503,7 @@ def _serve(args: argparse.Namespace) -> int:
         server = make_server(
             factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=workbench,
             chat=chat, work_factory=_work_factory(args), facts_factory=facts, rag_factory=_rag_factory(args),
-            worker_token=worker_token, vault=vault,
+            worker_token=worker_token, vault=vault, box_controller=boxes,
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)
@@ -505,7 +519,10 @@ def _serve(args: argparse.Namespace) -> int:
         if dispatcher.pressure is not None:
             auth += ", pressure gate on"
     print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
-    print(f"{synced}\nloop-engine serve: secret vault {vault.name}", file=sys.stderr, flush=True)
+    box_mode = (f"live on {boxes.target}, namespace {boxes.namespace}, at most {boxes.max_active} at once" if boxes.live
+                else "dry runs only (live boxes off)")
+    print(f"{synced}\nloop-engine serve: secret vault {vault.name}\nloop-engine serve: agent boxes {box_mode}",
+          file=sys.stderr, flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -770,6 +787,11 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument(
         "--vault-backend", choices=("disabled", "file", "k8s-secret", "openbao"), default=None,
         help="the workbench's write-only secret vault (spec 0045); default LOOP_ENGINE_VAULT_BACKEND, else disabled",
+    )
+    serve.add_argument(
+        "--allow-live-boxes", action="store_true",
+        help="let POST /workbench/boxes apply an agent's Job and NetworkPolicy to the Kubernetes API (spec 0046); off "
+        "by default; also LOOP_ENGINE_ALLOW_LIVE_BOXES=1",
     )
     sync = commands.add_parser("ontology-sync", help="write ontology.json's projection into loop.ontology_* (spec 0045)")
     sync.add_argument("--db", help="the SQLite workbench file")

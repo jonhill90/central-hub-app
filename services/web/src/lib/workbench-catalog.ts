@@ -37,6 +37,8 @@ export interface WbAgent {
   rpm_limit: number; daily_tokens_limit: number; daily_cost_usd_limit: string | null; max_delegation_depth: number
   box_runtime: BoxRuntime; box_target: BoxTarget; box_gui_vnc: boolean
   version: number; created_at: string; updated_at: string
+  /** Spec 0046: the saved connectors bound to the agent; absent from a loop-engine before it. */
+  connector_ids?: string[]
 }
 export interface WbProvider {
   provider_id: string; display_name: string; kind: ProviderKind; base_url: string
@@ -173,6 +175,8 @@ export interface AgentDraft {
   rules: string[]; skills: string[]; tools: string[]; primary_model: string; fallback_model: string
   rpm_limit: string; daily_tokens_limit: string; daily_cost_usd_limit: string; max_delegation_depth: string
   box_runtime: BoxRuntime; box_target: BoxTarget; box_gui_vnc: boolean
+  /** Spec 0046. */
+  connector_ids: string[]
 }
 
 /** A stored cost limit as the form shows it: trailing zeros dropped, '' when unset (never "0"). */
@@ -188,6 +192,7 @@ export function toDraft(a: WbAgent): AgentDraft {
     primary_model: a.primary_model ?? '', fallback_model: a.fallback_model ?? '',
     rpm_limit: String(a.rpm_limit), daily_tokens_limit: String(a.daily_tokens_limit), daily_cost_usd_limit: costText(a.daily_cost_usd_limit),
     max_delegation_depth: String(a.max_delegation_depth), box_runtime: a.box_runtime, box_target: a.box_target, box_gui_vnc: a.box_gui_vnc,
+    connector_ids: [...(a.connector_ids ?? [])],
   }
 }
 
@@ -215,7 +220,7 @@ export function draftBody(d: AgentDraft, version: number): { body: Record<string
       rules: d.rules, skills: d.skills, tools: d.tools,
       primary_model: d.primary_model.trim() || null, fallback_model: d.fallback_model.trim() || null,
       rpm_limit: n.rpm_limit, daily_tokens_limit: n.daily_tokens_limit, daily_cost_usd_limit: cost || null, max_delegation_depth: n.max_delegation_depth,
-      box_runtime: d.box_runtime, box_target: d.box_target, box_gui_vnc: d.box_gui_vnc, version,
+      box_runtime: d.box_runtime, box_target: d.box_target, box_gui_vnc: d.box_gui_vnc, connector_ids: d.connector_ids, version,
     },
   }
 }

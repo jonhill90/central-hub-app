@@ -7,6 +7,8 @@
 // the connectors saved in the workbench), then Runtime (the models each names and the boxes it runs in, then the models'
 // providers). An edge between two agents is drawn on the Agents lane's left as an arc; every other edge runs left to
 // right as a cubic curve. Only workbench agents are drawn: a task naming anyone else is counted, never drawn.
+// Spec 0046: an agent's bound connectors (its connector_ids) are real edges, Agent -> Connector `bound`; a connector no
+// agent is bound to is drawn unlinked, and an id no longer saved is a warning node.
 import type { WbAgent, WbConnector, WbModel, WbProvider, WorkbenchView } from './workbench-catalog'
 import type { WorkEvent, WorkTask } from './work-board-catalog'
 
@@ -14,7 +16,7 @@ export type CgLane = 'agents' | 'capabilities' | 'runtime'
 export type CgKind = 'agent' | 'skill' | 'tool' | 'connector' | 'model' | 'box' | 'provider'
 /** Between agents: a handoff event, a dependency between their tasks, a task one is assigned and another claimed, a
  *  task one created for another. From an agent: a capability it uses, a model it names, the box it runs in. */
-export type CgEdgeKind = 'handoff' | 'depends' | 'claim' | 'delegates' | 'uses' | 'primary' | 'fallback' | 'box' | 'served_by'
+export type CgEdgeKind = 'handoff' | 'depends' | 'claim' | 'delegates' | 'uses' | 'bound' | 'primary' | 'fallback' | 'box' | 'served_by'
 export const AGENT_EDGE_KINDS: readonly CgEdgeKind[] = ['handoff', 'depends', 'claim', 'delegates']
 
 export interface CgNode {
@@ -29,6 +31,8 @@ export interface CgNode {
 export interface CgEdge { id: string; from: string; to: string; kinds: CgEdgeKind[]; tasks: string[]; label: string }
 export interface CgCounts {
   agents: number; skills: number; tools: number; connectors: number; models: number; providers: number; boxes: number
+  /** Spec 0046: the Agent -> Connector bindings drawn. */
+  bindings: number
   capabilities: number; runtime: number; agentEdges: number; handoffs: number
   tasksRead: number; openTasks: number
   /** Actors on a task or handoff that are not workbench agents (people, 'owner'): counted, never drawn. */
@@ -58,7 +62,7 @@ const LANE_LABELS: Record<CgLane, string> = { agents: 'Agents', capabilities: 'C
 const KIND_LANE: Record<CgKind, CgLane> = { agent: 'agents', skill: 'capabilities', tool: 'capabilities', connector: 'capabilities', model: 'runtime', box: 'runtime', provider: 'runtime' }
 const KIND_ORDER: CgKind[] = ['agent', 'skill', 'tool', 'connector', 'model', 'box', 'provider']
 const EDGE_LABELS: Record<CgEdgeKind, string> = {
-  handoff: 'handed off', depends: 'unblocks', claim: 'claimed for', delegates: 'created for', uses: 'uses', primary: 'primary model',
+  handoff: 'handed off', depends: 'unblocks', claim: 'claimed for', delegates: 'created for', uses: 'uses', bound: 'bound connector', primary: 'primary model',
   fallback: 'fallback model', box: 'runs in', served_by: 'served by',
 }
 export const CLOSED = new Set(['done', 'cancelled'])
@@ -128,8 +132,18 @@ export function buildCoordinationGraph(input: CoordinationInput): CoordinationGr
       use(n, a.agent_id); edge(me.id, n.id, 'box')
     }
   }
+  const connectorOf = new Map((input.connectors ?? []).map((c) => [c.id, c]))
   for (const c of [...(input.connectors ?? [])].sort((x, y) => cmp(x.id, y.id))) {
     node('connector', c.id, c.name || c.id, `connector · ${c.enabled ? c.status.replace('_', ' ') : 'switched off'}`, !c.enabled, `Connector ${c.name} (${c.id}, ${c.kind})`)
+  }
+  // Spec 0046: the bindings, after every saved connector has its node, so an agent's edge lands on the saved one.
+  for (const a of agents) {
+    for (const id of a.connector_ids ?? []) {
+      const c = connectorOf.get(id)
+      const n = c ? node('connector', id, c.name || id, '', !c.enabled)
+        : node('connector', id, id, input.connectors ? 'connector · not saved' : 'connector', Boolean(input.connectors), `Connector ${id}: bound, but not saved on /connect`)
+      use(n, a.agent_id); edge(nodeId('agent', a.agent_id), n.id, 'bound')
+    }
   }
 
   // Between agents, from the board: only workbench agents are drawn; anyone else is counted.
@@ -168,6 +182,7 @@ export function buildCoordinationGraph(input: CoordinationInput): CoordinationGr
   const agentEdges = sortedEdges.filter((e) => e.kinds.some((k) => AGENT_EDGE_KINDS.includes(k)))
   const counts: CgCounts = {
     agents: count('agent'), skills: count('skill'), tools: count('tool'), connectors: count('connector'), models: count('model'), providers: count('provider'), boxes: count('box'),
+    bindings: sortedEdges.filter((e) => e.kinds.includes('bound')).length,
     capabilities: count('skill') + count('tool') + count('connector'), runtime: count('model') + count('provider') + count('box'),
     agentEdges: agentEdges.length, handoffs: agentEdges.filter((e) => e.kinds.includes('handoff')).length,
     tasksRead: tasks.length, openTasks: tasks.filter((t) => !CLOSED.has(t.status)).length, outsideActors: [...outside].sort(cmp),

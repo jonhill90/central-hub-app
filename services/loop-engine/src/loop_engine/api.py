@@ -113,6 +113,25 @@ Spec 0045, the workbench's write-only secret vault (secret_vault.py) and the ont
     GET    /workbench/ontology               also carries `projection` (and db_projected, db_sha256, synced_at): whether
                                              the store's loop.ontology_* tables hold this ontology.json, by its sha256
 
+Spec 0046, an agent's live box (box_live.py) and a connector's actions (connector_exec.py), on the same store:
+
+    GET    /workbench/boxes/status           {"live_enabled", "target", "target_namespace", "active_count", "max_active"}
+    GET    /workbench/boxes?agent_id&status&limit   {"boxes", "count", "limit", "live_enabled", "active_count",
+                                             "filters"}, the newest first (the active live ones read from the cluster)
+    POST   /workbench/boxes                  {"agent_id", "run_id"?, "dry_run"?}: a box launched (201 with the detail
+                                             below), 503 boxes_disabled while live boxes are off and dry_run is not true,
+                                             409 no_box_configured, target_not_attached or too_many_boxes
+    GET    /workbench/boxes/<id>?after_seq&limit   {"box", "events", "last_seq", "more", "live_enabled",
+                                             "refresh_error"}: the events after after_seq, in order, to follow it
+    POST   /workbench/boxes/<id>/exec        {"command": "..."} (an allowlisted program, no shell) or {"note": "..."}:
+                                             {"box", "events", "exit_code", "duration_ms"}; 409 box_not_running
+    POST   /workbench/boxes/<id>/stop        {}: the Job and NetworkPolicy deleted, the box stopped; 409 box_ended
+    POST   /workbench/connectors/<id>/execute   {"action", "params"?}: one GitHub or Obsidian action with the
+                                             connector's key: {"connector_id", "kind", "action", "status",
+                                             "http_status", "latency_ms", "reason", "data", "truncated"}, its run on
+                                             the change trail; 400, 403 read_only_connector or ssrf_blocked, 409
+                                             connector_disabled, approval_required or a secret_* code
+
 A vault write or removal appends a `secret` row to the change trail ("secret saved" or "secret removed", never the
 value or its hint) in the same transaction; a write the vault refuses leaves no row. No answer, error or log line holds
 a value: the log shows the route only, never a body.
@@ -197,6 +216,9 @@ from .workbench import (
     probe_provider,
 )
 from .box_runner import box_spec
+from .box_live import EVENTS_DEFAULT, EVENTS_MAX, LIST_DEFAULT as BOXES_DEFAULT, LIST_MAX as BOXES_MAX
+from .box_live import BoxController, BoxRefused, check_box_id
+from .connector_exec import ConnectorExecutor, ConnectorRefused
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import marketplace
 from .harness_dispatch import (
@@ -273,12 +295,13 @@ WORKBENCH_ROUTES = {
     ("connectors", False, None): ("GET", "POST"),
     ("connectors", True, None): ("PATCH", "DELETE"),
     ("connectors", True, "test"): ("POST",),
+    ("connectors", True, "execute"): ("POST",),
     ("plugins", False, None): ("GET", "POST"),
     ("plugins", True, None): ("PATCH", "DELETE"),
     ("marketplace", False, None): ("GET",),
 }
 # The actions under an id, which the log names (every other segment there is '*').
-_WORKBENCH_ACTIONS = frozenset(a for _, _, a in WORKBENCH_ROUTES if a)
+_WORKBENCH_ACTIONS = frozenset(a for _, _, a in WORKBENCH_ROUTES if a) | {"exec", "stop"}  # spec 0046: a box's
 ACTOR_HEADER = "X-Central-Hub-Actor"
 CHANGE_FILTERS = ("kind", "id", "limit")
 CHAT_OFF = "chat is off: serve was started without a usage ledger"
@@ -389,7 +412,11 @@ def make_handler(
     connector_probe: Probe = default_probe,
     worker_token: str | None = None,
     vault: Vault | None = None,
+    box_controller: BoxController | None = None,
+    connector_executor: ConnectorExecutor | None = None,
 ) -> type:
+    boxes = box_controller if box_controller is not None else BoxController()
+    executor = connector_executor if connector_executor is not None else ConnectorExecutor(vault=vault)
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
     worker_expected = None if worker_token is None else f"Bearer {worker_token}".encode("utf-8")
     live_enabled = dispatcher is not None and dispatcher.live_enabled
@@ -509,6 +536,8 @@ def make_handler(
                 return self._chat_threads(method, parts[3:], url.query)
             if parts[:2] == ["workbench", "secrets"]:
                 return self._secrets(method, parts[2:], url.query)
+            if parts[:2] == ["workbench", "boxes"]:
+                return self._boxes(method, parts[2:], url.query)
             if parts[:2] in (["workbench", "ontology"], ["workbench", "facts"], ["workbench", "rag"]):
                 return self._knowledge(method, parts[1:], url.query)
             if parts[:1] == ["workbench"]:
@@ -549,6 +578,8 @@ def make_handler(
             except ChatRefused as exc:
                 self._send(exc.status, exc.body())
             except HarnessRefused as exc:
+                self._send(exc.status, exc.body())
+            except (BoxRefused, ConnectorRefused) as exc:  # spec 0046: a fixed sentence and code, never a value
                 self._send(exc.status, exc.body())
             except VaultError as exc:
                 # A fixed sentence that names no value (secret_vault.py); never the request's body.
@@ -770,6 +801,45 @@ def make_handler(
             if method == "POST":
                 return self._send(201, answer)
             self._send(200, answer)
+
+        # --- the boxes (spec 0046) -----------------------------------------------------------------------------------
+
+        def _boxes(self, method: str, rest: list[str], query: str) -> None:
+            if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if rest in ([], ["status"]) or (len(rest) == 1 and rest[0]):
+                allowed = ("GET", "POST") if rest == [] else ("GET",)
+            elif len(rest) == 2 and rest[0] and rest[1] in ("exec", "stop"):
+                allowed = ("POST",)
+            else:
+                raise _Refused(404, "not found")
+            if method not in allowed:
+                raise _Refused(405, "method not allowed")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            if query and not (method == "GET" and rest != ["status"]):
+                raise _Refused(400, "only the box list and a box's read take a query")
+            try:
+                actor = check_change_actor(self.headers.get(ACTOR_HEADER))
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+            box_id = check_box_id(urllib.parse.unquote(rest[0])) if rest and rest != ["status"] else None
+            body = self._body() if method == "POST" else None
+            with contextlib.closing(workbench_factory()) as store:
+                if rest == ["status"]:
+                    return self._send(200, boxes.status(store))
+                if box_id is None and method == "GET":
+                    return self._send(200, boxes.list_boxes(store, **_box_filters(query)))
+                if box_id is None:
+                    made = boxes.launch(store, body, actor=actor)
+                    return self._send(201, made, {"Location": f"/workbench/boxes/{made['box']['box_id']}"})
+                if len(rest) == 1:
+                    return self._send(200, boxes.detail(store, box_id, **_box_reads(query)))
+                if rest[1] == "exec":
+                    return self._send(200, boxes.exec(store, box_id, body, actor=actor))
+                if body:
+                    raise _Refused(400, "the body is {} and nothing else")
+                return self._send(200, boxes.stop(store, box_id, actor=actor))
 
         # --- the task board (spec 0039) ------------------------------------------------------------------------------
 
@@ -1040,6 +1110,8 @@ def make_handler(
                 if body:
                     raise _Refused(400, "the body is {} and nothing else")
                 return 200, probe_connector(store, key, connector_probe), None
+            if action == "execute":  # spec 0046
+                return 200, executor.execute(store, key, body, self._actor), None
             if method == "PATCH":
                 return 200, {"connector": shown(store.update_connector(_same_id(body, "id", key), actor=self._actor))}, None
             store.delete_connector(key, actor=self._actor)
@@ -1087,11 +1159,11 @@ def make_handler(
 
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
 _LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness",
-                              "secrets"})
+                              "secrets", "boxes"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
                           "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"}),
-                          "secrets": frozenset({"status"})}
+                          "secrets": frozenset({"status"}), "boxes": frozenset({"status"})}
 _LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
@@ -1135,6 +1207,26 @@ def _task_filters(query: str) -> dict:
     out: dict[str, Any] = {k: v[0] for k, v in parsed.items() if k != "limit"}
     out["limit"] = _int(parsed["limit"][0], "limit", 1, TASKS_MAX) if "limit" in parsed else TASKS_DEFAULT
     return out
+
+
+def _box_filters(query: str) -> dict:
+    """GET /workbench/boxes's query (spec 0046): agent_id, status and limit, each at most once."""
+    parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(parsed) - {"agent_id", "status", "limit"} or any(len(v) != 1 for v in parsed.values()):
+        raise _Refused(400, "the query takes agent_id, status and limit, once each")
+    out: dict[str, Any] = {k: parsed[k][0] for k in ("agent_id", "status") if k in parsed}
+    out["limit"] = _int(parsed["limit"][0], "limit", 1, BOXES_MAX) if "limit" in parsed else BOXES_DEFAULT
+    return out
+
+
+def _box_reads(query: str) -> dict:
+    """GET /workbench/boxes/<id>'s query: after_seq (the last event seen, default 0) and limit."""
+    parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(parsed) - {"after_seq", "limit"} or any(len(v) != 1 for v in parsed.values()):
+        raise _Refused(400, "the query takes after_seq and limit, once each")
+    after = _int(parsed["after_seq"][0], "after_seq", 0, 2**62) if "after_seq" in parsed else 0
+    limit = _int(parsed["limit"][0], "limit", 1, EVENTS_MAX) if "limit" in parsed else EVENTS_DEFAULT
+    return {"after_seq": after, "limit": limit}
 
 
 def _fact_filters(query: str) -> dict:
@@ -1245,6 +1337,8 @@ def make_server(
     connector_probe: Probe = default_probe,
     worker_token: str | None = None,
     vault: Vault | None = None,
+    box_controller: BoxController | None = None,
+    connector_executor: ConnectorExecutor | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -1265,7 +1359,8 @@ def make_server(
     server = server_class(
         (host, port),
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
-                     facts_factory, rag_factory, connector_probe, worker_token, vault),
+                     facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
+                     connector_executor),
     )
     server.daemon_threads = True
     return server

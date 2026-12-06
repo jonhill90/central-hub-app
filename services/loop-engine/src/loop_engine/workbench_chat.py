@@ -78,7 +78,7 @@ from .policy_gate import (
     utc_now,
 )
 from .chat_threads import ChatThreadRefused, append_prompt, append_turn, check_thread_id, resolve_thread
-from .context_builder import build_context, context_summary
+from .context_builder import bound_connectors, build_context, context_summary
 from .harness_dispatch import enqueue_job, job_finalized, online_workers, wait_for_job
 from .providers import redact
 from .safe_fetch import USER_AGENT, FetchError, RedirectRefusedError, safe_request
@@ -496,7 +496,8 @@ def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messag
     priced = subscription or model is None or (model.get("input_cost_per_mtok") is not None
                                                and model.get("output_cost_per_mtok") is not None)
     system, truncated = system_prompt(agent)
-    bundle = build_context(agent, messages[-1]["content"], facts_factory)  # spec 0044
+    # Spec 0044; spec 0046: and the connectors bound to the agent.
+    bundle = build_context(agent, messages[-1]["content"], facts_factory, connectors=bound_connectors(store, agent))
     system = f"{system}\n\n{bundle.text}"
     prompt_tokens = estimate_tokens(system, *(m["content"] for m in messages))
     estimated = Decimal(0) if subscription else None if model is None else price(model, prompt_tokens,

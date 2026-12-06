@@ -9,7 +9,10 @@
  2. the most relevant **runtime facts** (runtime_facts.py, the same rows graph_analyze reads): only active facts, each
     scored by the topic's words it shares (subject, predicate and object) and by its trust grade, the agent's own facts
     (`agent:<id>`) always in; the highest first, ties by fact id, each with its grade and evidence (redacted);
- 3. a compact summary of the **ontology** (ontology.py, version 2.0): its entity kinds and predicates.
+ 3. a compact summary of the **ontology** (ontology.py, version 2.0): its entity kinds and predicates;
+ 4. (spec 0046) the **connectors bound to the agent** (its `connector_ids`, saved on /connect): each one's name, kind,
+    access mode, last probe status and the actions loop-engine can run on it (connector_exec.py), read-only ones
+    only; a write is said to wait for a person. Never its endpoint, its key's reference or the key.
 
 Each section has its own cap and the whole bundle CONTEXT_MAX characters; a cut is said in the text and in `truncated`.
 The same agent, topic and facts give the same text. `meta` is what the caller keeps beside the reply (a chat message's
@@ -35,6 +38,8 @@ SKILL_LINE_MAX = 400
 FACTS_MAX = 8
 FACT_LINE_MAX = 300
 ONTOLOGY_MAX = 1400
+CONNECTORS_MAX = 8
+CONNECTOR_LINE_MAX = 300
 TOPIC_WORDS_MAX = 64
 GRADE_WEIGHT = {"measured_live": 4, "sourced": 3, "inferred": 2, "not_tested": 1}
 _WORD = re.compile(r"[a-z0-9][a-z0-9._-]{2,}")
@@ -115,6 +120,28 @@ def ontology_summary() -> str:
                 f"Predicates (* holds one value at a time): {preds}.", ONTOLOGY_MAX)
 
 
+def bound_connectors(store: Any, agent: Mapping[str, Any]) -> list[dict]:
+    """Spec 0046: the saved connectors the agent names, in its order; an id no longer saved is left out (the store
+    refuses to delete a bound one, so only a row changed around it can be missing)."""
+    ids = [i for i in agent.get("connector_ids") or [] if isinstance(i, str)]
+    if not ids:
+        return []
+    saved = {c["id"]: c for c in store.list_connectors()}
+    return [saved[i] for i in ids if i in saved]
+
+
+def _connector_line(c: Mapping[str, Any]) -> str:
+    from .connector_exec import read_actions, write_actions  # the catalog lives with the executor
+
+    reads, writes = read_actions(c.get("kind", "")), write_actions(c.get("kind", ""))
+    state = "switched off: not to be used" if not c.get("enabled", True) else str(c.get("status", "not_tested")).replace("_", " ")
+    can = f"actions {', '.join(reads)}" if reads else "no actions yet (a probe only)"
+    if writes:
+        can += f"; writes ({', '.join(writes)}) wait for a person and are not run"
+    return _cut(redact(f"- {c.get('name', c.get('id'))} ({c.get('id')}): {c.get('kind')}, {c.get('access_mode')},"
+                       f" {state}; {can}"), CONNECTOR_LINE_MAX)
+
+
 def read_facts(facts_factory: Callable[[], Any] | None) -> tuple[list[dict], str | None]:
     """Every runtime fact the store answers (graph_analyze's input), or ([], why not)."""
     if facts_factory is None:
@@ -127,8 +154,9 @@ def read_facts(facts_factory: Callable[[], Any] | None) -> tuple[list[dict], str
 
 
 def build_context(agent: Mapping[str, Any], topic: str, facts_factory: Callable[[], Any] | None = None,
-                  *, facts: list[dict] | None = None) -> ContextBundle:
-    """The bundle for `agent` and `topic` (the prompt, or a step's brief); `facts` instead of a store in tests."""
+                  *, facts: list[dict] | None = None, connectors: list[dict] | None = None) -> ContextBundle:
+    """The bundle for `agent` and `topic` (the prompt, or a step's brief); `facts` instead of a store in tests.
+    `connectors` is `bound_connectors(store, agent)` (spec 0046), None when the caller read none."""
     skill_lines, verified, unverified = _skills(agent)
     why_no_facts = None
     if facts is None:
@@ -144,6 +172,9 @@ def build_context(agent: Mapping[str, Any], topic: str, facts_factory: Callable[
         parts += [_fact_line(f) for f in picked]
     else:
         parts.append(f"- none relevant{'' if why_no_facts is None else f' ({why_no_facts})'}")
+    parts.append("### Connectors bound to this agent (spec 0046; run through loop-engine, never called directly)")
+    shown = (connectors or [])[:CONNECTORS_MAX]
+    parts += [_connector_line(c) for c in shown] or ["- none bound"]
     parts.append("### Ontology")
     parts.append(ontology_summary())
     text = "\n".join(parts)
@@ -154,6 +185,7 @@ def build_context(agent: Mapping[str, Any], topic: str, facts_factory: Callable[
         "skills": verified, "skills_injected": len(verified), "skills_unverified": len(unverified),
         "facts_injected": len(picked), "fact_ids": [f["fact_id"] for f in picked],
         "ontology_version": ONTOLOGY_VERSION, "chars": len(text), "truncated": truncated,
+        "connectors": [c.get("id") for c in shown], "connectors_injected": len(shown),
     }
     return ContextBundle(text, meta)
 

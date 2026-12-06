@@ -173,6 +173,8 @@ Spec 0031 adds two routes, with `--graphs-dir`:
 
 Costs are `NULL` when not reported, never 0: `record_step(..., cost_usd=None, by_model=None)`, and `GET /runs/<id>` shows each step's `cost_usd`. `src/loop_engine/stall.py`'s `assess_stall(events, threshold=3)` tells a moving loop from a stall that is new (escalate once) or already escalated (do not repeat).
 
+Spec 0046 adds `--allow-live-boxes` and the box and connector-action routes: see [Live boxes and connector actions](#live-boxes-and-connector-actions).
+
 Spec 0035 adds the workbench's routes, on the same database as the checkpoints (the `--db` file, or the `loop.workbench_*` tables that `migrate` adds): see [The workbench](#the-workbench). Spec 0038 adds `POST /workbench/chat`, a live chat turn behind the policy gate, its usage in the same database's ledger: see [The chat](#the-chat). Spec 0039 adds `/workbench/tasks/*`, the shared task board: see [The task board](#the-task-board). Spec 0040 adds gated live runs ([Live runs](#live-runs)), each run's `diagnostics` on `GET /runs/<id>` ([Diagnosis](#diagnosis-and-the-recovery-frontier)), the workbench's change trail (`GET /workbench/changes`) and task dependencies.
 
 ### Live runs
@@ -408,6 +410,39 @@ Spec 0042, on the workbench's store (`loop.workbench_connectors` and `loop.workb
 | `GET /workbench/agents/<id>/box-spec` | | `target_status`, `readiness`, `manifests` (`job`, `network_policy`), `manifest_yaml`, `checklist`, `vnc` |
 
 **Grants:** where facts-db's roles exist, `facts_reader` gets `SELECT` and `facts_loader` `SELECT, INSERT, UPDATE, DELETE` on both tables. Every create, change and delete appends a `connector` or `plugin` row to `loop.workbench_changes`.
+
+## Live boxes and connector actions
+
+Spec 0046, on the workbench's store (`loop.box_executions` and the append-only `loop.box_events`, which `migrate` adds, or the `--db` file's tables of those names).
+
+**An agent's connectors.** An agent names the saved connectors bound to it, `connector_ids` (at most 32, each once, each saved when the list is written: `400` otherwise); a bound connector cannot be deleted (`409`). Every `/chat` turn's and live step's prompt lists them (`context_builder.bound_connectors`): name, id, kind, access mode, probe status and the actions below, never an endpoint or key reference.
+
+**Live boxes** ([`src/loop_engine/box_live.py`](src/loop_engine/box_live.py), standard library only). Off by default: a launch is a dry run (the manifests built and recorded, nothing applied) or `503 boxes_disabled`.
+
+| Setting (`serve`'s environment) | Meaning |
+|---|---|
+| `serve --allow-live-boxes` or `LOOP_ENGINE_ALLOW_LIVE_BOXES=1` | apply boxes to the Kubernetes API; `serve` exits 2 when it cannot read the token, CA or address below |
+| `LOOP_ENGINE_BOX_K8S_API` | the API server, https only (default `https://kubernetes.default.svc`) |
+| `LOOP_ENGINE_BOX_SA_DIR` | the folder with `token` (read again on each call) and `ca.crt` (the only CA trusted); default the pod's ServiceAccount folder |
+| `LOOP_ENGINE_BOX_NAMESPACE` | where boxes run (default `hub-agents`); loop-engine's ServiceAccount needs `create`, `get`, `delete` on `jobs` and `networkpolicies`, `list` on `pods`, `get` on `pods/log` and `create` on `pods/exec` there |
+| `LOOP_ENGINE_BOX_TARGET` | `c1` (default: an agent whose `box_target` is another is `409 target_not_attached`) or `local` (a developer's cluster, which takes every agent's box) |
+| `LOOP_ENGINE_BOX_MAX_ACTIVE` | live boxes queued, creating or running at once (default 3; `409 too_many_boxes`) |
+
+A launch names the Job `hub-box-<agent>-<8 hex>`, labels it `hub-box/box-id`, creates the NetworkPolicy first and then the Job (a refused Job takes its NetworkPolicy back and ends the box `failed`). Each read of a running box asks for its pod by label, maps its phase to the status (`creating`, `running`, `succeeded`, `failed`, with the exit code) and appends the complete log lines not yet kept (the first 256 KiB, 500 a read; `log_lines_read`, changed by compare and set, so a line is never kept twice). A command runs through the exec subresource over a WebSocket (`v4.channel.k8s.io`), never a shell: one of `pwd ls whoami id uname date uptime df du ps cat head tail wc stat echo true git` (git's read subcommands only), no shell character, no `..`, absolute paths under `/workspace` or `/tmp`; its line, output (64 KiB, 200 lines) and exit code are events. Every line is redacted before it is kept: of anything shaped like a key, the ServiceAccount token the client read and serve's own tokens and DSN; a PEM or PGP private key printed across many lines is kept as one `<redacted private key>` line, even when a log read starts inside it. A refusal's detail is redacted the same way. Each launch, command (its program only) and stop is a `box` row of the change trail.
+
+**Connector actions** ([`src/loop_engine/connector_exec.py`](src/loop_engine/connector_exec.py), standard library only): GitHub (`git_forge`: `repo_info`, `list_prs`, `list_issues`, `read_file`) and Obsidian (the Local REST API: `list_folder`, `read_note`, `search_notes`), with the connector's key from `secret_resolver` (its vault reference, `env:` or `openbao:`) as `Authorization: Bearer`, to its own endpoint only. A path is checked segment by segment (no empty, `.` or `..`, no leading `/` or backslash), as written and percent-decoded up to three times, with no encoded `.`, `/`, `\` or NUL at all, and then percent-encoded; a public host goes through `safe_request` (every resolved address public, the first pinned: `403 ssrf_blocked` otherwise), loopback or a cluster Service directly; `LOOP_ENGINE_CONNECTOR_CA_FILE` is trusted besides the system's CAs (a self-signed Local REST API); no redirect is followed. The answer is kept to named fields, a file or note cut at 32 KiB, and redacted of the key and anything shaped like one; an upstream refusal is a status (`auth_required`, `not_found`, `rate_limited`, `upstream_error`, `unreachable`), never its text. Each kind's one write (`comment_issue`, `append_note`) is never run: `403 read_only_connector` or `409 approval_required`. Each run appends `connector` `executed` (`action <a>; status <s>; http <n>; <ms> ms`) to the change trail.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /workbench/boxes/status` | | `{"live_enabled", "target", "target_namespace", "active_count", "max_active"}` |
+| `GET /workbench/boxes?agent_id&status&limit` | | `{"boxes", "count", "limit", "live_enabled", "active_count", "filters"}`, the newest first |
+| `POST /workbench/boxes` | `{"agent_id", "run_id"?, "dry_run"?}` | `201` the detail below; `503 boxes_disabled`, `409 no_box_configured`, `target_not_attached`, `too_many_boxes` |
+| `GET /workbench/boxes/<id>?after_seq&limit` | | `{"box", "events", "last_seq", "more", "live_enabled", "refresh_error"}`: the events after `after_seq`, to follow it |
+| `POST /workbench/boxes/<id>/exec` | `{"command"}` or `{"note"}` | `{"box", "events", "exit_code", "duration_ms"}`; `400 command_refused`, `409 box_not_running` |
+| `POST /workbench/boxes/<id>/stop` | `{}` | the detail, `stopped`; `409 box_ended` |
+| `POST /workbench/connectors/<id>/execute` | `{"action", "params"?}` | `{"connector_id", "kind", "action", "status", "http_status", "latency_ms", "reason", "data", "truncated"}` |
+
+**Grants:** where facts-db's roles exist, `facts_loader` gets `SELECT, INSERT, UPDATE` on `loop.box_executions` and `SELECT, INSERT` on `loop.box_events` (and its sequence); `facts_reader` gets `SELECT` on `loop.box_executions` only, never the events.
 
 ## Change it
 

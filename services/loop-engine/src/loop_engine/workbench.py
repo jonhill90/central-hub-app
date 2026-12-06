@@ -46,6 +46,12 @@ codex-acpx, Gemini through gemini-acpx) run by a pull worker off the cluster (ha
 holds no key and no URL, its base_url is `acpx://<harness>`, and its probe asks the harness queue whether a worker that
 runs the harness has heartbeated lately. The same database keeps the queue's workers and jobs.
 
+Spec 0046: an agent names the saved connectors bound to it (`connector_ids`, each checked against the connectors that
+exist when the list is written, and a bound connector cannot be deleted), and the same database keeps the boxes
+launched for agents (`box_executions`, `box_events`; box_live.py reads and writes them). A connector's executed action
+(connector_exec.py) and a box's launch, command and stop are rows of the change trail: op `executed`, or entity_kind
+`box`.
+
 Spec 0043: the same database keeps /chat's threads (`chat_threads`, changed in place) and their append-only messages
 (`chat_messages`); `chat_threads.py` reads and writes them through this store, and `_append_usage` lets a chat turn write
 its usage ledger row in the same transaction as its messages.
@@ -116,8 +122,8 @@ LOCAL_KINDS = ("ollama", "openai_compatible")
 PINNED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
 ALLOWED_HOSTS_ENV = "LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS"
 HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
-CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret")
-CHANGE_OPS = ("created", "updated", "deleted")
+CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret", "box")
+CHANGE_OPS = ("created", "updated", "deleted", "executed")
 CHANGE_ACTOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 DEFAULT_CHANGE_ACTOR = "api"
 CHANGES_DEFAULT = 100
@@ -502,13 +508,14 @@ def check_change_actor(value: Any) -> str:
 AGENT_FIELDS = (
     "agent_id", "display_name", "handle", "role", "status", "owner", "soul_md", "rules", "skills", "tools",
     "primary_model", "fallback_model", "rpm_limit", "daily_tokens_limit", "daily_cost_usd_limit",
-    "max_delegation_depth", "box_runtime", "box_target", "box_gui_vnc",
+    "max_delegation_depth", "box_runtime", "box_target", "box_gui_vnc", "connector_ids",
 )
+MAX_BOUND_CONNECTORS = 32
 AGENT_DEFAULTS: dict[str, Any] = {
     "role": "", "status": "idle", "owner": "Jon", "soul_md": "", "rules": [], "skills": [], "tools": [],
     "primary_model": None, "fallback_model": None, "rpm_limit": 30, "daily_tokens_limit": 1_000_000,
     "daily_cost_usd_limit": None, "max_delegation_depth": 1, "box_runtime": "k8s-job", "box_target": "c1",
-    "box_gui_vnc": False,
+    "box_gui_vnc": False, "connector_ids": [],
 }
 PROVIDER_FIELDS = ("provider_id", "display_name", "kind", "base_url", "secret_ref", "key_hint", "enabled")
 MODEL_FIELDS = (
@@ -545,7 +552,18 @@ _AGENT_CHECKS: dict[str, Callable[[Any], Any]] = {
     "box_runtime": lambda v: _choice(v, "box_runtime", BOX_RUNTIMES),
     "box_target": lambda v: _choice(v, "box_target", BOX_TARGETS),
     "box_gui_vnc": lambda v: _flag(v, "box_gui_vnc"),
+    "connector_ids": lambda v: check_connector_ids(v),
 }
+
+
+def check_connector_ids(value: Any) -> list[str]:
+    """Spec 0046: the connectors bound to an agent, at most MAX_BOUND_CONNECTORS connector ids, each once."""
+    if not isinstance(value, list) or len(value) > MAX_BOUND_CONNECTORS:
+        raise WorkbenchInvalid(f"connector_ids is a list of at most {MAX_BOUND_CONNECTORS} connector ids")
+    ids = [check_slug(v, "each of connector_ids") for v in value]
+    if len(set(ids)) != len(ids):
+        raise WorkbenchInvalid("connector_ids names each connector once")
+    return ids
 
 
 def _matched(value: Any, what: str, pattern: re.Pattern, rule: str) -> str:
@@ -640,7 +658,7 @@ def check_model(data: Any) -> dict:
 _AGENT_COLUMNS = (
     "agent_id, display_name, handle, role, status, owner, soul_md, rules_json, skills_json, tools_json, primary_model,"
     " fallback_model, rpm_limit, daily_tokens_limit, daily_cost_usd_limit, max_delegation_depth, box_runtime,"
-    " box_target, box_gui_vnc, version, created_at, updated_at"
+    " box_target, box_gui_vnc, version, created_at, updated_at, connector_ids_json"
 )
 _PROVIDER_COLUMNS = (
     "provider_id, display_name, kind, base_url, secret_ref, key_hint, enabled, status, latency_ms, last_checked_at,"
@@ -657,7 +675,7 @@ _CONNECTOR_COLUMNS = (
 _PLUGIN_COLUMNS = (
     "id, kind, name, source_repo, pinned_ref, sha256, category, description, enabled, installed_by, version, updated_at"
 )
-_LISTS = {"rules": "rules_json", "skills": "skills_json", "tools": "tools_json"}
+_LISTS = {"rules": "rules_json", "skills": "skills_json", "tools": "tools_json", "connector_ids": "connector_ids_json"}
 
 
 def _money_text(value: Any) -> str | None:
@@ -709,6 +727,7 @@ class WorkbenchStore:
             if mode == "update":
                 raise WorkbenchNotFound("no such agent")
             row = check_agent(data, partial=False)
+            self._known_connectors(row["connector_ids"])
             now = self._now()
             values = {**row, "version": 1, "created_at": now, "updated_at": now}
             self._insert("workbench_agents", _agent_row(values))
@@ -718,6 +737,8 @@ class WorkbenchStore:
         expected = changes.pop("version", None)
         if expected is not None and expected != current["version"]:
             raise WorkbenchConflict("the agent changed since the version you read")
+        if "connector_ids" in changes:
+            self._known_connectors([c for c in changes["connector_ids"] if c not in current["connector_ids"]])
         merged = {**current, **changes}
         merged["daily_cost_usd_limit"] = _cost_limit(merged["daily_cost_usd_limit"])
         row = _agent_row({**merged, "updated_at": self._now()})
@@ -732,6 +753,17 @@ class WorkbenchStore:
         after = self.get_agent(agent_id)
         self._record_change("agent", agent_id, "updated", actor, _differs(current, after, AGENT_FIELDS))
         return after  # type: ignore[return-value]
+
+    def _known_connectors(self, ids: list[str]) -> None:
+        """Spec 0046: every id names a saved connector; the sentence names none of them."""
+        if ids:
+            saved = {r["id"] for r in self._rows("SELECT id FROM workbench_connectors", ())}
+            if any(i not in saved for i in ids):
+                raise WorkbenchInvalid("connector_ids names a connector that is not saved on /connect")
+
+    def bound_agents(self, connector_id: str) -> list[str]:
+        """Spec 0046: the agents a connector is bound to, by id."""
+        return sorted(a["agent_id"] for a in self.list_agents() if connector_id in a["connector_ids"])
 
     def _delete_agent(self, agent_id: str, *, actor: str | None = None) -> None:
         check_slug(agent_id, "agent_id")
@@ -925,6 +957,8 @@ class WorkbenchStore:
     def _delete_connector(self, connector_id: str, *, actor: str | None = None) -> None:
         check_slug(connector_id, "id")
         actor = check_change_actor(actor)
+        if self.bound_agents(connector_id):  # spec 0046: an agent's prompt would name a connector that is gone
+            raise WorkbenchConflict("the connector is bound to an agent; unbind it on /agents first")
         if self._write("DELETE FROM workbench_connectors WHERE id = ?", (connector_id,)) != 1:
             raise WorkbenchNotFound("no such connector")
         self._record_change("connector", connector_id, "deleted", actor, [])
@@ -1027,6 +1061,18 @@ class WorkbenchStore:
             "entity_kind": kind, "entity_id": entity_id, "op": op, "actor": actor,
             "changed_fields": canonical_json(sorted(set(fields))), "summary": summary, "created_at": self._now(),
         })
+
+    def record_connector_execution(self, connector_id: str, summary: str, *, actor: str | None = None) -> None:
+        """Spec 0046: a connector's action run, on the change trail: `connector` `<id>`, op executed, the summary its
+        action, status, HTTP status and latency only (never a parameter, a key or the answer)."""
+        check_slug(connector_id, "id")
+        with self._tx():
+            self._record_change("connector", connector_id, "executed", check_change_actor(actor), [], summary)
+
+    def record_box_change(self, box_id: str, op: str, summary: str, *, actor: str | None = None) -> None:
+        """Spec 0046: a box launched (created), sent a command (executed) or stopped (updated), on the change trail."""
+        _choice(op, "op", ("created", "executed", "updated"))
+        self._record_change("box", box_id, op, check_change_actor(actor), [], summary)
 
     def record_secret_change(self, namespace: str, slug: str, op: str, *, actor: str | None = None) -> None:
         """Spec 0045: a vault write or removal on the change trail: `secret` `<namespace>/<slug>`, op updated (saved) or
@@ -1314,7 +1360,8 @@ CREATE TABLE IF NOT EXISTS workbench_agents (
   box_gui_vnc          INTEGER NOT NULL DEFAULT 0 CHECK (box_gui_vnc IN (0, 1)),
   version              INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
   created_at           TEXT NOT NULL,
-  updated_at           TEXT NOT NULL
+  updated_at           TEXT NOT NULL,
+  connector_ids_json   TEXT NOT NULL DEFAULT '[]' CHECK (json_type(connector_ids_json) = 'array')
 );
 CREATE TABLE IF NOT EXISTS workbench_providers (
   provider_id     TEXT PRIMARY KEY,
@@ -1345,9 +1392,9 @@ CREATE TABLE IF NOT EXISTS workbench_models (
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON workbench_models (provider_id);
 CREATE TABLE IF NOT EXISTS workbench_changes (
   seq            INTEGER PRIMARY KEY AUTOINCREMENT,
-  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret')),
+  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box')),
   entity_id      TEXT NOT NULL CHECK (length(entity_id) BETWEEN 1 AND 256),
-  op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted')),
+  op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted', 'executed')),
   actor          TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
   changed_fields TEXT NOT NULL DEFAULT '[]' CHECK (json_type(changed_fields) = 'array'),
   summary        TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 1000),
@@ -1483,6 +1530,40 @@ CREATE TABLE IF NOT EXISTS ontology_predicates (
   version            TEXT NOT NULL,
   synced_at          TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS box_executions (
+  box_id          TEXT PRIMARY KEY CHECK (length(box_id) BETWEEN 11 AND 67),
+  agent_id        TEXT NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
+  run_id          TEXT CHECK (run_id IS NULL OR length(run_id) BETWEEN 1 AND 128),
+  target          TEXT NOT NULL CHECK (target IN ('c1', 'talos', 'azure', 'local')),
+  k8s_namespace   TEXT NOT NULL CHECK (length(k8s_namespace) BETWEEN 1 AND 63),
+  k8s_job_name    TEXT NOT NULL CHECK (length(k8s_job_name) BETWEEN 1 AND 63),
+  pod_name        TEXT CHECK (pod_name IS NULL OR length(pod_name) BETWEEN 1 AND 253),
+  status          TEXT NOT NULL DEFAULT 'queued'
+                  CHECK (status IN ('queued', 'creating', 'running', 'succeeded', 'failed', 'stopped')),
+  exit_code       INTEGER CHECK (exit_code IS NULL OR exit_code BETWEEN 0 AND 255),
+  command_summary TEXT NOT NULL DEFAULT '' CHECK (length(command_summary) <= 200),
+  created_by      TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  dry_run         INTEGER NOT NULL DEFAULT 0 CHECK (dry_run IN (0, 1)),
+  log_lines_read  INTEGER NOT NULL DEFAULT 0 CHECK (log_lines_read >= 0),
+  started_at      TEXT,
+  finished_at     TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  CHECK ((status IN ('succeeded', 'failed', 'stopped')) = (finished_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS box_executions_agent ON box_executions (agent_id, created_at);
+CREATE TABLE IF NOT EXISTS box_events (
+  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+  box_id     TEXT NOT NULL REFERENCES box_executions (box_id) ON DELETE RESTRICT,
+  kind       TEXT NOT NULL CHECK (kind IN ('lifecycle', 'stdout', 'stderr', 'terminal')),
+  line       TEXT NOT NULL CHECK (length(line) <= 4000),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS box_events_box ON box_events (box_id, seq);
+CREATE TRIGGER IF NOT EXISTS box_events_no_update BEFORE UPDATE ON box_events
+  BEGIN SELECT RAISE(ABORT, 'box_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS box_events_no_delete BEFORE DELETE ON box_events
+  BEGIN SELECT RAISE(ABORT, 'box_events is append-only'); END;
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
@@ -1492,7 +1573,10 @@ CREATE TRIGGER IF NOT EXISTS workbench_changes_no_delete BEFORE DELETE ON workbe
 # The change trail's index and guards, made again after _allow_new_change_kinds rebuilds the table.
 _SQLITE_CHANGES_GUARDS = SQLITE_WORKBENCH_SCHEMA[SQLITE_WORKBENCH_SCHEMA.index("CREATE INDEX IF NOT EXISTS workbench_changes_entity"):]
 # Spec 0038's price columns, added to a file made before them (SQLite has no ADD COLUMN IF NOT EXISTS).
-_SQLITE_ADDED = (("workbench_models", "input_cost_per_mtok", "TEXT"), ("workbench_models", "output_cost_per_mtok", "TEXT"))
+# Spec 0046's connector_ids_json likewise.
+_SQLITE_ADDED = (("workbench_models", "input_cost_per_mtok", "TEXT"), ("workbench_models", "output_cost_per_mtok", "TEXT"),
+                 ("workbench_agents", "connector_ids_json",
+                  "TEXT NOT NULL DEFAULT '[]' CHECK (json_type(connector_ids_json) = 'array')"))
 
 
 def _allow_auth_required(db: sqlite3.Connection) -> None:
@@ -1527,16 +1611,17 @@ def _allow_new_change_kinds(db: sqlite3.Connection) -> None:
     made again with the new one and every row copied (an INSERT, which the guards allow; DROP TABLE fires no trigger),
     then its index and guards are made again."""
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_changes'").fetchone()
-    # Spec 0045: and a file made before the vault's `secret` rows is made again the same way.
-    if row is None or "'secret'" in row["sql"]:
+    # Spec 0045: and a file made before the vault's `secret` rows is made again the same way; spec 0046: and one made
+    # before the `box` kind and the `executed` op.
+    if row is None or all(word in row["sql"] for word in ("'secret'", "'box'", "'executed'")):
         return
     create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_changes (", 1)[1].split(");", 1)[0]
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute(f"CREATE TABLE workbench_changes_0045 ({create})")
-        db.execute("INSERT INTO workbench_changes_0045 SELECT * FROM workbench_changes")
+        db.execute(f"CREATE TABLE workbench_changes_0046 ({create})")
+        db.execute("INSERT INTO workbench_changes_0046 SELECT * FROM workbench_changes")
         db.execute("DROP TABLE workbench_changes")
-        db.execute("ALTER TABLE workbench_changes_0045 RENAME TO workbench_changes")
+        db.execute("ALTER TABLE workbench_changes_0046 RENAME TO workbench_changes")
         for statement in _SQLITE_CHANGES_GUARDS.split(";\n"):  # a trigger's inner ';' is followed by a space
             if statement.strip():
                 db.execute(statement)
@@ -1695,8 +1780,15 @@ def default_probe(url: str, local: bool, *, timeout: float = PROBE_TIMEOUT, fetc
     if not is_local_host(split.hostname) or split.scheme not in ("http", "https"):
         raise FetchError("the local probe asks only loopback or a cluster Service", "url_refused")
     if split.scheme == "https":
+        context = ssl.create_default_context()
+        extra = os.environ.get("LOOP_ENGINE_CONNECTOR_CA_FILE", "").strip()
+        if extra:  # spec 0046: a self-signed loopback system (Obsidian's Local REST API) probes as its actions reach it
+            try:
+                context.load_verify_locations(cafile=extra)
+            except (OSError, ssl.SSLError):
+                raise FetchError("the connector CA cannot be read", "tls_failed") from None
         conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-            split.hostname, split.port or 443, timeout=timeout, context=ssl.create_default_context()
+            split.hostname, split.port or 443, timeout=timeout, context=context
         )
     else:
         conn = http.client.HTTPConnection(split.hostname, split.port or 80, timeout=timeout)

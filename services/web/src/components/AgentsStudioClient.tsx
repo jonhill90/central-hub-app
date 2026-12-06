@@ -7,16 +7,20 @@
 // unverified; the Box tab shows the agent's Job and NetworkPolicy as loop-engine builds them (GET .../box-spec).
 // Spec 0043: a view switch above it, Roster & Studio | Coordination Graph (?view=graph, kept in the address with
 // history.replaceState), the graph drawn by CoordinationGraphSvg.tsx from the same read and the /work board's tasks.
+// Spec 0046: Tools & MCP binds saved connectors to the agent (connector_ids), and the Box tab adds the Live Box & Watch
+// panel (AgentBoxWatch.tsx): launch, follow the event and log feed, send a command, stop.
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Bot, Box, Network, LayoutGrid, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
   AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, SKILLS_CATALOG, SKILLS_PINNED_REF, TEMPLATES, TOOLS,
   draftBody, filterSkills, formatRule, isPinnedSkill, money, monogram, newAgentBody, num, parseRule, toDraft, toggle,
-  type AgentDraft, type AgentTab, type BoxSpec, type SkillCategory, type WbAgent, type WbModel, type WorkbenchView,
+  ACCESS_MODE_LABELS, CONNECTOR_KIND_LABELS, CONNECTOR_STATUS_LABELS,
+  type AgentDraft, type AgentTab, type BoxSpec, type SkillCategory, type WbAgent, type WbConnector, type WbModel, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { agentPath, boxSpecPath, send, sentence } from './workbench-api'
 import { CoordinationGraphView } from './CoordinationGraphSvg'
+import { AgentBoxWatch } from './AgentBoxWatch'
 import { cgFilter, nodeId, type CgFilter, type CoordinationWork } from '@/lib/coordination-graph'
 
 export interface SheetRef { id: string; name: string; purpose: string }
@@ -129,7 +133,7 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
       <section className="wb-editor" aria-label="Agent workbench">
         {notice && <p className="wb-note ok wb-notice" role="status">{notice}</p>}
         {!live ? <Absence view={view} />
-          : agent ? <AgentEditor key={`${agent.agent_id}:${agent.version}`} agent={agent} models={view.models ?? []} modelsNote={view.notes.models ?? null} canWrite={view.canWrite} tab={tab} setTab={setTab} onSaved={replaced} onDeleted={removed} />
+          : agent ? <AgentEditor key={`${agent.agent_id}:${agent.version}`} agent={agent} models={view.models ?? []} modelsNote={view.notes.models ?? null} connectors={view.connectors ?? null} connectorsNote={view.notes.connectors ?? null} canWrite={view.canWrite} tab={tab} setTab={setTab} onSaved={replaced} onDeleted={removed} />
           : (
             <div className="wb-empty">
               <span className="icon-box"><Bot size={22} aria-hidden="true" /></span>
@@ -160,8 +164,9 @@ function Absence({ view }: { view: WorkbenchView }) {
   )
 }
 
-function AgentEditor({ agent, models, modelsNote, canWrite, tab, setTab, onSaved, onDeleted }: {
-  agent: WbAgent; models: WbModel[]; modelsNote: string | null; canWrite: boolean; tab: AgentTab; setTab: (t: AgentTab) => void
+function AgentEditor({ agent, models, modelsNote, connectors, connectorsNote, canWrite, tab, setTab, onSaved, onDeleted }: {
+  agent: WbAgent; models: WbModel[]; modelsNote: string | null; connectors: WbConnector[] | null; connectorsNote: string | null
+  canWrite: boolean; tab: AgentTab; setTab: (t: AgentTab) => void
   onSaved: (a: WbAgent) => void; onDeleted: (id: string) => void
 }) {
   const base = useMemo(() => toDraft(agent), [agent])
@@ -220,7 +225,7 @@ function AgentEditor({ agent, models, modelsNote, canWrite, tab, setTab, onSaved
           <button key={t.id} type="button" role="tab" id={`wb-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="wb-panel" onClick={() => setTab(t.id)}>
             <Icon size={15} aria-hidden="true" />{t.label}
             {t.id === 'skills' && <span className="wb-n">{d.skills.length}</span>}
-            {t.id === 'tools' && <span className="wb-n">{d.tools.length}</span>}
+            {t.id === 'tools' && <span className="wb-n">{d.tools.length + d.connector_ids.length}</span>}
           </button>
           )
         })}
@@ -231,11 +236,13 @@ function AgentEditor({ agent, models, modelsNote, canWrite, tab, setTab, onSaved
             <fieldset className="wb-fs" disabled={!canWrite}>
               {tab === 'identity' && <IdentityTab d={d} set={set} />}
               {tab === 'tools' && <ToolsTab chosen={d.tools} onChange={(v) => set('tools', v)} />}
+              {tab === 'tools' && <ConnectorsBind bound={d.connector_ids} connectors={connectors} note={connectorsNote} onChange={(v) => set('connector_ids', v)} />}
               {tab === 'policy' && <PolicyTab d={d} set={set} models={models} modelsNote={modelsNote} />}
               {tab === 'box' && <BoxTab d={d} set={set} />}
             </fieldset>
           )}
         {tab === 'box' && <BoxSpecCard agent={agent} dirty={d.box_runtime !== agent.box_runtime || d.box_target !== agent.box_target || d.box_gui_vnc !== agent.box_gui_vnc || d.skills.length !== agent.skills.length} />}
+        {tab === 'box' && <AgentBoxWatch agent={agent} canWrite={canWrite} />}
       </div>
     </>
   )
@@ -371,6 +378,28 @@ function ToolsTab({ chosen, onChange }: { chosen: string[]; onChange: (v: string
   )
 }
 
+/** Spec 0046: the saved connectors bound to the agent; its prompts list each with the actions loop-engine runs on it. */
+function ConnectorsBind({ bound, connectors, note, onChange }: { bound: string[]; connectors: WbConnector[] | null; note: string | null; onChange: (v: string[]) => void }) {
+  const missing = bound.filter((id) => connectors !== null && !connectors.some((c) => c.id === id))
+  return (
+    <section className="wb-tgroup" aria-labelledby="wb-cnb-title">
+      <h3 id="wb-cnb-title">Connectors <small>{bound.length} bound · saved on <Link href="/connect?tab=connectors">/connect</Link>; the agent&apos;s prompts list each and its actions</small></h3>
+      {connectors === null ? <p className="wb-hint">The connectors cannot be read{note ? `: ${note}` : ''}.</p>
+        : connectors.length === 0 ? <p className="wb-hint">No connector saved yet: connect a system on /connect first.</p> : (
+          <div className="wb-cnbind">
+            {connectors.map((c) => (
+              <div key={c.id} className={`wb-trow${bound.includes(c.id) ? ' on' : ''}`}>
+                <span className="wb-sk-t"><b>{c.name}</b><small>{CONNECTOR_KIND_LABELS[c.kind]} · {ACCESS_MODE_LABELS[c.access_mode]} · {c.enabled ? CONNECTOR_STATUS_LABELS[c.status] : 'switched off'}</small></span>
+                <Switch on={bound.includes(c.id)} label={`Bind ${c.id}`} onClick={() => onChange(toggle(bound, c.id))} />
+              </div>
+            ))}
+          </div>
+        )}
+      {missing.length > 0 && <p className="wb-unv" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>Bound but not saved on /connect: {missing.join(', ')}</span></p>}
+    </section>
+  )
+}
+
 const CUSTOM = '__custom__'
 
 function ModelPick({ label, value, models, onChange }: { label: string; value: string; models: WbModel[]; onChange: (v: string) => void }) {
@@ -436,9 +465,9 @@ function BoxTab({ d, set }: { d: AgentDraft; set: Setter }) {
           <div><dt>Runtime</dt><dd>{d.box_runtime}</dd></div>
           <div><dt>Target</dt><dd>{d.box_target}</dd></div>
           <div><dt>GUI / VNC</dt><dd>{d.box_gui_vnc ? 'on' : 'off'}</dd></div>
-          <div><dt>Dispatch</dt><dd>Not live yet</dd></div>
+          <div><dt>Dispatch</dt><dd>Live Box &amp; Watch, below</dd></div>
         </dl>
-        <p className="wb-note info">Saving keeps this agent&apos;s execution spec in PostgreSQL (loop.workbench_agents). Nothing is started from here: live Kubernetes Job dispatch is not built yet; the manifest below is for a person to read and apply.</p>
+        <p className="wb-note info">Saving keeps this agent&apos;s execution spec in PostgreSQL (loop.workbench_agents). Launch Box, below, applies the manifest as a Kubernetes Job when loop-engine runs with live boxes on (serve --allow-live-boxes); otherwise a launch is a dry run that builds it and applies nothing.</p>
       </section>
     </div>
   )

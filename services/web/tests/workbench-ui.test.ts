@@ -186,7 +186,8 @@ describe('the A1 Agents Studio (spec 0036)', () => {
     const box = studio(view(), { initialTab: 'box' })
     expect(box).toContain('role="radio" aria-checked="true" class="wb-tgt"><b>k8s-job</b>')
     expect(box).toContain('GUI / VNC profile')
-    expect(box).toContain('live Kubernetes Job dispatch is not built yet')
+    expect(box).toContain('otherwise a launch is a dry run that builds it and applies nothing') // spec 0046
+    expect(box).toContain('Live Box &amp; Watch')
     expect(box).toContain('K8s Job &amp; NetworkPolicy Spec')
   })
   it('with no workbench agent, prompts New Agent; the drawer offers the four templates', () => {

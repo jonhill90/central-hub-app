@@ -155,7 +155,7 @@ def test_the_schema_applies_cleanly_on_postgres_16(server, db):
         db,
     )
     assert tables == (
-        "box_events,box_executions,chat_messages,chat_threads,events,harness_jobs,harness_workers,ontology_kinds,ontology_meta,ontology_predicates,rag_chunks,rag_documents,rag_retrievals,runs,runtime_facts,"
+        "box_events,box_executions,box_templates,chat_messages,chat_threads,events,harness_jobs,harness_workers,ontology_kinds,ontology_meta,ontology_predicates,rag_chunks,rag_documents,rag_retrievals,runs,runtime_facts,"
         "scheduled_triggers,skill_sources,steer_inbox,steps,usage_ledger,"
         "work_events,work_tasks,workbench_agents,workbench_changes,workbench_connectors,workbench_models,workbench_plugins,workbench_providers"
     )
@@ -166,7 +166,7 @@ def test_columns_match_the_sqlite_store(server, db):
               "workbench_agents", "workbench_providers", "workbench_models", "workbench_changes", "work_tasks",
               "work_events", "runtime_facts", "workbench_connectors", "workbench_plugins", "chat_threads", "chat_messages",
               "harness_workers", "harness_jobs", "ontology_meta", "ontology_kinds", "ontology_predicates",
-              "box_executions", "box_events", "scheduled_triggers", "skill_sources")
+              "box_executions", "box_events", "scheduled_triggers", "skill_sources", "box_templates")
     with CheckpointStore() as store, SqliteUsageLedger() as ledger, SqliteRagStore() as rag, \
             SqliteWorkbenchStore() as wb, SqliteWorkStore() as work, SqliteRuntimeFactsStore() as facts:
         for table in tables:

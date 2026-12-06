@@ -22,7 +22,9 @@ LOOP_ENGINE_BOX_MAX_ACTIVE (default 3) live boxes are queued, creating or runnin
 
 **A launch.** The Job and NetworkPolicy are named for the box (`hub-box-<agent>-<8 hex of the box id>`, at most 63
 characters) and labelled `hub-box/box-id`; the NetworkPolicy is created first, so the pod never runs without it, and
-removed again when the Job is refused. A refusal by the API server ends the box `failed` with a lifecycle line naming
+removed again when the Job is refused. Spec 0050: a launch may name a `template_id` (box_templates.py); the box is then built
+from that template's image, argv command, bounds and egress policy, and its command summary names the argv. Without
+one the container runs `sleep 1800`, so it stays Running for the terminal. A refusal by the API server ends the box `failed` with a lifecycle line naming
 the HTTP status, never the server's text.
 
 **Watching.** Each read of a live box that has not ended asks the API server for its pod (by label) and maps its phase
@@ -68,6 +70,7 @@ import urllib.parse
 from typing import Any, Callable, Mapping, Sequence
 
 from .box_runner import NAMESPACE, box_spec
+from .box_templates import TEMPLATE_ID, BoxTemplates
 from .checkpoint import iso_utc
 from .policy_gate import utc_now
 from .providers import redact
@@ -631,18 +634,24 @@ class BoxController:
 
     def launch(self, store: WorkbenchStore, body: Any, *, actor: str | None = None) -> dict:
         actor = check_change_actor(actor)
-        if not isinstance(body, dict) or "agent_id" not in body or set(body) - {"agent_id", "run_id", "dry_run"}:
-            raise BoxRefused(400, "invalid_body", 'the body is {"agent_id", "run_id"?, "dry_run"?} and nothing else')
+        if not isinstance(body, dict) or "agent_id" not in body \
+                or set(body) - {"agent_id", "run_id", "dry_run", "template_id"}:
+            raise BoxRefused(400, "invalid_body",
+                             'the body is {"agent_id", "run_id"?, "dry_run"?, "template_id"?} and nothing else')
         agent_id = check_slug(body["agent_id"], "agent_id")
         run_id, dry_run = body.get("run_id"), body.get("dry_run", False)
         if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
             raise BoxRefused(400, "invalid_body", "run_id is null or a run id")
         if type(dry_run) is not bool:
             raise BoxRefused(400, "invalid_body", "dry_run is true or false")
+        template_id = body.get("template_id")
+        if template_id is not None and (not isinstance(template_id, str) or not TEMPLATE_ID.match(template_id)):
+            raise BoxRefused(400, "invalid_body", "template_id is null or a box template id (bt- and 16 hex digits)")
         agent = store.get_agent(agent_id)
         if agent is None:
             raise WorkbenchNotFound("no such agent")
-        spec = box_spec(agent)
+        template = None if template_id is None else BoxTemplates().get(store, template_id)  # spec 0050
+        spec = box_spec(agent, template=template)
         if spec["manifests"] is None:
             raise BoxRefused(409, "no_box_configured", "the agent's box_runtime is none: it runs in the engine, with no box")
         if not dry_run and not self.live:
@@ -666,13 +675,14 @@ class BoxController:
             store._insert("box_executions", {
                 "box_id": box_id, "agent_id": agent_id, "run_id": run_id, "target": target,
                 "k8s_namespace": self.namespace, "k8s_job_name": name, "pod_name": None, "status": "queued",
-                "exit_code": None, "command_summary": f"{spec['image']} (the image's own entrypoint)"[:SUMMARY_MAX],
+                "exit_code": None, "command_summary": f"{spec['image']} ({' '.join(spec['command'])})"[:SUMMARY_MAX],
                 "created_by": actor, "dry_run": dry_run, "log_lines_read": 0, "started_at": None, "finished_at": None,
                 "created_at": now, "updated_at": now,
             })
             self._append(store, box_id, "lifecycle", f"queued by {actor}: agent {agent_id}, target {target}, namespace"
                     f" {self.namespace}, Job {name} ({mode})", now)
-            store.record_box_change(box_id, "created", f"agent {agent_id}; target {target}; {mode}", actor=actor)
+            store.record_box_change(box_id, "created", f"agent {agent_id}; target {target}; {mode}"
+                                    + (f"; template {template_id}" if template_id else ""), actor=actor)
         checks = f"{spec['checks_passed']}/{spec['checks_total']} security checks pass"
         if dry_run:
             with store._tx():

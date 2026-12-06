@@ -158,8 +158,9 @@ describe('the knowledge graph\'s kinds, grade pills and as-of timeline (spec 003
     const h = graph(timed())
     expect(h).toContain('class="fg-dot fg-ek-system"')
     expect(h).toContain('class="fg-dot fg-ek-run"')
-    expect(h).toMatch(/<ul class="ek-legend" aria-label="Entity kinds"><li class="ek-pill ek-agent"><span class="ek-ring" aria-hidden="true">A<\/span>agent <strong>1<\/strong><\/li>/)
-    expect(h).toContain('<li class="ek-pill ek-db"><span class="ek-ring" aria-hidden="true">D</span>db <strong>1</strong></li>')
+    // Spec 0050: the kind legend is the living graph's kind filter, each kind a pressed button.
+    expect(h).toMatch(/<div class="ek-legend lkg-kinds" role="group" aria-label="Filter by ontology kind"><button type="button" class="ek-pill ek-agent" aria-pressed="true"><span class="ek-ring" aria-hidden="true">A<\/span>agent <strong>1<\/strong><\/button>/)
+    expect(h).toContain('<button type="button" class="ek-pill ek-db" aria-pressed="true"><span class="ek-ring" aria-hidden="true">D</span>db <strong>1</strong></button>')
     expect(h).toContain('aria-label="Entity (system / svc) svc:api, 4 facts"')
   })
   it('the toolbar\'s grade pills count each grade and keep one, in the browser', () => {
@@ -217,10 +218,12 @@ describe('/facts views (spec 0030)', () => {
   beforeEach(() => { process.env.HUB_FACTS_DB = makeGraph(); process.env.HUB_ALLOW_OPEN_DATA = 'yes' })
   afterEach(() => { delete process.env.HUB_FACTS_DB; delete process.env.HUB_ALLOW_OPEN_DATA })
 
-  it('shows the table with no ?view=, and the disclosure strip above every view', async () => {
+  it('shows the living graph with no ?view= (spec 0050; its static picture without script), and the disclosure strip above every view', async () => {
     const html = await render()
-    expect(html).toContain('<table class="sys-table">')
-    expect(html).not.toContain('facts-svg')
+    expect(html).not.toContain('<table class="sys-table">')
+    expect(html).toContain('class="graph-svg facts-svg"')
+    expect(html).toContain('aria-pressed="true"><svg')
+    expect(html).toContain('Hologram · Living Brain')
     expect(html).toContain('aria-label="Coverage and freshness"')
     // The stats count the whole graph, so f6 (whose evidence row is missing) is counted there though it is never shown.
     expect(html).toContain('measured_live 3, sourced 1, inferred 1, not_tested 1')
@@ -264,9 +267,9 @@ describe('/facts views (spec 0030)', () => {
     expect(field!.value).toBe('graph')
     expect(() => keepView('table', { querySelector: () => null, createElement: () => ({}) } as unknown as Pick<Document, 'querySelector' | 'createElement'>)).not.toThrow()
   })
-  it('an unknown view is the table, and view is never sent to the facts query', async () => {
+  it('an unknown view is the living graph (spec 0050), and view is never sent to the facts query', async () => {
     const html = await render({ view: 'nope' })
-    expect(html).toContain('<table class="sys-table">')
+    expect(html).toContain('class="graph-svg facts-svg"')
     expect(html).not.toContain('This filter is not allowed.')
   })
 })

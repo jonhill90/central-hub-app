@@ -25,6 +25,8 @@ const SECTIONS: NavSection[] = [
     { id: 'facts', label: 'Facts', href: '/facts' },
     { id: 'notebook', label: 'Notebook', href: '/notebook' },
     { id: 'harness', label: 'Harness', href: '/harness' },
+    // Spec 0050: the visual dictionary of the hub's words (loop, graph, harness, box...), each with its picture.
+    { id: 'dictionary', label: 'Dictionary', href: '/dictionary' },
   ] },
   { id: 'connect', label: 'Connect', links: [
     { id: 'connect', label: 'Connect', href: '/connect' },

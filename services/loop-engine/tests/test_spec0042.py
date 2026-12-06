@@ -202,7 +202,7 @@ def test_plugins_are_installed_toggled_at_their_version_and_uninstalled_with_a_c
             ("skill:tdd", "deleted", ""), ("mcp_bundle:hub-mcp", "created", "kind mcp_bundle; pinned_ref none; enabled true"),
             ("skill:tdd", "updated", "enabled false"), ("skill:tdd", "created", "kind skill; pinned_ref dc7989d; enabled true")]
     assert set(CHANGE_KINDS) == {"agent", "provider", "model", "connector", "plugin", "secret", "box", "schedule",
-                                 "skill_source"}  # spec 0045, 0046, 0047, 0049
+                                 "skill_source", "box_template"}  # spec 0045, 0046, 0047, 0049, 0050
 
 
 def test_postgres_refuses_a_key_or_a_mismatched_kind_written_around_the_store(pg_db):
@@ -463,7 +463,8 @@ def test_the_box_is_a_hardened_job_and_a_default_deny_policy_its_yaml_the_same_m
         "privileged": False, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}
     assert {e["name"]: e["value"] for e in box["env"]} == {
         "HUB_AGENT_ID": "builder_core", "HUB_BOX_TARGET": "c1", "HUB_BOX_SKILLS_COUNT": "3",
-        "HUB_LOOP_ENGINE_URL": "http://loop-engine.central-hub.svc.cluster.local:8090"}
+        "HUB_LOOP_ENGINE_URL": "http://loop-engine.loop-engine.svc.cluster.local:8090"}  # spec 0050: LOOP_ENGINE_NAMESPACE
+    assert box["command"] == ["sleep", "1800"]  # spec 0050: an argv keep-alive, never the image's own entrypoint
     assert [v["name"] for v in pod["volumes"]] == ["workspace", "tmp"] and all("emptyDir" in v for v in pod["volumes"])
     assert [m["mountPath"] for m in box["volumeMounts"]] == ["/workspace", "/tmp"]
     assert "ports" not in box
@@ -475,7 +476,7 @@ def test_the_box_is_a_hardened_job_and_a_default_deny_policy_its_yaml_the_same_m
     assert failed == ["image_pinned_by_digest"] and spec["image"] == UNPINNED_IMAGE
     assert "Pin the image by digest" in spec["readiness"]["detail"]
     pinned = box_spec(AGENT, environ={IMAGE_ENV: "ghcr.io/example/agent-box@sha256:" + "0" * 64})
-    assert (pinned["checks_passed"], pinned["checks_total"], pinned["image_pinned"]) == (14, 14, True)
+    assert (pinned["checks_passed"], pinned["checks_total"], pinned["image_pinned"]) == (15, 15, True)  # spec 0050: argv_command
     for text in (spec["manifest_yaml"], json.dumps(spec)):
         assert "secretKeyRef" not in text and "sk-" not in text
 

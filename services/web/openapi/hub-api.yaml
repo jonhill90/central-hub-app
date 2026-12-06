@@ -1345,7 +1345,7 @@ paths:
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
     post:
       operationId: launchBox
-      summary: Launch an agent's box, its hardened Job and default-deny NetworkPolicy applied to the cluster, or with dry_run built and nothing applied; 503 while live boxes are off unless dry_run (loop-engine POST /workbench/boxes). Opt-in, admins only (spec 0046)
+      summary: Launch an agent's box, its hardened Job and default-deny NetworkPolicy applied to the cluster, or with dry_run built and nothing applied, from a box template when template_id names one (spec 0050); 503 while live boxes are off unless dry_run (loop-engine POST /workbench/boxes). Opt-in, admins only (spec 0046)
       description: >
         From this site only (X-Central-Hub-Action and a same-origin Origin). A refusal may carry loop-engine's fixed code
         (boxes_disabled, no_box_configured, target_not_attached, too_many_boxes) with the app's own sentence.
@@ -1579,6 +1579,87 @@ paths:
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/box-templates:
+    get:
+      operationId: listBoxTemplates
+      summary: loop-engine's agent-box templates, each a digest-pinned image, an argv command (never a shell string), CPU, memory, disk and time bounds and an egress policy; none holds a secret (loop-engine GET /workbench/box-templates). Admins only (spec 0050)
+      description: Admins only, even to read, as every box template route is. Never cached.
+      responses:
+        '200': {description: The box templates, content: {application/json: {schema: {$ref: '#/components/schemas/BoxTemplateListResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: createBoxTemplate
+      summary: Add a box template; its name is unique, nothing shaped like a key (loop-engine POST /workbench/box-templates). Admins only (spec 0050)
+      description: >
+        From this site only. The command is an argv (never sh -c and a string); an https_allowlist template names 1 to 16
+        public hosts and no other policy names any. Each create is a box_template row of the change trail.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BoxTemplateInput'}}}
+      responses:
+        '201': {description: The template added, content: {application/json: {schema: {$ref: '#/components/schemas/BoxTemplateResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/box-templates/preview:
+    post:
+      operationId: previewBoxTemplate
+      summary: An unsaved box template's hardened Job and NetworkPolicy as YAML and its security checklist, for one agent or a placeholder; nothing is kept (loop-engine POST /workbench/box-templates/preview). Admins only (spec 0050)
+      description: From this site only. The body is a template's fields and, optionally, the agent_id to build it for.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BoxTemplatePreviewInput'}}}
+      responses:
+        '200': {description: The manifests and their checklist, content: {application/json: {schema: {$ref: '#/components/schemas/BoxTemplatePreviewResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/box-templates/{templateId}:
+    patch:
+      operationId: updateBoxTemplate
+      summary: Change a box template's name, image, command, bounds, egress policy, hosts or connectors (loop-engine PATCH /workbench/box-templates/<id>). Admins only (spec 0050)
+      parameters:
+        - {name: templateId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxTemplateId'}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BoxTemplateChange'}}}
+      responses:
+        '200': {description: The template as changed, content: {application/json: {schema: {$ref: '#/components/schemas/BoxTemplateResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    delete:
+      operationId: deleteBoxTemplate
+      summary: Delete a box template (loop-engine DELETE /workbench/box-templates/<id>). Admins only (spec 0050)
+      parameters:
+        - {name: templateId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxTemplateId'}}
+      responses:
+        '200': {description: The template was deleted, content: {application/json: {schema: {$ref: '#/components/schemas/BoxTemplateDeletedResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
     SkillSourceId: {type: string, pattern: '^src-[0-9a-f]{8,64}$'}
@@ -1663,6 +1744,156 @@ components:
           properties:
             deleted: {const: true}
             source_id: {$ref: '#/components/schemas/SkillSourceId'}
+    BoxTemplateId: {type: string, pattern: '^bt-[0-9a-f]{16}$'}
+    BoxEgressPolicy: {enum: [deny_all, loop_engine_only, https_allowlist]}
+    BoxCommand:
+      type: array
+      minItems: 1
+      maxItems: 16
+      description: an argv, never a shell string; its program is not a shell, and no argument holds a shell metacharacter
+      items: {type: string, minLength: 1, maxLength: 256, pattern: '^[^;|&$`<>\\\n\r]+$'}
+    BoxTemplateInput:
+      type: object
+      additionalProperties: false
+      required: [name, base_image]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80, pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$'}
+        description: {type: string, maxLength: 1000}
+        base_image: {type: string, maxLength: 300, pattern: '^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$', description: "pinned by digest"}
+        command: {$ref: '#/components/schemas/BoxCommand'}
+        cpu_millicores: {type: integer, minimum: 100, maximum: 4000}
+        memory_mb: {type: integer, minimum: 128, maximum: 8192}
+        ephemeral_mb: {type: integer, minimum: 128, maximum: 10240}
+        timeout_seconds: {type: integer, minimum: 60, maximum: 7200}
+        egress_policy: {$ref: '#/components/schemas/BoxEgressPolicy'}
+        allowed_hosts: {type: array, maxItems: 16, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 253}}
+        connector_ids: {type: array, maxItems: 16, uniqueItems: true, items: {$ref: '#/components/schemas/WorkbenchSlug'}}
+    BoxTemplatePreviewInput:
+      type: object
+      additionalProperties: false
+      required: [name, base_image]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80, pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$'}
+        description: {type: string, maxLength: 1000}
+        base_image: {type: string, maxLength: 300, pattern: '^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$', description: "pinned by digest"}
+        command: {$ref: '#/components/schemas/BoxCommand'}
+        cpu_millicores: {type: integer, minimum: 100, maximum: 4000}
+        memory_mb: {type: integer, minimum: 128, maximum: 8192}
+        ephemeral_mb: {type: integer, minimum: 128, maximum: 10240}
+        timeout_seconds: {type: integer, minimum: 60, maximum: 7200}
+        egress_policy: {$ref: '#/components/schemas/BoxEgressPolicy'}
+        allowed_hosts: {type: array, maxItems: 16, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 253}}
+        connector_ids: {type: array, maxItems: 16, uniqueItems: true, items: {$ref: '#/components/schemas/WorkbenchSlug'}}
+        agent_id: {oneOf: [{$ref: '#/components/schemas/WorkbenchSlug'}, {type: 'null'}]}
+    BoxTemplateChange:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80, pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$'}
+        description: {type: string, maxLength: 1000}
+        base_image: {type: string, maxLength: 300, pattern: '^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$', description: "pinned by digest"}
+        command: {$ref: '#/components/schemas/BoxCommand'}
+        cpu_millicores: {type: integer, minimum: 100, maximum: 4000}
+        memory_mb: {type: integer, minimum: 128, maximum: 8192}
+        ephemeral_mb: {type: integer, minimum: 128, maximum: 10240}
+        timeout_seconds: {type: integer, minimum: 60, maximum: 7200}
+        egress_policy: {$ref: '#/components/schemas/BoxEgressPolicy'}
+        allowed_hosts: {type: array, maxItems: 16, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 253}}
+        connector_ids: {type: array, maxItems: 16, uniqueItems: true, items: {$ref: '#/components/schemas/WorkbenchSlug'}}
+    BoxTemplate:
+      type: object
+      additionalProperties: false
+      required: [template_id, name, description, base_image, command, cpu_millicores, memory_mb, ephemeral_mb, timeout_seconds, egress_policy, allowed_hosts, connector_ids, created_by, created_at, updated_at]
+      properties:
+        template_id: {$ref: '#/components/schemas/BoxTemplateId'}
+        name: {type: string, maxLength: 80}
+        description: {type: string, maxLength: 1000}
+        base_image: {type: string, maxLength: 300, pattern: '^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$', description: "pinned by digest"}
+        command: {$ref: '#/components/schemas/BoxCommand'}
+        cpu_millicores: {type: integer, minimum: 100, maximum: 4000}
+        memory_mb: {type: integer, minimum: 128, maximum: 8192}
+        ephemeral_mb: {type: integer, minimum: 128, maximum: 10240}
+        timeout_seconds: {type: integer, minimum: 60, maximum: 7200}
+        egress_policy: {$ref: '#/components/schemas/BoxEgressPolicy'}
+        allowed_hosts: {type: array, maxItems: 16, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 253}}
+        connector_ids: {type: array, maxItems: 16, uniqueItems: true, items: {$ref: '#/components/schemas/WorkbenchSlug'}}
+        created_by: {type: string, maxLength: 128}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    BoxTemplateListResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [box_templates, count]
+          properties:
+            box_templates: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/BoxTemplate'}}
+            count: {type: integer, minimum: 0}
+    BoxTemplateResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result:
+          type: object
+          additionalProperties: false
+          required: [box_template]
+          properties:
+            box_template: {$ref: '#/components/schemas/BoxTemplate'}
+    BoxTemplateDeletedResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [deleted, template_id]
+          properties:
+            deleted: {const: true}
+            template_id: {$ref: '#/components/schemas/BoxTemplateId'}
+    BoxTemplatePreviewResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [agent_id, image, image_pinned, command, egress_policy, loop_namespace, manifest_yaml, checklist, checks_passed, checks_total]
+          properties:
+            agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+            image: {type: string, maxLength: 300}
+            image_pinned: {type: boolean}
+            command: {$ref: '#/components/schemas/BoxCommand'}
+            egress_policy: {$ref: '#/components/schemas/BoxEgressPolicy'}
+            loop_namespace: {type: string, maxLength: 63}
+            manifest_yaml: {type: string, maxLength: 65536}
+            checklist:
+              type: array
+              maxItems: 32
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, label, ok]
+                properties:
+                  id: {type: string, pattern: '^[a-z_]{1,64}$'}
+                  label: {type: string, maxLength: 120}
+                  ok: {type: boolean}
+            checks_passed: {type: integer, minimum: 0}
+            checks_total: {type: integer, minimum: 0}
     ScheduleId: {type: string, pattern: '^sch-[0-9a-f]{8,64}$'}
     SchedulePayload:
       type: object
@@ -1785,6 +2016,7 @@ components:
         agent_id: {$ref: '#/components/schemas/WorkbenchSlug'}
         run_id: {type: [string, 'null'], pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}
         dry_run: {type: boolean, default: false, description: "build the Job and NetworkPolicy, and apply nothing"}
+        template_id: {type: [string, 'null'], pattern: '^bt-[0-9a-f]{16}$', description: "spec 0050: build the box from this box template (404 when there is none)"}
     BoxExec:
       type: object
       additionalProperties: false

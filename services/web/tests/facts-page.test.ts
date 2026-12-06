@@ -10,7 +10,7 @@ describe('/facts page (spec 0014)', () => {
   afterEach(() => { delete process.env.HUB_FACTS_DB; delete process.env.HUB_ALLOW_OPEN_DATA })
 
   it('shows grade pills, evidence and the filter form', async () => {
-    const html = await render()
+    const html = await render({ view: 'table' })
     for (const g of ['measured_live', 'sourced', 'inferred', 'not_tested']) expect(html).toContain(`class="pill grade grade-${g}"`)
     expect(html).toContain('run-a/receipt.json')
     expect(html).toContain('sha256 ' + 'a'.repeat(12) + ' ·')
@@ -28,7 +28,7 @@ describe('/facts page (spec 0014)', () => {
     expect(await digest({ subject: 'run:a', predicate: 'status', valid_at: '2026-11-05T00:00:00Z', recorded_at: '', min_trust: '', limit: '' }))
       .toContain(';/facts?subject=run%3Aa&predicate=status&valid_at=2026-11-05T00%3A00%3A00Z;')
     expect(await digest({ subject: '', predicate: '', valid_at: '', recorded_at: '', min_trust: '', limit: '' })).toContain(';/facts;')
-    const html = await render({ subject: 'run:a', predicate: 'status', valid_at: '2026-11-05T00:00:00Z' })
+    const html = await render({ subject: 'run:a', predicate: 'status', valid_at: '2026-11-05T00:00:00Z', view: 'table' })
     expect(html).toContain('old')
     expect(html).toContain('superseded 2026-11-10 00:00:00 UTC by f2')
     expect(html).toContain('1 fact, valid at 2026-11-05 00:00:00 UTC.')

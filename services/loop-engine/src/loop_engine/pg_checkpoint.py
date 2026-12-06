@@ -723,7 +723,7 @@ _WORKBENCH_TABLE = re.compile(r"\bworkbench_(agents|providers|models|changes|con
 _CHAT_TABLE = re.compile(r"\bchat_(threads|messages)\b")
 _HARNESS_TABLE = re.compile(r"\bharness_(workers|jobs)\b")
 _ONTOLOGY_TABLE = re.compile(r"\bontology_(meta|kinds|predicates)\b")
-_BOX_TABLE = re.compile(r"\bbox_(executions|events)\b")
+_BOX_TABLE = re.compile(r"\bbox_(executions|events|templates)\b")  # spec 0050: templates
 _SCHEDULE_TABLE = re.compile(r"(?<!\.)\bscheduled_triggers\b")  # spec 0047
 _SKILL_SOURCE_TABLE = re.compile(r"(?<!\.)\bskill_sources\b")  # spec 0049
 

@@ -130,7 +130,8 @@ LOCAL_KINDS = ("ollama", "openai_compatible")
 PINNED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
 ALLOWED_HOSTS_ENV = "LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS"
 HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
-CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret", "box", "schedule", "skill_source")
+CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret", "box", "schedule", "skill_source",
+                "box_template")
 CHANGE_OPS = ("created", "updated", "deleted", "executed")
 CHANGE_ACTOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 DEFAULT_CHANGE_ACTOR = "api"
@@ -1456,7 +1457,7 @@ CREATE INDEX IF NOT EXISTS workbench_models_provider ON workbench_models (provid
 CREATE TABLE IF NOT EXISTS workbench_changes (
   seq            INTEGER PRIMARY KEY AUTOINCREMENT,
   entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box',
-                                                     'schedule', 'skill_source')),
+                                                     'schedule', 'skill_source', 'box_template')),
   entity_id      TEXT NOT NULL CHECK (length(entity_id) BETWEEN 1 AND 256),
   op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted', 'executed')),
   actor          TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
@@ -1662,6 +1663,26 @@ CREATE TABLE IF NOT EXISTS skill_sources (
   CHECK ((kind = 'custom_skill') = (skill_markdown IS NOT NULL) AND (kind = 'custom_skill') = (repo_url IS NULL)
          AND (kind <> 'custom_skill' OR ref IS NULL))
 );
+CREATE TABLE IF NOT EXISTS box_templates (
+  template_id        TEXT PRIMARY KEY CHECK (length(template_id) = 19 AND template_id LIKE 'bt-%'),
+  name               TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 80),
+  description        TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+  base_image         TEXT NOT NULL CHECK (length(base_image) <= 300 AND base_image LIKE '%@sha256:%'),
+  command_json       TEXT NOT NULL DEFAULT '["sleep","1800"]' CHECK (length(command_json) BETWEEN 2 AND 8192
+                                                                     AND command_json LIKE '[%]'),
+  cpu_millicores     INTEGER NOT NULL DEFAULT 500 CHECK (cpu_millicores BETWEEN 100 AND 4000),
+  memory_mb          INTEGER NOT NULL DEFAULT 512 CHECK (memory_mb BETWEEN 128 AND 8192),
+  ephemeral_mb       INTEGER NOT NULL DEFAULT 1024 CHECK (ephemeral_mb BETWEEN 128 AND 10240),
+  timeout_seconds    INTEGER NOT NULL DEFAULT 1800 CHECK (timeout_seconds BETWEEN 60 AND 7200),
+  egress_policy      TEXT NOT NULL DEFAULT 'loop_engine_only'
+                       CHECK (egress_policy IN ('deny_all', 'loop_engine_only', 'https_allowlist')),
+  allowed_hosts_json TEXT NOT NULL DEFAULT '[]' CHECK (length(allowed_hosts_json) <= 8192 AND allowed_hosts_json LIKE '[%]'),
+  connector_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (length(connector_ids_json) <= 4096 AND connector_ids_json LIKE '[%]'),
+  created_by         TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL,
+  CHECK ((egress_policy = 'https_allowlist') = (allowed_hosts_json <> '[]'))
+);
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
@@ -1744,8 +1765,9 @@ def _allow_new_change_kinds(db: sqlite3.Connection) -> None:
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_changes'").fetchone()
     # Spec 0045: and a file made before the vault's `secret` rows is made again the same way; spec 0046: and one made
     # before the `box` kind and the `executed` op; spec 0047: and one made before the `schedule` kind.
-    # Spec 0049: and one made before the `skill_source` kind.
-    if row is None or all(word in row["sql"] for word in ("'secret'", "'box'", "'executed'", "'schedule'", "'skill_source'")):
+    # Spec 0049: and one made before the `skill_source` kind; spec 0050: and one made before the `box_template` kind.
+    if row is None or all(word in row["sql"] for word in ("'secret'", "'box'", "'executed'", "'schedule'", "'skill_source'",
+                                                          "'box_template'")):
         return
     create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_changes (", 1)[1].split(");", 1)[0]
     db.execute("BEGIN IMMEDIATE")

@@ -45,14 +45,17 @@ export function checkBoxId(v: unknown): string {
   return v as string
 }
 
-/** POST /api/v1/workbench/boxes's body: {agent_id, run_id?, dry_run?}. */
+/** POST /api/v1/workbench/boxes's body: {agent_id, run_id?, dry_run?, template_id?} (spec 0050: a box template's id). */
 export function checkLaunch(body: Json): Json {
-  const unknown = Object.keys(body).filter((k) => !['agent_id', 'run_id', 'dry_run'].includes(k))
+  const unknown = Object.keys(body).filter((k) => !['agent_id', 'run_id', 'dry_run', 'template_id'].includes(k))
   if (unknown.length) bad(`unknown field: ${unknown.slice(0, 5).map((k) => k.slice(0, 64).replace(/[^\x20-\x7e]/g, '?')).join(', ')}`)
   if (typeof body.agent_id !== 'string' || !SLUG.test(body.agent_id)) bad('agent_id is 1 to 64 lower-case letters, digits, \'_\' or \'-\'')
   const out: Json = { agent_id: body.agent_id }
   if ('run_id' in body) out.run_id = body.run_id === null ? null : typeof body.run_id === 'string' && RUN_ID.test(body.run_id) ? body.run_id : bad('run_id is null or a run id')
   if ('dry_run' in body) out.dry_run = typeof body.dry_run === 'boolean' ? body.dry_run : bad('dry_run is true or false')
+  if ('template_id' in body && body.template_id !== null) {
+    out.template_id = typeof body.template_id === 'string' && /^bt-[0-9a-f]{16}$/.test(body.template_id) ? body.template_id : bad('template_id is null or bt- and 16 lower-case hex digits')
+  }
   return out
 }
 

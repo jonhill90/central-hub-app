@@ -12,13 +12,17 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 // Spec 0036: the A1 Agents Studio. The workbench's agents, models and usage come from loop-engine on this request; the
 // agent sheets from the catalog are listed too, read-only, so the page says something true with loop control off.
 // Spec 0043: ?view=graph opens the Coordination Graph, drawn from the same read and the /work board's tasks.
+// Spec 0050: ?view=boxes opens the Box Builder & Templates; both it and the graph show the Live Coordination Timeline,
+// drawn from the same board read and the most recently changed loop runs.
 export default async function Agents({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams
-  const [{ view, work }, sheets] = await Promise.all([
+  const [{ view, work, templates }, sheets] = await Promise.all([
     agentsView(),
     hub().getAgents().then((a): { list: SheetRef[]; note: string | null } => ({ list: a.map((x) => ({ id: x.id, name: x.name, purpose: x.purpose })), note: null }))
       .catch(() => ({ list: [], note: 'the agent sheets cannot be read' })),
   ])
+  const runs = await hub().runs.list({ status: null, limit: 20 }).then((a) => (a.available ? a.runs : null)).catch(() => null)
+  const asked = one(sp.view)
   return (
     <>
       <div className="wb-page-head">
@@ -26,7 +30,7 @@ export default async function Agents({ searchParams }: { searchParams: Search })
         <p className="muted">Each workbench agent is kept in loop-engine: who it is, what it may use, its model and ceilings, and its box. Sheets are what an agent is <strong>meant to be</strong>.</p>
       </div>
       <AgentsStudioClient view={view} sheets={sheets.list} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
-        work={work} initialView={one(sp.view) === 'graph' ? 'graph' : 'studio'} initialFilter={one(sp.filter)} />
+        work={work} initialView={asked === 'graph' || asked === 'boxes' ? asked : 'studio'} initialFilter={one(sp.filter)} templates={templates} runs={runs} />
     </>
   )
 }

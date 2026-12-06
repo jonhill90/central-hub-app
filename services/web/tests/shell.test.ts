@@ -132,7 +132,8 @@ describe('the augmented slate polish (spec 0034)', () => {
   })
   it('the loop graph and the fact graph sit on a dotted canvas', () => {
     expect(app).toMatch(/\.graph-scroll \{[^}]*background-image: radial-gradient\(circle, var\(--canvas-dot\)[^}]*background-size: 18px 18px;/)
-    for (const f of ['src/components/GraphTopologySvg.tsx', 'src/components/FactsCockpit.tsx']) expect(readFileSync(f, 'utf8'), f).toContain('className="graph-scroll"')
+    // Spec 0050: the fact graph's static picture (its view without script) is LivingKnowledgeGraph.tsx's.
+    for (const f of ['src/components/GraphTopologySvg.tsx', 'src/components/LivingKnowledgeGraph.tsx']) expect(readFileSync(f, 'utf8'), f).toContain('className="graph-scroll"')
   })
   it('numbers use tabular figures, and cards and tiles have hairline borders and the small shadow', () => {
     expect(app).toMatch(/\.tile \.n \{[^}]*font-variant-numeric: tabular-nums;/)

@@ -34,6 +34,9 @@
 -- Spec 0049: a connector may also be openbao, kubernetes, paperclip or tailscale, and loop.skill_sources holds the marketplaces,
 -- plugin repositories and custom skills an admin adds beside the pinned catalog (a URL and ref, or a skill's markdown;
 -- never a key), each create, change and deletion a `skill_source` row of the change trail.
+-- Spec 0050: loop.box_templates holds the reusable agent-box templates an admin builds on /agents (a digest-pinned
+-- image, an argv keep-alive command and never a shell string, CPU, memory, disk and time bounds, an egress policy and
+-- the connectors it names; never a key), each create, change and deletion a `box_template` row of the change trail.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -321,12 +324,12 @@ CREATE TABLE IF NOT EXISTS loop.workbench_changes (
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
 -- Spec 0042: connectors and plugins are changed and recorded the same way. Spec 0045: and a vault write or removal, a
 -- `secret` row ("secret saved" or "secret removed", never the value); spec 0047: and a scheduled trigger made, changed,
--- deleted or run now (`schedule`); spec 0049: and a skill source added, changed or deleted (`skill_source`). Replaced
--- with the same text each time.
+-- deleted or run now (`schedule`); spec 0049: and a skill source added, changed or deleted (`skill_source`); spec 0050:
+-- and a box template added, changed or deleted (`box_template`). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
 ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
   CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box', 'schedule',
-                         'skill_source'));
+                         'skill_source', 'box_template'));
 -- Spec 0046: a connector's action run (op executed: its action, status and latency, never its parameters or answer),
 -- and a box launched (created), sent a command (executed) or stopped (updated). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_op_check;
@@ -688,6 +691,32 @@ CREATE TABLE IF NOT EXISTS loop.skill_sources (
          AND (kind <> 'custom_skill' OR ref IS NULL))
 );
 
+-- Spec 0050: the agent-box templates an admin builds on /agents (src/loop_engine/box_templates.py), the same columns as
+-- SqliteWorkbenchStore's. base_image is pinned by digest; command_json is an argv array (never `sh -c` and a string);
+-- the bounds are the Job's CPU, memory, ephemeral disk and deadline; egress_policy is the NetworkPolicy's shape
+-- (deny_all, loop_engine_only, or https_allowlist with the public hosts named in allowed_hosts_json). Nothing here is a
+-- key (the store refuses anything shaped like one), so facts_reader may read it. Configuration, changed in place.
+CREATE TABLE IF NOT EXISTS loop.box_templates (
+  template_id        TEXT PRIMARY KEY CHECK (template_id ~ '^bt-[0-9a-f]{16}$'),
+  name               TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 80),
+  description        TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+  base_image         TEXT NOT NULL CHECK (length(base_image) <= 300 AND base_image ~ '@sha256:[0-9a-f]{64}$'),
+  command_json       TEXT NOT NULL DEFAULT '["sleep","1800"]' CHECK (length(command_json) BETWEEN 2 AND 8192
+                                                                     AND command_json LIKE '[%]'),
+  cpu_millicores     INTEGER NOT NULL DEFAULT 500 CHECK (cpu_millicores BETWEEN 100 AND 4000),
+  memory_mb          INTEGER NOT NULL DEFAULT 512 CHECK (memory_mb BETWEEN 128 AND 8192),
+  ephemeral_mb       INTEGER NOT NULL DEFAULT 1024 CHECK (ephemeral_mb BETWEEN 128 AND 10240),
+  timeout_seconds    INTEGER NOT NULL DEFAULT 1800 CHECK (timeout_seconds BETWEEN 60 AND 7200),
+  egress_policy      TEXT NOT NULL DEFAULT 'loop_engine_only'
+                       CHECK (egress_policy IN ('deny_all', 'loop_engine_only', 'https_allowlist')),
+  allowed_hosts_json TEXT NOT NULL DEFAULT '[]' CHECK (length(allowed_hosts_json) <= 8192 AND allowed_hosts_json LIKE '[%]'),
+  connector_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (length(connector_ids_json) <= 4096 AND connector_ids_json LIKE '[%]'),
+  created_by         TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((egress_policy = 'https_allowlist') = (allowed_hosts_json <> '[]'))
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -791,6 +820,8 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- (a name, a graph, an interval and a payload that holds no key).
 -- Spec 0049: the skill sources likewise: loop-engine reads, adds, changes and deletes them; facts_reader reads them (a
 -- name, a URL and ref or a skill's text, none of it a key).
+-- Spec 0050: the box templates likewise: loop-engine reads, adds, changes and deletes them; facts_reader reads them (an
+-- image, an argv command, bounds and an egress policy, none of it a key).
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -803,6 +834,7 @@ BEGIN
     GRANT SELECT ON loop.box_executions TO facts_reader;
     GRANT SELECT ON loop.scheduled_triggers TO facts_reader;
     GRANT SELECT ON loop.skill_sources TO facts_reader;
+    GRANT SELECT ON loop.box_templates TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -822,6 +854,7 @@ BEGIN
     GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.box_templates TO facts_loader;
   END IF;
 END
 $$;

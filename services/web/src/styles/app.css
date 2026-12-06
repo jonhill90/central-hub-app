@@ -1780,57 +1780,6 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   .fg-wrap.has-insp { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Spec 0050: /dictionary's cards and their pictures. Every colour is a token; a picture's text is the muted or text
-   colour, its accents the accent, info, warn and danger tokens the contrast test checks. */
-.vd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 8px; }
-.vd-search { flex: 1 1 260px; max-width: 420px; }
-.vd-rule { margin: 0 0 14px; }
-.vd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 14px; }
-.vd-card { display: grid; grid-template-rows: auto 1fr; padding: 0; overflow: hidden; }
-.vd-pic { padding: 12px 14px; background: var(--surface-subtle); border-bottom: 1px solid var(--border-subtle); }
-.vd-body { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; }
-.vd-body h2 { margin: 0; font-size: 18px; }
-.vd-body p { margin: 0; }
-.vd-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.vd-six { border-color: var(--info); color: var(--info); }
-.vd-status { font-weight: 600; }
-.vd-s-built { border-color: var(--cat-3); color: var(--cat-3); }
-.vd-s-partial { border-color: var(--warn); color: var(--warn); }
-.vd-s-not-built { border-color: var(--danger); color: var(--danger); }
-.vd-formula code { font-size: 12.5px; padding: 2px 8px; border-radius: calc(var(--radius) / 2); background: var(--raised); color: var(--text); }
-.vd-contrast { padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--warn-bg); border-radius: calc(var(--radius) / 2); font-size: 13.5px; }
-.vd-open { align-self: flex-start; margin-top: auto; }
-.vd-where { margin-top: -4px; }
-.vd-svg { display: block; width: 100%; height: auto; max-height: 150px; }
-.vd-svg .vd-t { font: 600 9.5px system-ui, sans-serif; fill: var(--text); }
-.vd-svg .vd-muted { fill: var(--muted); font-weight: 500; }
-.vd-svg .vd-acc { fill: var(--cat-3); }
-.vd-svg .vd-info { fill: var(--info); }
-.vd-svg .vd-danger { fill: var(--danger); }
-.vd-svg .vd-on { fill: var(--on-accent); }
-.vd-svg .vd-node { fill: var(--surface); stroke: var(--text); stroke-width: 1.4; }
-.vd-svg .vd-line { fill: none; stroke: var(--muted); stroke-width: 1.4; }
-.vd-svg .vd-thick { stroke-width: 3; }
-.vd-svg .vd-dash, .vd-svg .vd-dash-s { stroke-dasharray: 4 3; }
-.vd-svg .vd-acc-s { stroke: var(--cat-3); fill: none; stroke-width: 1.6; }
-.vd-svg .vd-node.vd-acc-s { fill: var(--surface); }
-.vd-svg .vd-info-s { stroke: var(--info); }
-.vd-svg .vd-danger-s { stroke: var(--danger); }
-.vd-svg .vd-acc-f { fill: var(--cat-3); stroke: none; }
-.vd-svg .vd-info-f { fill: var(--info); stroke: none; }
-.vd-svg .vd-warn-f { fill: var(--warn); stroke: none; }
-.vd-svg .vd-danger-f { fill: var(--danger); stroke: none; }
-.vd-svg .vd-cat1 { fill: var(--surface); stroke: var(--cat-1); stroke-width: 2.2; }
-.vd-svg .vd-cat2 { fill: var(--surface); stroke: var(--cat-2); stroke-width: 2.2; }
-.vd-svg .vd-cat3 { fill: var(--surface); stroke: var(--cat-3); stroke-width: 2.2; }
-.vd-svg .vd-lane { fill: var(--raised); stroke: var(--border-subtle); }
-.vd-svg .vd-loop { fill: none; stroke: var(--cat-3); stroke-width: 2; }
-.vd-svg .vd-frontier { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 5 4; }
-.vd-svg .vd-orbit { fill: none; stroke: var(--border); stroke-dasharray: 2 4; }
-.vd-svg .vd-touch { fill: none; stroke: var(--info); stroke-width: 2; stroke-dasharray: 18 8; }
-.vd-svg .vd-term { fill: var(--bg); stroke: var(--cat-3); stroke-width: 1.2; }
-.vd-svg .vd-arrowhead { fill: var(--muted); }
-
 /* Spec 0050: /agents' Box Builder & Templates and the Live Coordination Timeline beside it. */
 .ag-with-timeline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 16px; align-items: start; }
 .ct { position: sticky; top: 12px; padding: 12px 14px; max-height: calc(100vh - 100px); overflow: auto; }
@@ -2139,3 +2088,49 @@ main h1 > svg { flex: none; }
 .gp-arrowhead { fill: var(--muted); }
 .gp-shield { fill: var(--info-bg); stroke: var(--info); stroke-width: 1.6; }
 .gp-check { fill: none; stroke: var(--info); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Spec 0055: the complete visual dictionary. Cards are at least 280px wide so a canvas's 11px text is never drawn smaller. */
+.dv-strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 22px; padding: 12px 16px; margin: 0 0 12px; }
+.dv-strip strong { font-variant-numeric: tabular-nums; font-size: 18px; }
+.dv-strip .dv-big { font-size: 24px; color: var(--cat-3); }
+.dv-bar { display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px; }
+.dv-sources .pill { border: 1px solid var(--border); border-radius: 999px; color: var(--text); }
+.dv-sources .pill.on { background: var(--accent-soft); border-color: var(--text); font-weight: 600; }
+.dv-find { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dv-search { flex: 1 1 280px; max-width: 520px; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.dv-search input { flex: 1; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; min-width: 0; }
+.dv-find select { max-width: min(100%, 360px); padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.dv-vocab { padding: 12px 16px; margin: 0 0 10px; }
+.dv-vocab h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 15px; }
+.dv-vocab-list { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13.5px; }
+.dv-pages { font-variant-numeric: tabular-nums; }
+.dv-count { margin: 0 0 8px; }
+.dv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(306px, 100%), 1fr)); gap: 14px; }
+.dv-card { padding: 0; overflow: hidden; }
+.dv-open { all: unset; box-sizing: border-box; display: grid; grid-template-rows: auto 1fr; width: 100%; height: 100%; cursor: pointer; }
+.dv-open:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; border-radius: var(--radius); }
+.dv-card:hover { border-color: var(--muted); }
+.dv-pic { padding: 12px 12px 8px; background: var(--surface-subtle); border-bottom: 1px solid var(--border-subtle); }
+.dv-canvas { display: block; width: 100%; min-width: 280px; aspect-ratio: 280 / 112; height: auto; border-radius: calc(var(--radius) / 2); background: var(--bg); }
+.dv-body { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px 14px; }
+.dv-body h2 { margin: 0; font-size: 16.5px; }
+.dv-body p { margin: 0; }
+.dv-def { font-size: 13.5px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.dv-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.dv-num { color: var(--cat-3); border-color: var(--cat-3); }
+.dv-pdf { color: var(--info); border-color: var(--info); }
+.dv-fam-x_research_motion { color: var(--warn); border-color: var(--warn); }
+.dv-empty { padding: 16px; }
+.dv-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0 8px; }
+.dv-pager .btn.disabled { opacity: .5; pointer-events: none; }
+.dv-jump { display: flex; align-items: center; gap: 6px; }
+.dv-jump input { width: 72px; padding: 3px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; }
+.dv-drawer { width: min(520px, 100vw); }
+.dv-detail h3 { margin: 12px 0 4px; font-size: 14px; }
+.dv-detail p { margin: 0 0 6px; }
+.dv-preview .dv-canvas { min-width: 0; }
+.dv-preview { padding: 10px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.dv-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0; }
+.dv-controls label { display: flex; align-items: center; gap: 6px; }
+.dv-quote { margin: 0; padding: 8px 10px; border-left: 3px solid var(--info); background: var(--info-bg); border-radius: calc(var(--radius) / 2); font-size: 13.5px; }
+.dv-cite { font-variant-numeric: tabular-nums; }

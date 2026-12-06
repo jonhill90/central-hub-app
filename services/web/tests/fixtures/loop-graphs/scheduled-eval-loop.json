@@ -19,6 +19,7 @@
    "kind": "judge",
    "description": "KEEP_BASE: PASS when pass^k is no worse than the kept baseline on every task, FAIL on any regression.",
    "criteria": "keep_base",
+   "agent": "reviewer",
    "model": "judge-eval"
   },
   {

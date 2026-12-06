@@ -57,7 +57,7 @@ jobs:
           python3 - <<'PY'
           import json, pathlib, sys
           NODE = ("id", "kind", "description", "check", "criteria", "question", "deadline_days", "action", "reason", "condition",
-                  "agent")
+                  "agent", "engine")
           PANEL = ("id", "description", "judges", "join", "quorum")
           def pick(item, keys):
               out = {k: item[k] for k in keys if k in item}
@@ -173,6 +173,10 @@ jobs:
           test "$(code http://127.0.0.1:3002/api/v1/workbench/chat/threads)" = 503
           test "$(code http://127.0.0.1:3002/api/v1/workbench/chat/threads/ct-0123456789abcdef)" = 503
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/chat/threads)" = 503
+          # Spec 0044: the acpx workers and a harness job likewise.
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/harness/workers)" = 503
+          curl -s http://127.0.0.1:3002/api/v1/workbench/harness/workers | grep -q '"reason":"loop_control_not_configured"'
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/harness/jobs/hj-0123456789abcdef)" = 503
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307
@@ -210,6 +214,9 @@ jobs:
           test "$(code http://127.0.0.1:3004/api/v1/workbench/marketplace)" = 401
           test "$(code http://127.0.0.1:3004/api/v1/workbench/agents/builder/box-spec)" = 401
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/connectors/c1/test)" = 401
+          # Spec 0044: the acpx workers and a harness job need a session once on.
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/harness/workers)" = 401
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/harness/jobs/hj-0123456789abcdef)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!

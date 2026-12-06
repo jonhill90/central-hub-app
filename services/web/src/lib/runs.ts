@@ -5,6 +5,8 @@
 // The only module in src/ that imports the runs reader.
 import { LoopAbsent, LoopReadError, pgRun, pgRuns, pgWorkTasks } from './runs-pg'
 import { LIST_DEFAULT, TASK_STATUSES, taskListOut, type WorkTaskList } from './work-board-catalog'
+import { LEASE_STATES, type RunLease } from './acpx'
+export type { RunLease }
 
 export const RUN_STATUSES = ['RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN'] as const
 export type RunStatus = (typeof RUN_STATUSES)[number]
@@ -19,6 +21,8 @@ export interface RunSummary {
   run_id: string; graph_id: string; status: RunStatus; final_node: string | null
   total_tokens_in: number; total_tokens_out: number
   created_at: string; updated_at: string; finished_at: string | null; receipt_sha256: string | null
+  /** Spec 0044: one run's lease (its detail only), as loop.runs keeps it. */
+  lease?: RunLease
 }
 export interface RunStep {
   step_index: number; node_id: string; round_num: number; status: string; verdict: string | null
@@ -96,6 +100,11 @@ function toRun(r: Record<string, unknown>): RunSummary {
   }
 }
 
+function toLease(r: Record<string, unknown>): RunLease {
+  const state = (LEASE_STATES as readonly unknown[]).includes(r.lease_state) ? r.lease_state as RunLease['state'] : 'none'
+  return { owner: opt(r.lease_owner), expires_at: opt(r.lease_expires_at), heartbeat_at: opt(r.heartbeat_at), state }
+}
+
 export async function list(q: RunQuery): Promise<RunList> {
   checkLimit(q.limit)
   if (q.status !== null && !(RUN_STATUSES as readonly string[]).includes(q.status)) refuse(`status must be one of ${RUN_STATUSES.join(', ')}`)
@@ -116,7 +125,7 @@ export async function get(runId: string): Promise<RunDetail> {
   if (absent(found)) return found
   return {
     available: true,
-    run: toRun(found.run),
+    run: { ...toRun(found.run), lease: toLease(found.run) },
     steps: found.steps.map((s) => ({
       step_index: num(s.step_index), node_id: str(s.node_id), round_num: num(s.round_num), status: str(s.status), verdict: opt(s.verdict),
       tokens_in: num(s.tokens_in), tokens_out: num(s.tokens_out), receipt_sha256: str(s.receipt_sha256), created_at: str(s.created_at),

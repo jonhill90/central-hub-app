@@ -9,6 +9,12 @@
 // nothing. The Threads column lists the selected agent's threads (archived ones on request), each with its linked task
 // or run; a click reads its messages back; + New thread starts an empty one. A refused turn stays in the thread as a
 // receipt. Each reply has Create Task and Assert Fact, which open a drawer prefilled from it (ChatActionDrawers.tsx).
+//
+// Spec 0044: a turn on a subscription harness (an acpx_harness provider) runs as a job on an acpx worker. One still
+// running when loop-engine's wait ends comes back 202 with its job: the conversation shows a pending reply naming the
+// harness and the worker, asks /api/v1/workbench/harness/jobs/<id> every 1.5 seconds (for at most about ten minutes, and
+// never once the page is gone), and when the job ends reads the thread again, where loop-engine kept the reply or the
+// receipt. Each reply carries a provenance pill: the skills and facts injected into its prompt and the ontology's version.
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Archive, ArchiveRestore, Bot, Box, KeyRound, Lightbulb, ListChecks, ListPlus, MessageSquare, MessagesSquare, Plus, Search, Send, ShieldCheck, Sparkles, Workflow, Wrench } from 'lucide-react'
@@ -20,6 +26,7 @@ import {
   THREADS_API, threadHistory, threadPath, threadWhen, threadsQuery,
   type WbChatThread, type WbChatThreadDetail, type WbChatThreadList, type WbChatThreadMessage,
 } from '@/lib/chat-threads'
+import { JOB_DONE, JOB_POLL_MAX, JOB_POLL_MS, harnessJobPath, pendingText, provenanceText, provenanceTitle, type JobStatus, type WbHarnessJob } from '@/lib/acpx'
 import { AssertFactDrawer, CreateTaskDrawer, type ReplyRef } from './ChatActionDrawers'
 import { send as request, sendChat, sentence } from './workbench-api'
 
@@ -40,6 +47,18 @@ const READ_ONLY = 'Read-only: sending needs loop control on and an admin (lab-ad
 /** A sentence with a capital and one full stop at its end. */
 const said = (s: string) => { const t = sentence(s.trim()); return /[.!?…]$/.test(t) ? t : `${t}.` }
 const SECRET_CODES = ['secret_not_mounted', 'secret_ref_missing', 'secret_ref_disallowed', 'secret_invalid']
+/** Spec 0044: a harness job /chat is following: the conversation it belongs to, its thread, and what it last said. */
+interface PendingJob { key: string; threadId: string | null; agentId: string; job_id: string; harness: string; status: JobStatus; worker: string | null; note: string | null }
+
+/** A reply's provenance pill (spec 0044): what was injected into its prompt, and the harness that ran it. */
+export function ProvenancePill({ turn }: { turn: Pick<Turn, 'result' | 'kept'> }) {
+  const ctx = turn.result?.context ?? turn.kept?.metadata.context
+  const meta = turn.kept?.metadata.harness
+  const via = turn.result?.harness ?? (typeof meta === 'string' ? meta : null)
+  if (!ctx && !via) return null
+  const label = ctx ? provenanceTitle(ctx, via) : `Run via ${via}.`
+  return <span className="ch-prov" title={label} aria-label={label}><Sparkles size={11} aria-hidden="true" />{ctx ? provenanceText(ctx, via) : `via ${via}`}</span>
+}
 
 export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { view: WorkbenchView; initialAgent?: string; initialThread?: string }) {
   const live = view.state === 'on' && view.agents !== null
@@ -59,6 +78,8 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<WbChatError | null>(null)
   const [spent, setSpent] = useState({ turns: 0, tokens: 0, cost: 0, priced: 0, recorded: 0, recordedCost: 0, recordedPriced: 0 })
+  const [job, setJob] = useState<PendingJob | null>(null)
+  const [jobNote, setJobNote] = useState<string | null>(null)
   const stream = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
 
@@ -71,7 +92,9 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
   const choices = agent ? chatModels(agent) : []
   const model = agent ? (picked[agent.agent_id] && choices.includes(picked[agent.agent_id]) ? picked[agent.agent_id] : choices[0] ?? null) : null
   const ready = agent ? readiness(agent, view.models, view.providers, model) : null
-  const canSend = view.canWrite && live && agent !== null && model !== null && !busy
+  const threadKey = agent ? openId ?? `new:${agent.agent_id}` : ''
+  const waiting = job !== null && job.key === threadKey
+  const canSend = view.canWrite && live && agent !== null && model !== null && !busy && !waiting
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const shown = agents.filter((a) => words.every((w) => `${a.display_name} ${a.handle} ${a.agent_id} ${a.role} ${a.primary_model ?? ''}`.toLowerCase().includes(w)))
 
@@ -98,6 +121,45 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
     if (r.ok) setTurns((t) => ({ ...t, [threadId]: r.result.messages.map(fromKept) }))
     else setListErr(sentence(r.error))
   }, [])
+
+  // Spec 0044: follow a queued harness job until it ends, then read its thread again; stop when the page goes.
+  const jobId = job?.job_id ?? null
+  useEffect(() => {
+    if (!job) return
+    const { job_id: id, threadId, key, agentId } = job
+    let stop = false
+    let n = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const tick = async () => {
+      if (stop) return
+      n += 1
+      const r = await request<{ job: WbHarnessJob }>('GET', harnessJobPath(id))
+      if (stop) return
+      if (r.ok && JOB_DONE.includes(r.result.job.status)) {
+        const j = r.result.job
+        setJob(null)
+        if (threadId) { void readThread(threadId); if (threadsOn) void readList(agentId, archived) }
+        else {
+          const done: Turn = j.status === 'completed' && j.result_text !== null
+            ? { role: 'assistant', status: 'ok', content: j.result_text, message_id: null }
+            : { role: 'system', status: 'error', content: j.error_text ?? `the ${j.harness} job ended ${j.status}`, message_id: null }
+          setTurns((t) => ({ ...t, [key]: [...(t[key] ?? []), done] }))
+        }
+        if (j.status !== 'completed') setJobNote(`The ${j.harness} job ended ${j.status}${j.error_text ? `: ${j.error_text}` : ''}.`)
+        return
+      }
+      if (r.ok) setJob((cur) => (cur && cur.job_id === id ? { ...cur, status: r.result.job.status, worker: r.result.job.claimed_by, note: r.result.job.progress_note } : cur))
+      if (n >= JOB_POLL_MAX) {
+        setJob(null)
+        setJobNote(`The ${job.harness} job is still running after ten minutes; loop-engine keeps its reply in the thread when it ends. Open the thread again later.`)
+        return
+      }
+      timer = setTimeout(tick, JOB_POLL_MS)
+    }
+    timer = setTimeout(tick, JOB_POLL_MS)
+    return () => { stop = true; if (timer) clearTimeout(timer) }
+    // The job's id alone restarts the loop; its status changes as it is followed.
+  }, [jobId])
 
   useEffect(() => {
     if (threadsOn && agent && lists[agent.agent_id] === undefined) void readList(agent.agent_id, archived)
@@ -159,10 +221,19 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
     // The kept conversation goes back as history: answered prompts and their replies, never a refusal's receipt.
     const messages = chatHistory(threadHistory(thread), content)
     setTurns((t) => ({ ...t, [key]: [...(t[key] ?? []), { role: 'user', status: 'ok', content, message_id: null }] }))
-    setDraft(''); setBusy(true); setErr(null)
+    setDraft(''); setBusy(true); setErr(null); setJobNote(null)
     const r = await sendChat({ agent_id: id, messages, model_id: model, ...(openId ? { thread_id: openId } : {}) })
     setBusy(false)
-    if (r.ok) {
+    if (r.ok && 'queued' in r) {
+      // Spec 0044: the prompt is kept and a worker has the job; the reply comes into the thread when it ends.
+      const q = r.queued
+      const tid = q.thread_id
+      const sent = [...(turns[key] ?? []), { role: 'user' as const, status: 'ok' as const, content, message_id: q.user_message_id }]
+      setTurns((t) => ({ ...t, [tid ?? key]: sent, ...(tid && tid !== key ? { [key]: [] } : {}) }))
+      if (tid && tid !== openId) { setOpen((o) => ({ ...o, [id]: tid })); address(id, tid) }
+      if (tid && threadsOn) void readList(id, archived)
+      setJob({ key: tid ?? key, threadId: tid, agentId: id, job_id: q.job_id, harness: q.harness, status: q.status, worker: null, note: null })
+    } else if (r.ok) {
       const res = r.result
       const sent = [...(turns[key] ?? []), { role: 'user' as const, status: 'ok' as const, content, message_id: res.user_message_id ?? null },
         { role: 'assistant' as const, status: 'ok' as const, content: res.reply, message_id: res.assistant_message_id ?? null, result: res }]
@@ -341,6 +412,7 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
                             : <div className="ch-bubble">{t.content}</div>}
                           {t.result && <p className="ch-receipt"><code>{receipt(t.result)}</code>{t.result.reply_truncated && <span> · reply cut at 32,000 characters</span>}</p>}
                           {!t.result && t.kept && t.role === 'assistant' && <p className="ch-receipt"><code>{keptReceipt(t.kept)}</code></p>}
+                          {t.role === 'assistant' && <ProvenancePill turn={t} />}
                           {t.role === 'assistant' && t.status === 'ok' && view.canWrite && (
                             <div className="ch-acts" role="group" aria-label="Act on this reply">
                               <button type="button" className="ch-act" onClick={() => setDrawer({ kind: 'task', reply: { content: t.content, message_id: t.message_id, agent, thread: active } })}><ListPlus size={13} aria-hidden="true" />Create Task</button>
@@ -356,9 +428,19 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
                         <div className="ch-msg-b"><div className="ch-bubble"><span className="ch-dots" aria-label="Waiting for the reply"><i /><i /><i /></span> Asking {model}…</div></div>
                       </li>
                     )}
+                    {waiting && job && (
+                      <li className="ch-msg a pending ch-job" aria-busy="true">
+                        <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true">{monogram(agent.display_name)}</span>
+                        <div className="ch-msg-b">
+                          <div className="ch-bubble"><span className="ch-dots" aria-hidden="true"><i /><i /><i /></span> {pendingText(job.harness, job.status, job.worker)}</div>
+                          <p className="ch-receipt"><code>{job.job_id} · {job.status}{job.note ? ` · ${job.note}` : ''}</code></p>
+                        </div>
+                      </li>
+                    )}
                   </ol>
                 )}
               </div>
+              {jobNote && <p className="wb-note info ch-note" role="status">{jobNote}</p>}
               {err && <ChatErrorCallout err={err} />}
               <form className="ch-composer" onSubmit={(e) => { e.preventDefault(); send(draft) }}>
                 <div className="ch-comp-row">

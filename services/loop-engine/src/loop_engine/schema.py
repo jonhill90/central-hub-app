@@ -56,6 +56,8 @@ NAME = r"^[a-z][a-z0-9-]{0,63}$"
 MODEL = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
 # Spec 0040: a worker or judge may name the workbench agent whose model, provider, key and policy a live run uses.
 AGENT = r"^[a-z0-9][a-z0-9_-]{0,63}$"
+# Spec 0044: a judge the engine decides itself in a live run, from the runtime facts (graph_analyze.py), not a model.
+ENGINES = ("blast_radius", "contradictions")
 
 
 def _text(max_length: int) -> dict:
@@ -137,7 +139,8 @@ JSON_SCHEMA: dict = {
         "agent": {"type": "string", "pattern": AGENT},
         "worker": _node("worker", ("runner",), runner={"$ref": "#/$defs/runner"}, agent={"$ref": "#/$defs/agent"}),
         "judge": _node(
-            "judge", ("runner", "criteria"), runner={"$ref": "#/$defs/runner"}, criteria=_ID, agent={"$ref": "#/$defs/agent"}
+            "judge", ("runner", "criteria"), runner={"$ref": "#/$defs/runner"}, criteria=_ID, agent={"$ref": "#/$defs/agent"},
+            engine={"enum": list(ENGINES)},
         ),
         "script": _node("script", ("check",), check=_ID),
         "diamond": _node(

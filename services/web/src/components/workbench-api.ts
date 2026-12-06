@@ -1,7 +1,7 @@
 // The workbench pages' one way to change anything (spec 0036): a JSON request to the app's own /api/v1/workbench/*,
 // with the X-Central-Hub-Action header those routes require for a change. The route answers the app's fixed sentence
 // or the field a check refused, and that sentence is what the pages show.
-import type { ChatMessage, WbChatError, WbChatResult } from '@/lib/workbench-catalog'
+import type { ChatMessage, WbChatError, WbChatQueued, WbChatResult } from '@/lib/workbench-catalog'
 
 export type Sent<T> = { ok: true; result: T } | { ok: false; status: number; error: string; reason: string | null }
 
@@ -32,8 +32,9 @@ export const sentence = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
 
 export const CHAT_API = '/api/v1/workbench/chat'
 
-/** One chat turn (spec 0038): the reply and its receipt, or the refusal with everything the route said about it. */
-export async function sendChat(body: { agent_id: string; messages: ChatMessage[]; model_id?: string; thread_id?: string }): Promise<{ ok: true; result: WbChatResult } | { ok: false; error: WbChatError }> {
+/** One chat turn (spec 0038): the reply and its receipt, or the refusal with everything the route said about it. Spec
+ *  0044: or, from a harness still running its job (202), the job to follow. */
+export async function sendChat(body: { agent_id: string; messages: ChatMessage[]; model_id?: string; thread_id?: string }): Promise<{ ok: true; result: WbChatResult } | { ok: true; queued: WbChatQueued } | { ok: false; error: WbChatError }> {
   try {
     const res = await fetch(CHAT_API, {
       method: 'POST', credentials: 'same-origin', cache: 'no-store',
@@ -41,6 +42,7 @@ export async function sendChat(body: { agent_id: string; messages: ChatMessage[]
       body: JSON.stringify(body),
     })
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+    if (res.status === 202 && data.ok === true) return { ok: true, queued: data.result as WbChatQueued }
     if (res.ok && data.ok === true) return { ok: true, result: data.result as WbChatResult }
     const pick = (k: string) => (typeof data[k] === 'string' ? data[k] as string : undefined)
     return {

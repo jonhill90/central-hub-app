@@ -25,6 +25,10 @@
 // Spec 0042: connectors (checkConnector: the same key rules, an endpoint that is https or, with no secret_ref, http to
 // loopback or a cluster Service, and an env: reference only to LOOP_ENGINE_CONNECTOR_* or HUB_CONNECTOR_*), installed
 // skills and plugins (checkPlugin), the marketplace and an agent's box spec, each read back to the contract's fields.
+//
+// Spec 0044: an `acpx_harness` provider is a subscription harness run by an off-cluster acpx worker: its base_url is
+// exactly acpx://<harness> (ACPX_HARNESSES), it has no key, so a secret_ref or key_hint is refused, its answer names the
+// harness and its secret_status is `subscription_harness`, and its probe counts the workers online for that harness.
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
 import type { WbAgent, WbConnector, WbMarketplace, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
@@ -74,7 +78,10 @@ const CAPABILITY = /^[a-z][a-z0-9_-]{0,31}$/
 export const AGENT_STATUSES = ['running', 'idle', 'paused', 'draft'] as const
 export const BOX_RUNTIMES = ['k8s-job', 'container', 'none'] as const
 export const BOX_TARGETS = ['c1', 'talos', 'azure'] as const
-export const PROVIDER_KINDS = ['anthropic', 'openai', 'openai_compatible', 'ollama'] as const
+export const PROVIDER_KINDS = ['anthropic', 'openai', 'openai_compatible', 'ollama', 'acpx_harness'] as const
+/** Spec 0044: the harnesses an acpx worker may advertise, each an acpx_harness provider's base_url `acpx://<harness>`. */
+export const ACPX_HARNESSES = ['claude-acpx', 'codex-acpx', 'gemini-acpx'] as const
+export const ACPX_URL = /^acpx:\/\/(claude-acpx|codex-acpx|gemini-acpx)$/
 export const PROVIDER_STATUSES = ['connected', 'auth_required', 'not_connected', 'degraded', 'unknown'] as const
 /** Spec 0040: the one host a kind's key is for, unless the deployment allows another by name (loop-engine's rule). */
 export const PINNED_HOSTS: Readonly<Record<string, string>> = { anthropic: 'api.anthropic.com', openai: 'api.openai.com' }
@@ -98,6 +105,8 @@ const CLUSTER_SUFFIX = '.svc.cluster.local'
 export const LOCAL_KINDS = ['ollama', 'openai_compatible'] as const
 /** Whether a provider's key can be found now (spec 0038, loop-engine's secret_resolver.py); never the key. */
 export const SECRET_STATUSES = ['ready', 'not_required', 'not_mounted', 'missing_ref', 'disallowed'] as const
+/** A provider's: those, and spec 0044's `subscription_harness` (an acpx_harness provider, which has no key). */
+export const PROVIDER_SECRET_STATUSES = [...SECRET_STATUSES, 'subscription_harness'] as const
 
 const chars = (s: string) => [...s].length // code points, as loop-engine counts
 
@@ -171,6 +180,13 @@ const isLocalHost = (host: string) => LOCAL_HOSTS.has(host) || host.endsWith(CLU
 export function checkBaseUrl(kind: string | null, v: unknown): string {
   const s = text(v, 'base_url', 1, 512)
   if (/[^\x21-\x7e]/.test(s) || s.includes('\\')) bad('base_url holds only printable ASCII, with no space or backslash')
+  // Spec 0044: an acpx_harness provider's is acpx://<harness> exactly, and only its is (a change that names no kind may
+  // send one; loop-engine checks it against the stored kind).
+  if (kind === 'acpx_harness' || s.toLowerCase().startsWith('acpx:')) {
+    if (kind !== null && kind !== 'acpx_harness') bad('only an acpx_harness provider\'s base_url is acpx://<harness>')
+    if (!ACPX_URL.test(s)) bad(`an acpx_harness provider's base_url is acpx:// and one of ${ACPX_HARNESSES.join(', ')}`)
+    return s
+  }
   let u: URL
   try { u = new URL(s) } catch { return bad('base_url cannot be parsed') }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') bad('base_url is an https URL with a host')
@@ -371,6 +387,10 @@ export function checkProvider(body: Json, pathId: string | null): Json {
   if ('key_hint' in body) out.key_hint = checkKeyHint(body.key_hint)
   if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
   if (typeof out.kind === 'string' && typeof out.base_url === 'string') checkKeyEndpoint(out.kind, out.base_url, (out.secret_ref as string | null | undefined) ?? null)
+  // Spec 0044: a subscription harness has no key, so nothing names one.
+  if ((out.kind === 'acpx_harness' || (typeof out.base_url === 'string' && ACPX_URL.test(out.base_url))) && ((out.secret_ref ?? null) !== null || (out.key_hint ?? null) !== null)) {
+    bad('an acpx_harness provider has no key: secret_ref and key_hint are null')
+  }
   if (pathId === null) {
     for (const k of ['provider_id', 'display_name', 'kind', 'base_url']) if (!(k in out)) bad(`a new provider names ${k}`)
   } else {
@@ -428,13 +448,17 @@ export function providerOut(r: unknown): Json | null {
   if (!isObj(r)) return null
   // The request rules again: a reference that is not one, or a hint that shows too much, is never passed on.
   const passes = (check: (v: unknown) => unknown, v: unknown) => { try { check(v); return true } catch { return false } }
+  const acpx = r.kind === 'acpx_harness'
   const ok = SLUG.test(String(r.provider_id)) && str(r.display_name, 128) && (PROVIDER_KINDS as readonly unknown[]).includes(r.kind)
     && str(r.base_url, 512) && passes(checkSecretRef, r.secret_ref) && passes(checkKeyHint, r.key_hint)
     && typeof r.enabled === 'boolean' && (PROVIDER_STATUSES as readonly unknown[]).includes(r.status) && intOrNull(r.latency_ms)
     && (r.last_checked_at === null || time(r.last_checked_at)) && typeof r.has_secret_ref === 'boolean' && time(r.created_at) && time(r.updated_at)
-    && (r.secret_status === undefined || (SECRET_STATUSES as readonly unknown[]).includes(r.secret_status))
-  // secret_status is spec 0038's: kept when loop-engine sends it.
-  return ok ? pick(r, [...PROVIDER_FIELDS, 'status', 'latency_ms', 'last_checked_at', 'has_secret_ref', 'created_at', 'updated_at', ...(r.secret_status === undefined ? [] : ['secret_status'])]) : null
+    && (r.secret_status === undefined || (PROVIDER_SECRET_STATUSES as readonly unknown[]).includes(r.secret_status))
+    // Spec 0044: a subscription harness is acpx://<harness>, names no key and its harness; no other provider names one.
+    && (!acpx || (ACPX_URL.test(String(r.base_url)) && r.secret_ref === null && r.key_hint === null && (r.harness === undefined || r.harness === String(r.base_url).slice(7))))
+    && (acpx || r.harness === undefined || r.harness === null) && (acpx || r.secret_status !== 'subscription_harness')
+  // secret_status is spec 0038's and harness spec 0044's: each kept when loop-engine sends it.
+  return ok ? pick(r, [...PROVIDER_FIELDS, 'status', 'latency_ms', 'last_checked_at', 'has_secret_ref', 'created_at', 'updated_at', ...(['secret_status', 'harness'] as const).filter((k) => r[k] !== undefined)]) : null
 }
 
 export function modelOut(r: unknown): Json | null {
@@ -452,7 +476,9 @@ function probeOut(r: unknown): Json | null {
   const ok = SLUG.test(String(r.provider_id)) && (PROVIDER_STATUSES as readonly unknown[]).includes(r.status) && intOrNull(r.latency_ms)
     && (r.http_status === null || (int(r.http_status, 100) && (r.http_status as number) <= 599))
     && (r.reason === null || (typeof r.reason === 'string' && /^[a-z_]{1,40}$/.test(r.reason))) && time(r.checked_at)
-  return ok ? pick(r, ['provider_id', 'status', 'latency_ms', 'http_status', 'reason', 'checked_at']) : null
+    // Spec 0044: an acpx_harness probe names its harness and how many workers advertising it are online.
+    && (r.harness === undefined || (ACPX_HARNESSES as readonly unknown[]).includes(r.harness)) && (r.workers_online === undefined || int(r.workers_online))
+  return ok ? pick(r, ['provider_id', 'status', 'latency_ms', 'http_status', 'reason', 'checked_at', ...(['harness', 'workers_online'] as const).filter((k) => r[k] !== undefined)]) : null
 }
 
 const passes = (check: (v: unknown) => unknown, v: unknown) => { try { check(v); return true } catch { return false } }

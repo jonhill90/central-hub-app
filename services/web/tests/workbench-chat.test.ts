@@ -9,7 +9,7 @@ import path from 'node:path'
 import { deriveKey, seal } from '@/lib/auth/crypto'
 import { POST as chat } from '@/app/api/v1/workbench/chat/route'
 import { CHAT_CODES, CHAT_TIMEOUT_MS, checkChat, chatOut, workbenchChat } from '@/lib/workbench-chat'
-import { LOCAL_KINDS, SECRET_STATUSES, WB_REASONS, checkBaseUrl, checkModel, isWorkbenchPath, loadWorkbench, modelOut, providerOut } from '@/lib/workbench-control'
+import { LOCAL_KINDS, PROVIDER_SECRET_STATUSES, SECRET_STATUSES, WB_REASONS, checkBaseUrl, checkModel, isWorkbenchPath, loadWorkbench, modelOut, providerOut } from '@/lib/workbench-control'
 import {
   CHAT_STARTERS, PROVIDER_SLOTS, SECRET_STATUS_LABELS, ceiling, chatHistory, chatModels, priceText, readiness, receipt,
   type ChatMessage, type WbAgent, type WbModel, type WbProvider, type WorkbenchView,
@@ -241,7 +241,7 @@ describe('the /chat workspace (spec 0038)', () => {
     expect(readiness(b, [model('stub-model', 'local-gateway', { enabled: false })], VIEW.providers).state).toBe('no_model')
     expect(readiness(b, VIEW.models, [provider('local-gateway', { enabled: false })]).state).toBe('no_model')
     expect(readiness(b, VIEW.models, [provider('local-gateway', { secret_status: 'disallowed' })]).state).toBe('key_needed')
-    expect(Object.keys(SECRET_STATUS_LABELS).sort()).toEqual([...SECRET_STATUSES].sort())
+    expect(Object.keys(SECRET_STATUS_LABELS).sort()).toEqual([...PROVIDER_SECRET_STATUSES].sort()) // spec 0044 adds subscription_harness
   })
   it('offers the primary then the fallback model, sends a history within loop-engine\'s limits, and writes an honest receipt', () => {
     expect(chatModels(VIEW.agents![2])).toEqual(['gpt-6-sol', 'gpt-6-mini'])

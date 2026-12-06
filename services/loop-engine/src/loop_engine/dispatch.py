@@ -49,6 +49,13 @@ Spec 0031 adds two routes, each reading the store under the same lock:
   under the lock; the probes run after it, so a slow swap sample never holds a start); with the gate off,
   `enabled: false` and `ok: null`, never a pass that was not measured.
 
+Spec 0044 (Audit #11): every run this server starts or resumes holds a lease in its row, owned by the dispatcher
+(`lease_owner`, `serve-<hex>` by default) for `lease_ttl` seconds and renewed by a heartbeat thread every third of that
+while the run goes; a run that pauses or fails lets it go. Before a run is started or resumed and before a reclaim, the
+dispatcher reclaims every RUNNING or UNKNOWN run whose lease has run out and that no controller holds (not one of its
+own, and its lock free): it is FAILED with a `reclaim_freed` event (`lease_expired`), so a crashed worker never keeps a
+slot. A store without the lease columns (a schema not yet migrated) runs as before, unleased.
+
 Spec 0041: with `runtime_facts` (a factory of the runtime facts store, `runtime_facts.py`), a run this server takes to
 DELIVERED, started or resumed, has its receipt's facts appended once: `verdict DELIVERED`, `status delivered` and
 `delivered_receipt`, `measured_live` from a `run_receipt` whose sha256 is the one the run's row holds. They are written
@@ -70,6 +77,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .checkpoint import (
+    FINAL_STATUSES,
     RUN_ID,
     SLOT_STATUSES,
     CheckpointError,
@@ -103,6 +111,7 @@ MAX_EPOCH = 1e11  # seconds since the epoch: past any real boot or start time
 HARNESS = re.compile(r"^[a-z][a-z0-9-]{0,31}$")  # the runs.harness column's rule
 COMM = re.compile(r"^[\x20-\x7e]{1,15}$")  # /proc/<pid>/comm: at most 15 characters
 PRESSURE_OFF = {"enabled": False, "known": False, "ok": None, "reasons": ["pressure gate is off"]}
+LEASE_TTL = 120  # seconds a run's lease lasts unless renewed (spec 0044); renewed every third of it
 
 Bindings = Callable[[], "tuple[Executors, ArtifactSource]"]
 
@@ -133,6 +142,8 @@ class Dispatcher:
         pressure_limits: PressureLimits = PressureLimits(),
         reclaim_probes: ReclaimProbes | None = None,
         runtime_facts: Callable[[], Any] | None = None,
+        lease_ttl: int = LEASE_TTL,
+        lease_owner: str | None = None,
     ) -> None:
         root = Path(graphs_dir)
         if not root.is_dir():
@@ -148,6 +159,10 @@ class Dispatcher:
         self.pressure_limits = pressure_limits
         self.reclaim_probes = reclaim_probes
         self.runtime_facts = runtime_facts
+        if type(lease_ttl) is not int or not 1 <= lease_ttl <= 3600:
+            raise ValueError("lease_ttl is a whole number of seconds from 1 to 3600")
+        self.lease_ttl = lease_ttl
+        self.lease_owner = lease_owner or f"serve-{uuid.uuid4().hex[:12]}"
         self._slots = threading.BoundedSemaphore(max_concurrent)
         self._lock = threading.Lock()
         self._active: set[str] = set()
@@ -318,6 +333,7 @@ class Dispatcher:
             raise DispatchRefused(400, 'the body is {} or {"evidence": {...}}')
         given = None if body.get("evidence") is None else _evidence(body["evidence"])
         with self._lock, contextlib.closing(self.store_factory()) as store:
+            self._reclaim_expired(store)
             run = store.get_run(run_id)
             if run is None:
                 raise DispatchRefused(404, "no such run")
@@ -342,6 +358,39 @@ class Dispatcher:
                 store.unlock_run(run_id)
         self._log(f"run {run_id} reclaimed to FAILED ({decision.reason})")
         return {"run_id": run_id, "status": "FAILED", "action": "free", "reason": decision.reason}
+
+    def reclaim_expired_leases(self) -> list[str]:
+        """Every RUNNING or UNKNOWN run whose lease ran out and that no controller holds, made FAILED (spec 0044); the
+        run ids freed."""
+        with self._lock, contextlib.closing(self.store_factory()) as store:
+            return self._reclaim_expired(store)
+
+    def _reclaim_expired(self, store: CheckpointStore) -> list[str]:
+        """Under the dispatcher's lock: a run going on this server is skipped, as is one whose lock another controller
+        holds; a store that cannot say (no lease columns, a lost connection) frees nothing."""
+        try:
+            expired = store.expired_leases()
+        except CheckpointError:
+            return []
+        freed = []
+        for run_id in expired:
+            if run_id in self._active:
+                continue
+            try:
+                store.lock_run(run_id)
+            except RunLockedError:
+                continue
+            try:
+                if store.reclaim_expired_lease(run_id):
+                    freed.append(run_id)
+                    self._claims.pop(run_id, None)
+            except CheckpointError as exc:
+                self._log(f"run {run_id}: its expired lease was not reclaimed ({exc.__class__.__name__})")
+            finally:
+                store.unlock_run(run_id)
+        for run_id in freed:
+            self._log(f"run {run_id} reclaimed to FAILED (lease_expired)")
+        return freed
 
     def pressure_status(self) -> dict:
         """GET /pressure: may one more run start now? Off, `ok` is None: an unmeasured pass is never shown."""
@@ -374,6 +423,7 @@ class Dispatcher:
         the run, and a refusal found under the lock comes back here."""
         with self._lock:
             with contextlib.closing(self.store_factory()) as store:
+                self._reclaim_expired(store)
                 open_runs = store.open_runs()
             if run_id in self._active:
                 raise DispatchRefused(409, "the run is going on this server")
@@ -428,9 +478,18 @@ class Dispatcher:
                     handoff.refuse(exc)
                     return
                 started = True
+                leased = self._take_lease(store, run_id)
                 handoff.accept()
-                # The lock is held already, so run_graph's lock_run holds it on; it lets it go when the run stops.
-                receipt = run_graph(data, store, executors, artifacts, run_id=run_id, resume=True, adopt=adopt)
+                beat = _Heartbeat(self, run_id) if leased else None
+                try:
+                    # The lock is held already, so run_graph's lock_run holds it on; it lets it go when the run stops.
+                    receipt = run_graph(data, store, executors, artifacts, run_id=run_id, resume=True, adopt=adopt)
+                finally:
+                    if beat is not None:
+                        beat.stop()
+                if leased and receipt.get("status") not in FINAL_STATUSES:
+                    with contextlib.suppress(CheckpointError):
+                        store.release_lease(run_id, self.lease_owner)
             self._log(f"run {run_id} stopped {receipt.get('status')}")
             if receipt.get("status") == "DELIVERED":
                 self.emit_receipt_facts(run_id)
@@ -442,6 +501,24 @@ class Dispatcher:
             self._mark_failed(run_id)
         finally:
             self._release(run_id)
+
+    def _take_lease(self, store: CheckpointStore, run_id: str) -> bool:
+        """The run's lease for this dispatcher (spec 0044); False, logged, when the store keeps none."""
+        try:
+            store.take_lease(run_id, self.lease_owner, self.lease_ttl)
+        except CheckpointError as exc:
+            self._log(f"run {run_id}: no lease was taken ({exc.__class__.__name__})")
+            return False
+        return True
+
+    def heartbeat(self, run_id: str) -> bool:
+        """Renew this dispatcher's lease of a run it is going; False when the store refused (logged by the caller)."""
+        try:
+            with contextlib.closing(self.store_factory()) as store:
+                store.take_lease(run_id, self.lease_owner, self.lease_ttl)
+        except Exception:  # noqa: BLE001 - a lost heartbeat is retried at the next beat
+            return False
+        return True
 
     def _verdict(self, in_flight: int) -> PressureVerdict:
         probes = self.pressure
@@ -508,6 +585,26 @@ class Dispatcher:
             threads = list(self._threads)
         for thread in threads:
             thread.join(timeout)
+
+
+class _Heartbeat:
+    """Renews a run's lease every third of its TTL on its own thread, with its own store, until `stop`."""
+
+    def __init__(self, dispatcher: Dispatcher, run_id: str) -> None:
+        self._dispatcher, self._run_id = dispatcher, run_id
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._beat, name=f"loop-engine-lease-{run_id}", daemon=True)
+        self._thread.start()
+
+    def _beat(self) -> None:
+        interval = max(0.2, self._dispatcher.lease_ttl / 3)
+        while not self._stop.wait(interval):
+            if not self._dispatcher.heartbeat(self._run_id):
+                self._dispatcher._log(f"run {self._run_id}: a lease heartbeat failed; retrying")
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(5)
 
 
 class _Handoff:
@@ -582,7 +679,7 @@ def _entry(path: Path) -> dict:
 
 NODE_FIELDS = (
     "id", "kind", "description", "check", "criteria", "question", "deadline_days", "action", "reason", "condition",
-    "agent",
+    "agent", "engine",
 )
 PANEL_FIELDS = ("id", "description", "judges", "join", "quorum")
 

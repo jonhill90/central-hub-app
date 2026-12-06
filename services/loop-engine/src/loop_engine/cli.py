@@ -11,7 +11,10 @@
     python -m loop_engine migrate [--pg-dsn-env [VAR]]
     python -m loop_engine emit-facts RUN_ID (--db FILE | --pg-dsn-env [VAR])
     python -m loop_engine serve (--db FILE | --pg-dsn-env [VAR]) [--host HOST] [--port PORT] [--bearer-token-env VAR]
+                                [--worker-token-env VAR] [--chat-harness-wait SECONDS]
                                 [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate] [--allow-live-workbench]]
+    python -m loop_engine worker --hub-url URL --token-file FILE --worker-id ID --harnesses H[,H...]
+                                 [--command-template T] [--workdir DIR] [--job-timeout S] [--max-jobs N]
 
 `validate` exits 0 when every file is a valid graph, 1 when any is not (each problem printed with its code and
 location), and 2 for a usage error. `run` validates first and runs nothing when the graph is invalid (exit 1); then it
@@ -54,6 +57,15 @@ key and the usage ledger (workbench_live.py). Off by default, so a server starts
 Spec 0041: and the knowledge graph on the same database: `/workbench/ontology`, `/workbench/facts` (the append-only
 runtime facts, the --db file's runtime_facts or loop.runtime_facts, which `migrate` adds) and `/workbench/rag/*` (the
 retrieval store, its rag_* tables). With --graphs-dir, a run it takes to DELIVERED has its receipt's facts appended.
+
+Spec 0044: `serve` also keeps the subscription meta-harness's pull queue (`/workbench/harness/*`, harness_dispatch.py)
+on the same database; `--worker-token-env VAR` names a second bearer token that reaches only the worker routes
+(it needs `--bearer-token-env` too, with a different token), and
+`--chat-harness-wait` how long /chat waits for a harness turn before it answers 202 (default 25 seconds). A chat turn's
+and a live step's prompt carry the context context_builder.py assembles, its facts read from the same runtime facts.
+Each run it starts holds a lease it renews, and an expired one is reclaimed before the next start. `worker` is the
+pull worker an agent box runs (harness_worker.py): it polls the queue and runs each job through acpx, the prompt on
+stdin, never through a shell.
 """
 
 from __future__ import annotations
@@ -295,20 +307,22 @@ def _rag_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: PgRagStore(dsn, env_name=args.pg_dsn_env)
 
 
-def _chat(args: argparse.Namespace) -> Any:
+def _chat(args: argparse.Namespace, facts: Callable[[], Any] | None = None) -> Any:
     """serve's chat (spec 0038): one policy gate over the usage ledger on the same database as the workbench, opened
-    per read or write; a turn's usage row is written in its messages' transaction (spec 0043)."""
+    per read or write; a turn's usage row is written in its messages' transaction (spec 0043); its context's facts read
+    from `facts` and a harness turn waited for --chat-harness-wait seconds (spec 0044)."""
     from .workbench_chat import WorkbenchChat
 
+    wait = {"facts_factory": facts, "harness_wait": getattr(args, "chat_harness_wait", 25.0)}
     if not args.pg_dsn_env:
         from .policy_gate import SqliteUsageLedger
 
         path = args.db
-        return WorkbenchChat(lambda: SqliteUsageLedger(path), usage_in_store=True)
+        return WorkbenchChat(lambda: SqliteUsageLedger(path), usage_in_store=True, **wait)
     dsn = _pg_dsn(args.pg_dsn_env)
     from .pg_checkpoint import PgUsageLedger
 
-    return WorkbenchChat(lambda: PgUsageLedger(dsn, env_name=args.pg_dsn_env), usage_in_store=True)
+    return WorkbenchChat(lambda: PgUsageLedger(dsn, env_name=args.pg_dsn_env), usage_in_store=True, **wait)
 
 
 def _store(args: argparse.Namespace) -> CheckpointStore:
@@ -385,12 +399,21 @@ def _serve(args: argparse.Namespace) -> int:
             token = os.environ.get(args.bearer_token_env, "")
             if not token:
                 raise _Usage(f"{args.bearer_token_env} is not set; refusing to start")
+        worker_token = None
+        if args.worker_token_env is not None:
+            if not ENV_NAME.match(args.worker_token_env):
+                raise _Usage("--worker-token-env takes the name of an environment variable, not a token")
+            worker_token = os.environ.get(args.worker_token_env, "")
+            if not worker_token:
+                raise _Usage(f"{args.worker_token_env} is not set; refusing to start")
+        if not 0 <= args.chat_harness_wait <= 120:
+            raise _Usage("--chat-harness-wait is from 0 to 120 seconds")
         check_bind(args.host, token)  # before the store is opened: a refused host reaches nothing
         factory = _existing_store(args, "serve")
         factory().close()  # reach the store once now, so a bad setting stops the start, not the first request
-        chat = _chat(args)
         workbench = _workbench_factory(args)
         facts = _facts_factory(args)
+        chat = _chat(args, facts)
         dispatcher = None
         if args.graphs_dir:
             try:
@@ -399,7 +422,7 @@ def _serve(args: argparse.Namespace) -> int:
                     args.graphs_dir,
                     limit,
                     # Spec 0040: live runs only when asked for, through the workbench and /chat's own policy gate.
-                    live=WorkbenchLive(workbench, factory, chat.gate) if live_on else None,
+                    live=WorkbenchLive(workbench, factory, chat.gate, facts_factory=facts) if live_on else None,
                     pressure=linux_probes() if gate else None,
                     reclaim_probes=linux_reclaim_probes(),
                     runtime_facts=facts,
@@ -409,6 +432,7 @@ def _serve(args: argparse.Namespace) -> int:
         server = make_server(
             factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=workbench,
             chat=chat, work_factory=_work_factory(args), facts_factory=facts, rag_factory=_rag_factory(args),
+            worker_token=worker_token,
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)
@@ -676,6 +700,19 @@ def main(argv: list[str] | None = None) -> int:
         help=f"with --graphs-dir: also start live runs, each worker and judge as its workbench agent behind the policy "
         f"gate (spec 0040); off by default; also {LIVE_ENV}=1",
     )
+    serve.add_argument(
+        "--worker-token-env",
+        metavar="VAR",
+        help="a second bearer token, read from VAR, that reaches only the harness worker routes (spec 0044)",
+    )
+    serve.add_argument(
+        "--chat-harness-wait", type=float, default=25.0, metavar="SECONDS",
+        help="how long /chat waits for a subscription harness turn before it answers 202 (default 25)",
+    )
+    from .harness_worker import add_arguments as worker_arguments
+
+    worker = commands.add_parser("worker", help="the subscription harness pull worker an agent box runs (spec 0044)")
+    worker_arguments(worker)
     args = parser.parse_args(argv)
     # A graph file may hold any text, even a lone surrogate, and a diagnostic may name it: print it escaped, never fail.
     if hasattr(sys.stdout, "reconfigure"):
@@ -691,6 +728,10 @@ def main(argv: list[str] | None = None) -> int:
         return _emit_facts(args)
     if args.command == "serve":
         return _serve(args)
+    if args.command == "worker":
+        from .harness_worker import main as worker_main
+
+        return worker_main(args)
 
     results = [_validate(f) for f in args.files]
     valid = all(r["valid"] for r in results)

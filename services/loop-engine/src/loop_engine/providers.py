@@ -62,6 +62,7 @@ class NodeRequest:
     feedback: tuple = ()
     steer: tuple[str, ...] = ()
     agent: str | None = None  # spec 0040: the workbench agent a live run's worker or judge runs as
+    engine: str | None = None  # spec 0044: a judge a live run decides with graph_analyze, not a model
 
 
 @dataclass(frozen=True)

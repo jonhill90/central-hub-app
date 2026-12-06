@@ -37,6 +37,7 @@ from psycopg.rows import dict_row
 from .checkpoint import (
     EVENT_KINDS,
     FINAL_STATUSES,
+    LEASED_STATUSES,
     MAX_STEER,
     OPEN_STATUSES,
     RUN_STATUSES,
@@ -48,6 +49,10 @@ from .checkpoint import (
     StepRecord,
     _check_new_run,
     _check_step,
+    _check_takeable,
+    _plus,
+    check_lease,
+    lease_view,
     _open_run,
     _summary,
     _utc_now,
@@ -146,12 +151,16 @@ class PgCheckpointStore(CheckpointStore):
             with self._guard():
                 found = self._db.execute(
                     "SELECT to_regclass('loop.runs') IS NOT NULL AS ok, EXISTS (SELECT 1 FROM information_schema.columns"
-                    " WHERE table_schema = 'loop' AND table_name = 'runs' AND column_name = 'dry_run') AS dry_run"
+                    " WHERE table_schema = 'loop' AND table_name = 'runs' AND column_name = 'dry_run') AS dry_run,"
+                    " EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'loop' AND table_name = 'runs'"
+                    " AND column_name = 'lease_owner') AS lease"
                 ).fetchone()
             if not found or not found["ok"]:
                 raise CheckpointError("the database has no schema loop: apply sql/loop_schema.sql first")
             # Spec 0040: a schema not yet migrated has no runs.dry_run; its runs read as dry, and a live one is refused.
             self._dry_run_column = bool(found["dry_run"])
+            # Spec 0044: nor, before that migration, a lease: such a run is never leased, so never reclaimed by one.
+            self._lease_columns = bool(found["lease"])
         except BaseException:
             self._quiet_close()
             raise
@@ -285,6 +294,73 @@ class PgCheckpointStore(CheckpointStore):
                     run_id,
                 ),
             )
+
+    # --- the run's lease (spec 0044) ------------------------------------------------------------------------------------
+
+    def _need_lease(self) -> None:
+        if not self._lease_columns:
+            raise CheckpointError("loop.runs has no lease columns: apply sql/loop_schema.sql first")
+
+    def take_lease(self, run_id: str, owner: str, ttl_seconds: int) -> dict:
+        check_lease(owner, ttl_seconds)
+        self._need_lease()
+        now = self._clock()
+        with self._guard(), self._db.transaction():
+            # FOR UPDATE: two owners asking at once take turns, and the second sees the first's lease.
+            row = self._db.execute("SELECT status, lease_owner, lease_expires_at FROM loop.runs WHERE run_id = %s"
+                                   " FOR UPDATE", (run_id,)).fetchone()
+            if row is None:
+                raise CheckpointError(f"no run {run_id!r}")
+            _check_takeable(row["status"], row["lease_owner"], row["lease_expires_at"], owner, now)
+            self._db.execute("UPDATE loop.runs SET lease_owner = %s, lease_expires_at = %s::timestamptz,"
+                             " heartbeat_at = %s::timestamptz WHERE run_id = %s",
+                             (owner, _plus(now, ttl_seconds), now, run_id))
+        return self.lease_of(run_id)  # type: ignore[return-value]
+
+    def release_lease(self, run_id: str, owner: str) -> bool:
+        if not self._lease_columns:
+            return False
+        with self._guard():
+            changed = self._db.execute(
+                "UPDATE loop.runs SET lease_expires_at = NULL WHERE run_id = %s AND lease_owner = %s"
+                " AND status <> ALL(%s::text[])", (run_id, owner, list(FINAL_STATUSES))).rowcount
+        return changed == 1
+
+    def lease_of(self, run_id: str) -> dict | None:
+        if not self._lease_columns:
+            summary = self.run_summary(run_id)
+            return None if summary is None else lease_view(summary["status"], None, None, None, self._clock())
+        with self._guard():
+            row = self._db.execute("SELECT status, lease_owner, lease_expires_at, heartbeat_at FROM loop.runs"
+                                   " WHERE run_id = %s", (run_id,)).fetchone()
+        if row is None:
+            return None
+        return lease_view(row["status"], row["lease_owner"], row["lease_expires_at"], row["heartbeat_at"], self._clock())
+
+    def expired_leases(self) -> list[str]:
+        if not self._lease_columns:
+            return []
+        with self._guard():
+            rows = self._db.execute(
+                "SELECT run_id FROM loop.runs WHERE status = ANY(%s::text[]) AND lease_expires_at IS NOT NULL"
+                " AND lease_expires_at <= %s::timestamptz ORDER BY run_id COLLATE \"C\"",
+                (list(LEASED_STATUSES), self._clock())).fetchall()
+        return [r["run_id"] for r in rows]
+
+    def reclaim_expired_lease(self, run_id: str) -> bool:
+        if not self._lease_columns:
+            return False
+        with self._guard(), self._db.transaction():
+            row = self._db.execute(
+                "SELECT status, lease_owner, final_node, receipt, receipt_sha256 FROM loop.runs WHERE run_id = %s"
+                " AND status = ANY(%s::text[]) AND lease_expires_at IS NOT NULL AND lease_expires_at <= %s::timestamptz"
+                " FOR UPDATE", (run_id, list(LEASED_STATUSES), self._clock())).fetchone()
+            if row is None:
+                return False
+            self.set_run_status(run_id, "FAILED", row["final_node"], row["receipt"], row["receipt_sha256"])
+            self._event(run_id, "reclaim_freed", {"reason": "lease_expired", "source": "lease",
+                                                  "lease_owner": row["lease_owner"]})
+        return True
 
     # --- steps -------------------------------------------------------------------------------------------------------
 
@@ -645,6 +721,7 @@ class PgRagStore(RagStore):
 
 _WORKBENCH_TABLE = re.compile(r"\bworkbench_(agents|providers|models|changes|connectors|plugins)\b")
 _CHAT_TABLE = re.compile(r"\bchat_(threads|messages)\b")
+_HARNESS_TABLE = re.compile(r"\bharness_(workers|jobs)\b")
 
 
 class PgWorkbenchStore(WorkbenchStore):
@@ -721,7 +798,13 @@ class PgWorkbenchStore(WorkbenchStore):
 
     @staticmethod
     def _sql(sql: str) -> str:
-        return _CHAT_TABLE.sub(r"loop.chat_\1", _WORKBENCH_TABLE.sub(r"loop.workbench_\1", sql)).replace("?", "%s")
+        sql = _HARNESS_TABLE.sub(r"loop.harness_\1", _WORKBENCH_TABLE.sub(r"loop.workbench_\1", sql))
+        return _CHAT_TABLE.sub(r"loop.chat_\1", sql).replace("?", "%s")
+
+    def _claim_lock(self) -> str:
+        # Spec 0044: the next job's row is locked for this transaction, and one another worker has locked is skipped,
+        # so two workers polling at once each claim a different job (or none), never the same one.
+        return " FOR UPDATE SKIP LOCKED"
 
     def _rows(self, sql: str, params: tuple) -> list[dict]:
         return self._run(lambda: self._db.execute(self._sql(sql), params).fetchall())

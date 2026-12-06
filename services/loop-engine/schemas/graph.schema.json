@@ -198,6 +198,12 @@
         },
         "agent": {
           "$ref": "#/$defs/agent"
+        },
+        "engine": {
+          "enum": [
+            "blast_radius",
+            "contradictions"
+          ]
         }
       },
       "required": [

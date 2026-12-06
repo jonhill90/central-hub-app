@@ -22,7 +22,8 @@
       "kind": "judge",
       "description": "KEEP_BASE: PASS when pass^k is no worse than the kept baseline on every task, FAIL on any regression.",
       "runner": {"connection": "omniroute", "model": "judge-eval"},
-      "criteria": "keep_base"
+      "criteria": "keep_base",
+      "agent": "reviewer"
     },
     {
       "id": "alert",

@@ -18,6 +18,7 @@
    "id": "fix",
    "kind": "worker",
    "description": "Fix the bug and add a test that fails before the fix and passes after it.",
+   "agent": "builder",
    "model": "builder"
   },
   {
@@ -31,6 +32,7 @@
    "kind": "judge",
    "description": "Is the reported bug gone, and does the new test prove it?",
    "criteria": "acceptance",
+   "agent": "reviewer",
    "model": "judge-acceptance"
   },
   {
@@ -38,6 +40,7 @@
    "kind": "judge",
    "description": "Correctness and clarity, on a model family other than the builder's.",
    "criteria": "code_review",
+   "agent": "reviewer",
    "model": "judge-code-review"
   },
   {

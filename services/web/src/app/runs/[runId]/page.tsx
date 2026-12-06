@@ -4,7 +4,8 @@ import { Activity } from 'lucide-react'
 import { RunsError, hub, type RunDetail } from '@/lib/hub'
 import { RunPill, short, when } from '@/components/RunParts'
 import { RunActions } from '@/components/RunControls'
-import { RunDetailCockpit } from '@/components/RunDetailCockpit'
+import { OriginBadge, RunDetailCockpit } from '@/components/RunDetailCockpit'
+import { originOf } from '@/lib/acpx'
 import { controlAllowed, offers, runDiagnosis, runTopology } from '../control'
 
 export const dynamic = 'force-dynamic'
@@ -46,7 +47,7 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
             </table>
             {control && <RunActions runId={answer.run.run_id} dryRun={dx?.diagnostics?.dry_run ?? null} {...offers(answer.run.status, answer.events)} />}
             <RunDetailCockpit run={answer.run} steps={answer.steps} events={answer.events} topology={drawn?.topology ?? null} topologyNote={drawn?.note ?? ''}
-              diagnostics={dx?.diagnostics ?? null} diagnosticsNote={dx?.note ?? ''} tables={<>
+              diagnostics={dx?.diagnostics ?? null} diagnosticsNote={dx?.note ?? ''} now={Date.now()} tables={<>
               <h2>Steps</h2>
               {answer.steps_total > answer.steps.length && <p><strong>Showing the newest {answer.steps.length} of {answer.steps_total} steps.</strong></p>}
               {answer.steps.length ? (
@@ -55,7 +56,7 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
                   <tbody>
                     {answer.steps.map((s) => (
                       <tr key={`${s.step_index}-${s.node_id}-${s.receipt_sha256}`}>
-                        <td>{s.step_index}</td><td>{s.node_id}</td><td>{s.round_num}</td><td>{s.status}</td>
+                        <td>{s.step_index}</td><td>{s.node_id}<OriginBadge origin={originOf(dx?.diagnostics?.origins ?? [], s)} /></td><td>{s.round_num}</td><td>{s.status}</td>
                         <td>{s.verdict ?? <span className="muted">none</span>}</td>
                         <td>{s.tokens_in} in<br /><small>{s.tokens_out} out</small></td>
                         <td><code title={s.receipt_sha256}>{short(s.receipt_sha256)}</code></td>

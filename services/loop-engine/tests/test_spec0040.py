@@ -19,6 +19,7 @@ from loop_engine.dispatch import Dispatcher, DispatchRefused
 from loop_engine.fault_localization import diagnose
 from loop_engine.policy_gate import PolicyGate, PolicySpec, SqliteUsageLedger, estimate_tokens
 from loop_engine.runner import ResumeError, run_graph
+from loop_engine.runtime_facts import SqliteRuntimeFactsStore
 from loop_engine.schema import check_schema
 from loop_engine.secret_resolver import SecretResolutionError, env_allowed, resolve_provider_secret
 from loop_engine.validator import validate_graph
@@ -216,9 +217,10 @@ def test_concurrent_admissions_reserve_and_cannot_burst_past_the_ceilings():
 def test_a_priced_call_with_no_reported_counts_still_spends_against_the_dollar_cap():
     # Codex review: an estimate is priced, so a provider that reports no counts cannot slip past a cost cap.
     with SqliteWorkbenchStore(clock=clock) as store:
-        # $1 a million tokens: one call reserves its prompt and 1,024 reply tokens (about $0.00106) and fits under
-        # $0.0012; its 4,000-character reply is priced as 1,000 tokens, so the next reservation no longer fits.
-        _seed_chat(store, cost_limit="0.0012", prices=("1", "1"))
+        # $1 a million tokens: one call reserves its prompt (with spec 0044's injected context, about 300 tokens) and
+        # 1,024 reply tokens (about $0.00133) and fits under $0.0016; its 4,000-character reply is priced as 1,000
+        # tokens, so the next reservation no longer fits.
+        _seed_chat(store, cost_limit="0.0016", prices=("1", "1"))
         ledger = SqliteUsageLedger()
         gate = PolicyGate(ledger, clock)
         quiet = lambda call: ProviderAnswer(200, json.dumps({"choices": [{"message": {"content": "x" * 4000}}]}).encode())
@@ -449,7 +451,9 @@ def test_a_live_run_goes_through_each_agents_workbench_gate_and_ledger(tmp_path)
         _seed_agents(store, ["researcher", "reviewer", "synthesizer"])
     provider = _Provider()
     gate = PolicyGate(SqliteUsageLedger(db))
-    live = WorkbenchLive(lambda: SqliteWorkbenchStore(db), lambda: CheckpointStore(db), gate, provider)
+    # Spec 0044: contradiction_check is the engine's (graph_analyze over the runtime facts), so it reads a facts store.
+    live = WorkbenchLive(lambda: SqliteWorkbenchStore(db), lambda: CheckpointStore(db), gate, provider,
+                         facts_factory=lambda: SqliteRuntimeFactsStore(db))
     d = Dispatcher(lambda: CheckpointStore(db), _graphs(tmp_path), live=live, quiet=True)
     d.start({"graph": "research-synthesize-loop.json", "run_id": "live-r", "dry_run": False})
     d.join(30)
@@ -459,10 +463,11 @@ def test_a_live_run_goes_through_each_agents_workbench_gate_and_ledger(tmp_path)
         steps = {s.node_id: s for s in checkpoints.steps("live-r")}
     assert steps["gather"].output["agent"] == "researcher" and steps["gather"].output["tokens_estimated"] is True
     assert steps["fidelity_check"].verdict == "PASS" and steps["fidelity_check"].output["agent"] == "reviewer"
-    assert len(provider.calls) == 5 and all(c.local for c in provider.calls)
+    assert steps["contradiction_check"].output["engine"] == "contradictions"  # decided by the engine: no model call
+    assert len(provider.calls) == 4 and all(c.local for c in provider.calls)
     with SqliteUsageLedger(db) as ledger:
         rows = ledger._db.execute("SELECT principal, run_id, cost_usd FROM usage_ledger ORDER BY usage_id").fetchall()
-    assert {r[1] for r in rows} == {"live-r"} and len(rows) == 5
+    assert {r[1] for r in rows} == {"live-r"} and len(rows) == 4
     assert {r[0] for r in rows} == {"agent:researcher", "agent:reviewer", "agent:synthesizer"}
     assert gate.in_flight("agent:reviewer") == (0, 0)
 
@@ -471,7 +476,7 @@ def test_live_dispatch_refuses_a_graph_without_agents_and_is_off_by_default(tmp_
     db = str(tmp_path / "x.sqlite")
     CheckpointStore(db).close()
     with SqliteWorkbenchStore(db) as store:
-        assert check_live_graph(starter("pr-review-loop"), store)  # its nodes name no agent
+        assert check_live_graph(starter("pr-review-loop"), store)  # its agents (spec 0044) are not in this workbench
         assert any("no workbench agent 'researcher'" in e for e in check_live_graph(starter("research-synthesize-loop"), store))
     live = WorkbenchLive(lambda: SqliteWorkbenchStore(db), lambda: CheckpointStore(db), PolicyGate(SqliteUsageLedger()))
     d = Dispatcher(lambda: CheckpointStore(db), _graphs(tmp_path), live=live, quiet=True)

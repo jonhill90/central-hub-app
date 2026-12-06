@@ -14,7 +14,8 @@
       "id": "build",
       "kind": "worker",
       "description": "Make the change the brief asks for and commit it on the task branch.",
-      "runner": {"connection": "omniroute", "model": "builder"}
+      "runner": {"connection": "omniroute", "model": "builder"},
+      "agent": "builder"
     },
     {
       "id": "gate",
@@ -33,21 +34,24 @@
       "kind": "judge",
       "description": "Does the change meet the brief's acceptance criteria?",
       "runner": {"connection": "omniroute", "model": "judge-acceptance"},
-      "criteria": "acceptance"
+      "criteria": "acceptance",
+      "agent": "reviewer"
     },
     {
       "id": "code_review",
       "kind": "judge",
       "description": "Correctness and clarity, on a model family other than the builder's.",
       "runner": {"connection": "omniroute", "model": "judge-code-review"},
-      "criteria": "code_review"
+      "criteria": "code_review",
+      "agent": "reviewer"
     },
     {
       "id": "security",
       "kind": "judge",
       "description": "Secrets, privilege and network policy; only for risky diffs.",
       "runner": {"connection": "omniroute", "model": "judge-security"},
-      "criteria": "security"
+      "criteria": "security",
+      "agent": "reviewer"
     },
     {
       "id": "escalate",

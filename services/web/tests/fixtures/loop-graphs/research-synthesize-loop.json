@@ -29,6 +29,7 @@
    "description": "Does any source contradict another, or is any outdated? Sees the sources, never the other judge's verdict.",
    "criteria": "contradiction_scan",
    "agent": "reviewer",
+   "engine": "contradictions",
    "model": "judge-contradiction"
   },
   {

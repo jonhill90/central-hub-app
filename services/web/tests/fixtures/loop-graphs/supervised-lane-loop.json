@@ -31,6 +31,7 @@
    "id": "lane_worker",
    "kind": "worker",
    "description": "Fix one defect-family seam, in its own worktree, on a surface no other open lane changes.",
+   "agent": "builder",
    "model": "builder"
   },
   {
@@ -44,6 +45,7 @@
    "kind": "judge",
    "description": "Is the fix correct, judged against the actual git diff and not the pull request's own words?",
    "criteria": "diff_correctness",
+   "agent": "reviewer",
    "model": "judge-code-review"
   },
   {
@@ -51,6 +53,7 @@
    "kind": "judge",
    "description": "Does the diff stay within the one seam, with nothing else changed?",
    "criteria": "diff_scope",
+   "agent": "reviewer",
    "model": "judge-scope"
   },
   {
@@ -58,6 +61,7 @@
    "kind": "judge",
    "description": "Is every claim in the pull request's description true of the diff?",
    "criteria": "diff_claims",
+   "agent": "reviewer",
    "model": "judge-acceptance"
   },
   {

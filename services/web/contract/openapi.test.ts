@@ -56,10 +56,14 @@ const WORKBENCH: Record<string, string[]> = {
   // Spec 0049: the skill source registry.
   '/api/v1/workbench/skill-sources': ['get', 'post'],
   '/api/v1/workbench/skill-sources/{sourceId}': ['patch', 'delete'],
+  // Spec 0050: the agent-box templates.
+  '/api/v1/workbench/box-templates': ['get', 'post'],
+  '/api/v1/workbench/box-templates/preview': ['post'],
+  '/api/v1/workbench/box-templates/{templateId}': ['patch', 'delete'],
 }
 
 describe('openapi/hub-api.yaml', () => {
-  it('is OpenAPI 3.1 and defines the read-only operations, the four loop control POSTs of spec 0025, the graph list of spec 0026, one graph of spec 0029, the workbench of spec 0035, its chat of spec 0038, the task board of spec 0039, the knowledge graph of spec 0041, the capabilities of spec 0042, the chat threads of spec 0043, the harness workers and jobs of spec 0044, the secret vault of spec 0045, the boxes and connector actions of spec 0046, the schedules of spec 0047 and the skill sources of spec 0049', () => {
+  it('is OpenAPI 3.1 and defines the read-only operations, the four loop control POSTs of spec 0025, the graph list of spec 0026, one graph of spec 0029, the workbench of spec 0035, its chat of spec 0038, the task board of spec 0039, the knowledge graph of spec 0041, the capabilities of spec 0042, the chat threads of spec 0043, the harness workers and jobs of spec 0044, the secret vault of spec 0045, the boxes and connector actions of spec 0046, the schedules of spec 0047, the skill sources of spec 0049 and the box templates of spec 0050', () => {
     expect(spec.openapi).toMatch(/^3\.1\./)
     expect(Object.keys(spec.paths).sort()).toEqual(['/api/v1/agents', '/api/v1/catalog', '/api/v1/facts', '/api/v1/facts/stats', '/api/v1/notebook', '/api/v1/notebook/folder', '/api/v1/notebook/note', '/api/v1/notebook/search', '/api/v1/runs', '/api/v1/runs/graphs', '/api/v1/runs/graphs/{name}', ...CONTROL, '/api/v1/runs/{runId}', '/api/v1/systems/proxmox', '/api/v1/work', ...Object.keys(WORKBENCH)].sort())
     for (const [p, ops] of Object.entries(spec.paths)) {

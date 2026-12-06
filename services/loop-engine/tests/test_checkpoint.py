@@ -216,7 +216,7 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
         "workbench_agents", "workbench_providers", "workbench_models", "workbench_changes", "work_tasks", "work_events",
         "runtime_facts", "workbench_connectors", "workbench_plugins", "chat_threads", "chat_messages", "harness_workers",
         "harness_jobs", "ontology_meta", "ontology_kinds", "ontology_predicates", "box_executions", "box_events",
-        "scheduled_triggers", "skill_sources",
+        "scheduled_triggers", "skill_sources", "box_templates",
     }
     # Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's, spec 0035's
     # workbench_* tables the workbench store's, spec 0039's work_* tables the task board's and spec 0041's runtime_facts

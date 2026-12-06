@@ -16,6 +16,9 @@ the panel's rule: any ESCALATE gives ESCALATE; enough PASSes (all, or the quorum
 a judge was blocked, FAIL when not. A judge that errs, answers malformed, or passes a hash other than the one under
 review is BLOCKED, never PASS.
 
+A deliver node's action is applied by the script executor's `deliver(request, action)` when it has one (spec 0050:
+operational.py's puts a plan on the board); its answer is the receipt's `delivery`, and DeliveryFailed FAILs the run.
+
 Every run that stops (delivered, aborted, paused for an ask, failed) gets a receipt: canonical JSON with its own
 sha256, the graph's sha256, the last reviewed diff's sha256, token totals, round counters and every settled step.
 """
@@ -54,6 +57,11 @@ class GraphInvalid(Exception):
     def __init__(self, errors: Sequence[ValidationError | str]) -> None:
         self.errors = list(errors)
         super().__init__("; ".join(map(str, self.errors)))
+
+
+class DeliveryFailed(Exception):
+    """A deliver node's action (spec 0050: a plan published to the task board) could not be applied; the run FAILs
+    there, and a resume tries the delivery again (it is idempotent by run id)."""
 
 
 class ResumeError(Exception):
@@ -230,7 +238,8 @@ class _Run:
             for _ in range(self.max_steps):
                 kind = self.graph.kind(current)
                 if kind in TERMINAL_KINDS:
-                    return self._finish("DELIVERED" if kind == "deliver" else "ABORTED", current)
+                    delivery = self._deliver(current) if kind == "deliver" else None
+                    return self._finish("DELIVERED" if kind == "deliver" else "ABORTED", current, delivery=delivery)
                 self.entries[current] = self.entries.get(current, 0) + 1
                 round_num = self.entries[current]
                 if kind == "panel":
@@ -247,6 +256,22 @@ class _Run:
             return self._finish("PAUSED_ASK", current)
         except _Failed as exc:
             return self._finish("FAILED", current, error=str(exc))
+
+    def _deliver(self, node_id: str) -> dict | None:
+        """Spec 0050: a deliver node's action, applied by the script executor's `deliver(request, action)` when it has
+        one (operational.py's, on a served run); None when it has none or the action is not one it applies, so a run
+        with no such executor ends as before. DeliveryFailed, or any error, FAILs the run at this node."""
+        hook = getattr(self.executors.script, "deliver", None)
+        if not callable(hook):
+            return None
+        request = self._request(node_id, "deliver", self.entries.get(node_id, 0) + 1)
+        try:
+            result = hook(request, str(self.spec[node_id].get("action") or ""))
+        except DeliveryFailed as exc:
+            raise _Failed(f"the delivery failed: {exc}") from None
+        except Exception as exc:  # noqa: BLE001 - a store's error FAILs the run, never escapes the walk
+            raise _Failed(f"the delivery failed ({exc.__class__.__name__})") from None
+        return _as_dict(result) if result is not None else None
 
     def _replayed(self, index: int, node_id: str) -> StepRecord | None:
         recorded = self.settled.get(index)
@@ -486,7 +511,7 @@ class _Run:
 
     # Receipts ---------------------------------------------------------------------------------------------------------
 
-    def _finish(self, status: str, node_id: str, error: str | None = None) -> dict:
+    def _finish(self, status: str, node_id: str, error: str | None = None, delivery: dict | None = None) -> dict:
         frontier = self.store.load_frontier(self.run_id)
         rows = self.store.steps(self.run_id)
         spec = self.spec.get(node_id, {})
@@ -520,6 +545,8 @@ class _Run:
                 for s in frontier.completed
             ],
         }
+        if delivery is not None:
+            receipt["delivery"] = _scrub(delivery, self.secrets)
         if error is not None:
             receipt["error"] = redact(error, self.secrets)
         receipt["receipt_sha256"] = sha256_hex(receipt)

@@ -23,7 +23,7 @@ export type Motion = (typeof MOTIONS)[number]
 export type AvatarChoice = { kind: 'initials' } | { kind: 'preset'; id: PresetId } | { kind: 'image'; dataUrl: string }
 export interface Prefs { avatar: AvatarChoice; motion: Motion; defaultRunsView: RunsView; defaultFactsView: FactsView }
 
-export const DEFAULT_PREFS: Prefs = { avatar: { kind: 'initials' }, motion: 'system', defaultRunsView: 'table', defaultFactsView: 'table' }
+export const DEFAULT_PREFS: Prefs = { avatar: { kind: 'initials' }, motion: 'system', defaultRunsView: 'table', defaultFactsView: 'graph' }
 
 const one = <T extends string>(list: readonly T[], v: unknown, d: T): T => ((list as readonly unknown[]).includes(v) ? (v as T) : d)
 

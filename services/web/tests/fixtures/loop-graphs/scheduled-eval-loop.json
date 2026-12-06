@@ -2,7 +2,7 @@
  "name": "scheduled-eval-loop.json",
  "valid": true,
  "id": "scheduled-eval-loop/v1",
- "description": "The scheduled pass^k regression check: run the eval suite k times per task, judge the result against the kept baseline (KEEP_BASE), then ingest the result as facts or alert a person.",
+ "description": "The scheduled pass^k regression check: measure pass@1, pass@k and pass^k per graph over the recorded runs, judge the result against the kept baseline (KEEP_BASE), then ingest the result as facts or alert a person.",
  "node_count": 6,
  "max_rounds": 2,
  "format": "loop-engine-graph/v1",
@@ -11,7 +11,7 @@
   {
    "id": "run_suite",
    "kind": "script",
-   "description": "Run every eval task k times and write the pass^k receipt. FAIL means some trials failed; the judge still compares.",
+   "description": "Deterministic: over the ended live runs of the last window_days, per graph, pass@1, pass@k and pass^k (unbiased estimators); FAIL when one fell more than tolerance below the kept baseline; the judge still compares.",
    "check": "eval_passk"
   },
   {

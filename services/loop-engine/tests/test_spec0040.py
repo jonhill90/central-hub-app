@@ -126,7 +126,9 @@ def test_a_live_run_records_dry_run_false_and_refuses_a_dry_resume(tmp_path):
     CheckpointStore(db).close()
     d = Dispatcher(lambda: CheckpointStore(db), _graphs(tmp_path), live=_Live(), quiet=True)
     assert d.live_enabled is True
-    d.start({"graph": "plan-decompose-loop.json", "run_id": "live-1", "dry_run": False})
+    # Spec 0050: a live plan-decompose run's dag_check reads a real plan (here its inputs), or FAILs.
+    plan = '{"title": "Ship it", "tasks": [{"key": "a", "title": "Do a", "acceptance": ["a works"]}]}'
+    d.start({"graph": "plan-decompose-loop.json", "run_id": "live-1", "dry_run": False, "inputs": {"plan": plan}})
     d.start({"graph": "plan-decompose-loop.json", "run_id": "dry-1"})
     d.join(30)
     with CheckpointStore(db) as store:

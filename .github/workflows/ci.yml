@@ -217,6 +217,11 @@ jobs:
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","kind":"custom_skill","skill_markdown":"# x"}' http://127.0.0.1:3002/api/v1/workbench/skill-sources)" = 503
           test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"enabled":false}' http://127.0.0.1:3002/api/v1/workbench/skill-sources/src-0123456789abcdef)" = 503
           test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/skill-sources/src-0123456789abcdef)" = 503
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/box-templates)" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","base_image":"r.example/i@sha256:0000000000000000000000000000000000000000000000000000000000000000"}' http://127.0.0.1:3002/api/v1/workbench/box-templates)" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","base_image":"r.example/i@sha256:0000000000000000000000000000000000000000000000000000000000000000"}' http://127.0.0.1:3002/api/v1/workbench/box-templates/preview)" = 503
+          test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"memory_mb":256}' http://127.0.0.1:3002/api/v1/workbench/box-templates/bt-0123456789abcdef)" = 503
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/box-templates/bt-0123456789abcdef)" = 503
           for p in connect/identity connect/systems connect/extensions connect/guardrails; do test "$(code http://127.0.0.1:3002/$p)" = 307; done
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
@@ -281,6 +286,11 @@ jobs:
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","kind":"custom_skill","skill_markdown":"# x"}' http://127.0.0.1:3004/api/v1/workbench/skill-sources)" = 401
           test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"enabled":false}' http://127.0.0.1:3004/api/v1/workbench/skill-sources/src-0123456789abcdef)" = 401
           test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3004/api/v1/workbench/skill-sources/src-0123456789abcdef)" = 401
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/box-templates)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","base_image":"r.example/i@sha256:0000000000000000000000000000000000000000000000000000000000000000"}' http://127.0.0.1:3004/api/v1/workbench/box-templates)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","base_image":"r.example/i@sha256:0000000000000000000000000000000000000000000000000000000000000000"}' http://127.0.0.1:3004/api/v1/workbench/box-templates/preview)" = 401
+          test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"memory_mb":256}' http://127.0.0.1:3004/api/v1/workbench/box-templates/bt-0123456789abcdef)" = 401
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3004/api/v1/workbench/box-templates/bt-0123456789abcdef)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!
@@ -299,8 +309,8 @@ jobs:
           kill $pid
           echo "menu links: $n"
           # Spec 0049: the menu's eleven workspaces (the Lab Map's areas and rooms are gone), and the home page's three quick
-          # actions, which the greedy match runs on into.
-          test "$n" -eq 14
+          # actions, which the greedy match runs on into. Spec 0050: and the Dictionary, twelve workspaces.
+          test "$n" -eq 15
   image:
     runs-on: ubuntu-latest
     defaults:

@@ -3,7 +3,7 @@ import { Waypoints } from 'lucide-react'
 import { FactsError, TRUST_GRADES, hub, parseFactQuery, type Fact } from '@/lib/hub'
 import { FACTS_VIEWS, type FactsView } from '@/lib/profile-prefs'
 import { deriveFactsDisclosure } from '@/lib/facts-graph-layout'
-import { factsControlView } from '../facts-control-view'
+import { factsControlView, factsTouchView } from '../facts-control-view'
 import { FactsCockpit, FactsDisclosureStrip } from '@/components/FactsCockpit'
 import { AssertFact } from '@/components/FactsKnowledge'
 
@@ -34,7 +34,8 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   if (pairs.length < all.length) redirect(pairs.length ? `/facts?${new URLSearchParams(pairs)}` : '/facts')
   const value = (k: string) => { const v = sp[k]; return (Array.isArray(v) ? v[0] : v) ?? '' }
   const asked = value('view')
-  const view: FactsView = (FACTS_VIEWS as readonly string[]).includes(asked) ? (asked as FactsView) : 'table'
+  // Spec 0050: the living graph is the default view (a page with no script draws its static picture).
+  const view: FactsView = (FACTS_VIEWS as readonly string[]).includes(asked) ? (asked as FactsView) : 'graph'
   const factQuery = pairs.filter(([k]) => !OWN.includes(k))
   const focus = ENTITY.test(value('focus')) ? value('focus') : null
   const pathTo = focus && ENTITY.test(value('path_to')) ? value('path_to') : null
@@ -44,11 +45,14 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   // Spec 0041: the ontology (loop-engine's when loop control is on, else the bundled copy) and whether this person may
   // assert a fact; with loop control off no cookie is read and nothing is called.
   const control = await factsControlView()
+  // Spec 0050: the rows the graph's agent touch rings come from, read only when the graph can show them.
+  const touch = view === 'graph' || view !== asked ? await factsTouchView() : { runs: null, tasks: null, events: [] }
   const disclosure = (a: { facts: Fact[]; truncated: boolean; limit: number }) => deriveFactsDisclosure(failed(stats) ? null : stats, a.facts, a)
   const facts = !failed(answer) && answer.available ? answer.facts : []
   const cockpit = (list: Fact[], d: ReturnType<typeof disclosure>) => (
     <FactsCockpit facts={list} view={view} explicit={view === asked} query={Object.fromEntries(factQuery)} disclosure={d}
-      ontology={control.ontology} ontologySource={control.ontologySource} ontologyNote={control.note} initialFocus={focus} initialPathTo={pathTo} />
+      ontology={control.ontology} ontologySource={control.ontologySource} ontologyNote={control.note} initialFocus={focus} initialPathTo={pathTo}
+      runs={touch.runs} tasks={touch.tasks} events={touch.events} />
   )
   return (
     <>
@@ -56,7 +60,7 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
         <h1><Waypoints size={24} aria-hidden="true" /> Facts</h1>
         {control.canAssert && <AssertFact ontology={control.ontology} facts={facts} initialOpen={value('assert') === '1'} />}
       </div>
-      <p className="needs">The agents&apos; fact graph: what was true at a time, as known at a time, with each fact&apos;s trust grade, the evidence it came from and its source, the notebook or the agents&apos; runtime. Show it as a knowledge graph (pick an entity for its blast radius and a path), as evidence-grade cells with each fact&apos;s proof trail, as a table, or read the ontology every runtime fact is checked against.{control.canAssert ? ' Admins assert a runtime fact here; nothing is ever changed or deleted.' : ' It shows and never changes anything.'}</p>
+      <p className="needs">The agents&apos; fact graph: what was true at a time, as known at a time, with each fact&apos;s trust grade, the evidence it came from and its source, the notebook or the agents&apos; runtime. Show it as a living knowledge graph (pan, zoom, search; pick an entity for its blast radius, its provenance and a path; see which agents touched it lately), as evidence-grade cells with each fact&apos;s proof trail, as a table, or read the ontology every runtime fact is checked against.{control.canAssert ? ' Admins assert a runtime fact here; nothing is ever changed or deleted.' : ' It shows and never changes anything.'}</p>
       {failed(stats) ? <p className="needs"><strong>The fact graph cannot be read.</strong> {stats.error}.</p>
         : !stats.available ? <p className="needs"><strong>Not connected.</strong> {stats.reason}.</p>
         : <p>{stats.entities} entities, {stats.evidence} evidence rows, {stats.facts} facts ({stats.active_facts} active, {stats.superseded_facts} superseded){stats.runtime ? <>; <strong>{stats.runtime.facts}</strong> of them runtime facts ({stats.runtime.active_facts} active)</> : ''}.</p>}

@@ -10,6 +10,19 @@
   `emptyDir` volumes, `/workspace` and `/tmp`. Its environment is configuration only (HUB_AGENT_ID, HUB_BOX_TARGET,
   HUB_BOX_SKILLS_COUNT, HUB_LOOP_ENGINE_URL): no key, no secret reference. The NetworkPolicy denies all ingress and
   allows egress only to cluster DNS (kube-system, port 53) and loop-engine (port 8090).
+- Spec 0050: loop-engine's own namespace is LOOP_ENGINE_NAMESPACE (default `loop-engine`, a DNS-1123 label; a value
+  that is not one is not used and the default is), named in HUB_LOOP_ENGINE_URL and the NetworkPolicy's egress rule.
+  The container runs an argv `command`, never a shell string: `["sleep", "1800"]` unless a template names another, so
+  a live box stays Running for the terminal's `exec` instead of exiting at once with the image's own entrypoint.
+  `check_command` refuses a shell (`sh`, `bash` and the like) or an interpreter given `-c`/`-e`, a shell
+  metacharacter, a control character and anything shaped like a key.
+- Spec 0050, a template (`box_templates.py`): its digest-pinned image, argv command, CPU and memory (requests equal to
+  limits), ephemeral disk (the limit and the `/workspace` emptyDir's size) and deadline, and its egress policy:
+  `deny_all` (no egress rule at all, not even DNS), `loop_engine_only` (DNS and loop-engine, as without a template) or
+  `https_allowlist` (DNS, loop-engine and TCP 443 to any global address, every private, shared, loopback and
+  link-local range excepted). A NetworkPolicy cannot name a host, so the allowlist itself is in the
+  `hub-box/allowed-hosts` annotation and HUB_BOX_ALLOWED_HOSTS, for an egress proxy to enforce; the policy alone
+  lets 443 reach any public address.
 - `vnc`: with `box_gui_vnc` on, a documented profile, `vncProfile: "opt-in-sidecar-required"`: a desktop sidecar the
   person adds, bound to the pod's loopback (named `loopback`, never an address, so the web app's redaction of its own
   loop-engine host cannot change it) and reached by `kubectl port-forward` only; no port, Service or ingress rule is
@@ -24,21 +37,81 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
 from typing import Any, Mapping
 
-from .workbench import looks_like_a_key
+from .workbench import WorkbenchInvalid, looks_like_a_key
 
 NAMESPACE = "hub-agents"
-LOOP_NAMESPACE = "central-hub"
+LOOP_NAMESPACE_ENV = "LOOP_ENGINE_NAMESPACE"  # spec 0050: never a fixed name
+DEFAULT_LOOP_NAMESPACE = "loop-engine"
+DNS_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 LOOP_ENGINE_PORT = 8090
-LOOP_ENGINE_URL = f"http://loop-engine.{LOOP_NAMESPACE}.svc.cluster.local:{LOOP_ENGINE_PORT}"
+DEFAULT_COMMAND = ("sleep", "1800")  # spec 0050: a keep-alive argv, so a live box stays Running for exec
+COMMAND_MAX_ARGS = 16
+COMMAND_ARG_MAX = 256
+SHELLS = frozenset({"sh", "bash", "ash", "dash", "zsh", "ksh", "mksh", "csh", "tcsh", "fish", "busybox", "env"})
+INTERPRETERS = frozenset({"python", "python3", "perl", "ruby", "node", "php", "lua"})
+SHELL_CHARS = frozenset(";|&$`<>\\\n\r")
+EGRESS_POLICIES = ("deny_all", "loop_engine_only", "https_allowlist")
 IMAGE_ENV = "LOOP_ENGINE_BOX_IMAGE"
 UNPINNED_IMAGE = "registry.invalid/central-hub/agent-box:unpinned"
 PINNED_IMAGE = re.compile(r"^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$")
 UID = 1000
+
+
+def _v4(short: str) -> str:
+    """'192.168/16' as '192.168.0.0/16': the short form, its missing octets 0."""
+    head, prefix = short.split("/")
+    octets = head.split(".")
+    return str(ipaddress.IPv4Network(".".join(octets + ["0"] * (4 - len(octets))) + "/" + prefix))
+
+
+# What https_allowlist's 443 rule never reaches: the private, shared (carrier-grade NAT and overlays), loopback,
+# link-local and this-network ranges.
+NOT_PUBLIC = tuple(_v4(c) for c in ("0/8", "10/8", "100.64/10", "127/8", "169.254/16", "172.16/12", "192.168/16"))
+
+
+def loop_namespace(environ: Mapping[str, str] | None = None) -> str:
+    """LOOP_ENGINE_NAMESPACE when it is a DNS-1123 label, else `loop-engine`."""
+    env = os.environ if environ is None else environ
+    value = str(env.get(LOOP_NAMESPACE_ENV, "") or "").strip()
+    return value if DNS_LABEL.match(value) else DEFAULT_LOOP_NAMESPACE
+
+
+def loop_engine_url(namespace: str) -> str:
+    return f"http://loop-engine.{namespace}.svc.cluster.local:{LOOP_ENGINE_PORT}"
+
+
+def check_command(value: Any) -> list[str]:
+    """An argv: 1 to 16 strings of 1 to 256 printable characters, with no shell metacharacter and nothing shaped like a
+    key; its program is not a shell (nor `env` or `busybox`, which start one) and not an interpreter given -c or -e."""
+    if not isinstance(value, list) or not 1 <= len(value) <= COMMAND_MAX_ARGS:
+        raise WorkbenchInvalid(f"command is an argv: a list of 1 to {COMMAND_MAX_ARGS} strings, never a shell string")
+    for arg in value:
+        if not isinstance(arg, str) or not 1 <= len(arg) <= COMMAND_ARG_MAX:
+            raise WorkbenchInvalid(f"each argument of command is a string of 1 to {COMMAND_ARG_MAX} characters")
+        if any(ch in SHELL_CHARS or not ch.isprintable() for ch in arg):
+            raise WorkbenchInvalid("command's arguments hold no shell metacharacter (; | & $ ` < > \\) or control character")
+        if looks_like_a_key(arg) or "PRIVATE KEY" in arg.upper():
+            raise WorkbenchInvalid("command looks like it holds a key; a box's command never holds one")
+    program = value[0].rsplit("/", 1)[-1]
+    if program in SHELLS:
+        raise WorkbenchInvalid("command runs a program, never a shell: an argv such as [\"sleep\", \"1800\"]")
+    if program.rstrip("0123456789.") in INTERPRETERS and any(a in ("-c", "-e", "--eval") for a in value[1:]):
+        raise WorkbenchInvalid("command does not hand an interpreter code to run (-c, -e)")
+    return list(value)
+
+
+def argv_safe(command: Any) -> bool:
+    try:
+        check_command(command)
+    except WorkbenchInvalid:
+        return False
+    return True
 DEADLINE_SECONDS = 1800
 TTL_SECONDS = 3600
 VNC_PROFILE = "opt-in-sidecar-required"
@@ -63,9 +136,13 @@ def box_name(agent_id: str) -> str:
     return name
 
 
-def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None) -> dict:
+def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None, template: dict | None = None) -> dict:
+    """The agent's box, from its row alone or (spec 0050) from a box template's image, command, bounds and egress."""
     env = os.environ if environ is None else environ
     image = str(env.get(IMAGE_ENV, "") or "").strip() or UNPINNED_IMAGE
+    if template is not None:
+        image = template["base_image"]
+    namespace = loop_namespace(env)
     pinned = bool(PINNED_IMAGE.match(image))
     runtime, target, vnc_on = agent["box_runtime"], agent["box_target"], bool(agent["box_gui_vnc"])
     status = "no_box_configured" if runtime == "none" else TARGET_STATUS[target]
@@ -76,18 +153,23 @@ def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None) -> dict:
         "agent_id": agent["agent_id"], "runtime": runtime, "target": target, "target_status": status,
         "readiness": {"status": status, "label": label, "detail": detail,
                       "apply": "manual" if status == "manifest_ready_manual_apply" else "none"},
-        "namespace": NAMESPACE, "image": image, "image_pinned": pinned, "gui_vnc": vnc_on,
+        "namespace": NAMESPACE, "loop_namespace": namespace, "image": image, "image_pinned": pinned, "gui_vnc": vnc_on,
+        "template_id": template["template_id"] if template is not None else None,
+        "command": list(template["command"]) if template is not None else list(DEFAULT_COMMAND),
+        "egress_policy": template["egress_policy"] if template is not None else "loop_engine_only",
         "vnc": None, "manifests": None, "manifest_yaml": None, "checklist": [], "checks_passed": 0, "checks_total": 0,
     }
     if status == "no_box_configured":
         return answer
     name = box_name(agent["agent_id"])
-    job, policy = _job(agent, name, image, vnc_on), _network_policy(name)
-    checklist = security_checklist(job, policy, vnc_on)
+    job = _job(agent, name, image, vnc_on, namespace, template)
+    policy = _network_policy(name, namespace, answer["egress_policy"])
+    checklist = security_checklist(job, policy, vnc_on, egress_policy=answer["egress_policy"],
+                                   deadline=template["timeout_seconds"] if template is not None else DEADLINE_SECONDS)
     answer.update({
         "vnc": _vnc() if vnc_on else None,
         "manifests": {"job": job, "network_policy": policy},
-        "manifest_yaml": _header(agent["agent_id"]) + "---\n" + to_yaml(job) + "---\n" + to_yaml(policy),
+        "manifest_yaml": _header(agent["agent_id"], template) + "---\n" + to_yaml(job) + "---\n" + to_yaml(policy),
         "checklist": checklist, "checks_passed": sum(c["ok"] for c in checklist), "checks_total": len(checklist),
     })
     return answer
@@ -98,25 +180,45 @@ def _labels(name: str) -> dict:
             "app.kubernetes.io/instance": name}
 
 
-def _job(agent: dict, name: str, image: str, vnc_on: bool) -> dict:
+def _job(agent: dict, name: str, image: str, vnc_on: bool, namespace: str = DEFAULT_LOOP_NAMESPACE,
+         template: dict | None = None) -> dict:
     env = [
         {"name": "HUB_AGENT_ID", "value": agent["agent_id"]},
         {"name": "HUB_BOX_TARGET", "value": agent["box_target"]},
         {"name": "HUB_BOX_SKILLS_COUNT", "value": str(len(agent.get("skills") or []))},
-        {"name": "HUB_LOOP_ENGINE_URL", "value": LOOP_ENGINE_URL},
+        {"name": "HUB_LOOP_ENGINE_URL", "value": loop_engine_url(namespace)},
     ]
     if vnc_on:
         env.append({"name": "HUB_BOX_VNC", "value": "loopback-only"})
     metadata: dict[str, Any] = {"labels": _labels(name)}
+    annotations: dict[str, str] = {}
     if vnc_on:
-        metadata["annotations"] = {"hub-box/vnc-profile": VNC_PROFILE, "hub-box/vnc-bind": f"loopback:{VNC_PORT}"}
+        annotations.update({"hub-box/vnc-profile": VNC_PROFILE, "hub-box/vnc-bind": f"loopback:{VNC_PORT}"})
+    command = list(DEFAULT_COMMAND)
+    resources = {"requests": {"cpu": "250m", "memory": "512Mi"}, "limits": {"cpu": "2", "memory": "2Gi"}}
+    workspace, deadline = "2Gi", DEADLINE_SECONDS
+    if template is not None:
+        command = list(template["command"])
+        cpu, memory = f"{template['cpu_millicores']}m", f"{template['memory_mb']}Mi"
+        disk = f"{template['ephemeral_mb']}Mi"
+        resources = {"requests": {"cpu": cpu, "memory": memory, "ephemeral-storage": disk},
+                     "limits": {"cpu": cpu, "memory": memory, "ephemeral-storage": disk}}
+        workspace, deadline = disk, template["timeout_seconds"]
+        env.append({"name": "HUB_BOX_TEMPLATE_ID", "value": template["template_id"]})
+        annotations["hub-box/template-id"] = template["template_id"]
+        if template["egress_policy"] == "https_allowlist":
+            hosts = ",".join(template["allowed_hosts"])
+            env.append({"name": "HUB_BOX_ALLOWED_HOSTS", "value": hosts})
+            annotations["hub-box/allowed-hosts"] = hosts
+    if annotations:
+        metadata["annotations"] = annotations
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
         "metadata": {"name": name, "namespace": NAMESPACE, "labels": _labels(name)},
         "spec": {
             "backoffLimit": 0,
-            "activeDeadlineSeconds": DEADLINE_SECONDS,
+            "activeDeadlineSeconds": deadline,
             "ttlSecondsAfterFinished": TTL_SECONDS,
             "template": {
                 "metadata": metadata,
@@ -135,9 +237,9 @@ def _job(agent: dict, name: str, image: str, vnc_on: bool) -> dict:
                         "name": "box",
                         "image": image,
                         "imagePullPolicy": "IfNotPresent",
+                        "command": command,
                         "env": env,
-                        "resources": {"requests": {"cpu": "250m", "memory": "512Mi"},
-                                      "limits": {"cpu": "2", "memory": "2Gi"}},
+                        "resources": resources,
                         "securityContext": {
                             "runAsNonRoot": True, "runAsUser": UID, "readOnlyRootFilesystem": True,
                             "allowPrivilegeEscalation": False, "privileged": False,
@@ -146,7 +248,7 @@ def _job(agent: dict, name: str, image: str, vnc_on: bool) -> dict:
                         "volumeMounts": [{"name": "workspace", "mountPath": "/workspace"},
                                          {"name": "tmp", "mountPath": "/tmp"}],
                     }],
-                    "volumes": [{"name": "workspace", "emptyDir": {"sizeLimit": "2Gi"}},
+                    "volumes": [{"name": "workspace", "emptyDir": {"sizeLimit": workspace}},
                                 {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}],
                 },
             },
@@ -154,7 +256,24 @@ def _job(agent: dict, name: str, image: str, vnc_on: bool) -> dict:
     }
 
 
-def _network_policy(name: str) -> dict:
+def _egress(namespace: str, policy: str) -> list[dict]:
+    if policy == "deny_all":
+        return []
+    rules = [
+        {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                 "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
+         "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
+        {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}},
+                 "podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}}}],
+         "ports": [{"protocol": "TCP", "port": LOOP_ENGINE_PORT}]},
+    ]
+    if policy == "https_allowlist":
+        rules.append({"to": [{"ipBlock": {"cidr": _v4("0/0"), "except": list(NOT_PUBLIC)}}],
+                      "ports": [{"protocol": "TCP", "port": 443}]})
+    return rules
+
+
+def _network_policy(name: str, namespace: str = DEFAULT_LOOP_NAMESPACE, egress_policy: str = "loop_engine_only") -> dict:
     return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
@@ -163,14 +282,7 @@ def _network_policy(name: str) -> dict:
             "podSelector": {"matchLabels": {"app.kubernetes.io/instance": name}},
             "policyTypes": ["Ingress", "Egress"],
             "ingress": [],
-            "egress": [
-                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                         "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
-                 "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
-                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": LOOP_NAMESPACE}},
-                         "podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}}}],
-                 "ports": [{"protocol": "TCP", "port": LOOP_ENGINE_PORT}]},
-            ],
+            "egress": _egress(namespace, egress_policy),
         },
     }
 
@@ -183,8 +295,9 @@ def _vnc() -> dict:
     }
 
 
-def _header(agent_id: str) -> str:
-    return (f"# Agent box for {agent_id} (spec 0042), built by loop-engine's box_runner.\n"
+def _header(agent_id: str, template: dict | None = None) -> str:
+    made = f" from box template {template['name']} ({template['template_id']})" if template is not None else ""
+    return (f"# Agent box for {agent_id} (spec 0042){made}, built by loop-engine's box_runner.\n"
             "# Read it, then apply it by hand; the hub applies nothing.\n"
             "# It holds no key and no secret reference.\n")
 
@@ -192,7 +305,25 @@ def _header(agent_id: str) -> str:
 # --- the checklist, read back from the manifests ---------------------------------------------------------------------
 
 
-def security_checklist(job: dict, policy: dict, vnc_on: bool = False) -> list[dict]:
+EGRESS_PORTS = {  # what each egress policy allows, sorted (protocol, port)
+    "deny_all": [],
+    "loop_engine_only": [("TCP", 53), ("TCP", LOOP_ENGINE_PORT), ("UDP", 53)],
+    "https_allowlist": [("TCP", 53), ("TCP", 443), ("TCP", LOOP_ENGINE_PORT), ("UDP", 53)],
+}
+
+
+def _https_rule_public_only(egress: list[dict]) -> bool:
+    """Every ipBlock rule allows 443 alone and excepts every range of NOT_PUBLIC."""
+    for rule in egress:
+        blocks = [t["ipBlock"] for t in rule.get("to", []) if "ipBlock" in t]
+        if blocks and (rule.get("ports") != [{"protocol": "TCP", "port": 443}]
+                       or any(not set(NOT_PUBLIC) <= set(b.get("except", [])) for b in blocks)):
+            return False
+    return True
+
+
+def security_checklist(job: dict, policy: dict, vnc_on: bool = False, *, egress_policy: str = "loop_engine_only",
+                       deadline: int = DEADLINE_SECONDS) -> list[dict]:
     pod = job["spec"]["template"]["spec"]
     psc = pod.get("securityContext", {})
     containers = pod.get("containers", [])
@@ -217,7 +348,9 @@ def security_checklist(job: dict, policy: dict, vnc_on: bool = False) -> list[di
         ("no_exposed_ports", "no exposed port", not any(c.get("ports") for c in containers)),
         ("default_deny_netpol", "default-deny NetPol",
          policy["spec"].get("policyTypes") == ["Ingress", "Egress"] and policy["spec"].get("ingress") == []
-         and allowed_ports == [("TCP", 53), ("TCP", LOOP_ENGINE_PORT), ("UDP", 53)]),
+         and allowed_ports == EGRESS_PORTS[egress_policy] and _https_rule_public_only(egress)),
+        ("argv_command", "argv command, no shell",
+         all(argv_safe(c.get("command")) and not c.get("args") for c in containers)),
         ("no_raw_keys_in_env", "no key in env",
          not any(looks_like_a_key(v) for v in env_values)
          and not any("valueFrom" in e for c in containers for e in c.get("env", []))),
@@ -225,8 +358,8 @@ def security_checklist(job: dict, policy: dict, vnc_on: bool = False) -> list[di
          all("emptyDir" in v for v in pod.get("volumes", []))),
         ("resource_limits", "CPU and memory limits",
          all({"cpu", "memory"} <= set(c.get("resources", {}).get("limits", {})) for c in containers)),
-        ("bounded_run", "backoff 0 · 30 min deadline · 1 h TTL",
-         job["spec"].get("backoffLimit") == 0 and job["spec"].get("activeDeadlineSeconds") == DEADLINE_SECONDS
+        ("bounded_run", f"backoff 0 · {_minutes(deadline)} deadline · 1 h TTL",
+         job["spec"].get("backoffLimit") == 0 and job["spec"].get("activeDeadlineSeconds") == deadline
          and job["spec"].get("ttlSecondsAfterFinished") == TTL_SECONDS),
         ("image_pinned_by_digest", "image pinned by digest", image_ok),
     ]
@@ -235,6 +368,10 @@ def security_checklist(job: dict, policy: dict, vnc_on: bool = False) -> list[di
         checks.append(("vnc_loopback_only", "VNC loopback only",
                        notes.get("hub-box/vnc-bind", "").startswith("loopback:") and not any(c.get("ports") for c in containers)))
     return [{"id": i, "label": label, "ok": bool(ok)} for i, label, ok in checks]
+
+
+def _minutes(seconds: int) -> str:
+    return f"{seconds // 60} min" if seconds % 60 == 0 else f"{seconds} s"
 
 
 # --- YAML, the subset these manifests need ---------------------------------------------------------------------------

@@ -12,6 +12,8 @@ import { loadCoordinationWork } from '@/lib/work-board'
 import type { CoordinationWork } from '@/lib/coordination-graph'
 import { loadSkillSources } from '@/lib/skill-sources-control'
 import type { SkillSourcesView } from '@/lib/skill-sources'
+import { listBoxTemplates } from '@/lib/box-templates-control'
+import type { BoxTemplatesRead } from '@/lib/box-templates'
 
 export async function workbenchView(extras: readonly ('connectors' | 'marketplace')[] = []): Promise<WorkbenchView> {
   if (!configured()) return loadWorkbench(() => undefined, {}, extras)
@@ -20,12 +22,14 @@ export async function workbenchView(extras: readonly ('connectors' | 'marketplac
 }
 
 /** Spec 0043: what /agents reads: the workbench with its connectors, and the /work board's tasks and handoffs for the
- *  coordination graph, on one cookie read. With loop control off nothing is read or called. */
-export async function agentsView(): Promise<{ view: WorkbenchView; work: CoordinationWork }> {
-  if (!configured()) return { view: await loadWorkbench(() => undefined, {}, ['connectors']), work: await loadCoordinationWork(undefined) }
+ *  coordination graph, on one cookie read. With loop control off nothing is read or called. Spec 0050: and, on the same
+ *  cookie read, the box templates for the Box Builder (an admin's; a viewer's is not asked for). */
+export async function agentsView(): Promise<{ view: WorkbenchView; work: CoordinationWork; templates: BoxTemplatesRead }> {
+  if (!configured()) return { view: await loadWorkbench(() => undefined, {}, ['connectors']), work: await loadCoordinationWork(undefined), templates: await listBoxTemplates(() => undefined, false) }
   const c = (await cookies()).get(SESSION_COOKIE)?.value
   const [view, work] = await Promise.all([loadWorkbench(() => c, {}, ['connectors']), loadCoordinationWork(c)])
-  return { view, work }
+  // After the reads above, not beside them: loop-engine's server takes a bounded burst of new connections.
+  return { view, work, templates: await listBoxTemplates(() => c, view.canWrite) }
 }
 
 /** Spec 0044: what /connect reads: the workbench with its connectors and marketplace, and the acpx workers an admin is

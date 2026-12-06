@@ -19,6 +19,10 @@ decided here, from the stores, never by a model:
 - `topology-route.json` (G-Topology, spec 0048): `topology_collect`, `topology_score`, `topology_recommend`,
   `topology_apply`.
 
+Spec 0050 adds two checks of delivery graphs, `task_dag_valid` (plan-decompose-loop's dag_check) and `eval_passk`
+(scheduled-eval-loop's run_suite), so a served live run binds them instead of BLOCKing; `deliver`, the runner's hook,
+which puts a delivered plan on the board once per run; and task-dag-execute's child runs (`dispatch_child_runs`).
+
 `OpsExecutor` wraps a run's script executor: a check named above runs here, any other goes to the executor it wraps
 (the stub of a dry run, the bound commands of `loop-engine run`, the live workbench's), so the other graphs run as
 before. The dispatcher wraps every run it starts. Each check reads the stores as they are now, so a run resumed in
@@ -40,6 +44,8 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import json
+import math
 import re
 import time
 from dataclasses import dataclass
@@ -49,7 +55,7 @@ from .checkpoint import RUN_ID, canonical_json
 from .graph_analyze import contradictions
 from .ontology import GRADE_NAMES
 from .providers import NodeRequest, NodeResult
-from .runner import sha256_hex
+from .runner import DeliveryFailed, sha256_hex
 from .work_store import CLOSED_STATUSES, READY_STATUSES, TASK_ID
 from .workbench import WorkbenchConflict, WorkbenchError, WorkbenchInvalid, WorkbenchNotFound
 
@@ -61,8 +67,12 @@ SAGA_CHECKS = ("saga_inspect", "saga_plan", "saga_compensate", "saga_verify")
 ONTOLOGY_CHECKS = ("ontology_scan", "ontology_draft", "ontology_validate", "ontology_propose")
 EVOLVE_CHECKS = ("evolve_collect", "evolve_classify", "evolve_draft", "evolve_record")
 TOPOLOGY_CHECKS = ("topology_collect", "topology_score", "topology_recommend", "topology_apply")
+EXECUTION_CHECKS = ("task_dag_valid", "eval_passk")  # spec 0050: plan-decompose-loop's and scheduled-eval-loop's
 OPS_CHECKS = frozenset(TASK_DAG_CHECKS + RECOVERY_CHECKS + CONTRADICTION_CHECKS + SAGA_CHECKS + ONTOLOGY_CHECKS
-                       + EVOLVE_CHECKS + TOPOLOGY_CHECKS)
+                       + EVOLVE_CHECKS + TOPOLOGY_CHECKS + EXECUTION_CHECKS)
+EVAL_K_DEFAULT = 3
+EVAL_WINDOW_DEFAULT = 7
+EVAL_TOLERANCE_DEFAULT = 0.1
 ACTOR = "loop-engine"
 MAX_PARALLEL_DEFAULT = 3
 MAX_PARALLEL_MAX = 16
@@ -116,6 +126,127 @@ class OpsExecutor:
             verdict, output = "BLOCKED", {"error": f"a store refused the check ({exc.__class__.__name__})"}
         return NodeResult("ok", verdict, {"check": request.check, "dry_run": self.dry_run, **output})
 
+    # --- spec 0050: a plan checked and put on the board ----------------------------------------------------------------
+
+    def _task_dag_valid(self, request: NodeRequest) -> tuple[str, dict]:
+        plan, source = self._find_plan(request)
+        if plan is None:
+            if self.dry_run:  # a dry run's stub planner writes no plan: the walk is checked, not a plan
+                return "PASS", {"simulated": True, "plan_source": None,
+                                "note": "no structured plan in the inputs or the planner's reply; a dry run walks on"}
+            return "FAIL", {"plan_source": None, "error": "no structured plan: give inputs.plan, or the planner replies "
+                            "with a fenced json block {\"title\", \"tasks\": [...]}"}
+        problems = validate_plan(plan)
+        out = {"plan_source": source, "tasks": len(plan.get("tasks") or []) if isinstance(plan, dict) else 0}
+        if problems:
+            return "FAIL", {**out, "problems": problems[:LISTED]}
+        waves, _ = topological_waves([{"id": t["key"], "depends_on": t.get("depends_on", [])} for t in plan["tasks"]])
+        return "PASS", {**out, "waves": [[t["id"] for t in w] for w in waves][:LISTED]}
+
+    def deliver(self, request: NodeRequest, action: str) -> dict | None:
+        """The runner's deliver hook (spec 0050): `publish_task_graph` (plan-decompose-loop's deliver_plan node) puts
+        the run's plan on the board as an epic and its sub-tasks with their depends_on, once per run (the ids come from
+        the run id: a delivery tried again creates nothing). A dry run creates nothing and says what it would. Any
+        other action is not this module's (None)."""
+        if action not in PLAN_ACTIONS and not action.startswith("deliver_plan"):
+            return None
+        plan, source = self._find_plan(request)
+        base = {"action": action, "plan_source": source, "dry_run": self.dry_run}
+        if plan is None:
+            if self.dry_run:
+                return {**base, "applied": False, "would_create": [], "note": "no structured plan to put on the board"}
+            raise DeliveryFailed("no structured plan to put on the board")
+        problems = validate_plan(plan)
+        if problems:
+            if self.dry_run:
+                return {**base, "applied": False, "would_create": [], "problems": problems[:LISTED]}
+            raise DeliveryFailed("the plan is not valid: " + "; ".join(problems[:5]))
+        rows = plan_tasks(plan, request.run_id)
+        listed = [{"id": r["id"], "title": r["title"], "depends_on": r.get("depends_on", [])} for r in rows][:LISTED + 1]
+        if self.dry_run:
+            return {**base, "applied": False, "epic_id": rows[0]["id"], "would_create": listed}
+        if self.context.work_factory is None:  # a server with no board delivers as before, and says so
+            return {**base, "applied": False, "epic_id": rows[0]["id"], "would_create": listed,
+                    "note": "no task board on this server: nothing was put on the board"}
+        with contextlib.closing(self.context.work_factory()) as board:
+            existing = board.get_task(rows[0]["id"])
+            if existing is not None:
+                if existing.get("run_id") != request.run_id:
+                    raise DeliveryFailed("the epic's id is taken by another task")
+                return {**base, "applied": True, "epic_id": rows[0]["id"], "created": [],
+                        "already_delivered": [r["id"] for r in rows][:LISTED + 1]}
+            with board.atomic():  # all or nothing: a refused sub-task undoes the epic too
+                for row in rows:
+                    board.create_task(row)
+        return {**base, "applied": True, "epic_id": rows[0]["id"], "created": [r["id"] for r in rows][:LISTED + 1],
+                "edges": sum(len(r.get("depends_on", [])) for r in rows)}
+
+    def _find_plan(self, request: NodeRequest) -> tuple[dict | None, str | None]:
+        """The run's plan: inputs.plan (a JSON string), else the last fenced json plan a worker of this run replied."""
+        plan = find_plan(request.inputs.get("plan"))
+        if plan is not None:
+            return plan, "inputs.plan"
+        if request.inputs.get("plan") is not None:
+            return {"invalid": True}, "inputs.plan"  # named but not a plan: validate_plan says why
+        if self.context.store_factory is None:
+            return None, None
+        with contextlib.closing(self.context.store_factory()) as store:
+            steps = store.steps(request.run_id) if store.get_run(request.run_id) is not None else []
+        for step in reversed(steps):
+            out = step.output if isinstance(step.output, dict) else {}
+            if step.status == "ok" and step.verdict is None and isinstance(out.get("summary"), str):
+                found = find_plan(out["summary"])
+                if found is not None:
+                    return found, f"step {step.step_index} ({step.node_id})"
+        return None, None
+
+    # --- spec 0050: pass@1, pass@k and pass^k over the recorded runs ----------------------------------------------------
+
+    def _eval_passk(self, request: NodeRequest) -> tuple[str, dict]:
+        """scheduled-eval-loop's run_suite: the ended runs of the last `window_days` (of the 50 last changed), dry runs
+        left out unless `include_dry_runs`, grouped by graph; pass@1, pass@k and pass^k each; a regression is a graph
+        whose pass^k fell more than `tolerance` below the baseline (inputs.baseline, a JSON object of graph id to
+        pass^k, else the last delivered run of this graph's own numbers). PASS with none, FAIL with any."""
+        if self.context.store_factory is None:
+            raise _Blocked("no checkpoint store")
+        k = _whole(request.inputs.get("k"), EVAL_K_DEFAULT, 1, 20)
+        window = _whole(request.inputs.get("window_days"), EVAL_WINDOW_DEFAULT, 1, 365)
+        tolerance = _fraction(request.inputs.get("tolerance"), EVAL_TOLERANCE_DEFAULT)
+        with_dry = _flag(request.inputs.get("include_dry_runs"))
+        since = self.context.clock() - datetime.timedelta(days=window)
+        samples: list[tuple[str, str]] = []
+        previous: dict | None = None
+        with contextlib.closing(self.context.store_factory()) as store:
+            me = store.get_run(request.run_id)
+            own_graph = me.graph_id if me is not None else None
+            for summary in store.list_runs(50):
+                if summary["run_id"] == request.run_id:
+                    continue
+                run = store.get_run(summary["run_id"])
+                if run is None:
+                    continue
+                if run.graph_id == own_graph:
+                    if previous is None and run.status == "DELIVERED":
+                        previous = next((s.output for s in reversed(store.steps(run.run_id))
+                                         if isinstance(s.output, dict) and s.output.get("check") == "eval_passk"
+                                         and s.status == "ok"), None)
+                        previous = {**previous, "run_id": run.run_id} if previous else None
+                    continue
+                when = _when(summary.get("created_at"))
+                if run.status not in ENDED_STATUSES or (run.dry_run and not with_dry) or when is None or when < since:
+                    continue
+                samples.append((run.graph_id, run.status))
+        metrics = eval_metrics(samples, k)
+        baseline, baseline_source = _baseline(request.inputs.get("baseline"), previous)
+        if baseline is None:
+            return "FAIL", {"error": "inputs.baseline is a JSON object of graph id to a number from 0 to 1"}
+        found = regressions(metrics, baseline, tolerance)
+        out = {"k": k, "window_days": window, "tolerance": tolerance, "include_dry_runs": with_dry,
+               "runs": len(samples), "graphs": metrics[:LISTED], "baseline_source": baseline_source,
+               "regressions": found[:LISTED], "estimator": "unbiased: pass@k = 1 - C(n-c,k)/C(n,k); "
+               "pass^k = C(c,k)/C(n,k)"}
+        return ("FAIL" if found else "PASS"), out
+
     # --- G-Exec: the task DAG ----------------------------------------------------------------------------------------
 
     def _task_dag_plan(self, request: NodeRequest) -> tuple[str, dict]:
@@ -130,12 +261,18 @@ class OpsExecutor:
     def _task_dag_dispatch(self, request: NodeRequest) -> tuple[str, dict]:
         parent, children = self._dag(request)
         cap = _max_parallel(request)
+        children_runs = _flag(request.inputs.get("dispatch_child_runs"))
         if self.dry_run:
             chunk = _dry_chunks(children, cap)
             wave = chunk[request.round_num - 1] if request.round_num <= len(chunk) else []
             out = {"parent_task_id": parent["id"], "applied": False, "round": request.round_num,
                    "would_dispatch": [t["id"] for t in wave]}
+            if children_runs:
+                out["would_start"] = [{"task_id": t["id"], "graph": _child_graph(t, request),
+                                       "run_id": child_run_id(request.run_id, t["id"])} for t in wave]
             return ("PASS" if wave else "FAIL"), out
+        if children_runs:
+            return self._dispatch_children(request, parent, children, cap)
         order = {t["id"]: i for i, t in enumerate(t for w in topological_waves(children)[0] for t in w)}
         in_flight = [t for t in children if t["status"] in ("in_progress", "review")]
         ready = sorted((t for t in children if _dispatchable(t, children, self._statuses(request, children))),
@@ -153,6 +290,89 @@ class OpsExecutor:
                "in_flight": [t["id"] for t in in_flight][:LISTED], "ready_left": len(ready) - len(dispatched)}
         return ("PASS" if dispatched else "FAIL"), out
 
+    def _dispatch_children(self, request: NodeRequest, parent: dict, children: list[dict],
+                           cap: int) -> tuple[str, dict]:
+        """Spec 0050: each ready sub-task, in wave order and up to max_parallel open at once, gets a child run started
+        through the dispatcher (POST /runs' own path, so its concurrency cap and pressure gate decide), live, with the
+        sub-task in its inputs; only then is the task moved to in_progress and linked to the child (`run_linked`). A
+        refusal leaves the task ready and is reported; a 429 or 503 stops the wave there."""
+        dispatcher = self.context.dispatcher
+        if dispatcher is None:
+            raise _Blocked("no dispatcher on this server: child runs start through serve's --graphs-dir")
+        from .dispatch import DispatchRefused  # here: dispatch imports this module
+
+        statuses = self._statuses(request, children)
+        order = {t["id"]: i for i, t in enumerate(t for w in topological_waves(children)[0] for t in w)}
+        in_flight = [t for t in children if t["status"] in ("in_progress", "review")]
+        ready = sorted((t for t in children if _dispatchable(t, children, statuses)),
+                       key=lambda t: (order.get(t["id"], 0), t["priority"], t["id"]))
+        slots = max(0, cap - len(in_flight))
+        started, refused = [], []
+        for task in ready[:slots]:
+            graph = _child_graph(task, request)
+            child = child_run_id(request.run_id, task["id"])
+            if graph is None:
+                refused.append({"task_id": task["id"], "refused": "no graph: label the task graph:<file>.json or give "
+                                "inputs.child_graph"})
+                continue
+            inputs = {"task_id": task["id"], "parent_task_id": parent["id"], "goal": task["title"][:4000],
+                      "dag_run_id": request.run_id}
+            try:
+                dispatcher.start({"graph": graph, "run_id": child, "inputs": inputs, "dry_run": False})
+            except DispatchRefused as exc:
+                if not (exc.status == 409 and "already exists" in exc.message):
+                    refused.append({"task_id": task["id"], "graph": graph, "refused": f"{exc.status}: {exc.message}"})
+                    if exc.status in (429, 503):
+                        break  # the server is full or under pressure: the rest wait for the next wave
+                    continue
+            with contextlib.closing(self.context.work_factory()) as board:  # type: ignore[misc]
+                now = board.get_task(task["id"]) or task
+                board.update_task(task["id"], {"expected_version": now["version"], "status": "in_progress",
+                                               "run_id": child, "actor": ACTOR})
+                board.comment(task["id"], {"actor": ACTOR, "body": f"Child run {child} ({graph}) started by "
+                                                                   f"task-dag-execute run {request.run_id} (round "
+                                                                   f"{request.round_num})."})
+            started.append({"task_id": task["id"], "graph": graph, "run_id": child})
+        out = {"parent_task_id": parent["id"], "applied": True, "round": request.round_num, "child_runs": True,
+               "dispatched": [s_["task_id"] for s_ in started], "started": started[:LISTED],
+               "refused": refused[:LISTED], "in_flight": [t["id"] for t in in_flight][:LISTED],
+               "ready_left": len(ready) - len(started)}
+        return ("PASS" if started else "FAIL"), out
+
+    def _settle_children(self, request: NodeRequest, children: list[dict]) -> tuple[list[dict], list[dict]]:
+        """Spec 0050: each in-progress sub-task linked to a child run this run started is moved by that run's status:
+        DELIVERED to done, FAILED or ABORTED to blocked (a comment names the run); a run still going is left. Waits up
+        to inputs.wait_seconds (default 30) while one is RUNNING. Answers (the sub-tasks read again, what moved)."""
+        if self.context.store_factory is None:
+            return children, []
+        linked = {t["id"]: t["run_id"] for t in children
+                  if t["status"] == "in_progress" and t.get("run_id") == child_run_id(request.run_id, t["id"])}
+        if not linked:
+            return children, []
+        wait = _whole(request.inputs.get("wait_seconds"), WAIT_DEFAULT, 0, WAIT_MAX)
+        deadline = time.monotonic() + wait
+        while True:
+            with contextlib.closing(self.context.store_factory()) as store:
+                states = {tid: getattr(store.get_run(rid), "status", None) for tid, rid in linked.items()}
+            if not any(st in ("RUNNING", None) for st in states.values()) or time.monotonic() >= deadline:
+                break
+            self.context.sleep(0.2)
+        moved = []
+        with contextlib.closing(self.context.work_factory()) as board:  # type: ignore[misc]
+            for task_id, status in sorted(states.items()):
+                to = "done" if status == "DELIVERED" else "blocked" if status in ("FAILED", "ABORTED") else None
+                if to is None:
+                    continue
+                task = board.get_task(task_id)
+                if task is None or task["status"] != "in_progress":
+                    continue
+                board.update_task(task_id, {"expected_version": task["version"], "status": to, "actor": ACTOR})
+                board.comment(task_id, {"actor": ACTOR, "body": f"Child run {linked[task_id]} ended {status}; "
+                                                                f"task-dag-execute run {request.run_id} moved it to {to}."})
+                moved.append({"task_id": task_id, "run_id": linked[task_id], "run_status": status, "to": to})
+            fresh = board.subtasks(request.inputs["parent_task_id"])
+        return fresh, moved
+
     def _task_dag_verify(self, request: NodeRequest) -> tuple[str, dict]:
         parent, children = self._dag(request)
         if self.dry_run:
@@ -160,6 +380,9 @@ class OpsExecutor:
             done = request.round_num >= rounds
             return ("PASS" if done else "FAIL"), {"parent_task_id": parent["id"], "applied": False,
                                                   "simulated": True, "round": request.round_num, "rounds": rounds}
+        moved: list[dict] = []
+        if _flag(request.inputs.get("dispatch_child_runs")):
+            children, moved = self._settle_children(request, children)
         statuses = self._statuses(request, children)
         open_tasks = [t for t in children if t["status"] not in CLOSED_STATUSES]
         in_flight = [t["id"] for t in open_tasks if t["status"] in ("in_progress", "review")]
@@ -167,6 +390,8 @@ class OpsExecutor:
         stuck = [t["id"] for t in open_tasks if t["id"] not in in_flight and t["id"] not in ready]
         out = {"parent_task_id": parent["id"], "open": len(open_tasks), "in_flight": in_flight[:LISTED],
                "ready": ready[:LISTED], "stuck": stuck[:LISTED]}
+        if moved:
+            out["child_runs_settled"] = moved[:LISTED]
         if not open_tasks:
             return "PASS", out
         if ready and len(in_flight) < _max_parallel(request):
@@ -1215,6 +1440,232 @@ def _attempt_run_id(run_id: str, round_num: int) -> str:
     return f"{run_id[:100]}-attempt-{round_num}"
 
 
+# --- spec 0050: a plan made real, and pass@k over the recorded runs ------------------------------------------------------
+
+PLAN_ACTIONS = ("publish_task_graph", "deliver_plan")
+PLAN_TASKS_MAX = 50
+PLAN_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+PLAN_GRAPH = re.compile(r"^[a-z0-9][a-z0-9-]{0,48}\.json$")
+PLAN_LABEL = "loop:plan-decompose"
+_PLAN_FENCE = re.compile(r"```(?:json)?[ \t]*\n(.*?)\n```", re.DOTALL)
+_PLAN_TASK_KEYS = frozenset({"key", "title", "description", "acceptance", "owner", "depends_on", "priority", "graph"})
+
+
+def find_plan(text: Any) -> dict | None:
+    """The structured plan in a JSON string, or in a worker's reply: the last fenced ```json block holding an object
+    with a `tasks` list. None when there is none (a reply in prose)."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    candidates = [text] if text.lstrip().startswith("{") else []
+    candidates += list(reversed(_PLAN_FENCE.findall(text)))
+    for raw in candidates:
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("tasks"), list):
+            return value
+    return None
+
+
+def validate_plan(plan: Any) -> list[str]:
+    """Every reason a plan cannot go on the board (empty when it can): an object {"title", "description"?, "tasks"}
+    of 1 to PLAN_TASKS_MAX tasks, each {"key", "title", "description"?, "acceptance"? (a list of sentences), "owner"?
+    (an agent id), "depends_on"? (keys of this plan), "priority"? (p0 to p3), "graph"? (a loop file a task-dag run
+    starts for it)}; keys unique, every dependency a key of the plan, no cycle, no text shaped like a credential."""
+    from .work_store import ACCEPTANCE_MAX, ACTOR as AGENT, CRITERION_MAX, DEPENDS_MAX, PRIORITIES, TITLE_MAX
+    from .work_store import looks_like_a_credential
+
+    if not isinstance(plan, dict) or set(plan) - {"title", "description", "tasks"}:
+        return ['the plan is {"title", "description"?, "tasks"} and nothing else']
+    problems: list[str] = []
+
+    def text(value: Any, what: str, low: int, high: int) -> None:
+        if not isinstance(value, str) or not low <= len(value.strip() if low else value) <= high:
+            problems.append(f"{what} is text of {low} to {high} characters")
+        elif looks_like_a_credential(value) or "\x00" in value:
+            problems.append(f"{what} looks like it holds a credential")
+
+    text(plan.get("title"), "the plan's title", 1, TITLE_MAX - 10)
+    if "description" in plan:
+        text(plan["description"], "the plan's description", 0, 4000)
+    tasks = plan.get("tasks")
+    if not isinstance(tasks, list) or not 1 <= len(tasks) <= PLAN_TASKS_MAX:
+        return problems + [f"tasks is a list of 1 to {PLAN_TASKS_MAX} tasks"]
+    keys: list[str] = []
+    for i, task in enumerate(tasks):
+        where = f"task {i + 1}"
+        if not isinstance(task, dict) or set(task) - _PLAN_TASK_KEYS:
+            problems.append(f"{where} is an object of {', '.join(sorted(_PLAN_TASK_KEYS))}")
+            continue
+        key = task.get("key")
+        if not isinstance(key, str) or not PLAN_KEY.match(key):
+            problems.append(f"{where}'s key is 1 to 40 lower-case letters, digits, '_' or '-'")
+        elif key in keys:
+            problems.append(f"{where}'s key is used twice")
+        else:
+            keys.append(key)
+        text(task.get("title"), f"{where}'s title", 1, TITLE_MAX)
+        if "description" in task:
+            text(task["description"], f"{where}'s description", 0, 4000)
+        acceptance = task.get("acceptance", [])
+        if not isinstance(acceptance, list) or len(acceptance) > ACCEPTANCE_MAX:
+            problems.append(f"{where}'s acceptance is a list of at most {ACCEPTANCE_MAX} sentences")
+        else:
+            for item in acceptance:
+                text(item, f"{where}'s acceptance criterion", 1, CRITERION_MAX)
+        if task.get("owner") is not None and (not isinstance(task["owner"], str) or not AGENT.match(task["owner"])):
+            problems.append(f"{where}'s owner is an agent id")
+        if task.get("priority") is not None and task["priority"] not in PRIORITIES:
+            problems.append(f"{where}'s priority is one of {', '.join(PRIORITIES)}")
+        if task.get("graph") is not None and (not isinstance(task["graph"], str) or not PLAN_GRAPH.match(task["graph"])):
+            problems.append(f"{where}'s graph is a loop file name, such as pr-review-loop.json")
+        deps = task.get("depends_on", [])
+        if not isinstance(deps, list) or len(deps) > DEPENDS_MAX or not all(isinstance(d, str) for d in deps):
+            problems.append(f"{where}'s depends_on is a list of at most {DEPENDS_MAX} keys")
+    if problems:
+        return problems
+    for i, task in enumerate(tasks):
+        for dep in task.get("depends_on", []):
+            if dep not in keys:
+                problems.append(f"task {i + 1} depends on a key the plan does not have")
+            elif dep == task["key"]:
+                problems.append(f"task {i + 1} depends on itself")
+    if not problems:
+        _, cycle = topological_waves([{"id": t["key"], "depends_on": t.get("depends_on", [])} for t in tasks])
+        if cycle:
+            problems.append(f"the tasks' depends_on close a cycle ({', '.join(cycle[:10])})")
+    return problems
+
+
+def plan_task_ids(run_id: str) -> str:
+    """The epic's id for a plan delivered by `run_id`: the same run always gives the same id, so a delivery tried
+    again finds what it made and makes nothing twice."""
+    return "plan-" + sha256_hex(run_id)[:10]
+
+
+def plan_tasks(plan: dict, run_id: str) -> list[dict]:
+    """The board rows a valid plan becomes, in creation order: the epic (status ready, linked to the run), then each
+    task as its sub-task (ready, linked to the run), depends_on mapped to the sub-tasks' ids."""
+    epic = plan_task_ids(run_id)
+    rows = [{"id": epic, "title": plan["title"].strip(), "description": plan.get("description", "")
+             or f"Plan delivered by plan-decompose-loop run {run_id}.", "status": "ready", "run_id": run_id,
+             "labels": [PLAN_LABEL, "epic"], "actor": ACTOR}]
+    ids = {t["key"]: f"{epic}-{t['key']}" for t in plan["tasks"]}
+    for t in plan["tasks"]:
+        labels = [PLAN_LABEL] + ([f"graph:{t['graph']}"] if t.get("graph") else [])
+        row = {"id": ids[t["key"]], "title": t["title"].strip(), "description": t.get("description", ""),
+               "status": "ready", "priority": t.get("priority") or "p1", "parent_task_id": epic, "run_id": run_id,
+               "labels": labels, "acceptance": [{"text": a, "done": False} for a in t.get("acceptance", [])],
+               "depends_on": [ids[d] for d in t.get("depends_on", [])], "actor": ACTOR}
+        if t.get("owner"):
+            row["assignee_agent_id"] = t["owner"]
+        rows.append(row)
+    return rows
+
+
+def pass_at_k(n: int, c: int, k: int) -> float | None:
+    """The unbiased pass@k (Chen et al. 2021): the chance that at least one of k runs drawn without replacement from
+    n recorded runs, c of them passing, passes: 1 - C(n-c, k) / C(n, k). None when n < k."""
+    if k < 1 or n < k:
+        return None
+    return 1.0 - math.comb(n - c, k) / math.comb(n, k)
+
+
+def pass_hat_k(n: int, c: int, k: int) -> float | None:
+    """pass^k, the reliability: the chance that all k runs drawn without replacement pass, C(c, k) / C(n, k) (the
+    unbiased estimator of p^k). None when n < k."""
+    if k < 1 or n < k:
+        return None
+    return math.comb(c, k) / math.comb(n, k)
+
+
+def eval_metrics(runs: list[tuple[str, str]], k: int) -> list[dict]:
+    """Per graph, from (graph_id, status) of ended runs: n, c (DELIVERED), pass@1, pass@k and pass^k, rounded."""
+    by_graph: dict[str, list[str]] = {}
+    for graph_id, status in runs:
+        by_graph.setdefault(graph_id, []).append(status)
+    out = []
+    for graph_id, statuses in sorted(by_graph.items()):
+        n, c = len(statuses), statuses.count("DELIVERED")
+        at_k, hat_k = pass_at_k(n, c, k), pass_hat_k(n, c, k)
+        out.append({"graph_id": graph_id, "n": n, "c": c, "pass_at_1": round(c / n, 4),
+                    "pass_at_k": None if at_k is None else round(at_k, 4),
+                    "pass_hat_k": None if hat_k is None else round(hat_k, 4)})
+    return out
+
+
+def regressions(metrics: list[dict], baseline: dict[str, float], tolerance: float) -> list[dict]:
+    """The graphs whose pass^k (pass@1 when there are fewer than k runs) fell more than `tolerance` below the
+    baseline's."""
+    out = []
+    for m in metrics:
+        base = baseline.get(m["graph_id"])
+        now = m["pass_hat_k"] if m["pass_hat_k"] is not None else m["pass_at_1"]
+        if isinstance(base, (int, float)) and not isinstance(base, bool) and base - now > tolerance + 1e-9:
+            out.append({"graph_id": m["graph_id"], "baseline": round(float(base), 4), "now": now,
+                        "drop": round(float(base) - now, 4)})
+    return out
+
+
+def _fraction(value: Any, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if 0.0 <= number <= 1.0 else default
+
+
+def _flag(value: Any) -> bool:
+    return isinstance(value, str) and value.strip().lower() in ("true", "1", "yes")
+
+
+def _when(value: Any) -> datetime.datetime | None:
+    if isinstance(value, datetime.datetime):
+        return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
+    if isinstance(value, str):
+        try:
+            parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=datetime.timezone.utc)
+    return None
+
+
+def _baseline(raw: Any, previous: dict | None) -> tuple[dict[str, float] | None, str]:
+    """(graph id -> pass^k, where it came from): inputs.baseline when given (None when it is not a valid object), else
+    the numbers of the last delivered eval run, else nothing to compare with."""
+    if raw is not None:
+        try:
+            value = json.loads(raw) if isinstance(raw, str) else None
+        except ValueError:
+            value = None
+        if not isinstance(value, dict) or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in value.values()):
+            return None, "inputs.baseline"
+        return {str(k): float(v) for k, v in value.items()}, "inputs.baseline"
+    if previous and isinstance(previous.get("graphs"), list):
+        kept = {g["graph_id"]: (g["pass_hat_k"] if g.get("pass_hat_k") is not None else g.get("pass_at_1"))
+                for g in previous["graphs"] if isinstance(g, dict) and isinstance(g.get("graph_id"), str)}
+        return {k: v for k, v in kept.items() if isinstance(v, (int, float))}, f"run:{previous.get('run_id')}"
+    return {}, "none"
+
+
+def _child_graph(task: dict, request: NodeRequest) -> str | None:
+    """The loop file a sub-task's child run starts: its `graph:<file>.json` label, else inputs.child_graph, else None."""
+    for label in task.get("labels") or []:
+        if label.startswith("graph:") and PLAN_GRAPH.match(label[6:]):
+            return label[6:]
+    fallback = request.inputs.get("child_graph")
+    return fallback if isinstance(fallback, str) and PLAN_GRAPH.match(fallback) else None
+
+
+def child_run_id(run_id: str, task_id: str) -> str:
+    """The child run a task-dag run starts for a sub-task: the same pair always gives the same id, so a dispatch
+    tried again finds the run it started (409) rather than starting a second."""
+    return "dag-" + sha256_hex([run_id, task_id])[:20]
+
+
 def wrap(executors: Any, context: OpsContext | None, *, dry_run: bool) -> Any:
     """The run's executors with OpsExecutor in front of its scripts (worker and judge as they are)."""
     from .runner import Executors
@@ -1225,6 +1676,8 @@ def wrap(executors: Any, context: OpsContext | None, *, dry_run: bool) -> Any:
                      executors.adapters)
 
 
-__all__ = ["FAILURE_MODES", "OPS_CHECKS", "OpsContext", "OpsExecutor", "classify_failure", "classify_graphs",
-           "compensation_plan", "decide", "graph_metrics", "ontology_gaps", "ontology_patch", "routing_plan",
-           "score_models", "topological_waves", "tuning_proposal", "validate_ontology_patch", "wrap"]
+__all__ = ["FAILURE_MODES", "OPS_CHECKS", "OpsContext", "OpsExecutor", "child_run_id", "classify_failure",
+           "classify_graphs", "compensation_plan", "decide", "eval_metrics", "find_plan", "graph_metrics",
+           "ontology_gaps", "ontology_patch", "pass_at_k", "pass_hat_k", "plan_task_ids", "plan_tasks", "regressions",
+           "routing_plan", "score_models", "topological_waves", "tuning_proposal", "validate_ontology_patch",
+           "validate_plan", "wrap"]

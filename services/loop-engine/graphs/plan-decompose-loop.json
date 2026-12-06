@@ -27,7 +27,7 @@
     {
       "id": "dag_check",
       "kind": "script",
-      "description": "Deterministic: the task graph is acyclic, every dependency names a task in the plan, and every task has acceptance criteria.",
+      "description": "Deterministic: the structured plan (inputs.plan, or the planner's fenced json block) is valid: unique keys, every dependency a task of the plan, no cycle, no credential-shaped text.",
       "check": "task_dag_valid"
     },
     {
@@ -56,7 +56,7 @@
     {
       "id": "deliver_plan",
       "kind": "deliver",
-      "description": "Put the plan's tasks, with their dependencies, on the shared task board.",
+      "description": "Put the plan on the shared task board: an epic, its sub-tasks and their depends_on edges, once per run (a dry run creates nothing and lists what it would).",
       "action": "publish_task_graph"
     },
     {

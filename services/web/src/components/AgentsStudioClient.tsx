@@ -10,9 +10,11 @@
 // Spec 0046: Tools & MCP binds saved connectors to the agent (connector_ids), and the Box tab adds the Live Box & Watch
 // panel (AgentBoxWatch.tsx): launch, follow the event and log feed, send a command, stop.
 // Spec 0047: each roster card badges its primary model's lane (Subscription · acpx, Open-Weight · fast or API).
+// Spec 0050: a third view, Box Builder & Templates (?view=boxes, BoxTemplateBuilder.tsx), and the Live Coordination
+// Timeline (CoordinationTimeline.tsx) beside the Coordination Graph and the Box Builder.
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Bot, Box, Network, LayoutGrid, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { AlertTriangle, Bot, Box, Boxes, Network, LayoutGrid, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
   AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, SKILLS_CATALOG, SKILLS_PINNED_REF, TEMPLATES, TOOLS,
   draftBody, filterSkills, formatRule, isPinnedSkill, money, newAgentBody, num, parseRule, toDraft, toggle,
@@ -21,6 +23,10 @@ import {
 } from '@/lib/workbench-catalog'
 import { agentPath, boxSpecPath, send, sentence } from './workbench-api'
 import { CoordinationGraphView } from './CoordinationGraphSvg'
+import { BoxTemplateBuilder } from './BoxTemplateBuilder'
+import { CoordinationTimeline } from './CoordinationTimeline'
+import type { BoxTemplatesRead } from '@/lib/box-templates'
+import type { RunSummary } from '@/lib/hub'
 import { AgentBoxWatch } from './AgentBoxWatch'
 import { LaneBadge } from './LaneBadge'
 import { BrandIcon } from './BrandIcon'
@@ -42,7 +48,7 @@ export function StatusPill({ status }: { status: string }) {
   return <span className={`wb-pill st-${status}`}><span className="wb-dot" aria-hidden="true" />{status}</span>
 }
 
-export type StudioView = 'studio' | 'graph'
+export type StudioView = 'studio' | 'graph' | 'boxes'
 
 /** The address with one query value set, or dropped when null; the others kept. */
 function remember(values: Record<string, string | null>) {
@@ -51,9 +57,11 @@ function remember(values: Record<string, string | null>) {
   window.history.replaceState(window.history.state, '', u)
 }
 
-export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'studio', initialFilter }: {
+export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'studio', initialFilter, templates, runs = null }: {
   view: WorkbenchView; sheets: SheetRef[]; sheetsNote: string | null; initialAgent?: string; initialTab?: AgentTab; initialNew?: boolean
   work?: CoordinationWork; initialView?: StudioView; initialFilter?: string
+  /** Spec 0050: the saved box templates (an admin's) and the recent loop runs for the timeline. */
+  templates?: BoxTemplatesRead; runs?: RunSummary[] | null
 }) {
   const [mode, setMode] = useState<StudioView>(initialView)
   const live = view.state === 'on' && view.agents !== null
@@ -76,7 +84,8 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
     setAgents(rest); setSelected(rest[0]?.agent_id ?? null); setNotice(`Deleted ${id}.`)
   }
   const pick = (id: string) => { setSelected(id); setNotice(null) }
-  const switchTo = (m: StudioView) => { setMode(m); remember({ view: m === 'graph' ? 'graph' : null }) }
+  const switchTo = (m: StudioView) => { setMode(m); remember({ view: m === 'studio' ? null : m }) }
+  const timeline = <CoordinationTimeline initial={{ tasks: work?.tasks ?? null, events: work?.events ?? [], runs, boxes: null }} agents={agents} models={view.models} providers={view.providers} live={view.state === 'on'} />
   const editInStudio = (id: string) => { setSelected(id); setTab('identity'); setNotice(null); setMode('studio'); remember({ view: null, agent: id, filter: null }) }
 
   return (
@@ -84,11 +93,20 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
     <div className="cg-switch" role="tablist" aria-label="Agents view">
       <button type="button" role="tab" id="cg-view-studio" aria-selected={mode === 'studio'} onClick={() => switchTo('studio')}><LayoutGrid size={15} aria-hidden="true" />Roster &amp; Studio</button>
       <button type="button" role="tab" id="cg-view-graph" aria-selected={mode === 'graph'} onClick={() => switchTo('graph')}><Network size={15} aria-hidden="true" />Coordination Graph</button>
+      <button type="button" role="tab" id="cg-view-boxes" aria-selected={mode === 'boxes'} onClick={() => switchTo('boxes')}><Boxes size={15} aria-hidden="true" />Box Builder &amp; Templates</button>
     </div>
     {mode === 'graph' ? (
-      <CoordinationGraphView view={view} agents={agents} work={work} initialFilter={cgFilter(initialFilter)}
-        initialSelected={initialAgent && agents.some((a) => a.agent_id === initialAgent) ? nodeId('agent', initialAgent) : null}
-        onEdit={editInStudio} onFilter={(f: CgFilter) => remember({ filter: f === 'all' ? null : f })} />
+      <div className="ag-with-timeline">
+        <CoordinationGraphView view={view} agents={agents} work={work} initialFilter={cgFilter(initialFilter)}
+          initialSelected={initialAgent && agents.some((a) => a.agent_id === initialAgent) ? nodeId('agent', initialAgent) : null}
+          onEdit={editInStudio} onFilter={(f: CgFilter) => remember({ filter: f === 'all' ? null : f })} />
+        {timeline}
+      </div>
+    ) : mode === 'boxes' ? (
+      <div className="ag-with-timeline">
+        <BoxTemplateBuilder templates={templates?.templates ?? []} templatesNote={templates?.error ?? null} agents={agents} connectors={view.connectors} canWrite={view.canWrite} />
+        {timeline}
+      </div>
     ) : (
     <div className="wb-studio">
       <aside className="wb-roster" aria-label="Agents">

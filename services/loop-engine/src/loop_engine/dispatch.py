@@ -64,7 +64,8 @@ after the run is final, so a failure to write them is logged and never changes t
 Spec 0047: every run this server starts or resumes has operational.py's checks in front of its script executor, with
 the checkpoint store, the task board (`work_factory`), the runtime facts and this dispatcher, so task-dag-execute,
 error-recovery and contradiction-resolve run end to end, dry (reading, changing nothing) or live; every other check
-goes to the executor as before.
+goes to the executor as before. Spec 0048 adds the workbench store (`workbench_factory`), which topology-route reads
+and, approved and live, writes; saga-compensate, ontology-evolve and graph-evolve use the stores above.
 """
 
 from __future__ import annotations
@@ -151,6 +152,7 @@ class Dispatcher:
         lease_ttl: int = LEASE_TTL,
         lease_owner: str | None = None,
         work_factory: Callable[[], Any] | None = None,
+        workbench_factory: Callable[[], Any] | None = None,
     ) -> None:
         root = Path(graphs_dir)
         if not root.is_dir():
@@ -167,6 +169,7 @@ class Dispatcher:
         self.reclaim_probes = reclaim_probes
         self.runtime_facts = runtime_facts
         self.work_factory = work_factory
+        self.workbench_factory = workbench_factory
         if type(lease_ttl) is not int or not 1 <= lease_ttl <= 3600:
             raise ValueError("lease_ttl is a whole number of seconds from 1 to 3600")
         self.lease_ttl = lease_ttl
@@ -243,9 +246,9 @@ class Dispatcher:
         }
 
     def ops_context(self) -> OpsContext:
-        """What operational.py's checks read and write (spec 0047)."""
+        """What operational.py's checks read and write (specs 0047 and 0048)."""
         return OpsContext(store_factory=self.store_factory, work_factory=self.work_factory,
-                          facts_factory=self.runtime_facts, dispatcher=self)
+                          facts_factory=self.runtime_facts, dispatcher=self, workbench_factory=self.workbench_factory)
 
     @property
     def live_enabled(self) -> bool:

@@ -1,0 +1,149 @@
+{
+ "name": "saga-compensate.json",
+ "valid": true,
+ "id": "saga-compensate/v1",
+ "description": "G-Saga: inspect a failed run's or a parent task's completed steps, build a reverse-order compensation plan (done work flagged irreversible, steps already compensated skipped), wait for a person's approval, then put the in-flight steps back to ready and verify the board's invariants. A dry run changes nothing.",
+ "node_count": 11,
+ "max_rounds": 1,
+ "format": "loop-engine-graph/v1",
+ "entry": "inspect_saga",
+ "nodes": [
+  {
+   "id": "inspect_saga",
+   "kind": "script",
+   "description": "Deterministic: the run named by inputs.failed_run_id (FAILED, ABORTED or UNKNOWN) and the tasks linked to it, or inputs.parent_task_id's sub-tasks. PASS when a step can be compensated, FAIL when none can, BLOCKED without a board or a target.",
+   "check": "saga_inspect"
+  },
+  {
+   "id": "plan_compensation",
+   "kind": "script",
+   "description": "Deterministic: the compensation plan in reverse order (the parent first, then the sub-task waves backwards): reopen what is in flight, flag done work as irreversible, skip what is compensated already; and its sha256. Nothing is written.",
+   "check": "saga_plan"
+  },
+  {
+   "id": "owner_approval",
+   "kind": "ask",
+   "description": "The human approval gate: nothing on the board changes before a person approves the plan.",
+   "question": "Apply the compensation plan, putting each in-flight step back to ready (done work is kept)?",
+   "deadline_days": 14
+  },
+  {
+   "id": "apply_compensation",
+   "kind": "script",
+   "description": "Deterministic: draft the plan again from the board as it is now; when its sha256 is the approved one, release and reopen each step in the plan's order with a comment, flag the irreversible ones, and supersede the failed run's status fact with compensated. A dry run records would_compensate and writes nothing.",
+   "check": "saga_compensate"
+  },
+  {
+   "id": "verify_invariants",
+   "kind": "script",
+   "description": "Deterministic post-rollback invariants: every compensated step is ready and unclaimed, no step is in flight for the failed run, done work is untouched, and the parent is not up for review.",
+   "check": "saga_verify"
+  },
+  {
+   "id": "compensated",
+   "kind": "deliver",
+   "description": "The approved compensation was applied and its invariants hold.",
+   "action": "saga_compensated"
+  },
+  {
+   "id": "nothing_to_compensate",
+   "kind": "deliver",
+   "description": "No completed step to compensate, or the run did not fail.",
+   "action": "no_compensation"
+  },
+  {
+   "id": "saga_unreadable",
+   "kind": "abort",
+   "description": "The run, the board or the parent task could not be read.",
+   "reason": "saga_unreadable"
+  },
+  {
+   "id": "compensation_rejected",
+   "kind": "abort",
+   "description": "A person rejected the plan; nothing was changed.",
+   "reason": "compensation_rejected"
+  },
+  {
+   "id": "saga_changed",
+   "kind": "abort",
+   "description": "The board changed after approval twice over; nothing more was applied.",
+   "reason": "saga_changed"
+  },
+  {
+   "id": "invariant_broken",
+   "kind": "abort",
+   "description": "A post-rollback invariant does not hold: a person looks at the board.",
+   "reason": "saga_invariant_broken"
+  }
+ ],
+ "panels": [],
+ "edges": [
+  {
+   "from": "inspect_saga",
+   "to": "plan_compensation",
+   "on": "PASS"
+  },
+  {
+   "from": "inspect_saga",
+   "to": "nothing_to_compensate",
+   "on": "FAIL"
+  },
+  {
+   "from": "inspect_saga",
+   "to": "saga_unreadable",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "plan_compensation",
+   "to": "owner_approval",
+   "on": "PASS"
+  },
+  {
+   "from": "plan_compensation",
+   "to": "saga_unreadable",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "owner_approval",
+   "to": "apply_compensation",
+   "on": "YES"
+  },
+  {
+   "from": "owner_approval",
+   "to": "compensation_rejected",
+   "on": "NO"
+  },
+  {
+   "from": "apply_compensation",
+   "to": "verify_invariants",
+   "on": "PASS"
+  },
+  {
+   "from": "apply_compensation",
+   "to": "inspect_saga",
+   "on": "FAIL",
+   "max_rounds": 1,
+   "on_exhausted": "saga_changed"
+  },
+  {
+   "from": "apply_compensation",
+   "to": "saga_unreadable",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "verify_invariants",
+   "to": "compensated",
+   "on": "PASS"
+  },
+  {
+   "from": "verify_invariants",
+   "to": "invariant_broken",
+   "on": "FAIL"
+  },
+  {
+   "from": "verify_invariants",
+   "to": "saga_unreadable",
+   "on": "BLOCKED"
+  }
+ ]
+}

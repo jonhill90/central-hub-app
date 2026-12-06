@@ -7,6 +7,7 @@ import { RunActions } from '@/components/RunControls'
 import { OriginBadge, RunDetailCockpit } from '@/components/RunDetailCockpit'
 import { originOf } from '@/lib/acpx'
 import { controlAllowed, offers, runDiagnosis, runTopology } from '../control'
+import { operationalBadge } from '@/lib/operational-graphs'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,7 +38,7 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
               <tbody>
                 <tr><th>Run</th><td><code>{answer.run.run_id}</code></td></tr>
                 <tr><th>Status</th><td><RunPill status={answer.run.status} /></td></tr>
-                <tr><th>Graph</th><td>{answer.run.graph_id}</td></tr>
+                <tr><th>Graph</th><td>{answer.run.graph_id}{operationalBadge(answer.run.graph_id) && <> <span className="gc-tag">{operationalBadge(answer.run.graph_id)}</span></>}</td></tr>
                 <tr><th>Final node</th><td>{answer.run.final_node ?? <span className="muted">none yet</span>}</td></tr>
                 <tr><th>Tokens</th><td>{answer.run.total_tokens_in} in, {answer.run.total_tokens_out} out</td></tr>
                 <tr><th>Started</th><td>{when(answer.run.created_at, '')}</td></tr>

@@ -13,7 +13,7 @@ PostgreSQL 16's initdb and pg_ctl under /tmp, on a Unix socket only, removed aft
 
 In that database it applies facts-db's three tables with facts_loader's and facts_reader's grants, and loop-engine's
 schema with `migrate`, run twice. Every role signs in with a random password from a libpq password file, so no DSN
-holds one. Then it starts `serve` on a free loopback port with a random bearer token and the twelve starter graphs,
+holds one. Then it starts `serve` on a free loopback port with a random bearer token and the sixteen starter graphs,
 and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line each), with spec 0031's check (the
 pressure gate's typed absence, a collision overridden through loop_start with an audited force_reason, and reclaim)
 and spec 0038's (a live chat turn with a workbench agent, against a stand-in OpenAI-compatible provider on loopback
@@ -26,7 +26,9 @@ and the runtime facts, a supersession, and rag_search, audited through serve and
 and spec 0046's (a connector bound to an agent, a box launched as a dry run and a live one refused with live boxes
 off, read back through facts_reader, which reads the boxes and never their events) and spec 0047's (a scheduled trigger
 of contradiction-resolve made, enabled and run now through serve with its scheduler off, its run started, read back
-through facts_reader, which may not change it) before the teardown. Whatever happens, it stops
+through facts_reader, which may not change it) and spec 0048's (a dry topology-route run asked to apply, paused at
+its approval, approved and previewing would_update with no agent changed, and a dry graph-evolve run over the runs so
+far) before the teardown. Whatever happens, it stops
 every process it started and drops what it made. Exit 0 when every check passed, 1 when one failed, 2 when it could
 not set up. No output holds a password, the token or the DSN.
 """
@@ -431,13 +433,13 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         ok(str(n), "auth", "serve: /healthz 200, /graphs 401 without or with a wrong token, 200 with it; hub-mcp: "
            "wrong token loop_api_unauthorized, lab-viewers may loop_graphs, loop_start forbidden_admin_required")
 
-        # 3. loop_graphs: the twelve starter graphs from live GET /graphs, and one's topology from GET /graphs/<name>.
+        # 3. loop_graphs: the sixteen starter graphs from live GET /graphs, and one's topology from GET /graphs/<name>.
         with caller(ADMINS):
             listed = server.loop_graphs()
         expect(listed.get("ok") is True, f"loop_graphs: {listed.get('reason')}")
         entries = listed["result"]["graphs"]
         files = sorted(p.name for p in GRAPHS.glob("*.json"))
-        expect(len(files) == 12 and sorted(e.get("name") for e in entries) == files,
+        expect(len(files) == 16 and sorted(e.get("name") for e in entries) == files,
                f"loop_graphs lists {[e.get('file') for e in entries]}, the folder {files}")
         expect(all(e.get("valid") is True for e in entries), "a starter graph is not valid in GET /graphs")
         # Spec 0028: the real nodes and edges of the supervised lane, as the file has them, and no path.
@@ -571,11 +573,11 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
             d = mcp_tool(client, 11, "loop_run_detail", {"run_id": audit_run})
             s = mcp_tool(client, 12, "graph_stats", {})
         expect(names == smoke.EXPECTED_TOOLS and len(listed_tools) == len(names), f"tools/list over MCP: {sorted(names)}")
-        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 12, "loop_graphs over MCP")
+        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 16, "loop_graphs over MCP")
         expect(d.get("run", {}).get("status") == "DELIVERED", "loop_run_detail over MCP")
         expect(s.get("facts") == stats["facts"], "graph_stats over MCP")
         n += 1
-        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (12), "
+        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (16), "
            "loop_run_detail (DELIVERED), "
            f"graph_stats ({s['facts']} facts) through hub-mcp's streamable HTTP")
 
@@ -661,11 +663,60 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         n += 1
         ok(str(n), "scheduled loops", schedule_check(url, le.token, db))
 
+        # 14. Spec 0048: topology-route's approval gate and a dry preview, and graph-evolve over the runs so far.
+        n += 1
+        ok(str(n), "operational loops", operational_check(url, le.token))
+
     # The teardown, first half: serve and hub-mcp's HTTP server are stopped and their ports closed (main checks the
     # rest).
     expect(proc.returncode is not None and not port_open(url), "serve is still listening")
     expect(mcp_proc.returncode is not None and not port_open(mcp_url), "hub-mcp is still listening")
     return n + 1
+
+
+# --- spec 0048: the last operational loops -----------------------------------------------------------------------------
+
+
+def _run_until_stopped(url: str, token: str, run_id: str) -> dict:
+    deadline = time.monotonic() + 30
+    detail: dict = {}
+    while time.monotonic() < deadline:
+        detail = get_json(url + f"/runs/{run_id}", token)[1]
+        if detail.get("run", {}).get("status") not in (None, "RUNNING"):
+            break
+        time.sleep(0.2)
+    return detail
+
+
+def operational_check(url: str, token: str) -> str:
+    agents = lambda: sorted((a["agent_id"], a["primary_model"], a["fallback_model"])  # noqa: E731
+                            for a in get_json(url + "/workbench/agents", token)[1].get("agents", []))
+    before = agents()
+    status, _ = post_json(url + "/runs", token, {"graph": "topology-route.json", "run_id": "e2e-topology",
+                                                 "dry_run": True, "inputs": {"apply": "true"}})
+    expect(status == 202, f"POST /runs topology-route answered {status}")
+    run = _run_until_stopped(url, token, "e2e-topology").get("run", {})
+    expect((run.get("status"), run.get("final_node")) == ("PAUSED_ASK", "owner_approval"),
+           f"the topology run stopped {run.get('status')} at {run.get('final_node')}")
+    expect(agents() == before, "an agent changed before the routing was approved")
+    expect(post_json(url + "/runs/e2e-topology/answer", token, {"answer": "YES"})[0] == 202, "the answer was refused")
+    expect(post_json(url + "/runs/e2e-topology/resume", token, {})[0] == 202, "the resume was refused")
+    detail = _run_until_stopped(url, token, "e2e-topology")
+    run = detail.get("run", {})
+    expect((run.get("status"), run.get("final_node")) == ("DELIVERED", "routing_applied"),
+           f"the approved topology run ended {run.get('status')} at {run.get('final_node')}")
+    nodes = [(s.get("node_id"), s.get("verdict")) for s in detail.get("steps", [])]
+    expect(("apply_routing", "PASS") in nodes and all(s.get("tokens_in") == 0 for s in detail.get("steps", [])),
+           f"the topology run's steps were {nodes}")
+    expect(agents() == before, "a dry topology run changed an agent")
+    status, _ = post_json(url + "/runs", token, {"graph": "graph-evolve.json", "run_id": "e2e-evolve", "dry_run": True})
+    expect(status == 202, f"POST /runs graph-evolve answered {status}")
+    run = _run_until_stopped(url, token, "e2e-evolve").get("run", {})
+    expect(run.get("status") == "DELIVERED" and run.get("final_node") in ("recommended", "graphs_healthy"),
+           f"the graph-evolve run ended {run.get('status')} at {run.get('final_node')}")
+    return (f"topology-route paused at owner_approval with no agent changed, approved, DELIVERED at routing_applied "
+            f"in {len(nodes)} script steps and no token, writing nothing (dry); graph-evolve DELIVERED at "
+            f"{run.get('final_node')}")
 
 
 # --- spec 0047: scheduled loop triggers -------------------------------------------------------------------------------

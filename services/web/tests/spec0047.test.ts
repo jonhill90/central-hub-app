@@ -24,7 +24,8 @@ import { graphTopology, type GraphEntry, type GraphTopology } from '@/lib/loop-c
 import { ScheduledLoops } from '@/components/ScheduledLoops'
 import { ConnectClient, OpenWeightPresets, presetForm } from '@/components/ConnectClient'
 import { LaneBadge } from '@/components/LaneBadge'
-import { GraphCatalog, OPERATIONAL_GRAPHS } from '@/components/GraphCatalog'
+import { GraphCatalog } from '@/components/GraphCatalog'
+import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
 import { WorkBoardClient } from '@/components/WorkBoardClient'
 import { RunTaskDag } from '@/components/RunTaskDag'
 
@@ -225,22 +226,22 @@ describe('the Scheduled Loops panel on /loops (spec 0047)', () => {
   })
 })
 
-describe('the twelve graphs and the /loops page (spec 0047)', () => {
+describe('the graphs and the /loops page (spec 0047; sixteen since spec 0048)', () => {
   const DIR = 'tests/fixtures/loop-graphs'
   const names = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()
   const load = (n: string) => graphTopology(JSON.parse(readFileSync(path.join(DIR, n), 'utf8'))) as GraphTopology
-  it('has twelve valid graphs, the three operational ones with their own scripts and asks', () => {
-    expect(names).toHaveLength(12)
+  it('has sixteen valid graphs, the three operational ones of spec 0047 with their own scripts and asks', () => {
+    expect(names).toHaveLength(16)
     for (const n of names) expect(load(n).valid, n).toBe(true)
     expect(load('task-dag-execute.json').nodes.filter((x) => x.kind === 'script').map((x) => x.check)).toEqual(['task_dag_plan', 'task_dag_dispatch', 'task_dag_verify', 'task_dag_close'])
     expect(load('error-recovery.json').nodes.map((x) => x.id)).toContain('owner_gate')
     expect(load('contradiction-resolve.json').nodes.find((x) => x.id === 'owner_approval')?.kind).toBe('ask')
-    expect(Object.keys(OPERATIONAL_GRAPHS).sort()).toEqual(['contradiction-resolve.json', 'error-recovery.json', 'task-dag-execute.json'])
+    expect(Object.keys(OPERATIONAL_GRAPHS)).toEqual(expect.arrayContaining(['contradiction-resolve.json', 'error-recovery.json', 'task-dag-execute.json']))
   })
   it('the catalog lists every valid graph and marks the operational ones; /loops is the Loops page', () => {
     const entries: GraphEntry[] = names.map((n) => ({ name: n, valid: true, id: load(n).id, node_count: load(n).nodes.length }))
     const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: [...entries, { name: 'broken.json', valid: false }] }))
-    expect(html).toContain('<span class="wb-count">12</span>')
+    expect(html).toContain('<span class="wb-count">16</span>')
     expect(html).toContain('G-Exec · parallel task DAG')
     expect(html).toContain('href="/runs?view=graph&amp;graph=error-recovery.json"')
     expect(html).not.toContain('broken.json')

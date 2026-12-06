@@ -509,6 +509,7 @@ def _serve(args: argparse.Namespace) -> int:
                     reclaim_probes=linux_reclaim_probes(),
                     runtime_facts=facts,
                     work_factory=work,
+                    workbench_factory=workbench,  # spec 0048: topology-route's agents, providers and models
                 )
             except ValueError as exc:
                 raise _Usage(str(exc)) from None

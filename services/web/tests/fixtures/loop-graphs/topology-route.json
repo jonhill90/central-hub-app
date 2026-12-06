@@ -1,0 +1,149 @@
+{
+ "name": "topology-route.json",
+ "valid": true,
+ "id": "topology-route/v1",
+ "description": "G-Topology: read the workbench's providers, models (lane, tokens a second, latency) and agents and the recent steps' outcomes, score each model reliability x health x speed, recommend a primary and a fallback for the fast, heavy and verify lanes, and, when inputs.apply is true and a person approves, set each agent's models to its lane's (a dry run previews).",
+ "node_count": 11,
+ "max_rounds": 1,
+ "format": "loop-engine-graph/v1",
+ "entry": "collect_topology",
+ "nodes": [
+  {
+   "id": "collect_topology",
+   "kind": "script",
+   "description": "Deterministic: the providers, models and agents, and each agent's and model's calls and successes over up to inputs.limit (default and at most 50) recent runs. PASS when a model is usable, FAIL when none is, BLOCKED without a workbench.",
+   "check": "topology_collect"
+  },
+  {
+   "id": "score_routes",
+   "kind": "script",
+   "description": "Deterministic: each usable model's reliability ((ok + 1) / (calls + 2)) x its provider's health x its measured speed, and each agent's reliability and lane.",
+   "check": "topology_score"
+  },
+  {
+   "id": "recommend_routing",
+   "kind": "script",
+   "description": "Deterministic: each lane's primary and fallback (a fallback on another provider), the agents whose models would change, and the plan's sha256. PASS when inputs.apply is true and an agent would change; FAIL when the plan is a recommendation only.",
+   "check": "topology_recommend"
+  },
+  {
+   "id": "owner_approval",
+   "kind": "ask",
+   "description": "The human approval gate: no agent's routing changes before a person approves it.",
+   "question": "Set each listed agent's primary and fallback model to its lane's recommendation?",
+   "deadline_days": 14
+  },
+  {
+   "id": "apply_routing",
+   "kind": "script",
+   "description": "Deterministic: draft the plan again; when its sha256 is the approved one, update each agent's primary_model and fallback_model at the version read (the change trail names loop-engine). A dry run records would_update only.",
+   "check": "topology_apply"
+  },
+  {
+   "id": "routing_applied",
+   "kind": "deliver",
+   "description": "The approved routing was applied.",
+   "action": "routing_applied"
+  },
+  {
+   "id": "routing_recommended",
+   "kind": "deliver",
+   "description": "The routing was recommended; nothing was changed (inputs.apply was not true, or every agent already routes so).",
+   "action": "routing_recommended"
+  },
+  {
+   "id": "no_usable_model",
+   "kind": "abort",
+   "description": "No enabled model of an enabled provider to route to.",
+   "reason": "no_usable_model"
+  },
+  {
+   "id": "workbench_unavailable",
+   "kind": "abort",
+   "description": "The workbench could not be read or written.",
+   "reason": "workbench_unavailable"
+  },
+  {
+   "id": "routing_rejected",
+   "kind": "abort",
+   "description": "A person rejected the routing; nothing was changed.",
+   "reason": "routing_rejected"
+  },
+  {
+   "id": "routing_changed",
+   "kind": "abort",
+   "description": "The agents, models or outcomes changed after approval twice over; nothing more was applied.",
+   "reason": "routing_changed"
+  }
+ ],
+ "panels": [],
+ "edges": [
+  {
+   "from": "collect_topology",
+   "to": "score_routes",
+   "on": "PASS"
+  },
+  {
+   "from": "collect_topology",
+   "to": "no_usable_model",
+   "on": "FAIL"
+  },
+  {
+   "from": "collect_topology",
+   "to": "workbench_unavailable",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "score_routes",
+   "to": "recommend_routing",
+   "on": "PASS"
+  },
+  {
+   "from": "score_routes",
+   "to": "workbench_unavailable",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "recommend_routing",
+   "to": "owner_approval",
+   "on": "PASS"
+  },
+  {
+   "from": "recommend_routing",
+   "to": "routing_recommended",
+   "on": "FAIL"
+  },
+  {
+   "from": "recommend_routing",
+   "to": "workbench_unavailable",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "owner_approval",
+   "to": "apply_routing",
+   "on": "YES"
+  },
+  {
+   "from": "owner_approval",
+   "to": "routing_rejected",
+   "on": "NO"
+  },
+  {
+   "from": "apply_routing",
+   "to": "routing_applied",
+   "on": "PASS"
+  },
+  {
+   "from": "apply_routing",
+   "to": "collect_topology",
+   "on": "FAIL",
+   "max_rounds": 1,
+   "on_exhausted": "routing_changed"
+  },
+  {
+   "from": "apply_routing",
+   "to": "workbench_unavailable",
+   "on": "BLOCKED"
+  }
+ ]
+}

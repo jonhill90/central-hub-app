@@ -11,10 +11,10 @@ const NAMES = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()
 const load = (name: string) => graphTopology(JSON.parse(readFileSync(path.join(DIR, name), 'utf8'))) as GraphTopology
 
 describe('layoutGraph (spec 0029)', () => {
-  it('has all twelve graphs, each kept whole by the topology check', () => {
+  it('has all sixteen graphs, each kept whole by the topology check', () => {
     // Spec 0040 adds infra-change, plan-decompose and research-synthesize; spec 0047 contradiction-resolve,
-    // error-recovery and task-dag-execute.
-    expect(NAMES).toEqual(['bugfix-reproduce-loop.json', 'contradiction-resolve.json', 'deep-research-verify-loop.json', 'error-recovery.json', 'high-risk-security-audit-loop.json', 'infra-change-loop.json', 'plan-decompose-loop.json', 'pr-review-loop.json', 'research-synthesize-loop.json', 'scheduled-eval-loop.json', 'supervised-lane-loop.json', 'task-dag-execute.json'])
+    // error-recovery and task-dag-execute; spec 0048 graph-evolve, ontology-evolve, saga-compensate and topology-route.
+    expect(NAMES).toEqual(['bugfix-reproduce-loop.json', 'contradiction-resolve.json', 'deep-research-verify-loop.json', 'error-recovery.json', 'graph-evolve.json', 'high-risk-security-audit-loop.json', 'infra-change-loop.json', 'ontology-evolve.json', 'plan-decompose-loop.json', 'pr-review-loop.json', 'research-synthesize-loop.json', 'saga-compensate.json', 'scheduled-eval-loop.json', 'supervised-lane-loop.json', 'task-dag-execute.json', 'topology-route.json'])
     for (const name of NAMES) {
       const t = load(name)
       expect(t?.valid, name).toBe(true)
@@ -67,7 +67,8 @@ describe('layoutGraph (spec 0029)', () => {
         const want = b.layer > a.layer ? ['forward'] : b.layer < a.layer ? ['above', 'below'] : Math.abs(a.row - b.row) === 1 ? ['vertical'] : ['side']
         expect(want, `${e.from} -> ${e.to}`).toContain(e.route)
       }
-      expect(l.edges.filter((e) => e.route === 'above' || e.route === 'below').length, 'a retry arc').toBeGreaterThan(0)
+      // Spec 0048: graph-evolve has no loop back (it reads, drafts and records once), so only a bounded graph needs one.
+      if (t.edges.some((x) => x.max_rounds)) expect(l.edges.filter((e) => e.route === 'above' || e.route === 'below').length, 'a retry arc').toBeGreaterThan(0)
       for (const e of t.edges.filter((x) => x.max_rounds)) {
         expect(l.edges.find((x) => x.from === e.from && x.to === e.to)!.label).toContain(`${e.on} ≤${e.max_rounds}`)
       }

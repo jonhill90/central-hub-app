@@ -60,7 +60,7 @@ describe('the harness catalog (spec 0030)', () => {
   it('lists every graph with its validity and a topology link, the API, the seams, the agents, areas and rooms', () => {
     const items = buildHarnessCatalog({ graphs: { graphs: [...graphs, { name: 'broken.json', valid: false, error_codes: ['E_SCHEMA'] }], note: null }, entries: { 'supervised-lane-loop.json': 'health_gate' }, api: API_SURFACE, agents, catalog })
     const c = harnessCounts(items)
-    expect(c.graphs).toBe(13)  // twelve graphs (spec 0047) and one broken
+    expect(c.graphs).toBe(17)  // sixteen graphs (spec 0048) and one broken
     expect(c.api).toBe(API_SURFACE.length + SEAMS.length)
     expect(c.agents).toBe(2)
     expect(c.rooms).toBe(catalog.areas.length + catalog.rooms.length)

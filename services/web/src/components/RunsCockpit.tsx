@@ -13,6 +13,7 @@ import { VERDICTS, deriveRunBoard, deriveVerdicts, verdictOf, type VerdictBucket
 import { runOfGraph } from '@/lib/graph-layout'
 import { GraphTopologySvg, ReceiptStamp } from './GraphTopologySvg'
 import { RunPill, short, when } from './RunParts'
+import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
 
 export const VIEW_LABELS: Record<RunsView, string> = { graph: 'Graph', tree: 'Terminal tree', grid: 'Night-shift grid', table: 'Verdict & table' }
 const VIEW_ICONS = { graph: Network, tree: ListTree, grid: LayoutGrid, table: Table2 }
@@ -179,7 +180,7 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
           const q = new URLSearchParams(window.location.search); q.set('view', 'graph'); q.set('graph', e.target.value)
           window.history.replaceState(null, '', `/runs?${q}`)
         }}>
-          {list.graphs.map((g) => <option key={g.name} value={g.name} disabled={!g.valid}>{g.id ? `${g.id} (${g.name})` : `${g.name}${g.valid ? '' : ' (invalid)'}`}</option>)}
+          {list.graphs.map((g) => <option key={g.name} value={g.name} disabled={!g.valid}>{g.id ? `${g.id} (${g.name})` : `${g.name}${g.valid ? '' : ' (invalid)'}`}{OPERATIONAL_GRAPHS[g.name] ? ` · ${OPERATIONAL_GRAPHS[g.name].split(' · ')[0]}` : ''}</option>)}
         </select></label>
         <ul className="kind-legend" aria-label="Step kinds">
           {([['script', 'script'], ['worker', 'worker'], ['panel', 'judge panel'], ['diamond', 'branch'], ['ask', 'ask'], ['deliver', 'deliver'], ['abort', 'abort']] as const).map(([k, l]) => <li key={k} className={`k-${k}`}><span className="k-swatch" aria-hidden="true" />{l}</li>)}

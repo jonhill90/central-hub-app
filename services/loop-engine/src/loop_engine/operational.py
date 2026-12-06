@@ -1,6 +1,6 @@
-"""The operational loops' deterministic script checks (spec 0047, arXiv:2608.21156v2). Standard library only.
+"""The operational loops' deterministic script checks (specs 0047 and 0048, arXiv:2608.21156v2). Standard library only.
 
-Three graphs in graphs/ are made only of script nodes, asks and ends, so they spend no model token and every step is
+Seven graphs in graphs/ are made only of script nodes, asks and ends, so they spend no model token and every step is
 decided here, from the stores, never by a model:
 
 - `task-dag-execute.json` (G-Exec): `task_dag_plan`, `task_dag_dispatch`, `task_dag_verify`, `task_dag_close`.
@@ -8,6 +8,12 @@ decided here, from the stores, never by a model:
   `recovery_verify`.
 - `contradiction-resolve.json` (G-Contradict): `contradictions_pull`, `contradictions_evaluate`,
   `contradictions_draft`, `contradictions_apply`.
+- `saga-compensate.json` (G-Saga, spec 0048): `saga_inspect`, `saga_plan`, `saga_compensate`, `saga_verify`.
+- `ontology-evolve.json` (G-Onto, spec 0048): `ontology_scan`, `ontology_draft`, `ontology_validate`,
+  `ontology_propose`.
+- `graph-evolve.json` (G-Evolve, spec 0048): `evolve_collect`, `evolve_classify`, `evolve_draft`, `evolve_record`.
+- `topology-route.json` (G-Topology, spec 0048): `topology_collect`, `topology_score`, `topology_recommend`,
+  `topology_apply`.
 
 `OpsExecutor` wraps a run's script executor: a check named above runs here, any other goes to the executor it wraps
 (the stub of a dry run, the bound commands of `loop-engine run`, the live workbench's), so the other graphs run as
@@ -19,7 +25,11 @@ Dry and live. In a dry run (the run row's dry_run) nothing is changed: reads are
 (`"applied": false`), and the task DAG's later waves are walked as if the earlier ones were done (the wave a round is
 on is its round number), so a dry run shows the whole wave plan and delivers. A live run writes: sub-tasks move to
 in_progress linked to the run, the parent to review; a failed run is resumed or its graph started again; superseding
-facts are appended. A store a check needs and does not have is BLOCKED, never a PASS.
+facts are appended; compensated sub-tasks go back to ready; an ontology or tuning proposal becomes a task on the
+board; agents get their recommended primary and fallback models. A store a check needs and does not have is BLOCKED,
+never a PASS. Every plan a person approves (a contradiction's resolution, a saga's compensation, an ontology patch, a
+routing change) is drafted with its sha256 and drafted again before it is applied: when the stores moved under it, the
+check FAILs and nothing is written. No check ever writes `ontology.json` or a graph file.
 """
 
 from __future__ import annotations
@@ -43,7 +53,12 @@ TASK_DAG_CHECKS = ("task_dag_plan", "task_dag_dispatch", "task_dag_verify", "tas
 RECOVERY_CHECKS = ("recovery_inspect", "recovery_classify", "recovery_attempt", "recovery_verify")
 CONTRADICTION_CHECKS = ("contradictions_pull", "contradictions_evaluate", "contradictions_draft",
                         "contradictions_apply")
-OPS_CHECKS = frozenset(TASK_DAG_CHECKS + RECOVERY_CHECKS + CONTRADICTION_CHECKS)
+SAGA_CHECKS = ("saga_inspect", "saga_plan", "saga_compensate", "saga_verify")
+ONTOLOGY_CHECKS = ("ontology_scan", "ontology_draft", "ontology_validate", "ontology_propose")
+EVOLVE_CHECKS = ("evolve_collect", "evolve_classify", "evolve_draft", "evolve_record")
+TOPOLOGY_CHECKS = ("topology_collect", "topology_score", "topology_recommend", "topology_apply")
+OPS_CHECKS = frozenset(TASK_DAG_CHECKS + RECOVERY_CHECKS + CONTRADICTION_CHECKS + SAGA_CHECKS + ONTOLOGY_CHECKS
+                       + EVOLVE_CHECKS + TOPOLOGY_CHECKS)
 ACTOR = "loop-engine"
 MAX_PARALLEL_DEFAULT = 3
 MAX_PARALLEL_MAX = 16
@@ -67,6 +82,7 @@ class OpsContext:
     work_factory: Callable[[], Any] | None = None  # the task board
     facts_factory: Callable[[], Any] | None = None  # the runtime facts
     dispatcher: Any = None  # resumes and starts runs for recovery_attempt
+    workbench_factory: Callable[[], Any] | None = None  # agents, providers, models (topology-route, spec 0048)
     clock: Callable[[], datetime.datetime] = lambda: datetime.datetime.now(datetime.timezone.utc)
     sleep: Callable[[float], None] = time.sleep
 
@@ -372,6 +388,342 @@ class OpsExecutor:
                          "keep_object": d["keep_object"], "supersede": d["supersede"], "tie": d["tie"]})
         return plan
 
+    # --- G-Saga: compensating rollback (spec 0048) ----------------------------------------------------------------------
+
+    def _saga_inspect(self, request: NodeRequest) -> tuple[str, dict]:
+        run, parent, tasks, compensated = self._saga_scope(request)
+        out = {"failed_run_id": run.run_id if run else None, "run_status": run.status if run else None,
+               "parent_task_id": parent["id"] if parent else None, "tasks": len(tasks)}
+        if run is not None and run.status not in RECOVERABLE_STATUSES:
+            return "FAIL", {**out, "reason": f"the run is {run.status}: a saga compensates a stopped, failed run only"}
+        plan = compensation_plan(parent, tasks, compensated)
+        acting = [s for s in plan if s["action"] in SAGA_ACTIONS]
+        if not acting:
+            return "FAIL", {**out, "reason": "no completed step to compensate",
+                            "irreversible": [s["task_id"] for s in plan if s["action"] == "irreversible"][:LISTED]}
+        return "PASS", {**out, "to_compensate": len(acting)}
+
+    def _saga_plan(self, request: NodeRequest) -> tuple[str, dict]:
+        run, parent, tasks, compensated = self._saga_scope(request)
+        plan = compensation_plan(parent, tasks, compensated)
+        counts = {a: sum(1 for s in plan if s["action"] == a) for a in SAGA_ALL_ACTIONS}
+        return "PASS", {"failed_run_id": run.run_id if run else None, "parent_task_id": parent["id"] if parent else None,
+                        "plan": plan[:LISTED], "counts": counts, "plan_sha256": sha256_hex(plan), "applied": False}
+
+    def _saga_compensate(self, request: NodeRequest) -> tuple[str, dict]:
+        drafted = self._last_output(request.run_id, "saga_plan").get("plan_sha256")
+        run, parent, tasks, compensated = self._saga_scope(request)
+        plan = compensation_plan(parent, tasks, compensated)
+        digest = sha256_hex(plan)
+        if digest != drafted:
+            return "FAIL", {"plan_sha256": digest, "approved_sha256": drafted,
+                            "reason": "the board changed since the compensation plan was drafted and approved"}
+        acting = [s for s in plan if s["action"] in SAGA_ACTIONS]
+        if self.dry_run:
+            return "PASS", {"plan_sha256": digest, "applied": False,
+                            "would_compensate": [f"{s['task_id']}: {s['from']} -> {s['to']}" for s in acting][:LISTED],
+                            "irreversible": [s["task_id"] for s in plan if s["action"] == "irreversible"][:LISTED]}
+        note = f"{SAGA_MARK} run {request.run_id}" + (f" (failed run {run.run_id})" if run else "")
+        done = []
+        with contextlib.closing(self.context.work_factory()) as board:  # type: ignore[misc]
+            for step in plan:
+                if step["action"] not in (*SAGA_ACTIONS, "irreversible"):
+                    continue
+                if step["action"] == "irreversible":
+                    board.comment(step["task_id"], {"actor": ACTOR, "body": f"{note}: done work is kept, not undone; "
+                                                                            "a person decides what to do with it."})
+                    continue
+                task = board.get_task(step["task_id"])
+                if task["claimed_by"] is not None:
+                    task = board.release(task["id"], {"actor": ACTOR, "force": True,
+                                                      "force_reason": f"{note}: compensating"})["task"]
+                if task["status"] != step["to"]:
+                    board.update_task(task["id"], {"expected_version": task["version"], "status": step["to"],
+                                                   "actor": ACTOR})
+                board.comment(task["id"], {"actor": ACTOR, "body": f"{note}: {step['from']} -> {step['to']}."})
+                done.append(task["id"])
+        superseded = self._saga_fact(request, run, digest)
+        return "PASS", {"plan_sha256": digest, "applied": True, "compensated": done[:LISTED],
+                        "irreversible": [s["task_id"] for s in plan if s["action"] == "irreversible"][:LISTED],
+                        "run_fact": superseded}
+
+    def _saga_verify(self, request: NodeRequest) -> tuple[str, dict]:
+        applied = self._last_output(request.run_id, "saga_compensate")
+        if not applied:
+            raise _Blocked("no compensation to verify")
+        run, parent, tasks, _ = self._saga_scope(request)
+        if self.dry_run or not applied.get("applied"):
+            return "PASS", {"applied": False, "simulated": True, "invariants": []}
+        by_id = {t["id"]: t for t in tasks}
+        broken = []
+        for task_id in applied.get("compensated", []):
+            task = by_id.get(task_id) or (parent if parent and parent["id"] == task_id else None)
+            if task is None:
+                broken.append(f"{task_id}: gone")
+            elif task_id != (parent or {}).get("id") and (task["status"] not in READY_STATUSES
+                                                           or task["claimed_by"] is not None):
+                broken.append(f"{task_id}: {task['status']}, not ready and free")
+        if run is not None:
+            broken += [f"{t['id']}: still {t['status']} for the failed run" for t in tasks
+                       if t["run_id"] == run.run_id and t["status"] in ("in_progress", "review")]
+        broken += [f"{t}: no longer done" for t in applied.get("irreversible", []) if by_id.get(t, {}).get("status")
+                   not in (None, "done")]
+        if parent is not None and parent["status"] == "review":
+            broken.append(f"{parent['id']}: still up for review")
+        checked = ["compensated sub-tasks are ready and unclaimed", "no sub-task is in flight for the failed run",
+                   "done work is untouched", "the parent is not up for review"]
+        return ("FAIL" if broken else "PASS"), {"applied": True, "invariants": checked, "broken": broken[:LISTED]}
+
+    def _saga_scope(self, request: NodeRequest) -> tuple[Any, dict | None, list[dict], set[str]]:
+        """(the failed run or None, the parent task or None, the tasks in scope, the ids compensated before)."""
+        if self.context.work_factory is None:
+            raise _Blocked("no task board on this server")
+        run_id, parent_id = request.inputs.get("failed_run_id"), request.inputs.get("parent_task_id")
+        if not run_id and not parent_id:
+            raise _Blocked("the run names no failed run (inputs.failed_run_id) or parent task (inputs.parent_task_id)")
+        run = None
+        if run_id:
+            if self.context.store_factory is None:
+                raise _Blocked("no checkpoint store")
+            if not isinstance(run_id, str) or not RUN_ID.match(run_id) or run_id == request.run_id:
+                raise _Blocked("inputs.failed_run_id names no other run")
+            with contextlib.closing(self.context.store_factory()) as store:
+                run = store.get_run(run_id)
+            if run is None:
+                raise _Blocked("no such run")
+        parent = None
+        with contextlib.closing(self.context.work_factory()) as board:
+            if parent_id:
+                if not isinstance(parent_id, str) or not TASK_ID.match(parent_id):
+                    raise _Blocked("inputs.parent_task_id is not a task id")
+                parent = board.get_task(parent_id)
+                if parent is None:
+                    raise _Blocked("no such parent task")
+            tasks = {t["id"]: t for t in board.subtasks(parent_id)} if parent else {}
+            if run is not None:
+                tasks.update({t["id"]: t for t in board.list_tasks(limit=500)["tasks"]
+                              if t["run_id"] == run.run_id and t["id"] != parent_id})
+            compensated = {i for i, t in tasks.items() if t["status"] in READY_STATUSES
+                           and any(e["kind"] == "comment" and (e["body"] or "").startswith(SAGA_MARK)
+                                   for e in (board.task_detail(i) or {}).get("events", []))}
+        return run, parent, sorted(tasks.values(), key=lambda t: t["id"]), compensated
+
+    def _saga_fact(self, request: NodeRequest, run: Any, digest: str) -> str | None:
+        """A failed run's `status compensated` runtime fact, superseding its active status fact: None without one."""
+        if run is None or self.context.facts_factory is None:
+            return None
+        subject = f"loop-run:{run.run_id}"
+        with contextlib.closing(self.context.facts_factory()) as store:
+            active = [f for f in store.list_facts(subject=subject, predicate="status")["facts"] if f["active"]]
+            if any(f["object"] == "compensated" for f in active):
+                return None
+            made = store.assert_fact({
+                "subject": subject, "predicate": "status", "object": "compensated", "trust_grade": "inferred",
+                "evidence_kind": "inferred", "evidence_ref": f"run:{request.run_id}",
+                "evidence_text": canonical_json({"saga": request.run_id, "plan_sha256": digest}),
+                "supersedes_fact_id": active[0]["fact_id"] if active else None, "source_run_id": request.run_id,
+            }, actor=ACTOR)
+        return made["fact_id"]
+
+    # --- G-Onto: Layer 7 ontology evolution (spec 0048) ------------------------------------------------------------------
+
+    def _ontology_scan(self, request: NodeRequest) -> tuple[str, dict]:
+        scan = self._onto_scan(request)
+        found = len(scan["predicates"]) + len(scan["kinds"]) + len(scan["domains"])
+        out = {"facts_scanned": scan["facts"], "min_count": scan["min_count"], "projection": scan["projection"],
+               "unmapped_predicates": [p["predicate"] for p in scan["predicates"]][:LISTED],
+               "unmapped_kinds": [k["kind"] for k in scan["kinds"]][:LISTED],
+               "out_of_domain": [f"{d['predicate']}<-{','.join(d['add_kinds'])}" for d in scan["domains"]][:LISTED],
+               "below_min_count": scan["rare"][:LISTED]}
+        return ("PASS" if found else "FAIL"), out
+
+    def _ontology_draft(self, request: NodeRequest) -> tuple[str, dict]:
+        patch = ontology_patch(self._onto_scan(request))
+        return "PASS", {"patch": patch, "patch_sha256": sha256_hex(patch), "applied": False}
+
+    def _ontology_validate(self, request: NodeRequest) -> tuple[str, dict]:
+        draft = self._last_output(request.run_id, "ontology_draft")
+        patch = draft.get("patch")
+        if not isinstance(patch, dict):
+            raise _Blocked("no drafted patch to validate")
+        problems = validate_ontology_patch(patch)
+        return ("FAIL" if problems else "PASS"), {"patch_sha256": draft.get("patch_sha256"), "problems": problems,
+                                                  "additive": not problems, "removals": 0}
+
+    def _ontology_propose(self, request: NodeRequest) -> tuple[str, dict]:
+        from .ontology import source_sha256
+
+        drafted = self._last_output(request.run_id, "ontology_draft").get("patch_sha256")
+        patch = ontology_patch(self._onto_scan(request))
+        digest = sha256_hex(patch)
+        if digest != drafted:
+            return "FAIL", {"patch_sha256": digest, "approved_sha256": drafted,
+                            "reason": "the facts changed since the patch was drafted and approved"}
+        before = source_sha256()
+        receipt = {"patch_sha256": digest, "base_sha256": patch["base_sha256"], "target_version": patch["target_version"],
+                   "ontology_json_changed": False}
+        wanted = request.inputs.get("create_task", "true") != "false"
+        task = {"title": f"Apply the ontology patch {digest[:12]} ({patch['base_version']} -> {patch['target_version']})",
+                "description": "A G-Onto proposal approved in run " + request.run_id + ". Apply it to "
+                               "services/loop-engine/schemas/ontology.json and ontology.py by pull request, additive "
+                               "only.\n\n" + canonical_json(patch)[:15_000],
+                "labels": ["ontology", "loop:ontology-evolve"], "spec_ref": "spec:0048", "run_id": request.run_id,
+                "actor": ACTOR}
+        if self.dry_run or not wanted or self.context.work_factory is None:
+            return "PASS", {**receipt, "applied": False, "would_create_task": task["title"] if wanted else None}
+        with contextlib.closing(self.context.work_factory()) as board:
+            made = board.create_task(task)["task"]
+        if source_sha256() != before:  # pragma: no cover - nothing here writes the file
+            raise _Blocked("ontology.json changed while the proposal was recorded")
+        return "PASS", {**receipt, "applied": True, "task_id": made["id"]}
+
+    def _onto_scan(self, request: NodeRequest) -> dict:
+        if self.context.facts_factory is None:
+            raise _Blocked("no runtime facts store on this server")
+        with contextlib.closing(self.context.facts_factory()) as store:
+            facts = store.all_facts()
+        projection = None
+        if self.context.workbench_factory is not None:
+            from .ontology import projection_status
+
+            status = projection_status(self.context.workbench_factory)
+            projection = {"in_sync": status["in_sync"], "db_projected": status["db_projected"]}
+        return {**ontology_gaps(facts, _whole(request.inputs.get("min_count"), 2, 1, 1000)), "projection": projection}
+
+    # --- G-Evolve: self-improving graph metrics (spec 0048) ------------------------------------------------------------
+
+    def _evolve_collect(self, request: NodeRequest) -> tuple[str, dict]:
+        metrics = self._evolve_metrics(request)
+        out = {"runs": sum(m["runs"] for m in metrics), "graphs": len(metrics),
+               "metrics": [{k: m[k] for k in ("graph_id", "runs", "completion_rate", "abort_rate", "failure_rate",
+                                              "avg_rounds", "exhausted_rate", "slowest_node", "flakiest_node")}
+                           for m in metrics][:LISTED]}
+        return ("PASS" if metrics else "FAIL"), out
+
+    def _evolve_classify(self, request: NodeRequest) -> tuple[str, dict]:
+        metrics = self._evolve_metrics(request)
+        found = classify_graphs(metrics, _whole(request.inputs.get("min_runs"), 3, 1, 50))
+        return ("PASS" if found else "FAIL"), {"opportunities": found[:LISTED], "count": len(found)}
+
+    def _evolve_draft(self, request: NodeRequest) -> tuple[str, dict]:
+        metrics = self._evolve_metrics(request)
+        proposal = tuning_proposal(classify_graphs(metrics, _whole(request.inputs.get("min_runs"), 3, 1, 50)), metrics)
+        return "PASS", {"proposal": proposal[:LISTED], "proposal_sha256": sha256_hex(proposal), "applied": False}
+
+    def _evolve_record(self, request: NodeRequest) -> tuple[str, dict]:
+        draft = self._last_output(request.run_id, "evolve_draft")
+        proposal = draft.get("proposal")
+        if not isinstance(proposal, list) or not proposal:
+            raise _Blocked("no drafted proposal to record")
+        receipt = {"proposal_sha256": draft.get("proposal_sha256"), "recommendations": len(proposal),
+                   "graphs_changed": False}
+        lines = [f"- {p['graph_id']}: {p['finding']} -> {p['change']} ({p['why']})" for p in proposal]
+        task = {"title": f"Tune {len({p['graph_id'] for p in proposal})} loop graph(s) (G-Evolve "
+                         f"{str(draft.get('proposal_sha256'))[:12]})",
+                "description": f"Recommendations of graph-evolve run {request.run_id}, from the runs' own telemetry. "
+                               "Change a graph file by pull request; nothing was changed.\n\n" + "\n".join(lines)[:15_000],
+                "labels": ["loop:graph-evolve"], "spec_ref": "spec:0048", "run_id": request.run_id, "actor": ACTOR}
+        if self.dry_run or self.context.work_factory is None:
+            return "PASS", {**receipt, "applied": False, "would_create_task": task["title"]}
+        with contextlib.closing(self.context.work_factory()) as board:
+            made = board.create_task(task)["task"]
+        return "PASS", {**receipt, "applied": True, "task_id": made["id"]}
+
+    def _evolve_metrics(self, request: NodeRequest) -> list[dict]:
+        if self.context.store_factory is None:
+            raise _Blocked("no checkpoint store")
+        limit = _whole(request.inputs.get("limit"), 50, 1, 50)
+        only = request.inputs.get("graph_id") or None
+        graphs: dict[str, dict | None] = {}
+        with contextlib.closing(self.context.store_factory()) as store:
+            runs = []
+            for summary in store.list_runs(limit):
+                if summary["run_id"] == request.run_id or summary["status"] not in ENDED_STATUSES:
+                    continue
+                run = store.get_run(summary["run_id"])
+                if run is None or (only and run.graph_id != only):
+                    continue
+                if run.graph_sha256 not in graphs:
+                    finder = getattr(self.context.dispatcher, "graph_for", None)
+                    graphs[run.graph_sha256] = finder(run.graph_sha256) if finder else None
+                runs.append((run, store.steps(run.run_id)))
+        return graph_metrics(runs, graphs)
+
+    # --- G-Topology: reliability-weighted routing (spec 0048) ----------------------------------------------------------
+
+    def _topology_collect(self, request: NodeRequest) -> tuple[str, dict]:
+        data = self._topology(request)
+        enabled = [m for m in data["models"] if _usable(m, data["providers"])]
+        out = {"providers": len(data["providers"]), "models": len(data["models"]), "usable_models": len(enabled),
+               "agents": len(data["agents"]), "runs_read": data["runs_read"],
+               "calls": {m: c["calls"] for m, c in sorted(data["model_calls"].items())}}
+        return ("PASS" if enabled else "FAIL"), out
+
+    def _topology_score(self, request: NodeRequest) -> tuple[str, dict]:
+        data = self._topology(request)
+        scores = score_models(data)
+        return "PASS", {"models": scores[:LISTED], "agents": score_agents(data)[:LISTED]}
+
+    def _topology_recommend(self, request: NodeRequest) -> tuple[str, dict]:
+        plan = routing_plan(self._topology(request))
+        apply = request.inputs.get("apply") == "true"
+        out = {"lanes": plan["lanes"], "assignments": plan["assignments"][:LISTED], "changes": len(plan["assignments"]),
+               "plan_sha256": sha256_hex(plan), "apply_requested": apply, "applied": False}
+        return ("PASS" if apply and plan["assignments"] else "FAIL"), out
+
+    def _topology_apply(self, request: NodeRequest) -> tuple[str, dict]:
+        drafted = self._last_output(request.run_id, "topology_recommend").get("plan_sha256")
+        plan = routing_plan(self._topology(request))
+        digest = sha256_hex(plan)
+        if digest != drafted:
+            return "FAIL", {"plan_sha256": digest, "approved_sha256": drafted,
+                            "reason": "the agents, models or outcomes changed since the routing was approved"}
+        changes = [f"{a['agent_id']}: {a['primary_model']} / {a['fallback_model']}" for a in plan["assignments"]]
+        if self.dry_run:
+            return "PASS", {"plan_sha256": digest, "applied": False, "would_update": changes[:LISTED]}
+        updated = []
+        with contextlib.closing(self.context.workbench_factory()) as store:  # type: ignore[misc]
+            for item in plan["assignments"]:
+                store.upsert_agent({"agent_id": item["agent_id"], "version": item["version"],
+                                    "primary_model": item["primary_model"], "fallback_model": item["fallback_model"]},
+                                   mode="update", actor=ACTOR)
+                updated.append(item["agent_id"])
+        return "PASS", {"plan_sha256": digest, "applied": True, "updated": updated[:LISTED], "changes": changes[:LISTED]}
+
+    def _topology(self, request: NodeRequest) -> dict:
+        if self.context.workbench_factory is None:
+            raise _Blocked("no workbench store on this server")
+        with contextlib.closing(self.context.workbench_factory()) as store:
+            providers = {p["provider_id"]: p for p in store.list_providers()}
+            models = store.list_models()
+            agents = store.list_agents()
+        calls: dict[str, list] = {"model": [], "agent": []}
+        runs_read = 0
+        if self.context.store_factory is not None:
+            limit = _whole(request.inputs.get("limit"), 50, 1, 50)
+            with contextlib.closing(self.context.store_factory()) as store:
+                for summary in store.list_runs(limit):
+                    if summary["run_id"] == request.run_id:
+                        continue
+                    runs_read += 1
+                    for step in store.steps(summary["run_id"]):
+                        out = step.output if isinstance(step.output, dict) else {}
+                        if isinstance(out.get("agent"), str):
+                            calls["agent"].append((out["agent"], out.get("model"), step.status == "ok"))
+        primary = {a["agent_id"]: a["primary_model"] for a in agents}
+        model_calls: dict[str, dict] = {}
+        agent_calls: dict[str, dict] = {}
+        for agent_id, model_id, ok in calls["agent"]:
+            # A refused call names its agent only: it is the agent's primary model's, as it is configured now.
+            model_id = model_id if isinstance(model_id, str) else primary.get(agent_id)
+            for table, key in ((agent_calls, agent_id), (model_calls, model_id)):
+                if key:
+                    row = table.setdefault(key, {"calls": 0, "ok": 0})
+                    row["calls"] += 1
+                    row["ok"] += int(ok)
+        return {"providers": providers, "models": models, "agents": agents, "runs_read": runs_read,
+                "model_calls": model_calls, "agent_calls": agent_calls}
+
 
 class _Blocked(Exception):
     """A check that cannot decide: BLOCKED, with this fixed sentence."""
@@ -463,6 +815,342 @@ def decide(conflict: dict, facts: dict[str, dict]) -> dict:
                     + ("; a tie on grade and validity, newest record drafted" if tie else ""))}
 
 
+# --- spec 0048's rules, as functions the tests call directly ------------------------------------------------------------
+
+SAGA_MARK = "Compensated by saga-compensate"
+SAGA_ACTIONS = ("reopen_parent", "reopen")
+SAGA_ALL_ACTIONS = (*SAGA_ACTIONS, "irreversible", "already_compensated", "not_started", "skip")
+ENDED_STATUSES = ("DELIVERED", "FAILED", "ABORTED", "UNKNOWN")
+LANES = ("fast", "heavy", "verify")
+_VERIFY_ROLE = re.compile(r"review|verif|judge|audit|check", re.IGNORECASE)
+_HEALTH = {"connected": 1.0, "auth_required": 0.9, None: 0.8, "unknown": 0.8, "degraded": 0.5, "not_connected": 0.3}
+
+
+def compensation_plan(parent: dict | None, tasks: list[dict], compensated: set[str]) -> list[dict]:
+    """A saga's compensation, in reverse order of how its steps were done: the parent first (a DAG run puts it up for
+    review last), then the sub-tasks' topological waves backwards, so a task is undone before what it waited on.
+    Each step's action: `reopen` (in progress or in review: back to ready, its hold let go), `irreversible` (done: kept,
+    flagged for a person), `already_compensated` (ready again with a saga's comment), `not_started` (backlog or ready),
+    `skip` (blocked or cancelled). Pure: the same board gives the same plan."""
+    plan = []
+    if parent is not None and parent["status"] == "review":
+        plan.append({"task_id": parent["id"], "from": "review", "action": "reopen_parent", "to": "in_progress"})
+    waves, cycle = topological_waves(tasks)
+    ordered = [t for w in waves for t in w] + [t for t in tasks if t["id"] in cycle]
+    for task in reversed(ordered):
+        status = task["status"]
+        if status in ("in_progress", "review"):
+            action, to = "reopen", "ready"
+        elif status == "done":
+            action, to = "irreversible", "done"
+        elif status in READY_STATUSES:
+            action, to = ("already_compensated" if task["id"] in compensated else "not_started"), status
+        else:
+            action, to = "skip", status
+        plan.append({"task_id": task["id"], "from": status, "action": action, "to": to})
+    return plan
+
+
+def ontology_gaps(facts: list[dict], min_count: int) -> dict:
+    """What the runtime facts use that the ontology does not name: predicates (with the subject kinds and object
+    shapes seen), entity kinds (a subject's or an entity object's prefix), and known predicates used on a subject kind
+    outside their domain. Only what is seen at least `min_count` times is proposed; the rest is listed as rare. Facts
+    asserted through the store always fit; these come from facts recorded under an older ontology or loaded around it."""
+    from .ontology import ANY, ENTITY_KEY, KIND_NAMES, PREDICATE_NAMES, predicate
+
+    def kind_of(key: Any) -> str | None:
+        match = ENTITY_KEY.match(key) if isinstance(key, str) else None
+        return match.group(1) if match else None
+
+    preds: dict[str, dict] = {}
+    kinds: dict[str, dict] = {}
+    domains: dict[str, dict] = {}
+    for fact in facts:
+        if not fact.get("active", True):
+            continue
+        name, subject, obj = fact.get("predicate"), fact.get("subject"), fact.get("object")
+        skind = kind_of(subject)
+        okind = kind_of(obj)
+        for kind, key in ((skind, subject), (okind, obj)):
+            if kind is not None and kind not in KIND_NAMES:
+                row = kinds.setdefault(kind, {"kind": kind, "count": 0, "examples": []})
+                row["count"] += 1
+                if key not in row["examples"] and len(row["examples"]) < 3:
+                    row["examples"].append(key)
+        if not isinstance(name, str):
+            continue
+        if name not in PREDICATE_NAMES:
+            row = preds.setdefault(name, {"predicate": name, "count": 0, "domain": set(), "objects": set(),
+                                          "scalar": False})
+            row["count"] += 1
+            if skind:
+                row["domain"].add(skind)
+            if okind:
+                row["objects"].add(okind)
+            else:
+                row["scalar"] = True
+            continue
+        domain = predicate(name)["domain"]
+        if domain != ANY and skind is not None and skind not in domain:
+            row = domains.setdefault(name, {"predicate": name, "count": 0, "add_kinds": set()})
+            row["count"] += 1
+            row["add_kinds"].add(skind)
+    rare = sorted([f"predicate {p}" for p, r in preds.items() if r["count"] < min_count]
+                  + [f"kind {k}" for k, r in kinds.items() if r["count"] < min_count]
+                  + [f"domain {d}" for d, r in domains.items() if r["count"] < min_count])
+    return {
+        "facts": len(facts), "min_count": min_count, "rare": rare,
+        "predicates": [{**r, "domain": sorted(r["domain"]), "objects": sorted(r["objects"])}
+                       for _, r in sorted(preds.items()) if r["count"] >= min_count],
+        "kinds": [r for _, r in sorted(kinds.items()) if r["count"] >= min_count],
+        "domains": [{**r, "add_kinds": sorted(r["add_kinds"])} for _, r in sorted(domains.items())
+                    if r["count"] >= min_count],
+    }
+
+
+def ontology_patch(scan: dict) -> dict:
+    """The additive patch a scan asks for: new entity kinds, new many-valued predicates (a new single-valued one could
+    turn facts already kept into contradictions), and domains widened. Nothing is removed or renamed."""
+    from .ontology import VERSION, source_sha256
+
+    major, minor = VERSION.split(".")
+    return {
+        "format": "central-hub-ontology-patch/v1", "base_version": VERSION, "base_sha256": source_sha256(),
+        "target_version": f"{major}.{int(minor) + 1}",
+        "add_entity_kinds": [{"kind": k["kind"], "description": f"Seen {k['count']} time(s) in the runtime facts; "
+                                                                 "describe it before applying",
+                              "examples": k["examples"]} for k in scan["kinds"]][:LISTED],
+        "add_predicates": [{"predicate": p["predicate"], "description": f"Seen {p['count']} time(s) in the runtime "
+                                                                         "facts; describe it before applying",
+                            "domain": p["domain"] or "*", "range": {"entity_kinds": p["objects"], "scalar": p["scalar"]},
+                            "single_valued": False} for p in scan["predicates"]][:LISTED],
+        "widen_domains": [{"predicate": d["predicate"], "add_kinds": d["add_kinds"]} for d in scan["domains"]][:LISTED],
+        "remove": [], "rename": [],
+    }
+
+
+def validate_ontology_patch(patch: dict) -> list[str]:
+    """Why a patch is not a backward-compatible addition, [] when it is: a removal or a rename, a name the ontology's
+    own rules refuse or one it has already, a new single-valued predicate, a kind used that is neither known nor added,
+    or a base that is not the ontology as it is now."""
+    from .ontology import KIND_NAMES, PREDICATE_NAME, PREDICATE_NAMES, VERSION, predicate, source_sha256
+
+    problems = []
+    if patch.get("remove") or patch.get("rename"):
+        problems.append("the patch removes or renames: only additions are backward compatible")
+    if patch.get("base_version") != VERSION or patch.get("base_sha256") != source_sha256():
+        problems.append("the patch is not drafted against the ontology as it is now")
+    new_kinds = [k.get("kind") for k in patch.get("add_entity_kinds", [])]
+    known = set(KIND_NAMES) | {k for k in new_kinds if isinstance(k, str)}
+    for kind in new_kinds:
+        if not isinstance(kind, str) or not re.fullmatch(r"[a-z][a-z-]{0,15}", kind):
+            problems.append("an added kind is not 1 to 16 lower-case letters or '-'")
+        elif kind in KIND_NAMES:
+            problems.append(f"the kind {kind} is there already")
+    if len(set(new_kinds)) != len(new_kinds):
+        problems.append("an added kind is named twice")
+    for item in patch.get("add_predicates", []):
+        name = item.get("predicate")
+        if not isinstance(name, str) or not PREDICATE_NAME.match(name):
+            problems.append("an added predicate is not 1 to 32 lower-case letters or '_'")
+            continue
+        if name in PREDICATE_NAMES:
+            problems.append(f"the predicate {name} is there already")
+        if item.get("single_valued") is not False:
+            problems.append(f"the new predicate {name} is single-valued: kept facts could contradict")
+        domain = item.get("domain")
+        used = ([] if domain == "*" else list(domain or [])) + list((item.get("range") or {}).get("entity_kinds", []))
+        if any(k not in known for k in used):
+            problems.append(f"the new predicate {name} names a kind that is neither known nor added")
+    for item in patch.get("widen_domains", []):
+        current = predicate(item.get("predicate", "")) if isinstance(item.get("predicate"), str) else None
+        if current is None:
+            problems.append("a widened domain names no predicate of the ontology")
+        elif any(k not in known for k in item.get("add_kinds", [])):
+            problems.append(f"the widened domain of {item['predicate']} names a kind that is neither known nor added")
+    return problems
+
+
+def graph_metrics(runs: list[tuple[Any, list]], graphs: dict[str, dict | None]) -> list[dict]:
+    """Each graph's telemetry over the ended runs given (run, steps): completion (DELIVERED), abort and failure (FAILED
+    or UNKNOWN) rates, the mean of each run's highest round, how often a bounded edge was exhausted (the run ended on an
+    on_exhausted target), the slowest node (highest mean latency_ms a step measured), the flakiest (the highest share of
+    verdicts other than PASS, at least two), and each judged node's flip rate (a FAIL then a PASS in one run)."""
+    by_graph: dict[str, list] = {}
+    for run, steps in runs:
+        by_graph.setdefault(run.graph_id, []).append((run, steps))
+    out = []
+    for graph_id, items in sorted(by_graph.items()):
+        data = graphs.get(items[0][0].graph_sha256)
+        exhausted = {e["on_exhausted"] for e in (data or {}).get("edges", []) if "on_exhausted" in e}
+        bound = max((e.get("max_rounds", 0) for e in (data or {}).get("edges", [])), default=0)
+        kinds = {n["id"]: n["kind"] for n in (data or {}).get("nodes", [])}
+        n = len(items)
+        statuses = [r.status for r, _ in items]
+        latency: dict[str, list[int]] = {}
+        verdicts: dict[str, list[str]] = {}
+        flips: dict[str, list[bool]] = {}
+        rounds = []
+        for run, steps in items:
+            rounds.append(max((s.round_num for s in steps), default=0))
+            seen: dict[str, list[str]] = {}
+            judged: set[str] = set()
+            for s in steps:
+                out_ = s.output if isinstance(s.output, dict) else {}
+                if isinstance(out_.get("latency_ms"), int):
+                    latency.setdefault(s.node_id, []).append(out_["latency_ms"])
+                if s.verdict is not None:
+                    verdicts.setdefault(s.node_id, []).append(s.verdict)
+                    seen.setdefault(s.node_id, []).append(s.verdict)
+                # A judge is known by its graph, or, without the graph, by a judge's reply (its findings).
+                if kinds.get(s.node_id) in ("judge", "panel") or (not kinds and "findings" in out_):
+                    judged.add(s.node_id)
+            for node, vs in seen.items():
+                if node in judged and len(vs) >= 2:
+                    flips.setdefault(node, []).append(any(a != "PASS" and b == "PASS" for a, b in zip(vs, vs[1:])))
+        slow = max(latency.items(), key=lambda kv: (sum(kv[1]) / len(kv[1]), kv[0]), default=None)
+        flaky = max(((k, sum(v != "PASS" for v in vs) / len(vs)) for k, vs in verdicts.items() if len(vs) >= 2),
+                    key=lambda kv: (kv[1], kv[0]), default=None)
+        out.append({
+            "graph_id": graph_id, "runs": n, "max_rounds": bound,
+            "completion_rate": round(statuses.count("DELIVERED") / n, 3),
+            "abort_rate": round(statuses.count("ABORTED") / n, 3),
+            "failure_rate": round((statuses.count("FAILED") + statuses.count("UNKNOWN")) / n, 3),
+            "avg_rounds": round(sum(rounds) / n, 2),
+            "exhausted_rate": round(sum(1 for r, _ in items if r.final_node in exhausted) / n, 3),
+            "slowest_node": None if slow is None else {"node": slow[0], "avg_latency_ms": round(sum(slow[1]) / len(slow[1]))},
+            "flakiest_node": None if flaky is None or flaky[1] == 0 else {"node": flaky[0], "not_pass_rate": round(flaky[1], 3)},
+            "noisy_nodes": sorted(k for k, fs in flips.items() if len(fs) >= 1 and sum(fs) / len(fs) >= 0.5),
+        })
+    return out
+
+
+def classify_graphs(metrics: list[dict], min_runs: int) -> list[dict]:
+    """The optimization opportunities, each a rule over a graph with at least `min_runs` ended runs: `low_pass_rate`
+    (under half delivered), `unstable` (a third or more FAILED or UNKNOWN), `excessive_rounds` (a quarter or more of the
+    runs exhausted a bound, or the mean highest round at three quarters of the largest max_rounds or more) and
+    `noisy_judge` (a judge that went from FAIL to PASS in at least half the runs it ran twice in)."""
+    found = []
+    for m in metrics:
+        if m["runs"] < min_runs:
+            continue
+        if m["completion_rate"] < 0.5:
+            found.append({"graph_id": m["graph_id"], "finding": "low_pass_rate", "value": m["completion_rate"]})
+        if m["failure_rate"] >= 0.33:
+            found.append({"graph_id": m["graph_id"], "finding": "unstable", "value": m["failure_rate"]})
+        if m["exhausted_rate"] >= 0.25 or (m["max_rounds"] >= 2 and m["avg_rounds"] >= 0.75 * m["max_rounds"]):
+            found.append({"graph_id": m["graph_id"], "finding": "excessive_rounds", "value": m["avg_rounds"]})
+        for node in m["noisy_nodes"]:
+            found.append({"graph_id": m["graph_id"], "finding": "noisy_judge", "value": node})
+    return found
+
+
+def tuning_proposal(found: list[dict], metrics: list[dict]) -> list[dict]:
+    """One bounded change for each opportunity: max_rounds up by one and never past 10, a judge's rubric made
+    explicit, the worker routed to the heavy lane, or an error-recovery schedule."""
+    by_id = {m["graph_id"]: m for m in metrics}
+    out = []
+    for f in found:
+        m = by_id[f["graph_id"]]
+        if f["finding"] == "excessive_rounds":
+            new = min(max(m["max_rounds"], 1) + 1, 10)
+            change = f"max_rounds {m['max_rounds']} -> {new}" if new > m["max_rounds"] else "max_rounds stays 10; split the loop"
+            why = f"mean highest round {m['avg_rounds']}, {m['exhausted_rate']:.0%} exhausted"
+        elif f["finding"] == "noisy_judge":
+            change, why = f"make {f['value']}'s criteria explicit (a checklist with pass thresholds)", "its verdict flips"
+        elif f["finding"] == "low_pass_rate":
+            change = "route the worker to the heavy lane (topology-route) and review the judge rubric"
+            why = f"{m['completion_rate']:.0%} delivered"
+        else:
+            change, why = "schedule error-recovery over its failed runs", f"{m['failure_rate']:.0%} failed or unknown"
+        out.append({"graph_id": f["graph_id"], "finding": f["finding"], "change": change, "why": why})
+    return out
+
+
+def _usable(model: dict, providers: dict[str, dict]) -> bool:
+    provider = providers.get(model["provider_id"])
+    return bool(model["enabled"]) and provider is not None and bool(provider["enabled"])
+
+
+def score_models(data: dict) -> list[dict]:
+    """Each usable model's score, reliability x health x speed, highest first: reliability is (ok + 1) / (calls + 2)
+    over the recent steps that ran on it (Laplace's rule, so a model never used is 0.5); health is its provider's last
+    probe (connected 1.0, auth_required 0.9, never probed 0.8, degraded 0.5, not_connected 0.3); speed is 0.5 + 0.5 x
+    (0.6 x its tokens a second over the fastest's + 0.4 x the lowest latency over its own), an unmeasured part 0.5."""
+    providers = data["providers"]
+    models = [m for m in data["models"] if _usable(m, providers)]
+    tps = [m["tokens_per_sec"] for m in models if m["tokens_per_sec"]]
+    lat = [m["latency_ms"] for m in models if m["latency_ms"]]
+    best_tps, best_lat = max(tps, default=None), min(lat, default=None)
+    out = []
+    for m in models:
+        calls = data["model_calls"].get(m["model_id"], {"calls": 0, "ok": 0})
+        reliability = (calls["ok"] + 1) / (calls["calls"] + 2)
+        provider = providers[m["provider_id"]]
+        health = _HEALTH.get(provider["status"], 0.8)
+        t = m["tokens_per_sec"] / best_tps if m["tokens_per_sec"] and best_tps else 0.5
+        lt = best_lat / m["latency_ms"] if m["latency_ms"] and best_lat else 0.5
+        speed = 0.5 + 0.5 * (0.6 * t + 0.4 * lt)
+        out.append({"model_id": m["model_id"], "provider_id": m["provider_id"], "lane": provider["lane"],
+                    "calls": calls["calls"], "reliability": round(reliability, 4), "health": health,
+                    "speed": round(speed, 4), "score": round(reliability * health * speed, 4)})
+    return sorted(out, key=lambda r: (-r["score"], r["model_id"]))
+
+
+def score_agents(data: dict) -> list[dict]:
+    """Each agent's reliability over its recent steps, as a model's, and the lane it routes in."""
+    out = []
+    for a in data["agents"]:
+        calls = data["agent_calls"].get(a["agent_id"], {"calls": 0, "ok": 0})
+        out.append({"agent_id": a["agent_id"], "lane": agent_lane(a, data), "calls": calls["calls"],
+                    "reliability": round((calls["ok"] + 1) / (calls["calls"] + 2), 4)})
+    return out
+
+
+def agent_lane(agent: dict, data: dict) -> str:
+    """fast when its primary model's provider is open_weight_fast, verify when its role reviews, judges, audits or
+    checks, else heavy."""
+    model = next((m for m in data["models"] if m["model_id"] == agent.get("primary_model")), None)
+    provider = data["providers"].get(model["provider_id"]) if model else None
+    if provider is not None and provider["lane"] == "open_weight_fast":
+        return "fast"
+    return "verify" if _VERIFY_ROLE.search(agent.get("role") or "") else "heavy"
+
+
+def routing_plan(data: dict) -> dict:
+    """Each lane's primary and fallback model, and the agents whose models would change. fast: the open-weight fast
+    models by speed then score (any model when there is none); heavy: the others by score; verify: by reliability x
+    health, its primary on another provider than heavy's when one is there. A fallback is on another provider than its
+    primary when one is there."""
+    scores = score_models(data)
+
+    def pick(ranked: list[dict], avoid: str | None = None) -> tuple[str | None, str | None]:
+        if not ranked:
+            return None, None
+        primary = next((r for r in ranked if r["provider_id"] != avoid), ranked[0])
+        rest = [r for r in ranked if r is not primary]
+        fallback = next((r for r in rest if r["provider_id"] != primary["provider_id"]), rest[0] if rest else None)
+        return primary["model_id"], fallback["model_id"] if fallback else None
+
+    fast = [r for r in scores if r["lane"] == "open_weight_fast"] or scores
+    fast = sorted(fast, key=lambda r: (-r["speed"], -r["score"], r["model_id"]))
+    heavy = [r for r in scores if r["lane"] != "open_weight_fast"] or scores
+    verify = sorted(heavy, key=lambda r: (-(r["reliability"] * r["health"]), -r["score"], r["model_id"]))
+    lanes = {"fast": pick(fast), "heavy": pick(heavy)}
+    heavy_provider = next((r["provider_id"] for r in scores if r["model_id"] == lanes["heavy"][0]), None)
+    lanes["verify"] = pick(verify, avoid=heavy_provider)
+    assignments = []
+    for agent in data["agents"]:
+        lane = agent_lane(agent, data)
+        primary, fallback = lanes[lane]
+        if primary is None or (agent["primary_model"], agent["fallback_model"]) == (primary, fallback):
+            continue
+        assignments.append({"agent_id": agent["agent_id"], "lane": lane, "version": agent["version"],
+                            "from": [agent["primary_model"], agent["fallback_model"]],
+                            "primary_model": primary, "fallback_model": fallback})
+    return {"lanes": {k: {"primary": v[0], "fallback": v[1]} for k, v in lanes.items()}, "assignments": assignments}
+
+
 def _neg_time(value: Any) -> float:
     if not isinstance(value, str):
         return 0.0
@@ -503,5 +1191,6 @@ def wrap(executors: Any, context: OpsContext | None, *, dry_run: bool) -> Any:
                      executors.adapters)
 
 
-__all__ = ["FAILURE_MODES", "OPS_CHECKS", "OpsContext", "OpsExecutor", "classify_failure", "decide",
-           "topological_waves", "wrap"]
+__all__ = ["FAILURE_MODES", "OPS_CHECKS", "OpsContext", "OpsExecutor", "classify_failure", "classify_graphs",
+           "compensation_plan", "decide", "graph_metrics", "ontology_gaps", "ontology_patch", "routing_plan",
+           "score_models", "topological_waves", "tuning_proposal", "validate_ontology_patch", "wrap"]

@@ -1,0 +1,62 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "graph-evolve/v1",
+  "description": "G-Evolve: read the recent runs' and steps' telemetry (completion, abort and failure rates, rounds, exhausted bounds, the slowest and flakiest node of each graph), classify the optimization opportunities by fixed rules, draft a bounded tuning proposal and record it as an audited recommendation. No graph file is changed.",
+  "entry": "collect_metrics",
+  "nodes": [
+    {
+      "id": "collect_metrics",
+      "kind": "script",
+      "description": "Deterministic: up to inputs.limit (default and at most 50) ended runs and their steps, optionally only inputs.graph_id, summed up by graph. PASS when there is a run to read, FAIL when there is none.",
+      "check": "evolve_collect"
+    },
+    {
+      "id": "classify_opportunities",
+      "kind": "script",
+      "description": "Deterministic rules over each graph with at least inputs.min_runs (default 3) runs: low_pass_rate, unstable, excessive_rounds, noisy_judge. PASS when one is found, FAIL when every graph is healthy.",
+      "check": "evolve_classify"
+    },
+    {
+      "id": "draft_tuning",
+      "kind": "script",
+      "description": "Deterministic: one bounded change for each opportunity (max_rounds up by one, never past 10; a judge's rubric made explicit; the heavy lane; an error-recovery schedule) and the proposal's sha256.",
+      "check": "evolve_draft"
+    },
+    {
+      "id": "record_recommendation",
+      "kind": "script",
+      "description": "Deterministic: the audited recommendation receipt and, live with a board, a /work task listing the changes. A dry run records would_create_task only; no graph file is ever written.",
+      "check": "evolve_record"
+    },
+    {
+      "id": "recommended",
+      "kind": "deliver",
+      "description": "The tuning proposal was recorded.",
+      "action": "graph_tuning_recommended"
+    },
+    {
+      "id": "graphs_healthy",
+      "kind": "deliver",
+      "description": "No graph needs tuning, or no run has ended yet.",
+      "action": "graphs_healthy"
+    },
+    {
+      "id": "telemetry_unavailable",
+      "kind": "abort",
+      "description": "The runs could not be read, or the recommendation could not be recorded.",
+      "reason": "telemetry_unavailable"
+    }
+  ],
+  "edges": [
+    {"from": "collect_metrics", "on": "PASS", "to": "classify_opportunities"},
+    {"from": "collect_metrics", "on": "FAIL", "to": "graphs_healthy"},
+    {"from": "collect_metrics", "on": "BLOCKED", "to": "telemetry_unavailable"},
+    {"from": "classify_opportunities", "on": "PASS", "to": "draft_tuning"},
+    {"from": "classify_opportunities", "on": "FAIL", "to": "graphs_healthy"},
+    {"from": "classify_opportunities", "on": "BLOCKED", "to": "telemetry_unavailable"},
+    {"from": "draft_tuning", "on": "PASS", "to": "record_recommendation"},
+    {"from": "draft_tuning", "on": "OTHERWISE", "to": "telemetry_unavailable"},
+    {"from": "record_recommendation", "on": "PASS", "to": "recommended"},
+    {"from": "record_recommendation", "on": "OTHERWISE", "to": "telemetry_unavailable"}
+  ]
+}

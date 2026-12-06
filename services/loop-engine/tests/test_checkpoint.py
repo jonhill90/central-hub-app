@@ -216,9 +216,9 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
         "workbench_agents", "workbench_providers", "workbench_models", "workbench_changes", "work_tasks", "work_events",
         "runtime_facts", "workbench_connectors", "workbench_plugins", "chat_threads", "chat_messages", "harness_workers",
         "harness_jobs", "ontology_meta", "ontology_kinds", "ontology_predicates", "box_executions", "box_events",
-        "scheduled_triggers", "skill_sources", "box_templates",
+        "scheduled_triggers", "skill_sources", "box_templates", "effect_ledger",
     }
-    # Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's, spec 0035's
+    # Spec 0056's effect_ledger is the checkpoint store's, beside its runs. Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's, spec 0035's
     # workbench_* tables the workbench store's, spec 0039's work_* tables the task board's and spec 0041's runtime_facts
     # the runtime facts store's, not the checkpoint store's.
     with SqliteUsageLedger() as ledger, SqliteRagStore() as rag, SqliteWorkbenchStore() as wb, SqliteWorkStore() as work, \

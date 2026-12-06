@@ -47,7 +47,12 @@ from .checkpoint import (
     SUMMARY_COLUMNS,
     RunRecord,
     StepRecord,
+    _check_compensator,
     _check_new_run,
+    _check_parent,
+    _effect,
+    _effect_limit,
+    _effect_row,
     _check_step,
     _check_takeable,
     _plus,
@@ -153,7 +158,10 @@ class PgCheckpointStore(CheckpointStore):
                     "SELECT to_regclass('loop.runs') IS NOT NULL AS ok, EXISTS (SELECT 1 FROM information_schema.columns"
                     " WHERE table_schema = 'loop' AND table_name = 'runs' AND column_name = 'dry_run') AS dry_run,"
                     " EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'loop' AND table_name = 'runs'"
-                    " AND column_name = 'lease_owner') AS lease"
+                    " AND column_name = 'lease_owner') AS lease,"
+                    " EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'loop' AND table_name = 'runs'"
+                    " AND column_name = 'parent_run_id') AS parent,"
+                    " to_regclass('loop.effect_ledger') IS NOT NULL AS effects"
                 ).fetchone()
             if not found or not found["ok"]:
                 raise CheckpointError("the database has no schema loop: apply sql/loop_schema.sql first")
@@ -161,6 +169,9 @@ class PgCheckpointStore(CheckpointStore):
             self._dry_run_column = bool(found["dry_run"])
             # Spec 0044: nor, before that migration, a lease: such a run is never leased, so never reclaimed by one.
             self._lease_columns = bool(found["lease"])
+            # Spec 0056: nor a parent column or an effect ledger: a run then names no parent and records no effect.
+            self._parent_column = bool(found["parent"])
+            self._effect_ledger = bool(found["effects"])
         except BaseException:
             self._quiet_close()
             raise
@@ -211,12 +222,19 @@ class PgCheckpointStore(CheckpointStore):
         changed_files: tuple[str, ...] = (),
         *,
         dry_run: bool = True,
+        parent_run_id: str | None = None,
     ) -> RunRecord:
         _check_new_run(run_id, graph_sha256, inputs, changed_files, dry_run)
+        _check_parent(run_id, parent_run_id)
         if not self._dry_run_column and not dry_run:
             raise CheckpointError("loop.runs has no dry_run column: apply sql/loop_schema.sql before a live run")
+        if parent_run_id is not None and not self._parent_column:
+            raise CheckpointError("loop.runs has no parent_run_id column: apply sql/loop_schema.sql first")
         now = self._clock()
         column, mark = (", dry_run", ", %s") if self._dry_run_column else ("", "")
+        extra = (dry_run,) if self._dry_run_column else ()
+        if self._parent_column:
+            column, mark, extra = column + ", parent_run_id", mark + ", %s", (*extra, parent_run_id)
         try:
             with self._guard(), self._db.transaction():
                 self._db.execute(
@@ -224,7 +242,7 @@ class PgCheckpointStore(CheckpointStore):
                     f" changed_files_json{column}) VALUES (%s, %s, %s, %s::jsonb, 'RUNNING', %s::timestamptz,"
                     f" %s::timestamptz, %s{mark})",
                     (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files),
-                     *((dry_run,) if self._dry_run_column else ())),
+                     *extra),
                 )
                 self._event(run_id, "created", {"graph_id": graph_id, "graph_sha256": graph_sha256})
         except _Duplicate:
@@ -234,13 +252,70 @@ class PgCheckpointStore(CheckpointStore):
     def get_run(self, run_id: str) -> RunRecord | None:
         with self._guard():
             dry = "dry_run" if self._dry_run_column else "TRUE AS dry_run"
+            parent = "parent_run_id" if self._parent_column else "NULL::text AS parent_run_id"
             row = self._db.execute(
-                f"SELECT {_RUN_COLUMNS}, {dry} FROM loop.runs WHERE run_id = %s", (run_id,)
+                f"SELECT {_RUN_COLUMNS}, {dry}, {parent} FROM loop.runs WHERE run_id = %s", (run_id,)
             ).fetchone()
         if row is None:
             return None
         changed = row.pop("changed_files_json")
         return RunRecord(**row, changed_files=tuple(json.loads(changed)))
+
+    def child_runs(self, parent_run_id: str) -> list[dict]:
+        if not self._parent_column:
+            return []
+        with self._guard():
+            rows = self._db.execute("SELECT run_id, status FROM loop.runs WHERE parent_run_id = %s"
+                                    " ORDER BY run_id COLLATE \"C\"", (parent_run_id,)).fetchall()
+        return [{"run_id": r["run_id"], "status": r["status"]} for r in rows]
+
+    def parked_runs(self) -> list[str]:
+        with self._guard():
+            rows = self._db.execute("SELECT run_id FROM loop.runs WHERE status = 'WAITING_CHILDREN'"
+                                    " ORDER BY run_id COLLATE \"C\"").fetchall()
+        return [r["run_id"] for r in rows]
+
+    # --- the effect ledger (spec 0056) ----------------------------------------------------------------------------------
+
+    def _need_ledger(self) -> None:
+        if not self._effect_ledger:
+            raise CheckpointError("the database has no loop.effect_ledger: apply sql/loop_schema.sql first")
+
+    def record_effect(self, run_id: str, effect_kind: str, target_ref: str, payload: dict | None = None, *,
+                      step_id: str | None = None, status: str = "applied", key: Any = None) -> dict:
+        effect_id, values = _effect_row(run_id, effect_kind, target_ref, payload, step_id, status, key)
+        self._need_ledger()
+        self._require_run(run_id)
+        with self._guard():
+            self._db.execute(
+                "INSERT INTO loop.effect_ledger (effect_id, run_id, step_id, effect_kind, target_ref, payload_json,"
+                " status, compensated_by, created_at) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, NULL,"
+                " %s::timestamptz) ON CONFLICT (effect_id) DO NOTHING", (*values, self._clock()))
+        return self.get_effect(effect_id)  # type: ignore[return-value]
+
+    def get_effect(self, effect_id: str) -> dict | None:
+        self._need_ledger()
+        with self._guard():
+            row = self._db.execute("SELECT * FROM loop.effect_ledger WHERE effect_id = %s", (effect_id,)).fetchone()
+        return None if row is None else _effect(row)
+
+    def effects(self, run_id: str, limit: int = 500) -> list[dict]:
+        limit = _effect_limit(limit)
+        if not self._effect_ledger:
+            return []
+        with self._guard():
+            rows = self._db.execute("SELECT * FROM loop.effect_ledger WHERE run_id = %s"
+                                    " ORDER BY created_at, effect_id COLLATE \"C\" LIMIT %s", (run_id, limit)).fetchall()
+        return [_effect(r) for r in rows]
+
+    def compensate_effect(self, effect_id: str, compensated_by: str) -> bool:
+        _check_compensator(compensated_by)
+        self._need_ledger()
+        with self._guard():
+            cursor = self._db.execute(
+                "UPDATE loop.effect_ledger SET status = 'compensated', compensated_by = %s"
+                " WHERE effect_id = %s AND status = 'applied'", (compensated_by, effect_id))
+        return cursor.rowcount == 1
 
     def open_runs(self) -> list[dict]:
         with self._guard():

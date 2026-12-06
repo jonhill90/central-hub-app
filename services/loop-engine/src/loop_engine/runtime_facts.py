@@ -16,6 +16,11 @@ agent learns while it works would be wiped by the next refresh. So runtime facts
   `status delivered`, `delivered_receipt` the receipt's first 16 hex digits), `measured_live` from its `run_receipt`.
   Their ids come from the run, so emitting again adds nothing.
 
+- `ingest_facts(facts, run_id=...)` (spec 0056, scheduled-eval-loop's and any graph's `ingest_facts` delivery) checks
+  every fact against the ontology first, then appends them all in one transaction or none; each id comes from the
+  fact's subject, predicate and object, so a fact already ingested (by this run or another) is skipped as a duplicate,
+  never written twice.
+
 Every refusal is `FactInvalid` (400) with the list of `{"field", "code", "message"}` it found, naming fields, never
 values; `WorkbenchConflict` (409); or `WorkbenchError` (503) when the store cannot be read or written.
 """
@@ -115,6 +120,14 @@ def check_assertion(data: Any) -> dict:
 def receipt_fact_id(run_id: str, predicate: str) -> str:
     """A delivered run's receipt fact's id: the same run and predicate give the same id, so a second emit adds nothing."""
     return "rf-" + hashlib.sha256(f"run-receipt:{run_id}:{predicate}".encode("utf-8")).hexdigest()[:32]
+
+
+INGEST_MAX = 200
+
+
+def ingest_fact_id(subject: str, predicate: str, obj: str) -> str:
+    """An ingested fact's id (spec 0056): the same subject, predicate and object give the same id, so it is kept once."""
+    return "rf-" + hashlib.sha256(f"ingest:{subject}\x00{predicate}\x00{obj}".encode("utf-8")).hexdigest()[:32]
 
 
 def _row(r: dict, now: datetime.datetime) -> dict:
@@ -226,6 +239,30 @@ class RuntimeFactsStore:
                                          f"run:{run_id}", receipt_sha256, self._param(now), None, None, run_id,
                                          ENGINE_ACTOR, self._param(now)), ignore=True)
         return {"run_id": run_id, "emitted": emitted, "fact_ids": ids}
+
+    def ingest_facts(self, facts: list[dict], *, run_id: str) -> dict:
+        """Spec 0056: a delivered run's verified facts, all or none. Each {"subject", "predicate", "object",
+        "trust_grade", "evidence_kind", "evidence_sha256"} is checked against the ontology before any is written;
+        {"run_id", "asserted": [fact ids written now], "duplicates": [fact ids already there]}."""
+        if not RUN_ID.match(run_id or "") or not isinstance(facts, list) or not 1 <= len(facts) <= INGEST_MAX:
+            raise WorkbenchInvalid(f"an ingestion is 1 to {INGEST_MAX} facts of a run")
+        rows = []
+        for fact in facts:
+            values = [fact.get(k) if isinstance(fact, dict) else None for k in
+                      ("subject", "predicate", "object", "trust_grade", "evidence_kind")]
+            errors = validate_fact(*values, f"run:{run_id}", fact.get("evidence_sha256") if isinstance(fact, dict)
+                                   else None)
+            if errors:
+                raise FactInvalid(errors)
+            rows.append((ingest_fact_id(*values[:3]), *values, fact["evidence_sha256"]))
+        now = self._clock()
+        asserted, duplicates = [], []
+        with self._tx():
+            for fact_id, subject, predicate, obj, grade, kind, sha in rows:
+                wrote = self._insert((fact_id, subject, predicate, obj, grade, kind, f"run:{run_id}", sha,
+                                      self._param(now), None, None, run_id, ENGINE_ACTOR, self._param(now)), ignore=True)
+                (asserted if wrote else duplicates).append(fact_id)
+        return {"run_id": run_id, "asserted": asserted, "duplicates": duplicates}
 
     # --- what a store supplies ---------------------------------------------------------------------------------------
 

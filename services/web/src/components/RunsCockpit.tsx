@@ -24,7 +24,7 @@ const BUNDLED_NOTE = 'loop-engine\'s own list cannot be read here, so these are 
 
 export const VIEW_LABELS: Record<RunsView, string> = { graph: 'Graph', tree: 'Terminal tree', grid: 'Night-shift grid', table: 'Verdict & table' }
 const VIEW_ICONS = { graph: Network, tree: ListTree, grid: LayoutGrid, table: Table2 }
-const GLYPH: Record<RunStatus, string> = { RUNNING: '●', PAUSED_ASK: '‖', DELIVERED: '✓', ABORTED: '⊘', FAILED: '✗', UNKNOWN: '?' }
+const GLYPH: Record<RunStatus, string> = { RUNNING: '●', PAUSED_ASK: '‖', DELIVERED: '✓', ABORTED: '⊘', FAILED: '✗', UNKNOWN: '?', WAITING_CHILDREN: '⋔' }
 
 export function RunsTable({ rows }: { rows: RunSummary[] }) {
   return (

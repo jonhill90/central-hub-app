@@ -155,7 +155,7 @@ def test_the_schema_applies_cleanly_on_postgres_16(server, db):
         db,
     )
     assert tables == (
-        "box_events,box_executions,box_templates,chat_messages,chat_threads,events,harness_jobs,harness_workers,ontology_kinds,ontology_meta,ontology_predicates,rag_chunks,rag_documents,rag_retrievals,runs,runtime_facts,"
+        "box_events,box_executions,box_templates,chat_messages,chat_threads,effect_ledger,events,harness_jobs,harness_workers,ontology_kinds,ontology_meta,ontology_predicates,rag_chunks,rag_documents,rag_retrievals,runs,runtime_facts,"
         "scheduled_triggers,skill_sources,steer_inbox,steps,usage_ledger,"
         "work_events,work_tasks,workbench_agents,workbench_changes,workbench_connectors,workbench_models,workbench_plugins,workbench_providers"
     )

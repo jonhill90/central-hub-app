@@ -18,6 +18,10 @@
                                   (spec 0044): 200 with the lease, 409 lease_held while another owner's has not run
                                   out, 409 run_not_open for a DELIVERED, ABORTED or FAILED run
     GET  /pressure                the pressure gate's verdict now, or enabled false and ok null when it is off
+    POST /runs/<run id>/fork      {"step": N, "run_id"?, "start"?}: a new run holding the run's settled steps 0 to N,
+                                  resumed from N + 1; the run itself is never changed (spec 0056)
+    GET  /runs/<run id>/effects?limit=N  the run's effect ledger, oldest first (limit 1 to 500, default 200), and its
+                                  child runs (spec 0056)
 
 The workbench (spec 0035), on the store's own database (`workbench.py`), each answer the row as stored:
 
@@ -400,6 +404,7 @@ def run_detail(store: CheckpointStore, run_id: str, graph: dict | None = None) -
         lease = None
     return {
         "run": {**summary, "graph_sha256": run.graph_sha256, "dry_run": run.dry_run,  # type: ignore[union-attr]
+                "parent_run_id": run.parent_run_id,  # type: ignore[union-attr]
                 "lease": lease or {"owner": None, "expires_at": None, "heartbeat_at": None, "state": "none"}},
         "frontier": {
             "settled_steps": len(frontier.completed),
@@ -613,13 +618,17 @@ def make_handler(
                 return self._reclaim(run_id, self._body())  # type: ignore[arg-type]
             if method == "POST" and action == "heartbeat":
                 return self._heartbeat(run_id, self._body())  # type: ignore[arg-type]
+            if method == "POST" and action == "fork":
+                return self._fork(run_id, self._body())  # type: ignore[arg-type]
+            if method == "GET" and action == "effects":
+                return self._effects(run_id, urllib.parse.parse_qs(url.query, keep_blank_values=True))  # type: ignore[arg-type]
             if method == "GET" and action is None:
                 return self._detail(run_id)  # type: ignore[arg-type]
             if method == "POST" and action == "steer":
                 return self._steer(run_id, self._body())  # type: ignore[arg-type]
             if method == "POST" and action == "answer":
                 return self._answer(run_id, self._body())  # type: ignore[arg-type]
-            if action not in (None, "steer", "answer", "resume", "reclaim", "heartbeat"):
+            if action not in (None, "steer", "answer", "resume", "reclaim", "heartbeat", "fork", "effects"):
                 raise _Refused(404, "not found")
             raise _Refused(405, "method not allowed")
 
@@ -749,6 +758,28 @@ def make_handler(
                 raise _Refused(403, DISPATCH_OFF)
             started = dispatcher.resume(run_id, body)
             self._send(202, started, {"Location": f"/runs/{run_id}"})
+
+        def _fork(self, run_id: str, body: dict) -> None:
+            if dispatcher is None:
+                raise _Refused(403, DISPATCH_OFF)
+            forked = dispatcher.fork(run_id, body)
+            self._send(202 if forked["started"] else 201, forked, {"Location": f"/runs/{forked['run_id']}"})
+
+        def _effects(self, run_id: str, query: dict) -> None:
+            if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):
+                raise _Refused(400, "the query takes limit, once")
+            limit = _int(query["limit"][0], "limit", 1, 500) if "limit" in query else 200
+            with contextlib.closing(store_factory()) as store:
+                run = store.get_run(run_id)
+                if run is None:
+                    raise _Refused(404, "no such run")
+                try:
+                    effects = store.effects(run_id, limit)
+                except AttributeError:
+                    effects = []
+                children = getattr(store, "child_runs", lambda _r: [])(run_id)
+            self._send(200, {"run_id": run_id, "parent_run_id": run.parent_run_id, "count": len(effects),
+                             "limit": limit, "effects": effects, "child_runs": children[:200]})
 
         def _reclaim(self, run_id: str, body: dict) -> None:
             if dispatcher is None:

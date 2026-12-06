@@ -19,7 +19,11 @@ review is BLOCKED, never PASS.
 A deliver node's action is applied by the script executor's `deliver(request, action)` when it has one (spec 0050:
 operational.py's puts a plan on the board); its answer is the receipt's `delivery`, and DeliveryFailed FAILs the run.
 
-Every run that stops (delivered, aborted, paused for an ask, failed) gets a receipt: canonical JSON with its own
+Spec 0056: a script executor may raise `ParkRun` (operational.py's task_dag_verify and eval_passk, while child runs
+they started are RUNNING): the step is not recorded, the run stops WAITING_CHILDREN with a receipt naming what it waits
+on, and holds no slot; the dispatcher resumes it when the children stop, and the walk runs that step again.
+
+Every run that stops (delivered, aborted, paused for an ask, parked, failed) gets a receipt: canonical JSON with its own
 sha256, the graph's sha256, the last reviewed diff's sha256, token totals, round counters and every settled step.
 """
 
@@ -62,6 +66,21 @@ class GraphInvalid(Exception):
 class DeliveryFailed(Exception):
     """A deliver node's action (spec 0050: a plan published to the task board) could not be applied; the run FAILs
     there, and a resume tries the delivery again (it is idempotent by run id)."""
+
+
+class ParkRun(Exception):
+    """Spec 0056: a script check that must wait for child runs this run started: the run parks WAITING_CHILDREN at
+    that node, its step unrecorded, and is resumed when they stop. `waiting_on` names them."""
+
+    def __init__(self, waiting_on: Sequence[str], reason: str = "child runs are still running") -> None:
+        super().__init__(reason)
+        self.waiting_on = list(waiting_on)[:50]
+        self.reason = reason
+
+
+class CancelRun(Exception):
+    """Spec 0056: the run was asked to stop (a rollback cancels its child runs): it ends ABORTED, outcome `cancelled`,
+    before the node it was about to run."""
 
 
 class ResumeError(Exception):
@@ -254,6 +273,11 @@ class _Run:
             raise _Failed(f"the run passed {self.max_steps} steps")
         except _Paused:
             return self._finish("PAUSED_ASK", current)
+        except ParkRun as park:
+            return self._finish("WAITING_CHILDREN", current, parked={"waiting_on": park.waiting_on,
+                                                                      "reason": park.reason})
+        except CancelRun as cancel:
+            return self._finish("ABORTED", current, cancelled=str(cancel)[:200] or "cancelled")
         except _Failed as exc:
             return self._finish("FAILED", current, error=str(exc))
 
@@ -511,7 +535,8 @@ class _Run:
 
     # Receipts ---------------------------------------------------------------------------------------------------------
 
-    def _finish(self, status: str, node_id: str, error: str | None = None, delivery: dict | None = None) -> dict:
+    def _finish(self, status: str, node_id: str, error: str | None = None, delivery: dict | None = None,
+                parked: dict | None = None, cancelled: str | None = None) -> dict:
         frontier = self.store.load_frontier(self.run_id)
         rows = self.store.steps(self.run_id)
         spec = self.spec.get(node_id, {})
@@ -547,12 +572,16 @@ class _Run:
         }
         if delivery is not None:
             receipt["delivery"] = _scrub(delivery, self.secrets)
+        if parked is not None:
+            receipt["parked"] = _scrub(parked, self.secrets)
+        if cancelled is not None:
+            receipt["outcome"], receipt["cancelled"] = "cancelled", redact(cancelled, self.secrets)
         if error is not None:
             receipt["error"] = redact(error, self.secrets)
         receipt["receipt_sha256"] = sha256_hex(receipt)
         final = node_id if status != "FAILED" else None
         self.store.set_run_status(self.run_id, status, final, receipt, receipt["receipt_sha256"])
-        if status != "PAUSED_ASK":
+        if status not in ("PAUSED_ASK", "WAITING_CHILDREN"):
             self.store.record_event(self.run_id, "finished", {"status": status}, node_id)
         return receipt
 
@@ -560,6 +589,8 @@ class _Run:
 def _call(executor: NodeExecutor, request: NodeRequest, crash_verdict: str | None) -> NodeResult:
     try:
         result = executor.execute(request)
+    except (ParkRun, CancelRun):
+        raise
     except Exception as exc:
         return NodeResult("crash", crash_verdict, {"error": f"the executor raised {exc.__class__.__name__}"})
     if not isinstance(result, NodeResult):

@@ -1264,7 +1264,7 @@
     {
      "id": "deliver_plan",
      "kind": "deliver",
-     "description": "Put the plan on the shared task board: an epic, its sub-tasks and their depends_on edges, once per run (a dry run creates nothing and lists what it would).",
+     "description": "Put the plan on the shared task board: an epic, its sub-tasks and their depends_on edges, once per run, each task an effect in the run's ledger; with inputs.start_dag, task-dag-execute is started on the epic with child runs (spec 0056) (a dry run creates nothing and lists what it would).",
      "action": "publish_task_graph"
     },
     {
@@ -1829,7 +1829,7 @@
     {
      "id": "run_suite",
      "kind": "script",
-     "description": "Deterministic: over the ended live runs of the last window_days, per graph, pass@1, pass@k and pass^k (unbiased estimators); FAIL when one fell more than tolerance below the kept baseline; the judge still compares.",
+     "description": "Deterministic: with inputs.suite, n real trials of each fixed task as child runs (the run parks while they go), grouped by the task's inputs sha256, a trial a person answered counted assisted; else over the ended live runs of the last window_days, per graph. pass@1, pass@k and pass^k (unbiased estimators); FAIL when one fell more than tolerance below the kept baseline; the judge still compares.",
      "check": "eval_passk"
     },
     {
@@ -1850,7 +1850,7 @@
     {
      "id": "ingest",
      "kind": "deliver",
-     "description": "Write the pass^k result as facts, each with its sha256-backed evidence.",
+     "description": "Write the pass^k result as runtime facts, each with its sha256-backed evidence, all or none, a fact already kept skipped (spec 0056).",
      "action": "ingest_facts"
     },
     {
@@ -2133,13 +2133,13 @@
     {
      "id": "dispatch_wave",
      "kind": "script",
-     "description": "Deterministic: move the ready sub-tasks (every dependency done) to in_progress in wave order, never more than inputs.max_parallel (default 3) open at once, each linked to this run; with inputs.dispatch_child_runs, start a child run for each through the dispatcher and link it instead. FAIL when none is ready now.",
+     "description": "Deterministic: move the ready sub-tasks (every dependency done) to in_progress in wave order, never more than inputs.max_parallel (default 3) open at once, each linked to this run; with inputs.dispatch_child_runs, start a child run for each through the dispatcher (its parent recorded, its assignee or the agent whose capabilities cover its cap: labels named) and link it instead. FAIL when none is ready now.",
      "check": "task_dag_dispatch"
     },
     {
      "id": "verify_wave",
      "kind": "script",
-     "description": "Deterministic wave check: with child runs, a delivered child closes its sub-task and a failed one blocks it; PASS when every sub-task is done or cancelled, FAIL when another sub-task is ready, BLOCKED while a dispatched one is still open or the DAG is stuck on a blocked one.",
+     "description": "Deterministic wave check: with child runs, a delivered child closes its sub-task, a failed one blocks it and one paused on a question blocks it naming the question; while a child is still running the run parks (WAITING_CHILDREN, no slot held) and is woken when its children stop (spec 0056). PASS when every sub-task is done or cancelled, FAIL when another sub-task is ready, BLOCKED while a dispatched one is still open or the DAG is stuck on a blocked one.",
      "check": "task_dag_verify"
     },
     {

@@ -313,8 +313,9 @@ def default_transport(call: ProviderCall) -> ProviderAnswer:
 
 
 def provider_call(provider: Mapping[str, Any], key: str | None, model_id: str, system: str,
-                  messages: list[dict]) -> ProviderCall:
-    """The kind's chat request: the URL under base_url (checked again), the JSON body and the headers."""
+                  messages: list[dict], tools: list[dict] | None = None) -> ProviderCall:
+    """The kind's chat request: the URL under base_url (checked again), the JSON body and the headers; with `tools`
+    (spec 0056, worker_tools.py) the kind's own tool definitions in its body."""
     kind = provider["kind"]
     base = check_base_url(kind, provider["base_url"])
     url = base + CHAT_PATHS[kind]
@@ -330,6 +331,8 @@ def provider_call(provider: Mapping[str, Any], key: str | None, model_id: str, s
             payload["stream"] = False
         if key:
             headers["Authorization"] = f"Bearer {key}"
+    if tools:
+        payload["tools"] = tools
     local = kind in LOCAL_KINDS and is_local_host(urlsplit(url).hostname)
     return ProviderCall(url, json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers, local)
 

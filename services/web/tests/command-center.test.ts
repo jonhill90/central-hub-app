@@ -20,12 +20,13 @@ describe('deriveRunBoard and the verdict sorter (spec 0029)', () => {
   it('puts every status in one bucket, the shares adding up to 100', () => {
     const runs = RUN_STATUSES.map((s, i) => run(`r${i}`, s))
     const b = deriveRunBoard(runs)
-    expect(b.total).toBe(6)
-    expect(b.counts).toEqual({ running: 1, needs: 1, delivered: 1, blocked: 2, unknown: 1 })
+    expect(b.total).toBe(7)
+    // Spec 0056: a parked WAITING_CHILDREN run is still running, its children working.
+    expect(b.counts).toEqual({ running: 2, needs: 1, delivered: 1, blocked: 2, unknown: 1 })
     expect(Object.values(b.share).reduce((x, y) => x + y, 0)).toBe(100)
     expect(BOARD.flatMap((x) => x.statuses).sort()).toEqual([...RUN_STATUSES].sort())
     const v = deriveVerdicts(runs)
-    expect(v.counts).toEqual({ delivered: 1, inflight: 2, blocked: 2, unknown: 1 })
+    expect(v.counts).toEqual({ delivered: 1, inflight: 3, blocked: 2, unknown: 1 })
     expect(Object.values(v.share).reduce((x, y) => x + y, 0)).toBe(100)
     expect(verdictOf('PAUSED_ASK')).toBe('inflight')
     expect(verdictOf('ABORTED')).toBe('blocked')

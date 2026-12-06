@@ -403,7 +403,7 @@ export function nightShift(events: readonly HubActivityEvent[], size = 9): Night
   }
   // A run's status as loop.runs has it decides its tile; its steps only say how far along it is.
   const runState = new Map(events.filter((e) => e.source === 'loop.runs' && e.runId).map((e) => [`run:${e.runId}`, e.status]))
-  const RUN_SLOT: Record<string, SlotState> = { RUNNING: 'active', PAUSED_ASK: 'waiting', DELIVERED: 'done', FAILED: 'failed', ABORTED: 'failed', UNKNOWN: 'waiting' }
+  const RUN_SLOT: Record<string, SlotState> = { RUNNING: 'active', PAUSED_ASK: 'waiting', DELIVERED: 'done', FAILED: 'failed', ABORTED: 'failed', UNKNOWN: 'waiting', WAITING_CHILDREN: 'waiting' }
   const slots: NightSlot[] = [...jobs.entries()].sort((a, b) => cmp(b[1].e.at, a[1].e.at)).slice(0, size).map(([id, { e, steps }]) => {
     let state = RUN_SLOT[runState.get(id) ?? ''] ?? SLOT_OF[e.kind]!
     if (e.kind === 'run_completed' && (e.status === 'FAILED' || e.status === 'ABORTED')) state = 'failed'

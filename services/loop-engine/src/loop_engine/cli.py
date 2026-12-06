@@ -14,6 +14,7 @@
                                 [--worker-token-env VAR] [--chat-harness-wait SECONDS]
                                 [--vault-backend disabled|file|k8s-secret|openbao] [--allow-live-boxes]
                                 [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate] [--allow-live-workbench]
+                                 [--repo-gate-config FILE]
                                  [--enable-scheduler [--scheduler-tick-seconds S]]]
     python -m loop_engine ontology-sync (--db FILE | --pg-dsn-env [VAR]) [--json]
     python -m loop_engine seed-starter (--db FILE | --pg-dsn-env [VAR]) [--json] [--dry-run]
@@ -95,6 +96,12 @@ off, one scheduled eval trigger turned off and set to dry run, and the starter p
 NOTHING in one transaction, so running it again writes nothing; `--dry-run` says what it would write and writes
 nothing. Only this command writes them: `migrate`, `serve` and the pages never do. Exit 0, 1 when the database refuses
 (nothing is written), 2 for a usage error.
+
+Spec 0056: `serve --graphs-dir` runs at most `--max-concurrent-runs` runs at once, else LOOP_ENGINE_MAX_CONCURRENT_RUNS,
+else 8 (it was 2), from 1 to 64; a run parked WAITING_CHILDREN holds none, and serve resumes the parked runs whose
+children stopped when it starts. With `--allow-live-workbench`, `--repo-gate-config FILE` (or
+LOOP_ENGINE_REPO_GATE_CONFIG) binds repo_gate's allowlisted check commands (repo_gate.py), and a live worker calls the
+connector actions its agent is granted as structured tools (worker_tools.py).
 """
 
 from __future__ import annotations
@@ -469,7 +476,7 @@ def _sync_at_start(workbench: Callable[[], Any]) -> str:
 
 def _serve(args: argparse.Namespace) -> int:
     from .api import StartupError, check_bind, make_server
-    from .dispatch import MAX_CONCURRENT, Dispatcher
+    from .dispatch import Dispatcher, serve_concurrency
     from .pressure import linux_probes
     from .reclaim import linux_reclaim_probes
 
@@ -484,9 +491,18 @@ def _serve(args: argparse.Namespace) -> int:
         live_on = args.allow_live_workbench or os.environ.get(LIVE_ENV, "") == "1"
         if live_on and not args.graphs_dir:
             raise _Usage(f"--allow-live-workbench ({LIVE_ENV}=1) goes with --graphs-dir")
-        limit = 2 if args.max_concurrent_runs is None else args.max_concurrent_runs
-        if not 1 <= limit <= MAX_CONCURRENT:
-            raise _Usage(f"--max-concurrent-runs is an integer from 1 to {MAX_CONCURRENT}")
+        try:  # spec 0056: the flag, else LOOP_ENGINE_MAX_CONCURRENT_RUNS, else 8 (was 2), always 1 to 64
+            limit = serve_concurrency(args.max_concurrent_runs)
+        except ValueError as exc:
+            raise _Usage(str(exc)) from None
+        from .repo_gate import RepoGate, RepoGateError
+
+        if args.repo_gate_config and not live_on:
+            raise _Usage("--repo-gate-config goes with --allow-live-workbench: only a live run runs its checks")
+        try:  # spec 0056: a live repo_gate only when an operator's file names its checks; refused whole if not sound
+            repo_gate = RepoGate.from_env(args.repo_gate_config) if live_on else None
+        except RepoGateError as exc:
+            raise _Usage(f"the repo gate: {exc}") from None
         token = None
         if args.bearer_token_env is not None:
             if not ENV_NAME.match(args.bearer_token_env):
@@ -512,6 +528,7 @@ def _serve(args: argparse.Namespace) -> int:
             raise _Usage(f"the secret vault: {exc.detail}") from None
         secret_vault.configure(vault)
         from .box_live import BoxController, BoxError
+        from .connector_exec import ConnectorExecutor
 
         try:  # spec 0046: live boxes only when asked, and never with a cluster setting that cannot be used
             boxes = BoxController.from_env(live=True if args.allow_live_boxes else None,
@@ -538,7 +555,8 @@ def _serve(args: argparse.Namespace) -> int:
                     args.graphs_dir,
                     limit,
                     # Spec 0040: live runs only when asked for, through the workbench and /chat's own policy gate.
-                    live=WorkbenchLive(workbench, factory, chat.gate, facts_factory=facts) if live_on else None,
+                    live=WorkbenchLive(workbench, factory, chat.gate, facts_factory=facts, repo_gate=repo_gate,
+                                       connectors=ConnectorExecutor(vault=vault)) if live_on else None,
                     pressure=linux_probes() if gate else None,
                     reclaim_probes=linux_reclaim_probes(),
                     runtime_facts=facts,
@@ -547,6 +565,8 @@ def _serve(args: argparse.Namespace) -> int:
                 )
             except ValueError as exc:
                 raise _Usage(str(exc)) from None
+        if dispatcher is not None:
+            dispatcher.wake_parked()  # spec 0056: runs a previous process parked, whose children have stopped
         if scheduler_on and dispatcher is None:
             raise _Usage(f"--enable-scheduler ({SCHEDULER_ENV}=1) goes with --graphs-dir")
         scheduler = Scheduler(workbench, dispatcher, enabled=scheduler_on, tick_seconds=args.scheduler_tick_seconds)
@@ -815,7 +835,13 @@ def main(argv: list[str] | None = None) -> int:
         help="take POST /runs and POST /runs/<id>/resume: dry runs of the graph files in DIR, and only those",
     )
     serve.add_argument(
-        "--max-concurrent-runs", type=int, metavar="N", help="with --graphs-dir: runs at once (default 2)"
+        "--max-concurrent-runs", type=int, metavar="N",
+        help="with --graphs-dir: runs at once (default LOOP_ENGINE_MAX_CONCURRENT_RUNS, else 8; spec 0056)"
+    )
+    serve.add_argument(
+        "--repo-gate-config", metavar="FILE",
+        help="with --allow-live-workbench: a JSON file binding repo_gate's allowlisted check commands, run in a git "
+        "worktree under the policy gate (spec 0056); also LOOP_ENGINE_REPO_GATE_CONFIG",
     )
     serve.add_argument(
         "--pressure-gate",

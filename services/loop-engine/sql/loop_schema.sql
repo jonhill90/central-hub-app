@@ -35,6 +35,10 @@
 -- Spec 0050: loop.box_templates holds the reusable agent-box templates an admin builds on /agents (a digest-pinned
 -- image, an argv keep-alive command and never a shell string, CPU, memory, disk and time bounds, an egress policy and
 -- the connectors it names; never a key), each create, change and deletion a `box_template` row of the change trail.
+-- Spec 0056: a run may be WAITING_CHILDREN, parked while the child runs it started go on (it holds no slot), and names
+-- the run that started it in parent_run_id. loop.effect_ledger records every external or mutating effect of a run (a
+-- child run started, an epic or task created, a fact asserted, a connector called, a repo gate run, a rollback's
+-- receipt): append-only but for one change, an applied row marked compensated once by a rollback (guarded below).
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -52,7 +56,8 @@ CREATE TABLE IF NOT EXISTS loop.runs (
   graph_id       TEXT NOT NULL CHECK (length(graph_id) BETWEEN 1 AND 128),
   graph_sha256   TEXT NOT NULL CHECK (graph_sha256 ~ '^[0-9a-f]{64}$'),
   inputs         JSONB NOT NULL,
-  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN')),
+  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN',
+                                                'WAITING_CHILDREN')),
   final_node     TEXT,
   receipt        JSONB,
   receipt_sha256 TEXT CHECK (receipt_sha256 IS NULL OR receipt_sha256 ~ '^[0-9a-f]{64}$'),
@@ -67,10 +72,11 @@ ALTER TABLE loop.runs
   ADD COLUMN IF NOT EXISTS base_sha           TEXT CHECK (base_sha IS NULL OR base_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
   ADD COLUMN IF NOT EXISTS head_sha           TEXT CHECK (head_sha IS NULL OR head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
   ADD COLUMN IF NOT EXISTS cost_usd           NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0);
--- A table made by an older file has the old status list; this one replaces it with the same text each time.
+-- A table made by an older file has the old status list; this one replaces it with the same text each time
+-- (WAITING_CHILDREN, spec 0056, widens it: every row an older list allowed is still allowed).
 ALTER TABLE loop.runs DROP CONSTRAINT IF EXISTS runs_status_check;
 ALTER TABLE loop.runs ADD CONSTRAINT runs_status_check
-  CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN'));
+  CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN', 'WAITING_CHILDREN'));
 -- Spec 0040: whether the run was started as a dry run (stub executors), so a resume never turns a live run into a dry
 -- one. A row made before this column is taken as a dry run, the only kind a server started then.
 ALTER TABLE loop.runs
@@ -84,6 +90,12 @@ ALTER TABLE loop.runs
   ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS heartbeat_at     TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS runs_lease ON loop.runs (status, lease_expires_at);
+-- Spec 0056: the run that started this one (a task-dag-execute child, a repeated eval trial), NULL for a run a person or
+-- a trigger started. Loose text, as the task board's run links are: no foreign key, so no run is ever held by another.
+ALTER TABLE loop.runs
+  ADD COLUMN IF NOT EXISTS parent_run_id TEXT
+    CHECK (parent_run_id IS NULL OR parent_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
+CREATE INDEX IF NOT EXISTS runs_parent ON loop.runs (parent_run_id) WHERE parent_run_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS loop.steps (
   seq                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -142,6 +154,22 @@ CREATE INDEX IF NOT EXISTS steer_inbox_run ON loop.steer_inbox (run_id, steer_id
 -- Spec 0032: the policy gate's usage ledger, one row per model call, append-only. The same columns as
 -- SqliteUsageLedger in src/loop_engine/policy_gate.py. run_id is NULL for a call outside a run; it is not a foreign
 -- key, so a run kept in a SQLite file can still be billed here. A cost is NULL when it was not reported, never 0.
+-- Spec 0056: the effect ledger, the same columns as the SQLite store's effect_ledger (src/loop_engine/checkpoint.py).
+CREATE TABLE IF NOT EXISTS loop.effect_ledger (
+  effect_id      TEXT PRIMARY KEY CHECK (effect_id ~ '^fx-[0-9a-f]{24}$'),
+  run_id         TEXT NOT NULL REFERENCES loop.runs (run_id),
+  step_id        TEXT CHECK (step_id IS NULL OR length(step_id) BETWEEN 1 AND 200),
+  effect_kind    TEXT NOT NULL CHECK (effect_kind IN ('child_run', 'task_created', 'fact_asserted', 'connector_call',
+                                                      'repo_gate', 'rollback')),
+  target_ref     TEXT NOT NULL CHECK (length(target_ref) BETWEEN 1 AND 300),
+  payload_json   JSONB NOT NULL CHECK (jsonb_typeof(payload_json) = 'object'),
+  status         TEXT NOT NULL CHECK (status IN ('applied', 'compensated', 'irreversible', 'recorded')),
+  compensated_by TEXT CHECK (compensated_by IS NULL OR compensated_by ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  created_at     TIMESTAMPTZ NOT NULL,
+  CHECK ((status = 'compensated') = (compensated_by IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS effect_ledger_run ON loop.effect_ledger (run_id, created_at);
+
 CREATE TABLE IF NOT EXISTS loop.usage_ledger (
   usage_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   principal   TEXT NOT NULL CHECK (length(principal) BETWEEN 1 AND 128),
@@ -779,6 +807,26 @@ $$;
 CREATE OR REPLACE TRIGGER steer_inbox_consumed_once BEFORE UPDATE ON loop.steer_inbox
   FOR EACH ROW EXECUTE FUNCTION loop.steer_consumed_once();
 
+-- Spec 0056: an effect is never deleted, and changes once at most, from applied to compensated, naming what compensated
+-- it; nothing else of the row ever changes.
+CREATE OR REPLACE FUNCTION loop.effect_compensated_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status <> 'applied' OR NEW.status <> 'compensated' OR NEW.compensated_by IS NULL
+     OR NEW.effect_id <> OLD.effect_id OR NEW.run_id <> OLD.run_id OR NEW.step_id IS DISTINCT FROM OLD.step_id
+     OR NEW.effect_kind <> OLD.effect_kind OR NEW.target_ref <> OLD.target_ref
+     OR NEW.payload_json <> OLD.payload_json OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.effect_ledger: an effect is marked compensated once and never changed otherwise';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER effect_ledger_compensated_once BEFORE UPDATE ON loop.effect_ledger
+  FOR EACH ROW EXECUTE FUNCTION loop.effect_compensated_once();
+CREATE OR REPLACE TRIGGER effect_ledger_no_delete BEFORE DELETE ON loop.effect_ledger
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER effect_ledger_no_truncate BEFORE TRUNCATE ON loop.effect_ledger
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
 CREATE OR REPLACE FUNCTION loop.run_identity_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.run_id <> OLD.run_id OR NEW.graph_id <> OLD.graph_id OR NEW.graph_sha256 <> OLD.graph_sha256
@@ -820,6 +868,9 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- name, a URL and ref or a skill's text, none of it a key).
 -- Spec 0050: the box templates likewise: loop-engine reads, adds, changes and deletes them; facts_reader reads them (an
 -- image, an argv command, bounds and an egress policy, none of it a key).
+-- Spec 0056: the effect ledger, as the board's events: facts_reader reads it (a run, a kind, a target and a payload that
+-- holds no key), facts_loader reads, appends and marks an effect compensated (UPDATE, which the trigger above allows
+-- only once and only for that), never DELETE.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -833,6 +884,7 @@ BEGIN
     GRANT SELECT ON loop.scheduled_triggers TO facts_reader;
     GRANT SELECT ON loop.skill_sources TO facts_reader;
     GRANT SELECT ON loop.box_templates TO facts_reader;
+    GRANT SELECT ON loop.effect_ledger TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -853,6 +905,7 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.box_templates TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.effect_ledger TO facts_loader;
   END IF;
 END
 $$;

@@ -623,6 +623,85 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LoopControlError'
+  /api/v1/runs/{runId}/fork:
+    post:
+      operationId: forkRun
+      summary: Fork the run from step N into a new run holding its settled steps 0 to N, resumed from N + 1; the run itself is never changed (loop-engine POST /runs/<id>/fork). Opt-in, admins only (spec 0056)
+      parameters:
+        - {name: runId, in: path, required: true, schema: {$ref: '#/components/schemas/RunId'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForkRequest'
+      responses:
+        '201':
+          description: The fork was made and not started (start false, or no slot now); loop-engine's answer, redacted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlResult'
+        '202':
+          description: The fork was made and started; loop-engine's answer, with the token, URL and token path redacted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlResult'
+        '400':
+          description: A run id or body that is not allowed, or loop-engine refused it as one (reason bad_request); no call for the first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '401':
+          description: No valid session (reason sign_in_required); no call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '403':
+          description: A request not from this site (forbidden_cross_origin), a caller outside LOOP_ENGINE_ADMIN_GROUPS (forbidden_admin_required), both with no call, or loop-engine refused the action (loop_api_forbidden)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '404':
+          description: loop-engine has no such run or graph (reason not_found)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '409':
+          description: The step is not one of the run's settled steps, the new run id is taken, or the run's graph is gone (reason conflict)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '429':
+          description: loop-engine is running as many runs as it may (reason too_many_runs)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '502':
+          description: loop-engine could not be reached, redirected, answered badly, refused the token or failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '503':
+          description: Loop control is off (loop_control_not_configured, the default, no call) or misconfigured (loop_control_misconfigured, no call), or loop-engine is unavailable (loop_api_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
+        '504':
+          description: loop-engine did not answer in 10 seconds (reason loop_api_timeout)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoopControlError'
   /api/v1/workbench/agents:
     get:
       operationId: listWorkbenchAgents
@@ -2637,7 +2716,7 @@ components:
                 superseded_facts: {type: integer, minimum: 0}
         - $ref: '#/components/schemas/FactsUnavailable'
     RunStatus:
-      enum: [RUNNING, PAUSED_ASK, DELIVERED, ABORTED, FAILED, UNKNOWN]
+      enum: [RUNNING, PAUSED_ASK, DELIVERED, ABORTED, FAILED, UNKNOWN, WAITING_CHILDREN]
     RunId:
       type: string
       pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
@@ -2769,6 +2848,14 @@ components:
       required: [answer]
       properties:
         answer: {enum: ['YES', 'NO']}
+    ForkRequest:
+      type: object
+      additionalProperties: false
+      required: [step]
+      properties:
+        step: {type: integer, minimum: 0, maximum: 10000, description: "the last settled step copied into the fork (spec 0056)"}
+        run_id: {$ref: '#/components/schemas/RunId'}
+        start: {type: boolean, description: "left out or true, the fork is resumed at once (202); false, it is only made (201)"}
     ResumeRequest:
       type: object
       additionalProperties: false

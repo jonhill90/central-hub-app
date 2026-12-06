@@ -10,7 +10,7 @@ export const unknown = (detail: string): Metric => ({ known: false, value: null,
 export const known = (value: number, detail?: string): Metric => (detail ? { known: true, value, detail } : { known: true, value })
 
 export const BOARD = [
-  { id: 'running', label: 'Running', statuses: ['RUNNING'] },
+  { id: 'running', label: 'Running', statuses: ['RUNNING', 'WAITING_CHILDREN'] },
   { id: 'needs', label: 'Needs Jon', statuses: ['PAUSED_ASK'] },
   { id: 'delivered', label: 'Delivered', statuses: ['DELIVERED'] },
   { id: 'blocked', label: 'Blocked / Failed', statuses: ['FAILED', 'ABORTED'] },
@@ -21,7 +21,7 @@ export type BoardBucket = (typeof BOARD)[number]['id']
 /** The verdict sorter's four buckets on /runs (a paused run is still in flight there). */
 export const VERDICTS = [
   { id: 'delivered', label: 'Delivered', statuses: ['DELIVERED'] },
-  { id: 'inflight', label: 'Running / Paused', statuses: ['RUNNING', 'PAUSED_ASK'] },
+  { id: 'inflight', label: 'Running / Paused', statuses: ['RUNNING', 'PAUSED_ASK', 'WAITING_CHILDREN'] },
   { id: 'blocked', label: 'Blocked / Failed', statuses: ['FAILED', 'ABORTED'] },
   { id: 'unknown', label: 'Unknown', statuses: ['UNKNOWN'] },
 ] as const satisfies readonly { id: string; label: string; statuses: readonly RunStatus[] }[]

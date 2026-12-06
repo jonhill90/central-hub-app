@@ -179,6 +179,32 @@ WORKER_INSTRUCTIONS = (
     "You are the builder. Do the task described below. Address every finding and steer message given. "
     "Reply with a short summary of what you changed."
 )
+# Spec 0056: a planner's worker node (its agent `planner`, or a node named decompose or plan) is told the plan schema
+# operational.py's task_dag_valid and deliver_plan read, so a live plan lands on the board as an epic and its sub-tasks.
+PLANNER_INSTRUCTIONS = (
+    "You are the planner. Decompose the goal described below into tasks that independent agents can work, addressing "
+    "every finding and steer message given. Say briefly why the plan is shaped as it is, then end your reply with "
+    "exactly one fenced ```json block holding one object and nothing else: "
+    '{"epic_title": "<the goal, at most 190 characters>", "description": "<one paragraph>", "tasks": [{"id": '
+    '"<1 to 40 lower-case letters, digits, _ or ->", "title": "<what is done>", "role": "<builder, reviewer, ...>", '
+    '"capabilities": ["<lower-case names such as python, sql, docs>"], "depends_on": ["<ids of this plan>"], '
+    '"acceptance_criteria": ["<a sentence a judge can check>"]}]}. '
+    "At most 50 tasks; every depends_on id is a task of this plan and they close no cycle; tasks with no dependency "
+    "between them can run side by side. Never put a key, token, password or private address in any field."
+)
+PLANNER_NODES = ("decompose", "plan")
+PLAN_REPLY_MAX = 16_000
+
+
+def is_planner(request: Any) -> bool:
+    """Spec 0056: whether a worker node plans (its agent is `planner`, or it is named decompose or plan)."""
+    return getattr(request, "kind", None) == "worker" and (
+        getattr(request, "agent", None) == "planner" or getattr(request, "node_id", None) in PLANNER_NODES)
+
+
+def worker_instructions(request: Any) -> str:
+    """The worker's instructions: the planner's plan schema for a planner node, else the builder's."""
+    return PLANNER_INSTRUCTIONS if is_planner(request) else WORKER_INSTRUCTIONS
 
 
 # --- OmniRoute (OpenAI-compatible) -----------------------------------------------------------------------------------
@@ -258,11 +284,13 @@ class OmniRouteAdapter:
             "feedback": list(request.feedback),
             "steer": list(request.steer),
         }
-        messages = [{"role": "system", "content": WORKER_INSTRUCTIONS}, {"role": "user", "content": _dumps(user)}]
+        messages = [{"role": "system", "content": worker_instructions(request)},
+                    {"role": "user", "content": _dumps(user)}]
         reply, tokens, error = self._call(request.model or "", messages, json_mode=False)
         if error:
             return NodeResult(status=error[0], output={"error": error[1]}, tokens_in=tokens[0], tokens_out=tokens[1])
-        return NodeResult(output={"summary": self._clean(reply)[:TAIL]}, tokens_in=tokens[0], tokens_out=tokens[1])
+        keep = PLAN_REPLY_MAX if is_planner(request) else TAIL  # a plan's fenced block ends the reply: keep it whole
+        return NodeResult(output={"summary": self._clean(reply)[:keep]}, tokens_in=tokens[0], tokens_out=tokens[1])
 
     def _judge(self, request: NodeRequest) -> NodeResult:
         criteria = request.criteria or request.node_id

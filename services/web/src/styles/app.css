@@ -1944,7 +1944,7 @@ main h1 > svg { flex: none; }
 :where(.pill) { display: inline-block; font-size: 12px; padding: 1px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--raised); color: var(--muted); white-space: nowrap; }
 :where(.pill.ok) { color: var(--text); border-color: var(--cat-3); background: var(--accent-soft); }
 
-.empty-visual { display: flex; align-items: center; gap: 24px; padding: 24px 28px; margin: 0 0 20px; background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
+.empty-visual { display: flex; align-items: flex-start; gap: 24px; padding: 24px 28px; margin: 0 0 20px; background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
 .empty-visual.compact { padding: 14px 18px; gap: 16px; margin: 0; }
 .es-art { flex: none; width: 132px; height: 88px; }
 .empty-visual.compact .es-art { width: 96px; height: 64px; }

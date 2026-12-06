@@ -48,6 +48,10 @@ from .workbench import (
 
 ENV = "LOOP_ENGINE_ENABLE_SCHEDULER"
 SCHEDULE_ID = re.compile(r"^sch-[0-9a-f]{8,64}$")
+SECRET_INPUT_KEY = re.compile(
+    r"(?:^|_)(?:password|passwd|pwd|secret|token|api_key|apikey|private_key|credential|cred|auth|authorization|bearer|cookie|session_key|access_key|dsn)(?:_|$)",
+    re.IGNORECASE,
+)
 GRAPH_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}/v[0-9]{1,4}$")
 INTERVAL_MIN = 60
 INTERVAL_MAX = 604_800
@@ -89,9 +93,11 @@ def check_payload(value: Any) -> dict:
     for key, item in inputs.items():
         if not isinstance(key, str) or not INPUT_KEY.match(key):
             raise WorkbenchInvalid("an input's name is lower-case snake_case, 1 to 64 characters")
+        if SECRET_INPUT_KEY.search(key):
+            raise WorkbenchInvalid("an input name looks like a key or secret; a schedule names where one is kept, never it")
         if not isinstance(item, str) or len(item) > MAX_INPUT or "\x00" in item:
             raise WorkbenchInvalid(f"an input's value is text of at most {MAX_INPUT} characters with no NUL")
-        if looks_like_a_key(item) or looks_like_a_credential(item):
+        if looks_like_a_key(item) or looks_like_a_credential(item) or looks_like_a_credential(f"{key}={item}"):
             raise WorkbenchInvalid("an input looks like it holds a key; a schedule names where one is kept, never it")
     dry_run = value.get("dry_run", True)
     if not isinstance(dry_run, bool):

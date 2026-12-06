@@ -239,6 +239,6 @@ def test_the_serve_command_lists_the_starter_graphs(tmp_path):
         proc.communicate(timeout=10)
     assert status == 200 and body["graphs_dir_configured"] is True
     assert [g["name"] for g in body["graphs"]] == [p.name for p in GRAPHS]
-    assert len(GRAPHS) == 12 and all(g["valid"] for g in body["graphs"])  # spec 0047 adds three
+    assert len(GRAPHS) == 16 and all(g["valid"] for g in body["graphs"])  # spec 0047 adds three, 0048 four
     assert {g["id"] for g in body["graphs"]} >= {f"{RESEARCH}/v1", f"{AUDIT}/v1"}
     assert str(SERVICE) not in json.dumps(body)

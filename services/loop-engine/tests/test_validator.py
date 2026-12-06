@@ -22,20 +22,24 @@ def test_starter_graphs_are_valid(path):
 
 def test_there_are_nine_starter_graphs():
     # Spec 0040 adds research-synthesize, plan-decompose and infra-change; spec 0047 task-dag-execute, error-recovery
-    # and contradiction-resolve.
+    # and contradiction-resolve; spec 0048 saga-compensate, ontology-evolve, graph-evolve and topology-route.
     assert [p.stem for p in GRAPHS] == [
         "bugfix-reproduce-loop",
         "contradiction-resolve",
         "deep-research-verify-loop",
         "error-recovery",
+        "graph-evolve",
         "high-risk-security-audit-loop",
         "infra-change-loop",
+        "ontology-evolve",
         "plan-decompose-loop",
         "pr-review-loop",
         "research-synthesize-loop",
+        "saga-compensate",
         "scheduled-eval-loop",
         "supervised-lane-loop",
         "task-dag-execute",
+        "topology-route",
     ]
 
 

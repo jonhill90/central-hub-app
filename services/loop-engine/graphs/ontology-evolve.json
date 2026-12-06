@@ -1,0 +1,90 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "ontology-evolve/v1",
+  "description": "G-Onto, Layer 7: scan the runtime facts and the ontology projection for predicates, entity kinds and domains the ontology does not name, draft a backward-compatible additive ontology.json patch, validate it, wait for a person's approval and record the proposal (and a task to apply it by pull request). ontology.json itself is never written.",
+  "entry": "scan_facts",
+  "nodes": [
+    {
+      "id": "scan_facts",
+      "kind": "script",
+      "description": "Deterministic: the runtime facts' unmapped predicates and entity kinds and known predicates used outside their domain, each seen at least inputs.min_count times (default 2), and whether loop.ontology_* is in sync. PASS when there is a gap, FAIL when the ontology covers every fact.",
+      "check": "ontology_scan"
+    },
+    {
+      "id": "draft_patch",
+      "kind": "script",
+      "description": "Deterministic: the additive patch (new kinds, new many-valued predicates, widened domains; nothing removed or renamed) against the current ontology's sha256, and the patch's own sha256.",
+      "check": "ontology_draft"
+    },
+    {
+      "id": "validate_patch",
+      "kind": "script",
+      "description": "Deterministic schema rules: names the ontology's own patterns accept and it does not have yet, no removal or rename, no new single-valued predicate, every kind used known or added, drafted against the ontology as it is now.",
+      "check": "ontology_validate"
+    },
+    {
+      "id": "owner_approval",
+      "kind": "ask",
+      "description": "The human approval gate: the proposal is recorded only when a person approves it.",
+      "question": "Record the drafted ontology patch as an approved proposal (and a task to apply it by pull request)?",
+      "deadline_days": 14
+    },
+    {
+      "id": "record_proposal",
+      "kind": "script",
+      "description": "Deterministic: draft the patch again; when its sha256 is the approved one, record the receipt and (live, unless inputs.create_task is false) a /work task to apply it. ontology.json is not written. A dry run records would_create_task only.",
+      "check": "ontology_propose"
+    },
+    {
+      "id": "proposed",
+      "kind": "deliver",
+      "description": "The approved patch was recorded as a proposal.",
+      "action": "ontology_patch_proposed"
+    },
+    {
+      "id": "ontology_current",
+      "kind": "deliver",
+      "description": "Every runtime fact fits the ontology; nothing to propose.",
+      "action": "ontology_current"
+    },
+    {
+      "id": "facts_unavailable",
+      "kind": "abort",
+      "description": "The runtime facts could not be read.",
+      "reason": "facts_unavailable"
+    },
+    {
+      "id": "patch_invalid",
+      "kind": "abort",
+      "description": "The drafted patch is not a backward-compatible addition.",
+      "reason": "patch_invalid"
+    },
+    {
+      "id": "proposal_rejected",
+      "kind": "abort",
+      "description": "A person rejected the proposal; nothing was recorded.",
+      "reason": "proposal_rejected"
+    },
+    {
+      "id": "facts_changed",
+      "kind": "abort",
+      "description": "The facts changed after approval twice over; nothing was recorded.",
+      "reason": "facts_changed"
+    }
+  ],
+  "edges": [
+    {"from": "scan_facts", "on": "PASS", "to": "draft_patch"},
+    {"from": "scan_facts", "on": "FAIL", "to": "ontology_current"},
+    {"from": "scan_facts", "on": "BLOCKED", "to": "facts_unavailable"},
+    {"from": "draft_patch", "on": "PASS", "to": "validate_patch"},
+    {"from": "draft_patch", "on": "OTHERWISE", "to": "facts_unavailable"},
+    {"from": "validate_patch", "on": "PASS", "to": "owner_approval"},
+    {"from": "validate_patch", "on": "FAIL", "to": "patch_invalid"},
+    {"from": "validate_patch", "on": "BLOCKED", "to": "facts_unavailable"},
+    {"from": "owner_approval", "on": "YES", "to": "record_proposal"},
+    {"from": "owner_approval", "on": "NO", "to": "proposal_rejected"},
+    {"from": "record_proposal", "on": "PASS", "to": "proposed"},
+    {"from": "record_proposal", "on": "FAIL", "to": "scan_facts", "max_rounds": 1, "on_exhausted": "facts_changed"},
+    {"from": "record_proposal", "on": "BLOCKED", "to": "facts_unavailable"}
+  ]
+}

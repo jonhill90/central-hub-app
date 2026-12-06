@@ -1625,6 +1625,15 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .gc-list b { font-size: 13px; overflow-wrap: anywhere; }
 .gc-list small { font-size: 12px; }
 .gc-op a { border-color: var(--info); background: var(--info-bg); }
+.gc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 10px; }
+.gc-head h2 { margin: 0; }
+.gc-pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.gc-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px; font: inherit; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--raised); border: 1px solid var(--border-subtle); border-radius: 999px; cursor: pointer; }
+.gc-pill b { font-variant-numeric: tabular-nums; color: var(--text); }
+.gc-pill:hover { border-color: var(--info); }
+.gc-pill[aria-pressed="true"] { color: var(--info); background: var(--info-bg); border-color: var(--info); }
+.gc-pill[aria-pressed="true"] b { color: var(--info); }
+.gc-pill:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
 .gc-tag { justify-self: start; margin-top: 2px; padding: 0 7px; font-size: 11px; font-weight: 650; border-radius: 999px; color: var(--info); border: 1px solid var(--info); }
 .sch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
 .sch-head h2 { margin: 0; }

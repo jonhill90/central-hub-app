@@ -3,6 +3,8 @@ import { hub } from '@/lib/hub'
 import { AgentsStudioClient, type SheetRef } from '@/components/AgentsStudioClient'
 import { agentTab } from '@/lib/workbench-catalog'
 import { agentsView } from '../workbench-view'
+import { activityView } from '../activity-view'
+import { AgentsActivityDeck } from '@/components/interactions/decks'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +24,9 @@ export default async function Agents({ searchParams }: { searchParams: Search })
       .catch(() => ({ list: [], note: 'the agent sheets cannot be read' })),
   ])
   const runs = await hub().runs.list({ status: null, limit: 20 }).then((a) => (a.available ? a.runs : null)).catch(() => null)
+  // Spec 0054: every known agent (its sheet or its workbench entry) and what each is doing, from the same reads.
+  const activity = await activityView({ runs, tasks: work.tasks, workEvents: work.events })
+  const known = [...new Set([...(view.agents ?? []).map((a) => a.agent_id), ...sheets.list.map((s) => s.id)])]
   const asked = one(sp.view)
   return (
     <>
@@ -29,6 +34,7 @@ export default async function Agents({ searchParams }: { searchParams: Search })
         <h1><Bot size={24} aria-hidden="true" /> Agents Studio</h1>
         <p className="muted">Each workbench agent is kept in loop-engine: who it is, what it may use, its model and ceilings, and its box. Sheets are what an agent is <strong>meant to be</strong>.</p>
       </div>
+      <AgentsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} agents={known} />
       <AgentsStudioClient view={view} sheets={sheets.list} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
         work={work} initialView={asked === 'graph' || asked === 'boxes' ? asked : 'studio'} initialFilter={one(sp.filter)} templates={templates} runs={runs} />
     </>

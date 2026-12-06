@@ -1,0 +1,96 @@
+// Spec 0054: the home page's X-research interactions, each drawn from real counts and HubActivityEvents.
+//   MilestoneTrack (I7)        the hub's road to verified work: done ticks, a "you are here" ring, dotted ahead
+//   ChangedOvernightDigest (747) what changed since midnight UTC: facts asserted, runs ended, tasks moved,
+//                              contradictions and notes read; "Quiet overnight" when nothing did
+//   DefaultIfNoReplyCard (1450) each run waiting on a person, with a deadline bar and what happens if no one answers
+//   NightShiftGrid (1443)       one tile per job (run, task, box), filling as it settles, ghost tiles when free
+// No hook; the home deck passes the live events in.
+import Link from 'next/link'
+import { CheckCircle2 } from 'lucide-react'
+import { ago, askCountdowns, milestones, nightShift, overnightDigest, type Escalation, type HubActivityEvent } from '@/lib/hub-activity-stream'
+import { IdleNote } from './parts'
+
+export function MilestoneTrack({ counts }: { counts: Parameters<typeof milestones>[0] }) {
+  const stops = milestones(counts)
+  const here = stops.find((s) => s.state === 'here')
+  return (
+    <section className="xr-card xr-milestones" aria-labelledby="xr-ms-title">
+      <div className="xr-head"><h2 id="xr-ms-title">Milestone track</h2><span className="xr-sub">{here ? <>You are here: <strong>{here.label}</strong></> : 'Every milestone reached'}</span></div>
+      <ol className="xr-track">
+        {stops.map((s) => (
+          <li key={s.id} className={s.state} data-milestone={s.id} data-state={s.state} aria-current={s.state === 'here' ? 'step' : undefined}>
+            <span className={`xr-ms${s.state === 'here' ? ' hub-beacon' : ''}`} aria-hidden="true">{s.state === 'done' ? '✓' : ''}</span>
+            <b>{s.label}</b><span>{s.detail}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+export function ChangedOvernightDigest({ events, now }: { events: readonly HubActivityEvent[]; now: number }) {
+  const d = overnightDigest(events, now)
+  const items: [string, number, string][] = [['facts', d.newFacts, 'new facts asserted'], ['runs', d.runsCompleted, 'runs completed'], ['tasks', d.tasksMoved, 'tasks moved'], ['contradictions', d.contradictions, 'contradictions flagged'], ['notes', d.notebookReads, 'notes read']]
+  const newest = events.filter((e) => e.at >= d.since).slice(0, 4)
+  return (
+    <section className="xr-card xr-overnight" aria-labelledby="xr-on-title" data-overnight-total={d.total}>
+      <div className="xr-head"><h2 id="xr-on-title">Changed overnight</h2><span className="xr-sub">since {d.since.slice(0, 10)} 00:00 UTC</span></div>
+      {d.total === 0 ? <IdleNote>Quiet overnight — no new runs or facts since midnight UTC.</IdleNote> : (
+        <>
+          <ul className="xr-digest">{items.map(([id, n, label]) => <li key={id} className={n ? 'hub-count-up' : 'zero'} data-digest={id}><b>{n}</b><small>{label}</small></li>)}</ul>
+          <ul className="xr-list" style={{ marginTop: 10 }}>{newest.map((e) => <li key={e.id}><span className="xr-when">{e.at.slice(11, 16)} UTC</span>{e.href ? <Link href={e.href}>{e.label}</Link> : e.label}</li>)}</ul>
+        </>
+      )}
+    </section>
+  )
+}
+
+export function DefaultIfNoReplyCard({ asks, now, timeoutMs = 24 * 3_600_000, known = true }: { asks: readonly Escalation[]; now: number; timeoutMs?: number
+  /** Whether the runs (and so the asks) could be read at all. */
+  known?: boolean }) {
+  const list = askCountdowns(asks, now, timeoutMs)
+  return (
+    <section className={`xr-card${list.length ? ' xr-ask' : ''}`} aria-labelledby="xr-ask-title" data-asks={list.length}>
+      <div className="xr-head"><h2 id="xr-ask-title">Default if no reply</h2><span className="xr-sub">a {Math.round(timeoutMs / 3_600_000)}h deadline per ask</span></div>
+      {!known ? <IdleNote>The runs cannot be read here, so no ask can be shown; asks appear once they can.</IdleNote>
+        : list.length === 0 ? <p className="needs calm"><CheckCircle2 size={18} aria-hidden="true" /> <strong>All clear — no pending escalation.</strong></p> : (
+        <ul className="xr-list">
+          {list.slice(0, 4).map((a) => (
+            <li key={a.runId} style={{ display: 'block' }} data-ask={a.runId}>
+              <p className="xr-ask-q">NEEDS YOUR CALL · {a.agent}{a.node ? <> at <code>{a.node}</code></> : null} <span className="xr-when">waiting {ago(new Date(now - a.waitedMs).toISOString(), now).replace(' ago', '')}</span></p>
+              <div className="xr-deadline" role="img" aria-label={`${Math.round(a.share * 100)}% of the deadline gone`}><span className={`hub-fill-bar${a.overdue ? ' late' : ''}`} style={{ width: `${Math.max(3, Math.round(a.share * 100))}%` }} /></div>
+              <p className="xr-fallback">{a.overdue ? 'Past the deadline: ' : 'If no reply: '}<strong>{a.fallback}</strong>. {a.href && <Link href={a.href}>Review &amp; answer</Link>}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+export function NightShiftGrid({ events, size = 9, title = 'Night shift', action = null, now = null }: { events: readonly HubActivityEvent[]; size?: number; title?: string; action?: { href: string; label: string } | null; now?: number | null }) {
+  const ns = nightShift(events, size)
+  const cur = ns.slots.findIndex((s) => s.state === 'active' || s.state === 'waiting')
+  const cols = size <= 9 ? 3 : size <= 12 ? 4 : 6
+  return (
+    <section className="xr-card xr-nightshift" aria-labelledby={`xr-ns-${size}`} data-night-shift={ns.taken ? 'live' : 'idle'} data-taken={ns.taken}>
+      <div className="xr-head"><h2 id={`xr-ns-${size}`}>{title}</h2>{action && <Link className="btn sm" href={action.href}>{action.label}</Link>}</div>
+      <div className="xr-ns">
+        <div className="xr-ns-brief"><span>jobs</span><b>{ns.done}/{ns.taken || size}</b><span>{ns.taken ? `${ns.active} going now` : 'idle · ready'}</span>{now !== null && <span>{new Date(now).toISOString().slice(11, 16)} UTC</span>}</div>
+        <div className="xr-ns-grid" style={{ ['--xr-ns-cols' as string]: cols }}>
+          {ns.slots.map((s, i) => {
+            const body = <>
+              <span className="xr-ns-label" title={s.detail}>{s.label}</span>
+              <span className="xr-ns-bar"><i className={s.state === 'idle' ? undefined : 'hub-fill-bar'} style={{ width: `${Math.round(s.progress * 100)}%` }} /></span>
+              <span className="muted small">{s.state === 'idle' ? 'free' : s.state}</span>
+              {i === cur && <span className="xr-ns-mascot hub-orbit-float" aria-hidden="true" />}
+            </>
+            const cls = `xr-ns-tile s-${s.state}${s.state === 'active' ? ' hub-shimmer' : ''}`
+            return s.href ? <Link key={s.id} href={s.href} className={cls} data-slot={s.state}>{body}</Link> : <span key={s.id} className={cls} data-slot={s.state} aria-hidden={s.state === 'idle' ? 'true' : undefined}>{body}</span>
+          })}
+        </div>
+      </div>
+      {!ns.taken && <IdleNote>No job has run yet: each run, claimed task or agent box takes a tile here and fills it as it settles.</IdleNote>}
+    </section>
+  )
+}

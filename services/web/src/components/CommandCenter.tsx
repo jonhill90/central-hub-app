@@ -7,11 +7,12 @@ import Link from 'next/link'
 import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Gauge, Layers, ListChecks, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
 import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
 import { HomeHero } from './HomeHero'
-import { NightShiftPreview } from './NightShiftPreview'
+import { HomeActivityDeck, NightShiftDeck } from './interactions/decks'
 import { EmptyStateVisual } from './EmptyStateVisual'
 import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
 import { BOARD, agentPulse, askMetric, deriveRunBoard, factMetric, providerPulse, pulseLine, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
 import { RunPill, when } from './RunParts'
+import { fromRuns, mergeActivity, type HubActivityEvent } from '@/lib/hub-activity-stream'
 
 function Kpi({ label, m, Icon, href, alert }: { label: string; m: Pulse; Icon: typeof Activity; href: string; alert?: boolean }) {
   return (
@@ -35,13 +36,15 @@ export const WORKSPACES = [
   { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },
 ]
 
-export function CommandCenter({ sheets, list, asked = list, stats, view, now, loops = null }: {
+export function CommandCenter({ sheets, list, asked = list, stats, view, now, loops = null, activity = null }: {
   sheets: number | null
   /** Spec 0053: the loop graphs, loop-engine's live list or the ones this build ships with. */
   loops?: { count: number; source: 'live' | 'bundled' } | null
   /** The newest runs, for the board; and the runs paused on a question, read on their own so none is missed. */
   list: RunList | null; asked?: RunList | null
   stats: FactStats | null; view: WorkbenchPulseView; now: number
+  /** Spec 0054: the agents' activity the page read, for the X-research deck and the live night shift. */
+  activity?: { events: HubActivityEvent[]; poll: boolean } | null
 }) {
   const needs = askMetric(asked)
   const live = list && list.available ? list : null
@@ -49,6 +52,8 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
   const board = deriveRunBoard(live?.runs ?? [])
   const asks = waitingAsks(liveAsks?.runs ?? [])
   const statusCount = (s: string) => live?.runs.filter((r) => r.status === s).length ?? 0
+  // Spec 0054: the deck's events, with the asks read on their own laid in, so an ask older than the newest runs counts.
+  const initial = mergeActivity(activity?.events ?? [], fromRuns(liveAsks?.runs ?? []))
   return (
     <>
       <div className="cc-head wb-page-head">
@@ -111,7 +116,7 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
               <EmptyStateVisual compact headingLevel={3} art="runs" title="No run yet: the night shift is idle"
                 text={`Nothing has run on this hub yet. Start a loop from ${loops ? `the ${loops.count} definitions` : 'a loop definition'} and its jobs fill this grid.`}
                 action={{ href: '/runs', label: 'Start a run' }}>
-                <NightShiftPreview caption="A preview: nine slots, none taken." />
+                <NightShiftDeck initial={activity?.events ?? []} poll={activity?.poll ?? false} now={now} />
               </EmptyStateVisual>
             )
             : (
@@ -126,10 +131,14 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
                   {RUN_STATUSES.map((s) => <Link key={s} href={`/runs?status=${s}`} className={`pill run run-${s}`}>{s} {statusCount(s)}</Link>)}
                 </nav>
                 <p className="muted small">Of the newest {live.limit} runs{live.truncated ? '; more exist' : ''}.</p>
+                <NightShiftDeck initial={activity?.events ?? []} poll={activity?.poll ?? false} now={now} />
               </>
             )}
         </section>
       </div>
+
+      <HomeActivityDeck initial={initial} poll={activity?.poll ?? false} now={now} facts={stats && stats.available ? stats.facts : null} graphs={loops?.count ?? null}
+        asksKnown={liveAsks !== null} />
 
       <h2>Workspaces</h2>
       <div className="jump">

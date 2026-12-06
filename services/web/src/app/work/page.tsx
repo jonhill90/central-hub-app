@@ -4,6 +4,8 @@ import { hub, type WorkItem } from '@/lib/hub'
 import { WorkBoardClient } from '@/components/WorkBoardClient'
 import { workBoardView, workTaskDetail } from '../work-board-view'
 import { controlAllowed, startGraphs } from '../runs/control'
+import { activityView } from '../activity-view'
+import { WorkActivityDeck } from '@/components/interactions/decks'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,12 +40,16 @@ export default async function Work({ searchParams }: { searchParams: Promise<{ p
   // Spec 0047: Run Task DAG for an admin, live when loop-engine runs live runs, else a dry run.
   const dagRun = control ? { liveEnabled: (await startGraphs()).liveEnabled } : null
   const project = (sp.project ?? '').slice(0, 40)
+  // Spec 0054: the board's live coordination (claims, hand-offs, moves) and its night shift; with loop control off, the
+  // read-only copy of the board's tasks.
+  const activity = await activityView({ work: true, details: 0, tasks: board.board?.tasks ?? board.fallback?.board?.tasks ?? null, taskDetails: detail ? [detail] : [] })
   return (
     <>
       <div className="wb-page-head">
         <h1><ListChecks size={24} aria-hidden="true" /> Work &amp; Coordination</h1>
         <p className="muted">One shared queue for every agent and the owner: claim a task, hand it off with a note, link its loop run. Every change is kept in the task&apos;s append-only history.</p>
       </div>
+      <WorkActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} />
       <WorkBoardClient view={board} initialView={sp.view === 'table' ? 'table' : sp.view === 'dag' ? 'dag' : 'board'} initialTask={task} initialDetail={detail} dagRun={dagRun} />
       <details className="wk-legacy" open={Boolean(project) || undefined}>
       <summary>Legacy Catalog Threads <small className="muted">the notebook&apos;s work graph</small></summary>

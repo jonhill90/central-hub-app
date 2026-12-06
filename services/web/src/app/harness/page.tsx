@@ -6,6 +6,10 @@ import { BUNDLED_GRAPHS, graphsOrBundled } from '@/lib/bundled-graphs'
 import { HarnessCatalogClient } from '@/components/HarnessCatalogClient'
 import { LoopGraphGallery } from '@/components/LoopGraphGallery'
 import { viewGraphs, viewTopology } from '../runs/control'
+import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
+import type { AtlasSpoke } from '@/components/interactions/HarnessFlowAtlas'
+import { activityView } from '../activity-view'
+import { workbenchView } from '../workbench-view'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,6 +34,19 @@ export default async function Harness() {
     : Object.fromEntries(BUNDLED_GRAPHS.map((g) => [g.name, g.entry]))
   const input: HarnessInput = { graphs: { graphs, note: source === 'live' ? null : liveNote }, entries, api: API_SURFACE, agents, catalog }
   const items = buildHarnessCatalog(input)
+  // Spec 0054: the flow atlas's live counts round the hub core, and the activity that lights its spokes.
+  const [stats, nb, wb, activity] = await Promise.all([settle(api.facts.stats()), settle(api.notebook.state()), workbenchView(), activityView({ work: true })])
+  const boxes = wb.state === 'on' && wb.agents ? wb.agents.filter((a) => a.box_runtime !== 'none').length : null
+  const spokes: AtlasSpoke[] = [
+    { id: 'graphs', label: 'Loop graphs', count: graphs.length, detail: source === 'live' ? 'live from loop-engine' : 'bundled with this build', filter: 'graphs' },
+    { id: 'mcp', label: 'MCP tools', count: HUB_MCP_TOOL_COUNT, detail: 'hub-mcp, read-only', href: '/connect' },
+    { id: 'api', label: 'API operations', count: API_SURFACE.length, detail: `${API_SURFACE.filter((o) => o.tier === 'admin').length} admins only`, filter: 'api' },
+    { id: 'facts', label: 'Facts graph', count: stats && stats.available ? stats.facts : null, detail: stats && stats.available ? `${stats.entities} entities` : 'cannot be read', href: '/facts' },
+    { id: 'notebook', label: 'Notebook', count: nb && nb.connected ? nb.notes : null, detail: nb && nb.connected ? 'notes' : 'not connected', href: '/notebook' },
+    { id: 'boxes', label: 'Agent boxes', count: boxes, detail: boxes === null ? 'loop control off or signed out' : 'agents with a box', href: '/agents?view=boxes' },
+    { id: 'agents', label: 'Agents', count: agents ? agents.length : null, detail: 'agent sheets', filter: 'agents' },
+    { id: 'rooms', label: 'Areas & rooms', count: catalog ? catalog.areas.length + catalog.rooms.length : null, detail: 'the catalog', filter: 'rooms' },
+  ]
   return (
     <>
       <div className="wb-page-head">
@@ -42,7 +59,7 @@ export default async function Harness() {
         <div className={`tile${agents ? '' : ' absent'}`}><div className="head">Agents</div><div className="n">{agents ? agents.length : 'Unavailable'}</div><small className="muted">from the agent sheets</small></div>
         <div className={`tile${catalog ? '' : ' absent'}`}><div className="head">Areas and rooms</div><div className="n">{catalog ? catalog.areas.length + catalog.rooms.length : 'Unavailable'}</div><small className="muted">{catalog ? `${catalog.areas.length} areas, ${catalog.rooms.length} rooms` : 'the catalog cannot be read'}</small></div>
       </section>
-      <HarnessCatalogClient items={items} gallery={<LoopGraphGallery graphs={graphs} source={source} note={liveNote} />} />
+      <HarnessCatalogClient items={items} gallery={<LoopGraphGallery graphs={graphs} source={source} note={liveNote} />} atlas={{ spokes, initial: activity.events, poll: activity.poll }} />
     </>
   )
 }

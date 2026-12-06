@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 import '@/styles/app.css'
+// Spec 0054: the shared motion vocabulary and the X-research interaction components' styles, after app.css.
+import '@/styles/motion.css'
 import { hub } from '@/lib/hub'
 import { buildNav } from '@/lib/nav'
 import { readPendingAsks, readViewer } from '@/lib/viewer'

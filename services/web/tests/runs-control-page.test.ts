@@ -108,7 +108,8 @@ describe('/runs pages with loop control (spec 0025)', () => {
       jar.value = session(['lab-viewers'])
       expect(await render()).not.toContain('<select name="graph"')
       // A viewer's page asks for no graph; both read the Scheduled Loops panel's list (spec 0047).
-      expect(asked.filter((a) => a !== 'GET /workbench/schedules')).toEqual(['GET /graphs'])
+      // Spec 0054: the live coordination deck reads the board's tasks; only the graph reads are counted here.
+      expect(asked.filter((a) => a !== 'GET /workbench/schedules' && !a.startsWith('GET /workbench/tasks'))).toEqual(['GET /graphs'])
     } finally {
       mock.closeAllConnections(); mock.close()
     }

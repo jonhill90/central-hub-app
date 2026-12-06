@@ -6,6 +6,8 @@ import { deriveFactsDisclosure } from '@/lib/facts-graph-layout'
 import { factsControlView, factsTouchView } from '../facts-control-view'
 import { FactsCockpit, FactsDisclosureStrip } from '@/components/FactsCockpit'
 import { AssertFact } from '@/components/FactsKnowledge'
+import { contradictions } from '@/lib/kg'
+import { activityView } from '../activity-view'
 
 export const dynamic = 'force-dynamic'
 
@@ -55,12 +57,17 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   const touch = view === 'graph' || view !== asked ? await factsTouchView() : { runs: null, tasks: null, events: [] }
   const disclosure = (a: { facts: Fact[]; truncated: boolean; limit: number }) => deriveFactsDisclosure(failed(stats) ? null : stats, a.facts, a)
   const facts = !failed(answer) && answer.available ? answer.facts : []
+  // Spec 0054: the agents' activity on this graph: the touch rows above, the newest runs' steps, the runtime facts an
+  // agent asserted or verified, and the contradictions among the facts drawn. Nothing more is read when it is empty.
+  const drawn = graph?.facts ?? facts
+  const activity = await activityView({ runs: touch.runs, tasks: touch.tasks, workEvents: touch.events, facts: drawn, details: touch.runs?.length ? 3 : 0,
+    contradictions: contradictions(drawn, control.ontology).map((c) => ({ subject: c.subject, predicate: c.predicate, objects: c.objects, facts: c.facts })) })
   const filtered = factQuery.length > 0
   const cockpit = (list: Fact[], d: ReturnType<typeof disclosure>) => (
     <FactsCockpit facts={list} view={view} explicit={view === asked} query={Object.fromEntries(factQuery)} disclosure={d}
       graph={graph ? { facts: graph.facts, entities: graph.entities, disclosure: disclosure(graph) } : null}
       ontology={control.ontology} ontologySource={control.ontologySource} ontologyNote={control.note} initialFocus={focus} initialPathTo={pathTo}
-      runs={touch.runs} tasks={touch.tasks} events={touch.events} />
+      runs={touch.runs} tasks={touch.tasks} events={touch.events} activity={{ initial: activity.events, poll: activity.poll }} />
   )
   // Spec 0052: the head is one line (the title, the graph's size and Assert), the description and the filter fold away,
   // so the graph starts on the first screen.

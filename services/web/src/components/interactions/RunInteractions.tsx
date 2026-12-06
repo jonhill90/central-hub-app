@@ -1,0 +1,262 @@
+// Spec 0054: the loops' X-research interactions, each drawn from HubActivityEvents of real runs, steps and events.
+//   TerminalAgentTree (1444) the runs as a box-drawn tree, each step a leaf with its badge, a dot on the active branch
+//   VerifiedStamp (1445)     each judging step a check bar filling to its pass share, then VERIFIED / PASS / FAIL /
+//                            PENDING stamped with the receipt's sha256
+//   EscalationBar (1452)     each run paused on an ask or escalated by a judge, its pass share against the 60% line
+//   VerdictSorter (1447)     every verdict streaming from its judge lane into labelled bins, pass@k when judged twice+
+//   HandoffFlow (#15)        the hand-offs between agents as bands, width the tasks handed
+//   SearchFanTrace (1446, 1453) the search steps as a fan with its active route, and the tokens-per-step trace with
+//                            verdict flips as spikes and search fronts marked
+//   EdgeBundledRunGraph (#13) every run's thread bundled from its loop into a tile per status
+//   TaskPickupStrip (#27)    the newest claims, hand-offs and moves on the task board as cards
+//   SwarmPlume (1449)        every event one dot in one rising cloud: across by time, up by its stage, coloured by verb
+// No hook; a deck passes the live events in.
+import Link from 'next/link'
+import type { RunSummary } from '@/lib/hub'
+import {
+  STEPPER, VERDICT_BINS, agentTree, ago, entropyTrace, escalations, handoffFlows, searchFan, swarmPlume, taskPickups, verdictSorter, verifiedStamp, type HubActivityEvent,
+} from '@/lib/hub-activity-stream'
+import { verbTone } from './GraphOverlays'
+import { IdleNote, VerbPill } from './parts'
+
+const short = (s: string, n = 28) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+
+export function TerminalAgentTree({ events, title = 'Terminal agent tree' }: { events: readonly HubActivityEvent[]; title?: string }) {
+  const tree = agentTree(events)
+  return (
+    <section className="xr-card" aria-label={title} data-tree-branches={tree.length}>
+      <div className="xr-head"><h3>{title}</h3><span className="xr-sub">{tree.filter((b) => b.active).length} active · {tree.length} {tree.length === 1 ? 'branch' : 'branches'}</span></div>
+      {!tree.length ? <IdleNote>No agent is working: each run, task owner and box appears here as a branch, each step a leaf with its verdict.</IdleNote> : (
+        <div className="xr-tree" role="tree">
+          <div className="xr-tree-line"><span className="xr-tree-node">hub · loop-engine</span><span className="muted">{tree.length} {tree.length === 1 ? 'branch' : 'branches'}</span></div>
+          {tree.map((b, bi) => {
+            const lastB = bi === tree.length - 1
+            return (
+              <div key={b.id} role="treeitem" aria-expanded="true" data-branch={b.id}>
+                <div className="xr-tree-line">
+                  <span className="xr-tree-pre">{lastB ? '└── ' : '├── '}</span>
+                  {b.active && <span className="xr-tree-dot hub-beacon" aria-hidden="true" />}
+                  {b.href ? <Link className="xr-tree-node" href={b.href}>{short(b.agent, 36)}</Link> : <span className="xr-tree-node">{short(b.agent, 36)}</span>}
+                  <span className="muted">{b.id.replace(/^(run|task|box):/, '')}</span>
+                  {b.status && <span className={`xr-tree-badge b-${b.active ? 'running' : b.status}`}>{b.status}</span>}
+                </div>
+                {b.leaves.map((l, li) => (
+                  <div key={l.node} className="xr-tree-line" data-leaf={l.node} data-active={l.active || undefined}>
+                    <span className="xr-tree-pre">{lastB ? '    ' : '│   '}{li === b.leaves.length - 1 ? '└── ' : '├── '}</span>
+                    {l.active ? <span className="xr-tree-dot hub-beacon" aria-hidden="true" /> : null}
+                    <span>{l.node}</span>
+                    <span className={`xr-tree-badge b-${l.verdict ?? l.status}`}>{l.verdict ?? l.status}</span>
+                    {l.rounds > 1 && <span className="muted">×{l.rounds}</span>}
+                  </div>
+                ))}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export function VerifiedStamp({ run, events, still = false }: { run: Pick<RunSummary, 'status' | 'receipt_sha256'> | null; events: readonly HubActivityEvent[]; still?: boolean }) {
+  const s = verifiedStamp(run, events)
+  return (
+    <section className="xr-card" aria-label="Verified stamp" data-stamp={s.state}>
+      <div className="xr-head"><h3>Checks &amp; stamp</h3><span className="xr-sub">{s.checks.length} {s.checks.length === 1 ? 'check' : 'checks'} judged</span></div>
+      <div className="xr-stamp-wrap">
+        {s.checks.length ? (
+          <ul className="xr-checks">
+            {s.checks.map((c) => (
+              <li key={c.label} className={`xr-check ${c.state}`} data-check={c.label}>
+                <span className="xr-mono" title={c.label}>{short(c.label, 16)}</span>
+                <span className="xr-check-bar"><i className={still ? undefined : 'hub-fill-bar'} style={{ width: `${Math.round((c.total ? c.passed / c.total : 0) * 100) || 4}%` }} /></span>
+                <span aria-label={c.state}>{c.state === 'ok' ? '✓' : c.state === 'bad' ? '✗' : '…'}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <IdleNote>No judging step has recorded a verdict yet; each one becomes a check bar here.</IdleNote>}
+        <div className={`xr-stamp s-${s.state}${s.state === 'VERIFIED' && !still ? ' hub-stamp-in' : ''}`} role="img" aria-label={`${s.state}${s.sha256 ? `, receipt sha256 ${s.sha256.slice(0, 12)}` : ''}`}>
+          <b>{s.state === 'VERIFIED' ? '✓ VERIFIED' : s.state}</b>
+          <code>{s.sha256 ? `sha256 ${s.sha256.slice(0, 12)}` : 'no receipt yet'}</code>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** The cheap layer's line: at or above it a run reads sharp; below it, the decision goes to a person. */
+export const ESCALATION_LINE = 0.6
+export function EscalationBar({ events, now = null }: { events: readonly HubActivityEvent[]; now?: number | null }) {
+  const list = escalations(events)
+  return (
+    <section className={`xr-esc${list.length ? '' : ' calm'}`} aria-label="Owner escalation" data-escalations={list.length}>
+      <div className="xr-head" style={{ margin: 0 }}><h3>{list.length ? `${list.length} ${list.length === 1 ? 'run needs' : 'runs need'} the owner` : 'Escalation bar'}</h3><span className="xr-sub">pass share of each run&apos;s verdicts; the line is {Math.round(ESCALATION_LINE * 100)}%</span></div>
+      {!list.length ? <IdleNote>No run is paused on an ask or escalated by a judge.</IdleNote> : list.map((e) => {
+        const v = e.confidence
+        return (
+          <div key={e.runId} className="xr-esc-row" data-escalation={e.runId} data-reason={e.reason}>
+            <span className="xr-esc-name"><VerbPill verb="escalating" /> <strong title={e.agent}>{short(e.agent)}</strong>{e.node && <> at <code>{e.node}</code></>}</span>
+            <span className="xr-esc-meter" role="img" aria-label={v === null ? 'no verdict yet' : `${Math.round(v * 100)}% passed`} style={{ ['--xr-line' as string]: `${ESCALATION_LINE * 100}%` }}>
+              <i className={`hub-fill-bar${v !== null && v < 0.4 ? ' hi' : ''}`} style={{ width: `${v === null ? 100 : Math.max(4, Math.round(v * 100))}%`, opacity: v === null ? 0.35 : 1 }} />
+            </span>
+            <span className="small">{e.reason === 'paused_ask' ? 'asks the owner' : 'split → owner'} · {ago(e.since, now)} {e.href && <Link href={e.href}>Steer</Link>}</span>
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+export function VerdictSorter({ events, still = false }: { events: readonly HubActivityEvent[]; still?: boolean }) {
+  const s = verdictSorter(events)
+  const lanes = s.lanes.slice(0, 6)
+  const bins = s.bins.filter((b) => b.count > 0 || (VERDICT_BINS as readonly string[]).slice(0, 4).includes(b.id))
+  const H = Math.max(120, Math.max(lanes.length, bins.length) * 26 + 20), W = 560
+  const laneY = (i: number) => 18 + i * ((H - 36) / Math.max(1, lanes.length - 1 || 1))
+  const binY = (i: number) => 14 + i * 26
+  return (
+    <section className="xr-card" aria-label="Verdict sorter" data-verdicts={s.total}>
+      <div className="xr-head"><h3>Verdict sorter</h3><span className="xr-sub">{s.total} {s.total === 1 ? 'verdict' : 'verdicts'}{s.passAtK ? ` · pass@${s.passAtK.k}: ${s.passAtK.passed}/${s.passAtK.of} judges passed at least once` : ''}</span></div>
+      {!s.total ? <IdleNote>No judge has ruled yet: every PASS, FAIL, BLOCKED and ESCALATE a step records streams from its judge into a bin here.</IdleNote> : (
+        <svg viewBox={`0 0 ${W} ${H}`} className="xr-svg xr-sorter-svg" role="img" aria-label={bins.map((b) => `${b.id} ${b.count}`).join(', ')}>
+          <rect x={250} y={8} width={16} height={H - 16} rx={4} className="xr-judge" />
+          <text x={258} y={H - 2} textAnchor="middle">judge</text>
+          {lanes.map((l, i) => (
+            <g key={l.node} data-lane={l.node} data-outcome={l.outcome}>
+              <text x={4} y={laneY(i) + 4}>{short(l.node, 22)} <tspan className="muted">{l.pass}/{l.total}{l.outcome !== 'single' ? ` ${l.outcome}` : ''}</tspan></text>
+              <path d={`M170,${laneY(i)} C210,${laneY(i)} 220,${H / 2} 250,${H / 2}`} className="xr-lane" stroke="var(--muted)" />
+            </g>
+          ))}
+          {bins.map((b, i) => (
+            <g key={b.id} data-bin={b.id}>
+              <path d={`M266,${H / 2} C330,${H / 2} 360,${binY(i) + 9} 430,${binY(i) + 9}`} className={`xr-lane xr-c-${b.id}`} strokeOpacity={b.count ? 0.6 : 0.15} strokeWidth={1 + Math.min(6, b.count)} fill="none" />
+              <rect x={430} y={binY(i)} width={124} height={18} rx={4} className={`xr-bin xr-bin-fill xr-c-${b.id}`} />
+              <text x={438} y={binY(i) + 13}>{b.id} <tspan fontWeight="700">{b.count}</tspan></text>
+              {!still && b.count > 0 && <circle r={2.4} cx={0} cy={0} className={`xr-particle hub-orb-glide xr-c-${b.id}`} style={{ offsetPath: `path('M266,${H / 2} C330,${H / 2} 360,${binY(i) + 9} 430,${binY(i) + 9}')`, animationDuration: `${1.6 + i * 0.3}s` }} />}
+            </g>
+          ))}
+        </svg>
+      )}
+    </section>
+  )
+}
+
+export function HandoffFlow({ events }: { events: readonly HubActivityEvent[] }) {
+  const flows = handoffFlows(events).slice(0, 8)
+  const froms = [...new Set(flows.map((f) => f.from))], tos = [...new Set(flows.map((f) => f.to))]
+  const H = Math.max(80, Math.max(froms.length, tos.length) * 30 + 16), W = 520
+  const y = (list: string[], v: string) => 16 + list.indexOf(v) * ((H - 32) / Math.max(1, list.length - 1 || 1)) + (list.length === 1 ? (H - 32) / 2 : 0)
+  return (
+    <section className="xr-card" aria-label="Hand-off flow" data-handoffs={flows.length}>
+      <div className="xr-head"><h3>Hand-off flow</h3><span className="xr-sub">{flows.reduce((s, f) => s + f.count, 0)} hand-offs between agents</span></div>
+      {!flows.length ? <IdleNote>No agent has handed work to another yet: each hand-off draws a band from one agent to the next.</IdleNote> : (
+        <svg viewBox={`0 0 ${W} ${H}`} className="xr-svg xr-flow-svg" role="img" aria-label={flows.map((f) => `${f.from} to ${f.to}: ${f.count}`).join(', ')}>
+          {flows.map((f) => <path key={`${f.from}>${f.to}`} d={`M150,${y(froms, f.from)} C260,${y(froms, f.from)} 260,${y(tos, f.to)} 370,${y(tos, f.to)}`} className="xr-flow-band" strokeWidth={3 + f.count * 4} data-flow={`${f.from}>${f.to}`} />)}
+          {froms.map((a) => <g key={`f-${a}`}><rect x={6} y={y(froms, a) - 11} width={144} height={22} rx={5} className="xr-flow-node" /><text x={14} y={y(froms, a) + 4}>{short(a, 20)}</text></g>)}
+          {tos.map((a) => <g key={`t-${a}`}><rect x={370} y={y(tos, a) - 11} width={144} height={22} rx={5} className="xr-flow-node" /><text x={378} y={y(tos, a) + 4}>{short(a, 20)}</text></g>)}
+        </svg>
+      )}
+    </section>
+  )
+}
+
+export function SearchFanTrace({ events }: { events: readonly HubActivityEvent[] }) {
+  const fan = searchFan(events)
+  const trace = entropyTrace(events)
+  const W = 260, H = 150, rx = W / 2, ry = H - 10
+  const branches = fan.filter((n) => n.depth === 1)
+  const pos = new Map<string, { x: number; y: number }>([['root', { x: rx, y: ry }]])
+  branches.forEach((b, i) => {
+    const a = -Math.PI / 2 + (i - (branches.length - 1) / 2) * Math.min(0.5, 2.4 / Math.max(1, branches.length))
+    pos.set(b.id, { x: rx + Math.cos(a) * 70, y: ry + Math.sin(a) * 62 })
+    const kids = fan.filter((n) => n.parent === b.id)
+    kids.forEach((k, j) => { const ka = a + (j - (kids.length - 1) / 2) * Math.min(0.22, 1 / Math.max(1, kids.length)); pos.set(k.id, { x: rx + Math.cos(ka) * 124, y: ry + Math.sin(ka) * 120 }) })
+  })
+  const TW = 300, TH = 120, X = (i: number) => 8 + (i * (TW - 16)) / Math.max(1, trace.length - 1), Y = (v: number) => TH - 14 - v * (TH - 30)
+  const line = trace.map((s, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(s.value).toFixed(1)}`).join(' ')
+  return (
+    <section className="xr-card" aria-label="Search fan and entropy trace" data-fan={fan.length} data-trace={trace.length}>
+      <div className="xr-head"><h3>Search fan &amp; entropy trace</h3><span className="xr-sub">search branches, and output tokens per step (spikes where a verdict flipped)</span></div>
+      {!fan.length && !trace.length ? <IdleNote>No search or evaluation step has run: a search branch fans out here and each step adds a point to the trace.</IdleNote> : (
+        <div className="xr-grid-2" style={{ margin: 0 }}>
+          <svg viewBox={`0 0 ${W} ${H}`} className="xr-svg" role="img" aria-label={`${branches.length} search branches, ${fan.length - branches.length - 1} steps`}>
+            {!fan.length && <text x={rx} y={H / 2} textAnchor="middle" fill="var(--muted)" fontSize="11">no search step in this read</text>}
+            {fan.filter((n) => n.parent).map((n) => { const a = pos.get(n.parent!), b = pos.get(n.id); return a && b ? <line key={n.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`xr-fan-edge${n.on ? ' on' : ''}`} /> : null })}
+            {fan.map((n) => { const p = pos.get(n.id); return p ? <circle key={n.id} cx={p.x} cy={p.y} r={n.depth === 0 ? 4 : n.front ? 4.5 : 3} className={`xr-fan-node${n.on ? ' on' : ''}${n.front ? ' front hub-beacon' : ''}`} data-fan-node={n.id}><title>{n.label}</title></circle> : null })}
+            {fan.length > 0 && <text x={6} y={12} fontSize="10.5" fill="var(--muted)">{fan.find((n) => n.front)?.label ? `search front: ${short(fan.find((n) => n.parent && pos.get(n.parent) && n.front)?.label ?? '', 24)}` : ''}</text>}
+          </svg>
+          <svg viewBox={`0 0 ${TW} ${TH}`} className="xr-svg" role="img" aria-label={`${trace.length} steps traced, ${trace.filter((s) => s.spike).length} verdict flips`}>
+            <line x1={8} y1={TH - 14} x2={TW - 8} y2={TH - 14} className="xr-axis" />
+            {trace.filter((s) => s.spike || s.front).map((s) => { const i = trace.indexOf(s); return <line key={`sp-${i}`} x1={X(i)} y1={TH - 14} x2={X(i)} y2={Y(s.value)} className="xr-entropy-spike" /> })}
+            {trace.length > 1 && <path d={`${line} L${X(trace.length - 1)},${TH - 14} L${X(0)},${TH - 14} Z`} className="xr-entropy-area" />}
+            {trace.length > 0 && <path d={line} className="xr-entropy-line" />}
+            {trace.map((s, i) => <circle key={i} cx={X(i)} cy={Y(s.value)} r={s.spike || s.front ? 3 : 1.8} fill={s.spike ? 'var(--warn)' : 'var(--cat-2)'} data-sample={s.step}><title>{`step ${s.step} ${s.node}${s.spike ? ' · verdict flipped' : ''}${s.front ? ' · new search front' : ''}`}</title></circle>)}
+            <text x={8} y={11} fontSize="10.5" fill="var(--muted)">tokens per step{trace.length ? ` · ${trace.length} steps` : ' · none yet'}</text>
+          </svg>
+        </div>
+      )}
+    </section>
+  )
+}
+
+const BUNDLE_TILES = [['DELIVERED', 'delivered'], ['RUNNING', 'running'], ['PAUSED_ASK', 'asks'], ['FAILED', 'failed'], ['ABORTED', 'aborted'], ['UNKNOWN', 'unknown']] as const
+export function EdgeBundledRunGraph({ runs }: { runs: readonly RunSummary[] }) {
+  const graphs = [...new Set(runs.map((r) => r.graph_id))].sort().slice(0, 10)
+  const H = Math.max(140, graphs.length * 26 + 20), W = 560
+  const gy = (i: number) => 14 + i * ((H - 28) / Math.max(1, graphs.length - 1 || 1)) + (graphs.length === 1 ? (H - 28) / 2 : 0)
+  const ty = (i: number) => 10 + i * ((H - 20) / BUNDLE_TILES.length)
+  return (
+    <section className="xr-card" aria-label="Edge-bundled run graph" data-bundle={runs.length}>
+      <div className="xr-head"><h3>Runs, bundled by loop</h3><span className="xr-sub">each thread one run, from its loop graph into its status</span></div>
+      {!runs.length ? <IdleNote>No run yet: each run will draw one thread from its loop into a tile for its status.</IdleNote> : (
+        <svg viewBox={`0 0 ${W} ${H}`} className="xr-svg xr-bundle-svg" role="img" aria-label={BUNDLE_TILES.map(([s, l]) => `${l} ${runs.filter((r) => r.status === s).length}`).join(', ')}>
+          {runs.slice(0, 120).map((r, i) => {
+            const gi = graphs.indexOf(r.graph_id), ti = BUNDLE_TILES.findIndex(([s]) => s === r.status)
+            if (gi < 0) return null
+            const y0 = gy(gi), y1 = ty(Math.max(0, ti)) + (H - 20) / BUNDLE_TILES.length / 2 - 4, jitter = ((i * 37) % 9) - 4
+            return <path key={r.run_id} d={`M170,${y0} C280,${y0} 300,${H / 2 + jitter} 340,${H / 2 + jitter} S400,${y1} 420,${y1}`} className={`xr-thread${r.status === 'RUNNING' || r.status === 'PAUSED_ASK' ? ' on' : ''}`} data-thread={r.run_id} />
+          })}
+          {graphs.map((g, i) => <g key={g}><rect x={4} y={gy(i) - 10} width={166} height={20} rx={4} className="xr-src" /><text x={10} y={gy(i) + 4}>{short(g, 22)} <tspan fontWeight="700">{runs.filter((r) => r.graph_id === g).length}</tspan></text></g>)}
+          {BUNDLE_TILES.map(([s, l], i) => { const n = runs.filter((r) => r.status === s).length; return <g key={s} data-tile={s}><rect x={420} y={ty(i)} width={134} height={(H - 20) / BUNDLE_TILES.length - 6} rx={5} className={`xr-tile${n && (s === 'RUNNING' || s === 'PAUSED_ASK') ? ' on' : ''}`} /><text x={428} y={ty(i) + 14}>{l} <tspan fontWeight="700">{n}</tspan></text></g> })}
+        </svg>
+      )}
+    </section>
+  )
+}
+
+export function TaskPickupStrip({ events, now = null }: { events: readonly HubActivityEvent[]; now?: number | null }) {
+  const cards = taskPickups(events)
+  return (
+    <section className="xr-card" aria-label="Task pick-up strip" data-pickups={cards.length}>
+      <div className="xr-head"><h3>Task pick-up</h3><span className="xr-sub">claims, hand-offs and moves on the task board, newest first</span></div>
+      {!cards.length ? <IdleNote>No task has been claimed or handed off yet.</IdleNote> : (
+        <div className="xr-pickup">
+          {cards.map((e) => (
+            <article key={e.id} className={`xr-pick k-${e.kind}`} data-pickup={e.kind}>
+              <VerbPill verb={e.verb} />
+              {e.peer ? <span className="xr-handoff-arrow">{short(e.agent, 14)} <i aria-hidden="true" /> {short(e.peer, 14)}</span> : <strong>{short(e.agent, 24)}</strong>}
+              <span className="xr-pick-title" title={e.label}>{e.href ? <Link href={e.href}>{e.taskId ?? e.label}</Link> : e.taskId ?? e.label}</span>
+              <span className="xr-when">{ago(e.at, now) || e.at.slice(0, 16).replace('T', ' ')}</span>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export function SwarmPlume({ events, still = false }: { events: readonly HubActivityEvent[]; still?: boolean }) {
+  const dots = swarmPlume(events)
+  const W = 560, H = 150, L = 64
+  return (
+    <section className="xr-card" aria-label="Swarm plume" data-plume={dots.length}>
+      <div className="xr-head"><h3>Swarm plume</h3><span className="xr-sub">every event one dot: across by time, up by its stage</span></div>
+      {!dots.length ? <IdleNote>No agent event yet: each run step, claim, hand-off, fact and box event will rise here as one dot.</IdleNote> : (
+        <svg viewBox={`0 0 ${W} ${H}`} className="xr-svg" role="img" aria-label={`${dots.length} events from ${new Set(dots.map((d) => d.agent)).size} agents`}>
+          {STEPPER.map((s, i) => { const y = H - 12 - ((i + 0.5) / STEPPER.length) * (H - 24); return <g key={s}><line x1={L} y1={y} x2={W - 6} y2={y} className="xr-axis" strokeDasharray="2 4" /><text x={4} y={y + 4} fontSize="10" fill="var(--muted)" fontFamily="ui-monospace, monospace">{s}</text></g> })}
+          {dots.map((d, i) => <circle key={d.id} cx={L + d.x * (W - L - 12)} cy={H - 12 - d.y * (H - 24)} r={2.6} fill={verbTone(d.verb)} fillOpacity={0.85} className={!still && i >= dots.length - 6 ? 'hub-beacon' : undefined} data-dot={d.verb}><title>{d.label}</title></circle>)}
+        </svg>
+      )}
+    </section>
+  )
+}

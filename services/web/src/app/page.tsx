@@ -3,6 +3,7 @@ import { CommandCenter } from '@/components/CommandCenter'
 import { graphsOrBundled } from '@/lib/bundled-graphs'
 import { workbenchView } from './workbench-view'
 import { viewGraphs } from './runs/control'
+import { activityView } from './activity-view'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,6 +21,8 @@ export default async function Hub() {
     settle<FactStats>(api.facts.stats()), workbenchView(), settle(viewGraphs()),
   ])
   const loops = graphsOrBundled(graphs?.graphs)
-  return <CommandCenter sheets={agents ? agents.length : null} list={list} asked={asked} stats={stats} view={view} now={Date.now()}
-    loops={{ count: loops.graphs.filter((g) => g.valid).length, source: loops.source }} />
+  // Spec 0054: what the agents are doing, from the same runs read (and the /work board with loop control on).
+  const activity = await activityView({ runs: list && list.available ? list.runs : null, work: true })
+  return <CommandCenter sheets={agents ? agents.length : null} list={list} asked={asked} stats={stats} view={view} now={activity.now}
+    loops={{ count: loops.graphs.filter((g) => g.valid).length, source: loops.source }} activity={activity} />
 }

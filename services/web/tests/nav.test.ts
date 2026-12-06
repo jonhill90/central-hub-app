@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { loadCatalog } from '@/lib/catalog'
-import { breadcrumb, buildNav, currentLink, labMapOpen } from '@/lib/nav'
+import { breadcrumb, buildNav, catalogPage, currentLink } from '@/lib/nav'
 
 describe('nav builder', () => {
   const c = loadCatalog('catalog')
@@ -37,7 +37,7 @@ describe('nav builder', () => {
   })
 })
 
-// Spec 0034: the workspaces in three groups, the Lab Map for the catalog, and the top bar's breadcrumb.
+// Spec 0034: the workspaces in three groups and the top bar's breadcrumb; spec 0049 took the Lab Map out of the menu.
 describe('grouped workbench menu (spec 0034)', () => {
   const nav = buildNav(loadCatalog('catalog'))
   it('groups the workspaces as Operate, Build, Connect and Account, in order, each page once', () => {
@@ -51,18 +51,18 @@ describe('grouped workbench menu (spec 0034)', () => {
     expect(nav.top).toEqual(nav.sections.flatMap((s) => s.links))
     expect(new Set(nav.top.map((l) => l.href)).size).toBe(nav.top.length)
   })
-  it('keeps every area and room out of the sections, in the Lab Map only', () => {
+  it('keeps every area and room out of the sections', () => {
     const sectionHrefs = nav.sections.flatMap((s) => s.links.map((l) => l.href))
     for (const a of nav.areas) {
       expect(sectionHrefs).not.toContain(a.href)
       for (const r of a.children) expect(sectionHrefs).not.toContain(r.href)
     }
   })
-  it('opens the Lab Map only on an area or room page', () => {
+  it('knows an area or room page, the catalog pages still served by link', () => {
     const a = nav.areas.find((x) => x.children.length > 0)!
-    expect(labMapOpen(a.href)).toBe(true)
-    expect(labMapOpen(a.children[0].href)).toBe(true)
-    for (const p of ['/', '/runs', '/facts', '/agents/builder', '/areasx', '/roomsy']) expect(labMapOpen(p), p).toBe(false)
+    expect(catalogPage(a.href)).toBe(true)
+    expect(catalogPage(a.children[0].href)).toBe(true)
+    for (const p of ['/', '/runs', '/facts', '/agents/builder', '/areasx', '/roomsy']) expect(catalogPage(p), p).toBe(false)
   })
   it('marks the workspace a page is under, home only on /', () => {
     expect(currentLink(nav, '/')?.id).toBe('hub')
@@ -79,8 +79,11 @@ describe('grouped workbench menu (spec 0034)', () => {
     expect(breadcrumb(nav, '/runs/run%201')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops', href: '/runs' }, { label: 'run 1' }])
     expect(breadcrumb(nav, '/notebook/a/%E0%A4')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Notebook', href: '/notebook' }, { label: '%E0%A4' }])
     const a = nav.areas.find((x) => x.children.length > 0)!
-    expect(breadcrumb(nav, a.href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Lab Map' }, { label: a.label }])
-    expect(breadcrumb(nav, a.children[0].href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Lab Map' }, { label: a.label, href: a.href }, { label: a.children[0].label }])
+    expect(breadcrumb(nav, a.href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Catalog' }, { label: a.label }])
+    expect(breadcrumb(nav, a.children[0].href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Catalog' }, { label: a.label, href: a.href }, { label: a.children[0].label }])
+    // Spec 0049: a Connect section is named in the trail, not by its path segment.
+    expect(breadcrumb(nav, '/connect/identity')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Connect', href: '/connect' }, { label: 'Identity & Access' }])
+    expect(breadcrumb(nav, '/connect/guardrails')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Connect', href: '/connect' }, { label: 'Guardrails & Vault' }])
     expect(breadcrumb(nav, '/nowhere')).toEqual([{ label: 'Central Hub' }])
   })
 })

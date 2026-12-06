@@ -268,7 +268,7 @@ OVERVIEW = dict(
     sub="A person uses the web cockpit, an agent uses hub-mcp's 29 tools, and both reach loop-engine only through its HTTP API. Every store below is the platform's.",
     desc="Blocks: a person in a browser reaches the web app's pages (/, /runs, /facts, /agents, /harness, /profile) through its sign-in guard, "
          "which signs in against the platform's Keycloak. An agent reaches hub-mcp with a bearer token; hub-mcp has 18 read tools and 11 admin-gated tools: 4 for loops, 6 for the shared task board, 1 to assert a fact. "
-         "The web app's API and hub-mcp's loop tools call loop-engine's serve API, which runs the 6 loop graphs with checkpoints, judge panels through OmniRoute, "
+         "The web app's API and hub-mcp's loop tools call loop-engine's serve API, which runs the 16 loop definitions with checkpoints, judge panels through OmniRoute, "
          "and emit-facts. The web app, hub-mcp and loop-engine use facts-db, PostgreSQL 16 holding the bi-temporal fact graph and the schema loop.",
     groups={
         "web": dict(x=240, y=104, w=380, h=600, label="services/web: the web cockpit"),
@@ -288,7 +288,7 @@ OVERVIEW = dict(
         "api": dict(x=256, y=392, w=350, h=84, t="/api/v1 and one data client", s="OpenAPI contract, read-only|opt-in, admin-only loop control", glyph="link"),
         "guard": dict(x=256, y=506, w=350, h=72, t="Sign-in guard", s="HUB_AUTH=oidc, session cookie", glyph="lock", kind="id"),
         "serve": dict(x=685, y=144, w=310, h=100, t="serve: the HTTP API", s="POST /runs · steer · approve · resume|GET /graphs · GET /graphs/<name>|pressure gate · changed_files 409", glyph="gauge", kind="ctl"),
-        "graphs": dict(x=685, y=270, w=310, h=116, t="6 loop graphs", s="pr-review · bugfix-reproduce|deep-research-verify|high-risk-security-audit|scheduled-eval · supervised-lane", glyph="branch", kind="git"),
+        "graphs": dict(x=685, y=270, w=310, h=116, t="16 loop definitions", s="9 delivery: pr-review · bugfix …|research · audit · eval · plan …|7 operational, the hub's own:|task DAG · recovery · saga …", glyph="branch", kind="git"),
         "runner": dict(x=685, y=412, w=310, h=100, t="Runner", s="checkpointed script, worker, diamond|blind parallel judge panels|PAUSED_ASK, steer, resume", glyph="scales", kind="git"),
         "emit": dict(x=685, y=538, w=310, h=80, t="emit-facts", s="a SHA-256 receipt|as append-only SQL", glyph="receipt", kind="data"),
         "read": dict(x=1075, y=144, w=310, h=196, t="Read tools: 18", s="hub_orient · notebook_search|notebook_read · c1_read|github_read · graph_query|graph_stats · loop_runs|loop_run_detail · loop_graphs|work_list · work_get|ontology_read · rag_search|facts_neighbors · facts_path|facts_blast_radius|facts_contradictions", glyph="doc"),

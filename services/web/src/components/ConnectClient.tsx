@@ -1,34 +1,45 @@
 'use client'
-// /connect, C1 Connect & Guardrails (spec 0036): every saved model provider and a slot for each common one not yet
-// saved, then four tabs (?tab=models|connectors|marketplace|policies). Read on the server through /api/v1/workbench/*,
-// changed through it by an admin with loop control on; anyone else sees it read-only. A provider names where its key is
-// kept (secret_ref) and may show a masked hint; a key is never typed here, sent or shown. Spec 0042: the connectors and
-// the marketplace are live (ConnectCapabilities.tsx). Spec 0044: the Subscription Harnesses card (HarnessWorkers.tsx), and
-// an acpx_harness provider in the form: its base_url one of the acpx:// harnesses, and no secret_ref or key hint at all.
-// Spec 0045: with loop-engine's secret vault writable, every provider form (the Anthropic, OpenAI, OmniRoute and
-// OpenRouter slots and a custom one) takes the key in a password field (VaultKeyField.tsx) and Save & Test stores it in
-// the vault, saves the provider with its vault:providers/<id> reference and probes it; the key itself never reaches a
-// row, a log or this page again. Spec 0047: each provider card and model row carries its Speed / Lane badge
-// (LaneBadge.tsx), the form takes the lane, and a Fast Open-Weight section offers quick-connect presets (open-weight.ts)
-// whose key goes through the same vault field and whose suggested models are added with one button.
+// /connect, the Connect workspace. Spec 0036 made it one page, C1 Connect & Guardrails: every saved model provider and a
+// slot for each common one, then four tabs. Spec 0049 splits it into five sections, each its own route under one tab strip
+// (CONNECT_TABS): AI Models & Harnesses (/connect), Identity & Access (/connect/identity), Systems & Infrastructure
+// (/connect/systems), Marketplaces, Plugins & Skills (/connect/extensions) and Guardrails & Vault (/connect/guardrails);
+// spec 0036's ?tab= links are sent on to them. Read on the server through /api/v1/workbench/*, changed through it by an
+// admin with loop control on; anyone else sees it read-only. A key is never typed into a row, sent or shown.
+//
+// AI Models & Harnesses is one Providers & Harnesses grid (connect-catalog.ts): each saved provider, then each one that can
+// be connected and is not, each once (a subscription harness's Quick Connect, a direct API's slot, an open-weight
+// preset), every card with its brand mark (BrandIcon.tsx) and its Speed / Lane badge, narrowed by lane (All,
+// Subscriptions, Open-Weight, API, Local). Spec 0047's separate Fast Open-Weight section is gone: open-weight is a lane,
+// not a place. Then the models table and the acpx workers (HarnessWorkers.tsx). Spec 0045: a provider form takes its key
+// in a password field and Save & Test stores it in the vault (VaultKeyField.tsx). Spec 0044: an acpx_harness provider's
+// base_url is one of the acpx:// harnesses, and it has no secret_ref or key hint at all.
+import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { Activity, Cpu, KeyRound, Plug, Plus, RefreshCw, Search, ShieldCheck, Store, Trash2, X, Zap } from 'lucide-react'
+import { Activity, Cpu, Fingerprint, KeyRound, Lock, Plug, Plus, RefreshCw, Search, Server, ShieldCheck, Store, Trash2, X, Zap } from 'lucide-react'
 import {
-  ACPX_HARNESS_CHOICES, CONNECT_TABS, COST_RE, KIND_LABELS, PROVIDER_KIND_CHOICES, isHarnessKind, SECRET_STATUS_LABELS, SKILLS_CATALOG, STATUS_LABELS,
-  costText, ctx, filterModels, looksLikeKey, money, monogram, num, priceText, unsavedSlots,
+  ACPX_HARNESS_CHOICES, CONNECT_TABS, COST_RE, KIND_LABELS, PROVIDER_KIND_CHOICES, isHarnessKind, SECRET_STATUS_LABELS, STATUS_LABELS,
+  costText, ctx, filterModels, looksLikeKey, money, num, priceText,
   type ConnectTab, type ProviderKind, type ProviderSlot, type WbAgent, type WbModel, type WbProvider, type WorkbenchView,
 } from '@/lib/workbench-catalog'
-import type { HarnessView } from '@/lib/acpx'
+import { QUICK_HARNESSES, quickModelBody, quickProviderBody, type HarnessView, type QuickHarness } from '@/lib/acpx'
+import { LANE_FILTERS, catalogEntry, matchesLane, savedLane, unsavedCatalog, type CatalogEntry, type LaneFilter } from '@/lib/connect-catalog'
+import { providerSlug } from '@/lib/brand-icons'
+import type { IdentityView } from '@/lib/identity'
+import type { SkillSourcesView } from '@/lib/skill-sources'
 import { ConnectorsTab, MarketplaceTab } from './ConnectCapabilities'
+import { ConnectIdentity } from './ConnectIdentity'
+import { SkillSourcesPanel } from './SkillSourcesPanel'
 import { HarnessWorkersCard } from './HarnessWorkers'
+import { BrandTile } from './BrandIcon'
 import { modelPath, providerPath, send, sentence } from './workbench-api'
 import { VaultKeyField, vaultWritable } from './VaultKeyField'
 import { LaneBadge } from './LaneBadge'
-import { OPEN_WEIGHT_PRESETS, laneOf, missingModels, modelLane, presetModelBody, type Lane, type OpenWeightPreset } from '@/lib/open-weight'
+import { missingModels, modelLane, presetModelBody, type Lane, type OpenWeightPreset } from '@/lib/open-weight'
 import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultStored, type VaultView } from '@/lib/vault'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
-const TAB_ICONS: Record<ConnectTab, typeof Cpu> = { models: Cpu, connectors: Plug, marketplace: Store, policies: ShieldCheck }
+const ADMIN_ONLY = 'Quick Connect needs loop control on and an admin (lab-admins)'
+const TAB_ICONS: Record<ConnectTab, typeof Cpu> = { models: Cpu, identity: Fingerprint, connectors: Server, marketplace: Store, policies: ShieldCheck }
 
 type Feedback = { kind: 'ok' | 'error'; text: string } | null
 interface ProviderForm { mode: 'create' | 'edit'; provider_id: string; display_name: string; kind: ProviderKind; base_url: string; secret_ref: string; key_hint: string; lane: Exclude<Lane, 'subscription'> }
@@ -37,7 +48,7 @@ const formFor = (p: WbProvider | ProviderSlot, mode: ProviderForm['mode']): Prov
   mode, provider_id: p.provider_id, display_name: p.display_name, kind: p.kind, base_url: p.base_url,
   secret_ref: p.secret_ref ?? '', key_hint: 'key_hint' in p ? p.key_hint ?? '' : '', lane: 'lane' in p && p.lane === 'open_weight_fast' ? 'open_weight_fast' : 'api',
 })
-/** Spec 0047: a Fast Open-Weight preset as the provider form, its lane open_weight_fast; a local server names no key. */
+/** Spec 0047: an open-weight preset as the provider form, its lane open_weight_fast; a local server names no key. */
 export const presetForm = (p: OpenWeightPreset): ProviderForm => ({
   mode: 'create', provider_id: p.provider_id, display_name: p.display_name, kind: p.kind, base_url: p.base_url,
   secret_ref: p.keyed ? `vault:providers/${p.provider_id}` : '', key_hint: '', lane: 'open_weight_fast',
@@ -66,24 +77,97 @@ const probeText = (id: string, r: Probe) => {
   const workers = r.workers_online !== undefined ? `, ${r.workers_online} ${r.harness ?? 'acpx'} worker${r.workers_online === 1 ? '' : 's'} online` : ''
   return `${id}: ${STATUS_LABELS[r.status]}${r.latency_ms !== null ? `, ${r.latency_ms} ms` : ''}${workers}${r.reason ? ` (${r.reason})` : ''}`
 }
+const byProvider = (a: WbModel, b: WbModel) => a.provider_id.localeCompare(b.provider_id) || a.model_id.localeCompare(b.model_id)
 
-export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault = VAULT_OFF, initialTab, initialModal }: { view: WorkbenchView; harness?: HarnessView; vault?: VaultView; initialTab: ConnectTab; initialModal?: boolean }) {
+/** Spec 0049: the Connect workspace's tab strip, one link a section, the current one marked. */
+export function ConnectNav({ current }: { current: ConnectTab }) {
+  return (
+    <nav className="cx-nav" aria-label="Connect sections">
+      {CONNECT_TABS.map((t) => {
+        const Icon = TAB_ICONS[t.id]
+        return <Link key={t.id} href={t.href} aria-current={t.id === current ? 'page' : undefined}><Icon size={15} aria-hidden="true" />{t.label}</Link>
+      })}
+    </nav>
+  )
+}
+
+export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault = VAULT_OFF, initialTab, initialModal, identity, sources }: {
+  view: WorkbenchView; harness?: HarnessView; vault?: VaultView; initialTab: ConnectTab; initialModal?: boolean
+  /** Spec 0049: the sign-in settings and viewer, for Identity & Access. */
+  identity?: IdentityView
+  /** Spec 0049: the skill source registry's first read, for the extensions section. */
+  sources?: SkillSourcesView
+}) {
   const live = view.state === 'on'
   const [vault, setVault] = useState<VaultView>(initialVault)
   const [providers, setProviders] = useState<WbProvider[]>(view.providers ?? [])
   const [models, setModels] = useState<WbModel[]>(view.models ?? [])
-  const [tab, setTabState] = useState<ConnectTab>(initialTab)
-  const [form, setForm] = useState<ProviderForm | null>(initialModal && view.canWrite ? BLANK : null)
+  const [form, setForm] = useState<ProviderForm | null>(initialModal && view.canWrite && initialTab === 'models' ? BLANK : null)
   const [fb, setFb] = useState<Feedback>(null)
+  const tab = initialTab
+  const onVault = (ref: string, present: boolean) => setVault((v) => withRef(v, ref, present))
+  const putProvider = (p: WbProvider) => setProviders((ps) => (ps.some((x) => x.provider_id === p.provider_id) ? ps.map((x) => (x.provider_id === p.provider_id ? p : x)) : [...ps, p].sort((a, b) => a.provider_id.localeCompare(b.provider_id))))
+  const putModel = (m: WbModel) => setModels((ms) => [...ms.filter((x) => x.model_id !== m.model_id), m].sort(byProvider))
+
+  return (
+    <>
+      <ConnectNav current={tab} />
+      {!live && (
+        <p className="needs" role="status"><strong>Not connected.</strong> {view.state === 'off'
+          ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so no provider, model, connector or usage can be read or saved. The slots, templates and pinned skills below show what can be connected.'
+          : 'Sign in to read the workbench.'}</p>
+      )}
+      {live && !view.canWrite && <p className="needs" role="status"><strong>Read-only.</strong> Connecting, testing and switching models need an admin (lab-admins).</p>}
+      {fb && <p className={`wb-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>}
+
+      {tab === 'models' && (
+        <>
+          <ProvidersGrid view={view} harness={harness} vault={vault} providers={providers} models={models} setProviders={setProviders} setModels={setModels}
+            putProvider={putProvider} putModel={putModel} onForm={setForm} setFb={setFb} />
+          <section className="wb-cpanel cx-models" aria-labelledby="cx-models-title">
+            <div className="cx-panel-h"><h2 id="cx-models-title"><Cpu size={17} aria-hidden="true" />Available Models <span className="wb-count">{live ? models.length : '—'}</span></h2></div>
+            <div className="wb-cbody"><ModelsTab live={live} note={view.notes.models ?? null} providers={providers} models={models} setModels={setModels} canWrite={view.canWrite} /></div>
+          </section>
+          <HarnessWorkersCard harness={harness} />
+        </>
+      )}
+      {tab === 'identity' && <ConnectIdentity view={view} identity={identity} />}
+      {tab === 'connectors' && <ConnectorsTab view={view} vault={vault} onVault={onVault} />}
+      {tab === 'marketplace' && (
+        <>
+          <SkillSourcesPanel view={sources} />
+          <section className="wb-cpanel cx-market" aria-labelledby="cx-market-title">
+            <div className="cx-panel-h"><h2 id="cx-market-title"><Store size={17} aria-hidden="true" />Bundled marketplace</h2></div>
+            <div className="wb-cbody"><MarketplaceTab view={view} /></div>
+          </section>
+        </>
+      )}
+      {tab === 'policies' && <GuardrailsSection view={view} vault={vault} />}
+
+      {form && <ProviderModal form={form} vault={vault} onVault={onVault} onClose={() => setForm(null)}
+        onChanged={putProvider}
+        onSaved={(p, note) => { putProvider(p); setForm(null); setFb(note ?? { kind: 'ok', text: `Saved ${p.provider_id}. Test it to see if it answers.` }) }} />}
+    </>
+  )
+}
+
+/** Spec 0049: the one Providers & Harnesses grid: the saved providers, then what can be connected and is not, each once,
+ *  narrowed by the lane filter. */
+function ProvidersGrid({ view, harness, vault, providers, models, setProviders, setModels, putProvider, putModel, onForm, setFb }: {
+  view: WorkbenchView; harness: HarnessView; vault: VaultView; providers: WbProvider[]; models: WbModel[]
+  setProviders: (f: (p: WbProvider[]) => WbProvider[]) => void; setModels: (f: (m: WbModel[]) => WbModel[]) => void
+  putProvider: (p: WbProvider) => void; putModel: (m: WbModel) => void; onForm: (f: ProviderForm) => void; setFb: (f: Feedback) => void
+}) {
+  const live = view.state === 'on'
+  const canWrite = view.canWrite
+  const [lane, setLane] = useState<LaneFilter>('all')
   const [busy, setBusy] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
-  const canWrite = view.canWrite
-  const setTab = (t: ConnectTab) => {
-    setTabState(t)
-    const u = new URL(window.location.href)
-    u.searchParams.set('tab', t)
-    window.history.replaceState(null, '', u.pathname + u.search)
-  }
+  const admin = harness.state === 'on'
+  const serving = (h: string) => (harness.workers?.workers ?? []).filter((w) => w.harnesses.includes(h as never) && (w.state === 'online' || w.state === 'busy')).length
+  const unsaved = unsavedCatalog(providers)
+  const saved = providers.map((p) => ({ p, ...savedLane(p) }))
+  const count = (f: LaneFilter) => saved.filter((x) => matchesLane(x, f)).length + unsaved.filter((e) => matchesLane(e, f)).length
 
   async function test(id: string) {
     setBusy(`test:${id}`); setFb(null)
@@ -103,102 +187,149 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
     setModels((ms) => ms.filter((m) => m.provider_id !== id))
     setFb({ kind: 'ok', text: `Removed ${id} and its models.` })
   }
+  /** Spec 0047: an open-weight preset's suggested models, added to its saved provider with one button. */
+  async function addModels(p: OpenWeightPreset) {
+    setBusy(`models:${p.provider_id}`); setFb(null)
+    let added = 0
+    for (const model of missingModels(p, models)) {
+      const r = await send<{ model: WbModel }>('POST', '/api/v1/workbench/models', presetModelBody(p, model))
+      if (!r.ok) { setBusy(null); setFb({ kind: 'error', text: `${model.model_id}: ${sentence(r.error)}` }); return }
+      putModel(r.result.model); added += 1
+    }
+    setBusy(null); setFb({ kind: 'ok', text: `Added ${added} model${added === 1 ? '' : 's'} of ${p.display_name}.` })
+  }
+  /** Spec 0044: a subscription's Quick Connect: its acpx_harness provider (no key) and its default model. */
+  async function quickConnect(q: QuickHarness) {
+    setBusy(`quick:${q.provider_id}`); setFb(null)
+    if (!providers.some((p) => p.provider_id === q.provider_id)) {
+      const r = await send<{ provider: WbProvider }>('POST', '/api/v1/workbench/providers', quickProviderBody(q))
+      if (!r.ok) { setBusy(null); setFb({ kind: 'error', text: sentence(r.status === 409 ? `a provider ${q.provider_id} already exists` : r.error) }); return }
+      putProvider(r.result.provider)
+    }
+    if (!models.some((m) => m.model_id === q.model_id)) {
+      const m = await send<{ model: WbModel }>('POST', '/api/v1/workbench/models', quickModelBody(q))
+      if (m.ok) putModel(m.result.model)
+      else if (m.status !== 409) { setBusy(null); setFb({ kind: 'error', text: `${q.display_name} is saved, but its model ${q.model_id} is not: ${m.error}.` }); return }
+    }
+    setBusy(null)
+    setFb({ kind: 'ok', text: `Connected ${q.display_name}: give an agent ${q.model_id} in Studio to chat through ${q.harness}.` })
+  }
 
-  const slots = unsavedSlots(providers)
   return (
-    <>
-      {!live && (
-        <p className="needs" role="status"><strong>Not connected.</strong> {view.state === 'off'
-          ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so no provider, model, connector or usage can be read or saved. The slots, templates and pinned skills below show what can be connected.'
-          : 'Sign in to read the workbench.'}</p>
-      )}
-      {live && !canWrite && <p className="needs" role="status"><strong>Read-only.</strong> Connecting, testing and switching models need an admin (lab-admins).</p>}
-      {fb && <p className={`wb-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>}
-
+    <section className="cx-providers" aria-labelledby="cx-pv-title">
       <div className="wb-cx-head">
-        <h2>Model providers <span className="wb-count">{live && view.providers ? providers.length : '—'}</span></h2>
-        <button type="button" className="btn primary sm" disabled={!canWrite} title={canWrite ? 'Connect or configure a provider' : READ_ONLY} onClick={() => setForm(BLANK)}><Plus size={15} aria-hidden="true" />Connect / Configure Provider</button>
+        <h2 id="cx-pv-title">Providers &amp; Harnesses <span className="wb-count">{live && view.providers ? `${providers.length} saved` : '—'}</span></h2>
+        <button type="button" className="btn primary sm" disabled={!canWrite} title={canWrite ? 'Connect or configure a provider' : READ_ONLY} onClick={() => onForm(BLANK)}><Plus size={15} aria-hidden="true" />Connect / Configure Provider</button>
+      </div>
+      <div className="wb-chips cx-lanes" role="group" aria-label="Lane">
+        {LANE_FILTERS.map((f) => <button key={f.id} type="button" className="wb-chip" aria-pressed={lane === f.id} data-lane-filter={f.id} onClick={() => setLane(f.id)}>{f.label}<span className="wb-n">{count(f.id)}</span></button>)}
       </div>
       {view.notes.providers && <p className="needs">The providers cannot be read: {view.notes.providers}.</p>}
       <div className="wb-pvgrid">
-        {providers.map((p) => (
-          <article key={p.provider_id} className="wb-pv">
-            <div className="wb-pv-top">
-              <span className={`wb-pmono k-${p.kind}`} aria-hidden="true">{monogram(p.display_name)}</span>
-              <span className="wb-pv-t"><b>{p.display_name}</b><small>{KIND_LABELS[p.kind]} · {p.provider_id}</small></span>
-              <ProviderStatusPill status={p.status} />
-            </div>
-            <p className="wb-pv-lane"><LaneBadge lane={laneOf(p)} tokens_per_sec={p.tokens_per_sec} /></p>
-            <dl className="wb-pv-meta">
-              <div><dt>Latency</dt><dd>{p.latency_ms !== null ? `${num(p.latency_ms)} ms` : p.last_checked_at ? 'No answer' : 'Not tested'}</dd></div>
-              <div><dt>Speed</dt><dd>{typeof p.tokens_per_sec === 'number' ? `${p.tokens_per_sec >= 100 ? Math.round(p.tokens_per_sec) : p.tokens_per_sec.toFixed(1)} tok/s` : 'Not measured'}</dd></div>
-              <div><dt>Models</dt><dd>{models.filter((m) => m.provider_id === p.provider_id).length}</dd></div>
-              <div><dt>Enabled</dt><dd>{p.enabled ? 'yes' : 'no'}</dd></div>
-            </dl>
-            <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" />{storedInVault(p.secret_ref, vault.status) && <span className="vault-pill">In vault</span>}<code>{isHarnessKind(p.kind) ? p.base_url : p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}
-              {p.secret_status && <span className={`wb-tag wb-secret ${['ready', 'not_required', 'subscription_harness'].includes(p.secret_status) ? 'ok' : 'warn'}`} title="Whether loop-engine can find this provider's key now (spec 0038)">{SECRET_STATUS_LABELS[p.secret_status]}</span>}</p>
-            <div className="wb-pv-foot">
-              <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? 'Probe the provider\'s model list once, with no key' : READ_ONLY} onClick={() => test(p.provider_id)}><RefreshCw size={14} aria-hidden="true" />{busy === `test:${p.provider_id}` ? 'Testing…' : 'Test'}</button>
-              <button type="button" className="btn sm" disabled={!canWrite} title={canWrite ? undefined : READ_ONLY} onClick={() => setForm(formFor(p, 'edit'))}>Configure</button>
-              {confirm === p.provider_id ? (
-                <>
-                  <button type="button" className="btn sm danger" disabled={busy !== null} onClick={() => removeProvider(p.provider_id)}>Remove with models</button>
-                  <button type="button" className="btn sm" onClick={() => setConfirm(null)}>Keep</button>
-                </>
-              ) : <button type="button" className="wb-ibtn x" disabled={!canWrite} aria-label={`Remove ${p.provider_id}`} title={canWrite ? 'Remove' : READ_ONLY} onClick={() => setConfirm(p.provider_id)}><Trash2 size={15} aria-hidden="true" /></button>}
-            </div>
-          </article>
-        ))}
-        {slots.map((s) => (
-          <article key={s.provider_id} className="wb-pv off">
-            <div className="wb-pv-top">
-              <span className={`wb-pmono k-${s.kind}`} aria-hidden="true">{monogram(s.display_name)}</span>
-              <span className="wb-pv-t"><b>{s.display_name}</b><small>{s.hint}</small></span>
-              <ProviderStatusPill status="unsaved" />
-            </div>
-            <p className="wb-pv-off">Not connected</p>
-            <p className="wb-pv-key"><KeyRound size={13} aria-hidden="true" /><code>{s.secret_ref || 'no key needed'}</code></p>
-            <div className="wb-pv-foot">
-              <button type="button" className="btn sm" disabled={!canWrite} title={canWrite ? `Connect ${s.display_name}` : READ_ONLY} onClick={() => setForm(formFor(s, 'create'))}><Plug size={14} aria-hidden="true" />Connect</button>
-            </div>
-          </article>
-        ))}
+        {saved.filter((x) => matchesLane(x, lane)).map(({ p, lane: l }) => {
+          const entry = catalogEntry(p.provider_id)
+          const preset = entry?.origin === 'preset' ? entry.preset : null
+          const missing = preset ? missingModels(preset, models) : []
+          const quick = entry?.origin === 'harness' ? entry.harness : null
+          return (
+            <article key={p.provider_id} className="wb-pv" data-lane={l}>
+              <div className="wb-pv-top">
+                <BrandTile slug={providerSlug(p)} />
+                <span className="wb-pv-t"><b>{p.display_name}</b><small>{KIND_LABELS[p.kind]} · {p.provider_id}</small></span>
+                <ProviderStatusPill status={p.status} />
+              </div>
+              <p className="wb-pv-lane"><LaneBadge lane={l} tokens_per_sec={p.tokens_per_sec} /></p>
+              <dl className="wb-pv-meta">
+                <div><dt>Latency</dt><dd>{p.latency_ms !== null ? `${num(p.latency_ms)} ms` : p.last_checked_at ? 'No answer' : 'Not tested'}</dd></div>
+                <div><dt>Speed</dt><dd>{typeof p.tokens_per_sec === 'number' ? `${p.tokens_per_sec >= 100 ? Math.round(p.tokens_per_sec) : p.tokens_per_sec.toFixed(1)} tok/s` : 'Not measured'}</dd></div>
+                <div><dt>Models</dt><dd>{models.filter((m) => m.provider_id === p.provider_id).length}</dd></div>
+                <div><dt>Enabled</dt><dd>{p.enabled ? 'yes' : 'no'}</dd></div>
+              </dl>
+              <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" />{storedInVault(p.secret_ref, vault.status) && <span className="vault-pill">In vault</span>}<code>{isHarnessKind(p.kind) ? p.base_url : p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}
+                {p.secret_status && <span className={`wb-tag wb-secret ${['ready', 'not_required', 'subscription_harness'].includes(p.secret_status) ? 'ok' : 'warn'}`} title="Whether loop-engine can find this provider's key now (spec 0038)">{SECRET_STATUS_LABELS[p.secret_status]}</span>}</p>
+              <div className="wb-pv-foot">
+                <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? 'Probe the provider\'s model list once, with no key' : READ_ONLY} onClick={() => test(p.provider_id)}><RefreshCw size={14} aria-hidden="true" />{busy === `test:${p.provider_id}` ? 'Testing…' : 'Test'}</button>
+                <button type="button" className="btn sm" disabled={!canWrite} title={canWrite ? undefined : READ_ONLY} onClick={() => onForm(formFor(p, 'edit'))}>Configure</button>
+                {preset && missing.length > 0 && <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? missing.map((m) => m.model_id).join(', ') : READ_ONLY} onClick={() => addModels(preset)}><Plus size={14} aria-hidden="true" />{busy === `models:${p.provider_id}` ? 'Adding…' : `Add ${missing.length} suggested model${missing.length === 1 ? '' : 's'}`}</button>}
+                {quick && !models.some((m) => m.model_id === quick.model_id) && <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? `Add ${quick.model_id}` : ADMIN_ONLY} onClick={() => quickConnect(quick)}><Zap size={14} aria-hidden="true" />Add model</button>}
+                {confirm === p.provider_id ? (
+                  <>
+                    <button type="button" className="btn sm danger" disabled={busy !== null} onClick={() => removeProvider(p.provider_id)}>Remove with models</button>
+                    <button type="button" className="btn sm" onClick={() => setConfirm(null)}>Keep</button>
+                  </>
+                ) : <button type="button" className="wb-ibtn x" disabled={!canWrite} aria-label={`Remove ${p.provider_id}`} title={canWrite ? 'Remove' : READ_ONLY} onClick={() => setConfirm(p.provider_id)}><Trash2 size={15} aria-hidden="true" /></button>}
+              </div>
+            </article>
+          )
+        })}
+        {unsaved.filter((e) => matchesLane(e, lane)).map((e) => <OfferCard key={e.provider_id} e={e} canWrite={canWrite} busy={busy} admin={admin} serving={serving}
+          onConnect={() => (e.origin === 'slot' ? onForm(formFor(e.slot, 'create')) : e.origin === 'preset' ? onForm(presetForm(e.preset)) : quickConnect(e.harness))} />)}
       </div>
+      {count(lane) === 0 && <p className="wb-empty-s">No provider in this lane.</p>}
+    </section>
+  )
+}
 
-      <OpenWeightPresets providers={providers} models={models} canWrite={canWrite} onConnect={(p) => setForm(presetForm(p))}
-        onModel={(m) => setModels((ms) => [...ms.filter((x) => x.model_id !== m.model_id), m].sort((a, b) => a.provider_id.localeCompare(b.provider_id) || a.model_id.localeCompare(b.model_id)))} />
+/** One provider that can be connected and is not: its mark, lane, key (or none) and its one action. */
+function OfferCard({ e, canWrite, busy, admin, serving, onConnect }: {
+  e: CatalogEntry; canWrite: boolean; busy: string | null; admin: boolean; serving: (h: string) => number; onConnect: () => void
+}) {
+  const harness = e.origin === 'harness' ? e.harness : null
+  const key = e.origin === 'harness' ? e.base_url : e.origin === 'preset' ? (e.preset.keyed ? `vault:providers/${e.provider_id}` : 'no key needed') : e.slot.secret_ref || 'no key needed'
+  const n = harness ? serving(harness.harness) : 0
+  return (
+    <article className="wb-pv off" data-lane={e.lane} data-entry={e.origin} {...(e.origin === 'preset' ? { 'data-preset': e.provider_id } : {})}>
+      <div className="wb-pv-top">
+        <BrandTile slug={providerSlug(e)} />
+        <span className="wb-pv-t"><b>{e.display_name}</b><small>{e.hint}</small></span>
+        <ProviderStatusPill status="unsaved" />
+      </div>
+      <p className="wb-pv-lane"><LaneBadge lane={e.lane} />{e.local && <span className="wb-tag">local</span>}{harness && <span className={`hx-state ${admin ? (n ? 's-online' : 's-offline') : 's-unknown'}`}>{admin ? `${n} worker${n === 1 ? '' : 's'}` : 'workers: admin only'}</span>}</p>
+      <p className="wb-pv-key"><KeyRound size={13} aria-hidden="true" /><code>{key}</code>{harness && <span className="wb-tag wb-secret ok">Subscription · no key</span>}</p>
+      {e.origin === 'preset' && <p className="ow-models">{e.preset.models.map((x) => <code key={x.model_id} className="wb-cap">{x.model_id}</code>)}</p>}
+      <div className="wb-pv-foot">
+        {harness
+          ? <button type="button" className="btn sm primary" disabled={!canWrite || busy !== null} title={canWrite ? `Save ${harness.provider_id} and ${harness.model_id}` : ADMIN_ONLY} onClick={onConnect}><Zap size={14} aria-hidden="true" />{busy === `quick:${e.provider_id}` ? 'Connecting…' : 'Quick Connect'}</button>
+          : <button type="button" className="btn sm" disabled={!canWrite} title={canWrite ? `Connect ${e.display_name}` : READ_ONLY} onClick={onConnect}><Plug size={14} aria-hidden="true" />Connect</button>}
+      </div>
+    </article>
+  )
+}
 
-      <HarnessWorkersCard harness={harness} providers={providers} models={models} canWrite={canWrite}
-        onProvider={(p) => setProviders((ps) => [...ps.filter((x) => x.provider_id !== p.provider_id), p].sort((a, b) => a.provider_id.localeCompare(b.provider_id)))}
-        onModel={(m) => setModels((ms) => [...ms.filter((x) => x.model_id !== m.model_id), m].sort((a, b) => a.provider_id.localeCompare(b.provider_id) || a.model_id.localeCompare(b.model_id)))} />
-
-      <section className="wb-cpanel">
-        <div className="wb-tabs" role="tablist" aria-label="Connect">
-          {CONNECT_TABS.map((t) => {
-            const Icon = TAB_ICONS[t.id]
-            const n = t.id === 'models' ? (live ? models.length : null) : t.id === 'connectors' ? (live && view.connectors ? view.connectors.length + 1 : null)
-              : t.id === 'marketplace' ? (view.marketplace ?? null)?.count ?? SKILLS_CATALOG.skills.length + SKILLS_CATALOG.plugins.length : null
-            return (
-              <button key={t.id} type="button" role="tab" id={`cx-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="cx-panel" onClick={() => setTab(t.id)}>
-                <Icon size={15} aria-hidden="true" />{t.label}{n !== null && <span className="wb-n">{n}</span>}
-              </button>
-            )
-          })}
-        </div>
-        <div className="wb-cbody" id="cx-panel" role="tabpanel" aria-labelledby={`cx-tab-${tab}`}>
-          {tab === 'models' && <ModelsTab live={live} note={view.notes.models ?? null} providers={providers} models={models} setModels={setModels} canWrite={canWrite} />}
-          {tab === 'connectors' && <ConnectorsTab view={view} vault={vault} onVault={(ref, present) => setVault((v) => withRef(v, ref, present))} />}
-          {tab === 'marketplace' && <MarketplaceTab view={view} />}
-          {tab === 'policies' && <PoliciesTab view={view} />}
+/** Spec 0049: Guardrails & Vault: the policy gate and today's spend (spec 0036's Policies & Spend), and the write-only
+ *  secret vault's backend and what it holds by reference (spec 0045), never a value. */
+function GuardrailsSection({ view, vault }: { view: WorkbenchView; vault: VaultView }) {
+  const st = vault.status
+  const BACKENDS = [
+    { id: 'k8s-secret', label: 'Kubernetes Secret', note: 'one Secret in loop-engine\'s namespace, written through the API' },
+    { id: 'openbao', label: 'OpenBao', note: 'a KV v2 mount on the OpenBao server' },
+    { id: 'file', label: 'File', note: 'a folder of files only loop-engine reads (a local or test setup)' },
+  ] as const
+  return (
+    <>
+      <section className="wb-cpanel cx-vault" aria-labelledby="cx-vault-title">
+        <div className="cx-panel-h"><h2 id="cx-vault-title"><Lock size={17} aria-hidden="true" />Secret Vault <span className="wb-tag ok">write-only</span></h2></div>
+        <div className="wb-cbody">
+          <p className="muted small">A key typed into a provider or connector form goes to loop-engine&apos;s vault and comes back only as its reference (vault:providers/&lt;id&gt;, vault:connectors/&lt;id&gt;) and a masked hint. No page, row or log ever holds the value.</p>
+          {vault.state === 'off' && <p className="needs"><strong>Not connected.</strong> Loop control is off, so the vault&apos;s backend cannot be read.</p>}
+          {vault.state === 'signed_out' && <p className="needs">Sign in to read the vault&apos;s status.</p>}
+          {vault.state === 'viewer' && <p className="needs" role="status"><strong>An admin&apos;s.</strong> The vault&apos;s status is shown to admins (lab-admins) only.</p>}
+          {vault.state === 'on' && !st && <p className="needs">The vault cannot be read: {vault.note ?? 'loop-engine could not be reached'}.</p>}
+          <div className="cx-vault-grid">
+            {BACKENDS.map((b) => (
+              <div key={b.id} className={`cx-vault-b${st?.backend === b.id ? ' on' : ''}`} data-backend={b.id}>
+                <b>{b.label}</b><small className="muted">{b.note}</small>
+                <span className={`wb-tag${st?.backend === b.id ? ' ok' : ''}`}>{st?.backend === b.id ? (st.writable ? 'in use · writable' : 'in use · read-only') : st ? 'not used' : '—'}</span>
+              </div>
+            ))}
+          </div>
+          {st && <p className="cx-vault-refs"><KeyRound size={13} aria-hidden="true" />{st.backend === 'disabled' ? 'The vault is disabled: keys are named by openbao: or env: references only.' : `${st.refs.length} reference${st.refs.length === 1 ? '' : 's'} held`}{st.refs.slice(0, 12).map((r) => <code key={r}>{r}</code>)}</p>}
         </div>
       </section>
-
-      {form && <ProviderModal form={form} vault={vault} onVault={(ref, present) => setVault((v) => withRef(v, ref, present))} onClose={() => setForm(null)}
-        onChanged={(p) => setProviders((ps) => (ps.some((x) => x.provider_id === p.provider_id) ? ps.map((x) => (x.provider_id === p.provider_id ? p : x)) : [...ps, p].sort((a, b) => a.provider_id.localeCompare(b.provider_id))))}
-        onSaved={(p, note) => {
-          setProviders((ps) => (ps.some((x) => x.provider_id === p.provider_id) ? ps.map((x) => (x.provider_id === p.provider_id ? p : x)) : [...ps, p].sort((a, b) => a.provider_id.localeCompare(b.provider_id))))
-          setForm(null); setFb(note ?? { kind: 'ok', text: `Saved ${p.provider_id}. Test it to see if it answers.` })
-        }} />}
+      <section className="wb-cpanel" aria-labelledby="cx-pol-title">
+        <div className="cx-panel-h"><h2 id="cx-pol-title"><Activity size={17} aria-hidden="true" />Policy limits &amp; daily spend</h2></div>
+        <div className="wb-cbody"><PoliciesTab view={view} /></div>
+      </section>
     </>
   )
 }
@@ -330,7 +461,7 @@ function ProviderModal({ form, vault, onVault, onClose, onSaved, onChanged }: {
   )
 }
 
-function ModelsTab({ live, note, providers, models, setModels, canWrite }: {
+export function ModelsTab({ live, note, providers, models, setModels, canWrite }: {
   live: boolean; note: string | null; providers: WbProvider[]; models: WbModel[]; setModels: (f: (m: WbModel[]) => WbModel[]) => void; canWrite: boolean
 }) {
   const [q, setQ] = useState('')
@@ -409,7 +540,7 @@ function ModelsTab({ live, note, providers, models, setModels, canWrite }: {
             {shown.map((m) => (
               <tr key={m.model_id} className={m.enabled ? undefined : 'dis'}>
                 <td><code className="wb-mid">{m.model_id}</code><small className="muted">{m.display_name}</small></td>
-                <td><span className={`wb-pmono xs k-${providers.find((p) => p.provider_id === m.provider_id)?.kind ?? 'none'}`} aria-hidden="true">{monogram(name(m.provider_id))}</span>{name(m.provider_id)}</td>
+                <td><BrandTile xs slug={(() => { const p = providers.find((x) => x.provider_id === m.provider_id); return p ? providerSlug(p) : null })()} />{name(m.provider_id)}</td>
                 <td>{(() => { const lane = modelLane(m, providers); return lane ? <LaneBadge lane={lane} latency_ms={m.latency_ms} tokens_per_sec={m.tokens_per_sec} /> : <span className="muted">—</span> })()}</td>
                 <td className="num">{ctx(m.context_window)}</td>
                 <td className={`num${priceText(m) === 'Unpriced' ? ' muted' : ''}`}>{priceText(m)}</td>
@@ -434,7 +565,7 @@ const GATE_RULES = [
   { t: 'Gaps are counted', s: 'A usage row that could not be written is counted in usage_write_gaps, not hidden.' },
 ]
 
-function PoliciesTab({ view }: { view: WorkbenchView }) {
+export function PoliciesTab({ view }: { view: WorkbenchView }) {
   const u = view.usage
   const agents: WbAgent[] = view.agents ?? []
   return (
@@ -478,56 +609,3 @@ function PoliciesTab({ view }: { view: WorkbenchView }) {
   )
 }
 
-/** Spec 0047: the Fast Open-Weight quick-connect presets. Connect opens the provider form filled in (its key in the vault,
- *  a local server none); once saved, its suggested models are added with one button. */
-export function OpenWeightPresets({ providers, models, canWrite, onConnect, onModel }: {
-  providers: WbProvider[]; models: WbModel[]; canWrite: boolean; onConnect: (p: OpenWeightPreset) => void; onModel: (m: WbModel) => void
-}) {
-  const [busy, setBusy] = useState<string | null>(null)
-  const [fb, setFb] = useState<Feedback>(null)
-  async function addModels(p: OpenWeightPreset) {
-    setBusy(p.provider_id); setFb(null)
-    let added = 0
-    for (const model of missingModels(p, models)) {
-      const r = await send<{ model: WbModel }>('POST', '/api/v1/workbench/models', presetModelBody(p, model))
-      if (!r.ok) { setBusy(null); setFb({ kind: 'error', text: `${model.model_id}: ${sentence(r.error)}` }); return }
-      onModel(r.result.model); added += 1
-    }
-    setBusy(null); setFb({ kind: 'ok', text: `Added ${added} model${added === 1 ? '' : 's'} of ${p.display_name}.` })
-  }
-  return (
-    <section className="ow-panel" aria-labelledby="ow-title">
-      <div className="wb-cx-head">
-        <h2 id="ow-title"><Zap size={18} aria-hidden="true" /> Fast Open-Weight <small className="muted">high tokens a second, zero CLI: the key goes to the vault</small></h2>
-      </div>
-      {fb && <p className={`wb-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>}
-      <div className="wb-pvgrid">
-        {OPEN_WEIGHT_PRESETS.map((p) => {
-          const saved = providers.find((x) => x.provider_id === p.provider_id)
-          const missing = missingModels(p, models)
-          return (
-            <article key={p.provider_id} className={`wb-pv ow-card${saved ? '' : ' off'}`} data-preset={p.provider_id}>
-              <div className="wb-pv-top">
-                <span className={`wb-pmono k-${p.kind}`} aria-hidden="true">{monogram(p.display_name)}</span>
-                <span className="wb-pv-t"><b>{p.display_name}</b><small>{p.hint}</small></span>
-                <ProviderStatusPill status={saved ? saved.status : 'unsaved'} />
-              </div>
-              <p className="wb-pv-lane"><LaneBadge lane="open_weight_fast" tokens_per_sec={saved?.tokens_per_sec} /></p>
-              <p className="wb-pv-key"><KeyRound size={13} aria-hidden="true" /><code>{p.keyed ? `vault:providers/${p.provider_id}` : 'no key needed'}</code></p>
-              <p className="ow-models">{p.models.map((x) => <code key={x.model_id} className={`wb-cap${models.some((y) => y.model_id === x.model_id) ? ' on' : ''}`}>{x.model_id}</code>)}</p>
-              <div className="wb-pv-foot">
-                {saved ? (
-                  <button type="button" className="btn sm" disabled={!canWrite || busy !== null || missing.length === 0} title={canWrite ? undefined : READ_ONLY} onClick={() => addModels(p)}>
-                    <Plus size={14} aria-hidden="true" />{busy === p.provider_id ? 'Adding…' : missing.length ? `Add ${missing.length} suggested model${missing.length === 1 ? '' : 's'}` : 'Models added'}
-                  </button>
-                ) : (
-                  <button type="button" className="btn sm primary" disabled={!canWrite} title={canWrite ? `Connect ${p.display_name}` : READ_ONLY} onClick={() => onConnect(p)}><Plug size={14} aria-hidden="true" />Connect</button>
-                )}
-              </div>
-            </article>
-          )
-        })}
-      </div>
-    </section>
-  )
-}

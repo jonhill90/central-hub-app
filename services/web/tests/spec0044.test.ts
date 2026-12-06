@@ -247,7 +247,8 @@ describe('the pages show the harnesses (spec 0044)', () => {
   const ON: HarnessView = { state: 'on', workers: WORKERS as WbHarnessWorkers, note: null }
   it('/connect\'s card lists each worker with its host label, harnesses, state and heartbeat, the queue, and Quick Connect for each subscription', () => {
     const html = renderToStaticMarkup(createElement(ConnectClient, { view: VIEW, harness: ON, initialTab: 'models' }))
-    expect(html).toContain('Subscription Harnesses <small class="muted">(acpx · Zero API Key)</small>')
+    // Spec 0049: the workers' panel is the fleet; each subscription's Quick Connect is a card of the one providers grid.
+    expect(html).toContain('Harness workers <small class="muted">acpx</small>')
     expect(html).toContain('<b>Agent box 1</b><small><code>agent-box</code> · agent-box-1</small>')
     expect(html).toContain('<span class="hx-chip">claude-acpx</span><span class="hx-chip">codex-acpx</span>')
     expect(html).toMatch(/class="hx-state s-online"><span class="wb-dot" aria-hidden="true"><\/span>online<\/span><small class="hx-w-hb"[^>]*>12s ago<\/small>/)
@@ -257,7 +258,8 @@ describe('the pages show the harnesses (spec 0044)', () => {
     expect(html).toContain('2 / 2 online')
     for (const q of QUICK_HARNESSES) expect(html).toContain(`<b>${q.display_name}</b>`)
     expect(html.match(/Quick Connect<\/button>/g)).toHaveLength(2)
-    expect(html.slice(html.indexOf('<section class="hx-card"'), html.indexOf('<section class="wb-cpanel"'))).not.toMatch(/openbao:|secret_ref|Secret Ref|key_hint/)
+    expect(html.slice(html.indexOf('<section class="hx-card"'))).not.toMatch(/openbao:|secret_ref|Secret Ref|key_hint/)
+    for (const q of QUICK_HARNESSES) expect(html).toMatch(new RegExp(`data-entry="harness"><div class="wb-pv-top"><span class="wb-pmono brand-tile" aria-hidden="true"><svg[^>]*data-brand="${q.harness === 'claude-acpx' ? 'claude' : 'codex'}"`))
   })
   it('a saved subscription shows as connected; no worker is an honest empty state with the command to start one; a viewer is told it is an admin\'s', () => {
     const saved = { provider_id: 'claude-max-acpx', display_name: 'Claude Max (acpx)', kind: 'acpx_harness', base_url: 'acpx://claude-acpx', secret_ref: null, key_hint: null, enabled: true, status: 'connected', latency_ms: null, last_checked_at: null, has_secret_ref: false, created_at: T, updated_at: T, secret_status: 'subscription_harness', harness: 'claude-acpx' }

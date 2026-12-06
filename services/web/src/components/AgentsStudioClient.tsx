@@ -15,14 +15,16 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Bot, Box, Network, LayoutGrid, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
   AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, SKILLS_CATALOG, SKILLS_PINNED_REF, TEMPLATES, TOOLS,
-  draftBody, filterSkills, formatRule, isPinnedSkill, money, monogram, newAgentBody, num, parseRule, toDraft, toggle,
+  draftBody, filterSkills, formatRule, isPinnedSkill, money, newAgentBody, num, parseRule, toDraft, toggle,
   ACCESS_MODE_LABELS, CONNECTOR_KIND_LABELS, CONNECTOR_STATUS_LABELS,
-  type AgentDraft, type AgentTab, type BoxSpec, type SkillCategory, type WbAgent, type WbConnector, type WbModel, type WorkbenchView,
+  type AgentDraft, type AgentTab, type BoxSpec, type SkillCategory, type WbAgent, type WbConnector, type WbModel, type WbProvider, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { agentPath, boxSpecPath, send, sentence } from './workbench-api'
 import { CoordinationGraphView } from './CoordinationGraphSvg'
 import { AgentBoxWatch } from './AgentBoxWatch'
 import { LaneBadge } from './LaneBadge'
+import { BrandIcon } from './BrandIcon'
+import { agentSlug } from '@/lib/brand-icons'
 import { modelLane } from '@/lib/open-weight'
 import { cgFilter, nodeId, type CgFilter, type CoordinationWork } from '@/lib/coordination-graph'
 
@@ -103,7 +105,7 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
           {live && shown.map((a) => (
             <div key={a.agent_id} className={`wb-ag${a.agent_id === selected ? ' on' : ''}`}>
               <button type="button" className="wb-ag-pick" aria-pressed={a.agent_id === selected} onClick={() => pick(a.agent_id)}>
-                <span className={`wb-mono st-${a.status}`} aria-hidden="true">{monogram(a.display_name)}</span>
+                <span className={`wb-mono st-${a.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(a, view.models, view.providers)} size={18} /></span>
                 <span className="wb-ag-t"><b>{a.display_name}</b><small>{a.handle} · {a.primary_model ?? 'no model'}</small>
                   {(() => {
                     const model = (view.models ?? []).find((m) => m.model_id === a.primary_model) ?? null
@@ -123,7 +125,7 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
               <p className="wb-ro-sec">Agent sheets <span className="muted">read-only</span></p>
               {sheets.map((s) => (
                 <Link key={s.id} className="wb-ag wb-sheet" href={`/agents/${encodeURIComponent(s.id)}`}>
-                  <span className="wb-mono sheet" aria-hidden="true">{monogram(s.name)}</span>
+                  <span className="wb-mono sheet" aria-hidden="true"><FileText size={16} /></span>
                   <span className="wb-ag-t"><b>{s.name}</b><small>{s.purpose}</small></span>
                 </Link>
               ))}
@@ -141,7 +143,7 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
       <section className="wb-editor" aria-label="Agent workbench">
         {notice && <p className="wb-note ok wb-notice" role="status">{notice}</p>}
         {!live ? <Absence view={view} />
-          : agent ? <AgentEditor key={`${agent.agent_id}:${agent.version}`} agent={agent} models={view.models ?? []} modelsNote={view.notes.models ?? null} connectors={view.connectors ?? null} connectorsNote={view.notes.connectors ?? null} canWrite={view.canWrite} tab={tab} setTab={setTab} onSaved={replaced} onDeleted={removed} />
+          : agent ? <AgentEditor key={`${agent.agent_id}:${agent.version}`} agent={agent} models={view.models ?? []} providers={view.providers ?? []} modelsNote={view.notes.models ?? null} connectors={view.connectors ?? null} connectorsNote={view.notes.connectors ?? null} canWrite={view.canWrite} tab={tab} setTab={setTab} onSaved={replaced} onDeleted={removed} />
           : (
             <div className="wb-empty">
               <span className="icon-box"><Bot size={22} aria-hidden="true" /></span>
@@ -172,8 +174,8 @@ function Absence({ view }: { view: WorkbenchView }) {
   )
 }
 
-function AgentEditor({ agent, models, modelsNote, connectors, connectorsNote, canWrite, tab, setTab, onSaved, onDeleted }: {
-  agent: WbAgent; models: WbModel[]; modelsNote: string | null; connectors: WbConnector[] | null; connectorsNote: string | null
+function AgentEditor({ agent, models, providers = [], modelsNote, connectors, connectorsNote, canWrite, tab, setTab, onSaved, onDeleted }: {
+  agent: WbAgent; models: WbModel[]; providers?: WbProvider[]; modelsNote: string | null; connectors: WbConnector[] | null; connectorsNote: string | null
   canWrite: boolean; tab: AgentTab; setTab: (t: AgentTab) => void
   onSaved: (a: WbAgent) => void; onDeleted: (id: string) => void
 }) {
@@ -205,7 +207,7 @@ function AgentEditor({ agent, models, modelsNote, connectors, connectorsNote, ca
   return (
     <>
       <header className="wb-ed-head">
-        <span className={`wb-mono lg st-${d.status}`} aria-hidden="true">{monogram(d.display_name || agent.display_name)}</span>
+        <span className={`wb-mono lg st-${d.status}`} aria-hidden="true"><BrandIcon slug={agentSlug({ primary_model: d.primary_model || null }, models, providers)} size={24} /></span>
         <div className="wb-ed-t">
           <div className="wb-ed-nm"><h2>{d.display_name || agent.display_name}</h2><StatusPill status={d.status} /><span className="wb-ver">v{agent.version}</span></div>
           <small className="muted">{d.handle} · {agent.agent_id} · owner {d.owner}</small>

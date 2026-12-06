@@ -14,7 +14,9 @@ import {
   type CgEdgeKind, type CgFilter, type CgNode, type CoordinationGraph, type CoordinationWork,
 } from '@/lib/coordination-graph'
 import { STATUS_LABELS as TASK_STATUS_LABELS } from '@/lib/work-board-catalog'
-import { ACCESS_MODE_LABELS, CONNECTOR_KIND_LABELS, isPinnedSkill, monogram, type WbAgent, type WorkbenchView } from '@/lib/workbench-catalog'
+import { ACCESS_MODE_LABELS, CONNECTOR_KIND_LABELS, isPinnedSkill, type WbAgent, type WorkbenchView } from '@/lib/workbench-catalog'
+import { agentSlug } from '@/lib/brand-icons'
+import { BrandIcon } from './BrandIcon'
 
 const KIND_LABELS: Record<CgNode['kind'], string> = { agent: 'Agent', skill: 'Skill', tool: 'Tool', connector: 'Connector', model: 'Model', box: 'Box', provider: 'Provider' }
 const EDGE_ORDER: CgEdgeKind[] = ['handoff', 'depends', 'claim', 'delegates', 'bound', 'primary', 'fallback', 'box', 'served_by', 'uses']
@@ -104,7 +106,7 @@ export function CoordinationGraphView({ view, agents, work, initialFilter = 'all
                       {agent ? (
                         <>
                           <circle cx={26} cy={n.h / 2} r={15} className={`cg-mono st-${agent.status}`} />
-                          <text x={26} y={n.h / 2 + 4} textAnchor="middle" className="cg-mono-t">{monogram(agent.display_name)}</text>
+                          <g transform={`translate(${26 - 9},${n.h / 2 - 9})`} className="cg-mono-t"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={18} /></g>
                           <text x={48} y={23} className="cg-label">{clip(n.label, 15)}</text>
                           <text x={48} y={40} className="cg-sub">{clip(n.sub, 19)}</text>
                           <circle cx={n.w - 11} cy={11} r={4} className={`cg-sdot st-${agent.status}`} />

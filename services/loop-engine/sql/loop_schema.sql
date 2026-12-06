@@ -8,8 +8,8 @@
 -- migrations at once take turns.
 -- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
 -- grants only the task board's, change trail's, runtime facts', connectors', plugins', chat's, harness queue's,
--- ontology projection's, boxes' and scheduled triggers' table rights (specs 0039 to 0047) to facts-db's facts_reader
--- and facts_loader, where they exist.
+-- ontology projection's, boxes', scheduled triggers' and skill sources' table rights (specs 0039 to 0049) to facts-db's
+-- facts_reader and facts_loader, where they exist.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
@@ -29,6 +29,9 @@
 -- Spec 0047: a provider names its lane (api, open_weight_fast or subscription) and, with its models, the speed its last
 -- live call measured (latency_ms, tokens_per_sec, measured_at); loop.scheduled_triggers holds the loops serve's opt-in
 -- scheduler starts every interval_seconds, each claimed by compare and set on next_run_at so one firing starts one run.
+-- Spec 0049: a connector may also be openbao, kubernetes, paperclip or tailscale, and loop.skill_sources holds the marketplaces,
+-- plugin repositories and custom skills an admin adds beside the pinned catalog (a URL and ref, or a skill's markdown;
+-- never a key), each create, change and deletion a `skill_source` row of the change trail.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -316,10 +319,12 @@ CREATE TABLE IF NOT EXISTS loop.workbench_changes (
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
 -- Spec 0042: connectors and plugins are changed and recorded the same way. Spec 0045: and a vault write or removal, a
 -- `secret` row ("secret saved" or "secret removed", never the value); spec 0047: and a scheduled trigger made, changed,
--- deleted or run now (`schedule`). Replaced with the same text each time.
+-- deleted or run now (`schedule`); spec 0049: and a skill source added, changed or deleted (`skill_source`). Replaced
+-- with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
 ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
-  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box', 'schedule'));
+  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box', 'schedule',
+                         'skill_source'));
 -- Spec 0046: a connector's action run (op executed: its action, status and latency, never its parameters or answer),
 -- and a box launched (created), sent a command (executed) or stopped (updated). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_op_check;
@@ -334,7 +339,8 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   id              TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
   name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
-                                               'mcp_server', 'git_forge')),
+                                               'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip',
+                                               'tailscale')),
   endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512 AND endpoint_url ~ '^https?://'),
   access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
   secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
@@ -348,6 +354,13 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   version         INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Spec 0049: the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API are
+-- kinds too; a database
+-- made before them has the old CHECK, replaced with the same text each time.
+ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_kind_check;
+ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_kind_check
+  CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge',
+                  'openbao', 'kubernetes', 'paperclip', 'tailscale'));
 -- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_secret_ref_check;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_secret_ref_check
@@ -652,6 +665,27 @@ CREATE TABLE IF NOT EXISTS loop.scheduled_triggers (
 );
 CREATE INDEX IF NOT EXISTS scheduled_triggers_due ON loop.scheduled_triggers (enabled, next_run_at);
 
+-- Spec 0049: the skill sources an admin adds on /connect/extensions beside the pinned jonhill90/skills catalog
+-- (src/loop_engine/skill_sources.py), the same columns as SqliteWorkbenchStore's. A git marketplace or a plugin
+-- repository is an https URL to a named public host and an optional ref; a custom skill is its SKILL.md text and no
+-- URL. Nothing here is a key (the store refuses anything shaped like one), so facts_reader may read it. Configuration,
+-- changed in place.
+CREATE TABLE IF NOT EXISTS loop.skill_sources (
+  source_id      TEXT PRIMARY KEY CHECK (source_id ~ '^src-[0-9a-f]{8,64}$'),
+  name           TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+  kind           TEXT NOT NULL CHECK (kind IN ('git_marketplace', 'plugin_repo', 'custom_skill')),
+  repo_url       TEXT CHECK (repo_url IS NULL OR (length(repo_url) BETWEEN 1 AND 512 AND repo_url ~ '^https://')),
+  ref            TEXT CHECK (ref IS NULL OR ref ~ '^[A-Za-z0-9._/+-]{1,128}$'),
+  description    TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+  skill_markdown TEXT CHECK (skill_markdown IS NULL OR length(skill_markdown) BETWEEN 1 AND 65536),
+  enabled        BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by     TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((kind = 'custom_skill') = (skill_markdown IS NOT NULL) AND (kind = 'custom_skill') = (repo_url IS NULL)
+         AND (kind <> 'custom_skill' OR ref IS NULL))
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -753,6 +787,8 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- never the events, whose log and terminal lines are read only through loop-engine, by an admin.
 -- Spec 0047: the scheduled triggers, for loop-engine: it reads, makes, changes and deletes them; facts_reader reads them
 -- (a name, a graph, an interval and a payload that holds no key).
+-- Spec 0049: the skill sources likewise: loop-engine reads, adds, changes and deletes them; facts_reader reads them (a
+-- name, a URL and ref or a skill's text, none of it a key).
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -764,6 +800,7 @@ BEGIN
     GRANT SELECT ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates TO facts_reader;
     GRANT SELECT ON loop.box_executions TO facts_reader;
     GRANT SELECT ON loop.scheduled_triggers TO facts_reader;
+    GRANT SELECT ON loop.skill_sources TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -782,6 +819,7 @@ BEGIN
     GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
   END IF;
 END
 $$;

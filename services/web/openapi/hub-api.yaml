@@ -1517,8 +1517,152 @@ paths:
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/skill-sources:
+    get:
+      operationId: listSkillSources
+      summary: loop-engine's custom marketplace and skill source registry, git marketplaces, plugin repositories and custom skills; a source holds no secret (loop-engine GET /workbench/skill-sources). Admins only (spec 0049)
+      description: Admins only, even to read, as every skill source route is. Never cached.
+      responses:
+        '200': {description: The skill sources, content: {application/json: {schema: {$ref: '#/components/schemas/SkillSourceListResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: createSkillSource
+      summary: Add a git marketplace or plugin repository (an https URL on a public host and a ref) or author a custom skill (its SKILL.md); nothing shaped like a key (loop-engine POST /workbench/skill-sources). Admins only (spec 0049)
+      description: >
+        From this site only. A git_marketplace or plugin_repo names repo_url and no skill_markdown; a custom_skill names
+        skill_markdown and neither repo_url nor ref. Each create is a skill_source row of the change trail.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SkillSourceInput'}}}
+      responses:
+        '201': {description: The source added, content: {application/json: {schema: {$ref: '#/components/schemas/SkillSourceResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/skill-sources/{sourceId}:
+    patch:
+      operationId: updateSkillSource
+      summary: Change a skill source's name, URL, ref, description, SKILL.md or whether it is on; its kind is fixed (loop-engine PATCH /workbench/skill-sources/<id>). Admins only (spec 0049)
+      parameters:
+        - {name: sourceId, in: path, required: true, schema: {$ref: '#/components/schemas/SkillSourceId'}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SkillSourceChange'}}}
+      responses:
+        '200': {description: The source as changed, content: {application/json: {schema: {$ref: '#/components/schemas/SkillSourceResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    delete:
+      operationId: deleteSkillSource
+      summary: Delete a skill source (loop-engine DELETE /workbench/skill-sources/<id>). Admins only (spec 0049)
+      parameters:
+        - {name: sourceId, in: path, required: true, schema: {$ref: '#/components/schemas/SkillSourceId'}}
+      responses:
+        '200': {description: The source was deleted, content: {application/json: {schema: {$ref: '#/components/schemas/SkillSourceDeletedResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
+    SkillSourceId: {type: string, pattern: '^src-[0-9a-f]{8,64}$'}
+    SkillSourceKind: {enum: [git_marketplace, plugin_repo, custom_skill]}
+    SkillSourceInput:
+      type: object
+      additionalProperties: false
+      required: [name, kind]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        kind: {$ref: '#/components/schemas/SkillSourceKind'}
+        repo_url: {type: [string, 'null'], maxLength: 512, pattern: '^https://', description: "a git source's repository, https on a public host; null for a custom skill"}
+        ref: {type: [string, 'null'], pattern: '^[A-Za-z0-9._/+-]{1,128}$', description: "a branch, tag or commit; null for a custom skill"}
+        description: {type: string, maxLength: 1000, default: ''}
+        skill_markdown: {type: [string, 'null'], minLength: 1, maxLength: 65536, description: "a custom skill's SKILL.md; null for a git source"}
+        enabled: {type: boolean, default: true}
+    SkillSourceChange:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        repo_url: {type: [string, 'null'], maxLength: 512, pattern: '^https://'}
+        ref: {type: [string, 'null'], pattern: '^[A-Za-z0-9._/+-]{1,128}$'}
+        description: {type: string, maxLength: 1000}
+        skill_markdown: {type: [string, 'null'], minLength: 1, maxLength: 65536}
+        enabled: {type: boolean}
+    SkillSource:
+      type: object
+      additionalProperties: false
+      required: [source_id, name, kind, repo_url, ref, description, skill_markdown, enabled, created_by, created_at, updated_at]
+      properties:
+        source_id: {$ref: '#/components/schemas/SkillSourceId'}
+        name: {type: string, maxLength: 128}
+        kind: {$ref: '#/components/schemas/SkillSourceKind'}
+        repo_url: {type: [string, 'null'], maxLength: 512}
+        ref: {type: [string, 'null'], maxLength: 128}
+        description: {type: string, maxLength: 1000}
+        skill_markdown: {type: [string, 'null'], maxLength: 65536}
+        enabled: {type: boolean}
+        created_by: {type: string, maxLength: 128}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    SkillSourceListResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [skill_sources, count]
+          properties:
+            skill_sources: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/SkillSource'}}
+            count: {type: integer, minimum: 0}
+    SkillSourceResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result:
+          type: object
+          additionalProperties: false
+          required: [skill_source]
+          properties:
+            skill_source: {$ref: '#/components/schemas/SkillSource'}
+    SkillSourceDeletedResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [deleted, source_id]
+          properties:
+            deleted: {const: true}
+            source_id: {$ref: '#/components/schemas/SkillSourceId'}
     ScheduleId: {type: string, pattern: '^sch-[0-9a-f]{8,64}$'}
     SchedulePayload:
       type: object
@@ -3455,7 +3599,7 @@ components:
           properties:
             fact: {$ref: '#/components/schemas/RuntimeFact'}
     WorkbenchPluginId: {type: string, maxLength: 80, pattern: '^(skill|plugin|mcp_bundle):[a-z0-9][a-z0-9._-]{0,63}$'}
-    WorkbenchConnectorKind: {enum: [proxmox, grafana, opnsense, keycloak, obsidian, azure_tofu, mcp_server, git_forge]}
+    WorkbenchConnectorKind: {enum: [proxmox, grafana, opnsense, keycloak, obsidian, azure_tofu, mcp_server, git_forge, openbao, kubernetes, paperclip, tailscale]}
     WorkbenchAccessMode: {enum: [read_only, approval_gated]}
     WorkbenchConnectorStatus: {enum: [not_tested, connected, auth_required, unreachable, error], description: "spec 0042: connected is a 2xx answer, auth_required 401 or 403 (the probe sends no key), unreachable a refusal or failure to reach it, error anything else"}
     WorkbenchConnectorSecretRef:

@@ -1,10 +1,14 @@
-"""The operational loops' deterministic script checks (specs 0047 and 0048, arXiv:2608.21156v2). Standard library only.
+"""The operational loops' deterministic script checks (specs 0047 and 0048). Standard library only.
+
+These seven loops and their G-* nicknames are Central Hub's own design (spec 0049 corrected the attribution): the
+recovery and compensation ideas are inspired by Fig. 8 of arXiv:2608.21156v2 and by SagaLLM, but the paper defines
+no operational loop and none of these names.
 
 Seven graphs in graphs/ are made only of script nodes, asks and ends, so they spend no model token and every step is
 decided here, from the stores, never by a model:
 
 - `task-dag-execute.json` (G-Exec): `task_dag_plan`, `task_dag_dispatch`, `task_dag_verify`, `task_dag_close`.
-- `error-recovery.json` (G-Recover, Fig. 8): `recovery_inspect`, `recovery_classify`, `recovery_attempt`,
+- `error-recovery.json` (G-Recover): `recovery_inspect`, `recovery_classify`, `recovery_attempt`,
   `recovery_verify`.
 - `contradiction-resolve.json` (G-Contradict): `contradictions_pull`, `contradictions_evaluate`,
   `contradictions_draft`, `contradictions_apply`.
@@ -209,7 +213,7 @@ class OpsExecutor:
                     statuses[task_id] = task["status"] if task is not None else "missing"
         return statuses
 
-    # --- G-Recover: Fig. 8's error-recovery loop ------------------------------------------------------------------------
+    # --- G-Recover: the error-recovery loop ---------------------------------------------------------------------------
 
     def _recovery_inspect(self, request: NodeRequest) -> tuple[str, dict]:
         run, _, _ = self._failed_run(request)
@@ -547,7 +551,7 @@ class OpsExecutor:
             }, actor=ACTOR)
         return made["fact_id"]
 
-    # --- G-Onto: Layer 7 ontology evolution (spec 0048) ------------------------------------------------------------------
+    # --- G-Onto: ontology evolution (spec 0048) -----------------------------------------------------------------------
 
     def _ontology_scan(self, request: NodeRequest) -> tuple[str, dict]:
         scan = self._onto_scan(request)

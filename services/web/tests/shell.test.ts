@@ -78,17 +78,16 @@ describe('the H1 Twin Rolling Hills mark (spec 0034)', () => {
   })
 })
 
-describe('the grouped side menu and the Lab Map (spec 0034)', () => {
-  it('shows Operate, Build, Connect and Account with their links, and the Lab Map shut on home', () => {
+describe('the grouped side menu (spec 0034; no Lab Map since spec 0049)', () => {
+  it('shows Operate, Build, Connect and Account with their links, and no Lab Map', () => {
     const html = side(render('/'))
     const heads = [...html.matchAll(/<p class="nav-head" id="nav-(\w+)">([^<]+)<\/p>/g)].map((m) => m[2])
     expect(heads).toEqual(['Operate', 'Build', 'Connect', 'Account'])
     for (const l of nav.top) expect(html).toContain(`href="${l.href}"`)
-    expect(html).toMatch(/<details class="lab-map"><summary>/)
-    expect(html).toContain('<span class="lbl">Lab Map</span>')
-    // Every area and room is still a plain link in the page, inside the Lab Map.
-    const lab = html.slice(html.indexOf('class="lab-map"'))
-    for (const a of nav.areas) { expect(lab).toContain(`href="${a.href}"`); for (const r of a.children) expect(lab).toContain(`href="${r.href}"`) }
+    // Spec 0049: the stale Lab Map is gone from the menu: no disclosure, and no area or room link.
+    expect(html).not.toContain('lab-map')
+    expect(html).not.toContain('Lab Map')
+    for (const a of nav.areas) { expect(html).not.toContain(`href="${a.href}"`); for (const r of a.children) expect(html).not.toContain(`href="${r.href}"`) }
   })
   it('marks exactly the current workspace, also under it', () => {
     for (const [p, href] of [['/', '/'], ['/runs', '/runs'], ['/runs/run-1', '/runs'], ['/facts', '/facts'], ['/connect', '/connect'], ['/profile', '/profile']]) {
@@ -97,12 +96,13 @@ describe('the grouped side menu and the Lab Map (spec 0034)', () => {
       expect(current, p).toEqual([href])
     }
   })
-  it('opens the Lab Map and the area on an area or room page', () => {
+  it('an area or room page, still served, marks no workspace and opens nothing in the menu', () => {
     const a = nav.areas.find((x) => x.children.length > 0)!
     for (const p of [a.href, a.children[0].href]) {
       const html = side(render(p))
-      expect(html, p).toMatch(/<details class="lab-map" open="">/)
-      expect(html, p).toMatch(new RegExp(`<details open="" data-group="${a.id}">`))
+      expect(html, p).not.toContain('aria-current="page"')
+      expect(html, p).not.toContain('<details')
+      expect(render(p), p).toContain('<li><span>Catalog</span></li>')
     }
   })
   it('the top bar has the logo link, the breadcrumb and the search trigger', () => {
@@ -116,7 +116,6 @@ describe('the grouped side menu and the Lab Map (spec 0034)', () => {
     expect(shellSrc).toContain("const COLLAPSED_KEY = 'hub_sidebar_collapsed'")
     expect(shellSrc).toMatch(/localStorage\.setItem\(COLLAPSED_KEY/)
     expect(shellSrc).toMatch(/title=\{collapsed \? l\.label : undefined\}/)
-    expect(shellSrc).toMatch(/title=\{collapsed \? 'Lab Map' : undefined\}/)
     expect(render('/')).toMatch(/<button type="button" class="collapse" aria-label="Collapse sidebar">/)
     expect(app).toMatch(/\.shell \{[^}]*grid-template-columns: 232px 1fr;/)
     expect(app).toMatch(/\.shell\.collapsed \{ grid-template-columns: 64px 1fr; \}/)
@@ -127,10 +126,9 @@ describe('the augmented slate polish (spec 0034)', () => {
   it('the current item has a 3px emerald bar on a soft tint, and section heads are small tracked capitals', () => {
     expect(app).toMatch(/\.side a\[aria-current="page"\] \{ background: var\(--accent-soft\);/)
     expect(app).toMatch(/\.side a\[aria-current="page"\]::before \{[^}]*width: 3px;[^}]*background: var\(--accent\);/)
-    // An area or room in the open Lab Map gets the same bar, moved out to the menu's edge, never hidden.
-    expect(app).toMatch(/\.lab-body a\[aria-current="page"\]::before \{ left: -16px; \}/)
     expect(app).not.toMatch(/a\[aria-current="page"\]::before \{[^}]*display: none/)
-    expect(app).toMatch(/\.nav-head, \.lab-map > summary \.lbl \{[^}]*letter-spacing: \.1em; text-transform: uppercase;/)
+    expect(app).toMatch(/\.nav-head \{[^}]*letter-spacing: \.1em; text-transform: uppercase;/)
+    expect(app).not.toMatch(/\.lab-map/)
   })
   it('the loop graph and the fact graph sit on a dotted canvas', () => {
     expect(app).toMatch(/\.graph-scroll \{[^}]*background-image: radial-gradient\(circle, var\(--canvas-dot\)[^}]*background-size: 18px 18px;/)

@@ -2,7 +2,7 @@
  "name": "graph-evolve.json",
  "valid": true,
  "id": "graph-evolve/v1",
- "description": "G-Evolve: read the recent runs' and steps' telemetry (completion, abort and failure rates, rounds, exhausted bounds, the slowest and flakiest node of each graph), classify the optimization opportunities by fixed rules, draft a bounded tuning proposal and record it as an audited recommendation. No graph file is changed.",
+ "description": "G-Evolve, one of Central Hub's own deterministic operational loops (not the paper's): read the recent runs' and steps' telemetry (completion, abort and failure rates, rounds, exhausted bounds, the slowest and flakiest node of each graph), classify the optimization opportunities by fixed rules, draft a bounded tuning proposal and record it as an audited recommendation. No graph file is changed.",
  "node_count": 7,
  "max_rounds": 0,
  "format": "loop-engine-graph/v1",

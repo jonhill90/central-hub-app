@@ -10,6 +10,8 @@ import { loadVault, type VaultView } from '@/lib/secret-vault'
 import type { WorkbenchView } from '@/lib/workbench-catalog'
 import { loadCoordinationWork } from '@/lib/work-board'
 import type { CoordinationWork } from '@/lib/coordination-graph'
+import { loadSkillSources } from '@/lib/skill-sources-control'
+import type { SkillSourcesView } from '@/lib/skill-sources'
 
 export async function workbenchView(extras: readonly ('connectors' | 'marketplace')[] = []): Promise<WorkbenchView> {
   if (!configured()) return loadWorkbench(() => undefined, {}, extras)
@@ -36,4 +38,12 @@ export async function connectView(): Promise<{ view: WorkbenchView; harness: Har
   const [view, harness] = await Promise.all([loadWorkbench(() => c, {}, extras), loadHarness(() => c)])
   // After the seven reads above, not beside them: loop-engine's server takes a bounded burst of new connections.
   return { view, harness, vault: await loadVault(() => c) }
+}
+
+/** Spec 0049: the skill source registry's first read for /connect/extensions, an admin's: with loop control off no
+ *  cookie is read and nothing is called. */
+export async function skillSourcesView(canWrite: boolean): Promise<SkillSourcesView> {
+  if (!configured()) return loadSkillSources(() => undefined, false)
+  const c = (await cookies()).get(SESSION_COOKIE)?.value
+  return loadSkillSources(() => c, canWrite)
 }

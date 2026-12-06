@@ -2,7 +2,7 @@
  "name": "task-dag-execute.json",
  "valid": true,
  "id": "task-dag-execute/v1",
- "description": "G-Exec (arXiv:2608.21156v2): read a parent task's sub-task DAG from the board, compute its topological waves (a cycle is refused), dispatch the ready sub-tasks of each wave up to max_parallel, verify each wave before the next, and put the parent up for review once every sub-task is done.",
+ "description": "G-Exec, one of Central Hub's own deterministic operational loops (not the paper's): read a parent task's sub-task DAG from the board, compute its topological waves (a cycle is refused), dispatch the ready sub-tasks of each wave up to max_parallel, verify each wave before the next, and put the parent up for review once every sub-task is done.",
  "node_count": 11,
  "max_rounds": 10,
  "format": "loop-engine-graph/v1",

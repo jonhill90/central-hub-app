@@ -82,6 +82,17 @@ jobs:
           print("topology fixtures:", len(web), "differences:", bad or "none")
           sys.exit(1 if bad else 0)
           PY
+      - name: Every brand mark the web app draws has its provenance row (spec 0049)
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          marks = re.findall(r'^  "?([a-z-]+)"?: \{ title: ', pathlib.Path("services/web/src/lib/brand-icons.ts").read_text(), re.M)
+          doc = pathlib.Path("docs/reference/brand-icons-provenance.md").read_text()
+          rows = re.findall(r"^\| `([a-z-]+)` \|", doc, re.M)
+          missing, extra = sorted(set(marks) - set(rows)), sorted(set(rows) - set(marks))
+          print("brand marks:", len(marks), "rows:", len(rows), "missing:", missing or "none", "extra:", extra or "none")
+          sys.exit(1 if missing or extra or not marks else 0)
+          PY
       - name: No owner quotes in the docs (owner requests are stated in neutral words)
         run: |
           if grep -RInE --include='*.md' "(owner|Jon)(')?s? (own |typed )?(words?|line|message)[^.\"]{0,80}\"[^\"]{3,}\"|(owner|Jon|he|they) (wrote|said|typed|answered|replied|asked)[^.\"]{0,60}[:,]? *\"[^\"]{3,}\"|(Jon|the owner)[,:] [0-9-]+: *\"|Prompted by (Jon|the owner)[^.]{0,30}: *\"" docs README.md AGENTS.md services/*/README.md; then echo "owner quote found: state the request in neutral words with a date"; exit 1; fi
@@ -200,6 +211,13 @@ jobs:
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/schedules/sch-0123456789abcdef/trigger)" = 503
           test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/schedules/sch-0123456789abcdef)" = 503
           test "$(code http://127.0.0.1:3002/loops)" = 307
+          # Spec 0049: the skill source registry likewise, reads and changes, and the Connect sections send a signed-out visitor to sign in.
+          test "$(code http://127.0.0.1:3002/api/v1/workbench/skill-sources)" = 503
+          curl -s http://127.0.0.1:3002/api/v1/workbench/skill-sources | grep -q '"reason":"loop_control_not_configured"'
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","kind":"custom_skill","skill_markdown":"# x"}' http://127.0.0.1:3002/api/v1/workbench/skill-sources)" = 503
+          test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"enabled":false}' http://127.0.0.1:3002/api/v1/workbench/skill-sources/src-0123456789abcdef)" = 503
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/skill-sources/src-0123456789abcdef)" = 503
+          for p in connect/identity connect/systems connect/extensions connect/guardrails; do test "$(code http://127.0.0.1:3002/$p)" = 307; done
           # Spec 0029: /profile, like every page, sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/profile)" = 307
           test "$(code http://127.0.0.1:3002/)" = 307
@@ -258,6 +276,11 @@ jobs:
           test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"enabled":true}' http://127.0.0.1:3004/api/v1/workbench/schedules/sch-0123456789abcdef)" = 401
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/schedules/sch-0123456789abcdef/trigger)" = 401
           test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3004/api/v1/workbench/schedules/sch-0123456789abcdef)" = 401
+          # Spec 0049: the skill sources need a session once on, for a read and a change.
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/skill-sources)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","kind":"custom_skill","skill_markdown":"# x"}' http://127.0.0.1:3004/api/v1/workbench/skill-sources)" = 401
+          test "$(code -X PATCH -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"enabled":false}' http://127.0.0.1:3004/api/v1/workbench/skill-sources/src-0123456789abcdef)" = 401
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3004/api/v1/workbench/skill-sources/src-0123456789abcdef)" = 401
           kill $pid
           PORT=3003 HOSTNAME=127.0.0.1 HUB_AUTH=oidc HUB_OIDC_DIR=/nonexistent node .next/standalone/server.js &
           pid=$!
@@ -275,7 +298,9 @@ jobs:
           n=$(curl -sf http://127.0.0.1:3001/ | grep -o '<nav id="side".*</nav>' | grep -o '<a ' | wc -l)
           kill $pid
           echo "menu links: $n"
-          test "$n" -ge 15
+          # Spec 0049: the menu's eleven workspaces (the Lab Map's areas and rooms are gone), and the home page's three quick
+          # actions, which the greedy match runs on into.
+          test "$n" -eq 14
   image:
     runs-on: ubuntu-latest
     defaults:

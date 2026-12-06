@@ -2,7 +2,7 @@
  "name": "topology-route.json",
  "valid": true,
  "id": "topology-route/v1",
- "description": "G-Topology: read the workbench's providers, models (lane, tokens a second, latency) and agents and the recent steps' outcomes, score each model reliability x health x speed, recommend a primary and a fallback for the fast, heavy and verify lanes, and, when inputs.apply is true and a person approves, set each agent's models to its lane's (a dry run previews).",
+ "description": "G-Topology, one of Central Hub's own deterministic operational loops (not the paper's): read the workbench's providers, models (lane, tokens a second, latency) and agents and the recent steps' outcomes, score each model reliability x health x speed, recommend a primary and a fallback for the fast, heavy and verify lanes, and, when inputs.apply is true and a person approves, set each agent's models to its lane's (a dry run previews).",
  "node_count": 11,
  "max_rounds": 1,
  "format": "loop-engine-graph/v1",

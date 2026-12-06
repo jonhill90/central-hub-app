@@ -19,7 +19,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Archive, ArchiveRestore, Bot, Box, KeyRound, Lightbulb, ListChecks, ListPlus, MessageSquare, MessagesSquare, Plus, Search, Send, ShieldCheck, Sparkles, Workflow, Wrench } from 'lucide-react'
 import {
-  CHAT_STARTERS, ceiling, chatHistory, chatModels, money, monogram, num, readiness, receipt,
+  CHAT_STARTERS, ceiling, chatHistory, chatModels, money, num, readiness, receipt,
   type WbAgent, type WbChatError, type WbChatResult, type WbUsage, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import {
@@ -29,6 +29,8 @@ import {
 import { JOB_DONE, JOB_POLL_MAX, JOB_POLL_MS, harnessJobPath, pendingText, provenanceText, provenanceTitle, type JobStatus, type WbHarnessJob } from '@/lib/acpx'
 import { AssertFactDrawer, CreateTaskDrawer, type ReplyRef } from './ChatActionDrawers'
 import { send as request, sendChat, sentence } from './workbench-api'
+import { BrandIcon } from './BrandIcon'
+import { agentSlug } from '@/lib/brand-icons'
 
 /** One message on the page: a kept one (with its id) or one sent a moment ago; a reply sent now carries its receipt. */
 interface Turn {
@@ -278,7 +280,7 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
             const r = readiness(a, view.models, view.providers)
             return (
               <button key={a.agent_id} type="button" className={`ch-ag${a.agent_id === selected ? ' on' : ''}`} aria-pressed={a.agent_id === selected} onClick={() => pick(a.agent_id)}>
-                <span className={`wb-mono st-${a.status}`} aria-hidden="true">{monogram(a.display_name)}</span>
+                <span className={`wb-mono st-${a.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(a, view.models, view.providers)} size={18} /></span>
                 <span className="ch-ag-t">
                   <b>{a.display_name}</b>
                   <small>{a.role || a.handle}</small>
@@ -365,7 +367,7 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
           ) : (
             <>
               <header className="ch-head">
-                <span className={`wb-mono lg st-${agent.status}`} aria-hidden="true">{monogram(agent.display_name)}</span>
+                <span className={`wb-mono lg st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={24} /></span>
                 <div className="ch-head-t">
                   <h2>{active ? active.title : agent.display_name}</h2>
                   <small className="muted">{active ? <>{agent.display_name} · {active.message_count} kept message{active.message_count === 1 ? '' : 's'}{active.archived ? ' · archived' : ''}</> : (agent.role || agent.handle)}</small>
@@ -405,7 +407,7 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
                   <ol className="ch-msgs">
                     {thread.map((t, i) => (
                       <li key={t.message_id ?? `p${i}`} className={`ch-msg ${t.role === 'user' ? 'u' : t.role === 'system' ? `s ${t.status}` : 'a'}`}>
-                        {t.role === 'assistant' && <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true">{monogram(agent.display_name)}</span>}
+                        {t.role === 'assistant' && <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={16} /></span>}
                         {t.role === 'system' && <span className="ch-sys-ic" aria-hidden="true"><AlertTriangle size={14} /></span>}
                         <div className="ch-msg-b">
                           {t.role === 'system' ? <div className="ch-bubble"><strong>{t.status === 'error' ? 'Failed' : 'Refused'}</strong>{t.kept && typeof t.kept.metadata.code === 'string' ? <code className="ch-code">{t.kept.metadata.code}</code> : null} {said(t.content)}</div>
@@ -424,13 +426,13 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
                     ))}
                     {busy && (
                       <li className="ch-msg a pending">
-                        <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true">{monogram(agent.display_name)}</span>
+                        <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={16} /></span>
                         <div className="ch-msg-b"><div className="ch-bubble"><span className="ch-dots" aria-label="Waiting for the reply"><i /><i /><i /></span> Asking {model}…</div></div>
                       </li>
                     )}
                     {waiting && job && (
                       <li className="ch-msg a pending ch-job" aria-busy="true">
-                        <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true">{monogram(agent.display_name)}</span>
+                        <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={16} /></span>
                         <div className="ch-msg-b">
                           <div className="ch-bubble"><span className="ch-dots" aria-hidden="true"><i /><i /><i /></span> {pendingText(job.harness, job.status, job.worker)}</div>
                           <p className="ch-receipt"><code>{job.job_id} · {job.status}{job.note ? ` · ${job.note}` : ''}</code></p>

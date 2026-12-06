@@ -1,16 +1,12 @@
-// The Command Center on / (spec 0029, spec 0037): the live workbench pulse, the asks waiting on a person, the run board,
-// the workspaces and, folded shut at the bottom, the Lab Map of areas and rooms. It draws only what the page read on the
-// server and passes in; every tile carries whether its number is known (data-known) and says why when it is not.
+// The Command Center on / (spec 0029, spec 0037): the live workbench pulse, the asks waiting on a person, the run board
+// and the workspaces. Spec 0049 took out the Lab Map, whose static rooms disagreed with the live connectors. It draws only
+// what the page read on the server and passes in; every tile carries whether its number is known (data-known) and says
+// why when it is not.
 import Link from 'next/link'
-import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Layers, ListChecks, Map as MapIcon, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
+import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Layers, ListChecks, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
 import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
-import type { Area, Room } from '@/lib/types'
 import { BOARD, agentPulse, askMetric, deriveRunBoard, factMetric, providerPulse, pulseLine, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
-import { StatusBadge } from './StatusBadge'
 import { RunPill, when } from './RunParts'
-import { areaIcon } from './icons'
-
-const roomsText = (n: number) => (n === 1 ? '1 room' : `${n} rooms`)
 
 function Kpi({ label, m, Icon, href, alert }: { label: string; m: Pulse; Icon: typeof Activity; href: string; alert?: boolean }) {
   return (
@@ -34,8 +30,8 @@ export const WORKSPACES = [
   { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },
 ]
 
-export function CommandCenter({ areas, rooms, sheets, list, asked = list, stats, view, now }: {
-  areas: Area[]; rooms: Room[]; sheets: number | null
+export function CommandCenter({ sheets, list, asked = list, stats, view, now }: {
+  sheets: number | null
   /** The newest runs, for the board; and the runs paused on a question, read on their own so none is missed. */
   list: RunList | null; asked?: RunList | null
   stats: FactStats | null; view: WorkbenchPulseView; now: number
@@ -123,22 +119,6 @@ export function CommandCenter({ areas, rooms, sheets, list, asked = list, stats,
           </Link>
         ))}
       </div>
-
-      <details className="card lab-map-disclosure" id="areas">
-        <summary><MapIcon size={18} aria-hidden="true" /><strong>Lab Map</strong> <span className="muted">· {areas.length} {areas.length === 1 ? 'area' : 'areas'}, {roomsText(rooms.length)}</span></summary>
-        <div className="grid compact">
-          {areas.map((a) => {
-            const Icon = areaIcon(a.id)
-            return (
-              <article className="card" key={a.id}>
-                <div className="head"><span className="icon-box"><Icon size={20} aria-hidden="true" /></span><h3><Link href={`/areas/${a.id}`}>{a.name}</Link></h3></div>
-                <p>{a.summary}</p>
-                <StatusBadge status={a.status} /> <small>{roomsText(rooms.filter((r) => r.area === a.id).length)}</small>
-              </article>
-            )
-          })}
-        </div>
-      </details>
     </>
   )
 }

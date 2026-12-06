@@ -33,7 +33,7 @@ describe('the four new operational graphs (spec 0048)', () => {
   })
   it('names exactly the seven operational graphs with their badges, every one a shipped file', () => {
     expect(OPERATIONAL_GRAPHS).toEqual({
-      'task-dag-execute.json': 'G-Exec · parallel task DAG',
+      'task-dag-execute.json': 'G-Exec · task DAG waves',
       'error-recovery.json': 'G-Recover · error recovery',
       'contradiction-resolve.json': 'G-Contradict · contradictions',
       'saga-compensate.json': 'G-Saga · compensating rollback',
@@ -62,8 +62,8 @@ describe('the /loops graph catalog filter pills (spec 0048)', () => {
   })
   it('renders the count, the three pills with All pressed, and every operational badge', () => {
     const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: [...ENTRIES, { name: 'broken.json', valid: false }] }))
-    expect(html).toContain('<span class="wb-count">16</span>')
-    expect(html).toContain('role="group" aria-label="Show graphs"')
+    expect(html).toContain(' Loop Definitions (16)</h2>')
+    expect(html).toContain('role="group" aria-label="Show loop definitions"')
     expect(html).toContain('aria-pressed="true">All <b>16</b></button>')
     expect(html).toContain('aria-pressed="false">Operational <b>7</b></button>')
     expect(html).toContain('aria-pressed="false">Delivery <b>9</b></button>')

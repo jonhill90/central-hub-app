@@ -19,6 +19,11 @@ in as an admin and no route is mocked. scripts/realdata_playwright.mjs drives he
 in three viewports (1440x900 dark and light, 390x844 dark), with no click, no tab switch and no scroll, and writes a
 first-screen PNG and a whole-page PNG per route and viewport and what each page showed.
 
+It refuses a dump that is not a real export: one inside this repository, or whose path names a fixture or a seed, unless
+--allow-fixture-self-test is passed (then mode is "fixture-self-test", and --mode gate is refused). A real export must
+carry its `-- Rows:` header, the database must hold exactly those counts, and it must hold at least 100 entities and
+300 facts, unless its sha256 matches --expect-sha256 (a mismatch always stops the run).
+
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
 /facts assertions) and proof-manifest.json (the git commit, the dump's sha256, the database's counts, the time, the
 viewports, every PNG's sha256 and whether the assertions passed). Neither holds a path outside --out, a password, the
@@ -55,15 +60,21 @@ FACTS_TABLES = LOOP_ENGINE / "tests" / "facts_db_tables.sql"  # facts-db's init.
 DRIVER = Path(__file__).resolve().parent / "realdata_playwright.mjs"
 
 MODE = "realdata-empty-workbench"
+FIXTURE_MODE = "fixture-self-test"
+FIXTURE_WORDS = ("fixture", "seed")
+# A real export's floor: the notebook's graph is far above it; a hand-made sample is far below.
+REAL_FLOOR = {"entities": 100, "facts": 300}
 ROUTES = ("/", "/facts", "/agents", "/runs", "/work", "/loops", "/connect", "/dictionary", "/harness")
 VIEWPORTS = (
     {"name": "desktop-dark", "width": 1440, "height": 900, "color_scheme": "dark", "mobile": False},
     {"name": "desktop-light", "width": 1440, "height": 900, "color_scheme": "light", "mobile": False},
     {"name": "mobile-dark", "width": 390, "height": 844, "color_scheme": "dark", "mobile": True},
 )
-# Wave 1's /facts gate (the master plan's round 3): each viewport's first, fitted frame of the real dump.
+# Wave 1's /facts gate (the master plan's round 3): each viewport's first, fitted frame of the real dump. A viewport
+# narrower than mobile_below_width needs fewer labels: a phone's stage holds about half a desktop's.
 WAVE1 = {"min_entity_nodes": 150, "max_share_kind_other": 0.10, "max_literal_leaf_nodes": 0, "min_edges_per_entity": 0.8,
-         "min_visible_labels": 12, "max_label_overlap_ratio": 0.05}
+         "min_visible_labels_desktop": 12, "min_visible_labels_mobile": 6, "mobile_below_width": 1000,
+         "max_label_overlap_ratio": 0.05}
 # The loop tables serve fills itself from ontology.json at start (spec 0045): a projection, not workbench data.
 PROJECTION = ("ontology_meta", "ontology_kinds", "ontology_predicates")
 ROLES = ("loop_engine", "facts_loader", "facts_reader")
@@ -99,6 +110,54 @@ def header_counts(sql_text: str) -> dict | None:
     return {"entities": int(m[1]), "evidence": int(m[2]), "facts": int(m[3])} if m else None
 
 
+def source_mode(facts_sql: Path, *, allow_fixture: bool, run_mode: str) -> str:
+    """The run's mode from where the dump lives: a real export, or (only when asked) a fixture self-test. A dump inside
+    this repository, or whose path names a fixture or a seed, is never a real export."""
+    path = facts_sql.resolve()
+    inside = path == ROOT or ROOT in path.parents
+    named = [w for w in FIXTURE_WORDS if w in str(path).lower()]
+    if not (inside or named):
+        return MODE
+    why = "it is inside the repository" if inside else f"its path names {' and '.join(repr(w) for w in named)}"
+    if not allow_fixture:
+        raise SetupError(f"NOT_A_REAL_EXPORT: --facts-sql is not a real export ({why}); "
+                         "pass --allow-fixture-self-test to run it as a fixture self-test")
+    if run_mode == "gate":
+        raise SetupError("--mode gate needs a real export, not a fixture self-test")
+    return FIXTURE_MODE
+
+
+def check_sha256(facts_sha256: str, expect: str) -> bool:
+    """True when --expect-sha256 was given and matches; False when it was not given; stops the run on a mismatch."""
+    if not expect:
+        return False
+    if facts_sha256 != expect.strip().lower():
+        raise SetupError(f"SHA256_MISMATCH: the dump's sha256 is {facts_sha256}, not --expect-sha256 {expect.strip()}")
+    return True
+
+
+def check_provenance(header: dict | None, counts: dict | None, *, sha_matched: bool) -> None:
+    """A real export's proof of origin: its own `-- Rows:` header, the database holding exactly those counts (when
+    counts are given, after the load) and, unless its sha256 was matched, at least REAL_FLOOR rows."""
+    if header is None:
+        raise SetupError("NO_EXPORT_HEADER: --facts-sql has no `-- Rows: N entities, N evidence, N facts` header")
+    if counts is not None and not counts_match(header, counts):
+        raise SetupError(f"COUNTS_MISMATCH: the database holds {counts}, not the dump header's {header}")
+    low = {k: header[k] for k, floor in REAL_FLOOR.items() if header[k] < floor}
+    if low and not sha_matched:
+        raise SetupError(f"BELOW_REAL_FLOOR: {low} is below a real export's floor {REAL_FLOOR}; "
+                         "pass --expect-sha256 to bind a smaller real export by its sha256")
+
+
+def counts_match(header: dict | None, db_counts: dict) -> bool:
+    return header is not None and all(db_counts.get(k) == v for k, v in header.items())
+
+
+def min_visible_labels(width: int) -> int:
+    """Wave 1's label floor for a viewport this wide."""
+    return WAVE1["min_visible_labels_mobile" if width < WAVE1["mobile_below_width"] else "min_visible_labels_desktop"]
+
+
 def hkdf_sha256(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
     """RFC 5869 with SHA-256, as node:crypto's hkdfSync computes it."""
     prk = hmac.new(salt, ikm, hashlib.sha256).digest()
@@ -121,8 +180,9 @@ def seal_session(client_secret: str, payload: dict) -> str:
     return f"{body}.{_b64u(hmac.new(key, body.encode(), hashlib.sha256).digest())}"
 
 
-def evaluate_facts(graph: dict | None) -> list[str]:
-    """Wave 1's /facts assertions over one viewport's canvas numbers; every failure, each with its numbers."""
+def evaluate_facts(graph: dict | None, width: int) -> list[str]:
+    """Wave 1's /facts assertions over one viewport's canvas numbers (the viewport `width` px wide); every failure,
+    each with its numbers."""
     if not graph:
         return ["no canvas metrics: window.__HUB_GRAPH_METRICS__ was never published"]
     fails = []
@@ -137,9 +197,9 @@ def evaluate_facts(graph: dict | None) -> list[str]:
         fails.append(f"literal_leaf_nodes {lit} > {WAVE1['max_literal_leaf_nodes']}")
     if edges < WAVE1["min_edges_per_entity"] * n or n == 0:
         fails.append(f"entity_edges {edges} < {WAVE1['min_edges_per_entity']} * rendered_entity_nodes {n}")
-    labels = graph.get("visible_labels", 0)
-    if labels < WAVE1["min_visible_labels"]:
-        fails.append(f"visible_labels {labels} < {WAVE1['min_visible_labels']}")
+    labels, floor = graph.get("visible_labels", 0), min_visible_labels(width)
+    if labels < floor:
+        fails.append(f"visible_labels {labels} < {floor}")
     overlap = graph.get("label_overlap_ratio", 1.0)
     if overlap > WAVE1["max_label_overlap_ratio"]:
         fails.append(f"label_overlap_ratio {overlap} > {WAVE1['max_label_overlap_ratio']}")
@@ -161,9 +221,10 @@ def evaluate_route(r: dict) -> list[str]:
     return fails
 
 
-def build_metrics(results: list[dict], db_counts: dict) -> dict:
+def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE) -> dict:
     """metrics.json: every route by viewport, /facts' canvas numbers and Wave 1's assertions by viewport."""
     routes: dict = {}
+    widths = {v["name"]: v["width"] for v in VIEWPORTS}
     facts, assertions, route_checks = {}, {}, {}
     for r in results:
         routes.setdefault(r["route"], {})[r["viewport"]] = {k: v for k, v in r.items() if k not in ("route", "viewport")}
@@ -174,23 +235,25 @@ def build_metrics(results: list[dict], db_counts: dict) -> dict:
             if g:
                 g["facts_total_in_db"] = db_counts.get("facts")
             facts[r["viewport"]] = g or None
-            f = evaluate_facts(r.get("graph"))
+            f = evaluate_facts(r.get("graph"), widths[r["viewport"]])
             assertions[r["viewport"]] = {"pass": not f, "failures": f}
-    return {"schema": "hub-realdata-metrics/1", "mode": MODE, "wave1_thresholds": WAVE1, "db_counts": db_counts,
+    return {"schema": "hub-realdata-metrics/1", "mode": mode, "wave1_thresholds": WAVE1, "db_counts": db_counts,
             "facts": facts, "facts_assertions": assertions, "route_checks": route_checks, "routes": routes}
 
 
 def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: str, db_counts: dict, header: dict | None,
-                   git: dict, run_mode: str, pg_version: str, shots: list[dict], timestamp: str) -> dict:
+                   git: dict, run_mode: str, pg_version: str, shots: list[dict], timestamp: str, mode: str = MODE,
+                   sha256_expected: bool = False) -> dict:
     """proof-manifest.json: what was measured, from which dump and commit, and each PNG's sha256 (read from disk)."""
     facts_fail = {v: a["failures"] for v, a in metrics["facts_assertions"].items() if not a["pass"]}
     route_fail = {f"{route} {v}": c["failures"] for route, by in metrics["route_checks"].items()
                   for v, c in by.items() if not c["pass"]}
     files = [{**s, "sha256": sha256_file(out / s["file"])} for s in shots]
     assert_facts = bool(metrics["facts_assertions"]) and not facts_fail
+    match = counts_match(header, db_counts)
     return {
         "schema": "hub-realdata-proof/1",
-        "mode": MODE,
+        "mode": mode,
         "run_mode": run_mode,
         "timestamp_utc": timestamp,
         "git_sha": git["sha"],
@@ -198,9 +261,10 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "facts_sql_name": facts_sql.name,
         "facts_sql_bytes": facts_sql.stat().st_size,
         "facts_sql_sha256": facts_sha256,
+        "facts_sql_sha256_expected": sha256_expected,
         "facts_sql_header_counts": header,
         "db_counts": db_counts,
-        "counts_match_header": header is not None and all(db_counts.get(k) == v for k, v in header.items()),
+        "counts_match_header": match,
         "loop_workbench_empty": db_counts.get("loop_rows") == 0,
         "postgres_version": pg_version,
         "routes": list(ROUTES),
@@ -212,7 +276,8 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "facts_failures": facts_fail,
         "assert_routes_pass": not route_fail,
         "route_failures": route_fail,
-        "gate_pass": assert_facts and not route_fail and db_counts.get("loop_rows") == 0,
+        # Only a real export whose header the database matches can pass: a fixture self-test never does.
+        "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0),
     }
 
 
@@ -463,10 +528,14 @@ def harness(args: argparse.Namespace) -> int:
     out = Path(args.out).expanduser().resolve()
     if out == ROOT or ROOT in out.parents:
         raise SetupError("--out must be outside the repository: screenshots are not committed")
-    out.mkdir(parents=True, exist_ok=True)
+    mode = source_mode(facts_sql, allow_fixture=args.allow_fixture_self_test, run_mode=args.mode)
     facts_sha = sha256_file(facts_sql)
+    sha_matched = check_sha256(facts_sha, args.expect_sha256)
     header = header_counts(facts_sql.read_text(encoding="utf-8", errors="replace"))
-    log(f"facts dump {facts_sql.name}: sha256 {facts_sha}, header {header}")
+    if mode == MODE:
+        check_provenance(header, None, sha_matched=sha_matched)
+    out.mkdir(parents=True, exist_ok=True)
+    log(f"facts dump {facts_sql.name}: mode {mode}, sha256 {facts_sha}, header {header}")
     build_web(args.skip_build)
     with tempfile.TemporaryDirectory(prefix="rdh-work-") as tmp, pg_server(args.pg_locale) as admin:
         work = Path(tmp)
@@ -478,6 +547,8 @@ def harness(args: argparse.Namespace) -> int:
         db.grant_loop_reads()
         db.load(facts_sql)
         counts = db.counts()
+        if mode == MODE:
+            check_provenance(header, counts, sha_matched=sha_matched)
         before = db.loop_rows()
         log(f"database: {counts}; loop tables {len(before)}, rows {sum(before.values())}")
         if args.expect_counts:
@@ -522,15 +593,16 @@ def harness(args: argparse.Namespace) -> int:
     db_counts = {**counts, "loop_rows": sum(workbench_rows.values()), "loop_rows_before_serve": sum(before.values()),
                  "loop_tables": len(after), "loop_ontology_projection_rows": sum(after.get(t, 0) for t in PROJECTION),
                  "loop_nonempty_tables": sorted(t for t, n in workbench_rows.items() if n)}
-    metrics = build_metrics(results, db_counts)
+    metrics = build_metrics(results, db_counts, mode)
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2, sort_keys=True) + "\n")
     shots = [{"file": r[key], "route": r["route"], "viewport": r["viewport"], "capture": cap}
              for r in results for key, cap in (("screenshot", "first-screen"), ("screenshot_full", "full-page"))]
     manifest = build_manifest(out=out, metrics=metrics, facts_sql=facts_sql, facts_sha256=facts_sha, db_counts=db_counts,
                               header=header, git=git_info(), run_mode=args.mode, pg_version=pg_version, shots=shots,
-                              timestamp=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                              timestamp=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                              mode=mode, sha256_expected=sha_matched)
     (out / "proof-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    print(json.dumps({"assert_facts_pass": manifest["assert_facts_pass"], "assert_routes_pass": manifest["assert_routes_pass"],
+    print(json.dumps({"mode": mode, "assert_facts_pass": manifest["assert_facts_pass"], "assert_routes_pass": manifest["assert_routes_pass"],
                       "gate_pass": manifest["gate_pass"], "db_counts": {k: db_counts[k] for k in ("entities", "evidence", "facts", "entity_to_entity_edges", "loop_rows")},
                       "facts": metrics["facts"], "facts_failures": manifest["facts_failures"],
                       "route_failures": manifest["route_failures"]}, indent=2, sort_keys=True))
@@ -555,6 +627,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--chromium", default=os.environ.get("REALDATA_CHROMIUM", ""),
                    help="a Chromium or chrome-headless-shell to launch; default: Playwright's own, else its browser cache")
     p.add_argument("--expect-counts", default="", help="ENTITIES,EVIDENCE,FACTS the database must hold, or stop (exit 2)")
+    p.add_argument("--expect-sha256", default="",
+                   help="the dump's sha256; a mismatch stops the run (exit 2), a match lifts the real-data row floor")
+    p.add_argument("--allow-fixture-self-test", action="store_true",
+                   help="let a dump inside the repository or named fixture/seed run, as mode fixture-self-test (never --mode gate)")
     p.add_argument("--pg-locale", default="en_US.UTF-8", help="the throwaway cluster's locale (default en_US.UTF-8)")
     p.add_argument("--skip-build", action="store_true", help="reuse services/web/.next when it has a standalone server")
     return p.parse_args(argv)

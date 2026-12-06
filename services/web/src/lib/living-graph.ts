@@ -210,13 +210,14 @@ export interface GraphMetrics {
 const overlaps = (a: LabelBox, b: LabelBox) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
 /** The frame's numbers: entity and value nodes, the edges between two entities, the share of entities of kind `other`,
- *  the labels drawn on the stage and the share of those that overlap another. Reads; changes nothing. */
+ *  the labels whose centre is on the stage and the share of those that overlap another. Reads; changes nothing. */
 export function graphMetrics(g: Pick<LivingGraph, 'nodes' | 'edges' | 'facts' | 'drawnFacts'>, k: number, w: number, h: number, labels: readonly LabelBox[], simAlpha: number): GraphMetrics {
   const entities = g.nodes.filter((n) => n.kind === 'entity')
   const ids = new Set(entities.map((n) => n.id))
   const kinds: Record<string, number> = {}
   for (const n of entities) kinds[n.ek ?? 'other'] = (kinds[n.ek ?? 'other'] ?? 0) + 1
-  const shown = labels.filter((b) => b.x < w && b.x + b.w > 0 && b.y < h && b.y + b.h > 0)
+  // A label counts as visible only when its centre is on the stage: one cut off at an edge cannot be read.
+  const shown = labels.filter((b) => { const cx = b.x + b.w / 2, cy = b.y + b.h / 2; return cx >= 0 && cx <= w && cy >= 0 && cy <= h })
   const hit = shown.filter((a, i) => shown.some((b, j) => i !== j && overlaps(a, b))).length
   const round = (x: number) => Math.round(x * 10000) / 10000
   return {

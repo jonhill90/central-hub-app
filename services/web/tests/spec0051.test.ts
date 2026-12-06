@@ -26,6 +26,11 @@ describe('graphMetrics', () => {
     expect(m.label_overlap_ratio).toBe(0.6667)
     expect(m.settled).toBe(true)
   })
+  it('counts a label only when its centre lies inside the stage', () => {
+    // Centres: (-5, 50) left of the stage, (895, 50) inside, (450, 517) below it, (450, 0) on its top edge.
+    const labels: LabelBox[] = [{ x: -30, y: 44, w: 50, h: 12 }, { x: 870, y: 44, w: 50, h: 12 }, { x: 430, y: 511, w: 40, h: 12 }, { x: 430, y: -6, w: 40, h: 12 }]
+    expect(graphMetrics(G, 1, 900, 512, labels, 0.001).visible_labels).toBe(2)
+  })
   it('answers zero shares for an empty graph', () => {
     expect(graphMetrics({ facts: 0, drawnFacts: 0, nodes: [], edges: [] }, 1, 10, 10, [], 0)).toMatchObject({ share_kind_other: 0, label_overlap_ratio: 0, rendered_entity_nodes: 0 })
   })

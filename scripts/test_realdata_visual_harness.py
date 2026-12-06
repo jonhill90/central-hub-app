@@ -130,10 +130,42 @@ class Gate(unittest.TestCase):
         for key, bad in (("rendered_entity_nodes", 149), ("share_kind_other", 0.11), ("literal_leaf_nodes", 1),
                          ("entity_edges", 100), ("visible_labels", 11), ("label_overlap_ratio", 0.06), ("settled", False)):
             with self.subTest(key=key):
-                self.assertEqual(len(H.evaluate_facts({**WAVE1_GOOD, key: bad})), 1)
+                self.assertEqual(len(H.evaluate_facts({**WAVE1_GOOD, key: bad}, 1440)), 1)
+
+    def test_mobile_needs_6_labels_and_desktop_12(self):
+        eight = {**WAVE1_GOOD, "visible_labels": 8}
+        self.assertEqual(H.evaluate_facts(eight, 390), [])
+        self.assertEqual(H.evaluate_facts(eight, 999), [])
+        self.assertEqual(H.evaluate_facts(eight, 1000), ["visible_labels 8 < 12"])
+        self.assertEqual(H.evaluate_facts(eight, 1440), ["visible_labels 8 < 12"])
+        self.assertEqual(H.evaluate_facts({**WAVE1_GOOD, "visible_labels": 5}, 390), ["visible_labels 5 < 6"])
+        self.assertEqual(H.evaluate_facts({**WAVE1_GOOD, "visible_labels": 6}, 390), [])
+        tmp, _, metrics, _ = run_manifest(eight, "gate")
+        with tmp:
+            self.assertTrue(metrics["facts_assertions"]["mobile-dark"]["pass"])
+            self.assertFalse(metrics["facts_assertions"]["desktop-dark"]["pass"])
+            self.assertFalse(metrics["facts_assertions"]["desktop-light"]["pass"])
+
+    def test_a_fixture_self_test_never_passes_the_gate(self):
+        tmp, out, metrics, _ = run_manifest(WAVE1_GOOD, "baseline")
+        with tmp:
+            m = H.build_manifest(out=out, metrics=metrics, facts_sql=FIXTURE, facts_sha256="x", db_counts=COUNTS,
+                                 header=H.header_counts(FIXTURE.read_text()), git={"sha": "abc", "dirty": False},
+                                 run_mode="baseline", pg_version="16", shots=[], timestamp="t", mode=H.FIXTURE_MODE)
+            self.assertEqual(m["mode"], "fixture-self-test")
+            self.assertFalse(m["gate_pass"])
+
+    def test_a_header_the_database_does_not_match_fails_the_gate(self):
+        tmp, out, metrics, _ = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            m = H.build_manifest(out=out, metrics=metrics, facts_sql=FIXTURE, facts_sha256="x", db_counts={**COUNTS, "facts": 4},
+                                 header=H.header_counts(FIXTURE.read_text()), git={"sha": "abc", "dirty": False},
+                                 run_mode="gate", pg_version="16", shots=[], timestamp="t")
+            self.assertFalse(m["counts_match_header"])
+            self.assertFalse(m["gate_pass"])
 
     def test_no_canvas_metrics_fail(self):
-        self.assertEqual(len(H.evaluate_facts(None)), 1)
+        self.assertEqual(len(H.evaluate_facts(None, 1440)), 1)
         tmp, _, _, m = run_manifest(None, "gate")
         with tmp:
             self.assertEqual(H.exit_code("gate", m), 1)
@@ -193,6 +225,84 @@ class Parts(unittest.TestCase):
         args = H.parse_args(["--facts-sql", str(REPO / "no-such.sql"), "--out", tempfile.gettempdir()])
         with self.assertRaisesRegex(H.SetupError, "MISSING_SOURCE"):
             H.harness(args)
+
+
+REAL_HEADER = {"entities": 224, "evidence": 224, "facts": 858}
+
+
+class Provenance(unittest.TestCase):
+    """Only a real export, from outside the repository, is a real-data run (spec 0051, "The source")."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def dump(self, name: str, header: dict = REAL_HEADER) -> Path:
+        path = self.dir / name
+        path.write_text(f"-- Rows: {header['entities']} entities, {header['evidence']} evidence, {header['facts']} facts\nSELECT 1;\n")
+        return path
+
+    def harness(self, *argv: str) -> None:
+        H.harness(H.parse_args([*argv, "--out", str(self.dir / "out")]))
+
+    def test_the_repositorys_fixture_is_rejected_in_real_data_mode(self):
+        for mode in ("baseline", "gate"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(H.SetupError, "NOT_A_REAL_EXPORT"):
+                self.harness("--facts-sql", str(FIXTURE), "--mode", mode)
+        self.assertFalse((self.dir / "out").exists())
+
+    def test_a_dump_inside_the_repository_or_named_fixture_or_seed_is_rejected(self):
+        outside = self.dump("facts-graph.sql")
+        self.assertEqual(H.source_mode(outside, allow_fixture=False, run_mode="gate"), H.MODE)
+        for path in (REPO / "facts-graph.sql", self.dump("my-Fixture.sql"), self.dump("SEED-facts.sql"),
+                     self.dir / "seeds" / "facts-graph.sql"):
+            with self.subTest(path=path.name), self.assertRaisesRegex(H.SetupError, "NOT_A_REAL_EXPORT"):
+                H.source_mode(path, allow_fixture=False, run_mode="baseline")
+
+    def test_allow_fixture_self_test_records_its_mode_and_refuses_gate(self):
+        self.assertEqual(H.source_mode(FIXTURE, allow_fixture=True, run_mode="baseline"), "fixture-self-test")
+        self.assertNotEqual(H.FIXTURE_MODE, H.MODE)
+        with self.assertRaisesRegex(H.SetupError, "--mode gate"):
+            self.harness("--facts-sql", str(FIXTURE), "--mode", "gate", "--allow-fixture-self-test")
+        self.assertTrue(H.parse_args(["--facts-sql", "a", "--out", "b", "--allow-fixture-self-test"]).allow_fixture_self_test)
+
+    def test_an_expect_sha256_mismatch_fails(self):
+        path = self.dump("facts-graph.sql")
+        with self.assertRaisesRegex(H.SetupError, "SHA256_MISMATCH"):
+            self.harness("--facts-sql", str(path), "--expect-sha256", "0" * 64)
+        self.assertFalse((self.dir / "out").exists())
+        self.assertFalse(H.check_sha256(H.sha256_file(path), ""))
+        self.assertTrue(H.check_sha256(H.sha256_file(path), H.sha256_file(path).upper()))
+
+    def test_a_real_export_needs_its_header(self):
+        path = self.dir / "facts-graph.sql"
+        path.write_text("SELECT 1;\n")
+        with self.assertRaisesRegex(H.SetupError, "NO_EXPORT_HEADER"):
+            self.harness("--facts-sql", str(path))
+        with self.assertRaisesRegex(H.SetupError, "NO_EXPORT_HEADER"):
+            H.check_provenance(None, None, sha_matched=True)
+
+    def test_the_database_must_match_the_header(self):
+        H.check_provenance(REAL_HEADER, {**REAL_HEADER, "active_facts": 800}, sha_matched=False)
+        with self.assertRaisesRegex(H.SetupError, "COUNTS_MISMATCH"):
+            H.check_provenance(REAL_HEADER, {**REAL_HEADER, "facts": 857}, sha_matched=False)
+        with self.assertRaisesRegex(H.SetupError, "COUNTS_MISMATCH"):
+            H.check_provenance(REAL_HEADER, {**REAL_HEADER, "facts": 857}, sha_matched=True)
+
+    def test_a_small_export_needs_its_sha256(self):
+        small = {"entities": 99, "evidence": 10, "facts": 300}
+        with self.assertRaisesRegex(H.SetupError, "BELOW_REAL_FLOOR"):
+            H.check_provenance(small, None, sha_matched=False)
+        with self.assertRaisesRegex(H.SetupError, "BELOW_REAL_FLOOR"):
+            H.check_provenance({**small, "entities": 100, "facts": 299}, None, sha_matched=False)
+        H.check_provenance({**small, "entities": 100}, None, sha_matched=False)
+        H.check_provenance(small, small, sha_matched=True)
+        path = self.dump("facts-graph.sql", small)
+        with self.assertRaisesRegex(H.SetupError, "BELOW_REAL_FLOOR"):
+            self.harness("--facts-sql", str(path))
 
 
 class NoHomePaths(unittest.TestCase):

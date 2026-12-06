@@ -58,6 +58,12 @@ flowchart LR
 - **The schema:**
   - **The fact graph:** facts-db's three tables (`services/loop-engine/tests/facts_db_tables.sql`, the platform's `init.sql` copied unchanged). `facts_loader` gets `SELECT`, `INSERT` and `TRUNCATE`, because the dump starts with a `TRUNCATE`. `facts_reader` gets `SELECT`, and every session it starts is read-only.
   - **The loop schema:** `loop-engine migrate` applies `sql/loop_schema.sql`. `facts_reader` gets the runs view's grant on schema `loop`.
+- **The source:** `--facts-sql` must be a real export.
+  - **Refused:** a file inside this repository, or one whose path names `fixture` or `seed` (any case), stops the run (exit 2, `NOT_A_REAL_EXPORT`).
+  - **`--allow-fixture-self-test`:** lets such a file run, with `mode` `fixture-self-test`, never `realdata-empty-workbench`. `--mode gate` is then refused, and `gate_pass` is always `false`.
+  - **Provenance:** a real export must carry its `-- Rows:` header (`NO_EXPORT_HEADER`), and the database must hold exactly those counts after the load (`COUNTS_MISMATCH`).
+  - **The floor:** at least 100 entities and 300 facts (`BELOW_REAL_FLOOR`), unless `--expect-sha256` matched.
+  - **`--expect-sha256`:** stops the run (exit 2, `SHA256_MISMATCH`) when the dump's sha256 differs; the manifest records `facts_sql_sha256_expected`.
 - **The load:** `--facts-sql` is loaded unchanged, as its header says: `psql -X --single-transaction -v ON_ERROR_STOP=1` as `facts_loader`. Nothing else is written. There is no seed and no made-up fact.
 - **The counts:** `entities`, `evidence`, `facts`, `active_facts`, `entity_to_entity_edges` (facts whose object is a row of `entities`), and every `loop.*` table's rows.
   - **`loop_rows`:** counted after the capture. It leaves out the three `ontology_*` tables, which serve fills from `ontology.json` when it starts (spec 0045); they are a projection, not workbench data.
@@ -95,7 +101,7 @@ The canvas is a picture, so the DOM cannot count what it drew. The living graph 
   - `facts_loaded`, `drawn_facts`;
   - `rendered_entity_nodes`, `literal_leaf_nodes`;
   - `entity_edges` (both ends entities), `entity_kinds`, `share_kind_other`;
-  - `visible_labels` (labels drawn that fall on the stage);
+  - `visible_labels` (labels drawn whose centre lies on the stage: `0 <= x <= width` and `0 <= y <= height`);
   - `label_overlap_ratio` (the share of those that overlap another);
   - `zoom`, the stage size, and `settled` (the simulation at rest).
 - **The harness adds** `facts_total_in_db`.
@@ -107,11 +113,11 @@ The canvas is a picture, so the DOM cannot count what it drew. The living graph 
   - `share_kind_other <= 0.10`;
   - `literal_leaf_nodes == 0`;
   - `entity_edges >= 0.8 × rendered_entity_nodes`;
-  - `visible_labels >= 12`;
+  - `visible_labels >= 12` on a viewport at least 1000 px wide, `>= 6` on a narrower (mobile) one;
   - `label_overlap_ratio <= 0.05`;
   - the layout settled.
 - **Every page's health:** signed in, status 200, and no console error, page error or 5xx answer.
-- **`gate_pass`:** both of the above, and `loop_rows == 0`.
+- **`gate_pass`:** both of the above, `loop_rows == 0`, `counts_match_header`, and `mode` `realdata-empty-workbench`.
 - **`--mode baseline`:** exits 0 and reports every failure in the files.
 - **`--mode gate`:** exits 1 unless `gate_pass` holds. Wave 1 and later pull requests run it.
 
@@ -124,9 +130,9 @@ The canvas is a picture, so the DOM cannot count what it drew. The living graph 
   - `facts_assertions`, `route_checks`, `db_counts` and the thresholds.
 - **`proof-manifest.json`:**
   - `git_sha` and `git_dirty`;
-  - the dump's file name, size, `facts_sql_sha256` and header counts;
+  - the dump's file name, size, `facts_sql_sha256`, `facts_sql_sha256_expected` and header counts;
   - `db_counts`, `counts_match_header`, `loop_workbench_empty`;
-  - the PostgreSQL version, `timestamp_utc`, `mode` (`realdata-empty-workbench`), `run_mode`, the routes and viewports;
+  - the PostgreSQL version, `timestamp_utc`, `mode` (`realdata-empty-workbench`, or `fixture-self-test`), `run_mode`, the routes and viewports;
   - every PNG with its route, viewport, capture and `sha256`;
   - `metrics_sha256`;
   - `assert_facts_pass` with `facts_failures`, `assert_routes_pass` with `route_failures`, and `gate_pass`.
@@ -174,6 +180,9 @@ The first run was against the notebook's real dump, on this spec's branch with t
    - `test_baseline_reports_the_same_failures_and_exits_0`;
    - `test_gate_passes_wave_1s_numbers`;
    - `test_each_threshold_alone_fails`;
+   - `test_mobile_needs_6_labels_and_desktop_12`;
+   - `test_a_fixture_self_test_never_passes_the_gate`;
+   - `test_a_header_the_database_does_not_match_fails_the_gate`;
    - `test_no_canvas_metrics_fail`;
    - `test_a_broken_page_fails_the_gate_with_good_facts`;
    - `test_rows_in_schema_loop_fail_the_gate`;
@@ -185,19 +194,28 @@ The first run was against the notebook's real dump, on this spec's branch with t
    - `test_facts_sql_is_required_and_has_no_default`;
    - `test_refuses_an_output_folder_inside_the_repository`;
    - `test_a_missing_dump_is_missing_source`.
-4. **No home folder:** `test_no_file_of_the_harness_names_a_home_folder`, over the harness, its test, its fixture, this spec, the runbook and the instrumented web files. The fixture `scripts/fixtures/realdata-harness-sample.sql` is made up and serves these tests only.
-5. **The canvas's numbers:** `services/web/tests/spec0051.test.ts`:
+4. **The source:** class `Provenance` in the same file:
+   - `test_the_repositorys_fixture_is_rejected_in_real_data_mode`;
+   - `test_a_dump_inside_the_repository_or_named_fixture_or_seed_is_rejected`;
+   - `test_allow_fixture_self_test_records_its_mode_and_refuses_gate`;
+   - `test_an_expect_sha256_mismatch_fails`;
+   - `test_a_real_export_needs_its_header`;
+   - `test_the_database_must_match_the_header`;
+   - `test_a_small_export_needs_its_sha256`.
+5. **No home folder:** `test_no_file_of_the_harness_names_a_home_folder`, over the harness, its test, its fixture, this spec, the runbook and the instrumented web files. The fixture `scripts/fixtures/realdata-harness-sample.sql` is made up and serves these tests only.
+6. **The canvas's numbers:** `services/web/tests/spec0051.test.ts`:
    - `counts entities, values, entity-to-entity edges and the share of kind other`;
    - `counts only labels on the stage, and the share of those that overlap another`;
+   - `counts a label only when its centre lies inside the stage`;
    - `answers zero shares for an empty graph`.
-6. **The whole:**
+7. **The whole:**
    - `python3 -I -m unittest discover -s scripts -p 'test_*.py'`;
    - `python3 scripts/check_docs.py` (0 violations);
    - `npm test` and `npm run build` in `services/web`.
 
 ### By hand
 
-7. **The baseline run:** `python3 -I scripts/realdata_visual_harness.py --facts-sql <the notebook's facts-graph.sql> --out <a folder outside the repository> --mode baseline --expect-counts 224,224,858` exits 0. Its manifest records the numbers under "The baseline, measured", 54 PNGs with their sha256 and `gate_pass: false`. The same command with `--mode gate` exits 1.
+8. **The baseline run:** `python3 -I scripts/realdata_visual_harness.py --facts-sql <the notebook's facts-graph.sql> --out <a folder outside the repository> --mode baseline --expect-counts 224,224,858` exits 0. Its manifest records the numbers under "The baseline, measured", 54 PNGs with their sha256 and `gate_pass: false`. The same command with `--mode gate` exits 1.
 
 ## Not tested
 
@@ -223,3 +241,5 @@ The first run was against the notebook's real dump, on this spec's branch with t
 - 2026-12-06: **the canvas publishes its own numbers.** Counting pixels would not be deterministic, so the canvas reports what it drew. The hook reads only and is published every frame drawn.
 - 2026-12-06: **Playwright stays outside the repository.** It is loaded from the runner's own install, as `psql` and `initdb` are, so `package.json` and the locks do not change.
 - 2026-12-06: **the gate checks all three viewports.** Wave 1 must draw a readable graph on a phone too.
+- 2026-12-06: **a fixture is never a real-data run.** Review found the harness labelled any loadable file, its own fixture included, `realdata-empty-workbench`. It now refuses a file in the repository or named fixture or seed, requires the export's header to match the database and a real-sized graph (or a matched sha256), and runs fixtures only as an explicit `fixture-self-test` that cannot gate.
+- 2026-12-06: **a phone needs fewer labels, and a label must be readable.** A 390 px stage holds about half the labels a desktop one does, so mobile needs 6, desktop 12. A label counts only when its centre is on the stage, not when a sliver of it is.

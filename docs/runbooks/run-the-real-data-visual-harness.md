@@ -43,18 +43,18 @@ The harness ([spec 0051](../specs/0051-real-data-visual-verification-harness.md)
    python3 -I scripts/realdata_visual_harness.py --facts-sql <path to facts-graph.sql> \
      --out <a folder outside the repository> --mode baseline --expect-counts 224,224,858
    ```
-   why: the harness builds the web app (`npm ci` if needed, then `next build`), loads the dump and drives Chromium over nine routes in three viewports. It prints a summary, the counts and `/facts`' numbers with every failed assertion. `--expect-counts` stops the run if the database holds a different dump; drop it, or change the numbers, when the notebook's export grows. `--skip-build` reuses a build already made.
+   why: the harness builds the web app (`npm ci` if needed, then `next build`), loads the dump and drives Chromium over nine routes in three viewports. It prints a summary, the counts and `/facts`' numbers with every failed assertion. `--expect-counts` stops the run if the database holds a different dump; drop it, or change the numbers, when the notebook's export grows. `--skip-build` reuses a build already made. The dump must be a real export from outside the repository, not named fixture or seed, whose `-- Rows:` header the database matches, with at least 100 entities and 300 facts; `--expect-sha256 <sha256>` binds it by hash (and lifts that floor). `--allow-fixture-self-test` runs a fixture as mode `fixture-self-test`, which never gates.
    ※ needs step 1.
    expect: exit 0. The folder holds 54 PNGs, `metrics.json` and `proof-manifest.json`, and the manifest's `counts_match_header` and `loop_workbench_empty` are `true`.
 
 4. Gate a change: the same command with `--mode gate`.
-   why: Wave 1 and later must pass the `/facts` assertions (at least 150 entity nodes, at most 10% kind `other`, no value leaves, at least 0.8 entity edges per entity node, at least 12 labels at the fitted zoom, at most 5% label overlap), every page's health checks and an empty schema `loop`.
+   why: Wave 1 and later must pass the `/facts` assertions (at least 150 entity nodes, at most 10% kind `other`, no value leaves, at least 0.8 entity edges per entity node, at least 12 labels at the fitted zoom on desktop and 6 on mobile, at most 5% label overlap), every page's health checks and an empty schema `loop`.
    ※ the same inputs as step 3.
    expect: exit 0 once the change passes. Before Wave 1 it exits 1, and `facts_failures` names each failing number.
 
 ## If it fails
 
-- **Exit 2, `could not set up`:** the line says why. `MISSING_SOURCE` means `--facts-sql` names no file; `--out must be outside the repository` means what it says; `psql as ... exited` carries the server's last words.
+- **Exit 2, `could not set up`:** the line says why. `MISSING_SOURCE` means `--facts-sql` names no file; `--out must be outside the repository` means what it says; `NOT_A_REAL_EXPORT`, `NO_EXPORT_HEADER`, `COUNTS_MISMATCH`, `BELOW_REAL_FLOOR` and `SHA256_MISMATCH` mean the dump is not a real export, or not the one named; `psql as ... exited` carries the server's last words.
 - **`no playwright-core`:** install it outside this repository (Prerequisites), or pass `--playwright-module`.
 - **The browser does not start:** pass `--chromium` with a Chromium or `chrome-headless-shell` that runs, from Playwright's cache for example.
 - **`the web app did not start` or `loop-engine serve did not start`:** the logs are in a temporary folder that is removed. Run step 1 of [build and test the web app](build-and-test-web.md) or [run and test loop-engine](run-and-test-loop-engine.md) to see the error.

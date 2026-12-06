@@ -1,5 +1,10 @@
 import type { ReactNode } from 'react'
 import '@/styles/app.css'
+// Spec 0051: the X-research visual system, one file a page group.
+import '@/styles/x-facts.css'
+import '@/styles/x-runs.css'
+import '@/styles/x-agents.css'
+import '@/styles/x-home.css'
 import { hub } from '@/lib/hub'
 import { buildNav } from '@/lib/nav'
 import { readPendingAsks, readViewer } from '@/lib/viewer'

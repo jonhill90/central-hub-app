@@ -11,6 +11,8 @@ import type { AgentCharacter, AgentTab, CharacterKey } from '@/lib/agent-charact
 import type { Metric } from '@/lib/command-center'
 import { initials } from '@/lib/profile-prefs'
 import { RunPill, when } from './RunParts'
+import { statSheet } from '@/lib/agent-fleet'
+import { StatSheet20 } from './AgentFleet'
 
 // The same four as AGENT_TABS in src/lib/agent-character.ts, which a client module cannot import (node:crypto).
 const TABS: readonly AgentTab[] = ['spec', 'stats', 'activity', 'raw']
@@ -126,6 +128,7 @@ function StatsTab({ c }: { c: AgentCharacter }) {
             <Counter label="loop-engine runs readable" m={s.runs} href="/runs" />
           </div>
         </section>
+        <StatSheet20 lines={statSheet({ facts: c.linked?.facts ?? [], runs: c.linked?.runs ?? [], fieldsKnown: s.fieldsKnown })} />
         <section className="card" aria-label="Areas and rooms">
           <h3>Areas and rooms it owns</h3>
           {!s.rooms.known ? <p className="muted">Unavailable: {s.rooms.detail}.</p>

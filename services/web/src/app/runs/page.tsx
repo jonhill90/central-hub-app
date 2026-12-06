@@ -66,7 +66,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
         : (
           <>
             <p>{answer.count} {answer.count === 1 ? 'run' : 'runs'}{answer.filters.status ? ` with status ${answer.filters.status}` : ''}.{answer.truncated && <strong> More runs match than the limit of {answer.limit}.</strong>}</p>
-            {answer.count || cockpit ? <RunsCockpit runs={answer.runs} view={view} explicit={view === asked} query={query} graphs={cockpit} selected={selected} topology={topology} /> : null}
+            {answer.count || cockpit ? <RunsCockpit runs={answer.runs} view={view} explicit={view === asked} query={query} graphs={cockpit} selected={selected} topology={topology} now={Date.now()} /> : null}
             {!answer.count && <p>No run matches{answer.filters.status ? ' this status' : ' yet'}.</p>}
           </>
         )}

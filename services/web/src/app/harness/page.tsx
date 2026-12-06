@@ -4,6 +4,9 @@ import { API_SURFACE } from '@/lib/api-surface'
 import { buildHarnessCatalog, type HarnessInput } from '@/lib/harness-catalog'
 import { HarnessCatalogClient } from '@/components/HarnessCatalogClient'
 import { viewGraphs, viewTopology } from '../runs/control'
+import { workbenchView } from '../workbench-view'
+import { buildFlowAtlas } from '@/lib/flow-atlas'
+import { FlowAtlas } from '@/components/FlowAtlas'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,6 +23,15 @@ export default async function Harness() {
   const valid = (graphs?.graphs ?? []).filter((g) => g.valid).slice(0, ENTRY_MAX)
   const tops = await Promise.all(valid.map((g) => settle(viewTopology(g.name))))
   const entries = Object.fromEntries(tops.flatMap((t, i) => (t ? [[valid[i].name, t.entry]] : [])))
+  // Spec 0051: the Flow Atlas draws the same topologies, and the workbench's agents, models and connectors (read after
+  // the topologies, as /agents reads them; with loop control off nothing is called).
+  const wb = await settle(workbenchView(['connectors']))
+  const atlas = buildFlowAtlas({
+    topologies: tops.filter((t) => t !== null),
+    graphsNote: atlasGraphsNote(graphs, valid.length),
+    workbench: wb ? { agents: wb.agents, models: wb.models, providers: wb.providers, connectors: wb.connectors ?? null, note: wb.notes.agents ?? (wb.state === 'off' ? 'loop control is off' : wb.state === 'signed_out' ? 'sign in to read the workbench' : null) }
+      : { agents: null, models: null, providers: null, connectors: null, note: 'the workbench cannot be read' },
+  })
   const input: HarnessInput = { graphs: graphs ?? { graphs: null, note: 'loop-engine could not be asked for its graphs.' }, entries, api: API_SURFACE, agents, catalog }
   const items = buildHarnessCatalog(input)
   return (
@@ -32,7 +44,15 @@ export default async function Harness() {
         <div className={`tile${agents ? '' : ' absent'}`}><div className="head">Agents</div><div className="n">{agents ? agents.length : 'Unavailable'}</div><small className="muted">from the agent sheets</small></div>
         <div className={`tile${catalog ? '' : ' absent'}`}><div className="head">Areas and rooms</div><div className="n">{catalog ? catalog.areas.length + catalog.rooms.length : 'Unavailable'}</div><small className="muted">{catalog ? `${catalog.areas.length} areas, ${catalog.rooms.length} rooms` : 'the catalog cannot be read'}</small></div>
       </section>
+      <FlowAtlas atlas={atlas} />
       <HarnessCatalogClient items={items} graphsNote={input.graphs.graphs ? null : input.graphs.note} />
     </>
   )
+}
+
+/** Why the atlas has no loop: the graphs' own note, none valid, or none of their topologies read. */
+function atlasGraphsNote(graphs: { graphs: unknown[] | null; note: string | null } | null, valid: number): string {
+  if (!graphs) return 'loop-engine could not be asked for its graphs'
+  if (!graphs.graphs) return graphs.note ?? 'the loop graphs cannot be listed'
+  return valid ? 'no valid graph\'s topology could be read' : 'loop-engine lists no valid graph'
 }

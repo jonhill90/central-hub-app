@@ -1,1 +1,83 @@
 /* Spec 0051: the X-research visual system, runs. Theme tokens only (no hex colour), corners through --radius, and every animation stops under prefers-reduced-motion. */
+
+/* The terminal agent tree (1444), its escalation bar (1452) and verified stamp (1445). */
+.xr-tree { position: relative; margin: 0 0 1rem; }
+.xr-term { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem 1rem; overflow-x: auto; }
+.xr-line { display: flex; align-items: center; gap: 0.35rem; white-space: pre; min-height: 1.6rem; }
+.xr-pre { color: var(--muted); }
+.xr-glyph { width: 1ch; text-align: center; }
+.xr-name { color: var(--text); font-weight: 600; }
+.s-done, .m-pass { color: var(--cat-3); }
+.s-active { color: var(--info); }
+.s-waiting, .m-pending { color: var(--muted); }
+.s-failed, .m-fail { color: var(--danger); }
+.xr-wire { flex: none; }
+.xr-wire-track { stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 1 4; stroke-linecap: round; }
+.xr-wire-dots { stroke: var(--info); stroke-width: 3; stroke-dasharray: 0.1 10; stroke-linecap: round; animation: xr-travel 0.9s linear infinite; }
+@keyframes xr-travel { from { stroke-dashoffset: 20; } to { stroke-dashoffset: 0; } }
+.xr-check { display: inline-block; width: 72px; height: 6px; background: var(--raised); border-radius: 999px; overflow: hidden; flex: none; }
+.xr-check-fill { display: block; height: 100%; background: currentColor; border-radius: 999px; animation: xr-fill 1.2s ease-out both; }
+.xr-check.s-done, .xr-check.m-pass { color: var(--cat-3); }
+.xr-check.s-active { color: var(--info); }
+.xr-check.s-waiting, .xr-check.m-pending { color: var(--muted); }
+.xr-check.s-failed, .xr-check.m-fail { color: var(--danger); }
+@keyframes xr-fill { from { width: 0; } }
+.xr-escalate { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.5rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+.xr-esc-bar { display: flex; flex: 1; height: 10px; border-radius: 999px; overflow: hidden; background: var(--raised); }
+.xr-esc-seg.x-needs { background: repeating-linear-gradient(45deg, var(--warn) 0 4px, transparent 4px 8px); border: 1px solid var(--warn); }
+.xr-esc-seg.x-blocked { background: repeating-linear-gradient(45deg, var(--danger) 0 4px, transparent 4px 8px); border: 1px solid var(--danger); }
+.xr-esc-seg.x-unknown { background: var(--muted); }
+.xr-esc-seg.x-running { background: var(--info); }
+.xr-esc-seg.x-delivered { background: var(--cat-3); }
+.xr-stamp { position: absolute; top: 0.6rem; right: 1rem; display: flex; flex-direction: column; align-items: center; padding: 0.35rem 0.8rem; border: 3px double var(--cat-3); border-radius: var(--radius); color: var(--cat-3); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 800; letter-spacing: 0.08em; transform: rotate(-8deg); background: var(--surface); animation: xr-stamp 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) both; }
+.xr-stamp small { font-weight: 600; letter-spacing: 0; color: var(--muted); }
+@keyframes xr-stamp { from { opacity: 0; transform: rotate(-8deg) scale(2.2); } to { opacity: 1; transform: rotate(-8deg) scale(1); } }
+.xr-nostamp { margin: 0.4rem 0 0; }
+
+/* The night-shift grid (1443). */
+.xr-night { margin: 0 0 1rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-subtle); padding: 0.6rem 0.8rem; }
+.xr-night-head { display: flex; align-items: baseline; gap: 0.6rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.xr-counter { font-size: 1.3rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.xr-clock { margin-left: auto; color: var(--info); font-variant-numeric: tabular-nums; }
+.xr-night-svg { width: 100%; height: auto; display: block; }
+.xr-inbox { fill: var(--surface); stroke: var(--cat-2); stroke-width: 1.5; }
+.xr-inbox-t { fill: var(--cat-2); font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.1em; }
+.xr-inbox-n { fill: var(--text); font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.xr-thread { fill: none; stroke: var(--border); stroke-width: 0.8; opacity: 0.7; }
+.xr-thread.x-running { stroke: var(--info); stroke-dasharray: 2 6; animation: xr-travel 1.2s linear infinite; opacity: 1; }
+.xr-tile { animation: xr-pop 0.4s ease-out both; }
+@keyframes xr-pop { from { opacity: 0; } }
+.xr-tile-bg { fill: var(--surface); stroke: var(--border); }
+.xr-tile-fill { opacity: 0.35; }
+.xr-tile.x-done .xr-tile-fill { fill: var(--cat-3); }
+.xr-tile.x-running .xr-tile-fill { fill: var(--info); }
+.xr-tile.x-asking .xr-tile-fill { fill: var(--warn); }
+.xr-tile.x-failed .xr-tile-fill { fill: var(--danger); }
+.xr-tile.x-unknown .xr-tile-fill { fill: var(--muted); }
+.xr-tile-id { fill: var(--text); font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.xr-tile-tick { fill: var(--text); font: 700 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.xr-tile.x-done .xr-tile-tick { fill: var(--cat-3); }
+.xr-tile.x-failed .xr-tile-tick { fill: var(--danger); }
+
+/* The verdict sorter's fan (1447). */
+.xr-fan { margin: 0 0 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-subtle); }
+.xr-fan-svg { width: 100%; height: auto; display: block; }
+.xr-judge { fill: var(--surface); stroke: var(--cat-1); stroke-width: 1.5; }
+.xr-judge-t { fill: var(--cat-1); font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; }
+.xr-stream-band { fill: none; stroke-linecap: round; opacity: 0.35; }
+.xr-stream-dots { fill: none; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 0.1 14; animation: xr-travel 1.4s linear infinite; }
+.xr-stream.empty .xr-stream-band { stroke: var(--border); stroke-dasharray: 3 5; }
+.f-clean .xr-stream-band, .f-clean .xr-stream-dots { stroke: var(--cat-3); }
+.f-approval .xr-stream-band, .f-approval .xr-stream-dots { stroke: var(--warn); }
+.f-retrying .xr-stream-band, .f-retrying .xr-stream-dots { stroke: var(--info); }
+.f-failed .xr-stream-band, .f-failed .xr-stream-dots { stroke: var(--danger); }
+.xr-bucket { fill: var(--surface); stroke: var(--border); }
+.xr-bucket-l { fill: var(--muted); font: 600 11px system-ui, sans-serif; }
+.xr-bucket-n { fill: var(--text); font: 700 15px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.xr-bucket-p { fill: var(--muted); font-weight: 500; font-size: 11px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .xr-wire-dots, .xr-check-fill, .xr-stamp, .xr-thread, .xr-tile, .xr-stream-dots { animation: none; }
+}
+html[data-motion="reduced"] .xr-wire-dots, html[data-motion="reduced"] .xr-check-fill, html[data-motion="reduced"] .xr-stamp,
+html[data-motion="reduced"] .xr-thread, html[data-motion="reduced"] .xr-tile, html[data-motion="reduced"] .xr-stream-dots { animation: none; }

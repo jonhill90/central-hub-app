@@ -18,6 +18,8 @@ import { IMAGE_PRESETS, emptyDraft, previewManifests, type TemplateDraft } from 
 import type { WbBoxDetail } from '@/lib/boxes'
 import type { WbAgent, WbConnector } from '@/lib/workbench-catalog'
 import { BrandIcon } from './BrandIcon'
+import { BOX_STARTER_BLUEPRINTS, type BoxBlueprint } from '@/lib/agent-fleet'
+import { BoxBlueprints } from './AgentFleet'
 import { send, sentence } from './workbench-api'
 
 const COMMAND_PRESETS: readonly { label: string; argv: string[] }[] = [
@@ -72,6 +74,13 @@ export function BoxTemplateBuilder({ templates: initial, templatesNote, agents, 
   const load = (t: BoxTemplate | null) => {
     const d = t ? toDraft(t) : emptyDraft()
     setSel(t?.template_id ?? null); setDraft(d); setArgvText(JSON.stringify(d.command)); setHostsText(d.allowed_hosts.join('\n')); setMsg(null); setRemote(null)
+  }
+
+  // Spec 0051: a built-in blueprint loads as a new, unsaved template; nothing is called until Save.
+  const useBlueprint = (b: BoxBlueprint) => {
+    const d: TemplateDraft = { ...b.draft, command: [...b.draft.command], allowed_hosts: [...b.draft.allowed_hosts], connector_ids: [...b.draft.connector_ids] }
+    setSel(null); setDraft(d); setArgvText(JSON.stringify(d.command)); setHostsText(d.allowed_hosts.join('\n')); setRemote(null)
+    setMsg({ kind: 'ok', text: `Loaded the ${b.label} blueprint as a new template; it is saved only when you press Save.` })
   }
 
   // loop-engine's manifests for the draft, asked again 400 ms after the last change (an admin's only).
@@ -129,6 +138,7 @@ export function BoxTemplateBuilder({ templates: initial, templatesNote, agents, 
           ))}
           {!templates.length && <li className="muted small bb-none">No saved template{canWrite ? ' yet: build one and save it' : ''}.</li>}
         </ul>
+        <BoxBlueprints blueprints={BOX_STARTER_BLUEPRINTS} onUse={useBlueprint} />
       </div>
 
       <div className="bb-grid">

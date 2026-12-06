@@ -33,6 +33,8 @@ import { BrandIcon } from './BrandIcon'
 import { agentSlug } from '@/lib/brand-icons'
 import { modelLane } from '@/lib/open-weight'
 import { cgFilter, nodeId, type CgFilter, type CoordinationWork } from '@/lib/coordination-graph'
+import { STARTER_BLUEPRINTS, fleetCards, type AgentBlueprint } from '@/lib/agent-fleet'
+import { AgentFleetStudio, StarterBlueprints } from './AgentFleet'
 
 export interface SheetRef { id: string; name: string; purpose: string }
 
@@ -71,6 +73,10 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
   const [q, setQ] = useState('')
   const [drawer, setDrawer] = useState(Boolean(initialNew) && view.canWrite)
   const [notice, setNotice] = useState<string | null>(null)
+  // Spec 0051: the blueprint the New Agent drawer was opened from, or null for a blank start.
+  const [blueprint, setBlueprint] = useState<AgentBlueprint | null>(null)
+  const cards = useMemo(() => fleetCards(agents, view.models, view.providers, view.connectors ?? null), [agents, view.models, view.providers, view.connectors])
+  const useBlueprint = (b: AgentBlueprint) => { setBlueprint(b); setDrawer(true); setNotice(null) }
   const agent = agents.find((a) => a.agent_id === selected) ?? null
   const shown = agents.filter((a) => `${a.display_name} ${a.handle} ${a.agent_id} ${a.primary_model ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()))
   const sheetIds = new Set(sheets.map((s) => s.id))
@@ -108,12 +114,18 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
         {timeline}
       </div>
     ) : (
+    <>
+    {live && agents.length > 0 && <AgentFleetStudio cards={cards} selected={selected} onPick={pick} />}
+    {(!live || agents.length === 0) && (
+      <StarterBlueprints blueprints={STARTER_BLUEPRINTS} canWrite={view.canWrite} readOnlyTitle={READ_ONLY} onUse={useBlueprint}
+        why={live ? 'No workbench agent is saved yet.' : 'The live fleet appears here once loop control is on and the workbench can be read.'} />
+    )}
     <div className="wb-studio">
       <aside className="wb-roster" aria-label="Agents">
         <div className="wb-ro-head">
           <div className="wb-ro-r1">
             <strong>Agents</strong><span className="wb-count">{live ? agents.length : '—'}</span>
-            <button type="button" className="btn primary sm wb-new" disabled={!view.canWrite} title={view.canWrite ? 'Create a workbench agent' : READ_ONLY} onClick={() => setDrawer(true)}>
+            <button type="button" className="btn primary sm wb-new" disabled={!view.canWrite} title={view.canWrite ? 'Create a workbench agent' : READ_ONLY} onClick={() => { setBlueprint(null); setDrawer(true) }}>
               <Plus size={15} aria-hidden="true" />New Agent
             </button>
           </div>
@@ -171,8 +183,9 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
             </div>
           )}
       </section>
-      {drawer && <NewAgentDrawer taken={agents.map((a) => a.agent_id)} onClose={() => setDrawer(false)} onCreated={added} />}
+      {drawer && <NewAgentDrawer key={blueprint?.template.id ?? 'blank'} taken={agents.map((a) => a.agent_id)} onClose={() => setDrawer(false)} onCreated={added} blueprint={blueprint} />}
     </div>
+    </>
     )}
     </>
   )
@@ -556,11 +569,12 @@ function BoxSpecCard({ agent, dirty }: { agent: WbAgent; dirty: boolean }) {
   )
 }
 
-function NewAgentDrawer({ taken, onClose, onCreated }: { taken: string[]; onClose: () => void; onCreated: (a: WbAgent) => void }) {
-  const [tpl, setTpl] = useState(TEMPLATES[0])
-  const [id, setId] = useState('')
-  const [name, setName] = useState('')
-  const [handle, setHandle] = useState('')
+function NewAgentDrawer({ taken, onClose, onCreated, blueprint = null }: { taken: string[]; onClose: () => void; onCreated: (a: WbAgent) => void; blueprint?: AgentBlueprint | null }) {
+  // Spec 0051: a blueprint picks its template and fills the id, name and handle; nothing is saved until Create.
+  const [tpl, setTpl] = useState(blueprint?.template ?? TEMPLATES[0])
+  const [id, setId] = useState(blueprint?.prefill.agent_id ?? '')
+  const [name, setName] = useState(blueprint?.prefill.display_name ?? '')
+  const [handle, setHandle] = useState(blueprint?.prefill.handle ?? '')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const first = useRef<HTMLInputElement>(null)

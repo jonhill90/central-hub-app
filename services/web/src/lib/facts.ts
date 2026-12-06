@@ -10,7 +10,7 @@
 // it is there and granted). Both are read with the same filters and merged in the same order, so `limit` and
 // `truncated` hold for the merged answer; a runtime fact's evidence row is its own evidence reference and sha256.
 import { statSync } from 'node:fs'
-import { PgFactsError, pgFactsWithRuntime, pgStatsWithRuntime } from './facts-pg'
+import { PgFactsError, pgFactsWithRuntime, pgGraph, pgStatsWithRuntime } from './facts-pg'
 
 // Highest first: measured_live > sourced > inferred > not_tested (G5).
 export const TRUST_GRADES = ['measured_live', 'sourced', 'inferred', 'not_tested'] as const
@@ -286,4 +286,68 @@ export async function stats(): Promise<FactStats> {
       by_trust,
     }
   })
+}
+
+// --- spec 0051: the knowledge graph's own read ---------------------------------------------------------------------------
+// /facts' graph asks for this, not for the API's first rows: up to GRAPH_EDGE_LIMIT current entity-to-entity facts (an
+// object that is a row of `entities`), the most-named objects (the hubs) first, then those entities' scalar attributes,
+// which the graph folds onto their nodes, and each entity's kind and label. /api/v1/facts and its contract are unchanged.
+
+export const GRAPH_EDGE_LIMIT = 400
+export const GRAPH_ATTRIBUTE_LIMIT = 2000
+export const GRAPH_RUNTIME_LIMIT = 200
+export interface GraphEntity { entity_id: string; kind: string; label: string }
+export type GraphAnswer = Unavailable | {
+  available: true
+  /** The edge limit, how many entity-to-entity facts and scalar attributes were read, and whether edges were cut. */
+  limit: number; edges: number; attributes: number; runtime: number; truncated: boolean
+  /** Edges first, then attributes, then runtime facts; the readers' rows as the API's facts. */
+  facts: Fact[]
+  entities: GraphEntity[]
+}
+
+const EDGE_WEIGHT_SQLITE = '(SELECT COUNT(*) FROM facts AS g WHERE g.object_value = f.object_value)'
+const CURRENT = 'f.recorded_at <= ? AND (f.superseded_at IS NULL OR f.superseded_at > ?) AND ' + RANK + ' IS NOT NULL'
+const SELECT_FACT = 'SELECT ' + FACT_COLUMNS.map((c) => `f.${c} AS f_${c}`).join(', ') + ', ' + EVIDENCE_COLUMNS.map((c) => `e.${c} AS e_${c}`).join(', ')
+  + ' FROM facts AS f INNER JOIN evidence AS e ON e.evidence_id = f.evidence_id'
+const GRAPH_EDGES_SQL = SELECT_FACT + ' WHERE EXISTS (SELECT 1 FROM entities AS o WHERE o.entity_id = f.object_value) AND ' + CURRENT
+  + ' ORDER BY ' + EDGE_WEIGHT_SQLITE + ' DESC, ' + RANK + ', f.subject_id, f.predicate, f.fact_id LIMIT ?'
+const GRAPH_ATTRIBUTES_SQL = SELECT_FACT + ' WHERE f.subject_id IN (SELECT value FROM json_each(?))'
+  + ' AND NOT EXISTS (SELECT 1 FROM entities AS o WHERE o.entity_id = f.object_value) AND ' + CURRENT
+  + ' ORDER BY f.subject_id, f.predicate, f.fact_id LIMIT ?'
+const GRAPH_ENTITIES_SQL = 'SELECT entity_id, kind, label FROM entities WHERE entity_id IN (SELECT value FROM json_each(?))'
+
+const toEntity = (r: Record<string, unknown>): GraphEntity => ({ entity_id: str(r.entity_id), kind: str(r.kind), label: str(r.label) })
+
+/** The graph's facts and entities (see above), current as of now. */
+export async function graph(limit = GRAPH_EDGE_LIMIT): Promise<GraphAnswer> {
+  checkGraphLimit(limit)
+  const now = fmtUtc(new Date())
+  const where = store()
+  if (!('path' in where || 'dsn' in where)) return where
+  let edges: Fact[], attributes: Fact[], runtime: Fact[], entities: GraphEntity[]
+  if ('dsn' in where) {
+    const dsn = where.dsn
+    const got = await fromPg(() => pgGraph(dsn, SCHEMA, TRUST_GRADES, { recordedAt: now, edges: limit, attributes: GRAPH_ATTRIBUTE_LIMIT, runtime: GRAPH_RUNTIME_LIMIT }))
+    edges = got.edges.map(toFact); attributes = got.attributes.map(toFact); runtime = (got.runtime ?? []).map(runtimeFact); entities = got.entities.map(toEntity)
+  } else {
+    const rows = await read(where.path, (db) => {
+      const e = db.prepare(GRAPH_EDGES_SQL).all(now, now, ...TRUST_GRADES, ...TRUST_GRADES, limit + 1)
+      const ids = [...new Set(e.slice(0, limit).flatMap((r) => [str(r.f_subject_id), str(r.f_object_value)]))]
+      const a = db.prepare(GRAPH_ATTRIBUTES_SQL).all(JSON.stringify(ids), now, now, ...TRUST_GRADES, GRAPH_ATTRIBUTE_LIMIT)
+      const n = db.prepare(GRAPH_ENTITIES_SQL).all(JSON.stringify(ids))
+      return { e, a, n }
+    })
+    edges = rows.e.map(toFact); attributes = rows.a.map(toFact); runtime = []; entities = rows.n.map(toEntity)
+  }
+  const truncated = edges.length > limit
+  edges = edges.slice(0, limit)
+  return {
+    available: true as const, limit, edges: edges.length, attributes: attributes.length, runtime: runtime.length, truncated,
+    facts: [...edges, ...attributes, ...runtime], entities: entities.sort((a, b) => byBytes(a.entity_id, b.entity_id)),
+  }
+}
+
+function checkGraphLimit(limit: number) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > GRAPH_EDGE_LIMIT) refuse(`limit must be a whole number from 1 to ${GRAPH_EDGE_LIMIT}`)
 }

@@ -3,6 +3,8 @@
 // sorter with the table. The page reads the runs and, for the graph view, the graph list and the first graph's topology
 // on the server; another graph's topology comes from GET /api/v1/runs/graphs/<name>. Which view shows: ?view= when the
 // address has one, else this browser's default from /profile, else the table. Nothing here changes a run.
+// Spec 0051: the tree view opens on the terminal agent tree, the grid on the night-shift grid and the table on the
+// verdict sorter's fan (RunsXVisuals.tsx).
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { LayoutGrid, ListTree, Network, Table2 } from 'lucide-react'
@@ -14,6 +16,7 @@ import { runOfGraph } from '@/lib/graph-layout'
 import { GraphTopologySvg, ReceiptStamp } from './GraphTopologySvg'
 import { RunPill, short, when } from './RunParts'
 import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
+import { NightShiftGrid, TerminalAgentTree, VerdictFanView } from './RunsXVisuals'
 
 export const VIEW_LABELS: Record<RunsView, string> = { graph: 'Graph', tree: 'Terminal tree', grid: 'Night-shift grid', table: 'Verdict & table' }
 const VIEW_ICONS = { graph: Network, tree: ListTree, grid: LayoutGrid, table: Table2 }
@@ -75,7 +78,7 @@ function EscalationBar({ runs }: { runs: RunSummary[] }) {
   )
 }
 
-function TreeView({ runs }: { runs: RunSummary[] }) {
+function TreeView({ runs, topology }: { runs: RunSummary[]; topology: GraphTopology | null }) {
   const groups = useMemo(() => {
     const m = new Map<string, RunSummary[]>()
     for (const r of runs) m.set(r.graph_id, [...(m.get(r.graph_id) ?? []), r])
@@ -83,6 +86,7 @@ function TreeView({ runs }: { runs: RunSummary[] }) {
   }, [runs])
   return (
     <>
+      <TerminalAgentTree runs={runs} topology={topology && runs.some((r) => runOfGraph(r.graph_id, topology)) ? topology : null} />
       <EscalationBar runs={runs} />
       <div className="term" role="region" aria-label="Runs by graph">
         <div className="term-line muted">loop-engine · {runs.length} {runs.length === 1 ? 'run' : 'runs'} · {groups.length} {groups.length === 1 ? 'graph' : 'graphs'}</div>
@@ -110,8 +114,10 @@ function TreeView({ runs }: { runs: RunSummary[] }) {
   )
 }
 
-function GridView({ runs }: { runs: RunSummary[] }) {
+function GridView({ runs, now }: { runs: RunSummary[]; now: number | null }) {
   return (
+    <>
+    <NightShiftGrid runs={runs} now={now} />
     <div className="night-grid">
       {runs.map((r) => (
         <article key={r.run_id} className={`night-card t-${r.status}`}>
@@ -129,6 +135,7 @@ function GridView({ runs }: { runs: RunSummary[] }) {
         </article>
       ))}
     </div>
+    </>
   )
 }
 
@@ -209,11 +216,13 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
   )
 }
 
-export function RunsCockpit({ runs, view, explicit, query, graphs, selected, topology }: {
+export function RunsCockpit({ runs, view, explicit, query, graphs, selected, topology, now = null }: {
   runs: RunSummary[]; view: RunsView; explicit: boolean
   /** The status and limit the page shows, kept in each view's link. */
   query: Record<string, string>
   graphs: Loaded | null; selected: string | null; topology: GraphTopology | null
+  /** Spec 0051: the server's time, which the night-shift grid's clock starts from. */
+  now?: number | null
 }) {
   const [shown, setShown] = useState<RunsView>(view)
   const [verdict, setVerdict] = useState<VerdictBucket | null>(null)
@@ -233,10 +242,11 @@ export function RunsCockpit({ runs, view, explicit, query, graphs, selected, top
         })}
       </nav>
       {shown === 'graph' ? <GraphView runs={runs} initial={graphs} selected={selected} topology={topology} />
-        : shown === 'tree' ? <TreeView runs={runs} />
-        : shown === 'grid' ? <GridView runs={runs} />
+        : shown === 'tree' ? <TreeView runs={runs} topology={topology} />
+        : shown === 'grid' ? <GridView runs={runs} now={now} />
         : (
           <>
+            <VerdictFanView runs={runs} />
             <VerdictSorter runs={runs} active={verdict} pick={setVerdict} />
             {rows.length ? <RunsTable rows={rows} /> : <p>No run in this bucket.</p>}
           </>

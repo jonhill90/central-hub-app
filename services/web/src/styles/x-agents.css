@@ -1,1 +1,81 @@
 /* Spec 0051: the X-research visual system, agents. Theme tokens only (no hex colour), corners through --radius, and every animation stops under prefers-reduced-motion. */
+
+/* The Agent Fleet Studio (/agents): one card a workbench agent, its status as a small live scene. */
+.af-fleet, .af-blueprints { margin: 0 0 16px; }
+.af-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.af-head h2 { font-size: 16px; margin: 0; display: inline-flex; align-items: center; gap: 6px; }
+.af-head p { margin: 0; }
+.af-grid-cards, .af-bp-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.af-card { width: 100%; display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 10px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; font: inherit; }
+.af-card:hover { border-color: var(--muted); }
+.af-card.on { border-color: var(--info); box-shadow: 0 0 0 1px var(--info) inset; }
+.af-card:focus-visible, .af-use:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.af-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.af-mark { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: calc(var(--radius) / 2); background: var(--raised); }
+.af-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.af-name b, .af-name small, .af-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.af-chip { display: inline-flex; align-items: center; gap: 3px; padding: 0 7px; font-size: 11px; line-height: 18px; border-radius: 999px; border: 1px solid var(--border); background: var(--raised); color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-c-box { color: var(--cat-1); border-color: var(--cat-1); }
+.af-c-connector { color: var(--cat-2); border-color: var(--cat-2); }
+.af-c-skill { color: var(--cat-3); }
+.af-more { border-style: dashed; }
+
+/* The scenes: 96 by 64, drawn in the status colour. */
+.af-scene { display: block; width: 100%; height: 64px; border-radius: calc(var(--radius) / 2); background: var(--surface-subtle); border: 1px solid var(--border-subtle); color: var(--muted); }
+.af-card.st-running .af-scene { color: var(--info); }
+.af-card.st-paused .af-scene { color: var(--warn); }
+.af-card.st-draft .af-scene, .af-bp .af-scene { color: var(--cat-1); }
+.af-card.st-idle .af-scene { color: var(--cat-3); }
+.af-scene .af-grid { fill: none; stroke: currentColor; stroke-opacity: 0.3; stroke-width: 0.8; }
+.af-sweep { fill: currentColor; fill-opacity: 0.28; transform-origin: 48px 32px; animation: af-spin 2.4s linear infinite; }
+.af-blip { fill: currentColor; animation: af-blink 2.4s ease-in-out infinite; }
+.af-b2 { animation-delay: 1.2s; }
+.af-ecg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-dasharray: 140; animation: af-trace 1.8s linear infinite; }
+.af-beat { fill: currentColor; transform-origin: 50px 14px; animation: af-pulse 1.8s ease-out infinite; }
+.af-core { fill: currentColor; fill-opacity: 0.7; }
+.af-planet { transform-origin: 48px 32px; animation: af-spin 6s linear infinite; }
+.af-planet circle { fill: currentColor; }
+.af-ring { fill: none; stroke: currentColor; stroke-width: 1; animation: af-breathe 4s ease-in-out infinite; }
+.af-r1 { animation-delay: 0.5s; } .af-r2 { animation-delay: 1s; } .af-r3 { animation-delay: 1.5s; }
+@keyframes af-spin { to { transform: rotate(-360deg); } }
+@keyframes af-blink { 0%, 100% { opacity: 0.15; } 40% { opacity: 1; } }
+@keyframes af-trace { from { stroke-dashoffset: 140; } to { stroke-dashoffset: 0; } }
+@keyframes af-pulse { 0% { transform: scale(1); opacity: 1; } 100% { transform: scale(2.4); opacity: 0; } }
+@keyframes af-breathe { 0%, 100% { stroke-opacity: 0.2; } 50% { stroke-opacity: 0.75; } }
+
+/* Starter blueprints: never blank, never saved until Create. */
+.af-bp { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
+.af-bp-kv { margin: 0; display: grid; gap: 2px; }
+.af-bp-kv div { display: grid; grid-template-columns: 48px 1fr; gap: 6px; }
+.af-bp-kv dt { color: var(--muted); }
+.af-bp-kv dd { margin: 0; overflow-wrap: anywhere; }
+.af-use { align-self: flex-start; margin-top: auto; }
+.af-box-bps { margin-top: 10px; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+.af-box-bps h3 { margin: 0 0 6px; }
+.af-bb-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.af-bb-item span { display: flex; flex-direction: column; min-width: 0; }
+
+/* The 20-segment stat sheet (/agents/[agent]). */
+.af-stat { grid-column: 1 / -1; }
+.af-stat h3 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.af-stat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.af-stat-row { display: grid; grid-template-columns: 150px 1fr 90px; grid-template-areas: "label segs n" "basis basis basis"; gap: 2px 10px; align-items: center; }
+.af-stat-label { grid-area: label; font-weight: 600; }
+.af-segs { grid-area: segs; display: grid; grid-template-columns: repeat(20, 1fr); gap: 2px; height: 12px; }
+.af-segs i { display: block; border-radius: calc(var(--radius) / 2); background: var(--raised); border: 1px solid var(--border-subtle); }
+.af-segs i.on { background: var(--cat-3); border-color: var(--cat-3); animation: af-fill 0.4s ease-out both; }
+.af-stat-row[data-key="evidence"] .af-segs i.on { background: var(--info); border-color: var(--info); }
+.af-stat-row[data-key="speed"] .af-segs i.on { background: var(--cat-1); border-color: var(--cat-1); }
+.af-stat-row[data-key="policy"] .af-segs i.on { background: var(--cat-2); border-color: var(--cat-2); }
+.af-stat-row.unmeasured .af-segs i { background: transparent; border-style: dashed; }
+.af-stat-n { grid-area: n; text-align: right; font-variant-numeric: tabular-nums; }
+.af-stat-row.unmeasured .af-stat-n { color: var(--muted); font-weight: 500; }
+.af-stat-basis { grid-area: basis; }
+@keyframes af-fill { from { opacity: 0; transform: scaleY(0.3); } to { opacity: 1; transform: none; } }
+@media (max-width: 640px) { .af-stat-row { grid-template-columns: 1fr 70px; grid-template-areas: "label n" "segs segs" "basis basis"; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .af-sweep, .af-blip, .af-ecg, .af-beat, .af-planet, .af-ring, .af-segs i.on { animation: none; }
+  .af-ecg { stroke-dashoffset: 0; }
+}

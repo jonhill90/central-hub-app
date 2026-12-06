@@ -248,3 +248,56 @@ export async function pgStatsWithRuntime(dsn: string, columns: Columns, grades: 
     return { notebook, runtime: { facts: m('facts'), active_facts: m('active_facts'), superseded_facts: m('superseded_facts'), by_grade: [m('g0'), m('g1'), m('g2'), m('g3')], new_subjects: m('new_subjects') } }
   })
 }
+
+// --- spec 0051: the knowledge graph's own read ------------------------------------------------------------------------
+// The /facts graph is not the API's first `limit` rows (mostly scalar attributes, spec 0051's "stick figures"): it is the
+// current entity-to-entity facts first, the busiest objects (the hubs) first, then the scalar attributes of the entities
+// those edges name, folded onto their nodes, and each entity's kind and label from `entities`. Same read-only transaction,
+// same bound parameters; the strict /api/v1/facts answer is untouched.
+
+const EDGE_WEIGHT = `(SELECT COUNT(*) FROM facts AS g WHERE ${C('g.object_value')} = ${C('f.object_value')})`
+/** $1 recorded_at (now), $2..$5 the grades, $6 edges to fetch. A fact whose object is a row of `entities`, current at $1. */
+export function graphEdgesSql(columns: Columns): string {
+  const rank = `CASE ${C('f.trust_grade')} WHEN $2::text THEN 0 WHEN $3::text THEN 1 WHEN $4::text THEN 2 WHEN $5::text THEN 3 END`
+  return 'SELECT ' + columns.facts.map((c) => `f.${c} AS f_${c}`).join(', ') + ', ' + columns.evidence.map((c) => `e.${c} AS e_${c}`).join(', ')
+    + ` FROM facts AS f INNER JOIN evidence AS e ON ${C('e.evidence_id')} = ${C('f.evidence_id')}`
+    + ` WHERE EXISTS (SELECT 1 FROM entities AS o WHERE ${C('o.entity_id')} = ${C('f.object_value')})`
+    + ` AND ${C('f.recorded_at')} <= $1::text AND (f.superseded_at IS NULL OR ${C('f.superseded_at')} > $1::text)`
+    + ` AND ${rank} IS NOT NULL`
+    + ` ORDER BY ${EDGE_WEIGHT} DESC, ${rank}, ${C('f.subject_id')}, ${C('f.predicate')}, ${C('f.fact_id')}`
+    + ' LIMIT $6::int'
+}
+/** $1 recorded_at, $2..$5 the grades, $6 the entity ids, $7 rows to fetch: those entities' current scalar facts. */
+export function graphAttributesSql(columns: Columns): string {
+  const rank = `CASE ${C('f.trust_grade')} WHEN $2::text THEN 0 WHEN $3::text THEN 1 WHEN $4::text THEN 2 WHEN $5::text THEN 3 END`
+  return 'SELECT ' + columns.facts.map((c) => `f.${c} AS f_${c}`).join(', ') + ', ' + columns.evidence.map((c) => `e.${c} AS e_${c}`).join(', ')
+    + ` FROM facts AS f INNER JOIN evidence AS e ON ${C('e.evidence_id')} = ${C('f.evidence_id')}`
+    + ' WHERE f.subject_id = ANY($6::text[])'
+    + ` AND NOT EXISTS (SELECT 1 FROM entities AS o WHERE ${C('o.entity_id')} = ${C('f.object_value')})`
+    + ` AND ${C('f.recorded_at')} <= $1::text AND (f.superseded_at IS NULL OR ${C('f.superseded_at')} > $1::text)`
+    + ` AND ${rank} IS NOT NULL`
+    + ` ORDER BY ${C('f.subject_id')}, ${C('f.predicate')}, ${C('f.fact_id')}`
+    + ' LIMIT $7::int'
+}
+export const GRAPH_ENTITIES_SQL = 'SELECT entity_id::text AS entity_id, kind::text AS kind, label::text AS label FROM entities WHERE entity_id = ANY($1::text[])'
+
+export interface PgGraphLimits { recordedAt: string; edges: number; attributes: number; runtime: number }
+export interface PgGraphRows { edges: Row[]; attributes: Row[]; entities: Row[]; runtime: Row[] | null }
+
+/** Ids an edge row names, and a runtime row's subject. */
+const ends = (edges: Row[], runtime: Row[]) => [...new Set([...edges.flatMap((r) => [String(r.f_subject_id), String(r.f_object_value)]), ...runtime.map((r) => String(r.r_subject))])]
+
+/** The graph's rows in one read-only transaction: edges (at most limits.edges + 1, so a cut can be told), the named
+ *  entities' scalar attributes, their entity rows, and the newest runtime facts when loop.runtime_facts can be read. */
+export async function pgGraph(dsn: string, columns: Columns, grades: readonly string[], l: PgGraphLimits): Promise<PgGraphRows> {
+  return withReader(dsn, async (c) => {
+    await checkSchema(c, columns)
+    const edges = (await c.query<Row>(graphEdgesSql(columns), [l.recordedAt, ...grades, l.edges + 1])).rows
+    const runtime = (await runtimeReadable(c))
+      ? (await c.query<Row>(runtimeFactsSql(), [null, null, null, l.recordedAt, ...grades, grades.length - 1, l.runtime])).rows : null
+    const ids = ends(edges.slice(0, l.edges), runtime ?? [])
+    const attributes = ids.length ? (await c.query<Row>(graphAttributesSql(columns), [l.recordedAt, ...grades, ids, l.attributes])).rows : []
+    const entities = ids.length ? (await c.query<Row>(GRAPH_ENTITIES_SQL, [ids])).rows : []
+    return { edges, attributes, entities, runtime }
+  })
+}

@@ -12,7 +12,7 @@ import { getProxmox, type ProxmoxSnapshot, type SnapshotState } from './systems'
 import { getWork, type WorkGraph } from './work'
 import type { FolderView, NoteMeta, NoteView, NotebookState } from './notebook'
 import * as factGraph from './facts'
-import { FactsError, type FactAnswer, type FactQuery, type FactStats } from './facts'
+import { FactsError, type FactAnswer, type FactQuery, type FactStats, type GraphAnswer } from './facts'
 import * as loopRuns from './runs'
 import { RunsError, type RunDetail, type RunList, type RunQuery, type RunsUnavailable } from './runs'
 import type { WorkTaskList } from './work-board-catalog'
@@ -26,7 +26,7 @@ export const taskNotes = (folder: string): { path: string; props: Record<string,
 export type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './systems'
 export type { WorkGraph, WorkItem, WorkFinding, WorkThread, WorkTask } from './work'
 export { FactsError, parseFactQuery, TRUST_GRADES } from './facts'
-export type { Evidence, Fact, FactAnswer, FactQuery, FactStats, TrustGrade } from './facts'
+export type { Evidence, Fact, FactAnswer, FactQuery, FactStats, GraphAnswer, GraphEntity, TrustGrade } from './facts'
 export { RunsError, RUN_STATUSES, checkRunId, parseRunQuery } from './runs'
 export type { RunDetail, RunEvent, RunLease, RunList, RunQuery, RunStatus, RunStep, RunSummary, RunsUnavailable } from './runs'
 
@@ -35,7 +35,12 @@ export interface HubApi {
   getAgents(): Promise<AgentView[]>
   systems: { proxmox(): Promise<SnapshotState<{ snapshot: ProxmoxSnapshot }>> }
   work(): Promise<SnapshotState<{ graph: WorkGraph }>>
-  facts: { query(q: FactQuery): Promise<FactAnswer>; stats(): Promise<FactStats> }
+  facts: {
+    query(q: FactQuery): Promise<FactAnswer>; stats(): Promise<FactStats>
+    /** Spec 0051: the knowledge graph's own read (entity-to-entity facts first, with the entities' kinds and labels).
+     *  Only the local reader has it; the contract serves no such route, so a remote backend's page falls back to query. */
+    graph?(): Promise<GraphAnswer>
+  }
   runs: { list(q: RunQuery): Promise<RunList>; get(runId: string): Promise<RunDetail>; tasks(): Promise<TaskBoardRead> }
   notebook: {
     state(): Promise<NotebookState>
@@ -50,7 +55,7 @@ export const localHub: HubApi = {
   getAgents: async () => readAgents(),
   systems: { proxmox: async () => getProxmox() },
   work: async () => getWork(),
-  facts: { query: (q) => factGraph.query(q), stats: () => factGraph.stats() },
+  facts: { query: (q) => factGraph.query(q), stats: () => factGraph.stats(), graph: () => factGraph.graph() },
   runs: { list: (q) => loopRuns.list(q), get: (id) => loopRuns.get(id), tasks: () => loopRuns.workBoard() },
   notebook: {
     state: async () => nb.state(),

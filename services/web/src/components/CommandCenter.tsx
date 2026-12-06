@@ -7,6 +7,10 @@ import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Layers, L
 import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
 import { BOARD, agentPulse, askMetric, deriveRunBoard, factMetric, providerPulse, pulseLine, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
 import { RunPill, when } from './RunParts'
+import type { GraphTopology } from '@/lib/loop-control'
+import type { WorkTask } from '@/lib/work-board-catalog'
+import { changedOvernight, milestoneTrack, needsYourCall, trackStatusGrid } from '@/lib/home-visuals'
+import { ChangedOvernight, MilestoneTrack, NeedsYourCall, TrackStatusGrid } from './HomeXVisuals'
 
 function Kpi({ label, m, Icon, href, alert }: { label: string; m: Pulse; Icon: typeof Activity; href: string; alert?: boolean }) {
   return (
@@ -30,8 +34,10 @@ export const WORKSPACES = [
   { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },
 ]
 
-export function CommandCenter({ sheets, list, asked = list, stats, view, now }: {
+export function CommandCenter({ sheets, list, asked = list, stats, view, now, work = null, askTopology = null }: {
   sheets: number | null
+  /** Spec 0051: the /work board's tasks (null with why when it cannot be read), and the oldest ask's graph topology. */
+  work?: { tasks: WorkTask[] | null; note: string | null } | null; askTopology?: GraphTopology | null
   /** The newest runs, for the board; and the runs paused on a question, read on their own so none is missed. */
   list: RunList | null; asked?: RunList | null
   stats: FactStats | null; view: WorkbenchPulseView; now: number
@@ -42,6 +48,11 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now }: 
   const board = deriveRunBoard(live?.runs ?? [])
   const asks = waitingAsks(liveAsks?.runs ?? [])
   const statusCount = (s: string) => live?.runs.filter((r) => r.status === s).length ?? 0
+  // Spec 0051: the milestone track, the track grid, the call waiting and what changed, from the same reads.
+  const runsNote = list && !list.available ? list.detail : 'the runs cannot be read'
+  const tasks = work?.tasks ?? null
+  const track = milestoneTrack(tasks, live?.runs ?? null, work ? work.note : 'not read on this page')
+  const call = liveAsks ? needsYourCall(liveAsks.runs, askTopology, now) : null
   return (
     <>
       <div className="cc-head">
@@ -55,6 +66,7 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now }: 
           <Link className="btn sm" href="/runs"><Activity size={16} aria-hidden="true" />Loops</Link>
         </nav>
       </div>
+      <MilestoneTrack t={track} />
       <section className="tiles kpis cc-kpis" aria-label="Key numbers">
         <Kpi label="Agents" m={agentPulse(view, sheets)} Icon={Bot} href="/agents" />
         <Kpi label="Needs Jon" m={needs} Icon={BellRing} href="/runs?status=PAUSED_ASK" alert={needs.known && (needs.value ?? 0) > 0} />
@@ -62,6 +74,12 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now }: 
         <Kpi label="Verified Facts" m={factMetric(stats)} Icon={Waypoints} href="/facts" />
         <Kpi label="Spend Today" m={spendPulse(view)} Icon={CircleDollarSign} href="/connect?tab=policies" />
       </section>
+
+      <div className="hx-row">
+        <NeedsYourCall call={call} now={now} note={liveAsks ? null : asked && !asked.available ? asked.detail : 'the runs cannot be read'} />
+        <TrackStatusGrid tracks={live ? trackStatusGrid(live.runs) : null} note={runsNote} />
+      </div>
+      <ChangedOvernight items={live || tasks ? changedOvernight(live?.runs ?? null, tasks, now) : null} note={runsNote} />
 
       <div className="cc-grid">
         <section className="card cc-panel" aria-labelledby="cc-asks">

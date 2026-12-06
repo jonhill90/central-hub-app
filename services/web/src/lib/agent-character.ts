@@ -41,6 +41,8 @@ export interface AgentCharacter {
     runs: Metric; linkedRuns: Metric; facts: Metric
   }
   activity: Activity[]
+  /** Spec 0051: the rows the 20-segment stat sheet measures: the facts about the agent and the runs they link to it. */
+  linked: { facts: Pick<Fact, 'trust_grade'>[]; runs: Pick<RunSummary, 'status' | 'created_at' | 'finished_at'>[] }
 }
 
 /** A value that says nothing: absent, unknown or an empty list. */
@@ -132,5 +134,6 @@ export function buildAgentCharacter(agent: AgentView, catalog: Catalog | null, r
       rooms, runs: runsMetric, linkedRuns: linkedMetric, facts: factsMetric,
     },
     activity,
+    linked: { facts: about.map((f) => ({ trust_grade: f.trust_grade })), runs: mine.map((r) => ({ status: r.status, created_at: r.created_at, finished_at: r.finished_at })) },
   }
 }

@@ -2,11 +2,11 @@
 id: SPEC-0030
 kind: spec
 title: The /facts knowledge graph, evidence cells and disclosure strip, each agent's character spec and stat sheet, and the /harness capability catalog
-status: proposed
+status: done
 created: 2026-12-04
-updated: 2026-12-04
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #35, commit d227982"
+done-evidence: "PR #35, commit d227982"
 supersedes: []
 superseded-by:
 ---

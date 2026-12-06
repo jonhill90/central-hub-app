@@ -2,11 +2,11 @@
 id: SPEC-0033
 kind: spec
 title: A deterministic chunker, an SSRF-pinned fetcher and a hybrid retrieval seam in loop-engine, with vector_search_ok, the content_sha256 bridge to facts-db and a citation trail
-status: proposed
+status: done
 created: 2026-12-04
-updated: 2026-12-04
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #39, commit 005e0ad"
+done-evidence: "PR #39, commit 005e0ad"
 supersedes: []
 superseded-by:
 ---

@@ -2,11 +2,11 @@
 id: SPEC-0034
 kind: spec
 title: The H1 rolling-hill mark, a grouped side menu that folds to an icon rail with the catalog in a Lab Map, a breadcrumb top bar, and refinement tokens on the slate theme
-status: proposed
+status: done
 created: 2026-12-04
-updated: 2026-12-04
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #40, commit ccd072f"
+done-evidence: "PR #40, commit ccd072f"
 supersedes: []
 superseded-by:
 ---

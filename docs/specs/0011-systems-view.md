@@ -2,9 +2,11 @@
 id: SPEC-0011
 kind: spec
 title: The systems view
-status: proposed
+status: done
 created: 2026-11-22
-updated: 2026-11-22
+updated: 2026-12-06
+accepted-evidence: "PR #2, commit a4e74c4"
+done-evidence: "PR #2, commit a4e74c4"
 ---
 # Spec 0011: the systems view
 

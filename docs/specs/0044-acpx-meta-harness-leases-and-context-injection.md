@@ -2,11 +2,11 @@
 id: SPEC-0044
 kind: spec
 title: Run leases, a subscription meta-harness pull queue with an off-cluster acpx worker, injected prompt context, and deterministic engine judges for the live graphs
-status: proposed
+status: done
 created: 2026-12-06
 updated: 2026-12-06
-accepted-evidence:
-done-evidence:
+accepted-evidence: "PR #50, commit d5c439c"
+done-evidence: "PR #50, commit d5c439c"
 supersedes: []
 superseded-by:
 ---

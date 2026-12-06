@@ -2,11 +2,11 @@
 id: SPEC-0036
 kind: spec
 title: The A1 Agents Studio on /agents and C1 Connect & Guardrails on /connect, read on the server and changed live through /api/v1/workbench/*, with a Connect section in the menu
-status: proposed
+status: done
 created: 2026-12-04
-updated: 2026-12-05
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #42, commit 361df38"
+done-evidence: "PR #42, commit 361df38"
 supersedes: []
 superseded-by:
 ---

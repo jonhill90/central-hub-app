@@ -2,11 +2,11 @@
 id: SPEC-0041
 kind: spec
 title: The knowledge graph engine — runtime facts in loop.runtime_facts, a versioned ontology, traversal, blast radius and contradictions, facts_assert and rag_search, receipt facts on DELIVERED, and the upgraded /facts
-status: proposed
+status: done
 created: 2026-12-05
-updated: 2026-12-05
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #47, commit ee462bf"
+done-evidence: "PR #47, commit ee462bf"
 supersedes: []
 superseded-by:
 ---

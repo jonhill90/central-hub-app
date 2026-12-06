@@ -705,7 +705,7 @@ def test_the_workbench_routes_make_read_change_probe_and_delete(serve, factory):
 
 def test_the_workbench_routes_refuse_bad_paths_methods_bodies_and_keys_without_echoing_them(serve, factory):
     call = serve(factory, probe=lambda url, local: 200)
-    for method, path in [("GET", "/workbench"), ("GET", "/workbench/"), ("GET", "/workbench/secrets"),
+    for method, path in [("GET", "/workbench"), ("GET", "/workbench/"), ("GET", "/workbench/vault"),
                          ("GET", "/workbench/agents/a/b/c"), ("GET", "/workbench/agents/"),
                          ("POST", "/workbench/providers/p/probe"), ("POST", "/workbench/usage/x")]:
         assert call(method, path)[0] == 404, path

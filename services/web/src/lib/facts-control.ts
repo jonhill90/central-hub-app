@@ -13,7 +13,7 @@
 // changeActor), sent in the body, so loop-engine keeps it on the fact for good. A body naming `actor` is refused.
 import { SESSION_COOKIE } from './auth/guard'
 import { RUN_ID, Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
-import { BUNDLED_ONTOLOGY, CREDENTIAL_RE, ENTITY_KEY_RE, EVIDENCE_REF_MAX, EVIDENCE_TEXT_MAX, FACT_ID_RE, OBJECT_MAX, SHA256_RE, isOntology, type Ontology } from './ontology'
+import { BUNDLED_ONTOLOGY, CREDENTIAL_RE, ENTITY_KEY_RE, EVIDENCE_REF_MAX, EVIDENCE_TEXT_MAX, FACT_ID_RE, OBJECT_MAX, SHA256_RE, isOntology, projectionOut, type Ontology } from './ontology'
 import { WB_REASONS, changeActor, chars, isObj, refusal, type WbReason } from './workbench-control'
 
 type Json = Record<string, unknown>
@@ -105,7 +105,16 @@ function listOut(r: unknown): Json | null {
   return { facts, count: facts.length, total: r.total, limit: r.limit, truncated: r.truncated }
 }
 const assertOut = (r: unknown): Json | null => { const f = isObj(r) ? runtimeFactOut(r.fact) : null; return f ? { fact: f } : null }
-const ontologyOut = (r: unknown): Json | null => (isOntology(r) ? (r as unknown as Json) : null)
+// Spec 0045: the projection (and its top-level mirrors) kept only when each field checks out; dropped otherwise.
+const ONTOLOGY_KEYS = ['format', 'version', 'entity_key', 'entity_kinds', 'predicates', 'trust_grades', 'evidence_kinds', 'dependency_predicates', 'rules'] as const
+const ontologyOut = (r: unknown): Json | null => {
+  if (!isOntology(r)) return null
+  const o = r as unknown as Json
+  const out: Json = Object.fromEntries(ONTOLOGY_KEYS.map((k) => [k, o[k]]))
+  const projection = projectionOut(o.projection)
+  if (projection) Object.assign(out, { projection, db_projected: projection.db_projected, db_sha256: projection.db_sha256, synced_at: projection.synced_at })
+  return out
+}
 
 // --- the operations --------------------------------------------------------------------------------------------------------
 

@@ -2,9 +2,11 @@
 id: SPEC-0004
 kind: spec
 title: The container image and its test
-status: proposed
+status: done
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-06
+accepted-evidence: "PR #8, commit 26ecd95"
+done-evidence: "PR #9, commit fa8290d"
 ---
 # Spec 0004: the container image and its test (frozen once merged)
 

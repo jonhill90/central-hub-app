@@ -2,11 +2,11 @@
 id: SPEC-0026
 kind: spec
 title: Five loop graphs, loop-engine's GET /graphs, hub-mcp's loop_graphs and the /runs graph picker
-status: proposed
+status: done
 created: 2026-12-03
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #30, commit 0b3adab"
+done-evidence: "PR #30, commit 0b3adab"
 supersedes: []
 superseded-by:
 ---

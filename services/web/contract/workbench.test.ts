@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { BASE, validator } from './schema'
 
@@ -24,6 +25,8 @@ const OPS: [string, string][] = [
   ['GET', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['PATCH', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'],
   // Spec 0044.
   ['GET', '/api/v1/workbench/harness/workers'], ['GET', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'],
+  // Spec 0045.
+  ['GET', '/api/v1/workbench/secrets/status'], ['POST', '/api/v1/workbench/secrets'], ['DELETE', '/api/v1/workbench/secrets/providers/anthropic'],
 ]
 const RAW_KEY = 'sk-ant-api03-' + 'Zq9'.repeat(20)
 
@@ -46,10 +49,10 @@ describe('/api/v1/workbench/* (spec 0035)', () => {
     }
   })
   it('a method a path does not take is 405, and a path it does not have is 404', async () => {
-    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/connectors/proxmox'], ['GET', '/api/v1/workbench/connectors/proxmox/test'], ['POST', '/api/v1/workbench/marketplace'], ['POST', '/api/v1/workbench/agents/builder/box-spec'], ['GET', '/api/v1/workbench/plugins/skill%3Atdd'], ['PUT', '/api/v1/workbench/chat/threads'], ['DELETE', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/harness/workers'], ['DELETE', '/api/v1/workbench/harness/workers'], ['POST', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'], ['PATCH', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef']]) {
+    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/connectors/proxmox'], ['GET', '/api/v1/workbench/connectors/proxmox/test'], ['POST', '/api/v1/workbench/marketplace'], ['POST', '/api/v1/workbench/agents/builder/box-spec'], ['GET', '/api/v1/workbench/plugins/skill%3Atdd'], ['PUT', '/api/v1/workbench/chat/threads'], ['DELETE', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/harness/workers'], ['DELETE', '/api/v1/workbench/harness/workers'], ['POST', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'], ['PATCH', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'], ['GET', '/api/v1/workbench/secrets'], ['POST', '/api/v1/workbench/secrets/status'], ['GET', '/api/v1/workbench/secrets/providers/anthropic'], ['POST', '/api/v1/workbench/secrets/providers/anthropic']]) {
       expect((await fetch(BASE + path, { method })).status, `${method} ${path}`).toBe(405)
     }
-    expect((await fetch(BASE + '/api/v1/workbench/secrets/x/y')).status).toBe(404)
+    expect((await fetch(BASE + '/api/v1/workbench/vaults/x/y')).status).toBe(404)
   })
   it('the request schemas take good input and refuse a key, an unmasked hint, a URL that reaches inside, and unknown fields', () => {
     const agent = validator('WorkbenchAgentInput')
@@ -242,5 +245,37 @@ describe('the acpx subscription harnesses (spec 0044)', () => {
     const detail = validator('ChatThreadDetailResult')
     expect(detail({ ok: true, status: 200, result: { thread, messages: [reply], messages_total: 1, truncated: false } }).errors).toEqual([])
     expect(detail({ ok: true, status: 200, result: { thread, messages: [{ ...reply, metadata: { ...reply.metadata, prompt: 'x' } }], messages_total: 1, truncated: false } }).ok).toBe(false)
+  })
+  it('spec 0045: the secret vault answers only a reference, stored true and a 4-character hint, never the key, and is never cached', async () => {
+    const at = '2026-12-06T12:00:00.000000+00:00'
+    const write = validator('VaultSecretWrite')
+    expect(write({ namespace: 'providers', slug: 'anthropic', value: 'test-only-not-a-real-key-0001' }).errors).toEqual([])
+    for (const bad of [{ namespace: 'agents', slug: 'a', value: 'x' }, { namespace: 'providers', slug: 'Bad', value: 'x' }, { namespace: 'providers', slug: 'a', value: '' },
+      { namespace: 'providers', slug: 'a', value: 'two\nlines' }, { namespace: 'providers', slug: 'a', value: 'nul\u0000' }, { namespace: 'providers', slug: 'a', value: 'x'.repeat(8193) },
+      { namespace: 'providers', slug: 'a', value: 'x', extra: 1 }]) expect(write(bad).ok, JSON.stringify(bad).slice(0, 50)).toBe(false)
+    const stored = validator('VaultStoredResult')
+    expect(stored({ ok: true, status: 201, result: { secret_ref: 'vault:providers/anthropic', stored: true, hint: '0001' } }).errors).toEqual([])
+    expect(stored({ ok: true, status: 201, result: { secret_ref: 'vault:connectors/grafana', stored: true, hint: null } }).errors).toEqual([])
+    expect(stored({ ok: true, status: 201, result: { secret_ref: 'vault:providers/anthropic', stored: true, hint: 'key-0001' } }).ok).toBe(false)
+    expect(stored({ ok: true, status: 201, result: { secret_ref: 'vault:providers/anthropic', stored: true, hint: null, value: RAW_KEY } }).ok).toBe(false)
+    expect(validator('VaultStatusResult')({ ok: true, status: 200, result: { backend: 'k8s-secret', writable: true, refs: ['vault:providers/anthropic', 'vault:connectors/grafana'] } }).errors).toEqual([])
+    expect(validator('VaultStatusResult')({ ok: true, status: 200, result: { backend: 'aws', writable: true, refs: [] } }).ok).toBe(false)
+    expect(validator('VaultDeletedResult')({ ok: true, status: 200, result: { secret_ref: 'vault:providers/anthropic', deleted: true } }).errors).toEqual([])
+    // A provider and a connector name a vault reference as they name an openbao: one, and a key is still refused.
+    const p = { provider_id: 'anthropic', display_name: 'Anthropic', kind: 'anthropic', base_url: 'https://api.anthropic.com', secret_ref: 'vault:providers/anthropic', key_hint: '••••0001' }
+    expect(validator('WorkbenchProviderInput')(p).errors).toEqual([])
+    for (const secret_ref of ['vault:agents/x', 'vault:providers/Bad', 'vault:providers/sk-abc', 'vault:' + RAW_KEY]) expect(validator('WorkbenchProviderInput')({ ...p, secret_ref }).ok, secret_ref).toBe(false)
+    const connector = { id: 'grafana', name: 'Grafana', kind: 'grafana', endpoint_url: 'https://grafana.example.com', access_mode: 'read_only', secret_ref: 'vault:connectors/grafana', key_hint: null }
+    expect(validator('WorkbenchConnectorInput')(connector).errors).toEqual([])
+    // The ontology may carry its projection to PostgreSQL.
+    const ontology = JSON.parse(readFileSync('src/lib/ontology.json', 'utf8'))
+    const projection = { db_projected: true, db_sha256: 'a'.repeat(64), synced_at: at, source_sha256: 'a'.repeat(64), version: '2.0', kind_count: 14, predicate_count: 18, in_sync: true }
+    expect(validator('OntologyResult')({ ok: true, status: 200, result: { ...ontology, projection, db_projected: true, db_sha256: 'a'.repeat(64), synced_at: at } }).errors).toEqual([])
+    expect(validator('OntologyResult')({ ok: true, status: 200, result: { ...ontology, projection: { ...projection, db_sha256: 'short' } } }).ok).toBe(false)
+    // Off, a write with a raw key in its body answers 503 with no-store and never the key.
+    const res = await fetch(BASE + '/api/v1/workbench/secrets', { method: 'POST', headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' }, body: JSON.stringify({ namespace: 'providers', slug: 'anthropic', value: RAW_KEY }) })
+    expect(res.status).toBe(503)
+    expect(res.headers.get('cache-control')).toContain('no-store')
+    expect(await res.text()).not.toContain(RAW_KEY)
   })
 })

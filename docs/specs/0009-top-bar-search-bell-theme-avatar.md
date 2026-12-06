@@ -2,9 +2,11 @@
 id: SPEC-0009
 kind: spec
 title: Top bar search, bell, theme toggle and avatar
-status: proposed
+status: done
 created: 2026-11-21
-updated: 2026-12-01
+updated: 2026-12-06
+accepted-evidence: "PR #16, commit 454e677"
+done-evidence: "PR #16, commit 454e677"
 ---
 # Spec 0009: top bar search, bell, theme toggle and avatar (frozen once merged)
 

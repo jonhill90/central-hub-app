@@ -2,12 +2,12 @@
 id: SPEC-0024
 kind: spec
 title: hub-mcp's opt-in, admin-only loop control tools, loop_start, loop_steer, loop_approve and loop_resume
-status: proposed
+status: done
 date: 2026-12-03
 created: 2026-12-03
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #26, commit 2dddc2b"
+done-evidence: "PR #26, commit 2dddc2b"
 supersedes: []
 superseded-by:
 ---

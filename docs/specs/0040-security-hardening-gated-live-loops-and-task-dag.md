@@ -2,11 +2,11 @@
 id: SPEC-0040
 kind: spec
 title: The audit's P0 and P1 hardening, gated live loop dispatch, three new loop graphs, fault localization with a recovery frontier, and the task board's dependency graph on /work
-status: proposed
+status: done
 created: 2026-12-05
-updated: 2026-12-05
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #46, commit 9373d9a"
+done-evidence: "PR #46, commit 9373d9a"
 supersedes: []
 superseded-by:
 ---

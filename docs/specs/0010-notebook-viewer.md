@@ -2,9 +2,11 @@
 id: SPEC-0010
 kind: spec
 title: The notebook viewer
-status: proposed
+status: done
 created: 2026-11-22
-updated: 2026-11-22
+updated: 2026-12-06
+accepted-evidence: "PR #17, commit 7241b50"
+done-evidence: "PR #17, commit 7241b50"
 ---
 # Spec 0010: the notebook viewer
 

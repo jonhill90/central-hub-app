@@ -2,12 +2,12 @@
 id: SPEC-0017
 kind: spec
 title: hub-mcp hub_orient, a compact read-only boot answer for any front end
-status: proposed
+status: done
 date: 2026-12-02
 created: 2026-12-02
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #17, commit 1bc83bc"
+done-evidence: "PR #17, commit 1bc83bc"
 supersedes: []
 superseded-by:
 ---

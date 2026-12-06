@@ -3,7 +3,10 @@
 // (loop.workbench_connectors), each with its probe status, its key's reference and status, and quick-connect templates
 // for the six common ones. Marketplace & Skills: jonhill90/skills at the pinned commit and the plugins beside it, each
 // installed and switched on or off in loop.workbench_plugins, and a skill assigned to an agent in one step. A change
-// needs an admin with loop control on; anyone else reads the same tabs. A key is never typed here, sent or shown.
+// needs an admin with loop control on; anyone else reads the same tabs. A key is never shown. Spec 0045: with
+// loop-engine's secret vault writable, every connector form (Proxmox VE, Grafana, OPNsense, Keycloak, Obsidian, Azure
+// OpenTofu and a custom one) takes the key in a password field and Save & Test stores it in the vault, saves the
+// connector with its vault:connectors/<id> reference and probes it (VaultKeyField.tsx).
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Boxes, KeyRound, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus, X } from 'lucide-react'
@@ -13,6 +16,8 @@ import {
   type AccessMode, type ConnectorKind, type ConnectorStatus, type ConnectorTemplate, type MarketItem, type WbAgent, type WbConnector, type WbMarketplace, type WbPlugin, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { agentPath, connectorPath, pluginPath, send, sentence } from './workbench-api'
+import { VaultKeyField, vaultWritable } from './VaultKeyField'
+import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultStored, type VaultView } from '@/lib/vault'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
 type Feedback = { kind: 'ok' | 'error'; text: string } | null
@@ -26,12 +31,16 @@ function ConnectorPill({ status }: { status: ConnectorStatus }) {
 
 const host = (url: string) => { try { return new URL(url).host } catch { return url } }
 
-interface ConnectorForm { mode: 'create' | 'edit'; version: number; id: string; name: string; kind: ConnectorKind; endpoint_url: string; access_mode: AccessMode; secret_ref: string; key_hint: string; notes: string }
+export interface ConnectorForm { mode: 'create' | 'edit'; version: number; id: string; name: string; kind: ConnectorKind; endpoint_url: string; access_mode: AccessMode; secret_ref: string; key_hint: string; notes: string }
 const fromTemplate = (t: ConnectorTemplate): ConnectorForm => ({ mode: 'create', version: 0, id: t.id, name: t.name, kind: t.kind, endpoint_url: t.endpoint, access_mode: t.access_mode, secret_ref: t.secret_ref, key_hint: '', notes: '' })
 const fromConnector = (c: WbConnector): ConnectorForm => ({ mode: 'edit', version: c.version, id: c.id, name: c.name, kind: c.kind, endpoint_url: c.endpoint_url, access_mode: c.access_mode, secret_ref: c.secret_ref ?? '', key_hint: c.key_hint ?? '', notes: c.notes })
 const BLANK: ConnectorForm = { mode: 'create', version: 0, id: '', name: '', kind: 'mcp_server', endpoint_url: 'https://', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/', key_hint: '', notes: '' }
 
-export function ConnectorsTab({ view }: { view: WorkbenchView }) {
+const VAULT_OFF: VaultView = { state: 'off', status: null, note: null }
+type ConnectorProbe = { status: ConnectorStatus; latency_ms: number | null; reason: string | null; checked_at: string }
+const probeText = (id: string, r: ConnectorProbe) => `${id}: ${CONNECTOR_STATUS_LABELS[r.status]}${r.latency_ms !== null ? `, ${r.latency_ms} ms` : ''}${r.reason ? ` (${r.reason})` : ''}`
+
+export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefined }: { view: WorkbenchView; vault?: VaultView; onVault?: (ref: string, present: boolean) => void }) {
   const live = view.state === 'on'
   const canWrite = view.canWrite
   const [connectors, setConnectors] = useState<WbConnector[]>(view.connectors ?? [])
@@ -48,11 +57,11 @@ export function ConnectorsTab({ view }: { view: WorkbenchView }) {
 
   async function test(id: string) {
     setBusy(`test:${id}`); setFb(null)
-    const r = await send<{ status: ConnectorStatus; latency_ms: number | null; reason: string | null; checked_at: string }>('POST', `${connectorPath(id)}/test`, {})
+    const r = await send<ConnectorProbe>('POST', `${connectorPath(id)}/test`, {})
     setBusy(null)
     if (!r.ok) { setFb({ kind: 'error', text: sentence(r.error) }); return }
     setConnectors((cs) => cs.map((c) => (c.id === id ? { ...c, status: r.result.status, last_latency_ms: r.result.latency_ms, last_checked_at: r.result.checked_at } : c)))
-    setFb({ kind: r.result.status === 'connected' ? 'ok' : 'error', text: `${id}: ${CONNECTOR_STATUS_LABELS[r.result.status]}${r.result.latency_ms !== null ? `, ${r.result.latency_ms} ms` : ''}${r.result.reason ? ` (${r.result.reason})` : ''}` })
+    setFb({ kind: r.result.status === 'connected' ? 'ok' : 'error', text: probeText(id, r.result) })
   }
   async function remove(id: string) {
     setBusy(`rm:${id}`); setFb(null)
@@ -102,7 +111,7 @@ export function ConnectorsTab({ view }: { view: WorkbenchView }) {
                 <div><dt>Latency</dt><dd>{c.last_latency_ms !== null ? `${num(c.last_latency_ms)} ms` : c.last_checked_at ? 'No answer' : 'Not tested'}</dd></div>
                 <div><dt>Access</dt><dd>{ACCESS_MODE_LABELS[c.access_mode]}</dd></div>
               </dl>
-              <p className="wb-pv-key" title={c.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" /><code>{c.secret_ref ?? 'no secret_ref'}</code>{c.key_hint && <span className="wb-hintkey">{c.key_hint}</span>}
+              <p className="wb-pv-key" title={c.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" />{storedInVault(c.secret_ref, vault.status) && <span className="vault-pill">In vault</span>}<code>{c.secret_ref ?? 'no secret_ref'}</code>{c.key_hint && <span className="wb-hintkey">{c.key_hint}</span>}
                 <span className={`wb-tag wb-secret ${c.secret_status === 'ready' || c.secret_status === 'not_required' ? 'ok' : 'warn'}`} title="Whether loop-engine can find this connector's key now; the probe never sends it">{SECRET_STATUS_LABELS[c.secret_status]}</span></p>
               <div className="wb-pv-foot">
                 <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? 'Ask its keyless health path once' : READ_ONLY} onClick={() => test(c.id)}><RefreshCw size={14} aria-hidden="true" />{busy === `test:${c.id}` ? 'Testing…' : 'Test'}</button>
@@ -136,18 +145,32 @@ export function ConnectorsTab({ view }: { view: WorkbenchView }) {
         ))}
       </div>
 
-      {form && <ConnectorDrawer form={form} taken={connectors.map((c) => c.id)} onClose={() => setForm(null)} onSaved={(c) => {
-        setConnectors((cs) => (cs.some((x) => x.id === c.id) ? cs.map((x) => (x.id === c.id ? c : x)) : [...cs, c].sort((a, b) => a.id.localeCompare(b.id))))
-        setForm(null); setFb({ kind: 'ok', text: `Saved ${c.id}. Test it to see if it answers.` })
-      }} />}
+      {form && <ConnectorDrawer form={form} taken={connectors.map((c) => c.id)} vault={vault} onVault={onVault} onClose={() => setForm(null)}
+        onChanged={(c) => setConnectors((cs) => cs.map((x) => (x.id === c.id ? c : x)))}
+        onSaved={(c, note) => {
+          setConnectors((cs) => (cs.some((x) => x.id === c.id) ? cs.map((x) => (x.id === c.id ? c : x)) : [...cs, c].sort((a, b) => a.id.localeCompare(b.id))))
+          setForm(null); setFb(note ?? { kind: 'ok', text: `Saved ${c.id}. Test it to see if it answers.` })
+        }} />}
     </>
   )
 }
 
-function ConnectorDrawer({ form, taken, onClose, onSaved }: { form: ConnectorForm; taken: string[]; onClose: () => void; onSaved: (c: WbConnector) => void }) {
-  const [f, setF] = useState(form)
+export function ConnectorDrawer({ form, taken, vault, onVault, onClose, onSaved, onChanged }: {
+  form: ConnectorForm; taken: string[]; vault: VaultView; onVault: (ref: string, present: boolean) => void; onClose: () => void
+  onSaved: (c: WbConnector, note?: Feedback) => void; onChanged: (c: WbConnector) => void
+}) {
+  // Spec 0045: with the vault writable, a new connector starts with no reference; the key field fills it.
+  const [f, setF] = useState(() => (vaultWritable(vault) && form.mode === 'create' ? { ...form, secret_ref: '' } : form))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // The key typed into the password field, held only until Save & Test sends it, and cleared then.
+  const [key, setKey] = useState('')
+  const [replacing, setReplacing] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const writable = vaultWritable(vault)
+  const slug = f.id.trim()
+  const ownRef = slug ? vaultRef('connectors', slug) : 'vault:connectors/<id>'
+  const stored = !replacing && f.secret_ref === ownRef && storedInVault(f.secret_ref, vault.status)
   const first = useRef<HTMLSelectElement>(null)
   useEffect(() => {
     first.current?.focus()
@@ -156,22 +179,53 @@ function ConnectorDrawer({ form, taken, onClose, onSaved }: { form: ConnectorFor
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
   const set = <K extends keyof ConnectorForm>(k: K, v: ConnectorForm[K]) => { setF((x) => ({ ...x, [k]: v })); setErr(null) }
-  async function save() {
+  async function save(andTest: boolean) {
+    const typed = writable ? key : ''
+    setKey('') // spec 0045: the key leaves the page's state now, whatever happens next
     if (looksLikeKey(f.secret_ref) || looksLikeKey(f.key_hint)) { setErr('That looks like a key. Raw keys are never sent or stored: name where it is kept instead.'); return }
-    if (f.mode === 'create' && taken.includes(f.id.trim())) { setErr(`A connector ${f.id.trim()} already exists`); return }
+    if (f.mode === 'create' && taken.includes(slug)) { setErr(`A connector ${slug} already exists`); return }
+    let secretRef = f.secret_ref.trim() || null
+    let keyHint = f.key_hint.trim() || null
+    setBusy(true); setErr(null)
+    if (typed) {
+      if (!slug) { setBusy(false); setErr('Name the connector ID first: the key is kept under it.'); return }
+      const s = await send<VaultStored>('POST', SECRETS_API, { namespace: 'connectors', slug, value: typed })
+      if (!s.ok) { setBusy(false); setErr(`The key was not saved: ${s.error}. Type it again to retry.`); return }
+      secretRef = s.result.secret_ref; keyHint = maskedHint(s.result.hint)
+      onVault(secretRef, true); setReplacing(false)
+      setF((x) => ({ ...x, secret_ref: secretRef ?? '', key_hint: keyHint ?? '' }))
+    }
     const body: Record<string, unknown> = {
       name: f.name.trim(), kind: f.kind, endpoint_url: f.endpoint_url.trim(), access_mode: f.access_mode,
-      secret_ref: f.secret_ref.trim() || null, key_hint: f.key_hint.trim() || null, notes: f.notes,
+      secret_ref: secretRef, key_hint: keyHint, notes: f.notes,
     }
-    if (f.mode === 'create') body.id = f.id.trim()
+    if (f.mode === 'create') body.id = slug
     else body.version = f.version
-    setBusy(true)
     const r = f.mode === 'create'
       ? await send<{ connector: WbConnector }>('POST', '/api/v1/workbench/connectors', body)
       : await send<{ connector: WbConnector }>('PATCH', connectorPath(f.id), body)
+    if (!r.ok) { setBusy(false); setErr(sentence(r.status === 409 ? (f.mode === 'create' ? `a connector ${f.id} already exists` : 'this connector changed since it was read; reload the page') : r.error)); return }
+    const saved = r.result.connector
+    if (!andTest) { setBusy(false); onSaved(saved); return }
+    const t = await send<ConnectorProbe>('POST', `${connectorPath(saved.id)}/test`, {})
     setBusy(false)
-    if (r.ok) onSaved(r.result.connector)
-    else setErr(sentence(r.status === 409 ? (f.mode === 'create' ? `a connector ${f.id} already exists` : 'this connector changed since it was read; reload the page') : r.error))
+    if (!t.ok) { onSaved(saved, { kind: 'error', text: `Saved ${saved.id}${typed ? ' with its key in the vault' : ''}, but the test failed: ${t.error}` }); return }
+    onSaved({ ...saved, status: t.result.status, last_latency_ms: t.result.latency_ms, last_checked_at: t.result.checked_at },
+      { kind: t.result.status === 'connected' ? 'ok' : 'error', text: `Saved${typed ? ' with its key in the vault' : ''}. ${probeText(saved.id, t.result)}` })
+  }
+  /** Spec 0045: take the key out of the vault, then the reference off a saved connector (at the version read). */
+  async function removeKey() {
+    setRemoving(true); setErr(null)
+    const d = await send('DELETE', secretPath('connectors', slug))
+    if (!d.ok) { setRemoving(false); setErr(`The key was not removed: ${d.error}`); return }
+    onVault(ownRef, false)
+    setF((x) => ({ ...x, secret_ref: '', key_hint: '' }))
+    if (f.mode === 'edit') {
+      const r = await send<{ connector: WbConnector }>('PATCH', connectorPath(f.id), { secret_ref: null, key_hint: null, version: f.version })
+      if (r.ok) { onChanged(r.result.connector); setF((x) => ({ ...x, version: r.result.connector.version })) }
+      else setErr(`The key is out of the vault, but the connector still names it: ${r.error}`)
+    }
+    setRemoving(false)
   }
   return (
     <>
@@ -182,7 +236,7 @@ function ConnectorDrawer({ form, taken, onClose, onSaved }: { form: ConnectorFor
           <div><h2 id="wb-cn-title">{f.mode === 'create' ? 'Connect a system' : `Configure ${f.id}`}</h2><small className="muted">Saved in loop-engine&apos;s workbench; test it after saving.</small></div>
           <button type="button" className="wb-ibtn" aria-label="Close" onClick={onClose}><X size={18} aria-hidden="true" /></button>
         </header>
-        <form className="wb-sb" onSubmit={(e) => { e.preventDefault(); save() }}>
+        <form className="wb-sb" onSubmit={(e) => { e.preventDefault(); save(writable) }}>
           <div className="wb-frow">
             <label className="wb-fld"><span>Kind</span><select ref={first} value={f.kind} onChange={(e) => set('kind', e.target.value as ConnectorKind)}>{CONNECTOR_KIND_CHOICES.map((k) => <option key={k} value={k}>{CONNECTOR_KIND_LABELS[k]}</option>)}</select></label>
             <label className="wb-fld"><span>Connector ID</span><input value={f.id} disabled={f.mode === 'edit'} maxLength={64} onChange={(e) => set('id', e.target.value)} placeholder="grafana" spellCheck={false} autoCapitalize="none" /></label>
@@ -192,16 +246,21 @@ function ConnectorDrawer({ form, taken, onClose, onSaved }: { form: ConnectorFor
           <div className="wb-tgts two" role="radiogroup" aria-label="Access mode">
             {ACCESS_MODE_CHOICES.map((m) => <button key={m} type="button" role="radio" aria-checked={f.access_mode === m} className="wb-tgt" onClick={() => set('access_mode', m)}><b>{ACCESS_MODE_LABELS[m]}</b><small>{m === 'read_only' ? 'Agents only read from it' : 'Each change waits for a person'}</small></button>)}
           </div>
-          <div className="wb-frow">
-            <label className="wb-fld"><span>Secret Ref</span><input value={f.secret_ref} maxLength={140} onChange={(e) => set('secret_ref', e.target.value)} placeholder="openbao:c1/connectors/<id> or env:HUB_CONNECTOR_…" spellCheck={false} autoCapitalize="none" /></label>
-            <label className="wb-fld"><span>Key Hint (masked)</span><input value={f.key_hint} maxLength={16} onChange={(e) => set('key_hint', e.target.value)} placeholder="••••7Q2f" spellCheck={false} autoComplete="off" /></label>
-          </div>
+          <VaultKeyField vault={vault} stored={stored} storedRef={ownRef} keyHint={f.key_hint} value={key} onValue={(v) => { setKey(v); setErr(null) }}
+            secretRef={f.secret_ref} onSecretRef={(v) => set('secret_ref', v)} onKeyHint={(v) => set('key_hint', v)}
+            onReplace={() => setReplacing(true)} onRemove={removeKey} busy={removing || busy}
+            refPlaceholder="openbao:c1/connectors/<id> or env:HUB_CONNECTOR_…" rule="Raw keys are never sent to or stored in PostgreSQL; reference a secret in OpenBao or a HUB_CONNECTOR_ variable." />
           <label className="wb-fld"><span>Notes</span><textarea value={f.notes} maxLength={1000} rows={2} onChange={(e) => set('notes', e.target.value)} placeholder="What agents may do with it" /></label>
-          <p className="wb-note info wb-callout"><ShieldCheck size={16} aria-hidden="true" /><span><strong>Raw keys are never sent to or stored in PostgreSQL; reference a secret in OpenBao or a HUB_CONNECTOR_ variable.</strong> http is only for a keyless system on loopback or a cluster Service. The test sends no key.</span></p>
+          <p className="wb-note info wb-callout"><ShieldCheck size={16} aria-hidden="true" /><span><strong>http is only for a keyless system on loopback or a cluster Service.</strong> The test asks the system&apos;s keyless health path and sends no key.</span></p>
           {err && <p className="wb-note error" role="alert">{err}</p>}
           <footer className="wb-sf">
             <button type="button" className="btn sm" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn primary sm" disabled={busy}>{busy ? 'Saving…' : f.mode === 'create' ? 'Connect system' : 'Save changes'}</button>
+            {writable ? (
+              <>
+                <button type="button" className="btn sm" disabled={busy || removing} onClick={() => save(false)}>{f.mode === 'create' ? 'Save only' : 'Save without test'}</button>
+                <button type="submit" className="btn primary sm" disabled={busy || removing}>{busy ? 'Saving…' : 'Save & Test'}</button>
+              </>
+            ) : <button type="submit" className="btn primary sm" disabled={busy}>{busy ? 'Saving…' : f.mode === 'create' ? 'Connect system' : 'Save changes'}</button>}
           </footer>
         </form>
       </aside>

@@ -12,6 +12,10 @@ A provider row names where its key is kept, never the key (spec 0035). `resolve_
                        or a Kubernetes Secret volume renders each key there. `<path>`'s segments are directories under
                        it; or, since a Secret's keys cannot hold '/', the one file named by the path with each '/' as
                        '__' (openbao:c1/providers/anthropic is c1/providers/anthropic or c1__providers__anthropic).
+    vault:providers/<slug>  spec 0045: the value the workbench's own vault (secret_vault.py: OpenBao KV v2, one
+                       Kubernetes Secret or a local folder) holds there, written once from /connect and read here at the
+                       call; with the vault off, or nothing stored there, it is secret_not_mounted. A connector's is
+                       vault:connectors/<slug>.
 
 The file is found by walking from the directory one segment at a time on directory file descriptors (`openat`), each
 opened without following a link, so nothing can be swapped between a check and the open. A symbolic link on the way is
@@ -36,6 +40,8 @@ import os
 import stat
 from typing import Mapping
 from urllib.parse import urlsplit
+
+from . import secret_vault
 
 from .workbench import (
     CONNECTOR_SECRETS_DIR_ENV,
@@ -98,6 +104,7 @@ def resolve_provider_secret(
     *,
     environ: Mapping[str, str] | None = None,
     secrets_dir: str | os.PathLike | None = None,
+    vault: secret_vault.Vault | None = None,
 ) -> str | None:
     """The provider's key, or None when it needs none; SecretResolutionError otherwise."""
     if secret_ref is None:
@@ -120,6 +127,8 @@ def resolve_provider_secret(
             raise SecretResolutionError("secret_ref_disallowed", "env secret_ref is outside the provider allowlist")
         env = os.environ if environ is None else environ
         return _one_line(env.get(variable, "").strip(), "provider env secret is not set")
+    if secret_ref.startswith("vault:"):
+        return _from_vault(secret_ref, vault)
     return _from_file(secret_ref[len("openbao:"):], environ, secrets_dir)
 
 
@@ -130,12 +139,14 @@ def describe_provider_secret_status(
     *,
     environ: Mapping[str, str] | None = None,
     secrets_dir: str | os.PathLike | None = None,
+    vault: secret_vault.Vault | None = None,
 ) -> str:
     """One of SECRET_STATUSES; never the key."""
     if provider_kind == "acpx_harness":
         return "subscription_harness" if secret_ref is None else "disallowed"
     try:
-        key = resolve_provider_secret(provider_kind, base_url, secret_ref, environ=environ, secrets_dir=secrets_dir)
+        key = resolve_provider_secret(provider_kind, base_url, secret_ref, environ=environ, secrets_dir=secrets_dir,
+                                      vault=vault)
     except SecretResolutionError as exc:
         return _STATUS_OF.get(exc.code, "not_mounted")
     except Exception:  # noqa: BLE001 - a status is never an error
@@ -148,6 +159,7 @@ def describe_connector_secret_status(
     *,
     environ: Mapping[str, str] | None = None,
     secrets_dir: str | os.PathLike | None = None,
+    vault: secret_vault.Vault | None = None,
 ) -> str:
     """Spec 0042: whether a connector's key can be found now, one of SECRET_STATUSES, never the key. No secret_ref is
     not_required; an env: reference must be on the connectors' allowlist (workbench.connector_env_allowed); an
@@ -163,6 +175,8 @@ def describe_connector_secret_status(
     try:
         if secret_ref.startswith("env:"):
             _one_line(env.get(secret_ref[4:], "").strip(), "connector env secret is not set")
+        elif secret_ref.startswith("vault:"):
+            _from_vault(secret_ref, vault)
         else:
             named = secrets_dir if secrets_dir is not None else env.get(CONNECTOR_SECRETS_DIR_ENV, "").strip()
             _from_file(secret_ref[len("openbao:"):], env, named or "")
@@ -171,6 +185,34 @@ def describe_connector_secret_status(
     except Exception:  # noqa: BLE001 - a status is never an error
         return "not_mounted"
     return "ready"
+
+
+def resolve_connector_secret(secret_ref: str, *, environ: Mapping[str, str] | None = None,
+                             secrets_dir: str | os.PathLike | None = None,
+                             vault: secret_vault.Vault | None = None) -> str:
+    """Spec 0045: a connector's key, for a caller that sends it (a connector's probe never does); SecretResolutionError
+    as a provider's."""
+    try:
+        check_connector_secret_ref(secret_ref)
+    except WorkbenchInvalid:
+        raise SecretResolutionError("secret_ref_disallowed", "secret_ref is not a reference the workbench takes") from None
+    env = os.environ if environ is None else environ
+    if secret_ref.startswith("env:"):
+        return _one_line(env.get(secret_ref[4:], "").strip(), "connector env secret is not set")
+    if secret_ref.startswith("vault:"):
+        return _from_vault(secret_ref, vault)
+    named = secrets_dir if secrets_dir is not None else env.get(CONNECTOR_SECRETS_DIR_ENV, "").strip()
+    return _from_file(secret_ref[len("openbao:"):], env, named or "")
+
+
+def _from_vault(ref: str, vault: secret_vault.Vault | None) -> str:
+    """Spec 0045: the vault's value, as one line; secret_not_mounted when the vault is off, unreachable or holds nothing
+    there, and never the vault's own detail (which names no value either, but a status is all a page needs)."""
+    try:
+        value = secret_vault.resolve_secret(ref, vault)
+    except secret_vault.VaultError:
+        raise SecretResolutionError("secret_not_mounted", "the vault holds no usable secret for this reference") from None
+    return _one_line(value, "the vault holds no usable secret for this reference")
 
 
 def _one_line(text: str, missing: str) -> str:

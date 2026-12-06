@@ -2,11 +2,11 @@
 id: SPEC-0029
 kind: spec
 title: The Command Center, the /runs loop cockpit with GET /api/v1/runs/graphs/{name}, the top bar's account menu and live bell, and /profile
-status: proposed
+status: done
 created: 2026-12-04
-updated: 2026-12-04
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #34, commit 36933fb"
+done-evidence: "PR #34, commit 36933fb"
 supersedes: []
 superseded-by:
 ---

@@ -65,7 +65,7 @@ def aborted(store, run_id="emit-abort-1"):
 def test_migrate_runs_twice_on_postgres_16_and_keeps_every_row(empty_db, monkeypatch, capsys):
     monkeypatch.setenv(ENV, empty_db)
     assert main(["migrate", "--pg-dsn-env", ENV]) == 0
-    assert "schema loop ready (chat_messages, chat_threads, events, harness_jobs, harness_workers, rag_chunks, rag_documents, rag_retrievals, runs, runtime_facts, steer_inbox, steps, usage_ledger, work_events, work_tasks, workbench_agents, workbench_changes, workbench_connectors, workbench_models, workbench_plugins, workbench_providers)" in capsys.readouterr().out
+    assert "schema loop ready (chat_messages, chat_threads, events, harness_jobs, harness_workers, ontology_kinds, ontology_meta, ontology_predicates, rag_chunks, rag_documents, rag_retrievals, runs, runtime_facts, steer_inbox, steps, usage_ledger, work_events, work_tasks, workbench_agents, workbench_changes, workbench_connectors, workbench_models, workbench_plugins, workbench_providers)" in capsys.readouterr().out
     first = schema_objects(empty_db)
     assert len(first[3]) == 22  # every trigger of the file; only the change trail (spec 0040) of the workbench has any;
     # spec 0041's runtime facts add two, and spec 0043's chat messages two
@@ -115,7 +115,7 @@ def test_two_migrations_at_once_take_turns(empty_db):
         t.join(60)
     assert errors == []
     assert results == [
-        ["chat_messages", "chat_threads", "events", "harness_jobs", "harness_workers", "rag_chunks", "rag_documents", "rag_retrievals", "runs", "runtime_facts", "steer_inbox", "steps", "usage_ledger",
+        ["chat_messages", "chat_threads", "events", "harness_jobs", "harness_workers", "ontology_kinds", "ontology_meta", "ontology_predicates", "rag_chunks", "rag_documents", "rag_retrievals", "runs", "runtime_facts", "steer_inbox", "steps", "usage_ledger",
          "work_events", "work_tasks", "workbench_agents", "workbench_changes",
          "workbench_connectors", "workbench_models", "workbench_plugins", "workbench_providers"]
     ] * 3

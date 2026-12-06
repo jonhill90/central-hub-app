@@ -2,12 +2,12 @@
 id: SPEC-0019
 kind: spec
 title: loop-engine slice 2, a runtime with parallel judge panels, risk routing, append-only checkpoints and an OmniRoute adapter
-status: proposed
+status: done
 date: 2026-12-02
 created: 2026-12-02
-updated: 2026-12-02
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #19, commit e4d2755"
+done-evidence: "PR #19, commit e4d2755"
 supersedes: []
 superseded-by:
 ---

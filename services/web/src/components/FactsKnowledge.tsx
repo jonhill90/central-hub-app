@@ -20,6 +20,21 @@ export function SourceBadge({ f }: { f: Pick<Fact, 'source'> }) {
 
 const list = (v: string[] | '*') => (v === '*' ? 'any kind' : v.join(', '))
 
+/** Spec 0045: whether loop-engine has projected this ontology into facts-db's PostgreSQL tables (loop.ontology_meta,
+ *  loop.ontology_kinds, loop.ontology_predicates), with the projected file's sha256 and when it was synced. */
+export function ProjectionBadge({ o, source }: { o: Ontology; source: 'live' | 'bundled' }) {
+  const p = o.projection
+  if (source !== 'live' || !p) return <p className="onto-proj"><span className="pill proj-badge off" title="loop-engine did not say whether this ontology is projected to PostgreSQL">Not projected to facts-db</span></p>
+  if (!p.db_projected) return <p className="onto-proj"><span className="pill proj-badge off" title="loop.ontology_meta holds no row for this version yet: run loop-engine ontology-sync, or restart serve">Not projected to facts-db</span><span className="muted small">source sha256 <code>{p.source_sha256.slice(0, 12)}</code></span></p>
+  return (
+    <p className="onto-proj">
+      <span className={`pill proj-badge${p.in_sync ? ' ok' : ' warn'}`} title={p.in_sync ? 'loop.ontology_meta, loop.ontology_kinds and loop.ontology_predicates match ontology.json' : 'The projected sha256 differs from ontology.json: run loop-engine ontology-sync'}>{p.in_sync ? 'Projected to facts-db' : 'Projection out of date'}</span>
+      {p.db_sha256 && <code className="proj-sha" title={`sha256 ${p.db_sha256}`}>sha256 {p.db_sha256.slice(0, 12)}</code>}
+      <span className="muted small">{p.kind_count} kinds, {p.predicate_count} predicates{p.synced_at ? ` · synced ${p.synced_at.slice(0, 16).replace('T', ' ')} UTC` : ''}</span>
+    </p>
+  )
+}
+
 export function OntologyPanel({ o, source, note }: { o: Ontology; source: 'live' | 'bundled'; note?: string | null }) {
   return (
     <section className="onto" aria-label="Ontology">
@@ -27,6 +42,7 @@ export function OntologyPanel({ o, source, note }: { o: Ontology; source: 'live'
         <div>
           <h2>Ontology <span className="chip">v{o.version}</span> <span className={`src-badge ${source === 'live' ? 'src-runtime' : 'src-notebook'}`}>{source === 'live' ? 'live from loop-engine' : 'bundled copy'}</span></h2>
           <p className="muted small">{o.format} · entity key <code>{o.entity_key}</code> · {o.entity_kinds.length} entity kinds, {o.predicates.length} predicates, {o.trust_grades.length} trust grades, {o.evidence_kinds.length} evidence kinds. Every runtime fact is checked against it before it is kept.</p>
+          <ProjectionBadge o={o} source={source} />
           {source === 'bundled' && <p className="muted small">The app&apos;s copy of loop-engine&apos;s <code>schemas/ontology.json</code>, the same file byte for byte{note ? `; loop-engine was not read: ${note}` : ''}.</p>}
         </div>
       </div>

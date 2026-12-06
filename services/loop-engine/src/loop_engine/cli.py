@@ -12,7 +12,9 @@
     python -m loop_engine emit-facts RUN_ID (--db FILE | --pg-dsn-env [VAR])
     python -m loop_engine serve (--db FILE | --pg-dsn-env [VAR]) [--host HOST] [--port PORT] [--bearer-token-env VAR]
                                 [--worker-token-env VAR] [--chat-harness-wait SECONDS]
+                                [--vault-backend disabled|file|k8s-secret|openbao]
                                 [--graphs-dir DIR [--max-concurrent-runs N] [--pressure-gate] [--allow-live-workbench]]
+    python -m loop_engine ontology-sync (--db FILE | --pg-dsn-env [VAR]) [--json]
     python -m loop_engine worker --hub-url URL --token-file FILE --worker-id ID --harnesses H[,H...]
                                  [--command-template T] [--workdir DIR] [--job-timeout S] [--max-jobs N]
 
@@ -66,11 +68,19 @@ and a live step's prompt carry the context context_builder.py assembles, its fac
 Each run it starts holds a lease it renews, and an expired one is reclaimed before the next start. `worker` is the
 pull worker an agent box runs (harness_worker.py): it polls the queue and runs each job through acpx, the prompt on
 stdin, never through a shell.
+
+Spec 0045: `serve --vault-backend NAME` (or LOOP_ENGINE_VAULT_BACKEND) chooses the workbench's write-only secret vault
+(secret_vault.py; disabled by default), behind GET /workbench/secrets/status, POST /workbench/secrets and
+DELETE /workbench/secrets/<namespace>/<slug>; serve refuses to start with a backend it cannot build. At its start it
+also writes ontology.json's projection into the workbench store's loop.ontology_* tables (or the --db file's
+ontology_* tables), a no-op when they already hold this sha256; a store not yet migrated is reported on stderr and
+the start goes on. `ontology-sync` does the same once and exits 0 (1 when the database refuses, 2 for a usage error).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -372,6 +382,45 @@ def _emit_facts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ontology_sync(args: argparse.Namespace) -> int:
+    from .ontology import sync_ontology_projection
+    from .workbench import WorkbenchError
+
+    try:
+        if bool(args.db) == bool(args.pg_dsn_env):
+            raise _Usage("ontology-sync needs --db FILE or --pg-dsn-env [VAR], one of them")
+        with contextlib.closing(_workbench_factory(args)()) as store:
+            result = sync_ontology_projection(store)
+    except _Usage as exc:
+        print(f"loop-engine ontology-sync: {exc}", file=sys.stderr)
+        return 2
+    except (WorkbenchError, CheckpointError) as exc:
+        print(f"loop-engine ontology-sync: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
+    else:
+        what = "written" if result["changed"] else "already in sync, nothing written"
+        print(f"loop-engine ontology-sync: ontology {result['version']} sha256 {result['sha256'][:12]}: {what}"
+              f" ({result['kind_count']} kinds, {result['predicate_count']} predicates)")
+    return 0
+
+
+def _sync_at_start(workbench: Callable[[], Any]) -> str:
+    """Spec 0045: serve's start writes the ontology's projection; a store that refuses (not migrated yet, say) is
+    reported and the start goes on, since the projection is a read model and GET /workbench/ontology says so. Answers
+    the line to log, which serve writes to stderr after its `listening` line, so that line stays its first."""
+    from .ontology import sync_ontology_projection
+
+    try:
+        with contextlib.closing(workbench()) as store:
+            result = sync_ontology_projection(store)
+    except Exception as exc:  # noqa: BLE001 - never stops the start; the message names no DSN or value
+        return f"loop-engine serve: the ontology projection was not written ({exc.__class__.__name__})"
+    what = "written" if result["changed"] else "in sync"
+    return f"loop-engine serve: ontology {result['version']} projection {what} (sha256 {result['sha256'][:12]})"
+
+
 def _serve(args: argparse.Namespace) -> int:
     from .api import StartupError, check_bind, make_server
     from .dispatch import MAX_CONCURRENT, Dispatcher
@@ -409,9 +458,17 @@ def _serve(args: argparse.Namespace) -> int:
         if not 0 <= args.chat_harness_wait <= 120:
             raise _Usage("--chat-harness-wait is from 0 to 120 seconds")
         check_bind(args.host, token)  # before the store is opened: a refused host reaches nothing
+        from . import secret_vault
+
+        try:  # spec 0045: a vault named but not buildable stops the start, with a sentence that names no value
+            vault = secret_vault.from_env(backend=args.vault_backend)
+        except secret_vault.VaultError as exc:
+            raise _Usage(f"the secret vault: {exc.detail}") from None
+        secret_vault.configure(vault)
         factory = _existing_store(args, "serve")
         factory().close()  # reach the store once now, so a bad setting stops the start, not the first request
         workbench = _workbench_factory(args)
+        synced = _sync_at_start(workbench)
         facts = _facts_factory(args)
         chat = _chat(args, facts)
         dispatcher = None
@@ -432,7 +489,7 @@ def _serve(args: argparse.Namespace) -> int:
         server = make_server(
             factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=workbench,
             chat=chat, work_factory=_work_factory(args), facts_factory=facts, rag_factory=_rag_factory(args),
-            worker_token=worker_token,
+            worker_token=worker_token, vault=vault,
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)
@@ -448,6 +505,7 @@ def _serve(args: argparse.Namespace) -> int:
         if dispatcher.pressure is not None:
             auth += ", pressure gate on"
     print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
+    print(f"{synced}\nloop-engine serve: secret vault {vault.name}", file=sys.stderr, flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -709,6 +767,14 @@ def main(argv: list[str] | None = None) -> int:
         "--chat-harness-wait", type=float, default=25.0, metavar="SECONDS",
         help="how long /chat waits for a subscription harness turn before it answers 202 (default 25)",
     )
+    serve.add_argument(
+        "--vault-backend", choices=("disabled", "file", "k8s-secret", "openbao"), default=None,
+        help="the workbench's write-only secret vault (spec 0045); default LOOP_ENGINE_VAULT_BACKEND, else disabled",
+    )
+    sync = commands.add_parser("ontology-sync", help="write ontology.json's projection into loop.ontology_* (spec 0045)")
+    sync.add_argument("--db", help="the SQLite workbench file")
+    pg_option(sync)
+    sync.add_argument("--json", action="store_true", help="print the result as JSON")
     from .harness_worker import add_arguments as worker_arguments
 
     worker = commands.add_parser("worker", help="the subscription harness pull worker an agent box runs (spec 0044)")
@@ -728,6 +794,8 @@ def main(argv: list[str] | None = None) -> int:
         return _emit_facts(args)
     if args.command == "serve":
         return _serve(args)
+    if args.command == "ontology-sync":
+        return _ontology_sync(args)
     if args.command == "worker":
         from .harness_worker import main as worker_main
 

@@ -13,8 +13,8 @@
 // 5. one request; its answer kept to the fields the contract names, each checked, else 502 `loop_api_bad_response`.
 //
 // A refusal is a fixed reason and sentence (WB_REASONS): never loop-engine's text, its URL, the token or a path. A
-// provider never carries a key: only `secret_ref` (openbao:<path> or env:<VARIABLE>) and a masked `key_hint`, and text
-// that looks like a key is refused in both, here and in loop-engine. Spec 0039's task board (work-board.ts) answers with
+// provider never carries a key: only `secret_ref` (openbao:<path>, env:<VARIABLE> or, spec 0045, vault:providers/<slug>)
+// and a masked `key_hint`, and text that looks like a key is refused in both, here and in loop-engine. Spec 0039's task board (work-board.ts) answers with
 // these reasons and sentences too.
 //
 // Spec 0040: a key is pinned to its endpoint here as in loop-engine (checkKeyEndpoint: an anthropic provider is
@@ -153,12 +153,17 @@ export function looksLikeAKey(s: string): boolean {
   return KEY_PREFIX.test(s) || LONG_HEX.test(s) || LONG_TOKEN.test(s)
 }
 
+/** Spec 0045: a key kept in loop-engine's secret vault, vault:providers/<slug> or vault:connectors/<slug>. */
+export const VAULT_SECRET_REF = /^vault:(providers|connectors)\/[a-z0-9][a-z0-9_-]{0,63}$/
+const REF_RULE = 'secret_ref is null, openbao:<path>, env:<VARIABLE> or vault:<providers|connectors>/<slug>'
+
 export function checkSecretRef(v: unknown): string | null {
   if (v === null) return null
-  if (typeof v !== 'string' || v.length > 140) return bad('secret_ref is null, openbao:<path> or env:<VARIABLE>')
+  if (typeof v !== 'string' || v.length > 140) return bad(REF_RULE)
   if (looksLikeAKey(v)) bad('secret_ref names where a key is kept, never the key itself')
+  if (v.startsWith('vault:')) return VAULT_SECRET_REF.test(v) ? v : bad(REF_RULE)
   const m = SECRET_REF.exec(v)
-  if (!m) return bad('secret_ref is null, openbao:<path> or env:<VARIABLE>')
+  if (!m) return bad(REF_RULE)
   if (m[1] === 'env' && !ENV_VARIABLE.test(m[2])) bad('an env: secret_ref names an environment variable: upper-case letters, digits and \'_\'')
   if (m[1] === 'openbao' && !m[2].split('/').every((s) => OPENBAO_SEGMENT.test(s) && s !== '.' && s !== '..')) bad('an openbao: secret_ref is a path of non-empty segments, with no \'.\' or \'..\' segment')
   return v
@@ -262,6 +267,13 @@ const DENIED_ENV_SUFFIXES = ['_DIR', '_PATH', '_FILE', '_URL', '_DSN']
 const CONNECTOR_FIELDS = ['id', 'name', 'kind', 'endpoint_url', 'access_mode', 'secret_ref', 'key_hint', 'enabled', 'notes'] as const
 const PLUGIN_FIELDS = ['id', 'kind', 'name', 'source_repo', 'pinned_ref', 'sha256', 'category', 'description', 'enabled'] as const
 
+/** Spec 0045: a change names a vault reference of its own kind only, vault:providers/ for a provider and
+ *  vault:connectors/ for a connector. */
+function inNamespace(ref: string | null, namespace: 'providers' | 'connectors'): string | null {
+  if (ref !== null && ref.startsWith('vault:') && !ref.startsWith(`vault:${namespace}/`)) bad(`a ${namespace.slice(0, -1)}'s vault secret_ref is vault:${namespace}/<slug>`)
+  return ref
+}
+
 /** checkSecretRef, and an env: reference only to a LOOP_ENGINE_CONNECTOR_ or HUB_CONNECTOR_ variable. */
 export function checkConnectorSecretRef(v: unknown): string | null {
   const ref = checkSecretRef(v)
@@ -309,7 +321,7 @@ export function checkConnector(body: Json, pathId: string | null): Json {
   if ('name' in body) out.name = text(body.name, 'name', 1, 120)
   if ('kind' in body) out.kind = choice(body.kind, 'kind', CONNECTOR_KINDS)
   if ('access_mode' in body) out.access_mode = choice(body.access_mode, 'access_mode', ACCESS_MODES)
-  if ('secret_ref' in body) out.secret_ref = checkConnectorSecretRef(body.secret_ref)
+  if ('secret_ref' in body) out.secret_ref = inNamespace(checkConnectorSecretRef(body.secret_ref), 'connectors')
   if ('key_hint' in body) out.key_hint = checkKeyHint(body.key_hint)
   if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
   if ('notes' in body) out.notes = freeText(body.notes, 'notes', 1000)
@@ -383,7 +395,7 @@ export function checkProvider(body: Json, pathId: string | null): Json {
   if ('display_name' in body) out.display_name = text(body.display_name, 'display_name', 1, 128)
   if ('kind' in body) out.kind = choice(body.kind, 'kind', PROVIDER_KINDS)
   if ('base_url' in body) out.base_url = checkBaseUrl((out.kind as string | undefined) ?? null, body.base_url)
-  if ('secret_ref' in body) out.secret_ref = checkSecretRef(body.secret_ref)
+  if ('secret_ref' in body) out.secret_ref = inNamespace(checkSecretRef(body.secret_ref), 'providers')
   if ('key_hint' in body) out.key_hint = checkKeyHint(body.key_hint)
   if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
   if (typeof out.kind === 'string' && typeof out.base_url === 'string') checkKeyEndpoint(out.kind, out.base_url, (out.secret_ref as string | null | undefined) ?? null)

@@ -2,9 +2,11 @@
 id: SPEC-0007
 kind: spec
 title: Sign in with OpenID Connect
-status: proposed
+status: done
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-12-06
+accepted-evidence: "PR #13, commit 304d0d4"
+done-evidence: "PR #13, commit 304d0d4"
 ---
 # Spec 0007: sign in with OpenID Connect (frozen once merged)
 

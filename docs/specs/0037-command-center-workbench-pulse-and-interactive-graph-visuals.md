@@ -2,11 +2,11 @@
 id: SPEC-0037
 kind: spec
 title: The Command Center's live workbench pulse, a node inspector on the drawn loop graphs, and entity-kind rings, grade pills and an as-of timeline on the fact graph
-status: proposed
+status: done
 created: 2026-12-05
-updated: 2026-12-05
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #43, commit ef7239b"
+done-evidence: "PR #43, commit ef7239b"
 supersedes: []
 superseded-by:
 ---

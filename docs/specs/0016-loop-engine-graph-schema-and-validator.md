@@ -2,12 +2,12 @@
 id: SPEC-0016
 kind: spec
 title: loop-engine slice 1, a declarative JSON graph format and a static validate-only pre-flight validator
-status: proposed
+status: done
 date: 2026-12-02
 created: 2026-12-02
-updated: 2026-12-03
-accepted-evidence:
-done-evidence:
+updated: 2026-12-06
+accepted-evidence: "PR #16, commit 3775966"
+done-evidence: "PR #16, commit 3775966"
 supersedes: []
 superseded-by:
 ---

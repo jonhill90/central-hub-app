@@ -2,9 +2,11 @@
 id: SPEC-0015
 kind: spec
 title: A read-only PostgreSQL 16 reader for the facts view
-status: proposed
+status: done
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-06
+accepted-evidence: "PR #11, commit 1eb814d"
+done-evidence: "PR #12, commit 92eff4a"
 ---
 # Spec 0015: a read-only PostgreSQL 16 reader for the facts view
 

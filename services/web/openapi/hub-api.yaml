@@ -1261,8 +1261,129 @@ paths:
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/secrets/status:
+    get:
+      operationId: getSecretVaultStatus
+      summary: Which backend loop-engine's write-only secret vault is on (openbao, k8s-secret, file or disabled), whether it can be written, and the vault references it holds, never a value (loop-engine GET /workbench/secrets/status). Admins only (spec 0045)
+      description: >
+        Admins only, even to read; no same-origin header is needed to read. Off (503, no call) while LOOP_ENGINE_API_URL
+        is unset. Never cached.
+      responses:
+        '200': {description: The vault's status, kept to the named fields, content: {application/json: {schema: {$ref: '#/components/schemas/VaultStatusResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/secrets:
+    post:
+      operationId: storeVaultSecret
+      summary: Store one provider's or connector's key in loop-engine's secret vault; the answer is only its reference vault:<namespace>/<slug>, stored true and at most its last 4 characters, never the key (loop-engine POST /workbench/secrets). Opt-in, admins only (spec 0045)
+      description: >
+        From this site only (X-Central-Hub-Action and a same-origin Origin). The value is 1 to 8,192 bytes of one line
+        with no control character; a refusal names the field and never the value. The request body is never logged and
+        the answer never cached. loop-engine records "secret saved" in its change trail, with no value or hint.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/VaultSecretWrite'}}}
+      responses:
+        '201': {description: Stored, content: {application/json: {schema: {$ref: '#/components/schemas/VaultStoredResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/secrets/{namespace}/{slug}:
+    delete:
+      operationId: deleteVaultSecret
+      summary: Remove a key from loop-engine's secret vault (loop-engine DELETE /workbench/secrets/<namespace>/<slug>). Opt-in, admins only (spec 0045)
+      description: From this site only. loop-engine records "secret removed" in its change trail.
+      parameters:
+        - {name: namespace, in: path, required: true, schema: {$ref: '#/components/schemas/VaultNamespace'}}
+        - {name: slug, in: path, required: true, schema: {$ref: '#/components/schemas/VaultSlug'}}
+      responses:
+        '200': {description: Removed, content: {application/json: {schema: {$ref: '#/components/schemas/VaultDeletedResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
+    VaultNamespace: {enum: [providers, connectors]}
+    VaultSlug: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+    VaultRef: {type: string, pattern: '^vault:(providers|connectors)/[a-z0-9][a-z0-9_-]{0,63}$'}
+    VaultSecretWrite:
+      type: object
+      additionalProperties: false
+      required: [namespace, slug, value]
+      description: "Spec 0045: the key itself, sent once to be kept in the vault; never answered, logged or stored in PostgreSQL"
+      properties:
+        namespace: {$ref: '#/components/schemas/VaultNamespace'}
+        slug: {$ref: '#/components/schemas/VaultSlug'}
+        value: {type: string, minLength: 1, maxLength: 8192, pattern: '^[^\x00-\x1f\x7f]+$', description: at most 8,192 bytes of UTF-8, one line, no control character}
+    VaultStatusResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [backend, writable, refs]
+          properties:
+            backend: {enum: [openbao, k8s-secret, file, disabled]}
+            writable: {type: boolean, description: false whenever the backend is disabled}
+            refs: {type: array, maxItems: 2000, items: {$ref: '#/components/schemas/VaultRef'}}
+    VaultStoredResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 201}
+        result:
+          type: object
+          additionalProperties: false
+          required: [secret_ref, stored, hint]
+          properties:
+            secret_ref: {$ref: '#/components/schemas/VaultRef'}
+            stored: {const: true}
+            hint: {type: [string, 'null'], minLength: 1, maxLength: 4, description: the key's last 4 characters when it has at least 12, else null}
+    VaultDeletedResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [secret_ref, deleted]
+          properties:
+            secret_ref: {$ref: '#/components/schemas/VaultRef'}
+            deleted: {const: true}
+    OntologyProjection:
+      type: object
+      additionalProperties: false
+      description: "Spec 0045: loop-engine's generated PostgreSQL projection of ontology.json (loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates)"
+      required: [db_projected, db_sha256, synced_at, source_sha256, version, kind_count, predicate_count, in_sync]
+      properties:
+        db_projected: {type: boolean}
+        db_sha256: {oneOf: [{$ref: '#/components/schemas/FactSha256'}, {type: 'null'}]}
+        synced_at: {type: [string, 'null']}
+        source_sha256: {$ref: '#/components/schemas/FactSha256'}
+        version: {type: string}
+        kind_count: {type: integer, minimum: 0}
+        predicate_count: {type: integer, minimum: 0}
+        in_sync: {type: boolean}
     Status:
       enum: [not connected, parked, ok, unknown]
     Area:
@@ -1937,8 +2058,8 @@ components:
     WorkbenchSecretRef:
       type: [string, 'null']
       maxLength: 140
-      description: "Where the provider's key is kept, never the key: openbao:<path> or env:<VARIABLE>. Text that looks like a key (sk-, ghp_, Bearer, a long hex or base64 run) is refused"
-      pattern: '^(?!.*[:/](?:[sS][kK][-_]|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-))(?!.*[0-9a-fA-F]{32})(?!.*[A-Za-z0-9+_=-]{40})(?!.*[:/]\.\.?(?:/|$))(openbao:[A-Za-z0-9_.-]{1,64}(/[A-Za-z0-9_.-]{1,64})*|env:[A-Z_][A-Z0-9_]{0,127})$'
+      description: "Where the provider's key is kept, never the key: openbao:<path>, env:<VARIABLE> or (spec 0045) vault:providers/<slug> or vault:connectors/<slug>, a key kept in loop-engine's secret vault. Text that looks like a key (sk-, ghp_, Bearer, a long hex or base64 run) is refused"
+      pattern: '^(?!.*[:/](?:[sS][kK][-_]|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-))(?!.*[0-9a-fA-F]{32})(?!.*[A-Za-z0-9+_=-]{40})(?!.*[:/]\.\.?(?:/|$))(openbao:[A-Za-z0-9_.-]{1,64}(/[A-Za-z0-9_.-]{1,64})*|env:[A-Z_][A-Z0-9_]{0,127}|vault:(providers|connectors)/[a-z0-9][a-z0-9_-]{0,63})$'
     WorkbenchKeyHint:
       type: [string, 'null']
       minLength: 1
@@ -2763,6 +2884,10 @@ components:
         evidence_kinds: {type: array, items: {type: object, required: [kind, description]}}
         dependency_predicates: {type: array, items: {type: string}}
         rules: {type: array, items: {type: object, required: [id, rule]}}
+        projection: {$ref: '#/components/schemas/OntologyProjection'}
+        db_projected: {type: boolean, description: "spec 0045: projection.db_projected again"}
+        db_sha256: {type: [string, 'null'], description: "spec 0045: projection.db_sha256 again"}
+        synced_at: {type: [string, 'null'], description: "spec 0045: projection.synced_at again"}
     OntologyResult:
       type: object
       additionalProperties: false
@@ -2847,7 +2972,7 @@ components:
     WorkbenchConnectorSecretRef:
       allOf:
         - {$ref: '#/components/schemas/WorkbenchSecretRef'}
-        - {type: [string, 'null'], pattern: '^(openbao:.*|env:(LOOP_ENGINE_CONNECTOR_|HUB_CONNECTOR_)[A-Z0-9_]*)$', description: "an env reference names a HUB_CONNECTOR_ or LOOP_ENGINE_CONNECTOR_ variable, never one ending _DIR, _PATH, _FILE, _URL or _DSN"}
+        - {type: [string, 'null'], pattern: '^(openbao:.*|vault:connectors/.*|env:(LOOP_ENGINE_CONNECTOR_|HUB_CONNECTOR_)[A-Z0-9_]*)$', description: "an env reference names a HUB_CONNECTOR_ or LOOP_ENGINE_CONNECTOR_ variable, never one ending _DIR, _PATH, _FILE, _URL or _DSN"}
     WorkbenchEndpointUrl:
       type: string
       minLength: 1

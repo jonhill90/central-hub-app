@@ -293,7 +293,28 @@ A public provider is called through `safe_fetch.safe_request` (the pinned fetche
 | `env:<VARIABLE>` | `serve`'s environment, only for `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `OMNIROUTE_API_KEY`, or a name starting `LOOP_ENGINE_PROVIDER_` or `HUB_PROVIDER_`, but never `LOOP_ENGINE_PROVIDER_SECRETS_DIR` or any name ending `_DIR`, `_PATH`, `_FILE`, `_URL` or `_DSN` (spec 0040); any other is `secret_ref_disallowed`, so no row can send `serve`'s token, DSN or a path to a provider |
 | `openbao:<path>` | a file under `LOOP_ENGINE_PROVIDER_SECRETS_DIR`: `<path>` as folders, or the one file named by the path with each `/` as `__` (`openbao:c1/providers/anthropic` is `c1/providers/anthropic` or `c1__providers__anthropic`), as the platform's OpenBao agent or a Kubernetes Secret volume renders it, walked on directory descriptors with no link followed but a relative one that only descends (a Secret volume's `..data` links); one line of at most 4,096 bytes |
 
+| `vault:providers/<slug>` | spec 0045: the workbench's own vault (see [The secret vault](#the-secret-vault)); a connector's is `vault:connectors/<slug>`. Nothing stored there, or the vault off or unreachable, is `secret_not_mounted` |
+
 Each provider answer's `secret_status` says which applies now: `ready`, `not_required`, `not_mounted` (or not usable), `missing_ref` or `disallowed`; never the key.
+
+## The secret vault
+
+Spec 0045 ([`src/loop_engine/secret_vault.py`](src/loop_engine/secret_vault.py), standard library only): `/connect` sends a key once, `serve` writes it to the vault and answers only where it is, `vault:providers/<slug>` or `vault:connectors/<slug>`, and its last 4 characters when it has 12 or more. No route reads a value back; the resolver reads it at the call.
+
+| Setting (`serve`'s environment) | Meaning |
+|---|---|
+| `LOOP_ENGINE_VAULT_BACKEND` (or `serve --vault-backend`) | `disabled` (default), `file`, `k8s-secret` or `openbao`; `serve` exits 2 when it cannot build the one named |
+| `LOOP_ENGINE_VAULT_DIR` | `file`: the folder (`0700`), each key a `0600` file `<namespace>/<slug>`, replaced by rename; for local use and tests |
+| `LOOP_ENGINE_VAULT_K8S_SECRET`, `LOOP_ENGINE_VAULT_K8S_API`, `LOOP_ENGINE_VAULT_K8S_NAMESPACE`, `LOOP_ENGINE_VAULT_SA_DIR` | `k8s-secret`: one Secret (default `workbench-secrets`) in the pod's namespace, keys `providers__<slug>` and `connectors__<slug>`, through `https://kubernetes.default.svc` with the ServiceAccount's token and CA from `/var/run/secrets/kubernetes.io/serviceaccount`; the pod needs `get`, `patch` and `create` on that Secret |
+| `LOOP_ENGINE_VAULT_ADDR`, `LOOP_ENGINE_VAULT_CA_FILE`, `LOOP_ENGINE_VAULT_ROLE`, `LOOP_ENGINE_VAULT_AUTH_MOUNT` (`kubernetes`), `LOOP_ENGINE_VAULT_KV_MOUNT` (`secret`), `LOOP_ENGINE_VAULT_PREFIX` (`c1/workbench`), `LOOP_ENGINE_VAULT_JWT_FILE` | `openbao`: https only; Kubernetes auth login with the ServiceAccount JWT, then KV v2 at `/v1/<kv>/data/<prefix>/<namespace>/<slug>` as `{"value"}`; removal deletes the key's metadata (or, where the policy allows only that, its data) |
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /workbench/secrets/status` | | `{"backend", "writable", "refs"}` |
+| `POST /workbench/secrets` | `{"namespace": "providers" \| "connectors", "slug", "value"}` | `201 {"secret_ref", "stored": true, "hint"}`; `400` for a bad namespace, slug or value (1 to 8,192 bytes, no control character), `503` with the vault off or unreachable |
+| `DELETE /workbench/secrets/<namespace>/<slug>` | | `{"secret_ref", "deleted": true}` |
+
+Each write or removal appends `secret` `<namespace>/<slug>` (`secret saved` or `secret removed`, never the value or hint) to the change trail in the same transaction as the vault call. Both HTTPS backends trust only the CA they were given, follow no redirect and use no proxy; no error, answer or log line holds a value.
 
 ## The subscription harnesses
 
@@ -355,7 +376,7 @@ Spec 0041: the runtime facts, the ontology they are checked against, and the rea
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /workbench/ontology` | | the ontology; needs no store |
+| `GET /workbench/ontology` | | the ontology, and (spec 0045) `projection` (`db_projected`, `db_sha256`, `synced_at`, `source_sha256`, `in_sync`, the counts), with the first three also at the top |
 | `GET /workbench/facts?subject&predicate&trust_grade&include_superseded&limit` | | `{"facts", "count", "total", "limit", "truncated", "filters"}`, newest first; `limit` 1 to 1,000 (200); superseded facts only with `include_superseded=true` |
 | `POST /workbench/facts` | `subject`, `predicate`, `object`, `trust_grade`, `evidence_kind`, `evidence_ref`, `evidence_sha256` or `evidence_text`, and `valid_from`, `valid_to`, `supersedes_fact_id`, `source_run_id`, `actor` | `201` `{"fact"}`; `400` `{"error", "errors"}`; `409` when the fact it supersedes already is. The actor is the body's, else `X-Central-Hub-Actor`, else `api` |
 | `GET /workbench/facts/analyze?op&entity&target&depth&max_hops` | | `op` `neighbors` (`depth` 1 or 2), `path` (`target`, `max_hops` 1 to 8, 6), `blast_radius` (`max_hops`, 4) or `contradictions`, over the runtime facts |
@@ -363,6 +384,8 @@ Spec 0041: the runtime facts, the ontology they are checked against, and the rea
 | `POST /workbench/rag/search` | `query` (1 to 1,000), and `top_k` (1 to 20, 5), `run_id` | the hits, best first, with `vector_search_ok`, `fallback_reason` and `retrieval_id`: every search is written to the retrieval log |
 
 **Grants:** where facts-db's roles exist when `migrate` runs, `facts_reader` gets `SELECT` on `loop.runtime_facts`, `loop.rag_documents` and `loop.rag_chunks`, and `facts_loader` `SELECT, INSERT` on `loop.runtime_facts`.
+
+**The ontology's projection** (spec 0045): `schemas/ontology.json` stays the source. `sync_ontology_projection` writes it into `loop.ontology_meta` (version, sha256, counts, `synced_at`), `loop.ontology_kinds` and `loop.ontology_predicates` (subject and object kinds as JSON, `object_scalar`, `cardinality` `one` or `many`), or the `--db` file's tables of those names, replacing every row in one transaction whenever the stored sha256 or any row differs, and writing nothing otherwise. `serve` runs it at its start (a store that refuses is one stderr line); `python -m loop_engine ontology-sync --pg-dsn-env [VAR]` (or `--db FILE`, `--json`) runs it once. `facts_reader` may read the three tables; `facts_loader` reads and replaces them.
 
 ## Connectors, plugins and the agent box
 

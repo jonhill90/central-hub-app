@@ -96,7 +96,10 @@ KEY_HINT_MAX = 16
 KEY_HINT_SHOWN = 6
 USAGE_PRINCIPALS_MAX = 100
 
-SECRET_REF = re.compile(r"^(openbao|env):([A-Za-z0-9/_.-]{1,128})$")
+SECRET_REF = re.compile(r"^(openbao|env|vault):([A-Za-z0-9/_.-]{1,128})$")
+# Spec 0045: a key kept in the workbench's own vault (secret_vault.py), a provider's under providers/, a connector's
+# under connectors/.
+VAULT_REF = re.compile(r"^vault:(providers|connectors)/[a-z0-9][a-z0-9_-]{0,63}$")
 ENV_VARIABLE = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
 OPENBAO_SEGMENT = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 # What a key looks like: a known prefix at the start or after a separator, or a long run of hex or token characters.
@@ -113,7 +116,7 @@ LOCAL_KINDS = ("ollama", "openai_compatible")
 PINNED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
 ALLOWED_HOSTS_ENV = "LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS"
 HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
-CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin")
+CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret")
 CHANGE_OPS = ("created", "updated", "deleted")
 CHANGE_ACTOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 DEFAULT_CHANGE_ACTOR = "api"
@@ -226,19 +229,22 @@ def looks_like_a_key(text: str) -> bool:
     return bool(_KEY_PREFIX.search(text) or _LONG_HEX.search(text) or _LONG_TOKEN.search(text))
 
 
-def check_secret_ref(value: Any) -> str | None:
-    """None, `env:<VARIABLE>` (upper-case, digits, '_') or `openbao:<path>` (segments of letters, digits, '_', '.'
-    and '-'); never anything that looks like a key."""
+def check_secret_ref(value: Any, namespace: str = "providers") -> str | None:
+    """None, `env:<VARIABLE>` (upper-case, digits, '_'), `openbao:<path>` (segments of letters, digits, '_', '.'
+    and '-') or (spec 0045) `vault:<namespace>/<slug>`, the namespace `providers` for a provider and `connectors` for
+    a connector; never anything that looks like a key."""
     if value is None:
         return None
     if not isinstance(value, str) or len(value) > 140:
-        raise WorkbenchInvalid("secret_ref is null, openbao:<path> or env:<VARIABLE>")
+        raise WorkbenchInvalid("secret_ref is null, openbao:<path>, env:<VARIABLE> or vault:<namespace>/<slug>")
     if looks_like_a_key(value):
         raise WorkbenchInvalid("secret_ref names where a key is kept, never the key itself")
     match = SECRET_REF.match(value)
     if not match:
-        raise WorkbenchInvalid("secret_ref is null, openbao:<path> or env:<VARIABLE>")
+        raise WorkbenchInvalid("secret_ref is null, openbao:<path>, env:<VARIABLE> or vault:<namespace>/<slug>")
     scheme, ref = match.groups()
+    if scheme == "vault" and (not VAULT_REF.match(value) or not ref.startswith(f"{namespace}/")):
+        raise WorkbenchInvalid(f"a vault: secret_ref here is vault:{namespace}/<slug>")
     if scheme == "env" and not ENV_VARIABLE.match(ref):
         raise WorkbenchInvalid("an env: secret_ref names an environment variable: upper-case letters, digits and '_'")
     if scheme == "openbao" and not all(OPENBAO_SEGMENT.match(s) and s not in (".", "..") for s in ref.split("/")):
@@ -362,7 +368,7 @@ def connector_env_allowed(variable: str) -> bool:
 
 def check_connector_secret_ref(value: Any) -> str | None:
     """check_secret_ref, and an env: reference on the connectors' allowlist."""
-    ref = check_secret_ref(value)
+    ref = check_secret_ref(value, "connectors")
     if ref is not None and ref.startswith("env:") and not connector_env_allowed(ref[4:]):
         raise WorkbenchInvalid("a connector's env: secret_ref names a LOOP_ENGINE_CONNECTOR_ or HUB_CONNECTOR_ variable")
     return ref
@@ -1022,6 +1028,14 @@ class WorkbenchStore:
             "changed_fields": canonical_json(sorted(set(fields))), "summary": summary, "created_at": self._now(),
         })
 
+    def record_secret_change(self, namespace: str, slug: str, op: str, *, actor: str | None = None) -> None:
+        """Spec 0045: a vault write or removal on the change trail: `secret` `<namespace>/<slug>`, op updated (saved) or
+        deleted (removed), the summary "secret saved" or "secret removed". Never the value, nor its hint."""
+        _choice(op, "op", ("updated", "deleted"))
+        with self._tx():
+            self._record_change("secret", f"{namespace}/{slug}", op, check_change_actor(actor), [],
+                                "secret saved" if op == "updated" else "secret removed")
+
     # --- the changes, each one transaction with its row of the change trail (spec 0040) ------------------------------
 
     def upsert_agent(self, data: Any, *, mode: str = "upsert", actor: str | None = None) -> dict:
@@ -1331,7 +1345,7 @@ CREATE TABLE IF NOT EXISTS workbench_models (
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON workbench_models (provider_id);
 CREATE TABLE IF NOT EXISTS workbench_changes (
   seq            INTEGER PRIMARY KEY AUTOINCREMENT,
-  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin')),
+  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret')),
   entity_id      TEXT NOT NULL CHECK (length(entity_id) BETWEEN 1 AND 256),
   op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted')),
   actor          TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
@@ -1445,6 +1459,30 @@ CREATE TABLE IF NOT EXISTS harness_jobs (
   CHECK ((status IN ('completed', 'failed', 'cancelled', 'expired')) = (completed_at IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS harness_jobs_queue ON harness_jobs (status, harness, created_at);
+CREATE TABLE IF NOT EXISTS ontology_meta (
+  version         TEXT PRIMARY KEY CHECK (length(version) BETWEEN 1 AND 16),
+  sha256          TEXT NOT NULL CHECK (length(sha256) = 64),
+  kind_count      INTEGER NOT NULL CHECK (kind_count >= 0),
+  predicate_count INTEGER NOT NULL CHECK (predicate_count >= 0),
+  synced_at       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ontology_kinds (
+  kind        TEXT PRIMARY KEY CHECK (length(kind) BETWEEN 1 AND 16),
+  label       TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 64),
+  description TEXT NOT NULL CHECK (length(description) <= 500),
+  version     TEXT NOT NULL,
+  synced_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ontology_predicates (
+  predicate          TEXT PRIMARY KEY CHECK (length(predicate) BETWEEN 1 AND 32),
+  subject_kinds_json TEXT NOT NULL CHECK (json_valid(subject_kinds_json)),
+  object_kinds_json  TEXT NOT NULL CHECK (json_valid(object_kinds_json)),
+  object_scalar      INTEGER NOT NULL DEFAULT 0 CHECK (object_scalar IN (0, 1)),
+  cardinality        TEXT NOT NULL CHECK (cardinality IN ('one', 'many')),
+  description        TEXT NOT NULL CHECK (length(description) <= 500),
+  version            TEXT NOT NULL,
+  synced_at          TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;
@@ -1489,15 +1527,16 @@ def _allow_new_change_kinds(db: sqlite3.Connection) -> None:
     made again with the new one and every row copied (an INSERT, which the guards allow; DROP TABLE fires no trigger),
     then its index and guards are made again."""
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_changes'").fetchone()
-    if row is None or "'connector'" in row["sql"]:
+    # Spec 0045: and a file made before the vault's `secret` rows is made again the same way.
+    if row is None or "'secret'" in row["sql"]:
         return
     create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_changes (", 1)[1].split(");", 1)[0]
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute(f"CREATE TABLE workbench_changes_0042 ({create})")
-        db.execute("INSERT INTO workbench_changes_0042 SELECT * FROM workbench_changes")
+        db.execute(f"CREATE TABLE workbench_changes_0045 ({create})")
+        db.execute("INSERT INTO workbench_changes_0045 SELECT * FROM workbench_changes")
         db.execute("DROP TABLE workbench_changes")
-        db.execute("ALTER TABLE workbench_changes_0042 RENAME TO workbench_changes")
+        db.execute("ALTER TABLE workbench_changes_0045 RENAME TO workbench_changes")
         for statement in _SQLITE_CHANGES_GUARDS.split(";\n"):  # a trigger's inner ';' is followed by a space
             if statement.strip():
                 db.execute(statement)

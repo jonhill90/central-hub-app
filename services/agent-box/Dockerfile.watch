@@ -1,0 +1,33 @@
+# The agent box's watch sidecar (spec 0058): ttyd (MIT), read-only, bound to the pod's loopback 127.0.0.1 only, showing
+# the box terminal's transcript ($HUB_WATCH_DIR/tty.log, an emptyDir the box writes and this container mounts
+# read-only). No port is published and no Service or ingress names it: loop-engine's watch relay reaches it through the
+# Kubernetes API (or, on a developer's machine, a loopback stub). Off unless a box is launched with "watch": true.
+# The same pinned base as Dockerfile. Debian bookworm packages no ttyd, so the first stage fetches the upstream static
+# release (one pinned version) and checks it against the release's SHA-256 (fetch-ttyd.py); a changed file fails the
+# build. Non-root (UID 1000), no secret baked in.
+FROM docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c AS ttyd
+ARG TARGETARCH
+COPY fetch-ttyd.py /tmp/fetch-ttyd.py
+RUN python3 -I /tmp/fetch-ttyd.py "${TARGETARCH:-amd64}" /tmp/ttyd
+
+FROM docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends tini; \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb; \
+    groupadd --gid 1000 agent; \
+    useradd --uid 1000 --gid 1000 --home-dir /tmp --no-create-home --shell /usr/sbin/nologin agent; \
+    mkdir -p /var/run/hub-watch
+
+COPY --from=ttyd --chmod=0755 /tmp/ttyd /usr/local/bin/ttyd
+COPY --chmod=0755 agent-box-watch.sh /usr/local/bin/agent-box-watch
+
+ENV HUB_WATCH_DIR=/var/run/hub-watch \
+    HUB_WATCH_BIND=127.0.0.1 \
+    HUB_WATCH_PORT=7681 \
+    LANG=C.UTF-8
+
+USER 1000:1000
+WORKDIR /tmp
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/agent-box-watch"]

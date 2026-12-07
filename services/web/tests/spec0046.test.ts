@@ -96,7 +96,8 @@ describe('/api/v1/workbench/boxes* (spec 0046)', () => {
     const st = await json(await statusRoute(req('GET', '/api/v1/workbench/boxes/status')))
     expect(st.status).toBe(200)
     expect(st.cache).toContain('no-store')
-    expect(st.body.result).toEqual({ live_enabled: true, target: 'c1', target_namespace: 'hub-agents', active_count: 1, max_active: 3 })
+    // Spec 0058: the three new fields, off or false when loop-engine does not say.
+    expect(st.body.result).toEqual({ live_enabled: true, target: 'c1', target_namespace: 'hub-agents', active_count: 1, max_active: 3, tty_transport: 'off', box_tokens_enabled: false, watch_default_enabled: false })
     const list = await json(await listRoute(req('GET', '/api/v1/workbench/boxes?agent_id=builder&limit=20')))
     expect(list.status).toBe(200)
     expect(seen.at(-1)?.url).toBe('/workbench/boxes?agent_id=builder&limit=20')

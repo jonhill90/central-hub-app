@@ -46,6 +46,15 @@ the NetworkPolicy (each 404 taken as already gone) and ends the box `stopped`.
 Every launch, command and stop is also a `box` row of the change trail (created, executed, updated), naming the agent,
 target and mode, or the command's program only. Every refusal is `BoxRefused(status, code, detail)`, `detail` a fixed
 sentence naming no token, address or server text.
+
+**Spec 0058.** With box tokens on (box_auth.py, LOOP_ENGINE_BOX_TOKENS=1) a live launch mints the box's token and
+creates Secret `<job>-token` (immutable, its one key `box-token`) after the NetworkPolicy and before the Job, which mounts
+it as a read-only projected file; a refused Job takes the Secret back, and stop (or the box ending) revokes every token of
+the box and deletes the Secret. The token is never in a line, an answer or a refusal, and anything shaped like one is
+redacted from every stored line. A box's own token may post its heartbeat (`heartbeat`) and its own stdout and stderr
+lines (`post_events`). A launch may ask for the loopback watch sidecar (`"watch": true`, or every launch with
+LOOP_ENGINE_BOX_WATCH=1), which needs LOOP_ENGINE_BOX_WATCH_IMAGE pinned by digest; such a box's command summary starts
+with `[watch] `. Every box container gets HUB_BOX_ID.
 """
 
 from __future__ import annotations
@@ -56,6 +65,7 @@ import copy
 import datetime
 import hashlib
 import http.client
+import itertools
 import json
 import os
 import re
@@ -69,7 +79,8 @@ import unicodedata
 import urllib.parse
 from typing import Any, Callable, Mapping, Sequence
 
-from .box_runner import NAMESPACE, box_spec
+from .box_auth import BoxTokens, redact_box_tokens
+from .box_runner import NAMESPACE, PINNED_IMAGE, TOKEN_SECRET_KEY, WATCH_IMAGE_ENV, box_spec, token_secret_name
 from .box_templates import TEMPLATE_ID, BoxTemplates
 from .checkpoint import iso_utc
 from .policy_gate import utc_now
@@ -83,6 +94,9 @@ NAMESPACE_ENV = "LOOP_ENGINE_BOX_NAMESPACE"
 TARGET_ENV = "LOOP_ENGINE_BOX_TARGET"
 MAX_ACTIVE_ENV = "LOOP_ENGINE_BOX_MAX_ACTIVE"
 PG_DSN_ENV = "LOOP_ENGINE_PG_DSN"
+WATCH_DEFAULT_ENV = "LOOP_ENGINE_BOX_WATCH"
+WATCH_MARK = "[watch] "
+EVENT_POST_MAX = 50
 K8S_API = "https://kubernetes.default.svc"
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 
@@ -294,6 +308,35 @@ class K8sClient:
             sock.close()
         return bytes(out), bytes(err), status, cut
 
+    def open_ws(self, path: str, protocol: str, timeout: float = TIMEOUT) -> tuple[ssl.SSLSocket, Any]:
+        """Spec 0058: a long-lived WebSocket to a subresource (`exec` with a tty, `portforward`): the TLS socket and a
+        ws.Reader on it, the handshake done; BoxError when it cannot be opened. The caller closes the socket."""
+        from . import ws
+
+        try:
+            raw = socket.create_connection((self._host, self._port), timeout=timeout)
+        except OSError:
+            raise BoxError("k8s_unreachable", "the Kubernetes API cannot be reached") from None
+        try:
+            sock = self._context.wrap_socket(raw, server_hostname=self._host)
+        except (OSError, ssl.SSLError):
+            raw.close()
+            raise BoxError("k8s_unreachable", "the Kubernetes API cannot be reached") from None
+        host = self._host if ":" not in self._host else f"[{self._host}]"
+        reader = ws.Reader(sock.recv, sock.settimeout)
+        try:
+            ws.client_handshake(sock.sendall, reader, host=f"{host}:{self._port}", path=self._prefix + path,
+                                protocol=protocol, headers={"Authorization": self._auth(), "User-Agent": USER_AGENT},
+                                deadline=time.monotonic() + timeout)
+        except ws.WsError as exc:
+            sock.close()
+            code = exc.code.split(":", 1)[1] if exc.code.startswith("refused:") else "?"
+            raise BoxError("k8s_refused", f"the Kubernetes API refused the stream ({code})") from None
+        except (OSError, ssl.SSLError, TimeoutError, ws.WsClosed):
+            sock.close()
+            raise BoxError("k8s_unreachable", "the stream's connection to the Kubernetes API failed") from None
+        return sock, reader
+
 
 class _Reader:
     """Bytes from a socket, each read bounded by the deadline."""
@@ -462,7 +505,7 @@ def _clean(text: str, secrets: Sequence[str] = ()) -> str:
     """One stored line: control characters but tab as '?', the known secrets and anything shaped like a key redacted,
     at most LINE_MAX."""
     text = "".join("?" if unicodedata.category(ch) in ("Cc", "Cs") and ch != "\t" else ch for ch in text)
-    return redact(text, secrets)[:LINE_MAX]
+    return redact(redact_box_tokens(text), secrets)[:LINE_MAX]
 
 
 def _append(store: WorkbenchStore, box_id: str, kind: str, line: str, now: datetime.datetime,
@@ -520,6 +563,14 @@ def manifests_for_box(manifests: dict, name: str, box_id: str, namespace: str, a
     job["metadata"].update({"name": name, "namespace": namespace, "labels": labels,
                             "annotations": {"hub-box/agent-id": agent_id}})
     job["spec"]["template"]["metadata"]["labels"] = dict(labels)
+    pod = job["spec"]["template"]["spec"]
+    for volume in pod.get("volumes", []):  # spec 0058: the box token's Secret is the box's own
+        for source in (volume.get("projected") or {}).get("sources", []):
+            if "secret" in source:
+                source["secret"]["name"] = token_secret_name(name)
+    for container in pod["containers"]:
+        if container["name"] == CONTAINER:
+            container["env"].append({"name": "HUB_BOX_ID", "value": box_id})
     policy["metadata"].update({"name": f"{name}-egress"[:63].rstrip("-"), "namespace": namespace, "labels": dict(labels)})
     policy["spec"]["podSelector"] = {"matchLabels": {BOX_LABEL: box_id}}
     return job, policy
@@ -534,7 +585,8 @@ class BoxController:
     def __init__(self, *, live: bool = False, client: K8sClient | None = None, namespace: str = NAMESPACE,
                  target: str = "c1", max_active: int = DEFAULT_MAX_ACTIVE,
                  clock: Callable[[], datetime.datetime] = utc_now, timer: Callable[[], float] = time.monotonic,
-                 secrets: Sequence[str] = ()) -> None:
+                 secrets: Sequence[str] = (), tokens: BoxTokens | None = None, watch_image: str | None = None,
+                 watch_default: bool = False) -> None:
         if live and client is None:
             raise BoxError("k8s_misconfigured", "live boxes need a Kubernetes API client")
         if not K8S_NAME.match(namespace or ""):
@@ -547,6 +599,12 @@ class BoxController:
         self.namespace, self.target, self.max_active = namespace, target, max_active
         self._clock, self._timer = clock, timer
         self._runtime_secrets = tuple(s for s in secrets if isinstance(s, str) and s)
+        if watch_image is not None and not PINNED_IMAGE.match(watch_image):
+            raise BoxError("k8s_misconfigured", f"{WATCH_IMAGE_ENV} is an image pinned by digest")
+        if watch_default and watch_image is None:
+            raise BoxError("k8s_misconfigured", f"{WATCH_DEFAULT_ENV}=1 needs {WATCH_IMAGE_ENV}")
+        self.tokens, self.watch_image, self.watch_default = tokens, watch_image, watch_default
+        self._heartbeats: dict[str, datetime.datetime] = {}  # spec 0058: in memory, gone at a restart
 
     def _secrets(self) -> tuple[str, ...]:
         """What a line or a refusal is redacted of: the ServiceAccount tokens read and the runtime secrets given."""
@@ -561,7 +619,7 @@ class BoxController:
 
     @classmethod
     def from_env(cls, live: bool | None = None, environ: Mapping[str, str] | None = None,
-                 secrets: Sequence[str] = ()) -> BoxController:
+                 secrets: Sequence[str] = (), tokens: BoxTokens | None = None) -> BoxController:
         """The controller the environment names; live only when asked (`live`, or LOOP_ENGINE_ALLOW_LIVE_BOXES=1), and
         then with the API server's address, the ServiceAccount's token and CA, or BoxError. `secrets` (serve's tokens)
         and the PostgreSQL DSN, when set, are redacted from every line and refusal."""
@@ -579,8 +637,10 @@ class BoxController:
             client = K8sClient(str(env.get(API_ENV, "") or "").strip() or K8S_API,
                                token_file=os.path.join(sa, "token"), ca_file=os.path.join(sa, "ca.crt"))
         dsn = str(env.get(PG_DSN_ENV, "") or "")
+        watch_image = str(env.get(WATCH_IMAGE_ENV, "") or "").strip() or None
+        watch_default = str(env.get(WATCH_DEFAULT_ENV, "") or "") == "1"
         return cls(live=on, client=client, namespace=namespace, target=target, max_active=max_active,
-                   secrets=(*secrets, dsn))
+                   secrets=(*secrets, dsn), tokens=tokens, watch_image=watch_image, watch_default=watch_default)
 
     def _now(self) -> datetime.datetime:
         return self._clock()
@@ -594,7 +654,9 @@ class BoxController:
 
     def status(self, store: WorkbenchStore) -> dict:
         return {"live_enabled": self.live, "target": self.target, "target_namespace": self.namespace,
-                "active_count": self._active(store), "max_active": self.max_active}
+                "active_count": self._active(store), "max_active": self.max_active,
+                "box_tokens_enabled": self.tokens is not None, "watch_default_enabled": self.watch_default,
+                "watch_available": self.watch_image is not None}
 
     def list_boxes(self, store: WorkbenchStore, *, agent_id: str | None = None, status: str | None = None,
                    limit: int = LIST_DEFAULT) -> dict:
@@ -635,9 +697,15 @@ class BoxController:
     def launch(self, store: WorkbenchStore, body: Any, *, actor: str | None = None) -> dict:
         actor = check_change_actor(actor)
         if not isinstance(body, dict) or "agent_id" not in body \
-                or set(body) - {"agent_id", "run_id", "dry_run", "template_id"}:
+                or set(body) - {"agent_id", "run_id", "dry_run", "template_id", "watch"}:
             raise BoxRefused(400, "invalid_body",
-                             'the body is {"agent_id", "run_id"?, "dry_run"?, "template_id"?} and nothing else')
+                             'the body is {"agent_id", "run_id"?, "dry_run"?, "template_id"?, "watch"?} and nothing else')
+        watch = body.get("watch", self.watch_default)
+        if type(watch) is not bool:
+            raise BoxRefused(400, "invalid_body", "watch is true or false")
+        if watch and self.watch_image is None:
+            raise BoxRefused(409, "watch_unavailable", f"the watch sidecar needs {WATCH_IMAGE_ENV}, an image pinned by"
+                             " digest; launch without watch")
         agent_id = check_slug(body["agent_id"], "agent_id")
         run_id, dry_run = body.get("run_id"), body.get("dry_run", False)
         if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
@@ -651,7 +719,8 @@ class BoxController:
         if agent is None:
             raise WorkbenchNotFound("no such agent")
         template = None if template_id is None else BoxTemplates().get(store, template_id)  # spec 0050
-        spec = box_spec(agent, template=template)
+        spec = box_spec(agent, template=template, box_token=self.tokens is not None,
+                        watch_image=self.watch_image if watch else None)
         if spec["manifests"] is None:
             raise BoxRefused(409, "no_box_configured", "the agent's box_runtime is none: it runs in the engine, with no box")
         if not dry_run and not self.live:
@@ -675,7 +744,8 @@ class BoxController:
             store._insert("box_executions", {
                 "box_id": box_id, "agent_id": agent_id, "run_id": run_id, "target": target,
                 "k8s_namespace": self.namespace, "k8s_job_name": name, "pod_name": None, "status": "queued",
-                "exit_code": None, "command_summary": f"{spec['image']} ({' '.join(spec['command'])})"[:SUMMARY_MAX],
+                "exit_code": None,
+                "command_summary": f"{WATCH_MARK if watch else ''}{spec['image']} ({' '.join(spec['command'])})"[:SUMMARY_MAX],
                 "created_by": actor, "dry_run": dry_run, "log_lines_read": 0, "started_at": None, "finished_at": None,
                 "created_at": now, "updated_at": now,
             })
@@ -688,6 +758,8 @@ class BoxController:
             with store._tx():
                 self._append(store, box_id, "lifecycle", f"dry run: Job {name} and NetworkPolicy {policy['metadata']['name']}"
                         f" built, {checks}{'' if spec['image_pinned'] else '; the image is not pinned by digest'}", now)
+                if self.tokens is not None:
+                    self._append(store, box_id, "lifecycle", "dry run: no box token was minted", now)
                 self._append(store, box_id, "lifecycle", "dry run: nothing was applied to a cluster; the box ends here", now)
                 self._set(store, box_id, ("queued",), status="succeeded", started_at=now, finished_at=now)
             return self.detail(store, box_id)
@@ -695,7 +767,18 @@ class BoxController:
             self._set(store, box_id, ("queued",), status="creating")
             self._append(store, box_id, "lifecycle", f"applying NetworkPolicy {policy['metadata']['name']} and Job {name}"
                     f" ({checks})", now)
-        failure = self._apply(job, policy)
+        secret = None
+        if self.tokens is not None:  # spec 0058: minted now, handed to the cluster only, never kept or shown
+            token, claims = self.tokens.mint(box_id, agent_id, run_id)
+            secret = token_secret(job, token)
+            del token
+            with store._tx():
+                self._append(store, box_id, "lifecycle", f"box token minted: jti {claims['jti']}, scopes"
+                             f" {' '.join(claims['scopes'])}, expires at {iso_utc(datetime.datetime.fromtimestamp(claims['exp'], datetime.timezone.utc))}"
+                             f"; mounted read-only from Secret {secret['metadata']['name']}", now)
+        failure = self._apply(job, policy, secret)
+        if failure and self.tokens is not None:
+            self.tokens.revoke_box(box_id)
         with store._tx():
             if failure:
                 self._append(store, box_id, "lifecycle", failure, self._now())
@@ -707,19 +790,35 @@ class BoxController:
                 self._refresh(store, _need(store, box_id))
         return self.detail(store, box_id)
 
-    def _apply(self, job: dict, policy: dict) -> str | None:
-        """Create the NetworkPolicy, then the Job; the sentence of the first refusal, or None."""
+    def _apply(self, job: dict, policy: dict, secret: dict | None = None) -> str | None:
+        """Create the NetworkPolicy, then (spec 0058) the box token's Secret, then the Job; the sentence of the first
+        refusal, or None. What was made before a refusal is removed again."""
         ns = self.namespace
         policies = f"/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies"
+        secrets_path = f"/api/v1/namespaces/{ns}/secrets"
+
+        def undo(*, with_secret: bool) -> None:
+            with contextlib.suppress(BoxError):
+                self._client.call("DELETE", f"{policies}/{policy['metadata']['name']}")  # type: ignore[union-attr]
+            if with_secret and secret is not None:
+                with contextlib.suppress(BoxError):
+                    self._client.call("DELETE", f"{secrets_path}/{secret['metadata']['name']}")  # type: ignore[union-attr]
+
         try:
             status, _ = self._client.json("POST", policies, policy)  # type: ignore[union-attr]
             if status not in (200, 201):
                 return f"the Kubernetes API refused the NetworkPolicy ({status}); nothing was started"
+            if secret is not None:
+                status, _ = self._client.json("POST", secrets_path, secret)  # type: ignore[union-attr]
+                if status not in (200, 201):
+                    undo(with_secret=False)
+                    return (f"the Kubernetes API refused the box token's Secret ({status}); its NetworkPolicy was removed"
+                            " again and nothing was started")
             status, _ = self._client.json("POST", f"/apis/batch/v1/namespaces/{ns}/jobs", job)  # type: ignore[union-attr]
             if status not in (200, 201):
-                with contextlib.suppress(BoxError):
-                    self._client.call("DELETE", f"{policies}/{policy['metadata']['name']}")  # type: ignore[union-attr]
-                return f"the Kubernetes API refused the Job ({status}); its NetworkPolicy was removed again"
+                undo(with_secret=True)
+                extra = " and token Secret were" if secret is not None else " was"
+                return f"the Kubernetes API refused the Job ({status}); its NetworkPolicy{extra} removed again"
         except BoxError as exc:
             return f"the box could not be applied: {redact(exc.detail, self._secrets())}"
         return None
@@ -796,6 +895,8 @@ class BoxController:
         if new_status in FINAL:
             fields["finished_at"] = now
             fields["exit_code"] = exit_code
+            if self.tokens is not None:  # spec 0058: an ended box's tokens are refused at once
+                self.tokens.revoke_box(box_id)
         with contextlib.suppress(_Stale), store._tx():
             fields["updated_at"] = now
             sets = ", ".join(f"{k} = ?" for k in fields)
@@ -882,10 +983,16 @@ class BoxController:
                     "DELETE", f"/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies/{policy}")
                 if status not in (200, 202, 404):
                     notes.append(f"the NetworkPolicy {policy} was not deleted ({status})")
+                if self.tokens is not None:  # spec 0058: the token's Secret goes with the box
+                    name = token_secret_name(box["k8s_job_name"])
+                    status, _ = self._client.json("DELETE", f"/api/v1/namespaces/{ns}/secrets/{name}")  # type: ignore[union-attr]
+                    if status not in (200, 202, 404):
+                        notes.append(f"the box token's Secret {name} was not deleted ({status})")
             except BoxError as exc:
                 with store._tx():
                     self._append(store, box_id, "lifecycle", f"stop failed: {exc.detail}", self._now())
                 raise self._refused(502, exc) from None
+        revoked = self.tokens.revoke_box(box_id) if self.tokens is not None else 0
         box = _need(store, box_id)
         if box["status"] in FINAL:  # it ended while the log was read: the Job is deleted all the same
             return self.detail(store, box_id)
@@ -894,10 +1001,67 @@ class BoxController:
             self._set(store, box_id, (box["status"],), status="stopped", finished_at=now)
             self._append(store, box_id, "lifecycle", f"stopped by {actor}: Job {box['k8s_job_name']} and its pod deleted,"
                     f" NetworkPolicy {policy} deleted", now)
+            if self.tokens is not None:
+                self._append(store, box_id, "lifecycle", f"box token revoked ({revoked} minted by this server)", now)
             for note in notes:
                 self._append(store, box_id, "lifecycle", note, now)
             store.record_box_change(box_id, "updated", "stopped", actor=actor)
         return self.detail(store, box_id)
+
+    # --- spec 0058: what a box's own token may do -------------------------------------------------------------------
+
+    def heartbeat(self, store: WorkbenchStore, box_id: str, claims: dict) -> dict:
+        """The box reported in: kept in memory; the first one of this server is a lifecycle line."""
+        box = _need(store, box_id)
+        now = self._now()
+        first = box_id not in self._heartbeats
+        self._heartbeats[box_id] = now
+        if first:
+            with store._tx():
+                self._append(store, box_id, "lifecycle", "the box reported in with its token (first heartbeat)", now)
+        return {"box_id": box_id, "status": box["status"], "received_at": iso_utc(now),
+                "token_expires_at": iso_utc(datetime.datetime.fromtimestamp(claims["exp"], datetime.timezone.utc))}
+
+    def last_heartbeat(self, box_id: str) -> str | None:
+        seen = self._heartbeats.get(box_id)
+        return None if seen is None else iso_utc(seen)
+
+    def post_events(self, store: WorkbenchStore, box_id: str, body: Any) -> dict:
+        """{"lines": [{"kind": "stdout" | "stderr", "line": "..."}]}: 1 to 50 of the box's own lines, each redacted and
+        cut as a log line is, a private key kept as one redacted line."""
+        if not isinstance(body, dict) or set(body) != {"lines"} or not isinstance(body["lines"], list) \
+                or not 1 <= len(body["lines"]) <= EVENT_POST_MAX:
+            raise BoxRefused(400, "invalid_body", f'the body is {{"lines": [...]}}, 1 to {EVENT_POST_MAX} lines')
+        lines: list[tuple[str, str]] = []
+        for item in body["lines"]:
+            if not isinstance(item, dict) or set(item) != {"kind", "line"} or item["kind"] not in ("stdout", "stderr") \
+                    or not isinstance(item["line"], str) or len(item["line"]) > LINE_MAX:
+                raise BoxRefused(400, "invalid_body", f"each line is {{\"kind\": \"stdout\" | \"stderr\", \"line\"}}, at most"
+                                 f" {LINE_MAX} characters")
+            lines.append((item["kind"], item["line"]))
+        _need(store, box_id)
+        last = _last_seq(store, box_id)
+        now = self._now()
+        with store._tx():  # in order; a key across lines of one kind is one redacted line
+            for kind, run in itertools.groupby(lines, key=lambda kl: kl[0]):
+                for line in scrub_private_keys([text for _, text in run]):
+                    self._append(store, box_id, kind, line, now)
+        return {"box_id": box_id, "appended": len(box_events(store, box_id, last, EVENTS_MAX)),
+                "last_seq": _last_seq(store, box_id)}
+
+
+def token_secret(job: dict, token: str) -> dict:
+    """Spec 0058: the box token's Secret, immutable, named and labelled for the box's Job."""
+    meta = job["metadata"]
+    return {"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "immutable": True,
+            "metadata": {"name": token_secret_name(meta["name"]), "namespace": meta["namespace"],
+                         "labels": dict(meta["labels"])},
+            "stringData": {TOKEN_SECRET_KEY: token}}
+
+
+def has_watch(box: dict) -> bool:
+    """Spec 0058: whether the box was launched with the watch sidecar."""
+    return str(box.get("command_summary") or "").startswith(WATCH_MARK)
 
 
 def _container_state(pod: dict) -> tuple[int | None, str | None]:

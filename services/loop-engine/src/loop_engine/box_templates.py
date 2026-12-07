@@ -4,7 +4,8 @@ A box template (`loop.box_templates`, or the workbench file's `box_templates`) i
 agent's Job and NetworkPolicy from in place of the deployment's defaults:
 
 - `base_image`: an image pinned by digest (`...@sha256:<64 hex>`), never a tag alone;
-- `command`: an argv (`["sleep", "1800"]` by default, so the box stays Running for the terminal), checked by
+- `command`: an argv (by default the agent-box entrypoint for an agent-box image, spec 0058, or `["sleep", "1800"]` for
+  a stock one, so the box stays Running for the terminal), checked by
   `box_runner.check_command`: never a shell or `sh -c` and a string, no shell metacharacter, nothing shaped like a key;
 - `cpu_millicores` (100 to 4000), `memory_mb` (128 to 8192), `ephemeral_mb` (128 to 10240) and `timeout_seconds` (60
   to 7200): the container's requests and limits, its `/workspace` size and the Job's deadline;
@@ -25,7 +26,7 @@ import re
 import secrets
 from typing import Any
 
-from .box_runner import DEFAULT_COMMAND, EGRESS_POLICIES, PINNED_IMAGE, box_spec, check_command
+from .box_runner import EGRESS_POLICIES, PINNED_IMAGE, box_spec, check_command, default_command
 from .checkpoint import iso_utc
 from .work_store import looks_like_a_credential
 from .workbench import (
@@ -153,13 +154,15 @@ def _shape(template: dict) -> None:
 def check_fields(body: dict, base: dict | None = None) -> dict:
     """A template's fields, each checked, over `base` (a stored template) or the defaults."""
     merged: dict[str, Any] = dict(base) if base is not None else {
-        "description": "", "command": list(DEFAULT_COMMAND), "egress_policy": "loop_engine_only", "allowed_hosts": [],
+        "description": "", "command": None, "egress_policy": "loop_engine_only", "allowed_hosts": [],
         "connector_ids": [], **{k: d for k, (_, _, d) in BOUNDS.items()}}
     checks = {"name": check_name, "description": check_description, "base_image": check_image,
               "command": check_command, "egress_policy": _policy, "allowed_hosts": check_hosts,
               "connector_ids": check_connectors}
     for key, value in body.items():
         merged[key] = _bound(value, key) if key in BOUNDS else checks[key](value)
+    if merged["command"] is None:  # spec 0058: the image's own keep-alive, once the image is known
+        merged["command"] = default_command(merged.get("base_image", ""))
     _shape(merged)
     return merged
 

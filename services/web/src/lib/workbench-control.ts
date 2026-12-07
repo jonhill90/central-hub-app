@@ -99,6 +99,11 @@ export const ACTION_CODES: Readonly<Record<string, string>> = {
   secret_invalid: 'the connector\'s key is not usable',
   connector_ca_unreadable: 'loop-engine cannot read the connector CA it was given',
   redaction_failed: 'the answer could not be cleaned of the key, so it was not passed on',
+  // Spec 0058: a box's interactive terminal (box_tty.py).
+  tty_disabled: 'the box terminal is off in loop-engine (LOOP_ENGINE_BOX_TTY)',
+  too_many_sessions: 'the box has as many terminal sessions open as loop-engine allows; close one first',
+  no_such_session: 'no such terminal session: it was closed or it expired',
+  session_closed: 'the terminal session has closed',
 }
 /** The `code` and its sentence, when loop-engine named one the app knows. */
 export const knownCode = (b: Record<string, unknown>): Record<string, string> =>

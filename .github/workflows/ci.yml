@@ -207,6 +207,12 @@ jobs:
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"command":"ls"}' http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/exec)" = 503
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/stop)" = 503
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"action":"list_prs"}' http://127.0.0.1:3002/api/v1/workbench/connectors/github/execute)" = 503
+          # Spec 0058: a box's terminal and watch view likewise, whatever HUB_ENABLE_BOX_TTY says.
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"cols":80,"rows":24}' http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/tty)" = 503
+          test "$(code 'http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-0123456789abcdef0123456789abcdef?after=0&wait_ms=0')" = 503
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"input":"ls"}' http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-0123456789abcdef0123456789abcdef)" = 503
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-0123456789abcdef0123456789abcdef)" = 503
+          curl -s 'http://127.0.0.1:3002/api/v1/workbench/boxes/bx-0123456789abcdef/watch?snapshot=1' | grep -q '"reason":"loop_control_not_configured"'
           # Spec 0047: the scheduled loop triggers likewise, reads and changes, and /loops sends a signed-out visitor to sign in.
           test "$(code http://127.0.0.1:3002/api/v1/workbench/schedules)" = 503
           curl -s http://127.0.0.1:3002/api/v1/workbench/schedules | grep -q '"reason":"loop_control_not_configured"'
@@ -279,6 +285,12 @@ jobs:
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"command":"ls"}' http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/exec)" = 401
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/stop)" = 401
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"action":"list_prs"}' http://127.0.0.1:3004/api/v1/workbench/connectors/github/execute)" = 401
+          # Spec 0058: the terminal and watch view need a session first, before HUB_ENABLE_BOX_TTY is looked at.
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{}' http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/tty)" = 401
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-0123456789abcdef0123456789abcdef)" = 401
+          test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"input":"ls"}' http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-0123456789abcdef0123456789abcdef)" = 401
+          test "$(code -X DELETE -H 'x-central-hub-action: 1' http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-0123456789abcdef0123456789abcdef)" = 401
+          test "$(code http://127.0.0.1:3004/api/v1/workbench/boxes/bx-0123456789abcdef/watch)" = 401
           # Spec 0047: the schedules need a session once on, for a read and a change.
           test "$(code http://127.0.0.1:3004/api/v1/workbench/schedules)" = 401
           test "$(code -X POST -H 'content-type: application/json' -H 'x-central-hub-action: 1' -d '{"name":"n","graph_id":"task-dag-execute.json","interval_seconds":600}' http://127.0.0.1:3004/api/v1/workbench/schedules)" = 401
@@ -341,6 +353,85 @@ jobs:
         run: |
           mkdir -p /tmp/imgfiles && docker cp hub:/app /tmp/imgfiles/
           if grep -RIEn --exclude-dir=node_modules '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' /tmp/imgfiles ; then echo "private-looking text found"; exit 1; fi
+  agent-box:
+    # Spec 0058: the agent-box image and its watch sidecar (services/agent-box), built here and never pushed. The box
+    # image's self-check names every tool and runs as UID 1000 on a read-only root; the tools do real work; SIGTERM
+    # stops it at once; the sidecar listens on 127.0.0.1:7681 only (read from /proc/net/tcp), answers inside the pod's
+    # network namespace, is refused from outside it, and refuses any other bind.
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: services/agent-box
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: The scripts parse, and every base image is pinned by digest
+        run: |
+          bash -n agent-box-entrypoint.sh && bash -n agent-box-watch.sh && python3 -I -m py_compile fetch-ttyd.py
+          if grep -hE '^FROM ' Dockerfile Dockerfile.watch | grep -vE '@sha256:[0-9a-f]{64}( AS [a-z]+)?$'; then echo "a base image is not pinned by digest"; exit 1; fi
+      - name: Build the agent-box image (no push)
+        run: docker build -t agent-box:ci -f Dockerfile .
+      - name: Its self-check on a read-only root as UID 1000 names git, rg, jq, curl, python3, ssh and bash
+        run: |
+          out="$(docker run --rm --read-only --tmpfs /tmp --tmpfs /workspace:mode=1777 --cap-drop ALL --security-opt no-new-privileges agent-box:ci --self-check --expect-read-only)"
+          echo "$out"
+          for t in git rg jq curl python3 ssh bash; do echo "$out" | grep -q "^tool: $t /" || { echo "missing $t"; exit 1; }; done
+          echo "$out" | grep -qx 'user: uid=1000 gid=1000 (agent)'
+          echo "$out" | grep -qx 'rootfs: read-only'
+          echo "$out" | grep -qx 'box token: absent'
+          echo "$out" | grep -qx 'self-check: ok'
+          test "$(docker run --rm --entrypoint id agent-box:ci -u)" = 1000
+          # A writable root fails the check that expects a read-only one.
+          if docker run --rm --tmpfs /workspace:mode=1777 agent-box:ci --self-check --expect-read-only; then exit 1; fi
+      - name: The tools do real work as UID 1000 on a read-only root
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --tmpfs /workspace:mode=1777 --cap-drop ALL --entrypoint bash agent-box:ci -c '
+            set -euo pipefail
+            cd /workspace && git init -q repo && cd repo
+            echo "the needle" > notes.txt
+            git -c user.email=ci@example.invalid -c user.name=ci add notes.txt
+            git -c user.email=ci@example.invalid -c user.name=ci commit -qm first
+            test "$(git log --oneline | wc -l)" = 1
+            rg -q needle notes.txt
+            echo "{\"tools\": [\"git\", \"rg\"]}" | jq -e ".tools | length == 2" >/dev/null
+            python3 -c "import ssl, json; ssl.create_default_context(); print(json.dumps({\"ok\": True}))"
+            curl --version | head -n 1 && ssh -V
+            if touch /usr/local/probe 2>/dev/null; then echo "the root is writable"; exit 1; fi'
+      - name: SIGTERM stops the keep-alive at once, exit 0
+        run: |
+          docker run -d --name box --read-only --tmpfs /tmp --tmpfs /workspace:mode=1777 --cap-drop ALL agent-box:ci
+          for i in 1 2 3 4 5 6 7 8 9 10; do docker logs box 2>&1 | grep -q 'agent-box: ready' && break; sleep 1; done
+          docker logs box 2>&1 | grep -q 'agent-box: ready (uid 1000); box token absent'
+          start=$(date +%s); docker stop -t 20 box; took=$(( $(date +%s) - start ))
+          echo "stopped in ${took}s"; test "$took" -lt 10
+          test "$(docker inspect -f '{{.State.ExitCode}}' box)" = 0
+          docker logs box 2>&1 | grep -q 'agent-box: stopping'
+      - name: No secret, key or token is baked into the image
+        run: |
+          mkdir -p "$RUNNER_TEMP/boxfs" && docker export "$(docker create agent-box:ci)" | tar -x -C "$RUNNER_TEMP/boxfs" --exclude='usr/share/*' --exclude='usr/lib/*' --exclude='proc/*' --exclude='sys/*' 2>/dev/null || true
+          test ! -e "$RUNNER_TEMP/boxfs/var/run/secrets/central-hub/box-token"
+          if grep -RIlE '(BEGIN [A-Z ]*PRIVATE KEY|chbx1\.[A-Za-z0-9_-]{16,})' "$RUNNER_TEMP/boxfs/workspace" "$RUNNER_TEMP/boxfs/usr/local/bin" "$RUNNER_TEMP/boxfs/etc" 2>/dev/null | grep -v '/boxfs/etc/ssl/'; then echo "a key or token is in the image"; exit 1; fi
+      - name: Build the watch sidecar (no push; ttyd's static release checked by sha256)
+        run: docker build -t agent-box-watch:ci -f Dockerfile.watch .
+      - name: The sidecar binds the pod's loopback only, read-only, as UID 1000
+        run: |
+          docker run --rm agent-box-watch:ci --self-check | tee /dev/stderr | grep -qx 'bind: 127.0.0.1:7681 (loopback only)'
+          docker run -d --name watch --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges agent-box-watch:ci
+          for i in 1 2 3 4 5 6 7 8 9 10; do docker exec watch cat /proc/net/tcp | grep -q ':1E01 .* 0A ' && break; sleep 1; done
+          docker exec watch cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {print $2}' | tee listen.txt
+          grep -qx '0100007F:1E01' listen.txt                      # 127.0.0.1:7681
+          if grep -vx '0100007F:1E01' listen.txt | grep -q ':1E01$'; then echo "7681 is bound beyond 127.0.0.1"; exit 1; fi
+          test "$(docker exec watch id -u)" = 1000
+          docker logs watch 2>&1 | grep -qi 'readonly'
+          # Inside the pod's network namespace (a box beside it) the sidecar answers; from outside it nothing does.
+          test "$(docker run --rm --network container:watch --entrypoint curl agent-box:ci -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7681/)" = 200
+          ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' watch)"
+          if curl -s -m 3 -o /dev/null "http://$ip:7681/"; then echo "the sidecar answered off loopback"; exit 1; fi
+          # Any bind but loopback is refused before ttyd starts.
+          if docker run --rm -e HUB_WATCH_BIND=0.0.0.0 agent-box-watch:ci 2> refused.txt; then exit 1; fi
+          grep -q 'loopback only' refused.txt
+          docker rm -f watch
   hub-mcp:
     runs-on: ubuntu-24.04
     # A throwaway PostgreSQL 16 for tests/test_graph_pg.py, the same image and digest as the app job, loopback only.

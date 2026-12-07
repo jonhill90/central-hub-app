@@ -53,7 +53,11 @@ describe('the harness catalog (spec 0030)', () => {
       'GET /api/v1/workbench/secrets/status', 'POST /api/v1/workbench/secrets', 'DELETE /api/v1/workbench/secrets/{namespace}/{slug}',
       // Spec 0046: a box's log and terminal are an admin's, its reads too; a connector's action runs with its key.
       'GET /api/v1/workbench/boxes/status', 'GET /api/v1/workbench/boxes', 'POST /api/v1/workbench/boxes', 'GET /api/v1/workbench/boxes/{boxId}',
-      'POST /api/v1/workbench/boxes/{boxId}/exec', 'POST /api/v1/workbench/boxes/{boxId}/stop', 'POST /api/v1/workbench/connectors/{connectorId}/execute',
+      'POST /api/v1/workbench/boxes/{boxId}/exec', 'POST /api/v1/workbench/boxes/{boxId}/stop',
+      // Spec 0058: a box's interactive terminal and watch view, reads too.
+      'POST /api/v1/workbench/boxes/{boxId}/tty', 'GET /api/v1/workbench/boxes/{boxId}/tty/{sessionId}', 'POST /api/v1/workbench/boxes/{boxId}/tty/{sessionId}',
+      'DELETE /api/v1/workbench/boxes/{boxId}/tty/{sessionId}', 'GET /api/v1/workbench/boxes/{boxId}/watch',
+      'POST /api/v1/workbench/connectors/{connectorId}/execute',
       // Spec 0047: every change to a schedule; the list holds no secret, so it is any signed-in caller's.
       'GET /api/v1/workbench/schedules', 'POST /api/v1/workbench/schedules', 'PATCH /api/v1/workbench/schedules/{scheduleId}', 'DELETE /api/v1/workbench/schedules/{scheduleId}',
       'POST /api/v1/workbench/schedules/{scheduleId}/trigger',
@@ -100,7 +104,7 @@ describe('the harness catalog (spec 0030)', () => {
     expect(html.match(/class="gthumb"/g)).toHaveLength(19)
     expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
     expect(html).toContain('href="/agents/builder"')
-    expect(html).toMatch(/API operations<\/div><div class="n">88<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043), the harness workers and jobs' 2 (spec 0044), the secret vault's 3 (spec 0045) and the boxes' 6 and a connector's execute (spec 0046) and the schedules' 5 (spec 0047) and the skill sources' 4 (spec 0049) and the box templates' 5 (spec 0050) and the dictionary (spec 0055) and the fork (spec 0056)
+    expect(html).toMatch(/API operations<\/div><div class="n">93<\/div>/) // 18, the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043), the harness workers and jobs' 2 (spec 0044), the secret vault's 3 (spec 0045) and the boxes' 6 and a connector's execute (spec 0046) and the schedules' 5 (spec 0047) and the skill sources' 4 (spec 0049) and the box templates' 5 (spec 0050) and the dictionary (spec 0055) and the fork (spec 0056) and the box terminal's 5 (spec 0058)
     expect(html).toMatch(/Loop graphs<\/div><div class="n">19<\/div><small class="muted">19 bundled; loop control off/)
   })
   it('is in the menu, the palette and the Command Center\'s workspaces', () => {

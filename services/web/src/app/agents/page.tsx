@@ -5,6 +5,7 @@ import { agentTab } from '@/lib/workbench-catalog'
 import { agentsView } from '../workbench-view'
 import { activityView } from '../activity-view'
 import { AgentsActivityDeck } from '@/components/interactions/decks'
+import { boxTtyEnabled } from '@/lib/box-tty'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +17,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 // Spec 0043: ?view=graph opens the Coordination Graph, drawn from the same read and the /work board's tasks.
 // Spec 0050: ?view=boxes opens the Box Builder & Templates; both it and the graph show the Live Coordination Timeline,
 // drawn from the same board read and the most recently changed loop runs.
+// Spec 0058: HUB_ENABLE_BOX_TTY is read here, on each request, and passed down: the Box tab's terminal and watch view.
 export default async function Agents({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams
   const [{ view, work, templates }, sheets] = await Promise.all([
@@ -36,7 +38,7 @@ export default async function Agents({ searchParams }: { searchParams: Search })
       </div>
       <AgentsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} agents={known} />
       <AgentsStudioClient view={view} sheets={sheets.list} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
-        work={work} initialView={asked === 'graph' || asked === 'boxes' ? asked : 'studio'} initialFilter={one(sp.filter)} templates={templates} runs={runs} />
+        work={work} initialView={asked === 'graph' || asked === 'boxes' ? asked : 'studio'} initialFilter={one(sp.filter)} templates={templates} runs={runs} boxTty={boxTtyEnabled()} />
     </>
   )
 }

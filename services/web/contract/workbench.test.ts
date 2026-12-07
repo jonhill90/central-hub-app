@@ -40,6 +40,10 @@ const OPS: [string, string][] = [
   // Spec 0050.
   ['GET', '/api/v1/workbench/box-templates'], ['POST', '/api/v1/workbench/box-templates'], ['POST', '/api/v1/workbench/box-templates/preview'],
   ['PATCH', '/api/v1/workbench/box-templates/bt-0123456789abcdef'], ['DELETE', '/api/v1/workbench/box-templates/bt-0123456789abcdef'],
+  // Spec 0058: loop control off comes first, whatever HUB_ENABLE_BOX_TTY says.
+  ['POST', '/api/v1/workbench/boxes/bx-0123456789abcdef/tty'], ['GET', `/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-${'0'.repeat(32)}`],
+  ['POST', `/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-${'0'.repeat(32)}`], ['DELETE', `/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-${'0'.repeat(32)}`],
+  ['GET', '/api/v1/workbench/boxes/bx-0123456789abcdef/watch'],
 ]
 const RAW_KEY = 'sk-ant-api03-' + 'Zq9'.repeat(20)
 
@@ -62,7 +66,7 @@ describe('/api/v1/workbench/* (spec 0035)', () => {
     }
   })
   it('a method a path does not take is 405, and a path it does not have is 404', async () => {
-    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/connectors/proxmox'], ['GET', '/api/v1/workbench/connectors/proxmox/test'], ['POST', '/api/v1/workbench/marketplace'], ['POST', '/api/v1/workbench/agents/builder/box-spec'], ['GET', '/api/v1/workbench/plugins/skill%3Atdd'], ['PUT', '/api/v1/workbench/chat/threads'], ['DELETE', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/harness/workers'], ['DELETE', '/api/v1/workbench/harness/workers'], ['POST', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'], ['PATCH', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'], ['GET', '/api/v1/workbench/secrets'], ['POST', '/api/v1/workbench/secrets/status'], ['GET', '/api/v1/workbench/secrets/providers/anthropic'], ['POST', '/api/v1/workbench/secrets/providers/anthropic'], ['DELETE', '/api/v1/workbench/boxes'], ['POST', '/api/v1/workbench/boxes/status'], ['DELETE', '/api/v1/workbench/boxes/bx-0123456789abcdef'], ['GET', '/api/v1/workbench/boxes/bx-0123456789abcdef/exec'], ['GET', '/api/v1/workbench/boxes/bx-0123456789abcdef/stop'], ['GET', '/api/v1/workbench/connectors/github/execute'], ['PUT', '/api/v1/workbench/schedules'], ['GET', '/api/v1/workbench/schedules/sch-0123456789abcdef'], ['GET', '/api/v1/workbench/schedules/sch-0123456789abcdef/trigger'], ['PUT', '/api/v1/workbench/skill-sources'], ['GET', '/api/v1/workbench/skill-sources/src-0123456789abcdef'], ['POST', '/api/v1/workbench/skill-sources/src-0123456789abcdef'], ['PUT', '/api/v1/workbench/box-templates'], ['GET', '/api/v1/workbench/box-templates/preview'], ['GET', '/api/v1/workbench/box-templates/bt-0123456789abcdef']]) {
+    for (const [method, path] of [['PATCH', '/api/v1/workbench/agents'], ['GET', '/api/v1/workbench/providers/anthropic'], ['GET', '/api/v1/workbench/providers/anthropic/test'], ['PUT', '/api/v1/workbench/models/m1'], ['POST', '/api/v1/workbench/usage'], ['DELETE', '/api/v1/workbench/models'], ['GET', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/chat'], ['PUT', '/api/v1/workbench/connectors/proxmox'], ['GET', '/api/v1/workbench/connectors/proxmox/test'], ['POST', '/api/v1/workbench/marketplace'], ['POST', '/api/v1/workbench/agents/builder/box-spec'], ['GET', '/api/v1/workbench/plugins/skill%3Atdd'], ['PUT', '/api/v1/workbench/chat/threads'], ['DELETE', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/chat/threads/ct-0123456789abcdef'], ['POST', '/api/v1/workbench/harness/workers'], ['DELETE', '/api/v1/workbench/harness/workers'], ['POST', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'], ['PATCH', '/api/v1/workbench/harness/jobs/hj-0123456789abcdef'], ['GET', '/api/v1/workbench/secrets'], ['POST', '/api/v1/workbench/secrets/status'], ['GET', '/api/v1/workbench/secrets/providers/anthropic'], ['POST', '/api/v1/workbench/secrets/providers/anthropic'], ['DELETE', '/api/v1/workbench/boxes'], ['POST', '/api/v1/workbench/boxes/status'], ['DELETE', '/api/v1/workbench/boxes/bx-0123456789abcdef'], ['GET', '/api/v1/workbench/boxes/bx-0123456789abcdef/exec'], ['GET', '/api/v1/workbench/boxes/bx-0123456789abcdef/stop'], ['GET', '/api/v1/workbench/connectors/github/execute'], ['PUT', '/api/v1/workbench/schedules'], ['GET', '/api/v1/workbench/schedules/sch-0123456789abcdef'], ['GET', '/api/v1/workbench/schedules/sch-0123456789abcdef/trigger'], ['PUT', '/api/v1/workbench/skill-sources'], ['GET', '/api/v1/workbench/skill-sources/src-0123456789abcdef'], ['POST', '/api/v1/workbench/skill-sources/src-0123456789abcdef'], ['PUT', '/api/v1/workbench/box-templates'], ['GET', '/api/v1/workbench/box-templates/preview'], ['GET', '/api/v1/workbench/box-templates/bt-0123456789abcdef'], ['GET', '/api/v1/workbench/boxes/bx-0123456789abcdef/tty'], ['DELETE', '/api/v1/workbench/boxes/bx-0123456789abcdef/tty'], ['PUT', `/api/v1/workbench/boxes/bx-0123456789abcdef/tty/tty-${'0'.repeat(32)}`], ['POST', '/api/v1/workbench/boxes/bx-0123456789abcdef/watch']]) {
       expect((await fetch(BASE + path, { method })).status, `${method} ${path}`).toBe(405)
     }
     expect((await fetch(BASE + '/api/v1/workbench/vaults/x/y')).status).toBe(404)
@@ -290,5 +294,39 @@ describe('the acpx subscription harnesses (spec 0044)', () => {
     expect(res.status).toBe(503)
     expect(res.headers.get('cache-control')).toContain('no-store')
     expect(await res.text()).not.toContain(RAW_KEY)
+  })
+})
+
+describe('a box\'s interactive terminal and watch view (spec 0058)', () => {
+  const at = '2026-12-06T12:00:00.000000+00:00'
+  const session = {
+    session_id: `tty-${'a'.repeat(32)}`, box_id: 'bx-0123456789abcdef', transport: 'k8s', cols: 100, rows: 30, status: 'open', created_at: at,
+    last_activity_at: at, expires_at: at, idle_timeout_seconds: 900, bytes_in: 3, bytes_out: 12, exit_code: null, close_reason: null,
+  }
+  it('a session, its output and the watch view are valid; loop-engine\'s ws_path and unknown fields are not passed on', () => {
+    expect(validator('BoxTtySessionResult')({ ok: true, status: 201, result: { session } }).errors).toEqual([])
+    expect(validator('BoxTtySessionResult')({ ok: true, status: 200, result: { session: { ...session, ws_path: '/workbench/boxes/x/tty/y' } } }).ok).toBe(false)
+    expect(validator('BoxTtySessionResult')({ ok: true, status: 200, result: { session: { ...session, status: 'closed', exit_code: 0, close_reason: 'exited' } } }).errors).toEqual([])
+    const out = validator('BoxTtyOutput')
+    expect(out({ ok: true, status: 200, result: { session, output_b64: 'aGkNCg==', offset: 0, next_offset: 4, closed: false, truncated: false } }).errors).toEqual([])
+    expect(out({ ok: true, status: 200, result: { session, output_b64: 'not base64!', offset: 0, next_offset: 4, closed: false, truncated: false } }).ok).toBe(false)
+    const watch = validator('BoxWatchResult')
+    const w = { box_id: 'bx-0123456789abcdef', enabled: false, status: 'disabled', bind: '127.0.0.1', port: 7681, detail: 'the watch sidecar is off', snapshot_b64: null }
+    expect(watch({ ok: true, status: 200, result: w }).errors).toEqual([])
+    expect(watch({ ok: true, status: 200, result: { ...w, status: 'asleep' } }).ok).toBe(false)
+  })
+  it('the request bodies take a size and at most 8192 characters of input, and nothing else', () => {
+    expect(validator('BoxTtyOpen')({ cols: 120, rows: 40 }).errors).toEqual([])
+    expect(validator('BoxTtyOpen')({ cols: 501 }).ok).toBe(false)
+    const input = validator('BoxTtyInput')
+    expect(input({ input: 'ls -la\r\u0003' }).errors).toEqual([])
+    expect(input({ cols: 80, rows: 24 }).errors).toEqual([])
+    for (const bad of [{}, { input: 'x'.repeat(8193) }, { rows: 0 }, { input: 'ls', command: 'ls' }]) expect(input(bad).ok, JSON.stringify(bad).slice(0, 40)).toBe(false)
+  })
+  it('the status read names the terminal transport, box tokens and watch default; a refusal may name box_tty_off', () => {
+    const st = { live_enabled: true, target: 'c1', target_namespace: 'hub-agents', active_count: 0, max_active: 3, tty_transport: 'off', box_tokens_enabled: false, watch_default_enabled: false }
+    expect(validator('BoxStatusResult')({ ok: true, status: 200, result: st }).errors).toEqual([])
+    expect(validator('BoxStatusResult')({ ok: true, status: 200, result: { ...st, tty_transport: 'ssh' } }).ok).toBe(false)
+    expect(validator('WorkbenchError')({ error: 'the box terminal is off (HUB_ENABLE_BOX_TTY)', reason: 'not_found', code: 'box_tty_off' }).errors).toEqual([])
   })
 })

@@ -464,7 +464,8 @@ def test_the_box_is_a_hardened_job_and_a_default_deny_policy_its_yaml_the_same_m
     assert {e["name"]: e["value"] for e in box["env"]} == {
         "HUB_AGENT_ID": "builder_core", "HUB_BOX_TARGET": "c1", "HUB_BOX_SKILLS_COUNT": "3",
         "HUB_LOOP_ENGINE_URL": "http://loop-engine.loop-engine.svc.cluster.local:8090"}  # spec 0050: LOOP_ENGINE_NAMESPACE
-    assert box["command"] == ["sleep", "1800"]  # spec 0050: an argv keep-alive, never the image's own entrypoint
+    # Spec 0050: an argv keep-alive; spec 0058: for the agent-box image, its own entrypoint under tini.
+    assert box["command"] == ["/usr/bin/tini", "--", "/usr/local/bin/agent-box-entrypoint"]
     assert [v["name"] for v in pod["volumes"]] == ["workspace", "tmp"] and all("emptyDir" in v for v in pod["volumes"])
     assert [m["mountPath"] for m in box["volumeMounts"]] == ["/workspace", "/tmp"]
     assert "ports" not in box

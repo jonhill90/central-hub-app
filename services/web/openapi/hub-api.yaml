@@ -1411,7 +1411,7 @@ paths:
   /api/v1/workbench/boxes/status:
     get:
       operationId: getBoxStatus
-      summary: Whether loop-engine launches live agent boxes (Kubernetes Jobs) or dry runs only, on which target and namespace, and how many are active (loop-engine GET /workbench/boxes/status). Admins only (spec 0046)
+      summary: Whether loop-engine launches live agent boxes (Kubernetes Jobs) or dry runs only, on which target and namespace, and how many are active, and (spec 0058) its terminal transport, box tokens and watch default (loop-engine GET /workbench/boxes/status). Admins only (spec 0046)
       description: >
         Admins only, even to read. Off (503, no call) while LOOP_ENGINE_API_URL is unset. Never cached.
       responses:
@@ -1507,6 +1507,102 @@ paths:
         '403': {$ref: '#/components/responses/WorkbenchForbidden'}
         '404': {$ref: '#/components/responses/WorkbenchNotFound'}
         '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/boxes/{boxId}/tty:
+    post:
+      operationId: openBoxTty
+      summary: Open an interactive terminal session in a running live box, sized cols by rows (loop-engine POST /workbench/boxes/<id>/tty). Behind HUB_ENABLE_BOX_TTY; opt-in, admins only (spec 0058)
+      description: >
+        From this site only. With HUB_ENABLE_BOX_TTY not exactly "1" or "true" (the default) it answers 404 with code
+        box_tty_off after the caller is checked, and calls nothing. A refusal may carry loop-engine's fixed code
+        (tty_disabled 503, box_not_running 409, too_many_sessions 409) with the app's own sentence. loop-engine also offers
+        the session as an RFC 6455 WebSocket; the app does not, since a route handler cannot upgrade a connection.
+      parameters:
+        - {name: boxId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxId'}}
+      requestBody:
+        required: false
+        content: {application/json: {schema: {$ref: '#/components/schemas/BoxTtyOpen'}}}
+      responses:
+        '201': {description: The new session, content: {application/json: {schema: {$ref: '#/components/schemas/BoxTtySessionResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/BoxTtyNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/boxes/{boxId}/tty/{sessionId}:
+    get:
+      operationId: pollBoxTty
+      summary: A terminal session's output after a byte offset, as base64, waiting up to wait_ms for some (loop-engine GET /workbench/boxes/<id>/tty/<session>). Behind HUB_ENABLE_BOX_TTY; admins only (spec 0058)
+      description: Admins only, even to read. 404 box_tty_off while the flag is off; no_such_session when the session is gone. Never cached.
+      parameters:
+        - {name: boxId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxId'}}
+        - {name: sessionId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxTtySessionId'}}
+        - {name: after, in: query, required: false, schema: {type: integer, minimum: 0}, description: the byte offset already read}
+        - {name: wait_ms, in: query, required: false, schema: {type: integer, minimum: 0, maximum: 5000}}
+      responses:
+        '200': {description: The output after the offset, content: {application/json: {schema: {$ref: '#/components/schemas/BoxTtyOutput'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/BoxTtyNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    post:
+      operationId: writeBoxTty
+      summary: Send keystrokes (at most 8192 characters) to a terminal session, a new size, or both (loop-engine POST /workbench/boxes/<id>/tty/<session>). Behind HUB_ENABLE_BOX_TTY; opt-in, admins only (spec 0058)
+      description: From this site only. 409 session_closed once the session has closed.
+      parameters:
+        - {name: boxId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxId'}}
+        - {name: sessionId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxTtySessionId'}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BoxTtyInput'}}}
+      responses:
+        '200': {description: The session after the write, content: {application/json: {schema: {$ref: '#/components/schemas/BoxTtySessionResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/BoxTtyNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    delete:
+      operationId: closeBoxTty
+      summary: Close a terminal session (loop-engine DELETE /workbench/boxes/<id>/tty/<session>). Behind HUB_ENABLE_BOX_TTY; opt-in, admins only (spec 0058)
+      description: From this site only.
+      parameters:
+        - {name: boxId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxId'}}
+        - {name: sessionId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxTtySessionId'}}
+      responses:
+        '200': {description: The closed session, content: {application/json: {schema: {$ref: '#/components/schemas/BoxTtySessionResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/BoxTtyNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/boxes/{boxId}/watch:
+    get:
+      operationId: getBoxWatch
+      summary: Whether the box's read-only watch sidecar is on and reachable, and with snapshot=1 its screen as base64 (loop-engine GET /workbench/boxes/<id>/watch). Behind HUB_ENABLE_BOX_TTY; admins only (spec 0058)
+      description: Admins only, even to read. 404 box_tty_off while the flag is off. The sidecar listens on the box's loopback only. Never cached.
+      parameters:
+        - {name: boxId, in: path, required: true, schema: {$ref: '#/components/schemas/BoxId'}}
+        - {name: snapshot, in: query, required: false, schema: {const: '1'}}
+      responses:
+        '200': {description: The watch sidecar's state, content: {application/json: {schema: {$ref: '#/components/schemas/BoxWatchResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/BoxTtyNotFound'}
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
@@ -2162,13 +2258,16 @@ components:
         result:
           type: object
           additionalProperties: false
-          required: [live_enabled, target, target_namespace, active_count, max_active]
+          required: [live_enabled, target, target_namespace, active_count, max_active, tty_transport, box_tokens_enabled, watch_default_enabled]
           properties:
             live_enabled: {type: boolean, description: "false unless loop-engine runs with --allow-live-boxes"}
             target: {enum: [c1, local]}
             target_namespace: {type: string}
             active_count: {type: integer, minimum: 0}
             max_active: {type: integer, minimum: 1}
+            tty_transport: {enum: ['off', k8s, local], description: "spec 0058: how loop-engine reaches a box's terminal, off unless LOOP_ENGINE_BOX_TTY (off when it does not say)"}
+            box_tokens_enabled: {type: boolean, description: "spec 0058: whether a box gets its own scoped token (false when loop-engine does not say)"}
+            watch_default_enabled: {type: boolean, description: "spec 0058: whether a new box starts its watch sidecar (false when loop-engine does not say)"}
     BoxListResult:
       type: object
       additionalProperties: false
@@ -2220,6 +2319,92 @@ components:
             events: {type: array, maxItems: 2000, items: {$ref: '#/components/schemas/WbBoxEvent'}}
             exit_code: {type: [integer, 'null'], minimum: 0, maximum: 255}
             duration_ms: {type: [integer, 'null'], minimum: 0}
+    BoxTtySessionId: {type: string, pattern: '^tty-[0-9a-f]{32}$'}
+    BoxTtyOpen:
+      type: object
+      additionalProperties: false
+      properties:
+        cols: {type: integer, minimum: 1, maximum: 500}
+        rows: {type: integer, minimum: 1, maximum: 200}
+    BoxTtyInput:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        input: {type: string, maxLength: 8192, description: "keystrokes as typed, control characters included; at most 8192 UTF-8 bytes too"}
+        cols: {type: integer, minimum: 1, maximum: 500}
+        rows: {type: integer, minimum: 1, maximum: 200}
+    BoxTtySession:
+      type: object
+      additionalProperties: false
+      description: "loop-engine's ws_path is not passed on: the browser never reaches loop-engine"
+      required: [session_id, box_id, transport, cols, rows, status, created_at, last_activity_at, expires_at, idle_timeout_seconds, bytes_in, bytes_out, exit_code, close_reason]
+      properties:
+        session_id: {$ref: '#/components/schemas/BoxTtySessionId'}
+        box_id: {$ref: '#/components/schemas/BoxId'}
+        transport: {enum: [k8s, local]}
+        cols: {type: integer, minimum: 1, maximum: 500}
+        rows: {type: integer, minimum: 1, maximum: 200}
+        status: {enum: [open, closed]}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        last_activity_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        expires_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        idle_timeout_seconds: {type: integer, minimum: 0}
+        bytes_in: {type: integer, minimum: 0}
+        bytes_out: {type: integer, minimum: 0}
+        exit_code: {type: [integer, 'null'], minimum: -255, maximum: 255}
+        close_reason: {type: [string, 'null'], pattern: '^[\x20-\x7e]{1,120}$'}
+    BoxTtySessionResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result:
+          type: object
+          additionalProperties: false
+          required: [session]
+          properties:
+            session: {$ref: '#/components/schemas/BoxTtySession'}
+    BoxTtyOutput:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [session, output_b64, offset, next_offset, closed, truncated]
+          properties:
+            session: {$ref: '#/components/schemas/BoxTtySession'}
+            output_b64: {type: string, maxLength: 262144, pattern: '^[A-Za-z0-9+/]*={0,2}$', description: "the bytes after offset, base64"}
+            offset: {type: integer, minimum: 0}
+            next_offset: {type: integer, minimum: 0, description: "the after of the next poll"}
+            closed: {type: boolean}
+            truncated: {type: boolean, description: "some bytes before offset were dropped before they were read"}
+    BoxWatch:
+      type: object
+      additionalProperties: false
+      required: [box_id, enabled, status, bind, port, detail, snapshot_b64]
+      properties:
+        box_id: {$ref: '#/components/schemas/BoxId'}
+        enabled: {type: boolean}
+        status: {enum: [disabled, ready, unreachable, box_not_running]}
+        bind: {type: string, maxLength: 64, description: "the box's loopback address the sidecar listens on ([redacted] when it is the address the app reaches loop-engine on)"}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        detail: {type: string, maxLength: 300}
+        snapshot_b64: {type: [string, 'null'], maxLength: 262144, pattern: '^[A-Za-z0-9+/]*={0,2}$'}
+    BoxWatchResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result: {$ref: '#/components/schemas/BoxWatch'}
     ConnectorExecute:
       type: object
       additionalProperties: false
@@ -3895,6 +4080,7 @@ components:
         error: {type: string, minLength: 1, maxLength: 300}
         reason: {$ref: '#/components/schemas/WorkbenchReason'}
         status: {type: integer, minimum: 100, maximum: 599, description: "loop-engine's own status, when it answered"}
+        code: {type: string, pattern: '^[a-z_]{1,40}$', description: "spec 0046: loop-engine's fixed refusal code the app knows (with the app's own sentence in error); spec 0058: box_tty_off, the app's own, while HUB_ENABLE_BOX_TTY is off"}
         errors:
           type: array
           maxItems: 20
@@ -4269,6 +4455,9 @@ components:
       content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
     WorkbenchNotFound:
       description: loop-engine has no such agent, provider, model or task (reason not_found)
+      content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
+    BoxTtyNotFound:
+      description: "Spec 0058: the box terminal is off here (HUB_ENABLE_BOX_TTY not set; code box_tty_off, no call), or loop-engine has no such box or session (reason not_found, code no_such_session)"
       content: {application/json: {schema: {$ref: '#/components/schemas/WorkbenchError'}}}
     WorkbenchConflict:
       description: The id is taken, the agent or task changed since the version read, or another agent holds the task (reason conflict)

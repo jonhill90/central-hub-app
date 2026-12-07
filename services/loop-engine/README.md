@@ -413,7 +413,7 @@ Spec 0042, on the workbench's store (`loop.workbench_connectors` and `loop.workb
 
 - **Connectors** (`src/loop_engine/workbench.py`): the systems agents may reach, `proxmox`, `grafana`, `opnsense`, `keycloak`, `obsidian`, `azure_tofu`, `mcp_server`, `git_forge` or (spec 0049) `openbao`, `kubernetes` (a cluster's API server), `paperclip` or `tailscale` (its API; a keyless probe of `/api/v2` honestly answers `auth_required`), each `read_only` or `approval_gated`. A connector holds no key: `secret_ref` is `openbao:<path>` (a file under `LOOP_ENGINE_CONNECTOR_SECRETS_DIR`, never the providers' directory) or `env:` a `LOOP_ENGINE_CONNECTOR_*` or `HUB_CONNECTOR_*` variable, and `key_hint` shows at most 6 letters or digits; each answer carries `secret_status` (`ready`, `not_required`, `not_mounted` or `disallowed`, from `secret_resolver.describe_connector_secret_status`). Its `endpoint_url` is https to a named host (never an address literal but loopback), or http to loopback or a `*.svc.cluster.local` Service only with no `secret_ref`, and nothing in it may look like a key. **Test** asks its kind's keyless path once (`/api2/json/version`, `/api/health`, `/api/core/firmware/status`, `/.well-known/openid-configuration`, `/`, or the endpoint itself) through the provider probe, and records `connected` (2xx), `auth_required` (401 or 403), `unreachable` (refused or failed, with the fetcher's reason) or `error`.
 - **Plugins and the marketplace** (`src/loop_engine/marketplace.py`): `src/loop_engine/skills_catalog.json` is jonhill90/skills at `dc7989d`, 44 skills each with its `SKILL.md` sha256, and three unpinned plugins; [`schemas/skills_catalog.json`](schemas/skills_catalog.json) is the same file. Rebuild all three copies (with the web app's) from a checkout of that repository with `python3 -I scripts/sync_skills_catalog.py --skills-repo <checkout> --ref <commit>` from the repository root; it reads the commit through `git show` and writes nothing there. An installed row is `<kind>:<name>` (`skill:tdd`), its `installed_by` the actor who installed it.
-- **The agent box** (`src/loop_engine/box_runner.py`, standard library only): `box_spec(agent, template=None)`, a hardened `Job` (UID 1000, never root, read-only root filesystem, no privilege escalation, every capability dropped, `RuntimeDefault` seccomp, no service account token, `backoffLimit: 0`, a 30-minute deadline and a one-hour TTL, `emptyDir` at `/workspace` and `/tmp`, configuration-only env) and a `NetworkPolicy` allowing only DNS and loop-engine's 8090, as JSON and YAML, the same bytes every time, and a checklist read back from them. `box_gui_vnc` adds only the `opt-in-sidecar-required` profile, bound to the pod's loopback; nothing is exposed. `c1` is `manifest_ready_manual_apply` (a person applies it), `talos` `target_cluster_not_attached`, `azure` `tofu_provider_not_attached`, `box_runtime: none` `no_box_configured`. Set `LOOP_ENGINE_BOX_IMAGE` to an image pinned by `@sha256:` digest; until then the image check fails and says so. Spec 0050: the container runs an argv `command`, `["sleep", "1800"]` by default, so a live box stays `Running` for the terminal's exec instead of ending `Completed` at once; the `argv_command` check fails for a shell (`sh -c` and the like). loop-engine's own namespace is `LOOP_ENGINE_NAMESPACE` (default `loop-engine`).
+- **The agent box** (`src/loop_engine/box_runner.py`, standard library only): `box_spec(agent, template=None)`, a hardened `Job` (UID 1000, never root, read-only root filesystem, no privilege escalation, every capability dropped, `RuntimeDefault` seccomp, no service account token, `backoffLimit: 0`, a 30-minute deadline and a one-hour TTL, `emptyDir` at `/workspace` and `/tmp`, configuration-only env) and a `NetworkPolicy` allowing only DNS and loop-engine's 8090, as JSON and YAML, the same bytes every time, and a checklist read back from them. `box_gui_vnc` adds only the `opt-in-sidecar-required` profile, bound to the pod's loopback; nothing is exposed. `c1` is `manifest_ready_manual_apply` (a person applies it), `talos` `target_cluster_not_attached`, `azure` `tofu_provider_not_attached`, `box_runtime: none` `no_box_configured`. Set `LOOP_ENGINE_BOX_IMAGE` to an image pinned by `@sha256:` digest; until then the image check fails and says so. Spec 0050: the container runs an argv `command` (spec 0058: the agent-box image's `["/usr/bin/tini", "--", "/usr/local/bin/agent-box-entrypoint"]` for an image whose repository's last name ends in `agent-box`, the default; `["sleep", "1800"]` for a stock image), so a live box stays `Running` for the terminal's exec instead of ending `Completed` at once; the `argv_command` check fails for a shell (`sh -c` and the like). loop-engine's own namespace is `LOOP_ENGINE_NAMESPACE` (default `loop-engine`).
 
 | Route | Body | Answer |
 |---|---|---|
@@ -453,15 +453,43 @@ A launch names the Job `hub-box-<agent>-<8 hex>`, labels it `hub-box/box-id`, cr
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /workbench/boxes/status` | | `{"live_enabled", "target", "target_namespace", "active_count", "max_active"}` |
+| `GET /workbench/boxes/status` | | `{"live_enabled", "target", "target_namespace", "active_count", "max_active"}`, and (spec 0058) `"box_tokens_enabled"`, `"watch_default_enabled"`, `"watch_available"`, `"tty_transport"` |
 | `GET /workbench/boxes?agent_id&status&limit` | | `{"boxes", "count", "limit", "live_enabled", "active_count", "filters"}`, the newest first |
-| `POST /workbench/boxes` | `{"agent_id", "run_id"?, "dry_run"?}` | `201` the detail below; `503 boxes_disabled`, `409 no_box_configured`, `target_not_attached`, `too_many_boxes` |
+| `POST /workbench/boxes` | `{"agent_id", "run_id"?, "dry_run"?, "template_id"?, "watch"?}` | `201` the detail below; `503 boxes_disabled`, `409 no_box_configured`, `target_not_attached`, `too_many_boxes` |
 | `GET /workbench/boxes/<id>?after_seq&limit` | | `{"box", "events", "last_seq", "more", "live_enabled", "refresh_error"}`: the events after `after_seq`, to follow it |
 | `POST /workbench/boxes/<id>/exec` | `{"command"}` or `{"note"}` | `{"box", "events", "exit_code", "duration_ms"}`; `400 command_refused`, `409 box_not_running` |
 | `POST /workbench/boxes/<id>/stop` | `{}` | the detail, `stopped`; `409 box_ended` |
 | `POST /workbench/connectors/<id>/execute` | `{"action", "params"?}` | `{"connector_id", "kind", "action", "status", "http_status", "latency_ms", "reason", "data", "truncated"}` |
 
 **Grants:** where facts-db's roles exist, `facts_loader` gets `SELECT, INSERT, UPDATE` on `loop.box_executions` and `SELECT, INSERT` on `loop.box_events` (and its sequence); `facts_reader` gets `SELECT` on `loop.box_executions` only, never the events.
+
+## Usable boxes: the box token, the terminal and the watch
+
+Spec 0058 ([spec](../../docs/specs/0058-usable-agent-boxes-image-token-tty-and-watch.md)); the image itself is [`services/agent-box`](../agent-box/README.md). Every setting is off by default, and none adds a table or a column.
+
+| Setting (`serve`'s environment) | Meaning |
+|---|---|
+| `LOOP_ENGINE_BOX_TOKENS=1` | a live launch mints the box's token ([`box_auth.py`](src/loop_engine/box_auth.py)) into Secret `<job>-token`, mounted as a read-only projected file (mode 0400) at `/var/run/secrets/central-hub/box-token`; loop-engine's Role needs `create` and `delete` on `secrets` in the box namespace |
+| `LOOP_ENGINE_BOX_TOKEN_SECRET` | the token key, at least 32 characters and never the bearer token; without it, a key derived from the bearer token; with tokens on and neither, `serve` exits 2 |
+| `LOOP_ENGINE_BOX_TOKEN_TTL_SECONDS` | a token's life, 60 to 14,400 (default 1800) |
+| `LOOP_ENGINE_BOX_TTY` | `off` (default), `k8s` (the pod's exec with stdin and a tty; needs live boxes) or `local` (a PTY on this machine, loopback only, for development and CI); also the watch relay's transport |
+| `LOOP_ENGINE_BOX_TTY_SHELL` | `local`'s shell (default `/bin/sh`) |
+| `LOOP_ENGINE_BOX_WATCH_IMAGE` | the watch sidecar's image, pinned by digest; without it a launch with `"watch": true` is `409 watch_unavailable` |
+| `LOOP_ENGINE_BOX_WATCH=1` | every launch adds the sidecar unless its body says `"watch": false` |
+| `LOOP_ENGINE_BOX_WATCH_TARGET` | `local`'s sidecar address, loopback only (default `127.0.0.1:7681`); `k8s` uses the pod's `portforward` (the Role needs `create` on `pods/portforward`) |
+
+A box token (`Authorization: Bearer chbx1...`) reaches only its own box's `POST .../heartbeat` and `POST .../events` (`{"lines": [{"kind": "stdout" | "stderr", "line"}]}`), `GET /workbench/boxes/<its id>` and `GET /runs/<its run id>`, each by its scope; anything else is `403` with a `box_token_*` code, and an expired, revoked or forged token, or one whose box has ended, is `401`. The admin token never posts a box's heartbeat or events.
+
+| Route (admin token) | Body | Answer |
+|---|---|---|
+| `POST /workbench/boxes/<id>/tty` | `{"cols"?, "rows"?}` | `201 {"session"}`; `503 tty_disabled`, `409 box_not_running`, `too_many_sessions` (2 a box, 8 in all) |
+| `GET /workbench/boxes/<id>/tty/<sid>` with `Upgrade: websocket` | | the RFC 6455 relay ([`box_tty.py`](src/loop_engine/box_tty.py), [`ws.py`](src/loop_engine/ws.py)): binary frames are stdin and output, text frames `{"type": "input" \| "resize", ...}`, a last `{"type": "exit", "exit_code", "reason"}` |
+| `GET /workbench/boxes/<id>/tty/<sid>?after&wait_ms` | | `{"session", "output_b64", "offset", "next_offset", "closed", "truncated"}` |
+| `POST /workbench/boxes/<id>/tty/<sid>` | `{"input"?, "cols"?, "rows"?}` | `{"session"}`; `409 session_closed` |
+| `DELETE /workbench/boxes/<id>/tty/<sid>` | | `{"session"}`, closed |
+| `GET /workbench/boxes/<id>/watch?snapshot=1` | | `{"box_id", "enabled", "status", "bind", "port", "detail", "snapshot_b64"}`; with `Upgrade: websocket`, the sidecar's output, read-only ([`box_watch.py`](src/loop_engine/box_watch.py)) |
+
+A session closes when its terminal ends, on `DELETE`, after 300 s idle or an hour, or when its box stops; its opening and closing (never a key typed) are lifecycle lines of the box.
 
 ## Operational loops and the scheduler
 

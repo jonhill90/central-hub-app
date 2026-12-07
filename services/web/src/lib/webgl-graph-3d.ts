@@ -514,14 +514,30 @@ function compile(gl: WebGLRenderingContext, vs: string, fs: string): Program {
     const s = gl.createShader(type)
     if (!s) throw new Error('no shader')
     gl.shaderSource(s, src); gl.compileShader(s)
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s) ?? 'shader')
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+      const msg = gl.getShaderInfoLog(s) ?? 'shader'
+      gl.deleteShader(s)
+      throw new Error(msg)
+    }
     return s
   }
   const p = gl.createProgram()
   if (!p) throw new Error('no program')
-  gl.attachShader(p, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs))
-  gl.linkProgram(p)
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p) ?? 'link')
+  let vsh: WebGLShader | null = null, fsh: WebGLShader | null = null
+  try {
+    vsh = mk(gl.VERTEX_SHADER, vs); fsh = mk(gl.FRAGMENT_SHADER, fs)
+    gl.attachShader(p, vsh); gl.attachShader(p, fsh)
+    gl.linkProgram(p)
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) {
+      throw new Error(gl.getProgramInfoLog(p) ?? 'link')
+    }
+  } catch (err) {
+    gl.deleteProgram(p)
+    throw err
+  } finally {
+    if (vsh) gl.deleteShader(vsh)
+    if (fsh) gl.deleteShader(fsh)
+  }
   const a: Record<string, number> = {}, u: Record<string, WebGLUniformLocation | null> = {}
   for (let i = 0; i < (gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES) as number); i++) { const x = gl.getActiveAttrib(p, i); if (x) a[x.name] = gl.getAttribLocation(p, x.name) }
   for (let i = 0; i < (gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) as number); i++) { const x = gl.getActiveUniform(p, i); if (x) u[x.name] = gl.getUniformLocation(p, x.name) }
@@ -559,15 +575,22 @@ export class Graph3DRenderer {
   vp: Float32Array = new Float32Array(16)
 
   private constructor(readonly gl: WebGLRenderingContext, readonly canvas: HTMLCanvasElement) {
-    this.bgProg = compile(gl, BG_VS, BG_FS)
-    this.pointProg = compile(gl, POINT_VS, POINT_FS)
-    this.lineProg = compile(gl, LINE_VS, LINE_FS)
-    const mk = () => { const b = gl.createBuffer(); if (!b) throw new Error('no buffer'); return b }
-    this.buf = { quad: mk(), pos: mk(), col: mk(), size: mk(), alpha: mk(), lpos: mk(), lcol: mk() }
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf.quad)
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
-    const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null
-    this.maxPoint = Math.max(8, Math.min(range ? range[1] : 64, 256))
+    const progs: Program[] = [], bufs: WebGLBuffer[] = []
+    try {
+      this.bgProg = compile(gl, BG_VS, BG_FS); progs.push(this.bgProg)
+      this.pointProg = compile(gl, POINT_VS, POINT_FS); progs.push(this.pointProg)
+      this.lineProg = compile(gl, LINE_VS, LINE_FS); progs.push(this.lineProg)
+      const mk = () => { const b = gl.createBuffer(); if (!b) throw new Error('no buffer'); bufs.push(b); return b }
+      this.buf = { quad: mk(), pos: mk(), col: mk(), size: mk(), alpha: mk(), lpos: mk(), lcol: mk() }
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buf.quad)
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+      const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null
+      this.maxPoint = Math.max(8, Math.min(range ? range[1] : 64, 256))
+    } catch (err) {
+      for (const b of bufs) gl.deleteBuffer(b)
+      for (const p of progs) gl.deleteProgram(p.p)
+      throw err
+    }
   }
 
   /** A renderer on `canvas`, or null when the browser gives no WebGL 1 context or a shader does not compile. */

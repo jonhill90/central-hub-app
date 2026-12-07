@@ -12,7 +12,7 @@
 // reduced motion it stays on that node or the busiest one and never moves by itself.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { GraphTopology } from '@/lib/loop-control'
-import { HOP_MS, TOPO_H, TOPO_W, forceTick, hopOrder, neighbours, placeLabels, settledSim, topologyLayout, type ForceSim, type TopoNode } from '@/lib/loop-topology'
+import { HOP_MS, TOPO_H, TOPO_W, forceTick, hopOrder, neighbours, placeHop, placeLabels, settledSim, topologyLayout, type ForceSim, type TopoNode } from '@/lib/loop-topology'
 import { useReducedMotion } from '../useHubActivityStream'
 import { IdleNote } from '../interactions/parts'
 
@@ -164,10 +164,11 @@ export function LoopTopologyGraph({ graphs }: { graphs: readonly GraphTopology[]
   const hopI = hopId !== null ? index.get(hopId) : undefined
   const hopNode = hopI !== undefined ? t.nodes[hopI] : null
   const hopText = hopNode ? `${kindText(hopNode)} · ${hopNode.label} · ${hopNode.degree} links` : ''
-  // The tag's half width at this zoom, and its place kept on the stage; its caret still points at the node.
-  const hopW = hopText.length * 6.3 + 16, hopS = 1 / Math.sqrt(view.k)
-  const hopX = hopI !== undefined ? px(hopI) : 0
-  const hopTx = view.k === 1 ? Math.min(TOPO_W - hopW / 2 - 4, Math.max(hopW / 2 + 4, hopX)) : hopX
+  // Spec 0070 (XR-M42): the tag takes the first place clear of every label (its own node's too) and every other dot,
+  // above or below its node (placeHop); its caret still points at the node.
+  const hopS = 1 / Math.sqrt(view.k)
+  const hopAt = hopNode && hopI !== undefined ? placeHop({ ...hopNode, x: px(hopI), y: py(hopI) }, hopText, labels, sim.current ? t.nodes.map((n, i) => ({ ...n, x: px(i), y: py(i) })) : t.nodes, hopS) : null
+  const hopW = hopAt ? hopAt.rect.w / hopS : 0
   const toolKinds = [...new Set(t.nodes.flatMap((n) => (n.toolKind ? [n.toolKind] : [])))]
   return (
     <section className="xr-card topo" data-testid="harness-topology" data-loops={t.loops} data-agents={t.agents} data-tools={t.tools} data-edges={t.edges.length} data-pins={pins} data-motion={reduced ? 'still' : 'live'}
@@ -206,13 +207,13 @@ export function LoopTopologyGraph({ graphs }: { graphs: readonly GraphTopology[]
               </g>
             )
           })}
-          {hopNode && hopI !== undefined && (
-            <g key={hopNode.id} className={`topo-hop${reduced ? ' still' : ''}`} data-topo-hop={hopNode.id} aria-hidden="true"
-              transform={`translate(${hopTx} ${Math.max(24, py(hopI) - hopNode.r - 20)}) scale(${hopS})`}>
+          {hopNode && hopAt && (
+            <g key={hopNode.id} className={`topo-hop${reduced ? ' still' : ''}`} data-topo-hop={hopNode.id} data-hop-side={hopAt.below ? 'below' : 'above'} aria-hidden="true"
+              transform={`translate(${hopAt.x} ${hopAt.y}) scale(${hopS})`}>
               <g className="topo-hop-in">
-                <rect x={-hopW / 2} y={-13} width={hopW} height={20} rx={10} className="topo-hop-pill" />
-                <path d={`M${hopX - hopTx - 5} 7 L${hopX - hopTx} 13 L${hopX - hopTx + 5} 7 Z`} className="topo-hop-pill" />
-                <text x={0} y={1} textAnchor="middle" className="topo-hop-t">{hopText}</text>
+                <rect x={-hopW / 2} y={hopAt.below ? -7 : -13} width={hopW} height={20} rx={10} className="topo-hop-pill" />
+                <path d={hopAt.below ? `M${hopAt.caret - 5} -7 L${hopAt.caret} -13 L${hopAt.caret + 5} -7 Z` : `M${hopAt.caret - 5} 7 L${hopAt.caret} 13 L${hopAt.caret + 5} 7 Z`} className="topo-hop-pill" />
+                <text x={0} y={hopAt.below ? 7 : 1} textAnchor="middle" className="topo-hop-t">{hopText}</text>
               </g>
             </g>
           )}

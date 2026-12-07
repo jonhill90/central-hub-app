@@ -505,8 +505,8 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 [Spec 0067](../specs/0067-nav-backlog-systems-modal-and-pin-work.md):
 
 - **The side menu:** four sections and twelve links (see [The shell](#the-shell)). `/harness` is labelled Architecture and Profile lives in the avatar menu. Search still finds Runs by "loops" and Architecture by "harness".
-- **`/work`'s Program Backlog** (`src/components/WorkBacklog.tsx`, under the live board):
-  - **Reading:** `readNotebookBacklog()` in `src/lib/notebook.ts` reads `04-resources/04a-assets/04ad-data/central-hub-backlog.json` inside `HUB_NOTEBOOK_DIR`. It resolves the real path and refuses anything outside the root, refuses a file over 512 KiB, bounds the read, and never throws.
+- **`/work`'s Program Backlog** (`src/components/WorkBacklog.tsx`; since spec 0070 the first panel under the page's head):
+  - **Reading:** `readNotebookBacklog()` in `src/lib/notebook.ts` reads `04-resources/04a-assets/04ad-data/central-hub-backlog.json` inside `HUB_NOTEBOOK_DIR`. It resolves the real path and refuses anything outside the root, refuses a file over 2 MiB (512 KiB before spec 0070), bounds the read, and never throws.
   - **Parsing:** `src/lib/backlog.ts` keeps each item's id, title, wave, status, repo, gate, dependencies, pull request and note.
   - **Showing:** a KPI bar, wave pills, status, wave and repo filters, a search box, and 50 rows at a time. With no file it says why.
   - **Closed** like the rest of the notebook while sign-in is off (unless `HUB_ALLOW_OPEN_DATA=yes`).
@@ -520,3 +520,17 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
   - **Buttons:** the drawer copies Markdown or JSON. **Send to /work** posts one pin as a task to `POST /api/v1/workbench/tasks` (`pinTaskBody`).
   - **Who may send:** only when the layout's `controlAllowed()` says this viewer is an admin with loop control on. Otherwise the button is off and the drawer says why.
 - Tested in `tests/spec0067.test.ts`.
+
+## First screens, an honest backlog and a phone's polish (spec 0070)
+
+[Spec 0070](../specs/0070-ux-overhaul-first-screen-backlog-mobile-polish-and-xr-closure.md):
+
+- **`/work`:** the head, then the Program Backlog, then the live coordination (one row while no task event is read), then the board.
+  - **Buckets** (`src/lib/backlog.ts`): Verified done (done, verified, closed), Merged (awaiting proof), Waiting on owner and Open. Merged is never counted as done; the completion bar and each wave's done count are verified done only.
+  - **Views:** Active / Open (the default: everything not verified done, in progress first), Waiting on owner, Merged (awaiting proof), Verified done and All, each a pill with its count.
+- **`/`:** a Program Backlog card under the first screen's grid (`src/components/BacklogSummaryCard.tsx`, from `hub().notebook.backlog()`): Verified done of the total with its bar, and the open, waiting on owner and merged counts, each linking to `/work`; with no backlog it says why. The Systems × Agents line wraps. At 640px or narrower the overnight counts and the milestone track wrap inside their cards and the map gains a touch list of its systems.
+- **`/facts`:** at 640px or narrower the grade and kind pills fold behind a `Filters · N facts` button on the search's row, the stage is 320px and the dock follows it straight away, so both are on the first screen. The dock's waffle lights the squares of the facts the events touched (`waffleLive()` in `src/lib/facts-xr-dock.ts`). Each 3D node drifts a little round its place (`idleDrift()` in `src/lib/facts-graph-3d.ts`), still under reduced motion.
+- **`/runs`:** with no event read, the deck's views below its top row (radar, org chart, verdict sorter) fold into one closed **More live views** row.
+- **`/agents`:** an idle scene says "standing by" once.
+- **`/harness`:** the C4 legend reads "CC0/MIT brand marks & custom system icons" and names the boxes drawn in-house; the hopping tag takes the first place clear of every label and dot (`placeHop()` in `src/lib/loop-topology.ts`).
+- Tested in `tests/spec0070.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).

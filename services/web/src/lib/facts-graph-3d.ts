@@ -10,6 +10,25 @@ export const spriteSize = (degree: number, literal = false) => (literal ? 14 : 2
 /** The lit sphere's radius inside a sprite of size `s` (the shaders draw the body to 0.42 of the sprite's half). */
 export const bodyRadius = (s: number) => s * 0.21
 
+/** Spec 0070 (XR-HILL90-PATTERNS): each node's idle drift, a slow harmonic wobble round its laid-out place, on top of the
+ *  camera's orbit. Three sines a node apart in phase (the golden angle), periods of 7 to 11 s, `amp` world units at most
+ *  on each axis; `amp` 0 (reduced motion) copies the layout exactly. Pure: the stage draws from `out`, the layout keeps
+ *  its own positions. */
+export const DRIFT_PERIODS_MS = [7300, 9100, 11300] as const
+const GOLDEN = 2.399963229728653
+/** The drift's reach for a cloud of radius `r`: about 1% of it, never under 0.6 or over 4 world units. */
+export const driftAmplitude = (r: number) => Math.min(4, Math.max(0.6, r * 0.012))
+export function idleDrift(src: { x: ArrayLike<number>; y: ArrayLike<number>; z: ArrayLike<number> }, n: number, now: number, amp: number,
+  out: { x: Float32Array; y: Float32Array; z: Float32Array }): void {
+  const [px, py, pz] = DRIFT_PERIODS_MS.map((p) => (Math.PI * 2) / p)
+  for (let i = 0; i < n; i++) {
+    const ph = i * GOLDEN
+    out.x[i] = src.x[i] + (amp ? amp * Math.sin(now * px + ph) : 0)
+    out.y[i] = src.y[i] + (amp ? amp * 0.8 * Math.sin(now * py + ph * 1.7) : 0)
+    out.z[i] = src.z[i] + (amp ? amp * Math.cos(now * pz + ph * 0.6) : 0)
+  }
+}
+
 /** Each node's group: the root of the constellation it hangs in (follow `parent` up). Nodes with no parent and no member
  *  (isolated) share one group, so they gather as a loose halo rather than each taking an anchor of its own. */
 export function groupsOf(nodes: readonly Pick<LgNode, 'id' | 'parent'>[]): { groupOf: Int32Array; count: number } {

@@ -80,7 +80,8 @@ export function OneScenePerAgent({ scenes, now = null, max = 12 }: { scenes: rea
             <article key={s.agent} className={`xr-scene${s.active ? ' on' : ''}`} data-scene={s.scene} data-agent={s.agent}>
               <SceneArt scene={s.scene} active={s.active} />
               <span className="xr-scene-name" title={s.agent}>{s.agent}</span>
-              <span><VerbPill verb={s.verb} /> <span className="small">{SCENE_TEXT[s.scene]}{s.peer && s.scene === 'coordination' ? ` → ${s.peer}` : ''}</span></span>
+              {/* Spec 0070: an idle agent's pill already says "standing by", so its scene text is not said twice. */}
+              <span><VerbPill verb={s.verb} />{s.scene !== 'idle' && <> <span className="small">{SCENE_TEXT[s.scene]}{s.peer && s.scene === 'coordination' ? ` → ${s.peer}` : ''}</span></>}</span>
               <span className="xr-scene-what">{s.href ? <Link href={s.href}>{s.what}</Link> : s.what}{s.at ? ` · ${ago(s.at, now) || s.at.slice(0, 10)}` : ''}</span>
             </article>
           ))}

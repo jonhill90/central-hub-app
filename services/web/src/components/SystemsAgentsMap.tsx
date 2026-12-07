@@ -7,6 +7,8 @@
 // each flow exists. The activity events of this read and the live stream pulse the systems they touched, and the flows
 // from the agents that touched them, for PULSE_WINDOW_MS; with no event the map says it is quiet. Plain SVG; the flows
 // stop moving under reduced motion (motion.css). Each system links to its page; the three with a brushing key brush it.
+// Spec 0070: the line under the map wraps rather than cutting a word, and a phone (640px or narrower, app.css) gets the
+// systems and agents as a touch list under the map (sam-touch), each system's count and link a tap target.
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { Waypoints } from 'lucide-react'
@@ -112,6 +114,16 @@ export function SystemsAgentsMap({ model, events, now, stats = [] }: { model: Sy
         {spot ? <><strong>{spotLabel}</strong>: {why.slice(0, 4).map((e) => e.why).join(' · ') || 'no flow'}{why.length > 4 ? ` · and ${why.length - 4} more` : ''}</>
           : <>Point at an agent or a system to light its flows. Flows from the {model.graphs} loop graphs ({model.source === 'live' ? 'live from loop-engine' : 'bundled with this build'}).</>}
       </p>
+      <div className="sam-touch" aria-label="Systems and agents, as a list">
+        <ul className="sam-touch-sys">
+          {model.systems.map((s) => (
+            <li key={s.id} data-touch={s.id} className={(pulse.systems.get(s.id) ?? 0) > 0 && live ? 'live' : undefined}>
+              <Link href={s.href}><b>{s.label}</b> <span className="muted">{s.value === null ? 'Unavailable' : `${s.value.toLocaleString('en-US')} ${s.unit}`}</span></Link>
+            </li>
+          ))}
+        </ul>
+        <p className="sam-touch-agents small muted"><strong>{model.agents.length} agents:</strong> {model.agents.map((a) => a.label).join(', ')} · {model.edges.length} flows</p>
+      </div>
       {stats.length > 0 && (
         <ul className="sam-stats" aria-label="Live counts">
           {stats.map((c) => <li key={c.label} data-brush-for={c.brush} data-brush-key={c.brush}><Link href={c.href} title={c.detail}><strong>{c.value === null ? 'Unavailable' : <CountUp value={c.value} />}</strong> {c.label}</Link></li>)}

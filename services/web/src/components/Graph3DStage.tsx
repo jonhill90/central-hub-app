@@ -14,13 +14,16 @@
 // Spec 0069 (XR-T02): the spotlit node (hovered, else picked, else the node of the newest agent event, `spot`) gets a
 // lens streak and its 1-hop neighbours a thin halo; a spot alone dims nothing, so the labels stay as they were. The
 // hovered node is reported (onHover) for /facts' dock.
+// Spec 0070 (XR-HILL90-PATTERNS): besides the orbit, each node drifts a little round its place (idleDrift, a slow
+// harmonic wobble); reduced motion holds every node exactly where the layout put it. The stage, its labels and its
+// picking all read the drifted positions; the layout and the positions kept for the next graph do not.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { EntityKind } from '@/lib/facts-graph-layout'
 import { graphMetrics, neighbours, type BlastRadius, type GraphMetrics, type LivingGraph, type Touch } from '@/lib/living-graph'
 import type { Comet } from '@/lib/facts-brain'
 import type { ContradictionArc, LinkPulse, OrbPath, VerbTag } from '@/lib/hub-activity-stream'
 import { THEME_EVENT } from '@/lib/profile-prefs'
-import { bodyRadius, layoutFacts3D, placeLabels3D, spriteSize } from '@/lib/facts-graph-3d'
+import { bodyRadius, driftAmplitude, idleDrift, layoutFacts3D, placeLabels3D, spriteSize } from '@/lib/facts-graph-3d'
 import {
   Graph3DRenderer, PITCH_MAX, curvePoint, ease, fitDistance, gridFloor, mix, pickRay, pixelScale, project, readTheme, rgba, scale, screenRay, starfield,
   viewProjection, type Camera, type Frame, type GlTheme, type Layout3D, type LineBatch, type PointBatch, type Rgb, type Vec3,
@@ -50,6 +53,9 @@ export interface FactsGraphState {
   nan_positions: number; camera: { yaw: number; pitch: number; dist: number }; fit_distance: number
   lit_pixel_ratio: number | null; visible_labels: number; top_hubs_labelled: number; label_overlap_ratio: number
   theme: 'dark' | 'light'; reduced: boolean; selected: string | null
+  /** Spec 0070: the hovered node, how far each node drifts (world units, 0 when still) and where the busiest labelled
+   *  hub is on the stage (stage pixels), for the harness's neighbour-hover check. */
+  hovered: string | null; drift: number; probe: { id: string; x: number; y: number } | null
 }
 type Win = { __HUB_GRAPH_METRICS__?: GraphMetrics; __FACTS_GRAPH_STATE__?: FactsGraphState }
 
@@ -119,6 +125,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
   const dirty = useRef(true)
   const lit = useRef<number | null>(null)
   const widths = useRef(new Map<string, number>())
+  const drawn = useRef<{ x: Float32Array; y: Float32Array; z: Float32Array } | null>(null)
   const live = useRef(props)
   live.current = props
   const [tip, setTip] = useState<{ id: string; x: number; y: number } | null>(null)
@@ -229,6 +236,8 @@ export function Graph3DStage(props: Graph3DStageProps) {
     let stars: PointBatch | null = null, starsFor: GlTheme | null = null
     let floor: LineBatch | null = null, floorKey = ''
     let settledOnce = false
+    const D = { x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n) }
+    drawn.current = null
 
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame)
@@ -266,8 +275,12 @@ export function Graph3DStage(props: Graph3DStageProps) {
       if (!p.reduced && !drag.current && now - lastInput.current > ORBIT_IDLE_MS) { c.yaw += dt * 0.00006; moving = true }
       const focus = hover.current ?? p.selected
       const animating = stageAnimates(p, !!focus || (ripple.current !== null && now - ripple.current.t0 < 1600))
-      if (!moving && !animating && !dirty.current) return
+      const drifting = !p.reduced
+      if (!moving && !animating && !drifting && !dirty.current) return
       dirty.current = false
+      const amp = drifting ? driftAmplitude(fit.current.r) : 0
+      idleDrift(L, n, now, amp, D)
+      drawn.current = D
 
       const { w, h } = size()
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -282,7 +295,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
       // Nodes.
       for (let i = 0; i < n; i++) {
         const nd = graph.nodes[i]
-        node.pos[i * 3] = L.x[i]; node.pos[i * 3 + 1] = L.y[i]; node.pos[i * 3 + 2] = L.z[i]
+        node.pos[i * 3] = D.x[i]; node.pos[i * 3 + 1] = D.y[i]; node.pos[i * 3 + 2] = D.z[i]
         const col = kindRgb(t, nd.ek)
         node.col.set(dark ? mix(col, [1, 1, 1], 0.06) : col, i * 3)
         const on = isLit(nd.id)
@@ -299,7 +312,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
       for (const x of graph.edges) {
         const a = index.get(x.from), b = index.get(x.to)
         if (a === undefined || b === undefined || a === b) continue
-        const A: Vec3 = [L.x[a], L.y[a], L.z[a]], B: Vec3 = [L.x[b], L.y[b], L.z[b]]
+        const A: Vec3 = [D.x[a], D.y[a], D.z[a]], B: Vec3 = [D.x[b], D.y[b], D.z[b]]
         const onPath = p.pathEdges?.has(x.id) ?? false
         const incident = !!focus && (x.from === focus || x.to === focus)
         const dim = (!!focus && !incident) || (!!p.pathEdges && !onPath) || (!!brushed && !(brushed.has(x.from) && brushed.has(x.to)))
@@ -328,7 +341,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
         if (m >= MAXC) return
         spark.pos.set(q, m * 3); spark.col.set(col, m * 3); spark.size[m] = sz; spark.alpha[m] = al; m++
       }
-      const along = (fromI: number, toI: number, u: number) => curvePoint([L.x[fromI], L.y[fromI], L.z[fromI]], [L.x[toI], L.y[toI], L.z[toI]], ctr, BOW, u)
+      const along = (fromI: number, toI: number, u: number) => curvePoint([D.x[fromI], D.y[fromI], D.z[fromI]], [D.x[toI], D.y[toI], D.z[toI]], ctr, BOW, u)
       if (p.hologram) for (const cm of p.comets) {
         const x = edgeById.get(cm.edgeId)
         const a = x && index.get(cm.from), b = x && index.get(cm.to)
@@ -380,7 +393,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
       const vp = viewProjection(c, w, h), ks = pixelScale(h)
       const screen = new Map<string, { x: number; y: number; r: number; w: number }>()
       graph.nodes.forEach((nd, i) => {
-        const q = project(vp, L.x[i], L.y[i], L.z[i], w, h)
+        const q = project(vp, D.x[i], D.y[i], D.z[i], w, h)
         if (q) screen.set(nd.id, { x: q.x, y: q.y, r: (bodyRadius(node.size[i]) * ks) / q.w, w: q.w })
       })
       const at = (id: string) => screen.get(id) ?? null
@@ -434,7 +447,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
         if (wv === undefined) { ctx.font = font(px >= 12, px); wv = ctx.measureText(text).width; widths.current.set(k, wv) }
         return wv
       }
-      const { labels, depth } = placeLabels3D(graph.nodes, L, c, w, h, { near: nearSet, hidden: (id) => !isLit(id), measure })
+      const { labels, depth } = placeLabels3D(graph.nodes, D, c, w, h, { near: nearSet, hidden: (id) => !isLit(id), measure })
       ctx.textBaseline = 'top'; ctx.lineJoin = 'round'
       for (const l of labels) {
         const dz = depth.get(l.id) ?? 0
@@ -454,7 +467,11 @@ export function Graph3DStage(props: Graph3DStageProps) {
       ctx.globalAlpha = 1
       if (p.xr.tags.length) paintVerbTags(ctx, p.xr.tags, at, tone, now, still, w)
 
-      // What the frame drew, for the real-data harness.
+      // What the frame drew, for the real-data harness. Spec 0070: the probe is the busiest labelled hub well inside the
+      // stage, so a pointer moved there hovers it.
+      const probeLabel = labels.find((l) => l.hub && (() => { const q = screen.get(l.id); return !!q && q.x > 40 && q.x < w - 40 && q.y > 40 && q.y < h - 40 })())
+      const probeAt = probeLabel ? screen.get(probeLabel.id)! : null
+      const probe = probeLabel && probeAt ? { id: probeLabel.id, x: Math.round(probeAt.x), y: Math.round(probeAt.y) } : null
       const boxes = labels.map(({ id, x, y, w: bw, h: bh }) => ({ id, x, y, w: bw, h: bh }))
       const metrics = graphMetrics(graph, fit.current.dist / Math.max(c.dist, 1), w, h, boxes, settledOnce ? 0 : Math.max(L.alpha, 0.01))
       let nan = 0
@@ -466,6 +483,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
         nan_positions: nan, camera: { yaw: Math.round(c.yaw * 1000) / 1000, pitch: Math.round(c.pitch * 1000) / 1000, dist: Math.round(c.dist) }, fit_distance: Math.round(fit.current.dist),
         lit_pixel_ratio: lit.current, visible_labels: metrics.visible_labels, top_hubs_labelled: metrics.top_hubs_labelled, label_overlap_ratio: metrics.label_overlap_ratio,
         theme: dark ? 'dark' as const : 'light' as const, reduced: still, selected: p.selected,
+        hovered: hover.current, drift: Math.round(amp * 100) / 100, probe,
       })
       // Keep the latest positions, so a filtered graph starts where this one was.
       if (moving || !positions.current.size) { const kept = new Map<string, Vec3>(); graph.nodes.forEach((nd, i) => kept.set(nd.id, [L.x[i], L.y[i], L.z[i]])); positions.current = kept }
@@ -479,8 +497,10 @@ export function Graph3DStage(props: Graph3DStageProps) {
     const L = layout.current
     if (!L) return null
     const { w, h } = size()
+    // Where the last frame drew each node (drifted), else the layout's own place.
+    const P = drawn.current && drawn.current.x.length === graph.nodes.length ? drawn.current : L
     const pos = new Float64Array(graph.nodes.length * 3)
-    for (let i = 0; i < graph.nodes.length; i++) { pos[i * 3] = L.x[i]; pos[i * 3 + 1] = L.y[i]; pos[i * 3 + 2] = L.z[i] }
+    for (let i = 0; i < graph.nodes.length; i++) { pos[i * 3] = P.x[i]; pos[i * 3 + 1] = P.y[i]; pos[i * 3 + 2] = P.z[i] }
     const i = pickRay(screenRay(cam.current, w, h, x, y), pos, radii, h, 7)
     return i >= 0 ? graph.nodes[i].id : null
   }

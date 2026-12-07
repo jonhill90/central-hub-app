@@ -18,7 +18,9 @@
 // PNG name. Spec 0066: each page's Pin toggle, the Systems × Agents map's counts on /, the studio's cards on /studio and
 // /notebook's graph card (its state, and when it draws the vault, window.__NOTEBOOK_GRAPH_STATE__ once its layout settles);
 // / has no WebGL hero any more. Spec 0068: each page's page-level breadcrumb trails (page_trails) and sideways scroll
-// (overflow_x); cfg.route_keys names a route's result by a key in place of its path (a real notebook folder or note). Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
+// (overflow_x); cfg.route_keys names a route's result by a key in place of its path (a real notebook folder or note).
+// Spec 0070: read0070() reads each page's first-screen and backlog-item numbers, and on a desktop's /facts, after both
+// PNGs, the pointer is moved onto the 3D stage's probe hub (no click) and the hovered page photographed (`-hover.png`). Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
 // Node's global root (`npm root -g`), as a tool like psql is.
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
@@ -129,6 +131,106 @@ function readPage([empty, testids]) {
   }
 }
 
+/** Spec 0070: what the first screens and the closed backlog items need, read in the page with no click: /work's Program
+ *  Backlog (where it starts, its counts, its view and its rows) and its idle deck; /'s backlog card, the overnight and
+ *  milestone cards' clipped items and whether the Systems × Agents line is cut; /facts' stage, dock and folded filters;
+ *  /runs' idle deck and the first loop card; /agents' walking bots and any scene saying "standing by" twice; /harness'
+ *  hopping tag against every label (in graph units, from the attributes, so its drop-in animation does not move it);
+ *  /dictionary's cards, their smallest text and any that fell back to a static concept picture. */
+function read0070() {
+  const vh = innerHeight
+  const q = (s) => document.querySelector(s)
+  const all = (s) => [...document.querySelectorAll(s)]
+  const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), height: Math.round(r.height) } }
+  const shown = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' }
+  const out = {}
+  const bl = q('[data-testid="work-backlog"]')
+  if (bl) {
+    const rows = [...bl.querySelectorAll('tbody tr')]
+    out.work_backlog = { ...box(bl), kpis: box(bl.querySelector('.bl-kpis')), connected: !!bl.querySelector('.bl-kpis'), view: bl.getAttribute('data-view'),
+      rows: rows.length, first_bucket: rows[0] ? (rows[0].className.match(/\bb-(\w+)/) ?? [])[1] ?? null : null,
+      rows_on_first_screen: rows.filter((r) => { const b = r.getBoundingClientRect(); return b.top >= 0 && b.bottom <= vh }).length }
+    const deck = q('[data-deck="work"]')
+    out.work_deck = deck ? { ...box(deck), compact: deck.getAttribute('data-compact') === 'true', events: Number(deck.getAttribute('data-events')) } : null
+  }
+  const hb = q('[data-testid="home-backlog"]')
+  if (hb) out.home_backlog = { ...box(hb), connected: hb.getAttribute('data-connected') === 'true', total: Number(hb.getAttribute('data-total') ?? 0), done: Number(hb.getAttribute('data-done') ?? 0) }
+  const clipped = (sel) => {
+    const c = q(sel)
+    if (!c) return null
+    const cr = c.getBoundingClientRect()
+    let n = 0
+    for (const el of c.querySelectorAll('li')) { const r = el.getBoundingClientRect(); if (r.width && (r.right > cr.right + 1 || r.left < cr.left - 1)) n++ }
+    for (const el of c.querySelectorAll('ul, ol')) if (el.scrollWidth > el.clientWidth + 1) n++
+    return n
+  }
+  if (q('[data-testid="home-changed-overnight"]')) out.home_clipped = { overnight: clipped('[data-testid="home-changed-overnight"] .xr-card'), milestones: clipped('[data-testid="home-milestones"] .xr-card') }
+  const why = q('.sam-why')
+  if (why) out.sam_why_truncated = why.scrollWidth > why.clientWidth + 1
+  const dock = q('[data-testid="facts-xr-dock"]')
+  if (dock) out.facts_first_screen = { dock: box(dock), stage: box(q('.lkg-stage')), toggle_visible: shown(q('.lkg-filter-toggle')), pills_visible: shown(q('.lkg-pills')),
+    waffle_live: Number(q('[data-testid="facts-xr-waffle"]')?.getAttribute('data-waffle-live') ?? 0), dock_source: dock.getAttribute('data-dock-source') }
+  const rd = q('[data-deck="runs"]')
+  if (rd) out.runs_first_screen = { deck: box(rd), idle: rd.getAttribute('data-idle') === 'true', sorter: box(q('[data-testid="runs-verdict-sorter"]')),
+    start_run: box(q('.run-control')), first_loop_card: box(q('[data-loop-graph]')) }
+  const aw = q('.xr-atwork-card')
+  if (aw) out.agents_at_work = { working: Number(aw.getAttribute('data-working')), lanes: Number(aw.getAttribute('data-lanes')), walking: aw.querySelectorAll('.xr-bot.walking').length,
+    bots: aw.querySelectorAll('.xr-bot').length, standing_by_dupes: all('.xr-scene').filter((s) => (s.innerText.match(/standing by/gi) ?? []).length > 1).length }
+  const hop = q('[data-topo-hop]')
+  if (q('[data-testid="harness-topology"]')) {
+    let overlaps = null
+    const pill = hop?.querySelector('rect.topo-hop-pill')
+    const m = /translate\(([-\d.e]+)[ ,]+([-\d.e]+)\)\s*scale\(([-\d.e]+)\)/.exec(hop?.getAttribute('transform') ?? '')
+    if (pill && m) {
+      const [tx, ty, k] = [Number(m[1]), Number(m[2]), Number(m[3])]
+      overlaps = 0  // a count only: the covered labels' text is never recorded
+      const a = { x: tx + Number(pill.getAttribute('x')) * k, y: ty + Number(pill.getAttribute('y')) * k, w: Number(pill.getAttribute('width')) * k, h: Number(pill.getAttribute('height')) * k }
+      for (const t of all('.topo-t')) {
+        const b = t.getBBox()
+        const ix = Math.min(a.x + a.w, b.x + b.width) - Math.max(a.x, b.x), iy = Math.min(a.y + a.h, b.y + b.height) - Math.max(a.y, b.y)
+        if (ix > 0.5 && iy > 0.5) overlaps += 1
+      }
+    }
+    out.topo_hop = { hop: hop?.getAttribute('data-topo-hop') ?? null, side: hop?.getAttribute('data-hop-side') ?? null, overlaps, labels: all('.topo-t').length }
+  }
+  const cards = all('.dv-card').filter(shown)
+  if (cards.length) {
+    let min = Infinity
+    for (const c of cards) {
+      const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT)
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        const el = t.parentElement
+        if (!t.textContent.trim() || !el || el.closest('canvas') || !shown(el)) continue
+        min = Math.min(min, parseFloat(getComputedStyle(el).fontSize))
+      }
+    }
+    out.dictionary_cards = { cards: cards.length, min_card_font_px: Number.isFinite(min) ? min : null,
+      static_fallback_cards: cards.filter((c) => c.querySelector('.dv-vis-bespoke') && c.querySelector('canvas[data-visual="concept"]')).length }
+  }
+  return out
+}
+
+/** Spec 0070 (XR-HILL90-PATTERNS): on a desktop's /facts, the pointer moved onto the busiest labelled hub the 3D stage
+ *  reports (its probe); what the stage and the dock then say. Null when the stage gives no probe. */
+async function hoverProbe(page) {
+  const at = await page.evaluate(() => {
+    const st = window.__FACTS_GRAPH_STATE__, c = document.querySelector('.lkg-stage-3d canvas')
+    if (!st?.probe || !c) return null
+    const r = c.getBoundingClientRect()
+    return { x: r.left + st.probe.x, y: r.top + st.probe.y }
+  })
+  if (!at) return null
+  await page.mouse.move(at.x, at.y)
+  await page.waitForTimeout(400)
+  // Booleans and counts only: no node id or label leaves the page.
+  return { x: Math.round(at.x), y: Math.round(at.y), ...await page.evaluate(() => {
+    const d = document.querySelector('[data-testid="facts-xr-dock"]'), sp = document.querySelector('[data-testid="facts-xr-spotlight"]')
+    const focus = d?.getAttribute('data-dock-focus') ?? null, hovered = window.__FACTS_GRAPH_STATE__?.hovered ?? null
+    return { source: d?.getAttribute('data-dock-source') ?? null, focused: !!focus, hovered: !!hovered, spotlight_matches: !!focus && focus === hovered,
+      near: Number(sp?.getAttribute('data-near') ?? 0) }
+  }) }
+}
+
 const { pw, from } = loadPlaywright()
 const exe = chromiumPath(pw)
 const browser = await pw.chromium.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) })
@@ -235,7 +337,13 @@ async function capture(ctx, vp, route, brain = false) {
       r.brain = await page.evaluate(readBrain)
     }
     r.graph = await page.evaluate(() => window.__HUB_GRAPH_METRICS__ ?? null)
-    r.gl_state = await page.evaluate(() => window.__FACTS_GRAPH_STATE__ ?? null)
+    // The stage's state without the hovered node's or the probe's id: a flag and stage pixels only.
+    r.gl_state = await page.evaluate(() => {
+      const st = window.__FACTS_GRAPH_STATE__
+      if (!st) return null
+      const { hovered, probe, ...rest } = st
+      return { ...rest, hovered: !!hovered, probe: probe ? { x: probe.x, y: probe.y } : null }
+    })
   } else {
     await page.waitForTimeout(600)
     if (route === '/notebook' && await page.evaluate(() => !!document.querySelector('[data-testid="notebook-graph"][data-state="graph"]'))) {
@@ -247,12 +355,23 @@ async function capture(ctx, vp, route, brain = false) {
   }
   r.load_ms = Date.now() - t0
   Object.assign(r, await page.evaluate(readPage, [EMPTY, brain ? [] : (cfg.testids ?? {})[route] ?? []]))
+  // Spec 0070: the first screens' and the closed backlog items' own numbers (read0070).
+  if (!brain) Object.assign(r, await page.evaluate(read0070))
   r.screenshot = shotName(vp, route, brain)
   await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot), fullPage: false })
   r.first_screen_delta = await firstScreenDelta(ctx, r.screenshot)
   // The whole page as well, for review (captured, not scrolled); the numbers above were read before either PNG.
   r.screenshot_full = r.screenshot.replace(/\.png$/, '-full.png')
   await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot_full), fullPage: true })
+  // Spec 0070: after both PNGs, a desktop's /facts is hovered on its probe hub and photographed hovered.
+  if (route === '/facts' && !brain && !vp.mobile) {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    r.hover_probe = await hoverProbe(page)
+    if (r.hover_probe) {
+      r.screenshot_hover = r.screenshot.replace(/\.png$/, '-hover.png')
+      await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot_hover), fullPage: false })
+    }
+  }
   console.error(`${vp.name} ${r.route}: ${r.status}${r.graph ? ` graph ${r.graph.rendered_entity_nodes} entities, ${r.graph.literal_leaf_nodes} values, ${r.graph.visible_labels} labels` : ''}${r.brain ? ` mode ${r.brain.graph_mode}` : ''}`)
   await page.close()
   return r

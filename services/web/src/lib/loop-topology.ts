@@ -251,3 +251,44 @@ export function hopOrder(t: Pick<Topology, 'nodes'>, max = 8): string[] {
 }
 /** Milliseconds the hopping tag rests on each node. */
 export const HOP_MS = 2600
+
+// --- Spec 0070 (XR-M42): the hopping tag never covers a label ---------------------------------------------------------
+
+/** The tag's width for its text, at scale 1 (app.css' .topo-hop-t): 6.3 a character and 8 each side. */
+export const hopTagWidth = (text: string) => text.length * 6.3 + 16
+/** Where the hopping tag sits: its centre (`x`, `y`, the transform's translate), whether it hangs below its node (its
+ *  caret then points up), the caret's x in the tag's own units, and the box it covers in graph units. */
+export interface HopPlace { x: number; y: number; below: boolean; caret: number; rect: TopoRect }
+
+/** Places the hopping tag for node `n`: the first of its candidate places (above its node, then below, each one to four
+ *  lines further out, each centred, then shifted left and right) whose box covers no label in `labels` (its own node's
+ *  included), no other node's dot and stays on the stage; else the one that covers least. `s` is the tag's scale in
+ *  graph units (1 at the home view). Pure, so the unit test and the browser check the same box. */
+export function placeHop(n: TopoNode, text: string, labels: ReadonlyMap<string, TopoLabel>, nodes: readonly TopoNode[], s = 1): HopPlace {
+  const W = hopTagWidth(text) * s, H = 20 * s
+  const boxes = nodes.flatMap((m) => { const l = labels.get(m.id); return l ? [labelRect(m, l)] : [] })
+  const dots = nodes.filter((m) => m.id !== n.id).map((m) => ({ x: m.x - m.r, y: m.y - m.r, w: m.r * 2, h: m.r * 2 }))
+  let best: HopPlace | null = null, bestCost = Infinity
+  for (const below of [false, true]) for (const lift of [0, 1, 2, 3, 4]) for (const shift of [0, -1 / 3, 1 / 3, -0.45, 0.45]) {
+    const x = Math.min(TOPO_W - W / 2 - 4, Math.max(W / 2 + 4, n.x + shift * W))
+    const gap = (20 + lift * 14) * s
+    const y = below ? n.y + n.r + gap : n.y - n.r - gap
+    // The pill spans -13..7 above its node (caret down to 13) and -7..13 below it (caret up to -13), in its own units.
+    const rect: TopoRect = { x: x - W / 2, y: below ? y - 7 * s : y - 13 * s, w: W, h: H }
+    const off = Math.max(0, -rect.x) + Math.max(0, rect.x + rect.w - TOPO_W) + Math.max(0, -rect.y) + Math.max(0, rect.y + rect.h - TOPO_H)
+    let cost = off * 40
+    for (const b of boxes) cost += area(rect, b) * 4
+    for (const d of dots) cost += area(rect, d)
+    if (cost < bestCost) {
+      bestCost = cost
+      best = { x, y, below, caret: Math.max(-W / 2 + 10 * s, Math.min(W / 2 - 10 * s, n.x - x)) / s, rect }
+    }
+    if (cost === 0) return best!
+  }
+  return best!
+}
+
+/** How many label boxes a placed tag covers (its overlap count), for the tests and the real-data check. */
+export function hopOverlaps(p: Pick<HopPlace, 'rect'>, nodes: readonly TopoNode[], labels: ReadonlyMap<string, TopoLabel>): string[] {
+  return nodes.filter((m) => { const l = labels.get(m.id); return !!l && area(p.rect, labelRect(m, l)) > 0 }).map((m) => m.id)
+}

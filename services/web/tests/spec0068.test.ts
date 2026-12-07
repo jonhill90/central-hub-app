@@ -125,7 +125,8 @@ describe('XR-MI6: the C4 diagram\'s brand marks and its Required vs Optional leg
     expect(h).toContain('data-testid="harness-c4-legend"')
     for (const k of ['required', 'optional', 'off', 'brand']) expect(h).toContain(`data-c4-legend="${k}"`)
     expect(h).toContain('Required: the hub needs it to serve its pages (2)')
-    expect(h).toContain('CC0 or MIT brand mark')
+    // Spec 0070: the legend says the marks are CC0/MIT brand marks and the hub's own system icons.
+    expect(h).toContain('CC0/MIT brand marks &amp; custom system icons')
     const app = css('app.css')
     expect(app).toMatch(/\.c4-node\.n-optional:not\(\.k-gated\) \.c4-shape \{ stroke-dasharray: 6 3; \}/)
     expect(app).toMatch(/\.c4-key\.opt \{ stroke-dasharray: 4 2; \}/)

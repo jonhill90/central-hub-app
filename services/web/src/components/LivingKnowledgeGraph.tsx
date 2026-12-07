@@ -35,7 +35,7 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BookOpenText, Box, Brain, Crosshair, History, Minus, Plus, RotateCcw, Search, Sparkles, Square, Tags, X } from 'lucide-react'
+import { BookOpenText, Box, Brain, Crosshair, History, Minus, Plus, RotateCcw, Search, SlidersHorizontal, Sparkles, Square, Tags, X } from 'lucide-react'
 import type { EntityMeta, Fact, RunSummary, TrustGrade } from '@/lib/hub'
 import type { WorkEvent, WorkTask } from '@/lib/work-board-catalog'
 import { ENTITY_KINDS, GRADES, asOfTicks, entityKind, factsAsOf, factsOfGrade, layoutFactsGraph, neighbourhood, type EntityKind, type FactsGraph } from '@/lib/facts-graph-layout'
@@ -783,6 +783,9 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const projection: Projection = mode === 'brain' ? 'brain' : 'constellation'
   const show3d = mode === '3d' && !noGl
   const [ring, setRing] = useState<number | null>(null)
+  // Spec 0070: on a phone the grade and kind pills fold behind one Filters button (app.css), so the 3D stage and the
+  // dock reach the first screen; a desktop always shows them.
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [q, setQ] = useState('')
   const [cmd, setCmd] = useState<StageProps['command']>({ op: 'fit', n: 0 })
   const at = asOf === null || rTicks.length < 2 ? null : rTicks[Math.min(asOf, rTicks.length - 1)]
@@ -868,6 +871,9 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
           <label className="lkg-search"><Search size={14} aria-hidden="true" /><span className="sr-only">Search the graph</span>
             <input type="search" value={q} placeholder="Search and focus…" maxLength={256} onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const first = lg ? searchNodes(lg.nodes, q)[0] : undefined; if (first) focusOn(first) } }} /></label>
+          {/* Spec 0070: shown on a phone only, on the search's row. */}
+          <button type="button" className="btn sm lkg-filter-toggle" data-testid="facts-filter-toggle" aria-expanded={filtersOpen} aria-controls="lkg-pills"
+            onClick={() => setFiltersOpen(!filtersOpen)}><SlidersHorizontal size={14} aria-hidden="true" /> Filters · {valid.length} {valid.length === 1 ? 'fact' : 'facts'}{grade || kinds ? ' · on' : ''}</button>
           <button type="button" className="btn sm" aria-label="Zoom in" onClick={() => setCmd((c) => ({ op: 'in', n: c.n + 1 }))}><Plus size={14} aria-hidden="true" /></button>
           <button type="button" className="btn sm" aria-label="Zoom out" onClick={() => setCmd((c) => ({ op: 'out', n: c.n + 1 }))}><Minus size={14} aria-hidden="true" /></button>
           <button type="button" className="btn sm" onClick={() => setCmd((c) => ({ op: 'fit', n: c.n + 1 }))}><RotateCcw size={14} aria-hidden="true" /> Reset</button>
@@ -887,7 +893,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
             {!hits.size && <li className="muted small">No node matches.</li>}
           </ul>
         )}
-        <div className="lkg-pills">
+        <div className={`lkg-pills${filtersOpen ? ' open' : ''}`} id="lkg-pills">
           <div className="sorter-buttons fg-grades" role="group" aria-label="Show one trust grade">
             <button type="button" aria-pressed={grade === null} onClick={() => setGrade(null)}>All <strong>{valid.length}</strong></button>
             {GRADES.map((x) => (

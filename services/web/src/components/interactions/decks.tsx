@@ -117,14 +117,11 @@ export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query
     window.dispatchEvent(new CustomEvent(RUNS_AGENT_EVENT, { detail: a }))
   }
   const live = liveRuns.some((r) => r.status === 'RUNNING')
-  return (
-    <section className="xr-deck" aria-label="Live loop activity" data-deck="runs" data-events={events.length} data-hub-live={live ? 'true' : undefined}>
-      <DeckHead title="Live loop activity" status={status} count={events.length} />
-      <div className="xr-org-row runs-top-row">
-        <RadarAgentPicker blips={blips} selected={picked} onPick={pick} hrefFor={(a) => runsAgentHref(a, query)} still={still} />
-        <AgentOrgChart chart={chart} focus={picked} still={still} />
-        <div className="runs-verdict-sorter" data-testid="runs-verdict-sorter"><VerdictSorter events={events} still={still} compact /></div>
-      </div>
+  // Spec 0070: with no event read, every view below the top row is idle, so they fold into one closed row (each still
+  // drawn, with its own idle note) and the runs list, Start Run and the loop definitions come up the first screen.
+  const idle = events.length === 0
+  const rest = (
+    <>
       <EscalationBar events={events} now={now} />
       <div className="xr-grid-2">
         <NightShiftGrid events={events} now={now} title="Night-shift grid" />
@@ -139,6 +136,22 @@ export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query
         <EdgeBundledRunGraph runs={liveRuns} />
       </div>
       <TaskPickupStrip events={events} now={now} />
+    </>
+  )
+  return (
+    <section className={`xr-deck${idle ? ' runs-deck-idle' : ''}`} aria-label="Live loop activity" data-deck="runs" data-events={events.length} data-hub-live={live ? 'true' : undefined} data-idle={idle || undefined}>
+      <DeckHead title="Live loop activity" status={status} count={events.length} />
+      <div className="xr-org-row runs-top-row">
+        <RadarAgentPicker blips={blips} selected={picked} onPick={pick} hrefFor={(a) => runsAgentHref(a, query)} still={still} />
+        <AgentOrgChart chart={chart} focus={picked} still={still} />
+        <div className="runs-verdict-sorter" data-testid="runs-verdict-sorter"><VerdictSorter events={events} still={still} compact /></div>
+      </div>
+      {idle ? (
+        <details className="runs-deck-more" data-testid="runs-deck-more">
+          <summary>More live views <span className="muted small">escalations, night shift, agent tree, hand-offs, search fan, swarm, bundled runs and task pick-ups · all idle: no event read yet</span></summary>
+          {rest}
+        </details>
+      ) : rest}
     </section>
   )
 }
@@ -220,10 +233,20 @@ export function AgentDetailDeck({ initial, poll, now, agent, stats, fleet, turn 
   )
 }
 
-/** /work: the task coordination strip and the night shift of tasks. */
+/** /work: the task coordination strip and the night shift of tasks. Spec 0070: with no task event read it is one row
+ *  (data-compact), the live badge and an honest line, in place of two empty cards; the first event opens it out. */
 export function WorkActivityDeck({ initial, poll, now }: DeckProps) {
   const { events, status } = useHubActivityStream({ initial, poll })
   const taskEvents = useMemo(() => events.filter((e) => e.taskId), [events])
+  if (!taskEvents.length) {
+    return (
+      <section className="xr-deck xr-deck-compact" aria-label="Live coordination" data-deck="work" data-events={0} data-compact="true">
+        <h2>Live coordination</h2>
+        <p className="muted small">No claim, hand-off or move read yet: the task night shift is free. Each one shows here as the board changes.</p>
+        <LiveBadge status={status} count={0} />
+      </section>
+    )
+  }
   return (
     <section className="xr-deck" aria-label="Live coordination" data-deck="work" data-events={taskEvents.length}>
       <DeckHead title="Live coordination" status={status} count={taskEvents.length} />

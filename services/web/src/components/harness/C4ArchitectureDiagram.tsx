@@ -12,7 +12,7 @@
 // says whether the hub needs it (required: a solid outline) or runs without it (optional: a dashed outline), with a
 // legend under the drawing.
 import { useId, useMemo, useState } from 'react'
-import type { BrandSlug } from '@/lib/brand-icons'
+import { BRAND_MARKS, type BrandSlug } from '@/lib/brand-icons'
 import { BrandIcon } from '../BrandIcon'
 
 export type C4Level = 'context' | 'containers' | 'components'
@@ -232,7 +232,12 @@ export function C4ArchitectureDiagram({ facts, initial = 'containers' }: { facts
         <li data-c4-legend="required"><svg viewBox="0 0 22 14" aria-hidden="true"><rect x="1" y="1" width="20" height="12" rx="3" className="c4-key req" /></svg>Required: the hub needs it to serve its pages ({m.nodes.filter((n) => n.need === 'required').length})</li>
         <li data-c4-legend="optional"><svg viewBox="0 0 22 14" aria-hidden="true"><rect x="1" y="1" width="20" height="12" rx="3" className="c4-key opt" /></svg>Optional: the hub runs without it, and its pages say so ({m.nodes.filter((n) => n.need === 'optional').length})</li>
         <li data-c4-legend="off"><svg viewBox="0 0 22 14" aria-hidden="true"><line x1="1" y1="7" x2="21" y2="7" className="c4-key off" /></svg>Off or refused</li>
-        <li data-c4-legend="brand"><BrandIcon slug="postgres" size={14} />CC0 or MIT brand mark</li>
+        {/* Spec 0070 (XR-MI6): honest about the marks: the products' own CC0 or MIT marks, and the hub's own drawings for
+            the systems that have none it may use (each named, from the level's boxes). */}
+        <li data-c4-legend="brand"><BrandIcon slug="postgres" size={14} />CC0/MIT brand marks &amp; custom system icons{(() => {
+          const own = [...new Set(m.nodes.filter((n) => n.brand && BRAND_MARKS[n.brand].source === 'in-house').map((n) => n.label))]
+          return own.length ? <span className="muted"> ({own.join(', ')} drawn in-house)</span> : null
+        })()}</li>
       </ul>
       <p className="c4-detail small" aria-live="polite" data-c4-detail={on?.id ?? ''}>
         {on

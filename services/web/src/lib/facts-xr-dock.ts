@@ -76,3 +76,26 @@ export function dockFact(focus: string | null, facts: readonly Fact[], event: Hu
   const rank = (f: Fact) => (f.superseded_at ? 2 : 0) + (subjects.has(f.object_value) || f.subject_id !== focus ? 0 : 1)
   return [...mine].sort((a, b) => rank(a) - rank(b) || (a.fact_id < b.fact_id ? -1 : a.fact_id > b.fact_id ? 1 : 0))[0] ?? null
 }
+
+/** Spec 0070 (XR-T03, live): the waffle's squares the agents' events touched. A fact is touched when an event names it
+ *  (its fact id) or acts on its subject (the event's node or target). Each grade lights as many of its own squares as its
+ *  touched share of that grade, at least one when any fact of it was touched; so as the stream replays or brings events
+ *  the grade cells light and count up, and with no event none is lit. */
+export interface WaffleLive { total: number; byGrade: Record<TrustGrade, number>; cells: boolean[] }
+export function waffleLive(facts: readonly Pick<Fact, 'fact_id' | 'subject_id' | 'trust_grade'>[], w: DockWaffle, events: readonly Pick<HubActivityEvent, 'factId' | 'nodeId' | 'target'>[]): WaffleLive {
+  const byGrade = Object.fromEntries(GRADE_ORDER.map((g) => [g, 0])) as Record<TrustGrade, number>
+  const cells = w.squares.map(() => false)
+  if (!events.length || !facts.length) return { total: 0, byGrade, cells }
+  const ids = new Set<string>(), nodes = new Set<string>()
+  for (const e of events) { if (e.factId) ids.add(e.factId); if (e.nodeId) nodes.add(e.nodeId); if (e.target) nodes.add(e.target) }
+  let total = 0
+  for (const f of facts) if (ids.has(f.fact_id) || nodes.has(f.subject_id)) { byGrade[f.trust_grade] = (byGrade[f.trust_grade] ?? 0) + 1; total++ }
+  for (const s of w.shares) {
+    const t = byGrade[s.grade]
+    if (!t || !s.squares) continue
+    const lit = Math.min(s.squares, Math.max(1, Math.round((t / s.count) * s.squares)))
+    const first = w.squares.indexOf(s.grade)
+    for (let i = 0; i < lit; i++) cells[first + i] = true
+  }
+  return { total, byGrade, cells }
+}

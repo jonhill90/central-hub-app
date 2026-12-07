@@ -165,7 +165,7 @@ describe('the visual dictionary (spec 0050)', () => {
     const nav = buildNav(loadCatalog('catalog'))
     expect(nav.sections.find((s) => s.id === 'build')!.links.map((l) => l.href)).toContain('/dictionary')
     expect(filterLinks(flattenNav(nav), 'dict').map((l) => l.href)).toEqual(['/dictionary'])
-    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 15')
+    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 16')
   })
 })
 

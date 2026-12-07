@@ -27,6 +27,8 @@ const SECTIONS: NavSection[] = [
     { id: 'harness', label: 'Harness', href: '/harness' },
     // Spec 0050: the visual dictionary of the hub's words (loop, graph, harness, box...), each with its picture.
     { id: 'dictionary', label: 'Dictionary', href: '/dictionary' },
+    // Spec 0066: the drag-and-drop dashboard studio.
+    { id: 'studio', label: 'Studio', href: '/studio' },
   ] },
   { id: 'connect', label: 'Connect', links: [
     { id: 'connect', label: 'Connect', href: '/connect' },
@@ -64,7 +66,7 @@ export function currentLink(nav: Nav, pathname: string): NavLink | null {
 
 /** Spec 0053: the graph, board and cockpit pages, whose main column may grow to 1440px (main.wide) so a drawing is not
  *  cut to the reading width; every other page keeps 1180px. */
-const WIDE = ['/', '/facts', '/agents', '/runs', '/loops', '/work', '/harness', '/systems']
+const WIDE = ['/', '/facts', '/agents', '/runs', '/loops', '/work', '/harness', '/systems', '/studio']
 export function widePage(pathname: string): boolean {
   return WIDE.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')))
 }

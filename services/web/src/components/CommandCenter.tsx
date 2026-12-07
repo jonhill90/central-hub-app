@@ -1,7 +1,8 @@
 // The Command Center on / (spec 0029, spec 0037): the live workbench pulse, the asks waiting on a person, the run board
 // and the workspaces. Spec 0049 took out the Lab Map, whose static rooms disagreed with the live connectors. It draws only
 // what the page read on the server and passes in; every tile carries whether its number is known (data-known) and says
-// why when it is not. Spec 0053: the first screen opens on the hero (HomeHero), drawn from the real counts, and an empty
+// why when it is not. Spec 0053: the first screen opens on the hero, drawn from the real counts (spec 0066: the Systems ×
+// Agents map, SystemsAgentsMap.tsx, in place of the orbital hologram), and an empty
 // run board shows the night-shift grid it will fill and how to start, never a bare "No run yet.". Spec 0062: the first
 // screen is one grid on one live stream (HomeActivityDeck with the hero as its lead): a compact hero, the night shift and
 // the default-if-no-reply asks side by side and the milestone track under them, so all of it is above the fold at
@@ -10,7 +11,10 @@
 import Link from 'next/link'
 import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Gauge, Layers, ListChecks, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
 import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
-import { HomeHero } from './HomeHero'
+import { systemsMapModel } from '@/lib/systems-map'
+import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
+import type { GraphTopology } from '@/lib/loop-control'
+import type { NotebookState } from '@/lib/hub'
 import { HomeActivityDeck, NightShiftDeck } from './interactions/decks'
 import { EmptyStateVisual } from './EmptyStateVisual'
 import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
@@ -42,8 +46,12 @@ export const WORKSPACES = [
   { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },
 ]
 
-export function CommandCenter({ sheets, list, asked = list, stats, view, now, loops = null, activity = null }: {
+export function CommandCenter({ sheets, list, asked = list, stats, view, now, loops = null, activity = null, graphs = BUNDLED_GRAPHS, notebook = null }: {
   sheets: number | null
+  /** Spec 0066: the loop graphs' topologies the Systems × Agents map derives its flows from (the bundled ones by default). */
+  graphs?: readonly GraphTopology[]
+  /** Spec 0066: the notebook's state, for the map's note count; null when not read. */
+  notebook?: NotebookState | null
   /** Spec 0053: the loop graphs, loop-engine's live list or the ones this build ships with. */
   loops?: { count: number; source: 'live' | 'bundled' } | null
   /** The newest runs, for the board; and the runs paused on a question, read on their own so none is missed. */
@@ -61,20 +69,13 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
   // Spec 0054: the deck's events, with the asks read on their own laid in, so an ask older than the newest runs counts.
   const initial = mergeActivity(activity?.events ?? [], fromRuns(liveAsks?.runs ?? []))
   const running = (live?.runs ?? []).some((r) => r.status === 'RUNNING')
-  const hero = (
-    <HomeHero compact
-      facts={{ label: 'facts', value: stats && stats.available ? stats.facts : null, href: '/facts', brush: 'facts', detail: stats && stats.available ? `${stats.active_facts.toLocaleString('en-US')} active, every one with its evidence` : 'the fact graph cannot be read' }}
-      rings={[
-        { label: 'loop graphs', value: loops?.count ?? null, href: '/harness', brush: 'graphs', detail: loops ? (loops.source === 'live' ? 'live from loop-engine' : 'bundled with this build') : 'not read' },
-        { label: 'hub-mcp tools', value: HUB_MCP_TOOL_COUNT, href: '/connect', brush: 'tools', detail: 'what an agent harness can call' },
-        { label: 'entities', value: stats && stats.available ? stats.entities : null, href: '/facts', brush: 'facts', detail: stats && stats.available ? 'the fact graph\'s nodes; a dot stands for several' : 'the fact graph cannot be read' },
-      ]}
-      stats={[
-        { label: 'runs read', value: live ? live.runs.length : null, href: '/runs', brush: 'runs', detail: live ? `${statusCount('RUNNING')} running, of the newest ${live.limit}` : 'the runs cannot be read' },
-        { label: 'asks waiting', value: liveAsks ? asks.length : null, href: '/runs?status=PAUSED_ASK', brush: 'asks', detail: liveAsks ? 'runs paused on a question' : 'the runs cannot be read' },
-      ]}
-    />
-  )
+  // Spec 0066: the Systems × Agents map in place of the orbital hologram, its counts read on this request.
+  const map = systemsMapModel(graphs, { graphs: loops?.count ?? graphs.length, source: loops?.source ?? 'bundled', tools: HUB_MCP_TOOL_COUNT,
+    facts: stats && stats.available ? stats.facts : null, notes: notebook && notebook.connected ? notebook.notes : null, notesReason: notebook && !notebook.connected ? 'not connected' : undefined })
+  const mapStats = [
+    { label: 'runs read', value: live ? live.runs.length : null, href: '/runs', brush: 'runs', detail: live ? `${statusCount('RUNNING')} running, of the newest ${live.limit}` : 'the runs cannot be read' },
+    { label: 'asks waiting', value: liveAsks ? asks.length : null, href: '/runs?status=PAUSED_ASK', brush: 'asks', detail: liveAsks ? 'runs paused on a question' : 'the runs cannot be read' },
+  ]
   return (
     <HomeBrush live={running}>
       <div className="cc-head wb-page-head">
@@ -89,7 +90,7 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
         </nav>
       </div>
       <HomeActivityDeck initial={initial} poll={activity?.poll ?? false} now={now} facts={stats && stats.available ? stats.facts : null} graphs={loops?.count ?? null}
-        asksKnown={liveAsks !== null} lead={hero} />
+        asksKnown={liveAsks !== null} map={{ model: map, stats: mapStats }} />
       <section className="tiles kpis cc-kpis" aria-label="Key numbers">
         <Kpi label="Agents" m={agentPulse(view, sheets)} Icon={Bot} href="/agents" brush="agents" />
         <Kpi label="Needs input" m={needs} Icon={BellRing} href="/runs?status=PAUSED_ASK" alert={needs.known && (needs.value ?? 0) > 0} brush="asks" />

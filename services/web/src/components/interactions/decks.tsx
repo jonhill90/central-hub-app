@@ -14,6 +14,8 @@ import { AgentTurnCard, AgentsAtWorkStrip, FleetList, OneScenePerAgent, StatShee
 import type { TurnView } from '@/lib/harness-visuals'
 import { HoloAgentCard } from './HoloAgentCard'
 import { NotebookReadActivityCard, TaskCoordinationStrip } from './WorkInteractions'
+import type { SystemsMapModel } from '@/lib/systems-map'
+import { SystemsAgentsMap, type MapStat } from '../SystemsAgentsMap'
 
 export interface DeckProps { initial: HubActivityEvent[]; poll: boolean; now: number }
 
@@ -25,15 +27,18 @@ export const HOME_PARTS = ['milestones', 'overnight', 'asks'] as const
 export type HomePart = (typeof HOME_PARTS)[number]
 
 /** /: the milestone track, what changed overnight and the asks with their deadline (the night shift is the run board's,
- *  NightShiftDeck). Spec 0062: `lead` (the hero) makes it the Command Center's first screen, on one stream: the hero, the
+ *  NightShiftDeck). Spec 0066: `map` (the Systems × Agents map, pulsed by this deck's events) is the hero in `lead`'s
+ *  place. Spec 0062: `lead` (the hero) makes it the Command Center's first screen, on one stream: the hero, the
  *  night shift and the asks side by side, the milestone track under them, each with its data-testid (spec 0064: and the
  *  one-row overnight strip under the track, so both are above the fold at 1440x900); `parts` picks
  *  which of the deck's parts show (the overnight digest further down the page, on its own). */
-export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown = true, lead = null, parts = HOME_PARTS }: DeckProps & { facts: number | null; graphs: number | null
+export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown = true, lead = null, map, parts = HOME_PARTS }: DeckProps & { facts: number | null; graphs: number | null
   /** Whether the asks could be read; when not, the ask card says so instead of "All clear". */
   asksKnown?: boolean
   /** Spec 0062: the first screen's hero; with it the deck is the top grid (night shift, asks, milestones). */
   lead?: ReactNode
+  /** Spec 0066: the Systems × Agents map as the hero, pulsed by this deck's own live events. */
+  map?: { model: SystemsMapModel; stats?: MapStat[] }
   parts?: readonly HomePart[] }) {
   const { events, status } = useHubActivityStream({ initial, poll })
   const asks = useMemo(() => escalations(events), [events])
@@ -42,10 +47,10 @@ export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown 
     facts, graphs, runs, claims: events.filter((e) => e.kind === 'task_claimed').length, handoffs: events.filter((e) => e.kind === 'task_handoff').length,
     verified: events.filter((e) => e.kind === 'run_completed' && e.source === 'loop.runs' && e.status === 'DELIVERED' && e.sha256).length,
   }
-  if (lead) {
+  if (lead || map) {
     return (
       <section className="xr-deck cc-top" aria-label="The hub at a glance and its night shift" data-deck="home-top" data-events={events.length} data-stream={status}>
-        <div className="cc-top-hero">{lead}</div>
+        <div className="cc-top-hero">{map ? <SystemsAgentsMap model={map.model} stats={map.stats} events={events} now={now} /> : lead}</div>
         <div className="cc-top-ns" data-testid="home-night-shift"><NightShiftGrid events={events} now={now} action={{ href: '/runs', label: 'Loops' }} /></div>
         <div className="cc-top-ask" data-testid="home-default-if-no-reply"><DefaultIfNoReplyCard asks={asks} now={now} known={asksKnown} /></div>
         <div className="cc-top-ms" data-testid="home-milestones"><MilestoneTrack counts={counts} /></div>

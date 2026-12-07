@@ -18,7 +18,9 @@ import { LIST_SQL, RUN_SQL } from '@/lib/runs-pg'
 import { ORG_PULSE_MS, agentTree, fromRunDetail, fromRuns, nameHash, normalizeActivity, orgChart, radarBlips, type HubActivityEvent } from '@/lib/hub-activity-stream'
 import { NO_BOXES, readBoxActivity } from '@/lib/box-activity'
 import { CommandCenter } from '@/components/CommandCenter'
-import { HomeHero } from '@/components/HomeHero'
+import { SystemsAgentsMap } from '@/components/SystemsAgentsMap'
+import { systemsMapModel } from '@/lib/systems-map'
+import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import { BRUSH_KEYS, HomeBrush } from '@/components/HomeBrush'
 import { CountUp } from '@/components/CountUp'
 import { countUpAt } from '@/components/useCountUp'
@@ -137,11 +139,11 @@ describe('the Command Center first screen (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T0
   const view = { state: 'off' as const, notes: {}, agents: null, providers: null, models: null, usage: null }
   const stats = { available: true as const, entities: 9, evidence: 20, facts: 1858, active_facts: 15, superseded_facts: 3, by_trust: { measured_live: 6, sourced: 5, inferred: 4, not_tested: 3 } }
   const page = html(createElement(CommandCenter, { sheets: 4, list, asked: list, stats, view, now: NOW, loops: { count: 16, source: 'bundled' }, activity: { events: fromRuns(list.runs), poll: false } }))
-  it('opens on one grid: the compact hero, the night shift and the asks side by side, the milestone track under them', () => {
+  it('opens on one grid: the hero (spec 0066: the Systems × Agents map), the night shift and the asks side by side, the milestone track under them', () => {
     const top = page.slice(page.indexOf('class="xr-deck cc-top"'), page.indexOf('aria-label="Key numbers"'))
     const at = (id: string) => top.indexOf(`data-testid="${id}"`)
-    expect(top).toContain('data-variant="compact"')
-    expect(at('home-night-shift')).toBeGreaterThan(top.indexOf('home-hero card'))
+    expect(at('home-systems-map')).toBeGreaterThan(-1)
+    expect(at('home-night-shift')).toBeGreaterThan(at('home-systems-map'))
     expect(at('home-default-if-no-reply')).toBeGreaterThan(at('home-night-shift'))
     expect(at('home-milestones')).toBeGreaterThan(at('home-default-if-no-reply'))
     expect(top).toContain('data-night-shift="live"'); expect(top).toContain('data-asks="1"'); expect(top).toContain('data-milestone="verified"')
@@ -152,7 +154,7 @@ describe('the Command Center first screen (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T0
     expect(page.indexOf('xr-card xr-overnight"')).toBeGreaterThan(page.indexOf('id="cc-board"'))
     expect(at('home-changed-overnight')).toBeGreaterThan(at('home-milestones'))
     expect(css).toMatch(/\.cc-top \{ display: grid; grid-template-columns: minmax\(0, 1\.3fr\) minmax\(0, 1fr\) minmax\(0, \.9fr\); grid-template-areas: "hero ns ask" "ms ms ms" "ov ov ov";/)
-    expect(css).toMatch(/\.home-hero\[data-variant="compact"\] \.hh-svg \{ max-height: 170px; \}/)
+    expect(css).toMatch(/\.sam-svg \{ display: block; width: 100%; height: auto; max-height: 300px;/)
     expect(css).toMatch(/@media \(max-width: 760px\) \{\s*\.cc-top \{ grid-template-columns: minmax\(0, 1fr\); grid-template-areas: "hero" "ns" "ask" "ms" "ov"; \}/)
   })
   it('brushes: each stat names its kind, each item its kinds, and the CSS spotlights every key', () => {
@@ -165,13 +167,14 @@ describe('the Command Center first screen (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T0
     expect(html(createElement(HomeBrush, { children: 'x' }))).toBe('<div class="home-brush">x</div>')
   })
   it('counts up, but the server (and a page with no script) shows the final numbers', () => {
-    expect(page).toContain('<strong>1,858</strong> facts'); expect(page).toContain('class="hh-n">1,858</text>')
+    expect(page).toContain('<tspan class="sam-n">1,858</tspan> facts')
     expect(page).toContain('<strong>2</strong> runs read'); expect(page).toContain('<strong>1</strong> asks waiting')
     expect(html(createElement(CountUp, { value: 12345 }))).toBe('12,345')
     expect([countUpAt(0, 100, 0, 900), countUpAt(0, 100, 450, 900), countUpAt(0, 100, 900, 900)]).toEqual([0, 88, 100])
-    const absent = html(createElement(HomeHero, { compact: true, facts: { label: 'facts', value: null, href: '/facts', detail: '' }, rings: [
-      { label: 'a', value: null, href: '/', detail: '' }, { label: 'b', value: 1, href: '/', detail: '' }, { label: 'c', value: 2, href: '/', detail: '' }] }))
-    expect(absent).toContain('<strong>Unavailable</strong> facts')
+    const absent = html(createElement(SystemsAgentsMap, { model: systemsMapModel(BUNDLED_GRAPHS, { graphs: 19, source: 'bundled', tools: 29, facts: null, notes: null }), events: [], now: NOW,
+      stats: [{ label: 'runs read', value: null, href: '/runs', detail: '' }] }))
+    expect(absent).toMatch(/aria-label="facts-db: Unavailable facts/)
+    expect(absent).toContain('<strong>Unavailable</strong> runs read')
   })
   it('the home deck without the hero keeps its parts, and with no event its idle states', () => {
     const idle = html(createElement(HomeActivityDeck, { initial: [], poll: false, now: NOW, facts: null, graphs: null, lead: createElement('p', null, 'hero') }))

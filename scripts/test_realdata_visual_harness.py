@@ -34,17 +34,21 @@ WAVE1_GOOD = {**STICK_FIGURES, "facts_loaded": 858, "rendered_entity_nodes": 220
               "share_kind_other": 0, "visible_labels": 14, "label_overlap_ratio": 0.0,
               "top_hub_labels": [f"hub {i}" for i in range(12)], "top_hubs_labelled": 12}
 HEALTHY = {"signed_in": True, "status": 200, "console_errors": 0, "page_errors": 0, "http_5xx": 0,
-           "breadcrumbs": 1, "h1_count": 1, "h1_display": ["flex"]}
+           "breadcrumbs": 1, "h1_count": 1, "h1_display": ["flex"], "pin_toggle": True}
 ON = {"first_screen": True, "top": 80, "bottom": 300}
 # Spec 0062: what each page shows when it passes.
 # Spec 0063: the 3D views' state when WebGL drew them.
 GL_FACTS = {"renderer": "webgl-3d", "settled": True, "lit_pixel_ratio": 0.09, "nan_positions": 0}
-GL_HOME = {"renderer": "webgl-3d", "ready": True, "lit_pixel_ratio": 0.07}
+# Spec 0066: the Systems × Agents map, the studio and the notebook's vault in 3D when they pass.
+MAP_OK = {"agents": 6, "systems": 8, "edges": 31, "pulse": "quiet"}
+GL_NOTEBOOK = {"renderer": "webgl-3d", "ready": True, "settled": True, "nodes": 5400, "edges": 9000, "lit_pixel_ratio": 0.03, "nan_positions": 0}
 PAGE_OK = {
     "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": GL_FACTS},
-    "/": {"testids_first_screen": {i: ON for i in ("home-night-shift", "home-milestones",
+    "/": {"testids_first_screen": {i: ON for i in ("home-systems-map", "home-night-shift", "home-milestones",
                                                          "home-default-if-no-reply", "home-changed-overnight")},
-          "renderers": ["webgl-3d"], "home_gl": GL_HOME},
+          "renderers": ["svg"], "systems_map": MAP_OK},
+    "/studio": {"testids_first_screen": {"studio-palette": ON, "studio-grid": ON}, "studio": {"cards": 7, "preset": "command-ops"}},
+    "/notebook": {"testids_first_screen": {"notebook-graph": ON}, "notebook_graph": {"state": "empty", "nodes": 0, "edges": 0}},
     "/runs": {"loop_definition_cards": 19},
     "/connect/systems": {"egress_badges": [{"status": "unreachable_from_c1", "kind": "obsidian"},
                                            {"status": "unreachable_from_c1", "kind": "proxmox"},
@@ -81,7 +85,7 @@ def run_results(**fields) -> list[dict]:
 
 
 def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, run_res: list[dict] | None = None,
-                 seed: dict | None = SEED_OK, counts: dict | None = None, **route):
+                 seed: dict | None = SEED_OK, counts: dict | None = None, notebook: bool = False, **route):
     """A manifest from made-up results, with real PNG files on disk so their sha256 is read back."""
     tmp = tempfile.TemporaryDirectory()
     out = Path(tmp.name)
@@ -93,7 +97,7 @@ def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = Non
         for key in ("screenshot", "screenshot_full"):
             (out / r[key]).write_bytes(f"png {r[key]}".encode())
             shots.append({"file": r[key], "route": r["route"], "viewport": r["viewport"]})
-    metrics = H.build_metrics(res, counts, run_results=run_res, seed=seed)
+    metrics = H.build_metrics(res, counts, run_results=run_res, seed=seed, notebook=notebook)
     (out / "metrics.json").write_text(json.dumps(metrics))
     manifest = H.build_manifest(out=out, metrics=metrics, facts_sql=FIXTURE, facts_sha256=H.sha256_file(FIXTURE),
                                 db_counts=counts, header=H.header_counts(FIXTURE.read_text()), git={"sha": "abc", "dirty": False},
@@ -256,11 +260,12 @@ class Spec0064(unittest.TestCase):
 
 
 class Spec0063(unittest.TestCase):
-    def test_a_passing_run_records_webgl_on_facts_and_home(self):
+    def test_a_passing_run_records_webgl_on_facts(self):
         tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
         with tmp:
             self.assertTrue(metrics["spec0063_pass"] and m["assert_spec0063_pass"] and m["gate_pass"])
-            self.assertEqual(set(metrics["spec0063_checks"]), {"/facts", "/"})
+            # Spec 0066: / is the Systems × Agents map now, checked by spec0066_checks.
+            self.assertEqual(set(metrics["spec0063_checks"]), {"/facts"})
             self.assertEqual(len(metrics["spec0063_checks"]["/facts"]), len(H.VIEWPORTS))
 
     def test_a_2d_fallback_a_blank_canvas_or_a_nan_each_fails_the_gate(self):
@@ -269,8 +274,6 @@ class Spec0063(unittest.TestCase):
             ("/facts", "mobile-dark", {"gl_state": {**GL_FACTS, "lit_pixel_ratio": 0}}, "the WebGL canvas is blank"),
             ("/facts", None, {"gl_state": {**GL_FACTS, "nan_positions": 3}}, "nan_positions 3 != 0"),
             ("/facts", None, {"gl_state": None}, "renderer None, not webgl-3d"),
-            ("/", "desktop-light", {"renderers": ["svg"], "home_gl": None}, "no stage drawn by webgl-3d"),
-            ("/", None, {"home_gl": {**GL_HOME, "lit_pixel_ratio": None}}, "the WebGL canvas is blank"),
         )
         for route, viewport, fields, want in cases:
             with self.subTest(route=route, fields=fields):
@@ -282,8 +285,79 @@ class Spec0063(unittest.TestCase):
 
     def test_the_driver_reads_the_renderer_and_both_3d_states(self):
         src = (HERE / "realdata_playwright.mjs").read_text()
-        for s in ("renderers: all('[data-renderer]')", "window.__FACTS_GRAPH_STATE__", "window.__HOME_BRAIN_STATE__"):
+        for s in ("renderers: all('[data-renderer]')", "window.__FACTS_GRAPH_STATE__", "window.__NOTEBOOK_GRAPH_STATE__"):
             self.assertIn(s, src)
+        self.assertNotIn("__HOME_BRAIN_STATE__", src)
+
+
+class Spec0066(unittest.TestCase):
+    def test_covers_the_studio_and_drops_home_from_the_webgl_routes(self):
+        self.assertIn("/studio", H.ROUTES)
+        self.assertEqual(H.WEBGL_ROUTES, {"/facts": 0.005})
+        self.assertIn("home-systems-map", H.FIRST_SCREEN["/"][0])
+        self.assertEqual(H.FIRST_SCREEN["/studio"][0], ("studio-palette", "studio-grid"))
+
+    def test_a_passing_run_records_spec0066_and_whether_a_notebook_was_connected(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(metrics["spec0066_pass"] and m["assert_spec0066_pass"] and m["gate_pass"])
+            self.assertFalse(m["notebook_connected"])
+            self.assertEqual(set(metrics["spec0066_checks"]), set(H.ROUTES))
+            files = {s["file"] for s in m["screenshots"]}
+            for v in ("desktop-dark", "desktop-light"):
+                self.assertIn(f"{v}-studio.png", files)
+                self.assertIn(f"{v}-notebook.png", files)
+
+    def test_with_a_notebook_the_vault_must_be_drawn_in_3d(self):
+        nb = {"notebook_graph": {"state": "graph", "nodes": 5400, "edges": 9000}, "notebook_gl": GL_NOTEBOOK, "renderers": ["webgl-3d"]}
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=changed(WAVE1_GOOD, "/notebook", None, **nb), notebook=True)
+        with tmp:
+            self.assertTrue(m["assert_spec0066_pass"] and m["gate_pass"] and m["notebook_connected"])
+        cases = (
+            ({}, "the notebook graph card is empty, not graph"),
+            ({**nb, "notebook_gl": {**GL_NOTEBOOK, "renderer": "none"}}, "drawn by none, not webgl-3d"),
+            ({**nb, "notebook_gl": {**GL_NOTEBOOK, "lit_pixel_ratio": 0}}, "the WebGL canvas is blank"),
+            ({**nb, "notebook_gl": {**GL_NOTEBOOK, "nan_positions": 2}}, "notebook nan_positions 2 != 0"),
+            ({**nb, "notebook_gl": None}, "drawn by None"),
+        )
+        for fields, want in cases:
+            with self.subTest(fields=fields):
+                tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=changed(WAVE1_GOOD, "/notebook", "desktop-dark", **fields), notebook=True)
+                with tmp:
+                    self.assertFalse(m["assert_spec0066_pass"] or m["gate_pass"])
+                    self.assertIn(want, " | ".join(f for fs in m["spec0066_failures"].values() for f in fs))
+
+    def test_each_spec0066_assertion_alone_fails_the_gate(self):
+        cases = (
+            ("/work", "mobile-dark", {"pin_toggle": False}, "no Pin toggle in the top bar"),
+            ("/", None, {"systems_map": {**MAP_OK, "agents": 5}}, "draws 5 agents and 8 systems"),
+            ("/", "desktop-dark", {"systems_map": {**MAP_OK, "edges": 0}}, "draws no flow"),
+            ("/", None, {"systems_map": None}, "draws None agents"),
+            ("/studio", None, {"studio": {"cards": 0}}, "the studio shows 0 cards"),
+            ("/notebook", "desktop-light", {"notebook_graph": {"state": "graph"}}, "is graph, not empty"),
+            ("/notebook", None, {"notebook_graph": None}, "is None, not empty"),
+        )
+        for route, viewport, fields, want in cases:
+            with self.subTest(route=route, fields=fields):
+                tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=changed(WAVE1_GOOD, route, viewport, **fields))
+                with tmp:
+                    self.assertFalse(m["assert_spec0066_pass"] or m["gate_pass"])
+                    self.assertIn(want, " | ".join(f for fs in m["spec0066_failures"].values() for f in fs))
+
+    def test_the_studio_must_be_on_the_desktop_first_screen(self):
+        res = changed(WAVE1_GOOD, "/studio", "desktop-dark", testids_first_screen={"studio-palette": ON})
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertFalse(m["gate_pass"])
+            self.assertIn("studio-grid is not on the page", " | ".join(f for fs in m["spec0062_failures"].values() for f in fs))
+
+    def test_the_notebook_dir_is_passed_to_the_web_app_and_never_written_out(self):
+        src = (HERE / "realdata_visual_harness.py").read_text()
+        self.assertIn('"--notebook-dir"', src)
+        self.assertIn('{"HUB_NOTEBOOK_DIR": notebook_dir}', src)
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertNotIn("HUB_NOTEBOOK_DIR", json.dumps(m) + json.dumps(metrics))
 
 
 class Spec0062(unittest.TestCase):

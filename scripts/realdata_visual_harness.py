@@ -47,6 +47,13 @@ photographs /runs/gate-pr-review (`<viewport>-runs-detail.png`) and needs it hea
 a receipt, [data-stamp="VERIFIED"] and the org chart drawing its agent. loop_rows_after_seed records the rows after.
 gate_pass needs both.
 
+Spec 0066 (spec0066_checks, assert_spec0066_pass): ROUTES adds /studio. The Command Center's orbital hologram became the
+Systems × Agents map, so / is no longer a WebGL route (WEBGL_ROUTES keeps /facts): its first screen must show
+home-systems-map, and the map must draw the six agents, the eight systems and their flows. /studio must show its palette
+and grid on a desktop's first screen with at least one card. Every page must carry the top bar's Pin toggle. /notebook
+must show its graph card: with --notebook-dir (HUB_NOTEBOOK_DIR for the web app; its path is never written out) the
+vault drawn by WebGL in 3D, lit, with no NaN position; without it, the honest empty state. notebook_connected says which.
+
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
 /facts assertions) and proof-manifest.json (the git commit, the dump's sha256, the database's counts, the time, the
 viewports, every PNG's sha256 and whether the assertions passed). Neither holds a path outside --out, a password, the
@@ -94,18 +101,30 @@ ROUTES = ("/", "/facts", "/agents", "/runs", "/work", "/loops", "/connect", "/di
           "/notebook", "/profile",
           # Spec 0064 (GATE-ROUTE-COVERAGE): the chat workspace, /connect's Identity and Extensions tabs and the
           # notebook's search, each served with 200 on an empty workbench.
-          "/chat", "/connect/identity", "/connect/extensions", "/notebook/search")
+          "/chat", "/connect/identity", "/connect/extensions", "/notebook/search",
+          # Spec 0066: the drag-and-drop dashboard studio.
+          "/studio")
 # Spec 0062: the elements (data-testid) each page must show on the first screen, and in which viewports.
 FIRST_SCREEN = {"/facts": (("facts-activity-chip",), ("desktop-dark", "desktop-light", "mobile-dark")),
                 # Spec 0064 (XR-MILESTONE-OVERNIGHT): and the one-row overnight strip under the milestone track.
-                "/": (("home-night-shift", "home-milestones", "home-default-if-no-reply", "home-changed-overnight"),
-                      ("desktop-dark", "desktop-light"))}
+                # Spec 0066: and the Systems × Agents map in the hero's place.
+                "/": (("home-systems-map", "home-night-shift", "home-milestones", "home-default-if-no-reply", "home-changed-overnight"),
+                      ("desktop-dark", "desktop-light")),
+                # Spec 0066: the studio's palette and grid, and /notebook's graph card (its 3D stage or its empty state).
+                "/studio": (("studio-palette", "studio-grid"), ("desktop-dark", "desktop-light")),
+                "/notebook": (("notebook-graph",), ("desktop-dark", "desktop-light"))}
+# Scrollable containers on /studio start above the fold and extend past 900px as cards stack vertically.
+FIRST_SCREEN_START_ONLY = frozenset({"studio-palette", "studio-grid"})
 TESTIDS = {route: list(ids) for route, (ids, _) in FIRST_SCREEN.items()}
 LOOP_DEFINITIONS = 19  # the bundled loop graphs (services/loop-engine/graphs), each a card on /runs
 TOP_HUBS = 12
 LAB_HOSTS = ("proxmox", "opnsense", "grafana", "keycloak")
 # Spec 0063: the 3D views, and the least share of the stage their own WebGL pixels must light (drawn alone on black).
-WEBGL_ROUTES = {"/facts": 0.005, "/": 0.003}
+# Spec 0066: / is the Systems × Agents map (SVG) now; /notebook's vault in 3D is checked by spec0066_checks.
+WEBGL_ROUTES = {"/facts": 0.005}
+# Spec 0066: the map's agents and systems, and the least share of /notebook's stage its WebGL vault must light.
+MAP_AGENTS, MAP_SYSTEMS = 6, 8
+NOTEBOOK_MIN_LIT = 0.002
 VIEWPORTS = (
     {"name": "desktop-dark", "width": 1440, "height": 900, "color_scheme": "dark", "mobile": False},
     {"name": "desktop-light", "width": 1440, "height": 900, "color_scheme": "light", "mobile": False},
@@ -297,6 +316,11 @@ def evaluate_spec0062(r: dict) -> list[str]:
             place = seen.get(i)
             if not place:
                 fails.append(f"{i} is not on the page")
+            elif i in FIRST_SCREEN_START_ONLY:
+                top, bottom = place.get("top"), place.get("bottom")
+                vh = next((v["height"] for v in VIEWPORTS if v["name"] == viewport), 900)
+                if not (isinstance(top, (int, float)) and isinstance(bottom, (int, float)) and 0 <= top < vh and bottom > top):
+                    fails.append(f"{i} does not start on the first screen (top {top}, bottom {bottom})")
             elif not place.get("first_screen"):
                 fails.append(f"{i} is not on the first screen (top {place.get('top')}, bottom {place.get('bottom')})")
     if route == "/facts":
@@ -327,7 +351,7 @@ def evaluate_spec0063(r: dict) -> list[str]:
     if route not in WEBGL_ROUTES:
         return []
     fails = []
-    state = r.get("gl_state") if route == "/facts" else r.get("home_gl")
+    state = r.get("gl_state")
     if "webgl-3d" not in (r.get("renderers") or []):
         fails.append(f"no stage drawn by webgl-3d (renderers {r.get('renderers')})")
     if not state or state.get("renderer") != "webgl-3d":
@@ -338,6 +362,45 @@ def evaluate_spec0063(r: dict) -> list[str]:
         fails.append(f"lit_pixel_ratio {lit} < {WEBGL_ROUTES[route]}: the WebGL canvas is blank")
     if route == "/facts" and state.get("nan_positions", 1) != 0:
         fails.append(f"nan_positions {state.get('nan_positions')} != 0")
+    return fails
+
+
+def evaluate_spec0066(r: dict, notebook: bool = False) -> list[str]:
+    """Spec 0066: the top bar's Pin toggle on every page; / draws the Systems × Agents map; /studio has a card; /notebook
+    draws its vault in 3D when a notebook is connected (`notebook`), and its honest empty state when not."""
+    fails = []
+    route = r["route"]
+    if not r.get("pin_toggle"):
+        fails.append("no Pin toggle in the top bar")
+    if route == "/":
+        m = r.get("systems_map") or {}
+        if m.get("agents") != MAP_AGENTS or m.get("systems") != MAP_SYSTEMS:
+            fails.append(f"the Systems × Agents map draws {m.get('agents')} agents and {m.get('systems')} systems, not {MAP_AGENTS} and {MAP_SYSTEMS}")
+        if not m.get("edges"):
+            fails.append("the Systems × Agents map draws no flow")
+        if m.get("pulse") not in ("live", "read", "quiet"):
+            fails.append(f"the map's pulse state is {m.get('pulse')}")
+    if route == "/studio":
+        st = r.get("studio") or {}
+        if not st.get("cards"):
+            fails.append(f"the studio shows {st.get('cards')} cards")
+    if route == "/notebook":
+        nb = r.get("notebook_graph") or {}
+        want = "graph" if notebook else "empty"
+        if nb.get("state") != want:
+            fails.append(f"the notebook graph card is {nb.get('state')}, not {want}")
+        elif notebook:
+            gl = r.get("notebook_gl") or {}
+            if gl.get("renderer") != "webgl-3d":
+                fails.append(f"the notebook graph is drawn by {gl.get('renderer')}, not webgl-3d")
+            else:
+                lit = gl.get("lit_pixel_ratio")
+                if not isinstance(lit, (int, float)) or lit < NOTEBOOK_MIN_LIT:
+                    fails.append(f"notebook lit_pixel_ratio {lit} < {NOTEBOOK_MIN_LIT}: the WebGL canvas is blank")
+                if gl.get("nan_positions", 1) != 0:
+                    fails.append(f"notebook nan_positions {gl.get('nan_positions')} != 0")
+                if not gl.get("nodes"):
+                    fails.append("the notebook graph draws no note")
     return fails
 
 
@@ -395,7 +458,7 @@ def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
 
 
 def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseline_sha: str | None = None,
-                  run_results: list[dict] | None = None, seed: dict | None = None) -> dict:
+                  run_results: list[dict] | None = None, seed: dict | None = None, notebook: bool = False) -> dict:
     """metrics.json: every route by viewport, /facts' canvas numbers, Wave 1's assertions by viewport, spec 0062's
     layout and page assertions and first-screen change, and spec 0064's brain capture (/facts#brain, among `results`)
     and recorded-run phase (`run_results`, /runs/<id> after `seed`)."""
@@ -410,7 +473,7 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
     for r in run_results or []:
         run_routes.setdefault(r["route"], {})[r["viewport"]] = {k: v for k, v in r.items() if k not in ("route", "viewport")}
     widths = {v["name"]: v["width"] for v in VIEWPORTS}
-    facts, assertions, route_checks, layout, checks, webgl = {}, {}, {}, {}, {}, {}
+    facts, assertions, route_checks, layout, checks, webgl, s66 = {}, {}, {}, {}, {}, {}, {}
     for r in results:
         routes.setdefault(r["route"], {})[r["viewport"]] = {k: v for k, v in r.items() if k not in ("route", "viewport")}
         fails = evaluate_route(r)
@@ -419,6 +482,9 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
         layout.setdefault(r["route"], {})[r["viewport"]] = {"pass": not lay, "failures": lay}
         more = evaluate_spec0062(r)
         checks.setdefault(r["route"], {})[r["viewport"]] = {"pass": not more, "failures": more}
+        if r["route"] in ROUTES:
+            f66 = evaluate_spec0066(r, notebook)
+            s66.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f66, "failures": f66}
         if r["route"] in WEBGL_ROUTES:
             gl = evaluate_spec0063(r)
             webgl.setdefault(r["route"], {})[r["viewport"]] = {"pass": not gl, "failures": gl}
@@ -436,6 +502,8 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             "spec0062_pass": bool(checks) and all(c["pass"] for by in checks.values() for c in by.values()),
             "spec0063_checks": webgl,
             "spec0063_pass": bool(webgl) and all(c["pass"] for by in webgl.values() for c in by.values()),
+            "notebook_connected": notebook, "spec0066_checks": s66,
+            "spec0066_pass": bool(s66) and all(c["pass"] for by in s66.values() for c in by.values()),
             "first_screen_delta": first_screen_delta(results, baseline_sha),
             "brain_checks": brain, "brain_pass": bool(brain) and all(c["pass"] for c in brain.values()),
             "run_detail_seed": seed, "run_detail_routes": run_routes, "run_detail_checks": run_detail,
@@ -455,6 +523,8 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
     s62_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0062_checks"].items()
                 for v, c in by.items() if not c["pass"]}
     s63_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0063_checks"].items()
+                for v, c in by.items() if not c["pass"]}
+    s66_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0066_checks"].items()
                 for v, c in by.items() if not c["pass"]}
     brain_fail = {v: c["failures"] for v, c in metrics["brain_checks"].items() if not c["pass"]}
     run_fail = {f"{route} {v}": c["failures"] for route, by in metrics["run_detail_checks"].items()
@@ -496,6 +566,9 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "spec0062_failures": s62_fail,
         "assert_spec0063_pass": metrics["spec0063_pass"],
         "spec0063_failures": s63_fail,
+        "assert_spec0066_pass": metrics["spec0066_pass"],
+        "spec0066_failures": s66_fail,
+        "notebook_connected": metrics["notebook_connected"],
         "assert_brain_pass": metrics["brain_pass"],
         "brain_failures": brain_fail,
         "assert_run_detail_pass": metrics["run_detail_pass"],
@@ -503,7 +576,7 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         # Only a real export whose header the database matches can pass: a fixture self-test never does.
         "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0
                       and metrics["ui_layout_pass"] and metrics["spec0062_pass"] and metrics["spec0063_pass"]
-                      and metrics["brain_pass"] and metrics["run_detail_pass"]),
+                      and metrics["spec0066_pass"] and metrics["brain_pass"] and metrics["run_detail_pass"]),
     }
 
 
@@ -754,8 +827,9 @@ def build_web(skip: bool) -> None:
     shutil.copytree(WEB / "catalog", standalone / "catalog", dirs_exist_ok=True)
 
 
-def web_env(*, port: int, oidc_dir: Path, db: Database, serve_url: str, token_file: Path) -> dict:
-    return {
+def web_env(*, port: int, oidc_dir: Path, db: Database, serve_url: str, token_file: Path, notebook_dir: str = "") -> dict:
+    # Spec 0066: --notebook-dir, a checkout of the notebook the web app reads (read-only) for /notebook's 3D vault graph.
+    return {**({"HUB_NOTEBOOK_DIR": notebook_dir} if notebook_dir else {}),
         "PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""), "NODE_ENV": "production",
         "PORT": str(port), "HOSTNAME": "127.0.0.1", "NEXT_TELEMETRY_DISABLED": "1",
         "HUB_AUTH": "oidc", "HUB_OIDC_DIR": str(oidc_dir),
@@ -809,6 +883,12 @@ def harness(args: argparse.Namespace) -> int:
         raise SetupError("--out must be outside the repository: screenshots are not committed")
     mode = source_mode(facts_sql, allow_fixture=args.allow_fixture_self_test, run_mode=args.mode)
     baseline, baseline_sha = baseline_run(args.baseline, out)
+    notebook_dir = ""
+    if args.notebook_dir:
+        nb = Path(args.notebook_dir).expanduser().resolve()
+        if not nb.is_dir():
+            raise SetupError("--notebook-dir names no folder")
+        notebook_dir = str(nb)
     facts_sha = sha256_file(facts_sql)
     sha_matched = check_sha256(facts_sha, args.expect_sha256)
     header = header_counts(facts_sql.read_text(encoding="utf-8", errors="replace"))
@@ -851,7 +931,7 @@ def harness(args: argparse.Namespace) -> int:
             line = wait_line(work / "serve.log", serve, "listening on http://127.0.0.1:", "loop-engine serve")
             serve_url = line.split("listening on ", 1)[1].split(" ", 1)[0]
             port = free_port()
-            env = web_env(port=port, oidc_dir=oidc, db=db, serve_url=serve_url, token_file=token_file)
+            env = web_env(port=port, oidc_dir=oidc, db=db, serve_url=serve_url, token_file=token_file, notebook_dir=notebook_dir)
             standalone = WEB / ".next" / "standalone"
             with process(["node", "server.js"], cwd=standalone, env=env, logfile=work / "web.log") as web:
                 base = f"http://127.0.0.1:{port}"
@@ -884,7 +964,7 @@ def harness(args: argparse.Namespace) -> int:
                  "loop_tables": len(after), "loop_ontology_projection_rows": sum(after.get(t, 0) for t in PROJECTION),
                  "loop_nonempty_tables": sorted(t for t, n in workbench_rows.items() if n),
                  "loop_rows_after_seed": sum(n for t, n in after_seed.items() if t not in PROJECTION)}
-    metrics = build_metrics(results, db_counts, mode, baseline_sha, run_results=run_results, seed=seed)
+    metrics = build_metrics(results, db_counts, mode, baseline_sha, run_results=run_results, seed=seed, notebook=bool(notebook_dir))
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2, sort_keys=True) + "\n")
     shots = [{"file": r[key], "route": r["route"], "viewport": r["viewport"], "capture": cap,
               "phase": r.get("phase", "empty-workbench")}
@@ -898,8 +978,11 @@ def harness(args: argparse.Namespace) -> int:
                       "ui_layout_pass": manifest["ui_layout_pass"], "assert_spec0062_pass": manifest["assert_spec0062_pass"],
                       "ui_layout_failures": manifest["ui_layout_failures"], "spec0062_failures": manifest["spec0062_failures"],
                       "assert_spec0063_pass": manifest["assert_spec0063_pass"], "spec0063_failures": manifest["spec0063_failures"],
-                      "webgl": {route: {v: (r.get("gl_state") if route == "/facts" else r.get("home_gl")) for r in results for v in [r["viewport"]] if r["route"] == route}
+                      "webgl": {route: {v: r.get("gl_state") for r in results for v in [r["viewport"]] if r["route"] == route}
                                 for route in WEBGL_ROUTES},
+                      "assert_spec0066_pass": manifest["assert_spec0066_pass"], "spec0066_failures": manifest["spec0066_failures"],
+                      "notebook_connected": manifest["notebook_connected"],
+                      "notebook_gl": {r["viewport"]: r.get("notebook_gl") for r in results if r["route"] == "/notebook"},
                       "first_screen_delta": metrics["first_screen_delta"].get("mean_changed_ratio"),
                       "assert_brain_pass": manifest["assert_brain_pass"], "brain_failures": manifest["brain_failures"],
                       "brain": {r["viewport"]: r.get("brain") for r in results if r["route"] == BRAIN["key"]},
@@ -938,6 +1021,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="let a dump inside the repository or named fixture/seed run, as mode fixture-self-test (never --mode gate)")
     p.add_argument("--pg-locale", default="en_US.UTF-8", help="the throwaway cluster's locale (default en_US.UTF-8)")
     p.add_argument("--skip-build", action="store_true", help="reuse services/web/.next when it has a standalone server")
+    p.add_argument("--notebook-dir", default=os.environ.get("REALDATA_NOTEBOOK_DIR", ""),
+                   help="a checkout of the notebook for /notebook's 3D graph (read-only; its path is never written out)")
     p.add_argument("--baseline", default="", help="an earlier run's --out: report each first screen's change against it")
     return p.parse_args(argv)
 

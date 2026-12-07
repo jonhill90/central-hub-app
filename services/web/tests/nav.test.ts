@@ -44,7 +44,7 @@ describe('grouped workbench menu (spec 0034)', () => {
     // Spec 0036 adds the Connect section, between Build and Account; spec 0038 adds Chat after Loops.
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
       ['Operate', ['Home /', 'Loops /runs', 'Chat /chat', 'Work /work', 'Systems /systems']],
-      ['Build', ['Agents /agents', 'Facts /facts', 'Notebook /notebook', 'Harness /harness', 'Dictionary /dictionary']],
+      ['Build', ['Agents /agents', 'Facts /facts', 'Notebook /notebook', 'Harness /harness', 'Dictionary /dictionary', 'Studio /studio']],
       ['Connect', ['Connect /connect']],
       ['Account', ['Profile /profile']],
     ])

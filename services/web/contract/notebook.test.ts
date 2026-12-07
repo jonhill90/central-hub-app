@@ -13,8 +13,11 @@ describe('notebook API', () => {
     const st = (await (await fetch(BASE + '/api/v1/notebook')).json()) as { connected: boolean }
     const folder = await fetch(BASE + '/api/v1/notebook/folder')
     const search = await fetch(BASE + '/api/v1/notebook/search?q=a')
-    if (!st.connected) { expect(folder.status).toBe(503); expect(search.status).toBe(503); return }
+    const graph = await fetch(BASE + '/api/v1/notebook/graph')
+    if (!st.connected) { expect(folder.status).toBe(503); expect(search.status).toBe(503); expect(graph.status).toBe(503); return }
     expect(validator('NotebookFolder')(await folder.json()).ok).toBe(true)
+    // Spec 0066: the vault graph.
+    expect(validator('NotebookGraph')(await graph.json()).ok).toBe(true)
     expect(validator('NotebookSearch')(await search.json()).ok).toBe(true)
     expect((await fetch(BASE + '/api/v1/notebook/note?path=../x.md')).status).toBe(400)
     expect((await fetch(BASE + '/api/v1/notebook/note?path=nothing.md')).status).toBe(404)

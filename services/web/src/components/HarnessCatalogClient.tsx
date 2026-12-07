@@ -3,7 +3,7 @@
 // no script every item shows, grouped by kind. Spec 0053: the graphs' group is the page's gallery of loop graphs, each
 // with its picture, until a search narrows it to cards; a kind with nothing in it says why, with a picture. Spec 0054:
 // above them, the Harness Flow Atlas: the hub core and its parts, live, a click on one filtering the catalog. Spec 0062:
-// between them, the loop lab (components/harness/), its orrery brushed by this filter and search.
+// between them, the loop lab (components/harness/).
 import Link from 'next/link'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Bot, Boxes, Cable, Network, Search, Workflow } from 'lucide-react'
@@ -34,7 +34,7 @@ export function HarnessCatalogClient({ items, gallery = null, atlas = null, lab 
     <>
       {atlas && <HarnessFlowAtlas spokes={atlas.spokes} events={events} active={filter === 'all' ? null : filter}
         onFilter={(f) => setFilter((cur) => (cur === f ? 'all' : (HARNESS_FILTERS.some((x) => x.id === f) ? f as HarnessFilter : cur)))} />}
-      {lab && <HarnessLoopLab data={lab} events={events} filter={filter} q={q} />}
+      {lab && <HarnessLoopLab data={lab} events={events} />}
       <div className="harness-bar">
         <label className="harness-search"><Search size={16} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search graphs, endpoints, agents, rooms…" aria-label="Search the harness" /></label>
         <div className="sorter-buttons" role="group" aria-label="Show one kind">

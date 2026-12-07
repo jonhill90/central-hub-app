@@ -28,7 +28,9 @@ const RUN_SELECT = 'SELECT r.run_id, r.graph_id, r.status, r.final_node, r.recei
   + ` ${T('r.created_at')} AS created_at, ${T('r.updated_at')} AS updated_at,`
   + ` CASE WHEN r.status IN ('DELIVERED', 'ABORTED', 'FAILED') THEN ${T('r.updated_at')} END AS finished_at,`
   // Spec 0062: the run that started this one (spec 0056's parent_run_id), through to_jsonb so an older schema reads as none.
-  + " (to_jsonb(r) ->> 'parent_run_id') AS parent_run_id"
+  + " (to_jsonb(r) ->> 'parent_run_id') AS parent_run_id,"
+  // Spec 0064 (XR-M24): the paths a dry run declared (loop.runs.changed_files_json, JSON text), through to_jsonb too.
+  + " (to_jsonb(r) ->> 'changed_files_json') AS changed_files_json"
   + ' FROM loop.runs AS r LEFT JOIN LATERAL (SELECT SUM(s.tokens_in) AS tokens_in, SUM(s.tokens_out) AS tokens_out'
   + ' FROM loop.steps AS s WHERE s.run_id = r.run_id) AS t ON true'
 
@@ -44,7 +46,13 @@ const LEASE_SELECT = `, ${L('lease_owner')} AS lease_owner, ${LT('lease_expires_
 // $1 run_id.
 export const RUN_SQL = `${RUN_SELECT.replace(' FROM loop.runs AS r', `${LEASE_SELECT} FROM loop.runs AS r`)} WHERE r.run_id = $1::text`
 // $1 run_id, $2 how many of the newest rows; returned oldest first.
-export const STEPS_SQL = `SELECT step_index, node_id, round_num, status, verdict, tokens_in::text AS tokens_in, tokens_out::text AS tokens_out, receipt_sha256, ${T('created_at')} AS created_at`
+// Spec 0064 (XR-M24): of a step's output only two keys are read, never the rest (a worker's stdout stays unread): a
+// unified diff a worker left as text (`diff`, its first DIFF_MAX characters) and the paths it changed (`changed_files`,
+// as the CLI builder records them).
+export const DIFF_MAX = 12000
+export const STEPS_SQL = `SELECT step_index, node_id, round_num, status, verdict, tokens_in::text AS tokens_in, tokens_out::text AS tokens_out, receipt_sha256, ${T('created_at')} AS created_at,`
+  + ` CASE WHEN jsonb_typeof(output -> 'diff') = 'string' THEN left(output ->> 'diff', ${DIFF_MAX}) END AS diff,`
+  + " CASE WHEN jsonb_typeof(output -> 'changed_files') = 'array' THEN output -> 'changed_files' END AS changed_files"
   + ' FROM (SELECT * FROM loop.steps WHERE run_id = $1::text ORDER BY seq DESC LIMIT $2::int) AS s ORDER BY step_index, seq'
 // Spec 0057: an agent_message event's body (the two runs, agents, channel and type; never the payload) is read too.
 export const EVENTS_SQL = `SELECT kind, node_id, step_index, ${T('created_at')} AS created_at,`

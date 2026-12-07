@@ -8,7 +8,7 @@ import type { RunSummary } from '@/lib/hub'
 import { agentScenes, escalations, orgChart, radarBlips, statSheet, type HubActivityEvent, type StatInput } from '@/lib/hub-activity-stream'
 import { useHubActivityStream, useReducedMotion } from '../useHubActivityStream'
 import { LiveBadge, IdleNote } from './parts'
-import { ChangedOvernightDigest, DefaultIfNoReplyCard, MilestoneTrack, NightShiftGrid } from './HomeInteractions'
+import { ChangedOvernightDigest, ChangedOvernightStrip, DefaultIfNoReplyCard, MilestoneTrack, NightShiftGrid } from './HomeInteractions'
 import { AgentOrgChart, BoxActivityCard, EdgeBundledRunGraph, EscalationBar, HandoffFlow, RadarAgentPicker, SearchFanTrace, SwarmPlume, TaskPickupStrip, TerminalAgentTree, VerdictSorter, VerifiedStamp } from './RunInteractions'
 import { AgentTurnCard, AgentsAtWorkStrip, FleetList, OneScenePerAgent, StatSheet20 } from './AgentInteractions'
 import type { TurnView } from '@/lib/harness-visuals'
@@ -26,7 +26,8 @@ export type HomePart = (typeof HOME_PARTS)[number]
 
 /** /: the milestone track, what changed overnight and the asks with their deadline (the night shift is the run board's,
  *  NightShiftDeck). Spec 0062: `lead` (the hero) makes it the Command Center's first screen, on one stream: the hero, the
- *  night shift and the asks side by side, the milestone track under them, each with its data-testid; `parts` picks
+ *  night shift and the asks side by side, the milestone track under them, each with its data-testid (spec 0064: and the
+ *  one-row overnight strip under the track, so both are above the fold at 1440x900); `parts` picks
  *  which of the deck's parts show (the overnight digest further down the page, on its own). */
 export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown = true, lead = null, parts = HOME_PARTS }: DeckProps & { facts: number | null; graphs: number | null
   /** Whether the asks could be read; when not, the ask card says so instead of "All clear". */
@@ -48,6 +49,7 @@ export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown 
         <div className="cc-top-ns" data-testid="home-night-shift"><NightShiftGrid events={events} now={now} action={{ href: '/runs', label: 'Loops' }} /></div>
         <div className="cc-top-ask" data-testid="home-default-if-no-reply"><DefaultIfNoReplyCard asks={asks} now={now} known={asksKnown} /></div>
         <div className="cc-top-ms" data-testid="home-milestones"><MilestoneTrack counts={counts} /></div>
+        <div className="cc-top-ov" data-testid="home-changed-overnight"><ChangedOvernightStrip events={events} now={now} /></div>
       </section>
     )
   }

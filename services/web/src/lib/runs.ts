@@ -26,10 +26,25 @@ export interface RunSummary {
   lease?: RunLease
   /** Spec 0062: the run that started this one (loop.runs.parent_run_id, spec 0056); left out when it has none. */
   parent_run_id?: string
+  /** Spec 0064: the paths a dry run declared it changes (loop.runs.changed_files_json); left out when it names none. */
+  changed_files?: string[]
 }
 export interface RunStep {
   step_index: number; node_id: string; round_num: number; status: string; verdict: string | null
   tokens_in: number; tokens_out: number; receipt_sha256: string; created_at: string
+  /** Spec 0064 (XR-M24): a unified diff the step's worker left in its output (`diff`), cut at runs-pg's DIFF_MAX. */
+  diff?: string
+  /** Spec 0064: the paths the step's worker changed (its output's `changed_files`, as the CLI builder records them). */
+  changed_files?: string[]
+}
+
+/** A list of paths from a JSON array (or its text), at most 200, each a string under 500 characters; else none. */
+export function pathList(v: unknown): string[] | undefined {
+  let x = v
+  if (typeof x === 'string') { try { x = JSON.parse(x) } catch { return undefined } }
+  if (!Array.isArray(x)) return undefined
+  const out = x.filter((p): p is string => typeof p === 'string' && p.length > 0 && p.length < 500).slice(0, 200)
+  return out.length ? out : undefined
 }
 export interface RunEvent { kind: string; node_id: string | null; step_index: number | null; created_at: string; message?: RunMessage }
 /** Spec 0057: an agent_message event: a typed message this run sent (out), got (in) or acknowledged (ack). */
@@ -117,6 +132,7 @@ function toRun(r: Record<string, unknown>): RunSummary {
     total_tokens_in: num(r.total_tokens_in), total_tokens_out: num(r.total_tokens_out),
     created_at: str(r.created_at), updated_at: str(r.updated_at), finished_at: opt(r.finished_at), receipt_sha256: opt(r.receipt_sha256),
     ...(typeof r.parent_run_id === 'string' && r.parent_run_id ? { parent_run_id: r.parent_run_id } : {}),
+    ...(pathList(r.changed_files_json) ? { changed_files: pathList(r.changed_files_json) } : {}),
   }
 }
 
@@ -149,6 +165,8 @@ export async function get(runId: string): Promise<RunDetail> {
     steps: found.steps.map((s) => ({
       step_index: num(s.step_index), node_id: str(s.node_id), round_num: num(s.round_num), status: str(s.status), verdict: opt(s.verdict),
       tokens_in: num(s.tokens_in), tokens_out: num(s.tokens_out), receipt_sha256: str(s.receipt_sha256), created_at: str(s.created_at),
+      ...(typeof s.diff === 'string' && s.diff.trim() ? { diff: s.diff } : {}),
+      ...(pathList(s.changed_files) ? { changed_files: pathList(s.changed_files) } : {}),
     })),
     steps_total: num(found.counts.steps),
     events: found.events.map((e) => {

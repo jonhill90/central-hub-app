@@ -42,7 +42,8 @@ GL_FACTS = {"renderer": "webgl-3d", "settled": True, "lit_pixel_ratio": 0.09, "n
 GL_HOME = {"renderer": "webgl-3d", "ready": True, "lit_pixel_ratio": 0.07}
 PAGE_OK = {
     "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": GL_FACTS},
-    "/": {"testids_first_screen": {i: ON for i in ("home-night-shift", "home-milestones", "home-default-if-no-reply")},
+    "/": {"testids_first_screen": {i: ON for i in ("home-night-shift", "home-milestones",
+                                                         "home-default-if-no-reply", "home-changed-overnight")},
           "renderers": ["webgl-3d"], "home_gl": GL_HOME},
     "/runs": {"loop_definition_cards": 19},
     "/connect/systems": {"egress_badges": [{"status": "unreachable_from_c1", "kind": "obsidian"},
@@ -50,6 +51,10 @@ PAGE_OK = {
                                            {"status": "needs_egress_switch", "kind": "paperclip"}]},
 }
 COUNTS = {"entities": 2, "evidence": 1, "facts": 3, "entity_to_entity_edges": 1, "active_facts": 3, "loop_rows": 0}
+# Spec 0064: the /facts#brain capture and the recorded run's page when they pass.
+BRAIN_OK = {"graph_mode": "brain", "brain_pressed": True, "hologram": True, "stage_renderer": "canvas-2d", "lit_pixel_ratio": 0.04}
+SEED_OK = {**H.RUN_SEED, "started": True, "status": "DELIVERED", "receipt": True, "steps": 6, "events": 12}
+RUN_PAGE_OK = {"stamps": ["VERIFIED"], "org_chart": {"nodes": 1, "edges": 0, "drawn_nodes": 1}}
 
 
 def results(graph: dict | None, **route) -> list[dict]:
@@ -62,23 +67,36 @@ def results(graph: dict | None, **route) -> list[dict]:
             if r == "/facts":
                 row["graph"] = graph
             out.append({**row, **route})
+        name = f"{v['name']}-{H.BRAIN['shot']}.png"
+        out.append({**HEALTHY, "route": H.BRAIN["key"], "viewport": v["name"], "renderers": ["canvas-2d"],
+                    "brain": BRAIN_OK, "screenshot": name, "screenshot_full": name.replace(".png", "-full.png")})
     return out
 
 
-def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, **route):
+def run_results(**fields) -> list[dict]:
+    """Spec 0064: the recorded-run phase's rows, /runs/<id> in every viewport (with `fields` changed)."""
+    return [{**HEALTHY, **RUN_PAGE_OK, "route": H.RUN_DETAIL_ROUTE, "viewport": v["name"], "phase": "recorded-run",
+             "screenshot": f"{v['name']}-{H.RUN_DETAIL_SHOT}.png", "screenshot_full": f"{v['name']}-{H.RUN_DETAIL_SHOT}-full.png",
+             **fields} for v in H.VIEWPORTS]
+
+
+def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, run_res: list[dict] | None = None,
+                 seed: dict | None = SEED_OK, counts: dict | None = None, **route):
     """A manifest from made-up results, with real PNG files on disk so their sha256 is read back."""
     tmp = tempfile.TemporaryDirectory()
     out = Path(tmp.name)
     res = res if res is not None else results(graph, **route)
+    run_res = run_res if run_res is not None else run_results()
+    counts = counts or COUNTS
     shots = []
-    for r in res:
+    for r in res + run_res:
         for key in ("screenshot", "screenshot_full"):
             (out / r[key]).write_bytes(f"png {r[key]}".encode())
             shots.append({"file": r[key], "route": r["route"], "viewport": r["viewport"]})
-    metrics = H.build_metrics(res, COUNTS)
+    metrics = H.build_metrics(res, counts, run_results=run_res, seed=seed)
     (out / "metrics.json").write_text(json.dumps(metrics))
     manifest = H.build_manifest(out=out, metrics=metrics, facts_sql=FIXTURE, facts_sha256=H.sha256_file(FIXTURE),
-                                db_counts=COUNTS, header=H.header_counts(FIXTURE.read_text()), git={"sha": "abc", "dirty": False},
+                                db_counts=counts, header=H.header_counts(FIXTURE.read_text()), git={"sha": "abc", "dirty": False},
                                 run_mode=run_mode, pg_version="16.16", shots=shots, timestamp="2026-12-06T00:00:00Z")
     return tmp, out, metrics, manifest
 
@@ -88,7 +106,8 @@ class Manifest(unittest.TestCase):
         tmp, out, _, m = run_manifest(STICK_FIGURES, "baseline")
         with tmp:
             self.assertEqual(m["facts_sql_sha256"], hashlib.sha256(FIXTURE.read_bytes()).hexdigest())
-            self.assertEqual(len(m["screenshots"]), 2 * len(H.ROUTES) * len(H.VIEWPORTS))
+            # Spec 0064: and the brain capture and the recorded run's page, in every viewport.
+            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 2) * len(H.VIEWPORTS))
             for s in m["screenshots"]:
                 self.assertEqual(s["sha256"], hashlib.sha256((out / s["file"]).read_bytes()).hexdigest())
             self.assertEqual(m["metrics_sha256"], hashlib.sha256((out / "metrics.json").read_bytes()).hexdigest())
@@ -119,6 +138,121 @@ class Manifest(unittest.TestCase):
 def changed(base: dict, route: str, viewport: str | None, **fields) -> list[dict]:
     """The passing results with one route's fields changed (in one viewport, or all)."""
     return [{**r, **fields} if r["route"] == route and viewport in (None, r["viewport"]) else r for r in results(base)]
+
+
+class Spec0064(unittest.TestCase):
+    def test_covers_chat_identity_extensions_and_notebook_search(self):
+        for route in ("/chat", "/connect/identity", "/connect/extensions", "/notebook/search", "/systems"):
+            self.assertIn(route, H.ROUTES)
+        self.assertEqual(len(set(H.ROUTES)), len(H.ROUTES))
+
+    def test_a_new_route_breaking_ui_layout_fails_the_gate(self):
+        res = changed(WAVE1_GOOD, "/connect/identity", "desktop-dark", h1_count=2)
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertFalse(m["ui_layout_pass"] or m["gate_pass"])
+            self.assertIn("h1_count 2 != 1", m["ui_layout_failures"]["/connect/identity desktop-dark"])
+
+    def test_a_passing_run_records_the_brain_and_the_run_detail(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(m["assert_brain_pass"] and m["assert_run_detail_pass"] and m["gate_pass"])
+            self.assertEqual(set(metrics["brain_checks"]), {v["name"] for v in H.VIEWPORTS})
+            self.assertEqual(set(metrics["run_detail_checks"]), {"/runs/gate-pr-review"})
+            self.assertEqual(m["extra_captures"], ["/facts#brain"])
+            self.assertEqual(m["run_detail_routes"], ["/runs/gate-pr-review"])
+            files = {s["file"] for s in m["screenshots"]}
+            self.assertIn("desktop-dark-facts-brain.png", files)
+            self.assertIn("mobile-dark-runs-detail-full.png", files)
+
+    def test_brain_evaluation(self):
+        row = {**HEALTHY, "route": H.BRAIN["key"], "viewport": "desktop-dark", "renderers": ["canvas-2d"], "brain": BRAIN_OK}
+        self.assertEqual(H.evaluate_brain(row), [])
+        cases = (
+            ({"brain": {**BRAIN_OK, "graph_mode": "3d"}}, "data-graph-mode is 3d, not brain"),
+            ({"brain": {**BRAIN_OK, "brain_pressed": False}}, "switch is not pressed"),
+            ({"brain": {**BRAIN_OK, "lit_pixel_ratio": 0}}, "the brain's canvas is blank"),
+            ({"renderers": ["webgl-3d"], "brain": {**BRAIN_OK, "stage_renderer": "webgl-3d"}}, "not canvas-2d"),
+            ({"brain_click_error": "Timeout"}, "was not clicked: Timeout"),
+            ({"brain": None}, "data-graph-mode is None"),
+        )
+        for fields, want in cases:
+            with self.subTest(fields=fields):
+                self.assertIn(want, " | ".join(H.evaluate_brain({**row, **fields})))
+                res = changed(WAVE1_GOOD, H.BRAIN["key"], "mobile-dark", **fields)
+                tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+                with tmp:
+                    self.assertFalse(m["assert_brain_pass"] or m["gate_pass"])
+                    self.assertEqual(set(m["brain_failures"]), {"mobile-dark"})
+
+    def test_run_detail_evaluation(self):
+        row = run_results()[0]
+        self.assertEqual(H.evaluate_run_detail(row, SEED_OK), [])
+        cases = (
+            ({"stamps": ["PASS"]}, SEED_OK, 'no [data-stamp="VERIFIED"]'),
+            ({"org_chart": None}, SEED_OK, "no org chart"),
+            ({"org_chart": {"nodes": 1, "edges": 0, "drawn_nodes": 0}}, SEED_OK, "draws 0 of 1 nodes"),
+            ({"status": 404}, SEED_OK, "document status 404"),
+            ({"h1_count": 2}, SEED_OK, "h1_count 2 != 1"),
+            ({"signed_in": False}, SEED_OK, "not signed in"),
+            ({}, {**SEED_OK, "status": "PAUSED_ASK"}, "the seeded run is PAUSED_ASK"),
+            ({}, {**SEED_OK, "receipt": False}, "not DELIVERED with a receipt"),
+            ({}, {**SEED_OK, "started": False, "status": None, "error": "POST /runs answered 403: off"}, "POST /runs answered 403"),
+            ({}, None, "the seeded run is None"),
+        )
+        for fields, seed, want in cases:
+            with self.subTest(fields=fields, seed=seed):
+                self.assertIn(want, " | ".join(H.evaluate_run_detail({**row, **fields}, seed)))
+                tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", run_res=run_results(**fields), seed=seed)
+                with tmp:
+                    self.assertFalse(m["assert_run_detail_pass"] or m["gate_pass"])
+                    self.assertIn(want, " | ".join(f for fs in m["run_detail_failures"].values() for f in fs))
+
+    def test_gate_pass_needs_the_run_detail_phase(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", run_res=[])
+        with tmp:
+            self.assertEqual(metrics["run_detail_checks"], {})
+            self.assertFalse(m["assert_run_detail_pass"])
+            self.assertFalse(m["gate_pass"])
+            self.assertTrue(m["assert_facts_pass"] and m["ui_layout_pass"] and m["assert_brain_pass"])
+            self.assertEqual(H.exit_code("gate", m), 1)
+
+    def test_gate_pass_needs_the_brain_capture(self):
+        res = [r for r in results(WAVE1_GOOD) if r["route"] != H.BRAIN["key"]]
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertFalse(m["assert_brain_pass"] or m["gate_pass"])
+
+    def test_loop_rows_are_the_pre_seed_count(self):
+        # The seed's rows never make the workbench non-empty, and never hide a non-empty one.
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", counts={**COUNTS, "loop_rows": 0, "loop_rows_after_seed": 41})
+        with tmp:
+            self.assertTrue(m["loop_workbench_empty"] and m["gate_pass"])
+            self.assertEqual(m["db_counts"]["loop_rows"], 0)
+            self.assertEqual(m["loop_rows_after_seed"], 41)
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", counts={**COUNTS, "loop_rows": 2, "loop_rows_after_seed": 43})
+        with tmp:
+            self.assertFalse(m["loop_workbench_empty"] or m["gate_pass"])
+        # In the run itself, the rows are counted before the seed is started.
+        src = (HERE / "realdata_visual_harness.py").read_text()
+        run = src[src.index("def harness("):]
+        self.assertLess(run.index("after = db.loop_rows()"), run.index("seed = seed_run("))
+        self.assertLess(run.index("seed = seed_run("), run.index("after_seed = db.loop_rows()"))
+        self.assertIn('"loop_rows": sum(workbench_rows.values())', run)
+        self.assertIn("workbench_rows = {t: n for t, n in after.items()", run)
+
+    def test_the_seed_is_a_dry_run_of_loop_engines_own(self):
+        self.assertEqual(H.RUN_SEED, {"graph": "pr-review-loop.json", "run_id": "gate-pr-review", "dry_run": True})
+        self.assertTrue((H.LOOP_ENGINE / "graphs" / H.RUN_SEED["graph"]).is_file())
+        self.assertEqual(H.RUN_DETAIL_ROUTE, "/runs/gate-pr-review")
+
+    def test_the_driver_counts_loop_cards_semantically_and_clicks_only_the_brain(self):
+        src = (HERE / "realdata_playwright.mjs").read_text()
+        for s in ("'[data-loop-graph]'", "loop_definition_cards_source", "[data-stamp]", "[data-org-nodes]",
+                  "[data-org-node]", "data-graph-mode", "cfg.brain.click", "cfg.shot_names"):
+            self.assertIn(s, src)
+        self.assertEqual(src.count(".click("), 1)
+        self.assertIn('data-loop-graph={g.id ?? g.name}', (REPO / "services/web/src/components/GraphCatalog.tsx").read_text())
 
 
 class Spec0063(unittest.TestCase):

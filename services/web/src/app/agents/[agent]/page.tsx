@@ -5,7 +5,7 @@ import { AgentCharacterView, RawSheet } from '@/components/AgentCharacterView'
 import { activityView } from '../../activity-view'
 import { AgentDetailDeck } from '@/components/interactions/decks'
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
-import { turnRun, turnView } from '@/lib/harness-visuals'
+import { turnRuns, turnView } from '@/lib/harness-visuals'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,9 +32,16 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
   // Spec 0062 (XR-M24): the agent's newest turn: the newest run of a graph with a node that runs as it (the graphs this
   // build ships with say which), and that run's newest step at such a node, read from the run's own steps.
   const listed = runs && runs.available ? runs.runs : null
-  const run = listed ? turnRun(agent.id, listed, BUNDLED_GRAPHS) : null
-  const detail = run ? await settle(api.runs.get(run.run_id)) : null
-  const turn = turnView(agent.id, listed, run, detail && detail.available ? detail.steps : run ? null : [], BUNDLED_GRAPHS)
+  // Spec 0064: the newest such run may not have reached the agent's node; the next few are read until one has.
+  // With none, the newest run's reason stands.
+  const candidates = listed ? turnRuns(agent.id, listed, BUNDLED_GRAPHS) : []
+  let turn = turnView(agent.id, listed, null, [], BUNDLED_GRAPHS)
+  for (const [i, run] of candidates.entries()) {
+    const detail = await settle(api.runs.get(run.run_id))
+    const view = turnView(agent.id, listed, run, detail && detail.available ? detail.steps : null, BUNDLED_GRAPHS)
+    if (view.turn || i === 0) turn = view
+    if (view.turn) break
+  }
   return (
     <>
       {/* Spec 0053: the shell's breadcrumb is the page's only one, and AgentCharacterView's identity header its only h1. */}

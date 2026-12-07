@@ -9,12 +9,13 @@
 //   FleetList (#26)         the fleet as rows with bot heads and what each is doing
 //   AgentTurnCard (XR-M24)  spec 0062: the agent's newest real turn (a run's step at a node that runs as it: node,
 //                           round, verdict, tokens in and out, time) and its diff preview: the run's changed files when
-//                           its record carries them, else "no diff recorded for this turn"; no turn, the reason why
+//                           its record carries them, else "no diff recorded for this turn"; no turn, the reason why;
+//                           spec 0064: and a unified diff a step left (DiffPreview, + and - lines tinted)
 // HoloAgentCard (#3 / #26), the holo-sheen card with a pointer tilt, is in HoloAgentCard.tsx (it needs a hook).
 // No hook here.
 import Link from 'next/link'
 import { SEGMENTS, ago, atWork, type AgentScene, type SceneKind, type StatRow } from '@/lib/hub-activity-stream'
-import type { TurnView } from '@/lib/harness-visuals'
+import type { DiffFile, TurnView } from '@/lib/harness-visuals'
 import { BotHead, IdleNote, VerbPill } from './parts'
 
 export function AgentsAtWorkStrip({ scenes }: { scenes: readonly AgentScene[] }) {
@@ -118,6 +119,25 @@ export function FleetList({ scenes, now = null }: { scenes: readonly AgentScene[
   )
 }
 
+/** Spec 0064 (XR-M24): a recorded unified diff, file by file: each hunk's header and its lines, + and - tinted. */
+export function DiffPreview({ files }: { files: readonly DiffFile[] }) {
+  return (
+    <div className="hv-udiff" role="group" aria-label="Unified diff">
+      {files.map((f) => (
+        <details key={f.path} className="hv-udiff-file" open data-diff-file={f.path}>
+          <summary><code>{f.path}</code> <span className="hv-udiff-n add">+{f.added}</span> <span className="hv-udiff-n del">−{f.removed}</span></summary>
+          {f.hunks.map((h, i) => (
+            <pre key={i} className="hv-udiff-hunk"><span className="hv-udiff-at">{h.header}</span>{'\n'}{h.lines.map((l, j) => (
+              <span key={j} className={`hv-udiff-l${l.sign === '+' ? ' add' : l.sign === '-' ? ' del' : ''}`} data-sign={l.sign}>{l.sign}{l.text}{'\n'}</span>
+            ))}</pre>
+          ))}
+          {f.omitted > 0 && <p className="muted small" style={{ margin: '4px 0 0' }}>{f.omitted} more line{f.omitted === 1 ? '' : 's'} not shown.</p>}
+        </details>
+      ))}
+    </div>
+  )
+}
+
 export function AgentTurnCard({ view, now = null }: { view: TurnView; now?: number | null }) {
   const t = view.turn
   return (
@@ -133,11 +153,11 @@ export function AgentTurnCard({ view, now = null }: { view: TurnView; now?: numb
             <div><dt>Tokens</dt><dd>{t.tokensIn.toLocaleString('en-US')} in · {t.tokensOut.toLocaleString('en-US')} out</dd></div>
             <div><dt>When</dt><dd>{ago(t.at, now) || t.at.slice(0, 16).replace('T', ' ')}</dd></div>
           </dl>
-          <div className="hv-diff" data-testid="agent-turn-diff" data-files={t.changedFiles?.length ?? 0}>
-            <h4 className="small muted">Diff preview</h4>
-            {t.changedFiles?.length
-              ? <ul className="hv-diff-files">{t.changedFiles.map((f) => <li key={f}><code>{f}</code></li>)}</ul>
-              : <IdleNote>No diff recorded for this turn: the run&apos;s record as read here carries no changed files.</IdleNote>}
+          <div className="hv-diff" data-testid="agent-turn-diff" data-files={t.changedFiles?.length ?? 0} data-hunks={t.diff?.reduce((n, f) => n + f.hunks.length, 0) ?? 0}>
+            <h4 className="small muted">Diff preview{t.diffNode ? <span> · from <code>{t.diffNode}</code></span> : null}</h4>
+            {t.diff ? <DiffPreview files={t.diff} /> : t.changedFiles?.length
+              ? <><ul className="hv-diff-files">{t.changedFiles.map((f) => <li key={f}><code>{f}</code></li>)}</ul><p className="muted small" style={{ margin: '6px 0 0' }}>No hunk recorded: the run names these paths but no step left its diff.</p></>
+              : <IdleNote>No diff recorded for this turn: the run&apos;s record as read here carries no changed files and no step left a diff.</IdleNote>}
           </div>
         </>
       )}

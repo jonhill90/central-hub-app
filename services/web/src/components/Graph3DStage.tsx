@@ -46,6 +46,13 @@ export interface FactsGraphState {
 }
 type Win = { __HUB_GRAPH_METRICS__?: GraphMetrics; __FACTS_GRAPH_STATE__?: FactsGraphState }
 
+/** Spec 0064: whether the stage draws a new frame each tick for the agents' activity (comets, touch rings, verb tags,
+ *  orbs, link pulses) or a hover, focus or ripple (`focused`); never under reduced motion, where it draws only on a
+ *  change. With no event and nothing in focus it idles. */
+export function stageAnimates(p: Pick<Graph3DStageProps, 'reduced' | 'comets' | 'touches' | 'xr'>, focused = false): boolean {
+  return !p.reduced && (p.comets.length > 0 || p.touches.size > 0 || p.xr.tags.length + p.xr.orbs.length + p.xr.pulses.length > 0 || focused)
+}
+
 /** Each kind's glow, from the theme's tokens: the notebook's neon set (emerald, cyan, violet, amber) over the categorical
  *  hues, so every kind keeps the colour family it has in 2D. */
 export function kindRgb(t: GlTheme, ek: EntityKind | null): Rgb {
@@ -251,7 +258,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
       }
       if (!p.reduced && !drag.current && now - lastInput.current > ORBIT_IDLE_MS) { c.yaw += dt * 0.00006; moving = true }
       const focus = hover.current ?? p.selected
-      const animating = !p.reduced && (p.comets.length > 0 || p.touches.size > 0 || p.xr.tags.length + p.xr.orbs.length + p.xr.pulses.length > 0 || !!focus || (ripple.current !== null && now - ripple.current.t0 < 1600))
+      const animating = stageAnimates(p, !!focus || (ripple.current !== null && now - ripple.current.t0 < 1600))
       if (!moving && !animating && !dirty.current) return
       dirty.current = false
 

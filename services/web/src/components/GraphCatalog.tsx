@@ -34,7 +34,8 @@ export function GraphCatalog({ graphs, source = 'live' }: { graphs: GraphEntry[]
       <ul className="gc-list">
         {shown.map((g) => (
           <li key={g.name} className={isOperational(g.name) ? 'gc-op' : undefined}>
-            <Link href={`/runs?view=graph&graph=${encodeURIComponent(g.name)}`} title={g.description}>
+            {/* Spec 0064: the card's semantic hook for the real-data gate (on the link: tests/spec0048 reads the bare <li>). */}
+            <Link href={`/runs?view=graph&graph=${encodeURIComponent(g.name)}`} title={g.description} data-testid="loop-definition-card" data-loop-graph={g.id ?? g.name}>
               <b>{g.id ?? g.name}</b>
               <small className="muted">{g.node_count ?? '?'} nodes{g.max_rounds ? ` · ≤${g.max_rounds} rounds` : ''}</small>
               {isOperational(g.name) && <span className="gc-tag">{OPERATIONAL_GRAPHS[g.name]}</span>}

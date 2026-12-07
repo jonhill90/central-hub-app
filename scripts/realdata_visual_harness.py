@@ -10,13 +10,14 @@ from a libpq password file), or uses the superuser URI in REALDATA_PG_DSN (a thr
 example). In one new database it applies facts-db's three tables (services/loop-engine/tests/facts_db_tables.sql) with
 facts_loader's and facts_reader's grants and loop-engine's schema with `loop-engine migrate`, then loads --facts-sql
 unchanged with psql as facts_loader in one transaction, the way the dump's header says it is loaded. Nothing else is
-written: schema loop keeps zero rows, as on the live cluster's empty workbench.
+written: schema loop keeps zero rows, as on the live cluster's empty workbench (until spec 0064's recorded-run phase).
 
 Then it starts `loop-engine serve` on a free port with a random bearer token, and the web app's own production server
 (`next build`, then .next/standalone/server.js, as the image runs it) with sign-in on (HUB_AUTH=oidc with made-up
 provider settings that nothing calls) and a session cookie sealed the way the app seals one, so every page loads signed
 in as an admin and no route is mocked. scripts/realdata_playwright.mjs drives headless Chromium over the default routes
-in three viewports (1440x900 dark and light, 390x844 dark), with no click, no tab switch and no scroll, and writes a
+in three viewports (1440x900 dark and light, 390x844 dark), with no click (but spec 0064's one), no tab switch and no
+scroll, and writes a
 first-screen PNG and a whole-page PNG per route and viewport and what each page showed.
 
 It refuses a dump that is not a real export: one inside this repository, or whose path names a fixture or a seed, unless
@@ -33,6 +34,18 @@ of Obsidian, a lab host and Paperclip. Spec 0063 (spec0063_checks): /facts and /
 viewport (data-renderer="webgl-3d", not the 2D or SVG fallback), and the graph's own pixels light the stage (a blank
 canvas fails), with no NaN position on /facts. With --baseline (an earlier run's --out) it reports each first screen's change
 against that run's PNG (first_screen_delta); that is a report, not an assertion.
+
+Spec 0064 widened it again. ROUTES adds /chat, /connect/identity, /connect/extensions and /notebook/search, each held to
+UI-LAYOUT. /runs' cards are counted by [data-loop-graph] (loop_definition_cards_source says when an older build fell
+back to `.gc-list > li`). XR-LIVING-BRAIN (brain_checks, assert_brain_pass): one extra /facts capture per viewport,
+route key /facts#brain, `<viewport>-facts-brain.png`, clicks the toolbar's Fibonacci Brain switch (the view has no
+address; the harness's only click) and needs data-graph-mode="brain", the switch pressed and the 2D stage lit. XR-T06
+and XR-H39 (run_detail_checks, assert_run_detail_pass): once every empty-workbench page is driven and schema loop's rows
+are counted (loop_rows and loop_workbench_empty are that count, never the seed's), one real dry run of
+pr-review-loop.json is started through serve's own POST /runs and awaited until it settles; then a recorded-run phase
+photographs /runs/gate-pr-review (`<viewport>-runs-detail.png`) and needs it healthy, UI-LAYOUT, the run DELIVERED with
+a receipt, [data-stamp="VERIFIED"] and the org chart drawing its agent. loop_rows_after_seed records the rows after.
+gate_pass needs both.
 
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
 /facts assertions) and proof-manifest.json (the git commit, the dump's sha256, the database's counts, the time, the
@@ -78,10 +91,15 @@ ROUTES = ("/", "/facts", "/agents", "/runs", "/work", "/loops", "/connect", "/di
           # Spec 0062: the pages G9 found never photographed, each one an empty workbench still serves with 200: an
           # agent sheet of the catalog, an area and a room of the catalog, and /connect's Systems and Guardrails tabs.
           "/agents/builder", "/systems", "/areas/home-lab", "/rooms/c1", "/connect/systems", "/connect/guardrails",
-          "/notebook", "/profile")
+          "/notebook", "/profile",
+          # Spec 0064 (GATE-ROUTE-COVERAGE): the chat workspace, /connect's Identity and Extensions tabs and the
+          # notebook's search, each served with 200 on an empty workbench.
+          "/chat", "/connect/identity", "/connect/extensions", "/notebook/search")
 # Spec 0062: the elements (data-testid) each page must show on the first screen, and in which viewports.
 FIRST_SCREEN = {"/facts": (("facts-activity-chip",), ("desktop-dark", "desktop-light", "mobile-dark")),
-                "/": (("home-night-shift", "home-milestones", "home-default-if-no-reply"), ("desktop-dark", "desktop-light"))}
+                # Spec 0064 (XR-MILESTONE-OVERNIGHT): and the one-row overnight strip under the milestone track.
+                "/": (("home-night-shift", "home-milestones", "home-default-if-no-reply", "home-changed-overnight"),
+                      ("desktop-dark", "desktop-light"))}
 TESTIDS = {route: list(ids) for route, (ids, _) in FIRST_SCREEN.items()}
 LOOP_DEFINITIONS = 19  # the bundled loop graphs (services/loop-engine/graphs), each a card on /runs
 TOP_HUBS = 12
@@ -93,6 +111,17 @@ VIEWPORTS = (
     {"name": "desktop-light", "width": 1440, "height": 900, "color_scheme": "light", "mobile": False},
     {"name": "mobile-dark", "width": 390, "height": 844, "color_scheme": "dark", "mobile": True},
 )
+# Spec 0064 (XR-LIVING-BRAIN): one extra /facts capture per viewport with the toolbar's Fibonacci Brain view on (the
+# only click the harness makes: the switch has no address), its route key and PNG name, and the least share of the 2D
+# stage its drawing must light.
+BRAIN = {"route": "/facts", "key": "/facts#brain", "shot": "facts-brain", "click": ".lkg-brain-toggle", "mode": "brain",
+         "renderer": "canvas-2d", "min_lit_pixel_ratio": 0.003}
+# Spec 0064 (XR-T06, XR-H39): after the empty workbench is driven and its rows counted, one real dry run is started
+# through serve's own POST /runs and awaited until it ends; /runs/<id> is then photographed in every viewport.
+RUN_SEED = {"graph": "pr-review-loop.json", "run_id": "gate-pr-review", "dry_run": True}
+RUN_DETAIL_ROUTE = f"/runs/{RUN_SEED['run_id']}"
+RUN_DETAIL_SHOT = "runs-detail"
+RUN_GOING = ("RUNNING", "WAITING_CHILDREN")  # a run in either is not settled yet
 # Wave 1's /facts gate (the master plan's round 3): each viewport's first, fitted frame of the real dump. A viewport
 # narrower than mobile_below_width needs fewer labels: a phone's stage holds about half a desktop's.
 WAVE1 = {"min_entity_nodes": 150, "max_share_kind_other": 0.10, "max_literal_leaf_nodes": 0, "min_edges_per_entity": 0.8,
@@ -312,6 +341,42 @@ def evaluate_spec0063(r: dict) -> list[str]:
     return fails
 
 
+def evaluate_brain(r: dict) -> list[str]:
+    """Spec 0064 (XR-LIVING-BRAIN): /facts with the toolbar's Fibonacci Brain view on: the switch took, the view says
+    brain, the 2D stage draws it, and its own pixels light the stage."""
+    fails = []
+    if r.get("brain_click_error"):
+        fails.append(f"the Fibonacci Brain switch was not clicked: {r['brain_click_error']}")
+    b = r.get("brain") or {}
+    if b.get("graph_mode") != BRAIN["mode"]:
+        fails.append(f"data-graph-mode is {b.get('graph_mode')}, not {BRAIN['mode']}")
+    if not b.get("brain_pressed"):
+        fails.append("the Fibonacci Brain switch is not pressed")
+    if b.get("stage_renderer") != BRAIN["renderer"] or BRAIN["renderer"] not in (r.get("renderers") or []):
+        fails.append(f"the stage is drawn by {b.get('stage_renderer')} (renderers {r.get('renderers')}), not {BRAIN['renderer']}")
+    lit = b.get("lit_pixel_ratio")
+    if not isinstance(lit, (int, float)) or lit < BRAIN["min_lit_pixel_ratio"]:
+        fails.append(f"lit_pixel_ratio {lit} < {BRAIN['min_lit_pixel_ratio']}: the brain's canvas is blank")
+    return fails
+
+
+def evaluate_run_detail(r: dict, seed: dict | None) -> list[str]:
+    """Spec 0064 (XR-T06, XR-H39): the recorded run's page: healthy, UI-LAYOUT, loop-engine's run delivered with a
+    receipt and stamped VERIFIED, and the org chart drawing its agent."""
+    fails = evaluate_route(r) + evaluate_layout(r)
+    if not seed or seed.get("status") != "DELIVERED" or not seed.get("receipt"):
+        fails.append(f"the seeded run is {(seed or {}).get('status')} (receipt {(seed or {}).get('receipt')}), "
+                     f"not DELIVERED with a receipt{': ' + seed['error'] if seed and seed.get('error') else ''}")
+    if "VERIFIED" not in (r.get("stamps") or []):
+        fails.append(f"no [data-stamp=\"VERIFIED\"] (stamps {r.get('stamps')})")
+    org = r.get("org_chart")
+    if not org:
+        fails.append("no org chart ([data-org-nodes])")
+    elif not org.get("nodes") or not org.get("drawn_nodes"):
+        fails.append(f"the org chart draws {org.get('drawn_nodes')} of {org.get('nodes')} nodes")
+    return fails
+
+
 def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
     """Spec 0062 (VH-0C-FIRSTSCREEN): each route's first-screen change against --baseline's PNG of the same route and
     viewport (changed_ratio: the share of pixels changed by more than 16 of 255), and the mean per route."""
@@ -329,10 +394,21 @@ def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
     return {"baseline": {"git_sha": baseline_sha}, "routes": by, "mean_changed_ratio": means}
 
 
-def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseline_sha: str | None = None) -> dict:
-    """metrics.json: every route by viewport, /facts' canvas numbers, Wave 1's assertions by viewport, and spec 0062's
-    layout and page assertions and first-screen change."""
+def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseline_sha: str | None = None,
+                  run_results: list[dict] | None = None, seed: dict | None = None) -> dict:
+    """metrics.json: every route by viewport, /facts' canvas numbers, Wave 1's assertions by viewport, spec 0062's
+    layout and page assertions and first-screen change, and spec 0064's brain capture (/facts#brain, among `results`)
+    and recorded-run phase (`run_results`, /runs/<id> after `seed`)."""
     routes: dict = {}
+    brain = {r["viewport"]: {"pass": not f, "failures": f}
+             for r in results if r["route"] == BRAIN["key"] for f in [evaluate_brain(r)]}
+    run_detail: dict = {}
+    for r in run_results or []:
+        f = evaluate_run_detail(r, seed)
+        run_detail.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
+    run_routes: dict = {}
+    for r in run_results or []:
+        run_routes.setdefault(r["route"], {})[r["viewport"]] = {k: v for k, v in r.items() if k not in ("route", "viewport")}
     widths = {v["name"]: v["width"] for v in VIEWPORTS}
     facts, assertions, route_checks, layout, checks, webgl = {}, {}, {}, {}, {}, {}
     for r in results:
@@ -360,7 +436,10 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             "spec0062_pass": bool(checks) and all(c["pass"] for by in checks.values() for c in by.values()),
             "spec0063_checks": webgl,
             "spec0063_pass": bool(webgl) and all(c["pass"] for by in webgl.values() for c in by.values()),
-            "first_screen_delta": first_screen_delta(results, baseline_sha)}
+            "first_screen_delta": first_screen_delta(results, baseline_sha),
+            "brain_checks": brain, "brain_pass": bool(brain) and all(c["pass"] for c in brain.values()),
+            "run_detail_seed": seed, "run_detail_routes": run_routes, "run_detail_checks": run_detail,
+            "run_detail_pass": bool(run_detail) and all(c["pass"] for by in run_detail.values() for c in by.values())}
 
 
 def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: str, db_counts: dict, header: dict | None,
@@ -376,6 +455,9 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
     s62_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0062_checks"].items()
                 for v, c in by.items() if not c["pass"]}
     s63_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0063_checks"].items()
+                for v, c in by.items() if not c["pass"]}
+    brain_fail = {v: c["failures"] for v, c in metrics["brain_checks"].items() if not c["pass"]}
+    run_fail = {f"{route} {v}": c["failures"] for route, by in metrics["run_detail_checks"].items()
                 for v, c in by.items() if not c["pass"]}
     assert_facts = bool(metrics["facts_assertions"]) and not facts_fail
     match = counts_match(header, db_counts)
@@ -393,9 +475,13 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "facts_sql_header_counts": header,
         "db_counts": db_counts,
         "counts_match_header": match,
+        # Spec 0064: counted before the recorded run is seeded; loop_rows_after_seed is that phase's, for the record.
         "loop_workbench_empty": db_counts.get("loop_rows") == 0,
+        "loop_rows_after_seed": db_counts.get("loop_rows_after_seed"),
         "postgres_version": pg_version,
         "routes": list(ROUTES),
+        "extra_captures": [BRAIN["key"]],
+        "run_detail_routes": sorted(metrics["run_detail_checks"]),
         "viewports": [dict(v) for v in VIEWPORTS],
         "screenshots": files,
         "metrics_file": "metrics.json",
@@ -410,9 +496,14 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "spec0062_failures": s62_fail,
         "assert_spec0063_pass": metrics["spec0063_pass"],
         "spec0063_failures": s63_fail,
+        "assert_brain_pass": metrics["brain_pass"],
+        "brain_failures": brain_fail,
+        "assert_run_detail_pass": metrics["run_detail_pass"],
+        "run_detail_failures": run_fail,
         # Only a real export whose header the database matches can pass: a fixture self-test never does.
         "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0
-                      and metrics["ui_layout_pass"] and metrics["spec0062_pass"] and metrics["spec0063_pass"]),
+                      and metrics["ui_layout_pass"] and metrics["spec0062_pass"] and metrics["spec0063_pass"]
+                      and metrics["brain_pass"] and metrics["run_detail_pass"]),
     }
 
 
@@ -569,6 +660,45 @@ def http_status(url: str) -> int:
         return 0
 
 
+def http_json(method: str, url: str, token: str, body: dict | None = None) -> tuple[int, dict]:
+    """One call to serve's API with the bearer token: (status, JSON body); 0 and {} when nothing answered."""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": f"Bearer {token}", **({"Content-Type": "application/json"} if data else {})})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            return exc.code, json.loads(exc.read() or b"{}")
+        except ValueError:
+            return exc.code, {}
+        finally:
+            exc.close()
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0, {}
+
+
+def seed_run(serve_url: str, token: str) -> dict:
+    """Spec 0064: RUN_SEED started through serve's own POST /runs (its dispatcher, stub executors in a dry run) and
+    awaited until it settles; what GET /runs/<id> then says. Never raises: a refusal is the seed's `error`."""
+    status, body = http_json("POST", f"{serve_url}/runs", token, RUN_SEED)
+    seed = {**RUN_SEED, "started": status == 202, "status": None, "receipt": False, "steps": 0, "events": 0}
+    if status != 202:
+        return {**seed, "error": f"POST /runs answered {status}: {str(body.get('error', ''))[:200]}"}
+    deadline = time.monotonic() + WAIT
+    while time.monotonic() < deadline:
+        status, body = http_json("GET", f"{serve_url}/runs/{RUN_SEED['run_id']}", token)
+        run = body.get("run") or {}
+        if status == 200 and run.get("status") not in (None, *RUN_GOING):
+            return {**seed, "status": run.get("status"), "receipt": bool(run.get("receipt_sha256")),
+                    "final_node": run.get("final_node"), "steps": len(body.get("steps") or []),
+                    "events": len(body.get("events") or [])}
+        time.sleep(0.3)
+    return {**seed, "status": (body.get("run") or {}).get("status"), "error": f"the run did not settle in {WAIT}s"}
+
+
 @contextlib.contextmanager
 def process(argv: list[str], *, cwd: Path, env: dict, logfile: Path):
     with logfile.open("w") as out:
@@ -664,7 +794,7 @@ def run_driver(config: dict, work: Path) -> list[dict]:
             log(f"driver: {line}")
     if proc.returncode != 0:
         raise SetupError(f"the Playwright driver exited {proc.returncode}")
-    return json.loads((work / "results.json").read_text())
+    return json.loads(Path(config["results"]).read_text())  # each phase's own file (spec 0064: results-run.json)
 
 
 # --- the run ---------------------------------------------------------------------------------------------------------
@@ -733,21 +863,32 @@ def harness(args: argparse.Namespace) -> int:
                 cookie = seal_session(client_secret, {"sub": "realdata-harness", "name": "harness",
                                                       "groups": ["lab-admins"], "exp": int(time.time()) + 3600})
                 log(f"web app and serve up; driving Chromium over {len(ROUTES)} routes x {len(VIEWPORTS)} viewports")
-                results = run_driver({
-                    "base_url": base, "cookie": {"name": "hub_session", "value": cookie}, "routes": list(ROUTES),
-                    "viewports": list(VIEWPORTS), "out_dir": str(out), "results": str(work / "results.json"),
-                    "playwright_module": args.playwright_module, "chromium": args.chromium,
-                    "testids": TESTIDS, "baseline_dir": str(baseline) if baseline else "",
-                }, work)
-        after = db.loop_rows()
+                driver = {"base_url": base, "cookie": {"name": "hub_session", "value": cookie},
+                          "viewports": list(VIEWPORTS), "out_dir": str(out), "playwright_module": args.playwright_module,
+                          "chromium": args.chromium, "baseline_dir": str(baseline) if baseline else ""}
+                results = run_driver({**driver, "phase": "empty-workbench", "routes": list(ROUTES), "testids": TESTIDS,
+                                      "results": str(work / "results.json"),
+                                      "brain": {**BRAIN, "viewports": [v["name"] for v in VIEWPORTS]}}, work)
+                # The empty workbench's rows, counted before anything is seeded: the gate's 0-row assertion is these.
+                after = db.loop_rows()
+                # Spec 0064: the recorded-run phase, one real dry run of loop-engine's own, then its page.
+                seed = seed_run(serve_url, token)
+                log(f"seeded run {seed['run_id']}: {seed['status']}, receipt {seed['receipt']}, {seed['steps']} steps"
+                    + (f" ({seed['error']})" if seed.get("error") else ""))
+                run_results = run_driver({**driver, "phase": "recorded-run", "routes": [RUN_DETAIL_ROUTE], "testids": {},
+                                          "results": str(work / "results-run.json"),
+                                          "shot_names": {RUN_DETAIL_ROUTE: RUN_DETAIL_SHOT}}, work)
+        after_seed = db.loop_rows()
     workbench_rows = {t: n for t, n in after.items() if t not in PROJECTION}
     db_counts = {**counts, "loop_rows": sum(workbench_rows.values()), "loop_rows_before_serve": sum(before.values()),
                  "loop_tables": len(after), "loop_ontology_projection_rows": sum(after.get(t, 0) for t in PROJECTION),
-                 "loop_nonempty_tables": sorted(t for t, n in workbench_rows.items() if n)}
-    metrics = build_metrics(results, db_counts, mode, baseline_sha)
+                 "loop_nonempty_tables": sorted(t for t, n in workbench_rows.items() if n),
+                 "loop_rows_after_seed": sum(n for t, n in after_seed.items() if t not in PROJECTION)}
+    metrics = build_metrics(results, db_counts, mode, baseline_sha, run_results=run_results, seed=seed)
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2, sort_keys=True) + "\n")
-    shots = [{"file": r[key], "route": r["route"], "viewport": r["viewport"], "capture": cap}
-             for r in results for key, cap in (("screenshot", "first-screen"), ("screenshot_full", "full-page"))]
+    shots = [{"file": r[key], "route": r["route"], "viewport": r["viewport"], "capture": cap,
+              "phase": r.get("phase", "empty-workbench")}
+             for r in results + run_results for key, cap in (("screenshot", "first-screen"), ("screenshot_full", "full-page"))]
     manifest = build_manifest(out=out, metrics=metrics, facts_sql=facts_sql, facts_sha256=facts_sha, db_counts=db_counts,
                               header=header, git=git_info(), run_mode=args.mode, pg_version=pg_version, shots=shots,
                               timestamp=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -760,6 +901,13 @@ def harness(args: argparse.Namespace) -> int:
                       "webgl": {route: {v: (r.get("gl_state") if route == "/facts" else r.get("home_gl")) for r in results for v in [r["viewport"]] if r["route"] == route}
                                 for route in WEBGL_ROUTES},
                       "first_screen_delta": metrics["first_screen_delta"].get("mean_changed_ratio"),
+                      "assert_brain_pass": manifest["assert_brain_pass"], "brain_failures": manifest["brain_failures"],
+                      "brain": {r["viewport"]: r.get("brain") for r in results if r["route"] == BRAIN["key"]},
+                      "assert_run_detail_pass": manifest["assert_run_detail_pass"],
+                      "run_detail_failures": manifest["run_detail_failures"], "run_detail_seed": seed,
+                      "run_detail": {r["viewport"]: {"stamps": r.get("stamps"), "org_chart": r.get("org_chart")} for r in run_results},
+                      "loop_definition_cards_source": sorted({r.get("loop_definition_cards_source") for r in results if r["route"] == "/runs"} - {None}),
+                      "loop_rows_after_seed": db_counts["loop_rows_after_seed"],
                       "gate_pass": manifest["gate_pass"], "db_counts": {k: db_counts[k] for k in ("entities", "evidence", "facts", "entity_to_entity_edges", "loop_rows")},
                       "facts": metrics["facts"], "facts_failures": manifest["facts_failures"],
                       "route_failures": manifest["route_failures"]}, indent=2, sort_keys=True))

@@ -6,7 +6,9 @@ import { BUNDLED_GRAPHS, graphsOrBundled } from '@/lib/bundled-graphs'
 import { HarnessCatalogClient } from '@/components/HarnessCatalogClient'
 import { LoopGraphGallery } from '@/components/LoopGraphGallery'
 import { controlAllowed, viewGraphs, viewSchedules, viewTopology } from '../runs/control'
-import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
+import { HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
+import { C4ArchitectureDiagram } from '@/components/harness/C4ArchitectureDiagram'
+import { LoopTopologyGraph } from '@/components/harness/LoopTopologyGraph'
 import type { AtlasSpoke } from '@/components/interactions/HarnessFlowAtlas'
 import { activityView } from '../activity-view'
 import { workbenchView } from '../workbench-view'
@@ -66,6 +68,12 @@ export default async function Harness() {
       </section>
       <HarnessCatalogClient items={items} gallery={<LoopGraphGallery graphs={graphs} source={source} note={liveNote} />} atlas={{ spokes, initial: activity.events, poll: activity.poll }}
         lab={{ graphs: topologies, schedules, now: activity.now }} />
+      {/* Spec 0064: the hub's architecture at three C4 levels (XR-MI6), its counts from the code that owns them, and every
+          drawn loop with the agents and tools its nodes name, as one force graph (XR-M42). */}
+      <section className="harness-maps" aria-label="Architecture and loop topology">
+        <C4ArchitectureDiagram facts={{ mcpTools: HUB_MCP_TOOL_COUNT, mcpAdminTools: HUB_MCP_ADMIN_TOOL_COUNT, loopGraphs: BUNDLED_GRAPHS.length }} />
+        <LoopTopologyGraph graphs={topologies} />
+      </section>
     </>
   )
 }

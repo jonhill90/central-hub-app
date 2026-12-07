@@ -397,3 +397,24 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 - **Nineteen bundled graphs:** `bundled-graphs.json` and `tests/fixtures/loop-graphs/` gain `provenance-loop`, `hook-loop` and `zeroshot-loop`, and carry the reshaped `graph-evolve` and `ontology-evolve`; `/loops`, `/runs` and `/harness` draw all nineteen.
 - Tested in `tests/spec0057.test.ts`.
 
+
+## Usable agent boxes: terminal and watch (spec 0058)
+
+[Spec 0058](../specs/0058-usable-agent-boxes-image-token-tty-and-watch.md) is mostly loop-engine's and the agent box image's. On the web app's side, behind one setting:
+
+| Setting | Meaning |
+|---|---|
+| `HUB_ENABLE_BOX_TTY` | `1` or `true` (exactly) turns on a box's interactive terminal and watch view; anything else, or unset (the default), leaves them off. Read by the server on each request, not at build time, so one image serves both. loop-engine must also allow them (its `LOOP_ENGINE_BOX_TTY`) |
+
+| Path | What |
+|---|---|
+| `/api/v1/workbench/boxes/{boxId}/tty` | `POST {"cols"?: 1..500, "rows"?: 1..200}`: `201 {session}`, a new terminal session in a running live box |
+| `/api/v1/workbench/boxes/{boxId}/tty/{sessionId}` | `GET ?after=<byte offset>&wait_ms=<0..5000>`: `{session, output_b64, offset, next_offset, closed, truncated}`, long-polled; `POST {"input"?: ≤ 8192 characters, "cols"?, "rows"?}`: `{session}`; `DELETE`: `{session}`, closed |
+| `/api/v1/workbench/boxes/{boxId}/watch` | `GET ?snapshot=1`: `{box_id, enabled, status, bind, port, detail, snapshot_b64}`, the box's read-only watch sidecar |
+| `/api/v1/workbench/boxes/status` | gains `tty_transport` (`off`, `k8s`, `local`), `box_tokens_enabled` and `watch_default_enabled`, each off or false when loop-engine does not say |
+
+- **The order** (`src/lib/box-tty.ts`): loop control off is `503` with no call; a change (`POST`, `DELETE`) not from the app's own pages is `403`; no session `401`, not an admin `403`; then, with the setting off, `404 {"error": "the box terminal is off (HUB_ENABLE_BOX_TTY)", "reason": "not_found", "code": "box_tty_off"}` and no call. The box id (`bx-` and hex), session id (`tty-` and 32 hex), query and body are checked next (`400`). Each answer is rebuilt to the contract's fields, every one checked; loop-engine's `ws_path` is not passed on. Its refusal codes `tty_disabled`, `box_not_running`, `too_many_sessions`, `no_such_session` and `session_closed` come with the app's own sentence. Every answer is `no-store`.
+- **No WebSocket:** loop-engine also speaks RFC 6455 on these paths, but a Next route handler cannot upgrade a connection, so the browser uses the HTTP long poll and POSTs only.
+- **The Box tab** (`AgentBoxWatch.tsx`): on, a running live box offers **Open interactive terminal** (`src/components/BoxTerminal.tsx`): xterm.js and its fit addon, loaded by a dynamic `import()` in the browser only. It opens a session at the screen's size, polls with `wait_ms=2000`, sends keystrokes gathered for 20 ms, sends a new size when the panel is resized, and **Close session** (or leaving) deletes it. A status line shows the transport, size, bytes each way and how it closed. If xterm.js cannot load, a plain-text screen and a line input take its place. Below it, the **Watch** panel (`src/components/BoxWatchPanel.tsx`) reads `/watch?snapshot=1` every 3 seconds while it is on screen, with badges for the sidecar and the snapshot as text. Off, the tab says: "Interactive terminal is off — set HUB_ENABLE_BOX_TTY=1 (and loop-engine's LOOP_ENGINE_BOX_TTY) to enable it." and "Watch sidecar disabled". The one-shot command bar stays either way.
+- **Parts:** `@xterm/xterm` 6.0.0 and `@xterm/addon-fit` 0.11.0 ([component register](../standards/0001-components.md)); the plain-text fallback is the exit path.
+- Tested in `tests/spec0058.test.ts` and `contract/workbench.test.ts`; `/harness` lists 93 operations.

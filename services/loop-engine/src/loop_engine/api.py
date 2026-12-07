@@ -177,6 +177,32 @@ policy. `command`, `allowed_hosts` and `connector_ids` are arrays; none holds a 
     PATCH  /workbench/box-templates/<id>     the fields named: 200 {"box_template"}
     DELETE /workbench/box-templates/<id>     {"deleted": true, "template_id"}
 
+Spec 0058, usable agent boxes: a box's own short-lived token (box_auth.py), its interactive terminal (box_tty.py) and the
+read-only watch of its loopback sidecar (box_watch.py), on the same store:
+
+    GET    /workbench/boxes/status           also "box_tokens_enabled", "watch_default_enabled", "watch_available" and
+                                             "tty_transport" (off, k8s or local)
+    POST   /workbench/boxes                  also "watch"?: true for the loopback watch sidecar (409 watch_unavailable
+                                             without LOOP_ENGINE_BOX_WATCH_IMAGE)
+    POST   /workbench/boxes/<id>/tty         {"cols"?, "rows"?}: 201 {"session"}, a terminal opened in the box; 503
+                                             tty_disabled, 409 box_not_running or too_many_sessions
+    GET    /workbench/boxes/<id>/tty/<sid>   with Upgrade: websocket, the RFC 6455 relay (box_tty.py); without it
+                                             ?after&wait_ms: {"session", "output_b64", "offset", "next_offset", "closed",
+                                             "truncated"}, the output after byte offset `after`
+    POST   /workbench/boxes/<id>/tty/<sid>   {"input"?, "cols"?, "rows"?}: {"session"}; 409 session_closed
+    DELETE /workbench/boxes/<id>/tty/<sid>   {"session"}, closed
+    GET    /workbench/boxes/<id>/watch       with Upgrade: websocket, the read-only relay to the box's watch sidecar;
+                                             without it ?snapshot=1: {"box_id", "enabled", "status", "bind", "port",
+                                             "detail", "snapshot_b64"}
+
+A box's token (`Authorization: Bearer chbx1...`, only with LOOP_ENGINE_BOX_TOKENS=1) reaches four routes and only for
+its own box and run, each by its scope: POST /workbench/boxes/<its id>/heartbeat (box:heartbeat; {} answers {"box_id",
+"status", "received_at", "token_expires_at"}), POST /workbench/boxes/<its id>/events (box:events; {"lines": [{"kind":
+"stdout" | "stderr", "line"}]}, 1 to 50), GET /workbench/boxes/<its id> (box:read) and GET /runs/<its run id>
+(work:read). Every other route, another box's or another run's, is 403 with a code; an expired, revoked, forged or
+malformed token, or one whose box has ended, is 401 with a code. The admin token never posts a heartbeat or a box's
+events (403): those lines are the box's own.
+
 A vault write or removal appends a `secret` row to the change trail ("secret saved" or "secret removed", never the
 value or its hint) in the same transaction; a write the vault refuses leaves no row. No answer, error or log line holds
 a value: the log shows the route only, never a body.
@@ -263,7 +289,12 @@ from .workbench import (
 from .box_runner import box_spec
 from .box_templates import BoxTemplates, check_template_id
 from .box_live import EVENTS_DEFAULT, EVENTS_MAX, LIST_DEFAULT as BOXES_DEFAULT, LIST_MAX as BOXES_MAX
+from .box_live import ACTIVE as BOX_ACTIVE
 from .box_live import BoxController, BoxRefused, check_box_id
+from .box_auth import BoxTokenInvalid
+from .box_tty import TtySessions, check_session_id
+from .box_watch import WatchRelay
+from . import ws
 from .connector_exec import ConnectorExecutor, ConnectorRefused
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import marketplace
@@ -324,6 +355,10 @@ class _Refused(Exception):
         self.status, self.message = status, message
 
 
+class _BoxTokenEnded(Exception):
+    """Spec 0058: a box token whose box has ended (or is gone): 401 box_token_revoked."""
+
+
 DISPATCH_OFF = "starting runs is off: serve was started without --graphs-dir"
 WORKBENCH_OFF = "the workbench is off: serve was started without a workbench store"
 WORKBENCH_UNAVAILABLE = "the workbench store is unavailable"
@@ -350,7 +385,11 @@ WORKBENCH_ROUTES = {
 }
 # The actions under an id, which the log names (every other segment there is '*').
 # Spec 0046: a box's exec and stop; spec 0047: a schedule's trigger.
-_WORKBENCH_ACTIONS = frozenset(a for _, _, a in WORKBENCH_ROUTES if a) | {"exec", "stop", "trigger"}
+_WORKBENCH_ACTIONS = frozenset(a for _, _, a in WORKBENCH_ROUTES if a) | {"exec", "stop", "trigger", "tty", "watch",
+                                                                           "heartbeat", "events"}
+BOX_TOKEN_PREFIX = b"Bearer chbx1."
+# Spec 0058: what a box's own token reaches, by its scope: (method, action under the box) for its own box.
+BOX_TOKEN_ROUTES = {("POST", "heartbeat"): "box:heartbeat", ("POST", "events"): "box:events", ("GET", None): "box:read"}
 ACTOR_HEADER = "X-Central-Hub-Actor"
 CHANGE_FILTERS = ("kind", "id", "limit")
 CHAT_OFF = "chat is off: serve was started without a usage ledger"
@@ -465,8 +504,12 @@ def make_handler(
     box_controller: BoxController | None = None,
     connector_executor: ConnectorExecutor | None = None,
     scheduler: Scheduler | None = None,
+    tty_sessions: TtySessions | None = None,
+    watch_relay: WatchRelay | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
+    ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
+    watch = watch_relay if watch_relay is not None else WatchRelay(boxes, mode=ttys.mode)
     schedules = scheduler if scheduler is not None else Scheduler(workbench_factory, dispatcher)  # spec 0047: off
     sources = SkillSources()  # spec 0049
     templates = BoxTemplates()  # spec 0050
@@ -524,7 +567,16 @@ def make_handler(
 
         def _authorized(self) -> bool:
             self._worker_only = False
+            self._box_claims: dict | None = None
+            self._box_refusal: str | None = None
             given = self.headers.get("Authorization", "").encode("utf-8", errors="replace")
+            if boxes.tokens is not None and given.startswith(BOX_TOKEN_PREFIX):  # spec 0058: a box's own token
+                try:
+                    self._box_claims = boxes.tokens.verify(given[len(b"Bearer "):].decode("ascii", errors="replace"))
+                except BoxTokenInvalid as exc:
+                    self._box_refusal = f"box_token_{exc.code}"
+                    return False
+                return True
             if worker_expected is not None and hmac.compare_digest(given, worker_expected):
                 self._worker_only = True  # spec 0044: the worker routes only
                 return True
@@ -557,7 +609,12 @@ def make_handler(
             if not self._authorized():
                 # Any body stays unread, so the connection closes after the answer.
                 self.close_connection = True
+                if self._box_refusal is not None:
+                    return self._send(401, {"error": "unauthorized", "code": self._box_refusal},
+                                      {"WWW-Authenticate": 'Bearer realm="loop-engine", error="invalid_token"'})
                 return self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": 'Bearer realm="loop-engine"'})
+            if self._box_claims is not None:
+                return self._box_route(method, parts, url.query)
             if parts[:2] == ["workbench", "harness"]:
                 return self._harness(method, parts[2:], url.query)
             if self._worker_only:
@@ -654,6 +711,9 @@ def make_handler(
                 self._send(exc.status, exc.body())
             except HarnessRefused as exc:
                 self._send(exc.status, exc.body())
+            except _BoxTokenEnded:  # spec 0058: the token's box has ended, so its tokens are revoked
+                self._send(401, {"error": "unauthorized", "code": "box_token_revoked"},
+                           {"WWW-Authenticate": 'Bearer realm="loop-engine", error="invalid_token"'})
             except (BoxRefused, ConnectorRefused) as exc:  # spec 0046: a fixed sentence and code, never a value
                 self._send(exc.status, exc.body())
             except SchedulerOff as exc:  # spec 0047: no --graphs-dir, so no graph to name or start
@@ -975,32 +1035,164 @@ def make_handler(
                 return self._send(201, answer)
             self._send(200, answer)
 
+        # --- spec 0058: a box's own token ------------------------------------------------------------------------------
+
+        def _box_forbidden(self, code: str, detail: str) -> None:
+            self.close_connection = True
+            self._send(403, {"error": detail, "code": code})
+
+        def _box_route(self, method: str, parts: list[str], query: str) -> None:
+            claims = self._box_claims or {}
+            if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if parts[:1] == ["runs"] and len(parts) == 2 and method == "GET":  # work:read, its own run only
+                if "work:read" not in claims["scopes"]:
+                    return self._box_forbidden("box_token_scope", "the box token has no work:read scope")
+                if claims["run_id"] is None or urllib.parse.unquote(parts[1]) != claims["run_id"]:
+                    return self._box_forbidden("box_token_wrong_run", "a box token reads its own run only")
+                self._box_alive(claims)
+                return self._detail(claims["run_id"])
+            if parts[:2] != ["workbench", "boxes"] or len(parts) not in (3, 4) or not parts[2]:
+                return self._box_forbidden("box_token_route", "a box token reaches its own box's heartbeat, events and"
+                                           " read, and its own run's read, only")
+            scope = BOX_TOKEN_ROUTES.get((method, parts[3] if len(parts) == 4 else None))
+            if scope is None:
+                return self._box_forbidden("box_token_route", "a box token reaches its own box's heartbeat, events and"
+                                           " read, and its own run's read, only")
+            if scope not in claims["scopes"]:
+                return self._box_forbidden("box_token_scope", f"the box token has no {scope} scope")
+            if urllib.parse.unquote(parts[2]) != claims["box_id"]:
+                return self._box_forbidden("box_token_wrong_box", "a box token reaches its own box only")
+            if query and scope != "box:read":
+                raise _Refused(400, "the box's heartbeat and events take no query")
+            body = self._body() if method == "POST" else None
+            self._box_alive(claims)
+            with contextlib.closing(workbench_factory()) as store:  # type: ignore[misc]
+                if scope == "box:heartbeat":
+                    if body:
+                        raise _Refused(400, "the body is {} and nothing else")
+                    return self._send(200, boxes.heartbeat(store, claims["box_id"], claims))
+                if scope == "box:events":
+                    return self._send(200, boxes.post_events(store, claims["box_id"], body))
+                return self._send(200, boxes.detail(store, claims["box_id"], **_box_reads(query)))
+
+        def _box_alive(self, claims: dict) -> None:
+            """The token's box still exists, is the token's agent's and has not ended: else 401 (revoked at stop)."""
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            from .box_live import get_box
+
+            with contextlib.closing(workbench_factory()) as store:
+                box = get_box(store, claims["box_id"])
+            if box is None or box["agent_id"] != claims["agent_id"] or box["status"] not in BOX_ACTIVE:
+                self.close_connection = True
+                raise _BoxTokenEnded()
+
+        # --- spec 0058: WebSockets ---------------------------------------------------------------------------------------
+
+        def _wants_upgrade(self) -> bool:
+            return self.headers.get("Upgrade", "").lower() == "websocket"
+
+        def _upgrade(self) -> ws.Reader:
+            """Answer a client's RFC 6455 handshake (101) and hand back a reader on the connection; 400 if it is wrong."""
+            if "upgrade" not in self.headers.get("Connection", "").lower() \
+                    or self.headers.get("Sec-WebSocket-Version") != "13":
+                raise _Refused(400, "a WebSocket handshake needs Connection: Upgrade and Sec-WebSocket-Version: 13")
+            try:
+                key = ws.check_key(self.headers.get("Sec-WebSocket-Key"))
+            except ws.WsError:
+                raise _Refused(400, "Sec-WebSocket-Key is 16 bytes of base64") from None
+            self.close_connection = True
+            self.connection.sendall(ws.server_answer(key))
+            self.log_request(101)
+            # Frames a client sent at once may sit in rfile's buffer; take them, then read the socket itself (a timed-out
+            # socket file refuses every later read, and the relays wait with timeouts).
+            self.connection.setblocking(False)
+            try:
+                early = self.rfile.read1(65_536) or b""
+            except OSError:
+                early = b""
+            finally:
+                self.connection.settimeout(None)
+            reader = ws.Reader(self.connection.recv, self.connection.settimeout)
+            reader.buf += early
+            return reader
+
+        def _tty(self, method: str, box_id: str, rest: list[str], query: str, actor: str) -> None:
+            """POST <id>/tty opens; <id>/tty/<sid> reads (or relays, with Upgrade), writes and closes."""
+            if len(rest) == 2:
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                if query:
+                    raise _Refused(400, "opening a terminal takes no query")
+                body = self._body()
+                with contextlib.closing(workbench_factory()) as store:  # type: ignore[misc]
+                    made = ttys.open(store, box_id, body, actor=actor)
+                return self._send(201, made, {"Location": made["session"]["ws_path"]})
+            session_id = check_session_id(urllib.parse.unquote(rest[2]))
+            if method == "GET" and self._wants_upgrade():
+                session = ttys.get(box_id, session_id)
+                if session.status != "open":
+                    raise BoxRefused(409, "session_closed", "the terminal session is closed")
+                reader = self._upgrade()
+                return ttys.relay(session, self.connection, reader)
+            if method == "GET":
+                return self._send(200, ttys.read(box_id, session_id, **_tty_reads(query)))
+            if query:
+                raise _Refused(400, "only a terminal's read takes a query")
+            if method == "POST":
+                return self._send(200, ttys.send(box_id, session_id, self._body()))
+            return self._send(200, ttys.close(box_id, session_id, actor=actor))
+
+        def _watch(self, box_id: str, query: str) -> None:
+            parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+            if set(parsed) - {"snapshot"} or any(v != ["1"] for v in parsed.values()):
+                raise _Refused(400, "the watch takes snapshot=1 and nothing else")
+            with contextlib.closing(workbench_factory()) as store:  # type: ignore[misc]
+                if self._wants_upgrade():
+                    box = watch.ready_box(store, box_id)
+                else:
+                    return self._send(200, watch.status(store, box_id, snapshot="snapshot" in parsed))
+            reader = self._upgrade()
+            watch.relay(box, self.connection, reader)
+
         # --- the boxes (spec 0046) -----------------------------------------------------------------------------------
 
         def _boxes(self, method: str, rest: list[str], query: str) -> None:
-            if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
+            if method not in ("POST", "DELETE") and self.headers.get("Content-Length", "0") not in ("", "0"):
                 self.close_connection = True
             if rest in ([], ["status"]) or (len(rest) == 1 and rest[0]):
                 allowed = ("GET", "POST") if rest == [] else ("GET",)
-            elif len(rest) == 2 and rest[0] and rest[1] in ("exec", "stop"):
+            elif len(rest) == 2 and rest[0] and rest[1] in ("exec", "stop", "tty", "heartbeat", "events"):
                 allowed = ("POST",)
+            elif len(rest) == 2 and rest[0] and rest[1] == "watch":
+                allowed = ("GET",)
+            elif len(rest) == 3 and rest[0] and rest[1] == "tty" and rest[2]:
+                allowed = ("GET", "POST", "DELETE")
             else:
                 raise _Refused(404, "not found")
             if method not in allowed:
                 raise _Refused(405, "method not allowed")
             if workbench_factory is None:
                 raise _Refused(503, WORKBENCH_OFF)
+            if len(rest) == 2 and rest[1] in ("heartbeat", "events"):  # spec 0058: the box's own lines only
+                return self._box_forbidden("box_token_required", "a box's heartbeat and events come with its own token")
             if query and not (method == "GET" and rest != ["status"]):
                 raise _Refused(400, "only the box list and a box's read take a query")
             try:
                 actor = check_change_actor(self.headers.get(ACTOR_HEADER))
             except WorkbenchInvalid:
                 raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+            if len(rest) >= 2 and rest[1] in ("tty", "watch"):  # spec 0058
+                box_id = check_box_id(urllib.parse.unquote(rest[0]))
+                if rest[1] == "watch":
+                    return self._watch(box_id, query)
+                return self._tty(method, box_id, rest, query, actor)
             box_id = check_box_id(urllib.parse.unquote(rest[0])) if rest and rest != ["status"] else None
             body = self._body() if method == "POST" else None
             with contextlib.closing(workbench_factory()) as store:
                 if rest == ["status"]:
-                    return self._send(200, boxes.status(store))
+                    return self._send(200, {**boxes.status(store), "tty_transport": ttys.mode})
                 if box_id is None and method == "GET":
                     return self._send(200, boxes.list_boxes(store, **_box_filters(query)))
                 if box_id is None:
@@ -1012,7 +1204,9 @@ def make_handler(
                     return self._send(200, boxes.exec(store, box_id, body, actor=actor))
                 if body:
                     raise _Refused(400, "the body is {} and nothing else")
-                return self._send(200, boxes.stop(store, box_id, actor=actor))
+                stopped = boxes.stop(store, box_id, actor=actor)
+            ttys.close_box(box_id)  # spec 0058: a stopped box's terminals close with it
+            return self._send(200, stopped)
 
         # --- scheduled triggers (spec 0047) --------------------------------------------------------------------------
 
@@ -1515,6 +1709,16 @@ def _box_reads(query: str) -> dict:
     return {"after_seq": after, "limit": limit}
 
 
+def _tty_reads(query: str) -> dict:
+    """GET /workbench/boxes/<id>/tty/<sid>'s query (spec 0058): after (a byte offset, default 0) and wait_ms."""
+    parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(parsed) - {"after", "wait_ms"} or any(len(v) != 1 for v in parsed.values()):
+        raise _Refused(400, "the query takes after and wait_ms, once each")
+    after = _int(parsed["after"][0], "after", 0, 2**62) if "after" in parsed else 0
+    wait = _int(parsed["wait_ms"][0], "wait_ms", 0, 5000) if "wait_ms" in parsed else 0
+    return {"after": after, "wait_ms": wait}
+
+
 def _fact_filters(query: str) -> dict:
     """GET /workbench/facts's query: each filter at most once; include_superseded is true or false."""
     parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
@@ -1629,6 +1833,8 @@ def make_server(
     box_controller: BoxController | None = None,
     connector_executor: ConnectorExecutor | None = None,
     scheduler: Scheduler | None = None,
+    tty_sessions: TtySessions | None = None,
+    watch_relay: WatchRelay | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -1650,7 +1856,7 @@ def make_server(
         (host, port),
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
-                     connector_executor, scheduler),
+                     connector_executor, scheduler, tty_sessions, watch_relay),
     )
     server.daemon_threads = True
     return server

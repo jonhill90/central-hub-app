@@ -4,20 +4,25 @@
 // event and log feed (lifecycle, stdout, stderr and terminal lines, polled with ?after_seq while it runs) with a Stop
 // Box button and a terminal bar that sends one allowlisted command (or a # note) to the box. Everything here is read
 // through /api/v1/workbench/boxes*, admins only; a viewer is told so and nothing is called.
+// Spec 0058: with HUB_ENABLE_BOX_TTY on (the page passes `ttyEnabled`), a running live box also offers an interactive
+// terminal (BoxTerminal.tsx) and a read-only watch view (BoxWatchPanel.tsx); off, the panel says how to turn them on.
+// The one-shot command bar stays either way.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Play, RefreshCw, Square, TerminalSquare } from 'lucide-react'
 import {
-  BOXES_API, BOX_COMMANDS, COMMAND_MAX, WATCH_INTERVAL_MS, boxModeLabel, boxPath, isFinal, mergeEvents, terminalBody,
+  BOXES_API, BOX_COMMANDS, COMMAND_MAX, TTY_OFF_SENTENCE, WATCH_INTERVAL_MS, WATCH_OFF_SENTENCE, boxModeLabel, boxPath, isFinal, mergeEvents, terminalBody,
   type WbBox, type WbBoxDetail, type WbBoxEvent, type WbBoxExec, type WbBoxList, type WbBoxStatus,
 } from '@/lib/boxes'
 import type { WbAgent } from '@/lib/workbench-catalog'
 import { send, sentence } from './workbench-api'
+import { BoxTerminal } from './BoxTerminal'
+import { BoxWatchPanel } from './BoxWatchPanel'
 
 const ADMIN_ONLY = 'A box\'s log and terminal are an admin\'s: sign in as one with loop control on'
 type Feedback = { kind: 'ok' | 'error'; text: string } | null
 const when = (t: string | null) => (t ? t.slice(11, 19) : '—')
 
-export function AgentBoxWatch({ agent, canWrite, initialBoxId = null }: { agent: WbAgent; canWrite: boolean; initialBoxId?: string | null }) {
+export function AgentBoxWatch({ agent, canWrite, initialBoxId = null, ttyEnabled = false }: { agent: WbAgent; canWrite: boolean; initialBoxId?: string | null; ttyEnabled?: boolean }) {
   const [status, setStatus] = useState<WbBoxStatus | null>(null)
   const [boxes, setBoxes] = useState<WbBox[]>([])
   const [selected, setSelected] = useState<string | null>(initialBoxId)
@@ -27,6 +32,7 @@ export function AgentBoxWatch({ agent, canWrite, initialBoxId = null }: { agent:
   const [busy, setBusy] = useState<string | null>(null)
   const [fb, setFb] = useState<Feedback>(null)
   const [line, setLine] = useState('')
+  const [termOpen, setTermOpen] = useState(false)
   const lastSeq = useRef(0)
   const feed = useRef<HTMLOListElement>(null)
   const noBox = agent.box_runtime === 'none'
@@ -56,6 +62,7 @@ export function AgentBoxWatch({ agent, canWrite, initialBoxId = null }: { agent:
   }, [])
 
   useEffect(() => {
+    setTermOpen(false)
     if (!selected || !canWrite) return
     lastSeq.current = 0
     setEvents([])
@@ -169,10 +176,28 @@ export function AgentBoxWatch({ agent, canWrite, initialBoxId = null }: { agent:
                   placeholder={running ? `${BOX_COMMANDS.slice(0, 6).join(', ')}, git status… or # a note` : '# a note (commands run in a running live box)'} />
                 <button type="submit" className="btn sm" disabled={busy !== null || !line.trim()}>{busy === 'exec' ? 'Running…' : 'Send'}</button>
               </form>
+              {ttyEnabled && (
+                <div className="bxw-tty">
+                  {status?.tty_transport === 'off' && <p className="wb-hint">loop-engine reports its box terminal off (LOOP_ENGINE_BOX_TTY): opening a session will be refused.</p>}
+                  {running ? (
+                    <>
+                      {termOpen ? <BoxTerminal key={current.box_id} boxId={current.box_id} onClose={() => setTermOpen(false)} />
+                        : <button type="button" className="btn sm" onClick={() => setTermOpen(true)}><TerminalSquare size={13} aria-hidden="true" />Open interactive terminal</button>}
+                      <BoxWatchPanel key={`w-${current.box_id}`} boxId={current.box_id} />
+                    </>
+                  ) : <p className="wb-hint">The interactive terminal and watch view open on a running live box.</p>}
+                </div>
+              )}
             </>
           ) : <p className="bxw-empty">Select a box, or launch one, to watch its lifecycle and log.</p>}
         </div>
       </div>
+      {!ttyEnabled && (
+        <div className="bxw-tty off" role="note" aria-label="Interactive terminal and watch view">
+          <p className="wb-hint">{TTY_OFF_SENTENCE}</p>
+          <p className="wb-hint">{WATCH_OFF_SENTENCE}</p>
+        </div>
+      )}
     </section>
   )
 }

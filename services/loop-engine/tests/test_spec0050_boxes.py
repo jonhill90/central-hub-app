@@ -102,7 +102,10 @@ def test_loop_engine_s_namespace_comes_from_the_environment_never_a_fixed_name()
 def test_a_box_runs_an_argv_keep_alive_so_it_stays_running_for_the_terminal():
     spec = box_spec(AGENT, environ={"LOOP_ENGINE_BOX_IMAGE": IMAGE})
     box = spec["manifests"]["job"]["spec"]["template"]["spec"]["containers"][0]
-    assert box["command"] == ["sleep", "1800"] and "args" not in box and spec["command"] == ["sleep", "1800"]
+    # Spec 0058: an agent-box image runs its own entrypoint under tini; a stock image keeps the legacy sleep 1800.
+    assert box["command"] == ["/usr/bin/tini", "--", "/usr/local/bin/agent-box-entrypoint"] and "args" not in box and spec["command"] == ["/usr/bin/tini", "--", "/usr/local/bin/agent-box-entrypoint"]
+    stock = box_spec(AGENT, environ={"LOOP_ENGINE_BOX_IMAGE": "docker.io/library/python@sha256:" + "b" * 64})
+    assert stock["command"] == ["sleep", "1800"] and stock["image_kind"] == "stock" and spec["image_kind"] == "agent-box"
     assert {c["id"]: c["ok"] for c in spec["checklist"]}["argv_command"] is True
     assert (spec["checks_passed"], spec["checks_total"]) == (15, 15)
     for bad in (["sh", "-c", "sleep 1800"], ["/bin/bash", "-lc", "x"], ["sleep", "1800; rm -rf /"]):
@@ -199,7 +202,7 @@ def test_a_template_is_made_changed_and_deleted_with_a_change_row(factory):
     templates = BoxTemplates()
     with factory() as store:
         made = templates.create(store, {"name": "Default", "base_image": IMAGE}, actor="web:jon")
-        assert made["template_id"].startswith("bt-") and made["command"] == ["sleep", "1800"]
+        assert made["template_id"].startswith("bt-") and made["command"] == ["/usr/bin/tini", "--", "/usr/local/bin/agent-box-entrypoint"]  # spec 0058
         assert (made["cpu_millicores"], made["memory_mb"], made["ephemeral_mb"], made["timeout_seconds"]) == (500, 512, 1024, 1800)
         assert (made["egress_policy"], made["allowed_hosts"], made["connector_ids"]) == ("loop_engine_only", [], [])
         assert made["created_by"] == "web:jon" and made["description"] == ""
@@ -262,7 +265,7 @@ def test_a_launch_names_a_template_and_the_box_is_built_from_it(factory):
         assert box["command_summary"] == f"{IMAGE} (sleep 3600)"[:200]
         assert any("15/15 security checks pass" in e["line"] for e in detail["events"])
         plain = BoxController().launch(store, {"agent_id": "builder", "dry_run": True})["box"]
-        assert plain["command_summary"].endswith("(sleep 1800)")
+        assert plain["command_summary"].endswith("(/usr/bin/tini -- /usr/local/bin/agent-box-entrypoint)")  # spec 0058
         with pytest.raises(WorkbenchNotFound):
             BoxController().launch(store, {"agent_id": "builder", "template_id": "bt-" + "f" * 16, "dry_run": True})
         from loop_engine.box_live import BoxRefused

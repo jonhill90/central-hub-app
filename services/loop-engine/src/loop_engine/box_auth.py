@@ -1,0 +1,210 @@
+"""A box's own short-lived token to loop-engine (spec 0058). Standard library only.
+
+A live box gets one token at launch, minted here and handed to the cluster as a Secret the Job mounts as a projected,
+read-only file (`/var/run/secrets/central-hub/box-token`, mode 0400): never in `env`, an argument, an answer, a row or a
+log line. It amends D-0014 rule 3 (boxes are secretless) by exactly this one narrow credential, and is off unless serve
+runs with LOOP_ENGINE_BOX_TOKENS=1.
+
+**The token.** `chbx1.<claims>.<signature>`: the claims are JSON in unpadded base64url, the signature HMAC-SHA256 of
+`chbx1.<claims>` under the box-token key, also base64url. The claims are exactly `v` (1), `box_id`, `agent_id`,
+`run_id` (or null), `scopes`, `iat`, `exp` and `jti` (16 random bytes, hex). `scopes` is a subset of SCOPES; anything
+else, an admin or a vault scope above all, is refused at minting. The TTL is LOOP_ENGINE_BOX_TOKEN_TTL_SECONDS (default
+1800, 60 to 14400: at most 4 hours).
+
+**The key.** LOOP_ENGINE_BOX_TOKEN_SECRET (at least 32 characters, never serve's bearer token), or, without it, a key
+derived from serve's bearer token (HMAC-SHA256 of a fixed label under it), so the box key changes with the API token
+and is never the API token itself. With box tokens on and neither, serve refuses to start (fail closed).
+
+**Checking one.** `verify` takes the signature in constant time, then the claims' shape, `iat` (at most 60 s ahead of
+this clock) and `exp`, then the revocation list; each refusal is `BoxTokenInvalid(code)`, a fixed code that names no
+claim's value. A box's tokens are revoked the moment it stops (`revoke_box`), and api.py also refuses a token whose box
+is no longer queued, creating or running, so a restart that forgets the in-memory list still refuses a stopped box's.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from typing import Any, Callable, Mapping
+
+ENABLED_ENV = "LOOP_ENGINE_BOX_TOKENS"
+SECRET_ENV = "LOOP_ENGINE_BOX_TOKEN_SECRET"
+TTL_ENV = "LOOP_ENGINE_BOX_TOKEN_TTL_SECONDS"
+PREFIX = "chbx1"
+SCOPES = ("box:heartbeat", "box:events", "box:read", "work:read")
+DEFAULT_SCOPES = SCOPES
+TTL_DEFAULT, TTL_MIN, TTL_MAX = 1800, 60, 14_400
+SKEW = 60
+SECRET_MIN = 32
+TOKEN_MAX = 2048
+MOUNT_DIR = "/var/run/secrets/central-hub"
+TOKEN_PATH = f"{MOUNT_DIR}/box-token"
+SECRET_KEY = "box-token"
+DERIVE_LABEL = b"central-hub/loop-engine/box-token/v1"
+TOKEN_SHAPE = re.compile(r"chbx1\.[A-Za-z0-9_-]{16,1400}\.[A-Za-z0-9_-]{43}")
+BOX_ID = re.compile(r"^bx-[0-9a-f]{8,64}$")
+AGENT_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+JTI = re.compile(r"^[0-9a-f]{32}$")
+CLAIMS = frozenset({"v", "box_id", "agent_id", "run_id", "scopes", "iat", "exp", "jti"})
+REDACTED = "<redacted box token>"
+
+
+class BoxTokenConfig(Exception):
+    """A setting serve refuses to start with; its text names no value."""
+
+
+class BoxTokenInvalid(Exception):
+    """A token refused: `code` is malformed, bad_signature, expired, not_yet_valid or revoked."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _unb64(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def looks_like_a_box_token(text: str) -> bool:
+    return bool(TOKEN_SHAPE.search(text or ""))
+
+
+def redact_box_tokens(text: str) -> str:
+    return TOKEN_SHAPE.sub(REDACTED, text)
+
+
+def derive_key(bearer_token: str) -> bytes:
+    return hmac.new(bearer_token.encode("utf-8"), DERIVE_LABEL, hashlib.sha256).digest()
+
+
+def check_scopes(scopes: Any) -> list[str]:
+    if not isinstance(scopes, (list, tuple)) or not scopes or len(set(scopes)) != len(scopes) \
+            or any(s not in SCOPES for s in scopes):
+        raise ValueError(f"a box token's scopes are 1 or more of {', '.join(SCOPES)}, each once")
+    return list(scopes)
+
+
+class BoxTokens:
+    """Mints and checks box tokens under one key; holds the revoked ids in memory."""
+
+    def __init__(self, key: bytes, *, ttl: int = TTL_DEFAULT, clock: Callable[[], float] = time.time) -> None:
+        if not isinstance(key, bytes) or len(key) < SECRET_MIN:
+            raise BoxTokenConfig(f"the box-token key is at least {SECRET_MIN} bytes")
+        if type(ttl) is not int or not TTL_MIN <= ttl <= TTL_MAX:
+            raise BoxTokenConfig(f"{TTL_ENV} is a whole number of seconds from {TTL_MIN} to {TTL_MAX}")
+        self._key, self.ttl, self._clock = key, ttl, clock
+        self._lock = threading.Lock()
+        self._revoked: dict[str, int] = {}  # jti -> its exp, forgotten once past it
+        self._by_box: dict[str, set[str]] = {}
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None, *, bearer_token: str | None = None,
+                 clock: Callable[[], float] = time.time) -> BoxTokens | None:
+        """None unless LOOP_ENGINE_BOX_TOKENS=1; then the tokens under LOOP_ENGINE_BOX_TOKEN_SECRET or a key derived
+        from the bearer token, or BoxTokenConfig (fail closed)."""
+        env = os.environ if environ is None else environ
+        if str(env.get(ENABLED_ENV, "") or "") != "1":
+            return None
+        raw_ttl = str(env.get(TTL_ENV, "") or "").strip()
+        if raw_ttl and not raw_ttl.isdigit():
+            raise BoxTokenConfig(f"{TTL_ENV} is a whole number of seconds from {TTL_MIN} to {TTL_MAX}")
+        ttl = int(raw_ttl) if raw_ttl else TTL_DEFAULT
+        secret = str(env.get(SECRET_ENV, "") or "")
+        if secret:
+            if len(secret) < SECRET_MIN:
+                raise BoxTokenConfig(f"{SECRET_ENV} is at least {SECRET_MIN} characters")
+            if bearer_token and hmac.compare_digest(secret.encode("utf-8"), bearer_token.encode("utf-8")):
+                raise BoxTokenConfig(f"{SECRET_ENV} is never serve's bearer token")
+            return cls(hashlib.sha256(secret.encode("utf-8")).digest(), ttl=ttl, clock=clock)
+        if not bearer_token:
+            raise BoxTokenConfig(f"box tokens ({ENABLED_ENV}=1) need {SECRET_ENV} or a bearer token to derive a key from;"
+                                 " refusing to start")
+        return cls(derive_key(bearer_token), ttl=ttl, clock=clock)
+
+    def _sign(self, body: str) -> str:
+        return _b64(hmac.new(self._key, f"{PREFIX}.{body}".encode("ascii"), hashlib.sha256).digest())
+
+    def mint(self, box_id: str, agent_id: str, run_id: str | None = None,
+             scopes: tuple[str, ...] | list[str] = DEFAULT_SCOPES, ttl: int | None = None) -> tuple[str, dict]:
+        """(token, claims) for one box; ValueError for a claim out of shape or a scope that is not a box's."""
+        if not isinstance(box_id, str) or not BOX_ID.match(box_id):
+            raise ValueError("box_id is a box id")
+        if not isinstance(agent_id, str) or not AGENT_ID.match(agent_id):
+            raise ValueError("agent_id is an agent id")
+        if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
+            raise ValueError("run_id is null or a run id")
+        life = self.ttl if ttl is None else ttl
+        if type(life) is not int or not TTL_MIN <= life <= TTL_MAX:
+            raise ValueError(f"a box token lives {TTL_MIN} to {TTL_MAX} seconds")
+        now = int(self._clock())
+        claims = {"v": 1, "box_id": box_id, "agent_id": agent_id, "run_id": run_id, "scopes": check_scopes(scopes),
+                  "iat": now, "exp": now + life, "jti": secrets.token_hex(16)}
+        body = _b64(json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        with self._lock:
+            self._by_box.setdefault(box_id, set()).add(claims["jti"])
+        return f"{PREFIX}.{body}.{self._sign(body)}", claims
+
+    def verify(self, token: str) -> dict:
+        """The claims of a sound, current, unrevoked token, or BoxTokenInvalid."""
+        if not isinstance(token, str) or len(token) > TOKEN_MAX or not TOKEN_SHAPE.fullmatch(token):
+            raise BoxTokenInvalid("malformed")
+        _, body, signature = token.split(".")
+        if not hmac.compare_digest(self._sign(body).encode("ascii"), signature.encode("ascii")):
+            raise BoxTokenInvalid("bad_signature")
+        try:
+            claims = json.loads(_unb64(body).decode("utf-8"))
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            raise BoxTokenInvalid("malformed") from None
+        if not isinstance(claims, dict) or set(claims) != CLAIMS or claims["v"] != 1 \
+                or not isinstance(claims["box_id"], str) or not BOX_ID.match(claims["box_id"]) \
+                or not isinstance(claims["agent_id"], str) or not AGENT_ID.match(claims["agent_id"]) \
+                or not (claims["run_id"] is None or (isinstance(claims["run_id"], str) and RUN_ID.match(claims["run_id"]))) \
+                or not isinstance(claims["jti"], str) or not JTI.match(claims["jti"]) \
+                or type(claims["iat"]) is not int or type(claims["exp"]) is not int \
+                or not 0 < claims["exp"] - claims["iat"] <= TTL_MAX:
+            raise BoxTokenInvalid("malformed")
+        try:
+            check_scopes(claims["scopes"])
+        except ValueError:
+            raise BoxTokenInvalid("malformed") from None
+        now = int(self._clock())
+        if claims["iat"] > now + SKEW:
+            raise BoxTokenInvalid("not_yet_valid")
+        if now >= claims["exp"]:
+            raise BoxTokenInvalid("expired")
+        with self._lock:
+            if claims["jti"] in self._revoked:
+                raise BoxTokenInvalid("revoked")
+        return claims
+
+    def revoke(self, jti: str, exp: int | None = None) -> None:
+        with self._lock:
+            self._forget_expired()
+            self._revoked[jti] = int(self._clock()) + TTL_MAX if exp is None else exp
+
+    def revoke_box(self, box_id: str) -> int:
+        """Revoke every token minted here for the box; how many."""
+        with self._lock:
+            self._forget_expired()
+            jtis = self._by_box.pop(box_id, set())
+            for jti in jtis:
+                self._revoked[jti] = int(self._clock()) + TTL_MAX
+        return len(jtis)
+
+    def _forget_expired(self) -> None:
+        now = int(self._clock())
+        for jti in [j for j, exp in self._revoked.items() if exp <= now]:
+            del self._revoked[jti]

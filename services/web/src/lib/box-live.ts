@@ -119,7 +119,13 @@ function eventsOut(v: unknown): WbBoxEvent[] | null {
 function statusOut(r: unknown): Json | null {
   if (!isObj(r) || typeof r.live_enabled !== 'boolean' || !['c1', 'local'].includes(String(r.target)) || !K8S_NAME.test(String(r.target_namespace))
     || !count(r.active_count) || !count(r.max_active)) return null
-  return { live_enabled: r.live_enabled, target: r.target, target_namespace: r.target_namespace, active_count: r.active_count, max_active: r.max_active }
+  // Spec 0058: three more fields, each off or false when loop-engine does not say (an older one), and checked when it does.
+  const tty = r.tty_transport ?? 'off'
+  const tokens = r.box_tokens_enabled ?? false
+  const watch = r.watch_default_enabled ?? false
+  if (!['off', 'k8s', 'local'].includes(String(tty)) || typeof tokens !== 'boolean' || typeof watch !== 'boolean') return null
+  return { live_enabled: r.live_enabled, target: r.target, target_namespace: r.target_namespace, active_count: r.active_count, max_active: r.max_active,
+    tty_transport: tty, box_tokens_enabled: tokens, watch_default_enabled: watch }
 }
 
 function listOut(r: unknown): Json | null {
@@ -148,12 +154,12 @@ function execOut(r: unknown): Json | null {
 
 // --- the operations -------------------------------------------------------------------------------------------------------
 
-async function readBody(req: Request): Promise<Json> {
+export async function readBody(req: Request, max = MAX_REQUEST): Promise<Json> {
   const raw = await req.text()
   if (raw.trim() === '') return {}
   const type = (req.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
   if (type !== 'application/json') bad('the body must be application/json')
-  if (Buffer.byteLength(raw) > MAX_REQUEST) bad(`the body is at most ${MAX_REQUEST} bytes`)
+  if (Buffer.byteLength(raw) > max) bad(`the body is at most ${max} bytes`)
   let body: unknown
   try { body = JSON.parse(raw) } catch { return bad('the body is not JSON') }
   if (!isObj(body)) bad('the body must be a JSON object')
@@ -161,7 +167,7 @@ async function readBody(req: Request): Promise<Json> {
 }
 
 /** loop-engine's refusal: the app's fixed sentence, and its `code` when it is one of box_live.py's fixed reasons. */
-function refused(a: Answer): Answer {
+export function refused(a: Answer): Answer {
   const reason = (typeof a.body.reason === 'string' && a.body.reason in WB_REASONS ? a.body.reason : 'loop_api_error') as WbReason
   return { status: a.status, body: { error: WB_REASONS[reason], reason, ...(typeof a.body.status === 'number' ? { status: a.body.status } : {}), ...knownCode(a.body) } }
 }

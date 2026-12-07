@@ -32,6 +32,18 @@
   `none` is `no_box_configured`, with no manifest.
 - `checklist`: each security property, read back from the manifests built (not assumed), passed or not. The image is
   pinned by digest only when the deployment names one in LOOP_ENGINE_BOX_IMAGE; until then that check fails and says so.
+- Spec 0058, the agent-box image (`services/agent-box/Dockerfile`): the default image is that image (an unpinned
+  placeholder until the deployment names its digest in LOOP_ENGINE_BOX_IMAGE), and an agent-box image (one whose
+  repository's last name ends in `agent-box`) runs AGENT_BOX_COMMAND, tini and the image's own entrypoint, which keeps the
+  box alive, stops on SIGTERM and sends the box token's heartbeat. Any other image (`image_kind` "stock") keeps the
+  legacy `["sleep", "1800"]`, so a deployment that still names a stock image is not broken; it has no tools.
+- Spec 0058, `box_token`: the box's token (box_auth.py) as a projected, read-only file at /var/run/secrets/central-hub/
+  box-token (mode 0400) from Secret `<job>-token`, which box_live.py creates with the minted token and deletes at stop;
+  HUB_BOX_TOKEN_FILE names the path, never the token. The checklist gains `box_token_file_only`.
+- Spec 0058, `watch_image`: a `watch` sidecar (`services/agent-box/Dockerfile.watch`, ttyd, read-only) bound to the pod's
+  loopback 127.0.0.1:7681 only, with no port, Service or ingress, the same hardened security context and small limits;
+  it reads the box terminal's transcript from the `watch` emptyDir, mounted read-only in the sidecar. The checklist
+  gains `watch_loopback_only`.
 """
 
 from __future__ import annotations
@@ -43,6 +55,7 @@ import os
 import re
 from typing import Any, Mapping
 
+from .box_auth import looks_like_a_box_token
 from .workbench import WorkbenchInvalid, looks_like_a_key
 
 NAMESPACE = "hub-agents"
@@ -50,7 +63,10 @@ LOOP_NAMESPACE_ENV = "LOOP_ENGINE_NAMESPACE"  # spec 0050: never a fixed name
 DEFAULT_LOOP_NAMESPACE = "loop-engine"
 DNS_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 LOOP_ENGINE_PORT = 8090
-DEFAULT_COMMAND = ("sleep", "1800")  # spec 0050: a keep-alive argv, so a live box stays Running for exec
+LEGACY_COMMAND = ("sleep", "1800")  # spec 0050: a stock image's keep-alive argv, so a live box stays Running for exec
+# Spec 0058: the agent-box image's own entrypoint under tini (it reaps the terminal's processes and forwards SIGTERM).
+AGENT_BOX_COMMAND = ("/usr/bin/tini", "--", "/usr/local/bin/agent-box-entrypoint")
+DEFAULT_COMMAND = AGENT_BOX_COMMAND
 COMMAND_MAX_ARGS = 16
 COMMAND_ARG_MAX = 256
 SHELLS = frozenset({"sh", "bash", "ash", "dash", "zsh", "ksh", "mksh", "csh", "tcsh", "fish", "busybox", "env"})
@@ -61,6 +77,31 @@ IMAGE_ENV = "LOOP_ENGINE_BOX_IMAGE"
 UNPINNED_IMAGE = "registry.invalid/central-hub/agent-box:unpinned"
 PINNED_IMAGE = re.compile(r"^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$")
 UID = 1000
+# Spec 0058: the box token's projected file and the watch sidecar.
+TOKEN_MOUNT_DIR = "/var/run/secrets/central-hub"
+TOKEN_FILE = f"{TOKEN_MOUNT_DIR}/box-token"
+TOKEN_SECRET_KEY = "box-token"
+TOKEN_MODE = 0o400
+WATCH_IMAGE_ENV = "LOOP_ENGINE_BOX_WATCH_IMAGE"
+WATCH_DIR = "/var/run/hub-watch"
+WATCH_BIND = "127.0.0.1"
+WATCH_PORT = 7681
+WATCH_COMMAND = ("/usr/bin/tini", "--", "/usr/local/bin/agent-box-watch")
+
+
+def is_agent_box_image(image: str) -> bool:
+    """Whether the image is the agent-box image: its repository's last name ends in `agent-box` (spec 0058)."""
+    repo = str(image or "").split("@", 1)[0].rsplit("/", 1)[-1].split(":", 1)[0]
+    return repo.endswith("agent-box")
+
+
+def default_command(image: str) -> list[str]:
+    """The keep-alive argv for an image: the agent-box entrypoint, or a stock image's `sleep 1800`."""
+    return list(AGENT_BOX_COMMAND if is_agent_box_image(image) else LEGACY_COMMAND)
+
+
+def token_secret_name(name: str) -> str:
+    return f"{name[:57].rstrip('-')}-token"
 
 
 def _v4(short: str) -> str:
@@ -136,8 +177,10 @@ def box_name(agent_id: str) -> str:
     return name
 
 
-def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None, template: dict | None = None) -> dict:
-    """The agent's box, from its row alone or (spec 0050) from a box template's image, command, bounds and egress."""
+def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None, template: dict | None = None,
+             box_token: bool = False, watch_image: str | None = None) -> dict:
+    """The agent's box, from its row alone or (spec 0050) from a box template's image, command, bounds and egress; with
+    (spec 0058) the box token's projected file and the loopback watch sidecar when asked."""
     env = os.environ if environ is None else environ
     image = str(env.get(IMAGE_ENV, "") or "").strip() or UNPINNED_IMAGE
     if template is not None:
@@ -149,27 +192,32 @@ def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None, template:
     label, detail = READINESS[status]
     if status == "manifest_ready_manual_apply" and not pinned:
         detail += f" Pin the image by digest ({IMAGE_ENV}) before applying."
+    if status == "manifest_ready_manual_apply" and not is_agent_box_image(image):
+        detail += " A stock image has no agent tools; name the agent-box image's digest (spec 0058)."
     answer: dict[str, Any] = {
         "agent_id": agent["agent_id"], "runtime": runtime, "target": target, "target_status": status,
         "readiness": {"status": status, "label": label, "detail": detail,
                       "apply": "manual" if status == "manifest_ready_manual_apply" else "none"},
         "namespace": NAMESPACE, "loop_namespace": namespace, "image": image, "image_pinned": pinned, "gui_vnc": vnc_on,
         "template_id": template["template_id"] if template is not None else None,
-        "command": list(template["command"]) if template is not None else list(DEFAULT_COMMAND),
+        "command": list(template["command"]) if template is not None else default_command(image),
+        "image_kind": "agent-box" if is_agent_box_image(image) else "stock",
+        "box_token": bool(box_token), "watch_sidecar": watch_image is not None,
         "egress_policy": template["egress_policy"] if template is not None else "loop_engine_only",
         "vnc": None, "manifests": None, "manifest_yaml": None, "checklist": [], "checks_passed": 0, "checks_total": 0,
     }
     if status == "no_box_configured":
         return answer
     name = box_name(agent["agent_id"])
-    job = _job(agent, name, image, vnc_on, namespace, template)
+    job = _job(agent, name, image, vnc_on, namespace, template, box_token=box_token, watch_image=watch_image)
     policy = _network_policy(name, namespace, answer["egress_policy"])
     checklist = security_checklist(job, policy, vnc_on, egress_policy=answer["egress_policy"],
-                                   deadline=template["timeout_seconds"] if template is not None else DEADLINE_SECONDS)
+                                   deadline=template["timeout_seconds"] if template is not None else DEADLINE_SECONDS,
+                                   box_token=box_token, watch=watch_image is not None)
     answer.update({
         "vnc": _vnc() if vnc_on else None,
         "manifests": {"job": job, "network_policy": policy},
-        "manifest_yaml": _header(agent["agent_id"], template) + "---\n" + to_yaml(job) + "---\n" + to_yaml(policy),
+        "manifest_yaml": _header(agent["agent_id"], template, box_token) + "---\n" + to_yaml(job) + "---\n" + to_yaml(policy),
         "checklist": checklist, "checks_passed": sum(c["ok"] for c in checklist), "checks_total": len(checklist),
     })
     return answer
@@ -180,8 +228,27 @@ def _labels(name: str) -> dict:
             "app.kubernetes.io/instance": name}
 
 
+def _hardened() -> dict:
+    return {"runAsNonRoot": True, "runAsUser": UID, "readOnlyRootFilesystem": True,
+            "allowPrivilegeEscalation": False, "privileged": False,
+            "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}
+
+
+def _watch_container(image: str) -> dict:
+    """Spec 0058: ttyd on the pod's loopback only, read-only, reading the box terminal's transcript."""
+    return {
+        "name": "watch", "image": image, "imagePullPolicy": "IfNotPresent", "command": list(WATCH_COMMAND),
+        "env": [{"name": "HUB_WATCH_BIND", "value": WATCH_BIND}, {"name": "HUB_WATCH_PORT", "value": str(WATCH_PORT)},
+                {"name": "HUB_WATCH_DIR", "value": WATCH_DIR}],
+        "resources": {"requests": {"cpu": "20m", "memory": "32Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}},
+        "securityContext": _hardened(),
+        "volumeMounts": [{"name": "watch", "mountPath": WATCH_DIR, "readOnly": True},
+                         {"name": "watch-tmp", "mountPath": "/tmp"}],
+    }
+
+
 def _job(agent: dict, name: str, image: str, vnc_on: bool, namespace: str = DEFAULT_LOOP_NAMESPACE,
-         template: dict | None = None) -> dict:
+         template: dict | None = None, *, box_token: bool = False, watch_image: str | None = None) -> dict:
     env = [
         {"name": "HUB_AGENT_ID", "value": agent["agent_id"]},
         {"name": "HUB_BOX_TARGET", "value": agent["box_target"]},
@@ -194,7 +261,7 @@ def _job(agent: dict, name: str, image: str, vnc_on: bool, namespace: str = DEFA
     annotations: dict[str, str] = {}
     if vnc_on:
         annotations.update({"hub-box/vnc-profile": VNC_PROFILE, "hub-box/vnc-bind": f"loopback:{VNC_PORT}"})
-    command = list(DEFAULT_COMMAND)
+    command = default_command(image)
     resources = {"requests": {"cpu": "250m", "memory": "512Mi"}, "limits": {"cpu": "2", "memory": "2Gi"}}
     workspace, deadline = "2Gi", DEADLINE_SECONDS
     if template is not None:
@@ -210,6 +277,23 @@ def _job(agent: dict, name: str, image: str, vnc_on: bool, namespace: str = DEFA
             hosts = ",".join(template["allowed_hosts"])
             env.append({"name": "HUB_BOX_ALLOWED_HOSTS", "value": hosts})
             annotations["hub-box/allowed-hosts"] = hosts
+    mounts = [{"name": "workspace", "mountPath": "/workspace"}, {"name": "tmp", "mountPath": "/tmp"}]
+    volumes: list[dict] = [{"name": "workspace", "emptyDir": {"sizeLimit": workspace}},
+                           {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}]
+    containers = []
+    if box_token:  # spec 0058: a path, never the token
+        env.append({"name": "HUB_BOX_TOKEN_FILE", "value": TOKEN_FILE})
+        mounts.append({"name": "box-token", "mountPath": TOKEN_MOUNT_DIR, "readOnly": True})
+        volumes.append({"name": "box-token", "projected": {"defaultMode": TOKEN_MODE, "sources": [{"secret": {
+            "name": token_secret_name(name), "items": [{"key": TOKEN_SECRET_KEY, "path": TOKEN_SECRET_KEY,
+                                                        "mode": TOKEN_MODE}]}}]}})
+    if watch_image is not None:
+        env.append({"name": "HUB_WATCH_DIR", "value": WATCH_DIR})
+        mounts.append({"name": "watch", "mountPath": WATCH_DIR})
+        volumes += [{"name": "watch", "emptyDir": {"sizeLimit": "64Mi"}},
+                    {"name": "watch-tmp", "emptyDir": {"sizeLimit": "16Mi"}}]
+        annotations["hub-box/watch-bind"] = f"{WATCH_BIND}:{WATCH_PORT}"
+        containers.append(_watch_container(watch_image))
     if annotations:
         metadata["annotations"] = annotations
     return {
@@ -240,16 +324,10 @@ def _job(agent: dict, name: str, image: str, vnc_on: bool, namespace: str = DEFA
                         "command": command,
                         "env": env,
                         "resources": resources,
-                        "securityContext": {
-                            "runAsNonRoot": True, "runAsUser": UID, "readOnlyRootFilesystem": True,
-                            "allowPrivilegeEscalation": False, "privileged": False,
-                            "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"},
-                        },
-                        "volumeMounts": [{"name": "workspace", "mountPath": "/workspace"},
-                                         {"name": "tmp", "mountPath": "/tmp"}],
-                    }],
-                    "volumes": [{"name": "workspace", "emptyDir": {"sizeLimit": workspace}},
-                                {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}],
+                        "securityContext": _hardened(),
+                        "volumeMounts": mounts,
+                    }, *containers],
+                    "volumes": volumes,
                 },
             },
         },
@@ -295,11 +373,12 @@ def _vnc() -> dict:
     }
 
 
-def _header(agent_id: str, template: dict | None = None) -> str:
+def _header(agent_id: str, template: dict | None = None, box_token: bool = False) -> str:
     made = f" from box template {template['name']} ({template['template_id']})" if template is not None else ""
+    held = ("# It holds no key. Its box token's Secret is made by loop-engine at launch (spec 0058); this file only\n"
+            "# names it, mounted read-only, never its value.\n") if box_token else "# It holds no key and no secret reference.\n"
     return (f"# Agent box for {agent_id} (spec 0042){made}, built by loop-engine's box_runner.\n"
-            "# Read it, then apply it by hand; the hub applies nothing.\n"
-            "# It holds no key and no secret reference.\n")
+            "# Read it, then apply it by hand; the hub applies nothing.\n" + held)
 
 
 # --- the checklist, read back from the manifests ---------------------------------------------------------------------
@@ -322,8 +401,23 @@ def _https_rule_public_only(egress: list[dict]) -> bool:
     return True
 
 
+def _token_volume_ok(volume: dict) -> bool:
+    """Spec 0058: the box token's projected Secret, mode 0400, its one key and nothing else."""
+    projected = volume.get("projected") or {}
+    sources = projected.get("sources") or []
+    return (volume.get("name") == "box-token" and projected.get("defaultMode") == TOKEN_MODE and len(sources) == 1
+            and set(sources[0]) == {"secret"}
+            and sources[0]["secret"].get("items") == [{"key": TOKEN_SECRET_KEY, "path": TOKEN_SECRET_KEY,
+                                                        "mode": TOKEN_MODE}])
+
+
+def _mounted_read_only(containers: list[dict], volume: str) -> bool:
+    mounts = [m for c in containers for m in c.get("volumeMounts", []) if m.get("name") == volume]
+    return bool(mounts) and all(m.get("readOnly") is True for m in mounts)
+
+
 def security_checklist(job: dict, policy: dict, vnc_on: bool = False, *, egress_policy: str = "loop_engine_only",
-                       deadline: int = DEADLINE_SECONDS) -> list[dict]:
+                       deadline: int = DEADLINE_SECONDS, box_token: bool = False, watch: bool = False) -> list[dict]:
     pod = job["spec"]["template"]["spec"]
     psc = pod.get("securityContext", {})
     containers = pod.get("containers", [])
@@ -352,10 +446,11 @@ def security_checklist(job: dict, policy: dict, vnc_on: bool = False, *, egress_
         ("argv_command", "argv command, no shell",
          all(argv_safe(c.get("command")) and not c.get("args") for c in containers)),
         ("no_raw_keys_in_env", "no key in env",
-         not any(looks_like_a_key(v) for v in env_values)
+         not any(looks_like_a_key(v) or looks_like_a_box_token(v) for v in env_values)
          and not any("valueFrom" in e for c in containers for e in c.get("env", []))),
         ("writable_only_emptydir", "writes only to emptyDir",
-         all("emptyDir" in v for v in pod.get("volumes", []))),
+         all("emptyDir" in v or (_token_volume_ok(v) and _mounted_read_only(containers, v["name"]))
+             for v in pod.get("volumes", []))),
         ("resource_limits", "CPU and memory limits",
          all({"cpu", "memory"} <= set(c.get("resources", {}).get("limits", {})) for c in containers)),
         ("bounded_run", f"backoff 0 · {_minutes(deadline)} deadline · 1 h TTL",
@@ -363,6 +458,20 @@ def security_checklist(job: dict, policy: dict, vnc_on: bool = False, *, egress_
          and job["spec"].get("ttlSecondsAfterFinished") == TTL_SECONDS),
         ("image_pinned_by_digest", "image pinned by digest", image_ok),
     ]
+    if box_token:
+        volumes = [v for v in pod.get("volumes", []) if v.get("name") == "box-token"]
+        box = next((c for c in containers if c.get("name") == "box"), {})
+        checks.append(("box_token_file_only", "box token: read-only 0400 file, never env",
+                       len(volumes) == 1 and _token_volume_ok(volumes[0]) and _mounted_read_only(containers, "box-token")
+                       and any(m.get("mountPath") == TOKEN_MOUNT_DIR for m in box.get("volumeMounts", []))
+                       and not any(looks_like_a_box_token(v) for v in env_values)))
+    if watch:
+        side = [c for c in containers if c.get("name") == "watch"]
+        env_of = {e.get("name"): e.get("value") for c in side for e in c.get("env", [])}
+        checks.append(("watch_loopback_only", "watch sidecar: loopback only, read-only",
+                       len(side) == 1 and env_of.get("HUB_WATCH_BIND") == WATCH_BIND and not side[0].get("ports")
+                       and all(m.get("readOnly") is True for m in side[0].get("volumeMounts", [])
+                               if m.get("name") == "watch")))
     if vnc_on:
         notes = job["spec"]["template"]["metadata"].get("annotations", {})
         checks.append(("vnc_loopback_only", "VNC loopback only",

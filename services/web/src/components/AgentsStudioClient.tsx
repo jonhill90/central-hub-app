@@ -12,6 +12,8 @@
 // Spec 0047: each roster card badges its primary model's lane (Subscription · acpx, Open-Weight · fast or API).
 // Spec 0050: a third view, Box Builder & Templates (?view=boxes, BoxTemplateBuilder.tsx), and the Live Coordination
 // Timeline (CoordinationTimeline.tsx) beside the Coordination Graph and the Box Builder.
+// Spec 0058: the page passes HUB_ENABLE_BOX_TTY down (boxTty), and the Box tab's panel adds the interactive terminal
+// and watch view when it is on.
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Bot, Box, Boxes, Network, LayoutGrid, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
@@ -60,11 +62,13 @@ function remember(values: Record<string, string | null>) {
   window.history.replaceState(window.history.state, '', u)
 }
 
-export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'studio', initialFilter, templates, runs = null }: {
+export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'studio', initialFilter, templates, runs = null, boxTty = false }: {
   view: WorkbenchView; sheets: SheetRef[]; sheetsNote: string | null; initialAgent?: string; initialTab?: AgentTab; initialNew?: boolean
   work?: CoordinationWork; initialView?: StudioView; initialFilter?: string
   /** Spec 0050: the saved box templates (an admin's) and the recent loop runs for the timeline. */
   templates?: BoxTemplatesRead; runs?: RunSummary[] | null
+  /** Spec 0058: HUB_ENABLE_BOX_TTY, read by the page on this request: the Box tab's terminal and watch view. */
+  boxTty?: boolean
 }) {
   const [mode, setMode] = useState<StudioView>(initialView)
   const live = view.state === 'on' && view.agents !== null
@@ -175,7 +179,7 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
         {!live ? (
           <StarterBlueprints why={<><strong>Not connected.</strong> {absenceText(view)} These are the starter agents the bundled loop graphs name.</>} />
         )
-          : agent ? <AgentEditor key={`${agent.agent_id}:${agent.version}`} agent={agent} models={view.models ?? []} providers={view.providers ?? []} modelsNote={view.notes.models ?? null} connectors={view.connectors ?? null} connectorsNote={view.notes.connectors ?? null} canWrite={view.canWrite} tab={tab} setTab={setTab} onSaved={replaced} onDeleted={removed} />
+          : agent ? <AgentEditor key={`${agent.agent_id}:${agent.version}`} agent={agent} models={view.models ?? []} providers={view.providers ?? []} modelsNote={view.notes.models ?? null} connectors={view.connectors ?? null} connectorsNote={view.notes.connectors ?? null} canWrite={view.canWrite} boxTty={boxTty} tab={tab} setTab={setTab} onSaved={replaced} onDeleted={removed} />
           : (
             <StarterBlueprints why="No workbench agent yet. An agent here is a row in loop-engine's workbench: its identity, skills, tools, model, ceilings and box. These three are what the bundled loop graphs expect."
               action={<button type="button" className="btn primary sm" disabled={!view.canWrite} title={view.canWrite ? undefined : READ_ONLY} onClick={() => setDrawer(true)}><Plus size={16} aria-hidden="true" />New Agent</button>} />
@@ -195,9 +199,9 @@ function absenceText(view: WorkbenchView): string {
     : `The workbench agents cannot be read: ${view.notes.agents ?? 'loop-engine could not be reached'}.`
 }
 
-function AgentEditor({ agent, models, providers = [], modelsNote, connectors, connectorsNote, canWrite, tab, setTab, onSaved, onDeleted }: {
+function AgentEditor({ agent, models, providers = [], modelsNote, connectors, connectorsNote, canWrite, boxTty = false, tab, setTab, onSaved, onDeleted }: {
   agent: WbAgent; models: WbModel[]; providers?: WbProvider[]; modelsNote: string | null; connectors: WbConnector[] | null; connectorsNote: string | null
-  canWrite: boolean; tab: AgentTab; setTab: (t: AgentTab) => void
+  canWrite: boolean; boxTty?: boolean; tab: AgentTab; setTab: (t: AgentTab) => void
   onSaved: (a: WbAgent) => void; onDeleted: (id: string) => void
 }) {
   const base = useMemo(() => toDraft(agent), [agent])
@@ -273,7 +277,7 @@ function AgentEditor({ agent, models, providers = [], modelsNote, connectors, co
             </fieldset>
           )}
         {tab === 'box' && <BoxSpecCard agent={agent} dirty={d.box_runtime !== agent.box_runtime || d.box_target !== agent.box_target || d.box_gui_vnc !== agent.box_gui_vnc || d.skills.length !== agent.skills.length} />}
-        {tab === 'box' && <AgentBoxWatch agent={agent} canWrite={canWrite} />}
+        {tab === 'box' && <AgentBoxWatch agent={agent} canWrite={canWrite} ttyEnabled={boxTty} />}
       </div>
     </>
   )

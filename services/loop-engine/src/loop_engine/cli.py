@@ -90,6 +90,12 @@ launch is then a dry run or 503. serve refuses to start (exit 2) with live boxes
 connector's actions (POST /workbench/connectors/<id>/execute, connector_exec.py) trust LOOP_ENGINE_CONNECTOR_CA_FILE's CA
 besides the system's.
 
+Spec 0058: LOOP_ENGINE_BOX_TOKENS=1 gives each live box its own short-lived token (box_auth.py; the key is
+LOOP_ENGINE_BOX_TOKEN_SECRET, or one derived from the bearer token; serve refuses to start with neither),
+LOOP_ENGINE_BOX_TTY (off, k8s or local; local only on loopback) turns on the box terminal and the watch relay
+(box_tty.py, box_watch.py), and LOOP_ENGINE_BOX_WATCH_IMAGE (pinned by digest) makes the loopback watch sidecar a launch
+option, every launch's with LOOP_ENGINE_BOX_WATCH=1. Each is off by default.
+
 Spec 0047: `serve --enable-scheduler` (or LOOP_ENGINE_ENABLE_SCHEDULER=1, with --graphs-dir) starts the scheduler thread
 (scheduler.py), which starts each enabled scheduled trigger's run every interval_seconds, claimed by compare and set so
 a firing starts once; off by default, GET /workbench/schedules says so and Run Now still starts a trigger's run.
@@ -578,7 +584,7 @@ def _sync_at_start(workbench: Callable[[], Any]) -> str:
 
 
 def _serve(args: argparse.Namespace) -> int:
-    from .api import StartupError, check_bind, make_server
+    from .api import StartupError, check_bind, is_loopback, make_server
     from .dispatch import Dispatcher, serve_concurrency
     from .pressure import linux_probes
     from .reclaim import linux_reclaim_probes
@@ -633,14 +639,29 @@ def _serve(args: argparse.Namespace) -> int:
         from .box_live import BoxController, BoxError
         from .connector_exec import ConnectorExecutor
 
+        from .box_auth import BoxTokenConfig, BoxTokens
+        from .box_tty import TtySessions
+        from .box_watch import WatchRelay
+
+        try:  # spec 0058: a box's own token, only when asked, and never without a key (fail closed)
+            box_tokens = BoxTokens.from_env(bearer_token=token)
+        except BoxTokenConfig as exc:
+            raise _Usage(f"the box tokens: {exc}") from None
         try:  # spec 0046: live boxes only when asked, and never with a cluster setting that cannot be used
             boxes = BoxController.from_env(live=True if args.allow_live_boxes else None,
-                                           secrets=tuple(t for t in (token, worker_token) if t))
+                                           secrets=tuple(t for t in (token, worker_token) if t), tokens=box_tokens)
         except BoxError as exc:
             raise _Usage(f"the agent boxes: {exc.detail}") from None
         factory = _existing_store(args, "serve")
         factory().close()  # reach the store once now, so a bad setting stops the start, not the first request
         workbench = _workbench_factory(args)
+        try:  # spec 0058: the box terminal and watch relay, off unless LOOP_ENGINE_BOX_TTY names a transport
+            ttys = TtySessions.from_env(boxes, workbench)
+            watch = WatchRelay.from_env(boxes, ttys.mode)
+        except BoxError as exc:
+            raise _Usage(f"the box terminal: {exc.detail}") from None
+        if ttys.mode == "local" and not is_loopback(args.host):
+            raise _Usage("LOOP_ENGINE_BOX_TTY=local runs a shell on this machine: loopback only; refusing to start")
         synced = _sync_at_start(workbench)
         facts = _facts_factory(args)
         work = _work_factory(args)
@@ -677,6 +698,7 @@ def _serve(args: argparse.Namespace) -> int:
             factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=workbench,
             chat=chat, work_factory=work, facts_factory=facts, rag_factory=_rag_factory(args),
             worker_token=worker_token, vault=vault, box_controller=boxes, scheduler=scheduler,
+            tty_sessions=ttys, watch_relay=watch,
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)
@@ -694,6 +716,8 @@ def _serve(args: argparse.Namespace) -> int:
     print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
     box_mode = (f"live on {boxes.target}, namespace {boxes.namespace}, at most {boxes.max_active} at once" if boxes.live
                 else "dry runs only (live boxes off)")
+    box_mode += (f"; box tokens on ({boxes.tokens.ttl} s)" if boxes.tokens is not None else "; box tokens off")
+    box_mode += f"; terminal {ttys.mode}; watch sidecar {'available' if boxes.watch_image else 'off'}"
     schedule_mode = (f"on, a tick every {scheduler.tick_seconds} s" if scheduler.enabled
                      else "off (Run Now still starts a schedule's run)")
     print(f"{synced}\nloop-engine serve: secret vault {vault.name}\nloop-engine serve: agent boxes {box_mode}"
@@ -705,6 +729,7 @@ def _serve(args: argparse.Namespace) -> int:
         pass
     finally:
         scheduler.stop()
+        ttys.close_all()
         server.server_close()
     return 0
 

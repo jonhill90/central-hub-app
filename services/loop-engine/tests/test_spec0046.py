@@ -497,7 +497,8 @@ def test_a_live_launch_creates_the_networkpolicy_then_the_job_and_follows_the_po
     trail = store.list_changes(entity_kind="box")["changes"]
     assert [(c["op"], c["summary"]) for c in trail] == [("created", "agent builder; target c1; live")]
     assert boxes.status(store) == {"live_enabled": True, "target": "c1", "target_namespace": "hub-agents",
-                                   "active_count": 0, "max_active": 3}
+                                   "active_count": 0, "max_active": 3, "box_tokens_enabled": False,
+                                   "watch_default_enabled": False, "watch_available": False}  # spec 0058
 
 
 def test_two_readers_at_once_never_append_a_log_line_twice(k8s, store):

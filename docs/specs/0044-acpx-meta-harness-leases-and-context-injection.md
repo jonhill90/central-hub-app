@@ -13,6 +13,10 @@ superseded-by:
 
 # Spec 0044: run leases, the acpx meta-harness and injected context
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). On c1, run leases are on with no switch, but `workerToken.enabled: false` and `workerRoute.enabled: false`, so no acpx worker can reach c1's loop-engine; no harness turn or live harness run is proven. Manual checks below: 0 of 3 ticked.
+>
+> **Record and terminology (2026-12-06, spec 0061):** the platform record for this subscription lane is platform D-0009 (proposed): acpx harness jobs on the agent box, pulled over a worker route that admits only the worker's paths. Platform D-0046 rule 8 ("Never the owner's Claude subscription. Only API keys") says the opposite as written; D-0009 would narrow it, on acceptance, to a subscription used only by the provider's own command-line client on the agent box through acpx. Until then the rule and this lane disagree. "The agent box" in this spec is that platform jumpbox VM, where the worker runs; it is not a **live box**, an agent's Kubernetes Job in `hub-agents` ([spec 0046](0046-live-agent-boxes-and-authenticated-connectors.md), [spec 0050](0050-living-knowledge-graph-visual-dictionary-box-builder-and-execution.md)). The worker and its routes are built; on c1 (app commit `b60a2655`) `workerToken.enabled: false` and `workerRoute.enabled: false`, so the platform chart adds neither the worker token nor the route.
+
 ## Context
 
 Before this spec, loop-engine could reach a model only through a pay-per-token HTTP API with its own key (spec 0038), which the owner does not want to pay for yet, while the owner's Claude Max and Codex subscriptions sat unused on an agent box. Eight of the nine loop graphs could not run live: six named no workbench agent at all (spec 0040's `check_live_graph` refused them), and the two that did asked a model to guess a blast radius and contradictions that `graph_analyze.py` (spec 0041) already computes from the fact graph. A prompt named its agent's skills only by slug and carried none of the fact graph. And a run in `loop.runs` had no lease or heartbeat (Audit #11): a server killed mid-run left its run `RUNNING`, holding a slot, until a person reclaimed it.
@@ -22,7 +26,7 @@ The owner approved, on 2026-12-06, Decisions #1A and #7A, Audit #11 and the Agen
 ### What and why
 
 - **Leases.** A run holds a lease its controller renews; one that ran out with no controller holding it is reclaimed, so a crash never keeps a slot.
-- **A pull queue for subscriptions.** A worker on the agent box, signed in to the subscriptions, pulls jobs from loop-engine and runs each through `acpx`; loop-engine holds no key and needs no path into the box.
+- **A pull queue for subscriptions.** A worker on the agent box (the platform's jumpbox VM, not a live box), signed in to the subscriptions, pulls jobs from loop-engine and runs each through `acpx`; loop-engine holds no key and needs no path into the box.
 - **Context.** Every prompt carries what the agent's verified skills are for, the facts that matter to it and the ontology's shape, and every reply says what it was given.
 - **Deterministic judges, and agents for every graph.** What the engine can compute, it computes; every graph can run live once its agents exist.
 
@@ -58,6 +62,8 @@ Functions over a `WorkbenchStore`, so the SQLite file and schema `loop` answer t
 - `cancel_job` ends an open job (a live step that waited too long).
 
 Routes (`api.py`), behind the bearer token: `POST /workbench/harness/workers/register`, `GET /workbench/harness/workers` (`{"workers", "count", "online", "stale_after_seconds", "queue"}`, the queue by status and by harness), `POST /workbench/harness/poll` (`200 {"job"}` with its prompt, or `204`), `POST /workbench/harness/jobs/<id>/heartbeat`, `POST /workbench/harness/jobs/<id>/complete`, `GET /workbench/harness/jobs/<id>` (never the prompt; `prompt_chars` instead). `serve --worker-token-env VAR` names a second token that reaches the four worker routes only (`403` elsewhere), so the box never holds the admin token. It is refused at startup unless `--bearer-token-env` is set too and differs from it, so a request without a token is `401` on every route. The log names the routes and hides every id.
+
+**On c1 (2026-12-06, app commit `b60a2655`):** `workerToken.enabled: false` and `workerRoute.enabled: false`, so `serve` there has no worker token and no route reaches it from the agent box; `liveWorkbench.enabled: true`.
 
 ### 4. `acpx_harness` providers, the chat and live runs
 
@@ -102,7 +108,7 @@ None added. `services/web/package.json`, `package-lock.json`, both `requirements
 - Streaming a harness reply, or running more than one job at a time on one worker.
 - Tool use or file writes by a harness beyond what its acpx mode allows (`--approve-reads` by default); the worker runs in an empty folder.
 - Reading a subscription's real token counts: the worker reports what it can, and the rest is estimated and said so.
-- Deploying the worker on the agent box (the platform repository's runbook).
+- Deploying the worker on the agent box (the platform repository's runbook; platform D-0009, proposed, is its record).
 
 ## Acceptance criteria
 
@@ -116,7 +122,7 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0044.py`, each 
 4. The provider: `test_an_acpx_harness_provider_needs_no_key_and_its_test_asks_the_queue`; `test_secret_resolver.py` `test_the_status_is_only_ever_one_of_five_words` (the other kinds).
 5. Context: `test_the_context_names_verified_skills_relevant_facts_and_the_ontology_bounded_and_the_same_each_time`, `test_a_chat_turn_carries_the_context_and_its_reply_says_what_was_injected`.
 6. A harness chat turn: `test_a_harness_turn_with_no_online_worker_is_503_kept_as_a_receipt_and_nothing_is_queued`, `test_a_harness_turn_completed_within_the_wait_is_one_reply_with_its_zero_cost_usage_row`, `test_a_harness_turn_still_running_answers_queued_and_its_reply_is_kept_when_it_completes`, `test_a_failed_harness_job_is_502_harness_failed_with_its_receipt`.
-7. The graphs: `test_engine_judges_decide_from_the_facts_never_a_model`, `test_all_nine_graphs_pass_check_live_graph_once_their_agents_exist_and_engine_judges_need_none`, `test_a_live_graph_whose_agent_runs_on_a_harness_with_no_online_worker_is_refused_before_anything`; `test_spec0040.py` `test_a_live_run_goes_through_each_agents_workbench_gate_and_ledger` (the contradictions judge by the engine, four model calls); `test_schema.py` (the published schema is the generated one); CI's topology comparison.
+7. The graphs: `test_engine_judges_decide_from_the_facts_never_a_model`, `test_every_bundled_graph_passes_check_live_graph_once_its_agents_exist_and_engine_judges_need_none` (renamed by spec 0061 from `test_all_nine_graphs_...`; it checks all nineteen), `test_a_live_graph_whose_agent_runs_on_a_harness_with_no_online_worker_is_refused_before_anything`; `test_spec0040.py` `test_a_live_run_goes_through_each_agents_workbench_gate_and_ledger` (the contradictions judge by the engine, four model calls); `test_schema.py` (the published schema is the generated one); CI's topology comparison.
 8. The worker: `test_the_command_is_split_once_and_the_prompt_never_reaches_a_shell_or_the_argv`, `test_the_worker_refuses_a_shared_token_file_http_off_loopback_and_bad_settings`, `test_the_worker_process_stops_cleanly_on_sigterm_and_reports_its_job_failed`.
 9. End to end: `test_end_to_end_chat_and_a_live_run_go_through_a_real_worker_and_a_stub_acpx`: a real `serve` on loopback, a real worker with the worker token and a stub acpx; `POST /workbench/chat` goes to `loop.harness_jobs`, the worker claims it, heartbeats, runs the stub with the prompt on stdin and completes it, and the reply is in `loop.chat_messages`; then `POST /runs` live (research-synthesize) reaches `DELIVERED` with every model step through the queue, the contradictions judge by the engine and the run's lease `ended` under the dispatcher's owner.
 10. The web routes and pages: `is off with no call while loop control is off, and lies under the workbench path the sign-in proxy lets through`, `is an admin's only, even to read: signed out is 401 and a viewer 403, before any call`, `refuses a bad job id or any query with 400, never echoing it, before any call`, `reads the workers and a job through loop-engine with the token, each answer rebuilt to the contract's fields`, `refuses an answer that is not the contract's shape, and passes on a refusal as the app's sentence`, the provider's five, the chat's four, the pages' three, the run's five, and the rest of that file; contract `workbench.test.ts` (`the acpx subscription harnesses (spec 0044)`) and `openapi.test.ts`; `harness.test.ts` (62 operations, both new ones admins only).
@@ -124,7 +130,7 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0044.py`, each 
 
 ### Manual (what the owner checks)
 
-- [ ] An agent box runs `python -m loop_engine worker` against a deployment's loop-engine with the worker token; `/connect` shows it online, and Quick Connect adds Claude Max (acpx) and Codex Plus (acpx).
+- [ ] The agent box (the jumpbox VM) runs `python -m loop_engine worker` against a deployment's loop-engine with the worker token; `/connect` shows it online, and Quick Connect adds Claude Max (acpx) and Codex Plus (acpx).
 - [ ] A `/chat` turn with an agent on Claude Max (acpx) is answered by the real subscription, with its provenance pill, and a long one shows "Running via claude-acpx…" and then the reply.
 - [ ] A live research-synthesize run with its agents on the harnesses reaches `DELIVERED`, its run page showing the lease and the deterministic contradictions step.
 
@@ -158,3 +164,4 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0044.py`, each 
 - 2026-12-06: the prompt goes on stdin and the command is split once from a template with two placeholders, so no text from a chat ever reaches a shell or an argument.
 - 2026-12-06: an engine judge is BLOCKED, never PASS, when it cannot read the facts or has no target: a check that did not run is never a pass.
 - 2026-12-06: leases are reclaimed only when the run's lock can be taken, so on PostgreSQL a live controller that merely missed heartbeats is never failed under it.
+- 2026-12-06 (spec 0061): criterion 7's graph test was renamed from `test_all_nine_graphs_...` to `test_every_bundled_graph_passes_...`; it has covered every bundled graph since spec 0047. The lane's platform record is D-0009 (proposed), noted above.

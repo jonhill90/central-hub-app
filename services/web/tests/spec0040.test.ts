@@ -19,7 +19,7 @@ const OIDC_SECRET_FILE = path.join(dir, 'client-secret')
 writeFileSync(OIDC_SECRET_FILE, SECRET)
 const SITE = 'https://hub.example.com'
 const ENV = { HUB_AUTH: 'oidc', HUB_OIDC_ISSUER: 'https://sso.example.com/realms/lab', HUB_OIDC_CLIENT_SECRET_FILE: OIDC_SECRET_FILE, HUB_PUBLIC_URLS: SITE, LOOP_ENGINE_API_URL: 'http://127.0.0.1:8090' }
-const cookie = (groups: string[], name = 'Jon.Hill') => seal({ sub: 'u1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const cookie = (groups: string[], name = 'Owner.Name') => seal({ sub: 'u1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
 
 // The same table as loop-engine's tests/test_spec0040.py: kind, base_url, secret_ref, allowed.
 const PIN_CASES: [string, string, string | null, boolean][] = [
@@ -62,7 +62,7 @@ describe('spec 0040: the workbench change trail and the honest probe', () => {
     const del = await workbench(new Request(`${SITE}/api/v1/workbench/agents/a`, { method: 'DELETE', headers }), 'agents.delete', 'a', { env: ENV, fetchFn })
     const list = await workbench(new Request(`${SITE}/api/v1/workbench/agents`, { headers }), 'agents.list', null, { env: ENV, fetchFn })
     expect([del.status, list.status]).toEqual([200, 200])
-    expect(sent[0][ACTOR_HEADER]).toBe('web:jon.hill')
+    expect(sent[0][ACTOR_HEADER]).toBe('web:owner.name')
     expect(sent[1][ACTOR_HEADER]).toBeUndefined()
     expect(changeActor(null)).toBe('web:owner')
     expect(changeActor({ name: '  ', sub: 'Ünïcode User' })).toBe('web:n-code-user')

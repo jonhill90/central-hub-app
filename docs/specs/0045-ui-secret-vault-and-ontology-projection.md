@@ -13,6 +13,8 @@ superseded-by:
 
 # Spec 0045: the secret vault, the ontology projection and the spec statuses
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). On c1, `secretVault.backend: k8s-secret`; the `openbao` backend is built but not used there; a key saved through `/connect` on c1 and the projection on c1's facts-db are not proven here. Manual checks below: 0 of 2 ticked.
+
 ## Context
 
 Before this spec a provider's or connector's key reached loop-engine only as a reference an operator had already set up by hand: an `env:` variable in `serve`'s environment or an `openbao:` file the platform's OpenBao agent or a Kubernetes Secret volume rendered (specs 0038, 0042). `/connect` asked for that reference, so connecting a provider meant leaving the page, writing the key somewhere else and coming back to name it; the owner's earlier app asked for the key itself and tested it at once. The ontology (spec 0041) was a JSON file in git, copied to hub-mcp and the web app, but nothing in facts-db's database said which kinds and predicates exist, so a SQL reader of the fact graph could not join on them. And every spec from 0001 to 0044 still read `status: proposed`, though each had shipped (Audit #20).
@@ -36,6 +38,7 @@ The owner approved, on 2026-12-06, Decisions #3A (a write-only vault behind `/co
   - `file`: `LOOP_ENGINE_VAULT_DIR`, folders `0700`, files `0600`, each written to a temporary file, synced and renamed over the old one (`os.replace`); a link or a non-directory on the way is refused, never followed.
   - `k8s-secret`: one Secret (`LOOP_ENGINE_VAULT_K8S_SECRET`, default `workbench-secrets`) in the pod's namespace, read with `GET`, changed with a JSON merge patch (a key set to `null` is removed) and made with `POST` on the first write, through `https://kubernetes.default.svc` (or `LOOP_ENGINE_VAULT_K8S_API`) with the projected ServiceAccount token (read again on each call) and CA. Keys are `providers__<slug>` and `connectors__<slug>`.
   - `openbao`: `LOOP_ENGINE_VAULT_ADDR` (https only), its CA in `LOOP_ENGINE_VAULT_CA_FILE`; sign-in `POST /v1/auth/<mount>/login` (`LOOP_ENGINE_VAULT_AUTH_MOUNT`, default `kubernetes`; `LOOP_ENGINE_VAULT_ROLE`) with the ServiceAccount JWT (`LOOP_ENGINE_VAULT_JWT_FILE`); the client token kept in memory until 30 seconds before its lease ends and taken again once on a `403`. KV v2 at `/v1/<kv>/data/<prefix>/<namespace>/<slug>` (`LOOP_ENGINE_VAULT_KV_MOUNT`, default `secret`; `LOOP_ENGINE_VAULT_PREFIX`, default `c1/workbench`; each mount one segment and the prefix 1 to 8, every segment `^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`, so never `.`, `..` or empty) as `{"value": ...}`; removal deletes the key's metadata (every version), or, where the policy allows only the data path, the latest version there; the list is `LIST .../metadata/<prefix>/<namespace>`.
+  - **On c1 (2026-12-06, spec 0061, app commit `b60a2655`):** the app ships both `k8s-secret` and `openbao`, and c1 runs `k8s-secret` (`secretVault.backend: k8s-secret`, Secret `workbench-secrets`). The platform chart can render `openbao` too, but c1 takes it only when the owner moves the vault to OpenBao (platform D-0010, proposed: `k8s-secret` until OpenBao takes it).
 - Both HTTPS backends check the server against the CA they were given, follow no redirect, use no proxy, read at most 1 MiB and wait 5 seconds. Every refusal is `VaultError(code, detail)`: `vault_invalid`, `vault_disabled` or `vault_unavailable`, `detail` a fixed sentence naming no value, path, address or response body.
 - A value is 1 to 8,192 bytes of UTF-8 once trimmed of spaces and tabs at both ends (the web app and loop-engine trim alike), with no control character (no NUL, no newline). `put` answers `{"secret_ref", "stored": true, "hint"}`, `hint` the last 4 characters only when the value has 12 or more, else `null`; `delete` `{"secret_ref", "deleted": true}`; `status` `{"backend", "writable", "refs"}`.
 - `serve` builds the backend at its start and refuses to start (exit 2) with one it cannot build.
@@ -56,6 +59,29 @@ The owner approved, on 2026-12-06, Decisions #3A (a write-only vault behind `/co
 
 Behind the bearer token, as every route. A write or removal appends `secret` `<namespace>/<slug>` to the change trail (`op` `updated` with summary `secret saved`, or `deleted` with `secret removed`; never the value or its hint), in one transaction with the vault call, so a write the vault refuses leaves no row; it needs the workbench store (`503` without). The log shows `/workbench/secrets/*/*`, never a body or a slug. `serve`'s listen backlog is 64, so `/connect`'s burst of reads is never refused by the kernel.
 
+The write-only flow, drawn 2026-12-06 (spec 0061):
+
+```mermaid
+sequenceDiagram
+    participant B as Browser on /connect
+    participant W as Web app
+    participant L as loop-engine
+    participant V as Vault backend
+    participant P as Provider or connector
+    B->>W: POST /api/v1/workbench/secrets with the key
+    W->>L: POST /workbench/secrets, namespace, slug and value
+    L->>V: write, to k8s-secret or openbao
+    L-->>W: 201 secret_ref and hint, never the value
+    W-->>B: Key saved in vault
+    B->>W: save the row with its vault reference
+    Note over B,L: GET /workbench/secrets/status answers references only
+    L->>V: resolve the reference, at a live call only
+    V-->>L: the value, held for that call
+    L->>P: the call, the key in its header
+```
+
+*In words:* the key travels once, from the browser through the web app to loop-engine and into the backend (`k8s-secret` on c1, or `openbao`); every answer after that is a `vault:` reference, a hint of at most four characters or a list of references, and the value is read back only by `secret_resolver.py` on the server, at the moment of a live call to the provider's or connector's own endpoint.
+
 ### 4. The web app
 
 - `/api/v1/workbench/secrets/status`, `/api/v1/workbench/secrets` and `/api/v1/workbench/secrets/{namespace}/{slug}` (`src/lib/secret-vault.ts`): admins only, even to read; a change needs the action header and a same-origin `Origin`; every answer `Cache-Control: no-store`; namespace, slug and value checked before any call; no body logged; an answer passed on only when it is the contract's shape and holds no value; off (`503 loop_control_not_configured`) without `LOOP_ENGINE_API_URL`. In `openapi/hub-api.yaml` (65 operations), the contract tests, `/harness` and CI's sign-in step.
@@ -67,6 +93,7 @@ Behind the bearer token, as every route. A write or removal appends `secret` `<n
 - Three tables in `loop_schema.sql` (copied to `services/mcp/tests/loop_schema.sql`) and the SQLite store: `loop.ontology_meta` (`version` key, `sha256`, `kind_count`, `predicate_count`, `synced_at`), `loop.ontology_kinds` (`kind` key, `label`, `description`, `version`, `synced_at`) and `loop.ontology_predicates` (`predicate` key, `subject_kinds_json`, `object_kinds_json`, `object_scalar`, `cardinality` `one` or `many`, `description`, `version`, `synced_at`). `object_scalar` is one column beyond the approved list: without it a predicate that takes a value (`status`) could not be told from one that takes nothing.
 - Grants, where the roles exist: `facts_reader` `SELECT` on all three; `facts_loader` `SELECT, INSERT, UPDATE, DELETE`, so a sync removes a kind the source no longer has.
 - `sync_ontology_projection(store)` compares the stored rows with what `ontology.json` makes (one meta row of this version and sha256, every kind and predicate the same, none extra) and writes nothing when they match; otherwise it deletes all three tables' rows and writes them again in one transaction. `serve` runs it at its start (a store that refuses is one stderr line, and the start goes on); `python -m loop_engine ontology-sync (--db FILE | --pg-dsn-env [VAR]) [--json]` runs it once.
+- The file and its three tables are drawn in [spec 0041's diagram](0041-knowledge-graph-engine-ontology-and-runtime-facts.md#2-loop-engine) (added 2026-12-06, spec 0061).
 - `GET /workbench/ontology` keeps the ontology's keys and adds `projection` (`db_projected`, `db_sha256`, `synced_at`, `source_sha256`, `version`, `kind_count`, `predicate_count`, `in_sync`) and, at the top, `db_projected`, `db_sha256` and `synced_at`.
 
 ### 6. The spec statuses (Audit #20)
@@ -102,7 +129,7 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0045.py`, each 
 
 ### Manual (what the owner checks)
 
-- [ ] With `LOOP_ENGINE_VAULT_BACKEND=openbao` on c1, pasting a provider's key on `/connect` and choosing Save & Test stores it in OpenBao, shows Key saved in vault, and the probe and a `/chat` turn use it.
+- [ ] (c1 runs `k8s-secret` today, so this check waits for the move to OpenBao; the same check with `k8s-secret` is not made either.) With `LOOP_ENGINE_VAULT_BACKEND=openbao` on c1, pasting a provider's key on `/connect` and choosing Save & Test stores it in OpenBao, shows Key saved in vault, and the probe and a `/chat` turn use it.
 - [ ] `/facts?view=ontology` shows Projected to facts-db with the sha256 of the deployed `ontology.json`.
 
 ## Not tested

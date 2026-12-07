@@ -13,6 +13,8 @@ superseded-by:
 
 # Spec 0039: the shared task board
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). The task board's routes ship in c1's loop-engine with no switch; no use of the board on c1 is recorded here. Manual checks below: 0 of 2 ticked.
+
 ## Context
 
 `/work` shows the notebook's work graph (spec 0012): a read of thread files that no agent can change. The agents that build this lab (a Claude Code builder, Codex, the loop-engine workers, the owner) have no shared queue to pick work from, so two of them can start the same task, and a handoff is a message that may be lost. Spec 0035 gave loop-engine a mutable, versioned store for the workbench, and spec 0024 gave hub-mcp admin-only tools that call loop-engine; neither holds work.
@@ -47,6 +49,29 @@ Added with `CREATE TABLE IF NOT EXISTS`, so a database made by an older file gai
 - **Handoff:** `to_agent` (another agent than the actor) and a note (1 to 8,000) are required. The assignee becomes `to_agent`, the hold is cleared so the new agent claims it when it starts, and the status is the one named (any but `done` and `cancelled`), or `ready` for a task that was in progress. A task held by someone else, or closed, is not handed off. The `handoff` event keeps `from_agent`, `to_agent`, the note and the statuses.
 - **Comment:** one `comment` event; the task row is not changed.
 - **Text:** no control character (tab and line breaks only where text is multiline), and nothing that looks like a credential (a key's prefix such as `sk-` or `ghp_`, `Bearer ` and a token, a private key block): a task names where a secret is kept, never the secret. A commit SHA, a long hex run, is allowed. No refusal repeats the value it refuses, nor an unknown field's name.
+
+A task's `status` (`TASK_STATUSES` in `work_store.py`), drawn 2026-12-06 (spec 0061):
+
+```mermaid
+stateDiagram-v2
+    [*] --> ready: create, the default
+    [*] --> backlog: create
+    backlog --> in_progress: claim
+    ready --> in_progress: claim
+    in_progress --> ready: release, or hand off
+    in_progress --> review: PATCH status
+    in_progress --> blocked: PATCH status
+    blocked --> ready: PATCH status
+    review --> done: PATCH status
+    review --> in_progress: PATCH status
+    in_progress --> cancelled: PATCH status
+    done --> ready: PATCH, reopened
+    cancelled --> ready: PATCH, reopened
+    done --> [*]
+    cancelled --> [*]
+```
+
+*In words:* a new task is open (`ready` unless named), a claim moves `backlog` or `ready` to `in_progress`, a release or handoff moves `in_progress` back to `ready` (a handoff may name another open status), and `PATCH` at the version read may set any status, so the arrows marked PATCH are the usual ones, not the only ones; `done` and `cancelled` clear the hold and refuse a claim or handoff until a `PATCH` reopens the task.
 
 ### 3. `serve`'s routes (`api.py`, `cli.py`)
 

@@ -71,7 +71,7 @@ function setEnv(on = true) {
 }
 beforeEach(() => { seen = []; reply = () => ({ status: 200, body: {} }); jar.value = undefined; setEnv() })
 
-const session = (groups: string[], name = 'Jon.Hill@lab') => seal({ sub: 'u1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[], name = 'Owner.Name@lab') => seal({ sub: 'u1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 function req(method: string, p: string, body?: unknown, opts: { cookie?: string | null; headers?: Record<string, string> } = {}): Request {
@@ -132,7 +132,7 @@ describe('spec 0041: the ontology and the knowledge graph (parity with loop-engi
 
 const RF = {
   fact_id: 'rf-0123456789abcdef01234567', subject: 'host:node-b', predicate: 'status', object: 'ready', trust_grade: 'measured_live', evidence_kind: 'probe',
-  evidence_ref: 'probe:kubectl', evidence_sha256: SHA, valid_from: AT, valid_to: null, supersedes_fact_id: null, source_run_id: null, actor: 'web:jon.hill-lab',
+  evidence_ref: 'probe:kubectl', evidence_sha256: SHA, valid_from: AT, valid_to: null, supersedes_fact_id: null, source_run_id: null, actor: 'web:owner.name-lab',
   recorded_at: AT, superseded_at: null, superseded_by: null, active: true, source: 'runtime',
 }
 const ASSERT = { subject: 'host:node-b', predicate: 'status', object: 'ready', trust_grade: 'measured_live', evidence_kind: 'probe', evidence_ref: 'probe:kubectl', evidence_text: 'Ready' }
@@ -171,7 +171,7 @@ describe('spec 0041: /api/v1/workbench/ontology and /api/v1/workbench/facts', ()
     expect(seen).toEqual([])
     const made = await json(await assertFact(req('POST', '/api/v1/workbench/facts', ASSERT)))
     expect(made).toEqual({ status: 201, body: { ok: true, status: 201, result: { fact: RF } } })
-    expect(seen[0].body).toEqual({ ...ASSERT, actor: 'web:jon.hill-lab' })
+    expect(seen[0].body).toEqual({ ...ASSERT, actor: 'web:owner.name-lab' })
     for (const bad of [{ ...ASSERT, actor: 'someone' }, { ...ASSERT, subject: 'planet:earth' }, { ...ASSERT, predicate: 'flies' }, { ...ASSERT, evidence_sha256: SHA },
       { ...ASSERT, evidence_text: undefined }, { ...ASSERT, object: `key ${RAW_KEY}` }, { ...ASSERT, supersedes_fact_id: 'f-1' }, { ...ASSERT, trust_grade: 'great' }]) {
       const r = await json(await assertFact(req('POST', '/api/v1/workbench/facts', bad)))
@@ -269,7 +269,7 @@ describe.skipIf(!ADMIN_DSN)('spec 0041: runtime facts merged from PostgreSQL 16'
     object TEXT NOT NULL, trust_grade TEXT NOT NULL, evidence_kind TEXT NOT NULL, evidence_ref TEXT NOT NULL, evidence_sha256 TEXT NOT NULL,
     valid_from TIMESTAMPTZ NOT NULL, valid_to TIMESTAMPTZ, supersedes_fact_id TEXT, source_run_id TEXT, actor TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL)`
   const ROWS = [
-    ['rf-00000001', 'run:a', 'status', 'degraded', 'measured_live', 'probe', 'probe:kubectl', SHA, '2026-12-01T00:00:00Z', null, null, null, 'web:jon', '2026-12-01T00:00:00Z'],
+    ['rf-00000001', 'run:a', 'status', 'degraded', 'measured_live', 'probe', 'probe:kubectl', SHA, '2026-12-01T00:00:00Z', null, null, null, 'web:owner', '2026-12-01T00:00:00Z'],
     ['rf-00000002', 'svc:hub-mcp', 'depends_on', 'run:a', 'sourced', 'doc', 'doc:arch', SHA, '2026-12-01T00:00:00Z', null, null, null, 'agent-rex', '2026-12-01T00:00:00Z'],
     ['rf-00000003', 'svc:hub-mcp', 'version', '0.2.0', 'sourced', 'doc', 'doc:x', SHA, '2026-12-02T00:00:00Z', null, null, null, 'api', '2026-12-02T00:00:00Z'],
     ['rf-00000004', 'svc:hub-mcp', 'version', '0.3.0', 'sourced', 'doc', 'doc:x', SHA, '2026-12-03T00:00:00Z', null, 'rf-00000003', null, 'api', '2026-12-03T00:00:00Z'],
@@ -320,7 +320,7 @@ describe.skipIf(!ADMIN_DSN)('spec 0041: runtime facts merged from PostgreSQL 16'
     const runtime = a.facts.filter((x) => x.source === 'runtime')
     expect(runtime.map((x) => x.fact_id).sort()).toEqual(['rf-00000001', 'rf-00000002', 'rf-00000004'])  // rf-3 was superseded by now
     const rf1 = runtime.find((x) => x.fact_id === 'rf-00000001')!
-    expect(rf1).toMatchObject({ subject_id: 'run:a', object_value: 'degraded', valid_from: '2026-12-01T00:00:00Z', evidence: { source_kind: 'probe', content_sha256: SHA, notes: 'runtime fact asserted by web:jon' } })
+    expect(rf1).toMatchObject({ subject_id: 'run:a', object_value: 'degraded', valid_from: '2026-12-01T00:00:00Z', evidence: { source_kind: 'probe', content_sha256: SHA, notes: 'runtime fact asserted by web:owner' } })
     expect(a.facts.map((x) => x.trust_grade)).toEqual([...a.facts.map((x) => x.trust_grade)].sort((p, q) => ['measured_live', 'sourced', 'inferred', 'not_tested'].indexOf(p) - ['measured_live', 'sourced', 'inferred', 'not_tested'].indexOf(q)))
     expect(contradictions(a.facts).map((c) => [c.subject, c.objects])).toEqual([['run:a', ['degraded', 'new']]])
     const old = await query(Q({ subject: 'svc:hub-mcp', predicate: 'version', recorded_at: '2026-12-02T12:00:00Z' }))

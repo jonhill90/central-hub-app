@@ -259,6 +259,7 @@ import contextlib
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import sys
 import urllib.parse
@@ -348,6 +349,8 @@ from .work_store import LIST_MAX as TASKS_MAX
 from .work_store import WorkStore, check_task_id
 from .workbench_chat import MAX_BODY as CHAT_MAX_BODY
 from .workbench_chat import ChatRefused, WorkbenchChat
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -1382,7 +1385,11 @@ def make_handler(
                         {"connector_id": approval["connector_id"], "action": approval["action"],
                          "status": receipt["status"], "http_status": receipt["http_status"]},
                         status="irreversible", key=approval["approval_id"])
-            except Exception:  # noqa: BLE001 - the write happened; its receipt stays on the approval
+            except Exception as err:  # noqa: BLE001 - the write happened; its receipt stays on the approval
+                # Never dropped silently: the effect ledger missed an irreversible write. Ids and the error's type only,
+                # never its text, which may echo a DSN or a connector's answer.
+                logger.warning("effect_ledger: could not record approval %s of run %s: %s",
+                               approval.get("approval_id"), approval.get("run_id"), type(err).__name__)
                 return None
             return row["effect_id"] if row else None
 

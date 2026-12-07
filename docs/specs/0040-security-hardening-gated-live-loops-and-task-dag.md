@@ -13,6 +13,8 @@ superseded-by:
 
 # Spec 0040: hardening, gated live loops and the task DAG
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). On c1, `liveWorkbench.enabled: true` gives `serve` `--allow-live-workbench`, so a live run may start, with keys only from the `k8s-secret` vault (`providerSecrets.enabled: false`); no live run on c1 is proven here. Manual checks below: 0 of 4 ticked.
+
 ## Context
 
 An audit of specs 0035 to 0039 found gaps where a key, a budget or a run could go further than its owner meant:
@@ -100,7 +102,7 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0040.py`, each 
 5. The change trail: `test_every_workbench_change_is_recorded_with_its_actor_and_no_secret`, `test_a_change_whose_trail_row_is_lost_is_rolled_back`, `test_a_change_and_its_trail_row_commit_together_on_postgres`, `test_the_api_records_the_actor_header_and_serves_the_change_trail`; `test_workbench.py` `test_the_workbench_tables_change_in_place_and_the_ledgers_stay_append_only`; web `sends web:<user name> as X-Central-Hub-Actor on a change, and never on a read`.
 6. The probe: `test_a_probe_never_calls_an_unauthenticated_404_connected`, `test_an_old_sqlite_file_gains_auth_required_and_keeps_its_models`; `test_workbench.py` `test_a_local_ollama_probe_asks_its_model_list_follows_no_redirect_and_records_what_it_found`; web `passes auth_required on, labelled, and never as connected`.
 7. Live dispatch: `test_a_live_run_goes_through_each_agents_workbench_gate_and_ledger`, `test_live_dispatch_refuses_a_graph_without_agents_and_is_off_by_default`, `test_a_resumed_live_run_reviews_the_same_reply_again`, `test_a_worker_or_judge_may_name_an_agent_and_nothing_else_may`; `test_api.py` and `test_graph_catalog.py` (`live_enabled` on `/healthz` and `/graphs`); web `reads live_enabled from GET /graphs, false when loop-engine does not say`, `runs-control-page.test.ts` `shows an admin the start form, with dry run checked, and each run the actions its status allows`.
-8. The nine graphs: `test_there_are_nine_graphs_all_valid_and_the_new_three_dry_run_to_their_end`; `test_validator.py` `test_there_are_nine_starter_graphs`; `test_runner.py` `test_cli_dry_run_delivers_every_starter_graph`; `test_cli.py` `test_json_output_for_valid_graphs`; CI's bare dry-run step.
+8. The nine graphs: `test_there_are_nineteen_graphs_all_valid_and_spec_0040s_three_dry_run_to_their_end`; `test_validator.py` `test_there_are_nineteen_starter_graphs` (both renamed by spec 0061, when they already counted nineteen); `test_runner.py` `test_cli_dry_run_delivers_every_starter_graph`; `test_cli.py` `test_json_output_for_valid_graphs`; CI's bare dry-run step.
 9. Diagnosis: `test_a_failed_gate_is_localized_and_reworked_at_its_worker_keeping_trusted_work`, `test_a_crashed_panel_judge_is_retried_at_its_panel_and_a_recovered_fail_is_not_blamed`, `test_stall_and_the_quiet_cases`, `test_get_run_answers_its_diagnostics`; web `spec 0040: the run's diagnosis` (three tests) and `runs-cockpit.test.ts` `the run page keeps every table, and draws the graph only when the run's graph file is there`.
 10. The task DAG: `test_dependencies_derive_blocked_by_and_dag_ready_and_refuse_a_cycle`, `test_the_api_answers_dependency_cycle_400`, `test_two_dependency_changes_at_once_cannot_close_a_cycle_on_postgres`, `test_dependencies_on_postgres`; hub-mcp `test_reads_derive_blocked_by_and_dag_ready_from_depends_on`, `test_create_and_update_send_depends_on_and_refuse_a_bad_one_before_any_call`; web `spec 0040: the task organization graph` (two tests).
 11. The schema: `test_checkpoint.py` `test_sqlite_tables_match_the_postgres_schema_file`, `test_loop_schema_pg.py` `test_the_schema_applies_cleanly_on_postgres_16` and `test_columns_match_the_sqlite_store`, `test_migrate_and_facts_emit.py` `test_migrate_runs_twice_on_postgres_16_and_keeps_every_row` (18 triggers); CI's `docs` job (hub-mcp's copy is the same file).
@@ -110,7 +112,7 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0040.py`, each 
 
 - [ ] At 1440 by 900, dark and light, `/work?view=dag` against `serve` on PostgreSQL 16 with seven tasks on several tracks: layers, ready and blocked badges, a claim lock, solid and dashed arrows; a click opens the inspector.
 - [ ] A failed or paused run's page shows the Diagnosis & Recovery Frontier card and the ringed frontier node.
-- [ ] `/runs` lists nine graphs and says Live runs: off; `/connect` shows an `auth required` provider beside a connected one.
+- [ ] `/runs` lists nine graphs (sixteen on c1's `b60a2655`, nineteen on `main` since spec 0057) and says Live runs: off (c1 now runs `liveWorkbench.enabled: true`, so on); `/connect` shows an `auth required` provider beside a connected one.
 - [ ] At 390 by 844, `/work?view=dag` with nothing wider than the screen.
 
 ## Not tested
@@ -146,3 +148,4 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0040.py`, each 
 - 2026-12-05: a further Codex review found that in-flight calls reserved requests and tokens but not dollars, so two priced calls at once could pass the cap together; each reservation now holds its estimated cost too (the prompt and a 1,024-token reply, Anthropic's `max_tokens` here), and the cap is checked against spent plus in flight plus the call. A reply longer than the reservation can still overshoot by its excess; the next call then sees it spent.
 - 2026-12-05: the same review then found the library wrapper `GatedProvider` (spec 0032) reserving no dollars and assuming every call priced; under a cap it now needs both `cost_of` and `estimate_cost`, else it fails closed (`cost_unpriced`), and it reserves the estimate. The next pass found a `priced` override that could admit a call with no `cost_of`; it is gone, and under a cap a call whose `cost_of` reports nothing is recorded at its reservation, so no admitted call's spend is missing from the ledger.
 - 2026-12-05: `--accent` stays reserved by the slate theme's rule, so the DAG's ready and done marks use the validated categorical green (`--cat-3`).
+- 2026-12-06 (spec 0061): the two count tests in criterion 8 were renamed from `..._nine_...` to `..._nineteen_...`, since they had counted nineteen graphs since spec 0057; what they check is unchanged.

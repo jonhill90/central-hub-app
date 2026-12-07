@@ -20,7 +20,7 @@ def test_starter_graphs_are_valid(path):
     assert validate_file(path) == []
 
 
-def test_there_are_nine_starter_graphs():
+def test_there_are_nineteen_starter_graphs():
     # Spec 0040 adds research-synthesize, plan-decompose and infra-change; spec 0047 task-dag-execute, error-recovery
     # and contradiction-resolve; spec 0048 saga-compensate, ontology-evolve, graph-evolve and topology-route; spec 0057
     # hook-loop, provenance-loop and zeroshot-loop.

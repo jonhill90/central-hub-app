@@ -115,7 +115,7 @@ describe('/api/v1/workbench/* (spec 0035)', () => {
     expect(usage({ ok: true, status: 200, result: { ...empty, calls: 3, tokens_in: 111, tokens_out: 56, tokens_total: 167, cost_usd: '0.010001', priced_calls: 2, unpriced_calls: 1, principals: 1, by_principal: [one] } }).errors).toEqual([])
     expect(usage({ ok: true, status: 200, result: { ...empty, cost_usd: 0 } }).ok).toBe(false)
     expect(usage({ ok: true, status: 200, result: { ...empty, by_principal: [{ ...one, model: 'x' }] } }).ok).toBe(false)
-    const agent = { agent_id: 'builder', display_name: 'Builder', handle: '@builder', role: '', status: 'idle', owner: 'Jon', soul_md: '', rules: [], skills: [], tools: [], primary_model: null, fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1000000, daily_cost_usd_limit: null, max_delegation_depth: 1, box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: false, version: 1, created_at: at, updated_at: at }
+    const agent = { agent_id: 'builder', display_name: 'Builder', handle: '@builder', role: '', status: 'idle', owner: 'the owner', soul_md: '', rules: [], skills: [], tools: [], primary_model: null, fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1000000, daily_cost_usd_limit: null, max_delegation_depth: 1, box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: false, version: 1, created_at: at, updated_at: at }
     expect(validator('WorkbenchAgentResult')({ ok: true, status: 201, result: { agent } }).errors).toEqual([])
     expect(validator('WorkbenchAgentResult')({ ok: true, status: 201, result: { agent: { ...agent, secret: 'x' } } }).ok).toBe(false)
     expect(validator('WorkbenchDeletedResult')({ ok: true, status: 200, result: { deleted: true, model_id: 'anthropic/claude-opus-5-5' } }).errors).toEqual([])

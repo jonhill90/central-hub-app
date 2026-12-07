@@ -1,42 +1,149 @@
 #!/usr/bin/env python3
 """Draws this repository's figures as connected blocks.
 
-Run from the repository root:  python3 -I docs/reference/images/build.py           writes every SVG next to this file
-                               python3 -I docs/reference/images/build.py --check   exits 1 if a checked-in SVG differs
+Run from the repository root:
+  python3 -I docs/reference/images/build.py                       writes every SVG next to this file
+  python3 -I docs/reference/images/build.py --check               exits 1 if a checked-in SVG or brand_marks.json differs
+  python3 -I docs/reference/images/build.py --write-marks         exports brand_marks.json from the web app's brand-icons.ts
+  python3 -I docs/reference/images/build.py --logos --out <dir>   the owner's brand-logo switch: draws the same figures with
+                                                                  each product's mark into <dir>, never over the SVGs here
 
 Standard library only. The same input gives the same bytes: no time, no randomness, fixed number formats. Every colour
 is a CSS variable with a light and a dark value (prefers-color-scheme), and every figure sits on its own opaque plate,
-so it reads on a light or a dark page. Blocks carry our own drawn symbols, not vendor logos. Names are roles only: no
-hostnames, addresses or zone names. The layout is checked before anything is written: a title or line that would
-overflow its block, two blocks that overlap, or a connector's label that touches a block or another label fails the
-build. The drawing style follows the platform repository's docs/reference/images/build.py (jonhill90/central-hub).
+so it reads on a light or a dark page. Blocks carry symbols drawn for this repository; vendor marks are drawn only behind
+the brand-logo switch (off by default), from brand_marks.json (docs/reference/brand-icons-provenance.md names each one's
+source and licence). Names are roles only: no hostnames, addresses or zone names. The style and the strict checker
+follow the platform repository's docs/reference/images/build.py (jonhill90/central-hub, spec 0017).
+
+Counts are read from the source at build time, never typed: the loop definitions in services/loop-engine/graphs/, the
+tools hub-mcp's server.py registers (and which of them are admin-gated), the web app's pages and the visual
+dictionary's data. A count that drifts changes the drawing, so --check fails until the SVGs are drawn again.
+
+The layout is checked before anything is written, and any problem fails the build, with or without --check: a figure
+wider than 1000 px, any text under 13 px, a title or line that overflows its block, two blocks that overlap, a block
+that straddles a tray's border, a connector that crosses a block, a tray's label or drawn text, a connector's label that
+touches a block, another label or another connector, a via elbow whose two ends point different ways, a connector that
+leaves or enters a block the wrong way, a directed connector with no arrowhead or one too short to hold it, text below
+4.5:1 contrast in either theme (the risk badge's included), and a retired count.
 """
+import ast
+import glob
 import html
+import json
 import os
+import re
 import sys
 
 OUT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(OUT, "..", "..", ".."))
+MARKS_FILE = os.path.join(OUT, "brand_marks.json")
+BRAND_TS = os.path.join(ROOT, "services", "web", "src", "lib", "brand-icons.ts")
 e = html.escape
 FONT = "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"
+MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
+MAX_W = 1000
+MIN_TEXT = 13
 
-CSS = """
-:root{--plate:#f5f7fb;--tray:#e8eef7;--tray-s:#a3b3cc;--body:#ffffff;--body-s:#9fb0c8;--ink:#14213a;--sub:#475772;
---glyph-bg:#e6edf8;--glyph:#1d3050;--casing:#f5f7fb;--pill:#ffffff;--shadow:#14213a;--risk:#b3261e;
---net:#0b6fb3;--ctl:#b35f00;--git:#6d3fc7;--data:#0a7a54;--id:#b81b55;--gap:#5d6b82}
-@media (prefers-color-scheme: dark){:root{--plate:#0f1b2d;--tray:#16263d;--tray-s:#2c4263;--body:#1d3050;--body-s:#35507a;
---ink:#f1f5fb;--sub:#a9bbd4;--glyph-bg:#eef3fa;--glyph:#16263d;--casing:#050b14;--pill:#050b14;--shadow:#050b14;--risk:#ff6b6b;
---net:#4cc3ff;--ctl:#ffb347;--git:#b48cff;--data:#5be3b0;--id:#ff7a9c;--gap:#8fa3c2}}
-"""
+LIGHT = dict(plate="#f5f7fb", tray="#e8eef7", **{"tray-s": "#a3b3cc"}, body="#ffffff", **{"body-s": "#9fb0c8"}, ink="#14213a",
+             sub="#475772", **{"glyph-bg": "#e6edf8"}, glyph="#1d3050", casing="#f5f7fb", pill="#ffffff", shadow="#14213a",
+             risk="#b3261e", **{"on-risk": "#ffffff"}, net="#0b6fb3", ctl="#a35400", git="#6d3fc7", data="#0a7a54", id="#b81b55",
+             gap="#5d6b82")
+DARK = dict(plate="#0f1b2d", tray="#16263d", **{"tray-s": "#2c4263"}, body="#1d3050", **{"body-s": "#35507a"}, ink="#f1f5fb",
+            sub="#a9bbd4", **{"glyph-bg": "#eef3fa"}, glyph="#16263d", casing="#050b14", pill="#050b14", shadow="#050b14",
+            risk="#ff6b6b", **{"on-risk": "#2a0606"}, net="#4cc3ff", ctl="#ffb347", git="#b48cff", data="#5be3b0", id="#ff7a9c",
+            gap="#8fa3c2")
+CSS = ("\n:root{" + ";".join(f"--{k}:{v}" for k, v in LIGHT.items()) + "}\n@media (prefers-color-scheme: dark){:root{"
+       + ";".join(f"--{k}:{v}" for k, v in DARK.items()) + "}}\n")
+# Text and its ground, each at 4.5:1 or more in both themes (WCAG AA for normal text); the risk badge is on-risk on risk.
+CONTRAST = [("ink", "body"), ("sub", "body"), ("sub", "tray"), ("sub", "plate"), ("ink", "plate"), ("on-risk", "risk"),
+            ("glyph", "glyph-bg"), ("ink", "tray")] + [(k, "pill") for k in ("net", "ctl", "git", "data", "id", "gap", "risk")]
 # Connector kinds, in legend order. Colours are the platform's; the words are this repository's.
 KINDS = {"net": "request or read", "ctl": "control, opt-in", "git": "run step", "data": "data", "id": "sign-in",
-         "gap": "refused, nothing runs"}
+         "gap": "off or refused"}
+# Words a figure must never say again: counts that went stale (central-hub-app spec 0061, DOC-C10 and DOC-C11).
+RETIRED = ("14 tools", "nine tools", "6 loop graphs", "six graphs", "nine graphs", "16 loop", "dry runs only")
 
-# Rough glyph widths of the system font, per character, used only to check that text fits.
-W_TITLE, W_SUB, W_PILL, W_TRAY = 7.4, 6.3, 6.3, 8.0
+# Type sizes, and rough glyph widths of the system font per character, used only to check that text fits.
+T_TITLE, T_SUB, T_PILL, T_TRAY, T_LEGEND = 15, 13, 13, 13, 13
+W_TITLE, W_SUB, W_PILL, W_TRAY, W_HEAD = 8.4, 6.9, 7.2, 7.6, 6.9
+W_MONO = 7.9  # 13 px monospace
+STRIP, TILE, MARK = 8, 28, 16
 
 
+# ---------------------------------------------------------------- live counts, read from the source
+def live_counts():
+    graphs = sorted(glob.glob(os.path.join(ROOT, "services", "loop-engine", "graphs", "*.json")))
+    operational = 0
+    for path in graphs:
+        with open(path, encoding="utf-8") as f:
+            if "operational loops" in json.load(f).get("description", ""):
+                operational += 1
+    with open(os.path.join(ROOT, "services", "mcp", "src", "hub_mcp", "server.py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    tools, admin = 0, 0
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and any(isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "tool"
+                                                     for d in node.decorator_list):
+            tools += 1
+            if re.search(r"Admins? only|admin-only|forbidden_admin_required", ast.get_docstring(node) or ""):
+                admin += 1
+    app = os.path.join(ROOT, "services", "web", "src", "app")
+    pages = ["/"] + sorted("/" + os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(app, "*", "page.tsx")))
+    data = os.path.join(ROOT, "services", "web", "src", "lib", "dictionary-data")
+    with open(os.path.join(data, "words-entries.json"), encoding="utf-8") as f:
+        words = len(json.load(f))
+    with open(os.path.join(data, "pdf-terms.json"), encoding="utf-8") as f:
+        terms = len(json.load(f))
+    return dict(graphs=len(graphs), operational=operational, delivery=len(graphs) - operational, tools=tools, admin=admin,
+                read=tools - admin, pages=pages, words=words, terms=terms, cards=words + terms)
+
+
+def n(v):
+    return f"{v:,}"
+
+
+# ---------------------------------------------------------------- brand marks (the owner's switch, off by default)
+ENTRY = re.compile(r'^  "?([a-z-]+)"?: \{ title: "([^"]+)", source: \'([a-z-]+)\', upstream: "([^"]+)", accent: (?:true|false)'
+                   r'((?:, (?:evenodd|stroke): true)*),\n    d: "([^"]+)" \},?$', re.M)
+LICENCES = {"simple-icons": "CC0-1.0", "lobe-icons": "MIT", "in-house": "this repository's own"}
+
+
+def marks_from_ts():
+    with open(BRAND_TS, encoding="utf-8") as f:
+        text = f.read()
+    marks = {}
+    for slug, title, source, upstream, flags, d in ENTRY.findall(text):
+        m = dict(title=title, source=source, licence=LICENCES[source], upstream=upstream, d=d)
+        for flag in ("evenodd", "stroke"):
+            if f"{flag}: true" in flags:
+                m[flag] = True
+        marks[slug] = m
+    about = ("Brand marks for the drawings, exported by build.py --write-marks from services/web/src/lib/brand-icons.ts "
+             "(the same data as its brandMarksJson()). Each d is one 24 by 24 path copied unchanged from its source; "
+             "docs/reference/brand-icons-provenance.md names every mark's source, licence and upstream file. They are drawn "
+             "only behind the owner's brand-logo switch, build.py --logos.")
+    return (json.dumps({"about": about, "marks": dict(sorted(marks.items()))}, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def load_marks():
+    try:
+        with open(MARKS_FILE, encoding="utf-8") as f:
+            return json.load(f)["marks"]
+    except FileNotFoundError:
+        return {}
+
+
+def symbol(slug, m):
+    if m.get("stroke"):
+        body = f'<path d="{m["d"]}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+    else:
+        rule = ' fill-rule="evenodd"' if m.get("evenodd") else ""
+        body = f'<path d="{m["d"]}" fill="currentColor"{rule}/>'
+    return f'<symbol id="bm-{slug}" viewBox="0 0 24 24">{body}</symbol>'
+
+
+# ---------------------------------------------------------------- shapes
 def glyph(name):
-    s = 'fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"'
     g = {
         # The platform's symbols this repository uses.
         "branch": '<circle cx="14" cy="12" r="4"/><circle cx="14" cy="36" r="4"/><circle cx="34" cy="18" r="4"/><path d="M14 16v16M34 22c0 8-20 4-20 10"/>',
@@ -48,13 +155,12 @@ def glyph(name):
         "gear": '<circle cx="24" cy="24" r="6"/><path d="M24 6v6M24 36v6M6 24h6M36 24h6M11 11l4 4M33 33l4 4M37 11l-4 4M15 33l-4 4"/>',
         "lock": '<rect x="10" y="22" width="28" height="18" rx="3"/><path d="M16 22v-6a8 8 0 0 1 16 0v6"/>',
         "key": '<circle cx="17" cy="24" r="8"/><path d="M25 24h17M36 24v7M42 24v5"/>',
-        "chart": '<path d="M8 8v32h32M14 32l7-10 7 6 9-14"/>',
         "box": '<path d="M24 6l16 8v20l-16 8-16-8V14zM8 14l16 8 16-8M24 22v20"/>',
         "doc": '<path d="M12 6h18l8 8v28H12zM30 6v8h8M18 24h14M18 31h14"/>',
         "link": '<path d="M20 28l8-8M17 22l-5 5a7 7 0 0 0 10 10l5-5M31 26l5-5a7 7 0 0 0-10-10l-5 5"/>',
         "cloud": '<path d="M14 34h22a8 8 0 0 0 1-16 11 11 0 0 0-21-2 9 9 0 0 0-2 18z"/>',
-        # This repository's own.
         "browser": '<rect x="6" y="9" width="36" height="30" rx="4"/><path d="M6 17h36M11 13h1M16 13h1M14 26h20M14 32h12"/>',
+        # This repository's own.
         "gauge": '<path d="M7 34a17 17 0 0 1 34 0"/><path d="M24 34l9-11"/><circle cx="24" cy="34" r="3"/><path d="M12 22l3 2M24 17v4M36 22l-3 2"/>',
         "scales": '<path d="M24 8v31M15 40h18M9 14h30M9 14l-5 11h10zM39 14l-5 11h10z"/>',
         "diamond": '<path d="M24 6l18 18-18 18L6 24z"/><path d="M17 24h14M26 19l5 5-5 5"/>',
@@ -64,12 +170,21 @@ def glyph(name):
         "graph": '<circle cx="12" cy="14" r="5"/><circle cx="36" cy="12" r="5"/><circle cx="24" cy="36" r="5"/><path d="M17 14h14M15 19l7 12M34 17l-8 14"/>',
         "shield": '<path d="M24 6l15 6v11c0 10-7 16-15 19C16 39 9 33 9 23V12z"/><path d="M18 24l5 5 8-9"/>',
         "stop": '<path d="M17 6h14l11 11v14L31 42H17L6 31V17z"/><path d="M17 24h14"/>',
+        "pages": '<rect x="10" y="6" width="26" height="32" rx="3"/><path d="M16 14h14M16 21h14M16 28h8M36 12h4v30H16v-4"/>',
     }
-    return f'<g {s}>{g[name]}</g>'
+    if name.startswith("bars"):  # a trust grade: n of four rising bars filled
+        k = int(name[4:])
+        out = ""
+        for j in range(4):
+            h = 8 + j * 8
+            fill = ' style="fill:var(--glyph)"' if j < k else ""
+            out += f'<rect x="{7 + j * 9}" y="{40 - h}" width="6" height="{h}" rx="1.5"{fill}/>'
+        return out
+    return g[name]
 
 
-def port(n, side, off=0):
-    x, y, w, h = n["x"], n["y"], n["w"], n["h"]
+def port(nd, side, off=0):
+    x, y, w, h = nd["x"], nd["y"], nd["w"], nd["h"]
     return {"L": (x, y + h / 2 + off), "R": (x + w, y + h / 2 + off), "T": (x + w / 2 + off, y), "B": (x + w / 2 + off, y + h)}[side]
 
 
@@ -80,7 +195,7 @@ def route(p, sa, q, sb, via=None):
             return [p, (via, p[1]), (via, q[1]), q]
         if not hz(sa) and not hz(sb):
             return [p, (p[0], via), (q[0], via), q]
-        raise ValueError("via needs two horizontal or two vertical ends")
+        raise ValueError("a via elbow needs two horizontal or two vertical ends")
     if hz(sa) and hz(sb):
         if abs(p[1] - q[1]) < 1:
             return [p, q]
@@ -107,372 +222,534 @@ def rounded(pts, r=12):
     return d + f" L{pts[-1][0]:.1f} {pts[-1][1]:.1f}"
 
 
-def label_at(pts):
-    """Midpoint of the longest segment, so a label sits on a straight stretch."""
-    best = max(range(len(pts) - 1), key=lambda i: abs(pts[i + 1][0] - pts[i][0]) + abs(pts[i + 1][1] - pts[i][1]))
-    return ((pts[best][0] + pts[best + 1][0]) / 2, (pts[best][1] + pts[best + 1][1]) / 2)
+def longest(pts):
+    return max(range(len(pts) - 1), key=lambda i: abs(pts[i + 1][0] - pts[i][0]) + abs(pts[i + 1][1] - pts[i][1]))
 
 
 def overlaps(a, b, pad=0):
     return a[0] < b[0] + b[2] + pad and b[0] < a[0] + a[2] + pad and a[1] < b[1] + b[3] + pad and b[1] < a[1] + a[3] + pad
 
 
-def badge(cx, cy, n):
-    return (f'<circle cx="{cx}" cy="{cy}" r="11" style="fill:var(--risk)"/>'
-            f'<text x="{cx}" y="{cy + 4.5}" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">{n}</text>')
+def inside(a, b):
+    return b[0] <= a[0] and a[0] + a[2] <= b[0] + b[2] and b[1] <= a[1] and a[1] + a[3] <= b[1] + b[3]
 
 
-def draw(spec, problems):
+def luminance(hexcol):
+    def ch(c):
+        c = int(c, 16) / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (ch(hexcol[i:i + 2]) for i in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a, b):
+    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def badge(cx, cy, label):
+    return (f'<circle cx="{cx}" cy="{cy}" r="11" style="fill:var(--risk);stroke:var(--plate)" stroke-width="2"/>'
+            f'<text x="{cx}" y="{cy + 4.5}" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--on-risk)">{label}</text>')
+
+
+def block_height(lines):
+    return 16 + (19 + 17 * (lines - 1) if lines else 0)
+
+
+def tray_label(g):
+    """Where a tray's label goes: left or (lr) right, and the rectangle it covers."""
+    words = W_TRAY * len(g["label"])
+    lx = g["x"] + g["w"] - 14 - words if g.get("lr") else g["x"] + 14
+    return lx, (lx - 6, g["y"] + 6, words + 12, 26)
+
+
+def txt(x, y, s, size=13, weight=None, fill="sub", anchor=None, mono=False):
+    """Drawn text, and the rectangle it covers, for the layout check."""
+    per = W_MONO if mono else (size * (0.56 if weight else 0.53))
+    w = per * len(s)
+    left = x - w / 2 if anchor == "middle" else (x - w if anchor == "end" else x)
+    attrs = (f' font-weight="{weight}"' if weight else "") + (f' text-anchor="{anchor}"' if anchor else "") + \
+        (f' font-family="{MONO}"' if mono else "")
+    return (f'<text x="{x:g}" y="{y:g}" font-size="{size}"{attrs} style="fill:var(--{fill})">{e(s)}</text>',
+            (left, y - size * 0.8, w, size * 1.05))
+
+
+def wrap(items, width, sep=" · "):
+    """Join items into lines no wider than width px of sub text."""
+    lines, cur = [], ""
+    for it in items:
+        nxt = it if not cur else cur + sep + it
+        if W_SUB * len(nxt) > width and cur:
+            lines.append(cur)
+            cur = it
+        else:
+            cur = nxt
+    return lines + ([cur] if cur else [])
+
+
+# ---------------------------------------------------------------- the drawing and its checks
+def draw(spec, problems, logos=False, marks=None):
     W, H = spec["size"]
     name = spec["file"]
-    nodes = {k: dict(v, w=v.get("w", 190), h=v.get("h", 72)) for k, v in spec["nodes"].items()}
+    if W > MAX_W:
+        problems.append(f"{name}: {W} px wide, more than {MAX_W}")
+    head = spec["sub"].split("|")
+    top = 70 + 18 * (len(head) - 1)
+    nodes = {k: dict(v, w=v.get("w", 200), h=v.get("h", 64)) for k, v in spec["nodes"].items()}
     groups = spec.get("groups", {})
     boxes = []  # (what, rect) for the layout check
+    rects = {}
     for k, g in groups.items():
         nodes[k] = dict(x=g["x"], y=g["y"], w=g["w"], h=g["h"])
-        boxes.append((f"tray {k} label", (g["x"] + 12, g["y"] + 8, W_TRAY * len(g["label"]) + 8, 22)))
-        if g["x"] + 16 + W_TRAY * len(g["label"]) > g["x"] + g["w"] - (40 if g.get("badge") else 8):
+        rects[f"tray {k}"] = (g["x"], g["y"], g["w"], g["h"])
+        _, lr = tray_label(g)
+        boxes.append((f"tray {k} label", lr))
+        if lr[0] < g["x"] + 4 or lr[0] + lr[2] > g["x"] + g["w"] - (36 if g.get("badge") else 4):
             problems.append(f"{name}: tray {k}'s label is wider than the tray")
+    used = sorted({nd["b"] for nd in spec["nodes"].values() if nd.get("b")}) if logos else []
+    for slug in used:
+        if slug not in marks:
+            problems.append(f"{name}: no mark {slug!r} in brand_marks.json")
+    used = [s for s in used if s in marks]
+    kinds = sorted({ed[4] for ed in spec["edges"]}, key=list(KINDS).index)
+    defs = [symbol(s, marks[s]) for s in used]
+    defs += [f'<marker id="ah-{kd}" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">'
+             f'<path d="M0 1L12 6L0 11z" style="fill:var(--{kd})"/></marker>' for kd in kinds if kd != "gap"]
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" font-family="{FONT}" role="img" aria-labelledby="t d">',
          f"<title id=\"t\">{e(spec['title'])}</title><desc id=\"d\">{e(spec['desc'])}</desc>",
          f"<style>{CSS}</style>",
+         "<defs>" + "".join(defs) + "</defs>",
          f'<rect width="{W}" height="{H}" rx="18" style="fill:var(--plate)"/>',
-         f'<text x="28" y="40" font-size="20" font-weight="700" style="fill:var(--ink)">{e(spec["title"])}</text>',
-         f'<text x="28" y="62" font-size="13" style="fill:var(--sub)">{e(spec["sub"])}</text>']
-    if 28 + 6.6 * len(spec["sub"]) > W - 28:
-        problems.append(f"{name}: the subtitle is wider than the figure")
+         f'<text x="28" y="40" font-size="20" font-weight="700" style="fill:var(--ink)">{e(spec["title"])}</text>']
+    if 28 + 11.2 * len(spec["title"]) > W - 28:
+        problems.append(f"{name}: the title is wider than the figure")
+    for i, line in enumerate(head):
+        o.append(f'<text x="28" y="{64 + 18 * i}" font-size="13" style="fill:var(--sub)">{e(line)}</text>')
+        if 28 + W_HEAD * len(line) > W - 28:
+            problems.append(f"{name}: subtitle line {i + 1} is wider than the figure")
     for k, g in groups.items():
         risk = g.get("risk")
         stroke = "var(--risk)" if risk else "var(--tray-s)"
         dash = "8 5" if risk else "2 7"
-        o.append(f'<rect x="{g["x"]}" y="{g["y"]}" width="{g["w"]}" height="{g["h"]}" rx="16" style="fill:var(--tray);stroke:{stroke}" stroke-width="2" stroke-dasharray="{dash}" stroke-linecap="round"/>'
-                 f'<text x="{g["x"] + 16}" y="{g["y"] + 24}" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">{e(g["label"].upper())}</text>')
+        lx, _ = tray_label(g)
+        o.append(f'<rect x="{g["x"]}" y="{g["y"]}" width="{g["w"]}" height="{g["h"]}" rx="16" style="fill:var(--tray);stroke:{stroke}" stroke-width="2" stroke-dasharray="{dash}" stroke-linecap="round"/>')
+        o.append(f'<text x="{lx:g}" y="{g["y"] + 24}" font-size="{T_TRAY}" font-weight="700" style="fill:var(--sub)">{e(g["label"])}</text>')
         if g.get("badge"):
             o.append(badge(g["x"] + g["w"] - 22, g["y"] + 22, g["badge"]))
-    o += spec.get("under", [])
+    drawn = spec.get("drawn", [])
+    o += [svg for svg, _, layer in drawn if layer == "under"]
     labels, pills, runs = [], [], []
     for ed in spec["edges"]:
         a, sa, b, sb, kind, lab = ed[:6]
         opt = ed[6] if len(ed) > 6 else {}
+        what = f"{a}->{b}"
         p = port(nodes[a], sa, opt.get("oa", 0))
         q = port(nodes[b], sb, opt.get("ob", 0))
-        pts = route(p, sa, q, sb, opt.get("via"))
-        runs.append((f"{a}->{b}", {f"node {a}", f"node {b}"}, pts))
+        try:
+            pts = route(p, sa, q, sb, opt.get("via"))
+        except ValueError as err:
+            problems.append(f"{name}: connector {what}: {err}")
+            continue
+        segs = [(s, t) for s, t in zip(pts, pts[1:]) if abs(t[0] - s[0]) + abs(t[1] - s[1]) > 0.5]
+        out = {"L": (-1, 0), "R": (1, 0), "T": (0, -1), "B": (0, 1)}
+        (s0, t0), (s1, t1) = segs[0], segs[-1]
+        if (t0[0] - s0[0]) * out[sa][0] + (t0[1] - s0[1]) * out[sa][1] <= 0:
+            problems.append(f"{name}: connector {what} leaves its {sa} side the wrong way")
+        if (t1[0] - s1[0]) * out[sb][0] + (t1[1] - s1[1]) * out[sb][1] >= 0:
+            problems.append(f"{name}: connector {what} enters its {sb} side the wrong way")
+        directed = kind != "gap"
+        if directed and abs(t1[0] - s1[0]) + abs(t1[1] - s1[1]) < 20:
+            problems.append(f"{name}: connector {what}'s last straight stretch is shorter than its arrowhead")
+        runs.append((what, {f"node {a}", f"node {b}"}, pts))
         d = rounded(pts)
         col = f"var(--{kind})"
         if kind == "gap":
             o.append(f'<path d="{d}" fill="none" style="stroke:{col}" stroke-width="3" stroke-dasharray="3 8" stroke-linecap="round"/>')
         else:
-            o.append(f'<path d="{d}" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>')
+            o.append(f'<path d="{d}" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>')
             dash = ' stroke-dasharray="10 7"' if kind == "data" else ""
-            o.append(f'<path d="{d}" fill="none" style="stroke:{col}" stroke-width="4" stroke-linecap="round"{dash}/>')
-            for pt in (pts[0], pts[-1]):
-                o.append(f'<circle cx="{pt[0]:.1f}" cy="{pt[1]:.1f}" r="7" style="fill:var(--casing)"/><circle cx="{pt[0]:.1f}" cy="{pt[1]:.1f}" r="4" style="fill:{col}"/>')
-        if opt.get("arrow"):
-            (x0, y0), (x1, y1) = pts[-2], pts[-1]
-            ux, uy = (x1 - x0), (y1 - y0)
-            n = max(abs(ux) + abs(uy), 1e-6)
-            ux, uy = ux / n, uy / n
-            bx, by = x1 - ux * 14, y1 - uy * 14
-            o.append(f'<path d="M{x1:.1f} {y1:.1f} L{bx - uy * 7:.1f} {by + ux * 7:.1f} L{bx + uy * 7:.1f} {by - ux * 7:.1f}z" style="fill:{col}"/>')
+            o.append(f'<path d="{d}" fill="none" style="stroke:{col}" stroke-width="3.5" stroke-linecap="round"{dash} marker-end="url(#ah-{kind})"/>')
+            o.append(f'<circle cx="{pts[0][0]:.1f}" cy="{pts[0][1]:.1f}" r="6" style="fill:var(--casing)"/><circle cx="{pts[0][0]:.1f}" cy="{pts[0][1]:.1f}" r="3.5" style="fill:{col}"/>')
         if lab:
-            mx, my = opt.get("at", label_at(pts))
-            w = 12 + W_PILL * len(lab)
-            rect = (mx - w / 2, my - 10, w, 20)
-            for what, other in pills:
-                if overlaps(rect, other, 2):
-                    problems.append(f"{name}: label {lab!r} overlaps label {what!r}")
-            pills.append((lab, rect))
+            w = 14 + W_PILL * len(lab)
+            if "at" in opt:
+                mx, my = opt["at"]
+            else:
+                i = longest(pts)
+                (x0, y0), (x1, y1) = pts[i], pts[i + 1]
+                if directed and i == len(pts) - 2:  # keep the label off the arrowhead
+                    nn = max(abs(x1 - x0) + abs(y1 - y0), 1e-6)
+                    x1, y1 = x1 - (x1 - x0) / nn * 18, y1 - (y1 - y0) / nn * 18
+                mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+                room = abs(x1 - x0) - w if abs(y1 - y0) < 0.5 else abs(y1 - y0) - 22
+                if room < 16:
+                    problems.append(f"{name}: label {lab!r} is longer than its connector's straight stretch")
+            rect = (mx - w / 2, my - 11, w, 22)
+            if directed:
+                ux, uy = (t1[0] - s1[0]), (t1[1] - s1[1])
+                nn = max(abs(ux) + abs(uy), 1e-6)
+                bx, by = t1[0] - ux / nn * 14, t1[1] - uy / nn * 14
+                tip = (min(bx, t1[0]) - 6, min(by, t1[1]) - 6, abs(t1[0] - bx) + 12, abs(t1[1] - by) + 12)
+                if overlaps(rect, tip):
+                    problems.append(f"{name}: label {lab!r} covers its connector's arrowhead")
+            for other, rp, _ in pills:
+                if overlaps(rect, rp, 2):
+                    problems.append(f"{name}: label {lab!r} overlaps label {other!r}")
+            pills.append((lab, rect, what))
             if rect[0] < 4 or rect[0] + rect[2] > W - 4:
                 problems.append(f"{name}: label {lab!r} leaves the plate")
-            labels.append(f'<rect x="{rect[0]:.1f}" y="{rect[1]:.1f}" width="{w:.1f}" height="20" rx="10" style="fill:var(--pill);stroke:{col}" stroke-width="1"/>'
-                          f'<text x="{mx:.1f}" y="{my + 4:.1f}" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:{col}">{e(lab)}</text>')
+            labels.append(f'<rect x="{rect[0]:.1f}" y="{rect[1]:.1f}" width="{w:.1f}" height="22" rx="11" style="fill:var(--pill);stroke:{col}" stroke-width="1.2"/>'
+                          f'<text x="{mx:.1f}" y="{my + 4.5:.1f}" text-anchor="middle" font-size="{T_PILL}" font-weight="600" style="fill:{col}">{e(lab)}</text>')
     for k in spec["nodes"]:
-        n = nodes[k]
-        x, y, w, h = n["x"], n["y"], n["w"], n["h"]
+        nd = nodes[k]
+        x, y, w, h = nd["x"], nd["y"], nd["w"], nd["h"]
         boxes.append((f"node {k}", (x, y, w, h + 4)))
-        acc = f"var(--{n.get('kind', 'net')})"
-        risk = n.get("risk")
+        rects[f"node {k}"] = (x, y, w, h + 4)
+        if x < 8 or y < top + 14 or x + w > W - 8 or y + h + 4 > H - 44:
+            problems.append(f"{name}: node {k} leaves the drawing area")
+        acc = f"var(--{nd.get('kind', 'net')})"
+        risk = nd.get("risk")
         stroke = "var(--risk)" if risk else "var(--body-s)"
         sw = 3 if risk else 1.5
-        dash = ' stroke-dasharray="7 5"' if n.get("planned") else ""
+        dash = ' stroke-dasharray="7 5"' if nd.get("planned") else ""
         o.append(f'<g><rect x="{x}" y="{y + 4}" width="{w}" height="{h}" rx="12" style="fill:var(--shadow)" opacity=".22"/>'
                  f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="12" style="fill:var(--body);stroke:{stroke}" stroke-width="{sw}"{dash}/>'
-                 f'<path d="M{x} {y + 12}a12 12 0 0 1 12-12h{w - 24}a12 12 0 0 1 12 12v2H{x}z" style="fill:{acc}"/>')
-        ps = min(h - 30, 44)
-        py = y + 14 + (h - 14 - ps) / 2
-        o.append(f'<rect x="{x + 10}" y="{py:.1f}" width="{ps}" height="{ps}" rx="9" style="fill:var(--glyph-bg)"/>'
-                 f'<g transform="translate({x + 10 + ps * 0.12:.1f} {py + ps * 0.12:.1f}) scale({ps * 0.76 / 48:.3f})">{glyph(n["glyph"])}</g>')
-        tx = x + 10 + ps + 10
-        sub = n.get("s", "").split("|") if n.get("s") else []
-        block = 15 + 13.5 * len(sub)
-        if block > h - 14 - 6:
+                 f'<path d="M{x} {y + 12}a12 12 0 0 1 12-12h{w - 24}a12 12 0 0 1 12 12v{STRIP - 12}H{x}z" style="fill:{acc}"/>')
+        cy = y + STRIP + (h - STRIP) / 2
+        o.append(f'<rect x="{x + 10}" y="{cy - TILE / 2:.1f}" width="{TILE}" height="{TILE}" rx="7" style="fill:var(--glyph-bg)"/>')
+        if logos and nd.get("b") in marks:
+            o.append(f'<use href="#bm-{nd["b"]}" x="{x + 10 + (TILE - MARK) / 2:g}" y="{cy - MARK / 2:g}" width="{MARK}" height="{MARK}" style="color:var(--glyph)"/>')
+        else:
+            o.append(f'<g transform="translate({x + 13:.1f} {cy - 11:.1f}) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">{glyph(nd["glyph"])}</g>')
+        tx = x + 10 + TILE + 10
+        sub = nd.get("s", "").split("|") if nd.get("s") else []
+        block = block_height(len(sub))
+        if block + 12 > h - STRIP:
             problems.append(f"{name}: node {k} has more lines than its height holds")
-        y0 = y + 14 + (h - 14 - block) / 2 + 12
-        title = n["t"]
-        avail = w - (tx - x) - 8
+        y0 = cy - block / 2 + 12
+        title = nd["t"]
+        avail = w - (tx - x) - 8 - (10 if nd.get("badge") else 0)
         if W_TITLE * len(title) > avail or any(W_SUB * len(s) > avail for s in sub):
             problems.append(f"{name}: text overflows node {k}")
-        o.append(f'<text x="{tx}" y="{y0:.1f}" font-size="13.5" font-weight="700" style="fill:var(--ink)">{e(title)}</text>')
+        o.append(f'<text x="{tx}" y="{y0:.1f}" font-size="{T_TITLE}" font-weight="700" style="fill:var(--ink)">{e(title)}</text>')
         for i, line in enumerate(sub):
-            o.append(f'<text x="{tx}" y="{y0 + 14 + i * 13.5:.1f}" font-size="11.5" style="fill:var(--sub)">{e(line)}</text>')
-        if n.get("badge"):
-            o.append(badge(x + w - 4, y + 2, n["badge"]))
+            o.append(f'<text x="{tx}" y="{y0 + 19 + i * 17:.1f}" font-size="{T_SUB}" style="fill:var(--sub)">{e(line)}</text>')
+        if nd.get("badge"):
+            o.append(badge(x + w - 4, y + 2, nd["badge"]))
         o.append("</g>")
     o += labels
-    o += spec.get("over", [])
-    boxes += [(f"drawn {w}", r) for w, r in spec.get("boxes", [])]
+    o += [svg for svg, _, layer in drawn if layer == "over"]
+    for i, (_, r, _) in enumerate(drawn):
+        if r is None:
+            continue
+        boxes.append((f"drawn {i}", r))
+        if r[0] < 8 or r[0] + r[2] > W - 8:
+            problems.append(f"{name}: drawn text {i} leaves the plate")
+    # Blocks and trays nest or stay apart: a block half in a tray says it is somewhere it is not.
+    for k, g in groups.items():
+        t = rects[f"tray {k}"]
+        for what, r in rects.items():
+            if what != f"tray {k}" and overlaps(r, t) and not inside(r, t) and not inside(t, r):
+                problems.append(f"{name}: {what} straddles tray {k}'s border")
+        if t[0] < 8 or t[1] < top + 14 or t[0] + t[2] > W - 8 or t[1] + t[3] > H - 44:
+            problems.append(f"{name}: tray {k} leaves the drawing area")
     for i, (wa, ra) in enumerate(boxes):
         for wb, rb in boxes[i + 1:]:
             if overlaps(ra, rb):
                 problems.append(f"{name}: {wa} overlaps {wb}")
-        for lab, rp in pills:
-            if wa.startswith(("node", "drawn", "tray")) and overlaps(ra, rp):
+        for lab, rp, _ in pills:
+            if overlaps(ra, rp):
                 problems.append(f"{name}: label {lab!r} overlaps {wa}")
-    # A connector may touch only its own two ends: never another block, a tray's label or drawn text.
+    # A connector may touch only its own two ends: never another block, a tray's label, drawn text, or another
+    # connector's label.
     for what, ends, pts in runs:
         for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
             seg = (min(x0, x1) - 2, min(y0, y1) - 2, abs(x1 - x0) + 4, abs(y1 - y0) + 4)
             for wb, rb in boxes:
                 if wb not in ends and overlaps(seg, rb):
                     problems.append(f"{name}: connector {what} crosses {wb}")
-    used = sorted({ed[4] for ed in spec["edges"]}, key=list(KINDS).index)
+            for lab, rp, own in pills:
+                if own != what and overlaps(seg, rp):
+                    problems.append(f"{name}: connector {what} crosses label {lab!r}")
     lx = 28
-    for kd in used:
+    for kd in kinds:
         col = f"var(--{kd})"
-        dash = ' stroke-dasharray="10 7"' if kd == "data" else (' stroke-dasharray="3 8"' if kd == "gap" else "")
-        o.append(f'<path d="M{lx} {H - 24}h28" style="stroke:{col}" stroke-width="4" stroke-linecap="round"{dash}/><text x="{lx + 36}" y="{H - 20}" font-size="12" style="fill:var(--sub)">{KINDS[kd]}</text>')
-        lx += 64 + 6.5 * len(KINDS[kd])
-    if spec.get("legend_risk"):
-        o.append(f'<rect x="{lx}" y="{H - 33}" width="26" height="18" rx="5" style="fill:var(--body);stroke:var(--risk)" stroke-width="3"/>'
-                 f'<text x="{lx + 34}" y="{H - 20}" font-size="12" style="fill:var(--sub)">{e(spec["legend_risk"])}</text>')
-        lx += 48 + 6.5 * len(spec["legend_risk"])
+        if kd == "gap":
+            o.append(f'<path d="M{lx} {H - 26}h30" style="stroke:{col}" stroke-width="3" stroke-linecap="round" stroke-dasharray="3 8"/>')
+        else:
+            dash = ' stroke-dasharray="10 7"' if kd == "data" else ""
+            o.append(f'<path d="M{lx} {H - 26}h30" style="stroke:{col}" stroke-width="3.5"{dash} marker-end="url(#ah-{kd})"/>')
+        o.append(f'<text x="{lx + 40}" y="{H - 21}" font-size="{T_LEGEND}" style="fill:var(--sub)">{KINDS[kd]}</text>')
+        lx += 64 + W_SUB * len(KINDS[kd])
+    for key, shape in (("legend_risk", 'style="fill:var(--body);stroke:var(--risk)" stroke-width="3"'),
+                       ("legend_planned", 'fill="none" style="stroke:var(--sub)" stroke-width="1.5" stroke-dasharray="5 4"')):
+        if spec.get(key):
+            o.append(f'<rect x="{lx:g}" y="{H - 36}" width="26" height="20" rx="5" {shape}/>'
+                     f'<text x="{lx + 34:g}" y="{H - 21}" font-size="{T_LEGEND}" style="fill:var(--sub)">{e(spec[key])}</text>')
+            lx += 56 + W_SUB * len(spec[key])
     if lx > W - 20:
         problems.append(f"{name}: the legend is wider than the figure")
     o.append("</svg>")
-    return "\n".join(o) + "\n"
+    svg = "\n".join(o) + "\n"
+    for size in re.findall(r'font-size="([0-9.]+)"', svg):
+        if float(size) < MIN_TEXT:
+            problems.append(f"{name}: text at {size} px, under {MIN_TEXT} px")
+            break
+    for path in re.findall(r'<path d="[^"]*" fill="none" style="stroke:var\(--(?!casing|gap)[a-z]+\)" stroke-width="3.5"[^>]*>', svg):
+        if "marker-end=" not in path:
+            problems.append(f"{name}: a directed connector has no arrowhead")
+    for word in RETIRED:
+        if word in svg:
+            problems.append(f"{name}: says {word!r}, a retired count")
+    return svg
 
 
-def txt(x, y, s, size=11.5, weight=None, fill="sub", anchor=None, family=None):
-    w = f' font-weight="{weight}"' if weight else ""
-    a = f' text-anchor="{anchor}"' if anchor else ""
-    f = f' font-family="{family}"' if family else ""
-    return f'<text x="{x}" y="{y}" font-size="{size}"{w}{a}{f} style="fill:var(--{fill})">{e(s)}</text>'
+def check_contrast(problems):
+    for theme, pal in (("light", LIGHT), ("dark", DARK)):
+        for fg, bg in CONTRAST:
+            r = contrast(pal[fg], pal[bg])
+            if r < 4.5:
+                problems.append(f"colours: --{fg} on --{bg} is {r:.2f}:1 in the {theme} theme, under 4.5:1")
 
 
-MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
+# ---------------------------------------------------------------- the figures
+def figures(c, problems):
+    pages = c["pages"]
+    page_lines = wrap(pages, 296 - 56)
+    # ------------------------------------------------------------ 1. the three services and what they use
+    overview = dict(
+        file="central-hub-app-overview.svg", title="central-hub-app: three services and what they use", size=(1000, 930),
+        sub=(f"A person uses the web cockpit, an agent uses hub-mcp's {c['tools']} tools ({c['read']} read, {c['admin']} admin-gated),"
+             f"|and both reach loop-engine only through its HTTP API. The stores are the platform's; the VPS is off from c1."),
+        desc=(f"A person in a browser reaches the web app over HTTPS: its {len(pages)} pages ({', '.join(pages)}), the /dictionary "
+              f"of {n(c['cards'])} cards ({n(c['words'])} words and {n(c['terms'])} terms), the /api/v1 contract with one data client "
+              f"and the sign-in guard, which signs in against the platform's Keycloak. An agent reaches hub-mcp with a bearer token: "
+              f"{c['tools']} tools, {c['read']} that read and {c['admin']} admin-gated tools that call loop-engine and never write a "
+              f"database. Both call loop-engine's serve API, which validates and runs {c['graphs']} loop definitions "
+              f"({c['delivery']} delivery and {c['operational']} operational) with a checkpointed runner, a scheduler and live boxes. "
+              f"All three keep their data in facts-db, PostgreSQL 16 with the bi-temporal fact graph and schema loop. "
+              f"OmniRoute on the VPS is not reachable from c1 while vps-egress is off."),
+        groups={
+            "web": dict(x=14, y=250, w=320, h=410, label="services/web"),
+            "le": dict(x=344, y=250, w=312, h=410, label="services/loop-engine"),
+            "mcp": dict(x=666, y=250, w=320, h=410, label="services/mcp: hub-mcp"),
+            "plat": dict(x=14, y=740, w=972, h=132, label="From the platform", lr=True),
+        },
+        nodes={
+            "person": dict(x=14, y=110, w=230, h=76, t="A person", s="in a browser|signs in with OIDC", glyph="user"),
+            "omni": dict(x=500, y=110, w=200, h=76, t="OmniRoute", s="on the VPS: not|reachable from c1", glyph="cloud", kind="gap", planned=True, b="omniroute"),
+            "agent": dict(x=756, y=110, w=230, h=76, t="An agent", s="an MCP client|Claude Code, Codex", glyph="term", b="mcp"),
+            "pages": dict(x=26, y=290, w=296, h=block_height(len(page_lines) + 1) + 24,
+                          t=f"{len(pages)} pages", s="|".join(page_lines + [f"{n(c['cards'])} dictionary cards"]), glyph="pages"),
+            "api": dict(x=26, y=0, w=296, h=76, t="/api/v1, one client", s="OpenAPI contract|loop control: admins only", glyph="link"),
+            "guard": dict(x=26, y=0, w=296, h=76, t="Sign-in guard", s="HUB_AUTH=oidc|session cookie", glyph="lock", kind="id"),
+            "graphs": dict(x=356, y=290, w=288, h=92, t=f"{c['graphs']} loop definitions",
+                           s=f"{c['delivery']} delivery, {c['operational']} operational|checked V01 to V08|bundled JSON files", glyph="branch", kind="git"),
+            "serve": dict(x=356, y=0, w=288, h=92, t="serve: the HTTP API", s="runs: start, steer, answer|resume, fork, effects|workbench, vault, boxes", glyph="gauge", kind="ctl"),
+            "runner": dict(x=356, y=0, w=288, h=92, t="Runner, scheduler", s="checkpoints, judge panels|PAUSED_ASK, then resume|live boxes in hub-agents", glyph="scales", kind="git"),
+            "read": dict(x=678, y=290, w=296, h=108, t=f"Read tools: {c['read']}", s="hub_orient · notebook · c1|GitHub · fact graph · loops|task board · knowledge graph", glyph="doc", b="mcp"),
+            "adm": dict(x=678, y=0, w=296, h=108, t=f"Admin-gated tools: {c['admin']}", s="loop: start, steer, approve|work: create, claim, update|hand off, release, comment|facts_assert", glyph="sync", kind="ctl"),
+            "oauth": dict(x=678, y=0, w=296, h=76, t="OAuth bearer check", s="tokens issued by Keycloak|refusals name the metadata", glyph="shield", kind="id"),
+            "kc": dict(x=30, y=780, w=180, h=76, t="Keycloak", s="OIDC sign-in|hub-mcp's tokens", glyph="key", kind="id", b="keycloak"),
+            "fdb": dict(x=226, y=780, w=534, h=76, t="facts-db: PostgreSQL 16", s="bi-temporal fact graph|schema loop: runs, steps, tasks, effects, runtime facts", glyph="db", kind="data", b="postgres"),
+            "src": dict(x=776, y=780, w=194, h=76, t="Read sources", s="notebook checkout|c1 API · GitHub", glyph="doc", b="github"),
+        },
+        edges=[
+            ("person", "B", "web", "T", "net", "HTTPS", {"oa": 51, "ob": 6}),
+            ("agent", "B", "mcp", "T", "net", "bearer", {"oa": 29, "ob": 74}),
+            ("le", "T", "omni", "B", "gap", "vps-egress off", {"oa": 100}),
+            ("api", "R", "serve", "L", "ctl", "", {}),
+            ("adm", "L", "serve", "R", "ctl", "", {}),
+            ("serve", "T", "graphs", "B", "git", "", {}),
+            ("serve", "B", "runner", "T", "git", "", {}),
+            ("guard", "B", "kc", "T", "id", "OIDC", {"oa": -54}),
+            ("web", "B", "fdb", "T", "data", "reads", {"oa": 126, "ob": -193}),
+            ("le", "B", "fdb", "T", "data", "checkpoints", {"oa": 0, "ob": 7}),
+            ("mcp", "B", "fdb", "T", "data", "reads", {"oa": -126, "ob": 207}),
+            ("mcp", "B", "src", "T", "net", "reads", {"oa": -26, "ob": -73}),
+        ],
+    )
+    # Stack each service's blocks, so the two control connectors into serve run straight.
+    nd = overview["nodes"]
+    nd["api"]["y"] = nd["pages"]["y"] + nd["pages"]["h"] + 20
+    nd["guard"]["y"] = nd["api"]["y"] + nd["api"]["h"] + 20
+    nd["serve"]["y"] = nd["api"]["y"] + nd["api"]["h"] / 2 - nd["serve"]["h"] / 2
+    nd["runner"]["y"] = nd["serve"]["y"] + nd["serve"]["h"] + 30
+    nd["adm"]["y"] = nd["api"]["y"] + nd["api"]["h"] / 2 - nd["adm"]["h"] / 2
+    nd["oauth"]["y"] = nd["adm"]["y"] + nd["adm"]["h"] + 20
 
-# ---------------------------------------------------------------- 1. the three services and what they use
-OVERVIEW = dict(
-    file="central-hub-app-overview.svg", title="central-hub-app: three services and what they use", size=(1640, 980),
-    sub="A person uses the web cockpit, an agent uses hub-mcp's 29 tools, and both reach loop-engine only through its HTTP API. Every store below is the platform's.",
-    desc="Blocks: a person in a browser reaches the web app's pages (/, /runs, /facts, /agents, /harness, /profile) through its sign-in guard, "
-         "which signs in against the platform's Keycloak. An agent reaches hub-mcp with a bearer token; hub-mcp has 18 read tools and 11 admin-gated tools: 4 for loops, 6 for the shared task board, 1 to assert a fact. "
-         "The web app's API and hub-mcp's loop tools call loop-engine's serve API, which runs the 19 loop definitions with checkpoints, judge panels through OmniRoute, "
-         "and emit-facts. The web app, hub-mcp and loop-engine use facts-db, PostgreSQL 16 holding the bi-temporal fact graph and the schema loop.",
-    groups={
-        "web": dict(x=240, y=104, w=380, h=600, label="services/web: the web cockpit"),
-        "le": dict(x=670, y=104, w=340, h=600, label="services/loop-engine"),
-        "mcp": dict(x=1060, y=104, w=340, h=600, label="services/mcp: hub-mcp"),
-        "plat": dict(x=240, y=770, w=1160, h=160, label="From the platform"),
-    },
-    nodes={
-        "person": dict(x=16, y=160, w=150, h=76, t="A person", s="in a browser", glyph="user"),
-        "agent": dict(x=1474, y=160, w=150, h=76, t="An agent", s="MCP client", glyph="term"),
-        "home": dict(x=256, y=144, w=170, h=64, t="/", s="Command Center", glyph="chart"),
-        "runs": dict(x=436, y=144, w=170, h=64, t="/runs", s="loop cockpit", glyph="sync"),
-        "facts": dict(x=256, y=222, w=170, h=64, t="/facts", s="knowledge graph", glyph="graph"),
-        "agents": dict(x=436, y=222, w=170, h=64, t="/agents", s="character spec", glyph="badge"),
-        "harness": dict(x=256, y=300, w=170, h=64, t="/harness", s="capability list", glyph="box"),
-        "profile": dict(x=436, y=300, w=170, h=64, t="/profile", s="account, views", glyph="user"),
-        "api": dict(x=256, y=392, w=350, h=84, t="/api/v1 and one data client", s="OpenAPI contract, read-only|opt-in, admin-only loop control", glyph="link"),
-        "guard": dict(x=256, y=506, w=350, h=72, t="Sign-in guard", s="HUB_AUTH=oidc, session cookie", glyph="lock", kind="id"),
-        "serve": dict(x=685, y=144, w=310, h=100, t="serve: the HTTP API", s="POST /runs · steer · approve · resume|GET /graphs · GET /graphs/<name>|pressure gate · changed_files 409", glyph="gauge", kind="ctl"),
-        "graphs": dict(x=685, y=270, w=310, h=116, t="19 loop definitions", s="12 delivery: pr-review · bugfix …|research · audit · eval · plan …|7 operational, the hub's own:|task DAG · recovery · saga …", glyph="branch", kind="git"),
-        "runner": dict(x=685, y=412, w=310, h=100, t="Runner", s="checkpointed script, worker, diamond|blind parallel judge panels|PAUSED_ASK, steer, resume", glyph="scales", kind="git"),
-        "emit": dict(x=685, y=538, w=310, h=80, t="emit-facts", s="a SHA-256 receipt|as append-only SQL", glyph="receipt", kind="data"),
-        "read": dict(x=1075, y=144, w=310, h=196, t="Read tools: 18", s="hub_orient · notebook_search|notebook_read · c1_read|github_read · graph_query|graph_stats · loop_runs|loop_run_detail · loop_graphs|work_list · work_get|ontology_read · rag_search|facts_neighbors · facts_path|facts_blast_radius|facts_contradictions", glyph="doc"),
-        "loop": dict(x=1075, y=358, w=310, h=150, t="Admin-gated tools: 11", s="loop_start · loop_steer|loop_approve · loop_resume|work_create · claim · update|handoff · release · comment|facts_assert|admins only, off unless set", glyph="sync", kind="ctl"),
-        "oauth": dict(x=1075, y=526, w=310, h=84, t="OAuth bearer check", s="tokens issued by Keycloak|a refusal names its metadata", glyph="shield", kind="id"),
-        "kc": dict(x=256, y=812, w=200, h=92, t="Keycloak", s="OIDC sign-in|hub-mcp's tokens", glyph="key", kind="id"),
-        "fdb": dict(x=496, y=812, w=420, h=92, t="facts-db: PostgreSQL 16", s="bi-temporal fact graph: entities, facts, evidence|schema loop: runs, steps, events, work_tasks|read-only roles for the web app and hub-mcp", glyph="db", kind="data"),
-        "omni": dict(x=956, y=812, w=200, h=92, t="OmniRoute", s="judges and workers|OpenAI-compatible", glyph="cloud", kind="git"),
-        "src": dict(x=1196, y=812, w=190, h=92, t="Read sources", s="notebook checkout|c1 API · GitHub", glyph="doc"),
-    },
-    edges=[
-        ("person", "R", "web", "L", "net", "HTTPS", {"ob": -206}),
-        ("agent", "L", "mcp", "R", "net", "bearer", {"ob": -206}),
-        ("api", "R", "serve", "L", "ctl", "POST", {"at": (645, 300)}),
-        ("loop", "L", "serve", "R", "ctl", "POST", {"at": (1035, 300)}),
-        ("serve", "B", "graphs", "T", "git", "", {}),
-        ("graphs", "B", "runner", "T", "git", "", {}),
-        ("runner", "B", "emit", "T", "git", "", {}),
-        ("guard", "B", "kc", "T", "id", "OIDC", {"oa": -11, "ob": 64, "at": (420, 650)}),
-        ("web", "B", "fdb", "T", "data", "read-only", {"oa": 130, "ob": -146, "at": (560, 650)}),
-        ("le", "B", "fdb", "T", "data", "checkpoints, facts", {"oa": -60, "ob": 74, "at": (780, 650)}),
-        ("le", "B", "omni", "T", "git", "", {"oa": 150, "ob": -66}),
-        ("mcp", "B", "fdb", "T", "data", "read-only", {"oa": -80, "ob": 184, "via": 742, "at": (1148, 650)}),
-        ("mcp", "B", "src", "T", "net", "read", {"oa": 61, "ob": 0, "at": (1291, 650)}),
-    ],
-)
+    # ------------------------------------------------------------ 2. one run, from POST /runs to the fact graph
+    lifecycle = dict(
+        file="loop-engine-lifecycle.svg", title="loop-engine: one run, from POST /runs to the fact graph", size=(1000, 900),
+        sub=("Guards refuse before a slot is taken. Every settled step is written before the next. A run stops paused,"
+             "|delivered, aborted or failed, always with a receipt. Live runs are allowed on c1, behind loop-engine's live switch."),
+        desc=("Row 1: a caller (the web app, hub-mcp, the CLI or the scheduler) sends POST /runs. The pressure gate refuses with 503 "
+              "under load, low memory or swapping, or when it cannot read them. The changed_files check refuses with 409 when the "
+              "files overlap an open run, unless a force reason is recorded. The graph is validated, then the run takes a slot, "
+              "or gets 429 when every slot is taken. Row 2: the runner walks checkpointed nodes: script checks, a worker, a diamond "
+              "that routes on risk facts, and a judge panel of blind judges run in parallel and joined. A failing panel sends the "
+              "worker another bounded round. Row 3: a panel that escalates, or passes a high-risk change, reaches an ask, which "
+              "pauses the run as PAUSED_ASK until a person answers and it is resumed; a passing panel or a yes delivers the run "
+              "with a SHA-256 receipt, which emit-facts turns into append-only SQL that the loader applies to facts-db."),
+        legend_risk="a refusal",
+        groups={
+            "g1": dict(x=14, y=114, w=972, h=224, label="1. POST /runs: fail-closed guards, before a slot is taken"),
+            "g2": dict(x=14, y=388, w=972, h=236, label="2. Checkpointed walk", lr=True),
+            "panel": dict(x=610, y=438, w=364, h=170, label="judge_panel"),
+            "g3": dict(x=14, y=700, w=972, h=150, label="3. Stop, deliver and record", lr=True),
+        },
+        nodes={
+            "caller": dict(x=30, y=154, w=172, h=76, t="Caller", s="web app, hub-mcp|CLI or scheduler", glyph="user"),
+            "gate": dict(x=224, y=154, w=172, h=76, t="Pressure gate", s="load, memory|swap, or 503", glyph="gauge", kind="ctl"),
+            "coll": dict(x=418, y=154, w=172, h=76, t="changed_files", s="overlaps a run?|409, or a reason", glyph="shield", kind="ctl"),
+            "val": dict(x=612, y=154, w=172, h=76, t="Validate", s="checks V01-V08|invalid: refused", glyph="doc", kind="ctl"),
+            "slot": dict(x=806, y=154, w=168, h=76, t="Takes a slot", s="RUNNING|429 when full", glyph="clock", kind="git"),
+            "r503": dict(x=224, y=258, w=172, h=64, t="503 refused", s="no slot taken", glyph="stop", kind="gap", risk=True),
+            "r409": dict(x=418, y=258, w=172, h=64, t="409 conflict", s="no slot taken", glyph="stop", kind="gap", risk=True),
+            "script": dict(x=30, y=496, w=172, h=92, t="script", s="argv, no shell|PASS, FAIL|or BLOCKED", glyph="term", kind="git"),
+            "worker": dict(x=224, y=496, w=172, h=92, t="worker", s="a builder, its|own worktree|bounded rounds", glyph="branch", kind="git"),
+            "dia": dict(x=418, y=496, w=172, h=92, t="diamond", s="routes on risk|facts from|the diff", glyph="diamond", kind="git"),
+            "judges": dict(x=622, y=496, w=162, h=92, t="judges", s="blind, each|own criteria|in parallel", glyph="scales", kind="git"),
+            "join": dict(x=806, y=496, w=156, h=92, t="join", s="all, or|a quorum", glyph="link", kind="git"),
+            "ask": dict(x=30, y=742, w=200, h=92, t="PAUSED_ASK", s="a person answers|then resume; done|steps never rerun", glyph="pause", kind="ctl"),
+            "deliv": dict(x=310, y=742, w=200, h=92, t="DELIVERED", s="receipt of each step|receipt_sha256|same run, same bytes", glyph="receipt", kind="git"),
+            "emit": dict(x=532, y=742, w=200, h=92, t="emit-facts", s="receipt as evidence|append-only SQL|the loader applies", glyph="sync", kind="data"),
+            "fdb": dict(x=754, y=742, w=216, h=92, t="facts-db", s="PostgreSQL 16|evidence by sha256|graded measured_live", glyph="db", kind="data"),
+        },
+        edges=[
+            ("caller", "R", "gate", "L", "ctl", "", {}),
+            ("gate", "R", "coll", "L", "ctl", "", {}),
+            ("coll", "R", "val", "L", "ctl", "", {}),
+            ("val", "R", "slot", "L", "ctl", "", {}),
+            ("gate", "B", "r503", "T", "gap", "", {}),
+            ("coll", "B", "r409", "T", "gap", "", {}),
+            ("slot", "B", "script", "T", "git", "walk from the entry", {"via": 362}),
+            ("script", "R", "worker", "L", "git", "", {}),
+            ("worker", "R", "dia", "L", "git", "", {}),
+            ("dia", "R", "judges", "L", "git", "", {}),
+            ("judges", "R", "join", "L", "git", "", {}),
+            ("panel", "T", "worker", "T", "ctl", "FAIL: another round, bounded", {"oa": 0, "via": 424}),
+            ("panel", "B", "deliv", "T", "git", "PASS", {"oa": 120, "via": 676}),
+            ("panel", "B", "ask", "T", "ctl", "ESCALATE, or high risk: sign-off", {"oa": -60, "via": 648}),
+            ("ask", "R", "deliv", "L", "ctl", "YES", {}),
+            ("deliv", "R", "emit", "L", "data", "", {}),
+            ("emit", "R", "fdb", "L", "data", "", {}),
+        ],
+    )
 
-# ---------------------------------------------------------------- 2. one run, from POST /runs to the fact graph
-LIFECYCLE = dict(
-    file="loop-engine-lifecycle.svg", title="loop-engine: one run, from POST /runs to the fact graph", size=(1500, 1000),
-    sub="Guards refuse before a slot is taken. Every settled step is written before the next. A run stops paused, delivered, aborted or failed, always with a receipt.",
-    desc="Row 1: a caller sends POST /runs. The pressure gate refuses with 503 under load, low memory, swapping, or when it cannot read them. "
-         "The changed_files check refuses with 409 when the files overlap an open run, unless a force reason is recorded. The graph is validated, then the run takes a slot. "
-         "Row 2: the runner walks checkpointed nodes: script checks, a worker in its own git worktree, a diamond that routes on risk facts, and a judge panel of blind judges run in parallel. "
-         "A failing panel sends the worker another bounded round. Row 3: a panel that escalates, or passes a high-risk change, reaches an ask, which pauses the run as PAUSED_ASK until a person steers or answers and it is resumed; "
-         "a passing panel or a yes delivers the run with a SHA-256 receipt, which emit-facts turns into append-only SQL that the loader applies to facts-db.",
-    legend_risk="a refusal",
-    groups={
-        "g1": dict(x=30, y=104, w=1440, h=270, label="1. POST /runs: fail-closed guards, before a slot is taken"),
-        "g2": dict(x=30, y=414, w=1440, h=280, label="2. Checkpointed walk"),
-        "panel": dict(x=770, y=450, w=680, h=150, label="judge_panel: blind, in parallel"),
-        "g3": dict(x=30, y=734, w=1440, h=200, label="3. Stop, deliver and record"),
-    },
-    nodes={
-        "caller": dict(x=50, y=150, w=200, h=84, t="Caller", s="web app, hub-mcp|or the CLI", glyph="user"),
-        "gate": dict(x=300, y=150, w=240, h=84, t="Pressure gate", s="load, memory, swap|cannot read: refuse", glyph="gauge", kind="ctl"),
-        "coll": dict(x=590, y=150, w=260, h=84, t="changed_files check", s="overlaps an open run?|409 unless force_reason", glyph="shield", kind="ctl"),
-        "val": dict(x=900, y=150, w=250, h=84, t="Validate the graph", s="checks V01 to V08|invalid: nothing runs", glyph="doc", kind="ctl"),
-        "slot": dict(x=1200, y=150, w=250, h=84, t="Takes a slot", s="RUNNING|UNKNOWN keeps its slot", glyph="clock", kind="git"),
-        "r503": dict(x=320, y=290, w=200, h=64, t="503 refused", s="no slot taken", glyph="stop", kind="gap", risk=True),
-        "r409": dict(x=620, y=290, w=200, h=64, t="409 conflict", s="no slot taken", glyph="stop", kind="gap", risk=True),
-        "script": dict(x=50, y=470, w=200, h=84, t="script", s="argv, no shell|PASS, FAIL, BLOCKED", glyph="term", kind="git"),
-        "worker": dict(x=290, y=470, w=200, h=84, t="worker", s="a builder in its own|git worktree", glyph="branch", kind="git"),
-        "dia": dict(x=530, y=470, w=200, h=84, t="diamond", s="routes on risk facts|from the diff", glyph="diamond", kind="git"),
-        "j1": dict(x=790, y=494, w=150, h=64, t="judge", s="own criteria", glyph="scales", kind="git"),
-        "j2": dict(x=956, y=494, w=150, h=64, t="judge", s="own criteria", glyph="scales", kind="git"),
-        "j3": dict(x=1122, y=494, w=150, h=64, t="judge", s="own criteria", glyph="scales", kind="git"),
-        "join": dict(x=1290, y=494, w=150, h=64, t="join", s="all or quorum", glyph="link", kind="git"),
-        "ask": dict(x=50, y=790, w=290, h=100, t="PAUSED_ASK", s="a person steers or answers|then POST /runs/<id>/resume|settled steps never rerun", glyph="pause", kind="ctl"),
-        "deliv": dict(x=420, y=790, w=290, h=100, t="DELIVERED", s="receipt: every step and verdict|receipt_sha256 over its JSON|no time: same run, same bytes", glyph="receipt", kind="git"),
-        "emit": dict(x=790, y=790, w=280, h=100, t="emit-facts", s="the receipt as evidence|append-only SQL text|applied by the loader", glyph="sync", kind="data"),
-        "fdb": dict(x=1150, y=790, w=290, h=100, t="facts-db", s="PostgreSQL 16|evidence: content_sha256|facts graded measured_live", glyph="db", kind="data"),
-    },
-    edges=[
-        ("caller", "R", "gate", "L", "ctl", "", {}),
-        ("gate", "R", "coll", "L", "ctl", "ok", {}),
-        ("coll", "R", "val", "L", "ctl", "ok", {}),
-        ("val", "R", "slot", "L", "ctl", "valid", {}),
-        ("gate", "B", "r503", "T", "gap", "", {}),
-        ("coll", "B", "r409", "T", "gap", "", {}),
-        ("slot", "B", "script", "T", "git", "walk from the entry", {"via": 394, "ob": 70, "at": (1000, 394)}),
-        ("script", "R", "worker", "L", "git", "", {}),
-        ("worker", "R", "dia", "L", "git", "", {}),
-        ("dia", "R", "panel", "L", "git", "", {"ob": -13}),
-        ("panel", "T", "worker", "T", "ctl", "FAIL: another round, bounded", {"oa": -100, "via": 440, "at": (580, 440)}),
-        ("panel", "B", "deliv", "T", "git", "PASS", {"oa": 140, "via": 714, "ob": 60, "at": (1100, 714)}),
-        ("panel", "B", "ask", "T", "ctl", "ESCALATE, or high risk: sign-off", {"oa": -200, "via": 640, "ob": 100, "at": (600, 640)}),
-        ("ask", "R", "deliv", "L", "ctl", "YES", {}),
-        ("deliv", "R", "emit", "L", "data", "", {}),
-        ("emit", "R", "fdb", "L", "data", "", {}),
-    ],
-)
+    # ------------------------------------------------------------ 3. the fact graph's two clocks and four grades
+    drawn = []
 
-# ---------------------------------------------------------------- 3. the fact graph's two clocks and four grades
-def bitemporal_drawing():
-    """The two-clocks timeline and the grade ladder, drawn by hand inside their trays."""
-    under, over, boxes = [], [], []
-    # Timeline tray: x 30..930, y 470..880.
-    x0, x1 = 230, 890                  # the axis
-    days = 30                          # 2026-11-01 .. 2026-12-01
+    def put(item, layer="over", check=True):
+        svg, rect = item
+        drawn.append((svg, rect if check else None, layer))
+
+    def shape(svg, layer="under", rect=None):
+        drawn.append((svg, rect, layer))
+
+    x0, x1, days, asof = 250, 950, 30, 25    # the axis: Nov 1 to Dec 1
     X = lambda d: x0 + (x1 - x0) * d / days
-    asof = 25
-    rows = [("World time", "valid_from .. valid_to", 560), ("System time", "recorded_at .. superseded_at", 700)]
+    rows = [("World time", "valid_from .. valid_to", 424), ("System time", "recorded_at ..", 546)]
     for head, cols, y in rows:
-        over.append(txt(56, y + 4, head, 13.5, 700, "ink"))
-        over.append(txt(56, y + 22, cols, 11.5, None, "sub", family=MONO))
-        boxes.append((head, (52, y - 10, 172, 38)))
-        under.append(f'<path d="M{x0} {y + 46}H{x1}" style="stroke:var(--tray-s)" stroke-width="2"/>')
+        put(txt(36, y, head, 15, 700, "ink"))
+        put(txt(36, y + 20, cols, 13, None, "sub", mono=True))
+        shape(f'<path d="M{x0} {y + 38}H{x1}" style="stroke:var(--tray-s)" stroke-width="2"/>')
         for d, lab in ((0, "Nov 1"), (10, "Nov 11"), (20, "Nov 21"), (30, "Dec 1")):
-            under.append(f'<path d="M{X(d):.1f} {y + 41}v10" style="stroke:var(--tray-s)" stroke-width="2"/>')
-            over.append(txt(f"{X(d):.1f}", y + 68, lab, 11, None, "sub", "middle"))
-    # fact v1 and v2: world time
+            shape(f'<path d="M{X(d):.1f} {y + 33}v10" style="stroke:var(--tray-s)" stroke-width="2"/>')
+            put(txt(round(X(d), 1), y + 60, lab, 13, None, "sub", "middle"))
+    put(txt(36, 586, "superseded_at", 13, None, "sub", mono=True))
+
     def bar(d0, d1, y, col, label, open_end=False):
         a, b = X(d0), X(d1)
-        out = [f'<rect x="{a:.1f}" y="{y}" width="{b - a:.1f}" height="26" rx="8" style="fill:var(--body);stroke:var(--{col})" stroke-width="2.5"'
-               + (' stroke-dasharray="8 5"' if open_end else "") + "/>",
-               f'<path d="M{a:.1f} {y + 4}v18" style="stroke:var(--{col})" stroke-width="5" stroke-linecap="round"/>']
-        if not open_end:
-            out.append(f'<path d="M{b:.1f} {y + 4}v18" style="stroke:var(--{col})" stroke-width="5" stroke-linecap="round"/>')
+        shape(f'<rect x="{a:.1f}" y="{y}" width="{b - a:.1f}" height="28" rx="8" style="fill:var(--body);stroke:var(--{col})" stroke-width="2.5"'
+              + (' stroke-dasharray="8 5"' if open_end else "") + "/>", "over", (a, y, b - a, 28))
+        shape(f'<path d="M{a:.1f} {y + 4}v20" style="stroke:var(--{col})" stroke-width="5" stroke-linecap="round"/>', "over")
+        if open_end:
+            shape(f'<path d="M{b - 4:.1f} {y + 14}l-10 -7v14z" style="fill:var(--{col})"/>', "over")
         else:
-            out.append(f'<path d="M{b - 4:.1f} {y + 13}l-10 -7v14z" style="fill:var(--{col})"/>')
-        out.append(txt(f"{a + 12:.1f}", y + 17.5, label, 11.5, 700, "ink"))
-        return out
-    yw, ys = 560 - 12, 700 - 12
-    over += bar(0, 18, yw, "net", "fact v1: the room is up")
-    over += bar(18, 30, yw, "data", "fact v2: down", open_end=True)
-    over += bar(2, 19, ys, "net", "v1 believed")
-    over += bar(19, 30, ys, "data", "v2 believed", open_end=True)
-    boxes += [("v1 world", (X(0), yw, X(18) - X(0), 26)), ("v1 sys", (X(2), ys, X(19) - X(2), 26))]
-    # superseded mark
+            shape(f'<path d="M{b:.1f} {y + 4}v20" style="stroke:var(--{col})" stroke-width="5" stroke-linecap="round"/>', "over")
+        put(txt(round(a + 12, 1), y + 19, label, 13, 700, "ink"), check=False)
+        if 12 + (13 * 0.56) * len(label) > b - a - 10:
+            problems.append(f"facts-bitemporal-model.svg: the label {label!r} overflows its bar")
+    yw, ys = 424 - 14, 546 - 14
+    bar(0, 18, yw, "net", "fact v1: the room is up")
+    bar(18, 30, yw, "data", "fact v2: down", open_end=True)
+    bar(2, 19, ys, "net", "v1 believed")
+    bar(19, 30, ys, "data", "v2 believed", open_end=True)
     sx = X(19)
-    over.append(f'<path d="M{sx:.1f} {ys - 8}v42" style="stroke:var(--risk)" stroke-width="2.5" stroke-dasharray="4 4"/>')
-    over.append(txt(f"{sx:.1f}", ys - 14, "v1.superseded_at = v2.recorded_at", 11, 600, "risk", "middle"))
-    # the "as of" query line
+    shape(f'<path d="M{sx:.1f} {ys - 4}v36" style="stroke:var(--risk)" stroke-width="2.5" stroke-dasharray="4 4"/>', "over")
+    put(txt(round(sx, 1), ys - 10, "v1.superseded_at = v2.recorded_at", 13, 600, "ink", "middle"))
     ax = X(asof)
-    under.append(f'<path d="M{ax:.1f} 520V790" style="stroke:var(--ctl)" stroke-width="3" stroke-dasharray="2 6" stroke-linecap="round"/>')
-    over.append(f'<rect x="{ax - 92:.1f}" y="796" width="184" height="24" rx="12" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1.5"/>')
-    over.append(txt(f"{ax:.1f}", 812, "graph_query, as of Nov 26", 11.5, 700, "ctl", "middle"))
-    over.append(txt(56, 852, "A replaced fact is closed on both clocks, never deleted: a query as of any time sees what held then, as the store knew it then.", 12, None, "sub"))
-    # Grade ladder tray: x 970..1470, y 470..880.
-    grades = [("measured_live", 4, "data", "seen on the live system"), ("sourced", 3, "net", "from a cited source"),
-              ("inferred", 2, "ctl", "reasoned, not observed"), ("not_tested", 1, "gap", "claimed, never checked")]
-    for i, (g, n, col, words) in enumerate(grades):
-        y = 530 + i * 82
-        under.append(f'<rect x="990" y="{y}" width="460" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/>')
-        for j in range(4):
-            fill = f"var(--{col})" if j < n else "none"
-            under.append(f'<rect x="{1006 + j * 14}" y="{y + 44 - (j + 1) * 8}" width="10" height="{(j + 1) * 8}" rx="2" style="fill:{fill};stroke:var(--{col})" stroke-width="1.5"/>')
-        over.append(f'<rect x="1078" y="{y + 12}" width="{14 + 7.2 * len(g):.1f}" height="22" rx="11" style="fill:var(--pill);stroke:var(--{col})" stroke-width="1.5"/>')
-        over.append(txt(1085, y + 27, g, 12, 700, col, family=MONO))
-        over.append(txt(1078, y + 52, words, 11.5, None, "sub"))
-        over.append(txt(1436, y + 38, str(4 - i), 20, 700, col, "end"))
-    over.append(txt(990, 862, "graph_query's min_trust keeps a grade and every grade above it.", 12, None, "sub"))
-    return under, over, boxes
+    shape(f'<path d="M{ax:.1f} 398V628" style="stroke:var(--ctl)" stroke-width="3" stroke-dasharray="2 6" stroke-linecap="round"/>')
+    pill_w = 16 + W_PILL * len("graph_query, as of Nov 26")
+    shape(f'<rect x="{ax - pill_w / 2:.1f}" y="632" width="{pill_w:.1f}" height="24" rx="12" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1.5"/>',
+          "over", (ax - pill_w / 2, 632, pill_w, 24))
+    put(txt(round(ax, 1), 649, "graph_query, as of Nov 26", 13, 700, "ctl", "middle"), check=False)
+    put(txt(36, 692, "A replaced fact is closed on both clocks, never deleted: a query as of any time sees", 13))
+    put(txt(36, 710, "what held then, as the store knew it then.", 13))
 
-
-_UNDER, _OVER, _BOXES = bitemporal_drawing()
-BITEMPORAL = dict(
-    file="facts-bitemporal-model.svg", title="The fact graph: entities, facts on two clocks, append-only evidence", size=(1500, 904),
-    sub="Each fact says something about one entity, names the evidence it came from, carries one of four trust grades, and holds on two time ranges.",
-    desc="Three tables: entities (entity_id, kind, label, created_at); facts (fact_id, subject_id, predicate, object_value, trust_grade, evidence_id, "
-         "valid_from, valid_to, recorded_at, superseded_at, superseded_by); evidence (evidence_id, source_kind, source_ref, content_sha256, observed_at, notes). "
-         "A timeline shows fact v1 replaced by fact v2: v1 is closed in world time and in system time, and its superseded_at equals v2's recorded_at; "
-         "a query as of a time sees the fact that held then, as the store knew it then. The four trust grades, highest first: measured_live, sourced, inferred, not_tested.",
-    groups={
-        "tables": dict(x=30, y=104, w=1440, h=290, label="Three tables in facts-db (PostgreSQL 16) or a SQLite file"),
-        "clocks": dict(x=30, y=434, w=920, h=410, label="Two clocks: one fact replaced, never deleted"),
-        "grades": dict(x=970, y=434, w=500, h=410, label="Four trust grades, highest first"),
-    },
-    nodes={
-        "ent": dict(x=60, y=176, w=330, h=150, t="entities", s="entity_id|kind · label|created_at", glyph="box"),
-        "fact": dict(x=560, y=150, w=380, h=206, t="facts", s="fact_id · subject_id|predicate · object_value|trust_grade · evidence_id|valid_from .. valid_to (world)|recorded_at .. superseded_at (system)|superseded_by", glyph="graph", kind="git"),
-        "ev": dict(x=1110, y=176, w=330, h=150, t="evidence", s="evidence_id|source_kind · source_ref|content_sha256 · observed_at|notes", glyph="receipt", kind="data"),
-    },
-    edges=[
-        ("fact", "L", "ent", "R", "net", "subject_id", {}),
-        ("fact", "R", "ev", "L", "data", "evidence_id", {}),
-    ],
-    under=['<g transform="translate(0 -36)">'] + _UNDER + ["</g>"], over=['<g transform="translate(0 -36)">'] + _OVER + ["</g>"],
-    boxes=[(w, (x, y - 36, bw, bh)) for w, (x, y, bw, bh) in _BOXES],
-)
-
-FIGURES = [OVERVIEW, LIFECYCLE, BITEMPORAL]
+    bitemporal = dict(
+        file="facts-bitemporal-model.svg", title="The fact graph: entities, facts on two clocks, evidence", size=(1000, 952),
+        sub=("Each fact says something about one entity, names the evidence it came from, carries one of four trust grades,"
+             "|and holds on two time ranges: when it was true in the world, and when the store believed it."),
+        desc=("Three tables: entities (entity_id, kind, label, created_at); facts (fact_id, subject_id, predicate, object_value, "
+              "trust_grade, evidence_id, valid_from, valid_to, recorded_at, superseded_at, superseded_by); evidence (evidence_id, "
+              "source_kind, source_ref, content_sha256, observed_at, notes). A timeline shows fact v1 replaced by fact v2: v1 is "
+              "closed in world time and in system time, and its superseded_at equals v2's recorded_at; a query as of a time sees "
+              "the fact that held then, as the store knew it then. The four trust grades, highest first: measured_live, sourced, "
+              "inferred, not_tested; graph_query's min_trust keeps a grade and every grade above it."),
+        groups={
+            "tables": dict(x=14, y=114, w=972, h=212, label="Three tables in facts-db (PostgreSQL 16) or a SQLite file"),
+            "clocks": dict(x=14, y=356, w=972, h=372, label="Two clocks: one fact replaced, never deleted"),
+            "grades": dict(x=14, y=752, w=972, h=136, label="Four trust grades, highest first: min_trust keeps a grade and those above"),
+        },
+        nodes={
+            "ent": dict(x=30, y=154, w=190, h=92, t="entities", s="entity_id|kind · label|created_at", glyph="box"),
+            "fact": dict(x=340, y=154, w=310, h=158, t="facts", s="fact_id · subject_id|predicate · object_value|trust_grade · evidence_id|world: valid_from .. valid_to|system: recorded_at ..|superseded_at, superseded_by", glyph="graph", kind="git"),
+            "ev": dict(x=780, y=154, w=194, h=108, t="evidence", s="evidence_id|source_kind · ref|content_sha256|observed_at, notes", glyph="receipt", kind="data"),
+            "g4": dict(x=30, y=792, w=226, h=76, t="measured_live", s="4: seen on the|live system", glyph="bars4", kind="data"),
+            "g3": dict(x=268, y=792, w=226, h=76, t="sourced", s="3: from a cited|source", glyph="bars3", kind="net"),
+            "g2": dict(x=506, y=792, w=226, h=76, t="inferred", s="2: reasoned,|not observed", glyph="bars2", kind="ctl"),
+            "g1": dict(x=744, y=792, w=230, h=76, t="not_tested", s="1: claimed,|never checked", glyph="bars1", kind="gap"),
+        },
+        edges=[
+            ("fact", "L", "ent", "R", "net", "subject_id", {"oa": -33}),
+            ("fact", "R", "ev", "L", "data", "evidence_id", {"oa": -25}),
+        ],
+        drawn=drawn,
+    )
+    return [overview, lifecycle, bitemporal]
 
 
 def main(argv):
-    check = argv[1:] == ["--check"]
-    if argv[1:] and not check:
-        print("usage: build.py [--check]", file=sys.stderr)
+    args = argv[1:]
+    check = args == ["--check"]
+    write_marks = args == ["--write-marks"]
+    logos = len(args) == 3 and args[0] == "--logos" and args[1] == "--out"
+    if args and not (check or write_marks or logos):
+        print("usage: build.py [--check | --write-marks | --logos --out <dir>]", file=sys.stderr)
         return 2
+    marks_json = marks_from_ts()
+    if write_marks:
+        with open(MARKS_FILE, "wb") as f:
+            f.write(marks_json)
+        print("wrote brand_marks.json:", len(json.loads(marks_json)["marks"]), "marks")
+        return 0
+    out_dir = OUT
+    if logos:
+        out_dir = os.path.abspath(args[2])
+        if os.path.normcase(out_dir) == os.path.normcase(OUT):
+            print("--logos draws into another folder, never over the committed SVGs", file=sys.stderr)
+            return 2
+        os.makedirs(out_dir, exist_ok=True)
+    counts = live_counts()
     problems, stale = [], []
-    drawn = [(spec["file"], draw(spec, problems).encode("utf-8")) for spec in FIGURES]
+    specs = figures(counts, problems)
+    check_contrast(problems)
+    marks = load_marks() if logos else {}
+    drawn = [(spec["file"], draw(spec, problems, logos, marks).encode("utf-8")) for spec in specs]
     for file, svg in drawn:
-        path = os.path.join(OUT, file)
+        path = os.path.join(out_dir, file)
         if check:
             try:
                 with open(path, "rb") as f:
@@ -484,19 +761,30 @@ def main(argv):
         elif not problems:
             with open(path, "wb") as f:
                 f.write(svg)
-            print("wrote", file)
-    known = {spec["file"] for spec in FIGURES}
+            print("wrote", path if logos else file)
+    if check:
+        try:
+            with open(MARKS_FILE, "rb") as f:
+                if f.read() != marks_json:
+                    stale.append("brand_marks.json")
+        except FileNotFoundError:
+            stale.append("brand_marks.json")
+    known = {spec["file"] for spec in specs}
     stray = sorted(f for f in os.listdir(OUT) if f.endswith(".svg") and f not in known)
     for p in problems:
         print("layout:", p, file=sys.stderr)
     for f in stale:
-        print(f"differs: {f}; run python3 -I docs/reference/images/build.py and commit the result", file=sys.stderr)
+        how = "--write-marks" if f.endswith(".json") else ""
+        print(f"differs: {f}; run python3 -I docs/reference/images/build.py {how}".rstrip() + " and commit the result", file=sys.stderr)
     for f in stray:
         print(f"not drawn by build.py: {f}", file=sys.stderr)
     if problems or stale or stray:
         return 1
     if check:
-        print(f"images: {len(FIGURES)} SVGs match build.py")
+        print(f"images: {len(specs)} SVGs and brand_marks.json match build.py ({counts['graphs']} loop definitions: "
+              f"{counts['delivery']} delivery, {counts['operational']} operational; {counts['tools']} hub-mcp tools: "
+              f"{counts['read']} read, {counts['admin']} admin-gated; {len(counts['pages'])} pages; {n(counts['cards'])} "
+              f"dictionary cards: {n(counts['words'])} words and {n(counts['terms'])} PDF terms)")
     return 0
 
 

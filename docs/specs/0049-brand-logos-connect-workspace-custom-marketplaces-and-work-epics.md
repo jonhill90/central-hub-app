@@ -13,6 +13,8 @@ superseded-by:
 
 # Spec 0049: brand marks, the Connect workspace, skill sources and /work epics
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). The pages and the skill source registry ship with no switch; none of the checks below has been made on c1. Manual checks below: 0 of 5 ticked.
+
 ## Context
 
 A UI audit of the app (2026-12-06) found six problems:

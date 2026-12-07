@@ -13,6 +13,8 @@ superseded-by:
 
 # Spec 0043: chat threads, the coordination graph and hub-mcp's 29 tools
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). The threads and the coordination graph ship with no switch; a live `/chat` turn on c1 needs a key in the `k8s-secret` vault or a harness worker (`workerToken` and `workerRoute` are off), and none is proven here. Manual checks below: 0 of 3 ticked.
+
 ## Context
 
 `/chat` (spec 0038) kept a conversation in the page only: a reload lost it, and nothing tied a useful reply to the task board (spec 0039) or the fact graph (spec 0041). `/agents` showed each agent alone; how agents hand work to each other, which skills, systems and models they share, and where their boxes run (arXiv:2608.21156v2, §4.3 Fig. 7, the agent coordination graph, and §6.2, the capability graph) was nowhere drawn. `/connect` listed 22 of hub-mcp's tools after spec 0041 had brought it to 29, and the skills catalog was pinned at `8f57ba5` while jonhill90/skills had moved to `dc7989d` (which updated `central-hub-mcp` and `supervised-lane-loop`).

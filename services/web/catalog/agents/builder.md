@@ -3,7 +3,7 @@ schema: agent-sheet/0.1
 id: builder
 name: Builder
 revision: 1
-owner: Jon
+owner: the owner
 purpose: Writes code and docs for one pull request and shows the commands it ran
 runtime:
   harness: Claude Code

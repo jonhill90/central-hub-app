@@ -56,6 +56,28 @@ A **panel** is `{"id", "judges": [2 to 16 judge ids], "join": "all" | "quorum", 
 
 An **edge** is `{"from", "to", "on", "max_rounds", "on_exhausted"}`. `on` names the verdict it routes; `OTHERWISE` takes every verdict a judge, panel or script has no edge of its own for (`PASS` always needs its own). `max_rounds` (1 to 10) and `on_exhausted` come together, on the edge that closes a loop: the edge is taken at most `max_rounds` times in a run, and after that the run goes to `on_exhausted` instead. Every cycle must pass through at least one such bounded edge, counting the `on_exhausted` routes as unbounded edges, so an escape that leads straight back around the same loop is refused.
 
+A legend of the seven node kinds, the panel and the edge kinds, as one small graph:
+
+```mermaid
+flowchart LR
+    subgraph P ["panel: join all or quorum"]
+        J1{{"judge"}}
+        J2{{"judge"}}
+    end
+    W["worker: one edge, no on"] --> S[["script: PASS, FAIL, BLOCKED"]]
+    S -->|PASS| D{"diamond: YES or NO"}
+    S -->|OTHERWISE| X((("abort: ends the run")))
+    D -->|NO| P
+    D -->|YES| A[/"ask: YES or NO"/]
+    A -->|YES| P
+    A -->|NO| X
+    P -->|PASS| V(["deliver: ends the run"])
+    P -.->|"FAIL, bounded by max_rounds"| W
+    P ==>|"on_exhausted"| X
+```
+
+*In words:* a worker has one plain edge; a script, judge or panel routes its verdicts (`OTHERWISE` takes the rest), a diamond and an ask route `YES` and `NO`, the dotted edge is a bounded loop back and the thick one is where the run goes when its `max_rounds` are spent, and `deliver` and `abort` end the run.
+
 ## The checks
 
 | Code | Check |
@@ -198,7 +220,7 @@ Spec 0035 adds the workbench's routes, on the same database as the checkpoints (
 
 Spec 0040: `serve --graphs-dir DIR --allow-live-workbench` (or `LOOP_ENGINE_ALLOW_LIVE_WORKBENCH=1`) also takes `POST /runs` with `"dry_run": false` ([`src/loop_engine/workbench_live.py`](src/loop_engine/workbench_live.py)). Every worker and judge of the graph names a workbench agent (`"agent": "<agent_id>"`), and the agent exists with a primary model, else `422` with the nodes named and nothing written. At each node, in order: the agent's row (read again, so a change on `/agents` holds from the next node); the policy gate with the agent's own policy, the prompt's estimated tokens and whether the model is priced, reserving an in-flight slot; the model and provider, each enabled; the key through the resolver (pinned to its endpoint); one call through the same transport as the chat; and one ledger row with the run's id. The gate is the chat's, so `/chat` and live runs count against the same ceilings. A refusal or failure is the node's: a worker `crash` (the run `FAILED`, to resume), a judge `BLOCKED`, never a pass. A worker's reply, redacted, is the change its judges review (its sha256 is what a `PASS` must name), found again from its checkpoint on a resume. A live run binds no script command, so a script node is `BLOCKED` and the graph's own route (an ask, or an abort) decides. Off, as by default, `dry_run: false` is `403`, and `/healthz` and `/graphs` say `live_enabled: false`. The new graphs name agents (`researcher`, `synthesizer`, `planner`, `operator`, `reviewer`); the older ones name none and run dry only.
 
-Spec 0044: a live run's worker or judge whose agent runs on an `acpx_harness` provider goes through the harness queue instead (see [The subscription harnesses](#the-subscription-harnesses)), and a judge that names `"engine": "blast_radius"` or `"contradictions"` is decided by `graph_analyze.py` over the runtime facts, never a model: `blast_radius` walks from the run's `target` input and passes only when the worker's reply names every entity hit; `contradictions` fails on each single-valued predicate with two active values whose subject the reply or the inputs name; no facts store, or no `target`, is `BLOCKED`. `infra-change-loop.json` and `research-synthesize-loop.json` name those engines, and all nine graphs name their agents (`builder`, `operator`, `planner`, `researcher`, `reviewer`, `synthesizer`), so each runs live once those agents exist. Every worker's and judge's system prompt carries the context `context_builder.py` assembles.
+Spec 0044: a live run's worker or judge whose agent runs on an `acpx_harness` provider goes through the harness queue instead (see [The subscription harnesses](#the-subscription-harnesses)), and a judge that names `"engine": "blast_radius"` or `"contradictions"` is decided by `graph_analyze.py` over the runtime facts, never a model: `blast_radius` walks from the run's `target` input and passes only when the worker's reply names every entity hit; `contradictions` fails on each single-valued predicate with two active values whose subject the reply or the inputs name; no facts store, or no `target`, is `BLOCKED`. `infra-change-loop.json` and `research-synthesize-loop.json` name those engines, and every worker and judge of the bundled graphs (nine then, nineteen now; the seven operational graphs have none) names its agent (`builder`, `operator`, `planner`, `researcher`, `reviewer`, `synthesizer`), so each runs live once those agents exist. Every worker's and judge's system prompt carries the context `context_builder.py` assembles.
 
 ### Run leases
 
@@ -285,7 +307,7 @@ Spec 0035: the agents, model providers and models the web app's workbench edits,
 | `GET /workbench/chat/threads/<id>` | | `{"thread", "messages", "messages_total", "truncated"}`, the newest 1,000 messages in order; `404` for none |
 | `PATCH /workbench/chat/threads/<id>` | `title`, `archived`, `task_id`, `run_id` (at least one; null unlinks) | `{"thread"}` |
 
-An agent's fields and defaults: `handle` (`@` and its id), `role` (`''`, at most 500), `status` (`idle`; `running`, `paused`, `draft`), `owner` (`Jon`), `soul_md` (`''`, at most 16,000 characters, line breaks and tabs allowed), `rules`, `skills`, `tools` (lists of at most 64 strings), `primary_model` and `fallback_model` (null or a model id), `rpm_limit` (30), `daily_tokens_limit` (1,000,000), `daily_cost_usd_limit` (null, or dollars with at most 6 decimal places), `max_delegation_depth` (1, from 0 to 5), `box_runtime` (`k8s-job`; `container`, `none`), `box_target` (`c1`; `talos`, `azure`) and `box_gui_vnc` (false). No text holds a control character. Other fields are refused (`400`).
+An agent's fields and defaults: `handle` (`@` and its id), `role` (`''`, at most 500), `status` (`idle`; `running`, `paused`, `draft`), `owner` (the owner's first name, the code's default), `soul_md` (`''`, at most 16,000 characters, line breaks and tabs allowed), `rules`, `skills`, `tools` (lists of at most 64 strings), `primary_model` and `fallback_model` (null or a model id), `rpm_limit` (30), `daily_tokens_limit` (1,000,000), `daily_cost_usd_limit` (null, or dollars with at most 6 decimal places), `max_delegation_depth` (1, from 0 to 5), `box_runtime` (`k8s-job`; `container`, `none`), `box_target` (`c1`; `talos`, `azure`) and `box_gui_vnc` (false). No text holds a control character. Other fields are refused (`400`).
 
 **A key is pinned to its endpoint** (spec 0040, `check_key_endpoint`, run on every create and change and again by the resolver before a key is read): an `anthropic` provider's `base_url` is `https://api.anthropic.com` and an `openai` one's `https://api.openai.com` (with its path), unless `LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS` (comma-separated host names, empty by default) names the host; a provider with a `secret_ref` on a `*.svc.cluster.local` Service is `https`, so a key never crosses the cluster in plaintext. A keyless loopback or cluster provider is unchanged.
 
@@ -352,6 +374,30 @@ Spec 0044. An `acpx_harness` provider is a subscription (Claude Max, Codex, Gemi
 | `GET /workbench/harness/jobs/<id>` | | `{"job"}`: status, context and result, never the prompt |
 
 A poll claims the oldest job of the worker's harnesses that is queued, or held but whose 120-second lease ran out, in one transaction (`FOR UPDATE SKIP LOCKED` on PostgreSQL, the store's `BEGIN IMMEDIATE` on SQLite), so two workers never claim one job; a job no worker claimed in 900 seconds is expired. Only the holder may heartbeat or complete (`409` `lease_lost` or `job_ended`). A chat job's completion keeps its reply and usage row (cost 0), or a `harness_failed` receipt, in the thread in the same transaction. `serve --worker-token-env VAR` takes a second token that reaches the four worker routes only (`403` elsewhere), so the box never holds the admin token; serve refuses to start with it unless `--bearer-token-env` is set too and the two differ, so a request with neither token is always `401`.
+
+```mermaid
+sequenceDiagram
+    participant R as Live step or chat turn
+    participant L as loop-engine queue
+    participant W as Worker on the agent box
+    participant A as acpx child
+    R->>L: enqueue_job, status queued
+    W->>L: POST /workbench/harness/poll
+    L-->>W: 204 when nothing is queued
+    W->>L: POST /workbench/harness/poll
+    L-->>W: 200 job and prompt, claimed, lease 120 s
+    W->>A: the prompt on stdin
+    loop every quarter of the lease
+        W->>L: POST .../jobs/ID/heartbeat
+        L-->>W: lease_expires_at moved on, running
+    end
+    A-->>W: stdout, exit 0
+    W->>L: POST .../jobs/ID/complete, completed
+    L-->>R: the result, or a chat reply and its usage row
+    Note over L,W: A lease that runs out makes the job claimable by the next poll, and its first worker then gets 409 lease_lost
+```
+
+*In words:* a live step or chat turn queues a job, a worker on the agent box pulls it with the worker token (on a deployment, over the path-restricted worker route), renews its 120-second lease while acpx runs, and posts the result; a job whose lease ran out goes to the next worker that polls, a job unclaimed for 900 seconds is `expired`, and a live step that waits 600 seconds cancels its job.
 
 **A chat turn** on an `acpx_harness` model is queued once the gate admits it and a worker is online (else `503 harness_unavailable`, kept as a receipt), its prompt kept in the thread; `serve` waits up to `--chat-harness-wait` (25 seconds): the reply (`status: "completed"`, `harness`, `harness_job_id`, `worker_id`, `cost_usd` `"0.000000"`), `502 harness_failed`, or `202` with `status` and `job_id`, the reply kept when the worker completes it. **A live step** is a `loop_step` job (`step_id` `<node>:r<round>`) waited for up to 600 seconds, then cancelled; `WorkbenchLive` refuses (`422`) a graph whose agent runs a harness no worker runs.
 
@@ -449,6 +495,28 @@ Spec 0046, on the workbench's store (`loop.box_executions` and the append-only `
 
 A launch names the Job `hub-box-<agent>-<8 hex>`, labels it `hub-box/box-id`, creates the NetworkPolicy first and then the Job (a refused Job takes its NetworkPolicy back and ends the box `failed`). Each read of a running box asks for its pod by label, maps its phase to the status (`creating`, `running`, `succeeded`, `failed`, with the exit code) and appends the complete log lines not yet kept (the first 256 KiB, 500 a read; `log_lines_read`, changed by compare and set, so a line is never kept twice). A command runs through the exec subresource over a WebSocket (`v4.channel.k8s.io`), never a shell: one of `pwd ls whoami id uname date uptime df du ps cat head tail wc stat echo true git` (git's read subcommands only), no shell character, no `..`, absolute paths under `/workspace` or `/tmp`; its line, output (64 KiB, 200 lines) and exit code are events. Every line is redacted before it is kept: of anything shaped like a key, the ServiceAccount token the client read and serve's own tokens and DSN; a PEM or PGP private key printed across many lines is kept as one `<redacted private key>` line, even when a log read starts inside it. A refusal's detail is redacted the same way. Each launch, command (its program only) and stop is a `box` row of the change trail.
 
+A box's `status` (`STATUSES` in `box_live.py`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: launch
+    queued --> succeeded: dry run, nothing applied
+    queued --> creating: live, NetworkPolicy then Job
+    creating --> running: pod Running
+    creating --> succeeded: pod Succeeded
+    creating --> failed: refused, pod Failed or Job gone
+    running --> succeeded: pod Succeeded
+    running --> failed: pod Failed or Job gone
+    queued --> stopped: stop
+    creating --> stopped: stop
+    running --> stopped: stop
+    succeeded --> [*]
+    failed --> [*]
+    stopped --> [*]
+```
+
+*In words:* a launch is `queued`; a dry run ends `succeeded` at once, a live one is `creating` until its pod's phase says `running`, `succeeded` or `failed` (a refusal by the API server or a vanished Job is `failed` too), and stop ends any box not yet ended as `stopped`; `queued`, `creating` and `running` count against `LOOP_ENGINE_BOX_MAX_ACTIVE`.
+
 **Connector actions** ([`src/loop_engine/connector_exec.py`](src/loop_engine/connector_exec.py), standard library only): GitHub (`git_forge`: `repo_info`, `list_prs`, `list_issues`, `read_file`) and Obsidian (the Local REST API: `list_folder`, `read_note`, `search_notes`), with the connector's key from `secret_resolver` (its vault reference, `env:` or `openbao:`) as `Authorization: Bearer`, to its own endpoint only. A path is checked segment by segment (no empty, `.` or `..`, no leading `/` or backslash), as written and percent-decoded up to three times, with no encoded `.`, `/`, `\` or NUL at all, and then percent-encoded; a public host goes through `safe_request` (every resolved address public, the first pinned: `403 ssrf_blocked` otherwise), loopback or a cluster Service directly; `LOOP_ENGINE_CONNECTOR_CA_FILE` is trusted besides the system's CAs (a self-signed Local REST API); no redirect is followed. The answer is kept to named fields, a file or note cut at 32 KiB, and redacted of the key and anything shaped like one; an upstream refusal is a status (`auth_required`, `not_found`, `rate_limited`, `upstream_error`, `unreachable`), never its text. Spec 0059: each kind's writes (`comment_issue`, `create_pr`, `append_note`) are never run on the call: `403 read_only_connector`, or on an approval-gated connector `202 queued` in the approval queue (below). Each run appends `connector` `executed` (`action <a>; status <s>; http <n>; <ms> ms`) to the change trail.
 
 | Route | Body | Answer |
@@ -496,6 +564,19 @@ A session closes when its terminal ends, on `DELETE`, after 300 s idle or an hou
 Spec 0047. The three graphs above marked G-Exec, G-Recover and G-Contradict are script nodes, asks and ends only: each script is a deterministic check in [`src/loop_engine/operational.py`](src/loop_engine/operational.py) over the stores, run by `OpsExecutor`, which the dispatcher puts in front of every run's script executor (`Dispatcher(..., work_factory=...)`; `serve` passes its task board, runtime facts and checkpoint store). A run spends no token; a check without its store is BLOCKED. A dry run reads the stores and changes nothing (`"applied": false`), its task DAG walking the later waves as if the earlier were done; a live run (`--allow-live-workbench`) moves sub-tasks and the parent on the board, resumes or restarts the failed run, and appends superseding facts. Their inputs: `parent_task_id` and `max_parallel` (1 to 16, default 3); `failed_run_id` and `wait_seconds` (0 to 300, default 30); `subject` and `predicate`, both optional.
 
 `serve --enable-scheduler` (or `LOOP_ENGINE_ENABLE_SCHEDULER=1`; needs `--graphs-dir`) starts [`src/loop_engine/scheduler.py`](src/loop_engine/scheduler.py)'s thread, a tick every `--scheduler-tick-seconds` (default 15). It starts each enabled trigger in `loop.scheduled_triggers` (or the `--db` file's `scheduled_triggers`) whose `next_run_at` has come, claimed by compare and set on that column, so a firing starts one run however many ticks or servers race for it; its run id is `sch-<id>-<UTC time>`, its inputs and mode the trigger's `payload` (`{"inputs", "dry_run"}`, a dry run unless it says false). Off, nothing starts on its own and `GET /workbench/schedules` says `scheduler_enabled: false`; Run Now still starts a trigger's run.
+
+```mermaid
+flowchart TD
+    T["tick, every tick_seconds"] --> Q["read up to 20 enabled triggers whose next_run_at is due"]
+    Q --> C{"compare and set: next_run_at to now plus interval"}
+    C -->|"another tick won"| N["skip this firing"]
+    C -->|"claimed"| S["start through the dispatcher, run id sch-ID-UTC time"]
+    S --> G{"POST /runs checks: live rule, pressure, slots"}
+    G -->|"started"| R["last_run_id kept"]
+    G -->|"403 live off, 503 pressure, 429 full"| E["last_error kept, the next firing tries again"]
+```
+
+*In words:* each tick claims every due trigger by compare and set, so one firing starts one run, and starts it as `POST /runs` would: a dry run unless the payload says `"dry_run": false` and serve runs live, a refusal (`429` when every slot is taken) kept in `last_error` and never retried before the next firing.
 
 | Route | Body | Answer |
 |---|---|---|
@@ -624,7 +705,7 @@ The end-to-end test, `tests/test_wave5_e2e.py`, drives one goal through all of i
 - **A check:** edit `src/loop_engine/validator.py` and add a test in `tests/test_validator.py` that a mutation of a starter graph fails with exactly that check's code.
 - **The engine:** a node kind's behaviour is a `_<kind>` method of `_Run` in `src/loop_engine/runner.py`; a risk rule is a row of `RULES` in `src/loop_engine/risk.py`; a model path is a new `NodeExecutor` in `src/loop_engine/providers.py`. Add a test in `tests/test_runner.py`, `test_risk.py` or `test_providers.py` with the scripted executors in `tests/fakes.py`; no test calls a model.
 - **The checkpoint tables:** change `SCHEMA` in `src/loop_engine/checkpoint.py`, `sql/loop_schema.sql` and the statements in `src/loop_engine/pg_checkpoint.py` together; `tests/test_checkpoint.py`, `tests/test_loop_schema_pg.py` and `tests/test_pg_checkpoint.py` fail until they agree. Keep every statement of `sql/loop_schema.sql` safe to run again (`IF NOT EXISTS`, `OR REPLACE`, a CHECK dropped `IF EXISTS` and added again; `tests/test_migrate_and_facts_emit.py` runs it twice). Add a column to an existing table with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` below its `CREATE TABLE`, never inside it, and to `ADDED_COLUMNS` in `checkpoint.py` in the same order, so a new and an upgraded database match (`tests/test_c3n_guards_and_supervisor.py` migrates over `tests/loop_schema_before_0028.sql`), and copy the file to `services/mcp/tests/loop_schema.sql` below its two-line header: CI's `docs` job fails until they match, and a column hub-mcp reads (`services/mcp/src/hub_mcp/loops.py`) changes there too.
-- **A graph:** add a file to `graphs/`, and its topology to `services/web/tests/fixtures/loop-graphs/` (CI's `docs` job compares them); `tests/test_validator.py::test_there_are_nine_starter_graphs` names them all (nineteen since spec 0057; `loop-engine compose` writes a new one from a specification, with its fixture), regenerate the web app's copy with `python3 -I scripts/sync_bundled_graphs.py` and move the counts in the web app's tests, and CI validates and dry-runs every one (exit 0, or 3 when it stops at an ask by design: a high-risk change, or an owner's sign-off on its happy path). A worker or judge may name its workbench `agent` for live runs. Test its routes in `tests/test_graph_catalog.py`.
+- **A graph:** add a file to `graphs/`, and its topology to `services/web/tests/fixtures/loop-graphs/` (CI's `docs` job compares them); `tests/test_validator.py::test_there_are_nineteen_starter_graphs` names them all (nineteen since spec 0057; rename it, and `tests/test_spec0040.py`'s count test, when the count moves; `loop-engine compose` writes a new one from a specification, with its fixture), regenerate the web app's copy with `python3 -I scripts/sync_bundled_graphs.py` and move the counts in the web app's tests, and CI validates and dry-runs every one (exit 0, or 3 when it stops at an ask by design: a high-risk change, or an owner's sign-off on its happy path). A worker or judge may name its workbench `agent` for live runs. Test its routes in `tests/test_graph_catalog.py`.
 - **The guards:** `src/loop_engine/pressure.py`, `reclaim.py` and `stall.py` are pure, their probes injected; the dispatcher's use of them is in `dispatch.py`. Tested in `tests/test_c3n_guards_and_supervisor.py`, and the reclaim and pressure routes in `tests/test_reclaim_and_pressure_api.py`.
 - **The API or the emitter:** `src/loop_engine/api.py`, `src/loop_engine/dispatch.py` and `src/loop_engine/facts_emit.py`, standard library only, tested in `tests/test_api.py`, `tests/test_cli_run_and_dispatch.py`, `tests/test_graph_catalog.py` and `tests/test_migrate_and_facts_emit.py`.
 - **The builder:** `src/loop_engine/cli_builder.py`, tested in `tests/test_cli_builder.py` and, bound by `run` across processes, `tests/test_cli_run_and_dispatch.py`, with a mock builder script in real git repositories and a loopback mock of OmniRoute; a test never pushes or calls a model.

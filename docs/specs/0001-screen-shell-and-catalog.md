@@ -12,11 +12,11 @@ done-evidence: "PR #2, commit b55a8fd"
 
 ## Context
 
-The web app's first slice, in a new repository with the catalog behind one module ([D-0001](../decisions/0001-start-from-a-new-repository-with-a-catalog-seam.md)).
+The web app's first slice, in a new repository with the catalog behind one module ([central-hub-app D-0001 (retired)](../decisions/README.md#retired-records)).
 
 ## Approach
 
-A screen shell and a Hub home built from the catalog files, which only `src/lib/catalog.ts` reads (under `services/web/` since [D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md)).
+A screen shell and a Hub home built from the catalog files, which only `src/lib/catalog.ts` reads (under `services/web/` since [central-hub-app D-0009 (retired)](../decisions/README.md#retired-records)).
 
 ## Acceptance criteria
 

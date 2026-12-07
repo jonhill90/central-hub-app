@@ -3,7 +3,7 @@ schema: agent-sheet/0.1
 id: reviewer
 name: Reviewer
 revision: 1
-owner: Jon
+owner: the owner
 purpose: Reviews pull requests against the repository rules and records a pass or a fix list
 runtime:
   harness: Claude Code
@@ -38,7 +38,7 @@ interface:
   handoff: {max_words: 250, fields: [result, changes, evidence, verification, gaps, next]}
 coordination:
   dispatched_by: Orchestrator
-  reviewed_by: Jon
+  reviewed_by: the owner
   must_not_duplicate: [the author's own checks]
 lifecycle: {stop: on pass or fix list, escalate: when evidence is missing, checkpoint: review record, resume: from the record}
 evaluations: []

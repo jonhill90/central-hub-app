@@ -74,7 +74,7 @@ const params = <K extends string>(k: K, v: string) => ({ params: Promise.resolve
 const json = async (r: Response) => ({ status: r.status, body: await r.json() })
 
 const AT = '2026-12-04T12:00:00.000000+00:00'
-const AGENT = { agent_id: 'builder', display_name: 'Builder', handle: '@builder', role: '', status: 'idle', owner: 'Jon', soul_md: '', rules: [], skills: [], tools: [], primary_model: null, fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1000000, daily_cost_usd_limit: null, max_delegation_depth: 1, box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: false, version: 1, created_at: AT, updated_at: AT }
+const AGENT = { agent_id: 'builder', display_name: 'Builder', handle: '@builder', role: '', status: 'idle', owner: 'the owner', soul_md: '', rules: [], skills: [], tools: [], primary_model: null, fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1000000, daily_cost_usd_limit: null, max_delegation_depth: 1, box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: false, version: 1, created_at: AT, updated_at: AT }
 const PROVIDER = { provider_id: 'anthropic', display_name: 'Anthropic', kind: 'anthropic', base_url: 'https://api.anthropic.com', secret_ref: 'env:ANTHROPIC_API_KEY', key_hint: '••••7Q2f', enabled: true, status: 'connected', latency_ms: 120, last_checked_at: AT, has_secret_ref: true, created_at: AT, updated_at: AT }
 const MODEL = { model_id: 'anthropic/claude-opus-5-5', provider_id: 'anthropic', display_name: 'Opus 5.5', context_window: null, capabilities: [], enabled: true, updated_at: AT }
 

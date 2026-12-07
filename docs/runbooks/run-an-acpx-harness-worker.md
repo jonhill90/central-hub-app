@@ -20,6 +20,8 @@ superseded-by:
 
 An `acpx_harness` provider ([spec 0044](../specs/0044-acpx-meta-harness-leases-and-context-injection.md)) has no key: its turns are queued in loop-engine and pulled by a worker on a box that is signed in to the subscription, which runs each through `acpx`. The worker opens every connection, so loop-engine needs no route into the box. This page starts one and proves it answers.
 
+Here "box" is the agent box, the platform's jumpbox VM, not a live box (a Kubernetes Job in `hub-agents`; see [the glossary](../glossary.md)). On c1 this path is built but off: the platform's loop-engine values keep `workerToken.enabled` and `workerRoute.enabled` false, so no worker can reach `serve` there. Turning them on waits on platform D-0009 (proposed, [index](https://github.com/jonhill90/central-hub/blob/main/docs/decisions/README.md)), which would narrow platform D-0046 rule 8 (API keys only, never the owner's Claude subscription).
+
 `<loop-engine-url>` stands for loop-engine's address as the box reaches it, which is not written in this public repository ([AGENTS.md](../../AGENTS.md) rule 3).
 
 ## Prerequisites

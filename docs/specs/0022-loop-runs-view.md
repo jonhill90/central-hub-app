@@ -20,7 +20,7 @@ superseded-by:
 
 ### What and why
 
-loop-engine writes every run, settled step and event to `loop.runs`, `loop.steps` and `loop.events` ([spec 0020](0020-loop-engine-pg-checkpoints-and-cli-builder.md)). The owner's brief for this lane, on 2026-12-03, asked for a page in the slate and Hill90 look of `/facts` that shows each run's status, final node, tokens and receipt sha256, filters by status and opens one run's steps, verdicts and events; for the two API paths in the OpenAPI contract ([D-0003](../decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md), [spec 0003](0003-api-contract-and-contract-tests.md)); for the facts view's read-only login and connection; for `available: false` rather than an error until the platform applies schema `loop` and grants it; and for no new package.
+loop-engine writes every run, settled step and event to `loop.runs`, `loop.steps` and `loop.events` ([spec 0020](0020-loop-engine-pg-checkpoints-and-cli-builder.md)). The owner's brief for this lane, on 2026-12-03, asked for a page in the slate and Hill90 look of `/facts` that shows each run's status, final node, tokens and receipt sha256, filters by status and opens one run's steps, verdicts and events; for the two API paths in the OpenAPI contract ([central-hub-app D-0003 (retired)](../decisions/README.md#retired-records), [spec 0003](0003-api-contract-and-contract-tests.md)); for the facts view's read-only login and connection; for `available: false` rather than an error until the platform applies schema `loop` and grants it; and for no new package.
 
 ## Approach
 

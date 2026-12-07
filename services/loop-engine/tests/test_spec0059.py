@@ -669,6 +669,42 @@ def test_a_run_s_write_is_queued_once_and_its_approval_is_an_irreversible_effect
     assert len(stub.calls) == 1
 
 
+def test_an_approval_whose_effect_ledger_write_fails_still_executes_and_logs_a_warning(serve, tmp_path, caplog):
+    """Spec 0061: _approval_effect never drops a ledger failure silently; it logs a warning with ids only."""
+    path = str(tmp_path / "ledger.sqlite")
+    with SqliteWorkbenchStore(path, clock=clock) as store:
+        seed(store, mode="approval_gated")
+    stub = Stub({("POST", "/repos/octo/hello/pulls"): (201, {"number": 7, "state": "open", "draft": True,
+                                                            "html_url": "https://github.com/octo/hello/pull/7"})})
+    executor = ConnectorExecutor(environ=dict(KEYS), transport=stub)
+    ops = OpsExecutor(object(), OpsContext(store_factory=lambda: CheckpointStore(str(tmp_path / "runs.sqlite")),
+                                           workbench_factory=lambda: SqliteWorkbenchStore(path, clock=clock)), dry_run=False)
+    inputs = {"pr_connector": "gh", "owner": "octo", "repo": "hello", "head": "feat/y", "base": "main",
+              "title": "feat: y", "pr_body": "Body", "draft": "true"}
+    queued = ops.deliver(NodeRequest(run_id="ledger-run", node_id="ship", kind="deliver", round_num=1, inputs=inputs),
+                         "ready_pull_request")
+
+    class BrokenLedger:
+        def record_effect(self, *args, **kwargs):
+            raise RuntimeError("postgresql://user:secret@db/loop is down")
+
+        def close(self):
+            pass
+
+    call = serve(lambda: SqliteWorkbenchStore(path, clock=clock), connector_executor=executor,
+                 store_factory=BrokenLedger)
+    with caplog.at_level("WARNING", logger="loop_engine.api"):
+        status, body, _ = call("POST", f"/workbench/approvals/{queued['approval_id']}/approve", {},
+                               headers={"X-Central-Hub-Actor": "web:owner"})
+    assert status == 200 and body["approval"]["status"] == "executed"
+    assert body["approval"]["receipt"]["effect_id"] is None and len(stub.calls) == 1
+    warnings = [r for r in caplog.records if r.name == "loop_engine.api" and r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert message.startswith("effect_ledger:") and queued["approval_id"] in message and "ledger-run" in message
+    assert "RuntimeError" in message and "secret" not in message
+
+
 def test_the_approval_routes_check_ids_queries_and_bodies_and_are_on_the_log_as_routes(serve, tmp_path, capsys):
     path = str(tmp_path / "routes.sqlite")
     with SqliteWorkbenchStore(path, clock=clock) as store:

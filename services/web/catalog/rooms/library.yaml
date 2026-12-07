@@ -2,7 +2,7 @@ id: library
 area: notebook-library
 name: "The library"
 summary: "Scratch space shared by every thread."
-owner: Jon
+owner: the owner
 docs: https://github.com/jonhill90/inpara
 exit_path: "Plain files in a folder."
 status: not connected

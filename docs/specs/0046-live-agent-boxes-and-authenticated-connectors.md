@@ -13,6 +13,10 @@ superseded-by:
 
 # Spec 0046: live agent boxes, bound connectors and authenticated connector actions
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). On c1, `liveBoxes.enabled: true` (Jobs in `hub-agents`); no live box launched on c1, and no connector action with a real key, is proven here. Manual checks below: 0 of 2 ticked.
+>
+> **Terminology (2026-12-06, spec 0061):** a box here is a **live box**: an agent's Kubernetes Job and NetworkPolicy in `hub-agents` (platform D-0014, proposed). It is not "the agent box" of [spec 0044](0044-acpx-meta-harness-leases-and-context-injection.md), the platform's jumpbox VM (platform D-0009, proposed). "Live agent boxes" in the title means live boxes.
+
 ## Context
 
 Spec 0042 built each agent's box as a hardened Kubernetes Job and default-deny NetworkPolicy, and spec 0045 gave connectors a write-only vault for their keys, but nothing ran either: the Box tab on `/agents` showed YAML for a person to apply by hand, "Dispatch: not live yet", and a connector was a row with a keyless probe that no agent was bound to (the coordination graph drew every connector unlinked and said "the workbench binds no connector to one agent"). The owner's earlier app watched an agent's box live, its log and a terminal side by side.
@@ -42,6 +46,7 @@ The owner approved, on 2026-12-06, Decisions #5A (a real box runner with a live 
 
 - `K8sClient`: HTTPS to `LOOP_ENGINE_BOX_K8S_API` (default `https://kubernetes.default.svc`) trusting only `ca.crt` under `LOOP_ENGINE_BOX_SA_DIR` (default the pod's ServiceAccount folder), the `token` there read again on each call, no proxy, no redirect followed, an answer read up to 1 MiB. Exec is the API server's `exec` subresource over a WebSocket (`v4.channel.k8s.io`, RFC 6455 frames, client frames masked, pings answered), stdout on channel 1, stderr on 2 and the exit status (`metav1.Status`) on 3, bounded to 64 KiB and 20 seconds.
 - `BoxController.from_env`: live with `--allow-live-boxes` or `LOOP_ENGINE_ALLOW_LIVE_BOXES=1`; `LOOP_ENGINE_BOX_NAMESPACE` (default `hub-agents`), `LOOP_ENGINE_BOX_TARGET` (`c1`, the default, or `local`, which takes every agent's box), `LOOP_ENGINE_BOX_MAX_ACTIVE` (default 3). With live boxes on and a token, CA or address it cannot use, `serve` refuses to start (exit 2).
+  - **On c1 (2026-12-06, spec 0061, app commit `b60a2655`):** `liveBoxes.enabled: true`, so `serve` runs with `--allow-live-boxes` and boxes go to `hub-agents` with a stock Python image pinned by digest. A box's NetworkPolicy lets it reach loop-engine, but loop-engine's own ingress admits only hub-mcp and the web app, so a live box on c1 cannot reach loop-engine (see [spec 0058](0058-usable-agent-boxes-image-token-tty-and-watch.md)).
 - A launch: the agent's `box_spec` (spec 0042), renamed `hub-box-<agent>-<8 hex>` and labelled `hub-box/box-id=<id>`; the NetworkPolicy created first, then the Job (a refused Job takes its NetworkPolicy back and ends the box `failed`, naming the HTTP status only). Refusals: `409 no_box_configured`, `409 target_not_attached`, `409 too_many_boxes`, `503 boxes_disabled`.
 - Watching: each read of a live box that has not ended asks for its pod by label, maps the phase (Pending `creating`, Running `running`, Succeeded `succeeded`, Failed `failed`, with the container's exit code) and appends the pod log's complete lines not yet kept (the first 256 KiB, 500 a read), by compare and set on the row's status and `log_lines_read`. A Job that is gone ends the box `failed`.
 - Commands: `exec` takes `{"command"}` or `{"note"}`. A command is split like shell words and must be one of `pwd ls whoami id uname date uptime df du ps cat head tail wc stat echo true git` (git only `status log diff branch rev-parse show`, never `-c`, `--output` or the like), with no `; & | \` $ < > ( ) { }` or control character, no `..`, and absolute paths only under `/workspace` or `/tmp`; it runs only in a `running` live box (`409 box_not_running`). Its `terminal` line is appended first, then its output and `exit <n> · <ms> ms`. A note is a `# ...` terminal line on any box.
@@ -88,7 +93,7 @@ None added. `services/web/package.json`, `package-lock.json`, both `requirements
 
 ## Out of scope
 
-- The platform's RBAC that lets loop-engine's ServiceAccount create and delete Jobs and NetworkPolicies, list pods and read their logs, and `create` on `pods/exec` in `hub-agents`, and the box image itself (the platform repository's).
+- The platform's RBAC that lets loop-engine's ServiceAccount create and delete Jobs and NetworkPolicies, list pods and read their logs, and `create` on `pods/exec` in `hub-agents`, and the box image itself (the platform repository's). **Correction (2026-12-06, spec 0061):** the box image is now this repository's, `services/agent-box/` (spec 0058).
 - Writes through a connector, and an approval queue for them.
 - A box's interactive shell (a TTY): commands run one at a time, with no stdin.
 - More than the first 256 KiB of a pod's log.

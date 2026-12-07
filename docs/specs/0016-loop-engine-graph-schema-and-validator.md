@@ -27,7 +27,7 @@ On 2026-12-02 the owner chose, for the agents' loop-engine proposal (working mat
 - **O1:** go ahead with slice 1 only: the graph format and the `--validate-only` validator, with no host change and no model call.
 - **O2:** the service folder is `services/loop-engine/`.
 - **O4:** OmniRoute is the model routing layer for the runner's jobs, so graphs name a routing connection and a model alias per node, never a vendor endpoint.
-- **P4:** where the engine's code lives for good stays open. This spec writes no decision record fixing the repository's boundaries; the service follows [D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md)'s layout, whose exit path (its own repository) stays available.
+- **P4:** where the engine's code lives for good stays open. This spec writes no decision record fixing the repository's boundaries; the service follows [central-hub-app D-0009 (retired)](../decisions/README.md#retired-records)'s layout, whose exit path (its own repository) stays available.
 
 ## Approach
 
@@ -122,7 +122,7 @@ Graphs are plain JSON with a published schema, so another runner can read them; 
 
 - [The service's README](../../services/loop-engine/README.md): read to write or change a graph.
 - [Run and test loop-engine](../runbooks/run-and-test-loop-engine.md): read to run the checks CI runs.
-- [D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md): read for the services layout this follows.
+- [central-hub-app D-0009 (retired)](../decisions/README.md#retired-records): read for the services layout this follows.
 
 ## Decision log
 

@@ -222,7 +222,7 @@ describe('kept messages become history and replies become drafts (spec 0043)', (
 })
 
 const agent = (id: string, over: Partial<WbAgent> = {}): WbAgent => ({
-  agent_id: id, display_name: 'Builder Core', handle: `@${id}`, role: 'Builds specs', status: 'idle', owner: 'Jon', soul_md: '', rules: [], skills: ['tdd'], tools: ['hub_orient'],
+  agent_id: id, display_name: 'Builder Core', handle: `@${id}`, role: 'Builds specs', status: 'idle', owner: 'the owner', soul_md: '', rules: [], skills: ['tdd'], tools: ['hub_orient'],
   primary_model: 'gpt-6-sol', fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1_000_000, daily_cost_usd_limit: null, max_delegation_depth: 1,
   box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: false, version: 1, created_at: T, updated_at: T, ...over,
 })

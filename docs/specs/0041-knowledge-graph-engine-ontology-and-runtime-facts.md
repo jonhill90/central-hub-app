@@ -13,6 +13,8 @@ superseded-by:
 
 # Spec 0041: the knowledge graph engine, its ontology and the runtime facts
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). The runtime facts, ontology and analysis routes ship in c1's loop-engine with no switch; facts written or read on c1 are not proven here. Manual checks below: 0 of 3 ticked.
+
 ## Context
 
 The fact graph (specs 0014, 0015, 0030) is facts-db's `public.entities`, `public.evidence` and `public.facts`, which the platform refills from the agents' notebook every six hours by emptying them first. That works for what the notebook knows and fails for what agents learn while they work: a fact an agent asserts, or the receipt a delivered loop run proves, would be wiped by the next refill (a split brain between the live system and the notebook). The graph also had no agreed vocabulary (any subject, any predicate), no way to ask what depends on what, and nothing that said when two facts disagree. Retrieval (spec 0033) was a library with no route to reach it.
@@ -37,6 +39,79 @@ One new table, `loop.runtime_facts` (`CREATE TABLE IF NOT EXISTS`): `fact_id` (`
 3. **`graph_analyze.py`**: `neighbors` (depth 1 or 2), `shortest_path` (breadth-first, edges either way, ties by neighbour key, predicate and fact id; up to 8 hops), `blast_radius` (a dependency fact `X p Y` hits X when Y fails, hop by hop) and `contradictions` (two or more different active objects of one single-valued predicate), over any list of facts with `active` and `source`, so one code serves runtime facts alone or merged ones.
 4. **Receipt facts on `DELIVERED`** (`dispatch.py`): `Dispatcher(..., runtime_facts=factory)`; after a run it started or resumed stops `DELIVERED`, it reads the run's own `receipt_sha256` and emits the three facts. A failure is one log line and never changes the run.
 5. **Routes** (`api.py`, behind the bearer token): `GET /workbench/ontology` (needs no store); `GET /workbench/facts?subject&predicate&trust_grade&include_superseded&limit` (1 to 1,000); `POST /workbench/facts` (`201`; `400` with `errors`; `409`; the actor from the body, else `X-Central-Hub-Actor`, else `api`); `GET /workbench/facts/analyze?op=neighbors|path|blast_radius|contradictions&entity&target&depth&max_hops`; `POST /workbench/rag/ingest` (`{source_ref, text, title?, target_tokens?, overlap_tokens?}`, text up to 200,000 characters, a credential-like text refused, `201` new or `200` already stored) and `POST /workbench/rag/search` (`{query, top_k?, run_id?}`, `top_k` 1 to 20, written to the retrieval log). Off (`503`) without a store. The log line names these routes and hides every id and query. `serve` builds both stores on its own database (`cli.py`).
+
+The ontology file and the tables it reaches, drawn 2026-12-06 (spec 0061). `loop.runtime_facts` is this spec's; the three projection tables came with [spec 0045](0045-ui-secret-vault-and-ontology-projection.md) and the versions with [spec 0057](0057-graph-evolution-composer-and-e2e.md). Every table is in schema `loop` (`sql/loop_schema.sql`).
+
+```mermaid
+erDiagram
+    ONTOLOGY_JSON ||--|| ontology_meta : "projected as"
+    ONTOLOGY_JSON ||--o{ ontology_kinds : "entity_kinds"
+    ONTOLOGY_JSON ||--o{ ontology_predicates : "predicates"
+    ontology_kinds }o--o{ ontology_predicates : "subject and object kinds"
+    ontology_predicates ||--o{ runtime_facts : "checks each fact"
+    runtime_facts |o--o| runtime_facts : "supersedes_fact_id"
+    ONTOLOGY_JSON ||--o{ ontology_versions : "base_sha256"
+    ontology_versions ||--o{ ontology_history : "version_id"
+    ONTOLOGY_JSON {
+        text format "central-hub-ontology/v2"
+        text version "2.0"
+        json entity_kinds
+        json predicates
+        json dependency_predicates
+        json trust_grades
+        json evidence_kinds
+        json rules
+    }
+    ontology_meta {
+        text version PK
+        text sha256
+        integer kind_count
+        integer predicate_count
+        timestamptz synced_at
+    }
+    ontology_kinds {
+        text kind PK
+        text label
+        text description
+        text version
+    }
+    ontology_predicates {
+        text predicate PK
+        text subject_kinds_json
+        text object_kinds_json
+        boolean object_scalar
+        text cardinality "one or many"
+        text version
+    }
+    runtime_facts {
+        text fact_id PK
+        text subject "kind and slug"
+        text predicate
+        text object
+        text trust_grade
+        text evidence_kind
+        text evidence_sha256
+        timestamptz valid_from
+        timestamptz valid_to
+        text supersedes_fact_id FK
+        text source_run_id
+    }
+    ontology_versions {
+        text version_id PK
+        text version
+        text base_sha256
+        jsonb document_json
+        text status
+    }
+    ontology_history {
+        bigint seq PK
+        text version_id FK
+        text action "propose, apply or rollback"
+        text snapshot_sha256
+    }
+```
+
+*In words:* `schemas/ontology.json` is the source; `sync_ontology_projection` copies it whole into `ontology_meta`, `ontology_kinds` and `ontology_predicates`; `validate_fact` checks each runtime fact's subject kind and predicate against it before the append-only row is written, one fact superseding at most one other; and G-Onto's proposed documents live in `ontology_versions`, with every propose, apply and rollback in `ontology_history`.
 
 ### 3. hub-mcp (`knowledge.py`, `server.py`)
 

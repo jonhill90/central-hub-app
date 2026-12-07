@@ -13,6 +13,10 @@ superseded-by:
 
 # Spec 0042: the skills marketplace, connectors and the agent-box builder
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). The box-spec builder, connectors and marketplace ship in c1's loop-engine with no switch; c1's box image is a stock Python image, not an agent-box image, and no connector probe on c1 is proven here. Manual checks below: 0 of 2 ticked.
+>
+> **Terminology (2026-12-06, spec 0061):** in this spec "the agent box" and "the box" mean an agent's Kubernetes Job in `hub-agents`, built from this spec's manifests; once launched ([spec 0046](0046-live-agent-boxes-and-authenticated-connectors.md)) it is a **live box**. "Agent box" alone, elsewhere, is the platform's jumpbox VM (platform D-0009, proposed), where [spec 0044](0044-acpx-meta-harness-leases-and-context-injection.md)'s acpx worker runs. The agent-box image of [spec 0058](0058-usable-agent-boxes-image-token-tty-and-watch.md) is the image a live box runs.
+
 ## Context
 
 The workbench (specs 0035 to 0038) keeps agents, model providers and models, but what an agent may use beyond a model was not real. Its skills were a list of 37 slugs made up in `workbench-catalog.ts`, none of them the skills the agents actually load (jonhill90/skills). The systems an agent may reach (Proxmox, Grafana, OPNsense, Keycloak, Obsidian, Azure through OpenTofu) were a static "planned seam" roadmap on `/connect`, saved nowhere. And an agent's box (`box_runtime`, `box_target`, `box_gui_vnc`) was three saved fields with nothing built from them.
@@ -81,7 +85,7 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0042.py`, each 
 
 ## Not tested
 
-- `[not tested]` Applying the Job and NetworkPolicy on the c1 cluster: the hub applies nothing, and no box image exists yet.
+- `[not tested]` Applying the Job and NetworkPolicy on the c1 cluster: the hub applies nothing, and no box image exists yet. **Correction (2026-12-06, spec 0061):** spec 0046 made loop-engine apply them (live boxes) and spec 0058 added the agent-box image in `services/agent-box/`; c1 still names a stock Python image, and no box on c1 is proven.
 - `[not tested]` A probe of a real Proxmox, Grafana, OPNsense, Keycloak or Obsidian: the tests answer for them.
 
 ## Exit path

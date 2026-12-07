@@ -77,7 +77,7 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
       />
       <section className="tiles kpis cc-kpis" aria-label="Key numbers">
         <Kpi label="Agents" m={agentPulse(view, sheets)} Icon={Bot} href="/agents" />
-        <Kpi label="Needs Jon" m={needs} Icon={BellRing} href="/runs?status=PAUSED_ASK" alert={needs.known && (needs.value ?? 0) > 0} />
+        <Kpi label="Needs input" m={needs} Icon={BellRing} href="/runs?status=PAUSED_ASK" alert={needs.known && (needs.value ?? 0) > 0} />
         <Kpi label="Providers & Models" m={providerPulse(view)} Icon={Cpu} href="/connect" />
         <Kpi label="Verified Facts" m={factMetric(stats)} Icon={Waypoints} href="/facts" />
         <Kpi label="Spend Today" m={spendPulse(view)} Icon={CircleDollarSign} href="/connect?tab=policies" />

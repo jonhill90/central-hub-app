@@ -4,6 +4,7 @@
 //                              contradictions and notes read; "Quiet overnight" when nothing did
 //   DefaultIfNoReplyCard (1450) each run waiting on a person, with a deadline bar and what happens if no one answers
 //   NightShiftGrid (1443)       one tile per job (run, task, box), filling as it settles, ghost tiles when free
+//   ChangedOvernightStrip       spec 0064: the overnight digest as one row on the first screen, under the milestones
 // No hook; the home deck passes the live events in. Spec 0062: each item names its kind in data-brush-key (runs, tasks,
 // boxes, asks, facts, graphs) so a stat pointed at on / spotlights it (HomeBrush.tsx).
 import Link from 'next/link'
@@ -46,6 +47,27 @@ export function ChangedOvernightDigest({ events, now }: { events: readonly HubAc
           <ul className="xr-list" style={{ marginTop: 10 }}>{newest.map((e) => <li key={e.id}><span className="xr-when">{e.at.slice(11, 16)} UTC</span>{e.href ? <Link href={e.href}>{e.label}</Link> : e.label}</li>)}</ul>
         </>
       )}
+    </section>
+  )
+}
+
+/** Spec 0064 (XR-MILESTONE-OVERNIGHT): the overnight digest as one row for the first screen, beside the milestone track:
+ *  the same counts as ChangedOvernightDigest (each a link to its page) and the newest change, or "quiet overnight". */
+const STRIP_HREF: Record<string, string> = { facts: '/facts', runs: '/runs', tasks: '/work', contradictions: '/facts', notes: '/notebook' }
+export function ChangedOvernightStrip({ events, now }: { events: readonly HubActivityEvent[]; now: number }) {
+  const d = overnightDigest(events, now)
+  const items: [string, number, string][] = [['facts', d.newFacts, 'facts'], ['runs', d.runsCompleted, 'runs done'], ['tasks', d.tasksMoved, 'tasks moved'], ['contradictions', d.contradictions, 'contradictions'], ['notes', d.notebookReads, 'notes read']]
+  const newest = events.find((e) => e.at >= d.since)
+  return (
+    <section className="xr-card xr-overnight-strip" aria-labelledby="xr-ons-title" data-overnight-total={d.total}>
+      <h2 id="xr-ons-title">Changed overnight</h2>
+      <span className="xr-sub">since {d.since.slice(0, 10)} 00:00 UTC</span>
+      <ul className="xr-ons-counts">
+        {items.map(([id, n, label]) => <li key={id} className={n ? 'on' : 'zero'} data-digest={id}><Link href={STRIP_HREF[id]}><b>{n}</b> {label}</Link></li>)}
+      </ul>
+      <span className="xr-ons-newest">{newest
+        ? <><span className="xr-when">{newest.at.slice(11, 16)} UTC</span> {newest.href ? <Link href={newest.href}>{newest.label}</Link> : newest.label}</>
+        : <span className="muted" title="No new run or fact since midnight UTC">Quiet overnight</span>}</span>
     </section>
   )
 }

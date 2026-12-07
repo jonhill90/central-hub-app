@@ -147,10 +147,13 @@ describe('the Command Center first screen (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T0
     expect(top).toContain('data-night-shift="live"'); expect(top).toContain('data-asks="1"'); expect(top).toContain('data-milestone="verified"')
     // Before the key numbers and the run board, and the overnight digest further down on its own.
     expect(page.indexOf('data-testid="home-milestones"')).toBeLessThan(page.indexOf('id="cc-board"'))
-    expect(page.indexOf('xr-overnight')).toBeGreaterThan(page.indexOf('id="cc-board"'))
-    expect(css).toMatch(/\.cc-top \{ display: grid; grid-template-columns: minmax\(0, 1\.3fr\) minmax\(0, 1fr\) minmax\(0, \.9fr\); grid-template-areas: "hero ns ask" "ms ms ms";/)
+    // Spec 0064: the overnight digest's one-row strip joins the first grid, under the milestone track; the full digest
+    // stays further down on its own.
+    expect(page.indexOf('xr-card xr-overnight"')).toBeGreaterThan(page.indexOf('id="cc-board"'))
+    expect(at('home-changed-overnight')).toBeGreaterThan(at('home-milestones'))
+    expect(css).toMatch(/\.cc-top \{ display: grid; grid-template-columns: minmax\(0, 1\.3fr\) minmax\(0, 1fr\) minmax\(0, \.9fr\); grid-template-areas: "hero ns ask" "ms ms ms" "ov ov ov";/)
     expect(css).toMatch(/\.home-hero\[data-variant="compact"\] \.hh-svg \{ max-height: 170px; \}/)
-    expect(css).toMatch(/@media \(max-width: 760px\) \{\s*\.cc-top \{ grid-template-columns: minmax\(0, 1fr\); grid-template-areas: "hero" "ns" "ask" "ms"; \}/)
+    expect(css).toMatch(/@media \(max-width: 760px\) \{\s*\.cc-top \{ grid-template-columns: minmax\(0, 1fr\); grid-template-areas: "hero" "ns" "ask" "ms" "ov"; \}/)
   })
   it('brushes: each stat names its kind, each item its kinds, and the CSS spotlights every key', () => {
     for (const k of ['facts', 'graphs', 'tools', 'runs', 'asks']) expect(page, k).toContain(`data-brush-for="${k}"`)

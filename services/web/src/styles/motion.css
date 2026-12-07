@@ -257,9 +257,10 @@
 .xr-scene svg .sc-fill { fill: var(--cat-2); }
 .xr-scene svg .sc-soft { fill: var(--raised); stroke: var(--border); }
 .xr-scene svg .sc-face { fill: var(--text); }
-.xr-stat20 { display: grid; gap: 8px; margin: 0; }
-.xr-stat20-row { display: grid; grid-template-columns: minmax(120px, 170px) 1fr minmax(64px, auto); align-items: center; gap: 10px; font-size: 12.5px; }
-.xr-stat20-row dt { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: .05em; }
+/* Spec 0064: one row per stat, whatever the global `dl` grid (120px 1fr) says; without it two rows shared a line. */
+.xr-stat20 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; }
+.xr-stat20-row { display: grid; grid-template-columns: minmax(120px, 170px) minmax(0, 1fr) minmax(64px, auto); align-items: center; gap: 10px; font-size: 12.5px; min-width: 0; }
+.xr-stat20-row dt { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: .05em; overflow-wrap: anywhere; }
 .xr-seg { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 2px; }
 .xr-seg i { height: 11px; border-radius: 1.5px; background: var(--raised); }
 .xr-seg i.on { background: var(--cat-1); }

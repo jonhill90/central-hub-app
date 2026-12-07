@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 // The real-data harness's browser half (spec 0051), run by scripts/realdata_visual_harness.py with one argument, a JSON
 // file naming the app's address, the sealed session cookie, the routes, the viewports, the output folder and where to
-// write the results. For each viewport and route it opens the page signed in and does nothing else: no click, no tab
-// switch, no scroll. It waits for the network to settle (and on /facts for the canvas's layout to settle), takes a
+// write the results. For each viewport and route it opens the page signed in and does nothing else: no click (but spec
+// 0064's brain switch, below), no tab switch, no scroll. It waits for the network to settle (and on /facts for the canvas's layout to settle), takes a
 // PNG of the first screen and one of the whole page and reads what the page showed. Spec 0062: it also reads each
 // page's layout (its breadcrumbs and h1), whether named elements (data-testid) are on the first screen, the c1 egress
 // badges, and, given a baseline folder of an earlier run, how much of each first screen changed (first_screen_delta,
 // measured in the browser's own canvas: no image library). Spec 0063: it also reads which renderer drew each page's
 // [data-renderer] stages, and on /facts and / the 3D views' own state (window.__FACTS_GRAPH_STATE__ and
-// __HOME_BRAIN_STATE__: the renderer, and how much of the stage the graph's own WebGL pixels lit). Playwright is not a dependency of
-// this repository: it is loaded from --playwright-module, or found under Node's global root (`npm root -g`), as a tool
-// like psql is.
+// __HOME_BRAIN_STATE__: the renderer, and how much of the stage the graph's own WebGL pixels lit). Spec 0064: /runs'
+// loop definition cards are counted by [data-loop-graph] (an older build without it falls back to `.gc-list > li`, and
+// says so in loop_definition_cards_source); each page's [data-stamp] states and its org chart ([data-org-nodes],
+// [data-org-node]) are read; with cfg.brain, one extra /facts capture per viewport (`<viewport>-facts-brain.png`, route
+// key /facts#brain) clicks the toolbar's Fibonacci Brain switch, the only click the harness makes, and reads the view
+// it shows ([data-graph-mode], the switch's aria-pressed, and the 2D stage's lit share); cfg.phase names the run
+// ("empty-workbench", or "recorded-run" for /runs/<id> after the harness seeds one run) and cfg.shot_names a route's
+// PNG name. Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
+// Node's global root (`npm root -g`), as a tool like psql is.
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -62,6 +68,9 @@ function readPage([empty, testids]) {
   const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 }
   const firstScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && r.width > 0 && r.height > 0 }
   const all = (s) => [...document.querySelectorAll(s)]
+  // Spec 0064: a loop definition card is a [data-loop-graph]; a build from before it has only GraphCatalog's list items.
+  const loopSel = document.querySelector('[data-loop-graph]') ? '[data-loop-graph]' : '.gc-list > li'
+  const org = document.querySelector('[data-org-nodes]')
   return {
     title: document.title,
     h1: all('h1').map((h) => h.innerText.trim()).filter(Boolean).slice(0, 3),
@@ -75,10 +84,15 @@ function readPage([empty, testids]) {
     svgs_first_screen: all('main svg, #main svg, [role="main"] svg').filter(firstScreen).filter((s) => s.getBoundingClientRect().width >= 48).length,
     images_first_screen: all('img').filter(firstScreen).length,
     table_rows: all('tbody tr').length,
-    // Spec 0062: a card is a .card or one loop definition's card on /runs (GraphCatalog's .gc-list items).
-    cards: all('.card, .gc-list > li').filter(visible).length,
-    cards_first_screen: all('.card, .gc-list > li').filter(firstScreen).length,
-    loop_definition_cards: all('.gc-list > li').filter(visible).length,
+    // Spec 0062: a card is a .card or one loop definition's card on /runs. Spec 0064: counted by [data-loop-graph].
+    cards: all(`.card, ${loopSel}`).filter(visible).length,
+    cards_first_screen: all(`.card, ${loopSel}`).filter(firstScreen).length,
+    loop_definition_cards: all(loopSel).filter(visible).length,
+    loop_definition_cards_source: loopSel === '[data-loop-graph]' ? 'data-loop-graph' : 'gc-list-fallback',
+    loop_graphs: all('[data-loop-graph]').map((el) => el.getAttribute('data-loop-graph')),
+    // Spec 0064: the verified stamps' states and the org chart (its node count, and the nodes it drew).
+    stamps: all('[data-stamp]').map((el) => el.getAttribute('data-stamp')),
+    org_chart: org ? { nodes: Number(org.getAttribute('data-org-nodes')), edges: Number(org.getAttribute('data-org-edges')), drawn_nodes: all('[data-org-node]').length } : null,
     // Spec 0062 (UI-LAYOUT): the shell's one breadcrumb and the page's one h1, laid out as flex.
     breadcrumbs: all('nav[aria-label="Breadcrumb"]').filter(visible).length,
     h1_count: all('main h1').filter(visible).length,
@@ -135,6 +149,96 @@ async function firstScreenDelta(ctx, file) {
   } finally { await page.close() }
 }
 
+/** Spec 0064: the view the toolbar's switch shows on /facts after the one click: its mode, whether the Fibonacci
+ *  Brain switch is pressed, the hologram, and the share of the 2D stage's canvas lit (pixels far from its corner's). */
+function readBrain() {
+  const modes = document.querySelector('[data-graph-mode]')
+  const toggle = document.querySelector('.lkg-brain-toggle')
+  const stage = document.querySelector('.lkg-stage[data-renderer]')
+  const canvas = stage?.querySelector('canvas')
+  let lit = null
+  try {
+    const g = canvas?.getContext('2d')
+    if (g && canvas.width && canvas.height) {
+      const d = g.getImageData(0, 0, canvas.width, canvas.height).data
+      const bg = [d[0], d[1], d[2], d[3]]
+      let on = 0, n = 0
+      for (let i = 0; i < d.length; i += 4 * 7) {
+        n++
+        if (Math.max(Math.abs(d[i] - bg[0]), Math.abs(d[i + 1] - bg[1]), Math.abs(d[i + 2] - bg[2]), Math.abs(d[i + 3] - bg[3])) > 24) on++
+      }
+      lit = n ? Math.round((on / n) * 10000) / 10000 : null
+    }
+  } catch { lit = null }
+  return {
+    graph_mode: modes?.getAttribute('data-graph-mode') ?? null,
+    brain_pressed: toggle?.getAttribute('aria-pressed') === 'true',
+    hologram: !!document.querySelector('.lkg-stage.holo'),
+    stage_renderer: stage?.getAttribute('data-renderer') ?? null,
+    lit_pixel_ratio: lit,
+  }
+}
+
+const shotName = (vp, route, brain) => `${vp.name}${brain ? `-${cfg.brain.shot}` : (cfg.shot_names ?? {})[route] ? `-${cfg.shot_names[route]}` : route === '/' ? '-home' : route.replaceAll('/', '-')}.png`
+
+/** One page in one viewport: opened signed in, measured, photographed. `brain`: the extra /facts capture with the
+ *  Fibonacci Brain switched on (spec 0064), its route key cfg.brain.key. */
+async function capture(ctx, vp, route, brain = false) {
+  const page = await ctx.newPage()
+  const r = { route: brain ? cfg.brain.key : route, viewport: vp.name, phase: cfg.phase ?? 'empty-workbench', console_errors: 0, console_error_texts: [], page_errors: 0, page_error_texts: [], http_5xx: 0, http_4xx: 0, failed_requests: 0, bad_responses: [] }
+  page.on('console', (m) => { if (m.type() === 'error') { r.console_errors++; if (r.console_error_texts.length < 5) r.console_error_texts.push(m.text().slice(0, 200)) } })
+  page.on('pageerror', (e) => { r.page_errors++; if (r.page_error_texts.length < 5) r.page_error_texts.push(String(e.message).slice(0, 200)) })
+  page.on('requestfailed', (q) => { if (!q.failure()?.errorText?.includes('ERR_ABORTED')) r.failed_requests++ })
+  page.on('response', (s) => {
+    const st = s.status()
+    if (st >= 500) r.http_5xx++
+    else if (st >= 400) r.http_4xx++
+    if (st >= 400 && r.bad_responses.length < 8) r.bad_responses.push(`${st} ${new URL(s.url()).pathname}`)
+  })
+  const t0 = Date.now()
+  const resp = await page.goto(cfg.base_url + route, { waitUntil: 'networkidle', timeout: 60000 })
+  r.status = resp?.status() ?? 0
+  r.final_path = new URL(page.url()).pathname
+  r.signed_in = !r.final_path.startsWith('/auth/')
+  await page.evaluate(() => document.fonts?.ready)
+  if (route === '/facts') {
+    try {
+      await page.waitForFunction(() => window.__HUB_GRAPH_METRICS__?.settled === true, null, { timeout: FACTS_SETTLE_MS, polling: 100 })
+    } catch { r.graph_wait = 'timed out before the layout settled' }
+    await page.waitForTimeout(250)  // one more frame drawn after the settle
+    if (brain) {
+      // Spec 0064 (XR-LIVING-BRAIN): the view switch has no address of its own, so this capture clicks it, once.
+      try {
+        await page.locator(cfg.brain.click).first().click({ timeout: 10000 })
+        await page.waitForFunction((m) => document.querySelector('[data-graph-mode]')?.getAttribute('data-graph-mode') === m, cfg.brain.mode, { timeout: 10000, polling: 100 })
+      } catch (e) { r.brain_click_error = String(e.message).split('\n')[0].slice(0, 200) }
+      await page.evaluate(() => window.scrollTo(0, 0))  // a click may scroll the switch into view; the PNG is the first screen
+      await page.waitForTimeout(1500)  // the brain's layout fitted and a few frames of its turn drawn
+      r.brain = await page.evaluate(readBrain)
+    }
+    r.graph = await page.evaluate(() => window.__HUB_GRAPH_METRICS__ ?? null)
+    r.gl_state = await page.evaluate(() => window.__FACTS_GRAPH_STATE__ ?? null)
+  } else {
+    await page.waitForTimeout(600)
+    if (route === '/') {
+      // Spec 0063: the hero's orbital brain draws its first WebGL frame (a browser with none keeps the SVG).
+      try { await page.waitForFunction(() => window.__HOME_BRAIN_STATE__?.ready === true, null, { timeout: 5000, polling: 100 }) } catch { /* no WebGL: the SVG stays */ }
+      r.home_gl = await page.evaluate(() => window.__HOME_BRAIN_STATE__ ?? null)
+    }
+  }
+  r.load_ms = Date.now() - t0
+  Object.assign(r, await page.evaluate(readPage, [EMPTY, brain ? [] : (cfg.testids ?? {})[route] ?? []]))
+  r.screenshot = shotName(vp, route, brain)
+  await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot), fullPage: false })
+  r.first_screen_delta = await firstScreenDelta(ctx, r.screenshot)
+  // The whole page as well, for review (captured, not scrolled); the numbers above were read before either PNG.
+  r.screenshot_full = r.screenshot.replace(/\.png$/, '-full.png')
+  await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot_full), fullPage: true })
+  console.error(`${vp.name} ${r.route}: ${r.status}${r.graph ? ` graph ${r.graph.rendered_entity_nodes} entities, ${r.graph.literal_leaf_nodes} values, ${r.graph.visible_labels} labels` : ''}${r.brain ? ` mode ${r.brain.graph_mode}` : ''}`)
+  await page.close()
+  return r
+}
+
 const results = []
 const base = new URL(cfg.base_url)
 try {
@@ -144,51 +248,8 @@ try {
       colorScheme: vp.color_scheme, reducedMotion: 'no-preference', locale: 'en-US', timezoneId: 'UTC',
     })
     await ctx.addCookies([{ name: cfg.cookie.name, value: cfg.cookie.value, domain: base.hostname, path: '/', httpOnly: true, sameSite: 'Lax' }])
-    for (const route of cfg.routes) {
-      const page = await ctx.newPage()
-      const r = { route, viewport: vp.name, console_errors: 0, console_error_texts: [], page_errors: 0, page_error_texts: [], http_5xx: 0, http_4xx: 0, failed_requests: 0, bad_responses: [] }
-      page.on('console', (m) => { if (m.type() === 'error') { r.console_errors++; if (r.console_error_texts.length < 5) r.console_error_texts.push(m.text().slice(0, 200)) } })
-      page.on('pageerror', (e) => { r.page_errors++; if (r.page_error_texts.length < 5) r.page_error_texts.push(String(e.message).slice(0, 200)) })
-      page.on('requestfailed', (q) => { if (!q.failure()?.errorText?.includes('ERR_ABORTED')) r.failed_requests++ })
-      page.on('response', (s) => {
-        const st = s.status()
-        if (st >= 500) r.http_5xx++
-        else if (st >= 400) r.http_4xx++
-        if (st >= 400 && r.bad_responses.length < 8) r.bad_responses.push(`${st} ${new URL(s.url()).pathname}`)
-      })
-      const t0 = Date.now()
-      const resp = await page.goto(cfg.base_url + route, { waitUntil: 'networkidle', timeout: 60000 })
-      r.status = resp?.status() ?? 0
-      r.final_path = new URL(page.url()).pathname
-      r.signed_in = !r.final_path.startsWith('/auth/')
-      await page.evaluate(() => document.fonts?.ready)
-      if (route === '/facts') {
-        try {
-          await page.waitForFunction(() => window.__HUB_GRAPH_METRICS__?.settled === true, null, { timeout: FACTS_SETTLE_MS, polling: 100 })
-        } catch { r.graph_wait = 'timed out before the layout settled' }
-        await page.waitForTimeout(250)  // one more frame drawn after the settle
-        r.graph = await page.evaluate(() => window.__HUB_GRAPH_METRICS__ ?? null)
-        r.gl_state = await page.evaluate(() => window.__FACTS_GRAPH_STATE__ ?? null)
-      } else {
-        await page.waitForTimeout(600)
-        if (route === '/') {
-          // Spec 0063: the hero's orbital brain draws its first WebGL frame (a browser with none keeps the SVG).
-          try { await page.waitForFunction(() => window.__HOME_BRAIN_STATE__?.ready === true, null, { timeout: 5000, polling: 100 }) } catch { /* no WebGL: the SVG stays */ }
-          r.home_gl = await page.evaluate(() => window.__HOME_BRAIN_STATE__ ?? null)
-        }
-      }
-      r.load_ms = Date.now() - t0
-      Object.assign(r, await page.evaluate(readPage, [EMPTY, (cfg.testids ?? {})[route] ?? []]))
-      r.screenshot = `${vp.name}${route === '/' ? '-home' : route.replaceAll('/', '-')}.png`
-      await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot), fullPage: false })
-      r.first_screen_delta = await firstScreenDelta(ctx, r.screenshot)
-      // The whole page as well, for review (captured, not scrolled); the numbers above were read before either PNG.
-      r.screenshot_full = r.screenshot.replace(/\.png$/, '-full.png')
-      await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot_full), fullPage: true })
-      results.push(r)
-      console.error(`${vp.name} ${route}: ${r.status}${r.graph ? ` graph ${r.graph.rendered_entity_nodes} entities, ${r.graph.literal_leaf_nodes} values, ${r.graph.visible_labels} labels` : ''}`)
-      await page.close()
-    }
+    for (const route of cfg.routes) results.push(await capture(ctx, vp, route))
+    if (cfg.brain && (cfg.brain.viewports ?? []).includes(vp.name)) results.push(await capture(ctx, vp, cfg.brain.route, true))
     await ctx.close()
   }
 } finally {

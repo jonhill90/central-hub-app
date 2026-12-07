@@ -607,6 +607,18 @@ code.h-title { font-size: 14px; }
 .hv-diff { margin-top: 10px; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .hv-diff h4 { margin: 0 0 4px; }
 .hv-diff-files { margin: 0; padding-left: 18px; font-size: 13px; }
+/* Spec 0064 (XR-M24): a recorded unified diff, + lines on the accent's soft tint and - lines on the danger's. */
+.hv-udiff { display: grid; gap: 8px; min-width: 0; }
+.hv-udiff-file { border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) / 2); background: var(--surface-subtle); min-width: 0; }
+.hv-udiff-file summary { cursor: pointer; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; }
+.hv-udiff-n { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.hv-udiff-n.add { color: var(--cat-3); }
+.hv-udiff-n.del { color: var(--danger); }
+.hv-udiff-hunk { margin: 0; padding: 6px 0; overflow-x: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; border-top: 1px solid var(--border-subtle); }
+.hv-udiff-at { display: block; padding: 0 10px; color: var(--info); }
+.hv-udiff-l { display: block; padding: 0 10px; white-space: pre; color: var(--text); }
+.hv-udiff-l.add { background: var(--accent-soft); color: var(--text); }
+.hv-udiff-l.del { background: var(--danger-bg); color: var(--text); }
 /* end spec 0062: harness, agent detail */
 
 @media (max-width: 1100px) {
@@ -2308,12 +2320,24 @@ main h1 > svg { flex: none; }
 /* spec 0062: home, runs */
 /* The Command Center's first screen (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T09): a compact hero, the night shift and the
    default-if-no-reply asks side by side, the milestone track under them, all above the fold at 1440x900. */
-.cc-top { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, .9fr); grid-template-areas: "hero ns ask" "ms ms ms"; gap: 12px; margin: 0 0 14px; align-items: stretch; }
+.cc-top { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, .9fr); grid-template-areas: "hero ns ask" "ms ms ms" "ov ov ov"; gap: 12px; margin: 0 0 14px; align-items: stretch; }
 .cc-top-hero { grid-area: hero; min-width: 0; display: grid; }
 .cc-top-ns { grid-area: ns; min-width: 0; display: grid; }
 .cc-top-ask { grid-area: ask; min-width: 0; display: grid; max-height: 340px; }
 .cc-top-ask > .xr-card { overflow: auto; }
 .cc-top-ms { grid-area: ms; min-width: 0; }
+/* Spec 0064 (XR-MILESTONE-OVERNIGHT): the overnight digest as one row under the milestone track, on the first screen. */
+.cc-top-ov { grid-area: ov; min-width: 0; }
+.xr-overnight-strip { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px 14px; padding: 8px 16px; min-width: 0; }
+.xr-overnight-strip h2, .xr-overnight-strip .xr-sub { flex: none; white-space: nowrap; }
+.xr-overnight-strip h2 { margin: 0; font-size: 14px; }
+.xr-overnight-strip .xr-sub { margin: 0; }
+.xr-ons-counts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: nowrap; flex: none; gap: 4px 6px; }
+.xr-ons-counts a { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 9px; border: 1px solid var(--border-subtle); border-radius: 999px; font-size: 12.5px; color: var(--muted); text-decoration: none; }
+.xr-ons-counts a:hover, .xr-ons-counts a:focus-visible { border-color: var(--accent); color: var(--text); }
+.xr-ons-counts b { color: var(--text); font-variant-numeric: tabular-nums; }
+.xr-ons-counts .on a { border-color: var(--accent); background: var(--accent-soft); }
+.xr-ons-newest { flex: 1 1 0; min-width: 0; text-align: right; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cc-top .home-hero, .cc-top .xr-card { margin: 0; }
 .cc-top .xr-ns { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .cc-top .xr-ns-brief { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 5px 10px; }
@@ -2334,9 +2358,11 @@ main h1 > svg { flex: none; }
 .hh-stats a { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 9px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--surface-subtle); color: var(--text); text-decoration: none; font-size: 12.5px; }
 .hh-stats a:hover, .hh-stats a:focus-visible { border-color: var(--info); }
 .hh-stats strong { font-variant-numeric: tabular-nums; }
-@media (max-width: 1180px) { .cc-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "hero hero" "ns ask" "ms ms"; } }
+@media (max-width: 1180px) { .cc-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "hero hero" "ns ask" "ms ms" "ov ov"; } .xr-overnight-strip, .xr-ons-counts { flex-wrap: wrap; } }
 @media (max-width: 760px) {
-  .cc-top { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "ns" "ask" "ms"; }
+  .cc-top { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "ns" "ask" "ms" "ov"; }
+  .xr-overnight-strip, .xr-ons-counts { flex-wrap: wrap; }
+  .xr-ons-newest { flex-basis: 100%; text-align: left; white-space: normal; }
   .cc-top-ask { max-height: none; }
   .cc-top .xr-track { min-width: 520px; }
   .home-hero[data-variant="compact"] { grid-template-columns: minmax(0, 1fr); }
@@ -2395,3 +2421,71 @@ html[data-motion="reduced"] .hub-logo-glow, html[data-motion="reduced"] .shell:h
 /* spec 0062: UI-LAYOUT. Every page's one h1 is a flex row (its icon, when it has one, beside its words), as the real-data
    harness asserts on every route it photographs. */
 main h1 { display: flex; align-items: center; gap: 10px; }
+
+/* spec 0064: /harness' C4 architecture diagram (XR-MI6) and loop/agent/tool force topology (XR-M42). Tokens only; the
+   SVGs scale with their viewBox, so nothing overflows at 390px. */
+.harness-maps { display: grid; gap: 14px; margin: 18px 0; min-width: 0; }
+.c4-levels, .topo-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.c4-levels button, .topo-tools button { font-size: 13px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); color: var(--text); cursor: pointer; }
+.c4-levels button:hover, .topo-tools button:hover:not(:disabled) { background: var(--surface); }
+.c4-levels button[aria-pressed="true"] { background: var(--surface); border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+.topo-tools button:disabled { color: var(--muted); cursor: default; opacity: .6; }
+.c4-levels button:focus-visible, .topo-tools button:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+.c4-svg text { font-size: 13px; fill: var(--text); }
+.c4-svg .c4-label { font-weight: 700; font-size: 14px; }
+.c4-svg .c4-tech { font-size: 11px; fill: var(--muted); }
+.c4-boundary rect { fill: var(--surface-subtle); stroke: var(--border); stroke-dasharray: 6 4; }
+.c4-boundary text { font-size: 12px; font-weight: 700; fill: var(--muted); }
+.c4-node { cursor: default; outline: none; transition: opacity .15s; }
+.c4-node.zoomable { cursor: zoom-in; }
+.c4-shape { fill: var(--raised); stroke: var(--border); stroke-width: 1.4; transition: stroke .15s; }
+.c4-node.k-person .c4-shape { fill: color-mix(in srgb, var(--cat-1) 18%, var(--surface)); stroke: var(--cat-1); }
+.c4-node.k-system .c4-shape { fill: color-mix(in srgb, var(--cat-1) 24%, var(--surface)); stroke: var(--cat-1); stroke-width: 2; }
+.c4-node.k-container .c4-shape { fill: color-mix(in srgb, var(--cat-3) 16%, var(--surface)); stroke: var(--cat-3); }
+.c4-node.k-component .c4-shape { fill: color-mix(in srgb, var(--cat-3) 9%, var(--surface)); stroke: color-mix(in srgb, var(--cat-3) 60%, var(--border)); }
+.c4-node.k-store .c4-shape { fill: color-mix(in srgb, var(--info) 14%, var(--surface)); stroke: var(--info); }
+.c4-node.k-external .c4-shape { fill: var(--surface-subtle); stroke: var(--muted); }
+.c4-node.k-gated .c4-shape { fill: var(--warn-bg); stroke: var(--warn); stroke-dasharray: 5 3; }
+.c4-node.on .c4-shape, .c4-node:focus-visible .c4-shape { stroke: var(--text); stroke-width: 2.6; }
+.c4-node.dim, .c4-edge.dim, .c4-boundary.dim { opacity: .28; }
+.c4-edge { transition: opacity .15s; }
+.c4-edge line { stroke: var(--muted); stroke-width: 1.4; }
+.c4-edge.dashed line { stroke: var(--warn); stroke-dasharray: 5 4; }
+.c4-edge.on line { stroke: var(--text); stroke-width: 2.2; }
+.c4-edge text { font-size: 11px; fill: var(--muted); }
+.c4-edge.on text { fill: var(--text); font-weight: 600; }
+.c4-edge-pill { fill: var(--surface); stroke: var(--border-subtle); }
+.c4-arrow { fill: var(--muted); }
+.c4-detail { margin: 8px 0 0; min-height: 2.6em; color: var(--text); overflow-wrap: anywhere; }
+.topo-svg { touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-subtle); }
+.topo-bg { fill: transparent; cursor: grab; }
+.topo-svg:active .topo-bg { cursor: grabbing; }
+.topo-edge { stroke-opacity: .45; transition: stroke-opacity .15s; }
+.topo-edge.k-loop-agent { stroke: var(--cat-2); }
+.topo-edge.k-loop-tool { stroke: var(--muted); }
+.topo-edge.k-agent-tool { stroke: var(--cat-3); stroke-dasharray: 3 3; }
+.topo-edge.on { stroke-opacity: .95; }
+.topo-edge.dim { stroke-opacity: .07; }
+.topo-node { cursor: pointer; outline: none; transition: opacity .15s; }
+.topo-node.dim { opacity: .18; }
+.topo-dot { stroke: var(--surface); stroke-width: 1.4; }
+.topo-node.k-loop .topo-dot, .topo-key.k-loop { fill: var(--cat-1); background: var(--cat-1); }
+.topo-node.k-agent .topo-dot, .topo-key.k-agent { fill: var(--cat-2); background: var(--cat-2); }
+.topo-node.t-check .topo-dot, .topo-key.t-check { fill: var(--cat-3); background: var(--cat-3); }
+.topo-node.t-criteria .topo-dot, .topo-key.t-criteria { fill: var(--info); background: var(--info); }
+.topo-node.t-action .topo-dot, .topo-key.t-action { fill: var(--warn); background: var(--warn); }
+.topo-node.t-engine .topo-dot, .topo-key.t-engine { fill: var(--danger); background: var(--danger); }
+.topo-node.on .topo-dot, .topo-node:focus-visible .topo-dot { stroke: var(--text); stroke-width: 2.6; }
+.topo-node.pinned .topo-dot { stroke: var(--text); stroke-dasharray: 2 2; stroke-width: 2; }
+.topo-t { font-size: 11px; fill: var(--text); paint-order: stroke; stroke: var(--surface-subtle); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.topo-node.k-agent .topo-t { font-size: 13px; font-weight: 700; }
+.topo-node.k-tool .topo-t { font-size: 10px; fill: var(--muted); }
+.topo-node.on .topo-t, .topo-node.near .topo-t { fill: var(--text); }
+.topo-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin-top: 8px; }
+.topo-foot p { margin: 0; }
+.topo-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+.topo-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.topo-key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.topo-key.k-loop { border-radius: calc(var(--radius) / 2); }
+@media (prefers-reduced-motion: reduce) { .c4-node, .c4-shape, .c4-edge, .topo-edge, .topo-node { transition: none; } }
+/* end spec 0064: harness C4 and topology */

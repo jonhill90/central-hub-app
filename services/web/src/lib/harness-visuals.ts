@@ -4,6 +4,7 @@
 // loop.steps), loop-engine's scheduled triggers and one run's steps read on the server. Nothing here reads a clock (a
 // caller passes `now`), a file, a database or the network, and nothing is random: the dither is an ordered Bayer matrix,
 // the orbit phases come from each ring's index. An empty input gives an empty or idle answer, never a made-up one.
+import { isSafeRepoPath, sanitizeDiff } from './diff-sanitize'
 import type { EdgeOn, GraphTopology, NodeKind, TopologyEdge } from './loop-control'
 import type { RunStep, RunSummary } from './hub'
 import type { HubActivityEvent } from './hub-activity-stream'
@@ -266,19 +267,77 @@ export function agentNodes(agent: string, graphs: readonly Graph[]): { graph: Gr
 }
 /** The newest run (by its last update) of a graph that has a node this agent runs as. */
 export function turnRun(agent: string, runs: readonly RunSummary[], graphs: readonly Graph[]): RunSummary | null {
+  return turnRuns(agent, runs, graphs, 1)[0] ?? null
+}
+/** Spec 0064: the newest `max` such runs, newest first. The newest may not have reached the agent's node (a run that
+ *  ended or paused before it), so the page reads these in turn until one holds the agent's turn. */
+export const TURN_RUNS = 4
+export function turnRuns(agent: string, runs: readonly RunSummary[], graphs: readonly Graph[], max = TURN_RUNS): RunSummary[] {
   const mine = agentNodes(agent, graphs)
-  return [...runs].filter((r) => mine.some((m) => runIsOf(r.graph_id, m.graph))).sort((a, b) => (b.updated_at > a.updated_at ? 1 : b.updated_at < a.updated_at ? -1 : 0))[0] ?? null
+  return [...runs].filter((r) => mine.some((m) => runIsOf(r.graph_id, m.graph))).sort((a, b) => (b.updated_at > a.updated_at ? 1 : b.updated_at < a.updated_at ? -1 : 0)).slice(0, max)
 }
 
 export interface AgentTurn {
   runId: string; graphId: string; node: string; kind: NodeKind | null; round: number; stepIndex: number; status: string; verdict: string | null
   tokensIn: number; tokensOut: number; at: string; receipt: string; changedFiles: string[] | null
+  /** Spec 0064 (XR-M24): the unified diff the run's steps recorded (this turn's own step first, else the run's newest
+   *  step that carries one), parsed; null when no step carries one. `diffNode` is the node whose step it came from. */
+  diff: DiffFile[] | null; diffNode: string | null
 }
 /** A run's changed files, when its record carries them (loop.runs keeps `changed_files_json`; a reader that passes it
  *  on as `changed_files` is shown), else null: no diff is ever guessed. */
 export function changedFilesOf(run: object): string[] | null {
   const v = (run as { changed_files?: unknown }).changed_files
-  return Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]).slice(0, 50) : null
+  if (!Array.isArray(v)) return null
+  const safe = v.filter((x): x is string => typeof x === 'string' && isSafeRepoPath(x)).slice(0, 50)
+  return safe.length ? safe : null
+}
+
+// Spec 0064 (XR-M24): a unified diff (git diff's or diff -u's text) as files, hunks and lines, each line tinted by its
+// sign. The text is the record's, never made up; sensitive paths and inline credentials are dropped/redacted first, and
+// the preview keeps DIFF_FILES files and DIFF_LINES lines in all, and says how many it left out.
+export interface DiffLine { sign: '+' | '-' | ' '; text: string }
+export interface DiffHunk { header: string; lines: DiffLine[] }
+export interface DiffFile { path: string; added: number; removed: number; hunks: DiffHunk[]; omitted: number }
+export const DIFF_FILES = 8
+export const DIFF_LINES = 120
+export function parseUnifiedDiff(text: string): DiffFile[] {
+  const clean = sanitizeDiff(text)
+  if (!clean) return []
+  const files: DiffFile[] = []
+  let file: DiffFile | null = null
+  let hunk: DiffHunk | null = null
+  let left = { old: 0, new: 0 }  // the lines the open hunk's header says are still to come, so a "--- " line in it is content
+  let kept = 0
+  const path = (p: string) => p.replace(/\t.*$/, '').replace(/^"|"$/g, '').replace(/^[ab]\//, '')
+  const open = (p: string) => { file = { path: p, added: 0, removed: 0, hunks: [], omitted: 0 }; files.push(file); hunk = null }
+  for (const line of clean.split('\n')) {
+    if (hunk && (left.old > 0 || left.new > 0)) {
+      const sign = line[0] ?? ' '
+      if (sign !== '+' && sign !== '-' && sign !== ' ' && sign !== '\\') { hunk = null } else {
+        if (sign === '\\') continue  // "\ No newline at end of file"
+        if (sign !== '+') left.old--
+        if (sign !== '-') left.new--
+        const f = file as unknown as DiffFile
+        if (sign === '+') f.added++
+        if (sign === '-') f.removed++
+        if (kept < DIFF_LINES) { (hunk as DiffHunk).lines.push({ sign, text: line.slice(1, 241) }); kept++ } else f.omitted++
+        continue
+      }
+    }
+    const git = /^diff --git a\/(.+?) b\/(.+)$/.exec(line)
+    if (git) { open(git[2]); continue }
+    const cur = file as DiffFile | null
+    if (line.startsWith('--- ')) { if (!cur || cur.hunks.length) open(path(line.slice(4))); continue }
+    if (line.startsWith('+++ ')) { const p = path(line.slice(4)); if (cur && !cur.hunks.length && p !== '/dev/null') cur.path = p; continue }
+    const at = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line)
+    if (at && cur) {
+      hunk = { header: line.slice(0, 160), lines: [] }
+      cur.hunks.push(hunk)
+      left = { old: at[1] === undefined ? 1 : Number(at[1]), new: at[2] === undefined ? 1 : Number(at[2]) }
+    }
+  }
+  return files.filter((f) => f.hunks.length).slice(0, DIFF_FILES)
 }
 /** The agent's newest turn in a run it took part in: its newest step at a node that runs as it. */
 export function agentTurn(agent: string, run: RunSummary, steps: readonly RunStep[], graphs: readonly Graph[]): AgentTurn | null {
@@ -286,8 +345,15 @@ export function agentTurn(agent: string, run: RunSummary, steps: readonly RunSte
   if (!m) return null
   const s = [...steps].filter((x) => m.nodes.has(x.node_id)).sort((a, b) => b.step_index - a.step_index || b.round_num - a.round_num)[0]
   if (!s) return null
+  // Spec 0064: the diff of this turn's own step, else of the run's newest step that left one (the builder's, as a rule).
+  const newest = [...steps].sort((a, b) => b.step_index - a.step_index || b.round_num - a.round_num)
+  const from = s.diff ? s : newest.find((x) => x.diff) ?? null
+  const diff = from?.diff ? parseUnifiedDiff(from.diff) : []
+  const rawStepFiles = s.changed_files ?? newest.find((x) => x.changed_files?.length)?.changed_files ?? null
+  const stepFiles = rawStepFiles ? rawStepFiles.filter((p) => isSafeRepoPath(p)).slice(0, 50) : null
   return { runId: run.run_id, graphId: run.graph_id, node: s.node_id, kind: m.graph.nodes.find((n) => n.id === s.node_id)?.kind ?? null, round: s.round_num, stepIndex: s.step_index,
-    status: s.status, verdict: s.verdict, tokensIn: Number(s.tokens_in) || 0, tokensOut: Number(s.tokens_out) || 0, at: s.created_at, receipt: s.receipt_sha256, changedFiles: changedFilesOf(run) }
+    status: s.status, verdict: s.verdict, tokensIn: Number(s.tokens_in) || 0, tokensOut: Number(s.tokens_out) || 0, at: s.created_at, receipt: s.receipt_sha256,
+    changedFiles: changedFilesOf(run) ?? (stepFiles && stepFiles.length ? stepFiles : null), diff: diff.length ? diff : null, diffNode: diff.length && from ? from.node_id : null }
 }
 
 /** What /agents/[agent]'s turn card shows: the turn, or the honest reason there is none. */

@@ -2931,7 +2931,7 @@ components:
     DictionaryCard:
       type: object
       additionalProperties: false
-      required: [key, source, num, term, aka, category, definition, when, context, pages, frequency, family, drawKey, group, seed]
+      required: [key, source, num, term, aka, category, definition, when, context, pages, frequency, family, drawKey, group, seed, visual, visualFrom]
       properties:
         key: {type: string, description: "w<n> for an inbox word, pdf-<slug> for a paper term"}
         source: {enum: [words, pdf]}
@@ -2948,6 +2948,8 @@ components:
         drawKey: {type: string}
         group: {type: string}
         seed: {type: integer, minimum: 0}
+        visual: {type: string, description: "spec 0060: the draw key of the notebook routine that draws this card (a word's own, or for a paper term the word it matches), empty for a concept picture"}
+        visualFrom: {type: [integer, 'null'], minimum: 1, maximum: 1453, description: "spec 0060: for a paper term drawn by a word's routine, that word's number"}
     DictionaryPage:
       type: object
       additionalProperties: false

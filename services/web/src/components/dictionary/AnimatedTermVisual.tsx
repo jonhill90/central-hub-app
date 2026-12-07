@@ -3,8 +3,12 @@
 // page's one scheduler (dictionary-visual-engine.ts) paints a still frame at once and animates it only while it is on
 // screen, at a device pixel ratio of at most 2, and not at all under reduced motion. Unmounting removes it from the
 // scheduler, which drops its observer and loop when the last canvas goes.
-import { useEffect, useMemo, useRef } from 'react'
-import { FAMILY_LABELS, VH, VW, browserScheduler, painterFor, type VisualSpec } from '@/lib/dictionary-visual-engine'
+// Spec 0060: an entry the owner's notebook draws (`spec.visual`, a draw key) loads that routine's pack and paints it;
+// until it arrives the canvas holds its background (an X-research word shows its redrawn routine), and if the pack
+// fails to load or the routine throws, the entry's concept picture takes its place.
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FAMILY_LABELS, VH, VW, DEFAULT_TONE, browserScheduler, painterFor, readTone, type Painter, type VisualSpec } from '@/lib/dictionary-visual-engine'
+import { loadBespoke, parseDrawKey, pendingPainter } from '@/lib/dictionary-visuals/kit'
 
 export interface AnimatedTermVisualProps {
   spec: VisualSpec
@@ -19,7 +23,20 @@ export interface AnimatedTermVisualProps {
 
 export function AnimatedTermVisual({ spec, width, clock, frameKey, className }: AnimatedTermVisualProps) {
   const ref = useRef<HTMLCanvasElement>(null)
-  const painter = useMemo(() => painterFor(spec), [spec.family, spec.seed, spec.term, spec.num]) // eslint-disable-line react-hooks/exhaustive-deps
+  const concept = useMemo(() => painterFor(spec), [spec.family, spec.seed, spec.term, spec.num, spec.definition, spec.aka]) // eslint-disable-line react-hooks/exhaustive-deps
+  const key = spec.visual && parseDrawKey(spec.visual) ? spec.visual : ''
+  const [bespoke, setBespoke] = useState<{ key: string; painter: Painter | null } | null>(null)
+  useEffect(() => {
+    if (!key) return
+    let live = true
+    const tone = typeof document === 'undefined' ? DEFAULT_TONE : readTone(document.documentElement)
+    loadBespoke(key, concept.family, concept, tone).then((painter) => { if (live) setBespoke({ key, painter }) })
+    return () => { live = false }
+  }, [key, concept])
+  const ready = bespoke && bespoke.key === key ? bespoke : null
+  const painter: Painter = !key ? concept
+    : ready ? ready.painter ?? concept
+    : concept.kind === 'bespoke' ? concept : pendingPainter(key, concept.family)
   const clockRef = useRef(clock)
   clockRef.current = clock
   useEffect(() => {
@@ -28,7 +45,8 @@ export function AnimatedTermVisual({ spec, width, clock, frameKey, className }: 
     return s.register(c, painter, { width, clock: () => clockRef.current?.() ?? null })
   }, [painter, width])
   useEffect(() => { if (frameKey !== undefined && ref.current) browserScheduler()?.repaint(ref.current) }, [frameKey])
-  const label = `${FAMILY_LABELS[painter.family]} animation for ${spec.term}`
+  const visual = key ? (ready && !ready.painter ? 'concept' : 'bespoke') : 'concept'
+  const label = `${key ? "The owner's notebook" : FAMILY_LABELS[painter.family]} animation for ${spec.term}`
   return (
     <canvas
       ref={ref}
@@ -40,6 +58,8 @@ export function AnimatedTermVisual({ spec, width, clock, frameKey, className }: 
       aria-label={label}
       data-family={painter.family}
       data-routine={painter.routine}
+      data-visual={visual}
+      data-painter={painter.kind}
     >
       {label}
     </canvas>

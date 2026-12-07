@@ -53,7 +53,9 @@ describe('slate theme', () => {
     expect(app).toMatch(/\.btn\.primary\s*\{[^}]*var\(--accent-fill\)/)
   })
   it('no hex colour outside tokens.css (req 4)', () => {
-    const files = [...walk('src')].filter((f) => /\.(css|tsx?)$/.test(f) && !f.endsWith('tokens.css'))
+    // Spec 0060's ported packs are the notebook's drawing code, generated and not edited; a few of its words are a fixed
+    // palette. The hand-drawn foundations pack is not exempt.
+    const files = [...walk('src')].filter((f) => /\.(css|tsx?)$/.test(f) && !f.endsWith('tokens.css') && !/dictionary-visuals[\\/]packs[\\/](?!foundations\.ts$)/.test(f))
     for (const f of files) expect(readFileSync(f, 'utf8'), f).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
   })
   it('spec 0034: --shadow-sm is defined in both themes and names no hex colour', () => {

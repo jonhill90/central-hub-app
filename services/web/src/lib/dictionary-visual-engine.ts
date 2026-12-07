@@ -66,12 +66,13 @@ export function readTone(el: Element): Tone {
   const cs = getComputedStyle(el)
   const t = { ...DEFAULT_TONE }
   for (const [k, v] of Object.entries(TOKEN) as [Exclude<keyof Tone, 'dark'>, string][]) { const s = cs.getPropertyValue(v).trim(); if (s) t[k] = s }
-  const [r, g, b] = rgb(t.bg)
+  const [r, g, b] = toRgb(t.bg)
   t.dark = (r + g + b) / 3 < 128
   return t
 }
 const RGB = new Map<string, [number, number, number]>()
-function rgb(c: string): [number, number, number] {
+/** A colour token (#hex or rgb()) as its red, green and blue. */
+export function toRgb(c: string): [number, number, number] {
   const hit = RGB.get(c)
   if (hit) return hit
   let v: [number, number, number] = [128, 128, 128]
@@ -82,7 +83,7 @@ function rgb(c: string): [number, number, number] {
   return v
 }
 /** A colour with alpha `a`. */
-export const al = (c: string, a = 1) => { const [r, g, b] = rgb(c); return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, a))})` }
+export const al = (c: string, a = 1) => { const [r, g, b] = toRgb(c); return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, a))})` }
 
 // ---------- drawing kit ----------
 type G = CanvasRenderingContext2D
@@ -105,6 +106,13 @@ function text(g: G, s: string, x: number, y: number, color: string, size = MIN_F
   g.textAlign = align; g.textBaseline = 'alphabetic'; g.fillStyle = color
   g.fillText(s, 0, 0)
   g.restore()
+}
+/** `s` cut with an ellipsis to fit `maxW` in text()'s font. */
+function fit(g: G, s: string, maxW: number, size = MIN_FONT_PX): string {
+  if (measure(g, s, size) <= maxW) return s
+  let t = s
+  while (t.length > 1 && measure(g, `${t}…`, size) > maxW) t = t.slice(0, -1)
+  return `${t.trimEnd()}…`
 }
 /** The width `s` takes in text()'s font, in the routine's own units. */
 function measure(g: G, s: string, size = MIN_FONT_PX): number {
@@ -160,10 +168,22 @@ function rng(seed: number) {
 }
 
 // ---------- an entry's picture ----------
-export interface VisualSpec { family: VisualFamily | string; seed: number; term: string; category?: string; num?: number | null }
+export interface VisualSpec {
+  family: VisualFamily | string; seed: number; term: string; category?: string; num?: number | null
+  /** The entry's meaning and other names: a concept picture labels its parts with their words (spec 0060). */
+  definition?: string; aka?: string
+  /** The draw key of the owner's own routine for it, when the notebook draws it (spec 0060). */
+  visual?: string
+}
 type Draw = (g: G, t: number, C: Tone) => void
-export interface Painter { family: VisualFamily; routine: string; periodMs: number; draw: Draw }
-interface Params { seed: number; r: () => number; hue: (C: Tone) => string; hue2: (C: Tone) => string; n: number; variant: number; speed: number; word: string; term: string }
+/** `concept`: a family layout labelled from the entry; `bespoke`: the notebook's own routine (spec 0060); `pending`: a
+ *  bespoke routine still loading. */
+export type PainterKind = 'concept' | 'bespoke' | 'pending'
+export interface Painter { family: VisualFamily; routine: string; periodMs: number; draw: Draw; kind: PainterKind }
+interface Params {
+  seed: number; r: () => number; hue: (C: Tone) => string; hue2: (C: Tone) => string; n: number; variant: number; speed: number
+  word: string; term: string; labels: string[]; lab: (i: number) => string
+}
 
 const HUES: ((C: Tone) => string)[] = [(C) => C.accent, (C) => C.info, (C) => C.c1, (C) => C.c2, (C) => C.c3, (C) => C.warn, (C) => C.purple]
 /** The first word of a term, at most 12 characters, for a chip on the picture. */
@@ -171,10 +191,47 @@ export function shortWord(term: string): string {
   const w = term.replace(/[()[\]"“”]/g, ' ').trim().split(/\s+/)[0] ?? ''
   return w.length > 12 ? `${w.slice(0, 11)}…` : w || '·'
 }
+
+// Words that say nothing about a term on their own, and the paper manifest's stock phrases.
+const STOP = new Set(('a an the and or nor but if of to in on for with by from as at is are was were be been being this that these those it its '
+  + 'their they them we our you your he she his her which who whom whose what when where why how than then so such not no into onto over under '
+  + 'about across after before between through during without within while also can could may might must shall should will would do does did '
+  + 'done has have had having there here more most less least very much many few each every any all some other another same own only just both '
+  + 'either neither one two three first second new well via per etc vs further however therefore thus whereas whether rather often usually '
+  + 'including include includes like using use used uses based paper word words names named name figure table page sentence context acronym '
+  + 'method methods system systems approach work works recent instead because since once still even way ways thing things something make makes '
+  + 'made making get gets going goes see shows show shown one\'s it\'s want wants need needs ask lets let different most matters').split(' '))
+const STOCK = /^an? (?:method or system|word|acronym) the paper names only in a figure or table \(page \d+\), with no sentence about it; its context:\s*/i
+const clipWord = (w: string) => (w.length > 14 ? `${w.slice(0, 13)}…` : w)
+/** Up to `max` short labels for an entry's picture: its other names, then the words of its meaning nearest the term,
+ *  leaving out stop words, citations, numbers and the term's own words. */
+export function conceptLabels(term: string, definition = '', aka = '', max = 6): string[] {
+  const own = new Set(term.toLowerCase().split(/[^a-z0-9+#]+/).filter(Boolean))
+  const seen = new Set<string>(), out: string[] = []
+  const push = (w: string) => {
+    const k = w.toLowerCase()
+    if (out.length >= max || k.length < 3 || STOP.has(k) || own.has(k) || own.has(k.replace(/s$/, '')) || seen.has(k) || /^\d/.test(k)) return
+    seen.add(k); out.push(clipWord(w))
+  }
+  for (const a of aka.split(/[,;]/)) { const s = a.trim(); if (s && s.length <= 14 && !own.has(s.toLowerCase())) push(s) }
+  const d = definition.replace(STOCK, '').replace(/\([^)]*(?:benchmark or evaluation protocol|released dataset|interactive environment)[^)]*\)/gi, ' ').replace(/\[[\d,\s–-]+\]/g, ' ')
+  const toks = d.match(/[A-Za-z][A-Za-z0-9+#-]*[A-Za-z0-9+#]/g) ?? []
+  const at = toks.findIndex((t) => own.has(t.toLowerCase()))
+  const order = toks.map((t, i) => ({ t, k: at < 0 ? i : Math.abs(i - at) + (i < at ? 0.5 : 0) })).sort((a, b) => a.k - b.k)
+  for (const { t } of order) push(t)
+  return out
+}
+// The words a family falls back on when an entry's meaning gives too few.
+const SPARE = ['input', 'step', 'check', 'output', 'result', 'state']
 function params(spec: VisualSpec): Params {
   const r = rng(spec.seed)
   const h1 = Math.floor(r() * HUES.length), h2 = (h1 + 1 + Math.floor(r() * (HUES.length - 1))) % HUES.length
-  return { seed: spec.seed, r, hue: HUES[h1], hue2: HUES[h2], n: Math.floor(r() * 1000), variant: Math.floor(r() * 3), speed: 0.85 + r() * 0.35, word: shortWord(spec.term), term: spec.term }
+  const labels = conceptLabels(spec.term, spec.definition, spec.aka)
+  const pool = [...labels, ...SPARE.filter((s) => !labels.includes(s))]
+  return {
+    seed: spec.seed, r, hue: HUES[h1], hue2: HUES[h2], n: Math.floor(r() * 1000), variant: Math.floor(r() * 3), speed: 0.85 + r() * 0.35,
+    word: shortWord(spec.term), term: spec.term, labels, lab: (i: number) => pool[i % pool.length],
+  }
 }
 
 // ---------- the sixteen families ----------
@@ -194,8 +251,9 @@ const graphTopology: Factory = (P) => {
     const pa = pos(a, t), pb = pos(b, t)
     halo(g, hue, 10, () => dot(g, pa[0] + (pb[0] - pa[0]) * ease(u), pa[1] + (pb[1] - pa[1]) * ease(u), 3.2, hue))
     ring(g, pb[0], pb[1], 6 + u * 10, al(hue, 1 - u), 1.4)
-    const p0 = pos(0, t)
-    chip(g, P.word, Math.min(VW - measure(g, P.word) - 16, Math.max(2, p0[0] - 20)), p0[1] > 56 ? p0[1] - 30 : p0[1] + 10, hue, C)
+    for (let i = 1; i < Math.min(4, n); i++) { const p = pos(i, t), s = fit(g, P.lab(i - 1), 84); text(g, s, Math.min(VW - 4 - measure(g, s), p[0] + 7), p[1] < 20 ? p[1] + 16 : p[1] - 7, i === b ? hue : C.muted) }
+    const p0 = pos(0, t), w0 = fit(g, P.term, 150)
+    chip(g, w0, Math.min(VW - measure(g, w0) - 16, Math.max(2, p0[0] - 20)), p0[1] > 56 ? p0[1] - 30 : p0[1] + 10, hue, C)
   }
 }
 
@@ -205,7 +263,7 @@ const agentOrchestration: Factory = (P) => {
   return (g, t, C) => {
     const hue = P.hue(C), j = Math.floor(t * m) % m, u = fract(t * m)
     rr(g, 12, 36, 104, 40, 8, al(hue, 0.18), hue, 1.4)
-    text(g, 'orchestrator', 20, 52, C.text); text(g, P.word, 20, 68, hue)
+    text(g, fit(g, P.term, 92), 20, 52, C.text); text(g, fit(g, `→ ${P.lab(j)}`, 92), 20, 68, hue)
     W.forEach(([x, y], i) => {
       line(g, [[116, 56], [x - 13, y]], al(C.muted, 0.35), 1)
       const done = i < j || (i === j && u > 0.6), now = i === j
@@ -215,21 +273,22 @@ const agentOrchestration: Factory = (P) => {
     const [x, y] = W[j], v = u < 0.6 ? ease(u / 0.6) : 1 - ease((u - 0.6) / 0.4)
     halo(g, hue, 10, () => dot(g, 116 + (x - 13 - 116) * v, 56 + (y - 56) * v, 3.4, u < 0.6 ? hue : C.c3))
     text(g, `${j}/${m} done`, 12, 100, C.muted)
+    text(g, fit(g, W.map((_, i) => P.lab(i)).join(' · '), 190), 12, 22, C.muted)
   }
 }
 
 const pipelineFlow: Factory = (P) => {
-  const names = [['in', 'parse', 'score', 'out'], ['fetch', 'clean', 'join', 'load'], ['plan', 'act', 'check', 'ship']][P.variant]
+  const names = [0, 1, 2, 3].map((i) => P.lab(i))
   const items = 5 + (P.n % 3)
   return (g, t, C) => {
     const hue = P.hue(C), hue2 = P.hue2(C)
-    chip(g, P.word, 8, 4, hue, C)
+    chip(g, fit(g, P.term, 170), 8, 4, hue, C)
     const xs = names.map((_, i) => 10 + i * 68)
     const at = Array.from({ length: items }, (_, i) => 6 + fract(t + i / items) * 268)
     names.forEach((s, i) => {
       const x = xs[i], inside = at.some((p) => p >= x && p <= x + 56)
       rr(g, x, 42, 56, 34, 6, al(inside ? hue : C.surface, inside ? 0.28 : 1), inside ? hue : al(C.muted, 0.6), inside ? 1.6 : 1)
-      text(g, s, x + 28, 63, C.text, 11, 600, 'center')
+      text(g, fit(g, s, 54), x + 28, 63, C.text, 11, 600, 'center')
       if (i < names.length - 1) arrow(g, x + 57, 59, x + 67, 59, al(C.muted, 0.8), 1.2)
     })
     at.forEach((p, i) => rr(g, p - 4, 86 + (i % 2) * 8, 8, 6, 2, al(i % 2 ? hue2 : hue, 0.9)))
@@ -242,8 +301,8 @@ const memoryRetrieval: Factory = (P) => {
   const sim = Array.from({ length: 18 }, (_, i) => (top.has(i) ? 0.75 + P.r() * 0.24 : P.r() * 0.6))
   return (g, t, C) => {
     const hue = P.hue(C), sweep = fract(t) * 1.25
-    chip(g, P.word, 6, 8, hue, C)
-    text(g, 'query', 8, 48, C.muted)
+    chip(g, fit(g, P.term, 76), 6, 8, hue, C)
+    text(g, fit(g, P.lab(0), 82), 8, 48, C.muted)
     rr(g, 8, 54, 64, 22, 5, al(hue, 0.2), hue)
     for (let j = 0; j < 4; j++) rect(g, 14 + j * 13, 63, 9, 4, al(hue, 0.4 + 0.15 * Math.sin(t * TAU + j)))
     for (let i = 0; i < 18; i++) {
@@ -254,7 +313,7 @@ const memoryRetrieval: Factory = (P) => {
     }
     const sx = 96 + Math.min(1, sweep) * 180
     if (sweep < 1) line(g, [[sx, 8], [sx, 104]], al(hue, 0.8), 1.5)
-    text(g, sweep >= 1 ? 'top-3 found' : 'scanning', 272, 108, sweep >= 1 ? C.c3 : C.muted, 11, 600, 'right')
+    text(g, fit(g, sweep >= 1 ? `found: ${P.lab(1)}` : `scanning ${P.lab(2)}`, 180), 272, 108, sweep >= 1 ? C.c3 : C.muted, 11, 600, 'right')
   }
 }
 
@@ -262,7 +321,7 @@ const evaluationMetric: Factory = (P) => {
   const base = Array.from({ length: 7 }, () => 0.3 + P.r() * 0.6), target = 60 + Math.floor(P.r() * 38)
   return (g, t, C) => {
     const hue = P.hue(C), u = ease(clamp01(fract(t) * 1.6))
-    text(g, P.word, 8, 18, C.muted)
+    text(g, fit(g, P.term, 96), 8, 18, C.text)
     text(g, `${(target * u).toFixed(1)}%`, 8, 44, hue, 22, 700)
     if (P.variant === 2) {
       const cx = 200, cy = 86, r = 54
@@ -286,7 +345,7 @@ const evaluationMetric: Factory = (P) => {
       base.forEach((v, i) => { const h = 76 * v * clamp01(u * 1.4 - i * 0.06) * (0.92 + 0.08 * Math.sin(t * TAU * 2 + i)); rr(g, 110 + i * 23, 100 - h, 16, h, 3, al(i === 6 ? hue : C.muted, i === 6 ? 0.95 : 0.55)) })
       line(g, [[104, 100], [272, 100]], al(C.muted, 0.5), 1)
     }
-    text(g, 'baseline', 8, 70, C.muted); rect(g, 8, 78, 80, 4, al(C.muted, 0.3)); rect(g, 8, 78, 80 * (target / 100) * u, 4, hue)
+    text(g, fit(g, P.lab(0), 92), 8, 70, C.muted); text(g, fit(g, P.lab(1), 92), 8, 98, C.muted); rect(g, 8, 78, 80, 4, al(C.muted, 0.3)); rect(g, 8, 78, 80 * (target / 100) * u, 4, hue)
   }
 }
 
@@ -306,23 +365,24 @@ const securityBoundary: Factory = (P) => {
         if (u > 0.48 && u < 0.62 && i % 2 === 0) text(g, 'denied', 60, p.y - 6, C.danger)
       }
     })
-    chip(g, P.word, 130, 82, hue, C)
+    chip(g, fit(g, P.term, 104), 130, 82, hue, C)
+    text(g, fit(g, P.lab(0), 104), 128, 28, hue)
     text(g, `allowed ${allowed} · denied ${denied}`, 8, 108, C.muted)
   }
 }
 
 const networkPacket: Factory = (P) => {
-  const names = [['client', 'dns', 'lb', 'app', 'db'], ['host', 'switch', 'router', 'nat', 'peer'], ['edge', 'cdn', 'proxy', 'api', 'store']][P.variant]
+  const names = [['client', 'dns', 'lb'], ['host', 'switch', 'router'], ['edge', 'cdn', 'proxy']][P.variant].concat([P.lab(0), P.lab(1)])
   const ys = names.map(() => 46 + (P.r() - 0.5) * 30), base = 8 + Math.floor(P.r() * 30)
   return (g, t, C) => {
     const hue = P.hue(C), hop = Math.floor(t * 4) % 4, u = fract(t * 4)
     const xs = names.map((_, i) => 26 + i * 57)
     for (let i = 0; i < 4; i++) line(g, [[xs[i], ys[i]], [xs[i + 1], ys[i + 1]]], al(i === hop ? hue : C.muted, i === hop ? 0.9 : 0.35), i === hop ? 2 : 1)
-    names.forEach((s, i) => { rr(g, xs[i] - 12, ys[i] - 10, 24, 20, 4, al(i === hop + 1 ? hue : C.surface, i === hop + 1 ? 0.35 : 1), al(C.muted, 0.7)); text(g, s, xs[i], ys[i] + 26, C.text, 11, 600, 'center') })
+    names.forEach((s, i) => { rr(g, xs[i] - 12, ys[i] - 10, 24, 20, 4, al(i === hop + 1 ? hue : C.surface, i === hop + 1 ? 0.35 : 1), al(C.muted, 0.7)); text(g, fit(g, s, 54), xs[i], ys[i] + 26, C.text, 11, 600, 'center') })
     const x = xs[hop] + (xs[hop + 1] - xs[hop]) * ease(u), y = ys[hop] + (ys[hop + 1] - ys[hop]) * ease(u)
     rr(g, x - 7, y - 5, 14, 10, 2, hue); text(g, `ttl ${64 - hop}`, x, y - 10, hue, 11, 600, 'center')
     text(g, `rtt ${base + hop * 3 + Math.round(u * 3)} ms`, 272, 16, C.muted, 11, 600, 'right')
-    text(g, P.word, 8, 16, C.muted)
+    text(g, fit(g, P.term, 180), 8, 16, C.text)
   }
 }
 
@@ -331,7 +391,7 @@ const uiLayout: Factory = (P) => {
   return (g, t, C) => {
     const hue = P.hue(C)
     rr(g, 10, 6, 260, 100, 6, C.surface, al(C.muted, 0.5))
-    rect(g, 10, 6, 260, 22, al(hue, 0.18)); text(g, P.word, 20, 21, C.text)
+    rect(g, 10, 6, 260, 22, al(hue, 0.18)); text(g, fit(g, P.term, 200), 20, 21, C.text)
     for (let i = 0; i < 3; i++) dot(g, 246 - i * 12, 17, 3.5, al(C.muted, 0.6))
     rect(g, 10, 28, 46, 78, al(C.muted, 0.1)); for (let i = 0; i < 4; i++) rr(g, 16, 36 + i * 16, 34, 8, 3, al(C.muted, 0.35))
     const step = Math.floor(t * 3) % 3, act = tiles[step], u = fract(t * 3)
@@ -340,8 +400,8 @@ const uiLayout: Factory = (P) => {
     T.forEach(([x, y], i) => {
       rr(g, x, y, 62, 30, 4, al(i === act ? hue : C.raised, i === act ? 0.3 : 1), i === act ? hue : al(C.muted, 0.35))
       const gr = g.createLinearGradient(sh - 30, 0, sh + 30, 0); gr.addColorStop(0, al(C.text, 0)); gr.addColorStop(0.5, al(C.text, 0.12)); gr.addColorStop(1, al(C.text, 0))
-      g.fillStyle = gr; g.fillRect(x + 6, y + 8, 40, 4); g.fillRect(x + 6, y + 17, 28, 4)
-      rect(g, x + 6, y + 8, 40, 4, al(C.muted, 0.25)); rect(g, x + 6, y + 17, 28, 4, al(C.muted, 0.2))
+      g.fillStyle = gr; g.fillRect(x + 6, y + 6, 40, 4)
+      rect(g, x + 6, y + 6, 40, 4, al(C.muted, 0.25)); text(g, fit(g, P.lab(i), 52), x + 6, y + 24, i === act ? C.text : C.muted)
     })
     const prev = T[tiles[(step + 2) % 3]], cur = T[act], v = ease(clamp01(u * 1.6))
     const cx = prev[0] + 40 + (cur[0] - prev[0]) * v, cy = prev[1] + 20 + (cur[1] - prev[1]) * v
@@ -373,8 +433,9 @@ const spatialGeometry: Factory = (P) => {
     })
     edges.forEach(([i, j]) => line(g, [[pr[i][0], pr[i][1]], [pr[j][0], pr[j][1]]], al(hue, 0.85), 1.5))
     pr.forEach(([x, y, s]) => dot(g, x, y, edges.length ? 2.6 : 1.4 * s, al(hue, Math.min(1, 0.35 + (s - 0.8) * 2))))
-    chip(g, P.word, 8, 6, hue, C)
+    chip(g, fit(g, P.term, 150), 8, 6, hue, C)
     text(g, `θ ${Math.round((a % TAU) * 57.3)}°`, 272, 20, C.muted, 11, 600, 'right')
+    for (let i = 0; i < 3; i++) text(g, fit(g, P.lab(i), 70), 272, 44 + i * 16, i === Math.floor(t * 3) % 3 ? hue : C.muted, 11, 600, 'right')
   }
 }
 
@@ -389,7 +450,8 @@ const dataStructure: Factory = (P) => {
       const k = Math.floor(fract(t) * order.length), at = order[k], seen = new Set(order.slice(0, k + 1))
       N.forEach((p, i) => { if (i) { const q = N[(i - 1) >> 1]; line(g, [q, p], al(seen.has(i) ? hue : C.muted, seen.has(i) ? 0.8 : 0.3), 1.2) } })
       N.forEach((p, i) => { dot(g, p[0], p[1], i === at ? 8 : 6, al(seen.has(i) ? hue : C.surface, seen.has(i) ? 0.85 : 1)); ring(g, p[0], p[1], i === at ? 8 : 6, al(C.muted, 0.6)) })
-      text(g, `visit ${k + 1}/15`, 8, 108, C.muted); text(g, P.word, 272, 108, hue, 11, 600, 'right')
+      text(g, `visit ${k + 1}/15`, 8, 108, C.muted); text(g, fit(g, P.term, 150), 272, 108, hue, 11, 600, 'right')
+      const q = N[at]; text(g, fit(g, P.lab(k), 80), Math.min(q[0] + 11, VW - 84), q[1] > 80 ? q[1] - 11 : q[1] + 4, C.text)
     } else if (P.variant === 1) {
       const pass = Math.floor(t * 8) % 8, u = fract(t * 8), v = [...vals]
       for (let p = 0; p < pass; p++) if (v[p] > v[p + 1]) [v[p], v[p + 1]] = [v[p + 1], v[p]]
@@ -398,7 +460,7 @@ const dataStructure: Factory = (P) => {
         rr(g, 6 + i * 30 + dx, 40 - (cmp ? 6 : 0), 28, 28, 4, al(cmp ? hue : C.surface, cmp ? 0.35 : 1), al(C.muted, 0.6))
         text(g, String(x), 20 + i * 30 + dx, 59 - (cmp ? 6 : 0), C.text, 11, 600, 'center'); text(g, String(i), 20 + i * 30, 84, C.muted, 11, 500, 'center')
       })
-      text(g, `${P.word} [${pass}]`, 8, 20, hue)
+      text(g, `${fit(g, P.term, 170)} [${pass}]`, 8, 20, hue); text(g, fit(g, `${P.lab(0)} · ${P.lab(1)}`, 264), 8, 104, C.muted)
     } else {
       const u = fract(t), slide = ease(clamp01(u * 1.5))
       for (let i = 0; i < 4; i++) {
@@ -406,31 +468,32 @@ const dataStructure: Factory = (P) => {
         rr(g, x, 34, 54, 40, 5, al(hue, 0.2 * a), al(hue, a))
         text(g, `#${(vals[i] * 37).toString(16).slice(0, 4)}`, x + 6, 50, al(C.text, a)); text(g, `prev ${i ? (vals[i - 1] * 37).toString(16).slice(0, 2) : '00'}`, x + 6, 66, al(C.muted, a))
         if (i) arrow(g, x - 16, 54, x - 2, 54, al(C.muted, a), 1.2)
+        text(g, fit(g, P.lab(i), 60), x, 92, al(C.muted, a))
       }
-      text(g, P.word, 8, 20, hue); text(g, `block ${100 + Math.floor(t)}`, 272, 20, C.muted, 11, 600, 'right')
+      text(g, fit(g, P.term, 180), 8, 20, hue); text(g, `block ${100 + Math.floor(t)}`, 272, 20, C.muted, 11, 600, 'right')
     }
   }
 }
 
 const stateMachine: Factory = (P) => {
-  const names = [['idle', 'run', 'check', 'done'], ['open', 'wait', 'retry', 'closed'], ['todo', 'doing', 'review', 'done']][P.variant]
+  const names = [0, 1, 2, 3].map((i) => P.lab(i))
   const S = names.map((_, i) => [40 + i * 66, 50 + (i % 2 ? 10 : -10)] as [number, number])
   return (g, t, C) => {
     const hue = P.hue(C), k = Math.floor(t * 4) % 4, u = fract(t * 4)
     for (let i = 0; i < 3; i++) arrow(g, S[i][0] + 17, S[i][1], S[i + 1][0] - 18, S[i + 1][1], al(C.muted, 0.6), 1.2)
     g.strokeStyle = al(C.muted, 0.45); g.lineWidth = 1.2; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(S[3][0], S[3][1] + 17); g.bezierCurveTo(S[3][0], 104, S[0][0], 104, S[0][0], S[0][1] + 17); g.stroke(); g.setLineDash([])
-    names.forEach((s, i) => { const on = i === k; dot(g, S[i][0], S[i][1], 16, al(on ? hue : C.surface, on ? 0.4 : 1)); ring(g, S[i][0], S[i][1], 16, on ? hue : al(C.muted, 0.6), on ? 2 : 1); text(g, s, S[i][0], S[i][1] - 22, on ? C.text : C.muted, 11, 600, 'center') })
+    names.forEach((s, i) => { const on = i === k; dot(g, S[i][0], S[i][1], 16, al(on ? hue : C.surface, on ? 0.4 : 1)); ring(g, S[i][0], S[i][1], 16, on ? hue : al(C.muted, 0.6), on ? 2 : 1); text(g, fit(g, s, 58), S[i][0], S[i][1] - 22, on ? C.text : C.muted, 11, 600, 'center') })
     const a = S[k], b = S[(k + 1) % 4]
     if (k < 3) { const v = ease(clamp01((u - 0.5) * 2)); halo(g, hue, 8, () => dot(g, a[0] + (b[0] - a[0]) * v, a[1] + (b[1] - a[1]) * v, 4, hue)) }
     else { const v = clamp01((u - 0.5) * 2); dot(g, a[0] + (b[0] - a[0]) * v, 98 - Math.sin(v * Math.PI) * 4, 4, hue) }
     ring(g, a[0], a[1], 16 + fract(u * 2) * 8, al(hue, 1 - fract(u * 2)), 1.2)
-    text(g, P.word, 8, 16, C.muted)
+    text(g, fit(g, P.term, 260), 8, 108, C.muted)
   }
 }
 
 const protocolHandshake: Factory = (P) => {
-  const sets = [[['client', 'server'], ['SYN', 'SYN-ACK', 'ACK', 'DATA']], [['agent', 'tool'], ['initialize', 'tools/list', 'call', 'result']], [['caller', 'api'], ['request', '202', 'poll', '200 ok']]] as const
-  const [ends, msgs] = sets[P.variant]
+  const ends = [['client', 'server'], ['agent', 'tool'], ['caller', 'api']][P.variant]
+  const msgs = [0, 1, 2, 3].map((i) => P.lab(i))
   return (g, t, C) => {
     const hue = P.hue(C), hue2 = P.hue2(C), n = msgs.length, k = Math.floor(fract(t) * (n + 1)), u = fract(fract(t) * (n + 1))
     const L = 40, R = 240
@@ -438,15 +501,15 @@ const protocolHandshake: Factory = (P) => {
     for (let i = 0; i < Math.min(k + 1, n); i++) {
       const y = 36 + i * 19, right = i % 2 === 0, x1 = right ? L : R, x2 = right ? R : L, v = i < k ? 1 : ease(u)
       arrow(g, x1, y, x1 + (x2 - x1) * v, y, i === k ? (right ? hue : hue2) : al(C.muted, 0.8), 1.4)
-      if (v > 0.2) text(g, msgs[i], 140, y - 4, i === k ? C.text : C.muted, 11, 600, 'center')
+      if (v > 0.2) text(g, fit(g, msgs[i], 180), 140, y - 4, i === k ? C.text : C.muted, 11, 600, 'center')
     }
-    text(g, P.word, 272, 108, C.muted, 11, 600, 'right')
+    text(g, fit(g, P.term, 260), 272, 108, C.muted, 11, 600, 'right')
   }
 }
 
 const benchmarkRadar: Factory = (P) => {
   const A = Array.from({ length: 6 }, () => 0.35 + P.r() * 0.6), B = Array.from({ length: 6 }, () => 0.35 + P.r() * 0.6)
-  const names = ['model A', 'model B', 'baseline']
+  const names = [P.lab(0), P.lab(1), 'baseline']
   return (g, t, C) => {
     const hue = P.hue(C), hue2 = P.hue2(C), cx = 66, cy = 58, R = 44, m = 0.5 + 0.5 * Math.sin(t * TAU)
     for (let l = 1; l <= 3; l++) { g.beginPath(); for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU - Math.PI / 2; const x = cx + Math.cos(a) * R * l / 3, y = cy + Math.sin(a) * R * l / 3; i ? g.lineTo(x, y) : g.moveTo(x, y) } g.closePath(); g.strokeStyle = al(C.muted, 0.3); g.lineWidth = 1; g.stroke() }
@@ -456,8 +519,8 @@ const benchmarkRadar: Factory = (P) => {
     poly(A.map((v, i) => v * (1 - 0.15 * m) + 0.05 * Math.cos(t * TAU + i)), hue)
     const s = [A.reduce((x, y) => x + y) * (1 - 0.15 * m), B.reduce((x, y) => x + y) * (0.85 + 0.15 * m), 2.6]
     const order = [0, 1, 2].sort((a, b) => s[b] - s[a])
-    text(g, P.word, 132, 16, C.muted)
-    order.forEach((i, row) => { const y = 34 + row * 24, c = [hue, hue2, C.muted][i]; text(g, names[i], 132, y + 10, C.text); rr(g, 206, y, 66 * (s[i] / 6), 12, 3, al(c, 0.8)); text(g, (s[i] * 16.6).toFixed(1), 272, y + 26 - 6, C.muted, 11, 500, 'right') })
+    text(g, fit(g, P.term, 140), 132, 16, C.text)
+    order.forEach((i, row) => { const y = 34 + row * 24, c = [hue, hue2, C.muted][i]; text(g, fit(g, names[i], 72), 132, y + 10, C.text); rr(g, 206, y, 66 * (s[i] / 6), 12, 3, al(c, 0.8)); text(g, (s[i] * 16.6).toFixed(1), 272, y + 26 - 6, C.muted, 11, 500, 'right') })
   }
 }
 
@@ -467,7 +530,7 @@ const ontologyHierarchy: Factory = (P) => {
     const hue = P.hue(C), wave = fract(t) * 3.4
     const root: [number, number] = [140, 18]
     const cls = kids.map((_, i) => [52 + i * 88, 56] as [number, number])
-    const w = measure(g, P.word) + 14
+    const word = fit(g, P.term, 200), w = measure(g, word) + 14
     cls.forEach((c, i) => {
       line(g, [[root[0], root[1] + 9], [c[0], c[1] - 9]], al(wave > 1 ? hue : C.muted, wave > 1 ? 0.8 : 0.35), 1.3)
       for (let j = 0; j < kids[i]; j++) {
@@ -476,10 +539,10 @@ const ontologyHierarchy: Factory = (P) => {
         dot(g, x, y, 6, al(on ? hue : C.surface, on ? 0.7 : 1)); ring(g, x, y, 6, al(C.muted, 0.6))
       }
       const on = wave > 1.2
-      rr(g, c[0] - 26, c[1] - 9, 52, 18, 4, al(on ? hue : C.surface, on ? 0.3 : 1), al(C.muted, 0.6)); text(g, `class ${i + 1}`, c[0], c[1] + 4, C.text, 11, 600, 'center')
+      rr(g, c[0] - 40, c[1] - 9, 80, 18, 4, al(on ? hue : C.surface, on ? 0.3 : 1), al(C.muted, 0.6)); text(g, fit(g, P.lab(i), 76), c[0], c[1] + 4, C.text, 11, 600, 'center')
     })
     text(g, 'is-a', 92, 38, C.muted)
-    rr(g, root[0] - w / 2, root[1] - 10, w, 20, 5, al(hue, wave > 0.2 ? 0.35 : 0.1), hue, 1.4); text(g, P.word, root[0], root[1] + 4, C.text, 11, 600, 'center')
+    rr(g, root[0] - w / 2, root[1] - 10, w, 20, 5, al(hue, wave > 0.2 ? 0.35 : 0.1), hue, 1.4); text(g, word, root[0], root[1] + 4, C.text, 11, 600, 'center')
   }
 }
 
@@ -498,7 +561,8 @@ const consensusVote: Factory = (P) => {
     line(g, [[70 + 140 * (q / N), 70], [70 + 140 * (q / N), 88]], C.text, 1.5)
     text(g, `${yes_} yes · ${no} no · quorum ${q}`, 140, 104, C.muted, 11, 600, 'center')
     if (cast === N) chip(g, yes_ >= q ? 'approved' : 'rejected', 110, 40, yes_ >= q ? C.c3 : C.danger, C)
-    else text(g, P.word, 140, 50, hue, 11, 600, 'center')
+    else text(g, fit(g, P.term, 150), 140, 50, hue, 11, 600, 'center')
+    text(g, fit(g, `on: ${P.lab(0)}`, 120), 8, 16, C.muted)
   }
 }
 
@@ -521,7 +585,8 @@ const probabilityWave: Factory = (P) => {
     })
     bins.forEach((c, i) => c && rect(g, 12 + i * 16, 108 - c * 5, 14, c * 5, al(hue2, 0.7)))
     text(g, `μ ${mu.toFixed(2)}  σ ${s1.toFixed(2)}`, 272, 16, C.muted, 11, 600, 'right')
-    text(g, P.word, 8, 16, C.text)
+    text(g, fit(g, P.term, 150), 8, 16, C.text)
+    text(g, fit(g, P.lab(0), 120), 12, 84, C.muted); text(g, fit(g, P.lab(1), 120), 268, 84, C.muted, 11, 600, 'right')
   }
 }
 
@@ -730,7 +795,7 @@ export function painterFor(spec: VisualSpec): Painter {
   const bm = spec.num != null && fam === 'x_research_motion' ? BOOKMARK_WORDS[spec.num] : undefined
   if (bm) {
     return {
-      family: 'x_research_motion', routine: `bookmark-${spec.num}`, periodMs: bm.periodMs,
+      family: 'x_research_motion', routine: `bookmark-${spec.num}`, periodMs: bm.periodMs, kind: 'bespoke',
       // t = 0.5 lands on the routine's telling moment: phaseMs shifts the cycle so its middle is that moment.
       draw: (g, t, C) => {
         const m = Math.max(0, (t - STILL_T) * bm.periodMs + bm.periodMs * 4 + bm.phaseMs)
@@ -743,7 +808,7 @@ export function painterFor(spec: VisualSpec): Painter {
   const id: FamilyId = fam === 'x_research_motion' ? 'graph_topology' : fam
   const P = params(spec)
   const draw = FACTORIES[id](P)
-  return { family: fam, routine: id, periodMs: Math.round(FAMILY_PERIOD_MS[id] / P.speed), draw }
+  return { family: fam, routine: id, periodMs: Math.round(FAMILY_PERIOD_MS[id] / P.speed), draw, kind: 'concept' }
 }
 
 /** One frame: the context reset to the painter's 280 x 112 box at `scale`, cleared, then drawn at time `t` (cycles). */

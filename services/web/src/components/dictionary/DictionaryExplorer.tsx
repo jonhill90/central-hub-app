@@ -6,7 +6,7 @@
 // playable picture. The query is kept in the address (?source=, ?category=, ?q=, ?page=), so a link opens the same page.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileText, Pause, Play, Search, X } from 'lucide-react'
-import { FAMILY_LABELS } from '@/lib/dictionary-visual-engine'
+import { FAMILY_LABELS, type VisualSpec } from '@/lib/dictionary-visual-engine'
 import { pageList, type DictCard, type DictResult, type DictSource } from '@/lib/dictionary-shared'
 import { AnimatedTermVisual } from './AnimatedTermVisual'
 
@@ -25,16 +25,26 @@ function href(r: Pick<DictResult, 'q' | 'source' | 'category' | 'page'>) {
   return p.size ? `/dictionary?${p}` : '/dictionary'
 }
 
+const specOf = (c: DictCard): VisualSpec => ({ family: c.family, seed: c.seed, term: c.term, category: c.category, num: c.num, definition: c.definition, aka: c.aka, visual: c.visual })
+/** Spec 0060: whose picture a card shows: the owner's own notebook drawing (a paper term's borrowed from the word it
+ *  matches), or a concept picture labelled from the entry. */
+function VisualChip({ c }: { c: DictCard }) {
+  if (!c.visual) return <span className="chip dv-vis dv-vis-concept" title="A concept picture labelled from this entry's meaning">concept</span>
+  const from = c.visualFrom !== null ? ` · as #${c.visualFrom}` : ''
+  return <span className="chip dv-vis dv-vis-bespoke" title="Drawn by the owner's own notebook routine for this word">notebook{from}</span>
+}
+
 export function DictionaryCardView({ c, onOpen }: { c: DictCard; onOpen?: (c: DictCard) => void }) {
   const id = `dv-${c.key}`
   return (
     <article className={`card dv-card dv-src-${c.source}`} id={id} aria-labelledby={`${id}-h`}>
       <button type="button" className="dv-open" onClick={() => onOpen?.(c)} aria-label={`Open ${c.term}`}>
-        <div className="dv-pic"><AnimatedTermVisual spec={{ family: c.family, seed: c.seed, term: c.term, category: c.category, num: c.num }} /></div>
+        <div className="dv-pic"><AnimatedTermVisual spec={specOf(c)} /></div>
         <div className="dv-body">
           <div className="dv-tags">
             {c.num !== null ? <span className="chip dv-num">#{c.num}</span> : <span className="chip dv-pdf">PDF</span>}
-            <span className={`chip dv-fam dv-fam-${c.family}`}>{FAMILY_LABELS[c.family]}</span>
+            <VisualChip c={c} />
+            {!c.visual && <span className={`chip dv-fam dv-fam-${c.family}`}>{FAMILY_LABELS[c.family]}</span>}
           </div>
           <h2 id={`${id}-h`}>{c.term}</h2>
           {c.aka && <p className="small muted dv-aka">{c.aka}</p>}
@@ -69,7 +79,7 @@ function DetailDrawer({ c, arxiv, onClose }: { c: DictCard; arxiv: string; onClo
           <button ref={closeRef} type="button" className="tool" aria-label="Close" onClick={onClose}><X size={16} aria-hidden="true" /></button>
         </header>
         <div className="wb-sb dv-detail">
-          <div className="dv-preview"><AnimatedTermVisual spec={{ family: c.family, seed: c.seed, term: c.term, category: c.category, num: c.num }} clock={clock} frameKey={paused ? scrub : -1} /></div>
+          <div className="dv-preview"><AnimatedTermVisual spec={specOf(c)} clock={clock} frameKey={paused ? scrub : -1} /></div>
           <div className="dv-controls">
             <button type="button" className="btn sm" onClick={() => setPaused((p) => !p)} aria-pressed={paused}>
               {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />} {paused ? 'Play' : 'Pause'}
@@ -78,8 +88,9 @@ function DetailDrawer({ c, arxiv, onClose }: { c: DictCard; arxiv: string; onClo
               onChange={(e) => { setScrub(Number(e.target.value)); setPaused(true) }} /></label>
           </div>
           <div className="dv-tags">
+            <VisualChip c={c} />
             <span className={`chip dv-fam dv-fam-${c.family}`}>{FAMILY_LABELS[c.family]}</span>
-            {c.drawKey && <span className="chip">draw {c.drawKey}</span>}
+            {(c.visual || c.drawKey) && <span className="chip">draw {c.visual || c.drawKey}</span>}
             {c.frequency > 0 && <span className="chip">{c.frequency}× in the paper</span>}
           </div>
           {c.aka && <p className="muted"><strong>Also called:</strong> {c.aka}</p>}

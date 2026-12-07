@@ -360,6 +360,28 @@ Each box template route is an admin's, even to read, with loop control on. A cha
   - **Every later page** comes from `GET /api/v1/dictionary` (same parameters; `facets=1` adds the counts and categories), drawn by `src/components/dictionary/DictionaryExplorer.tsx`.
   - **On the page:** the coverage strip, source pills, a category menu, a debounced search with the paper's word index, a pager with jump-to-page, and a detail drawer with a larger picture, Pause and a scrub slider.
 
+## The notebook's own word pictures (spec 0060)
+
+[Spec 0060](../specs/0060-dictionary-bespoke-notebook-visuals.md) draws every one of the 1,453 words with its own routine: words 101 to 1453 with the owner's notebook routines, and words 1 to 100 by hand. It also draws the 99 paper terms that name one of those words with that word's routine. Every other entry gets a concept picture labelled from its meaning.
+
+- **The packs:** `src/lib/dictionary-visuals/packs/<script>.ts`, one per notebook drawing script (thirteen), generated and never edited.
+  - **Words 1 to 100:** `packs/foundations.ts` is written by hand, because the notebook draws these words as live HTML, not Canvas 2D. It reads only the theme's colour variables, so it holds no hex colour. After changing it, rerun the import below so the meta has its new sha256.
+  - **Loading:** `packs/index.ts` imports each pack dynamically, so a page fetches only the chunks its cards use.
+  - **The meta:** `visuals-meta.json` holds each pack's pages and word numbers, the paper-term matches and every file's sha256.
+- **To refresh them** from the notebook's words folder, from the repository root:
+
+    ```
+    python3 -I scripts/import_dictionary_visuals.py --owner-name <name> --source-dir <the notebook's words folder>
+    ```
+
+    - **Proof of no drift:** pass the same arguments with `--check` to prove the packs are the scripts' byte for byte.
+    - **CI** runs `--check` with no folder: each file's sha256, the pages against `words-entries.json`, and no private address, path or name.
+    - **A new private example in a script** (an address, a path) fails the run. Add its replacement to `EXACT` or `CONTEXT` in the script.
+- **The kit:** `src/lib/dictionary-visuals/kit.ts` runs a pack's page on a stub of the notebook page, maps the notebook's colour variables to the slate tokens, and scales each routine's 220 × 80 box into the card.
+  - **A throwing routine** falls back to its concept picture.
+  - **Counts** are in `window.__HUB_DICTIONARY_BESPOKE__`.
+- **The cards:** `visual` (the routine's draw key, or empty) and `visualFrom` (for a paper term, the word it borrows from) come from `src/lib/dictionary.ts`. A card shows a **notebook** chip or a **concept** chip.
+
 ## The container image
 
 ```

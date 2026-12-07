@@ -28,7 +28,7 @@ export type { WorkGraph, WorkItem, WorkFinding, WorkThread, WorkTask } from './w
 export { FactsError, GRAPH_LIMIT, parseFactQuery, TRUST_GRADES } from './facts'
 export type { EntityMeta, Evidence, Fact, FactAnswer, FactQuery, FactStats, GraphAnswer, TrustGrade } from './facts'
 export { RunsError, RUN_STATUSES, checkRunId, parseRunQuery } from './runs'
-export type { RunDetail, RunEvent, RunLease, RunList, RunQuery, RunStatus, RunStep, RunSummary, RunsUnavailable } from './runs'
+export type { RunDetail, RunEvent, RunLease, RunList, RunMessage, RunQuery, RunStatus, RunStep, RunSummary, RunsUnavailable } from './runs'
 
 export interface HubApi {
   getCatalog(): Promise<Catalog>

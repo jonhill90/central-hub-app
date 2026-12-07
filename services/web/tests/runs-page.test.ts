@@ -63,7 +63,7 @@ describe('/runs pages (spec 0022)', () => {
     expect(empty).not.toContain('No run matches yet.')
     expect(empty).toContain('<nav class="view-switch" aria-label="Views">')
     expect(empty).toContain('data-empty-state="runs"')
-    expect(empty).toMatch(/Loop Definitions \(16\)/)
+    expect(empty).toMatch(/Loop Definitions \(19\)/)
     expect(empty).not.toContain('<table')
     vi.restoreAllMocks()
     mockLoop(Object.assign(new Error('x'), { code: '3F000' }))

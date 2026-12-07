@@ -7,7 +7,7 @@ import { OriginBadge, RunDetailCockpit } from '@/components/RunDetailCockpit'
 import { originOf } from '@/lib/acpx'
 import { controlAllowed, offers, runDiagnosis, runTopology } from '../control'
 import { operationalBadge } from '@/lib/operational-graphs'
-import { normalizeActivity } from '@/lib/hub-activity-stream'
+import { messageText, normalizeActivity } from '@/lib/hub-activity-stream'
 import { RunDetailActivityDeck } from '@/components/interactions/decks'
 
 export const dynamic = 'force-dynamic'
@@ -78,7 +78,7 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
                   <thead><tr><th>Kind</th><th>Node</th><th>Step</th><th>At</th></tr></thead>
                   <tbody>
                     {answer.events.map((e, i) => (
-                      <tr key={i}><td>{e.kind}</td><td>{e.node_id ?? ''}</td><td>{e.step_index ?? ''}</td><td>{when(e.created_at, '')}</td></tr>
+                      <tr key={i}><td>{e.kind}{e.message && <> · {messageText(e.message)}</>}</td><td>{e.node_id ?? ''}</td><td>{e.step_index ?? ''}</td><td>{when(e.created_at, '')}</td></tr>
                     ))}
                   </tbody>
                 </table>

@@ -161,7 +161,9 @@ class PgCheckpointStore(CheckpointStore):
                     " AND column_name = 'lease_owner') AS lease,"
                     " EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'loop' AND table_name = 'runs'"
                     " AND column_name = 'parent_run_id') AS parent,"
-                    " to_regclass('loop.effect_ledger') IS NOT NULL AS effects"
+                    " to_regclass('loop.effect_ledger') IS NOT NULL AS effects,"
+                    " to_regclass('loop.agent_messages') IS NOT NULL AND to_regclass('loop.ontology_versions') IS NOT NULL"
+                    " AS spec57"
                 ).fetchone()
             if not found or not found["ok"]:
                 raise CheckpointError("the database has no schema loop: apply sql/loop_schema.sql first")
@@ -172,6 +174,8 @@ class PgCheckpointStore(CheckpointStore):
             # Spec 0056: nor a parent column or an effect ledger: a run then names no parent and records no effect.
             self._parent_column = bool(found["parent"])
             self._effect_ledger = bool(found["effects"])
+            # Spec 0057: nor the agents' messages or the ontology's versions: those then refuse, saying why.
+            self._spec57 = bool(found["spec57"])
         except BaseException:
             self._quiet_close()
             raise
@@ -274,6 +278,23 @@ class PgCheckpointStore(CheckpointStore):
             rows = self._db.execute("SELECT run_id FROM loop.runs WHERE status = 'WAITING_CHILDREN'"
                                     " ORDER BY run_id COLLATE \"C\"").fetchall()
         return [r["run_id"] for r in rows]
+
+    # --- spec 0057's tables: checkpoint.py's methods, on PostgreSQL's forms -------------------------------------------
+
+    _T = "loop."
+
+    def _q(self, sql: str, params: tuple = ()) -> Any:
+        if not self._spec57:
+            raise CheckpointError("the database has no loop.agent_messages or loop.ontology_versions: apply "
+                                  "sql/loop_schema.sql first")
+        sql = sql.format(t=self._T).replace("?j", "%s::jsonb").replace("?t", "%s::timestamptz").replace("?", "%s")
+        with self._guard():
+            return self._db.execute(sql, params)
+
+    @contextlib.contextmanager
+    def _qtx(self) -> Iterator[None]:
+        with self._guard(), self._db.transaction():
+            yield
 
     # --- the effect ledger (spec 0056) ----------------------------------------------------------------------------------
 
@@ -676,8 +697,9 @@ class PgRagStore(RagStore):
     holds, matching any of the query's words; the candidates are read in one statement, so from one snapshot. Errors
     are RagError naming only the SQLSTATE."""
 
-    def __init__(self, dsn: str, *, env_name: str = DSN_ENV, vector_scorer: VectorScorer = cosine) -> None:
-        super().__init__(vector_scorer=vector_scorer)
+    def __init__(self, dsn: str, *, env_name: str = DSN_ENV, vector_scorer: VectorScorer = cosine,
+                 embedder: Any = None) -> None:
+        super().__init__(vector_scorer=vector_scorer, embedder=embedder)
         try:
             check_dsn(dsn, env_name)
         except CheckpointError as exc:

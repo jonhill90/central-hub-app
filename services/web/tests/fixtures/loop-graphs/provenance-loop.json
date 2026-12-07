@@ -1,0 +1,122 @@
+{
+ "name": "provenance-loop.json",
+ "valid": true,
+ "id": "provenance-loop/v1",
+ "description": "Audit a document's claims for provenance: list each claim with its source tag (measured_live, sourced, inferred or not_tested), check every tag deterministically, then have two independent judges verify the citations and flag ungrounded assertions. Deliver the provenance verdict only when both pass; otherwise re-audit within bounds, or ask a person.",
+ "node_count": 7,
+ "max_rounds": 2,
+ "format": "loop-engine-graph/v1",
+ "entry": "collect_claims",
+ "nodes": [
+  {
+   "id": "collect_claims",
+   "kind": "worker",
+   "description": "List every factual claim of the document under audit as a fenced json {\"claims\": [{\"claim\", \"tag\", \"source\", \"basis\"}]}: tag measured_live or sourced with the source it rests on, inferred with its basis, not_tested when nothing backs it.",
+   "agent": "researcher",
+   "model": "researcher"
+  },
+  {
+   "id": "tag_check",
+   "kind": "script",
+   "description": "Deterministic: every claim has one of the four tags; measured_live and sourced name a source, inferred names its basis; not_tested claims are counted and fail only when inputs.require_tested is true.",
+   "check": "provenance_tags"
+  },
+  {
+   "id": "citation_check",
+   "kind": "judge",
+   "description": "Does each measured_live or sourced claim say no more than its cited source supports, and does the source exist as cited? On a model family other than the auditor's.",
+   "criteria": "provenance_citations",
+   "agent": "reviewer",
+   "model": "judge-source-check"
+  },
+  {
+   "id": "grounding_check",
+   "kind": "judge",
+   "description": "Is any assertion of the document missing from the claim list, or tagged higher than its evidence allows? Sees the document and the list, never the other judge's verdict.",
+   "criteria": "grounded_assertions",
+   "agent": "reviewer",
+   "model": "judge-fidelity"
+  },
+  {
+   "id": "unresolved",
+   "kind": "ask",
+   "description": "A person decides when the provenance cannot be settled within the rounds, or a check is blocked or escalates.",
+   "question": "The provenance audit could not settle every claim on its own. Deliver it with the unsettled claims flagged?",
+   "deadline_days": 7
+  },
+  {
+   "id": "deliver_audit",
+   "kind": "deliver",
+   "description": "Publish the provenance verdict: each claim, its tag and source, the flagged ones, and the judges' receipts.",
+   "action": "publish_provenance_audit"
+  },
+  {
+   "id": "audit_declined",
+   "kind": "abort",
+   "description": "A person declined to deliver an audit with unsettled claims.",
+   "reason": "provenance_unsettled"
+  }
+ ],
+ "panels": [
+  {
+   "id": "provenance_panel",
+   "description": "Citations and grounding, in parallel and blind to each other; both must pass.",
+   "judges": [
+    "citation_check",
+    "grounding_check"
+   ],
+   "join": "all"
+  }
+ ],
+ "edges": [
+  {
+   "from": "collect_claims",
+   "to": "tag_check",
+   "on": null
+  },
+  {
+   "from": "tag_check",
+   "to": "provenance_panel",
+   "on": "PASS"
+  },
+  {
+   "from": "tag_check",
+   "to": "collect_claims",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "unresolved"
+  },
+  {
+   "from": "tag_check",
+   "to": "unresolved",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "provenance_panel",
+   "to": "deliver_audit",
+   "on": "PASS"
+  },
+  {
+   "from": "provenance_panel",
+   "to": "collect_claims",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "unresolved"
+  },
+  {
+   "from": "provenance_panel",
+   "to": "unresolved",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "unresolved",
+   "to": "deliver_audit",
+   "on": "YES"
+  },
+  {
+   "from": "unresolved",
+   "to": "audit_declined",
+   "on": "NO"
+  }
+ ]
+}

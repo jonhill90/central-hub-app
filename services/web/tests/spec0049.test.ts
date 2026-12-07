@@ -488,11 +488,11 @@ describe('/work epics and sub-tasks (spec 0049)', () => {
 describe('Loop Definitions, and the operational loops said to be the hub\'s own (spec 0049)', () => {
   const DIR = 'tests/fixtures/loop-graphs'
   const names = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()
-  it('/loops heads its catalog Loop Definitions (16), set apart from the Knowledge and Coordination Graphs', () => {
+  it('/loops heads its catalog Loop Definitions (19), set apart from the Knowledge and Coordination Graphs', () => {
     const load = (n: string) => graphTopology(JSON.parse(readFileSync(path.join(DIR, n), 'utf8'))) as GraphTopology
     const entries: GraphEntry[] = names.map((n) => ({ name: n, valid: true, id: load(n).id, node_count: load(n).nodes.length }))
     const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: entries }))
-    expect(html).toContain(' Loop Definitions (16)</h2>')
+    expect(html).toContain(' Loop Definitions (19)</h2>')
     expect(html).toContain('<a href="/facts">Knowledge Graph</a>')
     expect(html).toContain('<a href="/agents?view=graph">Coordination Graph</a>')
   })

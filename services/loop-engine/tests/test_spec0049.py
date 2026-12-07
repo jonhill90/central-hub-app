@@ -382,4 +382,4 @@ def test_the_operational_graphs_say_they_are_central_hub_s_own_loops_not_the_pap
         description = json.loads((SERVICE / "graphs" / f"{name}.json").read_text(encoding="utf-8"))["description"]
         assert "Central Hub's own deterministic operational loops" in description, name
         assert "arXiv" not in description and "Layer 7" not in description, name
-    assert len(list((SERVICE / "graphs").glob("*.json"))) == 16
+    assert len(list((SERVICE / "graphs").glob("*.json"))) == 19  # spec 0057 adds three delivery loops

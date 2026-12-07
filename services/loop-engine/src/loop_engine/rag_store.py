@@ -22,6 +22,11 @@ append-only, and a search whose row cannot be written raises rather than answeri
 
 The vector half scores every stored embedding in Python: a seam that a `pgvector` index can replace when the corpus
 outgrows it, without changing what `search` answers.
+
+Spec 0057: a store may be given an embedding producer (`embeddings.py`; serve takes it from the environment). Then an
+ingest given no embeddings computes one per chunk and stores it (`embedded`, `embedding_model`), and a search given no
+query embedding computes the query's, so the hybrid ranking runs. A producer that fails, or none at all, never fails
+either: the chunks are stored without vectors and the search ranks by text, `embedding_error` saying why.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ import math
 import re
 import sqlite3
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Sequence
 
 from .checkpoint import RUN_ID, SHA256, canonical_json
@@ -62,6 +67,9 @@ class IngestResult:
     content_sha256: str
     created: bool
     chunk_ids: tuple[int, ...]
+    embedded: int = 0  # spec 0057: chunks given a vector by the store's producer
+    embedding_model: str | None = None
+    embedding_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +93,8 @@ class SearchResult:
     fallback_reason: str | None
     vectors_scored: int
     retrieval_id: int | None
+    query_embedded: bool = False  # spec 0057: the store's producer gave the query its vector
+    embedding_error: str | None = None
 
     @property
     def chunk_ids(self) -> tuple[int, ...]:
@@ -208,8 +218,9 @@ class RagStore:
     """What every store shares: the checks, the ranking and the citation. A store supplies `_write`, `_candidates`,
     `_record` and `retrievals`."""
 
-    def __init__(self, *, vector_scorer: VectorScorer = cosine) -> None:
+    def __init__(self, *, vector_scorer: VectorScorer = cosine, embedder: Any = None) -> None:
         self._scorer = vector_scorer
+        self._embedder = embedder  # spec 0057: an embeddings.EmbeddingProducer, or None
 
     def __enter__(self) -> RagStore:
         return self
@@ -236,6 +247,11 @@ class RagStore:
             raise RagError("content_sha256 is 64 lower-case hex digits")
         if title is not None and (not isinstance(title, str) or not 1 <= len(title) <= MAX_TITLE or "\x00" in title):
             raise RagError(f"a title is 1 to {MAX_TITLE} characters with no NUL")
+        produced, model, error = 0, None, None
+        if embeddings is None and self._embedder is not None and doc.chunks:
+            embeddings, error = self._embed([c.content for c in doc.chunks])
+            if embeddings is not None:
+                produced, model = sum(1 for e in embeddings if e is not None), self._embedder.name
         if embeddings is None:
             embeddings = [None] * len(doc.chunks)
         if isinstance(embeddings, (str, bytes)) or len(embeddings) != len(doc.chunks):
@@ -253,7 +269,22 @@ class RagStore:
                 (chunk.chunk_index, chunk.content, chunk.token_count, chunk.chunk_sha256,
                  None if vector is None else json.dumps(list(vector), separators=(",", ":")))
             )
-        return self._write(doc.source_ref, doc.content_sha256, title, rows)
+        done = self._write(doc.source_ref, doc.content_sha256, title, rows)
+        if not done.created:
+            produced = 0  # the document was there already: its rows are as they were
+        return replace(done, embedded=produced, embedding_model=model if produced else None, embedding_error=error)
+
+    def _embed(self, texts: list[str]) -> tuple[list | None, str | None]:
+        """The producer's vectors for `texts`, or (None, why): a failing producer never fails the caller."""
+        try:
+            vectors = self._embedder.embed(texts)
+            if len(vectors) != len(texts):
+                raise ValueError("one vector per text")
+            return [None if v is None else check_embedding(v) for v in vectors], None
+        except Exception as exc:  # noqa: BLE001 - degrade to text, and say why (never a key or a text)
+            if exc.__class__.__name__ == "EmbeddingError":
+                return None, str(exc)[:200]
+            return None, f"the embedding producer failed ({exc.__class__.__name__})"
 
     def search(
         self,
@@ -271,12 +302,17 @@ class RagStore:
         if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
             raise RagError("run_id is None or a run id")
         vector = None if query_embedding is None else check_embedding(query_embedding, "the query embedding")
+        embedded, error = False, None
+        if vector is None and self._embedder is not None:
+            produced, error = self._embed([query])
+            vector = produced[0] if produced else None
+            embedded = vector is not None
         candidates = self._candidates(query_terms(query), vector is not None)
         hits, reason, scored = rank(candidates, vector, limit, self._scorer)
         retrieval_id = None
         if record_citation:
             retrieval_id = self._record(run_id, query, canonical_json([h.chunk_id for h in hits]), reason)
-        return SearchResult(query, tuple(hits), reason is None, reason, scored, retrieval_id)
+        return SearchResult(query, tuple(hits), reason is None, reason, scored, retrieval_id, embedded, error)
 
     # --- what a store supplies -----------------------------------------------------------------------------------------
 
@@ -337,8 +373,8 @@ class SqliteRagStore(RagStore):
     columns of PostgreSQL's. Its text half is BM25 over exact lower-cased words (no stemming), computed in Python;
     PostgreSQL's is `ts_rank` over the `english` configuration, so the two rank alike but score differently."""
 
-    def __init__(self, path: str = ":memory:", *, vector_scorer: VectorScorer = cosine) -> None:
-        super().__init__(vector_scorer=vector_scorer)
+    def __init__(self, path: str = ":memory:", *, vector_scorer: VectorScorer = cosine, embedder: Any = None) -> None:
+        super().__init__(vector_scorer=vector_scorer, embedder=embedder)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         self._db.executescript(SQLITE_RAG_SCHEMA)

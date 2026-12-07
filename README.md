@@ -10,7 +10,7 @@ The Central Hub's own services: the web app, the agents' workbench (agents, chat
 | [`services/mcp`](services/mcp/README.md) | `hub-mcp`, a read-only MCP server for agents | Python 3.11+, uv |
 | [`services/loop-engine`](services/loop-engine/README.md) | `loop-engine`: declarative loop graphs, their static validator and their checkpointed runner (specs 0016, 0019) | Python 3.11+ standard library, uv |
 
-![The three services: the web cockpit's pages, hub-mcp's 29 tools and loop-engine's API, 16 loop definitions and runner, with the platform's Keycloak, facts-db, OmniRoute and read sources below](docs/reference/images/central-hub-app-overview.svg)
+![The three services: the web cockpit's pages, hub-mcp's 29 tools and loop-engine's API, 19 loop definitions and runner, with the platform's Keycloak, facts-db, OmniRoute and read sources below](docs/reference/images/central-hub-app-overview.svg)
 
 How the parts fit, with one run's path through loop-engine and the fact graph's model, is drawn in [`docs/architecture.md`](docs/architecture.md); the drawings come from [`docs/reference/images/build.py`](docs/reference/images/README.md).
 

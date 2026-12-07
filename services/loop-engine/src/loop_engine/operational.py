@@ -81,12 +81,20 @@ RECOVERY_CHECKS = ("recovery_inspect", "recovery_classify", "recovery_attempt", 
 CONTRADICTION_CHECKS = ("contradictions_pull", "contradictions_evaluate", "contradictions_draft",
                         "contradictions_apply")
 SAGA_CHECKS = ("saga_inspect", "saga_plan", "saga_compensate", "saga_verify")
-ONTOLOGY_CHECKS = ("ontology_scan", "ontology_draft", "ontology_validate", "ontology_propose")
-EVOLVE_CHECKS = ("evolve_collect", "evolve_classify", "evolve_draft", "evolve_record")
+ONTOLOGY_CHECKS = ("ontology_scan", "ontology_draft", "ontology_validate", "ontology_propose", "ontology_apply")
+EVOLVE_CHECKS = ("evolve_collect", "evolve_classify", "evolve_draft", "evolve_candidate", "evolve_counterfactual",
+                 "evolve_record")
 TOPOLOGY_CHECKS = ("topology_collect", "topology_score", "topology_recommend", "topology_apply")
 EXECUTION_CHECKS = ("task_dag_valid", "eval_passk")  # spec 0050: plan-decompose-loop's and scheduled-eval-loop's
+# Spec 0057: provenance-loop's, hook-loop's and zeroshot-loop's deterministic checks (hook_tests is the repo gate's).
+LOOP_CHECKS = ("provenance_tags", "hook_static", "hook_rollback", "diff_scope")
 OPS_CHECKS = frozenset(TASK_DAG_CHECKS + RECOVERY_CHECKS + CONTRADICTION_CHECKS + SAGA_CHECKS + ONTOLOGY_CHECKS
-                       + EVOLVE_CHECKS + TOPOLOGY_CHECKS + EXECUTION_CHECKS)
+                       + EVOLVE_CHECKS + TOPOLOGY_CHECKS + EXECUTION_CHECKS + LOOP_CHECKS)
+PROVENANCE_TAGS = ("measured_live", "sourced", "inferred", "not_tested")
+CLAIMS_MAX = 200
+SCOPE_FILES_DEFAULT = 20
+_LINT = (("a merge conflict marker", re.compile(r"^\+(?:<{7}|>{7}|={7})(?:\s|$)", re.M)),
+         ("a debugger call left in", re.compile(r"^\+.*\b(?:breakpoint\(\)|pdb\.set_trace\(\)|debugger;)", re.M)))
 EVAL_K_DEFAULT = 3
 EVAL_WINDOW_DEFAULT = 7
 EVAL_TOLERANCE_DEFAULT = 0.1
@@ -478,6 +486,156 @@ class OpsExecutor:
         if refused and not any(g["n"] for g in groups):
             return "BLOCKED", out
         return ("FAIL" if found else "PASS"), out
+
+    # --- spec 0057: provenance-loop, hook-loop and zeroshot-loop ----------------------------------------------------
+
+    def _provenance_tags(self, request: NodeRequest) -> tuple[str, dict]:
+        """Every claim (inputs.claims, else the auditor's last fenced {"claims": [...]}) has one of the four tags;
+        measured_live and sourced name their source, inferred its basis; not_tested is counted, and FAILs only with
+        inputs.require_tested. A dry run with no claims walks on."""
+        claims, source = self._claims(request)
+        if not claims:
+            if self.dry_run:
+                return "PASS", {"simulated": True, "claims_source": None, "note": "no claims to check in a dry run"}
+            return "FAIL", {"claims_source": None, "error": 'no claims: the auditor replies with a fenced json '
+                            '{"claims": [{"claim", "tag", "source", "basis"}]}, or give inputs.claims'}
+        strict = _flag(request.inputs.get("require_tested"))
+        counts = {t: 0 for t in PROVENANCE_TAGS}
+        problems, flagged = [], []
+        for i, c in enumerate(claims[:CLAIMS_MAX]):
+            where = f"claim {i + 1}"
+            if not isinstance(c, dict):
+                problems.append(f"{where}: not an object with a claim and a tag")
+                continue
+            text, tag = c.get("claim"), c.get("tag")
+            if not isinstance(text, str) or not text.strip():
+                problems.append(f"{where}: no claim text")
+                continue
+            if tag not in PROVENANCE_TAGS:
+                problems.append(f"{where}: the tag is not one of {', '.join(PROVENANCE_TAGS)}")
+                continue
+            counts[tag] += 1
+            if tag in ("measured_live", "sourced") and not (isinstance(c.get("source"), str) and c["source"].strip()):
+                problems.append(f"{where}: {tag} names no source")
+            elif tag == "inferred" and not (isinstance(c.get("basis"), str) and c["basis"].strip()):
+                problems.append(f"{where}: inferred names no basis")
+            elif tag == "not_tested":
+                flagged.append(text[:200])
+                if strict:
+                    problems.append(f"{where}: not_tested, and inputs.require_tested is true")
+        out = {"claims_source": source, "claims": len(claims), "tags": counts, "not_tested": flagged[:LISTED],
+               "problems": problems[:LISTED], "require_tested": strict}
+        return ("FAIL" if problems else "PASS"), out
+
+    def _claims(self, request: NodeRequest) -> tuple[list[dict], str | None]:
+        given = _json_list(request.inputs.get("claims"), "claims")
+        if given:
+            return given, "inputs.claims"
+        for step in reversed(self._own_steps(request)):
+            out = step.output if isinstance(step.output, dict) else {}
+            if step.status == "ok" and step.verdict is None and isinstance(out.get("summary"), str):
+                for raw in reversed(_PLAN_FENCE.findall(out["summary"])):
+                    found = _json_list(raw, "claims")
+                    if found:
+                        return found, f"step {step.step_index} ({step.node_id})"
+        return [], None
+
+    def _hook_static(self, request: NodeRequest) -> tuple[str, dict]:
+        """hook-loop's static hooks over the change: inputs.diff (unified) has no conflict marker or debugger call
+        added and no secret-looking literal (the validator's V08 patterns); every changed file (inputs.changed_files,
+        comma-separated, else the run's own) is under one of inputs.allowed_paths (when given) and none of
+        inputs.forbidden_paths."""
+        from .validator import SECRET_PATTERNS
+
+        diff = request.inputs.get("diff")
+        files = self._changed(request)
+        if not isinstance(diff, str) and not files:
+            if self.dry_run:
+                return "PASS", {"simulated": True, "note": "no diff or changed files to check in a dry run"}
+            raise _Blocked("nothing to check: give inputs.diff or the run's changed files")
+        diff = diff if isinstance(diff, str) else ""
+        findings = []
+        for what, pattern in _LINT:
+            if pattern.search(diff):
+                findings.append({"hook": "lint", "finding": what})
+        added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
+        for what, pattern in SECRET_PATTERNS:
+            if pattern.search(added) or any(pattern.search(f) for f in files):
+                findings.append({"hook": "secret", "finding": f"a {what} looks to be added"})
+        allowed, forbidden = _paths(request.inputs.get("allowed_paths")), _paths(request.inputs.get("forbidden_paths"))
+        for path in files:
+            if allowed and not any(_under(path, a) for a in allowed):
+                findings.append({"hook": "boundary", "finding": f"{path} is outside the allowed paths"})
+            if any(_under(path, f) for f in forbidden):
+                findings.append({"hook": "boundary", "finding": f"{path} is in a forbidden path"})
+        out = {"files": len(files), "diff_lines": diff.count("\n"), "hooks": ["lint", "secret", "boundary"],
+               "findings": findings[:LISTED]}
+        return ("FAIL" if findings else "PASS"), out
+
+    def _hook_rollback(self, request: NodeRequest) -> tuple[str, dict]:
+        """hook-loop's rollback, drafted and recorded, never run: `git revert` of inputs.base_sha..inputs.head_sha,
+        or, with no commit named, discarding the working tree's change."""
+        base, head = request.inputs.get("base_sha"), request.inputs.get("head_sha")
+        sha = re.compile(r"^[0-9a-f]{7,64}$")
+        if base is not None or head is not None:
+            if not (isinstance(base, str) and sha.match(base) and isinstance(head, str) and sha.match(head)):
+                return "FAIL", {"error": "base_sha and head_sha are both commit ids, or neither is given"}
+            plan = [["git", "revert", "--no-edit", f"{base}..{head}"]]
+        else:
+            plan = [["git", "restore", "--staged", "--worktree", "--", "."]]
+        receipt = {"format": "loop-engine-hook-rollback/v1", "run_id": request.run_id, "plan": plan, "executed": False,
+                   "why": "the hooks still failed after the repairs"}
+        receipt["receipt_sha256"] = sha256_hex(receipt)
+        recorded = self._effect(request, "rollback", f"hook:{request.run_id}", receipt, status="recorded",
+                                key="hook_rollback")
+        return "PASS", {**receipt, "receipt_effect_id": recorded}
+
+    def _diff_scope(self, request: NodeRequest) -> tuple[str, dict]:
+        """zeroshot-loop's scope gate: every changed file (inputs.changed_files, else the run's own) matches the
+        declared scope (inputs.scope, comma-separated paths or globs, else the planner's fenced {"scope": [...]}), and
+        there are at most inputs.max_files of them."""
+        import fnmatch
+
+        scope = _paths(request.inputs.get("scope"))
+        source = "inputs.scope" if scope else None
+        if not scope:
+            for step in reversed(self._own_steps(request)):
+                out = step.output if isinstance(step.output, dict) else {}
+                if step.status == "ok" and step.verdict is None and isinstance(out.get("summary"), str):
+                    for raw in reversed(_PLAN_FENCE.findall(out["summary"])):
+                        found = _json_list(raw, "scope")
+                        if found and all(isinstance(x, str) for x in found):
+                            scope, source = [x.strip() for x in found if x.strip()][:LISTED], f"step {step.step_index}"
+                            break
+                if scope:
+                    break
+        files = self._changed(request)
+        cap = _whole(request.inputs.get("max_files"), SCOPE_FILES_DEFAULT, 1, 500)
+        if not scope:
+            if self.dry_run:
+                return "PASS", {"simulated": True, "scope_source": None, "note": "no declared scope in a dry run"}
+            return "FAIL", {"scope_source": None, "error": 'the plan declares no scope: a fenced json {"scope": [...]} '
+                            "or inputs.scope"}
+        outside = [f for f in files if not any(_under(f, s) or fnmatch.fnmatchcase(f, s) for s in scope)]
+        out = {"scope_source": source, "scope": scope[:LISTED], "files": len(files), "max_files": cap,
+               "outside_scope": outside[:LISTED]}
+        if len(files) > cap:
+            out["too_many_files"] = True
+        return ("FAIL" if outside or len(files) > cap else "PASS"), out
+
+    def _changed(self, request: NodeRequest) -> list[str]:
+        given = _paths(request.inputs.get("changed_files"))
+        if given or self.context.store_factory is None:
+            return given
+        with contextlib.closing(self.context.store_factory()) as store:
+            run = store.get_run(request.run_id)
+        return list(run.changed_files) if run is not None else []
+
+    def _own_steps(self, request: NodeRequest) -> list:
+        if self.context.store_factory is None:
+            return []
+        with contextlib.closing(self.context.store_factory()) as store:
+            return store.steps(request.run_id) if store.get_run(request.run_id) is not None else []
 
     # --- G-Exec: the task DAG ----------------------------------------------------------------------------------------
 
@@ -924,7 +1082,7 @@ class OpsExecutor:
             return "FAIL", {**out, "reason": f"the run is {run.status}: a saga compensates a stopped, failed run only"}
         plan = compensation_plan(parent, tasks, compensated)
         acting = [s for s in plan if s["action"] in SAGA_ACTIONS]
-        ledger = self._ledger_plan(run)
+        ledger = self._ledger_plan(run, _flag(request.inputs.get("archive_epic")))
         if ledger:
             out["ledger_effects"] = len(ledger)
         if not acting and not any(e["action"] in LEDGER_ACTIONS for e in ledger):
@@ -936,7 +1094,7 @@ class OpsExecutor:
         run, parent, tasks, compensated = self._saga_scope(request)
         plan = compensation_plan(parent, tasks, compensated)
         counts = {a: sum(1 for s in plan if s["action"] == a) for a in SAGA_ALL_ACTIONS}
-        ledger = self._ledger_plan(run)
+        ledger = self._ledger_plan(run, _flag(request.inputs.get("archive_epic")))
         return "PASS", {"failed_run_id": run.run_id if run else None, "failed_run_status": run.status if run else None,
                         "parent_task_id": parent["id"] if parent else None, "plan": plan[:LISTED], "counts": counts,
                         "ledger_plan": ledger[:LISTED], "plan_sha256": _saga_sha256(run, plan, ledger), "applied": False}
@@ -951,7 +1109,7 @@ class OpsExecutor:
                             "applied": False, "reason": f"the failed run is {status} now, not the "
                             f"{approved.get('failed_run_status')} run the plan was approved for: nothing was compensated"}
         plan = compensation_plan(parent, tasks, compensated)
-        ledger = self._ledger_plan(run)
+        ledger = self._ledger_plan(run, _flag(request.inputs.get("archive_epic")))
         digest = _saga_sha256(run, plan, ledger)
         if digest != drafted:
             return "FAIL", {"plan_sha256": digest, "approved_sha256": drafted,
@@ -1001,11 +1159,13 @@ class OpsExecutor:
             out["rollback"] = rollback
         return "PASS", out
 
-    def _ledger_plan(self, run: Any) -> list[dict]:
+    def _ledger_plan(self, run: Any, archive: bool = False) -> list[dict]:
         """Spec 0056: what a rollback of the failed run does to each effect in its ledger (and its child runs'), in
         reverse order: `cancel_run` (a child run not ended), `cancel_task` (a task it created, not done), `kept` (an
         effect nothing undoes: a fact asserted, a connector read, a child that ended), `already_compensated`. Pure
-        over the stores: the same ledger and board give the same plan."""
+        over the stores: the same ledger and board give the same plan. Spec 0057: with inputs.archive_epic, the tasks
+        the failed run's parent created (a delivered plan's epic and sub-tasks, when the failed run is its DAG run) are
+        in it too, so the epic is archived (cancelled) with the work still open under it; done work is kept."""
         if run is None or self.context.store_factory is None:
             return []
         try:
@@ -1014,6 +1174,8 @@ class OpsExecutor:
                 kids = [c["run_id"] for c in store.child_runs(run.run_id)]
                 for kid in kids[:LISTED]:
                     effects += [e for e in store.effects(kid) if e["effect_kind"] == "task_created"]
+                if archive and getattr(run, "parent_run_id", None):
+                    effects += [e for e in store.effects(run.parent_run_id) if e["effect_kind"] == "task_created"]
                 statuses = {}
                 for e in effects:
                     if e["effect_kind"] == "child_run":
@@ -1191,44 +1353,108 @@ class OpsExecutor:
         return ("PASS" if found else "FAIL"), out
 
     def _ontology_draft(self, request: NodeRequest) -> tuple[str, dict]:
-        patch = ontology_patch(self._onto_scan(request))
-        return "PASS", {"patch": patch, "patch_sha256": sha256_hex(patch), "applied": False}
+        doc, sha, version_id = self._in_force()
+        patch = ontology_patch(self._onto_scan(request), doc, sha)
+        return "PASS", {"patch": patch, "patch_sha256": sha256_hex(patch), "applied": False,
+                        "in_force_version_id": version_id}
 
     def _ontology_validate(self, request: NodeRequest) -> tuple[str, dict]:
+        """The patch's rules, then (spec 0057) the whole versioned document it makes, checked against the one in force:
+        schema, version above it, backward compatible."""
+        from .ontology_evolve import OntologyInvalid, proposed_version
+
         draft = self._last_output(request.run_id, "ontology_draft")
         patch = draft.get("patch")
         if not isinstance(patch, dict):
             raise _Blocked("no drafted patch to validate")
-        problems = validate_ontology_patch(patch)
-        return ("FAIL" if problems else "PASS"), {"patch_sha256": draft.get("patch_sha256"), "problems": problems,
-                                                  "additive": not problems, "removals": 0}
+        doc, sha, _ = self._in_force()
+        problems = validate_ontology_patch(patch, doc, sha)
+        version = None
+        if not problems:
+            try:
+                version = proposed_version(patch, doc, sha)
+            except OntologyInvalid as exc:
+                problems = exc.problems
+        out = {"patch_sha256": draft.get("patch_sha256"), "problems": problems, "additive": not problems,
+               "removals": 0}
+        if version is not None:
+            out.update({"version_id": version["version_id"], "target_version": version["version"],
+                        "document_sha256": version["document_sha256"]})
+        return ("FAIL" if problems else "PASS"), out
 
     def _ontology_propose(self, request: NodeRequest) -> tuple[str, dict]:
         from .ontology import source_sha256
+        from .ontology_evolve import proposed_version
 
         drafted = self._last_output(request.run_id, "ontology_draft").get("patch_sha256")
-        patch = ontology_patch(self._onto_scan(request))
+        doc, sha, _ = self._in_force()
+        patch = ontology_patch(self._onto_scan(request), doc, sha)
         digest = sha256_hex(patch)
         if digest != drafted:
             return "FAIL", {"patch_sha256": digest, "approved_sha256": drafted,
                             "reason": "the facts changed since the patch was drafted and approved"}
         before = source_sha256()
+        version = proposed_version(patch, doc, sha)
         receipt = {"patch_sha256": digest, "base_sha256": patch["base_sha256"], "target_version": patch["target_version"],
-                   "ontology_json_changed": False}
+                   "ontology_json_changed": False, "version_id": version["version_id"],
+                   "document_sha256": version["document_sha256"]}
         wanted = request.inputs.get("create_task", "true") != "false"
         task = {"title": f"Apply the ontology patch {digest[:12]} ({patch['base_version']} -> {patch['target_version']})",
                 "description": "A G-Onto proposal approved in run " + request.run_id + ". Apply it to "
                                "services/loop-engine/schemas/ontology.json and ontology.py by pull request, additive "
-                               "only.\n\n" + canonical_json(patch)[:15_000],
+                               f"only. Version {version['version_id']} (`loop-engine ontology-versions export`).\n\n"
+                               + canonical_json(patch)[:15_000],
                 "labels": ["ontology", "loop:ontology-evolve"], "spec_ref": "spec:0048", "run_id": request.run_id,
                 "actor": ACTOR}
-        if self.dry_run or not wanted or self.context.work_factory is None:
+        if self.dry_run:
+            return "PASS", {**receipt, "applied": False, "would_create_task": task["title"] if wanted else None,
+                            "would_record_version": version["version_id"]}
+        if self.context.store_factory is not None:  # spec 0057: the version, recorded proposed
+            with contextlib.closing(self.context.store_factory()) as store:
+                _, created = store.propose_ontology_version(version, actor=ACTOR, run_id=request.run_id)
+            receipt["version_recorded"] = True
+            receipt["version_created"] = created
+        if not wanted or self.context.work_factory is None:
             return "PASS", {**receipt, "applied": False, "would_create_task": task["title"] if wanted else None}
         with contextlib.closing(self.context.work_factory()) as board:
             made = board.create_task(task)["task"]
         if source_sha256() != before:  # pragma: no cover - nothing here writes the file
             raise _Blocked("ontology.json changed while the proposal was recorded")
         return "PASS", {**receipt, "applied": True, "task_id": made["id"]}
+
+    def _ontology_apply(self, request: NodeRequest) -> tuple[str, dict]:
+        """Spec 0057: with inputs.apply "true", the approved version is put in force (the one before kept as the
+        rollback snapshot, an ontology_change effect of this run); FAIL when apply was not asked (the proposal is
+        delivered as it is). A dry run says what it would apply."""
+        from .ontology_evolve import OntologyInvalid, apply_version
+
+        proposed = self._last_output(request.run_id, "ontology_propose")
+        version_id = proposed.get("version_id")
+        if not version_id:
+            raise _Blocked("no proposed version to apply")
+        if request.inputs.get("apply") != "true":
+            return "FAIL", {"version_id": version_id, "applied": False, "reason": "inputs.apply is not true: the "
+                            "version stays proposed (loop-engine ontology-versions apply puts it in force)"}
+        if self.dry_run or self.context.store_factory is None:
+            return "PASS", {"version_id": version_id, "applied": False, "would_apply": version_id}
+        try:
+            with contextlib.closing(self.context.store_factory()) as store:
+                done = apply_version(store, version_id, actor=ACTOR, run_id=request.run_id)
+        except OntologyInvalid as exc:
+            return "FAIL", {"version_id": version_id, "applied": False, "problems": exc.problems[:LISTED]}
+        except Exception as exc:  # noqa: BLE001 - a version drafted against another ontology, or no such table
+            if getattr(exc, "status", None) in (404, 409):
+                return "FAIL", {"version_id": version_id, "applied": False, "reason": str(exc)}
+            raise
+        return "PASS", {**done, "applied": True}
+
+    def _in_force(self) -> tuple[dict, str, str | None]:
+        from .ontology_evolve import in_force
+
+        if self.context.store_factory is None:
+            return in_force(None)
+        with contextlib.closing(self.context.store_factory()) as store:
+            return in_force(store)
 
     def _onto_scan(self, request: NodeRequest) -> dict:
         if self.context.facts_factory is None:
@@ -1241,7 +1467,9 @@ class OpsExecutor:
 
             status = projection_status(self.context.workbench_factory)
             projection = {"in_sync": status["in_sync"], "db_projected": status["db_projected"]}
-        return {**ontology_gaps(facts, _whole(request.inputs.get("min_count"), 2, 1, 1000)), "projection": projection}
+        doc, _, _ = self._in_force()
+        return {**ontology_gaps(facts, _whole(request.inputs.get("min_count"), 2, 1, 1000), doc),
+                "projection": projection}
 
     # --- G-Evolve: self-improving graph metrics (spec 0048) ------------------------------------------------------------
 
@@ -1263,26 +1491,133 @@ class OpsExecutor:
         proposal = tuning_proposal(classify_graphs(metrics, _whole(request.inputs.get("min_runs"), 3, 1, 50)), metrics)
         return "PASS", {"proposal": proposal[:LISTED], "proposal_sha256": sha256_hex(proposal), "applied": False}
 
+    def _evolve_candidate(self, request: NodeRequest) -> tuple[str, dict]:
+        """Spec 0057: a candidate loop graph for each graph whose findings change its structure (graph_evolve.py), or
+        inputs.candidate (a whole graph JSON a person or a model drafted, replayed against its namesake's runs), each
+        checked by every V01-V08 rule. PASS when every candidate is valid (none is a valid outcome: the recommendation
+        is recorded without one), FAIL when any is not."""
+        from .graph_evolve import candidate_graph, check_candidate
+
+        runs, graphs = self._evolve_runs(request)
+        metrics = graph_metrics(runs, graphs)
+        found = classify_graphs(metrics, _whole(request.inputs.get("min_runs"), 3, 1, 50))
+        baselines = {run.graph_id: graphs.get(run.graph_sha256) for run, _ in runs}
+        out: list[dict] = []
+        raw = request.inputs.get("candidate")
+        if raw is not None:
+            try:
+                given = json.loads(raw) if isinstance(raw, str) else None
+            except ValueError:
+                given = None
+            name = str(given.get("graph", "")).split("/")[0] if isinstance(given, dict) else ""
+            base = next((g for g in baselines if g.split("/")[0] == name), None)
+            errors = check_candidate(given)
+            if base is None and not errors:
+                errors = [{"code": "V00", "path": "/graph", "message": "no recorded run of a graph of this name to "
+                                                                       "replay the candidate against"}]
+            out.append({"graph_id": base, "candidate_graph_id": given.get("graph") if isinstance(given, dict) else None,
+                        "source": "inputs.candidate", "changes": ["drafted outside G-Evolve"], "candidate": given,
+                        "valid": not errors, "errors": errors[:LISTED]})
+        else:
+            for graph_id in sorted({f["graph_id"] for f in found}):
+                data = baselines.get(graph_id)
+                if data is None:
+                    continue  # its graph file is not in the folder any more: nothing to change
+                candidate, changes = candidate_graph(data, [f for f in found if f["graph_id"] == graph_id])
+                if candidate is None:
+                    continue
+                errors = check_candidate(candidate)
+                out.append({"graph_id": graph_id, "candidate_graph_id": candidate["graph"], "source": "g-evolve",
+                            "changes": changes[:LISTED], "candidate": candidate, "valid": not errors,
+                            "errors": errors[:LISTED]})
+        for item in out:
+            item["candidate_sha256"] = sha256_hex(item["candidate"]) if item["valid"] else None
+        invalid = [c["candidate_graph_id"] for c in out if not c["valid"]]
+        return ("FAIL" if invalid else "PASS"), {"candidates": out[:5], "count": len(out), "invalid": invalid,
+                                                 "rules": "V01-V08"}
+
+    def _evolve_counterfactual(self, request: NodeRequest) -> tuple[str, dict]:
+        """Spec 0057: each valid candidate replayed over its baseline graph's recorded runs (graph_evolve.counterfactual:
+        the real runner, an in-memory store, the runs' own verdicts; no side effect). Fails closed: PASS only when no
+        candidate turns a delivered run into one that does not deliver AND no replay errors occur; FAIL otherwise."""
+        from .graph_evolve import counterfactual
+
+        drafted = self._last_output(request.run_id, "evolve_candidate").get("candidates")
+        if not isinstance(drafted, list):
+            raise _Blocked("no candidate to replay")
+        runs, _ = self._evolve_runs(request)
+        results = []
+        for item in drafted:
+            if not item.get("valid") or not isinstance(item.get("candidate"), dict):
+                continue
+            mine = [(r, st) for r, st in runs if r.graph_id == item["graph_id"]]
+            replay = counterfactual(item["candidate"], mine)
+            results.append({"graph_id": item["graph_id"], "candidate_graph_id": item["candidate_graph_id"],
+                            "candidate_sha256": item["candidate_sha256"], **replay})
+        regressed = [r["candidate_graph_id"] for r in results if r["regressions"] or r["errors"]]
+        errored = [r["candidate_graph_id"] for r in results if r["errors"]]
+        out = {"replays": results[:5], "regressed": regressed, "errored": errored,
+               "replayed_runs": sum(r["runs_replayed"] for r in results)}
+        return ("FAIL" if regressed else "PASS"), out
+
     def _evolve_record(self, request: NodeRequest) -> tuple[str, dict]:
         draft = self._last_output(request.run_id, "evolve_draft")
         proposal = draft.get("proposal")
         if not isinstance(proposal, list) or not proposal:
             raise _Blocked("no drafted proposal to record")
+        candidates = [c for c in self._last_output(request.run_id, "evolve_candidate").get("candidates") or []
+                      if c.get("valid")]
+        replays = {r["candidate_sha256"]: r for r in
+                   self._last_output(request.run_id, "evolve_counterfactual").get("replays") or []}
         receipt = {"proposal_sha256": draft.get("proposal_sha256"), "recommendations": len(proposal),
-                   "graphs_changed": False}
+                   "graphs_changed": False, "candidates": [c["candidate_sha256"] for c in candidates]}
         lines = [f"- {p['graph_id']}: {p['finding']} -> {p['change']} ({p['why']})" for p in proposal]
+        description = (f"Recommendations of graph-evolve run {request.run_id}, from the runs' own telemetry. "
+                       "Change a graph file by pull request; nothing was changed.\n\n" + "\n".join(lines))
+        for c in candidates:
+            replay = replays.get(c["candidate_sha256"]) or {}
+            block = (f"\n\nCandidate {c['candidate_graph_id']} (sha256 {c['candidate_sha256'][:16]}, valid V01-V08; "
+                     f"counterfactual: {replay.get('runs_replayed', 0)} run(s) replayed, "
+                     f"{replay.get('baseline_delivered', 0)} -> {replay.get('candidate_delivered', 0)} delivered, "
+                     f"{replay.get('regressions', 0)} regression(s)):\n```json\n{canonical_json(c['candidate'])}\n```")
+            if len(description) + len(block) <= 15_500:
+                description += block
+        attachment = {"format": "loop-engine-graph-candidate/v1", "evolve_run_id": request.run_id,
+                      "proposal_sha256": draft.get("proposal_sha256"), "candidates": [
+                          {"graph_id": c["graph_id"], "candidate_graph_id": c["candidate_graph_id"],
+                           "candidate_sha256": c["candidate_sha256"], "changes": c["changes"][:10],
+                           "validation": {"rules": "V01-V08", "valid": True, "errors": []},
+                           "counterfactual": {k: (replays.get(c["candidate_sha256"]) or {}).get(k) for k in (
+                               "runs_replayed", "baseline_delivered", "candidate_delivered", "regressions",
+                               "improvements", "unchanged", "extrapolated_runs")}} for c in candidates][:5]}
         task = {"title": f"Tune {len({p['graph_id'] for p in proposal})} loop graph(s) (G-Evolve "
                          f"{str(draft.get('proposal_sha256'))[:12]})",
-                "description": f"Recommendations of graph-evolve run {request.run_id}, from the runs' own telemetry. "
-                               "Change a graph file by pull request; nothing was changed.\n\n" + "\n".join(lines)[:15_000],
-                "labels": ["loop:graph-evolve"], "spec_ref": "spec:0048", "run_id": request.run_id, "actor": ACTOR}
+                "description": description[:15_900],
+                "labels": ["loop:graph-evolve"] + (["graph-candidate"] if candidates else []), "spec_ref": "spec:0057",
+                "run_id": request.run_id, "actor": ACTOR}
         if self.dry_run or self.context.work_factory is None:
-            return "PASS", {**receipt, "applied": False, "would_create_task": task["title"]}
+            return "PASS", {**receipt, "applied": False, "would_create_task": task["title"],
+                            "would_attach": attachment if candidates else None}
         with contextlib.closing(self.context.work_factory()) as board:
             made = board.create_task(task)["task"]
-        return "PASS", {**receipt, "applied": True, "task_id": made["id"]}
+            if candidates:
+                body = canonical_json(attachment)
+                if len(body) > 7_900:  # a comment holds 8,000: the candidates' graphs are in the description
+                    attachment["candidates"] = [{k: c[k] for k in ("graph_id", "candidate_graph_id", "candidate_sha256",
+                                                                   "counterfactual")} for c in attachment["candidates"]]
+                    body = canonical_json(attachment)[:7_900]
+                board.comment(made["id"], {"actor": ACTOR, "body": body})
+        self._effect(request, "task_created", f"task:{made['id']}", {"title": task["title"][:200],
+                                                                    "candidates": receipt["candidates"][:5]})
+        return "PASS", {**receipt, "applied": True, "task_id": made["id"], "attached": bool(candidates)}
 
     def _evolve_metrics(self, request: NodeRequest) -> list[dict]:
+        runs, graphs = self._evolve_runs(request)
+        return graph_metrics(runs, graphs)
+
+    def _evolve_runs(self, request: NodeRequest) -> tuple[list[tuple[Any, list]], dict[str, dict | None]]:
+        """The ended runs graph-evolve reads (at most inputs.limit, 50, of the last changed; inputs.graph_id's only)
+        with their steps, and each run's graph by its sha256 (the dispatcher's folder, or None)."""
         if self.context.store_factory is None:
             raise _Blocked("no checkpoint store")
         limit = _whole(request.inputs.get("limit"), 50, 1, 50)
@@ -1300,7 +1635,7 @@ class OpsExecutor:
                     finder = getattr(self.context.dispatcher, "graph_for", None)
                     graphs[run.graph_sha256] = finder(run.graph_sha256) if finder else None
                 runs.append((run, store.steps(run.run_id)))
-        return graph_metrics(runs, graphs)
+        return runs, graphs
 
     # --- G-Topology: reliability-weighted routing (spec 0048) ----------------------------------------------------------
 
@@ -1518,12 +1853,21 @@ def _saga_sha256(run: Any, plan: list[dict], ledger: list[dict] | None = None) -
     return sha256_hex(body)
 
 
-def ontology_gaps(facts: list[dict], min_count: int) -> dict:
+def ontology_gaps(facts: list[dict], min_count: int, doc: dict | None = None) -> dict:
     """What the runtime facts use that the ontology does not name: predicates (with the subject kinds and object
     shapes seen), entity kinds (a subject's or an entity object's prefix), and known predicates used on a subject kind
     outside their domain. Only what is seen at least `min_count` times is proposed; the rest is listed as rare. Facts
     asserted through the store always fit; these come from facts recorded under an older ontology or loaded around it."""
-    from .ontology import ANY, ENTITY_KEY, KIND_NAMES, PREDICATE_NAMES, predicate
+    from .ontology import ANY, ENTITY_KEY
+    from .ontology_evolve import base_document
+
+    doc = doc or base_document()  # spec 0057: the ontology in force, the file's unless a version was applied
+    KIND_NAMES = {k["kind"] for k in doc["entity_kinds"]}  # noqa: N806 - the module's names, of this document
+    PREDS = {p["predicate"]: p for p in doc["predicates"]}  # noqa: N806
+    PREDICATE_NAMES = set(PREDS)  # noqa: N806
+
+    def predicate(name: str) -> dict:
+        return PREDS[name]
 
     def kind_of(key: Any) -> str | None:
         match = ENTITY_KEY.match(key) if isinstance(key, str) else None
@@ -1575,14 +1919,16 @@ def ontology_gaps(facts: list[dict], min_count: int) -> dict:
     }
 
 
-def ontology_patch(scan: dict) -> dict:
+def ontology_patch(scan: dict, doc: dict | None = None, sha: str | None = None) -> dict:
     """The additive patch a scan asks for: new entity kinds, new many-valued predicates (a new single-valued one could
-    turn facts already kept into contradictions), and domains widened. Nothing is removed or renamed."""
+    turn facts already kept into contradictions), and domains widened. Nothing is removed or renamed. Drafted against
+    `doc` and its sha256, the ontology in force (spec 0057), else the file's."""
     from .ontology import VERSION, source_sha256
 
-    major, minor = VERSION.split(".")
+    version = doc["version"] if doc else VERSION
+    major, minor = version.split(".")
     return {
-        "format": "central-hub-ontology-patch/v1", "base_version": VERSION, "base_sha256": source_sha256(),
+        "format": "central-hub-ontology-patch/v1", "base_version": version, "base_sha256": sha or source_sha256(),
         "target_version": f"{major}.{int(minor) + 1}",
         "add_entity_kinds": [{"kind": k["kind"], "description": f"Seen {k['count']} time(s) in the runtime facts; "
                                                                  "describe it before applying",
@@ -1596,16 +1942,23 @@ def ontology_patch(scan: dict) -> dict:
     }
 
 
-def validate_ontology_patch(patch: dict) -> list[str]:
+def validate_ontology_patch(patch: dict, doc: dict | None = None, sha: str | None = None) -> list[str]:
     """Why a patch is not a backward-compatible addition, [] when it is: a removal or a rename, a name the ontology's
     own rules refuse or one it has already, a new single-valued predicate, a kind used that is neither known nor added,
-    or a base that is not the ontology as it is now."""
-    from .ontology import KIND_NAMES, PREDICATE_NAME, PREDICATE_NAMES, VERSION, predicate, source_sha256
+    or a base that is not the ontology as it is now (`doc` and `sha`, the one in force, spec 0057; else the file's)."""
+    from .ontology import PREDICATE_NAME, VERSION, source_sha256
+    from .ontology_evolve import base_document
 
+    doc = doc or base_document()
+    KIND_NAMES = {k["kind"] for k in doc["entity_kinds"]}  # noqa: N806
+    PREDS = {p["predicate"]: p for p in doc["predicates"]}  # noqa: N806
+    PREDICATE_NAMES = set(PREDS)  # noqa: N806
+    predicate = PREDS.get
+    version = doc.get("version", VERSION)
     problems = []
     if patch.get("remove") or patch.get("rename"):
         problems.append("the patch removes or renames: only additions are backward compatible")
-    if patch.get("base_version") != VERSION or patch.get("base_sha256") != source_sha256():
+    if patch.get("base_version") != version or patch.get("base_sha256") != (sha or source_sha256()):
         problems.append("the patch is not drafted against the ontology as it is now")
     new_kinds = [k.get("kind") for k in patch.get("add_entity_kinds", [])]
     known = set(KIND_NAMES) | {k for k in new_kinds if isinstance(k, str)}
@@ -2148,6 +2501,35 @@ def _suite(raw: Any) -> tuple[list[dict], str | None]:
     if len({t["id"] for t in out}) != len(out):
         return [], "suite tasks' ids are used once each"
     return out, None
+
+
+def _json_list(raw: Any, key: str) -> list:
+    """A JSON list, or an object's `key` list (a string is parsed first): its items, at most CLAIMS_MAX."""
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return []
+    if isinstance(value, dict):
+        value = value.get(key)
+    if not isinstance(value, list):
+        return []
+    return [v for v in value if isinstance(v, (dict, str))][:CLAIMS_MAX]
+
+
+def _paths(raw: Any) -> list[str]:
+    """Comma- or newline-separated paths (or a JSON list), each trimmed, empty ones left out."""
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, str):
+        items = re.split(r"[,\n]", raw)
+    else:
+        return []
+    return [p.strip() for p in items if isinstance(p, str) and p.strip()][:500]
+
+
+def _under(path: str, prefix: str) -> bool:
+    prefix = prefix.rstrip("/")
+    return path == prefix or path.startswith(prefix + "/")
 
 
 def _assisted(events: list[dict]) -> bool:

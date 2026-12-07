@@ -226,12 +226,12 @@ describe('the Scheduled Loops panel on /loops (spec 0047)', () => {
   })
 })
 
-describe('the graphs and the /loops page (spec 0047; sixteen since spec 0048)', () => {
+describe('the graphs and the /loops page (spec 0047; sixteen since spec 0048, nineteen since spec 0057)', () => {
   const DIR = 'tests/fixtures/loop-graphs'
   const names = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()
   const load = (n: string) => graphTopology(JSON.parse(readFileSync(path.join(DIR, n), 'utf8'))) as GraphTopology
-  it('has sixteen valid graphs, the three operational ones of spec 0047 with their own scripts and asks', () => {
-    expect(names).toHaveLength(16)
+  it('has nineteen valid graphs, the three operational ones of spec 0047 with their own scripts and asks', () => {
+    expect(names).toHaveLength(19)
     for (const n of names) expect(load(n).valid, n).toBe(true)
     expect(load('task-dag-execute.json').nodes.filter((x) => x.kind === 'script').map((x) => x.check)).toEqual(['task_dag_plan', 'task_dag_dispatch', 'task_dag_verify', 'task_dag_close'])
     expect(load('error-recovery.json').nodes.map((x) => x.id)).toContain('owner_gate')
@@ -241,7 +241,7 @@ describe('the graphs and the /loops page (spec 0047; sixteen since spec 0048)', 
   it('the catalog lists every valid graph and marks the operational ones; /loops is the Loops page', () => {
     const entries: GraphEntry[] = names.map((n) => ({ name: n, valid: true, id: load(n).id, node_count: load(n).nodes.length }))
     const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: [...entries, { name: 'broken.json', valid: false }] }))
-    expect(html).toContain(' Loop Definitions (16)</h2>')
+    expect(html).toContain(' Loop Definitions (19)</h2>')
     expect(html).toContain('G-Exec · task DAG waves')
     expect(html).toContain('href="/runs?view=graph&amp;graph=error-recovery.json"')
     expect(html).not.toContain('broken.json')

@@ -41,6 +41,9 @@
 -- the run that started it in parent_run_id. loop.effect_ledger records every external or mutating effect of a run (a
 -- child run started, an epic or task created, a fact asserted, a connector called, a repo gate run, a rollback's
 -- receipt): append-only but for one change, an applied row marked compensated once by a rollback (guarded below).
+-- Spec 0057: loop.agent_messages holds the typed messages runs send each other (an agent_message event on each run's
+-- timeline), and loop.ontology_versions and loop.ontology_history the versioned ontology documents G-Onto proposes,
+-- applies and rolls back; two more event and effect kinds (agent_message; agent_message and ontology_change).
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -135,11 +138,11 @@ CREATE TABLE IF NOT EXISTS loop.events (
   created_at TIMESTAMPTZ NOT NULL
 );
 -- A table made by an older file has the old kind list; this one replaces it with the same text each time
--- (collision_override, spec 0028; reclaim_freed, spec 0031).
+-- (collision_override, spec 0028; reclaim_freed, spec 0031; agent_message, spec 0057).
 ALTER TABLE loop.events DROP CONSTRAINT IF EXISTS events_kind_check;
 ALTER TABLE loop.events ADD CONSTRAINT events_kind_check
   CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished', 'collision_override',
-                  'reclaim_freed'));
+                  'reclaim_freed', 'agent_message'));
 CREATE INDEX IF NOT EXISTS events_run ON loop.events (run_id, event_id);
 
 CREATE TABLE IF NOT EXISTS loop.steer_inbox (
@@ -171,6 +174,65 @@ CREATE TABLE IF NOT EXISTS loop.effect_ledger (
   CHECK ((status = 'compensated') = (compensated_by IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS effect_ledger_run ON loop.effect_ledger (run_id, created_at);
+-- Spec 0057 widens the effect kinds (agent_message, ontology_change): every row an older list allowed is still allowed.
+ALTER TABLE loop.effect_ledger DROP CONSTRAINT IF EXISTS effect_ledger_effect_kind_check;
+ALTER TABLE loop.effect_ledger ADD CONSTRAINT effect_ledger_effect_kind_check
+  CHECK (effect_kind IN ('child_run', 'task_created', 'fact_asserted', 'connector_call', 'repo_gate', 'rollback',
+                         'agent_message', 'ontology_change'));
+
+-- Spec 0057: the agents' messages between runs, the same columns as the SQLite store's agent_messages
+-- (src/loop_engine/checkpoint.py). A message is sent once (its id comes from the two runs, the channel, the type and
+-- its key or payload), acknowledged once by the run it is to, and never deleted (guarded below).
+CREATE TABLE IF NOT EXISTS loop.agent_messages (
+  message_id    TEXT PRIMARY KEY CHECK (message_id ~ '^msg-[0-9a-f]{24}$'),
+  from_run_id   TEXT NOT NULL REFERENCES loop.runs (run_id),
+  to_run_id     TEXT NOT NULL REFERENCES loop.runs (run_id),
+  from_agent    TEXT CHECK (from_agent IS NULL OR from_agent ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  to_agent      TEXT CHECK (to_agent IS NULL OR to_agent ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  channel       TEXT NOT NULL CHECK (channel ~ '^[a-z0-9][a-z0-9_.:-]{0,63}$'),
+  message_type  TEXT NOT NULL CHECK (message_type IN ('request', 'reply', 'note', 'handoff', 'finding')),
+  in_reply_to   TEXT CHECK (in_reply_to IS NULL OR in_reply_to ~ '^msg-[0-9a-f]{24}$'),
+  payload_json  JSONB NOT NULL CHECK (jsonb_typeof(payload_json) = 'object'),
+  created_at    TIMESTAMPTZ NOT NULL,
+  acked_at      TIMESTAMPTZ,
+  CHECK (from_run_id <> to_run_id)
+);
+CREATE INDEX IF NOT EXISTS agent_messages_to ON loop.agent_messages (to_run_id, created_at);
+CREATE INDEX IF NOT EXISTS agent_messages_from ON loop.agent_messages (from_run_id, created_at);
+
+-- Spec 0057: the ontology's versions (ontology_evolve.py), the same columns as the SQLite store's. ontology.json in git
+-- stays the base; a version is a whole document drafted against the one in force, proposed, then applied (at most one
+-- active) or rolled back; its content never changes, only its status. ontology_history is append-only: every
+-- propose, apply and rollback, naming the sha256 of the document in force before (the rollback snapshot).
+CREATE TABLE IF NOT EXISTS loop.ontology_versions (
+  version_id         TEXT PRIMARY KEY CHECK (version_id ~ '^ov-[0-9a-f]{24}$'),
+  version            TEXT NOT NULL CHECK (version ~ '^[0-9]{1,3}\.[0-9]{1,4}$'),
+  base_version       TEXT NOT NULL CHECK (base_version ~ '^[0-9]{1,3}\.[0-9]{1,4}$'),
+  base_sha256        TEXT NOT NULL CHECK (base_sha256 ~ '^[0-9a-f]{64}$'),
+  document_json      JSONB NOT NULL CHECK (jsonb_typeof(document_json) = 'object'),
+  document_sha256    TEXT NOT NULL CHECK (document_sha256 ~ '^[0-9a-f]{64}$'),
+  patch_json         JSONB NOT NULL CHECK (jsonb_typeof(patch_json) = 'object'),
+  status             TEXT NOT NULL CHECK (status IN ('proposed', 'active', 'superseded', 'rolled_back')),
+  proposed_by_run_id TEXT CHECK (proposed_by_run_id IS NULL OR proposed_by_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  created_at         TIMESTAMPTZ NOT NULL,
+  applied_at         TIMESTAMPTZ,
+  rolled_back_at     TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ontology_versions_one_active ON loop.ontology_versions (status)
+  WHERE status = 'active';
+CREATE TABLE IF NOT EXISTS loop.ontology_history (
+  seq             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  version_id      TEXT NOT NULL REFERENCES loop.ontology_versions (version_id),
+  action          TEXT NOT NULL CHECK (action IN ('propose', 'apply', 'rollback')),
+  from_version_id TEXT,
+  to_version_id   TEXT,
+  snapshot_sha256 TEXT NOT NULL CHECK (snapshot_sha256 ~ '^[0-9a-f]{64}$'),
+  actor           TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
+  run_id          TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  effect_id       TEXT CHECK (effect_id IS NULL OR effect_id ~ '^fx-[0-9a-f]{24}$'),
+  created_at      TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ontology_history_version ON loop.ontology_history (version_id, seq);
 
 CREATE TABLE IF NOT EXISTS loop.usage_ledger (
   usage_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -829,6 +891,50 @@ CREATE OR REPLACE TRIGGER effect_ledger_no_delete BEFORE DELETE ON loop.effect_l
 CREATE OR REPLACE TRIGGER effect_ledger_no_truncate BEFORE TRUNCATE ON loop.effect_ledger
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
+-- Spec 0057: a message is acknowledged once and never changed otherwise, nor deleted; an ontology version's content
+-- never changes (only its status and times) and it is never deleted; the ontology history only grows.
+CREATE OR REPLACE FUNCTION loop.agent_message_acked_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.acked_at IS NOT NULL OR NEW.acked_at IS NULL
+     OR NEW.message_id <> OLD.message_id OR NEW.from_run_id <> OLD.from_run_id OR NEW.to_run_id <> OLD.to_run_id
+     OR NEW.from_agent IS DISTINCT FROM OLD.from_agent OR NEW.to_agent IS DISTINCT FROM OLD.to_agent
+     OR NEW.channel <> OLD.channel OR NEW.message_type <> OLD.message_type
+     OR NEW.in_reply_to IS DISTINCT FROM OLD.in_reply_to OR NEW.payload_json <> OLD.payload_json
+     OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.agent_messages: a message is acknowledged once and never changed otherwise';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER agent_messages_acked_once BEFORE UPDATE ON loop.agent_messages
+  FOR EACH ROW EXECUTE FUNCTION loop.agent_message_acked_once();
+CREATE OR REPLACE TRIGGER agent_messages_no_delete BEFORE DELETE ON loop.agent_messages
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER agent_messages_no_truncate BEFORE TRUNCATE ON loop.agent_messages
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
+CREATE OR REPLACE FUNCTION loop.ontology_version_content_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.version_id <> OLD.version_id OR NEW.version <> OLD.version OR NEW.base_version <> OLD.base_version
+     OR NEW.base_sha256 <> OLD.base_sha256 OR NEW.document_json <> OLD.document_json
+     OR NEW.document_sha256 <> OLD.document_sha256 OR NEW.patch_json <> OLD.patch_json
+     OR NEW.proposed_by_run_id IS DISTINCT FROM OLD.proposed_by_run_id OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.ontology_versions: a version''s content never changes, only its status';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER ontology_versions_content_fixed BEFORE UPDATE ON loop.ontology_versions
+  FOR EACH ROW EXECUTE FUNCTION loop.ontology_version_content_fixed();
+CREATE OR REPLACE TRIGGER ontology_versions_no_delete BEFORE DELETE ON loop.ontology_versions
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER ontology_versions_no_truncate BEFORE TRUNCATE ON loop.ontology_versions
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER ontology_history_append_only BEFORE UPDATE OR DELETE ON loop.ontology_history
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER ontology_history_no_truncate BEFORE TRUNCATE ON loop.ontology_history
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
 CREATE OR REPLACE FUNCTION loop.run_identity_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.run_id <> OLD.run_id OR NEW.graph_id <> OLD.graph_id OR NEW.graph_sha256 <> OLD.graph_sha256
@@ -873,6 +979,9 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- Spec 0056: the effect ledger, as the board's events: facts_reader reads it (a run, a kind, a target and a payload that
 -- holds no key), facts_loader reads, appends and marks an effect compensated (UPDATE, which the trigger above allows
 -- only once and only for that), never DELETE.
+-- Spec 0057: the agents' messages, for loop-engine: it reads, sends and acknowledges them (UPDATE, which the trigger
+-- allows only for that), never DELETE; facts_reader never reads them (a payload is a run's working state). The ontology
+-- versions likewise (UPDATE of a status only) and the history appended only; facts_reader reads both.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -887,6 +996,7 @@ BEGIN
     GRANT SELECT ON loop.skill_sources TO facts_reader;
     GRANT SELECT ON loop.box_templates TO facts_reader;
     GRANT SELECT ON loop.effect_ledger TO facts_reader;
+    GRANT SELECT ON loop.ontology_versions, loop.ontology_history TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -908,6 +1018,9 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.box_templates TO facts_loader;
     GRANT SELECT, INSERT, UPDATE ON loop.effect_ledger TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.agent_messages, loop.ontology_versions TO facts_loader;
+    GRANT SELECT, INSERT ON loop.ontology_history TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
   END IF;
 END
 $$;

@@ -76,8 +76,8 @@ describe('one head, one breadcrumb, the wide column and /loops in the menu (spec
 })
 
 describe('the bundled loop graphs (spec 0053)', () => {
-  it('are all sixteen, each a valid drawing that passes the live answer\'s own check', () => {
-    expect(BUNDLED_GRAPHS).toHaveLength(16)
+  it('are all nineteen, each a valid drawing that passes the live answer\'s own check', () => {
+    expect(BUNDLED_GRAPHS).toHaveLength(19)
     for (const g of raw.graphs) expect(graphTopology(g), g.name).toEqual(g)
     expect(BUNDLED_ENTRIES.every((g) => g.valid && g.id && g.node_count)).toBe(true)
     for (const name of Object.keys(OPERATIONAL_GRAPHS)) expect(bundledTopology(name), name).not.toBeNull()
@@ -93,7 +93,7 @@ describe('the bundled loop graphs (spec 0053)', () => {
   })
   it('the gallery draws every graph as a thumbnail with its counts, never "None to show."', () => {
     const h = html(createElement(LoopGraphGallery, { graphs: [...BUNDLED_ENTRIES], source: 'bundled', note: 'Loop control is off.' }))
-    expect(h.match(/class="gthumb"/g)).toHaveLength(16)
+    expect(h.match(/class="gthumb"/g)).toHaveLength(19)
     expect(h).toContain('bundled with this build')
     expect(h).toMatch(/pr-review-loop\/v1<\/strong>/)
     expect(h).toMatch(/\d+ nodes · \d+ edges/)

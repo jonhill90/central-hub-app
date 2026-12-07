@@ -11,10 +11,11 @@ const NAMES = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()
 const load = (name: string) => graphTopology(JSON.parse(readFileSync(path.join(DIR, name), 'utf8'))) as GraphTopology
 
 describe('layoutGraph (spec 0029)', () => {
-  it('has all sixteen graphs, each kept whole by the topology check', () => {
+  it('has all nineteen graphs, each kept whole by the topology check', () => {
     // Spec 0040 adds infra-change, plan-decompose and research-synthesize; spec 0047 contradiction-resolve,
-    // error-recovery and task-dag-execute; spec 0048 graph-evolve, ontology-evolve, saga-compensate and topology-route.
-    expect(NAMES).toEqual(['bugfix-reproduce-loop.json', 'contradiction-resolve.json', 'deep-research-verify-loop.json', 'error-recovery.json', 'graph-evolve.json', 'high-risk-security-audit-loop.json', 'infra-change-loop.json', 'ontology-evolve.json', 'plan-decompose-loop.json', 'pr-review-loop.json', 'research-synthesize-loop.json', 'saga-compensate.json', 'scheduled-eval-loop.json', 'supervised-lane-loop.json', 'task-dag-execute.json', 'topology-route.json'])
+    // error-recovery and task-dag-execute; spec 0048 graph-evolve, ontology-evolve, saga-compensate and topology-route;
+    // spec 0057 hook-loop, provenance-loop and zeroshot-loop.
+    expect(NAMES).toEqual(['bugfix-reproduce-loop.json', 'contradiction-resolve.json', 'deep-research-verify-loop.json', 'error-recovery.json', 'graph-evolve.json', 'high-risk-security-audit-loop.json', 'hook-loop.json', 'infra-change-loop.json', 'ontology-evolve.json', 'plan-decompose-loop.json', 'pr-review-loop.json', 'provenance-loop.json', 'research-synthesize-loop.json', 'saga-compensate.json', 'scheduled-eval-loop.json', 'supervised-lane-loop.json', 'task-dag-execute.json', 'topology-route.json', 'zeroshot-loop.json'])
     for (const name of NAMES) {
       const t = load(name)
       expect(t?.valid, name).toBe(true)

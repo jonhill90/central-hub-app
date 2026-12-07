@@ -18,6 +18,10 @@
                                  [--enable-scheduler [--scheduler-tick-seconds S]]]
     python -m loop_engine ontology-sync (--db FILE | --pg-dsn-env [VAR]) [--json]
     python -m loop_engine seed-starter (--db FILE | --pg-dsn-env [VAR]) [--json] [--dry-run]
+    python -m loop_engine compose SPEC.json [--out FILE [--force]] [--pr-draft FILE]
+                                  [--commit-to REPO [--push --yes]]
+    python -m loop_engine ontology-versions list|propose|apply|rollback|export (--db FILE | --pg-dsn-env [VAR])
+                                  [--version-id ID] [--patch FILE] [--actor NAME]
     python -m loop_engine worker --hub-url URL --token-file FILE --worker-id ID --harnesses H[,H...]
                                  [--command-template T] [--workdir DIR] [--job-timeout S] [--max-jobs N]
 
@@ -102,6 +106,15 @@ else 8 (it was 2), from 1 to 64; a run parked WAITING_CHILDREN holds none, and s
 children stopped when it starts. With `--allow-live-workbench`, `--repo-gate-config FILE` (or
 LOOP_ENGINE_REPO_GATE_CONFIG) binds repo_gate's allowlisted check commands (repo_gate.py), and a live worker calls the
 connector actions its agent is granted as structured tools (worker_tools.py).
+
+Spec 0057: `compose` turns a structured loop specification into a graph file checked by V01-V08 (composer.py): it
+prints the graph or writes `--out` (a new file unless `--force`), writes the pull request draft with `--pr-draft`, and
+with `--commit-to REPO` commits the graph and its web fixture on a new local branch; it pushes only with `--push --yes`.
+Exit 0, 1 for a specification that makes no valid graph (each problem printed), 2 for one that cannot be read.
+`ontology-versions` lists the ontology's versions, proposes one from a G-Onto patch, applies one (the one in force
+before is its rollback snapshot), rolls back the one in force, or exports a version's ontology.json text
+(ontology_evolve.py). serve's retrieval store computes embeddings when the environment names a producer
+(LOOP_ENGINE_EMBEDDINGS_URL and LOOP_ENGINE_EMBEDDINGS_KEY, or LOOP_ENGINE_EMBEDDINGS=hashing; embeddings.py).
 """
 
 from __future__ import annotations
@@ -111,8 +124,10 @@ import contextlib
 import json
 import os
 import re
+import subprocess
 import sys
 import uuid
+from pathlib import Path
 from typing import Any, Callable
 
 from .checkpoint import FINAL_STATUSES, CheckpointError, CheckpointStore, RunLockedError
@@ -332,16 +347,23 @@ def _facts_factory(args: argparse.Namespace) -> Callable[[], Any]:
 
 
 def _rag_factory(args: argparse.Namespace) -> Callable[[], Any]:
-    """serve's retrieval store (specs 0033, 0041), on the same database as its checkpoints, opened per request."""
+    """serve's retrieval store (specs 0033, 0041), on the same database as its checkpoints, opened per request; with
+    the embedding producer the environment names (spec 0057, embeddings.py), or none: retrieval by text alone."""
+    from .embeddings import producer_from_env
+
+    try:
+        embedder = producer_from_env()
+    except ValueError as exc:
+        raise SystemExit(f"loop-engine serve: {exc}") from None
     if not args.pg_dsn_env:
         from .rag_store import SqliteRagStore
 
         path = args.db
-        return lambda: SqliteRagStore(path)
+        return lambda: SqliteRagStore(path, embedder=embedder)
     dsn = _pg_dsn(args.pg_dsn_env)
     from .pg_checkpoint import PgRagStore
 
-    return lambda: PgRagStore(dsn, env_name=args.pg_dsn_env)
+    return lambda: PgRagStore(dsn, env_name=args.pg_dsn_env, embedder=embedder)
 
 
 def _chat(args: argparse.Namespace, facts: Callable[[], Any] | None = None) -> Any:
@@ -432,6 +454,87 @@ def _emit_facts(args: argparse.Namespace) -> int:
         print(f"loop-engine emit-facts: {exc}", file=sys.stderr)
         return 1
     sys.stdout.write(text)
+    return 0
+
+
+def _compose(args: argparse.Namespace) -> int:
+    """Spec 0057: a structured loop specification to a validated graph file (composer.py), and its PR draft."""
+    from .composer import ComposeError, compose, format_graph, pr_draft, submit_pr, write_graph
+
+    try:
+        spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
+        graph = compose(spec)
+        if args.out:
+            write_graph(graph, args.out, overwrite=args.force)
+        else:
+            sys.stdout.write(format_graph(graph))
+        draft = pr_draft(graph, spec)
+        if args.pr_draft:
+            Path(args.pr_draft).write_text(json.dumps(draft, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if args.commit_to:
+            done = submit_pr(draft, args.commit_to, push=args.push, confirm=args.yes)
+            print(f"loop-engine compose: committed on {done['branch']}" + (", pushed" if done["pushed"] else
+                                                                            "; not pushed"), file=sys.stderr)
+    except (OSError, ValueError) as exc:
+        print(f"loop-engine compose: the specification cannot be read ({exc.__class__.__name__})", file=sys.stderr)
+        return 2
+    except ComposeError as exc:
+        print("loop-engine compose: the specification makes no valid graph:", file=sys.stderr)
+        for problem in exc.problems[:20]:
+            print(f"  {problem}", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as exc:
+        print(f"loop-engine compose: git refused the commit (exit {exc.returncode})", file=sys.stderr)
+        return 1
+    if args.out:
+        print(f"loop-engine compose: wrote {args.out}: valid {graph['graph']} ({len(graph['nodes'])} nodes, "
+              f"{len(graph['edges'])} edges)", file=sys.stderr)
+    return 0
+
+
+def _ontology_versions(args: argparse.Namespace) -> int:
+    """Spec 0057: list, propose, apply, roll back or export the ontology's versions (ontology_evolve.py)."""
+    from .ontology_evolve import OntologyInvalid, apply_version, propose, publish_text, rollback_version
+
+    try:
+        factory = _existing_store(args, "ontology-versions")
+        with contextlib.closing(factory()) as store:
+            if args.action == "list":
+                rows = store.ontology_versions()
+                result: Any = [{k: r[k] for k in ("version_id", "version", "status", "base_version",
+                                                  "document_sha256", "created_at", "applied_at", "rolled_back_at")}
+                               for r in rows]
+            elif args.action == "propose":
+                if not args.patch:
+                    raise _Usage("propose needs --patch FILE (a G-Onto patch)")
+                patch = json.loads(Path(args.patch).read_text(encoding="utf-8"))
+                row = propose(store, patch, actor=args.actor)
+                result = {k: row[k] for k in ("version_id", "version", "status", "created")}
+            elif args.action == "apply":
+                if not args.version_id:
+                    raise _Usage("apply needs --version-id")
+                result = apply_version(store, args.version_id, actor=args.actor)
+            elif args.action == "rollback":
+                result = rollback_version(store, args.version_id, actor=args.actor)
+            else:
+                row = store.get_ontology_version(args.version_id) if args.version_id else store.active_ontology_version()
+                if row is None:
+                    raise _Usage("no such version (and none is in force)")
+                sys.stdout.write(publish_text(row["document"]))
+                return 0
+    except _Usage as exc:
+        print(f"loop-engine ontology-versions: {exc}", file=sys.stderr)
+        return 2
+    except OntologyInvalid as exc:
+        print(f"loop-engine ontology-versions: not a valid successor: {'; '.join(exc.problems[:10])}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as exc:
+        print(f"loop-engine ontology-versions: the patch cannot be read ({exc.__class__.__name__})", file=sys.stderr)
+        return 2
+    except CheckpointError as exc:
+        print(f"loop-engine ontology-versions: {exc}", file=sys.stderr)
+        return 1
+    sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
     return 0
 
 
@@ -891,6 +994,22 @@ def main(argv: list[str] | None = None) -> int:
     pg_option(seed)
     seed.add_argument("--json", action="store_true", help="print what was written as JSON")
     seed.add_argument("--dry-run", action="store_true", help="say what would be written and write nothing")
+    compose_cmd = commands.add_parser("compose", help="a loop specification to a validated graph file (spec 0057)")
+    compose_cmd.add_argument("spec", metavar="SPEC.json", help="the structured loop specification")
+    compose_cmd.add_argument("--out", metavar="FILE", help="write the graph here (else print it)")
+    compose_cmd.add_argument("--force", action="store_true", help="replace --out when it exists")
+    compose_cmd.add_argument("--pr-draft", metavar="FILE", help="write the pull request draft (JSON) here")
+    compose_cmd.add_argument("--commit-to", metavar="REPO", help="commit the draft on a new local branch of REPO")
+    compose_cmd.add_argument("--push", action="store_true", help="with --commit-to: push the branch (needs --yes)")
+    compose_cmd.add_argument("--yes", action="store_true", help="confirm --push")
+    versions = commands.add_parser("ontology-versions", help="the ontology's versions: list, propose, apply, "
+                                   "rollback, export (spec 0057)")
+    versions.add_argument("action", choices=("list", "propose", "apply", "rollback", "export"))
+    versions.add_argument("--version-id", help="the version (apply; rollback and export default to the one in force)")
+    versions.add_argument("--patch", metavar="FILE", help="propose: a G-Onto patch (JSON)")
+    versions.add_argument("--actor", default="loop-engine-cli", help="who is recorded in the history")
+    versions.add_argument("--db", help="the SQLite checkpoint file")
+    pg_option(versions)
     from .harness_worker import add_arguments as worker_arguments
 
     worker = commands.add_parser("worker", help="the subscription harness pull worker an agent box runs (spec 0044)")
@@ -914,6 +1033,10 @@ def main(argv: list[str] | None = None) -> int:
         return _ontology_sync(args)
     if args.command == "seed-starter":
         return _seed_starter(args)
+    if args.command == "compose":
+        return _compose(args)
+    if args.command == "ontology-versions":
+        return _ontology_versions(args)
     if args.command == "worker":
         from .harness_worker import main as worker_main
 

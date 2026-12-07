@@ -13,7 +13,7 @@ PostgreSQL 16's initdb and pg_ctl under /tmp, on a Unix socket only, removed aft
 
 In that database it applies facts-db's three tables with facts_loader's and facts_reader's grants, and loop-engine's
 schema with `migrate`, run twice. Every role signs in with a random password from a libpq password file, so no DSN
-holds one. Then it starts `serve` on a free loopback port with a random bearer token and the sixteen starter graphs,
+holds one. Then it starts `serve` on a free loopback port with a random bearer token and the nineteen starter graphs,
 and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line each), with spec 0031's check (the
 pressure gate's typed absence, a collision overridden through loop_start with an audited force_reason, and reclaim)
 and spec 0038's (a live chat turn with a workbench agent, against a stand-in OpenAI-compatible provider on loopback
@@ -433,14 +433,14 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         ok(str(n), "auth", "serve: /healthz 200, /graphs 401 without or with a wrong token, 200 with it; hub-mcp: "
            "wrong token loop_api_unauthorized, lab-viewers may loop_graphs, loop_start forbidden_admin_required")
 
-        # 3. loop_graphs: the sixteen starter graphs from live GET /graphs, and one's topology from GET /graphs/<name>.
+        # 3. loop_graphs: the nineteen starter graphs from live GET /graphs, and one's topology from GET /graphs/<name>.
         with caller(ADMINS):
             listed = server.loop_graphs()
         expect(listed.get("ok") is True, f"loop_graphs: {listed.get('reason')}")
         entries = listed["result"]["graphs"]
         files = sorted(p.name for p in GRAPHS.glob("*.json"))
-        expect(len(files) == 16 and sorted(e.get("name") for e in entries) == files,
-               f"loop_graphs lists {[e.get('file') for e in entries]}, the folder {files}")
+        expect(len(files) == 19 and sorted(e.get("name") for e in entries) == files,
+               f"loop_graphs lists {[e.get('name') for e in entries]}, the folder {files}")
         expect(all(e.get("valid") is True for e in entries), "a starter graph is not valid in GET /graphs")
         # Spec 0028: the real nodes and edges of the supervised lane, as the file has them, and no path.
         status, topo = get_json(url + "/graphs/" + SUPERVISED_GRAPH, le.token)
@@ -573,11 +573,11 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
             d = mcp_tool(client, 11, "loop_run_detail", {"run_id": audit_run})
             s = mcp_tool(client, 12, "graph_stats", {})
         expect(names == smoke.EXPECTED_TOOLS and len(listed_tools) == len(names), f"tools/list over MCP: {sorted(names)}")
-        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 16, "loop_graphs over MCP")
+        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 19, "loop_graphs over MCP")
         expect(d.get("run", {}).get("status") == "DELIVERED", "loop_run_detail over MCP")
         expect(s.get("facts") == stats["facts"], "graph_stats over MCP")
         n += 1
-        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (16), "
+        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (19), "
            "loop_run_detail (DELIVERED), "
            f"graph_stats ({s['facts']} facts) through hub-mcp's streamable HTTP")
 

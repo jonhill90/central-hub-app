@@ -1,6 +1,6 @@
 // Spec 0053: a loop graph as a small picture, for /harness' and /runs' catalog cards: the same layout GraphTopologySvg
 // draws (src/lib/graph-layout.ts), scaled into its card, each step a box tinted by its kind and each edge its path, with
-// no label, so sixteen fit on a screen. The card around it names the graph and links to the full drawing. No hook.
+// no label, so nineteen fit on a screen. The card around it names the graph and links to the full drawing. No hook.
 import { layoutGraph, type Topology } from '@/lib/graph-layout'
 
 export function GraphThumb({ topology, label }: { topology: Topology; label: string }) {

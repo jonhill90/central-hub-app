@@ -521,7 +521,7 @@ def test_a_worker_or_judge_may_name_an_agent_and_nothing_else_may():
 def test_there_are_nine_graphs_all_valid_and_the_new_three_dry_run_to_their_end():
     from loop_engine.dispatch import dry_bindings
 
-    assert len(GRAPHS) == 16 and all(validate_graph(starter(p.stem)) == [] for p in GRAPHS)  # nine, 0047's three, 0048's four
+    assert len(GRAPHS) == 19 and all(validate_graph(starter(p.stem)) == [] for p in GRAPHS)  # nine, 0047's three, 0048's four, 0057's three
     for name, asks in (("research-synthesize-loop", 0), ("plan-decompose-loop", 1), ("infra-change-loop", 1)):
         data = starter(name)
         with CheckpointStore() as store:

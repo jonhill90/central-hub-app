@@ -44,7 +44,9 @@ export const RUN_SQL = `${RUN_SELECT.replace(' FROM loop.runs AS r', `${LEASE_SE
 // $1 run_id, $2 how many of the newest rows; returned oldest first.
 export const STEPS_SQL = `SELECT step_index, node_id, round_num, status, verdict, tokens_in::text AS tokens_in, tokens_out::text AS tokens_out, receipt_sha256, ${T('created_at')} AS created_at`
   + ' FROM (SELECT * FROM loop.steps WHERE run_id = $1::text ORDER BY seq DESC LIMIT $2::int) AS s ORDER BY step_index, seq'
-export const EVENTS_SQL = `SELECT kind, node_id, step_index, ${T('created_at')} AS created_at`
+// Spec 0057: an agent_message event's body (the two runs, agents, channel and type; never the payload) is read too.
+export const EVENTS_SQL = `SELECT kind, node_id, step_index, ${T('created_at')} AS created_at,`
+  + " CASE WHEN kind = 'agent_message' THEN body END AS body"
   + ' FROM (SELECT * FROM loop.events WHERE run_id = $1::text ORDER BY event_id DESC LIMIT $2::int) AS e ORDER BY event_id'
 export const COUNTS_SQL = 'SELECT (SELECT COUNT(*) FROM loop.steps WHERE run_id = $1::text)::text AS steps, (SELECT COUNT(*) FROM loop.events WHERE run_id = $1::text)::text AS events'
 

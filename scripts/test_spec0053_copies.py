@@ -47,10 +47,10 @@ class BundledGraphs(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_sixteen_graphs_and_no_connection(self) -> None:
+    def test_nineteen_graphs_and_no_connection(self) -> None:  # sixteen at spec 0053, nineteen since spec 0057
         data = json.loads(BUNDLED.read_text(encoding="utf-8"))
         self.assertEqual(len(data["graphs"]), len(list((ROOT / "services/loop-engine/graphs").glob("*.json"))))
-        self.assertEqual(len(data["graphs"]), 16)
+        self.assertEqual(len(data["graphs"]), 19)
         text = BUNDLED.read_text(encoding="utf-8")
         self.assertNotIn('"connection"', text)
         self.assertNotIn('"connections"', text)

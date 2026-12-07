@@ -64,10 +64,16 @@ const WORKBENCH: Record<string, string[]> = {
   '/api/v1/workbench/boxes/{boxId}/tty': ['post'],
   '/api/v1/workbench/boxes/{boxId}/tty/{sessionId}': ['get', 'post', 'delete'],
   '/api/v1/workbench/boxes/{boxId}/watch': ['get'],
+  // Spec 0059: the connector approval queue, marketplace import and Paperclip's status.
+  '/api/v1/workbench/approvals': ['get'],
+  '/api/v1/workbench/approvals/{approvalId}/approve': ['post'],
+  '/api/v1/workbench/approvals/{approvalId}/reject': ['post'],
+  '/api/v1/workbench/marketplace/import': ['post'],
+  '/api/v1/workbench/paperclip/status': ['get'],
 }
 
 describe('openapi/hub-api.yaml', () => {
-  it('is OpenAPI 3.1 and defines the read-only operations, the four loop control POSTs of spec 0025, the graph list of spec 0026, one graph of spec 0029, the workbench of spec 0035, its chat of spec 0038, the task board of spec 0039, the knowledge graph of spec 0041, the capabilities of spec 0042, the chat threads of spec 0043, the harness workers and jobs of spec 0044, the secret vault of spec 0045, the boxes and connector actions of spec 0046, the schedules of spec 0047, the skill sources of spec 0049, the box templates of spec 0050, the dictionary of spec 0055 and the box terminal and watch view of spec 0058', () => {
+  it('is OpenAPI 3.1 and defines the read-only operations, the four loop control POSTs of spec 0025, the graph list of spec 0026, one graph of spec 0029, the workbench of spec 0035, its chat of spec 0038, the task board of spec 0039, the knowledge graph of spec 0041, the capabilities of spec 0042, the chat threads of spec 0043, the harness workers and jobs of spec 0044, the secret vault of spec 0045, the boxes and connector actions of spec 0046, the schedules of spec 0047, the skill sources of spec 0049, the box templates of spec 0050, the dictionary of spec 0055, the box terminal and watch view of spec 0058 and the approval queue, marketplace import and Paperclip status of spec 0059', () => {
     expect(spec.openapi).toMatch(/^3\.1\./)
     expect(Object.keys(spec.paths).sort()).toEqual(['/api/v1/agents', '/api/v1/catalog', '/api/v1/dictionary', '/api/v1/facts', '/api/v1/facts/stats', '/api/v1/notebook', '/api/v1/notebook/folder', '/api/v1/notebook/note', '/api/v1/notebook/search', '/api/v1/runs', '/api/v1/runs/graphs', '/api/v1/runs/graphs/{name}', ...CONTROL, '/api/v1/runs/{runId}', '/api/v1/systems/proxmox', '/api/v1/work', ...Object.keys(WORKBENCH)].sort())
     for (const [p, ops] of Object.entries(spec.paths)) {

@@ -351,7 +351,7 @@ class WorkbenchNodeExecutor:
             with contextlib.closing(self._factory()) as store:
                 for item in reply.calls[:MAX_TOOL_CALLS]:
                     answer_body, line = run_call(item, tools, self._gate, tool_policy, self._connectors, store,
-                                                 actor=f"agent:{agent['agent_id']}")
+                                                 actor=f"agent:{agent['agent_id']}", run_id=request.run_id)
                     if line.get("status") not in ("refused", "error"):
                         line["effect_id"] = self._effect(request, "connector_call", f"connector:{tools[item.name].connector_id}",
                                                          {"action": tools[item.name].action, "status": line.get("status"),

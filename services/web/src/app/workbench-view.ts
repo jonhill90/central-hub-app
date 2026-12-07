@@ -14,6 +14,10 @@ import { loadSkillSources } from '@/lib/skill-sources-control'
 import type { SkillSourcesView } from '@/lib/skill-sources'
 import { listBoxTemplates } from '@/lib/box-templates-control'
 import type { BoxTemplatesRead } from '@/lib/box-templates'
+import { loadApprovals } from '@/lib/approvals-control'
+import type { ApprovalsView } from '@/lib/approvals'
+import { loadPaperclip } from '@/lib/paperclip-control'
+import type { PaperclipView } from '@/lib/paperclip'
 
 export async function workbenchView(extras: readonly ('connectors' | 'marketplace')[] = []): Promise<WorkbenchView> {
   if (!configured()) return loadWorkbench(() => undefined, {}, extras)
@@ -50,4 +54,12 @@ export async function skillSourcesView(canWrite: boolean): Promise<SkillSourcesV
   if (!configured()) return loadSkillSources(() => undefined, false)
   const c = (await cookies()).get(SESSION_COOKIE)?.value
   return loadSkillSources(() => c, canWrite)
+}
+
+/** Spec 0059: what /connect/systems reads besides connectView: the pending approvals (an admin's; a viewer's is not asked
+ *  for) and Paperclip's status, one after the other on one cookie read. With loop control off nothing is read or called. */
+export async function systemsExtras(canWrite: boolean): Promise<{ approvals: ApprovalsView; paperclip: PaperclipView }> {
+  if (!configured()) return { approvals: await loadApprovals(() => undefined, false), paperclip: await loadPaperclip(() => undefined) }
+  const c = (await cookies()).get(SESSION_COOKIE)?.value
+  return { approvals: await loadApprovals(() => c, canWrite), paperclip: await loadPaperclip(() => c) }
 }

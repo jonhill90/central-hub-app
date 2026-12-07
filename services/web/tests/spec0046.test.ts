@@ -265,10 +265,11 @@ describe('a connector\'s Run Action (spec 0046)', () => {
     expect(executeOut({ ...RESULT, extra: 1 })).toEqual(RESULT)
   })
   it('the GitHub and Obsidian cards offer Run Action to an admin, and the drawer renders its form', () => {
-    expect(CONNECTORS.map(canRun)).toEqual([true, true, false])
+    // Spec 0059: Grafana has read actions too now (health, list_dashboards, list_alerts).
+    expect(CONNECTORS.map(canRun)).toEqual([true, true, true])
     const view: WorkbenchView = { state: 'on', canWrite: true, agents: [], providers: [], models: [], usage: null, connectors: CONNECTORS, notes: {} }
     const html = renderToStaticMarkup(createElement(ConnectorsTab, { view }))
-    expect(html.match(/Run Action<\/button>/g)).toHaveLength(2)
+    expect(html.match(/Run Action<\/button>/g)).toHaveLength(3)
     const drawer = renderToStaticMarkup(createElement(ConnectorRunDrawer, { connector: CONNECTORS[1], onClose: () => undefined }))
     expect(drawer).toContain('Run Action · Obsidian vault')
     expect(drawer).toContain('<option value="search_notes" selected="">Search notes (search_notes)</option>')

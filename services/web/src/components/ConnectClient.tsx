@@ -27,6 +27,8 @@ import { LANE_FILTERS, catalogEntry, matchesLane, savedLane, unsavedCatalog, typ
 import { providerSlug } from '@/lib/brand-icons'
 import type { IdentityView } from '@/lib/identity'
 import type { SkillSourcesView } from '@/lib/skill-sources'
+import type { ApprovalsView } from '@/lib/approvals'
+import type { PaperclipView } from '@/lib/paperclip'
 import { ConnectorsTab, MarketplaceTab } from './ConnectCapabilities'
 import { ConnectIdentity } from './ConnectIdentity'
 import { SkillSourcesPanel } from './SkillSourcesPanel'
@@ -92,12 +94,15 @@ export function ConnectNav({ current }: { current: ConnectTab }) {
   )
 }
 
-export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault = VAULT_OFF, initialTab, initialModal, identity, sources }: {
+export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault = VAULT_OFF, initialTab, initialModal, identity, sources, approvals, paperclip }: {
   view: WorkbenchView; harness?: HarnessView; vault?: VaultView; initialTab: ConnectTab; initialModal?: boolean
   /** Spec 0049: the sign-in settings and viewer, for Identity & Access. */
   identity?: IdentityView
   /** Spec 0049: the skill source registry's first read, for the extensions section. */
   sources?: SkillSourcesView
+  /** Spec 0059: the approval queue's first read, and Paperclip's status, for Systems & Infrastructure. */
+  approvals?: ApprovalsView
+  paperclip?: PaperclipView
 }) {
   const live = view.state === 'on'
   const [vault, setVault] = useState<VaultView>(initialVault)
@@ -133,7 +138,7 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
         </>
       )}
       {tab === 'identity' && <ConnectIdentity view={view} identity={identity} />}
-      {tab === 'connectors' && <ConnectorsTab view={view} vault={vault} onVault={onVault} />}
+      {tab === 'connectors' && <ConnectorsTab view={view} vault={vault} onVault={onVault} approvals={approvals} paperclip={paperclip} />}
       {tab === 'marketplace' && (
         <>
           <SkillSourcesPanel view={sources} />

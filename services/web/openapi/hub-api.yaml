@@ -1609,11 +1609,13 @@ paths:
   /api/v1/workbench/connectors/{connectorId}/execute:
     post:
       operationId: executeConnectorAction
-      summary: Run one GitHub (repo_info, list_prs, list_issues, read_file) or Obsidian (list_folder, read_note, search_notes) action with the connector's key, which is never answered; the answer bounded and redacted, the run on the change trail (loop-engine POST /workbench/connectors/<id>/execute). Opt-in, admins only (spec 0046)
+      summary: Run one connector action with the connector's key, which is never answered; the answer bounded and redacted, the run on the change trail (loop-engine POST /workbench/connectors/<id>/execute). GitHub and Obsidian (spec 0046), and the read-only inspect actions of Proxmox, Grafana, OPNsense, Keycloak, OpenBao (key names only), Kubernetes and Paperclip (spec 0059). Opt-in, admins only
       description: >
-        From this site only. A write (comment_issue, append_note) is refused: 403 read_only_connector on a read-only
-        connector, 409 approval_required on an approval-gated one. A path with an empty, '.' or '..' segment is 400, and
-        a host that resolves to an address that is not public 403 ssrf_blocked.
+        From this site only. A write (comment_issue, create_pr, append_note, paperclip_create_task,
+        paperclip_update_status) is never run on the spot: 403 read_only_connector on a read-only connector, and on an
+        approval-gated one 202 with status queued and data {approval_id, approval_status}, the action waiting in the
+        approval queue (spec 0059). A path with an empty, '.' or '..' segment is 400, a host that resolves to an address
+        that is not public 403 ssrf_blocked, a Paperclip action while loop-engine's switch is off 503 paperclip_disabled.
       parameters:
         - {name: connectorId, in: path, required: true, schema: {$ref: '#/components/schemas/WorkbenchSlug'}}
       requestBody:
@@ -1621,11 +1623,102 @@ paths:
         content: {application/json: {schema: {$ref: '#/components/schemas/ConnectorExecute'}}}
       responses:
         '200': {description: The action's outcome and its data, content: {application/json: {schema: {$ref: '#/components/schemas/ConnectorExecuteResult'}}}}
+        '202': {description: "Spec 0059: a write queued for an admin's approval, never run yet", content: {application/json: {schema: {$ref: '#/components/schemas/ConnectorExecuteResult'}}}}
         '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
         '401': {$ref: '#/components/responses/WorkbenchSignIn'}
         '403': {$ref: '#/components/responses/WorkbenchForbidden'}
         '404': {$ref: '#/components/responses/WorkbenchNotFound'}
         '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/approvals:
+    get:
+      operationId: listConnectorApprovals
+      summary: The connector approval queue, newest first; a queued write's params may hold a comment's text (loop-engine GET /workbench/approvals). Admins only (spec 0059)
+      description: Admins only, even to read. status is pending, approved, rejected, executed, failed or all (default all); limit 1 to 200 (default 50). Never cached.
+      parameters:
+        - {name: status, in: query, required: false, schema: {enum: [pending, approved, rejected, executed, failed, all]}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200}}
+      responses:
+        '200': {description: The approvals and how many are pending, content: {application/json: {schema: {$ref: '#/components/schemas/ApprovalListResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/approvals/{approvalId}/approve:
+    post:
+      operationId: approveConnectorApproval
+      summary: Approve a queued write, which loop-engine then runs once with the connector's key, its receipt kept on the approval and, for a run's write, in the run's effect ledger (loop-engine POST /workbench/approvals/<id>/approve). Admins only (spec 0059)
+      description: From this site only. A decided approval is 409 approval_not_pending; it never runs twice.
+      parameters:
+        - {name: approvalId, in: path, required: true, schema: {$ref: '#/components/schemas/ApprovalId'}}
+      requestBody:
+        required: false
+        content: {application/json: {schema: {$ref: '#/components/schemas/ApprovalDecision'}}}
+      responses:
+        '200': {description: The approval as decided and the action's outcome, content: {application/json: {schema: {$ref: '#/components/schemas/ApprovalApproveResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/approvals/{approvalId}/reject:
+    post:
+      operationId: rejectConnectorApproval
+      summary: Reject a queued write; it never runs (loop-engine POST /workbench/approvals/<id>/reject). Admins only (spec 0059)
+      description: From this site only. A decided approval is 409 approval_not_pending.
+      parameters:
+        - {name: approvalId, in: path, required: true, schema: {$ref: '#/components/schemas/ApprovalId'}}
+      requestBody:
+        required: false
+        content: {application/json: {schema: {$ref: '#/components/schemas/ApprovalDecision'}}}
+      responses:
+        '200': {description: The approval as rejected, content: {application/json: {schema: {$ref: '#/components/schemas/ApprovalRejectResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/marketplace/import:
+    post:
+      operationId: importMarketplaceItem
+      summary: Inspect a registered, enabled skill source's manifest at its pinned ref (fetched by loop-engine, SSRF-pinned, size and time capped), or install one of its items into the installed plugins (loop-engine POST /workbench/marketplace/import). Admins only (spec 0059)
+      description: >
+        From this site only. install false (the default) answers what the manifest declares (200); install true
+        installs one item (201), on the change trail. A source whose ref is not a commit needs the manifest's sha256.
+        A refusal's code is one of source_disabled, source_not_fetchable, host_not_allowed, ref_not_pinned,
+        manifest_too_large, manifest_invalid, sha256_mismatch, fetch_failed, ssrf_blocked, item_required, no_such_item.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/MarketplaceImportInput'}}}
+      responses:
+        '200': {description: What the manifest declares, content: {application/json: {schema: {$ref: '#/components/schemas/MarketplaceImportResult'}}}}
+        '201': {description: The item installed, content: {application/json: {schema: {$ref: '#/components/schemas/MarketplaceImportResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '409': {$ref: '#/components/responses/WorkbenchConflict'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/paperclip/status:
+    get:
+      operationId: getPaperclipStatus
+      summary: Whether loop-engine's Paperclip adapter is switched on (LOOP_ENGINE_PAPERCLIP_ENABLED, off by default), whether the vps-egress proxy is configured, c1's egress verdict, the adapter's actions and the Paperclip connectors saved (loop-engine GET /workbench/paperclip/status). Any signed-in caller (spec 0059)
+      responses:
+        '200': {description: Paperclip's status, content: {application/json: {schema: {$ref: '#/components/schemas/PaperclipStatusResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
@@ -1854,6 +1947,165 @@ paths:
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
+    C1Egress:
+      type: object
+      additionalProperties: false
+      required: [status, reason]
+      description: "Spec 0059: whether loop-engine on c1 can reach the system at all, by its NetworkPolicy's egress (DNS, facts-db and public HTTPS on 443; the API server with liveBoxes; OpenBao with secretVault openbao; the VPS only through vps-egress)"
+      properties:
+        status: {enum: [reachable, unreachable_from_c1, needs_egress_switch]}
+        reason: {type: string, maxLength: 300}
+    ApprovalId: {type: string, pattern: '^apr-[0-9a-f]{24}$'}
+    ApprovalStatus: {enum: [pending, approved, rejected, executed, failed]}
+    ApprovalDecision:
+      type: object
+      additionalProperties: false
+      properties:
+        note: {type: string, maxLength: 500, description: kept with the decision; nothing shaped like a key}
+    ApprovalReceipt:
+      type: object
+      additionalProperties: false
+      required: [status, http_status, latency_ms, reason, data, executed_at, effect_id]
+      properties:
+        status: {type: string, pattern: '^[a-z_]{1,40}$'}
+        http_status: {type: [integer, 'null'], minimum: 100, maximum: 599}
+        latency_ms: {type: [integer, 'null'], minimum: 0}
+        reason: {type: [string, 'null'], pattern: '^[a-z0-9_]{1,40}$'}
+        data: {description: the action's answer as loop-engine bounded and redacted it}
+        executed_at: {oneOf: [{$ref: '#/components/schemas/WorkbenchTime'}, {type: 'null'}]}
+        effect_id: {type: [string, 'null'], pattern: '^[A-Za-z0-9_-]{1,64}$'}
+    Approval:
+      type: object
+      additionalProperties: false
+      required: [approval_id, connector_id, kind, action, params, run_id, requested_by, status, decided_by, decided_at, decision_note, receipt, created_at, updated_at]
+      properties:
+        approval_id: {$ref: '#/components/schemas/ApprovalId'}
+        connector_id: {$ref: '#/components/schemas/WorkbenchSlug'}
+        kind: {$ref: '#/components/schemas/WorkbenchSlug'}
+        action: {type: string, pattern: '^[a-z][a-z_]{1,31}$'}
+        params: {type: object, description: the queued action's params; nothing shaped like a key}
+        run_id: {type: [string, 'null'], pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}
+        requested_by: {type: string, maxLength: 128}
+        status: {$ref: '#/components/schemas/ApprovalStatus'}
+        decided_by: {type: [string, 'null'], maxLength: 128}
+        decided_at: {oneOf: [{$ref: '#/components/schemas/WorkbenchTime'}, {type: 'null'}]}
+        decision_note: {type: string, maxLength: 500}
+        receipt: {oneOf: [{$ref: '#/components/schemas/ApprovalReceipt'}, {type: 'null'}]}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    ApprovalListResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [approvals, count, pending]
+          properties:
+            approvals: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/Approval'}}
+            count: {type: integer, minimum: 0}
+            pending: {type: integer, minimum: 0}
+    ApprovalApproveResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [approval, result]
+          properties:
+            approval: {$ref: '#/components/schemas/Approval'}
+            result: {oneOf: [{$ref: '#/components/schemas/ConnectorExecuteResult/properties/result'}, {type: 'null'}]}
+    ApprovalRejectResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result: {type: object, additionalProperties: false, required: [approval], properties: {approval: {$ref: '#/components/schemas/Approval'}}}
+    MarketplaceImportInput:
+      type: object
+      additionalProperties: false
+      required: [source_id]
+      properties:
+        source_id: {$ref: '#/components/schemas/SkillSourceId'}
+        path: {type: string, maxLength: 256, pattern: '^[A-Za-z0-9._/+-]+$', description: "relative, with no empty, '.' or '..' segment; default the kind's manifest"}
+        item: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$', description: the marketplace item to install}
+        install: {type: boolean, default: false}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: the manifest's sha256, needed when the source's ref is not a commit}
+    MarketplaceImportItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, name, version, description, category, capabilities]
+      properties:
+        id: {type: string, maxLength: 80, pattern: '^(skill|plugin|mcp_bundle):[a-z0-9][a-z0-9._-]{0,63}$'}
+        kind: {enum: [skill, plugin, mcp_bundle]}
+        name: {type: string, maxLength: 120}
+        version: {type: [string, 'null'], maxLength: 64}
+        description: {type: string, maxLength: 500}
+        category: {type: string, pattern: '^[a-z][a-z0-9-]{0,39}$'}
+        capabilities: {type: array, maxItems: 32, items: {type: string, pattern: '^[a-z][a-z0-9_-]{0,39}$'}}
+    MarketplaceImportResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result:
+          type: object
+          additionalProperties: false
+          required: [source_id, repo_url, ref, path, manifest_sha256, manifest_kind, items, installed]
+          properties:
+            source_id: {$ref: '#/components/schemas/SkillSourceId'}
+            repo_url: {type: [string, 'null'], maxLength: 512}
+            ref: {type: [string, 'null'], pattern: '^[A-Za-z0-9._/+-]{1,128}$'}
+            path: {type: [string, 'null'], maxLength: 256}
+            manifest_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+            manifest_kind: {enum: [plugin, marketplace, skill]}
+            items: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/MarketplaceImportItem'}}
+            installed: {oneOf: [{$ref: '#/components/schemas/WorkbenchPlugin'}, {type: 'null'}]}
+    PaperclipStatusResult:
+      type: object
+      additionalProperties: false
+      required: [ok, status, result]
+      properties:
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [enabled, proxy, c1_egress, actions, connectors]
+          properties:
+            enabled: {type: boolean, description: LOOP_ENGINE_PAPERCLIP_ENABLED; false by default}
+            proxy:
+              type: object
+              additionalProperties: false
+              required: [configured, hosts]
+              properties:
+                configured: {type: boolean}
+                hosts: {type: integer, minimum: 0}
+            c1_egress: {$ref: '#/components/schemas/C1Egress'}
+            actions:
+              type: array
+              maxItems: 32
+              items:
+                type: object
+                additionalProperties: false
+                required: [action, summary, params, writes]
+                properties:
+                  action: {type: string, pattern: '^[a-z][a-z_]{1,31}$'}
+                  summary: {type: string, maxLength: 200}
+                  params: {type: array, maxItems: 16, items: {type: string}}
+                  writes: {type: boolean}
+            connectors: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/WorkbenchSlug'}}
     SkillSourceId: {type: string, pattern: '^src-[0-9a-f]{8,64}$'}
     SkillSourceKind: {enum: [git_marketplace, plugin_repo, custom_skill]}
     SkillSourceInput:
@@ -2410,7 +2662,11 @@ components:
       additionalProperties: false
       required: [action]
       properties:
-        action: {enum: [repo_info, list_prs, list_issues, read_file, comment_issue, list_folder, read_note, search_notes, append_note]}
+        action:
+          enum: [repo_info, list_prs, list_issues, read_file, comment_issue, create_pr, list_folder, read_note, search_notes, append_note,
+                 list_nodes, list_vms, node_status, health, list_dashboards, list_alerts, firmware_status, interface_stats, gateway_status,
+                 realm_info, list_clients, list_groups, sys_health, list_mounts, list_kv_keys, list_namespaces, list_pods, list_deployments,
+                 paperclip_health, paperclip_list_tasks, paperclip_get_task, paperclip_create_task, paperclip_update_status]
         params:
           type: object
           additionalProperties: false
@@ -2425,22 +2681,35 @@ components:
             number: {type: integer, minimum: 1}
             body: {type: string, maxLength: 4000}
             text: {type: string, maxLength: 4000}
+            head: {type: string, maxLength: 512}
+            base: {type: string, maxLength: 512}
+            title: {type: string, maxLength: 512}
+            draft: {type: boolean}
+            node: {type: string, maxLength: 512}
+            realm: {type: string, maxLength: 512}
+            mount: {type: string, maxLength: 512}
+            prefix: {type: string, maxLength: 512, description: key names under it only, never a value}
+            namespace: {type: string, maxLength: 512}
+            company: {type: string, maxLength: 512}
+            status: {type: string, maxLength: 512}
+            task_id: {type: string, maxLength: 512}
+            description: {type: string, maxLength: 4000}
     ConnectorExecuteResult:
       type: object
       additionalProperties: false
       required: [ok, status, result]
       properties:
         ok: {const: true}
-        status: {const: 200}
+        status: {enum: [200, 202]}
         result:
           type: object
           additionalProperties: false
           required: [connector_id, kind, action, status, http_status, latency_ms, reason, data, truncated]
           properties:
             connector_id: {$ref: '#/components/schemas/WorkbenchSlug'}
-            kind: {enum: [git_forge, obsidian]}
+            kind: {$ref: '#/components/schemas/WorkbenchConnectorKind'}
             action: {type: string, pattern: '^[a-z][a-z_]{1,31}$'}
-            status: {enum: [ok, auth_required, not_found, rate_limited, upstream_error, unreachable, unsupported]}
+            status: {enum: [ok, auth_required, not_found, rate_limited, upstream_error, unreachable, unsupported, queued], description: "Spec 0059: queued (with 202) is a write waiting in the approval queue, data {approval_id, approval_status}"}
             http_status: {type: [integer, 'null'], minimum: 100, maximum: 599}
             latency_ms: {type: [integer, 'null'], minimum: 0}
             reason: {type: [string, 'null'], pattern: '^[a-z0-9_]{1,40}$'}
@@ -4257,6 +4526,7 @@ components:
         version: {type: integer, minimum: 1}
         updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
         secret_status: {$ref: '#/components/schemas/WorkbenchSecretStatus'}
+        c1_egress: {$ref: '#/components/schemas/C1Egress'}
     WorkbenchConnectorsResult:
       type: object
       additionalProperties: false

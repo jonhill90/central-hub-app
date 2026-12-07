@@ -9,7 +9,10 @@
 // connector with its vault:connectors/<id> reference and probes it (VaultKeyField.tsx). Spec 0046: a GitHub or Obsidian
 // card has Run Action, which opens ConnectorRunAction.tsx's drawer. Spec 0049: this is /connect/systems, Systems &
 // Infrastructure; every system has its brand mark (BrandIcon.tsx), and OpenBao, Kubernetes (c1), Paperclip, Tailscale
-// and GitHub are quick-connect cards beside spec 0042's six.
+// and GitHub are quick-connect cards beside spec 0042's six. Spec 0059: every saved connector and template loop-engine's
+// c1 NetworkPolicy blocks wears an honest `Unreachable from c1` (or `Needs egress switch`) badge (C1EgressBadge.tsx),
+// the approval queue of write actions sits above the saved systems (ApprovalQueue.tsx), and a Paperclip card says
+// whether its adapter's switch is on (PaperclipStatusCard.tsx).
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Boxes, KeyRound, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus, X, Zap } from 'lucide-react'
@@ -24,6 +27,12 @@ import { ConnectorRunDrawer, canRun } from './ConnectorRunAction'
 import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultStored, type VaultView } from '@/lib/vault'
 import { connectorSlug } from '@/lib/brand-icons'
 import { BrandIcon, BrandTile } from './BrandIcon'
+import { C1EgressBadge } from './C1EgressBadge'
+import { ApprovalQueue } from './ApprovalQueue'
+import { PaperclipStatusCard } from './PaperclipStatusCard'
+import { c1EgressStatus } from '@/lib/c1-egress'
+import type { ApprovalsView } from '@/lib/approvals'
+import type { PaperclipView } from '@/lib/paperclip'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
 type Feedback = { kind: 'ok' | 'error'; text: string } | null
@@ -46,7 +55,11 @@ const VAULT_OFF: VaultView = { state: 'off', status: null, note: null }
 type ConnectorProbe = { status: ConnectorStatus; latency_ms: number | null; reason: string | null; checked_at: string }
 const probeText = (id: string, r: ConnectorProbe) => `${id}: ${CONNECTOR_STATUS_LABELS[r.status]}${r.latency_ms !== null ? `, ${r.latency_ms} ms` : ''}${r.reason ? ` (${r.reason})` : ''}`
 
-export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefined }: { view: WorkbenchView; vault?: VaultView; onVault?: (ref: string, present: boolean) => void }) {
+export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefined, approvals, paperclip }: {
+  view: WorkbenchView; vault?: VaultView; onVault?: (ref: string, present: boolean) => void
+  /** Spec 0059: the approval queue's first read and Paperclip's status (absent on a page that does not read them). */
+  approvals?: ApprovalsView; paperclip?: PaperclipView
+}) {
   const live = view.state === 'on'
   const canWrite = view.canWrite
   const [connectors, setConnectors] = useState<WbConnector[]>(view.connectors ?? [])
@@ -97,6 +110,8 @@ export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefin
         ))}
       </article>
 
+      <ApprovalQueue view={approvals} />
+
       <div className="wb-cx-head wb-cn-head">
         <h3 className="wb-sub first">Connected systems <span className="wb-count">{live && view.connectors ? connectors.length : '—'}</span></h3>
         <button type="button" className="btn primary sm" disabled={!canWrite} title={canWrite ? 'Save a system agents may reach' : READ_ONLY} onClick={() => setForm(BLANK)}><Plus size={15} aria-hidden="true" />Connect System</button>
@@ -113,6 +128,7 @@ export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefin
                 <span className="wb-pv-t"><b>{c.name}</b><small>{CONNECTOR_KIND_LABELS[c.kind]} · {c.id}</small></span>
                 <ConnectorPill status={c.status} />
               </div>
+              <C1EgressBadge egress={c.c1_egress ?? c1EgressStatus(c.kind, c.endpoint_url)} />
               <dl className="wb-pv-meta">
                 <div><dt>Endpoint</dt><dd title={c.endpoint_url}>{host(c.endpoint_url)}</dd></div>
                 <div><dt>Latency</dt><dd>{c.last_latency_ms !== null ? `${num(c.last_latency_ms)} ms` : c.last_checked_at ? 'No answer' : 'Not tested'}</dd></div>
@@ -147,11 +163,15 @@ export function ConnectorsTab({ view, vault = VAULT_OFF, onVault = () => undefin
             </div>
             <div className="wb-chiprow">
               <span className={`wb-tag${t.access_mode === 'approval_gated' ? ' warn' : ''}`}>{ACCESS_MODE_LABELS[t.access_mode]}</span>
+              <C1EgressBadge egress={c1EgressStatus(t.kind, t.endpoint, {})} />
               <button type="button" className="btn sm wb-push" disabled={!canWrite} title={canWrite ? `Connect ${t.name}` : READ_ONLY} onClick={() => setForm(fromTemplate(t))}><Plug size={14} aria-hidden="true" />Connect</button>
             </div>
           </article>
         ))}
       </div>
+
+      <h3 className="wb-sub">Paperclip</h3>
+      <PaperclipStatusCard view={paperclip} />
 
       {running && <ConnectorRunDrawer connector={running} onClose={() => setRunning(null)} />}
       {form && <ConnectorDrawer form={form} taken={connectors.map((c) => c.id)} vault={vault} onVault={onVault} onClose={() => setForm(null)}

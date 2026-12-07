@@ -86,6 +86,8 @@ STATUS_REASONS = {
     503: "loop_api_unavailable",
 }
 LOOP_API_ERROR = "loop_api_error"
+# loop-engine's refusal codes passed on as `code` (spec 0059: Paperclip's adapter switched off there); any other is dropped.
+PASSED_CODES = frozenset({"paperclip_disabled"})
 REASONS = frozenset({NOT_CONFIGURED, MISCONFIGURED, FORBIDDEN, FORBIDDEN_READER, UNREACHABLE, TIMEOUT, REDIRECT, BAD_RESPONSE,
                      LOOP_API_ERROR, *STATUS_REASONS.values()})
 
@@ -249,6 +251,8 @@ def _call(path: str, body: dict | None, method: str | None = None) -> dict:
                  "reason": STATUS_REASONS.get(status, LOOP_API_ERROR)}
     if isinstance(answer, dict) and isinstance(answer.get("error"), str):
         out["detail"] = _scrub(answer["error"], secrets)
+    if isinstance(answer, dict) and answer.get("code") in PASSED_CODES:
+        out["code"] = answer["code"]
     if isinstance(answer, dict) and isinstance(answer.get("errors"), list):
         out["errors"] = [_scrub(str(e), secrets) for e in answer["errors"][:ERRORS_MAX]]
     return out

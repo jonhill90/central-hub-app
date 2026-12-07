@@ -6,6 +6,7 @@
 // Spec 0042: the skills are jonhill90/skills at one commit, `skills-catalog.json`, a byte-for-byte copy of loop-engine's
 // `schemas/skills_catalog.json` (scripts/test_skills_catalog.py and CI compare them), so no other service's file is read.
 import catalogData from './skills-catalog.json'
+import type { C1Egress } from './c1-egress'
 
 export const AGENT_STATUS_CHOICES = ['idle', 'running', 'paused', 'draft'] as const
 export const BOX_RUNTIME_CHOICES = ['k8s-job', 'container', 'none'] as const
@@ -314,6 +315,8 @@ export interface WbConnector {
   secret_ref: string | null; key_hint: string | null; enabled: boolean; notes: string
   status: ConnectorStatus; last_latency_ms: number | null; last_checked_at: string | null; has_secret_ref: boolean
   version: number; updated_at: string; secret_status: SecretStatus
+  /** Spec 0059: whether loop-engine on c1 can reach it at all (c1-egress.ts). */
+  c1_egress?: C1Egress
 }
 export type PluginKind = 'skill' | 'plugin' | 'mcp_bundle'
 export interface WbPlugin {
@@ -362,7 +365,7 @@ export const CONNECTOR_TEMPLATES: ConnectorTemplate[] = [
   { kind: 'azure_tofu', id: 'azure-tofu', name: 'Azure OpenTofu', summary: 'Plan and apply on Azure', endpoint: 'https://management.azure.com', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/azure-tofu' },
   { kind: 'git_forge', id: 'github', name: 'GitHub', summary: 'Repositories, pull requests and issues', endpoint: 'https://api.github.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/github' },
   { kind: 'openbao', id: 'openbao', name: 'OpenBao', summary: 'Secrets engine health and seal status', endpoint: 'https://bao.example.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/openbao' },
-  { kind: 'kubernetes', id: 'kubernetes-c1', name: 'Kubernetes (c1)', summary: 'The c1 cluster\'s API: nodes, workloads and jobs', endpoint: 'https://k8s.example.com:6443', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/kubernetes-c1' },
+  { kind: 'kubernetes', id: 'kubernetes-c1', name: 'Kubernetes (c1)', summary: 'The c1 cluster\'s API: nodes, workloads and jobs', endpoint: 'https://kubernetes.default.svc.cluster.local', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/kubernetes-c1' },
   { kind: 'paperclip', id: 'paperclip', name: 'Paperclip', summary: 'Agent company orchestration: goals, tickets and budgets', endpoint: 'https://paperclip.example.com', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/paperclip' },
   { kind: 'tailscale', id: 'tailscale', name: 'Tailscale', summary: 'The tailnet\'s devices, ACLs and keys', endpoint: 'https://api.tailscale.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/tailscale' },
 ]

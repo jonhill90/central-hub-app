@@ -81,6 +81,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
 
+from . import egress_proxy
 from .checkpoint import canonical_json, iso_utc
 from .policy_gate import COST_STEP, SQLITE_USAGE_SCHEMA, as_utc, utc_now
 from .safe_fetch import USER_AGENT, FetchError, RedirectRefusedError, SsrfBlockedError, safe_fetch, validate_public_ip
@@ -415,6 +416,10 @@ def check_endpoint_url(value: Any, secret_ref: str | None) -> str:
         raise WorkbenchInvalid("endpoint_url names no user, password, query or fragment")
     if port is not None and not 1 <= port <= 65535:
         raise WorkbenchInvalid("endpoint_url's port is from 1 to 65535")
+    if egress_proxy.proxy_for(value) is not None:
+        # Spec 0059: a host the deployment's VPS egress proxy allowlists by name (never an address), reached only
+        # through that proxy, so http (the tailnet's own encryption) is allowed for it alone, with or without a key.
+        return value.rstrip("/") if split.path not in ("", "/") else f"{scheme}://{split.netloc}"
     local = is_local_host(host)
     if scheme == "http" and not local:
         raise WorkbenchInvalid("endpoint_url is https; http is only for a keyless connector on loopback or a cluster Service")
@@ -1683,6 +1688,35 @@ CREATE TABLE IF NOT EXISTS box_templates (
   updated_at         TEXT NOT NULL,
   CHECK ((egress_policy = 'https_allowlist') = (allowed_hosts_json <> '[]'))
 );
+CREATE TABLE IF NOT EXISTS connector_approvals (
+  approval_id   TEXT PRIMARY KEY CHECK (length(approval_id) = 28 AND approval_id LIKE 'apr-%'),
+  connector_id  TEXT NOT NULL CHECK (length(connector_id) BETWEEN 1 AND 64),
+  kind          TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 32),
+  action        TEXT NOT NULL CHECK (length(action) BETWEEN 1 AND 64),
+  params_json   TEXT NOT NULL CHECK (json_type(params_json) = 'object' AND length(params_json) <= 8192),
+  run_id        TEXT CHECK (run_id IS NULL OR length(run_id) BETWEEN 1 AND 128),
+  requested_by  TEXT NOT NULL CHECK (length(requested_by) BETWEEN 1 AND 128),
+  status        TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'approved', 'rejected', 'executed', 'failed')),
+  decided_by    TEXT CHECK (decided_by IS NULL OR length(decided_by) BETWEEN 1 AND 128),
+  decided_at    TEXT,
+  decision_note TEXT NOT NULL DEFAULT '' CHECK (length(decision_note) <= 500),
+  receipt_json  TEXT CHECK (receipt_json IS NULL OR json_type(receipt_json) = 'object'),
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  CHECK ((status = 'pending') = (decided_by IS NULL)),
+  CHECK ((status IN ('executed', 'failed')) = (receipt_json IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS connector_approvals_status ON connector_approvals (status, created_at);
+CREATE TRIGGER IF NOT EXISTS connector_approvals_moves_once BEFORE UPDATE ON connector_approvals
+  WHEN NOT ((OLD.status = 'pending' AND NEW.status IN ('approved', 'rejected'))
+            OR (OLD.status = 'approved' AND NEW.status IN ('executed', 'failed')))
+    OR NEW.approval_id IS NOT OLD.approval_id OR NEW.connector_id IS NOT OLD.connector_id OR NEW.kind IS NOT OLD.kind
+    OR NEW.action IS NOT OLD.action OR NEW.params_json IS NOT OLD.params_json OR NEW.run_id IS NOT OLD.run_id
+    OR NEW.requested_by IS NOT OLD.requested_by OR NEW.created_at IS NOT OLD.created_at
+  BEGIN SELECT RAISE(ABORT, 'a connector approval moves pending, approved or rejected, then executed or failed, once'); END;
+CREATE TRIGGER IF NOT EXISTS connector_approvals_no_delete BEFORE DELETE ON connector_approvals
+  BEGIN SELECT RAISE(ABORT, 'connector_approvals is never deleted'); END;
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;

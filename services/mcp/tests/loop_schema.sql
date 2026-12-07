@@ -44,6 +44,8 @@
 -- Spec 0057: loop.agent_messages holds the typed messages runs send each other (an agent_message event on each run's
 -- timeline), and loop.ontology_versions and loop.ontology_history the versioned ontology documents G-Onto proposes,
 -- applies and rolls back; two more event and effect kinds (agent_message; agent_message and ontology_change).
+-- Spec 0059: loop.connector_approvals holds the connector writes waiting for a person (comment_issue, create_pr,
+-- append_note, Paperclip's), each approved or rejected once and an approved one run once with its receipt.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -807,6 +809,32 @@ CREATE TABLE IF NOT EXISTS loop.box_templates (
   CHECK ((egress_policy = 'https_allowlist') = (allowed_hosts_json <> '[]'))
 );
 
+-- Spec 0059: the approval queue for connector writes (src/loop_engine/connector_approvals.py), the same columns as
+-- SqliteWorkbenchStore's. A write (comment_issue, create_pr, append_note, a Paperclip write) asked of an approval-gated
+-- connector is a pending row; a person approves or rejects it, and an approved one runs once and keeps its receipt.
+-- params_json never holds a key (the store refuses anything shaped like one). Never deleted; the trigger below allows
+-- only pending -> approved | rejected and approved -> executed | failed, and never a change to the request.
+CREATE TABLE IF NOT EXISTS loop.connector_approvals (
+  approval_id   TEXT PRIMARY KEY CHECK (approval_id ~ '^apr-[0-9a-f]{24}$'),
+  connector_id  TEXT NOT NULL CHECK (length(connector_id) BETWEEN 1 AND 64),
+  kind          TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 32),
+  action        TEXT NOT NULL CHECK (length(action) BETWEEN 1 AND 64),
+  params_json   TEXT NOT NULL CHECK (length(params_json) <= 8192 AND params_json LIKE '{%}'),
+  run_id        TEXT CHECK (run_id IS NULL OR length(run_id) BETWEEN 1 AND 128),
+  requested_by  TEXT NOT NULL CHECK (length(requested_by) BETWEEN 1 AND 128),
+  status        TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'approved', 'rejected', 'executed', 'failed')),
+  decided_by    TEXT CHECK (decided_by IS NULL OR length(decided_by) BETWEEN 1 AND 128),
+  decided_at    TIMESTAMPTZ,
+  decision_note TEXT NOT NULL DEFAULT '' CHECK (length(decision_note) <= 500),
+  receipt_json  TEXT CHECK (receipt_json IS NULL OR receipt_json LIKE '{%}'),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((status = 'pending') = (decided_by IS NULL)),
+  CHECK ((status IN ('executed', 'failed')) = (receipt_json IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS connector_approvals_status ON loop.connector_approvals (status, created_at);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -935,6 +963,28 @@ CREATE OR REPLACE TRIGGER ontology_history_append_only BEFORE UPDATE OR DELETE O
 CREATE OR REPLACE TRIGGER ontology_history_no_truncate BEFORE TRUNCATE ON loop.ontology_history
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
+-- Spec 0059: a connector approval moves once from pending to approved or rejected, and once from approved to executed
+-- or failed; its request (connector, kind, action, parameters, run, requester, time) never changes, and it is never
+-- deleted.
+CREATE OR REPLACE FUNCTION loop.connector_approval_moves_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT ((OLD.status = 'pending' AND NEW.status IN ('approved', 'rejected'))
+          OR (OLD.status = 'approved' AND NEW.status IN ('executed', 'failed')))
+     OR NEW.approval_id <> OLD.approval_id OR NEW.connector_id <> OLD.connector_id OR NEW.kind <> OLD.kind
+     OR NEW.action <> OLD.action OR NEW.params_json <> OLD.params_json OR NEW.run_id IS DISTINCT FROM OLD.run_id
+     OR NEW.requested_by <> OLD.requested_by OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.connector_approvals: an approval moves pending, approved or rejected, then executed or failed, once';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER connector_approvals_moves_once BEFORE UPDATE ON loop.connector_approvals
+  FOR EACH ROW EXECUTE FUNCTION loop.connector_approval_moves_once();
+CREATE OR REPLACE TRIGGER connector_approvals_no_delete BEFORE DELETE ON loop.connector_approvals
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER connector_approvals_no_truncate BEFORE TRUNCATE ON loop.connector_approvals
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
 CREATE OR REPLACE FUNCTION loop.run_identity_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.run_id <> OLD.run_id OR NEW.graph_id <> OLD.graph_id OR NEW.graph_sha256 <> OLD.graph_sha256
@@ -982,6 +1032,9 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- Spec 0057: the agents' messages, for loop-engine: it reads, sends and acknowledges them (UPDATE, which the trigger
 -- allows only for that), never DELETE; facts_reader never reads them (a payload is a run's working state). The ontology
 -- versions likewise (UPDATE of a status only) and the history appended only; facts_reader reads both.
+-- Spec 0059: the connector approvals, for loop-engine: it reads, queues and decides them (UPDATE, which the trigger
+-- allows only for a decision and its outcome), never DELETE; facts_reader never reads them (a queued write's
+-- parameters, a comment's body say, are read only through loop-engine, by an admin).
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -1021,6 +1074,7 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE ON loop.agent_messages, loop.ontology_versions TO facts_loader;
     GRANT SELECT, INSERT ON loop.ontology_history TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
   END IF;
 END
 $$;

@@ -226,6 +226,31 @@ shared between threads.
 Loopback by default. With `token` set, every path but /healthz needs `Authorization: Bearer <token>`, compared in
 constant time; `check_bind` refuses a host other than loopback without a token. No answer, log line or error holds
 the token, the DSN, a password, the driver's text or a stack trace: an unexpected failure is a fixed sentence.
+
+Spec 0059, actionable connectors on the same store: the lab systems' reads (connector_reads.py), Paperclip's catalog
+behind LOOP_ENGINE_PAPERCLIP_ENABLED (paperclip.py), the approval queue for every connector write
+(connector_approvals.py) and the fetch-and-install of a registered skill source's manifest (marketplace_import.py):
+
+    GET    /workbench/connectors             each connector also carries `c1_egress` {"status", "reason"}: reachable,
+                                             unreachable_from_c1 or needs_egress_switch under c1's NetworkPolicy
+    POST   /workbench/connectors/<id>/execute   a write on an approval-gated connector is queued, never run: 202
+                                             {"status": "queued", "reason": "approval_required", "data": {"approval_id",
+                                             "approval_status"}}; 503 paperclip_disabled, 409 egress_not_allowed
+    GET    /workbench/approvals?status&limit {"approvals", "count", "pending"}, the newest first (status pending,
+                                             approved, rejected, executed, failed or all; limit 1 to 200, default 50)
+    GET    /workbench/approvals/<id>         {"approval"}
+    POST   /workbench/approvals/<id>/approve {"note"?}: the write run once with the connector's key: {"approval",
+                                             "result"}; 409 approval_not_pending when it was decided already
+    POST   /workbench/approvals/<id>/reject  {"note"?}: {"approval"}; 409 approval_not_pending
+    POST   /workbench/marketplace/import     {"source_id", "path"?, "item"?, "install"?, "sha256"?}: the source's
+                                             manifest fetched, checked and its items listed (200), or one installed as
+                                             a plugin row (201 with "installed"); 403 host_not_allowed or ssrf_blocked,
+                                             409 source_disabled, ref_not_pinned or sha256_mismatch, 413
+                                             manifest_too_large, 422 manifest_invalid, 502 fetch_failed
+    GET    /workbench/paperclip/status       {"enabled", "proxy": {"configured", "hosts"}, "c1_egress", "actions",
+                                             "connectors"}: always 200, enabled false by default
+    GET    /workbench/paperclip/tasks?connector_id&company&status&limit   one paperclip_list_tasks run (an execute
+                                             answer); 503 paperclip_disabled while the switch is off
 """
 
 from __future__ import annotations
@@ -295,7 +320,14 @@ from .box_auth import BoxTokenInvalid
 from .box_tty import TtySessions, check_session_id
 from .box_watch import WatchRelay
 from . import ws
+from . import egress_proxy, paperclip
+from .connector_approvals import LIST_DEFAULT as APPROVALS_DEFAULT
+from .connector_approvals import LIST_MAX as APPROVALS_MAX
+from .connector_approvals import STATUSES as APPROVAL_STATUSES
+from .connector_approvals import check_approval_id
 from .connector_exec import ConnectorExecutor, ConnectorRefused
+from .marketplace_import import MarketplaceImport
+from .reachability import c1_egress
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import marketplace
 from .harness_dispatch import (
@@ -386,7 +418,7 @@ WORKBENCH_ROUTES = {
 # The actions under an id, which the log names (every other segment there is '*').
 # Spec 0046: a box's exec and stop; spec 0047: a schedule's trigger.
 _WORKBENCH_ACTIONS = frozenset(a for _, _, a in WORKBENCH_ROUTES if a) | {"exec", "stop", "trigger", "tty", "watch",
-                                                                           "heartbeat", "events"}
+                                                                           "heartbeat", "events", "approve", "reject"}
 BOX_TOKEN_PREFIX = b"Bearer chbx1."
 # Spec 0058: what a box's own token reaches, by its scope: (method, action under the box) for its own box.
 BOX_TOKEN_ROUTES = {("POST", "heartbeat"): "box:heartbeat", ("POST", "events"): "box:events", ("GET", None): "box:read"}
@@ -506,6 +538,7 @@ def make_handler(
     scheduler: Scheduler | None = None,
     tty_sessions: TtySessions | None = None,
     watch_relay: WatchRelay | None = None,
+    marketplace_import: MarketplaceImport | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -514,6 +547,7 @@ def make_handler(
     sources = SkillSources()  # spec 0049
     templates = BoxTemplates()  # spec 0050
     executor = connector_executor if connector_executor is not None else ConnectorExecutor(vault=vault)
+    importer = marketplace_import if marketplace_import is not None else MarketplaceImport()  # spec 0059
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
     worker_expected = None if worker_token is None else f"Bearer {worker_token}".encode("utf-8")
     live_enabled = dispatcher is not None and dispatcher.live_enabled
@@ -657,6 +691,12 @@ def make_handler(
                 return self._box_templates(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "schedules"]:
                 return self._schedules(method, parts[2:], url.query)
+            if parts[:2] == ["workbench", "approvals"]:  # spec 0059
+                return self._approvals(method, parts[2:], url.query)
+            if parts[:3] == ["workbench", "marketplace", "import"]:
+                return self._marketplace_import(method, parts[3:], url.query)
+            if parts[:2] == ["workbench", "paperclip"]:
+                return self._paperclip(method, parts[2:], url.query)
             if parts[:2] in (["workbench", "ontology"], ["workbench", "facts"], ["workbench", "rag"]):
                 return self._knowledge(method, parts[1:], url.query)
             if parts[:1] == ["workbench"]:
@@ -1281,6 +1321,132 @@ def make_handler(
                     return self._send(200, {"skill_source": sources.update(store, source_id, body, actor=actor)})
                 return self._send(200, sources.delete(store, source_id, actor=actor))
 
+        # --- spec 0059: the approval queue, marketplace import and Paperclip ------------------------------------------------
+
+        def _workbench_actor(self) -> str:
+            try:
+                return check_change_actor(self.headers.get(ACTOR_HEADER))
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+
+        def _approvals(self, method: str, rest: list[str], query: str) -> None:
+            if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if rest == [] or (len(rest) == 1 and rest[0]):
+                allowed: tuple[str, ...] = ("GET",)
+            elif len(rest) == 2 and rest[0] and rest[1] in ("approve", "reject"):
+                allowed = ("POST",)
+            else:
+                raise _Refused(404, "not found")
+            if method not in allowed:
+                raise _Refused(405, "method not allowed")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            if query and rest != []:
+                raise _Refused(400, "an approval's paths take no query")
+            actor = self._workbench_actor()
+            if rest == []:
+                parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+                if set(parsed) - {"status", "limit"} or any(len(v) != 1 for v in parsed.values()):
+                    raise _Refused(400, "the query takes status and limit, once each")
+                status = parsed.get("status", ["all"])[0]
+                if status != "all" and status not in APPROVAL_STATUSES:
+                    raise _Refused(400, f"status is one of {', '.join(APPROVAL_STATUSES)} or all")
+                limit = _int(parsed["limit"][0], "limit", 1, APPROVALS_MAX) if "limit" in parsed else APPROVALS_DEFAULT
+                with contextlib.closing(workbench_factory()) as store:
+                    return self._send(200, executor.approvals.listing(store, status=None if status == "all" else status,
+                                                                       limit=limit))
+            approval_id = check_approval_id(urllib.parse.unquote(rest[0]))
+            if len(rest) == 1:
+                with contextlib.closing(workbench_factory()) as store:
+                    return self._send(200, {"approval": executor.approvals.get(store, approval_id)})
+            body = self._body()
+            if set(body) - {"note"}:
+                raise _Refused(400, 'the body is {"note"?} and nothing else')
+            with contextlib.closing(workbench_factory()) as store:
+                if rest[1] == "reject":
+                    return self._send(200, {"approval": executor.approvals.reject(store, approval_id, actor=actor,
+                                                                                  note=body.get("note"))})
+                approval, result = executor.approvals.approve(
+                    store, approval_id, lambda a: executor.run_approved(store, a, actor), actor=actor,
+                    note=body.get("note"), record_effect=self._approval_effect)
+            self._send(200, {"approval": approval, "result": result})
+
+        def _approval_effect(self, approval: dict, receipt: dict) -> str | None:
+            """The approved write as one effect of the run that asked for it (irreversible: a comment or a pull request
+            is not undone by a rollback); None when the run or its ledger is not there."""
+            try:
+                with contextlib.closing(store_factory()) as store:
+                    row = store.record_effect(
+                        approval["run_id"], "connector_call", f"approval:{approval['approval_id']}",
+                        {"connector_id": approval["connector_id"], "action": approval["action"],
+                         "status": receipt["status"], "http_status": receipt["http_status"]},
+                        status="irreversible", key=approval["approval_id"])
+            except Exception:  # noqa: BLE001 - the write happened; its receipt stays on the approval
+                return None
+            return row["effect_id"] if row else None
+
+        def _marketplace_import(self, method: str, rest: list[str], query: str) -> None:
+            if rest:
+                raise _Refused(404, "not found")
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            if query:
+                raise _Refused(400, "the import path takes no query")
+            actor = self._workbench_actor()
+            body = self._body()
+            with contextlib.closing(workbench_factory()) as store:
+                status, answer = importer.run(store, body, actor=actor)
+            self._send(status, answer)
+
+        def _paperclip(self, method: str, rest: list[str], query: str) -> None:
+            if rest not in (["status"], ["tasks"]):
+                raise _Refused(404, "not found")
+            if method != "GET":
+                raise _Refused(405, "method not allowed")
+            env = executor._env
+            if rest == ["status"]:
+                if query:
+                    raise _Refused(400, "the status path takes no query")
+                try:
+                    proxy = egress_proxy.ProxyConfig.from_env(env)
+                except egress_proxy.ProxyRefused:
+                    proxy = None
+                connectors: list[dict] = []
+                if workbench_factory is not None:
+                    with contextlib.closing(workbench_factory()) as store:
+                        connectors = [c for c in store.list_connectors() if c["kind"] == "paperclip"]
+                return self._send(200, {
+                    "enabled": paperclip.enabled(env),
+                    "proxy": proxy.summary() if proxy is not None else {"configured": False, "hosts": 0},
+                    "c1_egress": c1_egress("paperclip", connectors[0]["endpoint_url"] if connectors else None, env),
+                    "actions": paperclip.catalog(), "connectors": [c["id"] for c in connectors]})
+            if not paperclip.enabled(env):
+                raise ConnectorRefused(503, "paperclip_disabled", paperclip.DISABLED)
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+            if set(parsed) - {"connector_id", "company", "status", "limit"} or any(len(v) != 1 for v in parsed.values()):
+                raise _Refused(400, "the query takes connector_id, company, status and limit, once each")
+            if "connector_id" not in parsed:
+                raise _Refused(400, "the query names connector_id")
+            params: dict[str, Any] = {"company": parsed.get("company", [env.get(paperclip.COMPANY_ENV, "")])[0]}
+            if not params["company"]:
+                raise ConnectorRefused(400, "invalid_params", f"company is required: the query's, or {paperclip.COMPANY_ENV}")
+            if "status" in parsed:
+                params["status"] = parsed["status"][0]
+            if "limit" in parsed:
+                params["limit"] = _int(parsed["limit"][0], "limit", 1, 20)
+            with contextlib.closing(workbench_factory()) as store:
+                connector = store.get_connector(check_slug(parsed["connector_id"][0], "connector_id"))
+                if connector is None or connector["kind"] != "paperclip":
+                    raise _Refused(404, "no such Paperclip connector")
+                ran = executor.execute(store, connector["id"], {"action": "paperclip_list_tasks", "params": params},
+                                       self._workbench_actor())
+            self._send(200, ran)
+
         # --- box templates (spec 0050) ----------------------------------------------------------------------------------
 
         def _box_templates(self, method: str, rest: list[str], query: str) -> None:
@@ -1577,7 +1743,8 @@ def make_handler(
 
         def _wb_connectors(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, action: Any):
             def shown(c: dict) -> dict:
-                return {**c, "secret_status": describe_connector_secret_status(c["secret_ref"])}
+                return {**c, "secret_status": describe_connector_secret_status(c["secret_ref"]),
+                        "c1_egress": c1_egress(c["kind"], c["endpoint_url"])}  # spec 0059
 
             if key is None and method == "GET":
                 connectors = [shown(c) for c in store.list_connectors()]
@@ -1589,8 +1756,9 @@ def make_handler(
                 if body:
                     raise _Refused(400, "the body is {} and nothing else")
                 return 200, probe_connector(store, key, connector_probe), None
-            if action == "execute":  # spec 0046
-                return 200, executor.execute(store, key, body, self._actor), None
+            if action == "execute":  # spec 0046; spec 0059: a write is queued for approval (202)
+                ran = executor.execute(store, key, body, self._actor)
+                return (202 if ran["status"] == "queued" else 200), ran, None
             if method == "PATCH":
                 return 200, {"connector": shown(store.update_connector(_same_id(body, "id", key), actor=self._actor))}, None
             store.delete_connector(key, actor=self._actor)
@@ -1638,12 +1806,14 @@ def make_handler(
 
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
 _LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness",
-                              "secrets", "boxes", "schedules", "skill-sources", "box-templates"})
+                              "secrets", "boxes", "schedules", "skill-sources", "box-templates", "approvals",
+                              "paperclip"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
                           "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"}),
                           "secrets": frozenset({"status"}), "boxes": frozenset({"status"}),
-                          "box-templates": frozenset({"preview"})}
+                          "box-templates": frozenset({"preview"}), "marketplace": frozenset({"import"}),
+                          "paperclip": frozenset({"status", "tasks"})}
 _LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat", "messages"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
@@ -1835,6 +2005,7 @@ def make_server(
     scheduler: Scheduler | None = None,
     tty_sessions: TtySessions | None = None,
     watch_relay: WatchRelay | None = None,
+    marketplace_import: MarketplaceImport | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -1856,7 +2027,7 @@ def make_server(
         (host, port),
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
-                     connector_executor, scheduler, tty_sessions, watch_relay),
+                     connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import),
     )
     server.daemon_threads = True
     return server

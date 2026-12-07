@@ -24,6 +24,14 @@ It refuses a dump that is not a real export: one inside this repository, or whos
 carry its `-- Rows:` header, the database must hold exactly those counts, and it must hold at least 100 entities and
 300 facts, unless its sha256 matches --expect-sha256 (a mismatch always stops the run).
 
+Spec 0062 widened it: every default page and the detail pages an empty workbench still serves (an agent sheet, /systems,
+an area, a room, /connect's Systems and Guardrails tabs, /notebook and /profile), and its own assertions
+(spec0062_checks): each page has one breadcrumb and one flex h1 (UI-LAYOUT, ui_layout_pass); /facts labels all its top
+12 hubs and shows its activity chip on the first screen; / shows the night shift, the milestones and the default if no
+reply on a desktop's first screen; /runs shows the 19 loop definition cards; /connect/systems shows the c1 egress badges
+of Obsidian, a lab host and Paperclip. With --baseline (an earlier run's --out) it reports each first screen's change
+against that run's PNG (first_screen_delta); that is a report, not an assertion.
+
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
 /facts assertions) and proof-manifest.json (the git commit, the dump's sha256, the database's counts, the time, the
 viewports, every PNG's sha256 and whether the assertions passed). Neither holds a path outside --out, a password, the
@@ -64,7 +72,18 @@ FIXTURE_MODE = "fixture-self-test"
 FIXTURE_WORDS = ("fixture", "seed")
 # A real export's floor: the notebook's graph is far above it; a hand-made sample is far below.
 REAL_FLOOR = {"entities": 100, "facts": 300}
-ROUTES = ("/", "/facts", "/agents", "/runs", "/work", "/loops", "/connect", "/dictionary", "/harness")
+ROUTES = ("/", "/facts", "/agents", "/runs", "/work", "/loops", "/connect", "/dictionary", "/harness",
+          # Spec 0062: the pages G9 found never photographed, each one an empty workbench still serves with 200: an
+          # agent sheet of the catalog, an area and a room of the catalog, and /connect's Systems and Guardrails tabs.
+          "/agents/builder", "/systems", "/areas/home-lab", "/rooms/c1", "/connect/systems", "/connect/guardrails",
+          "/notebook", "/profile")
+# Spec 0062: the elements (data-testid) each page must show on the first screen, and in which viewports.
+FIRST_SCREEN = {"/facts": (("facts-activity-chip",), ("desktop-dark", "desktop-light", "mobile-dark")),
+                "/": (("home-night-shift", "home-milestones", "home-default-if-no-reply"), ("desktop-dark", "desktop-light"))}
+TESTIDS = {route: list(ids) for route, (ids, _) in FIRST_SCREEN.items()}
+LOOP_DEFINITIONS = 19  # the bundled loop graphs (services/loop-engine/graphs), each a card on /runs
+TOP_HUBS = 12
+LAB_HOSTS = ("proxmox", "opnsense", "grafana", "keycloak")
 VIEWPORTS = (
     {"name": "desktop-dark", "width": 1440, "height": 900, "color_scheme": "dark", "mobile": False},
     {"name": "desktop-light", "width": 1440, "height": 900, "color_scheme": "light", "mobile": False},
@@ -221,15 +240,85 @@ def evaluate_route(r: dict) -> list[str]:
     return fails
 
 
-def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE) -> dict:
-    """metrics.json: every route by viewport, /facts' canvas numbers and Wave 1's assertions by viewport."""
+def evaluate_layout(r: dict) -> list[str]:
+    """Spec 0062 (UI-LAYOUT): the shell's one breadcrumb and the page's one h1, laid out as flex."""
+    fails = []
+    if r.get("breadcrumbs") != 1:
+        fails.append(f"breadcrumbs {r.get('breadcrumbs')} != 1")
+    if r.get("h1_count") != 1:
+        fails.append(f"h1_count {r.get('h1_count')} != 1")
+    elif (r.get("h1_display") or [None])[0] not in ("flex", "inline-flex"):
+        fails.append(f"h1 display {(r.get('h1_display') or [None])[0]} is not flex")
+    return fails
+
+
+def evaluate_spec0062(r: dict) -> list[str]:
+    """Spec 0062's per-page assertions beyond the layout: first-screen elements, /facts' top hubs, /runs' loop
+    definition cards and /connect/systems' c1 egress badges."""
+    fails = []
+    route, viewport = r["route"], r["viewport"]
+    ids, viewports = FIRST_SCREEN.get(route, ((), ()))
+    if viewport in viewports:
+        seen = r.get("testids_first_screen") or {}
+        for i in ids:
+            place = seen.get(i)
+            if not place:
+                fails.append(f"{i} is not on the page")
+            elif not place.get("first_screen"):
+                fails.append(f"{i} is not on the first screen (top {place.get('top')}, bottom {place.get('bottom')})")
+    if route == "/facts":
+        g = r.get("graph") or {}
+        hubs = g.get("top_hub_labels")
+        want = min(TOP_HUBS, g.get("rendered_entity_nodes", 0))
+        if not isinstance(hubs, list) or len(hubs) < want:
+            fails.append(f"top_hub_labels names {len(hubs) if isinstance(hubs, list) else 'no'} hubs, not {want}")
+        elif g.get("top_hubs_labelled", 0) < want:
+            fails.append(f"top_hubs_labelled {g.get('top_hubs_labelled', 0)} < {want}")
+    if route == "/runs" and r.get("loop_definition_cards") != LOOP_DEFINITIONS:
+        fails.append(f"loop_definition_cards {r.get('loop_definition_cards')} != {LOOP_DEFINITIONS}")
+    if route == "/connect/systems":
+        badges = r.get("egress_badges") or []
+        unreachable = {b.get("kind") for b in badges if b.get("status") == "unreachable_from_c1"}
+        if "obsidian" not in unreachable:
+            fails.append("no Unreachable from c1 badge on Obsidian")
+        if not unreachable & set(LAB_HOSTS):
+            fails.append("no Unreachable from c1 badge on a lab host")
+        if not any(b.get("kind") == "paperclip" for b in badges):
+            fails.append("no c1 egress badge on Paperclip")
+    return fails
+
+
+def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
+    """Spec 0062 (VH-0C-FIRSTSCREEN): each route's first-screen change against --baseline's PNG of the same route and
+    viewport (changed_ratio: the share of pixels changed by more than 16 of 255), and the mean per route."""
+    by: dict = {}
+    for r in results:
+        d = r.get("first_screen_delta")
+        if d is not None:
+            by.setdefault(r["route"], {})[r["viewport"]] = d
+    if not by:
+        return {"baseline": None, "routes": {}}
+    means = {}
+    for route, views in by.items():
+        ratios = [v["changed_ratio"] for v in views.values() if "changed_ratio" in v]
+        means[route] = round(sum(ratios) / len(ratios), 4) if ratios else None
+    return {"baseline": {"git_sha": baseline_sha}, "routes": by, "mean_changed_ratio": means}
+
+
+def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseline_sha: str | None = None) -> dict:
+    """metrics.json: every route by viewport, /facts' canvas numbers, Wave 1's assertions by viewport, and spec 0062's
+    layout and page assertions and first-screen change."""
     routes: dict = {}
     widths = {v["name"]: v["width"] for v in VIEWPORTS}
-    facts, assertions, route_checks = {}, {}, {}
+    facts, assertions, route_checks, layout, checks = {}, {}, {}, {}, {}
     for r in results:
         routes.setdefault(r["route"], {})[r["viewport"]] = {k: v for k, v in r.items() if k not in ("route", "viewport")}
         fails = evaluate_route(r)
         route_checks.setdefault(r["route"], {})[r["viewport"]] = {"pass": not fails, "failures": fails}
+        lay = evaluate_layout(r)
+        layout.setdefault(r["route"], {})[r["viewport"]] = {"pass": not lay, "failures": lay}
+        more = evaluate_spec0062(r)
+        checks.setdefault(r["route"], {})[r["viewport"]] = {"pass": not more, "failures": more}
         if r["route"] == "/facts":
             g = dict(r.get("graph") or {})
             if g:
@@ -237,8 +326,12 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE) -> dic
             facts[r["viewport"]] = g or None
             f = evaluate_facts(r.get("graph"), widths[r["viewport"]])
             assertions[r["viewport"]] = {"pass": not f, "failures": f}
+    ui_layout_pass = bool(layout) and all(c["pass"] for by in layout.values() for c in by.values())
     return {"schema": "hub-realdata-metrics/1", "mode": mode, "wave1_thresholds": WAVE1, "db_counts": db_counts,
-            "facts": facts, "facts_assertions": assertions, "route_checks": route_checks, "routes": routes}
+            "facts": facts, "facts_assertions": assertions, "route_checks": route_checks, "routes": routes,
+            "ui_layout": layout, "ui_layout_pass": ui_layout_pass, "spec0062_checks": checks,
+            "spec0062_pass": bool(checks) and all(c["pass"] for by in checks.values() for c in by.values()),
+            "first_screen_delta": first_screen_delta(results, baseline_sha)}
 
 
 def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: str, db_counts: dict, header: dict | None,
@@ -249,6 +342,10 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
     route_fail = {f"{route} {v}": c["failures"] for route, by in metrics["route_checks"].items()
                   for v, c in by.items() if not c["pass"]}
     files = [{**s, "sha256": sha256_file(out / s["file"])} for s in shots]
+    layout_fail = {f"{route} {v}": c["failures"] for route, by in metrics["ui_layout"].items()
+                   for v, c in by.items() if not c["pass"]}
+    s62_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0062_checks"].items()
+                for v, c in by.items() if not c["pass"]}
     assert_facts = bool(metrics["facts_assertions"]) and not facts_fail
     match = counts_match(header, db_counts)
     return {
@@ -276,8 +373,13 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "facts_failures": facts_fail,
         "assert_routes_pass": not route_fail,
         "route_failures": route_fail,
+        "ui_layout_pass": metrics["ui_layout_pass"],
+        "ui_layout_failures": layout_fail,
+        "assert_spec0062_pass": metrics["spec0062_pass"],
+        "spec0062_failures": s62_fail,
         # Only a real export whose header the database matches can pass: a fixture self-test never does.
-        "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0),
+        "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0
+                      and metrics["ui_layout_pass"] and metrics["spec0062_pass"]),
     }
 
 
@@ -499,6 +601,20 @@ def web_env(*, port: int, oidc_dir: Path, db: Database, serve_url: str, token_fi
     }
 
 
+def baseline_run(folder: str, out: Path) -> tuple[Path | None, str | None]:
+    """--baseline: an earlier run's --out folder (its first-screen PNGs, and its proof manifest's commit); never --out."""
+    if not folder:
+        return None, None
+    path = Path(folder).expanduser().resolve()
+    if not path.is_dir() or path == out:
+        raise SetupError("--baseline names no earlier run's folder (and is not --out)")
+    try:
+        sha = json.loads((path / "proof-manifest.json").read_text(encoding="utf-8")).get("git_sha")
+    except (OSError, ValueError):
+        sha = None
+    return path, sha if isinstance(sha, str) else None
+
+
 def git_info() -> dict:
     def run(*args: str) -> str:
         proc = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
@@ -529,6 +645,7 @@ def harness(args: argparse.Namespace) -> int:
     if out == ROOT or ROOT in out.parents:
         raise SetupError("--out must be outside the repository: screenshots are not committed")
     mode = source_mode(facts_sql, allow_fixture=args.allow_fixture_self_test, run_mode=args.mode)
+    baseline, baseline_sha = baseline_run(args.baseline, out)
     facts_sha = sha256_file(facts_sql)
     sha_matched = check_sha256(facts_sha, args.expect_sha256)
     header = header_counts(facts_sql.read_text(encoding="utf-8", errors="replace"))
@@ -587,13 +704,14 @@ def harness(args: argparse.Namespace) -> int:
                     "base_url": base, "cookie": {"name": "hub_session", "value": cookie}, "routes": list(ROUTES),
                     "viewports": list(VIEWPORTS), "out_dir": str(out), "results": str(work / "results.json"),
                     "playwright_module": args.playwright_module, "chromium": args.chromium,
+                    "testids": TESTIDS, "baseline_dir": str(baseline) if baseline else "",
                 }, work)
         after = db.loop_rows()
     workbench_rows = {t: n for t, n in after.items() if t not in PROJECTION}
     db_counts = {**counts, "loop_rows": sum(workbench_rows.values()), "loop_rows_before_serve": sum(before.values()),
                  "loop_tables": len(after), "loop_ontology_projection_rows": sum(after.get(t, 0) for t in PROJECTION),
                  "loop_nonempty_tables": sorted(t for t, n in workbench_rows.items() if n)}
-    metrics = build_metrics(results, db_counts, mode)
+    metrics = build_metrics(results, db_counts, mode, baseline_sha)
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2, sort_keys=True) + "\n")
     shots = [{"file": r[key], "route": r["route"], "viewport": r["viewport"], "capture": cap}
              for r in results for key, cap in (("screenshot", "first-screen"), ("screenshot_full", "full-page"))]
@@ -603,6 +721,9 @@ def harness(args: argparse.Namespace) -> int:
                               mode=mode, sha256_expected=sha_matched)
     (out / "proof-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     print(json.dumps({"mode": mode, "assert_facts_pass": manifest["assert_facts_pass"], "assert_routes_pass": manifest["assert_routes_pass"],
+                      "ui_layout_pass": manifest["ui_layout_pass"], "assert_spec0062_pass": manifest["assert_spec0062_pass"],
+                      "ui_layout_failures": manifest["ui_layout_failures"], "spec0062_failures": manifest["spec0062_failures"],
+                      "first_screen_delta": metrics["first_screen_delta"].get("mean_changed_ratio"),
                       "gate_pass": manifest["gate_pass"], "db_counts": {k: db_counts[k] for k in ("entities", "evidence", "facts", "entity_to_entity_edges", "loop_rows")},
                       "facts": metrics["facts"], "facts_failures": manifest["facts_failures"],
                       "route_failures": manifest["route_failures"]}, indent=2, sort_keys=True))
@@ -633,6 +754,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="let a dump inside the repository or named fixture/seed run, as mode fixture-self-test (never --mode gate)")
     p.add_argument("--pg-locale", default="en_US.UTF-8", help="the throwaway cluster's locale (default en_US.UTF-8)")
     p.add_argument("--skip-build", action="store_true", help="reuse services/web/.next when it has a standalone server")
+    p.add_argument("--baseline", default="", help="an earlier run's --out: report each first screen's change against it")
     return p.parse_args(argv)
 
 

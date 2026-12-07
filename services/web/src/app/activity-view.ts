@@ -3,6 +3,7 @@
 // and, with loop control on and on the visitor's own cookie, the /work board's tasks and hand-offs. A caller that has
 // already read a source passes it in, so nothing is read twice. Never a reason to fail the page: a source that cannot
 // be read adds no event, and `poll` says whether the browser may ask the runs routes again (only when they answered).
+// Spec 0062: and, when a page asks (`boxRead`), the agent boxes and their terminal and lifecycle lines (box-activity.ts).
 import { cookies } from 'next/headers'
 import { SESSION_COOKIE } from '@/lib/auth/guard'
 import { configured } from '@/lib/loop-control'
@@ -10,7 +11,8 @@ import { hub, type Fact, type RunSummary } from '@/lib/hub'
 import { loadCoordinationWork } from '@/lib/work-board'
 import type { WorkEvent, WorkTask, WorkTaskDetail } from '@/lib/work-board-catalog'
 import type { WbBox } from '@/lib/boxes'
-import { normalizeActivity, type ContradictionRows, type HubActivityEvent, type RunDetailRows } from '@/lib/hub-activity-stream'
+import { normalizeActivity, type BoxEventRows, type ContradictionRows, type HubActivityEvent, type RunDetailRows } from '@/lib/hub-activity-stream'
+import { NO_BOXES, readBoxActivity, type BoxActivity, type BoxActivityRead } from '@/lib/box-activity'
 
 export interface ActivityView { events: HubActivityEvent[]; poll: boolean; now: number; runs: RunSummary[] | null }
 export interface ActivityRead {
@@ -21,7 +23,17 @@ export interface ActivityRead {
   /** Read the /work board's hand-offs (loop control on only), or pass what was read: `tasks` with `workEvents` is the
    *  whole read; `tasks` alone (or a task's history in `taskDetails`) is reused, and only the hand-offs are read. */
   work?: boolean; tasks?: WorkTask[] | null; workEvents?: WorkEvent[] | null; taskDetails?: WorkTaskDetail[]
-  facts?: Fact[] | null; contradictions?: ContradictionRows[] | null; boxes?: WbBox[] | null
+  facts?: Fact[] | null; contradictions?: ContradictionRows[] | null; boxes?: WbBox[] | null; boxEvents?: BoxEventRows[] | null
+  /** Spec 0062: read the agent boxes and their events too (an admin's, loop control on): the newest, or one run's. */
+  boxRead?: BoxActivityRead
+}
+
+/** Spec 0062 (XR-STREAM): loop.box_executions and loop.box_events through the box routes' own reader, on the visitor's
+ *  cookie; with loop control off no cookie is read and nothing is called, and a failed read is no box. */
+export async function boxActivity(o: BoxActivityRead = {}): Promise<BoxActivity> {
+  if (!configured()) return NO_BOXES
+  const c = await cookies().then((j) => j.get(SESSION_COOKIE)?.value).catch(() => undefined)
+  return readBoxActivity(c, o)
 }
 
 const ACTIVE = new Set(['RUNNING', 'PAUSED_ASK', 'WAITING_CHILDREN'])
@@ -39,6 +51,8 @@ export async function activityView(o: ActivityRead = {}): Promise<ActivityView> 
   }
   // A task's own history the page read (its claims, moves and comments as well as its hand-offs).
   if (o.taskDetails?.length) workEvents = [...(workEvents ?? []).filter((e) => !o.taskDetails!.some((d) => d.task.id === e.task_id)), ...o.taskDetails.flatMap((d) => d.events)]
-  const events = normalizeActivity({ runs, details, tasks, workEvents, facts: o.facts ?? null, contradictions: o.contradictions ?? null, boxes: o.boxes ?? null })
+  const box = o.boxRead ? await boxActivity(o.boxRead) : null
+  const events = normalizeActivity({ runs, details, tasks, workEvents, facts: o.facts ?? null, contradictions: o.contradictions ?? null,
+    boxes: [...(o.boxes ?? []), ...(box?.boxes ?? [])], boxEvents: [...(o.boxEvents ?? []), ...(box?.boxEvents ?? [])] })
   return { events, poll: runs !== null, now: Date.now(), runs }
 }

@@ -3,7 +3,10 @@
 // file naming the app's address, the sealed session cookie, the routes, the viewports, the output folder and where to
 // write the results. For each viewport and route it opens the page signed in and does nothing else: no click, no tab
 // switch, no scroll. It waits for the network to settle (and on /facts for the canvas's layout to settle), takes a
-// PNG of the first screen and one of the whole page and reads what the page showed. Playwright is not a dependency of
+// PNG of the first screen and one of the whole page and reads what the page showed. Spec 0062: it also reads each
+// page's layout (its breadcrumbs and h1), whether named elements (data-testid) are on the first screen, the c1 egress
+// badges, and, given a baseline folder of an earlier run, how much of each first screen changed (first_screen_delta,
+// measured in the browser's own canvas: no image library). Playwright is not a dependency of
 // this repository: it is loaded from --playwright-module, or found under Node's global root (`npm root -g`), as a tool
 // like psql is.
 import { createRequire } from 'node:module'
@@ -50,8 +53,8 @@ function chromiumPath(pw) {
   return undefined
 }
 
-/** What the page shows, read in the page; no click. */
-function readPage(empty) {
+/** What the page shows, read in the page; no click. `testids`: the data-testid values whose first-screen place is read. */
+function readPage([empty, testids]) {
   const text = document.body?.innerText ?? ''
   const css = getComputedStyle(document.documentElement)
   const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 }
@@ -70,8 +73,23 @@ function readPage(empty) {
     svgs_first_screen: all('main svg, #main svg, [role="main"] svg').filter(firstScreen).filter((s) => s.getBoundingClientRect().width >= 48).length,
     images_first_screen: all('img').filter(firstScreen).length,
     table_rows: all('tbody tr').length,
-    cards: all('.card').filter(visible).length,
-    cards_first_screen: all('.card').filter(firstScreen).length,
+    // Spec 0062: a card is a .card or one loop definition's card on /runs (GraphCatalog's .gc-list items).
+    cards: all('.card, .gc-list > li').filter(visible).length,
+    cards_first_screen: all('.card, .gc-list > li').filter(firstScreen).length,
+    loop_definition_cards: all('.gc-list > li').filter(visible).length,
+    // Spec 0062 (UI-LAYOUT): the shell's one breadcrumb and the page's one h1, laid out as flex.
+    breadcrumbs: all('nav[aria-label="Breadcrumb"]').filter(visible).length,
+    h1_count: all('main h1').filter(visible).length,
+    h1_display: all('main h1').filter(visible).map((h) => getComputedStyle(h).display),
+    testids_first_screen: Object.fromEntries(testids.map((id) => {
+      const el = document.querySelector(`[data-testid="${id}"]`)
+      if (!el) return [id, null]
+      const r = el.getBoundingClientRect()
+      return [id, { first_screen: firstScreen(el) && r.top >= 0 && r.bottom <= innerHeight + 1, top: Math.round(r.top), bottom: Math.round(r.bottom), text: el.innerText.trim().slice(0, 80) }]
+    })),
+    egress_badges: all('[data-c1-egress]').filter(visible).map((b) => ({
+      status: b.dataset.c1Egress, kind: b.closest('[data-kind]')?.dataset.kind ?? (b.closest('[data-paperclip]') ? 'paperclip' : null),
+    })),
     links: all('a[href]').length,
     buttons_first_screen: all('button').filter(firstScreen).length,
     nav_current: all('[aria-current="page"]').map((a) => a.getAttribute('href')).filter(Boolean),
@@ -82,6 +100,37 @@ const { pw, from } = loadPlaywright()
 const exe = chromiumPath(pw)
 const browser = await pw.chromium.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) })
 console.error(`playwright from ${from}; chromium ${browser.version()}`)
+/** How much a first screen changed against its baseline PNG, in the browser: the share of pixels whose largest channel
+ *  difference is over 16 (of 255) and the mean absolute difference; null when the sizes differ. */
+function pixelDelta([a, b]) {
+  const load = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src })
+  return Promise.all([load(a), load(b)]).then(([x, y]) => {
+    if (x.width !== y.width || x.height !== y.height) return null
+    const data = (img) => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, img.width, img.height).data }
+    const p = data(x), q = data(y)
+    let changed = 0, sum = 0
+    for (let i = 0; i < p.length; i += 4) {
+      const d = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2]))
+      if (d > 16) changed++
+      sum += d
+    }
+    const n = p.length / 4
+    return { changed_ratio: Math.round((changed / n) * 10000) / 10000, mean_abs_diff: Math.round((sum / n) * 100) / 100 }
+  })
+}
+
+async function firstScreenDelta(ctx, file) {
+  if (!cfg.baseline_dir) return null
+  const before = path.join(cfg.baseline_dir, file)
+  if (!existsSync(before)) return { baseline: false }
+  const url = (f) => `data:image/png;base64,${readFileSync(f).toString('base64')}`
+  const page = await ctx.newPage()
+  try {
+    const d = await page.evaluate(pixelDelta, [url(before), url(path.join(cfg.out_dir, file))])
+    return d ? { baseline: true, ...d } : { baseline: true, size_changed: true }
+  } finally { await page.close() }
+}
+
 const results = []
 const base = new URL(cfg.base_url)
 try {
@@ -119,9 +168,10 @@ try {
         await page.waitForTimeout(600)
       }
       r.load_ms = Date.now() - t0
-      Object.assign(r, await page.evaluate(readPage, EMPTY))
+      Object.assign(r, await page.evaluate(readPage, [EMPTY, (cfg.testids ?? {})[route] ?? []]))
       r.screenshot = `${vp.name}${route === '/' ? '-home' : route.replaceAll('/', '-')}.png`
       await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot), fullPage: false })
+      r.first_screen_delta = await firstScreenDelta(ctx, r.screenshot)
       // The whole page as well, for review (captured, not scrolled); the numbers above were read before either PNG.
       r.screenshot_full = r.screenshot.replace(/\.png$/, '-full.png')
       await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot_full), fullPage: true })

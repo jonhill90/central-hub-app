@@ -89,7 +89,7 @@ It is appended to every chat turn's and live step's system prompt. `meta` (`skil
 
 - A judge may name `"engine": "blast_radius" | "contradictions"` (`schema.py`, `schemas/graph.schema.json`, `GET /graphs/<name>`). In a live run such a judge is decided by `engine_judge`, never a model: `blast_radius` walks the runtime facts from the run's `target` input and PASSes only when the worker's reply names every entity hit (each one it misses is a finding); `contradictions` FAILs on each single-valued predicate with two active values whose subject the reply or the inputs name. No facts store, or no `target`, is `BLOCKED`, never a PASS. It needs no agent and spends no token. A dry run stubs it as before.
 - `infra-change-loop.json`'s `blast_radius` and `research-synthesize-loop.json`'s `contradiction_check` name their engines.
-- The six graphs with no agents name them: workers `builder`, `researcher` or `synthesizer`, judges `reviewer`. All nine pass `check_live_graph` once the six agents (`builder`, `operator`, `planner`, `researcher`, `reviewer`, `synthesizer`) exist. The web app's topology copies (`services/web/tests/fixtures/loop-graphs/`) are regenerated, and CI's comparison keeps `engine`.
+- The six graphs with no agents name them: workers `builder`, `researcher` or `synthesizer`, judges `reviewer`. All nine of that time (19 bundled graphs today) pass `check_live_graph` once the six agents (`builder`, `operator`, `planner`, `researcher`, `reviewer`, `synthesizer`) exist. The web app's topology copies (`services/web/tests/fixtures/loop-graphs/`) are regenerated, and CI's comparison keeps `engine`.
 
 ### 8. The web app
 

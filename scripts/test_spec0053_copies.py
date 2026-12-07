@@ -60,7 +60,8 @@ class StarterBlueprints(unittest.TestCase):
     def test_the_web_blueprints_are_the_seeds_agents(self) -> None:
         seeds = {a["agent_id"]: a for a in seed_agents()}
         prints = blueprints()
-        self.assertEqual([b["id"] for b in prints], ["planner", "reviewer", "builder"])
+        # Spec 0062: six, every agent a bundled graph names.
+        self.assertEqual([b["id"] for b in prints], ["planner", "reviewer", "builder", "researcher", "synthesizer", "operator"])
         self.assertEqual(sorted(seeds), sorted(b["id"] for b in prints))
         for b in prints:
             s = seeds[b["id"]]

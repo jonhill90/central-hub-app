@@ -54,7 +54,10 @@ function Palette({ nav, onClose }: { nav: Nav; onClose: () => void }) {
   )
 }
 
-export function Shell({ nav, viewer, asks, children }: { nav: Nav; viewer?: Viewer; asks?: PendingAsks; children: ReactNode }) {
+export function Shell({ nav, viewer, asks, live = false, children }: { nav: Nav; viewer?: Viewer; asks?: PendingAsks
+  /** Spec 0062: a run is RUNNING, so the logo glows (frozen when motion is reduced). A page that read its runs also says
+   *  so itself with data-hub-live="true", which lights the same glow through app.css. */
+  live?: boolean; children: ReactNode }) {
   const path = usePathname()
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -131,7 +134,7 @@ export function Shell({ nav, viewer, asks, children }: { nav: Nav; viewer?: View
       <header className="topbar">
         <div className="bar-start">
           <button ref={menuBtn} type="button" className="menu-btn" aria-label="Open menu" aria-expanded={drawer} aria-controls="side" onClick={() => setDrawer(!drawer)}><Menu size={22} aria-hidden="true" /></button>
-          <Link href="/" className="logo-link" aria-label="Central Hub home"><HillLogo size={30} /></Link>
+          <Link href="/" className={live ? 'logo-link hub-logo-glow' : 'logo-link'} aria-label="Central Hub home"><HillLogo size={30} /></Link>
           <nav className="crumbs" aria-label="Breadcrumb">
             <ol>
               {trail.map((c, n) => (

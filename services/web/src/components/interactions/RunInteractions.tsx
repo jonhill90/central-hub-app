@@ -10,11 +10,18 @@
 //   EdgeBundledRunGraph (#13) every run's thread bundled from its loop into a tile per status
 //   TaskPickupStrip (#27)    the newest claims, hand-offs and moves on the task board as cards
 //   SwarmPlume (1449)        every event one dot in one rising cloud: across by time, up by its stage, coloured by verb
+// Spec 0062:
+//   AgentOrgChart (XR-H51/H52) the agents as nodes, parent -> child runs and agent messages as edges, a pulse gliding
+//                            along an edge only while its newest real event is recent
+//   RadarAgentPicker (XR-M22) the agents as blips on a radar (angle by name, nearer the centre the more recent) that
+//                            filters the runs and the org chart; its sweep is hub-sweep, still when motion is reduced
+//   BoxActivityCard (XR-STREAM) an agent box's start, terminal lines and end, from loop.box_executions and box_events
 // No hook; a deck passes the live events in.
 import Link from 'next/link'
 import type { RunSummary } from '@/lib/hub'
 import {
   STEPPER, VERDICT_BINS, agentTree, ago, entropyTrace, escalations, handoffFlows, searchFan, swarmPlume, taskPickups, verdictSorter, verifiedStamp, type HubActivityEvent,
+  type OrgChart, type RadarBlip,
 } from '@/lib/hub-activity-stream'
 import { verbTone } from './GraphOverlays'
 import { IdleNote, VerbPill } from './parts'
@@ -256,6 +263,136 @@ export function SwarmPlume({ events, still = false }: { events: readonly HubActi
           {STEPPER.map((s, i) => { const y = H - 12 - ((i + 0.5) / STEPPER.length) * (H - 24); return <g key={s}><line x1={L} y1={y} x2={W - 6} y2={y} className="xr-axis" strokeDasharray="2 4" /><text x={4} y={y + 4} fontSize="10" fill="var(--muted)" fontFamily="ui-monospace, monospace">{s}</text></g> })}
           {dots.map((d, i) => <circle key={d.id} cx={L + d.x * (W - L - 12)} cy={H - 12 - d.y * (H - 24)} r={2.6} fill={verbTone(d.verb)} fillOpacity={0.85} className={!still && i >= dots.length - 6 ? 'hub-beacon' : undefined} data-dot={d.verb}><title>{d.label}</title></circle>)}
         </svg>
+      )}
+    </section>
+  )
+}
+
+// --- spec 0062 ----------------------------------------------------------------------------------------------------------
+
+const ORG_W = 560, NODE_W = 150, NODE_H = 24
+/** Where each org-chart node sits: a column per spawn depth (or two columns when nothing spawned anything). */
+export function orgLayout(chart: OrgChart): Map<string, { x: number; y: number }> {
+  const deep = Math.max(0, ...chart.nodes.map((n) => n.depth))
+  const cols = deep === 0 ? Math.min(2, chart.nodes.length) : Math.min(4, deep + 1)
+  const col = (i: number, n: OrgChart['nodes'][number]) => (deep === 0 ? i % Math.max(1, cols) : Math.min(cols - 1, n.depth))
+  const per = new Map<number, number>()
+  const at = chart.nodes.map((n, i) => { const c = col(i, n); const row = per.get(c) ?? 0; per.set(c, row + 1); return { id: n.id, c, row } })
+  const gap = cols > 1 ? (ORG_W - 12 - NODE_W) / (cols - 1) : 0
+  return new Map(at.map((p) => [p.id, { x: 6 + p.c * gap, y: 12 + p.row * 36 }]))
+}
+
+export function AgentOrgChart({ chart, focus = null, still = false, title = 'Agent org chart' }: { chart: OrgChart; focus?: string | null; still?: boolean; title?: string }) {
+  const pos = orgLayout(chart)
+  const H = Math.max(60, ...[...pos.values()].map((p) => p.y + NODE_H + 12))
+  const near = new Set(focus ? [focus, ...chart.edges.flatMap((e) => (e.from === focus ? [e.to] : e.to === focus ? [e.from] : []))] : [])
+  const path = (from: string, to: string) => {
+    const a = pos.get(from)!, b = pos.get(to)!
+    const y1 = a.y + NODE_H / 2, y2 = b.y + NODE_H / 2
+    if (Math.abs(a.x - b.x) < 1) { const x = a.x + NODE_W, bend = x + 40 + Math.abs(y2 - y1) / 6; return `M${x},${y1} C${bend},${y1} ${bend},${y2} ${x},${y2}` }
+    const [l, r, ly, ry] = a.x < b.x ? [a.x + NODE_W, b.x, y1, y2] : [a.x, b.x + NODE_W, y1, y2]
+    const mid = (l + r) / 2
+    return `M${l},${ly} C${mid},${ly} ${mid},${ry} ${r},${ry}`
+  }
+  const spawns = chart.edges.filter((e) => e.kind === 'spawn').length
+  return (
+    <section className="xr-card" aria-label={title} data-org-nodes={chart.nodes.length} data-org-edges={chart.edges.length} data-org-pulsing={chart.pulsing}>
+      <div className="xr-head"><h3>{title}</h3><span className="xr-sub">{spawns} parent → child · {chart.edges.length - spawns} message {chart.edges.length - spawns === 1 ? 'link' : 'links'} · {chart.pulsing} active now</span></div>
+      {!chart.nodes.length ? <IdleNote>No run read yet: each agent appears here as a node, a run it started as an edge to the child&apos;s agent, and a message between runs as a dashed edge.</IdleNote> : (
+        <svg viewBox={`0 0 ${ORG_W} ${H}`} className="xr-svg xr-org-svg" role="img" aria-label={`${chart.nodes.length} agents, ${chart.edges.map((e) => `${e.from} ${e.kind === 'spawn' ? 'started' : 'messaged'} ${e.to} ${e.count}×`).join(', ') || 'no link between them'}`}>
+          {chart.edges.map((e) => {
+            const d = path(e.from, e.to)
+            const dim = focus !== null && !(near.has(e.from) && near.has(e.to) && (e.from === focus || e.to === focus))
+            return (
+              <g key={`${e.kind}>${e.from}>${e.to}`} data-org-edge={`${e.from}>${e.to}`} data-kind={e.kind} data-recent={e.recent ? 'true' : undefined} className={dim ? 'xr-org-dim' : undefined}>
+                <path d={d} className={`xr-org-edge k-${e.kind}${e.recent ? ' recent' : ''}`} strokeWidth={1.2 + Math.min(4, e.count)}><title>{`${e.from} ${e.kind === 'spawn' ? 'started' : 'sent'} ${e.count} ${e.kind === 'spawn' ? (e.count === 1 ? 'run' : 'runs') : (e.count === 1 ? 'message' : 'messages')} to ${e.to}, newest ${e.last.replace('T', ' ').slice(0, 16)} UTC`}</title></path>
+                {e.recent && !still && <circle r={3} cx={0} cy={0} className="xr-org-pulse hub-orb-glide" data-pulse={`${e.from}>${e.to}`} style={{ offsetPath: `path('${d}')` }} />}
+              </g>
+            )
+          })}
+          {chart.nodes.map((n) => {
+            const p = pos.get(n.id)!
+            const dim = focus !== null && !near.has(n.id)
+            return (
+              <g key={n.id} data-org-node={n.id} data-active={n.active ? 'true' : undefined} className={dim ? 'xr-org-dim' : undefined}>
+                <rect x={p.x} y={p.y} width={NODE_W} height={NODE_H} rx={5} className={`xr-org-node${n.active ? ' on' : ''}${n.id === focus ? ' focus' : ''}`} />
+                {n.active && <circle cx={p.x + 10} cy={p.y + NODE_H / 2} r={3} className={`xr-org-live${still ? '' : ' hub-beacon'}`} />}
+                <text x={p.x + (n.active ? 18 : 8)} y={p.y + 16}>{short(n.id, n.active ? 17 : 19)} <tspan className="muted">{n.runs ? `${n.runs}` : ''}</tspan><title>{`${n.id}: ${n.runs} ${n.runs === 1 ? 'run' : 'runs'} read${n.active ? ', one still going' : ''}`}</title></text>
+              </g>
+            )
+          })}
+        </svg>
+      )}
+    </section>
+  )
+}
+
+const RADAR = 100, RADAR_R = 88
+const polar = (deg: number, r: number) => { const a = (deg * Math.PI) / 180; return { x: +(RADAR + Math.cos(a) * r * RADAR_R).toFixed(1), y: +(RADAR + Math.sin(a) * r * RADAR_R).toFixed(1) } }
+export function RadarAgentPicker({ blips, selected = null, onPick, hrefFor, still = false }: { blips: readonly RadarBlip[]; selected?: string | null
+  /** Pick an agent (null: every agent); without it the chips are plain links. */
+  onPick?: (agent: string | null) => void
+  /** The address that shows one agent's runs (or every run), so a page with no script filters too. */
+  hrefFor: (agent: string | null) => string
+  still?: boolean }) {
+  const edge = polar(-35, 1)
+  const pick = (a: string | null) => (e: { preventDefault(): void; metaKey?: boolean; ctrlKey?: boolean }) => { if (!onPick || e.metaKey || e.ctrlKey) return; e.preventDefault(); onPick(a) }
+  return (
+    <section className="xr-card xr-radar" aria-label="Agent radar" data-radar-blips={blips.length} data-radar-selected={selected ?? undefined}>
+      <div className="xr-head"><h3>Agent radar</h3><span className="xr-sub">pick an agent to filter the runs and the org chart; nearer the centre, the more recent</span></div>
+      {!blips.length ? <IdleNote>No agent on the radar yet: each agent of the runs read becomes a blip here.</IdleNote> : (
+        <div className="xr-radar-body">
+          <svg viewBox="0 0 200 200" className="xr-svg xr-radar-svg" role="img" aria-label={`${blips.length} agents: ${blips.slice(0, 8).map((b) => b.agent).join(', ')}`}>
+            {[1, 0.66, 0.33].map((r) => <circle key={r} cx={RADAR} cy={RADAR} r={r * RADAR_R} className="xr-radar-ring" />)}
+            <line x1={RADAR - RADAR_R} y1={RADAR} x2={RADAR + RADAR_R} y2={RADAR} className="xr-radar-ring" />
+            <line x1={RADAR} y1={RADAR - RADAR_R} x2={RADAR} y2={RADAR + RADAR_R} className="xr-radar-ring" />
+            <g className={still ? 'xr-radar-sweep' : 'xr-radar-sweep hub-sweep'} aria-hidden="true">
+              <circle cx={RADAR} cy={RADAR} r={RADAR_R} fill="none" stroke="none" />
+              <path d={`M${RADAR},${RADAR} L${RADAR + RADAR_R},${RADAR} A${RADAR_R},${RADAR_R} 0 0,0 ${edge.x},${edge.y} Z`} className="xr-radar-wedge" />
+            </g>
+            {blips.map((b) => {
+              const p = polar(b.angle, b.radius)
+              return (
+                <a key={b.agent} href={hrefFor(selected === b.agent ? null : b.agent)} onClick={pick(selected === b.agent ? null : b.agent)} data-blip={b.agent} aria-label={`${b.agent}${b.active ? ', running' : ''}`}>
+                  <circle cx={p.x} cy={p.y} r={selected === b.agent ? 6 : 4.2} className={`xr-blip${b.active ? ' on' : ''}${selected === b.agent ? ' picked' : ''}${selected && selected !== b.agent ? ' xr-org-dim' : ''}`}>
+                    <title>{`${b.agent}: ${b.runs} ${b.runs === 1 ? 'run' : 'runs'}${b.last ? `, last ${b.last.replace('T', ' ').slice(0, 16)} UTC` : ''}`}</title>
+                  </circle>
+                </a>
+              )
+            })}
+          </svg>
+          <nav className="xr-radar-chips" aria-label="Filter by agent">
+            <Link href={hrefFor(null)} onClick={pick(null)} aria-current={selected === null ? 'true' : undefined} className="xr-chip">every agent</Link>
+            {blips.slice(0, 12).map((b) => (
+              <Link key={b.agent} href={hrefFor(b.agent)} onClick={pick(b.agent)} aria-current={selected === b.agent ? 'true' : undefined} className={`xr-chip${b.active ? ' on' : ''}`} data-radar-chip={b.agent}>
+                {short(b.agent, 22)} <span className="muted">{b.runs}</span>
+              </Link>
+            ))}
+          </nav>
+        </div>
+      )}
+    </section>
+  )
+}
+
+const BOX_KINDS = new Set(['box_started', 'box_command', 'box_stopped'])
+export function BoxActivityCard({ events, now = null, title = 'Agent boxes' }: { events: readonly HubActivityEvent[]; now?: number | null; title?: string }) {
+  const list = events.filter((e) => BOX_KINDS.has(e.kind)).slice(0, 10)
+  const boxes = new Set(list.map((e) => e.target)).size
+  return (
+    <section className="xr-card" aria-label={title} data-box-events={list.length}>
+      <div className="xr-head"><h3>{title}</h3><span className="xr-sub">{boxes} {boxes === 1 ? 'box' : 'boxes'} · its launches, terminal lines and ends</span></div>
+      {!list.length ? <IdleNote>No agent box has run here, or the boxes can only be read by an admin with loop control on.</IdleNote> : (
+        <ul className="xr-list">
+          {list.map((e) => (
+            <li key={e.id} data-box-event={e.kind}>
+              <VerbPill verb={e.verb} />
+              <span className="xr-mono" title={e.label}>{short(e.label, 64)}</span>
+              <span className="xr-when">{ago(e.at, now) || e.at.slice(11, 16)}</span>
+              {e.href && <Link href={e.href}>box</Link>}
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   )

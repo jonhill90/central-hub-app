@@ -31,8 +31,20 @@ STICK_FIGURES = {"facts_loaded": 50, "drawn_facts": 50, "rendered_entity_nodes":
                  "zoom": 0.534, "stage_width": 1114, "stage_height": 556, "settled": True}
 WAVE1_GOOD = {**STICK_FIGURES, "facts_loaded": 858, "rendered_entity_nodes": 220, "literal_leaf_nodes": 0, "entity_edges": 300,
               "entity_kinds": {"project": 38, "area": 42, "note": 24, "research_batch": 60, "handbook_page": 40, "repository": 16},
-              "share_kind_other": 0, "visible_labels": 14, "label_overlap_ratio": 0.0}
-HEALTHY = {"signed_in": True, "status": 200, "console_errors": 0, "page_errors": 0, "http_5xx": 0}
+              "share_kind_other": 0, "visible_labels": 14, "label_overlap_ratio": 0.0,
+              "top_hub_labels": [f"hub {i}" for i in range(12)], "top_hubs_labelled": 12}
+HEALTHY = {"signed_in": True, "status": 200, "console_errors": 0, "page_errors": 0, "http_5xx": 0,
+           "breadcrumbs": 1, "h1_count": 1, "h1_display": ["flex"]}
+ON = {"first_screen": True, "top": 80, "bottom": 300}
+# Spec 0062: what each page shows when it passes.
+PAGE_OK = {
+    "/facts": {"testids_first_screen": {"facts-activity-chip": ON}},
+    "/": {"testids_first_screen": {i: ON for i in ("home-night-shift", "home-milestones", "home-default-if-no-reply")}},
+    "/runs": {"loop_definition_cards": 19},
+    "/connect/systems": {"egress_badges": [{"status": "unreachable_from_c1", "kind": "obsidian"},
+                                           {"status": "unreachable_from_c1", "kind": "proxmox"},
+                                           {"status": "needs_egress_switch", "kind": "paperclip"}]},
+}
 COUNTS = {"entities": 2, "evidence": 1, "facts": 3, "entity_to_entity_edges": 1, "active_facts": 3, "loop_rows": 0}
 
 
@@ -41,18 +53,19 @@ def results(graph: dict | None, **route) -> list[dict]:
     for v in H.VIEWPORTS:
         for r in H.ROUTES:
             name = f"{v['name']}{'-home' if r == '/' else r.replace('/', '-')}.png"
-            row = {**HEALTHY, "route": r, "viewport": v["name"], "screenshot": name, "screenshot_full": name.replace(".png", "-full.png")}
+            row = {**HEALTHY, **PAGE_OK.get(r, {}), "route": r, "viewport": v["name"], "screenshot": name,
+                   "screenshot_full": name.replace(".png", "-full.png")}
             if r == "/facts":
                 row["graph"] = graph
             out.append({**row, **route})
     return out
 
 
-def run_manifest(graph: dict | None, run_mode: str, **route):
+def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, **route):
     """A manifest from made-up results, with real PNG files on disk so their sha256 is read back."""
     tmp = tempfile.TemporaryDirectory()
     out = Path(tmp.name)
-    res = results(graph, **route)
+    res = res if res is not None else results(graph, **route)
     shots = []
     for r in res:
         for key in ("screenshot", "screenshot_full"):
@@ -97,6 +110,72 @@ class Manifest(unittest.TestCase):
             self.assertNotIn(tmp.name, text)
             self.assertEqual(m["facts_sql_name"], FIXTURE.name)
             self.assertTrue(all("/" not in s["file"] for s in m["screenshots"]))
+
+
+def changed(base: dict, route: str, viewport: str | None, **fields) -> list[dict]:
+    """The passing results with one route's fields changed (in one viewport, or all)."""
+    return [{**r, **fields} if r["route"] == route and viewport in (None, r["viewport"]) else r for r in results(base)]
+
+
+class Spec0062(unittest.TestCase):
+    def test_covers_the_pages_g9_found_never_photographed(self):
+        for route in ("/agents/builder", "/systems", "/areas/home-lab", "/rooms/c1", "/connect/systems",
+                      "/connect/guardrails", "/notebook", "/profile"):
+            self.assertIn(route, H.ROUTES)
+
+    def test_a_passing_run_records_ui_layout_pass(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(metrics["ui_layout_pass"] and m["ui_layout_pass"] and m["assert_spec0062_pass"])
+            self.assertTrue(m["gate_pass"])
+
+    def test_each_page_assertion_alone_fails_the_gate(self):
+        cases = (
+            ("/work", None, {"breadcrumbs": 2}, "ui_layout_failures", "breadcrumbs 2 != 1"),
+            ("/systems", "mobile-dark", {"h1_count": 0}, "ui_layout_failures", "h1_count 0 != 1"),
+            ("/notebook", None, {"h1_display": ["block"]}, "ui_layout_failures", "h1 display block is not flex"),
+            ("/facts", "mobile-dark", {"testids_first_screen": {"facts-activity-chip": {**ON, "first_screen": False, "top": 900}}},
+             "spec0062_failures", "facts-activity-chip is not on the first screen"),
+            ("/", "desktop-dark", {"testids_first_screen": {"home-night-shift": ON}}, "spec0062_failures",
+             "home-milestones is not on the page"),
+            ("/runs", None, {"loop_definition_cards": 0}, "spec0062_failures", "loop_definition_cards 0 != 19"),
+            ("/connect/systems", None, {"egress_badges": []}, "spec0062_failures", "no Unreachable from c1 badge on Obsidian"),
+            ("/facts", None, {"graph": {**WAVE1_GOOD, "top_hubs_labelled": 10}}, "spec0062_failures", "top_hubs_labelled 10 < 12"),
+        )
+        for route, viewport, fields, key, want in cases:
+            with self.subTest(route=route, fields=fields):
+                tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=changed(WAVE1_GOOD, route, viewport, **fields))
+                with tmp:
+                    self.assertFalse(m["gate_pass"])
+                    self.assertIn(want, " | ".join(f for fs in m[key].values() for f in fs))
+
+    def test_a_phone_need_not_show_the_home_cards_on_its_first_screen(self):
+        res = changed(WAVE1_GOOD, "/", "mobile-dark", testids_first_screen={})
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertTrue(m["gate_pass"])
+
+    def test_first_screen_delta_is_reported_against_the_baseline(self):
+        res = results(WAVE1_GOOD)
+        for r in res:
+            r["first_screen_delta"] = ({"baseline": True, "changed_ratio": 0.2 if r["viewport"] == "mobile-dark" else 0.1,
+                                        "mean_abs_diff": 3.0} if r["route"] == "/" else {"baseline": False})
+        d = H.build_metrics(res, COUNTS, baseline_sha="374f43c")["first_screen_delta"]
+        self.assertEqual(d["baseline"], {"git_sha": "374f43c"})
+        self.assertAlmostEqual(d["mean_changed_ratio"]["/"], 0.1333, places=4)
+        self.assertIsNone(d["mean_changed_ratio"]["/profile"])
+        self.assertEqual(H.build_metrics(results(WAVE1_GOOD), COUNTS)["first_screen_delta"], {"baseline": None, "routes": {}})
+
+    def test_baseline_is_an_earlier_runs_folder_never_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "proof-manifest.json").write_text(json.dumps({"git_sha": "abc"}))
+            self.assertEqual(H.baseline_run(str(folder), folder / "new"), (folder.resolve(), "abc"))
+            self.assertEqual(H.baseline_run("", folder), (None, None))
+            with self.assertRaises(H.SetupError):
+                H.baseline_run(str(folder), folder.resolve())
+            with self.assertRaises(H.SetupError):
+                H.baseline_run(str(folder / "missing"), folder / "new")
 
 
 class Gate(unittest.TestCase):

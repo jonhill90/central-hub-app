@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createElement } from 'react'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { CARDS, VISUALS_META, WORDS, queryDictionary } from '@/lib/dictionary'
 import { DEFAULT_TONE, STILL_T, VH, VW, conceptLabels, paintFrame, painterFor, type Tone, type VisualSpec } from '@/lib/dictionary-visual-engine'
@@ -273,6 +273,12 @@ describe('VIS-HYGIENE: nothing private in the packs or the built app', () => {
     for (const s of ['"192.0.2.2"', '"to 192.0.2.7"', '["192.0/16", "via A"]', '"/26 is longest: wins"', '["10/8", 0]', '"192.0.2.0/24"', 'nd(g, 4, 10, 46, 16']) expect(net).toContain(s)
   })
   it.skipIf(!existsSync(path.join('.next', 'static')))('has none of them in the built .next output either', () => {
+    // Spec 0062: next build writes this checkout's own absolute folder into its server manifests (outputFileTracingRoot,
+    // appDir), which on a developer's machine is under a home folder. That folder, and only it, is masked before the
+    // check, so any other home folder, notebook name or address still fails; the image's /app and CI's checkout hold none.
+    const roots = [...new Set([process.cwd(), path.resolve('..', '..')].flatMap((r) => [r, realpathSync(r)]))].sort((a, b) => b.length - a.length)
+    const unroot = (s: string) => roots.reduce((t, r) => t.split(r).join('<checkout>'), s)
+    expect(PRIVATE.test(unroot(`${roots[0]}/x ${'/Us' + 'ers/'}someone-else/y`))).toBe(true)  // only the checkout is masked
     const hits: string[] = []
     const walk = (d: string) => {
       for (const f of readdirSync(d)) {
@@ -281,7 +287,7 @@ describe('VIS-HYGIENE: nothing private in the packs or the built app', () => {
         const st = statSync(p)
         if (st.isDirectory()) { walk(p); continue }
         if (st.size > 8_000_000 || !/\.(js|json|html|rsc|txt|css|map|body|meta)$/.test(f)) continue
-        const s = readFileSync(p, 'utf8')
+        const s = unroot(readFileSync(p, 'utf8'))
         // The owner's name is checked in the dictionary's own chunks (the packs, the kit, the page); other pages are not this spec's.
         if (HYGIENE.test(s) || PRIVATE.test(s) || (DICT_CHUNK.test(s) && ownerIn(s, false))) hits.push(p)
       }

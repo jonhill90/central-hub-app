@@ -15,6 +15,8 @@ const run = (run_id: string, status: RunSummary['status'], updated_at = '2026-12
   run_id, graph_id: 'g/v1', status, final_node: null, total_tokens_in: 0, total_tokens_out: 0, created_at: updated_at, updated_at, finished_at: null, receipt_sha256: null,
 })
 const render = async () => renderToStaticMarkup(await Hub())
+// Spec 0062: the Needs input tile, alert, known, and a linked-brushing source and target for the asks.
+const ASK_TILE = /class="tile kpi alert" data-known="true" data-brush-for="asks" data-brush-key="asks" href="\/runs\?status=PAUSED_ASK"/
 
 describe('deriveRunBoard and the verdict sorter (spec 0029)', () => {
   it('puts every status in one bucket, the shares adding up to 100', () => {
@@ -68,7 +70,7 @@ describe('the Command Center page (spec 0029)', () => {
     expect(html).toContain('class="home-hero card"')
     expect(html).toContain('<p class="muted cc-pulse">1 running · 1 waiting on you · 1 delivered · workbench off</p>')
     expect(html).not.toContain('nothing is connected yet')
-    expect(html).toContain('class="tile kpi alert" data-known="true" href="/runs?status=PAUSED_ASK"')
+    expect(html).toMatch(ASK_TILE)
     expect(html).toContain('<code>r-paused</code>')
     expect(html).toContain('Default if no reply: stays paused (fail-closed).')
     expect(html).toContain('href="/runs/r-paused">Review &amp; answer</a>')
@@ -96,7 +98,7 @@ describe('the Command Center page (spec 0029)', () => {
     delete process.env.HUB_ALLOW_OPEN_DATA
     const closed = await render()
     expect(closed).toMatch(/Needs input<\/div><div class="n">Unavailable<\/div><small class="muted">Not connected: the runs view is closed: sign-in is off<\/small>/)
-    expect(closed).toContain('class="tile kpi absent" data-known="false" href="/runs?status=PAUSED_ASK"')
+    expect(closed).toMatch(/class="tile kpi absent" data-known="false" data-brush-for="asks" data-brush-key="asks" href="\/runs\?status=PAUSED_ASK"/)
     expect(closed).not.toContain('class="tile kpi alert"')
     expect(closed).toContain('asks appear here once the runs database is readable')
     expect(closed).not.toContain('All clear')
@@ -155,7 +157,7 @@ describe('the workbench pulse (spec 0037)', () => {
     expect(h).toMatch(/Providers &amp; Models<\/div><div class="n">2<\/div>/)
     expect(h).toMatch(/Verified Facts<\/div><div class="n">18<\/div><small class="muted">9 entities, 15 active<\/small>/)
     expect(h).toMatch(/Spend Today<\/div><div class="n">\$0\.42<\/div>/)
-    expect(h).toContain('class="tile kpi alert" data-known="true" href="/runs?status=PAUSED_ASK"')
+    expect(h).toMatch(ASK_TILE)
     expect(h).toMatch(/<nav class="cc-actions" aria-label="Quick actions"><a class="btn primary sm" href="\/agents\?new=1">.*New Agent<\/a><a class="btn sm" href="\/connect\?connect=1">.*Connect Provider<\/a><a class="btn sm" href="\/runs">.*Loops<\/a><\/nav>/)
     // Spec 0049: the static Lab Map (whose rooms said "not connected" whatever was live) is gone from the home page.
     expect(h).not.toContain('Lab Map')
@@ -177,7 +179,7 @@ describe('the workbench pulse (spec 0037)', () => {
     const newest: RunList = { ...LIST, truncated: true, runs: [run('b', 'RUNNING')] }
     const old: RunList = { available: true, filters: { status: 'PAUSED_ASK' }, limit: 50, count: 1, truncated: false, runs: [run('old-ask', 'PAUSED_ASK', '2026-11-01T00:00:00Z')] }
     const h = center(ON, newest, old)
-    expect(h).toContain('class="tile kpi alert" data-known="true" href="/runs?status=PAUSED_ASK"')
+    expect(h).toMatch(ASK_TILE)
     expect(h).toContain('<code>old-ask</code>')
     expect(h).not.toContain('All clear')
     expect(pulseLine(newest, ON, old)).toBe('1 running of the newest 50 · 1 waiting on you · 0 delivered of the newest 50 · workbench live')

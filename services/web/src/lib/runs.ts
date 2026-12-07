@@ -24,6 +24,8 @@ export interface RunSummary {
   created_at: string; updated_at: string; finished_at: string | null; receipt_sha256: string | null
   /** Spec 0044: one run's lease (its detail only), as loop.runs keeps it. */
   lease?: RunLease
+  /** Spec 0062: the run that started this one (loop.runs.parent_run_id, spec 0056); left out when it has none. */
+  parent_run_id?: string
 }
 export interface RunStep {
   step_index: number; node_id: string; round_num: number; status: string; verdict: string | null
@@ -114,6 +116,7 @@ function toRun(r: Record<string, unknown>): RunSummary {
     run_id: str(r.run_id), graph_id: str(r.graph_id), status: str(r.status) as RunStatus, final_node: opt(r.final_node),
     total_tokens_in: num(r.total_tokens_in), total_tokens_out: num(r.total_tokens_out),
     created_at: str(r.created_at), updated_at: str(r.updated_at), finished_at: opt(r.finished_at), receipt_sha256: opt(r.receipt_sha256),
+    ...(typeof r.parent_run_id === 'string' && r.parent_run_id ? { parent_run_id: r.parent_run_id } : {}),
   }
 }
 

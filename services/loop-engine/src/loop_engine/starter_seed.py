@@ -7,10 +7,13 @@ It writes, each row checked by the store's own rules first and refused when any 
 
 - `box_templates`: `python-research`, `node-web-builder` and `ops-readonly`, each on a public image pinned by digest;
 - `skill_sources`: the jonhill90/skills marketplace, at the commit skills_catalog.json pins;
-- `workbench_agents`: `planner`, `reviewer` and `builder`, the agents the starter graphs' runners name, as drafts with
-  no model (an admin picks one on /agents before a live run can use them);
 - `workbench_providers`: `anthropic-acpx` and `openai-acpx` (subscription harnesses through the pull queue, keyless by
   the schema's own rule) and `ollama-local` (loopback), all disabled, none with a secret_ref or a key_hint;
+- `workbench_models` (spec 0062): `claude-subscription` on `anthropic-acpx`, the starter agents' default primary model:
+  keyless, and its provider stays off, so nothing is called until an admin turns the provider on;
+- `workbench_agents`: every agent a bundled graph's workers and judges name (`planner`, `reviewer`, `builder`,
+  `researcher`, `synthesizer`, `operator`), as drafts whose primary model is `claude-subscription`, so a graph that uses
+  them passes check_live_graph (spec 0062); an admin moves them out of draft, or picks another model, on /agents;
 - `scheduled_triggers`: one scheduled-eval-loop.json trigger, off (enabled false, next_run_at NULL), its payload a dry
   run;
 - `work_tasks`: the starter plan's tasks on the /work board, each citing the document it comes from.
@@ -42,12 +45,14 @@ from .skill_sources import check_description as check_source_description
 from .skill_sources import check_name as check_source_name
 from .skill_sources import check_ref, check_repo_url, check_source_id
 from .work_store import check_new_task, looks_like_a_credential
-from .workbench import WorkbenchError, check_agent, check_change_actor, check_provider, looks_like_a_key
+from .workbench import WorkbenchError, check_agent, check_change_actor, check_model, check_provider, looks_like_a_key
 
 ACTOR = "starter-seed"
 SPEC = "0053"
 CATALOG = Path(__file__).resolve().parent / "skills_catalog.json"
-TABLES = ("box_templates", "skill_sources", "workbench_agents", "workbench_providers", "scheduled_triggers", "work_tasks")
+# Providers before models (a model names its provider), models before the agents that name them as primary model.
+TABLES = ("box_templates", "skill_sources", "workbench_providers", "workbench_models", "workbench_agents",
+          "scheduled_triggers", "work_tasks")
 
 
 class SeedError(Exception):
@@ -94,7 +99,26 @@ AGENTS = (
              "bugfix-reproduce-loop).",
      "skills": ["build", "test"], "tools": ["hub-mcp:read", "git"],
      "rules": ["Work on a branch; never push to main."]},
+    {"agent_id": "researcher", "display_name": "Researcher",
+     "role": "Gathers sources and claims for a question, each cited (deep-research-verify-loop, research-synthesize-loop, "
+             "provenance-loop).",
+     "skills": ["research", "cite"], "tools": ["hub-mcp:read"],
+     "rules": ["Cite every claim; never assert what no source says."]},
+    {"agent_id": "synthesizer", "display_name": "Synthesizer",
+     "role": "Writes one answer from the gathered sources, keeping each citation (deep-research-verify-loop, "
+             "research-synthesize-loop).",
+     "skills": ["synthesize", "cite"], "tools": ["hub-mcp:read"],
+     "rules": ["Keep every citation the sources gave."]},
+    {"agent_id": "operator", "display_name": "Operator",
+     "role": "Plans and applies an infrastructure change behind its gates (infra-change-loop).",
+     "skills": ["infra-change"], "tools": ["hub-mcp:read"],
+     "rules": ["Change nothing a gate has not passed."]},
 )
+# Spec 0062: the starter agents' default primary model, on the starter Claude subscription harness (off until an admin
+# turns it on), so a bundled graph naming them passes check_live_graph rather than answering 422.
+STARTER_MODEL = {"model_id": "claude-subscription", "provider_id": "anthropic-acpx",
+                 "display_name": "Claude (subscription harness, starter default)",
+                 "capabilities": ["chat", "code", "review", "research"]}
 
 PROVIDERS = (
     {"provider_id": "anthropic-acpx", "display_name": "Claude (subscription, acpx)", "kind": "acpx_harness",
@@ -181,7 +205,7 @@ def starter_rows(now: datetime.datetime) -> dict[str, list[dict]]:
             "role": checked["role"], "status": checked["status"], "owner": checked["owner"],
             "soul_md": checked["soul_md"], "rules_json": canonical_json(checked["rules"]),
             "skills_json": canonical_json(checked["skills"]), "tools_json": canonical_json(checked["tools"]),
-            "primary_model": None, "fallback_model": None, "rpm_limit": checked["rpm_limit"],
+            "primary_model": STARTER_MODEL["model_id"], "fallback_model": None, "rpm_limit": checked["rpm_limit"],
             "daily_tokens_limit": checked["daily_tokens_limit"], "daily_cost_usd_limit": None,
             "max_delegation_depth": checked["max_delegation_depth"], "box_runtime": checked["box_runtime"],
             "box_target": checked["box_target"], "box_gui_vnc": False, "version": 1,
@@ -192,6 +216,11 @@ def starter_rows(now: datetime.datetime) -> dict[str, list[dict]]:
             "provider_id": checked["provider_id"], "display_name": checked["display_name"], "kind": checked["kind"],
             "base_url": checked["base_url"], "secret_ref": None, "key_hint": None, "enabled": checked["enabled"],
             "status": "not_connected", "lane": checked["lane"], "created_at": now, "updated_at": now})
+    model = check_model(dict(STARTER_MODEL))
+    rows["workbench_models"].append({
+        "model_id": model["model_id"], "provider_id": model["provider_id"], "display_name": model["display_name"],
+        "context_window": model["context_window"], "capabilities_json": canonical_json(model["capabilities"]),
+        "enabled": model["enabled"], "updated_at": now})
     payload = check_payload(SCHEDULE["payload"])
     rows["scheduled_triggers"].append({
         "schedule_id": check_schedule_id(f"sch-{_hex('schedule', SCHEDULE['graph_id'], 16)}"),
@@ -215,6 +244,7 @@ def starter_rows(now: datetime.datetime) -> dict[str, list[dict]]:
 # Each table's key (what "present" counts) and its change-trail kind; a task's trail is the board's own events.
 KEYS = {"box_templates": ("name", "box_template"), "skill_sources": ("source_id", "skill_source"),
         "workbench_agents": ("agent_id", "agent"), "workbench_providers": ("provider_id", "provider"),
+        "workbench_models": ("model_id", "model"),
         "scheduled_triggers": ("schedule_id", "schedule"), "work_tasks": ("id", None)}
 ID_COLUMN = {"box_templates": "template_id"}
 _PG_TABLE = re.compile(r"(?<![.\w])(" + "|".join((*TABLES, "workbench_changes", "work_events")) + r")\b")

@@ -126,7 +126,7 @@ uv run loop-engine seed-starter --pg-dsn-env
 uv run loop-engine seed-starter --pg-dsn-env
 ```
 
-It writes three box templates, the jonhill90/skills source, draft `planner`, `reviewer` and `builder` agents, three keyless providers turned off, one dry-run eval trigger turned off and four starter tasks; the rows are listed in [the README](../../services/loop-engine/README.md#starter-seed).
+It writes three box templates, the jonhill90/skills source, three keyless providers turned off, the starter model `claude-subscription` on the first, six draft agents (`planner`, `reviewer`, `builder`, `researcher`, `synthesizer`, `operator`, every one a bundled graph names) with it as their primary model (spec 0062), one dry-run eval trigger turned off and four starter tasks; the rows are listed in [the README](../../services/loop-engine/README.md#starter-seed).
 expect: the dry run prints `would write` lines and changes nothing; the first run prints `wrote 3`, `wrote 1`, `wrote 3`, `wrote 3`, `wrote 1` and `wrote 4` for the six tables; the second prints `wrote 0` for each with the same `present` counts. Exit 1 means the database refused (no schema loop: run `migrate`) and nothing was written.
 
 ## Refresh the lock (a dependency changes)

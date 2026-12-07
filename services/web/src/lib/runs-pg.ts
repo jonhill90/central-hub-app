@@ -26,7 +26,9 @@ const T = (expr: string) => `to_char(${expr} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"H
 const RUN_SELECT = 'SELECT r.run_id, r.graph_id, r.status, r.final_node, r.receipt_sha256,'
   + ' COALESCE(t.tokens_in, 0)::text AS total_tokens_in, COALESCE(t.tokens_out, 0)::text AS total_tokens_out,'
   + ` ${T('r.created_at')} AS created_at, ${T('r.updated_at')} AS updated_at,`
-  + ` CASE WHEN r.status IN ('DELIVERED', 'ABORTED', 'FAILED') THEN ${T('r.updated_at')} END AS finished_at`
+  + ` CASE WHEN r.status IN ('DELIVERED', 'ABORTED', 'FAILED') THEN ${T('r.updated_at')} END AS finished_at,`
+  // Spec 0062: the run that started this one (spec 0056's parent_run_id), through to_jsonb so an older schema reads as none.
+  + " (to_jsonb(r) ->> 'parent_run_id') AS parent_run_id"
   + ' FROM loop.runs AS r LEFT JOIN LATERAL (SELECT SUM(s.tokens_in) AS tokens_in, SUM(s.tokens_out) AS tokens_out'
   + ' FROM loop.steps AS s WHERE s.run_id = r.run_id) AS t ON true'
 

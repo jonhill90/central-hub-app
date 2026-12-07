@@ -4,6 +4,8 @@ import { agentTab, buildAgentCharacter } from '@/lib/agent-character'
 import { AgentCharacterView, RawSheet } from '@/components/AgentCharacterView'
 import { activityView } from '../../activity-view'
 import { AgentDetailDeck } from '@/components/interactions/decks'
+import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
+import { turnRun, turnView } from '@/lib/harness-visuals'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,11 +29,17 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
   // Spec 0054: what this agent is doing now and its 20-segment stat sheet, from the same runs read and the /work board.
   const [activity, fleet] = await Promise.all([activityView({ runs: runs && runs.available ? runs.runs : null, work: true }), settle(api.getAgents())])
   const st = character.stats
+  // Spec 0062 (XR-M24): the agent's newest turn: the newest run of a graph with a node that runs as it (the graphs this
+  // build ships with say which), and that run's newest step at such a node, read from the run's own steps.
+  const listed = runs && runs.available ? runs.runs : null
+  const run = listed ? turnRun(agent.id, listed, BUNDLED_GRAPHS) : null
+  const detail = run ? await settle(api.runs.get(run.run_id)) : null
+  const turn = turnView(agent.id, listed, run, detail && detail.available ? detail.steps : run ? null : [], BUNDLED_GRAPHS)
   return (
     <>
       {/* Spec 0053: the shell's breadcrumb is the page's only one, and AgentCharacterView's identity header its only h1. */}
       <AgentCharacterView c={character} tab={tab} raw={<RawSheet sections={agent.sections} notes={agent.notes} />}
-        live={<AgentDetailDeck initial={activity.events} poll={activity.poll} now={activity.now} agent={agent.id} fleet={(fleet ?? []).map((a) => a.id)}
+        live={<AgentDetailDeck initial={activity.events} poll={activity.poll} now={activity.now} agent={agent.id} fleet={(fleet ?? []).map((a) => a.id)} turn={turn}
           stats={{ sectionsDefined: st.coverage.defined, sectionsTotal: st.coverage.total, fieldsKnown: st.fieldsKnown.known, fieldsTotal: st.fieldsKnown.total, tools: st.tools, budgetLeft: null }} />} />
       <p className="needs small">This sheet shows what the agent is <strong>meant to be</strong>, not what it is running as. Authority is a ceiling: the effective permission is the intersection with the dispatch record and the session policy, so it can only be narrower. Unknown stays unknown.</p>
     </>

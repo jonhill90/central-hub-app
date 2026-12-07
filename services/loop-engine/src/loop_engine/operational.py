@@ -74,7 +74,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .checkpoint import RUN_ID, canonical_json
+from .checkpoint import RUN_ID, CheckpointError, canonical_json
 from .graph_analyze import contradictions
 from .ontology import GRADE_NAMES
 from .providers import NodeRequest, NodeResult
@@ -94,8 +94,12 @@ TOPOLOGY_CHECKS = ("topology_collect", "topology_score", "topology_recommend", "
 EXECUTION_CHECKS = ("task_dag_valid", "eval_passk")  # spec 0050: plan-decompose-loop's and scheduled-eval-loop's
 # Spec 0057: provenance-loop's, hook-loop's and zeroshot-loop's deterministic checks (hook_tests is the repo gate's).
 LOOP_CHECKS = ("provenance_tags", "hook_static", "hook_rollback", "diff_scope")
+# Spec 0062 (RT-COMMUNICATION): a running run sends a message to another running run, or reads and acknowledges its own.
+MESSAGE_CHECKS = ("send_message", "read_messages")
 OPS_CHECKS = frozenset(TASK_DAG_CHECKS + RECOVERY_CHECKS + CONTRADICTION_CHECKS + SAGA_CHECKS + ONTOLOGY_CHECKS
-                       + EVOLVE_CHECKS + TOPOLOGY_CHECKS + EXECUTION_CHECKS + LOOP_CHECKS)
+                       + EVOLVE_CHECKS + TOPOLOGY_CHECKS + EXECUTION_CHECKS + LOOP_CHECKS + MESSAGE_CHECKS)
+PEER_ACTIVE = ("RUNNING", "PAUSED_ASK", "WAITING_CHILDREN")  # a run a message can still reach while it runs
+MESSAGE_SUMMARY_MAX = 200
 PROVENANCE_TAGS = ("measured_live", "sourced", "inferred", "not_tested")
 CLAIMS_MAX = 200
 SCOPE_FILES_DEFAULT = 20
@@ -675,6 +679,69 @@ class OpsExecutor:
         with contextlib.closing(self.context.store_factory()) as store:
             return store.steps(request.run_id) if store.get_run(request.run_id) is not None else []
 
+    # --- spec 0062 (RT-COMMUNICATION): messages between running runs ------------------------------------------------
+
+    def _send_message(self, request: NodeRequest) -> tuple[str, dict]:
+        """One typed message from this run, while it runs, to inputs.peer_run_id, which must still be going (RUNNING,
+        PAUSED_ASK or WAITING_CHILDREN): spec 0057's agent_messages row and a metadata-only `agent_message` event on
+        both timelines (raw inputs.message stays in payload.body, never copied into timeline events).
+        inputs.message_channel (default `default`), inputs.message_type (default `note`) and inputs.message (its
+        body, at most MESSAGE_SUMMARY_MAX characters). Sent once per node and round: a step run again adds nothing.
+        A dry run sends nothing and says what it would."""
+        if self.context.store_factory is None:
+            raise _Blocked("no run store on this server")
+        peer = request.inputs.get("peer_run_id")
+        if not isinstance(peer, str) or not RUN_ID.match(peer) or peer == request.run_id:
+            return "FAIL", {"error": "inputs.peer_run_id names no other run"}
+        channel = _input_text(request, "message_channel", "default", 64)
+        message_type = _input_text(request, "message_type", "note", 64)
+        body = _input_text(request, "message", f"{request.node_id} of run {request.run_id} (round "
+                                                f"{request.round_num})", MESSAGE_SUMMARY_MAX)
+        out = {"to_run_id": peer, "channel": channel, "message_type": message_type}
+        with contextlib.closing(self.context.store_factory()) as store:
+            target = store.get_run(peer)
+            if target is None or target.status not in PEER_ACTIVE:
+                return "FAIL", {**out, "peer_status": getattr(target, "status", None),
+                                "error": "the peer run is not running: a message goes only to a run still going"}
+            if self.dry_run:
+                return "PASS", {**out, "applied": False, "peer_status": target.status, "would_send": True}
+            try:
+                row, created = store.send_agent_message(
+                    request.run_id, peer, {"body": body, "node": request.node_id, "round": request.round_num},
+                    channel=channel, message_type=message_type, from_agent=_agent_of(request),
+                    to_agent=_text_or_none(target.inputs.get("assignee_agent_id")),
+                    key=[request.node_id, request.round_num])
+            except CheckpointError as exc:  # the store's own sentence: a field it refused, never a value
+                return "FAIL", {**out, "error": str(exc)}
+        return "PASS", {**out, "applied": True, "message_id": row["message_id"], "created": created,
+                        "peer_status": target.status}
+
+    def _read_messages(self, request: NodeRequest) -> tuple[str, dict]:
+        """This run's messages not yet acknowledged on inputs.message_channel (default `default`), waiting up to
+        inputs.wait_seconds (default WAIT_DEFAULT, at most WAIT_MAX) for the first while the run goes on. Each one read
+        is acknowledged, which is an `agent_message` ack event on this run's timeline: ids, channel and runs only,
+        never the payload. The step's output is the same metadata. PASS when at least one came, else FAIL. A dry run
+        reads and acknowledges nothing."""
+        if self.context.store_factory is None:
+            raise _Blocked("no run store on this server")
+        channel = _input_text(request, "message_channel", "default", 64)
+        wait = _whole(request.inputs.get("wait_seconds"), WAIT_DEFAULT, 0, WAIT_MAX)
+        if self.dry_run:
+            return "PASS", {"channel": channel, "applied": False, "would_read": True}
+        deadline = time.monotonic() + wait
+        while True:
+            with contextlib.closing(self.context.store_factory()) as store:
+                found = store.agent_messages(request.run_id, direction="in", channel=channel, unacked=True)
+                for m in found:
+                    store.ack_agent_message(m["message_id"], request.run_id)
+            if found or time.monotonic() >= deadline:
+                break
+            self.context.sleep(0.2)
+        seen = [{"message_id": m["message_id"], "from_run_id": m["from_run_id"], "from_agent": m["from_agent"],
+                 "message_type": m["message_type"]} for m in found]
+        out = {"channel": channel, "applied": True, "received": len(seen), "messages": seen[:LISTED]}
+        return ("PASS" if seen else "FAIL"), out
+
     # --- G-Exec: the task DAG ----------------------------------------------------------------------------------------
 
     def _task_dag_plan(self, request: NodeRequest) -> tuple[str, dict]:
@@ -776,7 +843,9 @@ class OpsExecutor:
         """Spec 0056, the first real use of the agent capability graph: the child run's agent. The task's assignee
         when it is an active workbench agent, else the active agent whose capabilities (its skills, its tools and its
         primary model's capabilities, and its id and role as `role:` labels name them) cover every `cap:` label of the
-        task, the one covering most of the task's labels winning, ties by id. String inputs only."""
+        task. Spec 0062 ranks those by skills AND reliability (agent_reliability): an agent with a poor record
+        (reliability below LOW_RELIABILITY over at least RELIABILITY_MIN_OUTCOMES outcomes) comes after every other,
+        then the one covering most of the task's labels, then the more reliable, then by id. String inputs only."""
         required = sorted(lb[4:] for lb in task.get("labels") or [] if lb.startswith("cap:"))
         roles = sorted(lb[5:] for lb in task.get("labels") or [] if lb.startswith("role:"))
         out = {"required_capabilities": ",".join(required)} if required else {}
@@ -786,16 +855,46 @@ class OpsExecutor:
             return {**out, "assignee_agent_id": assignee, "agent_selection": "assignee"}
         if not agents or not (required or roles):
             return {**out, "agent_selection": "graph"} if required or roles else out
-        best = None
-        for agent_id, caps in sorted(agents.items()):
-            if not set(required) <= caps:
-                continue
-            score = (len(set(required) & caps) + 2 * len(set(roles) & caps), agent_id)
-            if best is None or score[0] > best[0]:
-                best = score
-        if best is None:
+        record = self._reliability()
+        ranked = rank_agents(agents, required, roles, record)
+        if not ranked:
             return {**out, "agent_selection": "none_matched"}
-        return {**out, "assignee_agent_id": best[1], "agent_selection": "capabilities"}
+        best = ranked[0]
+        return {**out, "assignee_agent_id": best["agent_id"], "agent_selection": "capabilities",
+                "agent_reliability": f"{best['reliability']:.4f}"}
+
+    def _reliability(self) -> dict[str, dict]:
+        """Spec 0062: each agent's record over the newest LIST_MAX runs of loop.runs and loop.steps, as
+        {agent_id: {"ok", "outcomes"}}: a settled step whose output names the agent (ok when the step is ok), and an
+        ended run started for the agent (inputs.assignee_agent_id; DELIVERED ok, FAILED or ABORTED not). Empty without
+        a run store; read once per run (an OpsExecutor is made for each run)."""
+        if self.context.store_factory is None:
+            return {}
+        cache = getattr(self, "_reliability_cache", None)
+        if cache is not None:
+            return cache
+        record: dict[str, dict] = {}
+
+        def count(agent: Any, ok: bool) -> None:
+            if isinstance(agent, str) and agent:
+                row = record.setdefault(agent, {"ok": 0, "outcomes": 0})
+                row["outcomes"] += 1
+                row["ok"] += int(ok)
+
+        try:
+            with contextlib.closing(self.context.store_factory()) as store:
+                for summary in store.list_runs(RELIABILITY_RUNS):
+                    for step in store.steps(summary["run_id"]):
+                        out = step.output if isinstance(step.output, dict) else {}
+                        count(out.get("agent"), step.status == "ok")
+                    if summary["status"] in RUN_OUTCOME:
+                        run = store.get_run(summary["run_id"])
+                        if run is not None:
+                            count(run.inputs.get("assignee_agent_id"), RUN_OUTCOME[summary["status"]])
+        except Exception:  # noqa: BLE001 - no history to read: every agent keeps the neutral prior
+            record = {}
+        self._reliability_cache = record
+        return record
 
     def _agents(self) -> dict[str, set[str]] | None:
         """Each active (not paused, not draft) workbench agent's capabilities, or None without a workbench."""
@@ -2155,6 +2254,37 @@ def score_models(data: dict) -> list[dict]:
     return sorted(out, key=lambda r: (-r["score"], r["model_id"]))
 
 
+# Spec 0062: agent reliability in the capability graph's selection.
+RELIABILITY_RUNS = 50  # the newest runs read (the run store's own list cap)
+LOW_RELIABILITY = 0.3
+RELIABILITY_MIN_OUTCOMES = 3
+RUN_OUTCOME = {"DELIVERED": True, "FAILED": False, "ABORTED": False}
+
+
+def agent_reliability(record: dict | None) -> float:
+    """An agent's reliability from its record {"ok", "outcomes"}: (ok + 1) / (outcomes + 2), the Laplace estimate the
+    topology loop uses for a model, so an agent with no history has the neutral prior 0.5."""
+    record = record or {}
+    return (record.get("ok", 0) + 1) / (record.get("outcomes", 0) + 2)
+
+
+def rank_agents(agents: dict[str, set[str]], required: list[str], roles: list[str],
+                record: dict[str, dict]) -> list[dict]:
+    """Spec 0062: the agents covering every required capability, best first: a poor record (reliability below
+    LOW_RELIABILITY over at least RELIABILITY_MIN_OUTCOMES outcomes) last, then skills (each required capability
+    covered, each role label twice), then reliability, then id."""
+    ranked = []
+    for agent_id, caps in agents.items():
+        if not set(required) <= caps:
+            continue
+        rec = record.get(agent_id) or {}
+        reliability = agent_reliability(rec)
+        poor = rec.get("outcomes", 0) >= RELIABILITY_MIN_OUTCOMES and reliability < LOW_RELIABILITY
+        ranked.append({"agent_id": agent_id, "skills": len(set(required) & caps) + 2 * len(set(roles) & caps),
+                       "reliability": round(reliability, 4), "outcomes": rec.get("outcomes", 0), "deprioritized": poor})
+    return sorted(ranked, key=lambda r: (r["deprioritized"], -r["skills"], -r["reliability"], r["agent_id"]))
+
+
 def score_agents(data: dict) -> list[dict]:
     """Each agent's reliability over its recent steps, as a model's, and the lane it routes in."""
     out = []
@@ -2220,6 +2350,20 @@ def _neg_time(value: Any) -> float:
 
 def _max_parallel(request: NodeRequest) -> int:
     return _whole(request.inputs.get("max_parallel"), MAX_PARALLEL_DEFAULT, 1, MAX_PARALLEL_MAX)
+
+
+def _input_text(request: NodeRequest, key: str, default: str, limit: int) -> str:
+    value = request.inputs.get(key)
+    return value.strip()[:limit] if isinstance(value, str) and value.strip() else default
+
+
+def _text_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _agent_of(request: NodeRequest) -> str | None:
+    """The agent a run runs as: its node's, else the one its parent assigned (inputs.assignee_agent_id)."""
+    return _text_or_none(request.agent) or _text_or_none(request.inputs.get("assignee_agent_id"))
 
 
 def _whole(value: Any, default: int, low: int, high: int) -> int:

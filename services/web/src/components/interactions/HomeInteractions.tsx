@@ -4,11 +4,16 @@
 //                              contradictions and notes read; "Quiet overnight" when nothing did
 //   DefaultIfNoReplyCard (1450) each run waiting on a person, with a deadline bar and what happens if no one answers
 //   NightShiftGrid (1443)       one tile per job (run, task, box), filling as it settles, ghost tiles when free
-// No hook; the home deck passes the live events in.
+// No hook; the home deck passes the live events in. Spec 0062: each item names its kind in data-brush-key (runs, tasks,
+// boxes, asks, facts, graphs) so a stat pointed at on / spotlights it (HomeBrush.tsx).
 import Link from 'next/link'
 import { CheckCircle2 } from 'lucide-react'
 import { ago, askCountdowns, milestones, nightShift, overnightDigest, type Escalation, type HubActivityEvent } from '@/lib/hub-activity-stream'
 import { IdleNote } from './parts'
+
+const MILESTONE_BRUSH: Record<string, string> = { facts: 'facts', graphs: 'graphs', run: 'runs', claim: 'tasks', handoff: 'tasks', verified: 'runs' }
+/** A night-shift slot's kind, from its job id (run:, task:, box:), and a run waiting on a person is an ask too. */
+export const slotBrush = (id: string, state: string) => (id.startsWith('run:') ? (state === 'waiting' ? 'runs asks' : 'runs') : id.startsWith('task:') ? 'tasks' : id.startsWith('box:') ? 'boxes' : undefined)
 
 export function MilestoneTrack({ counts }: { counts: Parameters<typeof milestones>[0] }) {
   const stops = milestones(counts)
@@ -18,7 +23,7 @@ export function MilestoneTrack({ counts }: { counts: Parameters<typeof milestone
       <div className="xr-head"><h2 id="xr-ms-title">Milestone track</h2><span className="xr-sub">{here ? <>You are here: <strong>{here.label}</strong></> : 'Every milestone reached'}</span></div>
       <ol className="xr-track">
         {stops.map((s) => (
-          <li key={s.id} className={s.state} data-milestone={s.id} data-state={s.state} aria-current={s.state === 'here' ? 'step' : undefined}>
+          <li key={s.id} className={s.state} data-milestone={s.id} data-state={s.state} aria-current={s.state === 'here' ? 'step' : undefined} data-brush-key={MILESTONE_BRUSH[s.id]}>
             <span className={`xr-ms${s.state === 'here' ? ' hub-beacon' : ''}`} aria-hidden="true">{s.state === 'done' ? '✓' : ''}</span>
             <b>{s.label}</b><span>{s.detail}</span>
           </li>
@@ -56,7 +61,7 @@ export function DefaultIfNoReplyCard({ asks, now, timeoutMs = 24 * 3_600_000, kn
         : list.length === 0 ? <p className="needs calm"><CheckCircle2 size={18} aria-hidden="true" /> <strong>All clear — no pending escalation.</strong></p> : (
         <ul className="xr-list">
           {list.slice(0, 4).map((a) => (
-            <li key={a.runId} style={{ display: 'block' }} data-ask={a.runId}>
+            <li key={a.runId} style={{ display: 'block' }} data-ask={a.runId} data-brush-key="asks runs">
               <p className="xr-ask-q">NEEDS YOUR CALL · {a.agent}{a.node ? <> at <code>{a.node}</code></> : null} <span className="xr-when">waiting {ago(new Date(now - a.waitedMs).toISOString(), now).replace(' ago', '')}</span></p>
               <div className="xr-deadline" role="img" aria-label={`${Math.round(a.share * 100)}% of the deadline gone`}><span className={`hub-fill-bar${a.overdue ? ' late' : ''}`} style={{ width: `${Math.max(3, Math.round(a.share * 100))}%` }} /></div>
               <p className="xr-fallback">{a.overdue ? 'Past the deadline: ' : 'If no reply: '}<strong>{a.fallback}</strong>. {a.href && <Link href={a.href}>Review &amp; answer</Link>}</p>
@@ -86,7 +91,8 @@ export function NightShiftGrid({ events, size = 9, title = 'Night shift', action
               {i === cur && <span className="xr-ns-mascot hub-orbit-float" aria-hidden="true" />}
             </>
             const cls = `xr-ns-tile s-${s.state}${s.state === 'active' ? ' hub-shimmer' : ''}`
-            return s.href ? <Link key={s.id} href={s.href} className={cls} data-slot={s.state}>{body}</Link> : <span key={s.id} className={cls} data-slot={s.state} aria-hidden={s.state === 'idle' ? 'true' : undefined}>{body}</span>
+            return s.href ? <Link key={s.id} href={s.href} className={cls} data-slot={s.state} data-brush-key={slotBrush(s.id, s.state)}>{body}</Link>
+              : <span key={s.id} className={cls} data-slot={s.state} data-brush-key={slotBrush(s.id, s.state)} aria-hidden={s.state === 'idle' ? 'true' : undefined}>{body}</span>
           })}
         </div>
       </div>

@@ -194,10 +194,10 @@ describe('the A1 Agents Studio (spec 0036)', () => {
   })
   it('with no workbench agent, prompts New Agent; the drawer offers the four templates', () => {
     const empty = studio(view({ agents: [] }))
-    // Spec 0053: the empty roster shows the three starter blueprints, each marked not yet activated.
+    // Spec 0053: the empty roster shows the starter blueprints (six since spec 0062), each marked not yet activated.
     expect(empty).toContain('No workbench agent yet.')
-    expect(empty).toContain('data-starter-blueprints="3"')
-    expect(empty.match(/Starter blueprint · not yet activated/g)?.length).toBeGreaterThanOrEqual(3)
+    expect(empty).toContain('data-starter-blueprints="6"')
+    expect(empty.match(/Starter blueprint · not yet activated/g)?.length).toBeGreaterThanOrEqual(6)
     expect(empty).toMatch(/<span class="wb-count">0<\/span>/)
     expect(empty).toContain('<dt>Configured boxes</dt><dd>0</dd>')
     const drawer = studio(view(), { initialNew: true })
@@ -209,7 +209,7 @@ describe('the A1 Agents Studio (spec 0036)', () => {
   it('with loop control off or no session, says Not connected and still lists the agent sheets', () => {
     const off = studio(OFF)
     expect(off).toContain('<strong>Not connected.</strong> Loop control is off')
-    expect(off).toContain('data-starter-blueprints="3"')
+    expect(off).toContain('data-starter-blueprints="6"')
     expect(off).toContain('LOOP_ENGINE_API_URL is not set')
     expect(off).toMatch(/<span class="wb-count">—<\/span>/)
     expect(off).toContain('<dt>Spend today</dt><dd>Unavailable</dd>')

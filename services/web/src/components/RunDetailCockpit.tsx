@@ -4,7 +4,10 @@
 // and event tables unchanged; both are in the page, and the tab only chooses which shows. Spec 0040: above the graph, the
 // Diagnosis & Recovery Frontier card shows loop-engine's stall assessment and fault localization, and the graph rings
 // the frontier node. Spec 0044: the Lease panel (who holds the run, its heartbeat and expiry), and each step a
-// deterministic engine decided or an acpx harness ran marked as such in the timeline and the steps table.
+// deterministic engine decided or an acpx harness ran marked as such in the timeline and the steps table. Spec 0062
+// (XR-HILL90-PATTERNS): beside the graph, the run inspector on a frosted glass side panel (.glass-panel): the lease, where
+// the run stands, its verdicts and the run that started it; the graph's own node inspector is glass too (app.css).
+import Link from 'next/link'
 import { useState, type ReactNode } from 'react'
 import { Activity, CircleAlert, CircleCheck, Cpu, HeartPulse, LifeBuoy, Lock, Network, ShieldCheck, Table2 } from 'lucide-react'
 import type { RunDiagnostics, StepOrigin } from '@/lib/run-diagnostics'
@@ -150,6 +153,26 @@ export function DiagnosisCard({ d, note }: { d: RunDiagnostics | null; note: str
   )
 }
 
+/** Spec 0062: the run inspector, a glass side panel: its lease, where it stands, its verdicts and its parent run. */
+export function RunInspector({ run, steps, lease, frontier, now }: { run: RunSummary; steps: RunStep[]; lease: RunLease | null; frontier: string | null; now: number }) {
+  const verdicts = steps.filter((s) => s.verdict)
+  const pass = verdicts.filter((s) => s.verdict === 'PASS' || s.verdict === 'YES').length
+  return (
+    <aside className="glass-panel rd-inspector" aria-label="Run inspector">
+      <h2>Inspector</h2>
+      <dl className="kv small">
+        <dt>Status</dt><dd><code>{run.status}</code></dd>
+        <dt>At</dt><dd>{run.final_node ? <code>{run.final_node}</code> : <span className="muted">no node yet</span>}</dd>
+        {frontier && <><dt>Frontier</dt><dd><code>{frontier}</code></dd></>}
+        <dt>Steps</dt><dd>{steps.length} read · {verdicts.length ? `${pass}/${verdicts.length} verdicts passed` : 'no verdict yet'}</dd>
+        <dt>Tokens</dt><dd>{run.total_tokens_in} in · {run.total_tokens_out} out</dd>
+        <dt>Started by</dt><dd>{run.parent_run_id ? <Link href={`/runs/${encodeURIComponent(run.parent_run_id)}`}>{run.parent_run_id}</Link> : <span className="muted">no parent run</span>}</dd>
+      </dl>
+      <LeasePanel lease={lease} now={now} />
+    </aside>
+  )
+}
+
 export function RunDetailCockpit({ run, steps, events, topology, topologyNote, tables, diagnostics = null, diagnosticsNote = '', now = 0 }: {
   run: RunSummary; steps: RunStep[]; events: RunEvent[]; topology: GraphTopology | null; topologyNote: string; tables: ReactNode
   diagnostics?: RunDiagnostics | null; diagnosticsNote?: string; now?: number
@@ -164,12 +187,16 @@ export function RunDetailCockpit({ run, steps, events, topology, topologyNote, t
       </div>
       <section id="panel-cockpit" role="tabpanel" aria-labelledby="tab-cockpit" hidden={tab !== 'cockpit'}>
         {run.status === 'DELIVERED' && run.receipt_sha256 && <ReceiptStamp sha={run.receipt_sha256} />}
-        <LeasePanel lease={diagnostics?.lease ?? run.lease ?? null} now={now} />
         <DiagnosisCard d={diagnostics} note={diagnosticsNote} />
-        <h2>Graph</h2>
-        {topology
-          ? <GraphTopologySvg topology={topology} marks={marks} highlight={run.final_node} frontier={diagnostics?.fault.recovery_frontier_node ?? null} status={run.status} steps={steps} idPrefix="run-graph" label={`${topology.id} with this run's latest verdict on each step`} />
-          : <p className="needs">{topologyNote}</p>}
+        <div className="rd-graph-grid">
+          <div className="rd-graph">
+            <h2>Graph</h2>
+            {topology
+              ? <GraphTopologySvg topology={topology} marks={marks} highlight={run.final_node} frontier={diagnostics?.fault.recovery_frontier_node ?? null} status={run.status} steps={steps} idPrefix="run-graph" label={`${topology.id} with this run's latest verdict on each step`} />
+              : <p className="needs">{topologyNote}</p>}
+          </div>
+          <RunInspector run={run} steps={steps} lease={diagnostics?.lease ?? run.lease ?? null} frontier={diagnostics?.fault.recovery_frontier_node ?? null} now={now} />
+        </div>
         <h2>Timeline</h2>
         <EventTimeline steps={steps} events={events} origins={diagnostics?.origins ?? []} />
       </section>

@@ -5,7 +5,7 @@ import { buildHarnessCatalog, type HarnessInput } from '@/lib/harness-catalog'
 import { BUNDLED_GRAPHS, graphsOrBundled } from '@/lib/bundled-graphs'
 import { HarnessCatalogClient } from '@/components/HarnessCatalogClient'
 import { LoopGraphGallery } from '@/components/LoopGraphGallery'
-import { viewGraphs, viewTopology } from '../runs/control'
+import { controlAllowed, viewGraphs, viewSchedules, viewTopology } from '../runs/control'
 import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
 import type { AtlasSpoke } from '@/components/interactions/HarnessFlowAtlas'
 import { activityView } from '../activity-view'
@@ -34,8 +34,13 @@ export default async function Harness() {
     : Object.fromEntries(BUNDLED_GRAPHS.map((g) => [g.name, g.entry]))
   const input: HarnessInput = { graphs: { graphs, note: source === 'live' ? null : liveNote }, entries, api: API_SURFACE, agents, catalog }
   const items = buildHarnessCatalog(input)
-  // Spec 0054: the flow atlas's live counts round the hub core, and the activity that lights its spokes.
-  const [stats, nb, wb, activity] = await Promise.all([settle(api.facts.stats()), settle(api.notebook.state()), workbenchView(), activityView({ work: true })])
+  // Spec 0062: the loop lab draws each graph's whole topology (the live ones read above, else the bundled copies) and
+  // the scheduled loops' cooldowns, read as /loops reads them (with loop control off nothing is read or called).
+  const topologies = source === 'live' ? tops.filter((t): t is NonNullable<typeof t> => t !== null) : [...BUNDLED_GRAPHS]
+  const schedules = await viewSchedules(await controlAllowed()).catch(() => ({ state: 'error' as const, list: null, note: null, canWrite: false }))
+  // Spec 0054: the flow atlas's live counts round the hub core, and the activity that lights its spokes (spec 0062: the
+  // newest agent boxes and their events too, an admin's).
+  const [stats, nb, wb, activity] = await Promise.all([settle(api.facts.stats()), settle(api.notebook.state()), workbenchView(), activityView({ work: true, boxRead: { limit: 20, details: 3 } })])
   const boxes = wb.state === 'on' && wb.agents ? wb.agents.filter((a) => a.box_runtime !== 'none').length : null
   const spokes: AtlasSpoke[] = [
     { id: 'graphs', label: 'Loop graphs', count: graphs.length, detail: source === 'live' ? 'live from loop-engine' : 'bundled with this build', filter: 'graphs' },
@@ -59,7 +64,8 @@ export default async function Harness() {
         <div className={`tile${agents ? '' : ' absent'}`}><div className="head">Agents</div><div className="n">{agents ? agents.length : 'Unavailable'}</div><small className="muted">from the agent sheets</small></div>
         <div className={`tile${catalog ? '' : ' absent'}`}><div className="head">Areas and rooms</div><div className="n">{catalog ? catalog.areas.length + catalog.rooms.length : 'Unavailable'}</div><small className="muted">{catalog ? `${catalog.areas.length} areas, ${catalog.rooms.length} rooms` : 'the catalog cannot be read'}</small></div>
       </section>
-      <HarnessCatalogClient items={items} gallery={<LoopGraphGallery graphs={graphs} source={source} note={liveNote} />} atlas={{ spokes, initial: activity.events, poll: activity.poll }} />
+      <HarnessCatalogClient items={items} gallery={<LoopGraphGallery graphs={graphs} source={source} note={liveNote} />} atlas={{ spokes, initial: activity.events, poll: activity.poll }}
+        lab={{ graphs: topologies, schedules, now: activity.now }} />
     </>
   )
 }

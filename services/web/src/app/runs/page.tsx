@@ -19,8 +19,9 @@ type Search = Record<string, string | string[] | undefined>
 type Failed = { failed: true; status: 400 | 404 | 500; error: string }
 
 const failed = (x: object): x is Failed => 'failed' in x
-// Spec 0029: the page's own parameters, which choose the view and the graph drawn; the rest is the runs query.
-const OWN = ['view', 'graph']
+// Spec 0029: the page's own parameters, which choose the view and the graph drawn; the rest is the runs query. Spec 0062:
+// and the agent the radar picked, whose runs alone the views show.
+const OWN = ['view', 'graph', 'agent']
 
 export default async function Runs({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams
@@ -56,6 +57,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
     ?? runs.map((r) => graphFileFor(r.graph_id, listed)).find((n) => n !== null) ?? listed[0]?.name ?? null
   const topology = selected ? (fallback.source === 'live' ? await viewTopology(selected) : bundledTopology(selected)) : null
   const query = Object.fromEntries(runQuery)
+  const agent = value('agent').slice(0, 128) || null
   // Spec 0054: the agents' live loop activity, from the same runs read, the newest runs' steps and the /work board.
   const activity = await activityView({ runs: !failed(answer) && answer.available ? answer.runs : null, work: true })
   return (
@@ -64,7 +66,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
         <h1><Activity size={24} aria-hidden="true" /> Loops</h1>
         <p className="muted">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Show them as a graph, a terminal tree, a night-shift grid or a verdict-sorted table; open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
       </div>
-      <RunsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} runs={runs} />
+      <RunsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} runs={runs} agent={agent} query={{ ...query, ...(asked ? { view } : {}) }} />
       {control && <StartRun graphs={start?.graphs ?? null} liveEnabled={start?.liveEnabled ?? false} />}
       <GraphCatalog graphs={catalog.graphs} source={catalog.source} />
       <ScheduledLoops view={schedules} graphs={(start?.graphs ?? []).map((g) => ({ name: g.name, id: g.id }))} />
@@ -81,7 +83,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
             {answer.count > 0 && <p>{answer.count} {answer.count === 1 ? 'run' : 'runs'}{answer.filters.status ? ` with status ${answer.filters.status}` : ''}.{answer.truncated && <strong> More runs match than the limit of {answer.limit}.</strong>}</p>}
             {/* Spec 0053: always the cockpit, its own empty state inside, so the view switcher never vanishes. */}
             <RunsCockpit runs={answer.runs} view={view} explicit={view === asked} query={query} graphs={cockpit} selected={selected} topology={topology}
-              filtered={Boolean(answer.filters.status)} canStart={control} />
+              filtered={Boolean(answer.filters.status)} canStart={control} agent={agent} />
           </>
         )}
     </>

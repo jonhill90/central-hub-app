@@ -17,8 +17,10 @@ from loop_engine.starter_seed import TABLES, SeedError, seed_pg, seed_sqlite, st
 from loop_engine.work_store import SqliteWorkStore
 from loop_engine.workbench import SqliteWorkbenchStore, looks_like_a_key
 
-EXPECTED = {"box_templates": 3, "skill_sources": 1, "workbench_agents": 3, "workbench_providers": 3,
+# Spec 0062 added the starter model and the three agents the research and infra graphs name.
+EXPECTED = {"box_templates": 3, "skill_sources": 1, "workbench_providers": 3, "workbench_models": 1, "workbench_agents": 6,
             "scheduled_triggers": 1, "work_tasks": 4}
+AGENT_IDS = ["planner", "reviewer", "builder", "researcher", "synthesizer", "operator"]
 # A key's prefix at the start of a word (so `task-dag` is not one), `Bearer ` and a private key block.
 KEY_SHAPE = re.compile(r"(?:^|[\s:/=\"'(\[])(sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer\s)|PRIVATE KEY",
                        re.IGNORECASE)
@@ -37,8 +39,8 @@ def test_the_starter_rows_are_the_ones_the_spec_names_and_hold_no_key():
     rows = starter_rows(datetime.datetime(2026, 12, 6, tzinfo=datetime.timezone.utc))
     assert {t: len(r) for t, r in rows.items()} == EXPECTED
     assert [r["name"] for r in rows["box_templates"]] == ["python-research", "node-web-builder", "ops-readonly"]
-    assert [r["agent_id"] for r in rows["workbench_agents"]] == ["planner", "reviewer", "builder"]
-    assert all(r["status"] == "draft" and r["primary_model"] is None and r["owner"] == "owner"
+    assert [r["agent_id"] for r in rows["workbench_agents"]] == AGENT_IDS
+    assert all(r["status"] == "draft" and r["primary_model"] == "claude-subscription" and r["owner"] == "owner"
                for r in rows["workbench_agents"])
     assert [r["provider_id"] for r in rows["workbench_providers"]] == ["anthropic-acpx", "openai-acpx", "ollama-local"]
     assert all(r["secret_ref"] is None and r["key_hint"] is None and r["enabled"] is False
@@ -70,11 +72,11 @@ def test_sqlite_twice_writes_each_row_once(tmp_path):
     assert {t: n["inserted"] for t, n in second.items()} == {t: 0 for t in TABLES}
     assert {t: n["present"] for t, n in second.items()} == EXPECTED
     assert _counts(con) == after_first
-    assert after_first["workbench_changes"] == 11 and after_first["work_events"] == 4
+    assert after_first["workbench_changes"] == 15 and after_first["work_events"] == 4
     con.close()
     # The stores read every row back through their own rules.
     with SqliteWorkbenchStore(path) as store:
-        assert {a["agent_id"] for a in store.list_agents()} == {"planner", "reviewer", "builder"}
+        assert {a["agent_id"] for a in store.list_agents()} == set(AGENT_IDS)
         assert {p["provider_id"] for p in store.list_providers()} == {"anthropic-acpx", "openai-acpx", "ollama-local"}
         assert BoxTemplates().listing(store)["count"] == 3
         assert SkillSources().listing(store)["count"] == 1
@@ -121,13 +123,14 @@ def test_pg_twice_writes_each_row_once_and_passes_every_check(pg_db):
     with psycopg.connect(pg_db) as con:
         assert _counts(con, "loop.") == after_first
         assert {t: after_first[t] for t in TABLES} == EXPECTED
-        assert after_first["workbench_changes"] == 11 and after_first["work_events"] == 4
+        assert after_first["workbench_changes"] == 15 and after_first["work_events"] == 4
         assert con.execute("SELECT count(*) FROM loop.workbench_providers WHERE secret_ref IS NOT NULL"
                            " OR key_hint IS NOT NULL OR enabled").fetchone()[0] == 0
         enabled, nxt, payload = con.execute(
             "SELECT enabled, next_run_at, payload_json FROM loop.scheduled_triggers").fetchone()
         assert enabled is False and nxt is None and json.loads(payload)["dry_run"] is True
-        assert con.execute("SELECT count(*) FROM loop.workbench_agents WHERE primary_model IS NOT NULL").fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM loop.workbench_agents WHERE primary_model = 'claude-subscription'"
+                           ).fetchone()[0] == 6
         dumped = " ".join(str(v) for t in TABLES for row in con.execute(f"SELECT * FROM loop.{t}").fetchall() for v in row)
         assert not KEY_SHAPE.search(dumped)
 

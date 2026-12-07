@@ -8,7 +8,7 @@ updated: 2026-12-06
 mode: manual
 trigger: before opening a pull request that changes how a default page looks (Wave 1 and later), or to take a new baseline after the notebook's fact dump changes
 runner: anyone with a checkout and the notebook's facts-graph.sql, the owner or an agent lane
-outcome: one PNG of the first screen and one of the whole page for each of nine default routes in three viewports, metrics.json with each page's DOM numbers and /facts' canvas numbers, and proof-manifest.json binding them to the commit and the dump's sha256, with Wave 1's /facts assertions passed or failed
+outcome: one PNG of the first screen and one of the whole page for each of 17 routes (spec 0062) in three viewports, metrics.json with each page's DOM numbers and /facts' canvas numbers, and proof-manifest.json binding them to the commit and the dump's sha256, with Wave 1's /facts assertions passed or failed
 needs: Node 22 or later with npm; PostgreSQL 16's psql, initdb and pg_ctl (or a throwaway server's superuser URI); uv; playwright-core installed outside this repository with a Chromium or chrome-headless-shell; the notebook's facts-graph.sql
 private-values: [the path of the notebook's facts-graph.sql, passed on the command line only]
 files: [scripts/realdata_visual_harness.py, scripts/realdata_playwright.mjs, scripts/test_realdata_visual_harness.py, services/web/src/lib/living-graph.ts, services/web/src/components/LivingKnowledgeGraph.tsx, services/web/src/lib/facts.ts]
@@ -34,7 +34,7 @@ The harness ([spec 0051](../specs/0051-real-data-visual-verification-harness.md)
    why: `loop-engine migrate` and `serve` need psycopg, the `pg` extra. The harness uses `services/loop-engine/.venv` unless `--loop-engine-python` names another interpreter.
    expect: `.venv` made from the lock, no error.
 
-2. Run the harness's own tests: `python3 -I -m unittest discover -s scripts -p 'test_realdata*.py'`.
+2. Run the harness's own tests: `python3 -I -m unittest discover -s scripts -p 'test_realdata*.py'`. Spec 0062: the web app's `/facts` layout test reads the same dump when it is named, `(cd services/web && HUB_REALDATA_FACTS_SQL=<facts-graph.sql> npx vitest run tests/spec0062-facts.test.ts)`: it checks the dump's `-- Rows:` header against the rows it parses and Wave 1's numbers, with every top 12 hub labelled, at 1440 and 390 px; without the variable that test is skipped and says so.
    why: they check the manifest, the sha256 binding, gate mode's refusal of the current `/facts` numbers and the sealed cookie without starting anything. They use a made-up fixture, which is never a proof.
    expect: `OK`.
 
@@ -43,14 +43,14 @@ The harness ([spec 0051](../specs/0051-real-data-visual-verification-harness.md)
    python3 -I scripts/realdata_visual_harness.py --facts-sql <path to facts-graph.sql> \
      --out <a folder outside the repository> --mode baseline --expect-counts 224,224,858
    ```
-   why: the harness builds the web app (`npm ci` if needed, then `next build`), loads the dump and drives Chromium over nine routes in three viewports. It prints a summary, the counts and `/facts`' numbers with every failed assertion. `--expect-counts` stops the run if the database holds a different dump; drop it, or change the numbers, when the notebook's export grows. `--skip-build` reuses a build already made. The dump must be a real export from outside the repository, not named fixture or seed, whose `-- Rows:` header the database matches, with at least 100 entities and 300 facts; `--expect-sha256 <sha256>` binds it by hash (and lifts that floor). `--allow-fixture-self-test` runs a fixture as mode `fixture-self-test`, which never gates.
+   why: the harness builds the web app (`npm ci` if needed, then `next build`), loads the dump and drives Chromium over 17 routes in three viewports (the nine default pages, and since spec 0062 `/agents/builder`, `/systems`, `/areas/home-lab`, `/rooms/c1`, `/connect/systems`, `/connect/guardrails`, `/notebook` and `/profile`). It prints a summary, the counts and `/facts`' numbers with every failed assertion. `--expect-counts` stops the run if the database holds a different dump; drop it, or change the numbers, when the notebook's export grows. `--skip-build` reuses a build already made. The dump must be a real export from outside the repository, not named fixture or seed, whose `-- Rows:` header the database matches, with at least 100 entities and 300 facts; `--expect-sha256 <sha256>` binds it by hash (and lifts that floor). `--allow-fixture-self-test` runs a fixture as mode `fixture-self-test`, which never gates.
    ※ needs step 1.
-   expect: exit 0. The folder holds 54 PNGs, `metrics.json` and `proof-manifest.json`, and the manifest's `counts_match_header` and `loop_workbench_empty` are `true`.
+   expect: exit 0. The folder holds 102 PNGs, `metrics.json` and `proof-manifest.json`, and the manifest's `counts_match_header` and `loop_workbench_empty` are `true`.
 
 4. Gate a change: the same command with `--mode gate`.
    why: Wave 1 and later must pass the `/facts` assertions (at least 150 entity nodes, at most 10% kind `other`, no value leaves, at least 0.8 entity edges per entity node, at least 12 labels at the fitted zoom on desktop and 6 on mobile, at most 5% label overlap), every page's health checks and an empty schema `loop`.
    ※ the same inputs as step 3.
-   expect: exit 0 and `gate_pass` true. Since [spec 0052](../specs/0052-real-data-facts-constellation-and-above-the-fold-ux.md) it passes on the notebook's export; before Wave 1 it exited 1. When it fails, `facts_failures` names each failing number.
+   expect: exit 0 and `gate_pass` true. Since [spec 0052](../specs/0052-real-data-facts-constellation-and-above-the-fold-ux.md) it passes on the notebook's export; before Wave 1 it exited 1. When it fails, `facts_failures` names each failing number. Since [spec 0062](../specs/0062-g9-closing-ux-runtime-and-gate-coverage.md) the gate also needs `ui_layout_pass` (one breadcrumb and one flex h1 on every page) and `assert_spec0062_pass` (all top 12 hubs labelled and the activity chip on the first screen of `/facts`, the night shift, milestones and default-if-no-reply on a desktop's first screen of `/`, the 19 loop definition cards on `/runs`, and the c1 egress badges of Obsidian, a lab host and Paperclip on `/connect/systems`); `ui_layout_failures` and `spec0062_failures` name what failed. Add `--baseline <an earlier run's --out>` to report each first screen's change against that run (`first_screen_delta` in `metrics.json`: the share of pixels changed, by route and viewport, and the baseline's commit); it is a report and never fails the gate.
 
 ## If it fails
 
@@ -66,7 +66,7 @@ The harness stops `serve`, the web server and the cluster it made, and removes t
 
 ## Afterwards
 
-- In the pull request, name the command, the manifest's `git_sha`, `facts_sql_sha256`, `db_counts`, `assert_facts_pass` and `gate_pass`.
+- In the pull request, name the command, the manifest's `git_sha`, `facts_sql_sha256`, `db_counts`, `assert_facts_pass`, `ui_layout_pass`, `assert_spec0062_pass` and `gate_pass`, and with `--baseline` the `first_screen_delta` means.
 - Look at the PNGs yourself. The numbers say what was drawn, not whether it reads well.
 
 ## Related

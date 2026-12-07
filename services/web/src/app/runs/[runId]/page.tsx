@@ -9,6 +9,7 @@ import { controlAllowed, offers, runDiagnosis, runTopology } from '../control'
 import { operationalBadge } from '@/lib/operational-graphs'
 import { messageText, normalizeActivity } from '@/lib/hub-activity-stream'
 import { RunDetailActivityDeck } from '@/components/interactions/decks'
+import { boxActivity } from '../../activity-view'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,6 +28,11 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
   const drawn = 'failed' in answer || !answer.available ? null : await runTopology(answer.run.graph_id)
   // Spec 0040: the stall and fault localization, read from loop-engine.
   const dx = 'failed' in answer || !answer.available ? null : await runDiagnosis(answer.run.run_id)
+  // Spec 0062: the runs beside it, for its parent and children in the org chart, and the agent boxes it ran (an admin's,
+  // loop control on); either read failing is none, never a failed page.
+  const live = 'failed' in answer || !answer.available ? null : answer
+  const family = live ? await hub().runs.list({ status: null, limit: 100 }).then((l) => (l.available ? l.runs : [])).catch(() => []) : []
+  const boxes = live ? await boxActivity({ runId: live.run.run_id, limit: 50, details: 4 }) : null
   return (
     <>
       {/* Spec 0053: the shell's breadcrumb (Central Hub / Loops / <run>) is the page's only one. */}
@@ -48,8 +54,8 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
               </tbody>
             </table>
             {/* Spec 0054: this run's escalation, checks and stamp, tree, judges and search, from its own steps and events. */}
-            <RunDetailActivityDeck initial={normalizeActivity({ runs: [answer.run], details: [{ run: answer.run, steps: answer.steps, events: answer.events }] })}
-              poll={answer.run.status === 'RUNNING' || answer.run.status === 'PAUSED_ASK'} now={Date.now()} run={answer.run} />
+            <RunDetailActivityDeck initial={normalizeActivity({ runs: [answer.run], details: [{ run: answer.run, steps: answer.steps, events: answer.events }], boxes: boxes?.boxes, boxEvents: boxes?.boxEvents })}
+              poll={answer.run.status === 'RUNNING' || answer.run.status === 'PAUSED_ASK'} now={Date.now()} run={answer.run} family={family} />
             {control && <RunActions runId={answer.run.run_id} dryRun={dx?.diagnostics?.dry_run ?? null} {...offers(answer.run.status, answer.events)} />}
             <RunDetailCockpit run={answer.run} steps={answer.steps} events={answer.events} topology={drawn?.topology ?? null} topologyNote={drawn?.note ?? ''}
               diagnostics={dx?.diagnostics ?? null} diagnosticsNote={dx?.note ?? ''} now={Date.now()} tables={<>

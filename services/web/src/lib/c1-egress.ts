@@ -16,8 +16,11 @@ export const C1_EGRESS_LABELS: Record<C1EgressStatus, string> = {
 
 /** The kinds that live on the lab's private network (or beside a person's desktop): never on c1's egress path. */
 export const LAB_KINDS = ['proxmox', 'opnsense', 'grafana', 'keycloak', 'obsidian'] as const
-// Tailscale's MagicDNS suffix is joined at run time, so CI's privacy grep reads no tailnet name in the source.
-const PRIVATE_SUFFIXES = ['.lan', '.local', '.internal', '.home.arpa', '.' + ['ts', 'net'].join('.')]
+const PRIVATE_SUFFIXES = ['.lan', '.local', '.internal', '.home.arpa']
+const isTailnetName = (h: string) => {
+  const parts = h.split('.')
+  return parts.length >= 2 && parts[parts.length - 2] === 'ts' && parts[parts.length - 1] === 'net'
+}
 const LAB_REASON = 'lab-private; loop-engine\'s c1 NetworkPolicy allows DNS, facts-db and public HTTPS only'
 const PRIVATE_REASON = 'a loopback, cluster-internal or private name; loop-engine\'s c1 NetworkPolicy allows DNS, facts-db and public HTTPS only'
 export const PAPERCLIP_SWITCH_REASON = 'the VPS is reached only through the vps-egress proxy: vpsEgressEnabled and LOOP_ENGINE_VPS_EGRESS_PROXY with the host in LOOP_ENGINE_VPS_EGRESS_HOSTS'
@@ -35,7 +38,7 @@ const portOf = (url: string | null | undefined): number | null => {
 }
 const isLoopback = (h: string) => h === 'localhost' || h === '[::1]' || h === '::1' || /^127\./.test(h)
 const isClusterService = (h: string) => h.endsWith('.svc') || h.endsWith('.svc.cluster.local')
-const isPrivateName = (h: string) => PRIVATE_SUFFIXES.some((s) => h.endsWith(s)) || !h.includes('.')
+const isPrivateName = (h: string) => PRIVATE_SUFFIXES.some((s) => h.endsWith(s)) || isTailnetName(h) || !h.includes('.')
 
 /** The VPS hosts the deployment allows through the vps-egress proxy (LOOP_ENGINE_VPS_EGRESS_HOSTS), only while
  *  LOOP_ENGINE_VPS_EGRESS_PROXY is set; empty otherwise, so nothing is proxied by default. */

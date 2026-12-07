@@ -573,11 +573,11 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
             d = mcp_tool(client, 11, "loop_run_detail", {"run_id": audit_run})
             s = mcp_tool(client, 12, "graph_stats", {})
         expect(names == smoke.EXPECTED_TOOLS and len(listed_tools) == len(names), f"tools/list over MCP: {sorted(names)}")
-        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 16, "loop_graphs over MCP")
+        expect(g.get("ok") is True and len(g["result"]["graphs"]) == 19, "loop_graphs over MCP")
         expect(d.get("run", {}).get("status") == "DELIVERED", "loop_run_detail over MCP")
         expect(s.get("facts") == stats["facts"], "graph_stats over MCP")
         n += 1
-        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (16), "
+        ok(str(n), "mcp over http", f"initialize, tools/list ({len(names)} tools, exactly hub-mcp's), loop_graphs (19), "
            "loop_run_detail (DELIVERED), "
            f"graph_stats ({s['facts']} facts) through hub-mcp's streamable HTTP")
 

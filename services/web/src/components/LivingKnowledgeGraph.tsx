@@ -29,6 +29,9 @@
 // Spec 0063: the default view is real 3D (Graph3DStage.tsx: WebGL 1, a Barnes-Hut force layout, an orbiting camera), one
 // of four views on the toolbar's switch: 3D WebGL, Fibonacci Brain, 2D Flat and Compiled Wiki. Search, the filters, the
 // spotlight, the inspector and the agents' activity work the same in each; a browser with no WebGL draws 2D Flat.
+// Spec 0069: beside the stage (below it on a phone), FactsXrDock: the neighbour spotlight, the evidence-grade waffle and
+// the spotlit node's proof trail, on the first screen; the hovered node, else the picked one, else the newest agent
+// event's node, else the busiest hub is spotlit, and the 3D stage haloes it and its neighbours.
 
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -56,6 +59,8 @@ import { ActivityStepper, AgentOrbLayer, ContradictionArc, NeighbourSpotlight, V
 import { AgentCursor, LiveBadge } from './interactions/parts'
 import { ProofTrailPanel } from './interactions/Evidence'
 import { Graph3DStage } from './Graph3DStage'
+import { FactsXrDock } from './FactsXrDock'
+import { dockFocus, dockGraph, latestEventNode } from '@/lib/facts-xr-dock'
 
 const when = (t: string | null, open: string) => (t ? t.replace('T', ' ').replace('Z', ' UTC') : open)
 const TOUCH_LABEL = { read: 'read', asserted: 'asserted', verified: 'verified' } as const
@@ -193,6 +198,8 @@ interface StageProps {
   /** Spec 0062: the hologram's projection (the constellations, or the Fibonacci-ellipsoid brain), the comets on the edges
    *  an agent's events name, the nodes a pedestal ring or stat brushes (and which ring), and a ring the pointer finds. */
   projection: Projection; comets: Comet[]; brush: Brush | null; onRing: (ring: number | null) => void
+  /** Spec 0069: called when the hovered node changes, for the dock's spotlight. */
+  onHover?: (id: string | null) => void
 }
 type Projection = 'constellation' | 'brain'
 interface Brush { ring: number; nodes: ReadonlySet<string> }
@@ -211,7 +218,7 @@ const verbColor = (p: Palette) => (verb: string): string => {
   }
 }
 
-function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduced, hits, pathEdges, contra, command, xr, projection, comets, brush, onRing }: StageProps) {
+function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduced, hits, pathEdges, contra, command, xr, projection, comets, brush, onRing, onHover }: StageProps) {
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef({ x: 0, y: 0, k: 1 })
@@ -585,7 +592,7 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
           const p = local(e), d = drag.current
           if (!d) {
             const id = hit(p.x, p.y)
-            if (id !== hover.current) { hover.current = id; dirty.current = true; canvas.current!.style.cursor = id ? 'pointer' : 'grab' }
+            if (id !== hover.current) { hover.current = id; dirty.current = true; canvas.current!.style.cursor = id ? 'pointer' : 'grab'; onHover?.(id) }
             setTip(id ? { id, x: p.x, y: p.y } : null)
             // Spec 0062 (XR-M03): a pedestal ring under the pointer brushes its nodes, as its stat does.
             const ring = id ? null : pedestalRingAt(rings.current, p.x, p.y)
@@ -600,7 +607,7 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
           }
           dirty.current = true
         }}
-        onPointerLeave={() => { if (hover.current) { hover.current = null; dirty.current = true } setTip(null); if (ringOn.current !== null) { ringOn.current = null; onRing(null) } }}
+        onPointerLeave={() => { if (hover.current) { hover.current = null; dirty.current = true; onHover?.(null) } setTip(null); if (ringOn.current !== null) { ringOn.current = null; onRing(null) } }}
         onPointerUp={(e) => {
           const d = drag.current
           drag.current = null
@@ -842,6 +849,11 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const folded = lg ? lg.nodes.reduce((s, n) => s + n.attrs.length, 0) : 0
   const rels = d.edges.filter((e) => !e.to.startsWith('lit:')).length
   const active = touchCount > 0 || onGraph.length > 0
+  // Spec 0069: the dock's spotlight and the 3D stage's halo.
+  const [hover, setHover] = useState<string | null>(null)
+  const latest = useMemo(() => latestEventNode(onGraph, nodeIds), [onGraph, nodeIds])
+  const dg = useMemo(() => dockGraph(lg ?? sg!), [lg, sg])
+  const spot = dockFocus({ hover, selected: drawnSel ? sel : null, eventNode: latest?.node ?? null, hubs: dg.hubs, drawn: nodeIds })
 
   return (
     <section className={`graph-view lkg${hologram ? ' lkg-holo' : ''}`} aria-label="Knowledge graph">
@@ -898,7 +910,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
       {!shown.length ? <p className="needs">No fact {grade ? `graded ${grade} ` : ''}{vAt ? `held at ${when(vAt, '')} ` : ''}was recorded by {at ? when(at, '') : 'now'}.</p> : wiki ? (
         <FactsWiki facts={shown} meta={meta} onFocus={(id) => { setMode('3d'); focusOn(id) }} />
       ) : (
-        <div className={`fg-wrap${sel && own ? ' has-insp' : ''}`}>
+        <div className="fg-wrap has-insp">
           <div className="lkg-main">
             {cursors.length > 0 && (
               <div className="xr-agents-bar" aria-label="Agents working on this graph" data-agents-on-graph={cursors.length}>
@@ -910,11 +922,11 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
             {lg ? <>
               {show3d ? (
                 <Graph3DStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}
-                  hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} comets={comets} brush={brush} onFallback={() => setNoGl(true)}
+                  hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} comets={comets} brush={brush} onFallback={() => setNoGl(true)} spot={latest?.node ?? null} onHover={setHover}
                   tip={(id) => { const n = lg.nodes.find((x) => x.id === id); return n ? <NodeTip n={n} /> : null }} />
               ) : (
                 <LiveStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}
-                  hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} projection={projection} comets={comets} brush={brush} onRing={setRing} />
+                  hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} projection={projection} comets={comets} brush={brush} onRing={setRing} onHover={setHover} />
               )}
               {hologram && pedestal && <PedestalStats stats={pedestal} ring={ring} setRing={setRing} still={reduced} />}
               <ul className="sr-only" aria-label="Graph nodes">
@@ -930,6 +942,8 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
             </div>
             {lg && <p className="muted small lkg-hint">{show3d ? 'Drag to orbit, shift-drag to pan, scroll or use + / − to zoom, double-click a node to fly to it.' : 'Drag the background to pan, scroll or use + / − to zoom, drag a node to pin it (double-click releases it).'} {reduced ? 'Motion is reduced: nothing animates.' : ''}{noGl && mode === '3d' ? ' This browser gives no WebGL, so the graph is drawn flat.' : ''}</p>}
           </div>
+          <div className="lkg-side">
+          <FactsXrDock graph={dg} facts={shown} focus={spot.id} source={spot.source} event={latest?.event ?? null} events={onGraph} onFocus={focusOn} still={reduced} />
           {sel && own && (
             <aside className="card inspector lkg-insp glass-panel" aria-label="Selected node">
               <div className="insp-head">
@@ -962,6 +976,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
               {subjectOf && <Link className="btn" href={`/facts?${new URLSearchParams({ subject: subjectOf, view: 'graph' })}`}>Filter by subject {subjectOf}</Link>}
             </aside>
           )}
+          </div>
         </div>
       )}
       {(rTicks.length >= 2 || vTicks.length >= 2) && (

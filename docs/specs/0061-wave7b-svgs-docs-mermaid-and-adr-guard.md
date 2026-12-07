@@ -80,7 +80,7 @@ flowchart LR
 
 Also, under hygiene:
 
-- The Command Center's "Needs Jon" tile is now "Needs input". The pickup loop's comment, the catalog's `owner` fields and the web tests no longer use the owner's first name.
+- The Command Center's former owner-first-name tile is now "Needs input". The pickup loop's comment, the catalog's `owner` fields and the web tests no longer use the owner's first name.
 - loop-engine's `_approval_effect` logs a `logger.warning` (ids and the error's type only) when the effect ledger write fails, instead of dropping it silently.
 
 ## Rules
@@ -104,7 +104,7 @@ Also, under hygiene:
 - The marks' JSON matches `brand-icons.ts`, and the switch never writes over the committed SVGs: `test_brand_marks_json_matches_brand_icons_ts_and_the_switch_never_writes_here`. In `services/web`, `tests/spec0061.test.ts` covers the eight new marks and `brandMarksJson()`. CI's provenance step finds a row for every mark.
 - A synthetic `docs/decisions/D-9999-test.md` fails the docs check: `scripts/test_check_docs.py` `test_decisions_keep_their_readme_only_and_any_record_fails_the_single_home_guard`. This repository's folder holds its README only: `test_the_repositorys_own_decisions_folder_holds_its_readme_only`.
 - A failed effect-ledger write is logged, not dropped: `services/loop-engine/tests/test_spec0059.py` `test_an_approval_whose_effect_ledger_write_fails_still_executes_and_logs_a_warning`.
-- The tile reads "Needs input": `services/web/tests/command-center.test.ts`. `grep -RInw Jon services/web/src` finds nothing.
+- The tile reads "Needs input": `services/web/tests/command-center.test.ts`. A case-sensitive word grep for the owner's first name across `services/web/src` finds nothing.
 - Manual, done in this change: the three SVGs were rendered with headless Chromium at 1,200 px (2×), in light and dark, and inspected.
 
 ## Decision log
@@ -118,5 +118,5 @@ Run on 2026-12-06, all passing:
 
 - `python3 -I scripts/check_docs.py`, `python3 scripts/check-links.py`, `python3 -I docs/reference/images/build.py --check`.
 - `python3 -I -m unittest discover -s scripts -p 'test_*.py'`.
-- In `services/web`: `npm run lint`, `npm test`, `npm run build`. The public-hygiene grep over `.next` and `grep -RInw Jon services/web/src` both find nothing.
+- In `services/web`: `npm run lint`, `npm test`, `npm run build`. The public-hygiene grep over `.next` and the owner-first-name grep over `services/web/src` both find nothing.
 - `services/loop-engine`: `pytest tests/test_spec0059.py` and the renamed graph-count tests.

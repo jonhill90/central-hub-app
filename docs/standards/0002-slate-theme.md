@@ -49,6 +49,7 @@ The look of this app. A theme changes only tokens (colour, corner radius, font);
 | `--shadow-sm` | two black shadows | two navy shadows at 6% and 12% | the small elevation of cards, tiles, the search box and the graph canvas, spec 0034 |
 | `--cat-1`, `--cat-2`, `--cat-3` | `#3987e5`, `#d95926`, `#199e70` | `#2a78d6`, `#d95926`, `#168a62` | categorical blue, orange and aqua: the fact graph's agent, system and host rings and the loop graph's script bar, never text; at least 3:1 on every surface, [spec 0037](../specs/0037-command-center-workbench-pulse-and-interactive-graph-visuals.md) |
 | `--face-top`, `--face-bottom`, `--depth` | `--raised` to `--surface`, `0.45` | `--surface` to `--surface-subtle`, `0.14` | a loop graph card's gradient face and the opacity of its drop shadow, spec 0037 |
+| `--gl-violet`, `--gl-cyan`, `--gl-space` | `#a78bfa`, `#22d3ee`, `#080d10` | `#6d28d9`, `#0e7490`, `#f7f9fa` | the 3D graphs' violet and cyan glow (repository and research batch nodes, stars) and the deep backdrop they glow on, read by WebGL through the computed colour, never text, [spec 0063](../specs/0063-webgl-3d-graph-facts-and-home.md) |
 
 Measured contrast on `--surface` (dark): text 13.05, muted 6.79, link 6.27, link hover 7.85. Light: 15.76, 7.12, 5.75, 8.15. On `--raised`: muted 5.92 (dark) and 5.82 (light); link 5.46 and 4.7. On `--surface-subtle` (dark, light): text 13.94 and 14.92, muted 7.25 and 6.74, link 6.69 and 5.45. The current item on `--accent-soft`: text 11.11 and 13.06, its icon 5.33 and 4.77.
 

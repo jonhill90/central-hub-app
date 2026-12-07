@@ -5,9 +5,12 @@
 // Spec 0062: a compact form for the Command Center's first screen (the night shift and the milestones beside and under
 // it), each number counting up to itself (CountUp; the server renders the final number), and each ring and count a
 // linked-brushing source (data-brush-for, HomeBrush.tsx) that spotlights the items of its kind on the page.
+// Spec 0063: once the page runs with WebGL, HomeBrain3D.tsx draws the same counts as a real 3D orbital brain in the SVG's
+// place, at its size; the SVG stays the server's, the no-script page's and a no-WebGL browser's picture.
 import Link from 'next/link'
 import { Activity, Waypoints } from 'lucide-react'
 import { CountUp } from './CountUp'
+import { HomeBrain3D, type BrainCount as BrainShellCount } from './HomeBrain3D'
 
 export interface HeroCount { label: string; value: number | null; detail: string; href: string
   /** Spec 0062: the brushing key this count spotlights (a BRUSH_KEYS word). */
@@ -46,7 +49,8 @@ export function HomeHero({ facts, rings, stats = [], compact = false }: {
   const label = [facts, ...rings].map((c) => `${c.label} ${fmt(c.value)}`).join(', ')
   return (
     <section className="home-hero card" data-variant={compact ? 'compact' : undefined} aria-labelledby="home-hero-title">
-      <div className="hh-stage">
+      <HomeBrain3D label={label} core={{ value: facts.value, brush: facts.brush, label: facts.label }}
+        shells={[0, 1, 2].map((i) => ({ value: rings[i].value, brush: rings[i].brush, label: rings[i].label })) as [BrainShellCount, BrainShellCount, BrainShellCount]}>
         <svg viewBox="0 0 360 250" className="hh-svg" role="img" aria-label={label}>
           <defs>
             <radialGradient id="hh-glow" cx="50%" cy="50%" r="50%">
@@ -77,7 +81,7 @@ export function HomeHero({ facts, rings, stats = [], compact = false }: {
             <text x={CX} y={CY + 5} textAnchor="middle" className="hh-n">{facts.value == null ? '—' : <CountUp value={facts.value} />}</text>
           </g>
         </svg>
-      </div>
+      </HomeBrain3D>
       <div className="hh-side">
         <h2 id="home-hero-title" className="hh-title">The hub at a glance</h2>
         {!compact && <p className="muted hh-lede">Read live on this request: the notebook&apos;s fact graph, the loop graphs and hub-mcp&apos;s tools.</p>}

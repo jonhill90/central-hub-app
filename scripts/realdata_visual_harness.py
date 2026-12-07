@@ -29,7 +29,9 @@ an area, a room, /connect's Systems and Guardrails tabs, /notebook and /profile)
 (spec0062_checks): each page has one breadcrumb and one flex h1 (UI-LAYOUT, ui_layout_pass); /facts labels all its top
 12 hubs and shows its activity chip on the first screen; / shows the night shift, the milestones and the default if no
 reply on a desktop's first screen; /runs shows the 19 loop definition cards; /connect/systems shows the c1 egress badges
-of Obsidian, a lab host and Paperclip. With --baseline (an earlier run's --out) it reports each first screen's change
+of Obsidian, a lab host and Paperclip. Spec 0063 (spec0063_checks): /facts and / are drawn by WebGL in 3D in every
+viewport (data-renderer="webgl-3d", not the 2D or SVG fallback), and the graph's own pixels light the stage (a blank
+canvas fails), with no NaN position on /facts. With --baseline (an earlier run's --out) it reports each first screen's change
 against that run's PNG (first_screen_delta); that is a report, not an assertion.
 
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
@@ -84,6 +86,8 @@ TESTIDS = {route: list(ids) for route, (ids, _) in FIRST_SCREEN.items()}
 LOOP_DEFINITIONS = 19  # the bundled loop graphs (services/loop-engine/graphs), each a card on /runs
 TOP_HUBS = 12
 LAB_HOSTS = ("proxmox", "opnsense", "grafana", "keycloak")
+# Spec 0063: the 3D views, and the least share of the stage their own WebGL pixels must light (drawn alone on black).
+WEBGL_ROUTES = {"/facts": 0.005, "/": 0.003}
 VIEWPORTS = (
     {"name": "desktop-dark", "width": 1440, "height": 900, "color_scheme": "dark", "mobile": False},
     {"name": "desktop-light", "width": 1440, "height": 900, "color_scheme": "light", "mobile": False},
@@ -288,6 +292,26 @@ def evaluate_spec0062(r: dict) -> list[str]:
     return fails
 
 
+def evaluate_spec0063(r: dict) -> list[str]:
+    """Spec 0063: /facts' graph and the home hero's orbital brain drawn by WebGL in 3D, lighting real pixels."""
+    route = r["route"]
+    if route not in WEBGL_ROUTES:
+        return []
+    fails = []
+    state = r.get("gl_state") if route == "/facts" else r.get("home_gl")
+    if "webgl-3d" not in (r.get("renderers") or []):
+        fails.append(f"no stage drawn by webgl-3d (renderers {r.get('renderers')})")
+    if not state or state.get("renderer") != "webgl-3d":
+        fails.append(f"the 3D view's state says renderer {(state or {}).get('renderer')}, not webgl-3d")
+        return fails
+    lit = state.get("lit_pixel_ratio")
+    if not isinstance(lit, (int, float)) or lit < WEBGL_ROUTES[route]:
+        fails.append(f"lit_pixel_ratio {lit} < {WEBGL_ROUTES[route]}: the WebGL canvas is blank")
+    if route == "/facts" and state.get("nan_positions", 1) != 0:
+        fails.append(f"nan_positions {state.get('nan_positions')} != 0")
+    return fails
+
+
 def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
     """Spec 0062 (VH-0C-FIRSTSCREEN): each route's first-screen change against --baseline's PNG of the same route and
     viewport (changed_ratio: the share of pixels changed by more than 16 of 255), and the mean per route."""
@@ -310,7 +334,7 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
     layout and page assertions and first-screen change."""
     routes: dict = {}
     widths = {v["name"]: v["width"] for v in VIEWPORTS}
-    facts, assertions, route_checks, layout, checks = {}, {}, {}, {}, {}
+    facts, assertions, route_checks, layout, checks, webgl = {}, {}, {}, {}, {}, {}
     for r in results:
         routes.setdefault(r["route"], {})[r["viewport"]] = {k: v for k, v in r.items() if k not in ("route", "viewport")}
         fails = evaluate_route(r)
@@ -319,6 +343,9 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
         layout.setdefault(r["route"], {})[r["viewport"]] = {"pass": not lay, "failures": lay}
         more = evaluate_spec0062(r)
         checks.setdefault(r["route"], {})[r["viewport"]] = {"pass": not more, "failures": more}
+        if r["route"] in WEBGL_ROUTES:
+            gl = evaluate_spec0063(r)
+            webgl.setdefault(r["route"], {})[r["viewport"]] = {"pass": not gl, "failures": gl}
         if r["route"] == "/facts":
             g = dict(r.get("graph") or {})
             if g:
@@ -331,6 +358,8 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             "facts": facts, "facts_assertions": assertions, "route_checks": route_checks, "routes": routes,
             "ui_layout": layout, "ui_layout_pass": ui_layout_pass, "spec0062_checks": checks,
             "spec0062_pass": bool(checks) and all(c["pass"] for by in checks.values() for c in by.values()),
+            "spec0063_checks": webgl,
+            "spec0063_pass": bool(webgl) and all(c["pass"] for by in webgl.values() for c in by.values()),
             "first_screen_delta": first_screen_delta(results, baseline_sha)}
 
 
@@ -345,6 +374,8 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
     layout_fail = {f"{route} {v}": c["failures"] for route, by in metrics["ui_layout"].items()
                    for v, c in by.items() if not c["pass"]}
     s62_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0062_checks"].items()
+                for v, c in by.items() if not c["pass"]}
+    s63_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0063_checks"].items()
                 for v, c in by.items() if not c["pass"]}
     assert_facts = bool(metrics["facts_assertions"]) and not facts_fail
     match = counts_match(header, db_counts)
@@ -377,9 +408,11 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "ui_layout_failures": layout_fail,
         "assert_spec0062_pass": metrics["spec0062_pass"],
         "spec0062_failures": s62_fail,
+        "assert_spec0063_pass": metrics["spec0063_pass"],
+        "spec0063_failures": s63_fail,
         # Only a real export whose header the database matches can pass: a fixture self-test never does.
         "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0
-                      and metrics["ui_layout_pass"] and metrics["spec0062_pass"]),
+                      and metrics["ui_layout_pass"] and metrics["spec0062_pass"] and metrics["spec0063_pass"]),
     }
 
 
@@ -723,6 +756,9 @@ def harness(args: argparse.Namespace) -> int:
     print(json.dumps({"mode": mode, "assert_facts_pass": manifest["assert_facts_pass"], "assert_routes_pass": manifest["assert_routes_pass"],
                       "ui_layout_pass": manifest["ui_layout_pass"], "assert_spec0062_pass": manifest["assert_spec0062_pass"],
                       "ui_layout_failures": manifest["ui_layout_failures"], "spec0062_failures": manifest["spec0062_failures"],
+                      "assert_spec0063_pass": manifest["assert_spec0063_pass"], "spec0063_failures": manifest["spec0063_failures"],
+                      "webgl": {route: {v: (r.get("gl_state") if route == "/facts" else r.get("home_gl")) for r in results for v in [r["viewport"]] if r["route"] == route}
+                                for route in WEBGL_ROUTES},
                       "first_screen_delta": metrics["first_screen_delta"].get("mean_changed_ratio"),
                       "gate_pass": manifest["gate_pass"], "db_counts": {k: db_counts[k] for k in ("entities", "evidence", "facts", "entity_to_entity_edges", "loop_rows")},
                       "facts": metrics["facts"], "facts_failures": manifest["facts_failures"],

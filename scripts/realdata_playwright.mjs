@@ -6,7 +6,9 @@
 // PNG of the first screen and one of the whole page and reads what the page showed. Spec 0062: it also reads each
 // page's layout (its breadcrumbs and h1), whether named elements (data-testid) are on the first screen, the c1 egress
 // badges, and, given a baseline folder of an earlier run, how much of each first screen changed (first_screen_delta,
-// measured in the browser's own canvas: no image library). Playwright is not a dependency of
+// measured in the browser's own canvas: no image library). Spec 0063: it also reads which renderer drew each page's
+// [data-renderer] stages, and on /facts and / the 3D views' own state (window.__FACTS_GRAPH_STATE__ and
+// __HOME_BRAIN_STATE__: the renderer, and how much of the stage the graph's own WebGL pixels lit). Playwright is not a dependency of
 // this repository: it is loaded from --playwright-module, or found under Node's global root (`npm root -g`), as a tool
 // like psql is.
 import { createRequire } from 'node:module'
@@ -93,6 +95,8 @@ function readPage([empty, testids]) {
     links: all('a[href]').length,
     buttons_first_screen: all('button').filter(firstScreen).length,
     nav_current: all('[aria-current="page"]').map((a) => a.getAttribute('href')).filter(Boolean),
+    // Spec 0063: which renderer drew each visible stage (webgl-3d, canvas-2d or the server's svg).
+    renderers: all('[data-renderer]').filter(visible).map((el) => el.getAttribute('data-renderer')),
   }
 }
 
@@ -164,8 +168,14 @@ try {
         } catch { r.graph_wait = 'timed out before the layout settled' }
         await page.waitForTimeout(250)  // one more frame drawn after the settle
         r.graph = await page.evaluate(() => window.__HUB_GRAPH_METRICS__ ?? null)
+        r.gl_state = await page.evaluate(() => window.__FACTS_GRAPH_STATE__ ?? null)
       } else {
         await page.waitForTimeout(600)
+        if (route === '/') {
+          // Spec 0063: the hero's orbital brain draws its first WebGL frame (a browser with none keeps the SVG).
+          try { await page.waitForFunction(() => window.__HOME_BRAIN_STATE__?.ready === true, null, { timeout: 5000, polling: 100 }) } catch { /* no WebGL: the SVG stays */ }
+          r.home_gl = await page.evaluate(() => window.__HOME_BRAIN_STATE__ ?? null)
+        }
       }
       r.load_ms = Date.now() - t0
       Object.assign(r, await page.evaluate(readPage, [EMPTY, (cfg.testids ?? {})[route] ?? []]))

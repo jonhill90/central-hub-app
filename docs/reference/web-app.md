@@ -282,6 +282,13 @@ Both follow the workbench's rules above (`src/lib/facts-control.ts`): off with n
   - **Labels:** placed greedily in stage pixels, never overlapping, the busiest first, fading in with degree and zoom.
   - **Hover or pick:** the Neighbour Spotlight dims the rest to 0.12.
   - **The first screen:** the description and the filter form fold into **About this view** and **Filter query**, the strip into one line beside the view switch, and the time scrubbers into **Time travel**. On 1440×900 the canvas starts at about 300 px.
+- **Spec 0063, `/facts` in 3D** ([spec 0063](../specs/0063-webgl-3d-graph-facts-and-home.md)): the default view is **3D WebGL** (`src/components/Graph3DStage.tsx`), drawn by `src/lib/webgl-graph-3d.ts` (WebGL 1, no package) and laid out by `src/lib/facts-graph-3d.ts`.
+  - **The view switch:** **3D WebGL**, **Fibonacci Brain**, **2D Flat** and **Compiled Wiki**.
+  - **Layout and picture:** a seeded 3D force layout over a Barnes-Hut octree, each constellation a cluster round its hub, with glowing sprites (lit spheres in the light theme), curved depth-faded edges, a starfield and grid floor with the hologram on, and comets on the edges agents' events name.
+  - **Moving around:** drag to orbit, shift-drag to pan, wheel or pinch to zoom, double-click to fly to a node. Search and focus fly the camera.
+  - **Labels:** on a 2D canvas over it, placed as above, the top 12 hubs always.
+  - **Fallback:** with no WebGL the page draws 2D Flat.
+  - **For the harness:** the stage publishes `window.__HUB_GRAPH_METRICS__` and `window.__FACTS_GRAPH_STATE__` (renderer, settled, `lit_pixel_ratio`, NaN positions) and carries `data-renderer="webgl-3d"` (`canvas-2d` for the 2D canvas).
 - **`/dictionary`:** spec 0050's 18 terms, each with its own SVG diagram, a "not to be confused with" box and how much of it is built. [Spec 0055](../specs/0055-complete-animated-visual-dictionary.md) replaced them (below).
 - **`/agents?view=boxes`, Box Builder & Templates** (`src/components/BoxTemplateBuilder.tsx`): an admin's saved templates, and a form for a new one:
   - **The form:** an image preset pinned by digest or your own `@sha256`, the argv keep-alive, sliders for CPU, memory, disk and timeout, the egress policy and its hosts, and the connectors it is for.
@@ -308,7 +315,7 @@ Each box template route is an admin's, even to read, with loop control on. A cha
 - **Wide pages:** `widePage()` in `src/lib/nav.ts` lists the graph, board and cockpit pages whose `main` grows to 1440px (`main.wide`). Add a page there when it draws a graph or a board.
 - **A second address:** `ALIASES` in `src/lib/nav.ts` maps an address served by another page to its menu link: `/loops` → Loops.
 - **`/`:**
-  - **The hero** (`src/components/HomeHero.tsx`): an orbit drawn from the fact count, the loop graphs, hub-mcp's tools and the entities, each read on the request, a dashed ring when one cannot be read. Under it are **Start a run** and **Explore facts**.
+  - **The hero** (`src/components/HomeHero.tsx`): an orbit drawn from the fact count, the loop graphs, hub-mcp's tools and the entities, each read on the request, a dashed ring when one cannot be read. Under it are **Start a run** and **Explore facts**. Since [spec 0063](../specs/0063-webgl-3d-graph-facts-and-home.md), once the page runs with WebGL, `src/components/HomeBrain3D.tsx` draws the same counts in the SVG's box as a 3D orbital brain: a breathing lattice core for the facts, three tilted shells with one glowing dot per count (at most 64), drag to turn, and linked brushing both ways (a brushed stat lights its shell; pointing at a shell brushes the page). The SVG stays the server's, the no-script page's and a no-WebGL browser's picture.
   - **An empty run board:** shows the night-shift grid, idle (spec 0054: `NightShiftDeck`, live once a job runs; `src/components/NightShiftPreview.tsx` remains `/runs`' and `/work`'s still preview).
 - **`/runs` and `/loops`:** `RunsCockpit` always renders, with its own empty state. Loop Definitions shows to every visitor: loop-engine's list, or the bundled graphs under a **bundled with this build** pill. With loop control off, the graph view draws a bundled topology.
 - **`/harness`:** the Loop graphs group is a gallery of thumbnails (`src/components/LoopGraphGallery.tsx`, `src/components/GraphThumb.tsx`, drawn with the same `layoutGraph` as `/runs`).

@@ -11,6 +11,9 @@ export const PAGE_SIZE = 24
 export interface DictCard {
   key: string; source: 'words' | 'pdf'; num: number | null; term: string; aka: string; category: string; definition: string
   when: string; context: string; pages: number[]; frequency: number; family: VisualFamily; drawKey: string; group: string; seed: number
+  /** Spec 0060: the draw key of the owner's own routine that draws this card ('' for a concept picture), and for a
+   *  paper term drawn by a word's routine, that word's number. */
+  visual: string; visualFrom: number | null
 }
 export interface VocabHit { word: string; pages: number[]; exact: boolean }
 export interface DictResult {

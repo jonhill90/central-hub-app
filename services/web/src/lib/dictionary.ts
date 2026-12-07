@@ -7,6 +7,7 @@ import wordsRaw from './dictionary-data/words-entries.json'
 import termsRaw from './dictionary-data/pdf-terms.json'
 import vocabRaw from './dictionary-data/pdf-vocab-index.json'
 import metaRaw from './dictionary-data/manifest-meta.json'
+import visualsRaw from './dictionary-visuals/visuals-meta.json'
 import { familyOf, seedOf } from './dictionary-visual-engine'
 import { DICT_SOURCES, PAGE_SIZE, type DictCard, type DictResult, type DictSource, type VocabHit } from './dictionary-shared'
 
@@ -29,15 +30,26 @@ export const PDF_VOCAB: Readonly<Record<string, number[]>> = vocabRaw as unknown
 export const DICT_META: DictionaryMeta = metaRaw as DictionaryMeta
 const VOCAB_KEYS = Object.keys(PDF_VOCAB)
 
+/** Spec 0060: which notebook scripts were ported (scripts/import_dictionary_visuals.py), the hand-drawn pack for words 1 to 100, and the paper terms they draw. */
+export interface VisualsMeta { packs: string[]; words: number; bespoke_words: number; pdf_terms: number; pdf_bespoke: number; pdf_matches: Record<string, number> }
+export const VISUALS_META: VisualsMeta = visualsRaw as unknown as VisualsMeta
+const PORTED = new Set(VISUALS_META.packs)
+const ported = (drawKey: string) => PORTED.has(drawKey.split('/')[0]) ? drawKey : ''
+const WORD_BY_ID = new Map(WORDS.map((w) => [w.word_id, w]))
+
 const wordCard = (w: WordEntry): DictCard => ({
   key: `w${w.word_id}`, source: 'words', num: w.word_id, term: w.term, aka: w.aka, category: w.category, definition: w.definition,
   when: w.when, context: '', pages: [], frequency: 0, family: familyOf(w.visual_family), drawKey: w.draw_key, group: w.source_group,
-  seed: seedOf(`w${w.word_id}`, w.term, w.category),
+  seed: seedOf(`w${w.word_id}`, w.term, w.category), visual: ported(w.draw_key), visualFrom: null,
 })
+const pdfVisual = (t: PdfTerm) => {
+  const w = WORD_BY_ID.get(VISUALS_META.pdf_matches[t.id] ?? 0)
+  return w && ported(w.draw_key) ? { visual: w.draw_key, visualFrom: w.word_id } : { visual: '', visualFrom: null }
+}
 const pdfCard = (t: PdfTerm): DictCard => ({
   key: t.id, source: 'pdf', num: null, term: t.term, aka: '', category: t.category, definition: t.definition, when: '',
   context: t.context_snippet, pages: t.pages, frequency: t.frequency, family: familyOf(t.visual_family), drawKey: '', group: `arXiv:${DICT_META.source_pdf_arxiv}`,
-  seed: seedOf(t.id, t.term, t.category),
+  seed: seedOf(t.id, t.term, t.category), ...pdfVisual(t),
 })
 
 /** All 2,449 cards: the words by number, then the paper's terms in the manifest's order. */

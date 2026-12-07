@@ -2138,6 +2138,8 @@ main h1 > svg { flex: none; }
 .dv-num { color: var(--cat-3); border-color: var(--cat-3); }
 .dv-pdf { color: var(--info); border-color: var(--info); }
 .dv-fam-x_research_motion { color: var(--warn); border-color: var(--warn); }
+.dv-vis-bespoke { color: var(--cat-1); border-color: var(--cat-1); }
+.dv-vis-concept { color: var(--muted); }
 .dv-empty { padding: 16px; }
 .dv-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0 8px; }
 .dv-pager .btn.disabled { opacity: .5; pointer-events: none; }

@@ -237,6 +237,8 @@ describe('XR-M24: the turn card\'s unified diff preview (spec 0064)', () => {
       '+const auth = "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.signaturepart123"',
       '+const dsn = "postgresql://admin:mySecretPass99@db.example/app"',
       '+const api_key = "very_secret_key_value"',
+      '+TOKEN=standalone_secret_tok',
+      '+MY_CUSTOM_TOKEN="quoted_secret_tok"',
       `+const localPath = "${absMac}"`,
       `+${fakeKey}`,
       '+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC',
@@ -249,6 +251,8 @@ describe('XR-M24: the turn card\'s unified diff preview (spec 0064)', () => {
     expect(clean).not.toContain(fakeTok)
     expect(clean).not.toContain('mySecretPass99')
     expect(clean).not.toContain('very_secret_key_value')
+    expect(clean).not.toContain('standalone_secret_tok')
+    expect(clean).not.toContain('quoted_secret_tok')
     expect(clean).not.toContain('MIIEvgIBADAN')
     expect(clean).not.toContain(absMac)
     expect(clean).toContain('[redacted]')

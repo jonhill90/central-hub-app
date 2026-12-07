@@ -7,7 +7,7 @@ const HOST_PATH_RE = /(?:\/[Uu]sers\/|\/home\/)[A-Za-z0-9._-]+(?:\/[^\s"'`<>|;,)
 const CRED_URL_RE = /\b([a-z][a-z0-9+.-]{1,15}:\/\/)([^/\s:@"'`]+):([^/\s@"'`]+)@/gi
 const TOKEN_RE = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|hvs\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g
 const AUTH_HDR_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi
-const KV_SECRET_RE = /\b((?:api|access|refresh|auth|client|session|private|signing|webhook|db|pg|vault)[_-]?(?:key|token|secret|password|passwd|pass|dsn)|password|passwd|secret|pgpassword)(\s*[:=]\s*)(["']?)([^"'\s,;}\])]{4,})\3/gi
+const KV_SECRET_RE = /\b([A-Za-z0-9_-]*(?:token|secret|password|passwd|passphrase|credential|dsn)|(?:api|access|refresh|auth|client|session|private|signing|webhook|db|pg|vault|master|ssh|tls|ssl|aws|gcp|openai|anthropic|github)[_-]?key|apikey|authorization)(\s*[:=]\s*)(["']?)([^"'\s,;}\])]{4,})\3/gi
 
 /** Only clean repo-relative, non-sensitive paths are ever returned to the browser. */
 export function isSafeRepoPath(p: string): boolean {

@@ -1893,6 +1893,31 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   .lkg-stage { height: 440px; }
   .fg-wrap.has-insp { grid-template-columns: minmax(0, 1fr); }
 }
+/* Spec 0069: /facts' first-screen dock (FactsXrDock.tsx), a frosted-glass column beside the stage and no taller than
+   it; the inspector, when a node is picked, follows under it. Below 1100px both fall under the stage. */
+.lkg-side { display: grid; gap: 12px; min-width: 0; align-content: start; }
+.facts-xr-dock { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; max-height: clamp(420px, 62vh, 680px); overflow-y: auto; }
+.facts-xr-dock code { overflow-wrap: anywhere; }
+.xd-sec { min-width: 0; }
+.xd-sec + .xd-sec { border-top: 1px solid var(--glass-border); padding-top: 8px; }
+.xd-h { margin: 0 0 4px; font-size: 13px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; }
+.xd-src { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+.xd-focus, .xd-event, .xd-idle-line { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.xd-idle-line { margin-top: 6px; font-size: 12px; }
+.xd-near { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; padding: 0; }
+.xd-near .chip { max-width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; cursor: pointer; color: var(--text); }
+.xd-near .chip:hover, .xd-near .chip:focus-visible { border-color: var(--info); }
+.xd-grid { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 2px; }
+.xd-grid .xr-cell.empty { background: transparent; box-shadow: inset 0 0 0 1px var(--border-subtle); }
+.xd-legend { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; margin: 6px 0 0; padding: 0; font-size: 11.5px; color: var(--muted); }
+.xd-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.xd-legend .xr-cell { display: inline-block; width: 10px; height: 10px; flex: none; }
+.facts-xr-dock .xr-proof { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.facts-xr-dock .xr-proof .xr-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.facts-xr-dock .xr-proof h3 { font-size: 13px; flex-wrap: wrap; }
+.facts-xr-dock .xr-trail li { font-size: 12px; padding-bottom: 6px; }
+.facts-xr-dock .xr-trail small { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 1100px) { .facts-xr-dock { max-height: none; } }
 
 /* Spec 0050: the Box Builder & Templates (on /systems since spec 0067) and /agents' Live Coordination Timeline. */
 .ag-with-timeline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 16px; align-items: start; }
@@ -2324,6 +2349,12 @@ main h1 > svg { flex: none; }
 .home-brush[data-brush="runs"] [data-brush-key~="runs"], .home-brush[data-brush="asks"] [data-brush-key~="asks"], .home-brush[data-brush="tasks"] [data-brush-key~="tasks"],
 .home-brush[data-brush="boxes"] [data-brush-key~="boxes"], .home-brush[data-brush="agents"] [data-brush-key~="agents"], .home-brush[data-brush="providers"] [data-brush-key~="providers"],
 .home-brush[data-brush="spend"] [data-brush-key~="spend"] { opacity: 1; box-shadow: 0 0 0 2px var(--info); }
+/* Spec 0069 (XR-HILL90-PATTERNS): the shell's brand mark breathes a faint ambient glow at all times; the live glow below
+   overrides it while a run is RUNNING. Reduced motion turns the ambient glow off completely. */
+@keyframes hub-logo-ambient { 0%, 100% { filter: drop-shadow(0 0 0 transparent); } 50% { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--logo-glow) 55%, transparent)); } }
+.logo-link { animation: hub-logo-ambient 6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .logo-link { animation: none; filter: none; } }
+html[data-motion="reduced"] .logo-link { animation: none; filter: none; }
 /* The shell's logo glows while a run is RUNNING (Shell's `live`, or a page's data-hub-live); still, not pulsing, when
    motion is reduced. */
 @keyframes hub-logo-glow { 0%, 100% { filter: drop-shadow(0 0 1px var(--logo-glow)); } 50% { filter: drop-shadow(0 0 7px var(--logo-glow)); } }
@@ -2343,6 +2374,13 @@ html[data-motion="reduced"] .hub-logo-glow, html[data-motion="reduced"] .shell:h
 /* The agent radar and the agent org chart on /runs and /runs/[runId] (XR-M22, XR-H51, XR-H52). */
 .xr-org-row { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: 14px; margin: 14px 0; }
 @media (max-width: 860px) { .xr-org-row { grid-template-columns: minmax(0, 1fr); } }
+/* Spec 0069 (XR-T08): /runs' first row adds the compact verdict sorter beside the radar and the org chart; under 1200px it
+   takes a row of its own, then (with the rest) one column. */
+.runs-top-row { grid-template-columns: minmax(220px, 260px) minmax(0, 1fr) minmax(300px, 360px); align-items: start; }
+.runs-verdict-sorter { min-width: 0; }
+.runs-verdict-sorter > .xr-card { margin: 0; }
+@media (max-width: 1200px) { .runs-top-row { grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); } .runs-verdict-sorter { grid-column: 1 / -1; } }
+@media (max-width: 860px) { .runs-top-row { grid-template-columns: minmax(0, 1fr); } }
 .xr-org-svg text { font-size: 11.5px; fill: var(--text); }
 .xr-org-svg tspan.muted { fill: var(--muted); }
 .xr-org-node { fill: var(--raised); stroke: var(--border); }

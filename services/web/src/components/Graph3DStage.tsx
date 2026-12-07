@@ -11,6 +11,9 @@
 // /profile) settles the layout before the first frame and draws only when something changes, with no orbit, comet or
 // pulse in motion, and the camera still the person's to turn. When the browser gives no WebGL context, or loses it, the
 // stage calls onFallback and the page draws its 2D canvas instead.
+// Spec 0069 (XR-T02): the spotlit node (hovered, else picked, else the node of the newest agent event, `spot`) gets a
+// lens streak and its 1-hop neighbours a thin halo; a spot alone dims nothing, so the labels stay as they were. The
+// hovered node is reported (onHover) for /facts' dock.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { EntityKind } from '@/lib/facts-graph-layout'
 import { graphMetrics, neighbours, type BlastRadius, type GraphMetrics, type LivingGraph, type Touch } from '@/lib/living-graph'
@@ -22,7 +25,7 @@ import {
   Graph3DRenderer, PITCH_MAX, curvePoint, ease, fitDistance, gridFloor, mix, pickRay, pixelScale, project, readTheme, rgba, scale, screenRay, starfield,
   viewProjection, type Camera, type Frame, type GlTheme, type Layout3D, type LineBatch, type PointBatch, type Rgb, type Vec3,
 } from '@/lib/webgl-graph-3d'
-import { paintAgentOrbs, paintContradictions, paintLinkPulses, paintVerbTags, type Tones } from './interactions/canvas'
+import { paintAgentOrbs, paintContradictions, paintLensStreak, paintLinkPulses, paintVerbTags, type Tones } from './interactions/canvas'
 
 export interface Graph3DCommand { op: 'in' | 'out' | 'fit' | 'focus'; id?: string; n: number }
 export interface Graph3DStageProps {
@@ -35,6 +38,10 @@ export interface Graph3DStageProps {
   onFallback: () => void
   /** The hover card for a node. */
   tip: (id: string) => ReactNode
+  /** Spec 0069: the node of the newest agent event, haloed with its neighbours when nothing is hovered or picked. */
+  spot?: string | null
+  /** Spec 0069: called when the hovered node changes (null when none). */
+  onHover?: (id: string | null) => void
 }
 
 /** What the harness reads besides __HUB_GRAPH_METRICS__: which renderer drew, and how. */
@@ -172,7 +179,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graph, reduced])
 
-  useEffect(() => { dirty.current = true }, [props.selected, props.hits, props.pathEdges, props.contra, props.brush, props.touches, props.xr, props.comets, props.hologram])
+  useEffect(() => { dirty.current = true }, [props.selected, props.hits, props.pathEdges, props.contra, props.brush, props.touches, props.xr, props.comets, props.hologram, props.spot])
   useEffect(() => { if (props.selected && !reduced) ripple.current = { id: props.selected, t0: performance.now() } }, [props.selected, reduced])
 
   const flyTo = (id: string, closer: boolean) => {
@@ -399,6 +406,13 @@ export function Graph3DStage(props: Graph3DStageProps) {
       for (const id of p.hits) ring(id, t.c['--warn'], 9, 2, [3, 3])
       for (const id of p.contra) ring(id, t.c['--danger'], 7, 2)
       if (p.selected) ring(p.selected, t.c['--text'], 4, 2)
+      const lens = focus ?? (p.spot && index.has(p.spot) ? p.spot : null)
+      if (lens) {
+        for (const id of nbrs.get(lens) ?? []) ring(id, t.c['--info'], 3, 1.25, [], 0.7)
+        ring(lens, t.c['--info'], 8, 1.5, [], 0.9)
+        const s = screen.get(lens)
+        if (s) paintLensStreak(ctx, s, w, css(t.c['--info'], 0.85))
+      }
       const rp = ripple.current
       if (rp && !still) {
         const s = screen.get(rp.id), u = (now - rp.t0) / 1600
@@ -500,7 +514,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
           if (pinch.current.has(e.pointerId)) pinch.current.set(e.pointerId, p)
           if (!d) {
             const id = pick(p.x, p.y)
-            if (id !== hover.current) { hover.current = id; dirty.current = true; glCanvas.current!.style.cursor = id ? 'pointer' : 'grab' }
+            if (id !== hover.current) { hover.current = id; dirty.current = true; glCanvas.current!.style.cursor = id ? 'pointer' : 'grab'; props.onHover?.(id) }
             setTip(id ? { id, x: p.x, y: p.y } : null)
             return
           }
@@ -519,7 +533,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
           d.x = p.x; d.y = p.y; d.t = performance.now()
           goal.current = null; own.current = true; setTip(null); touchInput()
         }}
-        onPointerLeave={() => { if (hover.current) { hover.current = null; dirty.current = true } setTip(null) }}
+        onPointerLeave={() => { if (hover.current) { hover.current = null; dirty.current = true; props.onHover?.(null) } setTip(null) }}
         onPointerUp={(e) => {
           const d = drag.current
           pinch.current.delete(e.pointerId)

@@ -114,32 +114,36 @@ export function EscalationBar({ events, now = null }: { events: readonly HubActi
   )
 }
 
-export function VerdictSorter({ events, still = false }: { events: readonly HubActivityEvent[]; still?: boolean }) {
+/** Spec 0069: `compact` lays the same sorter out narrower (shorter lane names, no outcome word), for /runs' first screen. */
+export function VerdictSorter({ events, still = false, compact = false }: { events: readonly HubActivityEvent[]; still?: boolean; compact?: boolean }) {
   const s = verdictSorter(events)
   const lanes = s.lanes.slice(0, 6)
   const bins = s.bins.filter((b) => b.count > 0 || (VERDICT_BINS as readonly string[]).slice(0, 4).includes(b.id))
-  const H = Math.max(120, Math.max(lanes.length, bins.length) * 26 + 20), W = 560
+  const { W, name, laneX, judgeX, binX } = compact ? { W: 340, name: 12, laneX: 108, judgeX: 150, binX: 210 } : { W: 560, name: 22, laneX: 170, judgeX: 250, binX: 430 }
+  const H = Math.max(120, Math.max(lanes.length, bins.length) * 26 + 20)
   const laneY = (i: number) => 18 + i * ((H - 36) / Math.max(1, lanes.length - 1 || 1))
   const binY = (i: number) => 14 + i * 26
+  const out = judgeX + 16, bend = (binX - out) * 0.4
+  const binPath = (i: number) => `M${out},${H / 2} C${out + bend},${H / 2} ${binX - bend},${binY(i) + 9} ${binX},${binY(i) + 9}`
   return (
-    <section className="xr-card" aria-label="Verdict sorter" data-verdicts={s.total}>
+    <section className={`xr-card${compact ? ' xr-sorter-compact' : ''}`} aria-label="Verdict sorter" data-verdicts={s.total}>
       <div className="xr-head"><h3>Verdict sorter</h3><span className="xr-sub">{s.total} {s.total === 1 ? 'verdict' : 'verdicts'}{s.passAtK ? ` · pass@${s.passAtK.k}: ${s.passAtK.passed}/${s.passAtK.of} judges passed at least once` : ''}</span></div>
       {!s.total ? <IdleNote>No judge has ruled yet: every PASS, FAIL, BLOCKED and ESCALATE a step records streams from its judge into a bin here.</IdleNote> : (
         <svg viewBox={`0 0 ${W} ${H}`} className="xr-svg xr-sorter-svg" role="img" aria-label={bins.map((b) => `${b.id} ${b.count}`).join(', ')}>
-          <rect x={250} y={8} width={16} height={H - 16} rx={4} className="xr-judge" />
-          <text x={258} y={H - 2} textAnchor="middle">judge</text>
+          <rect x={judgeX} y={8} width={16} height={H - 16} rx={4} className="xr-judge" />
+          <text x={judgeX + 8} y={H - 2} textAnchor="middle">judge</text>
           {lanes.map((l, i) => (
             <g key={l.node} data-lane={l.node} data-outcome={l.outcome}>
-              <text x={4} y={laneY(i) + 4}>{short(l.node, 22)} <tspan className="muted">{l.pass}/{l.total}{l.outcome !== 'single' ? ` ${l.outcome}` : ''}</tspan></text>
-              <path d={`M170,${laneY(i)} C210,${laneY(i)} 220,${H / 2} 250,${H / 2}`} className="xr-lane" stroke="var(--muted)" />
+              <text x={4} y={laneY(i) + 4}>{short(l.node, name)} <tspan className="muted">{l.pass}/{l.total}{l.outcome !== 'single' && !compact ? ` ${l.outcome}` : ''}</tspan></text>
+              <path d={`M${laneX},${laneY(i)} C${laneX + 40},${laneY(i)} ${judgeX - 30},${H / 2} ${judgeX},${H / 2}`} className="xr-lane" stroke="var(--muted)" />
             </g>
           ))}
           {bins.map((b, i) => (
             <g key={b.id} data-bin={b.id}>
-              <path d={`M266,${H / 2} C330,${H / 2} 360,${binY(i) + 9} 430,${binY(i) + 9}`} className={`xr-lane xr-c-${b.id}`} strokeOpacity={b.count ? 0.6 : 0.15} strokeWidth={1 + Math.min(6, b.count)} fill="none" />
-              <rect x={430} y={binY(i)} width={124} height={18} rx={4} className={`xr-bin xr-bin-fill xr-c-${b.id}`} />
-              <text x={438} y={binY(i) + 13}>{b.id} <tspan fontWeight="700">{b.count}</tspan></text>
-              {!still && b.count > 0 && <circle r={2.4} cx={0} cy={0} className={`xr-particle hub-orb-glide xr-c-${b.id}`} style={{ offsetPath: `path('M266,${H / 2} C330,${H / 2} 360,${binY(i) + 9} 430,${binY(i) + 9}')`, animationDuration: `${1.6 + i * 0.3}s` }} />}
+              <path d={binPath(i)} className={`xr-lane xr-c-${b.id}`} strokeOpacity={b.count ? 0.6 : 0.15} strokeWidth={1 + Math.min(6, b.count)} fill="none" />
+              <rect x={binX} y={binY(i)} width={124} height={18} rx={4} className={`xr-bin xr-bin-fill xr-c-${b.id}`} />
+              <text x={binX + 8} y={binY(i) + 13}>{b.id} <tspan fontWeight="700">{b.count}</tspan></text>
+              {!still && b.count > 0 && <circle r={2.4} cx={0} cy={0} className={`xr-particle hub-orb-glide xr-c-${b.id}`} style={{ offsetPath: `path('${binPath(i)}')`, animationDuration: `${1.6 + i * 0.3}s` }} />}
             </g>
           ))}
         </svg>

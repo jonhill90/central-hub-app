@@ -89,9 +89,10 @@ export function runsAgentHref(agent: string | null, query: Readonly<Record<strin
   return s ? `/runs?${s}` : '/runs'
 }
 
-/** /runs and /loops: the owner's escalations, the night shift and the agent tree first; then the judges, the hand-offs,
- *  the search fan and its trace, the runs bundled by loop and the task pick-ups. Spec 0062: first of all the agent radar
- *  (it filters the org chart here and the runs list below) and the agent org chart with its live link pulses. */
+/** /runs and /loops: the owner's escalations, the night shift and the agent tree first; then the hand-offs, the search
+ *  fan and its trace, the runs bundled by loop and the task pick-ups. Spec 0062: first of all the agent radar (it filters
+ *  the org chart here and the runs list below) and the agent org chart with its live link pulses. Spec 0069: the verdict
+ *  sorter (compact) beside them, so the judges' verdicts are on the first screen. */
 export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query = {} }: DeckProps & { runs: readonly RunSummary[]
   /** Spec 0062: the agent the address picked (?agent=), and the page's other parameters for the radar's links. */
   agent?: string | null; query?: Readonly<Record<string, string>> }) {
@@ -119,9 +120,10 @@ export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query
   return (
     <section className="xr-deck" aria-label="Live loop activity" data-deck="runs" data-events={events.length} data-hub-live={live ? 'true' : undefined}>
       <DeckHead title="Live loop activity" status={status} count={events.length} />
-      <div className="xr-org-row">
+      <div className="xr-org-row runs-top-row">
         <RadarAgentPicker blips={blips} selected={picked} onPick={pick} hrefFor={(a) => runsAgentHref(a, query)} still={still} />
         <AgentOrgChart chart={chart} focus={picked} still={still} />
+        <div className="runs-verdict-sorter" data-testid="runs-verdict-sorter"><VerdictSorter events={events} still={still} compact /></div>
       </div>
       <EscalationBar events={events} now={now} />
       <div className="xr-grid-2">
@@ -129,17 +131,14 @@ export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query
         <TerminalAgentTree events={events} />
       </div>
       <div className="xr-grid-2">
-        <VerdictSorter events={events} still={still} />
         <HandoffFlow events={events} />
-      </div>
-      <div className="xr-grid-2">
         <SearchFanTrace events={events} />
-        <SwarmPlume events={events} still={still} />
       </div>
       <div className="xr-grid-2">
+        <SwarmPlume events={events} still={still} />
         <EdgeBundledRunGraph runs={liveRuns} />
-        <TaskPickupStrip events={events} now={now} />
       </div>
+      <TaskPickupStrip events={events} now={now} />
     </section>
   )
 }

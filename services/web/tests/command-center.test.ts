@@ -65,9 +65,10 @@ describe('the Command Center page (spec 0029)', () => {
 
   it('shows the live numbers, the ask waiting with its fail-closed default, the board and the workspaces', async () => {
     const html = await render()
-    // Spec 0053: the head is the shared page head, its h1 with its icon; the hero opens the first screen.
+    // Spec 0053: the head is the shared page head, its h1 with its icon; the hero opens the first screen (spec 0066: the
+    // Systems × Agents map).
     expect(html).toMatch(/<h1><svg[^>]*lucide-gauge[^>]*>.*<\/svg> Command Center<\/h1>/)
-    expect(html).toContain('class="home-hero card"')
+    expect(html).toContain('<section class="card sam" data-testid="home-systems-map"')
     expect(html).toContain('<p class="muted cc-pulse">1 running · 1 waiting on you · 1 delivered · workbench off</p>')
     expect(html).not.toContain('nothing is connected yet')
     expect(html).toMatch(ASK_TILE)

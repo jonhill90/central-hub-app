@@ -16,11 +16,13 @@ import { FactsError, LIMIT_MAX, type FactAnswer, type FactQuery, type FactStats,
 import * as loopRuns from './runs'
 import { RunsError, type RunDetail, type RunList, type RunQuery, type RunsUnavailable } from './runs'
 import type { WorkTaskList } from './work-board-catalog'
+import { buildNotebookGraph, type NotebookGraphRead } from './notebook-graph'
 
 /** Spec 0039: the task board read straight from schema loop (read-only), or why not. */
 export type TaskBoardRead = RunsUnavailable | { available: true; board: WorkTaskList }
 
 export type { FolderView, NoteMeta, NoteView, NotebookState }
+export type { NotebookGraph, NotebookGraphEdge, NotebookGraphFolder, NotebookGraphNode, NotebookGraphRead } from './notebook-graph'
 export { NotebookError } from './notebook'
 export const taskNotes = (folder: string): { path: string; props: Record<string, string> }[] => nb.folderProperties(folder)
 export type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './systems'
@@ -46,6 +48,8 @@ export interface HubApi {
     folder(path: string): Promise<FolderView>
     note(path: string): Promise<NoteView>
     search(q: string): Promise<NoteMeta[]>
+    /** Spec 0066: every note and the links between them (notebook-graph.ts), or why the notebook cannot be read. */
+    graph(): Promise<NotebookGraphRead>
   }
 }
 
@@ -61,6 +65,12 @@ export const localHub: HubApi = {
     folder: async (p) => nb.getFolder(p),
     note: async (p) => nb.getNote(p),
     search: async (q) => nb.search(q),
+    graph: async () => {
+      try { const v = nb.vaultFiles(); return { connected: true, ...buildNotebookGraph(v.files, v.truncated) } } catch (e) {
+        if (e instanceof nb.NotebookError) return { connected: false, reason: e.message }
+        throw e
+      }
+    },
   },
 }
 
@@ -126,6 +136,16 @@ export function httpHub(baseUrl: string, fetchFn: typeof fetch = fetch): HubApi 
       folder: (p) => get<FolderView>('/api/v1/notebook/folder?path=' + encodeURIComponent(p)),
       note: (p) => get<NoteView>('/api/v1/notebook/note?path=' + encodeURIComponent(p)),
       search: async (q) => (await get<{ notes: NoteMeta[] }>('/api/v1/notebook/search?q=' + encodeURIComponent(q))).notes,
+      // A closed or unconnected notebook answers 503 with its reason, as the local reader says it.
+      graph: async () => {
+        const res = await fetchFn(base + '/api/v1/notebook/graph', { cache: 'no-store' })
+        if (res.status === 503) {
+          const body = (await res.json().catch(() => null)) as { error?: unknown } | null
+          return { connected: false, reason: typeof body?.error === 'string' ? body.error : 'the notebook is not connected' }
+        }
+        if (!res.ok) throw new Error(`Hub API /api/v1/notebook/graph answered ${res.status}`)
+        return { connected: true, ...((await res.json()) as Omit<Extract<NotebookGraphRead, { connected: true }>, 'connected'>) }
+      },
     },
   }
 }

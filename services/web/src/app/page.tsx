@@ -16,13 +16,14 @@ export default async function Hub() {
   const api = hub()
   // The asks are read on their own (spec 0037), so a paused run older than the newest 50 is never missed.
   // Spec 0053: the loop graphs for the hero, loop-engine's list or else the ones this build ships with.
-  const [agents, list, asked, stats, view, graphs] = await Promise.all([
+  // Spec 0066: and the notebook's state, for the Systems × Agents map's note count.
+  const [agents, list, asked, stats, view, graphs, notebook] = await Promise.all([
     settle(api.getAgents()), settle<RunList>(api.runs.list({ status: null, limit: 50 })), settle<RunList>(api.runs.list({ status: 'PAUSED_ASK', limit: 50 })),
-    settle<FactStats>(api.facts.stats()), workbenchView(), settle(viewGraphs()),
+    settle<FactStats>(api.facts.stats()), workbenchView(), settle(viewGraphs()), settle(api.notebook.state()),
   ])
   const loops = graphsOrBundled(graphs?.graphs)
   // Spec 0054: what the agents are doing, from the same runs read (and the /work board with loop control on).
   const activity = await activityView({ runs: list && list.available ? list.runs : null, work: true })
   return <CommandCenter sheets={agents ? agents.length : null} list={list} asked={asked} stats={stats} view={view} now={activity.now}
-    loops={{ count: loops.graphs.filter((g) => g.valid).length, source: loops.source }} activity={activity} />
+    loops={{ count: loops.graphs.filter((g) => g.valid).length, source: loops.source }} activity={activity} notebook={notebook} />
 }

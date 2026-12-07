@@ -9,12 +9,10 @@ import type { RunStep, RunSummary } from '@/lib/hub'
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import { fromRunDetail, fromRuns } from '@/lib/hub-activity-stream'
 import {
-  BAYER_4, DITHER_LEVELS, agentNodes, agentTurn, arcPath, bayer, changedFilesOf, cooldown, ditherCells, ditherLevel, edgeKey, executedEdges, hopPath, leftText,
-  nodeDegrees, orreryLayout, pipelinePath, runIsOf, runStepsOf, sharedArcs, sharedTools, toolLoopGraph, turnRun, turnView, walkOrder, walkthrough,
+  agentNodes, agentTurn, arcPath, changedFilesOf, cooldown, edgeKey, executedEdges, hopPath, leftText, pipelinePath, runIsOf, runStepsOf, sharedArcs, sharedTools, toolLoopGraph, turnRun, turnView, walkOrder, walkthrough,
 } from '@/lib/harness-visuals'
 import type { SchedulesView, Schedule } from '@/lib/schedules'
-import { HarnessLoopLab, labBrush } from '@/components/harness/HarnessLoopLab'
-import { LoopOrrery } from '@/components/harness/LoopOrrery'
+import { HarnessLoopLab } from '@/components/harness/HarnessLoopLab'
 import { AmberPipeline } from '@/components/harness/AmberPipeline'
 import { LoopExplorable } from '@/components/harness/LoopExplorable'
 import { ToolLoopGraph } from '@/components/harness/ToolLoopGraph'
@@ -44,56 +42,13 @@ const sched = (over: Partial<Schedule> = {}): Schedule => ({
 })
 const OFF: SchedulesView = { state: 'off', list: null, note: null, canWrite: false }
 
-describe('ordered dither (XR-M10)', () => {
-  it('builds the Bayer matrices by the standard recursion', () => {
-    expect(bayer(2)).toEqual([[0, 2], [3, 1]])
-    expect(BAYER_4).toEqual([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]])
-    expect(bayer(8).flat().sort((a, b) => a - b)).toEqual(Array.from({ length: 64 }, (_, i) => i))
-    expect(() => bayer(3)).toThrow()
-  })
-  it('inks exactly `level` cells, each level inside the next', () => {
-    expect(DITHER_LEVELS).toBe(17)
-    for (let l = 0; l < DITHER_LEVELS; l++) {
-      expect(ditherCells(l)).toHaveLength(l)
-      const next = new Set(ditherCells(Math.min(16, l + 1)).map((c) => c.join()))
-      for (const c of ditherCells(l)) expect(next.has(c.join())).toBe(true)
-    }
-    expect(ditherLevel(0, 10)).toBe(0); expect(ditherLevel(10, 10)).toBe(16); expect(ditherLevel(5, 10)).toBe(8); expect(ditherLevel(3, 0)).toBe(0); expect(ditherLevel(99, 10)).toBe(16)
-  })
-})
-
-describe('the orrery layout (XR-M10)', () => {
-  it('has one ring per bundled graph, smallest innermost, a body per node, and is deterministic', () => {
-    const o = orreryLayout(G)
-    expect(G).toHaveLength(19)
-    expect(o.rings).toHaveLength(19)
-    expect(o.bodies).toHaveLength(G.reduce((n, x) => n + x.nodes.length, 0))
-    expect(o.rings[0].graph).toBe('scheduled-eval-loop.json')
-    for (let i = 1; i < o.rings.length; i++) { expect(o.rings[i].radius).toBeGreaterThan(o.rings[i - 1].radius); expect(o.rings[i].nodes).toBeGreaterThanOrEqual(o.rings[i - 1].nodes) }
-    expect(orreryLayout(G)).toEqual(o)
-    for (const b of o.bodies) expect(Math.hypot(b.x, b.y)).toBeCloseTo(o.rings[b.ring].radius, 6)
-    const hi = o.bodies.reduce((m, b) => (b.degree > m.degree ? b : m)), lo = o.bodies.reduce((m, b) => (b.degree < m.degree ? b : m))
-    expect(hi.r).toBeGreaterThan(lo.r); expect(hi.level).toBe(16); expect(hi.degree).toBe(o.maxDegree)
-  })
-  it('counts degree through panels and walks from the entry', () => {
-    const d = nodeDegrees(bugfix)
-    expect(d.get('reproduce')).toBe(2)
-    expect(d.get('acceptance')).toBe(4)  // into and out of review_panel: tests->panel, panel->deliver, ->fix, ->escalate
+describe('the walk through a loop (XR-M37; spec 0066 took out XR-M10\'s orrery and its dither)', () => {
+  it('walks from the entry, a panel standing for its judges, and reaches every node', () => {
     const order = walkOrder(bugfix)
     expect(order[0]).toBe('reproduce')
     expect(order.slice(0, 3)).toEqual(['reproduce', 'fix', 'cannot_reproduce'])
     expect(new Set(order).size).toBe(bugfix.nodes.length)
     for (const x of G) expect(walkOrder(x).sort()).toEqual(x.nodes.map((n) => n.id).sort())
-  })
-  it('the catalog filter and search brush it', () => {
-    expect(labBrush(G, 'all', '')).toBeNull()
-    expect(labBrush(G, 'graphs', '')).toBeNull()
-    const b = orreryLayout(G).bodies
-    const agents = labBrush(G, 'agents', '')!
-    expect(b.filter(agents).every((x) => x.agent)).toBe(true)
-    expect(b.filter(agents).length).toBeGreaterThan(0)
-    expect(b.filter(labBrush(G, 'all', 'bugfix')!).every((x) => x.graph === 'bugfix-reproduce-loop.json')).toBe(true)
-    expect(b.filter(labBrush(G, 'api', '')!)).toEqual([])
   })
 })
 
@@ -209,21 +164,19 @@ describe('the agent\'s turn (XR-M24)', () => {
 
 describe('the components, server-rendered with the bundled graphs', () => {
   it('the loop lab, idle: every part present, still, and honest that no run is read', () => {
-    const h = html(createElement(HarnessLoopLab, { data: { graphs: G, schedules: OFF, now: NOW }, events: [], filter: 'all', q: '' }))
-    for (const id of ['harness-loop-lab', 'harness-orrery', 'harness-pipeline', 'harness-explorable', 'harness-tool-graph', 'harness-cooldown']) expect(h).toContain(`data-testid="${id}"`)
-    expect(h).toContain(`data-bodies="${G.reduce((n, x) => n + x.nodes.length, 0)}"`)
-    expect(h).toContain('data-rings="19"')
+    const h = html(createElement(HarnessLoopLab, { data: { graphs: G, schedules: OFF, now: NOW }, events: [] }))
+    for (const id of ['harness-loop-lab', 'harness-pipeline', 'harness-explorable', 'harness-tool-graph', 'harness-cooldown']) expect(h).toContain(`data-testid="${id}"`)
+    // Spec 0066: the orrery is gone.
+    expect(h).not.toContain('data-testid="harness-orrery"')
+    expect(h).not.toContain('data-rings=')
     expect(h).toContain('No run yet')
-    expect(h).toContain('Every ring is still')
     expect(h).toContain('Loop control is off')
     expect(h).not.toMatch(/hub-sweep|hub-orb-glide/)
-    expect(h.match(/<pattern /g)).toHaveLength(17)
   })
-  it('the loop lab with a running run and its steps: its ring turns and the pulse rides only the edges it took', () => {
+  it('the loop lab with a running run and its steps: the pulse rides only the edges it took', () => {
     const events = [...fromRuns([run({ status: 'RUNNING', finished_at: null })]), ...fromRunDetail({ run: run(), steps: STEPS, events: [] })]
-    const h = html(createElement(HarnessLoopLab, { data: { graphs: G, schedules: OFF, now: NOW }, events, filter: 'all', q: '' }))
+    const h = html(createElement(HarnessLoopLab, { data: { graphs: G, schedules: OFF, now: NOW }, events }))
     expect(h).toContain('data-selected="bugfix-reproduce-loop.json"')
-    expect(h).toMatch(/data-ring="bugfix-reproduce-loop.json" data-turning="true"/)
     expect(h).toContain('data-took="4"')
     expect(h.match(/hub-orb-glide/g)).toHaveLength(4)
     expect(h).toContain('data-stepped="true"')
@@ -237,8 +190,6 @@ describe('the components, server-rendered with the bundled graphs', () => {
     const ex = html(createElement(LoopExplorable, { graph: bugfix, brushed: null, onBrush: () => {} }))
     expect(ex).toContain('data-at="reproduce"')
     expect(ex).toContain('Check: reproduce_report.')
-    const o = html(createElement(LoopOrrery, { graphs: [], running: new Set<string>(), stepped: new Set<string>(), selected: null, brushed: null, match: null, onSelect: () => {}, onBrush: () => {}, still: false }))
-    expect(o).toContain('data-bodies="0"')
     const tg = html(createElement(ToolLoopGraph, { graphs: G, selected: null, onSelect: () => {}, still: false }))
     expect(tg).toContain(`data-shared="${sharedTools(toolLoopGraph(G)).length}"`)
     expect(tg).toContain('data-tool-node="action:ready_pull_request"')
@@ -276,7 +227,9 @@ describe('the pages (spec 0062)', () => {
     delete process.env.LOOP_ENGINE_API_URL
     const h = renderToStaticMarkup(await Harness())
     expect(h).toContain('data-testid="harness-loop-lab"')
-    expect(h).toContain('data-rings="19"')
+    // Spec 0066: no orrery; the lab's graph picker lists all 19.
+    expect(h).not.toContain('data-testid="harness-orrery"')
+    expect(h.match(/<option value="[^"]+\.json"/g)).toHaveLength(19)
     expect(h).toMatch(/data-testid="harness-cooldown" data-state="off"/)
   })
   it('/agents/builder and /agents/reviewer show the turn card and the holo card with no database', async () => {

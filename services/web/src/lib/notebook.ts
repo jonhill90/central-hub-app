@@ -154,6 +154,39 @@ export function search(q: string, limit = 40): NoteMeta[] {
 
 export const connected = (): boolean => !!root() && existsSync(root())
 
+/** Spec 0066: the most notes, and the most bytes of each, the vault graph reads. */
+export const VAULT_MAX_FILES = 2500
+export const VAULT_MAX_BYTES = 64 * 1024
+
+/** Spec 0066: every note's path and text (its first VAULT_MAX_BYTES), at most VAULT_MAX_FILES of them in path order, for
+ *  notebook-graph.ts to parse. The same walk as the index: the hidden folders and dot-files skipped, a symlink followed
+ *  only when its target stays inside the root, a note too large read only up to the bound. `truncated` says more exist. */
+export function vaultFiles(): { files: { path: string; text: string }[]; truncated: boolean } {
+  const b = base()
+  const out: { path: string; text: string }[] = []
+  let truncated = false
+  const visit = (dir: string, rel: string): void => {
+    let entries
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    entries.sort((p, q) => p.name.localeCompare(q.name))
+    for (const e of entries) {
+      if (e.name.startsWith('.') || HIDDEN.has(e.name)) continue
+      if (out.length >= VAULT_MAX_FILES) { truncated = true; return }
+      const abs = path.join(dir, e.name), r = rel ? `${rel}/${e.name}` : e.name
+      let real: string
+      try { real = realpathSync(abs) } catch { continue }
+      if (real !== b && !real.startsWith(b + path.sep)) continue
+      const st = statSync(real)
+      if (st.isDirectory()) visit(real, r)
+      else if (st.isFile() && e.name.endsWith('.md')) {
+        try { out.push({ path: r, text: readFileSync(real).subarray(0, VAULT_MAX_BYTES).toString('utf8') }) } catch { /* skip an unreadable note */ }
+      }
+    }
+  }
+  visit(b, '')
+  return { files: out, truncated }
+}
+
 /** Front matter of every note in a folder, as strings, with no rendering: the pickup loop reads the task board with it (spec 0013). */
 export function folderProperties(rel: string): { path: string; props: Record<string, string> }[] {
   const { abs, rel: r } = safe(rel, 'dir')

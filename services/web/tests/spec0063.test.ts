@@ -9,8 +9,7 @@ import {
   FOV, Graph3DRenderer, Layout3D, buildOctree, cssRgb, curvePoint, eyeOf, fitDistance, gridFloor, luminance, pickRay, pixelScale, project, readTheme,
   rng, screenRay, seedOf, starfield, viewProjection, THEME_TOKENS, type Camera, type Frame, type ThemeToken,
 } from '@/lib/webgl-graph-3d'
-import { HomeHero } from '@/components/HomeHero'
-import { CORE_MAX, SHELL_DOTS, SHELLS, corePoints, shellDots, shellPoint } from '@/components/HomeBrain3D'
+import { NotebookGraph3D } from '@/components/NotebookGraph3D'
 import { LivingKnowledgeGraph } from '@/components/LivingKnowledgeGraph'
 import { dumpToFacts, parseFactsDump } from './facts-sql'
 
@@ -278,27 +277,11 @@ describe('the WebGL renderer and its 2D fallback (spec 0063)', () => {
     expect(h).toMatch(/role="group" aria-label="Graph view" data-graph-mode="3d"/)
     expect(h).toMatch(/class="btn sm lkg-mode-3d" aria-pressed="true"[^>]*>.*?3D WebGL/)
     for (const t of ['Fibonacci Brain', '2D Flat', 'Compiled Wiki']) expect(h).toContain(t)
-    const hero = renderToStaticMarkup(createElement(HomeHero, { compact: true, facts: { label: 'facts', value: 858, href: '/facts', brush: 'facts', detail: '' },
-      rings: [{ label: 'loop graphs', value: 19, href: '/harness', brush: 'graphs', detail: '' }, { label: 'hub-mcp tools', value: 29, href: '/connect', brush: 'tools', detail: '' }, { label: 'entities', value: null, href: '/facts', brush: 'facts', detail: '' }] }))
-    expect(hero).toContain('<div class="hh-stage" data-renderer="svg">')
-    expect(hero).toContain('class="hh-svg"')
-    expect(hero).toMatch(/<canvas class="hh-gl" role="img" aria-label="facts 858, loop graphs 19, hub-mcp tools 29, entities Unavailable\. Drag to turn the orbital brain\." aria-hidden="true">/)
-    const css = readFileSync('src/styles/app.css', 'utf8')
-    expect(css).toContain('.hh-stage[data-renderer="webgl-3d"] .hh-svg { visibility: hidden; }')
-  })
-})
-
-describe('the orbital brain on the Command Center (spec 0063)', () => {
-  it('puts one dot per count on its shell (at most 64), none for a count it could not read, and a lattice for the facts', () => {
-    expect([shellDots(19), shellDots(29), shellDots(224), shellDots(null), shellDots(0)]).toEqual([19, 29, SHELL_DOTS, 0, 0])
-    expect([corePoints(900), corePoints(1858), corePoints(null)]).toEqual([90, CORE_MAX, 48])
-  })
-  it('lays each shell on its own tilted circle round the core', () => {
-    SHELLS.forEach((s, i) => {
-      for (const a of [0, 1, 2, 4]) expect(Math.hypot(...shellPoint(i, a))).toBeCloseTo(s.r, 6)
-      const ys = [0, 1, 2, 3, 4, 5].map((a) => shellPoint(i, a)[1])
-      expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(10)
-    })
+    // Spec 0066: the Command Center's orbital brain is gone; the 3D engine now also draws /notebook's vault, whose
+    // server markup is its stage and an empty canvas until WebGL is made.
+    const nb = renderToStaticMarkup(createElement(NotebookGraph3D, { graph: { nodes: [{ id: 'a.md', label: 'A', folder: '', path: 'a.md', degree: 0, tags: [] }], edges: [], folders: [{ id: '', notes: 1 }], unresolved: 0, truncated: false }, reason: null }))
+    expect(nb).toContain('<div class="nbg-stage" data-renderer="svg">')
+    expect(nb).toMatch(/<canvas class="nbg-gl" role="img" aria-label="1 notes and 0 links in 3D, coloured by folder">/)
   })
 })
 
@@ -325,14 +308,14 @@ describe('colours come from the theme\'s tokens only (spec 0063)', () => {
     expect(luminance(read(dark).c['--gl-space'])).toBeLessThan(luminance(read(dark).c['--surface']))
   })
   it('names no hex colour in the 3D engine or its components (slate.test.ts checks all of src too)', () => {
-    for (const f of ['src/lib/webgl-graph-3d.ts', 'src/lib/facts-graph-3d.ts', 'src/components/Graph3DStage.tsx', 'src/components/HomeBrain3D.tsx']) {
+    for (const f of ['src/lib/webgl-graph-3d.ts', 'src/lib/facts-graph-3d.ts', 'src/components/Graph3DStage.tsx', 'src/lib/notebook-graph-3d.ts']) {
       expect(readFileSync(f, 'utf8'), f).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     }
   })
   it('uses no package beyond the ones already locked: WebGL 1 and Canvas 2D only', () => {
     const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
     expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
-    for (const f of ['src/lib/webgl-graph-3d.ts', 'src/lib/facts-graph-3d.ts', 'src/components/Graph3DStage.tsx', 'src/components/HomeBrain3D.tsx']) {
+    for (const f of ['src/lib/webgl-graph-3d.ts', 'src/lib/facts-graph-3d.ts', 'src/components/Graph3DStage.tsx', 'src/lib/notebook-graph-3d.ts']) {
       const imports = [...readFileSync(f, 'utf8').matchAll(/from '([^']+)'/g)].map((m) => m[1])
       expect(imports.every((i) => i.startsWith('@/') || i.startsWith('./') || i === 'react'), `${f}: ${imports.join(', ')}`).toBe(true)
     }

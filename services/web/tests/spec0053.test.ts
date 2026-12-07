@@ -14,17 +14,16 @@ import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
 import { graphTopology } from '@/lib/loop-control'
 import raw from '@/lib/bundled-graphs.json'
 import { STARTER_BLUEPRINTS, STARTER_STATUS } from '@/lib/starter-blueprints'
-import { buildNotebookOrbit, ORBIT_DOTS_MAX } from '@/lib/notebook-orbit'
 import type { Fact } from '@/lib/hub'
 import type { WorkBoardView } from '@/lib/work-board-catalog'
 import { EmptyStateVisual } from '@/components/EmptyStateVisual'
 import { LoopGraphGallery } from '@/components/LoopGraphGallery'
-import { HomeHero, orbitDots } from '@/components/HomeHero'
+import { SystemsAgentsMap } from '@/components/SystemsAgentsMap'
+import { systemsMapModel } from '@/lib/systems-map'
 import { WorkBoardClient } from '@/components/WorkBoardClient'
 import { StarterBlueprints } from '@/components/StarterBlueprints'
 import { roleOf } from '@/components/RolePictogram'
 import { SpendGauge, spendShare } from '@/components/GuardrailVisuals'
-import { NotebookOrbitCard } from '@/components/NotebookOrbitCard'
 import AgentPage from '@/app/agents/[agent]/page'
 import AreaPage from '@/app/areas/[area]/page'
 import Systems from '@/app/systems/page'
@@ -101,21 +100,15 @@ describe('the bundled loop graphs (spec 0053)', () => {
   })
 })
 
-describe('the home hero (spec 0053)', () => {
-  it('draws one ring per real count, at most 64 dots a ring, and "Unavailable" for a count it could not read', () => {
-    expect(orbitDots(16, 0)).toHaveLength(16)
-    expect(orbitDots(224, 2)).toHaveLength(64)
-    expect(orbitDots(0, 1)).toHaveLength(0)
-    const h = html(createElement(HomeHero, {
-      facts: { label: 'facts', value: 858, href: '/facts', detail: '858 active' },
-      rings: [{ label: 'loop graphs', value: 16, href: '/harness', detail: 'bundled' }, { label: 'hub-mcp tools', value: 29, href: '/connect', detail: '' }, { label: 'entities', value: null, href: '/facts', detail: 'cannot be read' }],
-    }))
-    expect(h).toContain('aria-label="facts 858, loop graphs 16, hub-mcp tools 29, entities Unavailable"')
-    expect(h).toContain('<strong>858</strong> facts')
-    expect(h).toContain('<strong>Unavailable</strong> entities')
-    expect(h).toContain('hh-ring h-c3 hh-absent')
-    expect(h).toContain('href="/runs"')
-    expect(h).toContain('Explore facts')
+describe('the home hero (spec 0053, spec 0066)', () => {
+  it('draws the real counts and says "Unavailable" for a count it could not read (spec 0066: the Systems × Agents map took the orbital hologram\'s place)', () => {
+    const model = systemsMapModel(BUNDLED_GRAPHS, { graphs: 16, source: 'bundled', tools: 29, facts: 858, notes: null })
+    const h = html(createElement(SystemsAgentsMap, { model, events: [], now: Date.parse('2026-12-07T00:00:00Z') }))
+    expect(h).toContain('<tspan class="sam-n">858</tspan> facts')
+    expect(h).toContain('<tspan class="sam-n">16</tspan> loops')
+    expect(h).toContain('<tspan class="sam-n">29</tspan> tools')
+    expect(h).toMatch(/aria-label="Notebook: Unavailable notes/)
+    expect(h).toContain('href="/facts"')
   })
 })
 
@@ -199,19 +192,7 @@ const fact = (subject: string, predicate: string, object: string): Fact => ({
   evidence: { evidence_id: 'e', source_kind: 'notebook', source_ref: 'x', sha256: null, retrieved_at: '2026-01-01T00:00:00Z' } as unknown as Fact['evidence'],
 })
 
-describe('the /notebook orbit and the guardrails\' gauge (spec 0053)', () => {
-  it('counts entities by their own kind and facts by predicate, one dot each up to the cap', () => {
-    const facts = [fact('project:a', 'in_area', 'area:x'), fact('note:n', 'in_project', 'project:a'), fact('area:x', 'status', 'current')]
-    const o = buildNotebookOrbit(facts, { 'project:a': { kind: 'project', label: 'A' }, 'area:x': { kind: 'area', label: 'X' }, 'note:n': { kind: 'note', label: 'N' } })
-    expect(o.entities).toBe(3)
-    expect(o.facts).toBe(3)
-    expect(o.kinds.map((k) => `${k.id}:${k.count}`).sort()).toEqual(['area:1', 'note:1', 'project:1'])
-    expect(o.dots).toHaveLength(3)
-    expect(ORBIT_DOTS_MAX).toBe(400)
-    const h = html(createElement(NotebookOrbitCard, { orbit: o, note: null }))
-    expect(h).toContain('<strong>3</strong> entities')
-    expect(html(createElement(NotebookOrbitCard, { orbit: null, note: 'not connected' }))).toContain('The fact graph cannot be read.')
-  })
+describe('the guardrails\' gauge (spec 0053; spec 0066 took out the /notebook orbit card for the vault graph)', () => {
   it('the gauge shows a share only when both the spend and a cap are known', () => {
     expect(spendShare('0.50', 2)).toBe(0.25)
     expect(spendShare('5', 2)).toBe(1)

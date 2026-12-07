@@ -40,7 +40,7 @@ The app shows the Central Hub lab as a map: **areas** (home lab, VPS apps, noteb
 
 ## The shell
 
-Every page sits in one shell (`src/components/Shell.tsx`, [spec 0034](../specs/0034-rolling-hill-logo-grouped-hybrid-nav-and-augmented-slate.md)): a top bar with the mark, a breadcrumb, the search box (`⌘K` or `Ctrl K`), the bell, the theme toggle and the account menu, over a side menu that folds from 232px to a 64px icon rail. The menu's workspaces are grouped as Operate (with Chat after Loops, [spec 0038](../specs/0038-secret-resolver-policy-gated-workbench-chat.md)), Build, Connect ([spec 0036](../specs/0036-a1-agents-studio-and-c1-connect-ui.md)) and Account. [Spec 0049](../specs/0049-brand-logos-connect-workspace-custom-marketplaces-and-work-epics.md) took out spec 0034's Lab Map: its static catalog rooms disagreed with the live connectors. The catalog's `/areas/<id>` and `/rooms/<id>` pages are still served by link, with the breadcrumb `Central Hub / Catalog / …`, but the menu, the home page and the `⌘K` palette no longer list them. The palette lists the Connect workspace's four sub-routes.
+Every page sits in one shell (`src/components/Shell.tsx`, [spec 0034](../specs/0034-rolling-hill-logo-grouped-hybrid-nav-and-augmented-slate.md)): a top bar with the mark, a breadcrumb, the search box (`⌘K` or `Ctrl K`), the bell, the Pin toggle and its drawer (spec 0066), the theme toggle and the account menu, over a side menu that folds from 232px to a 64px icon rail. The menu's workspaces are grouped as Operate (with Chat after Loops, [spec 0038](../specs/0038-secret-resolver-policy-gated-workbench-chat.md)), Build, Connect ([spec 0036](../specs/0036-a1-agents-studio-and-c1-connect-ui.md)) and Account. [Spec 0049](../specs/0049-brand-logos-connect-workspace-custom-marketplaces-and-work-epics.md) took out spec 0034's Lab Map: its static catalog rooms disagreed with the live connectors. The catalog's `/areas/<id>` and `/rooms/<id>` pages are still served by link, with the breadcrumb `Central Hub / Catalog / …`, but the menu, the home page and the `⌘K` palette no longer list them. The palette lists the Connect workspace's four sub-routes.
 
 - **Add a page to the menu:** add its link to a section of `SECTIONS` in `src/lib/nav.ts` and its icon to `LINK_ICONS` in `Shell.tsx`; the breadcrumb and the command palette follow. `tests/nav.test.ts` lists the sections in order, so update it in the same change.
 - **The browser keeps** the folded or open menu in `localStorage` under `hub_sidebar_collapsed`, and the theme under `theme`.
@@ -315,7 +315,7 @@ Each box template route is an admin's, even to read, with loop control on. A cha
 - **Wide pages:** `widePage()` in `src/lib/nav.ts` lists the graph, board and cockpit pages whose `main` grows to 1440px (`main.wide`). Add a page there when it draws a graph or a board.
 - **A second address:** `ALIASES` in `src/lib/nav.ts` maps an address served by another page to its menu link: `/loops` → Loops.
 - **`/`:**
-  - **The hero** (`src/components/HomeHero.tsx`): an orbit drawn from the fact count, the loop graphs, hub-mcp's tools and the entities, each read on the request, a dashed ring when one cannot be read. Under it are **Start a run** and **Explore facts**. Since [spec 0063](../specs/0063-webgl-3d-graph-facts-and-home.md), once the page runs with WebGL, `src/components/HomeBrain3D.tsx` draws the same counts in the SVG's box as a 3D orbital brain: a breathing lattice core for the facts, three tilted shells with one glowing dot per count (at most 64), drag to turn, and linked brushing both ways (a brushed stat lights its shell; pointing at a shell brushes the page). The SVG stays the server's, the no-script page's and a no-WebGL browser's picture.
+  - **The hero:** since [spec 0066](../specs/0066-systems-map-notebook-3d-dashboard-studio-and-feedback-pins.md), the Systems × Agents map (`src/components/SystemsAgentsMap.tsx`); see [the section below](#systems-map-notebook-3d-studio-and-feedback-pins-spec-0066). Spec 0053's orbital SVG and spec 0063's 3D orbital brain are gone.
   - **An empty run board:** shows the night-shift grid, idle (spec 0054: `NightShiftDeck`, live once a job runs; `src/components/NightShiftPreview.tsx` remains `/runs`' and `/work`'s still preview).
 - **`/runs` and `/loops`:** `RunsCockpit` always renders, with its own empty state. Loop Definitions shows to every visitor: loop-engine's list, or the bundled graphs under a **bundled with this build** pill. With loop control off, the graph view draws a bundled topology.
 - **`/harness`:** the Loop graphs group is a gallery of thumbnails (`src/components/LoopGraphGallery.tsx`, `src/components/GraphThumb.tsx`, drawn with the same `layoutGraph` as `/runs`).
@@ -325,7 +325,7 @@ Each box template route is an admin's, even to read, with loop control on. A cha
   - **`/agents/<id>`:** opens on `AgentIdentity`, its only h1: a role pictogram (`src/components/RolePictogram.tsx`), capability tags and a status pill.
 - **`/systems`:** a rack per Proxmox node with CPU, RAM and disk bars per host. With no snapshot it shows a dashed rack, **Awaiting live host probe**.
 - **`/connect/guardrails`:** a spend gauge ring against the agents' summed daily USD caps, and a policy-gate pictogram (`src/components/GuardrailVisuals.tsx`).
-- **`/notebook`:** an orbit card of the fact graph's entities by kind (`src/components/NotebookOrbitCard.tsx`, `src/lib/notebook-orbit.ts`), from the graph view's own read.
+- **`/notebook`:** since spec 0066, its whole vault as a 3D graph in place of spec 0053's orbit card (see below).
 - **The bundled graphs:** `src/lib/bundled-graphs.json` is `scripts/sync_bundled_graphs.py`'s copy of loop-engine's graphs, because the app never reads loop-engine's files. **When a graph changes,** run `python3 -I scripts/sync_bundled_graphs.py` in the same change; CI runs it with `--check`.
 - **The starter blueprints:** `src/lib/starter-blueprints.ts` writes out the agents loop-engine's `seed-starter` creates. **When the seed's agents change,** change it too; `scripts/test_spec0053_copies.py` compares the two. A page never writes a row: an admin seeds with `loop-engine seed-starter` ([the runbook](../runbooks/run-and-test-loop-engine.md)).
 
@@ -469,4 +469,34 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 - **c1 egress badges** (`src/lib/c1-egress.ts`, `src/components/C1EgressBadge.tsx`): each saved connector carries loop-engine's `c1_egress` (or, from an older loop-engine, the app's own verdict by the same rule), and each quick-connect template is judged by its kind and example endpoint. loop-engine's NetworkPolicy on c1 allows DNS, facts-db and public HTTPS on 443 only, so Proxmox, OPNsense, Grafana, Keycloak and Obsidian, any loopback, cluster or private name, and any other port wear **Unreachable from c1** (danger on its fill); Paperclip, and an in-cluster OpenBao, wear **Needs egress switch** (warn) until the vps-egress proxy or `secretVault: openbao` is on; a reachable one wears nothing. The reason is the badge's title and screen-reader text; both colours pass 4.5:1 in both themes.
 - **`/connect/systems`:** the **Approval queue** panel (`src/components/ApprovalQueue.tsx`) above the saved systems lists the pending writes (connector and action, a one-line params summary, who asked and when, the run) with **Approve** and **Reject** and an optional decision note; with none, "No write actions are waiting for approval". A viewer is told the queue is an admin's, and nothing is called. **Run Action** is on every kind with actions now, and on an approval-gated connector offers its writes too, as **Queue for approval**. A **Paperclip** card (`PaperclipStatusCard.tsx`) says "Paperclip: off (disabled switch)" until loop-engine's switch is on, with the proxy's state, the egress badge and the adapter's actions.
 - **`/connect/extensions`:** each enabled skill source has **Inspect** (loop-engine fetches its manifest and answers its items, each with its version, category and declared capabilities) and then **Install** per item, pinned to the manifest's sha256 seen at inspection.
-- Tested in `tests/spec0059.test.ts` and `contract/workbench.test.ts`; `/harness` lists 98 operations.
+- Tested in `tests/spec0059.test.ts` and `contract/workbench.test.ts`; `/harness` lists 98 operations (99 since spec 0066).
+
+## Systems map, notebook 3D, studio and feedback pins (spec 0066)
+
+[Spec 0066](../specs/0066-systems-map-notebook-3d-dashboard-studio-and-feedback-pins.md) replaces three decorative pictures with views that show real wiring, and adds two tools for laying out and reviewing the app.
+
+- **`/`: the Systems × Agents map.** `src/components/SystemsAgentsMap.tsx` draws it from `src/lib/systems-map.ts`:
+  - **What it draws:** the six agents between the core services (hub-mcp, loop-engine, facts-db, Notebook) and the outside world (GitHub, c1 Cluster, VPS / Paperclip, OpenBao).
+  - **Where the flows come from:** the bundled loop graphs. An agent runs in loop-engine and reads through hub-mcp. It reaches a system when a graph it has a node in names a tool bound to that system (`TOOL_SYSTEMS`). `SYSTEM_LINKS` holds the services' own wiring.
+  - **The counts:** read on the request (loop graphs, hub-mcp's tools, facts, notes). One that cannot be read says **Unavailable**.
+  - **Pulses:** an activity event from the last 15 minutes (`PULSE_WINDOW_MS`) pulses the system it touched and the flow from its agent. With no event the map says **Quiet**.
+  - **When a loop graph names a new tool,** add its words to `TOOL_SYSTEMS` if it reaches a system.
+- **`/harness`:** the loop lab has no orrery any more. The flow atlas, pipeline, walkthrough, tool graph, cooldowns, C4 diagram and topology graph stay.
+- **`/notebook`: the vault in 3D.** The page has two views, `/notebook` (the 3D graph) and `/notebook?view=folders`.
+  - **Reading the vault:** `vaultFiles()` in `src/lib/notebook.ts` walks the checkout with the reader's own rules. It skips hidden folders, follows no link out of the root, and reads at most 2,500 notes of 64 KiB each.
+  - **Parsing:** `src/lib/notebook-graph.ts` turns the files into notes and links: `[[target]]`, `[[target|alias]]`, `[[target#heading]]`, `[[folder/target]]` and relative `.md` links, none inside code.
+  - **The API:** `hub.ts`'s `notebook.graph()`, served at `GET /api/v1/notebook/graph` (in `openapi/hub-api.yaml`). The route is behind the same sign-in as the rest of the notebook; with no notebook it answers `503`.
+  - **Drawing:** `src/components/NotebookGraph3D.tsx` draws it with the same WebGL 1 engine as `/facts`; `src/lib/notebook-graph-3d.ts` is its pure half. It has folder chips, a search that flies the camera to a note, a hover spotlight, and a click or double-click to open the note.
+  - **With no notebook connected,** it says so in the graph's place.
+- **`/studio`: the dashboard studio** (Build menu). `src/components/DashboardStudio.tsx` uses `src/lib/studio.ts`:
+  - **Starting points:** five presets and twelve widgets. Eleven are live panels drawn by the same components as their pages; the twelfth is a blank prompt box.
+  - **Editing:** a 12-column grid, laid out with HTML5 drag and drop or the arrow buttons. Widths are 3, 4, 6, 8 or 12 columns and heights S, M or L.
+  - **Saving:** the layout is kept in `localStorage` under `central-hub-studio-v1`, checked when read back.
+  - **Export layout brief:** copies or downloads the layout as Markdown and JSON.
+  - **To add a widget,** add it to `WIDGETS` and `WIDGET_IDS` and draw it in `DashboardStudio`'s `body()`.
+- **The top bar's Pin mode:** `src/components/PinFeedbackOverlay.tsx`, beside the theme toggle on every page.
+  - **Pinning:** with Pin on, the element under the pointer is outlined and named. A click takes a one-line note and a severity (Fix, Replace, Remove, Idea) and leaves a numbered badge there.
+  - **Saving:** pins are kept in `localStorage` under `central-hub-pins-v1` (`src/lib/feedback-pins.ts`).
+  - **The Pins drawer:** lists every page's pins, jumps to or deletes one, copies a Markdown brief and downloads JSON. Nothing is sent anywhere.
+- Tested in `tests/spec0066.test.ts`.
+

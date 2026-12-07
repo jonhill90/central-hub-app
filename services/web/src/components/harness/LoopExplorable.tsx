@@ -2,7 +2,7 @@
 // Spec 0062, XR-M37 (explorable explanation): "how a loop runs", one station at a time. A slider and two buttons walk a
 // real graph's nodes in order from its entry (harness-visuals.ts' walkthrough), and each says only what the graph file
 // says: its kind, its description, the agent, model, check, criteria, engine, action, question or reason it names, and
-// where each verdict leads. The station shown is brushed in the orrery and the pipeline. Its parent keys it by graph, so
+// where each verdict leads. The station shown is brushed in the pipeline. Its parent keys it by graph, so
 // picking another graph starts its walk at the entry.
 import { useMemo, useState } from 'react'
 import { walkthrough } from '@/lib/harness-visuals'

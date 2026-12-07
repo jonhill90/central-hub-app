@@ -313,3 +313,51 @@
 }
 html[data-motion="reduced"] [class*="hub-"], html[data-motion="reduced"] [class*="xr-"], html[data-motion="reduced"] [class*="xr-"] *, html[data-motion="reduced"] .xr-live.on i { animation: none !important; transition: none !important; }
 html[data-motion="reduced"] .xr-holo-tilt { transform: none !important; }
+
+/* Spec 0066: the Systems × Agents map's live flows (SystemsAgentsMap.tsx): an event in the last 15 minutes pulses its
+   system and the flow from the agent that touched it; held still under reduced motion. */
+.sam-status.live .sam-dot { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: hub-beacon 1.6s ease-in-out infinite; }
+.sam-edge.hot { stroke: var(--accent); stroke-opacity: 1; stroke-dasharray: 6 6; animation: hub-dash-flow 1.1s linear infinite; }
+.sam-arrow.hot path { fill: var(--accent); }
+.sam-node.agent.live .sam-pip { fill: var(--accent); }
+.sam-ring { fill: none; stroke: var(--accent); stroke-width: 1.5; opacity: .7; animation: hub-beacon 1.8s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) { .sam-edge.hot, .sam-ring, .sam-status.live .sam-dot { animation: none; } }
+html[data-motion="reduced"] .sam-edge.hot, html[data-motion="reduced"] .sam-ring, html[data-motion="reduced"] .sam-status.live .sam-dot { animation: none; }
+
+/* Spec 0066: the top bar's Pin mode and its drawer (PinFeedbackOverlay.tsx). */
+.pin-toggle { gap: 5px; align-items: center; border-radius: var(--radius); }
+.pin-word { font: 600 13px system-ui, sans-serif; }
+.pin-toggle.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+.pin-count { position: relative; }
+.pin-n { position: absolute; top: 0; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--bg); font: 700 10px/16px system-ui, sans-serif; text-align: center; }
+html[data-pin-mode] body * { cursor: crosshair !important; }
+html[data-pin-mode] [data-pin-ui], html[data-pin-mode] [data-pin-ui] * { cursor: pointer !important; }
+html[data-pin-mode] .pin-pop input { cursor: text !important; }
+.pin-hl { position: fixed; z-index: 9998; pointer-events: none; outline: 2px dashed var(--accent); outline-offset: 1px; background: var(--accent-soft); border-radius: calc(var(--radius) / 2); }
+.pin-hl-label { position: absolute; left: -2px; top: -22px; max-width: 70vw; padding: 2px 7px; border-radius: calc(var(--radius) / 2); background: var(--accent); color: var(--bg); font: 600 11px system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pin-badge { position: absolute; z-index: 9997; transform: translate(-50%, -50%); width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--surface); background: var(--accent); color: var(--bg); font: 700 11px system-ui, sans-serif; display: grid; place-items: center; box-shadow: var(--shadow-sm); cursor: pointer; padding: 0; }
+.pin-badge.sev-fix, .pin-dot.sev-fix, .pin-sev .sev-fix[aria-checked="true"] { background: var(--warn); color: var(--bg); }
+.pin-badge.sev-remove, .pin-dot.sev-remove, .pin-sev .sev-remove[aria-checked="true"] { background: var(--danger); color: var(--bg); }
+.pin-badge.sev-replace, .pin-dot.sev-replace, .pin-sev .sev-replace[aria-checked="true"] { background: var(--info); color: var(--bg); }
+.pin-badge.sev-idea, .pin-dot.sev-idea, .pin-sev .sev-idea[aria-checked="true"] { background: var(--cat-3); color: var(--bg); }
+.pin-badge.flash { animation: hub-beacon .5s ease-in-out 6; }
+.pin-pop { position: fixed; z-index: 9999; width: 320px; margin: 0; padding: 10px; display: grid; gap: 8px; box-shadow: var(--shadow-sm); }
+.pin-pop-label { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-pop input { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-subtle); color: var(--text); font: 13.5px system-ui, sans-serif; }
+.pin-pop input:focus { outline: none; border-color: var(--accent); }
+.pin-sev { display: flex; gap: 4px; }
+.pin-sev button { flex: 1; padding: 4px 0; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-subtle); color: var(--text); font: 600 12px system-ui, sans-serif; cursor: pointer; }
+.pin-pop-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.pin-drawer { position: fixed; z-index: 9999; top: 64px; right: 12px; width: min(420px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; margin: 0; padding: 12px; display: grid; gap: 10px; align-content: start; box-shadow: var(--shadow-sm); }
+.pin-drawer-head { display: flex; align-items: center; justify-content: space-between; }
+.pin-drawer-head h2 { margin: 0; font-size: 16px; }
+.pin-drawer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pin-route h3 { margin: 0 0 4px; font-size: 13px; }
+.pin-route ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pin-route li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; font-size: 13px; }
+.pin-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 700 11px system-ui, sans-serif; }
+.pin-text { display: grid; min-width: 0; }
+.pin-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) { .pin-word { display: none; } }
+@media (prefers-reduced-motion: reduce) { .pin-badge.flash { animation: none; } }
+html[data-motion="reduced"] .pin-badge.flash { animation: none; }

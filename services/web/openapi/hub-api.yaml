@@ -91,6 +91,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/NotebookSearch'
         '503': {description: No notebook is connected}
+  /api/v1/notebook/graph:
+    get:
+      operationId: getNotebookGraph
+      summary: Every note of the notebook (at most 2,500) and the wikilinks and relative markdown links between them, for the 3D notebook graph (spec 0066)
+      responses:
+        '200':
+          description: The notes as nodes, the links between them as edges, and the top-level folders
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotebookGraph'
+        '503': {description: No notebook is connected}
   /api/v1/dictionary:
     get:
       operationId: getDictionary
@@ -2997,6 +3009,46 @@ components:
         notes:
           type: array
           items: {$ref: '#/components/schemas/NoteMeta'}
+    NotebookGraph:
+      type: object
+      additionalProperties: false
+      required: [nodes, edges, folders, unresolved, truncated]
+      properties:
+        nodes:
+          type: array
+          maxItems: 2500
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, label, folder, path, degree, tags]
+            properties:
+              id: {type: string, minLength: 1}
+              label: {type: string}
+              folder: {type: string}
+              path: {type: string, minLength: 1}
+              degree: {type: integer, minimum: 0}
+              tags: {type: array, items: {type: string}}
+        edges:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [source, target, kind]
+            properties:
+              source: {type: string, minLength: 1}
+              target: {type: string, minLength: 1}
+              kind: {enum: [wikilink, markdown]}
+        folders:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, notes]
+            properties:
+              id: {type: string}
+              notes: {type: integer, minimum: 0}
+        unresolved: {type: integer, minimum: 0}
+        truncated: {type: boolean}
     ProxmoxResource:
       type: object
       additionalProperties: false

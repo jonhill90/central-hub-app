@@ -204,6 +204,64 @@ describe('XR-M24: the turn card\'s unified diff preview (spec 0064)', () => {
     expect(rv.turn?.node).not.toBe('build')
     expect(rv.turn?.diffNode).toBe('build')
   })
+
+  it('pathList and sanitizeDiff drop sensitive/non-relative paths and redact credentials before rendering', async () => {
+    const { isSafeRepoPath, pathList, sanitizeDiff } = await import('../src/lib/diff-sanitize')
+    const absMac = ['', 'Users', 'alice', 'secret.txt'].join('/')
+    expect(isSafeRepoPath('services/web/src/app.ts')).toBe(true)
+    expect(isSafeRepoPath(absMac)).toBe(false)
+    expect(isSafeRepoPath('/etc/passwd')).toBe(false)
+    expect(isSafeRepoPath('../outside.ts')).toBe(false)
+    expect(isSafeRepoPath('.env')).toBe(false)
+    expect(isSafeRepoPath('deploy/.env.production')).toBe(false)
+    expect(isSafeRepoPath('certs/server.key')).toBe(false)
+    expect(isSafeRepoPath('config/client-secrets.yaml')).toBe(false)
+    expect(pathList(['src/ok.ts', '.env', absMac, '../escape.ts', 'certs/tls.pem', 'README.md'])).toEqual(['src/ok.ts', 'README.md'])
+
+    const fakeTok = ['ghp', '_1234567890abcdefghij1234567890'].join('')
+    const fakeKey = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ')
+    const fakeKeyEnd = ['-----END', 'PRIVATE KEY-----'].join(' ')
+    const dirtyDiff = [
+      'diff --git a/.env b/.env',
+      '--- a/.env',
+      '+++ b/.env',
+      '@@ -1 +1 @@',
+      '-OLD=1',
+      '+DATABASE_PASSWORD=supersecretvalue',
+      'diff --git a/src/cfg.ts b/src/cfg.ts',
+      '--- a/src/cfg.ts',
+      '+++ b/src/cfg.ts',
+      '@@ -1,5 +1,6 @@',
+      ' export const ok = true',
+      `+const tok = "${fakeTok}"`,
+      '+const auth = "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.signaturepart123"',
+      '+const dsn = "postgresql://admin:mySecretPass99@db.example/app"',
+      '+const api_key = "very_secret_key_value"',
+      `+const localPath = "${absMac}"`,
+      `+${fakeKey}`,
+      '+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC',
+      `+${fakeKeyEnd}`,
+    ].join('\n')
+
+    const clean = sanitizeDiff(dirtyDiff) ?? ''
+    expect(clean).not.toContain('.env')
+    expect(clean).not.toContain('supersecretvalue')
+    expect(clean).not.toContain(fakeTok)
+    expect(clean).not.toContain('mySecretPass99')
+    expect(clean).not.toContain('very_secret_key_value')
+    expect(clean).not.toContain('MIIEvgIBADAN')
+    expect(clean).not.toContain(absMac)
+    expect(clean).toContain('[redacted]')
+    expect(clean).toContain('[redacted private key]')
+    expect(clean).toContain('[redacted-path]')
+
+    const parsed = parseUnifiedDiff(dirtyDiff)
+    expect(parsed.map((f) => f.path)).toEqual(['src/cfg.ts'])
+    const rendered = html(createElement(DiffPreview, { files: parsed }))
+    expect(rendered).not.toContain(fakeTok)
+    expect(rendered).not.toContain('mySecretPass99')
+    expect(rendered).not.toContain('MIIEvgIBADAN')
+  })
 })
 
 describe('the recorded events light the components not yet replayed (spec 0064)', () => {

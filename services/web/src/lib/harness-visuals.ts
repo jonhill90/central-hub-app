@@ -4,6 +4,7 @@
 // loop.steps), loop-engine's scheduled triggers and one run's steps read on the server. Nothing here reads a clock (a
 // caller passes `now`), a file, a database or the network, and nothing is random: the dither is an ordered Bayer matrix,
 // the orbit phases come from each ring's index. An empty input gives an empty or idle answer, never a made-up one.
+import { isSafeRepoPath, sanitizeDiff } from './diff-sanitize'
 import type { EdgeOn, GraphTopology, NodeKind, TopologyEdge } from './loop-control'
 import type { RunStep, RunSummary } from './hub'
 import type { HubActivityEvent } from './hub-activity-stream'
@@ -287,18 +288,22 @@ export interface AgentTurn {
  *  on as `changed_files` is shown), else null: no diff is ever guessed. */
 export function changedFilesOf(run: object): string[] | null {
   const v = (run as { changed_files?: unknown }).changed_files
-  return Array.isArray(v) && v.length && v.every((x) => typeof x === 'string') ? (v as string[]).slice(0, 50) : null
+  if (!Array.isArray(v)) return null
+  const safe = v.filter((x): x is string => typeof x === 'string' && isSafeRepoPath(x)).slice(0, 50)
+  return safe.length ? safe : null
 }
 
 // Spec 0064 (XR-M24): a unified diff (git diff's or diff -u's text) as files, hunks and lines, each line tinted by its
-// sign. The text is the record's, never made up; the preview keeps DIFF_FILES files and DIFF_LINES lines in all, and
-// says how many it left out.
+// sign. The text is the record's, never made up; sensitive paths and inline credentials are dropped/redacted first, and
+// the preview keeps DIFF_FILES files and DIFF_LINES lines in all, and says how many it left out.
 export interface DiffLine { sign: '+' | '-' | ' '; text: string }
 export interface DiffHunk { header: string; lines: DiffLine[] }
 export interface DiffFile { path: string; added: number; removed: number; hunks: DiffHunk[]; omitted: number }
 export const DIFF_FILES = 8
 export const DIFF_LINES = 120
 export function parseUnifiedDiff(text: string): DiffFile[] {
+  const clean = sanitizeDiff(text)
+  if (!clean) return []
   const files: DiffFile[] = []
   let file: DiffFile | null = null
   let hunk: DiffHunk | null = null
@@ -306,7 +311,7 @@ export function parseUnifiedDiff(text: string): DiffFile[] {
   let kept = 0
   const path = (p: string) => p.replace(/\t.*$/, '').replace(/^"|"$/g, '').replace(/^[ab]\//, '')
   const open = (p: string) => { file = { path: p, added: 0, removed: 0, hunks: [], omitted: 0 }; files.push(file); hunk = null }
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+  for (const line of clean.split('\n')) {
     if (hunk && (left.old > 0 || left.new > 0)) {
       const sign = line[0] ?? ' '
       if (sign !== '+' && sign !== '-' && sign !== ' ' && sign !== '\\') { hunk = null } else {
@@ -344,10 +349,11 @@ export function agentTurn(agent: string, run: RunSummary, steps: readonly RunSte
   const newest = [...steps].sort((a, b) => b.step_index - a.step_index || b.round_num - a.round_num)
   const from = s.diff ? s : newest.find((x) => x.diff) ?? null
   const diff = from?.diff ? parseUnifiedDiff(from.diff) : []
-  const stepFiles = s.changed_files ?? newest.find((x) => x.changed_files?.length)?.changed_files ?? null
+  const rawStepFiles = s.changed_files ?? newest.find((x) => x.changed_files?.length)?.changed_files ?? null
+  const stepFiles = rawStepFiles ? rawStepFiles.filter((p) => isSafeRepoPath(p)).slice(0, 50) : null
   return { runId: run.run_id, graphId: run.graph_id, node: s.node_id, kind: m.graph.nodes.find((n) => n.id === s.node_id)?.kind ?? null, round: s.round_num, stepIndex: s.step_index,
     status: s.status, verdict: s.verdict, tokensIn: Number(s.tokens_in) || 0, tokensOut: Number(s.tokens_out) || 0, at: s.created_at, receipt: s.receipt_sha256,
-    changedFiles: changedFilesOf(run) ?? (stepFiles ? stepFiles.slice(0, 50) : null), diff: diff.length ? diff : null, diffNode: diff.length && from ? from.node_id : null }
+    changedFiles: changedFilesOf(run) ?? (stepFiles && stepFiles.length ? stepFiles : null), diff: diff.length ? diff : null, diffNode: diff.length && from ? from.node_id : null }
 }
 
 /** What /agents/[agent]'s turn card shows: the turn, or the honest reason there is none. */

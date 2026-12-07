@@ -38,14 +38,8 @@ export interface RunStep {
   changed_files?: string[]
 }
 
-/** A list of paths from a JSON array (or its text), at most 200, each a string under 500 characters; else none. */
-export function pathList(v: unknown): string[] | undefined {
-  let x = v
-  if (typeof x === 'string') { try { x = JSON.parse(x) } catch { return undefined } }
-  if (!Array.isArray(x)) return undefined
-  const out = x.filter((p): p is string => typeof p === 'string' && p.length > 0 && p.length < 500).slice(0, 200)
-  return out.length ? out : undefined
-}
+import { isSafeRepoPath, pathList, sanitizeDiff } from './diff-sanitize'
+export { isSafeRepoPath, pathList, sanitizeDiff }
 export interface RunEvent { kind: string; node_id: string | null; step_index: number | null; created_at: string; message?: RunMessage }
 /** Spec 0057: an agent_message event: a typed message this run sent (out), got (in) or acknowledged (ack). */
 export interface RunMessage {
@@ -162,12 +156,15 @@ export async function get(runId: string): Promise<RunDetail> {
   return {
     available: true,
     run: { ...toRun(found.run), lease: toLease(found.run) },
-    steps: found.steps.map((s) => ({
-      step_index: num(s.step_index), node_id: str(s.node_id), round_num: num(s.round_num), status: str(s.status), verdict: opt(s.verdict),
-      tokens_in: num(s.tokens_in), tokens_out: num(s.tokens_out), receipt_sha256: str(s.receipt_sha256), created_at: str(s.created_at),
-      ...(typeof s.diff === 'string' && s.diff.trim() ? { diff: s.diff } : {}),
-      ...(pathList(s.changed_files) ? { changed_files: pathList(s.changed_files) } : {}),
-    })),
+    steps: found.steps.map((s) => {
+      const safeDiff = typeof s.diff === 'string' ? sanitizeDiff(s.diff) : undefined
+      return {
+        step_index: num(s.step_index), node_id: str(s.node_id), round_num: num(s.round_num), status: str(s.status), verdict: opt(s.verdict),
+        tokens_in: num(s.tokens_in), tokens_out: num(s.tokens_out), receipt_sha256: str(s.receipt_sha256), created_at: str(s.created_at),
+        ...(safeDiff ? { diff: safeDiff } : {}),
+        ...(pathList(s.changed_files) ? { changed_files: pathList(s.changed_files) } : {}),
+      }
+    }),
     steps_total: num(found.counts.steps),
     events: found.events.map((e) => {
       const message = runMessage(e.kind, e.body)

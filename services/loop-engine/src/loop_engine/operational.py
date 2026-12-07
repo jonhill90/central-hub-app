@@ -683,9 +683,10 @@ class OpsExecutor:
 
     def _send_message(self, request: NodeRequest) -> tuple[str, dict]:
         """One typed message from this run, while it runs, to inputs.peer_run_id, which must still be going (RUNNING,
-        PAUSED_ASK or WAITING_CHILDREN): spec 0057's agent_messages row and an `agent_message` event on both timelines.
+        PAUSED_ASK or WAITING_CHILDREN): spec 0057's agent_messages row and a metadata-only `agent_message` event on
+        both timelines (raw inputs.message stays in payload.body, never copied into timeline events).
         inputs.message_channel (default `default`), inputs.message_type (default `note`) and inputs.message (its
-        summary, at most MESSAGE_SUMMARY_MAX characters). Sent once per node and round: a step run again adds nothing.
+        body, at most MESSAGE_SUMMARY_MAX characters). Sent once per node and round: a step run again adds nothing.
         A dry run sends nothing and says what it would."""
         if self.context.store_factory is None:
             raise _Blocked("no run store on this server")
@@ -694,8 +695,8 @@ class OpsExecutor:
             return "FAIL", {"error": "inputs.peer_run_id names no other run"}
         channel = _input_text(request, "message_channel", "default", 64)
         message_type = _input_text(request, "message_type", "note", 64)
-        summary = _input_text(request, "message", f"{request.node_id} of run {request.run_id} (round "
-                                                  f"{request.round_num})", MESSAGE_SUMMARY_MAX)
+        body = _input_text(request, "message", f"{request.node_id} of run {request.run_id} (round "
+                                                f"{request.round_num})", MESSAGE_SUMMARY_MAX)
         out = {"to_run_id": peer, "channel": channel, "message_type": message_type}
         with contextlib.closing(self.context.store_factory()) as store:
             target = store.get_run(peer)
@@ -706,7 +707,7 @@ class OpsExecutor:
                 return "PASS", {**out, "applied": False, "peer_status": target.status, "would_send": True}
             try:
                 row, created = store.send_agent_message(
-                    request.run_id, peer, {"summary": summary, "node": request.node_id, "round": request.round_num},
+                    request.run_id, peer, {"body": body, "node": request.node_id, "round": request.round_num},
                     channel=channel, message_type=message_type, from_agent=_agent_of(request),
                     to_agent=_text_or_none(target.inputs.get("assignee_agent_id")),
                     key=[request.node_id, request.round_num])

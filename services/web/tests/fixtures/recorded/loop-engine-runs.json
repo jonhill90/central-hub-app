@@ -13,13 +13,13 @@
   "rec-deep-research": {
    "events": [
     {
-     "created_at": "2026-12-07T04:00:49.863783Z",
+     "created_at": "2026-12-07T04:12:50.198367Z",
      "kind": "created",
      "node_id": null,
      "step_index": null
     },
     {
-     "created_at": "2026-12-07T04:00:49.870007Z",
+     "created_at": "2026-12-07T04:12:50.203795Z",
      "kind": "finished",
      "node_id": "deliver_report",
      "step_index": null
@@ -27,7 +27,7 @@
    ],
    "steps": [
     {
-     "created_at": "2026-12-07T04:00:49.864855Z",
+     "created_at": "2026-12-07T04:12:50.199328Z",
      "node_id": "gather",
      "receipt_sha256": "026255d4612010bef64345fa0c556910b907603e9b868ff771864fe1a1fc1f77",
      "round_num": 1,
@@ -38,7 +38,7 @@
      "verdict": null
     },
     {
-     "created_at": "2026-12-07T04:00:49.865301Z",
+     "created_at": "2026-12-07T04:12:50.199810Z",
      "node_id": "synthesize",
      "receipt_sha256": "6d55d8f075d279aef45d608224007f0d427297cfbe698b050d287201b562a820",
      "round_num": 1,
@@ -49,7 +49,7 @@
      "verdict": null
     },
     {
-     "created_at": "2026-12-07T04:00:49.865639Z",
+     "created_at": "2026-12-07T04:12:50.200122Z",
      "node_id": "citations",
      "receipt_sha256": "cffcc41b157151c8bbeed4f89f5652693ef05f6dc2d1146f9c4241b27b6d8489",
      "round_num": 1,
@@ -60,7 +60,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:49.868237Z",
+     "created_at": "2026-12-07T04:12:50.202228Z",
      "node_id": "source_check",
      "receipt_sha256": "aa6fa02a1b4ba7ccc039deae190a32403a856a2e7c207f72ed709a06a28f3714",
      "round_num": 1,
@@ -71,7 +71,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:49.868682Z",
+     "created_at": "2026-12-07T04:12:50.202631Z",
      "node_id": "counter_check",
      "receipt_sha256": "5efcd5b65a01b07989cc4caf1f41e7207618d38c824e29b0919861a70a92aef6",
      "round_num": 1,
@@ -82,7 +82,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:49.869126Z",
+     "created_at": "2026-12-07T04:12:50.203025Z",
      "node_id": "verify_panel",
      "receipt_sha256": "888f120fc653db1e9f6d8389b3dded3b3bf1d95f7fd6a8c2cb0b5fa7e778aa5c",
      "round_num": 1,
@@ -97,7 +97,7 @@
   "rec-helper": {
    "events": [
     {
-     "created_at": "2026-12-07T04:00:50.415863Z",
+     "created_at": "2026-12-07T04:12:50.807433Z",
      "kind": "created",
      "node_id": null,
      "step_index": null
@@ -110,11 +110,10 @@
       "from_run_id": "rec-lead",
       "message_id": "msg-583829691ee9daffc4329470",
       "message_type": "handoff",
-      "summary": "The plan is ready: review its task graph before it goes on the board.",
       "to_agent": null,
       "to_run_id": "rec-helper"
      },
-     "created_at": "2026-12-07T04:00:50.971381Z",
+     "created_at": "2026-12-07T04:12:51.372634Z",
      "kind": "agent_message",
      "node_id": null,
      "step_index": null
@@ -127,13 +126,13 @@
       "message_id": "msg-583829691ee9daffc4329470",
       "to_run_id": "rec-helper"
      },
-     "created_at": "2026-12-07T04:00:51.028295Z",
+     "created_at": "2026-12-07T04:12:51.427126Z",
      "kind": "agent_message",
      "node_id": null,
      "step_index": null
     },
     {
-     "created_at": "2026-12-07T04:00:51.030124Z",
+     "created_at": "2026-12-07T04:12:51.429718Z",
      "kind": "finished",
      "node_id": "heard",
      "step_index": null
@@ -141,7 +140,7 @@
    ],
    "steps": [
     {
-     "created_at": "2026-12-07T04:00:50.417447Z",
+     "created_at": "2026-12-07T04:12:50.808816Z",
      "node_id": "w",
      "receipt_sha256": "49c667d66984a37305b073c3f71dc9a51ab072b19f4c10a9b09098014bfe4935",
      "round_num": 1,
@@ -152,7 +151,7 @@
      "verdict": null
     },
     {
-     "created_at": "2026-12-07T04:00:51.029046Z",
+     "created_at": "2026-12-07T04:12:51.428313Z",
      "node_id": "inbox",
      "receipt_sha256": "bbbb4514aa7868f6f76f4b84ecf9d36e24b15ff019459f3b8ee0f55b2af004d0",
      "round_num": 1,
@@ -167,13 +166,13 @@
   "rec-hook": {
    "events": [
     {
-     "created_at": "2026-12-07T04:00:50.189782Z",
+     "created_at": "2026-12-07T04:12:50.563937Z",
      "kind": "created",
      "node_id": null,
      "step_index": null
     },
     {
-     "created_at": "2026-12-07T04:00:50.192028Z",
+     "created_at": "2026-12-07T04:12:50.566219Z",
      "kind": "finished",
      "node_id": "hooks_passed",
      "step_index": null
@@ -181,7 +180,7 @@
    ],
    "steps": [
     {
-     "created_at": "2026-12-07T04:00:50.190858Z",
+     "created_at": "2026-12-07T04:12:50.565044Z",
      "node_id": "static_hooks",
      "receipt_sha256": "47ca8f62b3cd7bf5482b25660c849be36ba2d57ae43b38d017d0469c6545f6d1",
      "round_num": 1,
@@ -192,7 +191,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.191289Z",
+     "created_at": "2026-12-07T04:12:50.565468Z",
      "node_id": "targeted_tests",
      "receipt_sha256": "87ff835846a9daa90fd199f1dd327235fe6c298b8e242b179c2c1f9d68a447b7",
      "round_num": 1,
@@ -207,7 +206,7 @@
   "rec-lead": {
    "events": [
     {
-     "created_at": "2026-12-07T04:00:50.411079Z",
+     "created_at": "2026-12-07T04:12:50.803222Z",
      "kind": "created",
      "node_id": null,
      "step_index": null
@@ -220,17 +219,16 @@
       "from_run_id": "rec-lead",
       "message_id": "msg-583829691ee9daffc4329470",
       "message_type": "handoff",
-      "summary": "The plan is ready: review its task graph before it goes on the board.",
       "to_agent": null,
       "to_run_id": "rec-helper"
      },
-     "created_at": "2026-12-07T04:00:50.971325Z",
+     "created_at": "2026-12-07T04:12:51.372304Z",
      "kind": "agent_message",
      "node_id": null,
      "step_index": null
     },
     {
-     "created_at": "2026-12-07T04:00:50.972567Z",
+     "created_at": "2026-12-07T04:12:51.378640Z",
      "kind": "finished",
      "node_id": "told",
      "step_index": null
@@ -238,7 +236,7 @@
    ],
    "steps": [
     {
-     "created_at": "2026-12-07T04:00:50.969898Z",
+     "created_at": "2026-12-07T04:12:51.363480Z",
      "node_id": "w",
      "receipt_sha256": "6c079ade35bff5a32ffbb61ed57715d0c5be6c4e3ec682c91b084e841916b54b",
      "round_num": 1,
@@ -249,7 +247,7 @@
      "verdict": null
     },
     {
-     "created_at": "2026-12-07T04:00:50.971797Z",
+     "created_at": "2026-12-07T04:12:51.375077Z",
      "node_id": "tell",
      "receipt_sha256": "317015827ea0b6a4d671427b6270b0c7f80f991d9aa1e5cbaf203cfe0f4f00b3",
      "round_num": 1,
@@ -264,13 +262,13 @@
   "rec-plan-decompose": {
    "events": [
     {
-     "created_at": "2026-12-07T04:00:50.304378Z",
+     "created_at": "2026-12-07T04:12:50.683922Z",
      "kind": "created",
      "node_id": null,
      "step_index": null
     },
     {
-     "created_at": "2026-12-07T04:00:50.310361Z",
+     "created_at": "2026-12-07T04:12:50.689076Z",
      "kind": "ask",
      "node_id": "owner_signoff",
      "step_index": 6
@@ -278,7 +276,7 @@
    ],
    "steps": [
     {
-     "created_at": "2026-12-07T04:00:50.305511Z",
+     "created_at": "2026-12-07T04:12:50.684984Z",
      "node_id": "intake",
      "receipt_sha256": "5b7f9679d14cc3269d157f56ff04b6b08752e1563db8ad262327cb74ab1657b0",
      "round_num": 1,
@@ -289,7 +287,7 @@
      "verdict": null
     },
     {
-     "created_at": "2026-12-07T04:00:50.306054Z",
+     "created_at": "2026-12-07T04:12:50.685441Z",
      "node_id": "decompose",
      "receipt_sha256": "e90619938951ac4c019a86a282575225347fd9c27177ef72c8998256169563ea",
      "round_num": 1,
@@ -300,7 +298,7 @@
      "verdict": null
     },
     {
-     "created_at": "2026-12-07T04:00:50.306525Z",
+     "created_at": "2026-12-07T04:12:50.685838Z",
      "node_id": "dag_check",
      "receipt_sha256": "c7f52044dc6da73c5f6ce84718864a5d43775c99f94fe85297046a9552763dc6",
      "round_num": 1,
@@ -311,7 +309,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.309124Z",
+     "created_at": "2026-12-07T04:12:50.687930Z",
      "node_id": "feasibility",
      "receipt_sha256": "f785b25bf758280b9bb9e652a040a594efac6505e47b18f4f0eb7ada34d1c60f",
      "round_num": 1,
@@ -322,7 +320,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.309565Z",
+     "created_at": "2026-12-07T04:12:50.688311Z",
      "node_id": "risk",
      "receipt_sha256": "81c45523e4c98a37e3c62ab136f5609f7a27ce98cdd1d706b697986ff36fdb7f",
      "round_num": 1,
@@ -333,7 +331,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.309971Z",
+     "created_at": "2026-12-07T04:12:50.688734Z",
      "node_id": "plan_review",
      "receipt_sha256": "009bc1fffe914b826147493df74043264631502088e326ffdf39c2fb3634cf2b",
      "round_num": 1,
@@ -348,13 +346,13 @@
   "rec-pr-review": {
    "events": [
     {
-     "created_at": "2026-12-07T04:00:49.749451Z",
+     "created_at": "2026-12-07T04:12:50.067252Z",
      "kind": "created",
      "node_id": null,
      "step_index": null
     },
     {
-     "created_at": "2026-12-07T04:00:49.756074Z",
+     "created_at": "2026-12-07T04:12:50.079322Z",
      "kind": "finished",
      "node_id": "deliver_pr",
      "step_index": null
@@ -362,7 +360,7 @@
    ],
    "steps": [
     {
-     "created_at": "2026-12-07T04:00:49.750586Z",
+     "created_at": "2026-12-07T04:12:50.068199Z",
      "node_id": "build",
      "receipt_sha256": "da09dd9c50f79bc20370e06dbfe2d9328a16e5ae11266d0092e2d87c60b69870",
      "round_num": 1,
@@ -373,7 +371,7 @@
      "verdict": null
     },
     {
-     "created_at": "2026-12-07T04:00:49.751065Z",
+     "created_at": "2026-12-07T04:12:50.068553Z",
      "node_id": "gate",
      "receipt_sha256": "d27ecf6f87f8f5324f51c21912281f17885470dfdbbb4751b9b9fda90d0eff8e",
      "round_num": 1,
@@ -384,7 +382,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:49.751496Z",
+     "created_at": "2026-12-07T04:12:50.068934Z",
      "node_id": "risk",
      "receipt_sha256": "3be9ff62943bf3a8936400a3c3c28721126f792e1695000f340cd6cf6c64e91b",
      "round_num": 1,
@@ -395,7 +393,7 @@
      "verdict": "NO"
     },
     {
-     "created_at": "2026-12-07T04:00:49.754241Z",
+     "created_at": "2026-12-07T04:12:50.077847Z",
      "node_id": "acceptance",
      "receipt_sha256": "63b82fe21c3f74d97ea79bdbe35009cafc3c60076b8a03c048e5ceed688a08b4",
      "round_num": 1,
@@ -406,7 +404,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:49.754740Z",
+     "created_at": "2026-12-07T04:12:50.078207Z",
      "node_id": "code_review",
      "receipt_sha256": "b28f84a1732dbe0517a9b0e1c83b95e0771ef7b8a2531a1469725711bdd52cb8",
      "round_num": 1,
@@ -417,7 +415,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:49.755197Z",
+     "created_at": "2026-12-07T04:12:50.078591Z",
      "node_id": "base_panel",
      "receipt_sha256": "b432613810cdb4f5d6554c3dcb88d9ef95ee641b359e8ca28f7ea689c448a1d4",
      "round_num": 1,
@@ -432,13 +430,13 @@
   "rec-supervised-lane": {
    "events": [
     {
-     "created_at": "2026-12-07T04:00:50.076569Z",
+     "created_at": "2026-12-07T04:12:50.442342Z",
      "kind": "created",
      "node_id": null,
      "step_index": null
     },
     {
-     "created_at": "2026-12-07T04:00:50.084394Z",
+     "created_at": "2026-12-07T04:12:50.448764Z",
      "kind": "finished",
      "node_id": "deliver_or_park",
      "step_index": null
@@ -446,7 +444,7 @@
    ],
    "steps": [
     {
-     "created_at": "2026-12-07T04:00:50.077849Z",
+     "created_at": "2026-12-07T04:12:50.443348Z",
      "node_id": "health_gate",
      "receipt_sha256": "41b25737bbbabaadaa62590be7bd886f4c2a379569afc3a5642f4d358c01ee80",
      "round_num": 1,
@@ -457,7 +455,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.078442Z",
+     "created_at": "2026-12-07T04:12:50.443745Z",
      "node_id": "read_do_not_relearn",
      "receipt_sha256": "5d991817867c8305d8155f4200da79580ee4ba2e582d8b1f18b3677ab0e96463",
      "round_num": 1,
@@ -468,7 +466,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.079051Z",
+     "created_at": "2026-12-07T04:12:50.444174Z",
      "node_id": "lane_worker",
      "receipt_sha256": "9974602bc5daeda35c34bd6f596de098d43c87abc3fc77b6df2e4587686bbbda",
      "round_num": 1,
@@ -479,7 +477,7 @@
      "verdict": null
     },
     {
-     "created_at": "2026-12-07T04:00:50.079454Z",
+     "created_at": "2026-12-07T04:12:50.444509Z",
      "node_id": "external_gate",
      "receipt_sha256": "9d1bb77d4d17309f14dd0e88c56b67e3a6bcaecfd0a8e728e970662ebccf9c3a",
      "round_num": 1,
@@ -490,7 +488,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.082542Z",
+     "created_at": "2026-12-07T04:12:50.447197Z",
      "node_id": "diff_correctness",
      "receipt_sha256": "b68b789818fd72d39f8d0074b484d302ae1bd423ebb7b4eca23d29860aef83e7",
      "round_num": 1,
@@ -501,7 +499,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.082987Z",
+     "created_at": "2026-12-07T04:12:50.447541Z",
      "node_id": "diff_scope",
      "receipt_sha256": "23a08df327d2311a1e37430ed5c48a8238172c581710b90e5d1ddcdc8ce62fca",
      "round_num": 1,
@@ -512,7 +510,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.082057Z",
+     "created_at": "2026-12-07T04:12:50.446835Z",
      "node_id": "diff_claims",
      "receipt_sha256": "f316b72b65ff688248ad38215cfedbabb0349740d9ee92cb3fa99cdacc3c4a86",
      "round_num": 1,
@@ -523,7 +521,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:50.083467Z",
+     "created_at": "2026-12-07T04:12:50.447966Z",
      "node_id": "diff_judges",
      "receipt_sha256": "5869660bc757a958755ffdc425dc1dda33cdfdc5e525e7fe5ac6b4384efa92ce",
      "round_num": 1,
@@ -538,13 +536,13 @@
   "rec-task-dag": {
    "events": [
     {
-     "created_at": "2026-12-07T04:00:49.973192Z",
+     "created_at": "2026-12-07T04:12:50.320320Z",
      "kind": "created",
      "node_id": null,
      "step_index": null
     },
     {
-     "created_at": "2026-12-07T04:00:49.977004Z",
+     "created_at": "2026-12-07T04:12:50.323040Z",
      "kind": "finished",
      "node_id": "dag_done",
      "step_index": null
@@ -552,7 +550,7 @@
    ],
    "steps": [
     {
-     "created_at": "2026-12-07T04:00:49.974311Z",
+     "created_at": "2026-12-07T04:12:50.321241Z",
      "node_id": "plan_waves",
      "receipt_sha256": "2943ce4a33d847d4324b62158380b0d1494f9ae4ae8b8d1f69cfa64a5b26d4b0",
      "round_num": 1,
@@ -563,7 +561,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:49.975106Z",
+     "created_at": "2026-12-07T04:12:50.321674Z",
      "node_id": "dispatch_wave",
      "receipt_sha256": "be90e26adb2ed7db09093eb6ca30962abf8a57e2cf3031f0972b02c1f5ceba91",
      "round_num": 1,
@@ -574,7 +572,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:49.975652Z",
+     "created_at": "2026-12-07T04:12:50.322035Z",
      "node_id": "verify_wave",
      "receipt_sha256": "f884375f2a7da45de156e2ffd9fb3d5bd77a035c0566698752917ddb2ca0e7dc",
      "round_num": 1,
@@ -585,7 +583,7 @@
      "verdict": "PASS"
     },
     {
-     "created_at": "2026-12-07T04:00:49.976126Z",
+     "created_at": "2026-12-07T04:12:50.322350Z",
      "node_id": "close_parent",
      "receipt_sha256": "4e83718152f034370210946318770872a0aa7728e9523174c55b6f44367c4fd6",
      "round_num": 1,
@@ -606,12 +604,12 @@
   "supervised-lane-loop.json": "961b499830dadcc341969b78abefc33a94a4eab4f49bc221b80ba3cd49c76f50",
   "task-dag-execute.json": "66c3b4501374b651b75b9ab14543453284cf8d6699ecb0cc8d7dc5a0566440c2"
  },
- "loop_engine_commit": "374f43ca28bc0a8b007e53a716e87cdd77de8c39",
+ "loop_engine_commit": "14f3877ce341a70ae392da63b1e411cfb7060e40",
  "runs": [
   {
-   "created_at": "2026-12-07T04:00:50.415704Z",
+   "created_at": "2026-12-07T04:12:50.807311Z",
    "final_node": "heard",
-   "finished_at": "2026-12-07T04:00:51.029713Z",
+   "finished_at": "2026-12-07T04:12:51.429211Z",
    "graph_id": "coordination-helper/v1",
    "parent_run_id": "rec-lead",
    "receipt_sha256": "54e110e28201c2049f6d17ecb107d7454ea3d5d4559f19a6e855975aa7517b4b",
@@ -619,22 +617,22 @@
    "status": "DELIVERED",
    "total_tokens_in": 0,
    "total_tokens_out": 0,
-   "updated_at": "2026-12-07T04:00:51.029713Z"
+   "updated_at": "2026-12-07T04:12:51.429211Z"
   },
   {
-   "created_at": "2026-12-07T04:00:50.410914Z",
+   "created_at": "2026-12-07T04:12:50.803075Z",
    "final_node": "told",
-   "finished_at": "2026-12-07T04:00:50.972257Z",
+   "finished_at": "2026-12-07T04:12:51.377162Z",
    "graph_id": "coordination-lead/v1",
    "receipt_sha256": "8afce28e8aeceb51047a1a5eda557690dc5c7c4ffebdf2f9839cb3522bac8c16",
    "run_id": "rec-lead",
    "status": "DELIVERED",
    "total_tokens_in": 0,
    "total_tokens_out": 0,
-   "updated_at": "2026-12-07T04:00:50.972257Z"
+   "updated_at": "2026-12-07T04:12:51.377162Z"
   },
   {
-   "created_at": "2026-12-07T04:00:50.303975Z",
+   "created_at": "2026-12-07T04:12:50.683557Z",
    "final_node": "owner_signoff",
    "finished_at": null,
    "graph_id": "plan-decompose-loop/v1",
@@ -643,67 +641,67 @@
    "status": "PAUSED_ASK",
    "total_tokens_in": 0,
    "total_tokens_out": 0,
-   "updated_at": "2026-12-07T04:00:50.311154Z"
+   "updated_at": "2026-12-07T04:12:50.689725Z"
   },
   {
-   "created_at": "2026-12-07T04:00:50.189449Z",
+   "created_at": "2026-12-07T04:12:50.563594Z",
    "final_node": "hooks_passed",
-   "finished_at": "2026-12-07T04:00:50.191687Z",
+   "finished_at": "2026-12-07T04:12:50.565921Z",
    "graph_id": "hook-loop/v1",
    "receipt_sha256": "24fc54b1aac1141a16109823d75fa5793b9711e60d9ca205ecaf64a731bbb021",
    "run_id": "rec-hook",
    "status": "DELIVERED",
    "total_tokens_in": 0,
    "total_tokens_out": 0,
-   "updated_at": "2026-12-07T04:00:50.191687Z"
+   "updated_at": "2026-12-07T04:12:50.565921Z"
   },
   {
-   "created_at": "2026-12-07T04:00:50.076183Z",
+   "created_at": "2026-12-07T04:12:50.441995Z",
    "final_node": "deliver_or_park",
-   "finished_at": "2026-12-07T04:00:50.084037Z",
+   "finished_at": "2026-12-07T04:12:50.448433Z",
    "graph_id": "supervised-lane-loop/v1",
    "receipt_sha256": "9de2d5f784e057c519dc74752752e43bb57b8a19326b78568be7e10667269d68",
    "run_id": "rec-supervised-lane",
    "status": "DELIVERED",
    "total_tokens_in": 0,
    "total_tokens_out": 0,
-   "updated_at": "2026-12-07T04:00:50.084037Z"
+   "updated_at": "2026-12-07T04:12:50.448433Z"
   },
   {
-   "created_at": "2026-12-07T04:00:49.972776Z",
+   "created_at": "2026-12-07T04:12:50.319981Z",
    "final_node": "dag_done",
-   "finished_at": "2026-12-07T04:00:49.976687Z",
+   "finished_at": "2026-12-07T04:12:50.322751Z",
    "graph_id": "task-dag-execute/v1",
    "receipt_sha256": "bd9f3cf87952894f3d65177b8cfaa467a0d3e94b1228c6448d995688e95903db",
    "run_id": "rec-task-dag",
    "status": "DELIVERED",
    "total_tokens_in": 0,
    "total_tokens_out": 0,
-   "updated_at": "2026-12-07T04:00:49.976687Z"
+   "updated_at": "2026-12-07T04:12:50.322751Z"
   },
   {
-   "created_at": "2026-12-07T04:00:49.863439Z",
+   "created_at": "2026-12-07T04:12:50.198021Z",
    "final_node": "deliver_report",
-   "finished_at": "2026-12-07T04:00:49.869618Z",
+   "finished_at": "2026-12-07T04:12:50.203488Z",
    "graph_id": "deep-research-verify-loop/v1",
    "receipt_sha256": "a4c0bbc02a77b4f63e69fbc8ee6a931331c1429547bc0f144570ec9ff6a45a69",
    "run_id": "rec-deep-research",
    "status": "DELIVERED",
    "total_tokens_in": 0,
    "total_tokens_out": 0,
-   "updated_at": "2026-12-07T04:00:49.869618Z"
+   "updated_at": "2026-12-07T04:12:50.203488Z"
   },
   {
-   "created_at": "2026-12-07T04:00:49.749120Z",
+   "created_at": "2026-12-07T04:12:50.066977Z",
    "final_node": "deliver_pr",
-   "finished_at": "2026-12-07T04:00:49.755743Z",
+   "finished_at": "2026-12-07T04:12:50.079058Z",
    "graph_id": "pr-review-loop/v1",
    "receipt_sha256": "aaa501eaf6462b0736a8782b40ffccb8caa7bc76d5d88e0cab9e37af30f946b5",
    "run_id": "rec-pr-review",
    "status": "DELIVERED",
    "total_tokens_in": 0,
    "total_tokens_out": 0,
-   "updated_at": "2026-12-07T04:00:49.755743Z"
+   "updated_at": "2026-12-07T04:12:50.079058Z"
   }
  ],
  "runtime_facts": [
@@ -712,7 +710,7 @@
     "content_sha256": "8afce28e8aeceb51047a1a5eda557690dc5c7c4ffebdf2f9839cb3522bac8c16",
     "evidence_id": "evidence:rf-0be08ddc91f76893f1f73cfda425450c",
     "notes": "runtime fact asserted by loop-engine",
-    "observed_at": "2026-12-07T04:00:50.976598Z",
+    "observed_at": "2026-12-07T04:12:51.388144Z",
     "source_kind": "run_receipt",
     "source_ref": "run:rec-lead"
    },
@@ -720,13 +718,13 @@
    "fact_id": "rf-0be08ddc91f76893f1f73cfda425450c",
    "object_value": "8afce28e8aeceb51",
    "predicate": "delivered_receipt",
-   "recorded_at": "2026-12-07T04:00:50.976598Z",
+   "recorded_at": "2026-12-07T04:12:51.388144Z",
    "source": "runtime",
    "subject_id": "loop-run:rec-lead",
    "superseded_at": null,
    "superseded_by": null,
    "trust_grade": "measured_live",
-   "valid_from": "2026-12-07T04:00:50.976598Z",
+   "valid_from": "2026-12-07T04:12:51.388144Z",
    "valid_to": null
   },
   {
@@ -734,7 +732,7 @@
     "content_sha256": "8afce28e8aeceb51047a1a5eda557690dc5c7c4ffebdf2f9839cb3522bac8c16",
     "evidence_id": "evidence:rf-3b5d34ab9dd6769a691df29286c83de2",
     "notes": "runtime fact asserted by loop-engine",
-    "observed_at": "2026-12-07T04:00:50.976598Z",
+    "observed_at": "2026-12-07T04:12:51.388144Z",
     "source_kind": "run_receipt",
     "source_ref": "run:rec-lead"
    },
@@ -742,13 +740,13 @@
    "fact_id": "rf-3b5d34ab9dd6769a691df29286c83de2",
    "object_value": "delivered",
    "predicate": "status",
-   "recorded_at": "2026-12-07T04:00:50.976598Z",
+   "recorded_at": "2026-12-07T04:12:51.388144Z",
    "source": "runtime",
    "subject_id": "loop-run:rec-lead",
    "superseded_at": null,
    "superseded_by": null,
    "trust_grade": "measured_live",
-   "valid_from": "2026-12-07T04:00:50.976598Z",
+   "valid_from": "2026-12-07T04:12:51.388144Z",
    "valid_to": null
   },
   {
@@ -756,7 +754,7 @@
     "content_sha256": "8afce28e8aeceb51047a1a5eda557690dc5c7c4ffebdf2f9839cb3522bac8c16",
     "evidence_id": "evidence:rf-a42bfb6d327148874ef6231b3b973491",
     "notes": "runtime fact asserted by loop-engine",
-    "observed_at": "2026-12-07T04:00:50.976598Z",
+    "observed_at": "2026-12-07T04:12:51.388144Z",
     "source_kind": "run_receipt",
     "source_ref": "run:rec-lead"
    },
@@ -764,13 +762,13 @@
    "fact_id": "rf-a42bfb6d327148874ef6231b3b973491",
    "object_value": "DELIVERED",
    "predicate": "verdict",
-   "recorded_at": "2026-12-07T04:00:50.976598Z",
+   "recorded_at": "2026-12-07T04:12:51.388144Z",
    "source": "runtime",
    "subject_id": "loop-run:rec-lead",
    "superseded_at": null,
    "superseded_by": null,
    "trust_grade": "measured_live",
-   "valid_from": "2026-12-07T04:00:50.976598Z",
+   "valid_from": "2026-12-07T04:12:51.388144Z",
    "valid_to": null
   },
   {
@@ -778,7 +776,7 @@
     "content_sha256": "54e110e28201c2049f6d17ecb107d7454ea3d5d4559f19a6e855975aa7517b4b",
     "evidence_id": "evidence:rf-01d075768dd78cd7dc21443227bfd69d",
     "notes": "runtime fact asserted by loop-engine",
-    "observed_at": "2026-12-07T04:00:51.031721Z",
+    "observed_at": "2026-12-07T04:12:51.431712Z",
     "source_kind": "run_receipt",
     "source_ref": "run:rec-helper"
    },
@@ -786,13 +784,13 @@
    "fact_id": "rf-01d075768dd78cd7dc21443227bfd69d",
    "object_value": "delivered",
    "predicate": "status",
-   "recorded_at": "2026-12-07T04:00:51.031721Z",
+   "recorded_at": "2026-12-07T04:12:51.431712Z",
    "source": "runtime",
    "subject_id": "loop-run:rec-helper",
    "superseded_at": null,
    "superseded_by": null,
    "trust_grade": "measured_live",
-   "valid_from": "2026-12-07T04:00:51.031721Z",
+   "valid_from": "2026-12-07T04:12:51.431712Z",
    "valid_to": null
   },
   {
@@ -800,7 +798,7 @@
     "content_sha256": "54e110e28201c2049f6d17ecb107d7454ea3d5d4559f19a6e855975aa7517b4b",
     "evidence_id": "evidence:rf-16eea3677e5182d695d44e9855530f69",
     "notes": "runtime fact asserted by loop-engine",
-    "observed_at": "2026-12-07T04:00:51.031721Z",
+    "observed_at": "2026-12-07T04:12:51.431712Z",
     "source_kind": "run_receipt",
     "source_ref": "run:rec-helper"
    },
@@ -808,13 +806,13 @@
    "fact_id": "rf-16eea3677e5182d695d44e9855530f69",
    "object_value": "DELIVERED",
    "predicate": "verdict",
-   "recorded_at": "2026-12-07T04:00:51.031721Z",
+   "recorded_at": "2026-12-07T04:12:51.431712Z",
    "source": "runtime",
    "subject_id": "loop-run:rec-helper",
    "superseded_at": null,
    "superseded_by": null,
    "trust_grade": "measured_live",
-   "valid_from": "2026-12-07T04:00:51.031721Z",
+   "valid_from": "2026-12-07T04:12:51.431712Z",
    "valid_to": null
   },
   {
@@ -822,7 +820,7 @@
     "content_sha256": "54e110e28201c2049f6d17ecb107d7454ea3d5d4559f19a6e855975aa7517b4b",
     "evidence_id": "evidence:rf-4c1fcbc33bab8cc62d163d6d59099e3a",
     "notes": "runtime fact asserted by loop-engine",
-    "observed_at": "2026-12-07T04:00:51.031721Z",
+    "observed_at": "2026-12-07T04:12:51.431712Z",
     "source_kind": "run_receipt",
     "source_ref": "run:rec-helper"
    },
@@ -830,13 +828,13 @@
    "fact_id": "rf-4c1fcbc33bab8cc62d163d6d59099e3a",
    "object_value": "54e110e28201c204",
    "predicate": "delivered_receipt",
-   "recorded_at": "2026-12-07T04:00:51.031721Z",
+   "recorded_at": "2026-12-07T04:12:51.431712Z",
    "source": "runtime",
    "subject_id": "loop-run:rec-helper",
    "superseded_at": null,
    "superseded_by": null,
    "trust_grade": "measured_live",
-   "valid_from": "2026-12-07T04:00:51.031721Z",
+   "valid_from": "2026-12-07T04:12:51.431712Z",
    "valid_to": null
   }
  ],

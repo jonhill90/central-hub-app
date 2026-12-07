@@ -214,7 +214,12 @@ def test_two_running_runs_exchange_a_message_while_both_run(stores, tmp_path):
         assert "payload" not in json.dumps(inbox.output) and "migration" not in json.dumps(inbox.output)
         # The message, sent before the listener's step settled (it observed it while running), and acknowledged.
         message = store.get_agent_message(tell.output["message_id"])
-        assert message["acked_at"] is not None and message["payload"]["summary"].startswith("The diff touches")
+        assert message["acked_at"] is not None and message["payload"]["body"].startswith("The diff touches")
+        # Metadata-only timeline guarantee: raw message body must never leak into run events
+        for rid in ("live-sender", "live-receiver"):
+            for ev in store.events(rid):
+                if ev["event_type"] == "agent_message":
+                    assert "The diff touches" not in str(ev.get("payload"))
         timeline = [e for e in store.events("listener") if e["kind"] == "agent_message"]
         assert [e["body"]["direction"] for e in timeline] == ["in", "ack"]
         ack = timeline[-1]["body"]

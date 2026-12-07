@@ -2008,7 +2008,7 @@ main:has(> .facts-page), main:has(.facts-page) { max-width: 1440px; padding-top:
 .lkg-time-box[open] > summary { color: var(--text); }
 .lkg-tip { position: absolute; z-index: 2; max-width: 300px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(4px); box-shadow: var(--shadow-sm); font-size: 12.5px; pointer-events: none; }
 .lkg-tip .lkg-attrs { margin: 6px 0 0; }
-.lkg-attrs { display: grid; gap: 4px; margin: 0; }
+.lkg-attrs { display: grid; grid-template-columns: 1fr; gap: 4px; margin: 0; }
 .lkg-attr { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; }
 .lkg-attr dt { color: var(--muted); text-transform: capitalize; }
 .lkg-attr dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

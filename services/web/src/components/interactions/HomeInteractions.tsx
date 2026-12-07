@@ -9,7 +9,7 @@
 // boxes, asks, facts, graphs) so a stat pointed at on / spotlights it (HomeBrush.tsx).
 import Link from 'next/link'
 import { CheckCircle2 } from 'lucide-react'
-import { ago, askCountdowns, milestones, nightShift, overnightDigest, type Escalation, type HubActivityEvent } from '@/lib/hub-activity-stream'
+import { ASK_FALLBACK, ago, askCountdowns, milestones, nightShift, overnightDigest, type Escalation, type HubActivityEvent } from '@/lib/hub-activity-stream'
 import { IdleNote } from './parts'
 
 const MILESTONE_BRUSH: Record<string, string> = { facts: 'facts', graphs: 'graphs', run: 'runs', claim: 'tasks', handoff: 'tasks', verified: 'runs' }
@@ -72,23 +72,50 @@ export function ChangedOvernightStrip({ events, now }: { events: readonly HubAct
   )
 }
 
-export function DefaultIfNoReplyCard({ asks, now, timeoutMs = 24 * 3_600_000, known = true }: { asks: readonly Escalation[]; now: number; timeoutMs?: number
+/** Spec 0071 (XR-T09, XR-HI7): the empty card's words, the same on every screen. */
+export const ASK_ALL_CLEAR = 'All clear — no pending escalation; asks show their 24h default here.'
+/** An ask's deadline as the clock reads it: HH:MM UTC, `timeoutMs` after it began waiting. */
+export const askDeadline = (now: number, waitedMs: number, timeoutMs: number) => new Date(now - waitedMs + timeoutMs).toISOString().slice(11, 16)
+/** Time left before the deadline, in whole hours (or minutes under one), or "overdue". */
+export const askLeft = (waitedMs: number, timeoutMs: number) => {
+  const left = timeoutMs - waitedMs
+  return left <= 0 ? 'overdue' : left >= 3_600_000 ? `${Math.floor(left / 3_600_000)}h left` : `${Math.max(1, Math.floor(left / 60_000))}m left`
+}
+
+/** 1450 / I7: each run waiting on a person as I7's NEEDS YOUR CALL card: who is waiting and where, the deadline bar of
+ *  its 24h, "No reply by HH:MM UTC → <default>" and the link to answer it; the border pulses while any is open. Spec
+ *  0071: compact, so it is on a phone's first screen too (at most `max`, then how many more); with none, the honest
+ *  all-clear and the default an ask would take (an empty 24h track), never a made-up ask. */
+export function DefaultIfNoReplyCard({ asks, now, timeoutMs = 24 * 3_600_000, known = true, max = 3 }: { asks: readonly Escalation[]; now: number; timeoutMs?: number
   /** Whether the runs (and so the asks) could be read at all. */
-  known?: boolean }) {
+  known?: boolean; max?: number }) {
   const list = askCountdowns(asks, now, timeoutMs)
+  const hours = Math.round(timeoutMs / 3_600_000)
+  const state = !known ? 'unknown' : !list.length ? 'idle' : list.some((a) => a.overdue) ? 'overdue' : 'waiting'
   return (
-    <section className={`xr-card${list.length ? ' xr-ask' : ''}`} aria-labelledby="xr-ask-title" data-asks={list.length}>
-      <div className="xr-head"><h2 id="xr-ask-title">Default if no reply</h2><span className="xr-sub">a {Math.round(timeoutMs / 3_600_000)}h deadline per ask</span></div>
+    <section className={`xr-card xr-askcard${list.length ? ' xr-ask' : ''}`} aria-labelledby="xr-ask-title" data-asks={list.length} data-ask-state={state}>
+      <div className="xr-head"><h2 id="xr-ask-title">Default if no reply</h2><span className="xr-sub">a {hours}h deadline per ask</span></div>
       {!known ? <IdleNote>The runs cannot be read here, so no ask can be shown; asks appear once they can.</IdleNote>
-        : list.length === 0 ? <p className="needs calm"><CheckCircle2 size={18} aria-hidden="true" /> <strong>All clear — no pending escalation.</strong></p> : (
-        <ul className="xr-list">
-          {list.slice(0, 4).map((a) => (
-            <li key={a.runId} style={{ display: 'block' }} data-ask={a.runId} data-brush-key="asks runs">
-              <p className="xr-ask-q">NEEDS YOUR CALL · {a.agent}{a.node ? <> at <code>{a.node}</code></> : null} <span className="xr-when">waiting {ago(new Date(now - a.waitedMs).toISOString(), now).replace(' ago', '')}</span></p>
+        : list.length === 0 ? (
+          <>
+            <p className="needs calm xr-ask-clear"><CheckCircle2 size={18} aria-hidden="true" /> <strong>{ASK_ALL_CLEAR}</strong></p>
+            <div className="xr-ask-preview" data-testid="ask-default-preview" data-idle="true">
+              <span className="xr-ask-label muted">Default action preview</span>
+              <div className="xr-deadline ghost" role="img" aria-label={`No ask waiting: 0 of ${hours}h gone`}><span style={{ width: 0 }} /></div>
+              <p className="xr-fallback">No reply in {hours}h → <strong>{ASK_FALLBACK}</strong>.</p>
+            </div>
+          </>
+        ) : (
+        <ul className="xr-list xr-ask-list">
+          {list.slice(0, max).map((a) => (
+            <li key={a.runId} className={`xr-ask-item hub-ask-pulse${a.overdue ? ' late' : ''}`} data-ask={a.runId} data-brush-key="asks runs">
+              <p className="xr-ask-label">Needs your call <span className="xr-when">{askLeft(a.waitedMs, timeoutMs)}</span></p>
+              <p className="xr-ask-q">{a.agent}{a.node ? <> at <code>{a.node}</code></> : null} <span className="xr-when">waiting {ago(new Date(now - a.waitedMs).toISOString(), now).replace(' ago', '')}</span></p>
               <div className="xr-deadline" role="img" aria-label={`${Math.round(a.share * 100)}% of the deadline gone`}><span className={`hub-fill-bar${a.overdue ? ' late' : ''}`} style={{ width: `${Math.max(3, Math.round(a.share * 100))}%` }} /></div>
-              <p className="xr-fallback">{a.overdue ? 'Past the deadline: ' : 'If no reply: '}<strong>{a.fallback}</strong>. {a.href && <Link href={a.href}>Review &amp; answer</Link>}</p>
+              <p className="xr-fallback">{a.overdue ? 'Past the deadline: ' : <>No reply by <strong>{askDeadline(now, a.waitedMs, timeoutMs)} UTC</strong> → </>}<strong>{a.fallback}</strong>. {a.href && <Link href={a.href}>Review &amp; answer</Link>}</p>
             </li>
           ))}
+          {list.length > max && <li className="muted small"><Link href="/runs?status=PAUSED_ASK">{list.length - max} more waiting</Link></li>}
         </ul>
       )}
     </section>

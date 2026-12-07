@@ -2825,3 +2825,41 @@ html[data-motion="reduced"] .xd-grid .xr-cell.live { animation: none; }
   .fg-wrap.has-insp > .lkg-main > .lkg-stage, .fg-wrap.has-insp > .lkg-main > .graph-scroll { order: 1; }
   .fg-wrap.has-insp > .lkg-side { order: 2; }
 }
+
+/* spec 0071: / (ROUTE-HOME, XR-T09, XR-HI7) — the Command Center's elevated first screen. The head is a hero band on
+   I7's dotted page; each first-screen card is raised in its own tone (the map blue, the night shift green, the asks amber
+   or, with one open, red; the milestones and overnight info), a tinted face and a 3px top edge, in both themes. */
+.cc-head { position: relative; isolation: isolate; padding: 16px 20px; border: 1px solid color-mix(in srgb, var(--cat-1) 35%, var(--border-subtle)); border-radius: var(--radius);
+  background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--cat-1) 22%, transparent) 0%, transparent 55%),
+    radial-gradient(90% 120% at 100% 100%, color-mix(in srgb, var(--cat-3) 18%, transparent) 0%, transparent 60%), var(--surface);
+  box-shadow: 0 14px 34px -22px color-mix(in srgb, var(--cat-1) 70%, transparent); }
+.cc-head::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: var(--radius); pointer-events: none; opacity: .55;
+  background-image: radial-gradient(color-mix(in srgb, var(--text) 22%, transparent) .8px, transparent 1px); background-size: 12px 12px; }
+.cc-head h1 { font-size: 28px; letter-spacing: -.01em; }
+.cc-top { --cc-tint: 12%; }
+.cc-top > div > .xr-card, .cc-top > div > .sam, .cc-backlog { --tone: var(--cat-1); position: relative;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tone) calc(var(--cc-tint) + 6%), var(--surface)) 0%, color-mix(in srgb, var(--tone) var(--cc-tint), var(--surface)) 46%, color-mix(in srgb, var(--tone) 6%, var(--surface)) 100%);
+  border-color: color-mix(in srgb, var(--tone) 45%, var(--border-subtle)); border-top: 3px solid var(--tone);
+  box-shadow: 0 16px 32px -24px color-mix(in srgb, var(--tone) 85%, transparent), var(--shadow-sm); }
+.cc-top-ns > .xr-card { --tone: var(--cat-3); }
+.cc-top-ask > .xr-card { --tone: var(--warn); }
+.cc-top-ask > .xr-card.xr-ask { --tone: var(--danger); }
+.cc-top-ms > .xr-card { --tone: var(--info); }
+.cc-top-ov > .xr-card { --tone: var(--cat-2); --cc-tint: 9%; }
+.cc-backlog { --tone: var(--cat-3); }
+.cc-backlog .use-track { height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--cat-3) 16%, var(--raised)); }
+.cc-backlog .use-track > i { background: linear-gradient(90deg, var(--cat-1), var(--cat-3)); box-shadow: 0 0 12px color-mix(in srgb, var(--cat-3) 70%, transparent); border-radius: 999px; }
+.cc-top .xr-ms.hub-beacon { box-shadow: 0 0 0 4px color-mix(in srgb, var(--info) 30%, transparent), 0 0 16px color-mix(in srgb, var(--info) 70%, transparent); }
+/* A phone's first screen: the asks first, compact, then the overnight strip and the milestone track (spec 0068's). */
+@media (max-width: 640px) {
+  .cc-head { padding: 12px 14px; border-radius: var(--radius); }
+  .cc-head h1 { font-size: 23px; }
+  .cc-top { grid-template-areas: "ask" "ov" "ms" "hero" "ns"; }
+  .cc-top-ask > .xr-card { padding: 10px 12px; }
+  .cc-top-ask .xr-head { margin-bottom: 4px; }
+  .cc-top-ask .xr-head h2 { font-size: 14px; }
+  .cc-top-ask .xr-ask-clear { font-size: 13px; padding: 6px 8px; margin-bottom: 6px; }
+  .cc-top-ask .xr-ask-preview { padding: 6px 8px; }
+  .cc-top-ask .xr-deadline { margin: 4px 0 2px; }
+  .cc-top-ask .xr-fallback { font-size: 12.5px; }
+}

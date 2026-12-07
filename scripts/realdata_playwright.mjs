@@ -20,7 +20,8 @@
 // / has no WebGL hero any more. Spec 0068: each page's page-level breadcrumb trails (page_trails) and sideways scroll
 // (overflow_x); cfg.route_keys names a route's result by a key in place of its path (a real notebook folder or note).
 // Spec 0070: read0070() reads each page's first-screen and backlog-item numbers, and on a desktop's /facts, after both
-// PNGs, the pointer is moved onto the 3D stage's probe hub (no click) and the hovered page photographed (`-hover.png`). Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
+// PNGs, the pointer is moved onto the 3D stage's probe hub (no click) and the hovered page photographed (`-hover.png`).
+// Spec 0071: read0071() reads /'s ask card, /agents' roster and /agents/[agent]'s stat sheet, sessions and fleet. Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
 // Node's global root (`npm root -g`), as a tool like psql is.
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
@@ -210,6 +211,75 @@ function read0070() {
   return out
 }
 
+/** Spec 0071: / 's Default-if-no-reply card (where it sits, its asks and its state), /agents' roster (its ghost-node
+ *  cards, their bot heads, how many start on the first screen and any clipped label: text cut by its box or a child past
+ *  its card's edge) and /agents/[agent]'s I1 stat sheet (heading, meaning, rules, rows filled and lit), sessions list and
+ *  fleet cursor. Counts, flags and pixels only: no agent, run or node name leaves the page; `seed` (the harness's own
+ *  seeded run id) is only compared, as a flag. */
+function read0071(seed) {
+  const vh = innerHeight
+  const q = (s) => document.querySelector(s)
+  const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), height: Math.round(r.height) } }
+  const onScreen = (b) => !!b && b.top >= 0 && b.bottom <= vh
+  const out = {}
+  const ask = q('[data-testid="home-default-if-no-reply"]')
+  if (ask) {
+    const card = ask.querySelector('.xr-askcard')
+    const b = box(ask)
+    out.home_ask = { ...b, first_screen: onScreen(b), starts_on_first_screen: !!b && b.top >= 0 && b.top < vh, asks: Number(card?.getAttribute('data-asks') ?? 0), state: card?.getAttribute('data-ask-state') ?? null,
+      preview: !!ask.querySelector('[data-testid="ask-default-preview"]'), deadline_bars: ask.querySelectorAll('.xr-deadline').length }
+  }
+  const clippedIn = (root, cardSel) => {
+    let n = 0
+    for (const card of root.querySelectorAll(cardSel)) {
+      const cr = card.getBoundingClientRect()
+      for (const el of card.querySelectorAll('h3, a, span, li, p, small, b, strong, code')) {
+        const r = el.getBoundingClientRect()
+        if (!r.width || el.closest('svg') || el.closest('.ar-cursor')) continue
+        const cs = getComputedStyle(el)
+        const cut = (cs.overflowX !== 'visible' || cs.textOverflow === 'ellipsis') && el.scrollWidth > el.clientWidth + 1
+        if (cut || r.right > cr.right + 1 || r.left < cr.left - 1) n++
+      }
+    }
+    return n
+  }
+  const ro = q('[data-testid="agents-roster"]')
+  if (ro) {
+    const cards = [...ro.querySelectorAll('.ar-card')]
+    out.agents_roster = { ...box(ro), cards: cards.length, ghosts: cards.filter((c) => c.getAttribute('data-state') === 'ghost').length,
+      bot_heads: cards.filter((c) => c.querySelector('.xr-bothead')).length, role_pictures: cards.filter((c) => c.querySelector('.role-pic')).length,
+      chips: cards.reduce((n, c) => n + c.querySelectorAll('.ar-chip').length, 0), links: cards.filter((c) => c.querySelector('a.ar-open[href]')).length,
+      cards_on_first_screen: cards.filter((c) => onScreen(box(c))).length, clipped_labels: clippedIn(ro, '.ar-card'),
+      working: Number(ro.getAttribute('data-working') ?? 0), cursor: ro.getAttribute('data-cursor') === 'parked' ? 'parked' : 'landed',
+      awake_cards: cards.filter((c) => ['working', 'waiting'].includes(c.getAttribute('data-state'))).length,
+      sessions: cards.reduce((n, c) => n + Number(c.getAttribute('data-sessions') ?? 0), 0) }
+  }
+  const st = q('[data-testid="agent-stat-sheet"]')
+  if (st) {
+    const rows = [...st.querySelectorAll('.i1-row')]
+    const b = box(st)
+    out.agent_sheet = { ...b, starts_on_first_screen: !!b && b.top >= 0 && b.top < vh, first_screen: onScreen(b),
+      heading: !!st.querySelector('.i1-head h2')?.textContent.trim(), meaning: !!st.querySelector('.i1-meaning')?.textContent.trim(),
+      rules: st.querySelectorAll('[data-testid="agent-stat-rules"] li').length, rows: rows.length,
+      rows_with_meaning: rows.filter((r) => r.querySelector('dt small')?.textContent.trim()).length,
+      rows_filled: rows.filter((r) => Number(r.getAttribute('data-filled')) > 0).length, squares: st.querySelectorAll('.i1-seg i').length,
+      squares_on: st.querySelectorAll('.i1-seg i.on').length, lit_rows: rows.filter((r) => r.getAttribute('data-lit') === 'true').length,
+      runs_known: rows.some((r) => r.getAttribute('data-stat') === 'runs' && r.getAttribute('data-known') === 'true'),
+      clipped_labels: clippedIn(st.parentElement ?? st, '.i1-sheet') }
+    const ss = q('[data-testid="agent-sessions"]')
+    const items = ss ? [...ss.querySelectorAll('[data-session]')] : []
+    out.agent_sessions = ss ? { ...box(ss), sessions: items.length, has_seed: !!seed && items.some((i) => i.getAttribute('data-session') === seed),
+      links: items.filter((i) => i.querySelector('a[href^="/runs/"]')).length, verdict_badges: items.filter((i) => i.querySelector('.ad-verdict')).length,
+      status_pills: items.filter((i) => i.querySelector('.pill.run')).length, idle: !!ss.querySelector('[data-idle="true"]') } : null
+    const fl = q('[data-testid="agent-fleet"]')
+    out.agent_fleet = fl ? { cards: fl.querySelectorAll('.ad-fleet-card').length, bot_heads: fl.querySelectorAll('.xr-bothead').length,
+      awake: fl.querySelectorAll('.ad-fleet-card[data-awake="true"]').length, cursor: fl.getAttribute('data-cursor') === 'parked' ? 'parked' : 'landed',
+      cursor_marks: fl.querySelectorAll('[data-testid="agent-cursor"]').length } : null
+    out.agent_turn = !!q('[data-testid="agent-turn-card"]:not([data-turn="none"])')
+  }
+  return out
+}
+
 /** Spec 0070 (XR-HILL90-PATTERNS): on a desktop's /facts, the pointer moved onto the busiest labelled hub the 3D stage
  *  reports (its probe); what the stage and the dock then say. Null when the stage gives no probe. */
 async function hoverProbe(page) {
@@ -357,6 +427,10 @@ async function capture(ctx, vp, route, brain = false) {
   Object.assign(r, await page.evaluate(readPage, [EMPTY, brain ? [] : (cfg.testids ?? {})[route] ?? []]))
   // Spec 0070: the first screens' and the closed backlog items' own numbers (read0070).
   if (!brain) Object.assign(r, await page.evaluate(read0070))
+  // Spec 0071: the ask card, the roster and the agent's sheet; a stat sheet's rows fill one after the other, so its
+  // squares are read and photographed once the last row has filled.
+  if (!brain && await page.evaluate(() => !!document.querySelector('[data-testid="agent-stat-sheet"]'))) await page.waitForTimeout(1800)
+  if (!brain) Object.assign(r, await page.evaluate(read0071, cfg.seed_run_id ?? null))
   r.screenshot = shotName(vp, route, brain)
   await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot), fullPage: false })
   r.first_screen_delta = await firstScreenDelta(ctx, r.screenshot)

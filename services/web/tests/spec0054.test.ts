@@ -331,7 +331,7 @@ describe('every interaction component, live and idle (spec 0054)', () => {
     const ask = html(createElement(DefaultIfNoReplyCard, { asks: escalations(DAY), now: NOW }))
     expect(ask).toContain('data-ask="r-review"')
     expect(ask).toContain(ASK_FALLBACK)
-    expect(html(createElement(DefaultIfNoReplyCard, { asks: [], now: NOW }))).toContain('All clear — no pending escalation.')
+    expect(html(createElement(DefaultIfNoReplyCard, { asks: [], now: NOW }))).toContain('All clear — no pending escalation; asks show their 24h default here.')
     expect(html(createElement(DefaultIfNoReplyCard, { asks: [], now: NOW, known: false }))).not.toContain('All clear')
     const ns = html(createElement(NightShiftGrid, { events: DAY, now: NOW }))
     expect(ns).toContain('data-night-shift="live"')
@@ -417,7 +417,7 @@ describe('the decks each route mounts (spec 0054)', () => {
     expect(idle).toContain('data-events="0"'); expect(idle).toContain('as read · 0 events')
     for (const fake of ['VERIFIED', 'pass@', 'data-lit="true"', 'data-slot="done"']) expect(idle, fake).not.toContain(fake)
     const home = html(createElement(HomeActivityDeck, { initial: [], poll: false, now: NOW, facts: 858, graphs: 16 }))
-    expect(home).toContain('Quiet overnight — no new runs or facts since midnight UTC.'); expect(home).toContain('All clear — no pending escalation.')
+    expect(home).toContain('Quiet overnight — no new runs or facts since midnight UTC.'); expect(home).toContain('All clear — no pending escalation; asks show their 24h default here.')
     const agent = html(createElement(AgentDetailDeck, { initial: [], poll: true, now: NOW, agent: 'builder', stats: agentStats, fleet: ['builder'] }))
     expect(agent).toContain('no runs yet'); expect(agent).toContain('No run, task, fact or box names this agent yet')
   })
@@ -461,7 +461,9 @@ describe('the shared motion vocabulary (spec 0054, XR-MOTION)', () => {
   const css = readFileSync('src/styles/motion.css', 'utf8')
   const NAMES = ['hub-count-up', 'hub-pulse-ring', 'hub-dash-flow', 'hub-stamp-in', 'hub-fill-bar', 'hub-sweep', 'hub-shimmer', 'hub-orbit-float', 'hub-orb-glide', 'hub-scan-line', 'hub-beacon',
     // Spec 0068: the walking bots' patrol, turned name and step.
-    'hub-walk', 'hub-walk-face', 'hub-step']
+    'hub-walk', 'hub-walk-face', 'hub-step',
+    // Spec 0071: an open ask's pulsing edge and the agent cursor's glide.
+    'hub-ask-pulse', 'hub-cursor-glide']
   it('defines the eleven keyframes (and spec 0068\'s three), each with its utility class, and is imported by the root layout', () => {
     for (const n of NAMES) { expect(css, n).toContain(`@keyframes ${n} `); expect(css, n).toMatch(new RegExp(`\\.${n} \\{ [^}]*animation: ${n} `)) }
     expect(readFileSync('src/app/layout.tsx', 'utf8')).toContain("import '@/styles/motion.css'")

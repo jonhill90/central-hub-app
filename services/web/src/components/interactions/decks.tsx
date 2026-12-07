@@ -13,6 +13,8 @@ import { AgentOrgChart, BoxActivityCard, EdgeBundledRunGraph, EscalationBar, Han
 import { AgentTurnCard, AgentsAtWorkStrip, FleetList, OneScenePerAgent, StatSheet20 } from './AgentInteractions'
 import type { TurnView } from '@/lib/harness-visuals'
 import { HoloAgentCard } from './HoloAgentCard'
+import { AgentCursorMark, FleetCards, RosterGrid, SessionsList, StatSheetI1 } from './AgentRoster'
+import { agentActivity, attributeToAgents, cursorTarget, i1Rows, liveSessions, runsOfAgent, type AgentSession, type GraphAgents, type RosterCard, type SheetStats } from '@/lib/agent-roster'
 import { NotebookReadActivityCard, TaskCoordinationStrip } from './WorkInteractions'
 import type { SystemsMapModel } from '@/lib/systems-map'
 import { SystemsAgentsMap, type MapStat } from '../SystemsAgentsMap'
@@ -191,12 +193,31 @@ export function RunDetailActivityDeck({ initial, poll, now, run, family = [] }: 
   )
 }
 
-/** /agents: the agents-at-work strip and one scene per agent, every known agent shown, asleep until it acts. */
-export function AgentsActivityDeck({ initial, poll, now, agents }: DeckProps & { agents: readonly string[] }) {
+/** /agents: the agents-at-work strip and one scene per agent, every known agent shown, asleep until it acts. Spec 0071
+ *  (ROUTE-AGENTS, XR-H26): with `roster`, the deck opens on the roster's ghost-node cards, the same stream's events
+ *  attributed to the agent each loop node runs as, so a card wakes, counts its sessions and takes the cursor when its
+ *  agent acts. */
+export function AgentsActivityDeck({ initial, poll, now, agents, roster = null }: DeckProps & { agents: readonly string[]; roster?: { cards: readonly RosterCard[]; map: readonly GraphAgents[] } | null }) {
   const { events, status } = useHubActivityStream({ initial, poll })
   const scenes = useMemo(() => agentScenes(events, agents, now), [events, agents, now])
+  const team = useMemo(() => {
+    if (!roster) return null
+    const ids = roster.cards.map((c) => c.id)
+    const rs = agentScenes(attributeToAgents(events, roster.map), ids, now)
+    const sessions = Object.fromEntries(ids.map((id) => [id.toLowerCase(), runsOfAgent(events, id, roster.map).size]))
+    return { scenes: rs, sessions, cursor: cursorTarget(rs, ids)?.agent ?? null, working: rs.filter((s) => s.active && ids.some((i) => i.toLowerCase() === s.agent.toLowerCase())).length }
+  }, [events, roster, now])
   return (
     <section className="xr-deck" aria-label="Agents at work" data-deck="agents" data-events={events.length}>
+      {roster && team && (
+        <section className="ar-roster" data-testid="agents-roster" aria-labelledby="ar-title" data-cards={roster.cards.length} data-working={team.working} data-cursor={team.cursor ?? 'parked'}>
+          <div className="xr-head xr-deck-head"><h2 id="ar-title">Agent roster</h2><span className="xr-agents-bar" style={{ margin: 0 }}>
+            <span className="ar-count"><b>{roster.cards.filter((c) => c.kind !== 'blueprint').length}</b> agents · <b>{roster.cards.filter((c) => c.kind === 'blueprint').length}</b> ghost nodes · <b>{team.working}</b> working</span>
+            <LiveBadge status={status} count={events.length} /></span></div>
+          <RosterGrid cards={roster.cards} scenes={team.scenes} sessions={team.sessions} cursor={team.cursor} now={now} />
+          {team.cursor === null && <p className="ar-parked"><AgentCursorMark agent={null} parked /></p>}
+        </section>
+      )}
       <DeckHead title="Agents at work" status={status} count={events.length} />
       <AgentsAtWorkStrip scenes={scenes} />
       <OneScenePerAgent scenes={scenes} now={now} />
@@ -211,16 +232,46 @@ export const eventsOfAgent = (events: readonly HubActivityEvent[], id: string) =
 }
 
 /** /agents/[agent]: its holo card (what it is doing now, and the fleet) and its 20-segment stat sheet; spec 0062: its
- *  newest turn and that turn's diff preview (XR-M24), when the page read one. */
-export function AgentDetailDeck({ initial, poll, now, agent, stats, fleet, turn = null }: DeckProps & { agent: string; stats: Omit<StatInput, 'runs' | 'verified'>; fleet: readonly string[]; turn?: TurnView | null }) {
+ *  newest turn and that turn's diff preview (XR-M24), when the page read one. Spec 0071 (XR-T10, XR-HI1, XR-M24, XR-H26):
+ *  with `sheet`, I1's stat sheet in its place (a row lights as the replayed events touch it), the agent's sessions beside
+ *  it, and the fleet as cards with bot heads and the agent cursor, the stream's loop events attributed to the agent each
+ *  node runs as. */
+export function AgentDetailDeck({ initial, poll, now, agent, stats, fleet, turn = null, sheet = null, sessions = null, map = [] }: DeckProps & { agent: string; stats: Omit<StatInput, 'runs' | 'verified'>; fleet: readonly string[]; turn?: TurnView | null
+  sheet?: { name: string; meaning: string; rules: readonly string[]; stats: SheetStats; runsKnown: boolean } | null
+  sessions?: { rows: readonly AgentSession[]; note: string } | null
+  map?: readonly GraphAgents[] }) {
   const { events, status } = useHubActivityStream({ initial, poll })
   const still = useReducedMotion()
-  const mine = useMemo(() => eventsOfAgent(events, agent), [events, agent])
+  const mine = useMemo(() => (sheet ? agentActivity(events, agent, map) : eventsOfAgent(events, agent)), [events, agent, map, sheet])
   const scene = agentScenes(mine, [agent], now).find((s) => s.agent.toLowerCase() === agent.toLowerCase()) ?? agentScenes(mine, [], now)[0] ?? agentScenes([], [agent], now)[0]
   const runIds = new Set(mine.filter((e) => e.runId).map((e) => e.runId))
   const verified = new Set(mine.filter((e) => e.kind === 'run_completed' && e.source === 'loop.runs' && e.status === 'DELIVERED' && e.sha256).map((e) => e.runId)).size
   const rows = statSheet({ ...stats, runs: poll || events.length ? runIds.size : null, verified })
-  const scenes = useMemo(() => agentScenes(events, fleet, now), [events, fleet, now])
+  const scenes = useMemo(() => agentScenes(sheet ? attributeToAgents(events, map) : events, fleet, now), [events, fleet, now, sheet, map])
+  // Spec 0071: the agent itself first, then the rest of the fleet, then any other actor the events name (each group as
+  // agentScenes ordered it), so the agent and its fleet mates are among the cards shown.
+  const rank = (a: string) => (a.toLowerCase() === agent.toLowerCase() ? 0 : fleet.some((f) => f.toLowerCase() === a.toLowerCase()) ? 1 : 2)
+  const fleetScenes = useMemo(() => [...scenes].sort((x, y) => rank(x.agent) - rank(y.agent)), [scenes, agent, fleet])
+  if (sheet) {
+    const i1 = i1Rows(sheet.stats, events, agent, map, sheet.runsKnown)
+    const list = liveSessions(sessions?.rows ?? [], events, agent, map)
+    const counts = Object.fromEntries(fleet.map((a) => [a.toLowerCase(), runsOfAgent(events, a, map).size]))
+    counts[agent.toLowerCase()] = Math.max(counts[agent.toLowerCase()] ?? 0, list.length)
+    const cursor = cursorTarget(scenes, fleet)?.agent ?? null
+    return (
+      <section className="xr-deck ad-deck" aria-label={`${agent} at work`} data-deck="agent" data-events={mine.length}>
+        <DeckHead title="At work" status={status} count={mine.length} />
+        <div className="ad-grid">
+          <StatSheetI1 name={sheet.name} meaning={sheet.meaning} rules={sheet.rules} rows={i1} still={still} />
+          <div className="ad-side">
+            <SessionsList sessions={list} note={sessions?.note ?? 'No session yet.'} now={now} />
+            <HoloAgentCard scene={scene} className="ad-holo"><h4 className="small muted" style={{ margin: '10px 0 6px' }}>The fleet</h4><FleetCards scenes={fleetScenes} sessions={counts} cursor={cursor} self={agent} now={now} /></HoloAgentCard>
+          </div>
+        </div>
+        {turn && <AgentTurnCard view={turn} now={now} />}
+      </section>
+    )
+  }
   return (
     <section className="xr-deck" aria-label={`${agent} at work`} data-deck="agent" data-events={mine.length}>
       <DeckHead title="At work" status={status} count={mine.length} />

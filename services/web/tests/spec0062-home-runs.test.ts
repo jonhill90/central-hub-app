@@ -178,7 +178,7 @@ describe('the Command Center first screen (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T0
   })
   it('the home deck without the hero keeps its parts, and with no event its idle states', () => {
     const idle = html(createElement(HomeActivityDeck, { initial: [], poll: false, now: NOW, facts: null, graphs: null, lead: createElement('p', null, 'hero') }))
-    expect(idle).toContain('data-night-shift="idle"'); expect(idle).toContain('All clear — no pending escalation.'); expect(idle).toContain('data-testid="home-milestones"')
+    expect(idle).toContain('data-night-shift="idle"'); expect(idle).toContain('All clear — no pending escalation; asks show their 24h default here.'); expect(idle).toContain('data-testid="home-milestones"')
     const only = html(createElement(HomeActivityDeck, { initial: [], poll: false, now: NOW, facts: null, graphs: null, parts: ['overnight'] }))
     expect(only).toContain('Quiet overnight'); expect(only).not.toContain('Milestone track'); expect(only).not.toContain('Default if no reply')
   })

@@ -322,11 +322,11 @@ describe('the /studio page (spec 0066)', () => {
     expect(h).toMatch(/aria-pressed="true" title="[^"]+"><strong>Command Ops<\/strong>/)
     expect(h).toContain('Export layout brief')
   })
-  it('the page reads the hub on the server and is in the side menu under Build, wide', async () => {
+  it('the page reads the hub on the server and is in the side menu under Tools (spec 0067), wide', async () => {
     const h = html(await Studio())
     expect(h).toMatch(/<h1><svg[^>]*lucide-layout-dashboard[^>]*>.*<\/svg> Studio<\/h1>/)
     expect(h).toContain('data-testid="studio-grid"')
-    const build = buildNav({ areas: [], rooms: [] }).sections.find((s) => s.id === 'build')!
+    const build = buildNav({ areas: [], rooms: [] }).sections.find((s) => s.id === 'tools')!
     expect(build.links.map((l) => l.href)).toContain('/studio')
     expect(widePage('/studio')).toBe(true)
   })
@@ -366,11 +366,12 @@ describe('the top bar\'s feedback pins (spec 0066)', () => {
     expect(pinsBrief([])).toContain('No pin yet.')
   })
   it('sits in the top bar beside the theme toggle on every page, and starts off', () => {
-    expect(src('src/components/Shell.tsx')).toContain('<PinFeedbackOverlay /><ThemeToggle />')
+    expect(src('src/components/Shell.tsx')).toContain('<PinFeedbackOverlay canSendTasks={canSendTasks} /><ThemeToggle />')
     const h = html(createElement(PinFeedbackOverlay))
     expect(h).toContain('data-testid="pin-toggle" aria-pressed="false"')
     expect(h).toContain('<span class="pin-word">Pin</span>')
     expect(h).toContain('data-testid="pin-drawer-toggle" aria-expanded="false"')
+    // Spec 0067: its one request is Send to /work, through workbench-api's send, on a click; it never fetches by itself.
     expect(src('src/components/PinFeedbackOverlay.tsx')).not.toMatch(/fetch\(|XMLHttpRequest|sendBeacon/)
   })
 })

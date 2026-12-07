@@ -1,11 +1,12 @@
 'use client'
-// /agents' Box Builder & Templates (spec 0050): pick a saved box template or build one (a digest-pinned image from a
-// preset or your own @sha256, a keep-alive argv command, CPU, memory, disk and time bounds, an egress policy and the
-// connectors it is for), read its hardened Job and NetworkPolicy as you type, save it, and launch a box from it for an
-// agent: a dry run by default, live only when loop-engine runs with live boxes on. An admin with loop control on asks
-// loop-engine for the manifests (POST .../box-templates/preview, its security checklist included); anyone else, or
-// between answers, reads the browser's own preview of the same shape (box-template-preview.ts). Every change goes
-// through the app's admin-only, same-origin routes; the browser's checks are loop-engine's again, never instead of them.
+// /systems' Box Builder & Templates (spec 0050; /agents' until spec 0067): pick a saved box template or build one (a
+// digest-pinned image from a preset or your own @sha256, a keep-alive argv command, CPU, memory, disk and time bounds,
+// an egress policy and the connectors it is for), read its hardened Job and NetworkPolicy as you type, save it, and
+// launch a box from it for an agent: a dry run by default, live only when loop-engine runs with live boxes on. An admin
+// with loop control on asks loop-engine for the manifests (POST .../box-templates/preview, its security checklist
+// included); anyone else, or between answers, reads the browser's own preview of the same shape
+// (box-template-preview.ts). Every change goes through the app's admin-only, same-origin routes; the browser's checks
+// are loop-engine's again, never instead of them.
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { Box, Check, Copy, Plus, Rocket, Save, ShieldCheck, Trash2, X } from 'lucide-react'
@@ -61,28 +62,29 @@ export function BoxTemplateBuilder({ templates: initial, templatesNote, agents, 
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string; href?: string } | null>(null)
   const [remote, setRemote] = useState<BoxTemplatePreview | null>(null)
+  const [dirty, setDirty] = useState(false)
   const [copied, setCopied] = useState(false)
   const problems = useMemo(() => draftProblems(draft), [draft])
   const valid = Object.keys(problems).length === 0
   const agent = agents.find((a) => a.agent_id === agentId) ?? null
   const local = useMemo(() => previewManifests(draft, agent ?? undefined), [draft, agent])
-  const set = <K extends keyof TemplateDraft>(k: K, v: TemplateDraft[K]) => { setDraft((d) => ({ ...d, [k]: v })); setMsg(null) }
+  const set = <K extends keyof TemplateDraft>(k: K, v: TemplateDraft[K]) => { setDraft((d) => ({ ...d, [k]: v })); setDirty(true); setMsg(null) }
   const preset = IMAGE_PRESETS.find((p) => p.image === draft.base_image)?.image ?? 'custom'
 
   const load = (t: BoxTemplate | null) => {
     const d = t ? toDraft(t) : emptyDraft()
-    setSel(t?.template_id ?? null); setDraft(d); setArgvText(JSON.stringify(d.command)); setHostsText(d.allowed_hosts.join('\n')); setMsg(null); setRemote(null)
+    setSel(t?.template_id ?? null); setDraft(d); setArgvText(JSON.stringify(d.command)); setHostsText(d.allowed_hosts.join('\n')); setDirty(true); setMsg(null); setRemote(null)
   }
 
-  // loop-engine's manifests for the draft, asked again 400 ms after the last change (an admin's only).
+  // loop-engine's manifests for the draft, asked again 400 ms after the admin edits or selects a template (not on passive page load).
   useEffect(() => {
-    if (!canWrite || !valid) { setRemote(null); return }
+    if (!canWrite || !valid || !dirty) { setRemote(null); return }
     const t = setTimeout(async () => {
       const r = await send<BoxTemplatePreview>('POST', BOX_TEMPLATE_PREVIEW_API, { ...draft, ...(agentId ? { agent_id: agentId } : {}) })
       setRemote(r.ok ? r.result : null)
     }, 400)
     return () => clearTimeout(t)
-  }, [draft, agentId, canWrite, valid])
+  }, [draft, agentId, canWrite, valid, dirty])
 
   const save = async () => {
     setBusy(true)

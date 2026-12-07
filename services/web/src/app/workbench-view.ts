@@ -26,14 +26,26 @@ export async function workbenchView(extras: readonly ('connectors' | 'marketplac
 }
 
 /** Spec 0043: what /agents reads: the workbench with its connectors, and the /work board's tasks and handoffs for the
- *  coordination graph, on one cookie read. With loop control off nothing is read or called. Spec 0050: and, on the same
- *  cookie read, the box templates for the Box Builder (an admin's; a viewer's is not asked for). */
-export async function agentsView(): Promise<{ view: WorkbenchView; work: CoordinationWork; templates: BoxTemplatesRead }> {
-  if (!configured()) return { view: await loadWorkbench(() => undefined, {}, ['connectors']), work: await loadCoordinationWork(undefined), templates: await listBoxTemplates(() => undefined, false) }
+ *  coordination graph, on one cookie read. With loop control off nothing is read or called. (Spec 0050's box templates
+ *  are read by systemsView since spec 0067.) */
+export async function agentsView(): Promise<{ view: WorkbenchView; work: CoordinationWork }> {
+  if (!configured()) return { view: await loadWorkbench(() => undefined, {}, ['connectors']), work: await loadCoordinationWork(undefined) }
   const c = (await cookies()).get(SESSION_COOKIE)?.value
   const [view, work] = await Promise.all([loadWorkbench(() => c, {}, ['connectors']), loadCoordinationWork(c)])
-  // After the reads above, not beside them: loop-engine's server takes a bounded burst of new connections.
-  return { view, work, templates: await listBoxTemplates(() => c, view.canWrite) }
+  return { view, work }
+}
+
+/** Spec 0067: what /systems reads besides the Proxmox feed: the workbench with its connectors (the Box Builder's agents
+ *  and connectors, and the GitHub, hub-mcp and VPS cards), the box templates (an admin's), the secret vault's status and
+ *  Paperclip's, one after the other on one cookie read (loop-engine's server takes a bounded burst of new connections).
+ *  With loop control off nothing is read or called. */
+export async function systemsView(): Promise<{ view: WorkbenchView; templates: BoxTemplatesRead; vault: VaultView; paperclip: PaperclipView }> {
+  if (!configured()) {
+    return { view: await loadWorkbench(() => undefined, {}, ['connectors']), templates: await listBoxTemplates(() => undefined, false), vault: await loadVault(() => undefined), paperclip: await loadPaperclip(() => undefined) }
+  }
+  const c = (await cookies()).get(SESSION_COOKIE)?.value
+  const view = await loadWorkbench(() => c, {}, ['connectors'])
+  return { view, templates: await listBoxTemplates(() => c, view.canWrite), vault: await loadVault(() => c), paperclip: await loadPaperclip(() => c) }
 }
 
 /** Spec 0044: what /connect reads: the workbench with its connectors and marketplace, and the acpx workers an admin is

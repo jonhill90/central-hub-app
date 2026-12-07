@@ -14,6 +14,8 @@
 // Timeline (CoordinationTimeline.tsx) beside the Coordination Graph and the Box Builder.
 // Spec 0058: the page passes HUB_ENABLE_BOX_TTY down (boxTty), and the Box tab's panel adds the interactive terminal
 // and watch view when it is on.
+// Spec 0067: the Box Builder & Templates view moved to /systems (Infra); a link under the view switch points there, and
+// New Agent opens as a centered modal.
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Bot, Box, Boxes, Network, LayoutGrid, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
@@ -25,7 +27,6 @@ import {
 } from '@/lib/workbench-catalog'
 import { agentPath, boxSpecPath, send, sentence } from './workbench-api'
 import { CoordinationGraphView } from './CoordinationGraphSvg'
-import { BoxTemplateBuilder } from './BoxTemplateBuilder'
 import { CoordinationTimeline } from './CoordinationTimeline'
 import type { BoxTemplatesRead } from '@/lib/box-templates'
 import type { RunSummary } from '@/lib/hub'
@@ -53,7 +54,7 @@ export function StatusPill({ status }: { status: string }) {
   return <span className={`wb-pill st-${status}`}><span className="wb-dot" aria-hidden="true" />{status}</span>
 }
 
-export type StudioView = 'studio' | 'graph' | 'boxes'
+export type StudioView = 'studio' | 'graph'
 
 /** The address with one query value set, or dropped when null; the others kept. */
 function remember(values: Record<string, string | null>) {
@@ -62,10 +63,10 @@ function remember(values: Record<string, string | null>) {
   window.history.replaceState(window.history.state, '', u)
 }
 
-export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'studio', initialFilter, templates, runs = null, boxTty = false }: {
+export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'studio', initialFilter, runs = null, boxTty = false }: {
   view: WorkbenchView; sheets: SheetRef[]; sheetsNote: string | null; initialAgent?: string; initialTab?: AgentTab; initialNew?: boolean
   work?: CoordinationWork; initialView?: StudioView; initialFilter?: string
-  /** Spec 0050: the saved box templates (an admin's) and the recent loop runs for the timeline. */
+  /** Spec 0050: the recent loop runs for the timeline. The box templates are /systems' since spec 0067 (unused here). */
   templates?: BoxTemplatesRead; runs?: RunSummary[] | null
   /** Spec 0058: HUB_ENABLE_BOX_TTY, read by the page on this request: the Box tab's terminal and watch view. */
   boxTty?: boolean
@@ -97,21 +98,18 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
 
   return (
     <>
-    <div className="cg-switch" role="tablist" aria-label="Agents view">
-      <button type="button" role="tab" id="cg-view-studio" aria-selected={mode === 'studio'} onClick={() => switchTo('studio')}><LayoutGrid size={15} aria-hidden="true" />Roster &amp; Studio</button>
-      <button type="button" role="tab" id="cg-view-graph" aria-selected={mode === 'graph'} onClick={() => switchTo('graph')}><Network size={15} aria-hidden="true" />Coordination Graph</button>
-      <button type="button" role="tab" id="cg-view-boxes" aria-selected={mode === 'boxes'} onClick={() => switchTo('boxes')}><Boxes size={15} aria-hidden="true" />Box Builder &amp; Templates</button>
+    <div className="ag-view-row">
+      <div className="cg-switch" role="tablist" aria-label="Agents view">
+        <button type="button" role="tab" id="cg-view-studio" aria-selected={mode === 'studio'} onClick={() => switchTo('studio')}><LayoutGrid size={15} aria-hidden="true" />Roster &amp; Studio</button>
+        <button type="button" role="tab" id="cg-view-graph" aria-selected={mode === 'graph'} onClick={() => switchTo('graph')}><Network size={15} aria-hidden="true" />Coordination Graph</button>
+      </div>
+      <Link className="ag-boxes-link" href="/systems#systems-box-builder" data-testid="agents-boxes-link"><Boxes size={15} aria-hidden="true" />Manage container boxes &amp; templates on Systems →</Link>
     </div>
     {mode === 'graph' ? (
       <div className="ag-with-timeline">
         <CoordinationGraphView view={view} agents={agents} work={work} initialFilter={cgFilter(initialFilter)}
           initialSelected={initialAgent && agents.some((a) => a.agent_id === initialAgent) ? nodeId('agent', initialAgent) : null}
           onEdit={editInStudio} onFilter={(f: CgFilter) => remember({ filter: f === 'all' ? null : f })} />
-        {timeline}
-      </div>
-    ) : mode === 'boxes' ? (
-      <div className="ag-with-timeline">
-        <BoxTemplateBuilder templates={templates?.templates ?? []} templatesNote={templates?.error ?? null} agents={agents} connectors={view.connectors} canWrite={view.canWrite} />
         {timeline}
       </div>
     ) : (
@@ -185,7 +183,7 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
               action={<button type="button" className="btn primary sm" disabled={!view.canWrite} title={view.canWrite ? undefined : READ_ONLY} onClick={() => setDrawer(true)}><Plus size={16} aria-hidden="true" />New Agent</button>} />
           )}
       </section>
-      {drawer && <NewAgentDrawer taken={agents.map((a) => a.agent_id)} onClose={() => setDrawer(false)} onCreated={added} />}
+      {drawer && <NewAgentModal taken={agents.map((a) => a.agent_id)} onClose={() => setDrawer(false)} onCreated={added} />}
     </div>
     )}
     </>
@@ -563,7 +561,9 @@ function BoxSpecCard({ agent, dirty }: { agent: WbAgent; dirty: boolean }) {
   )
 }
 
-function NewAgentDrawer({ taken, onClose, onCreated }: { taken: string[]; onClose: () => void; onCreated: (a: WbAgent) => void }) {
+/** Spec 0067: the Agent Builder as a centered modal dialog (it was a right-hand drawer): a dimmed backdrop, Escape, a
+ *  click on the backdrop or the close button shuts it, and its body scrolls inside the dialog. */
+function NewAgentModal({ taken, onClose, onCreated }: { taken: string[]; onClose: () => void; onCreated: (a: WbAgent) => void }) {
   const [tpl, setTpl] = useState(TEMPLATES[0])
   const [id, setId] = useState('')
   const [name, setName] = useState('')
@@ -590,35 +590,37 @@ function NewAgentDrawer({ taken, onClose, onCreated }: { taken: string[]; onClos
   return (
     <>
       <div className="wb-scrim" onClick={onClose} />
-      <aside className="wb-slide" role="dialog" aria-modal="true" aria-labelledby="wb-new-title">
-        <header className="wb-sh">
-          <span className="icon-box"><Bot size={20} aria-hidden="true" /></span>
-          <div><h2 id="wb-new-title">New Agent</h2><small className="muted">Saved in loop-engine&apos;s workbench; loop-engine fills what a template leaves out.</small></div>
-          <button type="button" className="wb-ibtn" aria-label="Close" onClick={onClose}><X size={18} aria-hidden="true" /></button>
-        </header>
-        <form className="wb-sb" onSubmit={(e) => { e.preventDefault(); create() }}>
-          <h3>Start from</h3>
-          <div className="wb-tpls" role="radiogroup" aria-label="Template">
-            {TEMPLATES.map((t) => <button key={t.id} type="button" role="radio" aria-checked={tpl.id === t.id} className="wb-tgt" onClick={() => setTpl(t)}><b>{t.label}</b><small>{t.summary}</small></button>)}
-          </div>
-          <Field label="Agent id"><input ref={first} value={id} maxLength={64} onChange={(e) => { setId(e.target.value); setErr(null) }} placeholder="builder-2" spellCheck={false} autoCapitalize="none" /></Field>
-          <Field label="Display Name"><input value={name} maxLength={128} onChange={(e) => { setName(e.target.value); setErr(null) }} placeholder="Builder Two" /></Field>
-          <Field label="Handle"><input value={handle} maxLength={65} onChange={(e) => { setHandle(e.target.value); setErr(null) }} placeholder={id ? `@${id}` : '@builder-2'} spellCheck={false} autoCapitalize="none" /></Field>
-          {tpl.id !== 'blank' && (
-            <dl className="wb-kv">
-              <div><dt>Skills</dt><dd>{(tpl.fields.skills as string[]).join(', ')}</dd></div>
-              <div><dt>Tools</dt><dd>{(tpl.fields.tools as string[]).join(', ')}</dd></div>
-              <div><dt>Rules</dt><dd>{(tpl.fields.rules as string[]).length}</dd></div>
-            </dl>
-          )}
-          {err && <p className="wb-note error" role="alert">{err}</p>}
-          <footer className="wb-sf">
-            <span className="wb-hint">Starts as draft.</span>
-            <button type="button" className="btn sm" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn primary sm" disabled={busy}><Plus size={15} aria-hidden="true" />{busy ? 'Creating…' : 'Create agent'}</button>
-          </footer>
-        </form>
-      </aside>
+      <div className="wb-center" data-testid="agent-builder-modal" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+        <section className="wb-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-new-title">
+          <header className="wb-sh">
+            <span className="icon-box"><Bot size={20} aria-hidden="true" /></span>
+            <div><h2 id="wb-new-title">New Agent</h2><small className="muted">Saved in loop-engine&apos;s workbench; loop-engine fills what a template leaves out.</small></div>
+            <button type="button" className="wb-ibtn" aria-label="Close" onClick={onClose}><X size={18} aria-hidden="true" /></button>
+          </header>
+          <form className="wb-sb" onSubmit={(e) => { e.preventDefault(); create() }}>
+            <h3>Start from</h3>
+            <div className="wb-tpls" role="radiogroup" aria-label="Template">
+              {TEMPLATES.map((t) => <button key={t.id} type="button" role="radio" aria-checked={tpl.id === t.id} className="wb-tgt" onClick={() => setTpl(t)}><b>{t.label}</b><small>{t.summary}</small></button>)}
+            </div>
+            <Field label="Agent id"><input ref={first} value={id} maxLength={64} onChange={(e) => { setId(e.target.value); setErr(null) }} placeholder="builder-2" spellCheck={false} autoCapitalize="none" /></Field>
+            <Field label="Display Name"><input value={name} maxLength={128} onChange={(e) => { setName(e.target.value); setErr(null) }} placeholder="Builder Two" /></Field>
+            <Field label="Handle"><input value={handle} maxLength={65} onChange={(e) => { setHandle(e.target.value); setErr(null) }} placeholder={id ? `@${id}` : '@builder-2'} spellCheck={false} autoCapitalize="none" /></Field>
+            {tpl.id !== 'blank' && (
+              <dl className="wb-kv">
+                <div><dt>Skills</dt><dd>{(tpl.fields.skills as string[]).join(', ')}</dd></div>
+                <div><dt>Tools</dt><dd>{(tpl.fields.tools as string[]).join(', ')}</dd></div>
+                <div><dt>Rules</dt><dd>{(tpl.fields.rules as string[]).length}</dd></div>
+              </dl>
+            )}
+            {err && <p className="wb-note error" role="alert">{err}</p>}
+            <footer className="wb-sf">
+              <span className="wb-hint">Starts as draft.</span>
+              <button type="button" className="btn sm" onClick={onClose}>Cancel</button>
+              <button type="submit" className="btn primary sm" disabled={busy}><Plus size={15} aria-hidden="true" />{busy ? 'Creating…' : 'Create agent'}</button>
+            </footer>
+          </form>
+        </section>
+      </div>
     </>
   )
 }

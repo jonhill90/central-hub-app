@@ -1,49 +1,56 @@
 import type { Catalog } from './types'
 
-export interface NavLink { id: string; label: string; href: string }
+/** `hint` is a link's tooltip; `keywords` are other words the search and palette find it by (spec 0067). */
+export interface NavLink { id: string; label: string; href: string; hint?: string; keywords?: string }
 export interface NavGroup { id: string; label: string; href: string; children: NavLink[] }
-/** A labelled block of the side menu (spec 0034): Operate, Build, Connect (spec 0036) or Account. */
+/** A labelled block of the side menu (spec 0034; spec 0067: Command, Fleet & Infra, Knowledge, Tools). */
 export interface NavSection { id: string; label: string; links: NavLink[] }
-/** `sections` is the side menu's workspaces; `top` is the same links in order, flat; `areas` is spec 0001's catalog of
- *  areas and rooms, which spec 0049 takes out of the menu, the home page and the palette (its static rooms disagreed with
- *  the live connectors): only the breadcrumb of an /areas or /rooms page, still served, names them. */
-export interface Nav { sections: NavSection[]; top: NavLink[]; areas: NavGroup[] }
+/** `sections` is the side menu's workspaces; `account` is the top bar's account menu (spec 0067: Profile, not in the side
+ *  menu); `top` is both in order, flat, for the breadcrumb and the palette; `areas` is spec 0001's catalog of areas and
+ *  rooms, which spec 0049 takes out of the menu, the home page and the palette (its static rooms disagreed with the live
+ *  connectors): only the breadcrumb of an /areas or /rooms page, still served, names them. */
+export interface Nav { sections: NavSection[]; account: NavLink[]; top: NavLink[]; areas: NavGroup[] }
 export interface Crumb { label: string; href?: string }
 
-/** The workspaces, grouped (spec 0034). A new page gets its link here and nowhere else. */
+/** The workspaces, grouped (spec 0034, regrouped by spec 0067). A new page gets its link here and nowhere else. */
 const SECTIONS: NavSection[] = [
-  { id: 'operate', label: 'Operate', links: [
+  { id: 'command', label: 'Command', links: [
     { id: 'hub', label: 'Home', href: '/' },
-    // Spec 0049: the runs of the loop definitions; /loops is the same page, its catalog headed Loop Definitions.
-    { id: 'runs', label: 'Loops', href: '/runs' },
-    { id: 'chat', label: 'Chat', href: '/chat' },
     { id: 'work', label: 'Work', href: '/work' },
-    { id: 'systems', label: 'Systems', href: '/systems' },
+    // Spec 0049: the runs of the loop definitions; /loops is the same page, its catalog headed Loop Definitions.
+    { id: 'runs', label: 'Runs', href: '/runs', keywords: 'loops' },
+    { id: 'chat', label: 'Chat', href: '/chat' },
   ] },
-  { id: 'build', label: 'Build', links: [
+  { id: 'fleet', label: 'Fleet & Infra', links: [
     { id: 'agents', label: 'Agents', href: '/agents' },
-    { id: 'facts', label: 'Facts', href: '/facts' },
-    { id: 'notebook', label: 'Notebook', href: '/notebook' },
-    { id: 'harness', label: 'Harness', href: '/harness' },
-    // Spec 0050: the visual dictionary of the hub's words (loop, graph, harness, box...), each with its picture.
-    { id: 'dictionary', label: 'Dictionary', href: '/dictionary' },
-    // Spec 0066: the drag-and-drop dashboard studio.
-    { id: 'studio', label: 'Studio', href: '/studio' },
-  ] },
-  { id: 'connect', label: 'Connect', links: [
+    // Spec 0067: the systems, their status cards, the Proxmox racks and the Box Builder.
+    { id: 'systems', label: 'Systems', href: '/systems' },
     { id: 'connect', label: 'Connect', href: '/connect' },
   ] },
-  { id: 'account', label: 'Account', links: [
-    { id: 'profile', label: 'Profile', href: '/profile' },
+  { id: 'knowledge', label: 'Knowledge', links: [
+    { id: 'notebook', label: 'Notebook', href: '/notebook' },
+    { id: 'facts', label: 'Facts', href: '/facts' },
+  ] },
+  { id: 'tools', label: 'Tools', links: [
+    // Spec 0066: the drag-and-drop dashboard studio.
+    { id: 'studio', label: 'Studio', href: '/studio' },
+    // Spec 0067: /harness keeps its address and is named for what it shows, the hub's architecture.
+    { id: 'harness', label: 'Architecture', href: '/harness', hint: 'The harness, its loops and services', keywords: 'harness' },
+    // Spec 0050: the visual dictionary of the hub's words (loop, graph, harness, box...), each with its picture.
+    { id: 'dictionary', label: 'Dictionary', href: '/dictionary' },
   ] },
 ]
+/** Spec 0067: the account's page, reached from the avatar in the top bar, not the side menu. */
+const ACCOUNT: NavLink[] = [{ id: 'profile', label: 'Profile', href: '/profile' }]
 
 /** The side menu, built only from the catalog: a room with no record has no link. */
 export function buildNav(c: Catalog): Nav {
   const sections = SECTIONS.map((s) => ({ ...s, links: s.links.map((l) => ({ ...l })) }))
+  const account = ACCOUNT.map((l) => ({ ...l }))
   return {
     sections,
-    top: sections.flatMap((s) => s.links),
+    account,
+    top: [...sections.flatMap((s) => s.links), ...account],
     areas: c.areas.map((a) => ({
       id: a.id,
       label: a.name,
@@ -53,7 +60,7 @@ export function buildNav(c: Catalog): Nav {
   }
 }
 
-/** Spec 0053: a page served at a second address that belongs to a workspace's link: /loops is the Loops page. */
+/** Spec 0053: a page served at a second address that belongs to a workspace's link: /loops is the Runs page. */
 const ALIASES: Record<string, string> = { '/loops': 'runs' }
 
 /** The workspace a page belongs to: its own link, the one whose path it is under, or the one it is an alias of. Home
@@ -83,7 +90,7 @@ const SECTION_LABELS: Record<string, string> = {
   '/connect/extensions': 'Marketplaces, Plugins & Skills', '/connect/guardrails': 'Guardrails & Vault',
 }
 
-/** The top bar's trail: `Central Hub / Loops`, `Central Hub / Loops / <run>`, `Central Hub / Catalog / <area> / <room>`.
+/** The top bar's trail: `Central Hub / Runs`, `Central Hub / Runs / <run>`, `Central Hub / Catalog / <area> / <room>`.
  *  Every label comes from the nav or the path. The last crumb is the current page and has no link, and neither has
  *  `Catalog`, which has no page of its own. Spec 0049: a Connect section is named, not its path segment. */
 export function breadcrumb(nav: Nav, pathname: string): Crumb[] {

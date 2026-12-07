@@ -17,6 +17,7 @@ import * as loopRuns from './runs'
 import { RunsError, type RunDetail, type RunList, type RunQuery, type RunsUnavailable } from './runs'
 import type { WorkTaskList } from './work-board-catalog'
 import { buildNotebookGraph, type NotebookGraphRead } from './notebook-graph'
+import { parseBacklog, type BacklogRead } from './backlog'
 
 /** Spec 0039: the task board read straight from schema loop (read-only), or why not. */
 export type TaskBoardRead = RunsUnavailable | { available: true; board: WorkTaskList }
@@ -50,6 +51,8 @@ export interface HubApi {
     search(q: string): Promise<NoteMeta[]>
     /** Spec 0066: every note and the links between them (notebook-graph.ts), or why the notebook cannot be read. */
     graph(): Promise<NotebookGraphRead>
+    /** Spec 0067: the program backlog (backlog.ts) from the notebook's JSON file, or why there is none. */
+    backlog(): Promise<BacklogRead>
   }
 }
 
@@ -71,6 +74,7 @@ export const localHub: HubApi = {
         throw e
       }
     },
+    backlog: async () => { const r = nb.readNotebookBacklog(); return r.ok ? parseBacklog(r.text) : { connected: false, reason: r.reason } },
   },
 }
 
@@ -146,6 +150,8 @@ export function httpHub(baseUrl: string, fetchFn: typeof fetch = fetch): HubApi 
         if (!res.ok) throw new Error(`Hub API /api/v1/notebook/graph answered ${res.status}`)
         return { connected: true, ...((await res.json()) as Omit<Extract<NotebookGraphRead, { connected: true }>, 'connected'>) }
       },
+      // The contract has no backlog read: a remote backend says so rather than guess.
+      backlog: async () => ({ connected: false, reason: 'the program backlog is read from a notebook mounted in this app only' }),
     },
   }
 }

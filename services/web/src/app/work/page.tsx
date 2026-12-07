@@ -6,6 +6,7 @@ import { workBoardView, workTaskDetail } from '../work-board-view'
 import { controlAllowed, startGraphs } from '../runs/control'
 import { activityView } from '../activity-view'
 import { WorkActivityDeck } from '@/components/interactions/decks'
+import { WorkBacklog } from '@/components/WorkBacklog'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,11 +33,14 @@ function Table({ rows }: { rows: WorkItem[] }) {
 }
 
 // Spec 0039: the live task board first (loop-engine's /workbench/tasks, read on this request and changed through
-// /api/v1/workbench/tasks/*), then, folded shut, the notebook's work graph (spec 0012) as Legacy Catalog Threads.
+// /api/v1/workbench/tasks/*), then the notebook's Program Backlog (spec 0067), then, folded shut, the notebook's work
+// graph (spec 0012) as Legacy Catalog Threads.
 export default async function Work({ searchParams }: { searchParams: Promise<{ project?: string; view?: string; task?: string }> }) {
   const sp = await searchParams
   const task = (sp.task ?? '').slice(0, 80) || undefined
-  const [w, board, detail, control] = await Promise.all([hub().work(), workBoardView(), workTaskDetail(task), controlAllowed()])
+  // Spec 0067: and the notebook's program backlog, for the Program Backlog panel under the board.
+  const [w, board, detail, control, backlog] = await Promise.all([hub().work(), workBoardView(), workTaskDetail(task), controlAllowed(),
+    hub().notebook.backlog().catch(() => ({ connected: false as const, reason: 'the program backlog cannot be read' }))])
   // Spec 0047: Run Task DAG for an admin, live when loop-engine runs live runs, else a dry run.
   const dagRun = control ? { liveEnabled: (await startGraphs()).liveEnabled } : null
   const project = (sp.project ?? '').slice(0, 40)
@@ -51,6 +55,7 @@ export default async function Work({ searchParams }: { searchParams: Promise<{ p
       </div>
       <WorkActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} />
       <WorkBoardClient view={board} initialView={sp.view === 'table' ? 'table' : sp.view === 'dag' ? 'dag' : 'board'} initialTask={task} initialDetail={detail} dagRun={dagRun} />
+      <WorkBacklog read={backlog} />
       <details className="wk-legacy" open={Boolean(project) || undefined}>
       <summary>Legacy Catalog Threads <small className="muted">the notebook&apos;s work graph</small></summary>
       <p className="needs">Every open task and plan step the agents&apos; notebook tracks, with its owner thread, its state and what is stuck. It shows and never changes anything.</p>

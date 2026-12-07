@@ -107,6 +107,11 @@ export const BRAND_MARKS = {
     d: "M16.5 6.5v9a4.5 4.5 0 0 1-9 0V5.5a3 3 0 0 1 6 0V15a1.5 1.5 0 0 1-3 0V7.5" },
   antigravity: { title: "Antigravity", source: 'in-house', upstream: "antigravity", accent: false, stroke: true,
     d: "M3.5 19.5c1.5-8.5 15.5-8.5 17 0 M12 15V3.5 M8.5 7 12 3.5 15.5 7 M8 19.5h8" },
+  // Spec 0065: the stacks the reference drawings name.
+  nextjs: { title: "Next.js", source: 'simple-icons', upstream: "nextdotjs", accent: false,
+    d: "M18.665 21.978C16.758 23.255 14.465 24 12 24 5.377 24 0 18.623 0 12S5.377 0 12 0s12 5.377 12 12c0 3.583-1.574 6.801-4.067 9.001L9.219 7.2H7.2v9.596h1.615V9.251l9.85 12.727Zm-3.332-8.533 1.6 2.061V7.2h-1.6v6.245Z" },
+  python: { title: "Python", source: 'simple-icons', upstream: "python", accent: false,
+    d: "M11.858 0c-.978.005-1.913.088-2.736.234C6.7.662 6.26 1.558 6.26 3.21v2.182h5.725v.727H4.111c-1.664 0-3.121 1-3.577 2.903-.526 2.181-.549 3.542 0 5.82.407 1.694 1.379 2.902 3.043 2.902h1.969v-2.616c0-1.89 1.635-3.557 3.576-3.557h5.72c1.591 0 2.862-1.31 2.862-2.91v-5.45c0-1.553-1.309-2.718-2.863-2.977A18 18 0 0 0 11.858 0M8.762 1.755c.591 0 1.074.491 1.074 1.095 0 .601-.483 1.087-1.074 1.087A1.08 1.08 0 0 1 7.688 2.85c0-.604.48-1.095 1.074-1.095m9.656 4.364v2.543c0 1.971-1.671 3.63-3.577 3.63H9.122c-1.566 0-2.862 1.34-2.862 2.91v5.452c0 1.551 1.349 2.464 2.862 2.91 1.813.532 3.55.628 5.72 0 1.44-.418 2.862-1.258 2.862-2.91V18.47h-5.719v-.727h8.582c1.664 0 2.284-1.16 2.862-2.903.598-1.793.573-3.518 0-5.819-.41-1.656-1.196-2.903-2.862-2.903zm-3.216 13.807a1.08 1.08 0 0 1 1.074 1.088c0 .604-.48 1.094-1.074 1.094-.592 0-1.075-.49-1.075-1.094 0-.601.483-1.088 1.075-1.088" },
 } satisfies Record<string, BrandMark>
 export type BrandSlug = keyof typeof BRAND_MARKS
 /** A mark for a slug the hub has none for: a plain box, so an unknown entry never falls back to letters. */
@@ -121,8 +126,8 @@ export const BRAND_LICENCES: Record<BrandSource, string> = {
   'simple-icons': 'CC0-1.0', 'lobe-icons': 'MIT', 'in-house': "this repository's own",
 }
 export interface BrandMarkJson { title: string; source: BrandSource; licence: string; upstream: string; d: string; evenodd?: true; stroke?: true }
-/** Spec 0061: the marks as plain JSON for a diagram builder, with each one's licence, in slug order. Drawings use them only
- *  behind the owner's brand-logo switch (`docs/reference/images/build.py --logos`, off by default); build.py reads this
+/** Spec 0061: the marks as plain JSON for a diagram builder, with each one's licence, in slug order. The reference drawings
+ *  draw the CC0 and MIT ones beside a product's name (spec 0065, docs/reference/images/build.py); build.py reads this
  *  file's entries itself, so the committed docs/reference/images/brand_marks.json is the same data. */
 export function brandMarksJson(slugs?: readonly BrandSlug[]): { marks: Record<string, BrandMarkJson> } {
   const marks: Record<string, BrandMarkJson> = {}

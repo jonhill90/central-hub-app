@@ -21,7 +21,7 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: The drawings are what docs/reference/images/build.py draws, byte for byte, with a clean layout
         run: python3 -I docs/reference/images/build.py --check
-      - name: The drawings' strict checker, live counts and brand-logo switch (spec 0061)
+      - name: The drawings' strict checker, live counts and brand marks (specs 0061, 0065)
         run: python3 -I -m unittest discover -s scripts -p 'test_reference_images.py' -v
       - name: Decision records live only in the platform's register (spec 0061)
         run: python3 -I -m unittest discover -s scripts -p 'test_check_docs.py' -v

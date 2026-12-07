@@ -81,6 +81,8 @@ A black or white mark has no token and is drawn in the text colour. An unknown s
 | `paperclip` | Paperclip | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-paperclip` | `paperclip` connector |
 
 | `antigravity` | Antigravity | Drawn for this repository | This repository's own | — (plain geometry, stroked: an arch with an upward arrow) | text colour | Antigravity (agent IDE, an MCP client of hub-mcp; drawings) |
+| `nextjs` | Next.js | Simple Icons 16.37.0 | CC0-1.0 | [`icons/nextdotjs.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/nextdotjs.svg) | text colour | The web app's framework (drawings, spec 0065) |
+| `python` | Python | Simple Icons 16.37.0 | CC0-1.0 | [`icons/python.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/python.svg) | text colour | loop-engine and hub-mcp (drawings, spec 0065) |
 
 `chatgpt` shares OpenAI's drawing in ChatGPT's colour. Every other slug has its own drawing (`tests/spec0049.test.ts`). The resolvers, all in `brand-icons.ts`, never parse a display name:
 
@@ -88,11 +90,11 @@ A black or white mark has no token and is drawn in the text colour. An unknown s
 - `connectorSlug` resolves by connector kind.
 - `agentSlug` resolves by the agent's primary model's provider.
 
-## Marks in the drawings (spec 0061)
+## Marks in the drawings (specs 0061 and 0065)
 
 Spec 0061 added seven Simple Icons 16.37.0 marks (`discord`, `caddy`, `traefik`, `ansible`, `podman`, `cilium`, `homeassistant`; each CC0-1.0, none with extra licence terms in Simple Icons' data file, copied unchanged from the release's `icons/<upstream>.svg`) and one in-house glyph (`antigravity`). They take no colour token (text colour), so `tokens.css` is unchanged.
 
-The drawings in [`images/`](images/README.md) carry no vendor mark by default: their blocks draw symbols made for this repository. The owner's brand-logo switch, `python3 -I docs/reference/images/build.py --logos --out <folder>`, draws the same figures with each named product's mark beside its title into another folder, for review; the committed SVGs never change with it. The marks it draws come from [`images/brand_marks.json`](images/brand_marks.json), which `build.py --write-marks` exports from `services/web/src/lib/brand-icons.ts` (the same data as that file's `brandMarksJson()`), and `build.py --check` fails when the two differ. A mark is used only to name the product it stands for; turning the switch on for the committed figures is the owner's call.
+Since spec [0065](../specs/0065-enable-brand-logos-in-reference-drawings.md) (the owner's `GO-LOGOS`, 2026-12-07) the committed drawings in [`images/`](images/README.md) carry marks: a block or tray that names a product shows its mark, 16 px, beside its title, and the block keeps its role symbol. The marks come from [`images/brand_marks.json`](images/brand_marks.json), which `build.py --write-marks` exports from `services/web/src/lib/brand-icons.ts` (the same data as that file's `brandMarksJson()`), and `build.py --check` fails when the two differ. The drawings take only CC0-1.0 (Simple Icons) and MIT (Lobe Icons) marks: the checker refuses any other, so the in-house evocations (Keycloak, OmniRoute and the rest) stay out of them. A mark is used only to name the product it stands for. Spec 0065 added two Simple Icons 16.37.0 marks for them: `nextjs` and `python`.
 
 ## Adding a mark
 

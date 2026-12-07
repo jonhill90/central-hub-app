@@ -1,4 +1,4 @@
-"""Spec 0061: docs/reference/images/build.py's strict checker, its live counts and the brand-logo switch."""
+"""Spec 0061: docs/reference/images/build.py's strict checker, its live counts and, since spec 0065, the brand marks it draws."""
 import importlib.util
 import pathlib
 import re
@@ -79,22 +79,38 @@ class ReferenceImagesTest(unittest.TestCase):
         self.assertEqual(out, [])
         self.assertGreaterEqual(self.b.contrast(self.b.DARK["on-risk"], self.b.DARK["risk"]), 4.5)
 
-    def test_brand_marks_json_matches_brand_icons_ts_and_the_switch_never_writes_here(self):
+    def test_brand_marks_json_matches_brand_icons_ts(self):
         self.assertEqual((BUILD.parent / "brand_marks.json").read_bytes(), self.b.marks_from_ts())
         marks = self.b.load_marks()
-        for slug in ("discord", "caddy", "traefik", "ansible", "podman", "cilium", "homeassistant"):
+        for slug in ("discord", "caddy", "traefik", "ansible", "podman", "cilium", "homeassistant", "nextjs", "python"):
             self.assertEqual((marks[slug]["source"], marks[slug]["licence"]), ("simple-icons", "CC0-1.0"), slug)
         self.assertTrue(marks["antigravity"]["stroke"])
-        refused = subprocess.run([sys.executable, "-I", str(BUILD), "--logos", "--out", str(BUILD.parent)],
-                                 cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual(refused.returncode, 2)
-        with tempfile.TemporaryDirectory() as tmp:
-            run = subprocess.run([sys.executable, "-I", str(BUILD), "--logos", "--out", tmp], cwd=ROOT,
-                                 capture_output=True, text=True)
-            self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertIn('<use href="#bm-', (pathlib.Path(tmp) / "central-hub-app-overview.svg").read_text())
-        self.assertNotIn('<use href="#bm-', (BUILD.parent / "central-hub-app-overview.svg").read_text())
 
+    def test_spec0065_the_drawings_carry_cc0_or_mit_brand_marks_beside_the_names(self):
+        marks = self.b.load_marks()
+        want = {"central-hub-app-overview": {"nextjs", "python", "mcp", "claude", "codex", "postgres", "github"},
+                "loop-engine-lifecycle": {"claude", "codex", "postgres"},
+                "facts-bitemporal-model": {"postgres"}}
+        for name, slugs in want.items():
+            svg = (BUILD.parent / f"{name}.svg").read_text()
+            used = set(re.findall(r'<use href="#bm-([a-z0-9-]+)"', svg))
+            self.assertEqual(used, slugs, name)
+            for s in used:
+                self.assertIn(marks[s]["licence"], ("CC0-1.0", "MIT"), s)
+                self.assertIn(f'<symbol id="bm-{s}"', svg)
+            for size in re.findall(r'<use href="#bm-[^"]+" x="[^"]+" y="[^"]+" width="([0-9.]+)"', svg):
+                self.assertTrue(14 <= float(size) <= 18, size)
+        out = []
+        self.b.draw(dict(file="t.svg", title="T", size=(1000, 400), sub="s", desc="d",
+                         nodes={"a": dict(x=30, y=120, w=200, h=64, t="A", glyph="doc", b="keycloak"),
+                                "b": dict(x=400, y=120, w=200, h=64, t="B", glyph="doc", b="nosuch")}, edges=[]), out, marks)
+        self.assertTrue(any("'keycloak'" in p and "not CC0-1.0 or MIT" in p for p in out), out)
+        self.assertTrue(any("no mark 'nosuch'" in p for p in out), out)
+        out = []
+        self.b.draw(dict(file="t.svg", title="T", size=(1000, 400), sub="s", desc="d",
+                         nodes={"a": dict(x=30, y=120, w=150, h=64, t="A long title", glyph="doc", b=["claude", "codex"])},
+                         edges=[]), out, marks)
+        self.assertTrue(any("overflows" in p for p in out), out)
 
 if __name__ == "__main__":
     unittest.main()

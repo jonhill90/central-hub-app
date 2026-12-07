@@ -113,7 +113,7 @@ describe('the harness catalog (spec 0030)', () => {
   it('is in the menu, the palette and the Command Center\'s workspaces', () => {
     const nav = buildNav(catalog)
     expect(nav.top.map((l) => l.href)).toContain('/harness')
-    expect(flattenNav(nav).find((l) => l.href === '/harness')?.label).toBe('Harness')
+    expect(flattenNav(nav).find((l) => l.href === '/harness')?.label).toBe('Architecture')
     expect(readFileSync('src/components/CommandCenter.tsx', 'utf8')).toContain("href: '/harness'")
   })
 })

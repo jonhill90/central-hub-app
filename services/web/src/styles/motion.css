@@ -348,16 +348,22 @@ html[data-pin-mode] .pin-pop input { cursor: text !important; }
 .pin-sev { display: flex; gap: 4px; }
 .pin-sev button { flex: 1; padding: 4px 0; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-subtle); color: var(--text); font: 600 12px system-ui, sans-serif; cursor: pointer; }
 .pin-pop-actions { display: flex; justify-content: flex-end; gap: 6px; }
-.pin-drawer { position: fixed; z-index: 9999; top: 64px; right: 12px; width: min(420px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; margin: 0; padding: 12px; display: grid; gap: 10px; align-content: start; box-shadow: var(--shadow-sm); }
+.pin-drawer { position: fixed; z-index: 9999; top: 64px; right: 12px; width: min(500px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; margin: 0; padding: 12px; display: grid; gap: 10px; align-content: start; box-shadow: var(--shadow-sm); }
 .pin-drawer-head { display: flex; align-items: center; justify-content: space-between; }
 .pin-drawer-head h2 { margin: 0; font-size: 16px; }
 .pin-drawer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pin-route h3 { margin: 0 0 4px; font-size: 13px; }
 .pin-route ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.pin-route li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; font-size: 13px; }
+.pin-route li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; font-size: 13px; }
 .pin-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 700 11px system-ui, sans-serif; }
 .pin-text { display: grid; min-width: 0; }
 .pin-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 760px) { .pin-word { display: none; } }
 @media (prefers-reduced-motion: reduce) { .pin-badge.flash { animation: none; } }
 html[data-motion="reduced"] .pin-badge.flash { animation: none; }
+/* Spec 0067: the pin's measured geometry, the Send to /work result and the hint when sending is off. */
+.pin-geom { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pin-sent { display: block; color: var(--text); }
+.pin-sent.error { color: var(--danger); }
+.pin-send-hint { margin: 0; }
+@media (max-width: 560px) { .pin-route li { grid-template-columns: 22px minmax(0, 1fr); } .pin-route li > .btn, .pin-route li > .tool { grid-column: 2; justify-self: start; } }

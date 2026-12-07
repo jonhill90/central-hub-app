@@ -40,9 +40,9 @@ The app shows the Central Hub lab as a map: **areas** (home lab, VPS apps, noteb
 
 ## The shell
 
-Every page sits in one shell (`src/components/Shell.tsx`, [spec 0034](../specs/0034-rolling-hill-logo-grouped-hybrid-nav-and-augmented-slate.md)): a top bar with the mark, a breadcrumb, the search box (`⌘K` or `Ctrl K`), the bell, the Pin toggle and its drawer (spec 0066), the theme toggle and the account menu, over a side menu that folds from 232px to a 64px icon rail. The menu's workspaces are grouped as Operate (with Chat after Loops, [spec 0038](../specs/0038-secret-resolver-policy-gated-workbench-chat.md)), Build, Connect ([spec 0036](../specs/0036-a1-agents-studio-and-c1-connect-ui.md)) and Account. [Spec 0049](../specs/0049-brand-logos-connect-workspace-custom-marketplaces-and-work-epics.md) took out spec 0034's Lab Map: its static catalog rooms disagreed with the live connectors. The catalog's `/areas/<id>` and `/rooms/<id>` pages are still served by link, with the breadcrumb `Central Hub / Catalog / …`, but the menu, the home page and the `⌘K` palette no longer list them. The palette lists the Connect workspace's four sub-routes.
+Every page sits in one shell (`src/components/Shell.tsx`, [spec 0034](../specs/0034-rolling-hill-logo-grouped-hybrid-nav-and-augmented-slate.md)): a top bar with the mark, a breadcrumb, the search box (`⌘K` or `Ctrl K`), the bell, the Pin toggle and its drawer (spec 0066), the theme toggle and the account menu, over a side menu that folds from 232px to a 64px icon rail. The menu's twelve workspaces are grouped as Command (Home, Work, Runs, Chat), Fleet & Infra (Agents, Systems, Connect), Knowledge (Notebook, Facts) and Tools (Studio, Architecture at `/harness`, Dictionary) ([spec 0067](../specs/0067-nav-backlog-systems-modal-and-pin-work.md); before it Operate, Build, Connect and Account). Profile is reached from the avatar's account menu, not the side menu; `/loops` marks Runs. [Spec 0049](../specs/0049-brand-logos-connect-workspace-custom-marketplaces-and-work-epics.md) took out spec 0034's Lab Map: its static catalog rooms disagreed with the live connectors. The catalog's `/areas/<id>` and `/rooms/<id>` pages are still served by link, with the breadcrumb `Central Hub / Catalog / …`, but the menu, the home page and the `⌘K` palette no longer list them. The palette lists the Connect workspace's four sub-routes.
 
-- **Add a page to the menu:** add its link to a section of `SECTIONS` in `src/lib/nav.ts` and its icon to `LINK_ICONS` in `Shell.tsx`; the breadcrumb and the command palette follow. `tests/nav.test.ts` lists the sections in order, so update it in the same change.
+- **Add a page to the menu:** add its link to a section of `SECTIONS` in `src/lib/nav.ts` (a `hint` is its tooltip, `keywords` other words search finds it by) and its icon to `LINK_ICONS` in `Shell.tsx`; the breadcrumb and the command palette follow. A page reached only from the account menu goes in `ACCOUNT`. `tests/nav.test.ts` lists the sections in order and CI's "Menu is plain links without scripts" counts the links (15 with the home page's three quick actions), so update both in the same change.
 - **The browser keeps** the folded or open menu in `localStorage` under `hub_sidebar_collapsed`, and the theme under `theme`.
 - **The mark** is `src/components/hill-paths.ts`, drawn by `HillLogo.tsx`; the tab icon `src/app/icon.svg` is the same drawing in the dark theme's colours, and `tests/shell.test.ts` keeps the two and `tokens.css` in step.
 
@@ -290,11 +290,11 @@ Both follow the workbench's rules above (`src/lib/facts-control.ts`): off with n
   - **Fallback:** with no WebGL the page draws 2D Flat.
   - **For the harness:** the stage publishes `window.__HUB_GRAPH_METRICS__` and `window.__FACTS_GRAPH_STATE__` (renderer, settled, `lit_pixel_ratio`, NaN positions) and carries `data-renderer="webgl-3d"` (`canvas-2d` for the 2D canvas).
 - **`/dictionary`:** spec 0050's 18 terms, each with its own SVG diagram, a "not to be confused with" box and how much of it is built. [Spec 0055](../specs/0055-complete-animated-visual-dictionary.md) replaced them (below).
-- **`/agents?view=boxes`, Box Builder & Templates** (`src/components/BoxTemplateBuilder.tsx`): an admin's saved templates, and a form for a new one:
+- **Box Builder & Templates** (`src/components/BoxTemplateBuilder.tsx`), on `/systems#systems-box-builder` since spec 0067 (`/agents?view=boxes` redirects there): an admin's saved templates, and a form for a new one:
   - **The form:** an image preset pinned by digest or your own `@sha256`, the argv keep-alive, sliders for CPU, memory, disk and timeout, the egress policy and its hosts, and the connectors it is for.
   - **The preview:** loop-engine's Job and NetworkPolicy with its checklist, or the browser's preview of the same shape (`src/lib/box-template-preview.ts`).
   - **Save**, **Delete**, and **Launch Box from Template** (a dry run by default).
-- **The Live Coordination Timeline** (`src/components/CoordinationTimeline.tsx`) sits beside the Coordination Graph and the box builder. It lists handoffs, claims, runs and box launches, and **Auto-refresh (5s)** reads `/api/v1/runs`, the board and the boxes again.
+- **The Live Coordination Timeline** (`src/components/CoordinationTimeline.tsx`) sits beside `/agents`' Coordination Graph. It lists handoffs, claims, runs and box launches, and **Auto-refresh (5s)** reads `/api/v1/runs`, the board and the boxes again.
 - **`/work`:** **Max parallel** takes the theme's surface, border and text.
 
 | Path | What |
@@ -488,7 +488,7 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
   - **The API:** `hub.ts`'s `notebook.graph()`, served at `GET /api/v1/notebook/graph` (in `openapi/hub-api.yaml`). The route is behind the same sign-in as the rest of the notebook; with no notebook it answers `503`.
   - **Drawing:** `src/components/NotebookGraph3D.tsx` draws it with the same WebGL 1 engine as `/facts`; `src/lib/notebook-graph-3d.ts` is its pure half. It has folder chips, a search that flies the camera to a note, a hover spotlight, and a click or double-click to open the note.
   - **With no notebook connected,** it says so in the graph's place.
-- **`/studio`: the dashboard studio** (Build menu). `src/components/DashboardStudio.tsx` uses `src/lib/studio.ts`:
+- **`/studio`: the dashboard studio** (Tools menu since spec 0067). `src/components/DashboardStudio.tsx` uses `src/lib/studio.ts`:
   - **Starting points:** five presets and twelve widgets. Eleven are live panels drawn by the same components as their pages; the twelfth is a blank prompt box.
   - **Editing:** a 12-column grid, laid out with HTML5 drag and drop or the arrow buttons. Widths are 3, 4, 6, 8 or 12 columns and heights S, M or L.
   - **Saving:** the layout is kept in `localStorage` under `central-hub-studio-v1`, checked when read back.
@@ -497,6 +497,26 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 - **The top bar's Pin mode:** `src/components/PinFeedbackOverlay.tsx`, beside the theme toggle on every page.
   - **Pinning:** with Pin on, the element under the pointer is outlined and named. A click takes a one-line note and a severity (Fix, Replace, Remove, Idea) and leaves a numbered badge there.
   - **Saving:** pins are kept in `localStorage` under `central-hub-pins-v1` (`src/lib/feedback-pins.ts`).
-  - **The Pins drawer:** lists every page's pins, jumps to or deletes one, copies a Markdown brief and downloads JSON. Nothing is sent anywhere.
+  - **The Pins drawer:** lists every page's pins, jumps to or deletes one, copies a Markdown brief and downloads JSON. Nothing is sent anywhere by itself; spec 0067 adds Copy JSON and Send to /work (below).
 - Tested in `tests/spec0066.test.ts`.
 
+## Menu, program backlog, centered Agent Builder, systems cards and Pin to /work (spec 0067)
+
+[Spec 0067](../specs/0067-nav-backlog-systems-modal-and-pin-work.md):
+
+- **The side menu:** four sections and twelve links (see [The shell](#the-shell)). `/harness` is labelled Architecture and Profile lives in the avatar menu. Search still finds Runs by "loops" and Architecture by "harness".
+- **`/work`'s Program Backlog** (`src/components/WorkBacklog.tsx`, under the live board):
+  - **Reading:** `readNotebookBacklog()` in `src/lib/notebook.ts` reads `04-resources/04a-assets/04ad-data/central-hub-backlog.json` inside `HUB_NOTEBOOK_DIR`. It resolves the real path and refuses anything outside the root, refuses a file over 512 KiB, bounds the read, and never throws.
+  - **Parsing:** `src/lib/backlog.ts` keeps each item's id, title, wave, status, repo, gate, dependencies, pull request and note.
+  - **Showing:** a KPI bar, wave pills, status, wave and repo filters, a search box, and 50 rows at a time. With no file it says why.
+  - **Closed** like the rest of the notebook while sign-in is off (unless `HUB_ALLOW_OPEN_DATA=yes`).
+- **New Agent on `/agents`:** a centered modal (`.wb-center` and `.wb-dialog`), at most 780px wide and 88vh tall, with its body scrolling. Escape, a backdrop click or the close button shuts it.
+- **`/systems`:**
+  - **Connected Systems cards** (`src/lib/systems-overview.ts`): c1 Cluster, Proxmox, facts-db, hub-mcp, loop-engine, OpenBao, GitHub and App VPS. Each card is live, configured, degraded or off, from this request's reads only.
+  - **No addresses:** a card never shows an address or a connector's name. Reasons are scrubbed of URLs and IPs.
+  - **Below them:** the Proxmox racks, then the Box Builder & Templates moved from `/agents`. `systemsView()` in `src/app/workbench-view.ts` reads what the cards and the builder need.
+- **The Pin:**
+  - **Measuring:** a pin keeps its element's size, viewport place, font size, colours and test id (`geom` in `src/lib/feedback-pins.ts`), shown in the popover, the drawer, the brief and the JSON.
+  - **Buttons:** the drawer copies Markdown or JSON. **Send to /work** posts one pin as a task to `POST /api/v1/workbench/tasks` (`pinTaskBody`).
+  - **Who may send:** only when the layout's `controlAllowed()` says this viewer is an admin with loop control on. Otherwise the button is off and the drawer says why.
+- Tested in `tests/spec0067.test.ts`.

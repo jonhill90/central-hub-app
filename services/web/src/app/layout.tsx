@@ -6,17 +6,19 @@ import { hub } from '@/lib/hub'
 import { buildNav } from '@/lib/nav'
 import { readPendingAsks, readViewer } from '@/lib/viewer'
 import { Shell } from '@/components/Shell'
+import { controlAllowed } from './runs/control'
 
 // The tab icon is src/app/icon.svg, the H1 mark (spec 0034); Next links it from every page.
 export const metadata = { title: 'Central Hub', description: 'A map of the Central Hub lab, built from catalog files' }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // Spec 0029: who is signed in and which runs wait on a question, read here on the server for the top bar.
-  const [catalog, viewer, asks] = await Promise.all([hub().getCatalog(), readViewer(), readPendingAsks()])
+  // Spec 0067: and whether this viewer may create a /work task, for the Pin drawer's Send to /work.
+  const [catalog, viewer, asks, canSendTasks] = await Promise.all([hub().getCatalog(), readViewer(), readPendingAsks(), controlAllowed().catch(() => false)])
   return (
     <html lang="en">
       <body>
-        <Shell nav={buildNav(catalog)} viewer={viewer} asks={asks}>{children}</Shell>
+        <Shell nav={buildNav(catalog)} viewer={viewer} asks={asks} canSendTasks={canSendTasks}>{children}</Shell>
       </body>
     </html>
   )

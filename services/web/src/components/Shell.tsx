@@ -55,10 +55,12 @@ function Palette({ nav, onClose }: { nav: Nav; onClose: () => void }) {
   )
 }
 
-export function Shell({ nav, viewer, asks, live = false, children }: { nav: Nav; viewer?: Viewer; asks?: PendingAsks
+export function Shell({ nav, viewer, asks, live = false, canSendTasks = false, children }: { nav: Nav; viewer?: Viewer; asks?: PendingAsks
   /** Spec 0062: a run is RUNNING, so the logo glows (frozen when motion is reduced). A page that read its runs also says
    *  so itself with data-hub-live="true", which lights the same glow through app.css. */
-  live?: boolean; children: ReactNode }) {
+  live?: boolean
+  /** Spec 0067: loop control is on and the viewer an admin, so a pin can be sent to /work as a task. */
+  canSendTasks?: boolean; children: ReactNode }) {
   const path = usePathname()
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -181,7 +183,7 @@ export function Shell({ nav, viewer, asks, live = false, children }: { nav: Nav;
             </ul>
           )}
         </div>
-        <div className="tools"><Bell_ asks={asks} /><PinFeedbackOverlay /><ThemeToggle /><Avatar viewer={viewer} /></div>
+        <div className="tools"><Bell_ asks={asks} /><PinFeedbackOverlay canSendTasks={canSendTasks} /><ThemeToggle /><Avatar viewer={viewer} /></div>
       </header>
       {drawer && <div className="scrim" onClick={closeDrawer} />}
       <nav id="side" className="side" aria-label="Main">
@@ -194,7 +196,7 @@ export function Shell({ nav, viewer, asks, live = false, children }: { nav: Nav;
                   const Icon = LINK_ICONS[l.id] ?? Home
                   return (
                     <li key={l.id}>
-                      <Link href={l.href} title={collapsed ? l.label : undefined} aria-current={here?.id === l.id ? 'page' : undefined}>
+                      <Link href={l.href} title={collapsed ? l.label : l.hint} aria-current={here?.id === l.id ? 'page' : undefined}>
                         <Icon size={18} aria-hidden="true" /><span className="lbl">{l.label}</span>
                       </Link>
                     </li>

@@ -1,8 +1,8 @@
-// /agents' Box Builder shows a box template's Job and NetworkPolicy as you type (spec 0050). loop-engine builds the real
-// ones (box_runner.py, POST /workbench/box-templates/preview); this is the same shape built in the browser, for when
-// loop-engine cannot be asked (loop control off, a viewer) or between keystrokes. It follows box_runner's template path:
-// requests equal to limits, the ephemeral disk as the /workspace emptyDir, the deadline from the template, an argv
-// command and the egress policy's rules. Pure: no state, nothing read or called.
+// /systems' Box Builder (/agents' until spec 0067) shows a box template's Job and NetworkPolicy as you type (spec
+// 0050). loop-engine builds the real ones (box_runner.py, POST /workbench/box-templates/preview); this is the same
+// shape built in the browser, for when loop-engine cannot be asked (loop control off, a viewer) or between keystrokes.
+// It follows box_runner's template path: requests equal to limits, the ephemeral disk as the /workspace emptyDir, the
+// deadline from the template, an argv command and the egress policy's rules. Pure: no state, nothing read or called.
 import { DEFAULT_COMMAND, type EgressPolicy } from './box-templates'
 
 export interface TemplateDraft {

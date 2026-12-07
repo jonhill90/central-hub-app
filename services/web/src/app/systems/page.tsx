@@ -1,7 +1,12 @@
-import { Server } from 'lucide-react'
-import { hub, type ProxmoxResource } from '@/lib/hub'
-import { BrandIcon } from '@/components/BrandIcon'
+import Link from 'next/link'
+import { Boxes, Server } from 'lucide-react'
+import { hub, type FactStats, type ProxmoxResource, type RunList } from '@/lib/hub'
+import { BrandIcon, BrandTile } from '@/components/BrandIcon'
 import { EmptyStateVisual } from '@/components/EmptyStateVisual'
+import { BoxTemplateBuilder } from '@/components/BoxTemplateBuilder'
+import { configured } from '@/lib/loop-control'
+import { buildSystemsOverview, overviewCounts, type SystemCard } from '@/lib/systems-overview'
+import { systemsView } from '../workbench-view'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,6 +18,22 @@ const age = (s: number) => (s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)
 const running = (r: ProxmoxResource) => r.status === 'running' || r.status === 'online' || r.status === 'available'
 /** A share 0..1 for a bar, or null when the feed did not say. */
 const share = (a: number | null, b: number | null) => (a == null || !b ? null : Math.min(1, Math.max(0, a / b)))
+const settle = async <T,>(p: Promise<T>): Promise<T | null> => { try { return await p } catch { return null } }
+
+/** Spec 0067: one Connected Systems card: its mark, name, state badge, what was read and the facts it gave. */
+function StatusCard({ c }: { c: SystemCard }) {
+  return (
+    <article className={`so-card s-${c.state}`} data-system={c.id} data-state={c.state}>
+      <div className="so-top">
+        <BrandTile slug={c.brand || null} />
+        <Link href={c.href} className="so-name">{c.label}</Link>
+        <span className={`so-badge s-${c.state}`}><i aria-hidden="true" />{c.badge}</span>
+      </div>
+      <p className="so-detail">{c.detail.charAt(0).toUpperCase() + c.detail.slice(1)}</p>
+      {c.facts.length > 0 && <dl className="so-facts">{c.facts.map((f) => <div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>}
+    </article>
+  )
+}
 
 function Table({ rows }: { rows: ProxmoxResource[] }) {
   return (
@@ -61,15 +82,31 @@ function HostTile({ r }: { r: ProxmoxResource }) {
 
 // Spec 0011: what each system reported and when. Spec 0053: a rack per Proxmox node with a tile per guest, each with its
 // CPU, memory and disk bars, the tables kept below; with no snapshot, a dashed rack that says it awaits the first probe.
+// Spec 0067: above them, the Connected Systems cards (systems-overview.ts) from this request's reads; below them, the Box
+// Builder & Templates that /agents had, with its agents and connectors from the same workbench read.
 export default async function Systems() {
-  const px = await hub().systems.proxmox()
+  const api = hub()
+  const [px, facts, runs, sys] = await Promise.all([
+    api.systems.proxmox(), settle<FactStats>(api.facts.stats()), settle<RunList>(api.runs.list({ status: null, limit: 50 })), systemsView(),
+  ])
+  const cards = buildSystemsOverview({
+    inCluster: Boolean(process.env.KUBERNETES_SERVICE_HOST), loopConfigured: configured(), workbench: sys.view, runs, proxmox: px, facts, vault: sys.vault, paperclip: sys.paperclip,
+  })
+  const counts = overviewCounts(cards)
   return (
     <>
       <div className="wb-page-head">
         <h1><Server size={24} aria-hidden="true" /> Systems</h1>
-        <p className="muted">A view of what each system reported, with the time it reported it. It shows and never changes anything.</p>
+        <p className="muted">What each system reported, with the time it reported it, and the agents&apos; container boxes. The status cards and racks show and never change anything.</p>
       </div>
-      <h2 className="sys-h"><BrandIcon slug="proxmox" size={20} /> Proxmox</h2>
+      <section className="so" data-testid="systems-overview" aria-labelledby="so-title">
+        <div className="so-head">
+          <h2 id="so-title">Connected Systems</h2>
+          <span className="muted small">{counts.live} live · {counts.configured} configured · {counts.degraded} degraded · {counts.off} off or not read, from this request</span>
+        </div>
+        <div className="so-grid">{cards.map((c) => <StatusCard key={c.id} c={c} />)}</div>
+      </section>
+      <h2 className="sys-h" id="proxmox"><BrandIcon slug="proxmox" size={20} /> Proxmox</h2>
       {!px.connected ? (
         <EmptyStateVisual art="rack" title="Awaiting live host probe"
           text={<>No Proxmox snapshot has been delivered to this app yet ({px.reason}). Once the platform&apos;s feed writes one, each node shows here as a rack with its guests&apos; CPU, memory and disk.</>}
@@ -107,6 +144,11 @@ export default async function Systems() {
           </>
         )
       })()}
+      <section className="sys-boxes" id="systems-box-builder" data-testid="systems-box-builder" aria-labelledby="sys-boxes-title">
+        <h2 className="sys-h" id="sys-boxes-title"><Boxes size={20} aria-hidden="true" /> Box Builder &amp; Templates</h2>
+        <p className="muted">The agents&apos; container boxes: build a template (a digest-pinned image, its bounds and egress), preview its Job and NetworkPolicy, save it and launch a box from it for an agent. Changes are an admin&apos;s, with loop control on.</p>
+        <BoxTemplateBuilder templates={sys.templates.templates ?? []} templatesNote={sys.templates.error ?? null} agents={sys.view.agents ?? []} connectors={sys.view.connectors} canWrite={sys.view.canWrite} />
+      </section>
     </>
   )
 }

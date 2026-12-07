@@ -5,12 +5,17 @@
 // leaves a numbered badge on that spot, kept in this browser across routes (feedback-pins.ts, PINS_KEY). The Pins drawer
 // lists every pin of every page, jumps to or deletes one, and copies a Markdown brief or downloads JSON to hand an agent.
 // While Pin is on the page's own clicks are held (captured, not passed on); Escape or the button turns it off. The
-// overlay's own parts carry data-pin-ui and are never pinned. Nothing is sent anywhere.
+// overlay's own parts carry data-pin-ui and are never pinned. Nothing is sent anywhere by itself.
+// Spec 0067: a click also measures the element (its size and viewport place, computed font size and colours, test id),
+// shown in the popover and the drawer and kept with the pin. The drawer copies the brief as Markdown or JSON, and Send to
+// /work posts one pin as a task to the app's own task route when the layout says this viewer may create one (loop
+// control on, an admin); otherwise the button is off and says why.
 import { usePathname } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ClipboardCopy, Download, MapPin, MapPinned, Trash2, X } from 'lucide-react'
-import { PINS_KEY, SEVERITIES, addPin, cssIdent, describe, parsePins, pinsBrief, pinsJson, removePin, type ElementInfo, type Pin, type Severity } from '@/lib/feedback-pins'
+import { Braces, ClipboardCopy, Download, MapPin, MapPinned, Send, Trash2, X } from 'lucide-react'
+import { PINS_KEY, PIN_TASK_API, SEVERITIES, addPin, cssIdent, describe, formatGeometry, parsePins, pinTaskBody, pinsBrief, pinsJson, removePin, type ElementInfo, type Pin, type PinGeometry, type Severity } from '@/lib/feedback-pins'
+import { send, sentence } from './workbench-api'
 
 const UI = '[data-pin-ui]'
 const JUMP_KEY = 'central-hub-pin-jump'
@@ -50,6 +55,18 @@ function selectorOf(el: Element): string {
   return steps.join(' > ')
 }
 
+/** Spec 0067: the element's box and computed style. The background is the first one painted, from the element up. */
+function measure(el: Element): PinGeometry {
+  const r = el.getBoundingClientRect()
+  const cs = getComputedStyle(el)
+  let background = ''
+  for (let e: Element | null = el; e && !background; e = e.parentElement) {
+    const b = getComputedStyle(e).backgroundColor
+    if (b && b !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(b)) background = b
+  }
+  return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left), y: Math.round(r.top), fontSize: cs.fontSize, color: cs.color, background, testid: el.closest('[data-testid]')?.getAttribute('data-testid') ?? null }
+}
+
 function findPin(p: Pin): { x: number; y: number; el: Element | null } {
   let el: Element | null = null
   try { el = p.selector ? document.querySelector(p.selector) : null } catch { el = null }
@@ -64,9 +81,11 @@ function save(name: string, text: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-interface Draft { x: number; y: number; selector: string; label: string; fx: number; fy: number; px: number; py: number }
+interface Draft { x: number; y: number; selector: string; label: string; fx: number; fy: number; px: number; py: number; geom: PinGeometry }
+type Sent = { kind: 'busy' } | { kind: 'ok'; task: string } | { kind: 'error'; text: string }
+const SEND_OFF = 'Send to /work needs loop control on and an admin signed in; copy the Markdown or JSON instead.'
 
-export function PinFeedbackOverlay() {
+export function PinFeedbackOverlay({ canSendTasks = false }: { canSendTasks?: boolean }) {
   const route = usePathname() ?? '/'
   const [on, setOn] = useState(false)
   const [pins, setPins] = useState<Pin[]>([])
@@ -75,7 +94,8 @@ export function PinFeedbackOverlay() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [note, setNote] = useState('')
   const [sev, setSev] = useState<Severity>('Fix')
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<'md' | 'json' | null>(null)
+  const [sent, setSent] = useState<Record<string, Sent>>({})
   const [, setTick] = useState(0)
   const [mounted, setMounted] = useState(false)
   const noteRef = useRef<HTMLInputElement>(null)
@@ -107,7 +127,7 @@ export function PinFeedbackOverlay() {
       e.preventDefault(); e.stopPropagation()
       const r = t.getBoundingClientRect()
       setDraft({ x: e.clientX, y: e.clientY, selector: selectorOf(t), label: describe(route, info(t)),
-        fx: r.width ? (e.clientX - r.left) / r.width : 0.5, fy: r.height ? (e.clientY - r.top) / r.height : 0.5, px: e.pageX, py: e.pageY })
+        fx: r.width ? (e.clientX - r.left) / r.width : 0.5, fy: r.height ? (e.clientY - r.top) / r.height : 0.5, px: e.pageX, py: e.pageY, geom: measure(t) })
       setNote(''); setSev('Fix')
     }
     const hold = (e: Event) => { if (target(e)) { e.preventDefault(); e.stopPropagation() } }
@@ -149,7 +169,7 @@ export function PinFeedbackOverlay() {
 
   const commit = () => {
     if (!draft || !note.trim()) return
-    keep(addPin(pins, { route, selector: draft.selector, label: draft.label, fx: draft.fx, fy: draft.fy, px: draft.px, py: draft.py, note, severity: sev }, new Date()))
+    keep(addPin(pins, { route, selector: draft.selector, label: draft.label, fx: draft.fx, fy: draft.fy, px: draft.px, py: draft.py, note, severity: sev, geom: draft.geom }, new Date()))
     setDraft(null); setNote('')
   }
   const jump = (p: Pin) => {
@@ -157,7 +177,15 @@ export function PinFeedbackOverlay() {
     try { sessionStorage.setItem(JUMP_KEY, p.id) } catch { /* none */ }
     setDrawer(false); window.location.assign(p.route)
   }
-  const copy = async () => { try { await navigator.clipboard.writeText(pinsBrief(pins)); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { setCopied(false) } }
+  const copy = async (what: 'md' | 'json') => {
+    try { await navigator.clipboard.writeText(what === 'md' ? pinsBrief(pins) : pinsJson(pins)); setCopied(what); setTimeout(() => setCopied(null), 1500) } catch { setCopied(null) }
+  }
+  const toWork = async (p: Pin) => {
+    if (!canSendTasks) return
+    setSent((m) => ({ ...m, [p.id]: { kind: 'busy' } }))
+    const r = await send<{ task: { id: string } }>('POST', PIN_TASK_API, pinTaskBody(p))
+    setSent((m) => ({ ...m, [p.id]: r.ok ? { kind: 'ok', task: r.result.task.id } : { kind: 'error', text: sentence(r.error) } }))
+  }
   const here = pins.filter((p) => p.route === route)
   const routes = [...new Set(pins.map((p) => p.route))]
 
@@ -185,9 +213,10 @@ export function PinFeedbackOverlay() {
             )
           })}
           {draft && (
-            <form className="pin-pop card" data-pin-ui role="dialog" aria-label="New pin" style={{ top: Math.min(draft.y + 10, window.innerHeight - 190), left: Math.min(draft.x + 10, window.innerWidth - 330) }}
+            <form className="pin-pop card" data-pin-ui role="dialog" aria-label="New pin" style={{ top: Math.min(draft.y + 10, window.innerHeight - 216), left: Math.min(draft.x + 10, window.innerWidth - 330) }}
               onSubmit={(e) => { e.preventDefault(); commit() }}>
               <p className="pin-pop-label small muted">{draft.label}</p>
+              <p className="pin-geom small muted" data-testid="pin-geometry">{formatGeometry(draft.geom)}</p>
               <input ref={noteRef} value={note} maxLength={280} placeholder="e.g. make wider, kill this card" aria-label="Your note" onChange={(e) => setNote(e.target.value)} />
               <div className="pin-sev" role="radiogroup" aria-label="Severity">
                 {SEVERITIES.map((s) => <button key={s} type="button" role="radio" aria-checked={sev === s} className={`sev-${s.toLowerCase()}`} onClick={() => setSev(s)}>{s}</button>)}
@@ -205,23 +234,33 @@ export function PinFeedbackOverlay() {
                 <button type="button" className="tool" aria-label="Close the pins" onClick={() => setDrawer(false)}><X size={16} aria-hidden="true" /></button>
               </div>
               <div className="pin-drawer-actions">
-                <button type="button" className="btn sm primary" onClick={copy} disabled={!pins.length}><ClipboardCopy size={15} aria-hidden="true" />{copied ? 'Copied' : 'Copy Feedback Brief (Markdown)'}</button>
+                <button type="button" className="btn sm primary" onClick={() => copy('md')} disabled={!pins.length}><ClipboardCopy size={15} aria-hidden="true" />{copied === 'md' ? 'Copied' : 'Copy Markdown'}</button>
+                <button type="button" className="btn sm" onClick={() => copy('json')} disabled={!pins.length}><Braces size={15} aria-hidden="true" />{copied === 'json' ? 'Copied' : 'Copy JSON'}</button>
                 <button type="button" className="btn sm" onClick={() => save('central-hub-pins.json', pinsJson(pins), 'application/json')} disabled={!pins.length}><Download size={15} aria-hidden="true" />Download JSON</button>
                 {pins.length > 0 && <button type="button" className="btn sm" onClick={() => keep([])}><Trash2 size={15} aria-hidden="true" />Clear all</button>}
               </div>
+              {pins.length > 0 && !canSendTasks && <p className="muted small pin-send-hint" data-testid="pin-send-hint">{SEND_OFF}</p>}
               {!pins.length && <p className="muted small">No pin yet. Turn on <strong>Pin</strong> in the top bar, then click anything on any page to leave a note on it.</p>}
               {routes.map((r) => (
                 <section key={r} className="pin-route">
                   <h3><code>{r}</code></h3>
                   <ol>
-                    {pins.filter((p) => p.route === r).map((p) => (
-                      <li key={p.id}>
-                        <span className={`pin-dot sev-${p.severity.toLowerCase()}`}>{p.n}</span>
-                        <span className="pin-text"><strong>{p.severity}</strong> {p.note}<small className="muted">{p.label}</small></span>
-                        <button type="button" className="btn sm" onClick={() => jump(p)}>Jump</button>
-                        <button type="button" className="tool" aria-label={`Delete pin ${p.n}`} onClick={() => keep(removePin(pins, p.id))}><Trash2 size={14} aria-hidden="true" /></button>
-                      </li>
-                    ))}
+                    {pins.filter((p) => p.route === r).map((p) => {
+                      const st = sent[p.id]
+                      return (
+                        <li key={p.id}>
+                          <span className={`pin-dot sev-${p.severity.toLowerCase()}`}>{p.n}</span>
+                          <span className="pin-text"><strong>{p.severity}</strong> {p.note}<small className="muted">{p.label}</small>
+                            {p.geom && <small className="muted pin-geom">{formatGeometry(p.geom)}</small>}
+                            {st?.kind === 'ok' && <small className="pin-sent" role="status">Sent to /work as <a href={`/work?task=${encodeURIComponent(st.task)}`}>{st.task}</a></small>}
+                            {st?.kind === 'error' && <small className="pin-sent error" role="alert">{st.text}</small>}</span>
+                          <button type="button" className="btn sm" onClick={() => jump(p)}>Jump</button>
+                          <button type="button" className="btn sm" data-testid="pin-send-work" disabled={!canSendTasks || st?.kind === 'busy' || st?.kind === 'ok'} title={canSendTasks ? 'Create a /work task from this pin' : SEND_OFF}
+                            onClick={() => toWork(p)}><Send size={14} aria-hidden="true" />{st?.kind === 'busy' ? 'Sending…' : st?.kind === 'ok' ? 'Sent' : 'Send to /work'}</button>
+                          <button type="button" className="tool" aria-label={`Delete pin ${p.n}`} onClick={() => keep(removePin(pins, p.id))}><Trash2 size={14} aria-hidden="true" /></button>
+                        </li>
+                      )
+                    })}
                   </ol>
                 </section>
               ))}

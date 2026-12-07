@@ -51,7 +51,7 @@ describe('one head, one breadcrumb, the wide column and /loops in the menu (spec
   const nav = buildNav(loadCatalog('catalog'))
   it('/loops highlights Loops and its breadcrumb is Central Hub / Loops', () => {
     expect(currentLink(nav, '/loops')?.id).toBe('runs')
-    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops' }])
+    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Runs' }])
     expect(currentLink(nav, '/runs/r-1')?.id).toBe('runs')
   })
   it('the graph, board and cockpit pages use main.wide; reading pages keep 1180px', () => {

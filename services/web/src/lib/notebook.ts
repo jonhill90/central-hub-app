@@ -1,10 +1,11 @@
 // The notebook reader: the only module that reads the notebook checkout (spec 0010). The checkout is a folder
 // of markdown notes at HUB_NOTEBOOK_DIR; the platform puts it there. Read-only: nothing here writes a file.
 // Paths are relative to the root; anything that climbs out of it, or is not a note or a folder, is refused.
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { parse } from 'yaml'
 import { renderNote, type LinkResolver } from './notebook-render'
+import { BACKLOG_MAX_BYTES, BACKLOG_PATH } from './backlog'
 
 export interface NoteMeta { path: string; title: string; description: string; tags: string[] }
 export interface FolderView { path: string; folders: { name: string; path: string }[]; notes: NoteMeta[]; index: string | null }
@@ -202,6 +203,41 @@ export function vaultFiles(): { files: { path: string; text: string }[]; truncat
   }
   visit(b, '')
   return { files: out, truncated }
+}
+
+/** Spec 0067: the program backlog's JSON text (backlog.ts parses it), or why there is none. Never throws: a closed or
+ *  unconnected notebook, a missing file, a path that climbs out or resolves (through a symlink) outside the root, a
+ *  hidden segment, a file that is not a .json file or one over BACKLOG_MAX_BYTES each give their reason. The read itself
+ *  is bounded to BACKLOG_MAX_BYTES + 1 bytes, so a file that grows after the size check is still refused. */
+export function readNotebookBacklog(rel: string = BACKLOG_PATH): { ok: true; text: string } | { ok: false; reason: string } {
+  let b: string
+  try { b = base() } catch (e) { return { ok: false, reason: e instanceof NotebookError ? e.message : 'the notebook cannot be read' } }
+  if (!rel || rel.startsWith('/') || rel.startsWith('\\') || path.isAbsolute(rel) || rel.includes('\\') || rel.includes('\0')) {
+    return { ok: false, reason: 'the program backlog path is not a .json file inside the notebook' }
+  }
+  const clean = rel.replace(/\/+$/g, '')
+  const segs = clean.split('/')
+  if (!clean || !clean.endsWith('.json') || segs.some((s) => !s || s === '.' || s === '..' || s.startsWith('.') || HIDDEN.has(s))) {
+    return { ok: false, reason: 'the program backlog path is not a .json file inside the notebook' }
+  }
+  let cur = b
+  for (const s of segs) {
+    cur = path.join(cur, s)
+    let ls
+    try { ls = lstatSync(cur) } catch { return { ok: false, reason: 'the notebook has no program backlog file' } }
+    if (ls.isSymbolicLink()) return { ok: false, reason: 'the program backlog path may not traverse a symlink' }
+  }
+  let real: string
+  try { real = realpathSync(cur) } catch { return { ok: false, reason: 'the notebook has no program backlog file' } }
+  if (!real.startsWith(b + path.sep) || !real.endsWith('.json')) return { ok: false, reason: 'the program backlog file resolves outside the notebook' }
+  try {
+    const st = statSync(real)
+    if (!st.isFile()) return { ok: false, reason: 'the notebook has no program backlog file' }
+    if (st.size > BACKLOG_MAX_BYTES) return { ok: false, reason: `the program backlog file is over ${BACKLOG_MAX_BYTES / 1024} KiB` }
+    const text = readBoundedUtf8(real, BACKLOG_MAX_BYTES + 1)
+    if (Buffer.byteLength(text, 'utf8') > BACKLOG_MAX_BYTES) return { ok: false, reason: `the program backlog file is over ${BACKLOG_MAX_BYTES / 1024} KiB` }
+    return { ok: true, text }
+  } catch { return { ok: false, reason: 'the program backlog file cannot be read' } }
 }
 
 /** Front matter of every note in a folder, as strings, with no rendering: the pickup loop reads the task board with it (spec 0013). */

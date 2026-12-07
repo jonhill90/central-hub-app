@@ -1,7 +1,7 @@
 // Spec 0050: the agent-box templates' names, shapes and rules (loop.box_templates, through loop-engine's
-// /workbench/box-templates), shared by the server's route module (box-templates-control.ts) and /agents' Box Builder, so
+// /workbench/box-templates), shared by the server's route module (box-templates-control.ts) and the Box Builder, so
 // a page imports nothing that reads a file or a token. The server's first read is `listBoxTemplates()` in
-// box-templates-control.ts (and `agentsView` in app/workbench-view.ts).
+// box-templates-control.ts (and `systemsView` in app/workbench-view.ts).
 //
 // A template is a digest-pinned image, an argv command (never `sh -c` and a string), CPU, memory, disk and time bounds,
 // an egress policy and the connectors it is meant for. Nothing in it may look like a key.

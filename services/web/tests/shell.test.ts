@@ -79,18 +79,20 @@ describe('the H1 Twin Rolling Hills mark (spec 0034)', () => {
 })
 
 describe('the grouped side menu (spec 0034; no Lab Map since spec 0049)', () => {
-  it('shows Operate, Build, Connect and Account with their links, and no Lab Map', () => {
+  it('shows Command, Fleet & Infra, Knowledge and Tools with their links, Profile not among them, and no Lab Map', () => {
     const html = side(render('/'))
     const heads = [...html.matchAll(/<p class="nav-head" id="nav-(\w+)">([^<]+)<\/p>/g)].map((m) => m[2])
-    expect(heads).toEqual(['Operate', 'Build', 'Connect', 'Account'])
-    for (const l of nav.top) expect(html).toContain(`href="${l.href}"`)
+    expect(heads).toEqual(['Command', 'Fleet &amp; Infra', 'Knowledge', 'Tools'])
+    for (const s of nav.sections) for (const l of s.links) expect(html).toContain(`href="${l.href}"`)
+    expect(html.match(/<a /g)).toHaveLength(12)
+    expect(html).not.toContain('href="/profile"')
     // Spec 0049: the stale Lab Map is gone from the menu: no disclosure, and no area or room link.
     expect(html).not.toContain('lab-map')
     expect(html).not.toContain('Lab Map')
     for (const a of nav.areas) { expect(html).not.toContain(`href="${a.href}"`); for (const r of a.children) expect(html).not.toContain(`href="${r.href}"`) }
   })
   it('marks exactly the current workspace, also under it', () => {
-    for (const [p, href] of [['/', '/'], ['/runs', '/runs'], ['/runs/run-1', '/runs'], ['/facts', '/facts'], ['/connect', '/connect'], ['/profile', '/profile']]) {
+    for (const [p, href] of [['/', '/'], ['/runs', '/runs'], ['/runs/run-1', '/runs'], ['/facts', '/facts'], ['/connect', '/connect'], ['/loops', '/runs']]) {
       const html = side(render(p))
       const current = [...html.matchAll(/<a [^>]*>/g)].map((m) => m[0]).filter((a) => a.includes('aria-current="page"')).map((a) => a.match(/href="([^"]+)"/)?.[1])
       expect(current, p).toEqual([href])
@@ -108,14 +110,15 @@ describe('the grouped side menu (spec 0034; no Lab Map since spec 0049)', () => 
   it('the top bar has the logo link, the breadcrumb and the search trigger', () => {
     const html = render('/runs')
     expect(html).toMatch(/<a class="logo-link" aria-label="Central Hub home" href="\/">/)
-    expect(html).toMatch(/<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="\/">Central Hub<\/a><\/li><li><span aria-current="page">Loops<\/span><\/li><\/ol><\/nav>/)
+    expect(html).toMatch(/<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="\/">Central Hub<\/a><\/li><li><span aria-current="page">Runs<\/span><\/li><\/ol><\/nav>/)
     expect(html).toContain('<kbd>Ctrl K</kbd>')
     expect(shellSrc).toContain("{mac ? '⌘K' : 'Ctrl K'}")
   })
   it('folds to an icon rail with a tooltip on each item, remembered under hub_sidebar_collapsed', () => {
     expect(shellSrc).toContain("const COLLAPSED_KEY = 'hub_sidebar_collapsed'")
     expect(shellSrc).toMatch(/localStorage\.setItem\(COLLAPSED_KEY/)
-    expect(shellSrc).toMatch(/title=\{collapsed \? l\.label : undefined\}/)
+    // Spec 0067: expanded, a link with a hint (Architecture) shows it as its tooltip.
+    expect(shellSrc).toMatch(/title=\{collapsed \? l\.label : l\.hint\}/)
     expect(render('/')).toMatch(/<button type="button" class="collapse" aria-label="Collapse sidebar">/)
     expect(app).toMatch(/\.shell \{[^}]*grid-template-columns: 232px 1fr;/)
     expect(app).toMatch(/\.shell\.collapsed \{ grid-template-columns: 64px 1fr; \}/)

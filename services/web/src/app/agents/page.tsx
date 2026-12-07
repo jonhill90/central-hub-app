@@ -1,4 +1,5 @@
 import { Bot } from 'lucide-react'
+import { redirect } from 'next/navigation'
 import { hub } from '@/lib/hub'
 import { AgentsStudioClient, type SheetRef } from '@/components/AgentsStudioClient'
 import { agentTab } from '@/lib/workbench-catalog'
@@ -15,12 +16,13 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 // Spec 0036: the A1 Agents Studio. The workbench's agents, models and usage come from loop-engine on this request; the
 // agent sheets from the catalog are listed too, read-only, so the page says something true with loop control off.
 // Spec 0043: ?view=graph opens the Coordination Graph, drawn from the same read and the /work board's tasks.
-// Spec 0050: ?view=boxes opens the Box Builder & Templates; both it and the graph show the Live Coordination Timeline,
-// drawn from the same board read and the most recently changed loop runs.
+// Spec 0050: the graph shows the Live Coordination Timeline, drawn from the same board read and the most recently changed
+// loop runs. Spec 0067: the Box Builder & Templates moved to /systems; an old ?view=boxes link is sent on there.
 // Spec 0058: HUB_ENABLE_BOX_TTY is read here, on each request, and passed down: the Box tab's terminal and watch view.
 export default async function Agents({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams
-  const [{ view, work, templates }, sheets] = await Promise.all([
+  if (one(sp.view) === 'boxes') redirect('/systems#systems-box-builder')
+  const [{ view, work }, sheets] = await Promise.all([
     agentsView(),
     hub().getAgents().then((a): { list: SheetRef[]; note: string | null } => ({ list: a.map((x) => ({ id: x.id, name: x.name, purpose: x.purpose })), note: null }))
       .catch(() => ({ list: [], note: 'the agent sheets cannot be read' })),
@@ -38,7 +40,7 @@ export default async function Agents({ searchParams }: { searchParams: Search })
       </div>
       <AgentsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} agents={known} />
       <AgentsStudioClient view={view} sheets={sheets.list} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
-        work={work} initialView={asked === 'graph' || asked === 'boxes' ? asked : 'studio'} initialFilter={one(sp.filter)} templates={templates} runs={runs} boxTty={boxTtyEnabled()} />
+        work={work} initialView={asked === 'graph' ? 'graph' : 'studio'} initialFilter={one(sp.filter)} runs={runs} boxTty={boxTtyEnabled()} />
     </>
   )
 }

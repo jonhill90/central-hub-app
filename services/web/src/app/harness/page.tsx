@@ -50,7 +50,7 @@ export default async function Harness() {
     { id: 'api', label: 'API operations', count: API_SURFACE.length, detail: `${API_SURFACE.filter((o) => o.tier === 'admin').length} admins only`, filter: 'api' },
     { id: 'facts', label: 'Facts graph', count: stats && stats.available ? stats.facts : null, detail: stats && stats.available ? `${stats.entities} entities` : 'cannot be read', href: '/facts' },
     { id: 'notebook', label: 'Notebook', count: nb && nb.connected ? nb.notes : null, detail: nb && nb.connected ? 'notes' : 'not connected', href: '/notebook' },
-    { id: 'boxes', label: 'Agent boxes', count: boxes, detail: boxes === null ? 'loop control off or signed out' : 'agents with a box', href: '/agents?view=boxes' },
+    { id: 'boxes', label: 'Agent boxes', count: boxes, detail: boxes === null ? 'loop control off or signed out' : 'agents with a box', href: '/systems#systems-box-builder' },
     { id: 'agents', label: 'Agents', count: agents ? agents.length : null, detail: 'agent sheets', filter: 'agents' },
     { id: 'rooms', label: 'Areas & rooms', count: catalog ? catalog.areas.length + catalog.rooms.length : null, detail: 'the catalog', filter: 'rooms' },
   ]

@@ -37,18 +37,19 @@ describe('nav builder', () => {
   })
 })
 
-// Spec 0034: the workspaces in three groups and the top bar's breadcrumb; spec 0049 took the Lab Map out of the menu.
+// Spec 0034: the workspaces in groups (four since spec 0067) and the top bar's breadcrumb; spec 0049 took the Lab Map out of the menu.
 describe('grouped workbench menu (spec 0034)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('groups the workspaces as Operate, Build, Connect and Account, in order, each page once', () => {
-    // Spec 0036 adds the Connect section, between Build and Account; spec 0038 adds Chat after Loops.
+  it('groups the workspaces as Command, Fleet & Infra, Knowledge and Tools, in order, each page once (spec 0067)', () => {
+    // Spec 0067: four sections of twelve links; /harness is named Architecture; Profile is the avatar menu's.
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
-      ['Operate', ['Home /', 'Loops /runs', 'Chat /chat', 'Work /work', 'Systems /systems']],
-      ['Build', ['Agents /agents', 'Facts /facts', 'Notebook /notebook', 'Harness /harness', 'Dictionary /dictionary', 'Studio /studio']],
-      ['Connect', ['Connect /connect']],
-      ['Account', ['Profile /profile']],
+      ['Command', ['Home /', 'Work /work', 'Runs /runs', 'Chat /chat']],
+      ['Fleet & Infra', ['Agents /agents', 'Systems /systems', 'Connect /connect']],
+      ['Knowledge', ['Notebook /notebook', 'Facts /facts']],
+      ['Tools', ['Studio /studio', 'Architecture /harness', 'Dictionary /dictionary']],
     ])
-    expect(nav.top).toEqual(nav.sections.flatMap((s) => s.links))
+    expect(nav.account.map((l) => l.href)).toEqual(['/profile'])
+    expect(nav.top).toEqual([...nav.sections.flatMap((s) => s.links), ...nav.account])
     expect(new Set(nav.top.map((l) => l.href)).size).toBe(nav.top.length)
   })
   it('keeps every area and room out of the sections', () => {
@@ -68,15 +69,17 @@ describe('grouped workbench menu (spec 0034)', () => {
     expect(currentLink(nav, '/')?.id).toBe('hub')
     expect(currentLink(nav, '/runs')?.id).toBe('runs')
     expect(currentLink(nav, '/runs/run-1')?.id).toBe('runs')
+    expect(currentLink(nav, '/loops')?.id).toBe('runs')
+    expect(currentLink(nav, '/profile')?.id).toBe('profile')
     expect(currentLink(nav, '/runsx')).toBeNull()
     expect(currentLink(nav, '/areas/x')).toBeNull()
   })
   it('builds the breadcrumb from the nav and the path, the last crumb unlinked', () => {
     expect(breadcrumb(nav, '/')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Home' }])
-    expect(breadcrumb(nav, '/runs')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops' }])
+    expect(breadcrumb(nav, '/runs')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Runs' }])
     expect(breadcrumb(nav, '/agents')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Agents' }])
     expect(breadcrumb(nav, '/connect')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Connect' }])
-    expect(breadcrumb(nav, '/runs/run%201')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops', href: '/runs' }, { label: 'run 1' }])
+    expect(breadcrumb(nav, '/runs/run%201')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Runs', href: '/runs' }, { label: 'run 1' }])
     expect(breadcrumb(nav, '/notebook/a/%E0%A4')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Notebook', href: '/notebook' }, { label: '%E0%A4' }])
     const a = nav.areas.find((x) => x.children.length > 0)!
     expect(breadcrumb(nav, a.href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Catalog' }, { label: a.label }])

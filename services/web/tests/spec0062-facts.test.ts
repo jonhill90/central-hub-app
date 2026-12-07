@@ -313,9 +313,9 @@ describe('the Compiled wiki: the tangle as a tree (spec 0062, XR-H50)', () => {
     expect(html).toContain('recorded <time dateTime="2026-12-04T12:00:00Z">2026-12-04</time>')
     expect(html).toContain('superseded <time dateTime="2026-12-04T00:00:00Z">')
   })
-  it('is offered on /facts\' graph as the Compiled wiki · Tangle → Tree toggle', () => {
+  it('is offered on /facts\' graph as the Compiled Wiki view (spec 0063 renamed the Compiled wiki · Tangle → Tree toggle)', () => {
     const html = renderToStaticMarkup(createElement(LivingKnowledgeGraph, { facts, query: {}, entityMeta: meta }))
-    expect(html).toMatch(/class="btn sm lkg-wiki-toggle" aria-pressed="false"[^>]*>.*Compiled wiki · Tangle → Tree/)
+    expect(html).toMatch(/class="btn sm lkg-wiki-toggle" aria-pressed="false" title="Compiled wiki: the tangle as a tree[^>]*>.*Compiled Wiki/)
     expect(html).toMatch(/class="btn sm lkg-brain-toggle" aria-pressed="false"/)
   })
 })

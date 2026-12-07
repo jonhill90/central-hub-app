@@ -26,10 +26,13 @@
 // comet on each edge an agent's events name, none without one (XR-LIVING-BRAIN, facts-brain.ts); Compiled wiki shows
 // the facts as a tree (XR-H50, FactsWiki.tsx); the pedestal's numbers count up and, hovered, brush their ring's nodes,
 // as hovering the ring does (XR-M03).
+// Spec 0063: the default view is real 3D (Graph3DStage.tsx: WebGL 1, a Barnes-Hut force layout, an orbiting camera), one
+// of four views on the toolbar's switch: 3D WebGL, Fibonacci Brain, 2D Flat and Compiled Wiki. Search, the filters, the
+// spotlight, the inspector and the agents' activity work the same in each; a browser with no WebGL draws 2D Flat.
 
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BookOpenText, Brain, Crosshair, History, Minus, Plus, RotateCcw, Search, Sparkles, Tags, X } from 'lucide-react'
+import { BookOpenText, Box, Brain, Crosshair, History, Minus, Plus, RotateCcw, Search, Sparkles, Square, Tags, X } from 'lucide-react'
 import type { EntityMeta, Fact, RunSummary, TrustGrade } from '@/lib/hub'
 import type { WorkEvent, WorkTask } from '@/lib/work-board-catalog'
 import { ENTITY_KINDS, GRADES, asOfTicks, entityKind, factsAsOf, factsOfGrade, layoutFactsGraph, neighbourhood, type EntityKind, type FactsGraph } from '@/lib/facts-graph-layout'
@@ -52,6 +55,7 @@ import { useCountUp } from './useCountUp'
 import { ActivityStepper, AgentOrbLayer, ContradictionArc, NeighbourSpotlight, VerbTagOverlay, type OverlayNode } from './interactions/GraphOverlays'
 import { AgentCursor, LiveBadge } from './interactions/parts'
 import { ProofTrailPanel } from './interactions/Evidence'
+import { Graph3DStage } from './Graph3DStage'
 
 const when = (t: string | null, open: string) => (t ? t.replace('T', ' ').replace('Z', ' UTC') : open)
 const TOUCH_LABEL = { read: 'read', asserted: 'asserted', verified: 'verified' } as const
@@ -173,7 +177,11 @@ function bend(a: { x: number; y: number }, b: { x: number; y: number }, id: stri
 /** Spec 0051: what the last frame drew, for the real-data harness to read as window.__HUB_GRAPH_METRICS__. A measurement
  *  only: it reads the frame's own numbers and changes nothing drawn. */
 function publishMetrics(graph: LivingGraph, v: { k: number }, w: number, h: number, labels: PlacedLabel[], simAlpha: number) {
-  (window as unknown as { __HUB_GRAPH_METRICS__?: GraphMetrics }).__HUB_GRAPH_METRICS__ = Object.freeze(graphMetrics(graph, v.k, w, h, labels.map(({ id, x, y, w: bw, h: bh }) => ({ id, x, y, w: bw, h: bh })), simAlpha))
+  const m = graphMetrics(graph, v.k, w, h, labels.map(({ id, x, y, w: bw, h: bh }) => ({ id, x, y, w: bw, h: bh })), simAlpha)
+  const win = window as unknown as { __HUB_GRAPH_METRICS__?: GraphMetrics; __FACTS_GRAPH_STATE__?: unknown }
+  win.__HUB_GRAPH_METRICS__ = Object.freeze(m)
+  // Spec 0063: which renderer drew (the 3D stage publishes its own, with renderer webgl-3d).
+  win.__FACTS_GRAPH_STATE__ = Object.freeze({ renderer: 'canvas-2d', settled: m.settled, nodes: graph.nodes.length, edges: graph.edges.length, visible_labels: m.visible_labels, top_hubs_labelled: m.top_hubs_labelled, label_overlap_ratio: m.label_overlap_ratio })
 }
 
 interface StageProps {
@@ -564,7 +572,7 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
   const local = (e: { clientX: number; clientY: number }) => { const r = canvas.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
   const tipNode = tip ? byId.get(tip.id) : null
   return (
-    <div className={`lkg-stage${hologram ? ' holo' : ''}`} ref={wrap}>
+    <div className={`lkg-stage${hologram ? ' holo' : ''}`} ref={wrap} data-renderer="canvas-2d">
       <canvas ref={canvas} className="lkg-canvas" tabIndex={0} role="img"
         aria-label={`Living knowledge graph: ${graph.nodes.length} nodes and ${graph.edges.length} edges. Drag to pan, scroll or press + and - to zoom, 0 to fit; pick nodes from the list after the graph.`}
         onPointerDown={(e) => {
@@ -616,15 +624,23 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
           e.preventDefault(); dirty.current = true
         }} />
       {tipNode && tip && (
-        <div className="lkg-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, Math.max(8, size().w - 300)), top: tip.y + 14 }}>
-          <strong>{tipNode.name}</strong>
-          <span className="muted small"> · {tipNode.kind === 'literal' ? 'value' : KIND_LABEL[tipNode.ek ?? 'other']} · {tipNode.degree} {tipNode.degree === 1 ? 'link' : 'links'}</span>
-          {tipNode.attrs.length > 0 && <AttrList attrs={tipNode.attrs.filter((a) => a.predicate !== 'label').map((a) => ({ ...a, value: a.value.length > 140 ? a.value.slice(0, 139) + '…' : a.value }))} limit={4} />}
-        </div>
+        <div className="lkg-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, Math.max(8, size().w - 300)), top: tip.y + 14 }}><NodeTip n={tipNode} /></div>
       )}
     </div>
   )
 }
+
+/** A node's hover card: its name, kind, links and first few values (both stages). */
+function NodeTip({ n }: { n: LgNode }) {
+  return <>
+    <strong>{n.name}</strong>
+    <span className="muted small"> · {n.kind === 'literal' ? 'value' : KIND_LABEL[n.ek ?? 'other']} · {n.degree} {n.degree === 1 ? 'link' : 'links'}</span>
+    {n.attrs.length > 0 && <AttrList attrs={n.attrs.filter((a) => a.predicate !== 'label').map((a) => ({ ...a, value: a.value.length > 140 ? a.value.slice(0, 139) + '…' : a.value }))} limit={4} />}
+  </>
+}
+
+/** Spec 0063: the graph's four views. */
+type GraphMode = '3d' | 'brain' | '2d' | 'wiki'
 
 // --- the static picture (server, no script) -------------------------------------------------------------------------
 
@@ -752,9 +768,13 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const [validIdx, setValidIdx] = useState<number | null>(null)
   const [hologram, setHologram] = useState(initialHologram)
   const [showValues, setShowValues] = useState(initialShowValues)
-  // Spec 0062: the hologram's projection, the Compiled wiki in place of the graph, and the pedestal ring brushed.
-  const [projection, setProjection] = useState<Projection>('constellation')
-  const [wiki, setWiki] = useState(false)
+  // Spec 0062: the pedestal ring brushed. Spec 0063: the view (3D by default; Fibonacci Brain and 2D Flat are the 2D
+  // canvas's projections; Compiled Wiki the tree), and whether this browser has no WebGL (3D then draws 2D Flat).
+  const [mode, setMode] = useState<GraphMode>('3d')
+  const [noGl, setNoGl] = useState(false)
+  const wiki = mode === 'wiki'
+  const projection: Projection = mode === 'brain' ? 'brain' : 'constellation'
+  const show3d = mode === '3d' && !noGl
   const [ring, setRing] = useState<number | null>(null)
   const [q, setQ] = useState('')
   const [cmd, setCmd] = useState<StageProps['command']>({ op: 'fit', n: 0 })
@@ -840,9 +860,14 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
           <button type="button" className="btn sm" aria-label="Zoom out" onClick={() => setCmd((c) => ({ op: 'out', n: c.n + 1 }))}><Minus size={14} aria-hidden="true" /></button>
           <button type="button" className="btn sm" onClick={() => setCmd((c) => ({ op: 'fit', n: c.n + 1 }))}><RotateCcw size={14} aria-hidden="true" /> Reset</button>
           <button type="button" className="btn sm lkg-holo-toggle" aria-pressed={hologram} onClick={() => setHologram(!hologram)}><Sparkles size={14} aria-hidden="true" /> <span className="lkg-btn-text">Hologram · Living Brain</span></button>
-          {hologram && <button type="button" className="btn sm lkg-brain-toggle" aria-pressed={projection === 'brain'} title="Lay the nodes on a turning Fibonacci-lattice ellipsoid, each kind a band, the far side faint" onClick={() => setProjection(projection === 'brain' ? 'constellation' : 'brain')}><Brain size={14} aria-hidden="true" /> <span className="lkg-btn-text">Fibonacci brain</span></button>}
           <button type="button" className="btn sm lkg-values-toggle" aria-pressed={showValues} title="Draw each value as a leaf of its entity" onClick={() => setShowValues(!showValues)}><Tags size={14} aria-hidden="true" /> <span className="lkg-btn-text">Show values</span></button>
-          <button type="button" className="btn sm lkg-wiki-toggle" aria-pressed={wiki} title="Compiled wiki: the tangle as a tree, kind → hub → entity, each fact a sentence" onClick={() => setWiki(!wiki)}><BookOpenText size={14} aria-hidden="true" /> <span className="lkg-btn-text">Compiled wiki · Tangle → Tree</span></button>
+          {/* Spec 0063: the view switch, 3D WebGL first and the default. */}
+          <div className="lkg-modes" role="group" aria-label="Graph view" data-graph-mode={mode}>
+            <button type="button" className="btn sm lkg-mode-3d" aria-pressed={mode === '3d'} title={noGl ? 'This browser gives no WebGL: 3D is drawn as 2D Flat' : 'A real 3D force-directed graph: drag to orbit, scroll to zoom'} onClick={() => setMode('3d')}><Box size={14} aria-hidden="true" /> <span className="lkg-btn-text">3D WebGL</span></button>
+            <button type="button" className="btn sm lkg-brain-toggle" aria-pressed={mode === 'brain'} title="Lay the nodes on a turning Fibonacci-lattice ellipsoid, each kind a band, the far side faint" onClick={() => { setHologram(true); setMode(mode === 'brain' ? '3d' : 'brain') }}><Brain size={14} aria-hidden="true" /> <span className="lkg-btn-text">Fibonacci Brain</span></button>
+            <button type="button" className="btn sm lkg-mode-2d" aria-pressed={mode === '2d'} title="The flat 2D constellations" onClick={() => setMode('2d')}><Square size={14} aria-hidden="true" /> <span className="lkg-btn-text">2D Flat</span></button>
+            <button type="button" className="btn sm lkg-wiki-toggle" aria-pressed={wiki} title="Compiled wiki: the tangle as a tree, kind → hub → entity, each fact a sentence" onClick={() => setMode(wiki ? '3d' : 'wiki')}><BookOpenText size={14} aria-hidden="true" /> <span className="lkg-btn-text">Compiled Wiki</span></button>
+          </div>
         </div>
         {q && lg && (
           <ul className="lkg-hits" aria-label="Search results">
@@ -871,7 +896,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
         </div>
       </div>
       {!shown.length ? <p className="needs">No fact {grade ? `graded ${grade} ` : ''}{vAt ? `held at ${when(vAt, '')} ` : ''}was recorded by {at ? when(at, '') : 'now'}.</p> : wiki ? (
-        <FactsWiki facts={shown} meta={meta} onFocus={(id) => { setWiki(false); focusOn(id) }} />
+        <FactsWiki facts={shown} meta={meta} onFocus={(id) => { setMode('3d'); focusOn(id) }} />
       ) : (
         <div className={`fg-wrap${sel && own ? ' has-insp' : ''}`}>
           <div className="lkg-main">
@@ -883,8 +908,14 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
               </div>
             )}
             {lg ? <>
-              <LiveStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}
-                hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} projection={projection} comets={comets} brush={brush} onRing={setRing} />
+              {show3d ? (
+                <Graph3DStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}
+                  hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} comets={comets} brush={brush} onFallback={() => setNoGl(true)}
+                  tip={(id) => { const n = lg.nodes.find((x) => x.id === id); return n ? <NodeTip n={n} /> : null }} />
+              ) : (
+                <LiveStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}
+                  hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} projection={projection} comets={comets} brush={brush} onRing={setRing} />
+              )}
               {hologram && pedestal && <PedestalStats stats={pedestal} ring={ring} setRing={setRing} still={reduced} />}
               <ul className="sr-only" aria-label="Graph nodes">
                 {lg.nodes.map((n) => <li key={n.id}><button type="button" aria-pressed={sel === n.id} onClick={() => focusOn(n.id)}>{n.kind === 'entity' ? `${KIND_LABEL[n.ek ?? 'other']} ${n.name} (${n.id})` : `value ${n.label}`}, {n.degree} {n.degree === 1 ? 'link' : 'links'}{touches.get(n.id)?.length ? `, touched by ${touches.get(n.id)!.map((t) => `${t.agent} (${t.kind})`).join(', ')}` : ''}</button></li>)}
@@ -897,7 +928,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
               <span className="muted small fg-old-key"><span className="fg-old-swatch" aria-hidden="true" /> superseded</span>
               {hologram && <ul className="kind-legend lkg-touch-legend" aria-label="Agent touches">{TOUCH_KINDS.map((k) => <li key={k} className={`lkg-t-${k}`}><span className="lkg-t-swatch" aria-hidden="true" />{TOUCH_LABEL[k]}</li>)}{active && <li className="muted">{`${touchCount} recent ${touchCount === 1 ? 'touch' : 'touches'} · ${xr.tags.length} verb ${xr.tags.length === 1 ? 'tag' : 'tags'} · ${xr.orbs.length} ${xr.orbs.length === 1 ? 'orb' : 'orbs'} · ${comets.length} ${comets.length === 1 ? 'comet' : 'comets'} · ${xr.arcs.length} ${xr.arcs.length === 1 ? 'contradiction' : 'contradictions'}`}</li>}{lg && !comets.length && <li className="muted">No comet: no agent event names an edge drawn</li>}</ul>}
             </div>
-            {lg && <p className="muted small lkg-hint">Drag the background to pan, scroll or use + / − to zoom, drag a node to pin it (double-click releases it). {reduced ? 'Motion is reduced: nothing animates.' : ''}</p>}
+            {lg && <p className="muted small lkg-hint">{show3d ? 'Drag to orbit, shift-drag to pan, scroll or use + / − to zoom, double-click a node to fly to it.' : 'Drag the background to pan, scroll or use + / − to zoom, drag a node to pin it (double-click releases it).'} {reduced ? 'Motion is reduced: nothing animates.' : ''}{noGl && mode === '3d' ? ' This browser gives no WebGL, so the graph is drawn flat.' : ''}</p>}
           </div>
           {sel && own && (
             <aside className="card inspector lkg-insp glass-panel" aria-label="Selected node">

@@ -37,9 +37,13 @@ HEALTHY = {"signed_in": True, "status": 200, "console_errors": 0, "page_errors":
            "breadcrumbs": 1, "h1_count": 1, "h1_display": ["flex"]}
 ON = {"first_screen": True, "top": 80, "bottom": 300}
 # Spec 0062: what each page shows when it passes.
+# Spec 0063: the 3D views' state when WebGL drew them.
+GL_FACTS = {"renderer": "webgl-3d", "settled": True, "lit_pixel_ratio": 0.09, "nan_positions": 0}
+GL_HOME = {"renderer": "webgl-3d", "ready": True, "lit_pixel_ratio": 0.07}
 PAGE_OK = {
-    "/facts": {"testids_first_screen": {"facts-activity-chip": ON}},
-    "/": {"testids_first_screen": {i: ON for i in ("home-night-shift", "home-milestones", "home-default-if-no-reply")}},
+    "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": GL_FACTS},
+    "/": {"testids_first_screen": {i: ON for i in ("home-night-shift", "home-milestones", "home-default-if-no-reply")},
+          "renderers": ["webgl-3d"], "home_gl": GL_HOME},
     "/runs": {"loop_definition_cards": 19},
     "/connect/systems": {"egress_badges": [{"status": "unreachable_from_c1", "kind": "obsidian"},
                                            {"status": "unreachable_from_c1", "kind": "proxmox"},
@@ -115,6 +119,37 @@ class Manifest(unittest.TestCase):
 def changed(base: dict, route: str, viewport: str | None, **fields) -> list[dict]:
     """The passing results with one route's fields changed (in one viewport, or all)."""
     return [{**r, **fields} if r["route"] == route and viewport in (None, r["viewport"]) else r for r in results(base)]
+
+
+class Spec0063(unittest.TestCase):
+    def test_a_passing_run_records_webgl_on_facts_and_home(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(metrics["spec0063_pass"] and m["assert_spec0063_pass"] and m["gate_pass"])
+            self.assertEqual(set(metrics["spec0063_checks"]), {"/facts", "/"})
+            self.assertEqual(len(metrics["spec0063_checks"]["/facts"]), len(H.VIEWPORTS))
+
+    def test_a_2d_fallback_a_blank_canvas_or_a_nan_each_fails_the_gate(self):
+        cases = (
+            ("/facts", "desktop-dark", {"renderers": ["canvas-2d"], "gl_state": {**GL_FACTS, "renderer": "canvas-2d"}}, "no stage drawn by webgl-3d"),
+            ("/facts", "mobile-dark", {"gl_state": {**GL_FACTS, "lit_pixel_ratio": 0}}, "the WebGL canvas is blank"),
+            ("/facts", None, {"gl_state": {**GL_FACTS, "nan_positions": 3}}, "nan_positions 3 != 0"),
+            ("/facts", None, {"gl_state": None}, "renderer None, not webgl-3d"),
+            ("/", "desktop-light", {"renderers": ["svg"], "home_gl": None}, "no stage drawn by webgl-3d"),
+            ("/", None, {"home_gl": {**GL_HOME, "lit_pixel_ratio": None}}, "the WebGL canvas is blank"),
+        )
+        for route, viewport, fields, want in cases:
+            with self.subTest(route=route, fields=fields):
+                tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=changed(WAVE1_GOOD, route, viewport, **fields))
+                with tmp:
+                    self.assertFalse(m["gate_pass"])
+                    self.assertFalse(m["assert_spec0063_pass"])
+                    self.assertIn(want, " | ".join(f for fs in m["spec0063_failures"].values() for f in fs))
+
+    def test_the_driver_reads_the_renderer_and_both_3d_states(self):
+        src = (HERE / "realdata_playwright.mjs").read_text()
+        for s in ("renderers: all('[data-renderer]')", "window.__FACTS_GRAPH_STATE__", "window.__HOME_BRAIN_STATE__"):
+            self.assertIn(s, src)
 
 
 class Spec0062(unittest.TestCase):

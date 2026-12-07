@@ -5,14 +5,12 @@ Run from the repository root:
   python3 -I docs/reference/images/build.py                       writes every SVG next to this file
   python3 -I docs/reference/images/build.py --check               exits 1 if a checked-in SVG or brand_marks.json differs
   python3 -I docs/reference/images/build.py --write-marks         exports brand_marks.json from the web app's brand-icons.ts
-  python3 -I docs/reference/images/build.py --logos --out <dir>   the owner's brand-logo switch: draws the same figures with
-                                                                  each product's mark into <dir>, never over the SVGs here
 
 Standard library only. The same input gives the same bytes: no time, no randomness, fixed number formats. Every colour
 is a CSS variable with a light and a dark value (prefers-color-scheme), and every figure sits on its own opaque plate,
-so it reads on a light or a dark page. Blocks carry symbols drawn for this repository; vendor marks are drawn only behind
-the brand-logo switch (off by default), from brand_marks.json (docs/reference/brand-icons-provenance.md names each one's
-source and licence). Names are roles only: no hostnames, addresses or zone names. The style and the strict checker
+so it reads on a light or a dark page. Blocks carry symbols drawn for this repository; a block or tray that names a
+product also carries its mark beside the title (spec 0065, the owner's GO-LOGOS), from brand_marks.json, and only a CC0-1.0
+or MIT one (docs/reference/brand-icons-provenance.md names each one's source and licence). Names are roles only: no hostnames, addresses or zone names. The style and the strict checker
 follow the platform repository's docs/reference/images/build.py (jonhill90/central-hub, spec 0017).
 
 Counts are read from the source at build time, never typed: the loop definitions in services/loop-engine/graphs/, the
@@ -24,7 +22,8 @@ wider than 1000 px, any text under 13 px, a title or line that overflows its blo
 that straddles a tray's border, a connector that crosses a block, a tray's label or drawn text, a connector's label that
 touches a block, another label or another connector, a via elbow whose two ends point different ways, a connector that
 leaves or enters a block the wrong way, a directed connector with no arrowhead or one too short to hold it, text below
-4.5:1 contrast in either theme (the risk badge's included), and a retired count.
+4.5:1 contrast in either theme (the risk badge's included), a retired count, and a brand mark that is missing from
+brand_marks.json or not CC0-1.0 or MIT.
 """
 import ast
 import glob
@@ -67,7 +66,10 @@ RETIRED = ("14 tools", "nine tools", "6 loop graphs", "six graphs", "nine graphs
 T_TITLE, T_SUB, T_PILL, T_TRAY, T_LEGEND = 15, 13, 13, 13, 13
 W_TITLE, W_SUB, W_PILL, W_TRAY, W_HEAD = 8.4, 6.9, 7.2, 7.6, 6.9
 W_MONO = 7.9  # 13 px monospace
-STRIP, TILE, MARK = 8, 28, 16
+W_TRAY_AT = 6.9  # where a tray's marks start: nearer the label's real width than W_TRAY, which only bounds it
+STRIP, TILE = 8, 28
+MARK, MARK_GAP, MARK_PAD = 16, 6, 8  # a brand mark: its size, the gap between two, and its distance from the title
+MARK_LICENCES = ("CC0-1.0", "MIT")  # the only licences a drawn mark may carry (spec 0065)
 
 
 # ---------------------------------------------------------------- live counts, read from the source
@@ -102,7 +104,7 @@ def n(v):
     return f"{v:,}"
 
 
-# ---------------------------------------------------------------- brand marks (the owner's switch, off by default)
+# ---------------------------------------------------------------- brand marks (spec 0065: drawn beside a product's name)
 ENTRY = re.compile(r'^  "?([a-z-]+)"?: \{ title: "([^"]+)", source: \'([a-z-]+)\', upstream: "([^"]+)", accent: (?:true|false)'
                    r'((?:, (?:evenodd|stroke): true)*),\n    d: "([^"]+)" \},?$', re.M)
 LICENCES = {"simple-icons": "CC0-1.0", "lobe-icons": "MIT", "in-house": "this repository's own"}
@@ -120,8 +122,8 @@ def marks_from_ts():
         marks[slug] = m
     about = ("Brand marks for the drawings, exported by build.py --write-marks from services/web/src/lib/brand-icons.ts "
              "(the same data as its brandMarksJson()). Each d is one 24 by 24 path copied unchanged from its source; "
-             "docs/reference/brand-icons-provenance.md names every mark's source, licence and upstream file. They are drawn "
-             "only behind the owner's brand-logo switch, build.py --logos.")
+             "docs/reference/brand-icons-provenance.md names every mark's source, licence and upstream file. The drawings "
+             "show only the CC0-1.0 and MIT ones, beside the name of the product each stands for.")
     return (json.dumps({"about": about, "marks": dict(sorted(marks.items()))}, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
 
 
@@ -131,6 +133,26 @@ def load_marks():
             return json.load(f)["marks"]
     except FileNotFoundError:
         return {}
+
+
+def slugs(item):
+    b = item.get("b") or []
+    return [b] if isinstance(b, str) else list(b)
+
+
+def marks_width(item):
+    k = len(slugs(item))
+    return MARK_PAD + k * MARK + (k - 1) * MARK_GAP if k else 0
+
+
+def mark_row(x, mid, item, marks, fill):
+    """The marks of a block or tray, left to right from x, centred on the height mid."""
+    out = []
+    for i, s in enumerate(slugs(item)):
+        if s in marks:
+            out.append(f'<g><title>{e(marks[s]["title"])}</title><use href="#bm-{s}" x="{x + i * (MARK + MARK_GAP):g}" '
+                       f'y="{mid - MARK / 2:g}" width="{MARK}" height="{MARK}" style="color:var(--{fill})"/></g>')
+    return "".join(out)
 
 
 def symbol(slug, m):
@@ -257,8 +279,8 @@ def block_height(lines):
 
 
 def tray_label(g):
-    """Where a tray's label goes: left or (lr) right, and the rectangle it covers."""
-    words = W_TRAY * len(g["label"])
+    """Where a tray's label goes: left or (lr) right, and the rectangle it and its marks cover."""
+    words = W_TRAY * len(g["label"]) + marks_width(g)
     lx = g["x"] + g["w"] - 14 - words if g.get("lr") else g["x"] + 14
     return lx, (lx - 6, g["y"] + 6, words + 12, 26)
 
@@ -288,7 +310,7 @@ def wrap(items, width, sep=" · "):
 
 
 # ---------------------------------------------------------------- the drawing and its checks
-def draw(spec, problems, logos=False, marks=None):
+def draw(spec, problems, marks=None):
     W, H = spec["size"]
     name = spec["file"]
     if W > MAX_W:
@@ -306,10 +328,13 @@ def draw(spec, problems, logos=False, marks=None):
         boxes.append((f"tray {k} label", lr))
         if lr[0] < g["x"] + 4 or lr[0] + lr[2] > g["x"] + g["w"] - (36 if g.get("badge") else 4):
             problems.append(f"{name}: tray {k}'s label is wider than the tray")
-    used = sorted({nd["b"] for nd in spec["nodes"].values() if nd.get("b")}) if logos else []
+    marks = marks or {}
+    used = sorted({s for item in list(spec["nodes"].values()) + list(groups.values()) for s in slugs(item)})
     for slug in used:
         if slug not in marks:
             problems.append(f"{name}: no mark {slug!r} in brand_marks.json")
+        elif marks[slug]["licence"] not in MARK_LICENCES:
+            problems.append(f"{name}: mark {slug!r} is {marks[slug]['licence']}, not CC0-1.0 or MIT")
     used = [s for s in used if s in marks]
     kinds = sorted({ed[4] for ed in spec["edges"]}, key=list(KINDS).index)
     defs = [symbol(s, marks[s]) for s in used]
@@ -334,6 +359,7 @@ def draw(spec, problems, logos=False, marks=None):
         lx, _ = tray_label(g)
         o.append(f'<rect x="{g["x"]}" y="{g["y"]}" width="{g["w"]}" height="{g["h"]}" rx="16" style="fill:var(--tray);stroke:{stroke}" stroke-width="2" stroke-dasharray="{dash}" stroke-linecap="round"/>')
         o.append(f'<text x="{lx:g}" y="{g["y"] + 24}" font-size="{T_TRAY}" font-weight="700" style="fill:var(--sub)">{e(g["label"])}</text>')
+        o.append(mark_row(lx + W_TRAY_AT * len(g["label"]) + MARK_PAD, g["y"] + 19, g, marks, "ink"))
         if g.get("badge"):
             o.append(badge(g["x"] + g["w"] - 22, g["y"] + 22, g["badge"]))
     drawn = spec.get("drawn", [])
@@ -417,10 +443,7 @@ def draw(spec, problems, logos=False, marks=None):
                  f'<path d="M{x} {y + 12}a12 12 0 0 1 12-12h{w - 24}a12 12 0 0 1 12 12v{STRIP - 12}H{x}z" style="fill:{acc}"/>')
         cy = y + STRIP + (h - STRIP) / 2
         o.append(f'<rect x="{x + 10}" y="{cy - TILE / 2:.1f}" width="{TILE}" height="{TILE}" rx="7" style="fill:var(--glyph-bg)"/>')
-        if logos and nd.get("b") in marks:
-            o.append(f'<use href="#bm-{nd["b"]}" x="{x + 10 + (TILE - MARK) / 2:g}" y="{cy - MARK / 2:g}" width="{MARK}" height="{MARK}" style="color:var(--glyph)"/>')
-        else:
-            o.append(f'<g transform="translate({x + 13:.1f} {cy - 11:.1f}) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">{glyph(nd["glyph"])}</g>')
+        o.append(f'<g transform="translate({x + 13:.1f} {cy - 11:.1f}) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">{glyph(nd["glyph"])}</g>')
         tx = x + 10 + TILE + 10
         sub = nd.get("s", "").split("|") if nd.get("s") else []
         block = block_height(len(sub))
@@ -429,9 +452,10 @@ def draw(spec, problems, logos=False, marks=None):
         y0 = cy - block / 2 + 12
         title = nd["t"]
         avail = w - (tx - x) - 8 - (10 if nd.get("badge") else 0)
-        if W_TITLE * len(title) > avail or any(W_SUB * len(s) > avail for s in sub):
+        if W_TITLE * len(title) + marks_width(nd) > avail or any(W_SUB * len(s) > avail for s in sub):
             problems.append(f"{name}: text overflows node {k}")
         o.append(f'<text x="{tx}" y="{y0:.1f}" font-size="{T_TITLE}" font-weight="700" style="fill:var(--ink)">{e(title)}</text>')
+        o.append(mark_row(tx + W_TITLE * len(title) + MARK_PAD, round(y0 - 5.5, 1), nd, marks, "ink"))
         for i, line in enumerate(sub):
             o.append(f'<text x="{tx}" y="{y0 + 19 + i * 17:.1f}" font-size="{T_SUB}" style="fill:var(--sub)">{e(line)}</text>')
         if nd.get("badge"):
@@ -530,15 +554,15 @@ def figures(c, problems):
               f"All three keep their data in facts-db, PostgreSQL 16 with the bi-temporal fact graph and schema loop. "
               f"OmniRoute on the VPS is not reachable from c1 while vps-egress is off."),
         groups={
-            "web": dict(x=14, y=250, w=320, h=410, label="services/web"),
-            "le": dict(x=344, y=250, w=312, h=410, label="services/loop-engine"),
-            "mcp": dict(x=666, y=250, w=320, h=410, label="services/mcp: hub-mcp"),
+            "web": dict(x=14, y=250, w=320, h=410, label="services/web", b="nextjs"),
+            "le": dict(x=344, y=250, w=312, h=410, label="services/loop-engine", b="python"),
+            "mcp": dict(x=666, y=250, w=320, h=410, label="services/mcp: hub-mcp", b=["python", "mcp"]),
             "plat": dict(x=14, y=740, w=972, h=132, label="From the platform", lr=True),
         },
         nodes={
             "person": dict(x=14, y=110, w=230, h=76, t="A person", s="in a browser|signs in with OIDC", glyph="user"),
-            "omni": dict(x=500, y=110, w=200, h=76, t="OmniRoute", s="on the VPS: not|reachable from c1", glyph="cloud", kind="gap", planned=True, b="omniroute"),
-            "agent": dict(x=756, y=110, w=230, h=76, t="An agent", s="an MCP client|Claude Code, Codex", glyph="term", b="mcp"),
+            "omni": dict(x=500, y=110, w=200, h=76, t="OmniRoute", s="on the VPS: not|reachable from c1", glyph="cloud", kind="gap", planned=True),
+            "agent": dict(x=756, y=110, w=230, h=76, t="An agent", s="an MCP client|Claude Code, Codex", glyph="term", b=["claude", "codex"]),
             "pages": dict(x=26, y=290, w=296, h=block_height(len(page_lines) + 1) + 24,
                           t=f"{len(pages)} pages", s="|".join(page_lines + [f"{n(c['cards'])} dictionary cards"]), glyph="pages"),
             "api": dict(x=26, y=0, w=296, h=76, t="/api/v1, one client", s="OpenAPI contract|loop control: admins only", glyph="link"),
@@ -547,10 +571,10 @@ def figures(c, problems):
                            s=f"{c['delivery']} delivery, {c['operational']} operational|checked V01 to V08|bundled JSON files", glyph="branch", kind="git"),
             "serve": dict(x=356, y=0, w=288, h=92, t="serve: the HTTP API", s="runs: start, steer, answer|resume, fork, effects|workbench, vault, boxes", glyph="gauge", kind="ctl"),
             "runner": dict(x=356, y=0, w=288, h=92, t="Runner, scheduler", s="checkpoints, judge panels|PAUSED_ASK, then resume|live boxes in hub-agents", glyph="scales", kind="git"),
-            "read": dict(x=678, y=290, w=296, h=108, t=f"Read tools: {c['read']}", s="hub_orient · notebook · c1|GitHub · fact graph · loops|task board · knowledge graph", glyph="doc", b="mcp"),
+            "read": dict(x=678, y=290, w=296, h=108, t=f"Read tools: {c['read']}", s="hub_orient · notebook · c1|GitHub · fact graph · loops|task board · knowledge graph", glyph="doc"),
             "adm": dict(x=678, y=0, w=296, h=108, t=f"Admin-gated tools: {c['admin']}", s="loop: start, steer, approve|work: create, claim, update|hand off, release, comment|facts_assert", glyph="sync", kind="ctl"),
             "oauth": dict(x=678, y=0, w=296, h=76, t="OAuth bearer check", s="tokens issued by Keycloak|refusals name the metadata", glyph="shield", kind="id"),
-            "kc": dict(x=30, y=780, w=180, h=76, t="Keycloak", s="OIDC sign-in|hub-mcp's tokens", glyph="key", kind="id", b="keycloak"),
+            "kc": dict(x=30, y=780, w=180, h=76, t="Keycloak", s="OIDC sign-in|hub-mcp's tokens", glyph="key", kind="id"),
             "fdb": dict(x=226, y=780, w=534, h=76, t="facts-db: PostgreSQL 16", s="bi-temporal fact graph|schema loop: runs, steps, tasks, effects, runtime facts", glyph="db", kind="data", b="postgres"),
             "src": dict(x=776, y=780, w=194, h=76, t="Read sources", s="notebook checkout|c1 API · GitHub", glyph="doc", b="github"),
         },
@@ -607,14 +631,14 @@ def figures(c, problems):
             "r503": dict(x=224, y=258, w=172, h=64, t="503 refused", s="no slot taken", glyph="stop", kind="gap", risk=True),
             "r409": dict(x=418, y=258, w=172, h=64, t="409 conflict", s="no slot taken", glyph="stop", kind="gap", risk=True),
             "script": dict(x=30, y=496, w=172, h=92, t="script", s="argv, no shell|PASS, FAIL|or BLOCKED", glyph="term", kind="git"),
-            "worker": dict(x=224, y=496, w=172, h=92, t="worker", s="a builder, its|own worktree|bounded rounds", glyph="branch", kind="git"),
+            "worker": dict(x=224, y=496, w=172, h=92, t="worker", s="a builder, its|own worktree|bounded rounds", glyph="branch", kind="git", b=["claude", "codex"]),
             "dia": dict(x=418, y=496, w=172, h=92, t="diamond", s="routes on risk|facts from|the diff", glyph="diamond", kind="git"),
             "judges": dict(x=622, y=496, w=162, h=92, t="judges", s="blind, each|own criteria|in parallel", glyph="scales", kind="git"),
             "join": dict(x=806, y=496, w=156, h=92, t="join", s="all, or|a quorum", glyph="link", kind="git"),
             "ask": dict(x=30, y=742, w=200, h=92, t="PAUSED_ASK", s="a person answers|then resume; done|steps never rerun", glyph="pause", kind="ctl"),
             "deliv": dict(x=310, y=742, w=200, h=92, t="DELIVERED", s="receipt of each step|receipt_sha256|same run, same bytes", glyph="receipt", kind="git"),
             "emit": dict(x=532, y=742, w=200, h=92, t="emit-facts", s="receipt as evidence|append-only SQL|the loader applies", glyph="sync", kind="data"),
-            "fdb": dict(x=754, y=742, w=216, h=92, t="facts-db", s="PostgreSQL 16|evidence by sha256|graded measured_live", glyph="db", kind="data"),
+            "fdb": dict(x=754, y=742, w=216, h=92, t="facts-db", s="PostgreSQL 16|evidence by sha256|graded measured_live", glyph="db", kind="data", b="postgres"),
         },
         edges=[
             ("caller", "R", "gate", "L", "ctl", "", {}),
@@ -699,7 +723,7 @@ def figures(c, problems):
               "the fact that held then, as the store knew it then. The four trust grades, highest first: measured_live, sourced, "
               "inferred, not_tested; graph_query's min_trust keeps a grade and every grade above it."),
         groups={
-            "tables": dict(x=14, y=114, w=972, h=212, label="Three tables in facts-db (PostgreSQL 16) or a SQLite file"),
+            "tables": dict(x=14, y=114, w=972, h=212, label="Three tables in facts-db (PostgreSQL 16) or a SQLite file", b="postgres"),
             "clocks": dict(x=14, y=356, w=972, h=372, label="Two clocks: one fact replaced, never deleted"),
             "grades": dict(x=14, y=752, w=972, h=136, label="Four trust grades, highest first: min_trust keeps a grade and those above"),
         },
@@ -725,9 +749,8 @@ def main(argv):
     args = argv[1:]
     check = args == ["--check"]
     write_marks = args == ["--write-marks"]
-    logos = len(args) == 3 and args[0] == "--logos" and args[1] == "--out"
-    if args and not (check or write_marks or logos):
-        print("usage: build.py [--check | --write-marks | --logos --out <dir>]", file=sys.stderr)
+    if args and not (check or write_marks):
+        print("usage: build.py [--check | --write-marks]", file=sys.stderr)
         return 2
     marks_json = marks_from_ts()
     if write_marks:
@@ -735,21 +758,14 @@ def main(argv):
             f.write(marks_json)
         print("wrote brand_marks.json:", len(json.loads(marks_json)["marks"]), "marks")
         return 0
-    out_dir = OUT
-    if logos:
-        out_dir = os.path.abspath(args[2])
-        if os.path.normcase(out_dir) == os.path.normcase(OUT):
-            print("--logos draws into another folder, never over the committed SVGs", file=sys.stderr)
-            return 2
-        os.makedirs(out_dir, exist_ok=True)
     counts = live_counts()
     problems, stale = [], []
     specs = figures(counts, problems)
     check_contrast(problems)
-    marks = load_marks() if logos else {}
-    drawn = [(spec["file"], draw(spec, problems, logos, marks).encode("utf-8")) for spec in specs]
+    marks = load_marks()
+    drawn = [(spec["file"], draw(spec, problems, marks).encode("utf-8")) for spec in specs]
     for file, svg in drawn:
-        path = os.path.join(out_dir, file)
+        path = os.path.join(OUT, file)
         if check:
             try:
                 with open(path, "rb") as f:
@@ -761,7 +777,7 @@ def main(argv):
         elif not problems:
             with open(path, "wb") as f:
                 f.write(svg)
-            print("wrote", path if logos else file)
+            print("wrote", file)
     if check:
         try:
             with open(MARKS_FILE, "rb") as f:

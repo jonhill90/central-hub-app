@@ -5,7 +5,7 @@ import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, 
 import path from 'node:path'
 import { parse } from 'yaml'
 import { renderNote, type LinkResolver } from './notebook-render'
-import { BACKLOG_MAX_BYTES, BACKLOG_PATH } from './backlog'
+import { BACKLOG_MAX_BYTES, BACKLOG_MAX_TEXT, BACKLOG_PATH } from './backlog'
 
 export interface NoteMeta { path: string; title: string; description: string; tags: string[] }
 export interface FolderView { path: string; folders: { name: string; path: string }[]; notes: NoteMeta[]; index: string | null }
@@ -233,9 +233,9 @@ export function readNotebookBacklog(rel: string = BACKLOG_PATH): { ok: true; tex
   try {
     const st = statSync(real)
     if (!st.isFile()) return { ok: false, reason: 'the notebook has no program backlog file' }
-    if (st.size > BACKLOG_MAX_BYTES) return { ok: false, reason: `the program backlog file is over ${BACKLOG_MAX_BYTES / 1024} KiB` }
+    if (st.size > BACKLOG_MAX_BYTES) return { ok: false, reason: `the program backlog file is over ${BACKLOG_MAX_TEXT}` }
     const text = readBoundedUtf8(real, BACKLOG_MAX_BYTES + 1)
-    if (Buffer.byteLength(text, 'utf8') > BACKLOG_MAX_BYTES) return { ok: false, reason: `the program backlog file is over ${BACKLOG_MAX_BYTES / 1024} KiB` }
+    if (Buffer.byteLength(text, 'utf8') > BACKLOG_MAX_BYTES) return { ok: false, reason: `the program backlog file is over ${BACKLOG_MAX_TEXT}` }
     return { ok: true, text }
   } catch { return { ok: false, reason: 'the program backlog file cannot be read' } }
 }

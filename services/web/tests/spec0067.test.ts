@@ -113,9 +113,10 @@ describe('readNotebookBacklog: bounded, inside the notebook, never throwing (spe
       expect(r.ok, p).toBe(false)
     }
   })
-  it('refuses a file over 512 KiB rather than cut it', () => {
-    expect(BACKLOG_MAX_BYTES).toBe(512 * 1024)
-    expect(readNotebookBacklog('data/big.json')).toEqual({ ok: false, reason: 'the program backlog file is over 512 KiB' })
+  // Spec 0070 raised the limit from 512 KiB to 2 MiB (the live backlog is near 500 KiB).
+  it('refuses a file over 2 MiB rather than cut it', () => {
+    expect(BACKLOG_MAX_BYTES).toBe(2 * 1024 * 1024)
+    expect(readNotebookBacklog('data/big.json')).toEqual({ ok: false, reason: 'the program backlog file is over 2 MiB' })
   })
   it('says why with no file, no notebook, a missing folder or the notebook closed, and never throws', () => {
     expect(readNotebookBacklog('data/missing.json')).toEqual({ ok: false, reason: 'the notebook has no program backlog file' })
@@ -147,7 +148,8 @@ describe('parseBacklog, its summary and filters (spec 0067)', () => {
     expect(read.objective).toBe('Ship the hub')
   })
   it('buckets closed, owner-gated and open work, owner gates included', () => {
-    expect(['done', 'merged', 'verified'].map((s) => bucketOf(s))).toEqual(['done', 'done', 'done'])
+    // Spec 0070: merged is its own bucket (awaiting proof), never done.
+    expect(['done', 'merged', 'verified'].map((s) => bucketOf(s))).toEqual(['done', 'merged', 'done'])
     expect(bucketOf('blocked_owner')).toBe('owner')
     expect(bucketOf('todo', true)).toBe('owner')
     expect(bucketOf('done', true)).toBe('done')
@@ -156,13 +158,14 @@ describe('parseBacklog, its summary and filters (spec 0067)', () => {
   it('orders waves naturally and counts each one, a wave with no item left out', () => {
     expect(['10', '2', '0B', '1', '0A'].sort(waveOrder)).toEqual(['0A', '0B', '1', '2', '10'])
     expect(read.waves).toEqual([
-      { id: '0A', title: 'Ledger', total: 1, done: 1 }, { id: '1', title: 'Facts truth', total: 1, done: 1 },
+      { id: '0A', title: 'Ledger', total: 1, done: 1 }, { id: '1', title: 'Facts truth', total: 1, done: 0 },
       { id: '2', title: 'First screens', total: 2, done: 0 }, { id: '10', title: 'Later', total: 2, done: 0 },
     ])
   })
   it('sums total, done, open, waiting on owner and the completion share', () => {
-    expect(backlogSummary(read.items)).toEqual({ total: 7, done: 2, open: 3, owner: 2, percent: 28 })
-    expect(backlogSummary([])).toEqual({ total: 0, done: 0, open: 0, owner: 0, percent: 0 })
+    // Spec 0070: verified done and merged apart; the share counts verified done only.
+    expect(backlogSummary(read.items)).toEqual({ total: 7, done: 1, merged: 1, open: 3, owner: 2, active: 6, percent: 14 })
+    expect(backlogSummary([])).toEqual({ total: 0, done: 0, merged: 0, open: 0, owner: 0, active: 0, percent: 0 })
   })
   it('filters by status bucket, wave, repo and every search word', () => {
     expect(filterBacklog(read.items, NO_FILTER)).toHaveLength(7)
@@ -180,17 +183,19 @@ describe('parseBacklog, its summary and filters (spec 0067)', () => {
 })
 
 describe('/work\'s Program Backlog panel (spec 0067)', () => {
-  it('draws the KPI bar, the wave pills, the filters and the table, under the live board', () => {
+  // Spec 0070: the KPIs count verified done and merged apart, the table opens on the active view (6 of 7 here: all but
+  // the one verified done) with its view pills, and the panel moved above the live board.
+  it('draws the KPI bar, the wave pills, the filters and the table, above the live board', () => {
     const h = html(createElement(WorkBacklog, { read: parseBacklog(JSON.stringify(BACKLOG)) }))
     expect(h).toContain('data-testid="work-backlog"')
     expect(h).toContain('Program Backlog')
-    for (const [k, v] of [['Total items', 7], ['Verified / Done', 2], ['Open', 3], ['Waiting on owner', 2], ['Complete', '28%']]) expect(h).toContain(`<dt>${k}</dt><dd>${v}</dd>`)
+    for (const [k, v] of [['Total items', 7], ['Verified done', 1], ['Merged (awaiting proof)', 1], ['Open', 3], ['Waiting on owner', 2], ['Verified complete', '14%']]) expect(h).toContain(`<dt>${k}</dt><dd>${v}</dd>`)
     expect(h.match(/class="bl-wave"/g)).toHaveLength(4)
-    for (const l of ['All', 'Open', 'Waiting on owner', 'Done']) expect(h).toContain(`>${l}</button>`)
+    for (const l of ['All', 'Active / Open', 'Waiting on owner', 'Verified done']) expect(h).toContain(`>${l} <small>`)
     expect(h).toContain('aria-label="Search the backlog"')
-    expect(h.match(/<tr class="b-/g)).toHaveLength(7)
+    expect(h.match(/<tr class="b-/g)).toHaveLength(6)
     const page = src('src/app/work/page.tsx')
-    expect(page.indexOf('<WorkBoardClient')).toBeLessThan(page.indexOf('<WorkBacklog read={backlog} />'))
+    expect(page.indexOf('<WorkBacklog read={backlog} />')).toBeLessThan(page.indexOf('<WorkBoardClient'))
   })
   it('draws at most one page of rows, with Show more', () => {
     const many = { items: Array.from({ length: BACKLOG_PAGE + 7 }, (_, i) => item(`N-${i}`, '1', 'todo')) }

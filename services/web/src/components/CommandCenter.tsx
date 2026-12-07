@@ -7,7 +7,8 @@
 // screen is one grid on one live stream (HomeActivityDeck with the hero as its lead): a compact hero, the night shift and
 // the default-if-no-reply asks side by side and the milestone track under them, so all of it is above the fold at
 // 1440x900; every count counts up to itself, and pointing at a stat spotlights its items (HomeBrush). While a run is
-// RUNNING the page says so (data-hub-live) and the shell's logo glows.
+// RUNNING the page says so (data-hub-live) and the shell's logo glows. Spec 0070: the notebook's Program Backlog as one
+// card under the first screen's grid (BacklogSummaryCard), Verified done of the total and what is open.
 import Link from 'next/link'
 import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Gauge, Layers, ListChecks, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
 import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
@@ -23,6 +24,8 @@ import { RunPill, when } from './RunParts'
 import { fromRuns, mergeActivity, type HubActivityEvent } from '@/lib/hub-activity-stream'
 import { CountUp } from './CountUp'
 import { HomeBrush } from './HomeBrush'
+import { BacklogSummaryCard } from './BacklogSummaryCard'
+import type { BacklogRead } from '@/lib/backlog'
 
 function Kpi({ label, m, Icon, href, alert, brush }: { label: string; m: Pulse; Icon: typeof Activity; href: string; alert?: boolean; brush?: string }) {
   return (
@@ -46,7 +49,9 @@ export const WORKSPACES = [
   { href: '/profile', label: 'Profile', text: 'Avatar, password link and defaults', Icon: UserRound },
 ]
 
-export function CommandCenter({ sheets, list, asked = list, stats, view, now, loops = null, activity = null, graphs = BUNDLED_GRAPHS, notebook = null }: {
+export function CommandCenter({ sheets, list, asked = list, stats, view, now, loops = null, activity = null, graphs = BUNDLED_GRAPHS, notebook = null, backlog = null }: {
+  /** Spec 0070: the notebook's program backlog, for its summary card; null when not read. */
+  backlog?: BacklogRead | null
   sheets: number | null
   /** Spec 0066: the loop graphs' topologies the Systems × Agents map derives its flows from (the bundled ones by default). */
   graphs?: readonly GraphTopology[]
@@ -91,6 +96,7 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
       </div>
       <HomeActivityDeck initial={initial} poll={activity?.poll ?? false} now={now} facts={stats && stats.available ? stats.facts : null} graphs={loops?.count ?? null}
         asksKnown={liveAsks !== null} map={{ model: map, stats: mapStats }} />
+      <BacklogSummaryCard read={backlog} />
       <section className="tiles kpis cc-kpis" aria-label="Key numbers">
         <Kpi label="Agents" m={agentPulse(view, sheets)} Icon={Bot} href="/agents" brush="agents" />
         <Kpi label="Needs input" m={needs} Icon={BellRing} href="/runs?status=PAUSED_ASK" alert={needs.known && (needs.value ?? 0) > 0} brush="asks" />

@@ -42,14 +42,26 @@ GL_FACTS = {"renderer": "webgl-3d", "settled": True, "lit_pixel_ratio": 0.09, "n
 # Spec 0066: the Systems × Agents map, the studio and the notebook's vault in 3D when they pass.
 MAP_OK = {"agents": 6, "systems": 8, "edges": 31, "pulse": "quiet"}
 GL_NOTEBOOK = {"renderer": "webgl-3d", "ready": True, "settled": True, "nodes": 5400, "edges": 9000, "lit_pixel_ratio": 0.03, "nan_positions": 0}
+# Spec 0070: what the first screens and the closed backlog items read when they pass.
+HOVER_OK = {"x": 640, "y": 300, "source": "hover", "focused": True, "hovered": True, "spotlight_matches": True, "near": 9}
+FACTS_FS_OK = {"stage": {"top": 220, "bottom": 660}, "dock": {"top": 300, "bottom": 900}, "toggle_visible": True, "pills_visible": False}
+WORK_OK = {"work_backlog": {"top": 150, "bottom": 1900, "kpis": {"top": 210, "bottom": 300}, "connected": True, "view": "active",
+                            "rows": 50, "first_bucket": "open", "rows_on_first_screen": 4},
+           "work_deck": {"top": 1950, "bottom": 2000, "compact": True, "events": 0}}
 PAGE_OK = {
-    "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": GL_FACTS},
+    "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": {**GL_FACTS, "drift": 2.4},
+               "facts_first_screen": FACTS_FS_OK, "hover_probe": HOVER_OK},
     "/": {"testids_first_screen": {i: ON for i in ("home-systems-map", "home-night-shift", "home-milestones",
                                                          "home-default-if-no-reply", "home-changed-overnight")},
-          "renderers": ["svg"], "systems_map": MAP_OK},
+          "renderers": ["svg"], "systems_map": MAP_OK, "home_backlog": {"top": 700, "connected": True, "total": 268, "done": 120},
+          "home_clipped": {"overnight": 0, "milestones": 0}, "sam_why_truncated": False},
+    "/work": WORK_OK,
+    "/harness": {"topo_hop": {"hop": "agent:builder", "side": "above", "overlaps": 0, "labels": 30}},
+    "/dictionary": {"dictionary_cards": {"cards": 120, "min_card_font_px": 11.5, "static_fallback_cards": 0}},
+    "/agents": {"agents_at_work": {"working": 0, "lanes": 0, "walking": 0, "bots": 6, "standing_by_dupes": 0}},
     "/studio": {"testids_first_screen": {"studio-palette": ON, "studio-grid": ON}, "studio": {"cards": 7, "preset": "command-ops"}},
     "/notebook": {"testids_first_screen": {"notebook-graph": ON}, "notebook_graph": {"state": "empty", "nodes": 0, "edges": 0}},
-    "/runs": {"loop_definition_cards": 19},
+    "/runs": {"loop_definition_cards": 19, "runs_first_screen": {"deck": {"top": 160, "bottom": 640}, "idle": True, "sorter": {"top": 220, "bottom": 500}}},
     "/connect/systems": {"egress_badges": [{"status": "unreachable_from_c1", "kind": "obsidian"},
                                            {"status": "unreachable_from_c1", "kind": "proxmox"},
                                            {"status": "needs_egress_switch", "kind": "paperclip"}]},
@@ -77,11 +89,18 @@ def results(graph: dict | None, **route) -> list[dict]:
     return out
 
 
-def run_results(**fields) -> list[dict]:
-    """Spec 0064: the recorded-run phase's rows, /runs/<id> in every viewport (with `fields` changed)."""
+AGENTS_RUN_OK = {"agents_at_work": {"working": 1, "lanes": 1, "walking": 1, "bots": 6, "standing_by_dupes": 0}}
+
+
+def run_results(agents: dict | None = None, **fields) -> list[dict]:
+    """Spec 0064: the recorded-run phase's rows, /runs/<id> in every viewport (with `fields` changed); spec 0070: and
+    /agents under its route key (with `agents` changed)."""
     return [{**HEALTHY, **RUN_PAGE_OK, "route": H.RUN_DETAIL_ROUTE, "viewport": v["name"], "phase": "recorded-run",
              "screenshot": f"{v['name']}-{H.RUN_DETAIL_SHOT}.png", "screenshot_full": f"{v['name']}-{H.RUN_DETAIL_SHOT}-full.png",
-             **fields} for v in H.VIEWPORTS]
+             **fields} for v in H.VIEWPORTS] + [
+            {**HEALTHY, **AGENTS_RUN_OK, "route": H.AGENTS_RUN["key"], "viewport": v["name"], "phase": "recorded-run",
+             "screenshot": f"{v['name']}-{H.AGENTS_RUN['shot']}.png", "screenshot_full": f"{v['name']}-{H.AGENTS_RUN['shot']}-full.png",
+             **(agents or {})} for v in H.VIEWPORTS]
 
 
 def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, run_res: list[dict] | None = None,
@@ -110,8 +129,9 @@ class Manifest(unittest.TestCase):
         tmp, out, _, m = run_manifest(STICK_FIGURES, "baseline")
         with tmp:
             self.assertEqual(m["facts_sql_sha256"], hashlib.sha256(FIXTURE.read_bytes()).hexdigest())
-            # Spec 0064: and the brain capture and the recorded run's page, in every viewport.
-            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 2) * len(H.VIEWPORTS))
+            # Spec 0064: and the brain capture and the recorded run's page, in every viewport; spec 0070: and /agents
+            # after the recorded run.
+            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 3) * len(H.VIEWPORTS))
             for s in m["screenshots"]:
                 self.assertEqual(s["sha256"], hashlib.sha256((out / s["file"]).read_bytes()).hexdigest())
             self.assertEqual(m["metrics_sha256"], hashlib.sha256((out / "metrics.json").read_bytes()).hexdigest())
@@ -142,6 +162,69 @@ class Manifest(unittest.TestCase):
 def changed(base: dict, route: str, viewport: str | None, **fields) -> list[dict]:
     """The passing results with one route's fields changed (in one viewport, or all)."""
     return [{**r, **fields} if r["route"] == route and viewport in (None, r["viewport"]) else r for r in results(base)]
+
+
+class Spec0070(unittest.TestCase):
+    def check(self, route: str, viewport: str = "desktop-dark", notebook: bool = False, **fields) -> list[str]:
+        return H.evaluate_spec0070({**HEALTHY, **PAGE_OK.get(route, {}), "route": route, "viewport": viewport, **fields}, notebook)
+
+    def test_a_passing_run_records_spec0070_and_gates_on_it(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(metrics["spec0070_pass"] and m["assert_spec0070_pass"] and m["gate_pass"], m["spec0070_failures"])
+            self.assertEqual(set(metrics["agents_run_checks"]), {v["name"] for v in H.VIEWPORTS})
+            self.assertEqual(metrics["dictionary_cards"]["desktop-dark"]["min_card_font_px"], 11.5)
+
+    def test_every_page_passes_with_its_good_numbers(self):
+        for route in ("/", "/work", "/facts", "/runs", "/agents", "/harness", "/dictionary"):
+            for v in H.VIEWPORTS:
+                if route == "/facts" and v["mobile"]:
+                    continue
+                self.assertEqual(self.check(route, v["name"], notebook=True), [], f"{route} {v['name']}")
+
+    def test_work_needs_the_backlog_on_the_first_screen_on_its_active_view(self):
+        bad = {"top": 1700, "kpis": {"bottom": 1800}, "connected": True, "view": "all", "rows": 50, "first_bucket": "done", "rows_on_first_screen": 0}
+        f = self.check("/work", work_backlog=bad)
+        self.assertEqual(len(f), 5, f)
+        self.assertIn("no Program Backlog panel on /work", self.check("/work", work_backlog=None))
+        self.assertIn("the Program Backlog is not connected though a notebook is",
+                      self.check("/work", notebook=True, work_backlog={"top": 100, "connected": False}))
+        self.assertEqual(self.check("/work", work_backlog={"top": 100, "connected": False}), [])
+        self.assertIn("the idle live coordination is not one row", self.check("/work", work_deck={"events": 0, "compact": False}))
+
+    def test_home_needs_its_backlog_card_and_no_clipped_or_cut_text(self):
+        self.assertIn("no Program Backlog card on /", self.check("/", home_backlog=None))
+        self.assertIn("2 clipped items in the milestones card", self.check("/", "mobile-dark", home_clipped={"overnight": 0, "milestones": 2}))
+        self.assertIn("the Systems × Agents line is cut", self.check("/", sam_why_truncated=True))
+
+    def test_facts_needs_its_stage_and_dock_and_a_hover_that_spotlights(self):
+        phone = self.check("/facts", "mobile-dark", facts_first_screen={**FACTS_FS_OK, "dock": {"top": 800}, "pills_visible": True})
+        self.assertEqual(len(phone), 2, phone)
+        self.assertEqual(self.check("/facts", "mobile-dark", hover_probe=None), [])  # a phone is not hovered
+        self.assertIn("no neighbour-hover probe (the stage gave no probe hub)", self.check("/facts", hover_probe=None))
+        self.assertTrue(any(x.startswith("hovering the probe hub") for x in self.check("/facts", hover_probe={**HOVER_OK, "source": "hub"})))
+        self.assertIn("the hovered node's spotlight lists no neighbour", self.check("/facts", hover_probe={**HOVER_OK, "near": 0}))
+        self.assertTrue(any(x.startswith("hovering the probe hub") for x in self.check("/facts", hover_probe={**HOVER_OK, "spotlight_matches": False})))
+        self.assertTrue(any(x.startswith("hovering the probe hub") for x in self.check("/facts", hover_probe={**HOVER_OK, "hovered": False})))
+        self.assertIn("the 3D nodes do not drift", self.check("/facts", gl_state={**GL_FACTS, "drift": 0}))
+
+    def test_runs_harness_dictionary_and_agents(self):
+        self.assertIn("the idle runs deck ends at 1300, below the first screen",
+                      self.check("/runs", runs_first_screen={"deck": {"bottom": 1300}, "idle": True, "sorter": {"top": 1}}))
+        self.assertEqual(self.check("/runs", "mobile-dark", runs_first_screen={"deck": {"bottom": 1300}, "idle": True, "sorter": {"top": 1}}), [])
+        self.assertEqual(self.check("/harness", topo_hop={"hop": "agent:researcher", "overlaps": 1}), ["the hopping tag on agent:researcher covers 1 labels"])
+        self.assertIn("min_card_font_px 9 < 11", self.check("/dictionary", dictionary_cards={"cards": 3, "min_card_font_px": 9, "static_fallback_cards": 0}))
+        self.assertIn("1 cards fell back to a static picture", self.check("/dictionary", dictionary_cards={"cards": 3, "min_card_font_px": 12, "static_fallback_cards": 1}))
+        self.assertIn("2 scenes say standing by twice", self.check("/agents", agents_at_work={"standing_by_dupes": 2}))
+
+    def test_the_recorded_run_needs_a_working_agent_and_a_walking_bot(self):
+        for agents, want in (({"agents_at_work": {"working": 0, "walking": 1}}, "data-working 0"),
+                             ({"agents_at_work": {"working": 1, "walking": 0}}, "no walking bot"),
+                             ({"agents_at_work": None}, "no Agents at work strip")):
+            tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", run_res=run_results(agents=agents))
+            with tmp:
+                self.assertFalse(m["assert_spec0070_pass"] or m["gate_pass"])
+                self.assertTrue(any(x.startswith(want) for f in metrics["agents_run_checks"].values() for x in f["failures"]), want)
 
 
 class Spec0068(unittest.TestCase):
@@ -227,7 +310,7 @@ class Spec0064(unittest.TestCase):
             self.assertTrue(m["assert_brain_pass"] and m["assert_run_detail_pass"] and m["gate_pass"])
             self.assertEqual(set(metrics["brain_checks"]), {v["name"] for v in H.VIEWPORTS})
             self.assertEqual(set(metrics["run_detail_checks"]), {"/runs/gate-pr-review"})
-            self.assertEqual(m["extra_captures"], ["/facts#brain"])
+            self.assertEqual(m["extra_captures"], ["/facts#brain", "/agents#recorded-run"])
             self.assertEqual(m["run_detail_routes"], ["/runs/gate-pr-review"])
             files = {s["file"] for s in m["screenshots"]}
             self.assertIn("desktop-dark-facts-brain.png", files)

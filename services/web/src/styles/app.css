@@ -2737,3 +2737,91 @@ input.studio-title:hover, input.studio-title:focus { border-color: var(--border)
 .sys-boxes > p { margin: 0 0 12px; max-width: 90ch; }
 @media (max-width: 1200px) { .so-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .so-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Spec 0070: the first screens and a phone's polish.
+   /work: the Program Backlog first under the head, six counts (Verified done and Merged apart), its views as wrapping
+   pills; the live coordination one row while idle. /runs: an idle deck's views below the top row fold into one row.
+   /: the Program Backlog card; the Systems × Agents line wraps; on a phone the overnight counts and the milestone track
+   wrap inside their cards (nothing clipped or scrolled sideways) and the map gains a touch list. /facts: on a phone the
+   grade and kind pills fold behind one Filters button; the dock's waffle lights the squares events touched. */
+.wb-page-head + .bl { margin-top: 8px; }
+.bl-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.bl-kpis .bl-k-done dd { color: var(--text); }
+.bl-kpis .bl-k-merged dd { color: var(--cat-1); }
+.bl-kpis .bl-k-owner dd { color: var(--warn); }
+.bl-seg { display: flex; flex-wrap: wrap; gap: 4px; border: 0; overflow: visible; max-width: 100%; }
+.bl-seg button, .bl-seg button:last-child { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; }
+.bl-seg button small { font-variant-numeric: tabular-nums; color: var(--muted); }
+.bl-seg button[aria-checked="true"] { border-color: var(--text); background: var(--accent-soft); }
+.pill.bl-st.b-merged { color: var(--cat-1); border-color: var(--cat-1); }
+.xr-deck-compact { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 8px 14px; margin: 14px 0; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.xr-deck-compact h2 { margin: 0; font-size: 14px; }
+.xr-deck-compact p { margin: 0; flex: 1 1 260px; min-width: 0; }
+.runs-deck-more { margin: 10px 0 14px; }
+.runs-deck-more > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.runs-deck-more > summary .small { font-weight: 400; }
+.runs-deck-more[open] > summary { margin-bottom: 10px; }
+.runs-deck-idle .runs-top-row { margin: 8px 0 0; }
+.cc-backlog { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; padding: 10px 16px; margin: 0 0 14px; }
+.cc-backlog h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 15px; }
+.cc-backlog-bar { display: grid; gap: 4px; flex: 1 1 220px; min-width: 0; font-size: 13px; }
+.cc-backlog-bar strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.cc-backlog-counts { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; }
+.cc-backlog-counts a { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 9px; border: 1px solid var(--border-subtle); border-radius: 999px; font-size: 12.5px; color: var(--muted); text-decoration: none; }
+.cc-backlog-counts b { color: var(--text); font-variant-numeric: tabular-nums; }
+.cc-backlog-counts .warn a { border-color: var(--warn); }
+.cc-backlog-why { margin: 0; flex: 1 1 240px; }
+.sam-why { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.sam-touch { display: none; }
+.lkg-filter-toggle { display: none; }
+.xd-grid .xr-cell.live { box-shadow: 0 0 0 1.5px var(--info); animation: xd-live 1.8s ease-in-out infinite; }
+.xd-live { color: var(--info); font-weight: 600; }
+@keyframes xd-live { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .xd-grid .xr-cell.live { animation: none; } }
+html[data-motion="reduced"] .xd-grid .xr-cell.live { animation: none; }
+@media (max-width: 900px) { .bl-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .bl { padding: 12px; }
+  .bl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .bl-kpis > div { padding: 6px 10px; }
+  .bl-kpis dd { font-size: 18px; }
+  .bl-waves { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .bl-waves::-webkit-scrollbar { display: none; }
+  .bl-wave { flex: none; }
+  .bl-filters .bl-q { flex: 1 1 100%; }
+  .bl-filters .bl-q input { max-width: none; flex: 1 1 auto; }
+  .xr-ons-counts { flex-wrap: wrap; overflow-x: visible; }
+  .xr-ons-counts li { flex: 0 1 auto; }
+  .xr-ons-newest { white-space: normal; overflow-wrap: anywhere; }
+  .cc-top .xr-milestones { overflow-x: visible; }
+  .cc-top .xr-track { min-width: 0; grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 8px; }
+  .cc-top .xr-track li:nth-child(3n + 1)::before { display: none; }
+  .cc-top .xr-track b { font-size: 12px; overflow-wrap: anywhere; }
+  .sam-touch { display: block; }
+  .sam-touch-sys { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 4px 0 0; padding: 0; }
+  .sam-touch-sys a { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 44px; padding: 5px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius); color: var(--text); text-decoration: none; font-size: 13px; }
+  .sam-touch-sys .live a { border-color: var(--info); }
+  .sam-touch-sys a .muted { font-size: 12px; }
+  .sam-touch-agents { margin: 6px 0 0; }
+  .lkg-filter-toggle { display: inline-flex; flex: none; }
+  .lkg-pills:not(.open) { display: none; }
+  /* /facts on a phone: the head, the views and the toolbar each one row (Assert beside the title, the search and the
+     Filters button together, pinch for zoom), a shorter stage, and the dock straight under the stage, the stage's
+     legends and hints after it, so the stage and the dock's spotlight share the first screen. */
+  .facts-page .facts-head .facts-sum { order: 3; font-size: 12.5px; }
+  .facts-meta-row .facts-count { display: none; }
+  .facts-views-row .view-switch { flex-wrap: nowrap; }
+  .facts-views-row .view-switch a { padding: 4px 7px; font-size: 12.5px; white-space: nowrap; }
+  .facts-views-row .view-switch a svg { display: none; }
+  .fd-line > summary { flex-wrap: nowrap; min-width: 0; }
+  .fd-line > summary > .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fd-line .fd-grades { flex: none; white-space: nowrap; }
+  .lkg-tools .lkg-search { flex: 1 1 0; min-width: 0; }
+  .lkg-tools > button[aria-label^="Zoom"] { display: none; }
+  .lkg-stage { height: 256px; }
+  .fg-wrap.has-insp > .lkg-main { display: contents; }
+  .fg-wrap.has-insp > .lkg-main > * { order: 3; }
+  .fg-wrap.has-insp > .lkg-main > .xr-agents-bar { order: 0; }
+  .fg-wrap.has-insp > .lkg-main > .lkg-stage, .fg-wrap.has-insp > .lkg-main > .graph-scroll { order: 1; }
+  .fg-wrap.has-insp > .lkg-side { order: 2; }
+}

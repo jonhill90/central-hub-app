@@ -3,24 +3,28 @@
 // .backlog(), parsed by backlog.ts) and hands it here; the KPI bar, the wave pills, the filters and the table work in the
 // browser on that one read. At most BACKLOG_PAGE rows are drawn at a time, with Show more, so the DOM stays small. With
 // no backlog file mounted it says so and why.
+// Spec 0070: it is the first panel under /work's head. Verified done and Merged (awaiting proof) are counted apart, the
+// completion bar counts verified done only, and the table opens on the active view (everything not verified done, the
+// in-progress work first), with one-click views for Waiting on owner, Merged, Verified done and All.
 import { useMemo, useState } from 'react'
 import { ClipboardList, Search } from 'lucide-react'
-import { BACKLOG_BUCKETS, BACKLOG_PAGE, NO_FILTER, backlogSummary, filterBacklog, type BacklogBucket, type BacklogFilter, type BacklogItem, type BacklogRead } from '@/lib/backlog'
+import { BACKLOG_BUCKETS, BACKLOG_PAGE, BACKLOG_VIEWS, DEFAULT_FILTER, backlogSummary, filterBacklog, type BacklogBucket, type BacklogFilter, type BacklogItem, type BacklogRead } from '@/lib/backlog'
 
 const NONE: BacklogItem[] = []
-const BUCKET_LABEL: Record<BacklogBucket, string> = { open: 'Open', owner: 'Waiting on owner', done: 'Done' }
+const BUCKET_LABEL = Object.fromEntries(BACKLOG_BUCKETS.map((b) => [b.id, b.label])) as Record<BacklogBucket, string>
 
 export function WorkBacklog({ read }: { read: BacklogRead }) {
-  const [f, setF] = useState<BacklogFilter>(NO_FILTER)
+  const [f, setF] = useState<BacklogFilter>(DEFAULT_FILTER)
   const [shown, setShown] = useState(BACKLOG_PAGE)
   const items = read.connected ? read.items : NONE
   const all = useMemo(() => backlogSummary(items), [items])
   const rows = useMemo(() => filterBacklog(items, f), [items, f])
+  const counts: Record<(typeof BACKLOG_VIEWS)[number]['id'], number> = { all: all.total, active: all.active, open: all.open, owner: all.owner, merged: all.merged, done: all.done }
   const repos = useMemo(() => [...new Set(items.map((i) => i.repo).filter(Boolean))].sort(), [items])
   const set = (patch: Partial<BacklogFilter>) => { setF((x) => ({ ...x, ...patch })); setShown(BACKLOG_PAGE) }
 
   return (
-    <section className="bl" data-testid="work-backlog" aria-labelledby="bl-title">
+    <section className="bl" data-testid="work-backlog" aria-labelledby="bl-title" data-view={f.bucket}>
       <div className="bl-head">
         <h2 id="bl-title"><ClipboardList size={20} aria-hidden="true" /> Program Backlog</h2>
         {read.connected && <small className="muted">from the notebook&apos;s backlog file{read.updatedAt ? `, updated ${read.updatedAt.replace('T', ' ').slice(0, 16)}` : ''}</small>}
@@ -31,11 +35,12 @@ export function WorkBacklog({ read }: { read: BacklogRead }) {
         <>
           <dl className="bl-kpis" aria-label="Backlog summary">
             <div><dt>Total items</dt><dd>{all.total}</dd></div>
-            <div><dt>Verified / Done</dt><dd>{all.done}</dd></div>
+            <div className="bl-k-done"><dt>Verified done</dt><dd>{all.done}</dd></div>
+            <div className="bl-k-merged"><dt>Merged (awaiting proof)</dt><dd>{all.merged}</dd></div>
             <div><dt>Open</dt><dd>{all.open}</dd></div>
-            <div><dt>Waiting on owner</dt><dd>{all.owner}</dd></div>
-            <div className="bl-pct"><dt>Complete</dt><dd>{all.percent}%</dd>
-              <span className="use-track" role="img" aria-label={`${all.percent}% complete`}><i style={{ width: `${all.percent}%` }} /></span></div>
+            <div className="bl-k-owner"><dt>Waiting on owner</dt><dd>{all.owner}</dd></div>
+            <div className="bl-pct"><dt>Verified complete</dt><dd>{all.percent}%</dd>
+              <span className="use-track" role="img" aria-label={`${all.percent}% verified complete`}><i style={{ width: `${all.percent}%` }} /></span></div>
           </dl>
           {read.waves.length > 0 && (
             <div className="bl-waves" role="group" aria-label="Waves">
@@ -52,8 +57,8 @@ export function WorkBacklog({ read }: { read: BacklogRead }) {
           )}
           <div className="bl-filters">
             <div className="bl-seg" role="radiogroup" aria-label="Status">
-              {([{ id: 'all', label: 'All' }, ...BACKLOG_BUCKETS] as const).map((b) => (
-                <button key={b.id} type="button" role="radio" aria-checked={f.bucket === b.id} onClick={() => set({ bucket: b.id })}>{b.label}</button>
+              {BACKLOG_VIEWS.map((b) => (
+                <button key={b.id} type="button" role="radio" aria-checked={f.bucket === b.id} data-view={b.id} onClick={() => set({ bucket: b.id })}>{b.label} <small>{counts[b.id]}</small></button>
               ))}
             </div>
             <label>Wave <select value={f.wave} onChange={(e) => set({ wave: e.target.value })}><option value="">All</option>{read.waves.map((w) => <option key={w.id} value={w.id}>W{w.id}{w.title ? ` · ${w.title}` : ''}</option>)}</select></label>

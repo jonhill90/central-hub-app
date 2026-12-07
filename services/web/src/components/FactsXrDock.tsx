@@ -5,9 +5,11 @@
 //   Evidence waffle (XR-T03)      100 squares, each 1% of the facts drawn, by trust grade (waffleShares).
 //   Proof trail (XR-T04)          the spotlit node's evidence chain (ProofTrailPanel over dockFact).
 // With no agent event it says so and shows the graph's own counts and hub; nothing is made up. No hook.
+// Spec 0070 (XR-T03, live): the waffle lights the squares of the facts the events touched (waffleLive), so it changes as
+// the activity stream replays or brings events; each grade's legend counts its touched facts.
 import type { Fact } from '@/lib/hub'
 import type { HubActivityEvent } from '@/lib/hub-activity-stream'
-import { dockFact, waffleShares, type DockFocusSource, type DockGraph } from '@/lib/facts-xr-dock'
+import { dockFact, waffleLive, waffleShares, type DockFocusSource, type DockGraph } from '@/lib/facts-xr-dock'
 import { IdleNote, VerbPill } from './interactions/parts'
 import { ProofTrailPanel } from './interactions/Evidence'
 
@@ -27,6 +29,7 @@ export function FactsXrDock({ graph, facts, focus, source, event, events, onFocu
   const names = new Map(graph.nodes.map((n) => [n.id, n.name]))
   const name = (id: string) => names.get(id) ?? id
   const w = waffleShares(facts)
+  const lw = waffleLive(facts, w, events)
   const fact = dockFact(focus, facts, source === 'event' ? event : null)
   const nearList = [...((focus && graph.near.get(focus)) || [])].filter((id) => !id.startsWith('lit:'))
   const entities = graph.nodes.filter((n) => n.kind === 'entity').length
@@ -46,13 +49,13 @@ export function FactsXrDock({ graph, facts, focus, source, event, events, onFocu
         </> : <IdleNote>No node is drawn, so nothing is spotlit.</IdleNote>}
         {!events.length && <p className="xd-idle-line muted small" data-idle="true">No agent event yet: {entities} entities, {graph.hubs.length} {graph.hubs.length === 1 ? 'hub' : 'hubs'}; hover or pick a node.</p>}
       </section>
-      <section className="xd-sec xd-waffle" aria-label="Evidence-grade waffle" data-testid="facts-xr-waffle" data-waffle-total={w.total}>
-        <h3 className="xd-h">Evidence grades <span className="xd-src">{w.total} {w.total === 1 ? 'fact' : 'facts'} · 1 square = 1%</span></h3>
+      <section className="xd-sec xd-waffle" aria-label="Evidence-grade waffle" data-testid="facts-xr-waffle" data-waffle-total={w.total} data-waffle-live={lw.total}>
+        <h3 className="xd-h">Evidence grades <span className="xd-src">{w.total} {w.total === 1 ? 'fact' : 'facts'} · 1 square = 1%{lw.total ? ` · ${lw.total} touched live` : ''}</span></h3>
         <div className="xd-grid" role="img" aria-label={w.shares.map((s) => `${GRADE_TEXT[s.grade]} ${s.count}`).join(', ')}>
-          {w.squares.map((g, i) => <span key={i} className={`xr-cell${g ? ` g-${g}` : ' empty'}`} />)}
+          {w.squares.map((g, i) => <span key={i} className={`xr-cell${g ? ` g-${g}` : ' empty'}${lw.cells[i] ? ' live' : ''}`} />)}
         </div>
         <ul className="xd-legend">
-          {w.shares.map((s) => <li key={s.grade}><span className={`xr-cell g-${s.grade}`} aria-hidden="true" />{GRADE_TEXT[s.grade]} <strong>{s.count}</strong></li>)}
+          {w.shares.map((s) => <li key={s.grade}><span className={`xr-cell g-${s.grade}`} aria-hidden="true" />{GRADE_TEXT[s.grade]} <strong>{s.count}</strong>{lw.byGrade[s.grade] > 0 && <small className="xd-live" data-live-grade={s.grade}> +{lw.byGrade[s.grade]} live</small>}</li>)}
         </ul>
       </section>
       <section className="xd-sec xd-proof" data-testid="facts-xr-proof">

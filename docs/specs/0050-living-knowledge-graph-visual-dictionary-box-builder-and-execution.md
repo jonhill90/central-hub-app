@@ -13,6 +13,10 @@ superseded-by:
 
 # Spec 0050: the living knowledge graph, the visual dictionary, box templates and real execution
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). On c1, `liveBoxes.enabled: true` but its image is a stock Python image, and `b60a2655` predates spec 0056's parked waves and spec 0058's box token; no live box, plan delivery or child run on c1 is proven here. Manual checks below: 0 of 6 ticked.
+>
+> **Terminology (2026-12-06, spec 0061):** "box", "agent box" and "Agent-Box" in this spec mean a **live box**: an agent's Kubernetes Job and NetworkPolicy in `hub-agents` ([spec 0046](0046-live-agent-boxes-and-authenticated-connectors.md), platform D-0014, proposed), built here from a box template. They are not the platform's jumpbox VM, "the agent box" of [spec 0044](0044-acpx-meta-harness-leases-and-context-injection.md) (platform D-0009, proposed).
+
 ## Context
 
 An audit of the app against arXiv:2608.21156v2 (Feng et al., *Graph Engineering in the Era of LLM Agents*, 2026-12-06) and a review of the pages found these gaps:
@@ -93,7 +97,7 @@ The graph is now the page's default view (`?view=graph`, and the default on `/pr
   - The Job's deadline is the template's timeout.
   - Egress by policy:
     - `deny_all`: no rule at all, not even DNS.
-    - `loop_engine_only`: DNS and loop-engine.
+    - `loop_engine_only`: DNS and loop-engine. **On c1 (2026-12-06, spec 0061):** the box's own egress allows this, but loop-engine's ingress NetworkPolicy admits only hub-mcp and the web app (`clients`), so a live box on c1 is refused there; and every loop-engine route but `/healthz` needs a token, which a box has only with [spec 0058](0058-usable-agent-boxes-image-token-tty-and-watch.md)'s box token (built, off by default, and not in c1's `b60a2655`). Spec 0058 names the platform change that would admit `hub-agents`; platform D-0014 (proposed) records the gap. A live box cannot reach loop-engine on c1 today.
     - `https_allowlist`: DNS, loop-engine, and TCP 443 to any address except the private, shared, loopback and link-local ranges.
   - **The allowlist is not enforced by the NetworkPolicy.** A NetworkPolicy cannot name a host, so the policy lets 443 reach any public address. The hosts go to the `hub-box/allowed-hosts` annotation and `HUB_BOX_ALLOWED_HOSTS`, for an egress proxy to enforce.
 - **The routes** are admin-only and checked for same-origin. The app proxies each one, and OpenAPI has all of them (86 operations):
@@ -101,6 +105,26 @@ The graph is now the page's default view (`?view=graph`, and the default on `/pr
   - `PATCH` and `DELETE /workbench/box-templates/<id>`.
   - `POST /workbench/box-templates/preview`: the manifests and checklist of an unsaved template, keeping nothing.
 - **Launching:** `POST /workbench/boxes` may name a `template_id`. The box's `command_summary` is `<image> (<argv>)`.
+
+The path from a template to a box, drawn 2026-12-06 (spec 0061):
+
+```mermaid
+flowchart TD
+    T["box template: image, argv, bounds, egress"] --> R["box_spec renders the Job and NetworkPolicy"]
+    G["agent: box_runtime, box_target"] --> R
+    R --> K["checklist read back from the manifests, 15 checks"]
+    K --> Q{"POST /workbench/boxes"}
+    Q -->|"box_runtime none"| E1["409 no_box_configured"]
+    Q -->|"dry_run true"| DR["recorded, nothing applied, ends succeeded"]
+    Q -->|"live, boxes off"| E2["503 boxes_disabled"]
+    Q -->|"live, another target or too many"| E3["409 target_not_attached or too_many_boxes"]
+    Q -->|"live"| NP["NetworkPolicy in hub-agents"]
+    NP -.->|"box tokens on, spec 0058"| S["Secret with the box token"]
+    S --> J["Job in hub-agents, its pod runs the argv"]
+    NP --> J
+```
+
+*In words:* a template (or the deployment's defaults) and the agent's row become one hardened Job and one NetworkPolicy, whose checklist is read back from the manifests and reported, not used as a gate; a dry run records them and applies nothing, and a live launch, once live boxes are on and the target and the active count allow it, creates the NetworkPolicy first and then the Job in `hub-agents` (with spec 0058's token Secret between them when box tokens are on).
 
 ### `/agents`: the box builder and the coordination timeline
 
@@ -131,8 +155,41 @@ The graph is now the page's default view (`?view=graph`, and the default on `/pr
   - **Through the dispatcher:** the concurrency cap and the pressure gate apply.
   - **On success**, the task moves to `in_progress` and links the child's run id (`run_linked`).
   - **A refusal** leaves the task `ready`, names it and stops the wave.
-  - **`verify_wave`** moves each task by its child's end (DELIVERED to `done`, FAILED or ABORTED to `blocked`). It falls back to the ask while a child is still going.
+  - **`verify_wave`** moves each task by its child's end (DELIVERED to `done`, FAILED or ABORTED to `blocked`). It falls back to the ask while a child is still going. (Since [spec 0056](0056-graph-engineering-runtime-execution-and-saga.md) a served run parks instead, holding no slot; correction 2026-12-06, spec 0061.)
   - **A dry run** reports `would_start` and starts nothing.
+
+Plan delivery and the task DAG, drawn 2026-12-06 (spec 0061) as `main` runs them:
+
+```mermaid
+sequenceDiagram
+    participant P as plan-decompose run
+    participant B as Task board
+    participant D as task-dag-execute run
+    participant X as Dispatcher
+    participant C as Child runs
+    P->>B: deliver_plan, epic and sub-tasks with depends_on
+    P->>D: start_dag (spec 0056) or Run Task DAG starts it
+    D->>B: plan_waves, topological waves
+    loop each wave, at most 10 rounds
+        D->>X: dispatch_wave, POST /runs for each ready sub-task
+        alt a slot is free
+            X->>C: a live child run
+            D->>B: task in_progress, run_linked
+        else 429 or 503
+            X-->>D: refused, the task stays ready, the wave stops
+        end
+        D->>B: verify_wave, DELIVERED to done, FAILED or ABORTED to blocked
+        alt a child is still going (spec 0056)
+            D-->>X: parked as WAITING_CHILDREN, no slot held
+            C-->>X: a child stops, wake_parked resumes the parent
+        else nothing can move
+            D->>D: the await_wave ask, YES verifies again, NO ends dag_stopped
+        end
+    end
+    D->>B: close_parent, the parent up for review
+```
+
+*In words:* a delivered plan puts an epic and its sub-tasks on the board, and `task-dag-execute` starts a live child run for each ready sub-task through the dispatcher, a `429` or `503` leaving that task `ready` and stopping the wave; `verify_wave` moves each task by its child's end, and while a child is going the parent parks without a slot (spec 0056; before it, and on c1's `b60a2655`, it waited up to `wait_seconds` and then fell back to the `await_wave` ask), the ask remaining for what no child run can settle.
 - **`eval_passk`** (an operational check, so a served live run binds it) measures the runs that ended, grouped by graph, within `window_days`:
   - **Per graph:** `n`, `c`, `pass@1`, `pass@k` = 1 − C(n−c,k)/C(n,k) and `pass^k` = C(c,k)/C(n,k), the unbiased forms.
   - **Regressions:** it flags each graph more than `tolerance` below the baseline. The baseline is `inputs.baseline`, else the last delivered eval's own numbers.
@@ -176,7 +233,7 @@ Each web test is in `services/web/tests/spec0050.test.ts` or `services/web/tests
 - [ ] With Reduced motion on `/profile`, nothing on `/facts` moves.
 - [ ] `/dictionary` is in the menu and in ⌘K. Each card's **Open in Hub →** lands on the right page.
 - [ ] On `/agents?view=boxes`, a saved template previews **15/15**. **Launch Box from Template** as a dry run shows on the timeline.
-- [ ] With `serve --allow-live-boxes`, a box launched from a template stays Running, and its terminal runs `ls /workspace`.
+- [ ] With `serve --allow-live-boxes`, a box launched from a template stays Running, and its terminal runs `ls /workspace`. **Not live-proven (2026-12-06, spec 0061):** the spec is done as built and merged (platform D-0074, proposed), but no box has been launched live from a template on c1 and this check is unticked; the Job is tested only against a mock Kubernetes API.
 - [ ] A live `plan-decompose-loop` run with `inputs.plan` puts its epic on `/work`. **Run Task DAG** with child runs on starts them.
 
 ## Not tested

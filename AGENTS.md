@@ -16,7 +16,7 @@ Before saving, ask: is it about this app, saying why it is so, what it is, or ho
 1. Branch and pull request; never push to `main`. Branch `<type>/<short-description>`; PR title `<type>: <summary>`; types `feat fix docs chore refactor ci test revert`. PR body has `Author-Lane: <lane name>`.
 2. Merge only green, reviewed pull requests, never by auto-merge.
 3. This repository is public: no secrets, hostnames, private network names or personal details.
-4. Build every piece so it can be replaced. Each record in `docs/decisions/` names its exit path, follows the front matter and sections in `docs/decisions/README.md`, and has a row in that index.
+4. Build every piece so it can be replaced. Every decision record lives in one register, `jonhill90/central-hub` `docs/decisions/` (platform D-0008), where each names its exit path; an agent drafts one there as `proposed` and never accepts it. This repository's `docs/decisions/` holds its README only, and `scripts/check_docs.py` fails CI on any other file there (spec 0061).
 5. Only `services/web/src/lib/catalog.ts` reads the catalog; components never touch files or databases (spec 0001 line 4, proved by `services/web/tests/seam.test.ts`).
 6. Free and open-source parts only, each listed in `docs/standards/0001-components.md`, versions pinned and at least 14 days old. Each Python service's are pinned in its `uv.lock` (hub-mcp, loop-engine); `requirements.txt` is the lock's export.
 7. A spec's acceptance line names the test that proves it.

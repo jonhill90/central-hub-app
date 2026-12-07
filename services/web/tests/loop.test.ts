@@ -7,7 +7,7 @@ const at = (m: number) => new Date(t0.getTime() + m * 60000)
 const empty: State = { rings: {}, fires: {} }
 
 describe('the pickup loop', () => {
-  it('ready follows the board rule: done-when, no Jon action, waits-on done, plan-order first', () => {
+  it('ready follows the board rule: done-when, no owner action, waits-on done, plan-order first', () => {
     const tasks = [T('TASK-2', { planOrder: 2 }), T('TASK-1', { planOrder: 1, waitsOn: ['TASK-9'] }), T('TASK-3', { jonAction: true }), T('TASK-4', { doneWhen: false }), T('TASK-9', { state: 'done' }), T('TASK-5', { pickup: 'q' })]
     expect(ready(tasks, 'p').map((t) => t.label)).toEqual(['TASK-1', 'TASK-2'])
   })

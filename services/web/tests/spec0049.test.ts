@@ -253,7 +253,7 @@ describe('the Connect workspace (spec 0049)', () => {
 
 describe('Identity & Access (spec 0049)', () => {
   const oidc = (issuer: string) => ({ mode: 'oidc' as const, issuer, internal: issuer, clientId: 'central-hub-app', secret: 'never-shown-secret', origins: [SITE], groups: ['lab-admins', 'lab-viewers'] })
-  const you = { signedIn: true, name: 'Jon', groups: ['lab-admins'] }
+  const you = { signedIn: true, name: 'Owner', groups: ['lab-admins'] }
   it('reads the issuer\'s provider, realm and discovery from the sign-in settings, never the client secret', () => {
     const v = identityView(oidc('https://sso.example.com/realms/lab'), you, ['lab-admins'], true)
     expect(v).toMatchObject({ mode: 'oidc', provider: 'keycloak', realm: 'lab', clientId: 'central-hub-app', discoveryUrl: 'https://sso.example.com/realms/lab/.well-known/openid-configuration', accountUrl: 'https://sso.example.com/realms/lab/account' })
@@ -272,7 +272,7 @@ describe('Identity & Access (spec 0049)', () => {
     expect(html).toContain('OpenID Connect · on')
     expect(html).toContain('<dt>Realm</dt><dd><code>lab</code></dd>')
     expect(html).toContain('<code class="cx-grp">lab-viewers</code>')
-    expect(html).toMatch(/Signed in as <b>Jon<\/b>.*<b>admin<\/b>/)
+    expect(html).toMatch(/Signed in as <b>Owner<\/b>.*<b>admin<\/b>/)
     expect(html).toMatch(/Keycloak as a system: <b>keycloak<\/b> · <span class="wb-tag ok">connected<\/span>/)
     for (const id of ['keycloak', 'authentik', 'entra', 'github', 'oidc']) expect(html).toMatch(new RegExp(`data-idp="${id}"><div class="wb-pv-top"><span class="wb-pmono brand-tile" aria-hidden="true"><svg[^>]*data-brand="${id}"`))
     expect(html).toMatch(/data-idp="keycloak">.*?in use/)

@@ -36,7 +36,7 @@ const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, 
 const T = '2026-12-04T09:00:00.000000Z'
 
 const agent = (id: string, over: Partial<WbAgent> = {}): WbAgent => ({
-  agent_id: id, display_name: id[0].toUpperCase() + id.slice(1), handle: `@${id}`, role: 'Builds things', status: 'idle', owner: 'Jon',
+  agent_id: id, display_name: id[0].toUpperCase() + id.slice(1), handle: `@${id}`, role: 'Builds things', status: 'idle', owner: 'the owner',
   soul_md: 'Ship small.', rules: ['[locked] Never push to main', 'Name the test'], skills: ['tdd', 'spec'], tools: ['hub_orient', 'git_worktree'],
   primary_model: 'claude-sonnet-5-5', fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1000000, daily_cost_usd_limit: null,
   max_delegation_depth: 1, box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: false, version: 3, created_at: T, updated_at: T, ...over,

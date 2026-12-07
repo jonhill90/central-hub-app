@@ -90,17 +90,28 @@ class BrokenDocs(unittest.TestCase):
         for rule in ("bad-date", "id-mismatch", "missing-section", "broken-link"):
             self.assertIn(rule, out)
 
-    def test_a_stale_decisions_index_fails_until_written(self):
+    def test_decisions_keep_their_readme_only_and_any_record_fails_the_single_home_guard(self):
+        # Spec 0061: every decision record lives in jonhill90/central-hub's register (platform D-0008).
+        self.write("decisions/README.md", "# Decisions\n\nThey live in the platform's register.\n")
+        self.assertEqual(run(self.root), (0, "0 documents checked, 0 violations\n"))
+        self.write("decisions/D-9999-test.md", "# A synthetic record\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("docs/decisions/D-9999-test.md:1: decision-outside-register", out)
+        (self.root / "docs" / "decisions" / "D-9999-test.md").unlink()
         self.write("decisions/0001-pick-one.md", "\n".join([
             "---", "id: D-0001", "kind: adr", "title: Pick one", "status: proposed",
             "created: 2026-12-01", "updated: 2026-12-01", "---", "# Pick one", "",
             "## Context and Problem Statement", "", "## Considered Options", "", "## Decision Outcome", ""]))
-        self.write("decisions/README.md", "# Decisions\n")
-        code, out = run(self.root)
-        self.assertEqual(code, 1)
-        self.assertIn("index-stale", out)
-        self.assertEqual(run(self.root, "--write-index")[0], 0)
-        self.assertEqual(run(self.root)[0], 0)
+        self.write("decisions/notes/draft.txt", "not a record either\n")
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)  # writing an index never makes a record allowed here
+        self.assertIn("docs/decisions/0001-pick-one.md:1: decision-outside-register", out)
+        self.assertIn("docs/decisions/notes/draft.txt:1: decision-outside-register", out)
+
+    def test_the_repositorys_own_decisions_folder_holds_its_readme_only(self):
+        folder = Path(__file__).resolve().parent.parent / "docs" / "decisions"
+        self.assertEqual(sorted(p.name for p in folder.rglob("*") if p.is_file()), ["README.md"])
 
     def test_a_standard_is_numbered_with_an_std_id(self):
         body = ["kind: standard", "title: A rule", "status: accepted", "created: 2026-12-01", "updated: 2026-12-01",

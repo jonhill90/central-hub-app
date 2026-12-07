@@ -103,7 +103,7 @@ describe('the profile preferences (spec 0029)', () => {
   })
   it('makes initials from a name', () => {
     expect(initials('jon')).toBe('JO')
-    expect(initials('Jon Hill')).toBe('JH')
+    expect(initials('Ada Hill')).toBe('AH')
     expect(initials('jon.hill')).toBe('JH')
     expect(initials('<b>')).toBe('B')
     expect(initials(null)).toBe('')

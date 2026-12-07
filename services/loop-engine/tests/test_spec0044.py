@@ -688,7 +688,7 @@ def test_engine_judges_decide_from_the_facts_never_a_model(tmp_path):
     assert quiet.verdict == "PASS" and quiet.output["contradictions_total"] == 1 and quiet.output["relevant"] == 0
 
 
-def test_all_nine_graphs_pass_check_live_graph_once_their_agents_exist_and_engine_judges_need_none(tmp_path):
+def test_every_bundled_graph_passes_check_live_graph_once_its_agents_exist_and_engine_judges_need_none(tmp_path):
     with SqliteWorkbenchStore() as store:
         names = {n["agent"] for p in GRAPHS for n in starter(p.stem)["nodes"] if n.get("agent")}
         assert names == {"builder", "operator", "planner", "researcher", "reviewer", "synthesizer"}

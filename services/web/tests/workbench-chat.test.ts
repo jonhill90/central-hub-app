@@ -200,7 +200,7 @@ describe('the workbench answers spec 0038 adds to (spec 0035\'s routes)', () => 
 // --- the workspace ------------------------------------------------------------------------------------------------------
 
 const agent = (id: string, over: Partial<WbAgent> = {}): WbAgent => ({
-  agent_id: id, display_name: id.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' '), handle: `@${id}`, role: 'Builds specs in a worktree', status: 'idle', owner: 'Jon',
+  agent_id: id, display_name: id.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' '), handle: `@${id}`, role: 'Builds specs in a worktree', status: 'idle', owner: 'the owner',
   soul_md: 'Ship small.', rules: ['[locked] Never push to main'], skills: ['git-worktree', 'test-runner'], tools: ['hub_orient', 'github_read', 'git_worktree'],
   primary_model: 'stub-model', fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1000000, daily_cost_usd_limit: null,
   max_delegation_depth: 1, box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: false, version: 1, created_at: T, updated_at: T, ...over,

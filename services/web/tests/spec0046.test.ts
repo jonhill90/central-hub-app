@@ -183,7 +183,7 @@ describe('/api/v1/workbench/boxes* (spec 0046)', () => {
 })
 
 const AGENT: WbAgent = {
-  agent_id: 'builder', display_name: 'Builder', handle: '@builder', role: 'Builds specs', status: 'idle', owner: 'Jon', soul_md: '', rules: [],
+  agent_id: 'builder', display_name: 'Builder', handle: '@builder', role: 'Builds specs', status: 'idle', owner: 'the owner', soul_md: '', rules: [],
   skills: ['tdd'], tools: ['hub_orient'], primary_model: null, fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1000, daily_cost_usd_limit: null,
   max_delegation_depth: 1, box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: false, version: 2, created_at: T, updated_at: T, connector_ids: ['github', 'notes'],
 }

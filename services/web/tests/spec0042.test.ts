@@ -68,7 +68,7 @@ function setEnv(on = true) {
 }
 beforeEach(() => { seen = []; reply = () => ({ status: 200, body: {} }); setEnv() })
 
-const session = (groups: string[]) => seal({ sub: 'u1', name: 'Jon Admin', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[]) => seal({ sub: 'u1', name: 'Owner Admin', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 function req(method: string, p: string, body?: unknown, opts: { cookie?: string | null; headers?: Record<string, string> } = {}): Request {
@@ -87,14 +87,14 @@ const CONNECTOR: WbConnector = {
   secret_ref: 'openbao:c1/connectors/proxmox', key_hint: '••••7Q2f', enabled: true, notes: '', status: 'auth_required', last_latency_ms: 38,
   last_checked_at: AT, has_secret_ref: true, version: 2, updated_at: AT, secret_status: 'ready',
 }
-const PLUGIN = { id: 'skill:tdd', kind: 'skill', name: 'tdd', source_repo: 'jonhill90/skills', pinned_ref: 'dc7989d', sha256: SKILLS.find((s) => s.slug === 'tdd')!.sha256, category: 'engineering', description: 'Write a failing test first.', enabled: true, installed_by: 'web:jon-admin', version: 1, updated_at: AT }
+const PLUGIN = { id: 'skill:tdd', kind: 'skill', name: 'tdd', source_repo: 'jonhill90/skills', pinned_ref: 'dc7989d', sha256: SKILLS.find((s) => s.slug === 'tdd')!.sha256, category: 'engineering', description: 'Write a failing test first.', enabled: true, installed_by: 'web:owner-admin', version: 1, updated_at: AT }
 function liveMarket(): WbMarketplace {
   const m = bundledMarketplace()
   const items = m.items.map((i) => (['skill:tdd', 'skill:spec', 'mcp_bundle:hub-mcp'].includes(i.id) ? { ...i, installed: true, enabled: i.id !== 'skill:spec', installed_version: 1, installed_ref: i.pinned_ref, pin_matches: true } : i))
   return { ...m, items, installed: 3, enabled: 2 }
 }
 const AGENT: WbAgent = {
-  agent_id: 'builder', display_name: 'Builder', handle: '@builder', role: 'Builds', status: 'idle', owner: 'Jon', soul_md: '', rules: [], skills: ['tdd', 'git-worktree'], tools: [],
+  agent_id: 'builder', display_name: 'Builder', handle: '@builder', role: 'Builds', status: 'idle', owner: 'the owner', soul_md: '', rules: [], skills: ['tdd', 'git-worktree'], tools: [],
   primary_model: null, fallback_model: null, rpm_limit: 30, daily_tokens_limit: 1000000, daily_cost_usd_limit: null, max_delegation_depth: 1,
   box_runtime: 'k8s-job', box_target: 'c1', box_gui_vnc: true, version: 4, created_at: AT, updated_at: AT,
 }
@@ -175,7 +175,7 @@ describe('/api/v1/workbench/connectors, plugins, marketplace and box-spec (spec 
     expect(seen.map((s) => s.method)).toEqual(['GET'])
     const made = await json(await createConnector(req('POST', '/api/v1/workbench/connectors', { id: 'proxmox', name: 'Proxmox VE', kind: 'proxmox', endpoint_url: 'https://pve.example.com:8006', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/proxmox' })))
     expect(made).toMatchObject({ status: 201, body: { result: { connector: { id: 'proxmox', status: 'not_tested' } } } })
-    expect(seen.at(-1)).toMatchObject({ method: 'POST', url: '/workbench/connectors', actor: 'web:jon-admin' })
+    expect(seen.at(-1)).toMatchObject({ method: 'POST', url: '/workbench/connectors', actor: 'web:owner-admin' })
     expect(await json(await testConnector(req('POST', '/api/v1/workbench/connectors/proxmox/test', {}), params('connectorId', 'proxmox')))).toMatchObject({ status: 200, body: { result: { status: 'auth_required', http_status: 401 } } })
     expect(await json(await patchConnector(req('PATCH', '/api/v1/workbench/connectors/proxmox', { enabled: false, version: 2 }), params('connectorId', 'proxmox')))).toMatchObject({ status: 200, body: { result: { connector: { enabled: false, version: 3 } } } })
     expect(seen.at(-1)).toMatchObject({ method: 'PATCH', body: { enabled: false, version: 2 } })

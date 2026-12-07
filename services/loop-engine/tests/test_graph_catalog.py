@@ -127,7 +127,7 @@ def test_audit_findings_are_remediated_within_bounds_then_abort():
 
 @pytest.fixture
 def folder(tmp_path):
-    """The six starter graphs, plus what the catalog must survive: bad JSON, a graph with a secret, an oversized file,
+    """Every bundled starter graph, plus what the catalog must survive: bad JSON, a graph with a secret, an oversized file,
     a non-graph name, a subfolder, a link that leads out, and a link that stays in."""
     root = tmp_path / "graphs"
     root.mkdir()
@@ -218,7 +218,7 @@ def test_get_graphs_is_behind_the_bearer_token_and_read_only(served, folder):
 
 
 def test_the_serve_command_lists_the_starter_graphs(tmp_path):
-    """`loop-engine serve --graphs-dir graphs` as a process: GET /graphs answers all six starter graphs, valid."""
+    """`loop-engine serve --graphs-dir graphs` as a process: GET /graphs answers every bundled starter graph, valid."""
     CheckpointStore(str(tmp_path / "runs.sqlite")).close()
     proc = subprocess.Popen(
         [sys.executable, "-B", "-m", "loop_engine", "serve", "--db", str(tmp_path / "runs.sqlite"), "--port", "0",

@@ -94,7 +94,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    )
    ```
    why: the graphs in `graphs/` are the ones the runner starts from; each must stay valid and reach its `deliver` with every judge passing. The second dry run of `pr-review-loop` routes to `full_panel`, the first to `base_panel`; the second of `high-risk-security-audit-loop` stops at its `signoff` ask (`PAUSED_ASK`, exit 3), since a person signs off every high-risk change ([spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md)); both dry runs of `plan-decompose-loop` and `infra-change-loop` stop at their owner's ask (exit 3), which is on their happy path ([spec 0040](../specs/0040-security-hardening-gated-live-loops-and-task-dag.md)). A bare venv, with no package at all, shows that validating and dry-running need no driver.
-   expect: nine `valid` lines, then for each dry run a `DELIVERED` line and its steps (a `PAUSED_ASK` line for the audit's high-risk run and for both runs of `plan-decompose-loop` and `infra-change-loop`), then `graphs ok`.
+   expect: nineteen `valid` lines, one per graph, then for each dry run a `DELIVERED` line and its steps (a `PAUSED_ASK` line for the audit's high-risk run, for both runs of `plan-decompose-loop` and `infra-change-loop`, and for the operational loops whose path waits on a person's approval: `contradiction-resolve`, `ontology-evolve`, `saga-compensate` and `topology-route`), then `graphs ok`.
 
 5. Run the cross-service proof: hub-mcp, `serve`, PostgreSQL 16 and the fact graph together ([spec 0027](../specs/0027-cross-service-loop-mcp-facts-e2e-proof.md)).
    ```

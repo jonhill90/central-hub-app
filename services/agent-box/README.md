@@ -1,6 +1,6 @@
 # agent-box
 
-The image an agent's box runs ([spec 0058](../../docs/specs/0058-usable-agent-boxes-image-token-tty-and-watch.md)), and its optional read-only watch sidecar. loop-engine's `box_runner.py` builds the Kubernetes Job that runs it; nothing in this folder calls a cluster. How to build and test it: [the runbook](../../docs/runbooks/build-and-test-agent-box.md).
+The image a live box runs ([spec 0058](../../docs/specs/0058-usable-agent-boxes-image-token-tty-and-watch.md)), and its optional read-only watch sidecar. A live box is a Kubernetes Job that loop-engine's `box_runner.py` builds in namespace `hub-agents`; it is not the agent box, the platform's jumpbox VM ([the glossary](../../docs/glossary.md)). Nothing in this folder calls a cluster. How to build and test it: [the runbook](../../docs/runbooks/build-and-test-agent-box.md).
 
 | File | What it is |
 |---|---|

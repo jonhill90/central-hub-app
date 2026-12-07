@@ -12,7 +12,7 @@ export const STALE_HOURS = 3             // a claim older than this is the worke
 
 const min = (a: string, b: Date): number => Math.floor((b.getTime() - Date.parse(a)) / 60000)
 
-/** The project's first ready task, by the board's own rule: ready, picked up by the project, a done-when, no Jon action, every waits-on done. */
+/** The project's first ready task, by the board's own rule: ready, picked up by the project, a done-when, no owner action, every waits-on done. */
 export function ready(tasks: Task[], project: string): Task[] {
   const done = new Set(tasks.filter((t) => t.state === 'done').map((t) => t.label))
   return tasks.filter((t) => t.state === 'ready' && t.pickup === project && t.doneWhen && !t.jonAction && t.waitsOn.every((w) => done.has(w)))

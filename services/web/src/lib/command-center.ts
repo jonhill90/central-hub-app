@@ -11,7 +11,7 @@ export const known = (value: number, detail?: string): Metric => (detail ? { kno
 
 export const BOARD = [
   { id: 'running', label: 'Running', statuses: ['RUNNING', 'WAITING_CHILDREN'] },
-  { id: 'needs', label: 'Needs Jon', statuses: ['PAUSED_ASK'] },
+  { id: 'needs', label: 'Needs input', statuses: ['PAUSED_ASK'] },
   { id: 'delivered', label: 'Delivered', statuses: ['DELIVERED'] },
   { id: 'blocked', label: 'Blocked / Failed', statuses: ['FAILED', 'ABORTED'] },
   { id: 'unknown', label: 'Unknown', statuses: ['UNKNOWN'] },

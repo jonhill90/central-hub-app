@@ -13,6 +13,8 @@ superseded-by:
 
 # Spec 0048: saga, ontology evolution, graph metrics and topology routing loops
 
+> **Live-proven (2026-12-06, spec 0061):** built and merged (done means built and merged, platform D-0074, proposed); c1 runs app commit `b60a2655` (spec 0055). The four graphs ship in c1's loop-engine (sixteen graphs at `b60a2655`; nineteen on `main` since spec 0057); no saga or topology run on c1 is proven here. Manual checks below: 0 of 3 ticked.
+
 ## Context
 
 > **Correction (spec 0049).** This spec first called these the paper's last four operational loops. arXiv:2608.21156v2 defines no operational loop, and no G-Saga, G-Onto, G-Evolve or G-Topology; it has no "Layer 7" either (its Fig. 4 has an Ontology panel ❼). These are Central Hub's own deterministic loops. G-Saga is loosely inspired by SagaLLM's compensation; the G-* names are the hub's.
@@ -41,10 +43,32 @@ The owner approved, on 2026-12-06, these four as this spec, with no new third-pa
 
 `Dispatcher` takes `workbench_factory` and passes it to the checks with its checkpoint store, task board and runtime facts; `serve` passes its workbench store. `OpsExecutor` is unchanged otherwise: a check named above runs there, any other goes to the executor it wraps.
 
+The saga's route through `saga-compensate.json`, drawn 2026-12-06 (spec 0061):
+
+```mermaid
+flowchart TD
+    I[["saga_inspect"]] -->|PASS| PL[["saga_plan: reverse order, sha256"]]
+    I -->|FAIL| N(["no_compensation"])
+    I -->|BLOCKED| U((("saga_unreadable")))
+    PL -->|PASS| A[/"owner_approval"/]
+    PL -->|OTHERWISE| U
+    A -->|YES| C[["saga_compensate: plan again, same sha256"]]
+    A -->|NO| R((("compensation_rejected")))
+    C -->|PASS| V[["saga_verify: invariants"]]
+    C -.->|"FAIL, once"| I
+    C ==>|"on_exhausted"| CH((("saga_changed")))
+    C -->|BLOCKED| U
+    V -->|PASS| OK(["saga_compensated"])
+    V -->|FAIL| IB((("saga_invariant_broken")))
+    V -->|BLOCKED| U
+```
+
+*In words:* the saga reads the failed run and its tasks, plans the compensation in reverse, waits for a person, then applies the plan only when drafting it again gives the approved sha256 (once it goes back and asks again, a second time it aborts `saga_changed`), and checks the invariants after; since [spec 0056](0056-graph-engineering-runtime-execution-and-saga.md) the same plan also reads the run's effect ledger, cancelling child runs not ended and tasks the run created (`cancel_run`, `cancel_task`), keeping what nothing undoes, and recording an immutable `rollback` receipt.
+
 ### 2. The web app
 
 - `src/lib/operational-graphs.ts` names the seven operational graphs with their badges: `G-Exec · parallel task DAG`, `G-Recover · error recovery`, `G-Contradict · contradictions`, `G-Saga · compensating rollback`, `G-Onto · ontology evolution`, `G-Evolve · graph metrics`, `G-Topology · reliability routing`.
-- `/loops` (and `/runs`): the **Graph catalog** (`src/components/GraphCatalog.tsx`, now a client component) shows all sixteen graphs, each operational one with its badge, and a pill bar beside its heading, **All 16**, **Operational 7**, **Delivery 9** (counts from the graphs listed; `aria-pressed` on the one shown). The filter is the browser's own state and makes no call.
+- `/loops` (and `/runs`): the **Graph catalog** (`src/components/GraphCatalog.tsx`, now a client component) shows all sixteen graphs (nineteen since spec 0057; correction 2026-12-06, spec 0061), each operational one with its badge, and a pill bar beside its heading, **All 16**, **Operational 7**, **Delivery 9** (counts from the graphs listed; `aria-pressed` on the one shown). The filter is the browser's own state and makes no call.
 - A run's page shows its graph's badge beside the graph id, and the graph view's picker adds the short badge (`G-Saga`) to an operational graph's option.
 
 ### 3. Docs and the cross-service proof
@@ -68,7 +92,7 @@ None added. `services/web/package.json`, `package-lock.json`, both `requirements
 
 Each loop-engine test is in `services/loop-engine/tests/test_spec0048.py`, each web test in `services/web/tests/spec0048.test.ts`, unless named otherwise; every end-to-end loop-engine test runs on SQLite and on PostgreSQL 16.
 
-1. The graphs: `test_the_seven_operational_graphs_are_valid_and_every_script_is_an_operational_check`, `test_without_its_store_each_new_check_is_blocked_never_a_pass`; `test_validator.py` `test_there_are_nine_starter_graphs` (sixteen now), `test_cli.py` `test_starter_graphs_exit_0`; CI's `topology fixtures: 16 differences: none`.
+1. The graphs: `test_the_seven_operational_graphs_are_valid_and_every_script_is_an_operational_check`, `test_without_its_store_each_new_check_is_blocked_never_a_pass`; `test_validator.py` `test_there_are_nine_starter_graphs` (sixteen then; renamed `test_there_are_nineteen_starter_graphs` by spec 0061), `test_cli.py` `test_starter_graphs_exit_0`; CI's `topology fixtures: 16 differences: none`.
 2. G-Saga: `test_saga_compensate_plans_in_reverse_waits_for_approval_then_reopens_and_verifies`, `test_a_dry_saga_records_would_compensate_and_changes_nothing_even_when_approved`, `test_a_saga_the_board_moved_under_is_asked_again_and_a_rejection_changes_nothing`, `test_a_saga_needs_a_failed_run_or_a_parent_and_a_delivered_run_has_nothing_to_compensate`, `test_compensation_plan_is_reverse_topological_and_names_every_kind_of_step`, `test_a_saga_whose_failed_run_changed_status_after_approval_compensates_nothing`, `test_a_board_edit_racing_the_compensation_rolls_back_the_whole_batch`.
 3. G-Onto: `test_ontology_evolve_drafts_an_additive_patch_and_records_it_only_after_approval` (ontology.json byte for byte unchanged), `test_a_dry_ontology_run_records_nothing_and_a_covered_ontology_is_current`, `test_an_ontology_proposal_the_facts_moved_under_is_asked_again_and_a_rejection_records_nothing`, `test_validate_ontology_patch_refuses_anything_but_an_addition`.
 4. G-Evolve: `test_graph_evolve_classifies_the_telemetry_and_records_a_bounded_proposal`, `test_excessive_rounds_and_a_low_pass_rate_give_bounded_changes`.
@@ -78,7 +102,7 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0048.py`, each 
 
 ### Manual (what the owner checks)
 
-- [ ] On c1, `/loops` shows **Graph catalog 16** with **All 16 / Operational 7 / Delivery 9**, and **Operational 7** leaves the seven badged graphs.
+- [ ] On c1, `/loops` shows **Graph catalog 16** with **All 16 / Operational 7 / Delivery 9** (c1's `b60a2655` has sixteen; `main` has nineteen, **All 19 / Operational 7 / Delivery 12**, since spec 0057), and **Operational 7** leaves the seven badged graphs.
 - [ ] A `saga-compensate` run over a failed `task-dag-execute` run pauses at its approval, and after **YES** its in-progress sub-tasks are back to ready on `/work`.
 - [ ] A `topology-route` run with `apply=true` lists the agents it would change, and after **YES** `/agents` shows their new primary and fallback models.
 

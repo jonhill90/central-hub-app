@@ -82,7 +82,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      echo "contract ok"
    )
    ```
-   why: the contract suite in `contract/` checks the running API against `openapi/hub-api.yaml` over HTTP only, the test any replacement backend must pass ([D-0003](../decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md)).
+   why: the contract suite in `contract/` checks the running API against `openapi/hub-api.yaml` over HTTP only, the test any replacement backend must pass ([central-hub-app D-0003 (retired)](../decisions/README.md#retired-records)).
    ※ needs the build from step 6.
    expect: every contract test passes, then `contract ok`.
 
@@ -141,7 +141,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      echo "sign-in ok"
    )
    ```
-   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check, the login goes to the provider with PKCE, the login cookie never opens the app, and missing settings close everything with 503 rather than falling back to open ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [D-0005](../decisions/0005-sign-in-without-an-auth-library.md)); the four loop control POSTs, the graph list's GET ([spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md)) and one graph's GET ([spec 0029](../specs/0029-command-center-runs-cockpit-and-profile.md)) answer `503` while loop control is off and need a session once it is on (the server on port 3004 points it at a closed loopback port, so nothing is called; [spec 0025](../specs/0025-web-loop-control-actions.md)). The provider settings here are made up; nothing calls them until someone signs in.
+   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check, the login goes to the provider with PKCE, the login cookie never opens the app, and missing settings close everything with 503 rather than falling back to open ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [central-hub-app D-0005 (retired)](../decisions/README.md#retired-records)); the four loop control POSTs, the graph list's GET ([spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md)) and one graph's GET ([spec 0029](../specs/0029-command-center-runs-cockpit-and-profile.md)) answer `503` while loop control is off and need a session once it is on (the server on port 3004 points it at a closed loopback port, so nothing is called; [spec 0025](../specs/0025-web-loop-control-actions.md)). The provider settings here are made up; nothing calls them until someone signs in.
    ※ the same build as step 7.
    expect: `sign-in ok`; otherwise a `FAIL:` line naming the check, or the block stops at the failed `grep`.
 
@@ -163,7 +163,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    expect: `menu links:` with 15 or more, then `menu ok`.
 
 10. Build the image: `docker build -t hub-app .`
-    why: the build context is `services/web` with its own `Dockerfile`; the base image is pinned by digest ([spec 0004](../specs/0004-container-image-and-test.md)). Nothing is pushed: where the image is stored is open ([D-0004](../decisions/0004-where-the-app-image-is-stored.md)).
+    why: the build context is `services/web` with its own `Dockerfile`; the base image is pinned by digest ([spec 0004](../specs/0004-container-image-and-test.md)). Nothing is pushed: where the image is stored is open ([central-hub-app D-0004 (retired)](../decisions/README.md#retired-records)).
     expect: an image tagged `hub-app`.
 
 11. Run the image read-only as a non-root user, contract-test it, and scan what it ships.
@@ -217,5 +217,5 @@ Nothing to record for a normal run. If you replayed every step on a fresh machin
 ## Related
 
 - [The web app reference](../reference/web-app.md): settings, stores, image and API.
-- [D-0003](../decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md) (the contract), [D-0004](../decisions/0004-where-the-app-image-is-stored.md) (the image), [D-0005](../decisions/0005-sign-in-without-an-auth-library.md) (sign-in), [D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md) (the services layout).
+- [central-hub-app D-0003 (retired)](../decisions/README.md#retired-records) (the contract), [central-hub-app D-0004 (retired)](../decisions/README.md#retired-records) (the image), [central-hub-app D-0005 (retired)](../decisions/README.md#retired-records) (sign-in), [central-hub-app D-0009 (retired)](../decisions/README.md#retired-records) (the services layout).
 - [Spec 0003](../specs/0003-api-contract-and-contract-tests.md), [spec 0004](../specs/0004-container-image-and-test.md), [spec 0006](../specs/0006-menu-groups-phone-drawer-and-command-palette.md), [spec 0007](../specs/0007-sign-in-with-openid-connect.md), [spec 0015](../specs/0015-facts-postgres-reader.md).

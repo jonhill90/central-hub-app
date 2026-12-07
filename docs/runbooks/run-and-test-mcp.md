@@ -132,5 +132,5 @@ Nothing to record for a normal run. After a lock refresh, the pull request names
 
 - [hub-mcp's README](../../services/mcp/README.md): tools, settings, the PostgreSQL graph, the loop tools and how c1 runs it.
 - [Connect a harness to hub-mcp](connect-harnesses-to-hub-mcp.md): connecting front ends to the deployed server.
-- [D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md) (why hub-mcp is here).
+- [central-hub-app D-0009 (retired)](../decisions/README.md#retired-records) (why hub-mcp is here).
 - [The component register](../standards/0001-components.md).

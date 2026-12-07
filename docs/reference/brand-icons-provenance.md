@@ -18,7 +18,7 @@ Spec [0049](../specs/0049-brand-logos-connect-workspace-custom-marketplaces-and-
   - They are drawn with `fill-rule="evenodd"`, as the file is.
   - The MIT notice is reproduced below.
 - **Drawn for this repository.** Plain stroked geometry for these marks:
-  - Marks with no free file: OmniRoute, acpx, hub-mcp and Paperclip.
+  - Marks with no free file: OmniRoute, acpx, hub-mcp, Paperclip and Antigravity (spec 0061).
   - Marks whose free file carries terms other than CC0 or MIT: Keycloak (Simple Icons lists it under the Linux Foundation's trademark terms), OpenBao (CC-BY-SA-4.0) and Microsoft Entra ID (no free file).
   - Each is an evocation of the product, not its logo.
 
@@ -65,6 +65,13 @@ A black or white mark has no token and is drawn in the text colour. An unknown s
 | `argocd` | Argo CD | Simple Icons 16.37.0 | CC0-1.0 | [`icons/argo.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/argo.svg) | `--brand-argocd` | Argo CD |
 | `opentofu` | OpenTofu | Simple Icons 16.37.0 | CC0-1.0 | [`icons/opentofu.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/opentofu.svg) | `--brand-opentofu` | `azure_tofu` connector |
 | `mcp` | Model Context Protocol | Simple Icons 16.37.0 | CC0-1.0 | [`icons/modelcontextprotocol.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/modelcontextprotocol.svg) | text colour | `mcp_server` connector |
+| `discord` | Discord | Simple Icons 16.37.0 | CC0-1.0 | [`icons/discord.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/discord.svg) | text colour | Discord (chat front end, not built; drawings) |
+| `caddy` | Caddy | Simple Icons 16.37.0 | CC0-1.0 | [`icons/caddy.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/caddy.svg) | text colour | Caddy (the VPS proxy; drawings) |
+| `traefik` | Traefik Proxy | Simple Icons 16.37.0 | CC0-1.0 | [`icons/traefikproxy.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/traefikproxy.svg) | text colour | Traefik (the proxy compared with Caddy; drawings) |
+| `ansible` | Ansible | Simple Icons 16.37.0 | CC0-1.0 | [`icons/ansible.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/ansible.svg) | text colour | Ansible (the platform builds; drawings) |
+| `podman` | Podman | Simple Icons 16.37.0 | CC0-1.0 | [`icons/podman.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/podman.svg) | text colour | Podman (the VPS runtime today; drawings) |
+| `cilium` | Cilium | Simple Icons 16.37.0 | CC0-1.0 | [`icons/cilium.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/cilium.svg) | text colour | Cilium (c1's network and Gateway; drawings) |
+| `homeassistant` | Home Assistant | Simple Icons 16.37.0 | CC0-1.0 | [`icons/homeassistant.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/homeassistant.svg) | text colour | Home Assistant (a c1 app; drawings) |
 | `omniroute` | OmniRoute | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-omniroute` | OmniRoute slot and preset |
 | `acpx` | acpx subscription harness | Drawn for this repository | This repository's own | — (plain geometry, stroked) | text colour | Any other acpx harness |
 | `hub-mcp` | hub-mcp | Drawn for this repository | This repository's own | — (plain geometry, stroked) | text colour | hub-mcp (29 tools) |
@@ -73,11 +80,19 @@ A black or white mark has no token and is drawn in the text colour. An unknown s
 | `openbao` | OpenBao | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-openbao` | `openbao` connector |
 | `paperclip` | Paperclip | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-paperclip` | `paperclip` connector |
 
+| `antigravity` | Antigravity | Drawn for this repository | This repository's own | — (plain geometry, stroked: an arch with an upward arrow) | text colour | Antigravity (agent IDE, an MCP client of hub-mcp; drawings) |
+
 `chatgpt` shares OpenAI's drawing in ChatGPT's colour. Every other slug has its own drawing (`tests/spec0049.test.ts`). The resolvers, all in `brand-icons.ts`, never parse a display name:
 
 - `providerSlug` resolves by kind, `acpx://` harness, base URL host, then provider id.
 - `connectorSlug` resolves by connector kind.
 - `agentSlug` resolves by the agent's primary model's provider.
+
+## Marks in the drawings (spec 0061)
+
+Spec 0061 added seven Simple Icons 16.37.0 marks (`discord`, `caddy`, `traefik`, `ansible`, `podman`, `cilium`, `homeassistant`; each CC0-1.0, none with extra licence terms in Simple Icons' data file, copied unchanged from the release's `icons/<upstream>.svg`) and one in-house glyph (`antigravity`). They take no colour token (text colour), so `tokens.css` is unchanged.
+
+The drawings in [`images/`](images/README.md) carry no vendor mark by default: their blocks draw symbols made for this repository. The owner's brand-logo switch, `python3 -I docs/reference/images/build.py --logos --out <folder>`, draws the same figures with each named product's mark beside its title into another folder, for review; the committed SVGs never change with it. The marks it draws come from [`images/brand_marks.json`](images/brand_marks.json), which `build.py --write-marks` exports from `services/web/src/lib/brand-icons.ts` (the same data as that file's `brandMarksJson()`), and `build.py --check` fails when the two differ. A mark is used only to name the product it stands for; turning the switch on for the committed figures is the owner's call.
 
 ## Adding a mark
 
@@ -86,7 +101,7 @@ A black or white mark has no token and is drawn in the text colour. An unknown s
 3. Add the entry to `BRAND_MARKS`, with its `source` and `upstream` file name.
 4. If it has a colour, add `--brand-<slug>` to all three blocks of `tokens.css`.
 5. Add a row here.
-6. Run `npx vitest run tests/spec0049.test.ts` in `services/web`.
+6. Run `npx vitest run tests/spec0049.test.ts tests/spec0061.test.ts` in `services/web`, then `python3 -I docs/reference/images/build.py --write-marks` from the repository root and commit `brand_marks.json`.
 
 ## Lobe Icons licence
 

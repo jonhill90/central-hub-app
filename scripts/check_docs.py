@@ -264,6 +264,24 @@ def check_links(root: Path, path: Path, rel: str, text: str) -> list[Violation]:
     return out
 
 
+# LOCAL (spec 0061): every decision record lives in one register, jonhill90/central-hub's docs/decisions/ (platform
+# D-0008). This folder keeps its README only, which says so and points at the retired records' last text.
+DECISIONS_HOME = "https://github.com/jonhill90/central-hub/tree/main/docs/decisions"
+
+
+def check_decisions_home(root: Path, docs: Path) -> list[Violation]:
+    folder = docs / "decisions"
+    if not folder.exists():
+        return []
+    out = []
+    for path in sorted(folder.rglob("*")):
+        if path.is_file() and path != folder / "README.md":
+            out.append(Violation(path.relative_to(root).as_posix(), 1, "decision-outside-register",
+                                 f"decision records live only in {DECISIONS_HOME} (platform D-0008); "
+                                 "docs/decisions/ keeps its README.md only"))
+    return out
+
+
 def _cell(value) -> str:
     return str(value if value is not None else "").replace("|", "\\|")
 
@@ -327,6 +345,8 @@ def check(root: Path, docs_dir: str = "docs", write: bool = False) -> tuple[int,
             if prefix != usual:
                 out.append(Violation(shown, 1, "id-prefix",
                                      f"{name} ids in this repository use {usual}-NNNN, not {prefix}-NNNN"))
+
+    out.extend(check_decisions_home(root, docs))  # LOCAL
 
     if records:
         readme = docs / "decisions" / "README.md"

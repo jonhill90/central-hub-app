@@ -460,7 +460,8 @@ export function agentTree(events: readonly HubActivityEvent[], maxBranches = 8, 
           verdict: e.verdict ?? old?.verdict ?? null, rounds: (old?.rounds ?? 0) + (e.kind === 'step_completed' ? 1 : 0), at: e.at, active: false })
       }
     }
-    if (e.source === 'loop.runs' || e.kind === 'run_completed' || e.kind === 'task_claimed' || e.kind === 'task_completed' || e.kind.startsWith('box_')) b.status = e.status ?? b.status
+    // Spec 0062: a box of a run is drawn on the run's branch, but only loop.runs says the run's own status.
+    if (e.source === 'loop.runs' || e.kind === 'run_completed' || e.kind === 'task_claimed' || e.kind === 'task_completed' || (e.kind.startsWith('box_') && id.startsWith('box:'))) b.status = e.status ?? b.status
     branches.set(id, b)
   }
   return [...branches.values()].map(({ leafMap, ...b }) => {
@@ -524,6 +525,7 @@ export interface Stamp { state: StampState; sha256: string | null; checks: Stamp
 /** The checks a run passed (each judging node's verdicts, a node's newest verdict deciding it) and the stamp they earn:
  *  VERIFIED when it delivered with a receipt and no check failed, PASS when every check passed so far, FAIL when one
  *  failed or the run failed, else PENDING. */
+const DECIDED = new Set(['PASS', 'YES', 'NO'])
 export function verifiedStamp(run: Pick<RunSummary, 'status' | 'receipt_sha256'> | null, events: readonly HubActivityEvent[]): Stamp {
   const newest = new Map<string, HubActivityEvent>()
   const counts = new Map<string, { passed: number; total: number }>()
@@ -531,12 +533,14 @@ export function verifiedStamp(run: Pick<RunSummary, 'status' | 'receipt_sha256'>
     if (e.kind !== 'step_completed' || !e.verdict || !e.nodeId) continue
     newest.set(e.nodeId, e)
     const c = counts.get(e.nodeId) ?? { passed: 0, total: 0 }
-    c.total++; if (e.verdict === 'PASS' || e.verdict === 'YES') c.passed++
+    // Spec 0062: YES and NO are a router's or an ask's decision (pr-review-loop's `risk` answers NO for a change that is
+    // not high-risk), never a failed check; only FAIL is. Found by replaying loop-engine's own recorded runs.
+    c.total++; if (DECIDED.has(e.verdict)) c.passed++
     counts.set(e.nodeId, c)
   }
   const checks: StampCheck[] = [...newest.entries()].map(([node, e]) => {
     const c = counts.get(node)!
-    return { label: node, ...c, state: e.verdict === 'PASS' || e.verdict === 'YES' ? 'ok' : e.verdict === 'FAIL' || e.verdict === 'NO' ? 'bad' : 'wait' }
+    return { label: node, ...c, state: DECIDED.has(e.verdict!) ? 'ok' : e.verdict === 'FAIL' ? 'bad' : 'wait' }
   })
   const failed = checks.some((c) => c.state === 'bad') || run?.status === 'FAILED' || run?.status === 'ABORTED'
   const state: StampState = failed ? 'FAIL' : run?.status === 'DELIVERED' && run.receipt_sha256 ? 'VERIFIED' : checks.length && checks.every((c) => c.state === 'ok') ? 'PASS' : 'PENDING'
@@ -750,4 +754,92 @@ export function ago(at: string | null, now: number | null): string {
   if (Number.isNaN(t)) return ''
   const m = Math.max(0, Math.floor((now - t) / 60000))
   return m < 1 ? 'just now' : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`
+}
+
+// --- spec 0062: the agent org chart (XR-H51, XR-H52) and the radar agent picker (XR-M22) --------------------------------
+
+/** How recent a real event on an org-chart edge must be for the edge to pulse. */
+export const ORG_PULSE_MS = 30 * 60_000
+const ACTIVE_RUN = new Set(['RUNNING', 'PAUSED_ASK', 'WAITING_CHILDREN'])
+const MESSAGE_ID = /:agent_message:([^:]+):(in|out|ack):\d+$/
+
+export interface OrgNode { id: string; runs: number; active: boolean; depth: number; last: string | null }
+export interface OrgEdge { from: string; to: string; kind: 'spawn' | 'message'; count: number; last: string; recent: boolean; runIds: string[] }
+export interface OrgChart { nodes: OrgNode[]; edges: OrgEdge[]; pulsing: number }
+/** XR-H51: the agents (each run's loop graph, and each agent an agent_message names) as nodes; an edge from a parent
+ *  run's graph to each child run's graph (loop.runs.parent_run_id), and one from sender to receiver for each
+ *  agent_message between runs (a message read from both ends counted once, acknowledgements left out). XR-H52: an edge
+ *  pulses only when its newest real event (a child's start, a message) is within `windowMs` of `now`; with no `now`,
+ *  none does. Depth is the spawn tree's (a root, a child of it, ...), messages never change it. */
+export function orgChart(runs: readonly RunSummary[], events: readonly HubActivityEvent[], now: number | null, windowMs = ORG_PULSE_MS, max = 24): OrgChart {
+  const graphOf = new Map(runs.map((r) => [r.run_id, r.graph_id]))
+  const resolve = (name: string) => { const m = /^run (\S+)$/.exec(name); return m && graphOf.has(m[1]) ? graphOf.get(m[1])! : name }
+  const nodes = new Map<string, OrgNode>()
+  const node = (id: string, at: string | null) => {
+    const n = nodes.get(id) ?? { id, runs: 0, active: false, depth: 0, last: null }
+    if (at && (!n.last || cmp(at, n.last) > 0)) n.last = at
+    nodes.set(id, n)
+    return n
+  }
+  for (const r of runs) { const n = node(r.graph_id, r.updated_at); n.runs++; if (ACTIVE_RUN.has(r.status)) n.active = true }
+  const edges = new Map<string, OrgEdge & { ids: Set<string> }>()
+  const edge = (from: string, to: string, kind: OrgEdge['kind'], at: string, key: string, runId: string | null) => {
+    const k = `${kind}\u0000${from}\u0000${to}`
+    const e = edges.get(k) ?? { from, to, kind, count: 0, last: at, recent: false, runIds: [], ids: new Set<string>() }
+    if (!e.ids.has(key)) { e.ids.add(key); e.count++ }
+    if (cmp(at, e.last) > 0) e.last = at
+    if (runId && !e.runIds.includes(runId)) e.runIds.push(runId)
+    edges.set(k, e)
+  }
+  for (const r of runs) {
+    if (!r.parent_run_id) continue
+    const from = graphOf.get(r.parent_run_id) ?? `run ${r.parent_run_id}`
+    node(from, null); edge(from, r.graph_id, 'spawn', r.created_at, r.run_id, r.run_id)
+  }
+  for (const e of events) {
+    const m = MESSAGE_ID.exec(e.id)
+    if (e.source !== 'loop.run_events' || e.kind !== 'agent_coordination' || !m || m[2] === 'ack' || !e.peer) continue
+    const from = resolve(e.agent), to = resolve(e.peer)
+    if (from === to) continue
+    node(from, e.at); node(to, e.at); edge(from, to, 'message', e.at, m[1], e.runId)
+  }
+  // Depth along the spawn edges, from the roots (a node no spawn edge reaches); a cycle stops where it started.
+  const spawn = [...edges.values()].filter((e) => e.kind === 'spawn')
+  const reached = new Set(spawn.map((e) => e.to))
+  const queue = [...nodes.keys()].filter((id) => !reached.has(id)).sort(cmp)
+  const seen = new Set(queue)
+  while (queue.length) {
+    const id = queue.shift()!
+    for (const e of spawn) if (e.from === id && !seen.has(e.to)) { seen.add(e.to); nodes.get(e.to)!.depth = nodes.get(id)!.depth + 1; queue.push(e.to) }
+  }
+  const list: OrgEdge[] = [...edges.values()].map((e) => {
+    const t = ms(e.last)
+    return { from: e.from, to: e.to, kind: e.kind, count: e.count, last: e.last, runIds: e.runIds, recent: now !== null && !Number.isNaN(t) && now - t >= 0 && now - t <= windowMs }
+  }).sort((a, b) => Number(b.recent) - Number(a.recent) || cmp(b.last, a.last) || cmp(a.from, b.from) || cmp(a.to, b.to)).slice(0, max)
+  const keep = new Set(list.flatMap((e) => [e.from, e.to]))
+  const shown = [...nodes.values()].sort((a, b) => Number(keep.has(b.id)) - Number(keep.has(a.id)) || Number(b.active) - Number(a.active) || cmp(b.last ?? '', a.last ?? '') || cmp(a.id, b.id)).slice(0, max)
+    .sort((a, b) => a.depth - b.depth || cmp(a.id, b.id))
+  const ids = new Set(shown.map((n) => n.id))
+  const drawn = list.filter((e) => ids.has(e.from) && ids.has(e.to))
+  return { nodes: shown, edges: drawn, pulsing: drawn.filter((e) => e.recent).length }
+}
+
+/** A stable 32-bit FNV-1a hash of a name: where an agent's blip sits on the radar, the same on every read. */
+export function nameHash(s: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 }
+  return h >>> 0
+}
+
+export const RADAR_HORIZON_MS = 7 * 24 * 3_600_000
+export interface RadarBlip { agent: string; angle: number; radius: number; runs: number; active: boolean; last: string | null }
+/** XR-M22: each agent of the runs read (its loop graph) and of their agent messages as a blip: at an angle from its
+ *  name's hash, nearer the centre the more recently it acted (the rim is `horizonMs` ago or older, or never read). */
+export function radarBlips(runs: readonly RunSummary[], events: readonly HubActivityEvent[], now: number | null, horizonMs = RADAR_HORIZON_MS): RadarBlip[] {
+  const chart = orgChart(runs, events, now, ORG_PULSE_MS, 64)
+  return chart.nodes.map((n) => {
+    const t = n.last ? ms(n.last) : NaN
+    const age = now === null || Number.isNaN(t) ? horizonMs : Math.max(0, now - t)
+    return { agent: n.id, angle: nameHash(n.id) % 360, radius: +(0.18 + 0.78 * Math.sqrt(Math.min(1, age / horizonMs))).toFixed(3), runs: n.runs, active: n.active, last: n.last }
+  }).sort((a, b) => a.radius - b.radius || cmp(a.agent, b.agent))
 }

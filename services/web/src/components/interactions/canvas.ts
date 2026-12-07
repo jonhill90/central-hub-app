@@ -115,18 +115,64 @@ export function paintContradictions(ctx: CanvasRenderingContext2D, arcs: readonl
 
 /** #3: the hologram pedestal under the graph, in screen pixels: three thin projection rings at the graph's foot, their
  *  dashes turning slowly (still: not turning). Thin strokes only: no wash, no fog. */
-export function paintPedestal(ctx: CanvasRenderingContext2D, box: { minX: number; maxX: number; maxY: number }, color: string, t: number, still: boolean, h: number) {
+export function paintPedestal(ctx: CanvasRenderingContext2D, box: { minX: number; maxX: number; maxY: number }, color: string, t: number, still: boolean, h: number, lit: number | null = null) {
+  ctx.save()
+  ctx.strokeStyle = color
+  pedestalRings(box, h).forEach((r, i) => {
+    // Spec 0062 (XR-M03): the ring a person brushes (its stat hovered, or the ring itself) is drawn bright and solid.
+    ctx.globalAlpha = lit === i ? 0.85 : lit === null ? [0.22, 0.16, 0.12][i] : 0.08
+    ctx.lineWidth = lit === i ? 2 : 1
+    ctx.setLineDash(i === 0 || lit === i ? [] : [4, 6]); ctx.lineDashOffset = still ? 0 : (i % 2 ? 1 : -1) * (t / 90)
+    ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2); ctx.stroke()
+  })
+  ctx.setLineDash([]); ctx.restore()
+}
+
+/** The pedestal's three rings, outer first, in stage pixels (spec 0062: so a pointer can find the one it is on). */
+export function pedestalRings(box: { minX: number; maxX: number; maxY: number }, h: number): { cx: number; cy: number; rx: number; ry: number }[] {
   const cx = (box.minX + box.maxX) / 2
   const rx = Math.max(60, (box.maxX - box.minX) * 0.42)
   const cy = Math.min(h - 14, box.maxY + 10)
+  return [1, 0.78, 0.56].map((s, i) => ({ cx, cy: cy - i * 5, rx: rx * s, ry: rx * s * 0.11 }))
+}
+
+/** The ring the point (x, y) lies on, within `tol` pixels of its line, innermost first; else null. */
+export function pedestalRingAt(rings: readonly { cx: number; cy: number; rx: number; ry: number }[], x: number, y: number, tol = 5): number | null {
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i]
+    const d = Math.hypot((x - r.cx) / r.rx, (y - r.cy) / Math.max(r.ry, 1))
+    // The distance from the line, roughly in pixels: how far d is from 1, scaled by the radius along that way.
+    const scale = Math.hypot((x - r.cx) / Math.max(d, 1e-6), (y - r.cy) / Math.max(d, 1e-6))
+    if (Math.abs(d - 1) * scale <= tol) return i
+  }
+  return null
+}
+
+/** Spec 0062 (XR-LIVING-BRAIN): comets along the edges an agent's events name: a bright head with a tapering tail
+ *  travelling from one end to the other along the edge's curve (`curve(u)` gives the point at u in stage pixels). Still,
+ *  each comet is drawn once where its phase puts it and does not move. */
+export function paintComets(ctx: CanvasRenderingContext2D, comets: readonly { edgeId: string; verb: string; phase: number; curve: (u: number) => { x: number; y: number } | null }[], tone: Tones, t: number, still: boolean) {
   ctx.save()
-  ctx.strokeStyle = color; ctx.lineWidth = 1
-  ;[[1, 0.22], [0.78, 0.16], [0.56, 0.12]].forEach(([s, a], i) => {
-    ctx.globalAlpha = a
-    ctx.setLineDash(i === 0 ? [] : [4, 6]); ctx.lineDashOffset = still ? 0 : (i % 2 ? 1 : -1) * (t / 90)
-    ctx.beginPath(); ctx.ellipse(cx, cy - i * 5, rx * s, rx * s * 0.11, 0, 0, Math.PI * 2); ctx.stroke()
-  })
-  ctx.setLineDash([]); ctx.restore()
+  ctx.lineCap = 'round'
+  for (const c of comets) {
+    const head = still ? 0.35 + c.phase * 0.4 : (t / 2200 + c.phase) % 1
+    const col = tone.verb(c.verb)
+    const TAIL = 0.22, STEPS = 10
+    let prev = c.curve(Math.max(0, head - TAIL))
+    if (!prev) continue
+    for (let k = 1; k <= STEPS; k++) {
+      const u = Math.max(0, head - TAIL + (TAIL * k) / STEPS), p = c.curve(u)
+      if (!p) break
+      ctx.strokeStyle = col; ctx.globalAlpha = (k / STEPS) * 0.8; ctx.lineWidth = 0.6 + (k / STEPS) * 2.6
+      ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(p.x, p.y); ctx.stroke()
+      prev = p
+    }
+    const p = c.curve(head)
+    if (!p) continue
+    ctx.globalAlpha = 0.25; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2); ctx.fill()
+    ctx.globalAlpha = 1; ctx.fillStyle = tone.dark ? tone.text : col; ctx.beginPath(); ctx.arc(p.x, p.y, 2.8, 0, Math.PI * 2); ctx.fill()
+  }
+  ctx.restore()
 }
 
 /** #45 / #47: a glossy sphere: the flat disc already drawn, then a crisp specular highlight up-left and a darker rim

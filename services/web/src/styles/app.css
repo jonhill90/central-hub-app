@@ -528,6 +528,87 @@ code.h-title { font-size: 14px; }
 .badge.h-info { background: var(--info-bg); color: var(--info); }
 .h-link { font-size: 14px; font-weight: 600; align-self: flex-start; }
 
+/* spec 0062: harness, agent detail. The loop lab (components/harness/) and the agent's turn card. Every colour a token;
+   amber is --warn (amber in the dark theme, a dark amber in the light one). Motion only through the shared hub-
+   keyframes, so motion.css' reduced-motion freeze holds each still; no state eases here. */
+.hv-lab { --hv-amber: var(--warn); margin: 14px 0; }
+.hv-pick select { font: inherit; font-size: 13px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: calc(var(--radius) / 2); padding: 3px 6px; }
+.hv-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 980px) { .hv-grid { grid-template-columns: minmax(0, 1fr); } }
+.hv-col { display: grid; gap: 14px; align-content: start; min-width: 0; }
+.hv-k-worker { fill: var(--cat-1); background: var(--cat-1); } .hv-k-judge { fill: var(--cat-2); background: var(--cat-2); }
+.hv-k-script { fill: var(--info); background: var(--info); } .hv-k-diamond { fill: var(--muted); background: var(--muted); }
+.hv-k-ask { fill: var(--warn); background: var(--warn); } .hv-k-deliver { fill: var(--cat-3); background: var(--cat-3); }
+.hv-k-abort { fill: var(--danger); background: var(--danger); } .hv-k-panel { fill: var(--text); background: var(--text); }
+.hv-sun { fill: var(--hv-amber); opacity: .85; }
+.hv-orbit { fill: none; stroke: var(--border-subtle); stroke-width: 1; cursor: pointer; pointer-events: stroke; }
+.hv-ring.on .hv-orbit { stroke: var(--hv-amber); stroke-width: 1.6; }
+.hv-body-g { cursor: pointer; }
+.hv-body-g.xr-dim { opacity: .18; }
+.hv-body-g.brushed .hv-body { stroke: var(--text); stroke-width: 1.4; }
+.hv-dither-px { fill: var(--bg); }
+.hv-shade { pointer-events: none; opacity: .8; }
+.hv-stepped { fill: none; stroke: var(--hv-amber); stroke-width: 1; }
+.hv-legend { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+.hv-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.hv-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.hv-pipe { fill: none; stroke: var(--hv-amber); stroke-width: 12; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
+.hv-pipe-core { fill: none; stroke: var(--surface); stroke-width: 4; stroke-linecap: round; opacity: .55; }
+.hv-pulse { fill: var(--text); stroke: var(--hv-amber); stroke-width: 2; }
+.hv-edge-on { fill: var(--muted); font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.hv-station-dot { stroke: var(--surface); stroke-width: 2.5; }
+.hv-station-dot.hit { stroke: var(--text); }
+.hv-station.brushed .hv-station-dot { stroke: var(--text); stroke-width: 3.5; }
+.hv-station-t { fill: var(--text); font-size: 10.5px; }
+.hv-explore-bar { display: flex; align-items: center; gap: 8px; }
+.hv-explore-bar input[type="range"] { flex: 1; accent-color: var(--warn); }
+.hv-explore-chips { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.hv-chip { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--text); cursor: pointer; }
+.hv-chip[class*="hv-k-"] { background: var(--raised); }
+.hv-chip[aria-current="step"], .hv-chip.brushed { border-color: var(--hv-amber); box-shadow: inset 0 0 0 1px var(--hv-amber); }
+.hv-explore-card h4 { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; font-size: 14px; }
+.hv-explore-card p { margin: 0 0 4px; }
+.hv-kind { font: 600 10.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: .04em; padding: 0 7px; border-radius: 999px; color: var(--bg); margin-left: 6px; }
+.hv-verdicts { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; font-size: 13px; }
+.hv-link { font: inherit; color: var(--link, var(--info)); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.hv-bi-edge { fill: none; stroke: var(--border); stroke-width: 1; opacity: .55; }
+.hv-bi-edge.on { stroke: var(--hv-amber); stroke-width: 2; opacity: 1; }
+.hv-bi-t { fill: var(--text); font-size: 10.5px; }
+.hv-bi-t .muted { fill: var(--muted); }
+.hv-bi-tool, .hv-bi-loop { cursor: pointer; }
+.hv-bi-tool:focus-visible, .hv-bi-loop:focus-visible { outline: 2px solid var(--text); }
+.hv-bi-tool.on .hv-bi-t, .hv-bi-loop.on .hv-bi-t { font-weight: 700; }
+.hv-tool-dot { stroke: var(--surface); stroke-width: 1.2; }
+.hv-t-check { fill: var(--info); } .hv-t-criteria { fill: var(--cat-2); } .hv-t-engine { fill: var(--cat-3); } .hv-t-action { fill: var(--cat-3); } .hv-t-model { fill: var(--cat-1); }
+.hv-loop-dot { fill: var(--raised); stroke: var(--border); }
+.hv-bi-loop.on .hv-loop-dot { fill: var(--hv-amber); stroke: var(--hv-amber); }
+.hv-arc-h { margin: 10px 0 2px; }
+.hv-arc { fill: none; stroke: var(--border); opacity: .6; }
+.hv-arc.on { stroke: var(--hv-amber); opacity: 1; }
+.hv-axis-dot { fill: var(--muted); }
+.hv-axis-on .hv-axis-dot { fill: var(--hv-amber); }
+.hv-axis-t { fill: var(--muted); font-size: 9.5px; }
+.hv-axis-on .hv-axis-t { fill: var(--text); font-weight: 700; }
+.hv-hop-still { fill: var(--hv-amber); font-size: 9px; }
+.hv-hop-pill { fill: var(--surface); stroke: var(--hv-amber); stroke-width: 1.2; }
+.hv-hop-t { fill: var(--text); font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.hv-cool-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.hv-cool-list li { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.hv-cool-ring { width: 56px; height: 56px; flex: none; }
+.hv-cool-track { fill: none; stroke: var(--border-subtle); stroke-width: 6; }
+.hv-cool-arc { fill: none; stroke: var(--hv-amber); stroke-width: 6; stroke-linecap: round; }
+.hv-c-due { stroke: var(--cat-3); } .hv-c-paused, .hv-c-unknown { stroke: var(--muted); }
+.hv-cool-t { fill: var(--text); font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.hv-turn { margin-top: 14px; --hv-amber: var(--warn); }
+.hv-turn-dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 14px; margin: 0; }
+.hv-turn-dl div { min-width: 0; }
+.hv-turn-dl dt { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.hv-turn-dl dd { margin: 2px 0 0; overflow-wrap: anywhere; font-size: 13.5px; }
+.hv-diff { margin-top: 10px; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+.hv-diff h4 { margin: 0 0 4px; }
+.hv-diff-files { margin: 0; padding-left: 18px; font-size: 13px; }
+/* end spec 0062: harness, agent detail */
+
 @media (max-width: 1100px) {
   .proof-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .proof-step:nth-child(3n) .proof-arrow { display: none; }
@@ -1882,7 +1963,6 @@ main:has(> .facts-page), main:has(.facts-page) { max-width: 1440px; padding-top:
 .lkg-values-toggle[aria-pressed="true"] { border-color: var(--text); background: var(--raised); }
 .lkg-status { margin: 8px 0 0; }
 .lkg-status > p { margin: 0; flex: 1 1 100%; }
-.lkg-idle { color: var(--muted); font-style: italic; }
 .lkg-time-box { margin: 8px 0 0; }
 .lkg-time-box > summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .lkg-time-box[open] > summary { color: var(--text); }
@@ -1899,6 +1979,46 @@ main:has(> .facts-page), main:has(.facts-page) { max-width: 1440px; padding-top:
   .lkg-btn-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .lkg-pills .sorter-buttons button { padding: 2px 7px; }
 }
+
+/* spec 0062: /facts. FACTS-08: the agents' activity as a status chip, first in the graph's toolbar (so on the first
+   screen at 1440 and at 390), a dot that pulses only while agents are live. XR-LIVING-BRAIN: the Fibonacci brain toggle.
+   XR-H50: the Compiled wiki (Tangle → Tree). XR-M03: the pedestal's numbers under the stage, each brushing its ring.
+   Every colour is a token; nothing moves with motion reduced. */
+.lkg-activity-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 4px 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-subtle); color: var(--muted); font-size: 12.5px; font-weight: 600; line-height: 1.3; }
+.lkg-activity-chip strong { color: var(--text); }
+.lkg-activity-chip.on { border-color: var(--cat-3); background: var(--accent-soft); color: var(--text); }
+.lkg-chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 3px var(--border-subtle); }
+.lkg-activity-chip.on .lkg-chip-dot { background: var(--cat-3); box-shadow: 0 0 0 3px var(--accent-soft); animation: lkg-chip-pulse 1.8s ease-in-out infinite; }
+@keyframes lkg-chip-pulse { 50% { box-shadow: 0 0 0 5px var(--accent-soft); opacity: .7; } }
+.lkg-brain-toggle[aria-pressed="true"], .lkg-wiki-toggle[aria-pressed="true"] { border-color: var(--cat-3); color: var(--cat-3); background: var(--accent-soft); }
+.lkg-ped-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 8px 0 0; }
+.lkg-ped-stat { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--surface); color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; transition: border-color .15s, color .15s; }
+.lkg-ped-stat strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.lkg-ped-stat:hover, .lkg-ped-stat:focus-visible, .lkg-ped-stat[aria-pressed="true"] { border-color: var(--cat-3); color: var(--text); }
+.lkg-ped-ring { display: inline-block; width: 16px; height: 6px; border: 1.5px solid var(--cat-3); border-radius: 50%; }
+.lkg-ped-1 .lkg-ped-ring { width: 12px; border-style: dashed; opacity: .8; }
+.lkg-ped-2 .lkg-ped-ring { width: 9px; border-style: dashed; opacity: .65; }
+.fw { display: grid; gap: 14px; }
+.fw-sum { margin: 0; }
+.fw-kind-h { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 6px; font-size: 15px; }
+.fw-kind-h .ek-pill { display: inline-flex; align-items: center; gap: 6px; }
+.fw-hub { border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface); padding: 6px 12px; margin: 0 0 6px; }
+.fw-hub > summary { cursor: pointer; font-size: 13.5px; padding: 2px 0; }
+.fw-hub[open] > summary { margin-bottom: 6px; }
+.fw-entry h5 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; font-size: 13.5px; }
+.fw-entry h5 code { font-size: 11.5px; }
+.fw-members { display: grid; gap: 2px; margin: 4px 0 4px 6px; padding-left: 12px; border-left: 2px solid var(--border-subtle); }
+.fw-sentences { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 13px; }
+.fw-s { overflow-wrap: anywhere; }
+.fw-p { color: var(--muted); }
+.fw-ent { font-weight: 600; }
+.fw-was { color: var(--muted); }
+.fw-was-tag { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+.fw-link { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.fw-when { font-size: 11.5px; }
+@media (prefers-reduced-motion: reduce) { .lkg-chip-dot, .lkg-activity-chip.on .lkg-chip-dot { animation: none; } .lkg-ped-stat { transition: none; } }
+html[data-motion="reduced"] .lkg-activity-chip.on .lkg-chip-dot { animation: none; }
+html[data-motion="reduced"] .lkg-ped-stat { transition: none; }
 
 /* Spec 0053: honest first screens. One page head (an h1 with its icon on the text's centre line), the wide main column
    for graph, board and cockpit pages, the shared illustrated empty state, the home hero and night-shift preview, the
@@ -2171,3 +2291,94 @@ main h1 > svg { flex: none; }
 .cx-inspect { margin-top: 12px; padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface); }
 .cx-inspect .cx-src-t .wb-chiprow { margin-top: 4px; }
 .cx-paperclip { margin-bottom: 12px; }
+
+/* spec 0062: home, runs */
+/* The Command Center's first screen (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T09): a compact hero, the night shift and the
+   default-if-no-reply asks side by side, the milestone track under them, all above the fold at 1440x900. */
+.cc-top { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, .9fr); grid-template-areas: "hero ns ask" "ms ms ms"; gap: 12px; margin: 0 0 14px; align-items: stretch; }
+.cc-top-hero { grid-area: hero; min-width: 0; display: grid; }
+.cc-top-ns { grid-area: ns; min-width: 0; display: grid; }
+.cc-top-ask { grid-area: ask; min-width: 0; display: grid; max-height: 340px; }
+.cc-top-ask > .xr-card { overflow: auto; }
+.cc-top-ms { grid-area: ms; min-width: 0; }
+.cc-top .home-hero, .cc-top .xr-card { margin: 0; }
+.cc-top .xr-ns { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.cc-top .xr-ns-brief { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 5px 10px; }
+.cc-top .xr-ns-brief b { font-size: 17px; }
+.cc-top .xr-ns-tile { min-height: 46px; padding: 6px 8px; }
+.cc-top .xr-nightshift .xr-idle { margin-top: 8px; font-size: 12.5px; }
+.cc-top .xr-milestones { padding: 10px 16px 12px; overflow-x: auto; }
+.cc-top .xr-milestones .xr-head { margin-bottom: 6px; }
+.home-hero[data-variant="compact"] { grid-template-columns: minmax(0, .95fr) minmax(0, 1fr); gap: 4px 14px; padding: 10px 14px; }
+.home-hero[data-variant="compact"] .hh-svg { max-height: 170px; }
+.home-hero[data-variant="compact"] .hh-title { font-size: 15px; margin-bottom: 6px; }
+.home-hero[data-variant="compact"] .hh-legend { gap: 4px; margin-bottom: 8px; }
+.home-hero[data-variant="compact"] .hh-legend a { font-size: 13.5px; }
+.home-hero[data-variant="compact"] .hh-legend strong { font-size: 16px; }
+.home-hero[data-variant="compact"] .hh-legend small { font-size: 11.5px; line-height: 1.3; }
+.home-hero[data-variant="compact"] .hh-actions .btn { padding: 4px 10px; font-size: 13px; }
+.hh-stats { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.hh-stats a { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 9px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--surface-subtle); color: var(--text); text-decoration: none; font-size: 12.5px; }
+.hh-stats a:hover, .hh-stats a:focus-visible { border-color: var(--info); }
+.hh-stats strong { font-variant-numeric: tabular-nums; }
+@media (max-width: 1180px) { .cc-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "hero hero" "ns ask" "ms ms"; } }
+@media (max-width: 760px) {
+  .cc-top { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "ns" "ask" "ms"; }
+  .cc-top-ask { max-height: none; }
+  .cc-top .xr-track { min-width: 520px; }
+  .home-hero[data-variant="compact"] { grid-template-columns: minmax(0, 1fr); }
+}
+/* Linked brushing (XR-M03, HomeBrush.tsx): a stat pointed at spotlights the items of its kind and dims the rest. */
+.home-brush [data-brush-key] { transition: opacity .18s ease, box-shadow .18s ease; }
+.home-brush[data-brush] [data-brush-key] { opacity: .38; }
+.home-brush[data-brush="facts"] [data-brush-key~="facts"], .home-brush[data-brush="graphs"] [data-brush-key~="graphs"], .home-brush[data-brush="tools"] [data-brush-key~="tools"],
+.home-brush[data-brush="runs"] [data-brush-key~="runs"], .home-brush[data-brush="asks"] [data-brush-key~="asks"], .home-brush[data-brush="tasks"] [data-brush-key~="tasks"],
+.home-brush[data-brush="boxes"] [data-brush-key~="boxes"], .home-brush[data-brush="agents"] [data-brush-key~="agents"], .home-brush[data-brush="providers"] [data-brush-key~="providers"],
+.home-brush[data-brush="spend"] [data-brush-key~="spend"] { opacity: 1; box-shadow: 0 0 0 2px var(--info); }
+/* The shell's logo glows while a run is RUNNING (Shell's `live`, or a page's data-hub-live); still, not pulsing, when
+   motion is reduced. */
+@keyframes hub-logo-glow { 0%, 100% { filter: drop-shadow(0 0 1px var(--logo-glow)); } 50% { filter: drop-shadow(0 0 7px var(--logo-glow)); } }
+.hub-logo-glow, .shell:has([data-hub-live="true"]) .logo-link { animation: hub-logo-glow 2.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .hub-logo-glow, .shell:has([data-hub-live="true"]) .logo-link { animation: none; filter: drop-shadow(0 0 4px var(--logo-glow)); } }
+html[data-motion="reduced"] .hub-logo-glow, html[data-motion="reduced"] .shell:has([data-hub-live="true"]) .logo-link { animation: none; filter: drop-shadow(0 0 4px var(--logo-glow)); }
+/* The frosted glass side panel (XR-HILL90-PATTERNS): the run inspector, the run graph's node inspector, and /facts'. */
+.glass-panel { background: var(--glass-bg); border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--glass-shadow); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.2); backdrop-filter: blur(var(--glass-blur)) saturate(1.2); }
+#panel-cockpit .g-inspector { background: var(--glass-bg); border-color: var(--glass-border); box-shadow: var(--glass-shadow); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.2); backdrop-filter: blur(var(--glass-blur)) saturate(1.2); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .glass-panel, #panel-cockpit .g-inspector { background: var(--surface); } }
+.rd-graph-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
+.rd-graph { min-width: 0; }
+.rd-inspector { position: sticky; top: 72px; margin-top: 18px; padding: 12px 14px; }
+.rd-inspector h2 { margin: 0 0 8px; font-size: 15px; }
+.rd-inspector .lease-card { margin: 10px 0 0; }
+@media (max-width: 980px) { .rd-graph-grid { grid-template-columns: minmax(0, 1fr); } .rd-inspector { position: static; } }
+/* The agent radar and the agent org chart on /runs and /runs/[runId] (XR-M22, XR-H51, XR-H52). */
+.xr-org-row { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: 14px; margin: 14px 0; }
+@media (max-width: 860px) { .xr-org-row { grid-template-columns: minmax(0, 1fr); } }
+.xr-org-svg text { font-size: 11.5px; fill: var(--text); }
+.xr-org-svg tspan.muted { fill: var(--muted); }
+.xr-org-node { fill: var(--raised); stroke: var(--border); }
+.xr-org-node.on { stroke: var(--cat-3); }
+.xr-org-node.focus { stroke: var(--info); stroke-width: 2; }
+.xr-org-live { fill: var(--cat-3); }
+.xr-org-edge { fill: none; stroke-opacity: .5; }
+.xr-org-edge.k-spawn { stroke: var(--cat-1); }
+.xr-org-edge.k-message { stroke: var(--cat-2); stroke-dasharray: 4 4; }
+.xr-org-edge.recent { stroke-opacity: .95; }
+.xr-org-pulse { fill: var(--info); }
+.xr-org-dim { opacity: .25; }
+.xr-radar-body { display: grid; gap: 8px; }
+.xr-radar-svg { max-width: 220px; margin: 0 auto; }
+.xr-radar-ring { fill: none; stroke: var(--border-subtle); }
+.xr-radar-wedge { fill: var(--cat-3); fill-opacity: .16; }
+.xr-blip { fill: var(--muted); stroke: var(--surface); stroke-width: 1.2; cursor: pointer; }
+.xr-blip.on { fill: var(--cat-3); }
+.xr-blip.picked { fill: var(--info); }
+.xr-radar-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.xr-chip { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--surface-subtle); color: var(--text); font-size: 12px; text-decoration: none; }
+.xr-chip.on { border-color: color-mix(in srgb, var(--cat-3) 55%, var(--border)); }
+.xr-chip[aria-current="true"] { background: var(--info-bg); border-color: var(--info); }
+.xr-agent-filter { margin: 8px 0; }
+
+/* spec 0062: UI-LAYOUT. Every page's one h1 is a flex row (its icon, when it has one, beside its words), as the real-data
+   harness asserts on every route it photographs. */
+main h1 { display: flex; align-items: center; gap: 10px; }

@@ -3206,6 +3206,9 @@ components:
         finished_at: {oneOf: [{$ref: '#/components/schemas/RunTime'}, {type: 'null'}]}
         receipt_sha256: {oneOf: [{$ref: '#/components/schemas/Sha256'}, {type: 'null'}]}
         lease: {$ref: '#/components/schemas/RunLease'}
+        parent_run_id:
+          allOf: [{$ref: '#/components/schemas/RunId'}]
+          description: "Spec 0062: the run that started this one (loop.runs.parent_run_id, spec 0056); left out when it has none"
     RunLease:
       type: object
       additionalProperties: false

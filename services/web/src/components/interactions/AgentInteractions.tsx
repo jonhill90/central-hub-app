@@ -7,10 +7,14 @@
 //   StatSheet20 (1451)      five qualities as 20 squares each, every square a count from the sheet or a live read;
 //                           "no runs yet" with no square lit where nothing can be counted (spec 0030: no grade)
 //   FleetList (#26)         the fleet as rows with bot heads and what each is doing
+//   AgentTurnCard (XR-M24)  spec 0062: the agent's newest real turn (a run's step at a node that runs as it: node,
+//                           round, verdict, tokens in and out, time) and its diff preview: the run's changed files when
+//                           its record carries them, else "no diff recorded for this turn"; no turn, the reason why
 // HoloAgentCard (#3 / #26), the holo-sheen card with a pointer tilt, is in HoloAgentCard.tsx (it needs a hook).
 // No hook here.
 import Link from 'next/link'
 import { SEGMENTS, ago, atWork, type AgentScene, type SceneKind, type StatRow } from '@/lib/hub-activity-stream'
+import type { TurnView } from '@/lib/harness-visuals'
 import { BotHead, IdleNote, VerbPill } from './parts'
 
 export function AgentsAtWorkStrip({ scenes }: { scenes: readonly AgentScene[] }) {
@@ -111,5 +115,32 @@ export function FleetList({ scenes, now = null }: { scenes: readonly AgentScene[
         </li>
       ))}
     </ul>
+  )
+}
+
+export function AgentTurnCard({ view, now = null }: { view: TurnView; now?: number | null }) {
+  const t = view.turn
+  return (
+    <section className="xr-card hv-turn" data-testid="agent-turn-card" aria-label="Newest turn" data-turn={t ? `${t.runId}:${t.stepIndex}` : 'none'}>
+      <div className="xr-head"><h3>Newest turn</h3><span className="xr-sub">{t ? 'a run\'s step at a node that runs as this agent' : `${view.nodes} loop node${view.nodes === 1 ? '' : 's'} run as this agent`}</span></div>
+      {!t ? <IdleNote>{view.note}</IdleNote> : (
+        <>
+          <dl className="hv-turn-dl">
+            <div><dt>Node</dt><dd><code>{t.node}</code>{t.kind ? <span className={`hv-kind hv-k-${t.kind}`}>{t.kind}</span> : null}</dd></div>
+            <div><dt>Run</dt><dd><Link href={`/runs/${encodeURIComponent(t.runId)}`}><code>{t.runId}</code></Link> <span className="muted small">{t.graphId}</span></dd></div>
+            <div><dt>Round</dt><dd>{t.round} <span className="muted small">step {t.stepIndex}</span></dd></div>
+            <div><dt>Verdict</dt><dd>{t.verdict ?? <span className="muted">none</span>} <span className="muted small">{t.status}</span></dd></div>
+            <div><dt>Tokens</dt><dd>{t.tokensIn.toLocaleString('en-US')} in · {t.tokensOut.toLocaleString('en-US')} out</dd></div>
+            <div><dt>When</dt><dd>{ago(t.at, now) || t.at.slice(0, 16).replace('T', ' ')}</dd></div>
+          </dl>
+          <div className="hv-diff" data-testid="agent-turn-diff" data-files={t.changedFiles?.length ?? 0}>
+            <h4 className="small muted">Diff preview</h4>
+            {t.changedFiles?.length
+              ? <ul className="hv-diff-files">{t.changedFiles.map((f) => <li key={f}><code>{f}</code></li>)}</ul>
+              : <IdleNote>No diff recorded for this turn: the run&apos;s record as read here carries no changed files.</IdleNote>}
+          </div>
+        </>
+      )}
+    </section>
   )
 }

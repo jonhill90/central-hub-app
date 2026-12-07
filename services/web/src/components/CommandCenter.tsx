@@ -2,7 +2,11 @@
 // and the workspaces. Spec 0049 took out the Lab Map, whose static rooms disagreed with the live connectors. It draws only
 // what the page read on the server and passes in; every tile carries whether its number is known (data-known) and says
 // why when it is not. Spec 0053: the first screen opens on the hero (HomeHero), drawn from the real counts, and an empty
-// run board shows the night-shift grid it will fill and how to start, never a bare "No run yet.".
+// run board shows the night-shift grid it will fill and how to start, never a bare "No run yet.". Spec 0062: the first
+// screen is one grid on one live stream (HomeActivityDeck with the hero as its lead): a compact hero, the night shift and
+// the default-if-no-reply asks side by side and the milestone track under them, so all of it is above the fold at
+// 1440x900; every count counts up to itself, and pointing at a stat spotlights its items (HomeBrush). While a run is
+// RUNNING the page says so (data-hub-live) and the shell's logo glows.
 import Link from 'next/link'
 import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Gauge, Layers, ListChecks, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
 import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
@@ -13,12 +17,14 @@ import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
 import { BOARD, agentPulse, askMetric, deriveRunBoard, factMetric, providerPulse, pulseLine, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
 import { RunPill, when } from './RunParts'
 import { fromRuns, mergeActivity, type HubActivityEvent } from '@/lib/hub-activity-stream'
+import { CountUp } from './CountUp'
+import { HomeBrush } from './HomeBrush'
 
-function Kpi({ label, m, Icon, href, alert }: { label: string; m: Pulse; Icon: typeof Activity; href: string; alert?: boolean }) {
+function Kpi({ label, m, Icon, href, alert, brush }: { label: string; m: Pulse; Icon: typeof Activity; href: string; alert?: boolean; brush?: string }) {
   return (
-    <Link href={href} className={`tile kpi${alert ? ' alert' : ''}${m.known ? '' : ' absent'}`} data-known={m.known ? 'true' : 'false'}>
+    <Link href={href} className={`tile kpi${alert ? ' alert' : ''}${m.known ? '' : ' absent'}`} data-known={m.known ? 'true' : 'false'} data-brush-for={brush} data-brush-key={brush}>
       <div className="head"><span className="icon-box"><Icon size={20} aria-hidden="true" /></span>{label}</div>
-      <div className="n">{m.known ? m.shown ?? m.value : 'Unavailable'}</div>
+      <div className="n">{m.known ? m.shown ?? (typeof m.value === 'number' ? <CountUp value={m.value} /> : m.value) : 'Unavailable'}</div>
       <small className="muted">{m.known ? m.detail : `Not connected: ${m.detail}`}</small>
     </Link>
   )
@@ -54,8 +60,23 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
   const statusCount = (s: string) => live?.runs.filter((r) => r.status === s).length ?? 0
   // Spec 0054: the deck's events, with the asks read on their own laid in, so an ask older than the newest runs counts.
   const initial = mergeActivity(activity?.events ?? [], fromRuns(liveAsks?.runs ?? []))
+  const running = (live?.runs ?? []).some((r) => r.status === 'RUNNING')
+  const hero = (
+    <HomeHero compact
+      facts={{ label: 'facts', value: stats && stats.available ? stats.facts : null, href: '/facts', brush: 'facts', detail: stats && stats.available ? `${stats.active_facts.toLocaleString('en-US')} active, every one with its evidence` : 'the fact graph cannot be read' }}
+      rings={[
+        { label: 'loop graphs', value: loops?.count ?? null, href: '/harness', brush: 'graphs', detail: loops ? (loops.source === 'live' ? 'live from loop-engine' : 'bundled with this build') : 'not read' },
+        { label: 'hub-mcp tools', value: HUB_MCP_TOOL_COUNT, href: '/connect', brush: 'tools', detail: 'what an agent harness can call' },
+        { label: 'entities', value: stats && stats.available ? stats.entities : null, href: '/facts', brush: 'facts', detail: stats && stats.available ? 'the fact graph\'s nodes; a dot stands for several' : 'the fact graph cannot be read' },
+      ]}
+      stats={[
+        { label: 'runs read', value: live ? live.runs.length : null, href: '/runs', brush: 'runs', detail: live ? `${statusCount('RUNNING')} running, of the newest ${live.limit}` : 'the runs cannot be read' },
+        { label: 'asks waiting', value: liveAsks ? asks.length : null, href: '/runs?status=PAUSED_ASK', brush: 'asks', detail: liveAsks ? 'runs paused on a question' : 'the runs cannot be read' },
+      ]}
+    />
+  )
   return (
-    <>
+    <HomeBrush live={running}>
       <div className="cc-head wb-page-head">
         <div>
           <h1><Gauge size={24} aria-hidden="true" /> Command Center</h1>
@@ -67,20 +88,14 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
           <Link className="btn sm" href="/runs"><Activity size={16} aria-hidden="true" />Loops</Link>
         </nav>
       </div>
-      <HomeHero
-        facts={{ label: 'facts', value: stats && stats.available ? stats.facts : null, href: '/facts', detail: stats && stats.available ? `${stats.active_facts.toLocaleString('en-US')} active, every one with its evidence` : 'the fact graph cannot be read' }}
-        rings={[
-          { label: 'loop graphs', value: loops?.count ?? null, href: '/harness', detail: loops ? (loops.source === 'live' ? 'live from loop-engine' : 'bundled with this build') : 'not read' },
-          { label: 'hub-mcp tools', value: HUB_MCP_TOOL_COUNT, href: '/connect', detail: 'what an agent harness can call' },
-          { label: 'entities', value: stats && stats.available ? stats.entities : null, href: '/facts', detail: stats && stats.available ? 'the fact graph\'s nodes; a dot stands for several' : 'the fact graph cannot be read' },
-        ]}
-      />
+      <HomeActivityDeck initial={initial} poll={activity?.poll ?? false} now={now} facts={stats && stats.available ? stats.facts : null} graphs={loops?.count ?? null}
+        asksKnown={liveAsks !== null} lead={hero} />
       <section className="tiles kpis cc-kpis" aria-label="Key numbers">
-        <Kpi label="Agents" m={agentPulse(view, sheets)} Icon={Bot} href="/agents" />
-        <Kpi label="Needs input" m={needs} Icon={BellRing} href="/runs?status=PAUSED_ASK" alert={needs.known && (needs.value ?? 0) > 0} />
-        <Kpi label="Providers & Models" m={providerPulse(view)} Icon={Cpu} href="/connect" />
-        <Kpi label="Verified Facts" m={factMetric(stats)} Icon={Waypoints} href="/facts" />
-        <Kpi label="Spend Today" m={spendPulse(view)} Icon={CircleDollarSign} href="/connect?tab=policies" />
+        <Kpi label="Agents" m={agentPulse(view, sheets)} Icon={Bot} href="/agents" brush="agents" />
+        <Kpi label="Needs input" m={needs} Icon={BellRing} href="/runs?status=PAUSED_ASK" alert={needs.known && (needs.value ?? 0) > 0} brush="asks" />
+        <Kpi label="Providers & Models" m={providerPulse(view)} Icon={Cpu} href="/connect" brush="providers" />
+        <Kpi label="Verified Facts" m={factMetric(stats)} Icon={Waypoints} href="/facts" brush="facts" />
+        <Kpi label="Spend Today" m={spendPulse(view)} Icon={CircleDollarSign} href="/connect?tab=policies" brush="spend" />
       </section>
 
       <div className="cc-grid">
@@ -92,7 +107,7 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
               <>
               <ul className="ask-list">
                 {asks.map((a) => (
-                  <li key={a.run_id} className="ask">
+                  <li key={a.run_id} className="ask" data-brush-key="asks runs">
                     <div className="ask-main">
                       <RunPill status={a.status} />
                       <strong>{a.graph_id}</strong>
@@ -109,14 +124,15 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
             )}
         </section>
 
-        <section className="card cc-panel" aria-labelledby="cc-board">
+        <section className="card cc-panel" aria-labelledby="cc-board" data-brush-key="runs">
           <h2 id="cc-board">Run board</h2>
           {!live ? <p className="needs"><strong>Not connected.</strong> The board is worked out from the runs once they can be read.</p>
             : board.total === 0 ? (
               <EmptyStateVisual compact headingLevel={3} art="runs" title="No run yet: the night shift is idle"
                 text={`Nothing has run on this hub yet. Start a loop from ${loops ? `the ${loops.count} definitions` : 'a loop definition'} and its jobs fill this grid.`}
                 action={{ href: '/runs', label: 'Start a run' }}>
-                <NightShiftDeck initial={activity?.events ?? []} poll={activity?.poll ?? false} now={now} />
+                {/* Spec 0062: the live night shift is the first screen's; this one is the board's as read, never polled twice. */}
+                <NightShiftDeck initial={activity?.events ?? []} poll={false} now={now} />
               </EmptyStateVisual>
             )
             : (
@@ -130,15 +146,14 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
                 <nav className="filter-pills" aria-label="Open runs by status">
                   {RUN_STATUSES.map((s) => <Link key={s} href={`/runs?status=${s}`} className={`pill run run-${s}`}>{s} {statusCount(s)}</Link>)}
                 </nav>
-                <p className="muted small">Of the newest {live.limit} runs{live.truncated ? '; more exist' : ''}.</p>
-                <NightShiftDeck initial={activity?.events ?? []} poll={activity?.poll ?? false} now={now} />
+                <p className="muted small">Of the newest {live.limit} runs{live.truncated ? '; more exist' : ''}; their night shift is at the top of the page.</p>
               </>
             )}
         </section>
       </div>
 
       <HomeActivityDeck initial={initial} poll={activity?.poll ?? false} now={now} facts={stats && stats.available ? stats.facts : null} graphs={loops?.count ?? null}
-        asksKnown={liveAsks !== null} />
+        asksKnown={liveAsks !== null} parts={['overnight']} />
 
       <h2>Workspaces</h2>
       <div className="jump">
@@ -149,6 +164,6 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
           </Link>
         ))}
       </div>
-    </>
+    </HomeBrush>
   )
 }

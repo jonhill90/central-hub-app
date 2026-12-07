@@ -3,14 +3,15 @@
 // first paint is real with no script), keeps them live with useHubActivityStream when the page's runs read answered
 // (`poll`), and lays out that route's X-research interactions. A deck never invents an event: with none, each part
 // shows its own idle state. `now` is the server's clock at render, so the page and the browser say the same ages.
-import { useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { RunSummary } from '@/lib/hub'
-import { agentScenes, escalations, statSheet, type HubActivityEvent, type StatInput } from '@/lib/hub-activity-stream'
+import { agentScenes, escalations, orgChart, radarBlips, statSheet, type HubActivityEvent, type StatInput } from '@/lib/hub-activity-stream'
 import { useHubActivityStream, useReducedMotion } from '../useHubActivityStream'
 import { LiveBadge, IdleNote } from './parts'
 import { ChangedOvernightDigest, DefaultIfNoReplyCard, MilestoneTrack, NightShiftGrid } from './HomeInteractions'
-import { EdgeBundledRunGraph, EscalationBar, HandoffFlow, SearchFanTrace, SwarmPlume, TaskPickupStrip, TerminalAgentTree, VerdictSorter, VerifiedStamp } from './RunInteractions'
-import { AgentsAtWorkStrip, FleetList, OneScenePerAgent, StatSheet20 } from './AgentInteractions'
+import { AgentOrgChart, BoxActivityCard, EdgeBundledRunGraph, EscalationBar, HandoffFlow, RadarAgentPicker, SearchFanTrace, SwarmPlume, TaskPickupStrip, TerminalAgentTree, VerdictSorter, VerifiedStamp } from './RunInteractions'
+import { AgentTurnCard, AgentsAtWorkStrip, FleetList, OneScenePerAgent, StatSheet20 } from './AgentInteractions'
+import type { TurnView } from '@/lib/harness-visuals'
 import { HoloAgentCard } from './HoloAgentCard'
 import { NotebookReadActivityCard, TaskCoordinationStrip } from './WorkInteractions'
 
@@ -20,11 +21,19 @@ function DeckHead({ title, status, count, children }: { title: string; status: P
   return <div className="xr-head xr-deck-head"><h2>{title}</h2><span className="xr-agents-bar" style={{ margin: 0 }}>{children}<LiveBadge status={status} count={count} /></span></div>
 }
 
+export const HOME_PARTS = ['milestones', 'overnight', 'asks'] as const
+export type HomePart = (typeof HOME_PARTS)[number]
+
 /** /: the milestone track, what changed overnight and the asks with their deadline (the night shift is the run board's,
- *  NightShiftDeck). */
-export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown = true }: DeckProps & { facts: number | null; graphs: number | null
+ *  NightShiftDeck). Spec 0062: `lead` (the hero) makes it the Command Center's first screen, on one stream: the hero, the
+ *  night shift and the asks side by side, the milestone track under them, each with its data-testid; `parts` picks
+ *  which of the deck's parts show (the overnight digest further down the page, on its own). */
+export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown = true, lead = null, parts = HOME_PARTS }: DeckProps & { facts: number | null; graphs: number | null
   /** Whether the asks could be read; when not, the ask card says so instead of "All clear". */
-  asksKnown?: boolean }) {
+  asksKnown?: boolean
+  /** Spec 0062: the first screen's hero; with it the deck is the top grid (night shift, asks, milestones). */
+  lead?: ReactNode
+  parts?: readonly HomePart[] }) {
   const { events, status } = useHubActivityStream({ initial, poll })
   const asks = useMemo(() => escalations(events), [events])
   const runs = new Set(events.filter((e) => e.runId).map((e) => e.runId)).size
@@ -32,14 +41,27 @@ export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown 
     facts, graphs, runs, claims: events.filter((e) => e.kind === 'task_claimed').length, handoffs: events.filter((e) => e.kind === 'task_handoff').length,
     verified: events.filter((e) => e.kind === 'run_completed' && e.source === 'loop.runs' && e.status === 'DELIVERED' && e.sha256).length,
   }
+  if (lead) {
+    return (
+      <section className="xr-deck cc-top" aria-label="The hub at a glance and its night shift" data-deck="home-top" data-events={events.length} data-stream={status}>
+        <div className="cc-top-hero">{lead}</div>
+        <div className="cc-top-ns" data-testid="home-night-shift"><NightShiftGrid events={events} now={now} action={{ href: '/runs', label: 'Loops' }} /></div>
+        <div className="cc-top-ask" data-testid="home-default-if-no-reply"><DefaultIfNoReplyCard asks={asks} now={now} known={asksKnown} /></div>
+        <div className="cc-top-ms" data-testid="home-milestones"><MilestoneTrack counts={counts} /></div>
+      </section>
+    )
+  }
+  const has = (p: HomePart) => parts.includes(p)
   return (
     <section className="xr-deck" aria-label="What the agents are doing" data-deck="home" data-events={events.length}>
       <DeckHead title="What the agents are doing" status={status} count={events.length} />
-      <MilestoneTrack counts={counts} />
-      <div className="xr-grid-2">
-        <ChangedOvernightDigest events={events} now={now} />
-        <DefaultIfNoReplyCard asks={asks} now={now} known={asksKnown} />
-      </div>
+      {has('milestones') && <MilestoneTrack counts={counts} />}
+      {(has('overnight') || has('asks')) && (
+        <div className="xr-grid-2">
+          {has('overnight') && <ChangedOvernightDigest events={events} now={now} />}
+          {has('asks') && <DefaultIfNoReplyCard asks={asks} now={now} known={asksKnown} />}
+        </div>
+      )}
     </section>
   )
 }
@@ -50,19 +72,50 @@ export function NightShiftDeck({ initial, poll, now, size = 9 }: DeckProps & { s
   return <NightShiftGrid events={events} now={now} size={size} action={{ href: '/runs', label: 'Loops' }} />
 }
 
+/** Spec 0062: the radar's pick, told to the runs list on the same page (RunsCockpit listens). */
+export const RUNS_AGENT_EVENT = 'hub:runs-agent'
+/** /runs' address with one agent picked (or none), the page's other parameters kept. */
+export function runsAgentHref(agent: string | null, query: Readonly<Record<string, string>> = {}): string {
+  const q = new URLSearchParams(Object.entries(query).filter(([k]) => k !== 'agent'))
+  if (agent) q.set('agent', agent)
+  const s = q.toString()
+  return s ? `/runs?${s}` : '/runs'
+}
+
 /** /runs and /loops: the owner's escalations, the night shift and the agent tree first; then the judges, the hand-offs,
- *  the search fan and its trace, the runs bundled by loop and the task pick-ups. */
-export function RunsActivityDeck({ initial, poll, now, runs }: DeckProps & { runs: readonly RunSummary[] }) {
+ *  the search fan and its trace, the runs bundled by loop and the task pick-ups. Spec 0062: first of all the agent radar
+ *  (it filters the org chart here and the runs list below) and the agent org chart with its live link pulses. */
+export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query = {} }: DeckProps & { runs: readonly RunSummary[]
+  /** Spec 0062: the agent the address picked (?agent=), and the page's other parameters for the radar's links. */
+  agent?: string | null; query?: Readonly<Record<string, string>> }) {
   const { events, status } = useHubActivityStream({ initial, poll })
   const still = useReducedMotion()
+  const [picked, setPicked] = useState<string | null>(agent)
+  useEffect(() => {
+    const on = (e: Event) => setPicked(typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent<string>).detail : null)
+    window.addEventListener(RUNS_AGENT_EVENT, on)
+    return () => window.removeEventListener(RUNS_AGENT_EVENT, on)
+  }, [])
   const liveRuns = useMemo(() => {
     const listed = new Map(runs.map((r) => [r.run_id, r]))
     for (const e of events) if (e.source === 'loop.runs' && e.runId && listed.has(e.runId)) listed.set(e.runId, { ...listed.get(e.runId)!, status: (e.status as RunSummary['status']) ?? listed.get(e.runId)!.status })
     return [...listed.values()]
   }, [runs, events])
+  const chart = useMemo(() => orgChart(liveRuns, events, now), [liveRuns, events, now])
+  const blips = useMemo(() => radarBlips(liveRuns, events, now), [liveRuns, events, now])
+  const pick = (a: string | null) => {
+    setPicked(a)
+    window.history.replaceState(null, '', runsAgentHref(a, Object.fromEntries(new URLSearchParams(window.location.search))))
+    window.dispatchEvent(new CustomEvent(RUNS_AGENT_EVENT, { detail: a }))
+  }
+  const live = liveRuns.some((r) => r.status === 'RUNNING')
   return (
-    <section className="xr-deck" aria-label="Live loop activity" data-deck="runs" data-events={events.length}>
+    <section className="xr-deck" aria-label="Live loop activity" data-deck="runs" data-events={events.length} data-hub-live={live ? 'true' : undefined}>
       <DeckHead title="Live loop activity" status={status} count={events.length} />
+      <div className="xr-org-row">
+        <RadarAgentPicker blips={blips} selected={picked} onPick={pick} hrefFor={(a) => runsAgentHref(a, query)} still={still} />
+        <AgentOrgChart chart={chart} focus={picked} still={still} />
+      </div>
       <EscalationBar events={events} now={now} />
       <div className="xr-grid-2">
         <NightShiftGrid events={events} now={now} title="Night-shift grid" />
@@ -84,17 +137,29 @@ export function RunsActivityDeck({ initial, poll, now, runs }: DeckProps & { run
   )
 }
 
-/** /runs/[runId]: this run's escalation, its checks and stamp, its tree, its judges and its search. */
-export function RunDetailActivityDeck({ initial, poll, now, run }: DeckProps & { run: RunSummary }) {
+/** /runs/[runId]: this run's escalation, its checks and stamp, its tree, its judges and its search. Spec 0062: and its
+ *  family as an org chart (its parent, its children and the runs it messaged, `family`, with their link pulses) and the
+ *  agent boxes it ran. */
+export function RunDetailActivityDeck({ initial, poll, now, run, family = [] }: DeckProps & { run: RunSummary
+  /** Spec 0062: the runs read beside this one (its parent and children among them); left out, this run alone. */
+  family?: readonly RunSummary[] }) {
   const { events: all, status } = useHubActivityStream({ initial, poll, details: 6 })
   const still = useReducedMotion()
   const events = useMemo(() => all.filter((e) => e.runId === run.run_id), [all, run.run_id])
   const current = events.find((e) => e.source === 'loop.runs')
   const live = current ? { ...run, status: (current.status as RunSummary['status']) ?? run.status, receipt_sha256: current.sha256 ?? run.receipt_sha256 } : run
+  const chart = useMemo(() => {
+    const kin = family.filter((r) => r.run_id !== run.run_id && (r.run_id === run.parent_run_id || r.parent_run_id === run.run_id))
+    return orgChart([live, ...kin], events, now)
+  }, [family, run.run_id, run.parent_run_id, live, events, now])
   return (
-    <section className="xr-deck" aria-label="This run, live" data-deck="run" data-events={events.length}>
+    <section className="xr-deck" aria-label="This run, live" data-deck="run" data-events={events.length} data-hub-live={live.status === 'RUNNING' ? 'true' : undefined}>
       <DeckHead title="This run, live" status={status} count={events.length} />
       <EscalationBar events={events} now={now} />
+      <div className="xr-grid-2">
+        <AgentOrgChart chart={chart} still={still} title="Its agents: parent, children and messages" />
+        <BoxActivityCard events={events} now={now} title="Its agent boxes" />
+      </div>
       <div className="xr-grid-2">
         <VerifiedStamp run={live} events={events} still={still} />
         <TerminalAgentTree events={events} title="Its steps as a tree" />
@@ -126,8 +191,9 @@ export const eventsOfAgent = (events: readonly HubActivityEvent[], id: string) =
   return events.filter((e) => e.agent.toLowerCase() === low || e.peer?.toLowerCase() === low || (e.source.startsWith('loop.run') && e.agent.toLowerCase().includes(low)))
 }
 
-/** /agents/[agent]: its holo card (what it is doing now, and the fleet) and its 20-segment stat sheet. */
-export function AgentDetailDeck({ initial, poll, now, agent, stats, fleet }: DeckProps & { agent: string; stats: Omit<StatInput, 'runs' | 'verified'>; fleet: readonly string[] }) {
+/** /agents/[agent]: its holo card (what it is doing now, and the fleet) and its 20-segment stat sheet; spec 0062: its
+ *  newest turn and that turn's diff preview (XR-M24), when the page read one. */
+export function AgentDetailDeck({ initial, poll, now, agent, stats, fleet, turn = null }: DeckProps & { agent: string; stats: Omit<StatInput, 'runs' | 'verified'>; fleet: readonly string[]; turn?: TurnView | null }) {
   const { events, status } = useHubActivityStream({ initial, poll })
   const still = useReducedMotion()
   const mine = useMemo(() => eventsOfAgent(events, agent), [events, agent])
@@ -143,6 +209,7 @@ export function AgentDetailDeck({ initial, poll, now, agent, stats, fleet }: Dec
         <HoloAgentCard scene={scene}><h4 className="small muted" style={{ margin: '10px 0 6px' }}>The fleet</h4><FleetList scenes={scenes} now={now} /></HoloAgentCard>
         <StatSheet20 rows={rows} still={still} />
       </div>
+      {turn && <AgentTurnCard view={turn} now={now} />}
     </section>
   )
 }

@@ -16,6 +16,8 @@
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35), 0 6px 16px -10px rgb(0 0 0 / 0.6);
   --cat-1: #3987e5; --cat-2: #d95926; --cat-3: #199e70; --face-top: var(--raised); --face-bottom: var(--surface); --depth: 0.45;
   --brand-claude: #d97757; --brand-chatgpt: #10a37f; --brand-google: #4285f4; --brand-gemini: #8e75b2; --brand-groq: #f55036; --brand-cerebras: #f15a29; --brand-together: #1170ff; --brand-openrouter: #6669f2; --brand-vllm: #30a2ff; --brand-mistral: #fa520f; --brand-huggingface: #ffd21e; --brand-obsidian: #9058f0; --brand-authentik: #fd4b2d; --brand-oidc: #f78c40; --brand-kubernetes: #3c73e6; --brand-proxmox: #e57000; --brand-opnsense: #d94f00; --brand-grafana: #f46800; --brand-docker: #2496ed; --brand-postgres: #4c72e3; --brand-argocd: #ef7b4d; --brand-opentofu: #ffda18; --brand-omniroute: #14b8a6; --brand-entra: #057bd5; --brand-keycloak: #0097c4; --brand-openbao: #3e8c74; --brand-paperclip: #d97706;
+  /* spec 0062: home, runs: the frosted glass side panel (XR-HILL90-PATTERNS) and the logo's live glow */
+  --glass-bg: rgb(26 34 39 / 0.62); --glass-border: rgb(226 232 236 / 0.14); --glass-blur: 14px; --glass-shadow: 0 10px 30px -12px rgb(0 0 0 / 0.65); --logo-glow: rgb(109 179 58 / 0.55);
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
@@ -29,6 +31,8 @@
     --shadow-sm: 0 1px 2px rgb(16 32 48 / 0.06), 0 6px 18px -8px rgb(16 32 48 / 0.12);
     --cat-1: #2a78d6; --cat-2: #d95926; --cat-3: #168a62; --face-top: var(--surface); --face-bottom: var(--surface-subtle); --depth: 0.14;
     --brand-claude: #bf694d; --brand-chatgpt: #0e9171; --brand-google: #3f7ee8; --brand-gemini: #8e75b2; --brand-groq: #e44a32; --brand-cerebras: #db5225; --brand-together: #0f6fff; --brand-openrouter: #6467f2; --brand-vllm: #2785d1; --brand-mistral: #e44b0e; --brand-huggingface: #997e12; --brand-obsidian: #7c3aed; --brand-authentik: #e94529; --brand-oidc: #bc6a31; --brand-kubernetes: #326ce5; --brand-proxmox: #ca6300; --brand-opnsense: #d94f00; --brand-grafana: #d45a00; --brand-docker: #2084d1; --brand-postgres: #4169e1; --brand-argocd: #c4653f; --brand-opentofu: #947e0e; --brand-omniroute: #109081; --brand-entra: #0078d4; --brand-keycloak: #008bb4; --brand-openbao: #3e8c74; --brand-paperclip: #c16a05;
+    /* spec 0062: home, runs: the frosted glass side panel (XR-HILL90-PATTERNS) and the logo's live glow */
+    --glass-bg: rgb(255 255 255 / 0.66); --glass-border: rgb(28 36 40 / 0.12); --glass-blur: 14px; --glass-shadow: 0 10px 30px -14px rgb(16 32 48 / 0.28); --logo-glow: rgb(59 115 22 / 0.45);
   }
 }
 :root[data-theme="light"] {
@@ -42,4 +46,6 @@
   --shadow-sm: 0 1px 2px rgb(16 32 48 / 0.06), 0 6px 18px -8px rgb(16 32 48 / 0.12);
   --cat-1: #2a78d6; --cat-2: #d95926; --cat-3: #168a62; --face-top: var(--surface); --face-bottom: var(--surface-subtle); --depth: 0.14;
   --brand-claude: #bf694d; --brand-chatgpt: #0e9171; --brand-google: #3f7ee8; --brand-gemini: #8e75b2; --brand-groq: #e44a32; --brand-cerebras: #db5225; --brand-together: #0f6fff; --brand-openrouter: #6467f2; --brand-vllm: #2785d1; --brand-mistral: #e44b0e; --brand-huggingface: #997e12; --brand-obsidian: #7c3aed; --brand-authentik: #e94529; --brand-oidc: #bc6a31; --brand-kubernetes: #326ce5; --brand-proxmox: #ca6300; --brand-opnsense: #d94f00; --brand-grafana: #d45a00; --brand-docker: #2084d1; --brand-postgres: #4169e1; --brand-argocd: #c4653f; --brand-opentofu: #947e0e; --brand-omniroute: #109081; --brand-entra: #0078d4; --brand-keycloak: #008bb4; --brand-openbao: #3e8c74; --brand-paperclip: #c16a05;
+  /* spec 0062: home, runs: the frosted glass side panel (XR-HILL90-PATTERNS) and the logo's live glow */
+  --glass-bg: rgb(255 255 255 / 0.66); --glass-border: rgb(28 36 40 / 0.12); --glass-blur: 14px; --glass-shadow: 0 10px 30px -14px rgb(16 32 48 / 0.28); --logo-glow: rgb(59 115 22 / 0.45);
 }

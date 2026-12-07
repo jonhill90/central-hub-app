@@ -4,7 +4,8 @@
 // on the server; another graph's topology comes from GET /api/v1/runs/graphs/<name>. Which view shows: ?view= when the
 // address has one, else this browser's default from /profile, else the table. Nothing here changes a run. Spec 0053:
 // with no run the view switcher stays and the view shows the illustrated empty state and the night-shift grid it will
-// fill; the graph view falls back to the graphs this build ships with when loop-engine's own cannot be read.
+// fill; the graph view falls back to the graphs this build ships with when loop-engine's own cannot be read. Spec 0062:
+// the agent radar above (RunsActivityDeck) filters every view to one agent's runs (?agent=, or its pick on this page).
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { LayoutGrid, ListTree, Network, Table2 } from 'lucide-react'
@@ -19,6 +20,7 @@ import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
 import { BUNDLED_ENTRIES, bundledTopology } from '@/lib/bundled-graphs'
 import { EmptyStateVisual } from './EmptyStateVisual'
 import { NightShiftPreview } from './NightShiftPreview'
+import { RUNS_AGENT_EVENT, runsAgentHref } from './interactions/decks'
 
 const BUNDLED_NOTE = 'loop-engine\'s own list cannot be read here, so these are the graphs this build ships with.'
 
@@ -219,8 +221,10 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
   )
 }
 
-export function RunsCockpit({ runs, view, explicit, query, graphs, selected, topology, filtered = false, canStart = false }: {
+export function RunsCockpit({ runs: all, view, explicit, query, graphs, selected, topology, filtered = false, canStart = false, agent = null }: {
   runs: RunSummary[]; view: RunsView; explicit: boolean
+  /** Spec 0062: show only this agent's runs (its loop graph), as the address or the agent radar picked. */
+  agent?: string | null
   /** Spec 0053: whether a status filter narrowed the list, so an empty list says "none matches", not "none yet". */
   filtered?: boolean
   /** Whether the person may start a run here (the start form is on the page). */
@@ -231,12 +235,19 @@ export function RunsCockpit({ runs, view, explicit, query, graphs, selected, top
 }) {
   const [shown, setShown] = useState<RunsView>(view)
   const [verdict, setVerdict] = useState<VerdictBucket | null>(null)
+  const [who, setWho] = useState<string | null>(agent)
+  useEffect(() => {
+    const on = (e: Event) => setWho(typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent<string>).detail : null)
+    window.addEventListener(RUNS_AGENT_EVENT, on)
+    return () => window.removeEventListener(RUNS_AGENT_EVENT, on)
+  }, [])
+  const runs = who ? all.filter((r) => r.graph_id === who) : all
   useEffect(() => {
     if (explicit) return setShown(view)
     const d = loadPrefs().defaultRunsView
     setShown((RUNS_VIEWS as readonly string[]).includes(d) ? d : view)
   }, [view, explicit])
-  const href = (v: RunsView) => `/runs?${new URLSearchParams({ ...query, view: v, ...(v === 'graph' && selected ? { graph: selected } : {}) })}`
+  const href = (v: RunsView) => `/runs?${new URLSearchParams({ ...query, view: v, ...(v === 'graph' && selected ? { graph: selected } : {}), ...(who ? { agent: who } : {}) })}`
   const rows = verdict ? runs.filter((r) => verdictOf(r.status) === verdict) : runs
   return (
     <>
@@ -246,9 +257,10 @@ export function RunsCockpit({ runs, view, explicit, query, graphs, selected, top
           return <Link key={v} href={href(v)} aria-current={v === shown ? 'page' : undefined} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); setShown(v); window.history.replaceState(null, '', href(v)) } }}><Icon size={16} aria-hidden="true" />{VIEW_LABELS[v]}</Link>
         })}
       </nav>
+      {who && <p className="small xr-agent-filter" data-agent-filter={who}>Showing the {runs.length} {runs.length === 1 ? 'run' : 'runs'} of <strong>{who}</strong>, of {all.length} read. <Link href={runsAgentHref(null, query)} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); setWho(null); window.history.replaceState(null, '', runsAgentHref(null, Object.fromEntries(new URLSearchParams(window.location.search)))); window.dispatchEvent(new CustomEvent(RUNS_AGENT_EVENT, { detail: null })) }}>Show every agent</Link></p>}
       {shown === 'graph' ? <GraphView runs={runs} initial={graphs} selected={selected} topology={topology} />
         : !runs.length ? (
-          <EmptyStateVisual art="runs" title={filtered ? 'No run matches this filter' : 'No run yet: the night shift is idle'}
+          <EmptyStateVisual art="runs" title={filtered || who ? 'No run matches this filter' : 'No run yet: the night shift is idle'}
             text={filtered ? 'Clear the status filter to see every run.' : canStart ? 'Pick a loop definition in Start a run above; its jobs fill this grid and every view here.' : 'Nothing has run on this hub. An admin starts a loop here; meanwhile every loop definition is drawn below and in the graph view.'}
             action={filtered ? { href: '/runs', label: 'Show every run' } : { href: href('graph'), label: 'See the loop graphs' }}>
             {!filtered && <NightShiftPreview caption="A preview: nine slots, none taken." />}

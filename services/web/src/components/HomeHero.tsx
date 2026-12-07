@@ -2,10 +2,16 @@
 // fact graph's facts and entities, the loop graphs, hub-mcp's tools): one ring of dots per count, a wireframe sphere on a
 // pedestal at the centre with the fact count, and the two first actions. A count that could not be read is a dashed,
 // empty ring and says "Unavailable", never 0. Plain SVG; the rings' dashes drift and stop when motion is reduced. No hook.
+// Spec 0062: a compact form for the Command Center's first screen (the night shift and the milestones beside and under
+// it), each number counting up to itself (CountUp; the server renders the final number), and each ring and count a
+// linked-brushing source (data-brush-for, HomeBrush.tsx) that spotlights the items of its kind on the page.
 import Link from 'next/link'
 import { Activity, Waypoints } from 'lucide-react'
+import { CountUp } from './CountUp'
 
-export interface HeroCount { label: string; value: number | null; detail: string; href: string }
+export interface HeroCount { label: string; value: number | null; detail: string; href: string
+  /** Spec 0062: the brushing key this count spotlights (a BRUSH_KEYS word). */
+  brush?: string }
 
 const CX = 180, CY = 118
 const RINGS = [{ rx: 74, ry: 24 }, { rx: 118, ry: 40 }, { rx: 162, ry: 56 }]
@@ -25,16 +31,21 @@ export function orbitDots(n: number, ring: number): { x: number; y: number }[] {
 }
 
 const fmt = (n: number | null) => (n == null ? 'Unavailable' : n.toLocaleString('en-US'))
+const Num = ({ n }: { n: number | null }) => (n == null ? <>Unavailable</> : <CountUp value={n} />)
 
-export function HomeHero({ facts, rings }: {
+export function HomeHero({ facts, rings, stats = [], compact = false }: {
   /** The centre: the fact graph's fact count and what it says under it. */
   facts: HeroCount
   /** Three counts, inner ring first. */
   rings: [HeroCount, HeroCount, HeroCount]
+  /** Spec 0062: more live counts as chips under the legend (the runs read, the asks waiting). */
+  stats?: HeroCount[]
+  /** Spec 0062: the Command Center's first-screen form: a smaller pedestal, no lede. */
+  compact?: boolean
 }) {
   const label = [facts, ...rings].map((c) => `${c.label} ${fmt(c.value)}`).join(', ')
   return (
-    <section className="home-hero card" aria-labelledby="home-hero-title">
+    <section className="home-hero card" data-variant={compact ? 'compact' : undefined} aria-labelledby="home-hero-title">
       <div className="hh-stage">
         <svg viewBox="0 0 360 250" className="hh-svg" role="img" aria-label={label}>
           <defs>
@@ -52,30 +63,35 @@ export function HomeHero({ facts, rings }: {
           {RINGS.map((r, i) => {
             const c = rings[i]
             return (
-              <g key={i} className={`hh-ring ${TONES[i]}${c.value == null ? ' hh-absent' : ''}`}>
+              <g key={i} className={`hh-ring ${TONES[i]}${c.value == null ? ' hh-absent' : ''}`} data-brush-for={c.brush} data-brush-key={c.brush}>
                 <ellipse cx={CX} cy={CY} rx={r.rx} ry={r.ry} className="hh-orbit" />
                 {c.value != null && orbitDots(c.value, i).map((d, j) => <circle key={j} cx={d.x} cy={d.y} r={i === 2 ? 2.2 : 3} className="hh-dot" />)}
               </g>
             )
           })}
-          <g className="hh-sphere">
+          <g className="hh-sphere" data-brush-for={facts.brush} data-brush-key={facts.brush}>
             <circle cx={CX} cy={CY} r="30" className="hh-sphere-face" />
             <ellipse cx={CX} cy={CY} rx="30" ry="10" className="hh-wire" />
             <ellipse cx={CX} cy={CY} rx="12" ry="30" className="hh-wire" />
             <ellipse cx={CX} cy={CY} rx="24" ry="30" className="hh-wire" />
-            <text x={CX} y={CY + 5} textAnchor="middle" className="hh-n">{facts.value == null ? '—' : facts.value.toLocaleString('en-US')}</text>
+            <text x={CX} y={CY + 5} textAnchor="middle" className="hh-n">{facts.value == null ? '—' : <CountUp value={facts.value} />}</text>
           </g>
         </svg>
       </div>
       <div className="hh-side">
         <h2 id="home-hero-title" className="hh-title">The hub at a glance</h2>
-        <p className="muted hh-lede">Read live on this request: the notebook&apos;s fact graph, the loop graphs and hub-mcp&apos;s tools.</p>
+        {!compact && <p className="muted hh-lede">Read live on this request: the notebook&apos;s fact graph, the loop graphs and hub-mcp&apos;s tools.</p>}
         <ul className="hh-legend">
-          <li className="hh-centre"><span className="hh-swatch h-c0" aria-hidden="true" /><Link href={facts.href}><strong>{fmt(facts.value)}</strong> {facts.label}</Link><small className="muted">{facts.detail}</small></li>
+          <li className="hh-centre" data-brush-for={facts.brush} data-brush-key={facts.brush}><span className="hh-swatch h-c0" aria-hidden="true" /><Link href={facts.href}><strong><Num n={facts.value} /></strong> {facts.label}</Link><small className="muted">{facts.detail}</small></li>
           {rings.map((c, i) => (
-            <li key={c.label}><span className={`hh-swatch ${TONES[i]}`} aria-hidden="true" /><Link href={c.href}><strong>{fmt(c.value)}</strong> {c.label}</Link><small className="muted">{c.detail}</small></li>
+            <li key={c.label} data-brush-for={c.brush} data-brush-key={c.brush}><span className={`hh-swatch ${TONES[i]}`} aria-hidden="true" /><Link href={c.href}><strong><Num n={c.value} /></strong> {c.label}</Link><small className="muted">{c.detail}</small></li>
           ))}
         </ul>
+        {stats.length > 0 && (
+          <ul className="hh-stats" aria-label="Live counts">
+            {stats.map((c) => <li key={c.label} data-brush-for={c.brush} data-brush-key={c.brush}><Link href={c.href} title={c.detail}><strong><Num n={c.value} /></strong> {c.label}</Link></li>)}
+          </ul>
+        )}
         <div className="hh-actions">
           <Link className="btn primary" href="/runs"><Activity size={16} aria-hidden="true" />Start a run</Link>
           <Link className="btn" href="/facts"><Waypoints size={16} aria-hidden="true" />Explore facts</Link>

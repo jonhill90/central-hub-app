@@ -77,7 +77,7 @@ describe('DICT-IMPORT: the data reconciles one to one with the two manifests', (
     expect(DICT_META).toMatchObject({ words: 1453, pdf_terms: 996, pdf_vocab_tokens: 5190, total_cards: 2449, source_pdf_arxiv: '2608.21156v2' })
     for (const k of ['source_pdf_sha256', 'words_manifest_sha256', 'pdf_manifest_sha256'] as const) expect(DICT_META[k]).toMatch(/^[0-9a-f]{64}$/)
     for (const f of ['words-entries.json', 'pdf-terms.json', 'pdf-vocab-index.json']) expect(DICT_META.files[f], f).toBe(sha(f))
-    for (const f of readdirSync(DATA)) expect(readFileSync(path.join(DATA, f), 'utf8')).not.toMatch(/\/Users\/|agent-notebook|\.gemini/)
+    for (const f of readdirSync(DATA)) expect(readFileSync(path.join(DATA, f), 'utf8')).not.toMatch(new RegExp(['/Us' + 'ers/', 'agent' + '-notebook', '\\.gem' + 'ini'].join('|')))  // spelled in parts: no file holds the text it looks for
     expect(CARDS).toHaveLength(2449)
     expect(new Set(CARDS.map((c) => c.key)).size).toBe(2449)
   })

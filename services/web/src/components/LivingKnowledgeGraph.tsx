@@ -21,10 +21,15 @@
 // through the spotlit node (1437), and above the stage each active agent's cursor and its TRIGGER -> ACT -> VERIFY ->
 // REPORT stage. The hologram stands on pedestal rings (#3), its nodes glossy spheres (#45 / #47), its hubs ringed like
 // an orrery (#4). With no event, none of these draws, and the status line says no agent touched the graph.
+// Spec 0062: that status is a chip first in the toolbar (FACTS-08); the TOP_HUBS busiest are always labelled, standing off
+// their node when they must (FACTS-06, living-graph.ts); the hologram offers the Fibonacci-ellipsoid brain and draws a
+// comet on each edge an agent's events name, none without one (XR-LIVING-BRAIN, facts-brain.ts); Compiled wiki shows
+// the facts as a tree (XR-H50, FactsWiki.tsx); the pedestal's numbers count up and, hovered, brush their ring's nodes,
+// as hovering the ring does (XR-M03).
 
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Crosshair, History, Minus, Plus, RotateCcw, Search, Sparkles, Tags, X } from 'lucide-react'
+import { BookOpenText, Brain, Crosshair, History, Minus, Plus, RotateCcw, Search, Sparkles, Tags, X } from 'lucide-react'
 import type { EntityMeta, Fact, RunSummary, TrustGrade } from '@/lib/hub'
 import type { WorkEvent, WorkTask } from '@/lib/work-board-catalog'
 import { ENTITY_KINDS, GRADES, asOfTicks, entityKind, factsAsOf, factsOfGrade, layoutFactsGraph, neighbourhood, type EntityKind, type FactsGraph } from '@/lib/facts-graph-layout'
@@ -37,10 +42,13 @@ import {
   placeLabels, searchNodes, seedConstellation, settle, stepLayout, validTicks, zoomAt, type BlastRadius, type GraphMetrics, type LgAttr, type LgEdge, type LgNode,
   type LivingGraph, type PlacedLabel, type Touch,
 } from '@/lib/living-graph'
+import { BRAIN, brainLayout, cometsFromEvents, type Comet } from '@/lib/facts-brain'
 import { BlastAndPath, SourceBadge } from './FactsKnowledge'
 import { agentCursors, contradictionArcs, linkPulses, orbPaths, stepperStage, verbTags, type ContradictionArc as XrArc, type HubActivityEvent, type LinkPulse as XrPulse, type OrbPath, type VerbTag } from '@/lib/hub-activity-stream'
 import type { StreamStatus } from './useHubActivityStream'
-import { paintAgentOrbs, paintContradictions, paintGloss, paintLensStreak, paintLinkPulses, paintOrrery, paintPedestal, paintVerbTags, type Tones } from './interactions/canvas'
+import { paintAgentOrbs, paintComets, paintContradictions, paintGloss, paintLensStreak, paintLinkPulses, paintOrrery, paintPedestal, paintVerbTags, pedestalRingAt, pedestalRings, type Tones } from './interactions/canvas'
+import { FactsWiki } from './FactsWiki'
+import { useCountUp } from './useCountUp'
 import { ActivityStepper, AgentOrbLayer, ContradictionArc, NeighbourSpotlight, VerbTagOverlay, type OverlayNode } from './interactions/GraphOverlays'
 import { AgentCursor, LiveBadge } from './interactions/parts'
 import { ProofTrailPanel } from './interactions/Evidence'
@@ -165,7 +173,7 @@ function bend(a: { x: number; y: number }, b: { x: number; y: number }, id: stri
 /** Spec 0051: what the last frame drew, for the real-data harness to read as window.__HUB_GRAPH_METRICS__. A measurement
  *  only: it reads the frame's own numbers and changes nothing drawn. */
 function publishMetrics(graph: LivingGraph, v: { k: number }, w: number, h: number, labels: PlacedLabel[], simAlpha: number) {
-  (window as unknown as { __HUB_GRAPH_METRICS__?: GraphMetrics }).__HUB_GRAPH_METRICS__ = Object.freeze(graphMetrics(graph, v.k, w, h, labels.map(({ x, y, w: bw, h: bh }) => ({ x, y, w: bw, h: bh })), simAlpha))
+  (window as unknown as { __HUB_GRAPH_METRICS__?: GraphMetrics }).__HUB_GRAPH_METRICS__ = Object.freeze(graphMetrics(graph, v.k, w, h, labels.map(({ id, x, y, w: bw, h: bh }) => ({ id, x, y, w: bw, h: bh })), simAlpha))
 }
 
 interface StageProps {
@@ -174,7 +182,12 @@ interface StageProps {
   pathEdges: ReadonlySet<string> | null; contra: ReadonlySet<string>; command: { op: 'in' | 'out' | 'fit' | 'focus'; id?: string; n: number }
   /** Spec 0054: the activity projections drawn on the graph. */
   xr: XrLayers
+  /** Spec 0062: the hologram's projection (the constellations, or the Fibonacci-ellipsoid brain), the comets on the edges
+   *  an agent's events name, the nodes a pedestal ring or stat brushes (and which ring), and a ring the pointer finds. */
+  projection: Projection; comets: Comet[]; brush: Brush | null; onRing: (ring: number | null) => void
 }
+type Projection = 'constellation' | 'brain'
+interface Brush { ring: number; nodes: ReadonlySet<string> }
 interface XrLayers { tags: VerbTag[]; orbs: OrbPath[]; pulses: XrPulse[]; arcs: XrArc[] }
 const NO_XR: XrLayers = { tags: [], orbs: [], pulses: [], arcs: [] }
 const NO_EVENTS: HubActivityEvent[] = []
@@ -190,7 +203,7 @@ const verbColor = (p: Palette) => (verb: string): string => {
   }
 }
 
-function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduced, hits, pathEdges, contra, command, xr }: StageProps) {
+function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduced, hits, pathEdges, contra, command, xr, projection, comets, brush, onRing }: StageProps) {
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef({ x: 0, y: 0, k: 1 })
@@ -204,8 +217,14 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
   const palette = useRef<Palette | null>(null)
   const dirty = useRef(true)
   const widths = useRef(new Map<string, number>())
-  const props = useRef({ selected, blast, touches, hologram, reduced, hits, pathEdges, contra, xr })
-  props.current = { selected, blast, touches, hologram, reduced, hits, pathEdges, contra, xr }
+  const props = useRef({ selected, blast, touches, hologram, reduced, hits, pathEdges, contra, xr, comets, brush })
+  props.current = { selected, blast, touches, hologram, reduced, hits, pathEdges, contra, xr, comets, brush }
+  /** Spec 0062: the brain is drawn only with the hologram on; each node's depth on it, and the pedestal's rings as drawn. */
+  const brain = hologram && projection === 'brain'
+  const depth = useRef(new Map<string, number>())
+  const rings = useRef<ReturnType<typeof pedestalRings>>([])
+  const ringOn = useRef<number | null>(null)
+  const edgeById = useMemo(() => new Map(graph.edges.map((e) => [e.id, e])), [graph])
   const byId = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph])
   const nbrs = useMemo(() => neighbours(graph), [graph])
   const members = useMemo(() => {
@@ -215,7 +234,17 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
   }, [graph])
 
   const size = () => { const c = canvas.current; return c ? { w: c.clientWidth, h: c.clientHeight } : { w: 800, h: 560 } }
-  const fit = useCallback(() => { const { w, h } = size(); view.current = fitView(bounds(graph.nodes, 24), w, h); dirty.current = true }, [graph])
+  const fit = useCallback(() => {
+    const { w, h } = size()
+    // Spec 0062: the brain turns, so it is fitted to its whole reach, not to where its nodes are this frame.
+    const reach = Math.max(BRAIN.a, BRAIN.c) + 24
+    view.current = fitView(brain ? { minX: -reach, maxX: reach, minY: -BRAIN.b - 34, maxY: BRAIN.b + 34 } : bounds(graph.nodes, 24), w, h); dirty.current = true
+  }, [graph, brain])
+  /** Spec 0062: the nodes on the Fibonacci ellipsoid at this instant (turning slowly; still with motion reduced). */
+  const placeBrain = useCallback((now: number, still: boolean) => {
+    const at = brainLayout(graph.nodes, 0.6 + (still ? 0 : now / 24000))
+    for (const n of graph.nodes) { const p = at.get(n.id); if (p) { n.x = p.x; n.y = p.y; n.vx = 0; n.vy = 0; depth.current.set(n.id, p.depth) } }
+  }, [graph])
   const hit = (sx: number, sy: number) => {
     const v = view.current, wx = (sx - v.x) / v.k, wy = (sy - v.y) / v.k
     let best: string | null = null, bd = Infinity
@@ -229,13 +258,16 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     const { w, h } = size()
     const aspect = Math.max(0.5, Math.min(2.6, w / Math.max(h, 1)))
     sim.current.aspect = aspect
-    seedConstellation(graph, aspect)
-    if (reduced) { settle(graph, 260, { aspect }); sim.current.alpha = 0 } else { settle(graph, 200, { aspect }); sim.current.alpha = 0.25 }
+    depth.current.clear()
+    if (brain) { placeBrain(performance.now(), reduced); sim.current.alpha = 0 } else {
+      seedConstellation(graph, aspect)
+      if (reduced) { settle(graph, 260, { aspect }); sim.current.alpha = 0 } else { settle(graph, 200, { aspect }); sim.current.alpha = 0.25 }
+    }
     own.current = false
     fit()
-  }, [graph, reduced, fit])
+  }, [graph, reduced, fit, brain, placeBrain])
 
-  useEffect(() => { dirty.current = true }, [selected, blast, touches, hologram, hits, pathEdges, contra, xr])
+  useEffect(() => { dirty.current = true }, [selected, blast, touches, hologram, hits, pathEdges, contra, xr, comets, brush])
   useEffect(() => { if (selected && !reduced) ripple.current = { id: selected, t0: performance.now() } }, [selected, reduced])
 
   useEffect(() => {
@@ -286,7 +318,8 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
         stepLayout(graph, sim.current.alpha, { aspect: sim.current.aspect }); sim.current.alpha *= 0.96; dirty.current = true
         if (!own.current) { const { w, h } = size(); view.current = fitView(bounds(graph.nodes, 24), w, h) }
       }
-      const xrLive = p.xr.tags.length + p.xr.orbs.length + p.xr.pulses.length > 0
+      if (brain && !p.reduced) placeBrain(now, false)
+      const xrLive = p.xr.tags.length + p.xr.orbs.length + p.xr.pulses.length + p.comets.length > 0
       const animating = !p.reduced && (p.hologram || xrLive || (ripple.current !== null && now - ripple.current.t0 < 1600))
       if (dirty.current || animating) { draw(now); dirty.current = false }
       raf = requestAnimationFrame(frame)
@@ -303,7 +336,7 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr) }
     const ctx = c.getContext('2d')
     if (!ctx) return
-    const { selected: sel, blast: br, touches: tc, hologram: holo, reduced: still, hits: hs, pathEdges: pe, contra: ct, xr: layers } = props.current
+    const { selected: sel, blast: br, touches: tc, hologram: holo, reduced: still, hits: hs, pathEdges: pe, contra: ct, xr: layers, comets: cs, brush: bs } = props.current
     const v = view.current
     const px = (n: number) => n / v.k
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -316,19 +349,25 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     // Spec 0054 (#3): the hologram's pedestal: thin projection rings at the graph's foot, in stage pixels.
     if (holo && graph.nodes.length) {
       const b = bounds(graph.nodes, 0)
-      paintPedestal(ctx, { minX: b.minX * v.k + v.x, maxX: b.maxX * v.k + v.x, maxY: b.maxY * v.k + v.y }, pal.accent, now, still, h)
-    }
+      const box = { minX: b.minX * v.k + v.x, maxX: b.maxX * v.k + v.x, maxY: b.maxY * v.k + v.y }
+      rings.current = pedestalRings(box, h)
+      paintPedestal(ctx, box, pal.accent, now, still, h, bs?.ring ?? null)
+    } else rings.current = []
     ctx.save()
     ctx.translate(v.x, v.y); ctx.scale(v.k, v.k)
     // The Neighbour Spotlight: the hovered node, else the picked one, and its neighbours; the rest dims.
     const focus = hover.current ?? sel
     const near = focus ? nbrs.get(focus) ?? new Set<string>() : null
-    const lit = (id: string) => !focus || id === focus || near!.has(id)
+    // Spec 0062 (XR-M03): with no node spotlit, a brushed pedestal ring or stat lights its own nodes and dims the rest.
+    const brushed = !focus && bs ? bs.nodes : null
+    const lit = (id: string) => (focus ? id === focus || near!.has(id) : !brushed || brushed.has(id))
+    /** On the brain, how near a node is (1 near, 0 far); 1 elsewhere. */
+    const near01 = (id: string) => (brain ? depth.current.get(id) ?? 1 : 1)
     const pathNodes = pe ? new Set(graph.edges.filter((e) => pe.has(e.id)).flatMap((e) => [e.from, e.to])) : null
     const onPathNode = (id: string) => !pathNodes || pathNodes.has(id)
     const turn = still ? 0 : now / 60000
-    // Each hub's dashed guide ring, round its members.
-    if (holo) {
+    // Each hub's dashed guide ring, round its members (not on the brain, where a hub's members are spread over it).
+    if (holo && !brain) {
       ctx.lineWidth = px(1)
       ctx.setLineDash([px(3), px(7)])
       for (const id of graph.hubs) {
@@ -354,9 +393,9 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
       const way = br?.edges.get(e.id)
       const onPath = pe?.has(e.id) ?? false
       const incident = !!focus && (e.from === focus || e.to === focus)
-      const dim = (!!focus && !incident) || (!!pe && !onPath)
+      const dim = (!!focus && !incident) || (!!pe && !onPath) || (!!brushed && !(brushed.has(e.from) && brushed.has(e.to)))
       const len = Math.hypot(b.x - a.x, b.y - a.y)
-      const base = Math.max(0.1, Math.min(0.5, 140 / (len + 60))) * (e.superseded ? 0.6 : 1)
+      const base = Math.max(0.1, Math.min(0.5, 140 / (len + 60))) * (e.superseded ? 0.6 : 1) * (brain ? 0.25 + 0.75 * Math.min(near01(e.from), near01(e.to)) : 1)
       const al = onPath || incident ? 0.9 : dim ? base * 0.18 : base
       const { cx, cy } = bend(a, b, e.id)
       const ca = kindColor(pal, a.ek), cb = kindColor(pal, b.ek)
@@ -397,10 +436,13 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
       ctx.globalAlpha = 1
     }
     // Nodes: the kind's layered glow, a crisp disc with a rim, and the kind's glyph or brand mark once it is big enough.
-    for (const n of graph.nodes) {
+    // On the brain the far side is drawn first and fainter, so the near side stands in front of it.
+    const order = brain ? [...graph.nodes].sort((a, b) => near01(a.id) - near01(b.id)) : graph.nodes
+    for (const n of order) {
       const dim = !lit(n.id) || (!!pe && !onPathNode(n.id)) || (!focus && !!br && !br.hops.has(n.id))
       const col = kindColor(pal, n.ek)
-      ctx.globalAlpha = dim ? 0.12 : 1
+      const shade = brain ? 0.3 + 0.7 * near01(n.id) : 1
+      ctx.globalAlpha = dim ? 0.12 * shade : shade
       if (n.kind === 'literal') {
         ctx.fillStyle = pal.dark ? pal.bg : pal.surface; ctx.strokeStyle = hs.has(n.id) ? pal.warn : pal.border; ctx.lineWidth = px(1.2)
         ctx.beginPath(); ctx.moveTo(n.x, n.y - n.r); ctx.lineTo(n.x + n.r, n.y); ctx.lineTo(n.x, n.y + n.r); ctx.lineTo(n.x - n.r, n.y); ctx.closePath(); ctx.fill(); ctx.stroke()
@@ -471,6 +513,16 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     const tone: Tones = { bg: pal.bg, surface: pal.dark ? pal.bg : pal.surface, text: pal.text, muted: pal.muted, danger: pal.danger, orb: pal.cat2, verb: verbColor(pal), dark: pal.dark }
     const at = (id: string) => { const n = byId.get(id); return n ? { x: n.x * v.k + v.x, y: n.y * v.k + v.y, r: n.r * v.k } : null }
     if (layers.pulses.length) paintLinkPulses(ctx, layers.pulses, at, tone, now, still)
+    // Spec 0062 (XR-LIVING-BRAIN): a comet on each edge an agent's events name, along the edge's own curve.
+    if (holo && cs.length) {
+      paintComets(ctx, cs.flatMap((c) => {
+        const e = edgeById.get(c.edgeId), a = e && byId.get(e.from), b = e && byId.get(e.to)
+        if (!e || !a || !b) return []
+        const { cx, cy } = bend(a, b, e.id), back = c.from !== e.from
+        const curve = (u0: number) => { const u = back ? 1 - u0 : u0, x = (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * cx + u * u * b.x, y = (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * cy + u * u * b.y; return { x: x * v.k + v.x, y: y * v.k + v.y } }
+        return [{ edgeId: c.edgeId, verb: c.verb, phase: c.phase, curve }]
+      }), tone, now, still)
+    }
     if (layers.arcs.length) paintContradictions(ctx, layers.arcs, at, tone)
     if (focus && holo && byId.has(focus)) paintLensStreak(ctx, at(focus)!, w, alpha(pal.info, 0.85))
     if (layers.orbs.length) paintAgentOrbs(ctx, layers.orbs, at, tone, now, still)
@@ -487,7 +539,16 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
     const labels = placeLabels(graph.nodes, v, w, h, { near: nearSet, hidden: (id) => !lit(id), measure })
     ctx.textBaseline = 'top'; ctx.lineJoin = 'round'
     for (const l of labels) {
-      ctx.font = font(l.strong, l.strong ? 12 : 11)
+      // Spec 0062: a top hub's label that had to stand off its node is joined to it by a thin leader.
+      if (l.leader) {
+        const lx = Math.min(Math.max(l.leader.x, l.x), l.x + l.w), ly = Math.min(Math.max(l.leader.y, l.y), l.y + l.h)
+        const d = Math.hypot(lx - l.leader.x, ly - l.leader.y)
+        if (d > l.leader.r + 2) {
+          ctx.globalAlpha = 0.55; ctx.strokeStyle = pal.muted; ctx.lineWidth = 1
+          ctx.beginPath(); ctx.moveTo(l.leader.x + ((lx - l.leader.x) / d) * l.leader.r, l.leader.y + ((ly - l.leader.y) / d) * l.leader.r); ctx.lineTo(lx, ly); ctx.stroke()
+        }
+      }
+      ctx.font = font(l.strong, l.size)
       ctx.textAlign = l.align
       ctx.globalAlpha = l.alpha
       ctx.lineWidth = 3.5; ctx.strokeStyle = pal.dark ? pal.bg : pal.surface
@@ -518,24 +579,27 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
             const id = hit(p.x, p.y)
             if (id !== hover.current) { hover.current = id; dirty.current = true; canvas.current!.style.cursor = id ? 'pointer' : 'grab' }
             setTip(id ? { id, x: p.x, y: p.y } : null)
+            // Spec 0062 (XR-M03): a pedestal ring under the pointer brushes its nodes, as its stat does.
+            const ring = id ? null : pedestalRingAt(rings.current, p.x, p.y)
+            if (ring !== ringOn.current) { ringOn.current = ring; onRing(ring) }
             return
           }
           d.moved = Math.max(d.moved, Math.hypot(p.x - d.sx, p.y - d.sy))
-          if (d.mode === 'pan') { view.current = { ...view.current, x: d.vx + p.x - d.sx, y: d.vy + p.y - d.sy }; if (d.moved > 3) own.current = true } else if (d.id && d.moved > 3) {
+          if (d.mode === 'pan') { view.current = { ...view.current, x: d.vx + p.x - d.sx, y: d.vy + p.y - d.sy }; if (d.moved > 3) own.current = true } else if (d.id && d.moved > 3 && !brain) {
             const n = byId.get(d.id)!, v = view.current
             n.x = (p.x - v.x) / v.k; n.y = (p.y - v.y) / v.k; n.pinned = true; own.current = true
             if (!reduced) sim.current.alpha = Math.max(sim.current.alpha, 0.2)
           }
           dirty.current = true
         }}
-        onPointerLeave={() => { if (hover.current) { hover.current = null; dirty.current = true } setTip(null) }}
+        onPointerLeave={() => { if (hover.current) { hover.current = null; dirty.current = true } setTip(null); if (ringOn.current !== null) { ringOn.current = null; onRing(null) } }}
         onPointerUp={(e) => {
           const d = drag.current
           drag.current = null
           canvas.current!.releasePointerCapture?.(e.pointerId)
           if (d && d.moved <= 3) onSelect(d.mode === 'node' && d.id ? (d.id === selected ? null : d.id) : null)
         }}
-        onDoubleClick={(e) => { const p = local(e), id = hit(p.x, p.y); if (id) { byId.get(id)!.pinned = false; if (!reduced) sim.current.alpha = 0.2; dirty.current = true } }}
+        onDoubleClick={(e) => { const p = local(e), id = hit(p.x, p.y); if (id) { byId.get(id)!.pinned = false; if (!reduced && !brain) sim.current.alpha = 0.2; dirty.current = true } }}
         onKeyDown={(e) => {
           const { w, h } = size()
           const step = 40
@@ -625,6 +689,29 @@ function StaticGraph({ g, sel, setSel, setPathTo, pathEdges, pathNodes, contra, 
   )
 }
 
+// --- the pedestal's stats (spec 0062, XR-M03) -----------------------------------------------------------------------------
+
+function PedestalStat({ s, i, ring, setRing, still }: { s: { key: string; label: string; n: number }; i: number; ring: number | null; setRing: (r: number | null) => void; still: boolean }) {
+  const n = useCountUp(s.n, { still })
+  return (
+    <button type="button" className={`lkg-ped-stat lkg-ped-${i}`} aria-pressed={ring === i} data-stat={s.key} data-value={s.n}
+      onPointerEnter={() => setRing(i)} onPointerLeave={() => setRing(null)} onFocus={() => setRing(i)} onBlur={() => setRing(null)}
+      onClick={() => setRing(ring === i ? null : i)}>
+      <span className="lkg-ped-ring" aria-hidden="true" /><strong>{n}</strong> {s.label}
+    </button>
+  )
+}
+
+/** The pedestal's numbers, one for each ring (outer first), counting up as they arrive; hovering or focusing one lights
+ *  its ring and spotlights its nodes on the graph, as hovering the ring itself does. */
+function PedestalStats({ stats, ring, setRing, still }: { stats: { key: string; label: string; n: number }[]; ring: number | null; setRing: (r: number | null) => void; still: boolean }) {
+  return (
+    <div className="lkg-ped-stats" role="group" aria-label="Pedestal: hover a number to spotlight its nodes">
+      {stats.map((s, i) => <PedestalStat key={s.key} s={s} i={i} ring={ring} setRing={setRing} still={still} />)}
+    </div>
+  )
+}
+
 // --- the view -------------------------------------------------------------------------------------------------------------
 
 export interface LivingGraphProps {
@@ -665,6 +752,10 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const [validIdx, setValidIdx] = useState<number | null>(null)
   const [hologram, setHologram] = useState(initialHologram)
   const [showValues, setShowValues] = useState(initialShowValues)
+  // Spec 0062: the hologram's projection, the Compiled wiki in place of the graph, and the pedestal ring brushed.
+  const [projection, setProjection] = useState<Projection>('constellation')
+  const [wiki, setWiki] = useState(false)
+  const [ring, setRing] = useState<number | null>(null)
   const [q, setQ] = useState('')
   const [cmd, setCmd] = useState<StageProps['command']>({ op: 'fit', n: 0 })
   const at = asOf === null || rTicks.length < 2 ? null : rTicks[Math.min(asOf, rTicks.length - 1)]
@@ -690,6 +781,22 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const xr = useMemo<XrLayers>(() => (activity.length ? { tags: verbTags(activity, nodeIds), orbs: orbPaths(activity, nodeIds), pulses: linkPulses(activity, nodeIds), arcs: contradictionArcs(activity, nodeIds) } : NO_XR), [activity, nodeIds])
   const onGraph = useMemo(() => activity.filter((e) => [e.nodeId, e.target, e.runId ? `loop-run:${e.runId}` : null, e.runId ? `run:${e.runId}` : null].some((x) => !!x && nodeIds.has(x))), [activity, nodeIds])
   const cursors = useMemo(() => agentCursors(onGraph, 6), [onGraph])
+  // Spec 0062 (XR-LIVING-BRAIN): comets only on the edges the agents' events name; with no event, none.
+  const comets = useMemo(() => (lg && activity.length ? cometsFromEvents(lg.edges, activity, xr.pulses) : []), [lg, activity, xr.pulses])
+  // Spec 0062 (XR-M03): the pedestal's three rings, outer first, and the nodes each one brushes: those with a
+  // relationship, the constellations' hubs, and those an agent touched (a touch ring, an event, or a comet's ends).
+  const pedestal = useMemo(() => {
+    if (!lg) return null
+    const ids = new Set(lg.nodes.filter((n) => n.kind === 'entity').map((n) => n.id))
+    const rel = lg.edges.filter((e) => ids.has(e.from) && ids.has(e.to))
+    const touched = new Set([...touches.keys(), ...onGraph.flatMap((e) => [e.nodeId, e.target]), ...comets.flatMap((c) => [c.from, c.to])].filter((x): x is string => !!x && nodeIds.has(x)))
+    return [
+      { key: 'relationships', label: rel.length === 1 ? 'relationship' : 'relationships', n: rel.length, nodes: new Set(rel.flatMap((e) => [e.from, e.to])) },
+      { key: 'hubs', label: lg.hubs.length === 1 ? 'hub' : 'hubs', n: lg.hubs.length, nodes: new Set(lg.hubs) },
+      { key: 'touched', label: 'touched by agents', n: touched.size, nodes: touched },
+    ]
+  }, [lg, touches, onGraph, comets, nodeIds])
+  const brush = useMemo(() => (pedestal && ring !== null && pedestal[ring] ? { ring, nodes: pedestal[ring].nodes } : null), [pedestal, ring])
   const oldThen = known.filter((f) => f.superseded_at !== null).length
   // How many entities of each kind the grade and time filters leave, whichever kinds are switched off.
   const counts = useMemo(() => kindCounts(graded, meta), [graded, meta])
@@ -714,11 +821,18 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const leaves = d.nodes.length - ents
   const folded = lg ? lg.nodes.reduce((s, n) => s + n.attrs.length, 0) : 0
   const rels = d.edges.filter((e) => !e.to.startsWith('lit:')).length
+  const active = touchCount > 0 || onGraph.length > 0
 
   return (
     <section className={`graph-view lkg${hologram ? ' lkg-holo' : ''}`} aria-label="Knowledge graph">
       <div className="graph-bar fg-bar lkg-bar">
         <div className="lkg-tools" role="toolbar" aria-label="Graph tools">
+          {/* Spec 0062 (FACTS-08): the agents' activity on this graph as a status chip on the first screen. */}
+          <span className={`lkg-activity-chip${active ? ' on' : ''}`} role="status" data-testid="facts-activity-chip" data-graph-activity={onGraph.length}>
+            <span className="lkg-chip-dot" aria-hidden="true" />
+            {active ? <>{onGraph.length > 0 ? `${onGraph.length} live ${onGraph.length === 1 ? 'event' : 'events'}` : `${touchCount} recent ${touchCount === 1 ? 'touch' : 'touches'}`}{cursors[0] ? <> · <strong>{cursors[0].agent}</strong> {cursors[0].verb}</> : null}</>
+              : `No agent touched this graph in the last ${TOUCH_HOURS}h`}
+          </span>
           <label className="lkg-search"><Search size={14} aria-hidden="true" /><span className="sr-only">Search the graph</span>
             <input type="search" value={q} placeholder="Search and focus…" maxLength={256} onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const first = lg ? searchNodes(lg.nodes, q)[0] : undefined; if (first) focusOn(first) } }} /></label>
@@ -726,7 +840,9 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
           <button type="button" className="btn sm" aria-label="Zoom out" onClick={() => setCmd((c) => ({ op: 'out', n: c.n + 1 }))}><Minus size={14} aria-hidden="true" /></button>
           <button type="button" className="btn sm" onClick={() => setCmd((c) => ({ op: 'fit', n: c.n + 1 }))}><RotateCcw size={14} aria-hidden="true" /> Reset</button>
           <button type="button" className="btn sm lkg-holo-toggle" aria-pressed={hologram} onClick={() => setHologram(!hologram)}><Sparkles size={14} aria-hidden="true" /> <span className="lkg-btn-text">Hologram · Living Brain</span></button>
+          {hologram && <button type="button" className="btn sm lkg-brain-toggle" aria-pressed={projection === 'brain'} title="Lay the nodes on a turning Fibonacci-lattice ellipsoid, each kind a band, the far side faint" onClick={() => setProjection(projection === 'brain' ? 'constellation' : 'brain')}><Brain size={14} aria-hidden="true" /> <span className="lkg-btn-text">Fibonacci brain</span></button>}
           <button type="button" className="btn sm lkg-values-toggle" aria-pressed={showValues} title="Draw each value as a leaf of its entity" onClick={() => setShowValues(!showValues)}><Tags size={14} aria-hidden="true" /> <span className="lkg-btn-text">Show values</span></button>
+          <button type="button" className="btn sm lkg-wiki-toggle" aria-pressed={wiki} title="Compiled wiki: the tangle as a tree, kind → hub → entity, each fact a sentence" onClick={() => setWiki(!wiki)}><BookOpenText size={14} aria-hidden="true" /> <span className="lkg-btn-text">Compiled wiki · Tangle → Tree</span></button>
         </div>
         {q && lg && (
           <ul className="lkg-hits" aria-label="Search results">
@@ -754,7 +870,9 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
           )}
         </div>
       </div>
-      {!shown.length ? <p className="needs">No fact {grade ? `graded ${grade} ` : ''}{vAt ? `held at ${when(vAt, '')} ` : ''}was recorded by {at ? when(at, '') : 'now'}.</p> : (
+      {!shown.length ? <p className="needs">No fact {grade ? `graded ${grade} ` : ''}{vAt ? `held at ${when(vAt, '')} ` : ''}was recorded by {at ? when(at, '') : 'now'}.</p> : wiki ? (
+        <FactsWiki facts={shown} meta={meta} onFocus={(id) => { setWiki(false); focusOn(id) }} />
+      ) : (
         <div className={`fg-wrap${sel && own ? ' has-insp' : ''}`}>
           <div className="lkg-main">
             {cursors.length > 0 && (
@@ -766,7 +884,8 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
             )}
             {lg ? <>
               <LiveStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}
-                hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} />
+                hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} projection={projection} comets={comets} brush={brush} onRing={setRing} />
+              {hologram && pedestal && <PedestalStats stats={pedestal} ring={ring} setRing={setRing} still={reduced} />}
               <ul className="sr-only" aria-label="Graph nodes">
                 {lg.nodes.map((n) => <li key={n.id}><button type="button" aria-pressed={sel === n.id} onClick={() => focusOn(n.id)}>{n.kind === 'entity' ? `${KIND_LABEL[n.ek ?? 'other']} ${n.name} (${n.id})` : `value ${n.label}`}, {n.degree} {n.degree === 1 ? 'link' : 'links'}{touches.get(n.id)?.length ? `, touched by ${touches.get(n.id)!.map((t) => `${t.agent} (${t.kind})`).join(', ')}` : ''}</button></li>)}
               </ul>
@@ -776,12 +895,12 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
               <p className="muted small">{ents} entities, {rels} {rels === 1 ? 'relationship' : 'relationships'}{lg && !showValues ? `, ${folded} ${folded === 1 ? 'value' : 'values'} folded into their entities` : `, ${leaves} ${leaves === 1 ? 'value' : 'values'}`}{lg ? ` (up to ${NODE_CAP} nodes)` : ''}. Hover or pick a node to spotlight it.</p>
               <GradeLegend />
               <span className="muted small fg-old-key"><span className="fg-old-swatch" aria-hidden="true" /> superseded</span>
-              {hologram && <ul className="kind-legend lkg-touch-legend" aria-label="Agent touches">{TOUCH_KINDS.map((k) => <li key={k} className={`lkg-t-${k}`}><span className="lkg-t-swatch" aria-hidden="true" />{TOUCH_LABEL[k]}</li>)}<li className={touchCount || onGraph.length ? 'muted' : 'lkg-idle'} data-graph-activity={onGraph.length}>{touchCount || onGraph.length ? `${touchCount} recent ${touchCount === 1 ? 'touch' : 'touches'} · ${xr.tags.length} verb ${xr.tags.length === 1 ? 'tag' : 'tags'} · ${xr.orbs.length} ${xr.orbs.length === 1 ? 'orb' : 'orbs'} · ${xr.arcs.length} ${xr.arcs.length === 1 ? 'contradiction' : 'contradictions'}` : `No agent touched this graph in the last ${TOUCH_HOURS}h`}</li></ul>}
+              {hologram && <ul className="kind-legend lkg-touch-legend" aria-label="Agent touches">{TOUCH_KINDS.map((k) => <li key={k} className={`lkg-t-${k}`}><span className="lkg-t-swatch" aria-hidden="true" />{TOUCH_LABEL[k]}</li>)}{active && <li className="muted">{`${touchCount} recent ${touchCount === 1 ? 'touch' : 'touches'} · ${xr.tags.length} verb ${xr.tags.length === 1 ? 'tag' : 'tags'} · ${xr.orbs.length} ${xr.orbs.length === 1 ? 'orb' : 'orbs'} · ${comets.length} ${comets.length === 1 ? 'comet' : 'comets'} · ${xr.arcs.length} ${xr.arcs.length === 1 ? 'contradiction' : 'contradictions'}`}</li>}{lg && !comets.length && <li className="muted">No comet: no agent event names an edge drawn</li>}</ul>}
             </div>
             {lg && <p className="muted small lkg-hint">Drag the background to pan, scroll or use + / − to zoom, drag a node to pin it (double-click releases it). {reduced ? 'Motion is reduced: nothing animates.' : ''}</p>}
           </div>
           {sel && own && (
-            <aside className="card inspector lkg-insp" aria-label="Selected node">
+            <aside className="card inspector lkg-insp glass-panel" aria-label="Selected node">
               <div className="insp-head">
                 <span className="muted small">{sel.startsWith('lit:') ? 'Value' : `Entity · ${selKind?.label ?? 'other'}`}</span>
                 <button type="button" className="tool" aria-label="Clear the selection" onClick={() => { setSel(null); setPathTo('') }}><X size={16} aria-hidden="true" /></button>

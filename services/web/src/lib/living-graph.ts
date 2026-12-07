@@ -273,8 +273,20 @@ export function labelAlpha(n: Pick<LgNode, 'degree' | 'kind'>, k: number, rank: 
   return Math.min(degreeAlpha + zoomAlpha, 1)
 }
 
-/** A label to draw, in stage pixels: its text box (x, y, w, h), where its text is anchored, and how strongly it shows. */
-export interface PlacedLabel extends LabelBox { id: string; text: string; alpha: number; tx: number; ty: number; align: 'center' | 'left' | 'right'; strong: boolean }
+/** A label to draw, in stage pixels: its text box (x, y, w, h), where its text is anchored, and how strongly it shows.
+ *  Spec 0062: its font size, whether it is one of the TOP_HUBS busiest, and, when it had to stand off its node to find
+ *  room, the node's centre and radius, so a thin leader joins the two. */
+export interface PlacedLabel extends LabelBox {
+  id: string; text: string; alpha: number; tx: number; ty: number; align: 'center' | 'left' | 'right'; strong: boolean
+  size: number; hub: boolean; leader: { x: number; y: number; r: number } | null
+}
+/** Spec 0062 (FACTS-06): the busiest entities whose labels are always drawn, at any stage width. */
+export const TOP_HUBS = 12
+
+/** The `n` busiest entities (degree, then id), the ones the title promises are always labelled. */
+export function topHubs<T extends Pick<LgNode, 'id' | 'kind' | 'degree'>>(nodes: readonly T[], n = TOP_HUBS): T[] {
+  return nodes.filter((x) => x.kind === 'entity').sort((a, b) => b.degree - a.degree || cmp(a.id, b.id)).slice(0, n)
+}
 export interface LabelOptions {
   /** Nodes labelled first and in full: the picked or hovered one, its neighbours, search hits. */
   near?: ReadonlySet<string>
@@ -286,37 +298,83 @@ export interface LabelOptions {
   px?: number; minAlpha?: number
 }
 
-/** Greedy label placement: nodes in order (near first, then busiest), each label tried below, above, right and left of its
- *  disc and kept at the first spot that lies wholly on the stage and overlaps no label already kept (with a 2px gap). So
- *  no two labels ever overlap, and the busiest nodes win the room. */
+/** Greedy label placement: nodes in order (near first, then the TOP_HUBS busiest, then the rest by degree), each label
+ *  tried below, above, right and left of its disc and kept at the first spot that lies wholly on the stage and overlaps no
+ *  label already kept (with a 2px gap). So no two labels ever overlap, and the busiest nodes win the room.
+ *  Spec 0062 (FACTS-06): a top hub's label is never dropped. When none of the four spots is free it stands off its node
+ *  on widening rings (a leader joins them), then at a smaller size, then cut shorter, and last at the free spot on the
+ *  stage nearest its node; only a stage with no free room at all leaves it out. The other labels are placed after the
+ *  hubs, so they give way. */
 export function placeLabels(nodes: readonly LgNode[], v: { x: number; y: number; k: number }, w: number, h: number, o: LabelOptions = {}): PlacedLabel[] {
   const { near = new Set<string>(), hidden = () => false, measure = (t, px) => t.length * px * 0.56, px = 12, minAlpha = 0.45 } = o
-  const ranked = nodes.filter((n) => n.kind === 'entity').sort((a, b) => b.degree - a.degree || cmp(a.id, b.id))
+  const ranked = topHubs(nodes, Infinity)
   const rank = new Map(ranked.map((n, i) => [n.id, i]))
   const order = [...nodes].sort((a, b) => Number(near.has(b.id)) - Number(near.has(a.id)) || (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || cmp(a.id, b.id))
   const kept: PlacedLabel[] = []
   const GAP = 2, EDGE = 3
-  const clear = (b: LabelBox) => b.x >= EDGE && b.y >= EDGE && b.x + b.w <= w - EDGE && b.y + b.h <= h - EDGE
-    && kept.every((q) => b.x + b.w + GAP <= q.x || q.x + q.w + GAP <= b.x || b.y + b.h + GAP <= q.y || q.y + q.h + GAP <= b.y)
+  const free = (b: LabelBox) => kept.every((q) => b.x + b.w + GAP <= q.x || q.x + q.w + GAP <= b.x || b.y + b.h + GAP <= q.y || q.y + q.h + GAP <= b.y)
+  const onStage = (b: LabelBox) => b.x >= EDGE && b.y >= EDGE && b.x + b.w <= w - EDGE && b.y + b.h <= h - EDGE
+  const clear = (b: LabelBox) => onStage(b) && free(b)
   for (const n of order) {
     const isNear = near.has(n.id)
     if (!isNear && hidden(n.id)) continue
-    const alpha = labelAlpha(n, v.k, rank.get(n.id) ?? 1e9, isNear)
+    const r = rank.get(n.id) ?? 1e9
+    const alpha = labelAlpha(n, v.k, r, isNear)
     if (alpha < minAlpha) continue
-    const strong = isNear || (rank.get(n.id) ?? 1e9) < 12
-    const size = strong ? px : px - 1
-    const tw = Math.ceil(measure(n.label, size)), th = Math.ceil(size * 1.25)
+    const hub = r < TOP_HUBS
+    const strong = isNear || hub
     const cx = v.x + n.x * v.k, cy = v.y + n.y * v.k, rs = n.r * v.k
-    const spots: [LabelBox, number, number, PlacedLabel['align']][] = [
-      [{ x: cx - tw / 2, y: cy + rs + 3, w: tw, h: th }, cx, cy + rs + 3, 'center'],
-      [{ x: cx - tw / 2, y: cy - rs - 3 - th, w: tw, h: th }, cx, cy - rs - 3 - th, 'center'],
-      [{ x: cx + rs + 5, y: cy - th / 2, w: tw, h: th }, cx + rs + 5, cy - th / 2, 'left'],
-      [{ x: cx - rs - 5 - tw, y: cy - th / 2, w: tw, h: th }, cx - rs - 5, cy - th / 2, 'right'],
-    ]
-    const spot = spots.find(([b]) => clear(b))
-    if (spot) kept.push({ ...spot[0], id: n.id, text: n.label, alpha, tx: spot[1], ty: spot[2], align: spot[3], strong })
+    const near4 = (text: string, size: number): [LabelBox, number, number, PlacedLabel['align']][] => {
+      const tw = Math.ceil(measure(text, size)), th = Math.ceil(size * 1.25)
+      return [
+        [{ x: cx - tw / 2, y: cy + rs + 3, w: tw, h: th }, cx, cy + rs + 3, 'center'],
+        [{ x: cx - tw / 2, y: cy - rs - 3 - th, w: tw, h: th }, cx, cy - rs - 3 - th, 'center'],
+        [{ x: cx + rs + 5, y: cy - th / 2, w: tw, h: th }, cx + rs + 5, cy - th / 2, 'left'],
+        [{ x: cx - rs - 5 - tw, y: cy - th / 2, w: tw, h: th }, cx - rs - 5, cy - th / 2, 'right'],
+      ]
+    }
+    const size0 = strong ? px : px - 1
+    const spot = near4(n.label, size0).find(([b]) => clear(b))
+    if (spot) { kept.push({ ...spot[0], id: n.id, text: n.label, alpha, tx: spot[1], ty: spot[2], align: spot[3], strong, size: size0, hub, leader: null }); continue }
+    if (!hub) continue
+    const placed = standOff(n.label, size0, cx, cy, rs, w, h, EDGE, measure, near4, clear)
+    if (placed) kept.push({ ...placed, id: n.id, alpha: 1, strong, hub, leader: placed.off ? { x: cx, y: cy, r: rs } : null })
   }
   return kept
+}
+
+/** Spec 0062: where a top hub's label goes when its four spots are taken. In order: its four spots and then rings of
+ *  sixteen points round its node 8px further out each time (up to 120px), at its size, one and two pixels smaller, then
+ *  its text cut to 14 and to 10 characters; last, the free spot on a 4px grid over the whole stage nearest its node. */
+function standOff(label: string, size0: number, cx: number, cy: number, rs: number, w: number, h: number, EDGE: number,
+  measure: (t: string, px: number) => number, near4: (t: string, s: number) => [LabelBox, number, number, PlacedLabel['align']][], clear: (b: LabelBox) => boolean,
+): (LabelBox & { text: string; size: number; tx: number; ty: number; align: PlacedLabel['align']; off: boolean }) | null {
+  const texts = [label, ...[14, 10].filter((m) => label.length > m).map((m) => clip(label, m))]
+  const sizes = [size0, size0 - 1, size0 - 2].filter((s) => s >= 9)
+  const box = (text: string, size: number, x: number, y: number) => {
+    const bw = Math.ceil(measure(text, size)), bh = Math.ceil(size * 1.25)
+    // Kept on the stage: a box past an edge is slid back inside it.
+    const bx = Math.min(Math.max(x - bw / 2, EDGE), w - EDGE - bw), by = Math.min(Math.max(y - bh / 2, EDGE), h - EDGE - bh)
+    return { x: bx, y: by, w: bw, h: bh }
+  }
+  for (const text of texts) for (const size of sizes) {
+    if (text !== label || size !== size0) {
+      const s = near4(text, size).find(([b]) => clear(b))
+      if (s) return { ...s[0], text, size, tx: s[1], ty: s[2], align: s[3], off: false }
+    }
+    for (let d = 8; d <= 120; d += 8) for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * 2 * Math.PI + Math.PI / 2
+      const b = box(text, size, cx + Math.cos(a) * (rs + d + measure(text, size) / 2 * Math.abs(Math.cos(a))), cy + Math.sin(a) * (rs + d + size * 0.7))
+      if (b.w <= w - 2 * EDGE && clear(b)) return { ...b, text, size, tx: b.x, ty: b.y, align: 'left', off: true }
+    }
+  }
+  const text = texts[texts.length - 1], size = sizes[sizes.length - 1]
+  let best: LabelBox | null = null, bd = Infinity
+  for (let y = EDGE; y < h; y += 4) for (let x = EDGE; x < w; x += 4) {
+    const b = box(text, size, x, y), d = Math.hypot(b.x + b.w / 2 - cx, b.y + b.h / 2 - cy)
+    if (d < bd && clear(b)) { best = b; bd = d }
+  }
+  return best ? { ...best, text, size, tx: best.x, ty: best.y, align: 'left', off: true } : null
 }
 
 /** Each node's neighbours (one edge away), for the spotlight. */
@@ -346,12 +404,15 @@ export interface GraphMetrics {
   facts_loaded: number; drawn_facts: number; rendered_entity_nodes: number; literal_leaf_nodes: number; entity_edges: number
   entity_kinds: Record<string, number>; share_kind_other: number; visible_labels: number; label_overlap_ratio: number
   zoom: number; stage_width: number; stage_height: number; settled: boolean
+  /** Spec 0062 (FACTS-06): the TOP_HUBS busiest entities' labels, and how many of them the frame drew on the stage. */
+  top_hub_labels: string[]; top_hubs_labelled: number
 }
 const overlaps = (a: LabelBox, b: LabelBox) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
 /** The frame's numbers: entity and value nodes, the edges between two entities, the share of entities of kind `other`,
- *  the labels whose centre is on the stage and the share of those that overlap another. Reads; changes nothing. */
-export function graphMetrics(g: { nodes: readonly Pick<LgNode, 'id' | 'kind' | 'ek'>[]; edges: readonly Pick<LgEdge, 'from' | 'to'>[]; facts: number; drawnFacts: number }, k: number, w: number, h: number, labels: readonly LabelBox[], simAlpha: number): GraphMetrics {
+ *  the labels whose centre is on the stage and the share of those that overlap another, and (spec 0062) the top hubs'
+ *  labels and how many of them are among those drawn. Reads; changes nothing. */
+export function graphMetrics(g: { nodes: readonly (Pick<LgNode, 'id' | 'kind' | 'ek'> & Partial<Pick<LgNode, 'degree' | 'label'>>)[]; edges: readonly Pick<LgEdge, 'from' | 'to'>[]; facts: number; drawnFacts: number }, k: number, w: number, h: number, labels: readonly (LabelBox & { id?: string })[], simAlpha: number): GraphMetrics {
   const entities = g.nodes.filter((n) => n.kind === 'entity')
   const ids = new Set(entities.map((n) => n.id))
   const kinds: Record<string, number> = {}
@@ -360,7 +421,10 @@ export function graphMetrics(g: { nodes: readonly Pick<LgNode, 'id' | 'kind' | '
   const shown = labels.filter((b) => { const cx = b.x + b.w / 2, cy = b.y + b.h / 2; return cx >= 0 && cx <= w && cy >= 0 && cy <= h })
   const hit = shown.filter((a, i) => shown.some((b, j) => i !== j && overlaps(a, b))).length
   const round = (x: number) => Math.round(x * 10000) / 10000
+  const top = topHubs(g.nodes.map((n) => ({ ...n, degree: n.degree ?? 0 })))
+  const drawn = new Set(shown.map((b) => b.id))
   return {
+    top_hub_labels: top.map((n) => n.label ?? n.id), top_hubs_labelled: top.filter((n) => drawn.has(n.id)).length,
     facts_loaded: g.facts, drawn_facts: g.drawnFacts, rendered_entity_nodes: entities.length, literal_leaf_nodes: g.nodes.length - entities.length,
     entity_edges: g.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).length, entity_kinds: kinds,
     share_kind_other: entities.length ? round((kinds.other ?? 0) / entities.length) : 0,

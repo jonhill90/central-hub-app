@@ -136,9 +136,9 @@ describe('the empty /work board (spec 0053)', () => {
 
 describe('the /agents starter blueprints (spec 0053)', () => {
   it('are planner, reviewer and builder, each a ghost card marked not yet activated, with its role and capabilities', () => {
-    expect(STARTER_BLUEPRINTS.map((b) => b.id)).toEqual(['planner', 'reviewer', 'builder'])
+    expect(STARTER_BLUEPRINTS.map((b) => b.id)).toEqual(['planner', 'reviewer', 'builder', 'researcher', 'synthesizer', 'operator'])
     const h = html(createElement(StarterBlueprints, { why: 'No workbench agent yet.' }))
-    expect(h.match(new RegExp(STARTER_STATUS, 'g'))).toHaveLength(3)
+    expect(h.match(new RegExp(STARTER_STATUS, 'g'))).toHaveLength(6)
     for (const b of STARTER_BLUEPRINTS) {
       expect(h).toContain(`data-blueprint="${b.id}"`)
       expect(h).toContain(`class="pill sb-role r-${b.role}">${b.role}</span>`)

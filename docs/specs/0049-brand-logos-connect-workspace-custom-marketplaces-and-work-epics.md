@@ -98,6 +98,7 @@ The owner approved this scope on 2026-12-06, with no new third-party dependency 
 - **Connectors.**
   - The kinds `openbao`, `kubernetes`, `paperclip` and `tailscale` are added. loop-engine probes them with no key, at `/v1/sys/health`, `/version`, the URL itself and `/api/v2`.
   - The templates add GitHub, OpenBao, Kubernetes (c1), Paperclip and Tailscale to spec 0042's six.
+  - On c1 only GitHub (`git_forge`) does useful work. Paperclip (on the VPS, behind the off vps-egress switch), an in-cluster OpenBao, Obsidian and the lab hosts are probe-only cards: loop-engine's c1 egress policy does not let it reach them, and spec 0059's c1 badges say so (corrected by spec 0062 to match [the web app reference](../reference/web-app.md)).
   - The kinds are restated in `workbench-control.ts` and the OpenAPI enum.
 - **Guardrails.** The Secret Vault card names the backend in use (Kubernetes Secret, OpenBao or file), whether it is writable and the references it holds. It is an admin's only. The policy gate, the agent ceilings and today's spend follow.
 

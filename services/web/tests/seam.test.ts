@@ -44,9 +44,12 @@ describe('the data seam', () => {
     const runsRe = /['"](\.\/|@\/lib\/)runs-pg['"]/
     expect(files.filter((f) => runsRe.test(readFileSync(f, 'utf8')))).toEqual([path.join('src', 'lib', 'runs.ts')])
     // Nothing in src/app/ or src/components/ imports a database driver.
-    const driverRe = /['"](pg|postgres|pg-native|mysql2?|sqlite3|better-sqlite3|mongodb|node:sqlite)(\/[^'"]*)?['"]/
+    // Spec 0068: matched as an import after stripping comments, so a brand slug ('postgres') is not taken for one
+    // while comments between import and module specifier cannot bypass the check.
+    const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, ' ')
+    const driverRe = /(from|import|require)\s*\(?\s*['"](pg|postgres|pg-native|mysql2?|sqlite3|better-sqlite3|mongodb|node:sqlite)(\/[^'"]*)?['"]/
     const ui = files.filter((f) => f.startsWith(path.join('src', 'app') + path.sep) || f.startsWith(path.join('src', 'components') + path.sep))
     expect(ui.length).toBeGreaterThan(0)
-    expect(ui.filter((f) => driverRe.test(readFileSync(f, 'utf8')))).toEqual([])
+    expect(ui.filter((f) => driverRe.test(stripComments(readFileSync(f, 'utf8'))))).toEqual([])
   })
 })

@@ -28,9 +28,14 @@ export function AgentsAtWorkStrip({ scenes }: { scenes: readonly AgentScene[] })
         <span className="xr-atwork-stat"><b>{c.waiting}</b><small>waiting on the owner</small></span>
         <span className="xr-atwork-stat"><b>{c.asleep}</b><small>asleep</small></span>
         <div className="xr-bots" aria-label="Agents">
-          {scenes.slice(0, 16).map((s) => (
-            <span key={s.agent} className={`xr-bot${s.active ? ' hub-orbit-float' : ' asleep'}`} title={`${s.agent}: ${s.verb}`} data-bot={s.agent} data-awake={s.active || undefined}>
-              <BotHead agent={s.agent} awake={s.active} /><span>{s.agent.replace(/^[^:]*:/, '')}</span>
+          {/* Spec 0068: an awake bot walks: it patrols to and fro along the strip (hub-walk), its name turned back to
+              read (hub-walk-face) and its head bobbing a step at a time (hub-step), each a little out of step with the
+              next; asleep, it stands still. Reduced motion holds all three still (motion.css). */}
+          {scenes.slice(0, 16).map((s, i) => (
+            <span key={s.agent} className={`xr-bot${s.active ? ' walking hub-walk' : ' asleep'}`} title={`${s.agent}: ${s.verb}`} data-bot={s.agent} data-awake={s.active || undefined}
+              style={s.active ? { ['--walk-i' as string]: i } : undefined}>
+              <span className={`xr-bot-head${s.active ? ' hub-step' : ''}`}><BotHead agent={s.agent} awake={s.active} /></span>
+              <span className={`xr-bot-name${s.active ? ' hub-walk-face' : ''}`}>{s.agent.replace(/^[^:]*:/, '')}</span>
             </span>
           ))}
           {!scenes.length && <span className="muted small">No agent known yet.</span>}

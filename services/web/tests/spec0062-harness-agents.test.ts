@@ -246,7 +246,9 @@ describe('makes nothing up (spec 0062)', () => {
     const files = [...readdirSync('src/components/harness').map((f) => `src/components/harness/${f}`), 'src/lib/harness-visuals.ts', 'src/components/interactions/AgentInteractions.tsx']
     for (const f of files) {
       const s = readFileSync(f, 'utf8')
-      expect(s, f).not.toMatch(/Math\.random|setInterval|setTimeout|<animate|Date\.now\(\)/)
+      // Spec 0068: but the topology's hopping tag, which steps on one interval (spec0068.test.ts checks its guards).
+      const timed = f.endsWith('LoopTopologyGraph.tsx') ? s.replace('const id = setInterval(() => setHop((h) => (h + 1) % hops.length), HOP_MS)', '') : s
+      expect(timed, f).not.toMatch(/Math\.random|setInterval|setTimeout|<animate|Date\.now\(\)/)
       expect(s, f).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     }
     const css = readFileSync('src/styles/app.css', 'utf8')

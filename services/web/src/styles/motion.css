@@ -11,7 +11,7 @@
   --xr-claim: var(--cat-1); --xr-handoff: var(--cat-2); --xr-escalate: var(--warn); --xr-idle: var(--border);
 }
 
-/* --- the vocabulary: eleven keyframes, each with its utility class -------------------------------------------------- */
+/* --- the vocabulary: eleven keyframes (spec 0068: and the walker's three), each with its utility class -------------------------------------------------- */
 @keyframes hub-count-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes hub-pulse-ring { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(2.2); opacity: 0; } }
 @keyframes hub-dash-flow { to { stroke-dashoffset: -24; } }
@@ -23,6 +23,10 @@
 @keyframes hub-orb-glide { from { offset-distance: 0%; } to { offset-distance: 100%; } }
 @keyframes hub-scan-line { 0% { transform: translateY(-100%); opacity: 0; } 15% { opacity: .9; } 100% { transform: translateY(100%); opacity: 0; } }
 @keyframes hub-beacon { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+/* Spec 0068: a walker's patrol, 22px each way, turning at each end; its name turned back so it reads; a step's bob. */
+@keyframes hub-walk { 0% { transform: translateX(-22px) scaleX(1); } 46% { transform: translateX(22px) scaleX(1); } 50% { transform: translateX(22px) scaleX(-1); } 96% { transform: translateX(-22px) scaleX(-1); } 100% { transform: translateX(-22px) scaleX(1); } }
+@keyframes hub-walk-face { 0%, 46% { transform: scaleX(1); } 50%, 96% { transform: scaleX(-1); } 100% { transform: scaleX(1); } }
+@keyframes hub-step { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
 
 .hub-count-up { animation: hub-count-up var(--hub-dur) var(--hub-ease) both; }
 .hub-pulse-ring { transform-box: fill-box; transform-origin: center; animation: hub-pulse-ring var(--hub-dur-slow) var(--hub-ease) infinite; }
@@ -35,9 +39,12 @@
 .hub-orb-glide { animation: hub-orb-glide var(--hub-dur-slow) var(--hub-ease) infinite; }
 .hub-scan-line { animation: hub-scan-line 2.8s linear infinite; }
 .hub-beacon { animation: hub-beacon 1.6s ease-in-out infinite; }
+.hub-walk { animation: hub-walk 7s ease-in-out infinite; }
+.hub-walk-face { animation: hub-walk-face 7s ease-in-out infinite; }
+.hub-step { animation: hub-step .5s ease-in-out infinite; }
 
 /* --- shared parts: the verb pill, the live badge, a section card ---------------------------------------------------- */
-.xr-card { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow-sm); min-width: 0; }
+.xr-card { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow-sm); min-width: 0; overflow-x: clip; }
 .xr-card > h2, .xr-card > h3, .xr-head h2, .xr-head h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
 .xr-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
 .xr-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
@@ -246,6 +253,13 @@
 .xr-bot span { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xr-bot svg { width: 26px; height: 26px; }
 .xr-bot.asleep svg { opacity: .45; }
+/* Spec 0068 (XR-AGENTS-AT-WORK): an awake bot walks (hub-walk, hub-walk-face and hub-step above). The strip clips
+   sideways only (overflow-x: clip, no scroll box), so a walker never widens the page; each bot is out of step with the
+   next by --walk-i. */
+.xr-bots { overflow-x: clip; overflow-y: visible; }
+.xr-bot.walking, .xr-bot.walking .xr-bot-name { animation-delay: calc(var(--walk-i, 0) * -1.7s); }
+.xr-bot-head { display: block; line-height: 0; }
+.xr-bot.walking { will-change: transform; }
 .xr-scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
 .xr-scene { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface); min-width: 0; }
 .xr-scene.on { border-color: var(--cat-2); box-shadow: 0 0 0 1px var(--cat-2) inset; }

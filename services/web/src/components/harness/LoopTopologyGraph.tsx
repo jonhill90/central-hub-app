@@ -7,9 +7,12 @@
 // Hovering or focusing a node lights it and its 1-hop neighbours and dims the rest; arrow keys nudge a focused node.
 // While a node is dragged the simulation reheats gently (requestAnimationFrame, no timer); under reduced motion nothing
 // ticks: the node goes where it is put and the rest stay still.
+// Spec 0068: the loops' and agents' labels are placed clear of each other and of the dots (placeLabels), and a tag hops
+// across the busiest agents and loops (hopOrder), one every HOP_MS; it rests on the node hovered or focused, and under
+// reduced motion it stays on that node or the busiest one and never moves by itself.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { GraphTopology } from '@/lib/loop-control'
-import { TOPO_H, TOPO_W, forceTick, neighbours, settledSim, topologyLayout, type ForceSim, type TopoNode } from '@/lib/loop-topology'
+import { HOP_MS, TOPO_H, TOPO_W, forceTick, hopOrder, neighbours, placeLabels, settledSim, topologyLayout, type ForceSim, type TopoNode } from '@/lib/loop-topology'
 import { useReducedMotion } from '../useHubActivityStream'
 import { IdleNote } from '../interactions/parts'
 
@@ -27,6 +30,7 @@ const kindText = (n: TopoNode) => (n.kind === 'tool' ? `${n.toolKind} tool` : n.
 
 export function LoopTopologyGraph({ graphs }: { graphs: readonly GraphTopology[] }) {
   const t = useMemo(() => topologyLayout(graphs), [graphs])
+  const settled = useMemo(() => placeLabels(t.nodes), [t])
   const index = useMemo(() => new Map(t.nodes.map((n, i) => [n.id, i])), [t])
   const reduced = useReducedMotion()
   // Positions live in the simulation (made on the first drag); until then the settled layout is drawn as it is.
@@ -41,6 +45,15 @@ export function LoopTopologyGraph({ graphs }: { graphs: readonly GraphTopology[]
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const heat = useRef({ frames: 0, raf: 0 })
   useEffect(() => { sim.current = null; setPins(0); setView(HOME) }, [t])
+  // Spec 0068: the hopping tag's stops and where it is; it steps only with motion allowed and nothing pointed at.
+  const hops = useMemo(() => hopOrder(t), [t])
+  const [hop, setHop] = useState(0)
+  const resting = hover !== null || focus !== null
+  useEffect(() => {
+    if (reduced || resting || hops.length < 2) return
+    const id = setInterval(() => setHop((h) => (h + 1) % hops.length), HOP_MS)
+    return () => clearInterval(id)
+  }, [reduced, resting, hops])
   useEffect(() => () => cancelAnimationFrame(heat.current.raf), [])
 
   const ensureSim = () => (sim.current ??= settledSim(t))
@@ -145,9 +158,20 @@ export function LoopTopologyGraph({ graphs }: { graphs: readonly GraphTopology[]
   const lit = active ? neighbours(t, active) : null
   const activeNode = active ? t.nodes[index.get(active)!] : null
   const showTools = view.k >= 1.8
+  // The labels' places: from the settled layout until a drag moves the nodes, then from where they are now.
+  const labels = sim.current ? placeLabels(t.nodes.map((n, i) => ({ ...n, x: px(i), y: py(i) }))) : settled
+  const hopId = active ?? (reduced ? hops[0] : hops[hop % Math.max(1, hops.length)]) ?? null
+  const hopI = hopId !== null ? index.get(hopId) : undefined
+  const hopNode = hopI !== undefined ? t.nodes[hopI] : null
+  const hopText = hopNode ? `${kindText(hopNode)} · ${hopNode.label} · ${hopNode.degree} links` : ''
+  // The tag's half width at this zoom, and its place kept on the stage; its caret still points at the node.
+  const hopW = hopText.length * 6.3 + 16, hopS = 1 / Math.sqrt(view.k)
+  const hopX = hopI !== undefined ? px(hopI) : 0
+  const hopTx = view.k === 1 ? Math.min(TOPO_W - hopW / 2 - 4, Math.max(hopW / 2 + 4, hopX)) : hopX
   const toolKinds = [...new Set(t.nodes.flatMap((n) => (n.toolKind ? [n.toolKind] : [])))]
   return (
-    <section className="xr-card topo" data-testid="harness-topology" data-loops={t.loops} data-agents={t.agents} data-tools={t.tools} data-edges={t.edges.length} data-pins={pins} data-motion={reduced ? 'still' : 'live'}>
+    <section className="xr-card topo" data-testid="harness-topology" data-loops={t.loops} data-agents={t.agents} data-tools={t.tools} data-edges={t.edges.length} data-pins={pins} data-motion={reduced ? 'still' : 'live'}
+      data-hop={hopId ?? ''} data-hop-stops={hops.length}>
       <div className="xr-head">
         <div><h3>Loop, agent and tool topology</h3><p className="xr-sub">{t.loops} loops, {t.agents} agents and {t.tools} tools from the graph definitions; {t.edges.length} links</p></div>
         <div className="topo-tools" role="group" aria-label="Zoom">
@@ -177,11 +201,21 @@ export function LoopTopologyGraph({ graphs }: { graphs: readonly GraphTopology[]
                 {n.kind === 'loop'
                   ? <rect x={x - n.r} y={y - n.r} width={n.r * 2} height={n.r * 2} rx={3} className="topo-dot" />
                   : <circle cx={x} cy={y} r={n.r} className="topo-dot" />}
-                {label && <text x={x} y={y - n.r - 4} textAnchor="middle" className="topo-t">{n.label}</text>}
+                {label && (() => { const p = labels.get(n.id) ?? { x, y: y - n.r - 4, anchor: 'middle' as const }; return <text x={p.x} y={p.y} textAnchor={p.anchor} className="topo-t">{n.label}</text> })()}
                 <title>{`${kindText(n)}: ${n.label} (${n.degree} links)`}</title>
               </g>
             )
           })}
+          {hopNode && hopI !== undefined && (
+            <g key={hopNode.id} className={`topo-hop${reduced ? ' still' : ''}`} data-topo-hop={hopNode.id} aria-hidden="true"
+              transform={`translate(${hopTx} ${Math.max(24, py(hopI) - hopNode.r - 20)}) scale(${hopS})`}>
+              <g className="topo-hop-in">
+                <rect x={-hopW / 2} y={-13} width={hopW} height={20} rx={10} className="topo-hop-pill" />
+                <path d={`M${hopX - hopTx - 5} 7 L${hopX - hopTx} 13 L${hopX - hopTx + 5} 7 Z`} className="topo-hop-pill" />
+                <text x={0} y={1} textAnchor="middle" className="topo-hop-t">{hopText}</text>
+              </g>
+            </g>
+          )}
         </g>
       </svg>
       <div className="topo-foot">

@@ -63,7 +63,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
   return (
     <>
       <div className="wb-page-head">
-        <h1><Activity size={24} aria-hidden="true" /> Loops</h1>
+        <h1><Activity size={24} aria-hidden="true" /> Runs</h1>
         <p className="muted">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Show them as a graph, a terminal tree, a night-shift grid or a verdict-sorted table; open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
       </div>
       <RunsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} runs={runs} agent={agent} query={{ ...query, ...(asked ? { view } : {}) }} />

@@ -165,7 +165,10 @@ describe('the page and the files (spec 0064)', () => {
     for (const f of ['src/components/harness/C4ArchitectureDiagram.tsx', 'src/components/harness/LoopTopologyGraph.tsx', 'src/lib/loop-topology.ts']) {
       const s = readFileSync(f, 'utf8')
       expect(s, f).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-      expect(s, f).not.toMatch(/Math\.random|setInterval|setTimeout|Date\.now\(\)/)
+      // Spec 0068: the topology's hopping tag steps on one interval (HOP_MS), cleared when it unmounts, motion is
+      // reduced or a node is pointed at; nothing else times or draws at random.
+      const timers = f.endsWith('LoopTopologyGraph.tsx') ? s.replace('const id = setInterval(() => setHop((h) => (h + 1) % hops.length), HOP_MS)', '') : s
+      expect(timers, f).not.toMatch(/Math\.random|setInterval|setTimeout|Date\.now\(\)/)
     }
     const css = readFileSync('src/styles/app.css', 'utf8')
     const block = css.slice(css.indexOf('/* spec 0064: /harness\' C4'), css.indexOf('/* end spec 0064: harness C4 and topology */'))

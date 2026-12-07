@@ -80,7 +80,7 @@ describe('grouped workbench menu (spec 0034)', () => {
     expect(breadcrumb(nav, '/agents')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Agents' }])
     expect(breadcrumb(nav, '/connect')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Connect' }])
     expect(breadcrumb(nav, '/runs/run%201')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Runs', href: '/runs' }, { label: 'run 1' }])
-    expect(breadcrumb(nav, '/notebook/a/%E0%A4')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Notebook', href: '/notebook' }, { label: '%E0%A4' }])
+    expect(breadcrumb(nav, '/notebook/a/%E0%A4')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Notebook', href: '/notebook' }, { label: 'a', href: '/notebook/a' }, { label: '%E0%A4' }])
     const a = nav.areas.find((x) => x.children.length > 0)!
     expect(breadcrumb(nav, a.href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Catalog' }, { label: a.label }])
     expect(breadcrumb(nav, a.children[0].href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Catalog' }, { label: a.label, href: a.href }, { label: a.children[0].label }])

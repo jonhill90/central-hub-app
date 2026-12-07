@@ -17,7 +17,8 @@
 // ("empty-workbench", or "recorded-run" for /runs/<id> after the harness seeds one run) and cfg.shot_names a route's
 // PNG name. Spec 0066: each page's Pin toggle, the Systems × Agents map's counts on /, the studio's cards on /studio and
 // /notebook's graph card (its state, and when it draws the vault, window.__NOTEBOOK_GRAPH_STATE__ once its layout settles);
-// / has no WebGL hero any more. Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
+// / has no WebGL hero any more. Spec 0068: each page's page-level breadcrumb trails (page_trails) and sideways scroll
+// (overflow_x); cfg.route_keys names a route's result by a key in place of its path (a real notebook folder or note). Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
 // Node's global root (`npm root -g`), as a tool like psql is.
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
@@ -99,6 +100,13 @@ function readPage([empty, testids]) {
     breadcrumbs: all('nav[aria-label="Breadcrumb"]').filter(visible).length,
     h1_count: all('main h1').filter(visible).length,
     h1_display: all('main h1').filter(visible).map((h) => getComputedStyle(h).display),
+    // Spec 0068 (UI-LAYOUT): a page-level trail beside the shell's breadcrumb (a line in main that starts with a "Hub"
+    // or "Central Hub" link followed by " / "), and how far the page scrolls sideways.
+    page_trails: all('main p, main div, main nav, main ol').filter(visible).filter((el) => !el.closest('nav[aria-label="Breadcrumb"]')).filter((el) => {
+      const a = el.querySelector(':scope > a, :scope > li > a, :scope > span > a')
+      return !!a && /^(Central )?Hub$/.test(a.innerText.trim()) && /^\s*(Central )?Hub\s*\//.test(el.innerText)
+    }).length,
+    overflow_x: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
     testids_first_screen: Object.fromEntries(testids.map((id) => {
       const el = document.querySelector(`[data-testid="${id}"]`)
       if (!el) return [id, null]
@@ -192,7 +200,8 @@ const shotName = (vp, route, brain) => `${vp.name}${brain ? `-${cfg.brain.shot}`
  *  Fibonacci Brain switched on (spec 0064), its route key cfg.brain.key. */
 async function capture(ctx, vp, route, brain = false) {
   const page = await ctx.newPage()
-  const r = { route: brain ? cfg.brain.key : route, viewport: vp.name, phase: cfg.phase ?? 'empty-workbench', console_errors: 0, console_error_texts: [], page_errors: 0, page_error_texts: [], http_5xx: 0, http_4xx: 0, failed_requests: 0, bad_responses: [] }
+  const keyed = !brain && !!(cfg.route_keys ?? {})[route]
+  const r = { route: brain ? cfg.brain.key : (cfg.route_keys ?? {})[route] ?? route, viewport: vp.name, phase: cfg.phase ?? 'empty-workbench', console_errors: 0, console_error_texts: [], page_errors: 0, page_error_texts: [], http_5xx: 0, http_4xx: 0, failed_requests: 0, bad_responses: [] }
   page.on('console', (m) => { if (m.type() === 'error') { r.console_errors++; if (r.console_error_texts.length < 5) r.console_error_texts.push(m.text().slice(0, 200)) } })
   page.on('pageerror', (e) => { r.page_errors++; if (r.page_error_texts.length < 5) r.page_error_texts.push(String(e.message).slice(0, 200)) })
   page.on('requestfailed', (q) => { if (!q.failure()?.errorText?.includes('ERR_ABORTED')) r.failed_requests++ })
@@ -200,13 +209,15 @@ async function capture(ctx, vp, route, brain = false) {
     const st = s.status()
     if (st >= 500) r.http_5xx++
     else if (st >= 400) r.http_4xx++
-    if (st >= 400 && r.bad_responses.length < 8) r.bad_responses.push(`${st} ${new URL(s.url()).pathname}`)
+    if (st >= 400 && r.bad_responses.length < 8) r.bad_responses.push(keyed ? `${st}` : `${st} ${new URL(s.url()).pathname}`)
   })
   const t0 = Date.now()
   const resp = await page.goto(cfg.base_url + route, { waitUntil: 'networkidle', timeout: 60000 })
   r.status = resp?.status() ?? 0
   r.final_path = new URL(page.url()).pathname
   r.signed_in = !r.final_path.startsWith('/auth/')
+  // Spec 0068: a page driven under a route key (a real notebook folder or note) records the key, never its path.
+  if (keyed) r.final_path = r.signed_in ? r.route : '/auth/'
   await page.evaluate(() => document.fonts?.ready)
   if (route === '/facts') {
     try {

@@ -8,7 +8,12 @@
 // BUNDLED_GRAPHS), never written here. The layout is a fixed grid (c4Model, pure and tested): no randomness, no overlap.
 // Hovering or focusing a box lights it, its relationships and its neighbours, dims the rest and says what it is;
 // Enter or a click on the system or a container zooms one level in. Zero dependencies: SVG and the theme's tokens.
+// Spec 0068: each box that is a known product carries its CC0 or MIT mark (BrandIcon, spec 0065's marks), and each box
+// says whether the hub needs it (required: a solid outline) or runs without it (optional: a dashed outline), with a
+// legend under the drawing.
 import { useId, useMemo, useState } from 'react'
+import type { BrandSlug } from '@/lib/brand-icons'
+import { BrandIcon } from '../BrandIcon'
 
 export type C4Level = 'context' | 'containers' | 'components'
 export const C4_LEVELS: readonly C4Level[] = ['context', 'containers', 'components']
@@ -18,15 +23,37 @@ const LEVEL_LABEL: Record<C4Level, string> = { context: 'Context', containers: '
 export interface C4Facts { mcpTools: number; mcpAdminTools: number; loopGraphs: number }
 
 export type C4Kind = 'person' | 'system' | 'container' | 'component' | 'store' | 'external' | 'gated'
-export interface C4Node { id: string; label: string; tech: string; desc: string; kind: C4Kind; x: number; y: number; w: number; h: number; zoom?: C4Level; boundary?: string }
+/** Spec 0068: whether the hub needs a part to serve its pages (required) or runs without it, a page saying so
+ *  (optional); people and agents are neither. */
+export type C4Need = 'required' | 'optional'
+export interface C4Node { id: string; label: string; tech: string; desc: string; kind: C4Kind; x: number; y: number; w: number; h: number; zoom?: C4Level; boundary?: string; brand?: BrandSlug; need?: C4Need }
 export interface C4Boundary { id: string; label: string; x: number; y: number; w: number; h: number }
 export interface C4Edge { id: string; from: string; to: string; label: string; dashed?: boolean }
 export interface C4Model { level: C4Level; width: number; height: number; nodes: C4Node[]; edges: C4Edge[]; boundaries: C4Boundary[] }
 
 const W = 1000
 
+/** Spec 0068: each box's brand mark (a CC0 Simple Icons or MIT Lobe mark, or the hub's own drawing) and whether the
+ *  hub needs it. central-hub-app and facts-db (and the parts inside them that every page reads through) are required;
+ *  hub-mcp, loop-engine, Keycloak (sign-in may be off), OpenBao, GitHub and the gated VPS lane are optional. */
+export const C4_PARTS: Record<string, { brand?: BrandSlug; need: C4Need }> = {
+  hub: { need: 'required' },
+  web: { brand: 'nextjs', need: 'required' }, pages: { brand: 'nextjs', need: 'required' }, client: { need: 'required' }, readers: { need: 'required' }, control: { need: 'optional' },
+  db: { brand: 'postgres', need: 'required' }, facts: { brand: 'postgres', need: 'required' }, loopschema: { brand: 'postgres', need: 'optional' },
+  mcp: { brand: 'mcp', need: 'optional' }, reads: { brand: 'mcp', need: 'optional' }, writes: { brand: 'mcp', need: 'optional' },
+  le: { brand: 'python', need: 'optional' }, board: { need: 'optional' }, sched: { need: 'optional' }, api: { brand: 'python', need: 'optional' },
+  vault: { brand: 'openbao', need: 'optional' }, runner: { brand: 'python', need: 'optional' }, graphs: { need: 'optional' },
+  keycloak: { brand: 'keycloak', need: 'optional' }, openbao: { brand: 'openbao', need: 'optional' }, github: { brand: 'github', need: 'optional' },
+  vps: { brand: 'omniroute', need: 'optional' },
+}
+
 /** The diagram at one level: its boxes (placed on a fixed grid), its boundaries and its labelled relationships. */
 export function c4Model(level: C4Level, f: C4Facts): C4Model {
+  const m = c4Layout(level, f)
+  return { ...m, nodes: m.nodes.map((n) => (C4_PARTS[n.id] ? { ...n, ...C4_PARTS[n.id] } : n)) }
+}
+
+function c4Layout(level: C4Level, f: C4Facts): C4Model {
   const read = f.mcpTools - f.mcpAdminTools
   const box = (id: string, label: string, tech: string, desc: string, kind: C4Kind, x: number, y: number, w: number, h: number, more: Partial<C4Node> = {}): C4Node => ({ id, label, tech, desc, kind, x, y, w, h, ...more })
   const e = (from: string, to: string, label: string, dashed = false): C4Edge => ({ id: `${from}>${to}`, from, to, label, ...(dashed ? { dashed } : {}) })
@@ -113,6 +140,8 @@ export function c4Model(level: C4Level, f: C4Facts): C4Model {
   }
 }
 
+/** Spec 0068: a box's brand mark, top left inside it. */
+export const ICON = 16
 const centre = (n: C4Node) => ({ x: n.x + n.w / 2, y: n.y + n.h / 2 })
 /** Where the line from a box's centre toward (tx, ty) leaves the box. */
 export function exitPoint(n: C4Node, tx: number, ty: number): { x: number; y: number } {
@@ -183,13 +212,15 @@ export function C4ArchitectureDiagram({ facts, initial = 'containers' }: { facts
         {m.nodes.map((n) => {
           const tall = n.h >= 90
           return (
-            <g key={n.id} className={`c4-node k-${n.kind}${active === n.id ? ' on' : lit ? (lit.has(n.id) ? ' near' : ' dim') : ''}${n.zoom ? ' zoomable' : ''}`} data-c4-node={n.id}
-              tabIndex={0} role="button" aria-label={`${n.label}, ${n.tech}. ${n.desc}${n.zoom ? ` Press Enter for the ${LEVEL_LABEL[n.zoom]} level.` : ''}`}
+            <g key={n.id} className={`c4-node k-${n.kind}${n.need ? ` n-${n.need}` : ''}${active === n.id ? ' on' : lit ? (lit.has(n.id) ? ' near' : ' dim') : ''}${n.zoom ? ' zoomable' : ''}`} data-c4-node={n.id}
+              data-c4-need={n.need} data-c4-brand={n.brand}
+              tabIndex={0} role="button" aria-label={`${n.label}, ${n.tech}${n.need ? `, ${n.need}` : ''}. ${n.desc}${n.zoom ? ` Press Enter for the ${LEVEL_LABEL[n.zoom]} level.` : ''}`}
               onMouseEnter={() => setActive(n.id)} onMouseLeave={() => setActive(null)} onFocus={() => setActive(n.id)} onBlur={() => setActive(null)}
               onClick={() => n.zoom && pick(n.zoom)} onKeyDown={(ev) => { if (n.zoom && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); pick(n.zoom) } }}>
               {n.kind === 'store'
                 ? <path d={`M${n.x},${n.y + 8} a${n.w / 2},8 0 0 1 ${n.w},0 v${n.h - 16} a${n.w / 2},8 0 0 1 ${-n.w},0 z M${n.x},${n.y + 8} a${n.w / 2},8 0 0 0 ${n.w},0`} className="c4-shape" />
                 : <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={n.kind === 'person' ? 22 : 8} className="c4-shape" />}
+              {n.brand && <svg x={n.x + 7} y={n.y + (n.kind === 'store' ? 19 : 7)} width={ICON} height={ICON} className="c4-brand" overflow="visible"><BrandIcon slug={n.brand} size={ICON} /></svg>}
               <text x={n.x + n.w / 2} y={n.y + n.h / 2 - (tall ? 8 : 3)} textAnchor="middle" className="c4-label">{n.label}</text>
               <text x={n.x + n.w / 2} y={n.y + n.h / 2 + (tall ? 12 : 14)} textAnchor="middle" className="c4-tech">[{n.tech}]</text>
               <title>{`${n.label}: ${n.desc}`}</title>
@@ -197,9 +228,15 @@ export function C4ArchitectureDiagram({ facts, initial = 'containers' }: { facts
           )
         })}
       </svg>
+      <ul className="c4-legend" aria-label="Legend" data-testid="harness-c4-legend">
+        <li data-c4-legend="required"><svg viewBox="0 0 22 14" aria-hidden="true"><rect x="1" y="1" width="20" height="12" rx="3" className="c4-key req" /></svg>Required: the hub needs it to serve its pages ({m.nodes.filter((n) => n.need === 'required').length})</li>
+        <li data-c4-legend="optional"><svg viewBox="0 0 22 14" aria-hidden="true"><rect x="1" y="1" width="20" height="12" rx="3" className="c4-key opt" /></svg>Optional: the hub runs without it, and its pages say so ({m.nodes.filter((n) => n.need === 'optional').length})</li>
+        <li data-c4-legend="off"><svg viewBox="0 0 22 14" aria-hidden="true"><line x1="1" y1="7" x2="21" y2="7" className="c4-key off" /></svg>Off or refused</li>
+        <li data-c4-legend="brand"><BrandIcon slug="postgres" size={14} />CC0 or MIT brand mark</li>
+      </ul>
       <p className="c4-detail small" aria-live="polite" data-c4-detail={on?.id ?? ''}>
         {on
-          ? <><strong>{on.label}</strong> <span className="muted">[{on.tech}]</span> {on.desc}{' '}
+          ? <><strong>{on.label}</strong> <span className="muted">[{on.tech}]{on.need ? ` · ${on.need}` : ''}</span> {on.desc}{' '}
             {m.edges.filter((e) => e.from === on.id || e.to === on.id).map((e) => `${e.from === on.id ? '→' : '←'} ${byId.get(e.from === on.id ? e.to : e.from)!.label}: ${e.label}`).join('; ')}</>
           : <span className="muted">Hover or focus a box to light its relationships; pick the system or a container to zoom in. Dashed lines are off or refused.</span>}
       </p>

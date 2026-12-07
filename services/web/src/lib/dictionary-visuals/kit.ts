@@ -13,8 +13,12 @@
 //   (one cycle a second, the still frame at 1.5 s, the moment the notebook held under reduced motion) and, if the
 //   routine throws, draws the entry's concept picture from then on.
 //
+// - Spec 0068 (DICT-RECONCILE): the readable size. Some routines label their drawings at 8 to 10px on their own box,
+//   which the painter scales down further; the painter hands each routine a context whose font is never smaller than
+//   MIN_FONT_PX (11px) once drawn, whatever size the routine asks for (minFontContext).
+//
 // Packs load with a dynamic import (packs/index.ts), once each, so a page fetches only the packs its cards need.
-import { STILL_T, VH, VW, toRgb, type Painter, type Tone, type VisualFamily } from '../dictionary-visual-engine'
+import { MIN_FONT_PX, STILL_T, VH, VW, toRgb, type Painter, type Tone, type VisualFamily } from '../dictionary-visual-engine'
 import { PACK_LOADERS } from './packs'
 
 type G = CanvasRenderingContext2D
@@ -133,10 +137,40 @@ export function loadPackPage(pack: string, page: string, tone: Tone): Promise<Pa
   return p
 }
 
+/** Spec 0068: `font` with its px size raised to at least `min` (a CSS font shorthand; other sizes and units kept). */
+export function clampFont(font: string, min: number): string {
+  return String(font).replace(/(\d+(?:\.\d+)?)px/, (m, n) => (Number(n) < min ? `${Math.ceil(min * 100) / 100}px` : m))
+}
+
+const fontContexts = new WeakMap<object, Map<number, G>>()
+/** Spec 0068: `g` as a routine sees it: every property and method the real context's, but a font set smaller than `min`
+ *  (in the routine's own units) is set at `min`. One per context and size, kept; methods bound to the real context. */
+export function minFontContext(g: G, min: number): G {
+  let bySize = fontContexts.get(g)
+  if (!bySize) { bySize = new Map(); fontContexts.set(g, bySize) }
+  const known = bySize.get(min)
+  if (known) return known
+  const bound = new Map<PropertyKey, unknown>()
+  const ctx = new Proxy(g, {
+    get(target, key) {
+      const v = Reflect.get(target, key, target)
+      if (typeof v !== 'function') return v
+      if (!bound.has(key)) bound.set(key, (v as (...a: unknown[]) => unknown).bind(target))
+      return bound.get(key)
+    },
+    set(target, key, value) { return Reflect.set(target, key, key === 'font' ? clampFont(value, min) : value, target) },
+  })
+  bySize.set(min, ctx)
+  return ctx
+}
+
 /** The painter of a ported routine: the card's own drawing, scaled into the engine's box; `fallback` if it ever throws. */
 export function bespokePainter(key: string, page: PackPage, card: PackCard, family: VisualFamily, fallback: Painter): Painter {
   let failed = false
   const s = Math.min(VW / card.w, VH / card.h)
+  // Spec 0068: the smallest font, in the routine's units, that is MIN_FONT_PX once scaled by s into the engine's box
+  // (whose 280 units are drawn at least 280 CSS px wide on a card).
+  const minFont = MIN_FONT_PX / s
   return {
     family, routine: `notebook:${key}`, periodMs: 1000, kind: 'bespoke',
     draw(g, t, tone) {
@@ -148,8 +182,8 @@ export function bespokePainter(key: string, page: PackPage, card: PackCard, fami
         g.beginPath(); g.rect(0, 0, card.w, card.h); g.clip()
         g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.shadowBlur = 0; g.shadowOffsetX = 0; g.shadowOffsetY = 0
         g.setLineDash([]); g.lineDashOffset = 0; g.lineWidth = 1; g.lineCap = 'butt'; g.lineJoin = 'miter'; g.filter = 'none'
-        g.font = `10px ${MONO}`; g.textAlign = 'start'; g.textBaseline = 'alphabetic'; g.imageSmoothingEnabled = true
-        card.draw(g, Math.max(0, (t - STILL_T) * 1000 + STILL_MS))
+        g.font = `${Math.max(10, Math.ceil(minFont * 100) / 100)}px ${MONO}`; g.textAlign = 'start'; g.textBaseline = 'alphabetic'; g.imageSmoothingEnabled = true
+        card.draw(minFontContext(g, minFont), Math.max(0, (t - STILL_T) * 1000 + STILL_MS))
       } catch {
         failed = true; stats.errors++; publish()
       } finally {

@@ -381,7 +381,9 @@ describe('the recorded events light the components not yet replayed (spec 0064)'
     expect(awake.length).toBeGreaterThan(0)
     const strip = html(createElement(AgentsAtWorkStrip, { scenes }))
     live(strip)
-    expect(strip.match(/class="xr-bot hub-orbit-float"[^>]*data-awake="true"/g)?.length).toBe(Math.min(16, awake.length))
+    // Spec 0068: an awake bot walks (hub-walk) and its head bobs a step at a time (hub-step).
+    expect(strip.match(/class="xr-bot walking hub-walk"[^>]*data-awake="true"/g)?.length).toBe(Math.min(16, awake.length))
+    expect(strip.match(/class="xr-bot-head hub-step"/g)?.length).toBe(Math.min(16, awake.length))
     expect(html(createElement(OneScenePerAgent, { scenes, now: NOW }))).toMatch(/class="xr-scene on"/)
     // The float moves the head: its keyframe translates it by a non-zero amount, so its box's bounds change.
     const kf = /@keyframes hub-orbit-float \{([^@]*)\}\s*\n/.exec(css('motion.css'))?.[1] ?? ''

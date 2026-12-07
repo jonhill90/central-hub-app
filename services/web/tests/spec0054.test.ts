@@ -459,8 +459,10 @@ describe('the decks each route mounts (spec 0054)', () => {
 
 describe('the shared motion vocabulary (spec 0054, XR-MOTION)', () => {
   const css = readFileSync('src/styles/motion.css', 'utf8')
-  const NAMES = ['hub-count-up', 'hub-pulse-ring', 'hub-dash-flow', 'hub-stamp-in', 'hub-fill-bar', 'hub-sweep', 'hub-shimmer', 'hub-orbit-float', 'hub-orb-glide', 'hub-scan-line', 'hub-beacon']
-  it('defines the eleven keyframes, each with its utility class, and is imported by the root layout', () => {
+  const NAMES = ['hub-count-up', 'hub-pulse-ring', 'hub-dash-flow', 'hub-stamp-in', 'hub-fill-bar', 'hub-sweep', 'hub-shimmer', 'hub-orbit-float', 'hub-orb-glide', 'hub-scan-line', 'hub-beacon',
+    // Spec 0068: the walking bots' patrol, turned name and step.
+    'hub-walk', 'hub-walk-face', 'hub-step']
+  it('defines the eleven keyframes (and spec 0068\'s three), each with its utility class, and is imported by the root layout', () => {
     for (const n of NAMES) { expect(css, n).toContain(`@keyframes ${n} `); expect(css, n).toMatch(new RegExp(`\\.${n} \\{ [^}]*animation: ${n} `)) }
     expect(readFileSync('src/app/layout.tsx', 'utf8')).toContain("import '@/styles/motion.css'")
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)

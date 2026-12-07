@@ -108,7 +108,11 @@ export function breadcrumb(nav: Nav, pathname: string): Crumb[] {
     if (link) {
       trail.push({ label: link.label, href: link.href })
       const rest = ALIASES[pathname] ? [] : pathname.slice(link.href.length).split('/').filter(Boolean)
-      if (rest.length > 0) trail.push({ label: SECTION_LABELS[pathname] ?? segment(rest[rest.length - 1]), href: pathname })
+      // Spec 0068 (UI-LAYOUT): a notebook folder or note names every folder above it, each a link, so the page needs
+      // no trail of its own.
+      if (link.href === '/notebook' && pathname !== '/notebook/search') {
+        rest.forEach((s, i) => trail.push({ label: segment(s), href: `${link.href}/${rest.slice(0, i + 1).join('/')}` }))
+      } else if (rest.length > 0) trail.push({ label: SECTION_LABELS[pathname] ?? segment(rest[rest.length - 1]), href: pathname })
     }
   }
   trail[trail.length - 1] = { label: trail[trail.length - 1].label }

@@ -1538,8 +1538,8 @@ class OpsExecutor:
 
     def _evolve_counterfactual(self, request: NodeRequest) -> tuple[str, dict]:
         """Spec 0057: each valid candidate replayed over its baseline graph's recorded runs (graph_evolve.counterfactual:
-        the real runner, an in-memory store, the runs' own verdicts; no side effect). PASS when no candidate turns a
-        delivered run into one that does not deliver; FAIL otherwise."""
+        the real runner, an in-memory store, the runs' own verdicts; no side effect). Fails closed: PASS only when no
+        candidate turns a delivered run into one that does not deliver AND no replay errors occur; FAIL otherwise."""
         from .graph_evolve import counterfactual
 
         drafted = self._last_output(request.run_id, "evolve_candidate").get("candidates")
@@ -1554,8 +1554,10 @@ class OpsExecutor:
             replay = counterfactual(item["candidate"], mine)
             results.append({"graph_id": item["graph_id"], "candidate_graph_id": item["candidate_graph_id"],
                             "candidate_sha256": item["candidate_sha256"], **replay})
-        regressed = [r["candidate_graph_id"] for r in results if r["regressions"]]
-        out = {"replays": results[:5], "regressed": regressed, "replayed_runs": sum(r["runs_replayed"] for r in results)}
+        regressed = [r["candidate_graph_id"] for r in results if r["regressions"] or r["errors"]]
+        errored = [r["candidate_graph_id"] for r in results if r["errors"]]
+        out = {"replays": results[:5], "regressed": regressed, "errored": errored,
+               "replayed_runs": sum(r["runs_replayed"] for r in results)}
         return ("FAIL" if regressed else "PASS"), out
 
     def _evolve_record(self, request: NodeRequest) -> tuple[str, dict]:

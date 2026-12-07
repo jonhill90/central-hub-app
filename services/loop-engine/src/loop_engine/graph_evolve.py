@@ -152,17 +152,19 @@ def replay_run(candidate: dict, run: Any, steps: list) -> dict:
 
 def counterfactual(candidate: dict, runs: list[tuple[Any, list]]) -> dict:
     """The candidate replayed over up to REPLAY_RUNS_MAX recorded runs (newest first as given): each run's ends and a
-    summary; `regressions` 0 is the candidate's pass."""
+    summary; `regressions` 0 and `errors` 0 is the candidate's fail-closed pass."""
     results = [replay_run(candidate, run, steps) for run, steps in runs[:REPLAY_RUNS_MAX]]
     ok = [r for r in results if "error" not in r]
+    errors = len(results) - len(ok)
     return {
-        "candidate_sha256": graph_sha256(candidate), "runs_replayed": len(ok), "errors": len(results) - len(ok),
+        "candidate_sha256": graph_sha256(candidate), "runs_replayed": len(ok), "errors": errors,
         "baseline_delivered": sum(1 for r in ok if r["recorded"]["status"] == "DELIVERED"),
         "candidate_delivered": sum(1 for r in ok if r["counterfactual"]["status"] == "DELIVERED"),
         "regressions": sum(1 for r in ok if r["change"] == "regressed"),
         "improvements": sum(1 for r in ok if r["change"] == "improved"),
         "unchanged": sum(1 for r in ok if r["change"] == "unchanged"),
         "extrapolated_runs": sum(1 for r in ok if r["extrapolated"]),
+        "passed": (errors == 0 and sum(1 for r in ok if r["change"] == "regressed") == 0),
         "side_effects": "none: an in-memory checkpoint store, replayed verdicts, no deliver hook",
         "runs": results,
     }

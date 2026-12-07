@@ -433,14 +433,14 @@ def checks(le: LoopEngine, db: Database, work: Path) -> int:
         ok(str(n), "auth", "serve: /healthz 200, /graphs 401 without or with a wrong token, 200 with it; hub-mcp: "
            "wrong token loop_api_unauthorized, lab-viewers may loop_graphs, loop_start forbidden_admin_required")
 
-        # 3. loop_graphs: the sixteen starter graphs from live GET /graphs, and one's topology from GET /graphs/<name>.
+        # 3. loop_graphs: the nineteen starter graphs from live GET /graphs, and one's topology from GET /graphs/<name>.
         with caller(ADMINS):
             listed = server.loop_graphs()
         expect(listed.get("ok") is True, f"loop_graphs: {listed.get('reason')}")
         entries = listed["result"]["graphs"]
         files = sorted(p.name for p in GRAPHS.glob("*.json"))
-        expect(len(files) == 16 and sorted(e.get("name") for e in entries) == files,
-               f"loop_graphs lists {[e.get('file') for e in entries]}, the folder {files}")
+        expect(len(files) == 19 and sorted(e.get("name") for e in entries) == files,
+               f"loop_graphs lists {[e.get('name') for e in entries]}, the folder {files}")
         expect(all(e.get("valid") is True for e in entries), "a starter graph is not valid in GET /graphs")
         # Spec 0028: the real nodes and edges of the supervised lane, as the file has them, and no path.
         status, topo = get_json(url + "/graphs/" + SUPERVISED_GRAPH, le.token)

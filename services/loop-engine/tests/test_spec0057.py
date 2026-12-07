@@ -614,3 +614,33 @@ def test_diff_scope_holds_the_change_to_the_plan_s_declared_scope(tmp_path):
                           "c" * 64)
     passed = _check("diff_scope", {}, context=OpsContext(store_factory=lambda: CheckpointStore(path)))
     assert passed.verdict == "PASS" and passed.output["scope_source"] == "step 0" and passed.output["files"] == 1
+
+
+def test_counterfactual_replay_errors_fail_closed(tmp_path):
+    from loop_engine.graph_evolve import counterfactual
+
+    bad_candidate = {"format": "loop-engine-graph/v1", "graph": "broken/v1", "entry": "missing", "nodes": [], "edges": []}
+    with CheckpointStore(str(tmp_path / "cf.sqlite")) as store:
+        store.create_run("r-del", "broken/v1", "a" * 64, {})
+        store.set_run_status("r-del", "DELIVERED", final_node="deliver", receipt_sha256="e" * 64)
+        run = store.get_run("r-del")
+    summary = counterfactual(bad_candidate, [(run, [])])
+    assert summary["errors"] == 1 and summary["regressions"] == 0 and summary["passed"] is False
+
+    # OpsExecutor._evolve_counterfactual must fail closed (FAIL, never PASS) when any replay errors.
+    with CheckpointStore(str(tmp_path / "ops.sqlite")) as store:
+        store.create_run("evo-err", "graph-evolve/v1", "a" * 64, {})
+        store.create_run("r-del", "broken/v1", "b" * 64, {})
+        store.set_run_status("r-del", "DELIVERED", final_node="deliver", receipt_sha256="e" * 64)
+        store.record_step(
+            "evo-err", 0, "evolve_candidate", 1, "PASS", None,
+            {"candidates": [{"graph_id": "broken/v1", "candidate_graph_id": "broken/v2",
+                             "candidate_sha256": "c" * 64, "valid": True, "candidate": bad_candidate}]},
+            "d" * 64,
+        )
+    ctx = OpsContext(store_factory=lambda: CheckpointStore(str(tmp_path / "ops.sqlite")))
+    ex = OpsExecutor(StubExecutor(), ctx, dry_run=False)
+    res = ex.execute(NodeRequest(run_id="evo-err", node_id="evolve_counterfactual", kind="script", round_num=1,
+                                 check="evolve_counterfactual", inputs={}))
+    assert res.verdict == "FAIL" and res.output["errored"] == ["broken/v2"] and res.output["regressed"] == ["broken/v2"]
+

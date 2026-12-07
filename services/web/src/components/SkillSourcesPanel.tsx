@@ -4,15 +4,18 @@
 // loop-engine's loop.skill_sources: a git marketplace, a plugin repository (each an https URL on a public host and a ref)
 // or a custom skill authored in the browser (its SKILL.md). Each can be switched off, edited or deleted, through
 // /api/v1/workbench/skill-sources*. The registry is an admin's: a viewer is told so and reads only the bundled source.
-// Nothing here is a credential: a key-shaped value is refused here and again by loop-engine.
+// Nothing here is a credential: a key-shaped value is refused here and again by loop-engine. Spec 0059: an admin may
+// Inspect an enabled source (loop-engine fetches its manifest at the pinned ref and answers what it declares) and then
+// Install one of its items into the installed plugins, pinned to the manifest's sha256 seen at inspection.
 import { useState } from 'react'
-import { BookOpen, GitBranch, Package, PenLine, Pin, Plus, Trash2, X } from 'lucide-react'
+import { BookOpen, Download, GitBranch, Package, PenLine, Pin, Plus, Search, Trash2, X } from 'lucide-react'
 import { SKILLS_CATALOG } from '@/lib/workbench-catalog'
 import {
   SKILL_MARKDOWN_MAX, SKILL_SOURCES_API, SKILL_SOURCE_KINDS, SKILL_SOURCE_KIND_LABELS, SKILL_TEMPLATE, SOURCE_DESCRIPTION_MAX, SOURCE_NAME_MAX,
   refProblem, repoUrlProblem, skillSourcePath, type SkillSource, type SkillSourceKind, type SkillSourcesView,
 } from '@/lib/skill-sources'
 import { send, sentence } from './workbench-api'
+import { MARKETPLACE_IMPORT_API, type ImportItem, type ImportResult } from '@/lib/marketplace-import'
 import { BrandTile } from './BrandIcon'
 
 const OFF: SkillSourcesView = { state: 'off', list: null, note: null, canWrite: false }
@@ -45,6 +48,15 @@ const bodyOf = (d: Draft): Record<string, unknown> => d.kind === 'custom_skill'
   ? { name: d.name.trim(), description: d.description, skill_markdown: d.skill_markdown, ...(d.mode === 'create' ? { kind: d.kind } : {}) }
   : { name: d.name.trim(), description: d.description, repo_url: d.repo_url.trim(), ref: d.ref.trim() || null, ...(d.mode === 'create' ? { kind: d.kind } : {}) }
 
+const ITEM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+/** Spec 0059: the `item` an install names: the item's name when it is one loop-engine takes, else its id's slug. */
+export const itemRef = (i: ImportItem) => (ITEM_NAME.test(i.name) ? i.name : i.id.split(':')[1])
+/** The install body for one inspected item: the source, its manifest path, the item (a marketplace lists several) and the
+ *  sha256 seen at inspection, so what is installed is what was inspected. */
+export const installBody = (r: ImportResult, i: ImportItem): Record<string, unknown> => ({
+  source_id: r.source_id, ...(r.path ? { path: r.path } : {}), ...(r.manifest_kind === 'marketplace' ? { item: itemRef(i) } : {}), install: true, sha256: r.manifest_sha256,
+})
+
 const host = (url: string | null) => { try { return url ? new URL(url).host + new URL(url).pathname.replace(/\/$/, '') : '' } catch { return url ?? '' } }
 
 export function SkillSourcesPanel({ view = OFF }: { view?: SkillSourcesView }) {
@@ -52,6 +64,7 @@ export function SkillSourcesPanel({ view = OFF }: { view?: SkillSourcesView }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [fb, setFb] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [inspected, setInspected] = useState<ImportResult | null>(null)
   const canWrite = view.canWrite && view.state === 'on'
   const put = (s: SkillSource) => setSources((xs) => [...xs.filter((x) => x.source_id !== s.source_id), s].sort((a, b) => a.name.localeCompare(b.name) || a.source_id.localeCompare(b.source_id)))
 
@@ -79,6 +92,21 @@ export function SkillSourcesPanel({ view = OFF }: { view?: SkillSourcesView }) {
     setBusy(null)
     if (!r.ok) { setFb({ kind: 'error', text: sentence(r.error) }); return }
     setSources((xs) => xs.filter((x) => x.source_id !== s.source_id)); setFb({ kind: 'ok', text: `Deleted ${s.name}.` })
+  }
+
+  async function inspect(s: SkillSource) {
+    setBusy(`inspect:${s.source_id}`); setFb(null); setInspected(null)
+    const r = await send<ImportResult>('POST', MARKETPLACE_IMPORT_API, { source_id: s.source_id })
+    setBusy(null)
+    if (!r.ok) { setFb({ kind: 'error', text: sentence(r.error) }); return }
+    setInspected(r.result)
+  }
+  async function install(r: ImportResult, i: ImportItem) {
+    setBusy(`install:${i.id}`); setFb(null)
+    const a = await send<ImportResult>('POST', MARKETPLACE_IMPORT_API, installBody(r, i))
+    setBusy(null)
+    if (!a.ok) { setFb({ kind: 'error', text: sentence(a.error) }); return }
+    setFb({ kind: 'ok', text: `Installed ${i.name} (${i.id}), pinned to its manifest's sha256.` })
   }
 
   return (
@@ -113,12 +141,14 @@ export function SkillSourcesPanel({ view = OFF }: { view?: SkillSourcesView }) {
                 {s.kind === 'custom_skill' && <span className="wb-tag">{(s.skill_markdown ?? '').split('\n').length} lines</span>}
                 <button type="button" role="switch" aria-checked={s.enabled} aria-label={`${s.enabled ? 'Disable' : 'Enable'} ${s.name}`} className="wb-switch" disabled={!canWrite || busy !== null} onClick={() => flip(s)} />
                 <button type="button" className="btn sm" disabled={!canWrite} onClick={() => { setDraft(fromSource(s)); setFb(null) }}>Edit</button>
+                <button type="button" className="btn sm" disabled={!canWrite || !s.enabled || busy !== null} title={!canWrite ? ADMIN : s.enabled ? 'Fetch its manifest at the pinned ref and show what it declares' : 'Switched off'} onClick={() => inspect(s)}><Search size={14} aria-hidden="true" />{busy === `inspect:${s.source_id}` ? 'Inspecting…' : 'Inspect'}</button>
                 <button type="button" className="wb-ibtn x" aria-label={`Delete ${s.name}`} disabled={!canWrite || busy !== null} onClick={() => remove(s)}><Trash2 size={14} aria-hidden="true" /></button>
               </li>
             )
           })}
         </ul>
         {view.state === 'on' && sources.length === 0 && <p className="wb-empty-s">No source added yet: add a marketplace or plugin repository by its git URL, or write a skill.</p>}
+        {inspected && <InspectResult result={inspected} busy={busy} canWrite={canWrite} onInstall={install} onClose={() => setInspected(null)} />}
         {draft && <SourceForm draft={draft} busy={busy === 'save'} onChange={setDraft} onCancel={() => setDraft(null)} onSave={() => save(draft)} />}
       </div>
     </section>
@@ -158,5 +188,29 @@ function SourceForm({ draft: d, busy, onChange, onCancel, onSave }: { draft: Dra
         <button type="submit" className="btn primary sm" disabled={busy || why !== null}>{busy ? 'Saving…' : d.mode === 'create' ? 'Add source' : 'Save'}</button>
       </footer>
     </form>
+  )
+}
+
+/** Spec 0059: what an inspected manifest declares, each item with its capabilities and an Install button. */
+function InspectResult({ result: r, busy, canWrite, onInstall, onClose }: { result: ImportResult; busy: string | null; canWrite: boolean; onInstall: (r: ImportResult, i: ImportItem) => void; onClose: () => void }) {
+  return (
+    <div className="cx-inspect" role="region" aria-label="Inspected manifest">
+      <div className="cx-src-form-h">
+        <b>{r.manifest_kind === 'marketplace' ? 'Marketplace' : r.manifest_kind === 'plugin' ? 'Plugin' : 'Skill'} manifest · {r.items.length} item{r.items.length === 1 ? '' : 's'}</b>
+        <button type="button" className="wb-ibtn" aria-label="Close" onClick={onClose}><X size={16} aria-hidden="true" /></button>
+      </div>
+      <p className="wb-hint">{r.path ?? 'inline SKILL.md'}{r.ref ? ` @ ${r.ref}` : ''} · sha256 <code>{r.manifest_sha256.slice(0, 12)}…</code></p>
+      {r.items.length === 0 && <p className="wb-empty-s">The manifest declares nothing to install.</p>}
+      <ul className="cx-src-list">
+        {r.items.map((i) => (
+          <li key={i.id} className="cx-src" data-kind={i.kind}>
+            <span className="wb-pmono brand-tile" aria-hidden="true"><Package size={18} /></span>
+            <span className="cx-src-t"><b>{i.name}{i.version ? ` ${i.version}` : ''}</b><small>{i.id} · {i.category}{i.description ? ` · ${i.description}` : ''}</small>
+              <span className="wb-chiprow" aria-label="Capabilities">{i.capabilities.length ? i.capabilities.map((c) => <span key={c} className="wb-cap">{c}</span>) : <span className="wb-hint">no declared capabilities</span>}</span></span>
+            <button type="button" className="btn primary sm" disabled={!canWrite || busy !== null} onClick={() => onInstall(r, i)}><Download size={14} aria-hidden="true" />{busy === `install:${i.id}` ? 'Installing…' : 'Install'}</button>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

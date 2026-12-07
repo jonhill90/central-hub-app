@@ -425,9 +425,10 @@ def test_the_context_lists_the_bound_connectors_and_their_actions_never_their_en
     text = bundle.text
     assert "### Connectors bound to this agent" in text
     assert "- GitHub (github): git_forge, read_only, not tested; actions repo_info, list_prs, list_issues, read_file;" \
-           " writes (comment_issue) wait for a person and are not run" in text
+           " writes (comment_issue, create_pr) are queued for a person's approval and run only once approved" in text
     assert "- Obsidian vault (notes): obsidian, approval_gated, switched off: not to be used;" in text
-    assert "- Grafana (grafana): grafana, read_only, not tested; no actions yet (a probe only)" in text
+    # Spec 0059: Grafana has reads now; a kind without actions (an MCP server, say) is still a probe only.
+    assert "- Grafana (grafana): grafana, read_only, not tested; actions health, list_dashboards, list_alerts" in text
     for hidden in ("api.github.com", "127.0.0.1", "vault:connectors", "grafana.example.com"):
         assert hidden not in text
     assert bundle.meta["connectors"] == ["github", "notes", "grafana"] and bundle.meta["connectors_injected"] == 3
@@ -943,10 +944,16 @@ def test_writes_off_switches_and_missing_keys_are_refused_by_mode_and_never_call
         with pytest.raises(ConnectorRefused) as caught:
             executor.execute(store, connector_id, body)
         refused.append((caught.value.status, caught.value.code))
-    assert refused == [(403, "read_only_connector"), (409, "approval_required"), (400, "unknown_action"), (400, "invalid_params")]
+    # Spec 0059: an approval-gated write is checked before it is queued, so empty params are refused and nothing queued.
+    assert refused == [(403, "read_only_connector"), (400, "invalid_params"), (400, "unknown_action"), (400, "invalid_params")]
+    assert store._rows("SELECT * FROM connector_approvals", ()) == []
     store.create_connector({"id": "grafana", "name": "Grafana", "kind": "grafana", "endpoint_url": "https://grafana.example.com"})
     with pytest.raises(ConnectorRefused) as caught:
         executor.execute(store, "grafana", {"action": "repo_info"})
+    assert caught.value.code == "unknown_action"
+    store.create_connector({"id": "mcp", "name": "MCP", "kind": "mcp_server", "endpoint_url": "https://mcp.example.com"})
+    with pytest.raises(ConnectorRefused) as caught:
+        executor.execute(store, "mcp", {"action": "repo_info"})
     assert caught.value.code == "action_not_supported"
     store.update_connector({"id": "github", "enabled": False})
     with pytest.raises(ConnectorRefused) as caught:

@@ -34,9 +34,16 @@
 // loop-engine checks are saved), and POST .../connectors/<id>/execute runs one GitHub or Obsidian action with the
 // connector's key (checkExecute, executeOut: the answer's data is passed on as loop-engine bounded and redacted it,
 // and refused whole when anything in it still looks like a key).
+//
+// Spec 0059: every connector kind but a few has read actions now (Proxmox, Grafana, OPNsense, Keycloak, OpenBao key names,
+// Kubernetes and Paperclip behind its switch); a write (comment_issue, append_note, create_pr, a Paperclip task) on an
+// approval-gated connector is queued (202, status `queued`) for an admin to approve (approvals-control.ts), never run on
+// the spot. Each connector row carries `c1_egress` (c1-egress.ts), and an endpoint may be http to a named VPS host only
+// while the deployment routes it through the vps-egress proxy (LOOP_ENGINE_VPS_EGRESS_PROXY and _HOSTS).
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
 import type { WbAgent, WbConnector, WbMarketplace, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
+import { c1EgressStatus, checkC1Egress, proxiedHosts } from './c1-egress'
 
 export const WB_MAX_REQUEST = 64 * 1024 // an agent's soul_md is up to 16,000 characters
 export const LIST_MAX = 1000
@@ -88,10 +95,15 @@ export const ACTION_CODES: Readonly<Record<string, string>> = {
   exec_timeout: 'the command ran past its time limit',
   invalid_params: 'a parameter is not one the action takes',
   unknown_action: 'the connector has no such action',
-  action_not_supported: 'this kind of connector has no actions yet: GitHub and Obsidian do',
+  action_not_supported: 'this kind of connector has no actions',
   connector_disabled: 'the connector is switched off',
   read_only_connector: 'the action writes, and the connector is read-only',
-  approval_required: 'the action writes: an approval-gated connector waits for a person, and there is no approval queue yet',
+  approval_required: 'the action writes: it waits in the approval queue for an admin to approve it',
+  // Spec 0059: the approval queue, the Paperclip switch and the vps-egress proxy.
+  approval_not_pending: 'the approval was already decided: it is no longer pending',
+  approval_failed: 'the approved action was tried once and failed; it is never run again',
+  paperclip_disabled: 'the Paperclip adapter is off in loop-engine (LOOP_ENGINE_PAPERCLIP_ENABLED)',
+  egress_not_allowed: 'the target is reached only through the vps-egress proxy, which is not configured or does not allow that host',
   ssrf_blocked: 'the connector\'s host resolves to an address that is not public',
   secret_ref_missing: 'the connector needs a key: save one on /connect',
   secret_not_mounted: 'the connector\'s key is not available to loop-engine',
@@ -347,7 +359,7 @@ export function checkConnectorSecretRef(v: unknown): string | null {
 /** A connector's endpoint: https to a named host, or http or https to loopback or a cluster Service, and http only
  *  with no secret_ref; no user, password, query, fragment, address literal or anything that looks like a key.
  *  loop-engine checks it again. */
-export function checkEndpointUrl(v: unknown, secretRef: string | null): string {
+export function checkEndpointUrl(v: unknown, secretRef: string | null, env: Record<string, string | undefined> = process.env): string {
   const s = text(v, 'endpoint_url', 1, 512)
   if (/[^\x21-\x7e]/.test(s) || s.includes('\\')) bad('endpoint_url holds only printable ASCII, with no space or backslash')
   if (looksLikeAKey(s)) bad('endpoint_url holds no key: name where it is kept in secret_ref')
@@ -359,9 +371,12 @@ export function checkEndpointUrl(v: unknown, secretRef: string | null): string {
   if (u.port === '0') bad('endpoint_url\'s port is from 1 to 65535')
   const host = u.hostname.toLowerCase()
   const local = isLocalHost(host)
-  if (u.protocol === 'http:' && !local) bad('endpoint_url is https; http is only for a keyless connector on loopback or a cluster Service')
-  if (u.protocol === 'http:' && secretRef !== null) bad('a connector with a secret_ref is https: a key never goes in plaintext')
-  if (!local && (/^[0-9.]+$/.test(host) || host.startsWith('['))) bad('endpoint_url names a host, not an address')
+  const literal = /^[0-9.]+$/.test(host) || host.startsWith('[')
+  // Spec 0059: a named VPS host the deployment routes through the vps-egress proxy (a tailnet hop, so http with a key).
+  const proxied = !literal && !local && proxiedHosts(env).has(host)
+  if (u.protocol === 'http:' && !local && !proxied) bad('endpoint_url is https; http is only for a keyless connector on loopback or a cluster Service')
+  if (u.protocol === 'http:' && secretRef !== null && !proxied) bad('a connector with a secret_ref is https: a key never goes in plaintext')
+  if (!local && literal) bad('endpoint_url names a host, not an address')
   return s
 }
 
@@ -582,7 +597,11 @@ export function connectorOut(r: unknown): Json | null {
     && typeof r.enabled === 'boolean' && str(r.notes, 1000) && (CONNECTOR_STATUSES as readonly unknown[]).includes(r.status) && intOrNull(r.last_latency_ms)
     && (r.last_checked_at === null || time(r.last_checked_at)) && typeof r.has_secret_ref === 'boolean' && int(r.version, 1) && time(r.updated_at)
     && (SECRET_STATUSES as readonly unknown[]).includes(r.secret_status)
-  return ok ? pick(r, [...CONNECTOR_FIELDS, 'status', 'last_latency_ms', 'last_checked_at', 'has_secret_ref', 'version', 'updated_at', 'secret_status']) : null
+  if (!ok) return null
+  // Spec 0059: loop-engine's c1 egress verdict, or this app's own when an older loop-engine does not answer one.
+  const egress = r.c1_egress === undefined ? c1EgressStatus(r.kind as string, r.endpoint_url as string) : checkC1Egress(r.c1_egress)
+  if (!egress) return null
+  return { ...pick(r, [...CONNECTOR_FIELDS, 'status', 'last_latency_ms', 'last_checked_at', 'has_secret_ref', 'version', 'updated_at', 'secret_status']), c1_egress: egress }
 }
 
 function connectorProbeOut(r: unknown): Json | null {
@@ -596,26 +615,43 @@ function connectorProbeOut(r: unknown): Json | null {
 // --- spec 0046: a connector's actions -----------------------------------------------------------------------------------
 
 /** What loop-engine's connector_exec.py runs, by kind: each action's parameters, and whether it writes (never run). */
-export const CONNECTOR_ACTIONS: Readonly<Record<string, Readonly<Record<string, { params: readonly string[]; writes: boolean }>>>> = {
+type ActionSpec = { params: readonly string[]; writes: boolean }
+const R = (...params: string[]): ActionSpec => ({ params, writes: false })
+const W = (...params: string[]): ActionSpec => ({ params, writes: true })
+/** What loop-engine's connector_exec.py runs, by kind: each action's parameters, and whether it writes (spec 0059: a write
+ *  is queued for an admin's approval, never run on the spot). */
+export const CONNECTOR_ACTIONS: Readonly<Record<string, Readonly<Record<string, ActionSpec>>>> = {
   git_forge: {
-    repo_info: { params: ['owner', 'repo'], writes: false }, list_prs: { params: ['owner', 'repo', 'state', 'limit'], writes: false },
-    list_issues: { params: ['owner', 'repo', 'state', 'limit'], writes: false }, read_file: { params: ['owner', 'repo', 'path', 'ref'], writes: false },
-    comment_issue: { params: ['owner', 'repo', 'number', 'body'], writes: true },
+    repo_info: R('owner', 'repo'), list_prs: R('owner', 'repo', 'state', 'limit'), list_issues: R('owner', 'repo', 'state', 'limit'),
+    read_file: R('owner', 'repo', 'path', 'ref'), comment_issue: W('owner', 'repo', 'number', 'body'),
+    create_pr: W('owner', 'repo', 'head', 'base', 'title', 'body', 'draft'),
   },
-  obsidian: {
-    list_folder: { params: ['path'], writes: false }, read_note: { params: ['path'], writes: false },
-    search_notes: { params: ['query', 'limit'], writes: false }, append_note: { params: ['path', 'text'], writes: true },
+  obsidian: { list_folder: R('path'), read_note: R('path'), search_notes: R('query', 'limit'), append_note: W('path', 'text') },
+  // Spec 0059: the lab systems' read-only inspect actions.
+  proxmox: { list_nodes: R(), list_vms: R('limit'), node_status: R('node') },
+  grafana: { health: R(), list_dashboards: R('query', 'limit'), list_alerts: R('limit') },
+  opnsense: { firmware_status: R(), interface_stats: R(), gateway_status: R() },
+  keycloak: { realm_info: R('realm'), list_clients: R('realm', 'limit'), list_groups: R('realm', 'limit') },
+  openbao: { sys_health: R(), list_mounts: R(), list_kv_keys: R('mount', 'prefix') }, // key names only, never a value
+  kubernetes: { list_namespaces: R('limit'), list_pods: R('namespace', 'limit'), list_deployments: R('namespace', 'limit') },
+  paperclip: {
+    paperclip_health: R(), paperclip_list_tasks: R('company', 'status', 'limit'), paperclip_get_task: R('task_id'),
+    paperclip_create_task: W('company', 'title', 'description'), paperclip_update_status: W('task_id', 'status'),
   },
 }
-export const EXECUTE_OUTCOMES = ['ok', 'auth_required', 'not_found', 'rate_limited', 'upstream_error', 'unreachable', 'unsupported'] as const
+export const EXECUTE_OUTCOMES = ['ok', 'auth_required', 'not_found', 'rate_limited', 'upstream_error', 'unreachable', 'unsupported', 'queued'] as const
+/** Spec 0059: the params that are whole numbers and the one that is true or false; every other is a string. */
+const INT_PARAMS = new Set(['limit', 'number'])
+const LONG_PARAMS = new Set(['body', 'text', 'description'])
 const EXECUTE_DATA_MAX = 128 * 1024
 /** The shapes loop-engine's redaction removes (its validator's SECRET_PATTERNS): one left over means it failed. */
 export const LEFT_KEY = /\bsk-[A-Za-z0-9_-]{16,}|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bglpat-[A-Za-z0-9_-]{20,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|BEGIN (?:[A-Z0-9]+ )*PRIVATE\s+KEY|\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}|\bbearer\s+[A-Za-z0-9._~+/-]{16,}/i
 
 /** One param: a string of at most 512 characters with no control character, or a whole number (limit, number). */
 function execParam(k: string, v: unknown): unknown {
-  if (typeof v === 'number') return whole(v, k, 0, MAX_INT)
-  const s = text(v, k, k === 'path' ? 0 : 1, k === 'body' || k === 'text' ? 4000 : 512)
+  if (k === 'draft') return flag(v, k)
+  if (INT_PARAMS.has(k) || typeof v === 'number') return whole(v, k, 0, MAX_INT)
+  const s = text(v, k, k === 'path' || k === 'prefix' ? 0 : 1, LONG_PARAMS.has(k) ? 4000 : 512)
   if (k === 'path' && (s.startsWith('/') || s.includes('\\') || s.split('/').some((x, i, all) => x === '..' || x === '.' || (x === '' && i < all.length - 1)))) bad('path is relative, with no empty, \'.\' or \'..\' segment')
   return s
 }

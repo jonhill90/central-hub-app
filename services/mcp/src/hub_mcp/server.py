@@ -17,7 +17,7 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import auth, c1, graph, knowledge, loop_control, loops, notebook, orient, remote, work
+from hub_mcp import auth, c1, graph, knowledge, loop_control, loops, notebook, orient, paperclip, remote, work
 
 mcp = MCPServer("hub-mcp")
 
@@ -389,6 +389,33 @@ def facts_assert(
     """
     return knowledge.facts_assert(subject, predicate, object, trust_grade, evidence_kind, evidence_ref,
                                   evidence_sha256, evidence_text, supersedes_fact_id, source_run_id, actor)
+
+
+# Spec 0059: Paperclip's two read tools, registered only with HUB_MCP_PAPERCLIP_ENABLED=1 (paperclip.py), so a default
+# hub-mcp keeps exactly its 29 tools.
+def paperclip_status() -> dict:
+    """Paperclip through loop-engine (GET /workbench/paperclip/status): whether loop-engine's Paperclip adapter is on
+    (enabled), its vps-egress proxy (configured, hosts), its reachability from c1 (c1_egress: reachable,
+    unreachable_from_c1 or needs_egress_switch, with a reason), its action catalog (writes go through loop-engine's
+    approval queue) and the Paperclip connectors saved. Read-only: any signed-in caller. Off unless
+    HUB_MCP_LOOP_API_URL is set: available false with reason loop_control_not_configured, and no call.
+    """
+    return paperclip.status()
+
+
+def paperclip_tasks(connector_id: str, status: str | None = None, limit: int = 10, company: str | None = None) -> dict:
+    """One saved Paperclip connector's tasks (GET /workbench/paperclip/tasks): loop-engine's answer of its
+    paperclip_list_tasks action (status, http_status, latency_ms, reason, data, truncated). status filters by a task
+    status (lower-case); limit 1..20; company names the Paperclip company id (else loop-engine's
+    LOOP_ENGINE_PAPERCLIP_COMPANY_ID; without either, ok false, status 400). With loop-engine's own Paperclip switch off: ok false, status 503, code
+    paperclip_disabled. Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL is set, as paperclip_status.
+    """
+    return paperclip.tasks(connector_id, status, limit, company)
+
+
+if paperclip.enabled():
+    mcp.tool()(paperclip_status)
+    mcp.tool()(paperclip_tasks)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

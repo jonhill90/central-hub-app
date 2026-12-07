@@ -39,6 +39,12 @@ the run's effect ledger, and saga-compensate, given a failed run, also rolls bac
 cancelled, tasks it created and not done are cancelled, each such row marked compensated, and an immutable rollback
 receipt is recorded.
 
+Spec 0059: `deliver` also applies `ready_pull_request` (the review loops' deliver node) when the run's inputs name
+`pr_connector` (a saved git_forge connector) with `owner`, `repo`, `head`, `base` and `title` (`pr_body`?, `draft`?):
+a `create_pr` is queued in the connector approval queue under the run's id, never run, and the delivery answers the
+approval's id; a person's approval on /connect opens the pull request and records its irreversible effect on this run.
+Without `pr_connector` the action is not this module's, as before.
+
 `OpsExecutor` wraps a run's script executor: a check named above runs here, any other goes to the executor it wraps
 (the stub of a dry run, the bound commands of `loop-engine run`, the live workbench's), so the other graphs run as
 before. The dispatcher wraps every run it starts. Each check reads the stores as they are now, so a run resumed in
@@ -179,6 +185,8 @@ class OpsExecutor:
         other action is not this module's (None)."""
         if action in INGEST_ACTIONS:
             return self._ingest_facts(request, action)
+        if action in PR_ACTIONS and request.inputs.get("pr_connector") is not None:
+            return self._queue_pull_request(request, action)
         if action not in PLAN_ACTIONS and not action.startswith("deliver_plan"):
             return None
         plan, source = self._find_plan(request)
@@ -217,6 +225,36 @@ class OpsExecutor:
         if _flag(request.inputs.get("start_dag")):
             out["dag_run"] = self._start_dag(request, rows[0]["id"])
         return out
+
+    def _queue_pull_request(self, request: NodeRequest, action: str) -> dict:
+        """Spec 0059: the run's pull request queued for a person's approval (create_pr), once per run; never opened."""
+        inputs = request.inputs
+        params = {k: inputs[k] for k in ("owner", "repo", "head", "base", "title") if inputs.get(k) is not None}
+        if inputs.get("pr_body") is not None:
+            params["body"] = inputs["pr_body"]
+        if inputs.get("draft") is not None:
+            params["draft"] = inputs["draft"] is True or _flag(inputs["draft"])
+        base = {"action": action, "connector_id": inputs.get("pr_connector"), "dry_run": self.dry_run, "applied": False}
+        if self.dry_run:
+            return {**base, "queued": False, "would_queue": {"action": "create_pr", "params": sorted(params)}}
+        if self.context.workbench_factory is None:
+            raise DeliveryFailed("no workbench store on this server: the pull request cannot be queued")
+        from .connector_exec import ConnectorExecutor, ConnectorRefused  # here: connector_exec is heavier to import
+
+        try:
+            with contextlib.closing(self.context.workbench_factory()) as store:
+                ran = ConnectorExecutor().execute(store, str(inputs["pr_connector"]),
+                                                  {"action": "create_pr", "params": params}, actor=ACTOR,
+                                                  run_id=request.run_id)
+        except ConnectorRefused as exc:
+            raise DeliveryFailed(f"the pull request was not queued ({exc.code})") from None
+        except WorkbenchNotFound:
+            raise DeliveryFailed("pr_connector names no saved connector") from None
+        approval_id = ran["data"]["approval_id"]
+        self._effect(request, "connector_call", f"approval:{approval_id}",
+                     {"action": "create_pr", "queued": True, "connector_id": ran["connector_id"]},
+                     status="recorded", key="queued")
+        return {**base, "queued": True, "approval_id": approval_id, "approval_status": ran["data"]["approval_status"]}
 
     def _start_dag(self, request: NodeRequest, epic_id: str) -> dict:
         """Spec 0056: with inputs.start_dag, a delivered plan's epic is run at once by task-dag-execute with child
@@ -2204,6 +2242,7 @@ def _attempt_run_id(run_id: str, round_num: int) -> str:
 # --- spec 0050: a plan made real, and pass@k over the recorded runs ------------------------------------------------------
 
 PLAN_ACTIONS = ("publish_task_graph", "deliver_plan")
+PR_ACTIONS = ("ready_pull_request",)  # spec 0059: queued for approval, never opened by the run
 PLAN_TASKS_MAX = 50
 PLAN_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 PLAN_GRAPH = re.compile(r"^[a-z0-9][a-z0-9-]{0,48}\.json$")

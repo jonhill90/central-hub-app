@@ -137,7 +137,7 @@ def _connector_line(c: Mapping[str, Any]) -> str:
     state = "switched off: not to be used" if not c.get("enabled", True) else str(c.get("status", "not_tested")).replace("_", " ")
     can = f"actions {', '.join(reads)}" if reads else "no actions yet (a probe only)"
     if writes:
-        can += f"; writes ({', '.join(writes)}) wait for a person and are not run"
+        can += f"; writes ({', '.join(writes)}) are queued for a person's approval and run only once approved"
     return _cut(redact(f"- {c.get('name', c.get('id'))} ({c.get('id')}): {c.get('kind')}, {c.get('access_mode')},"
                        f" {state}; {can}"), CONNECTOR_LINE_MAX)
 

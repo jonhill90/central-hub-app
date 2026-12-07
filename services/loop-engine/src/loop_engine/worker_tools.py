@@ -5,8 +5,11 @@ were a line of its prompt and nothing more. Now a worker node whose agent is gra
 provider's own structured tools, and each call the model makes is run, not described:
 
 - **What is granted.** A tool is `<connector id>.<action>` (or `<connector id>.*`, every read) in the agent's `tools`,
-  of a connector bound to the agent (`connector_ids`) and switched on, the action a read of connector_exec's catalog.
-  Nothing else is offered; writes (`comment_issue`, `append_note`) never are, as connector_exec still refuses them.
+  of a connector bound to the agent (`connector_ids`) and switched on, the action one of connector_exec's catalog.
+  Spec 0059: a write (`comment_issue`, `create_pr`, `append_note`, Paperclip's) is offered only when granted by its
+  own name (never by `.*`) on an `approval_gated` connector, and calling it runs nothing: connector_exec queues it in
+  the approval queue under the run's id (so a step tried again queues it once) and the model hears `queued` with the
+  approval's id. It runs only when a person approves it on /connect.
 - **Fail closed.** Each call is admitted by `PolicyGate.admit_tool` with a policy whose allowed tools are exactly those
   granted, so a name the model makes up, or one not granted, is refused (`tool_not_allowed`) and never run; its
   refusal is the tool's answer, and the model may go on. Arguments must be a JSON object of the action's parameters.
@@ -33,6 +36,7 @@ MAX_CALLS = 4
 RESULT_MAX = 8000
 TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 INTEGER_PARAMS = ("limit", "number")
+BOOLEAN_PARAMS = ("draft",)
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,7 @@ class Tool:
     action: str
     summary: str
     params: tuple[str, ...]
+    writes: bool = False  # spec 0059: queued for a person's approval when called, never run then
 
 
 @dataclass(frozen=True)
@@ -73,11 +78,14 @@ def granted_tools(agent: Mapping[str, Any], connectors: list[dict]) -> dict[str,
         cid = connector["id"]
         for action, spec in CATALOG.get(connector.get("kind", ""), {}).items():
             grant = f"{cid}.{action}"
-            if spec.writes or (grant not in grants and f"{cid}.*" not in grants):
+            if spec.writes:
+                if grant not in grants or connector.get("access_mode") != "approval_gated":
+                    continue  # a write only by its own name, and only where a person approves it
+            elif grant not in grants and f"{cid}.*" not in grants:
                 continue
             name = f"{cid}__{action}".replace(".", "_")
             if TOOL_NAME.match(name):
-                out[name] = Tool(name, grant, cid, action, spec.summary, spec.params)
+                out[name] = Tool(name, grant, cid, action, spec.summary, spec.params, spec.writes)
     return out
 
 
@@ -86,8 +94,10 @@ def tool_definitions(kind: str, tools: Mapping[str, Tool]) -> list[dict]:
     out = []
     for tool in tools.values():
         schema = {"type": "object", "additionalProperties": False,
-                  "properties": {p: {"type": "integer" if p in INTEGER_PARAMS else "string"} for p in tool.params}}
-        description = f"{tool.summary} (connector {tool.connector_id}, read only)"
+                  "properties": {p: {"type": "integer" if p in INTEGER_PARAMS else "boolean" if p in BOOLEAN_PARAMS
+                                     else "string"} for p in tool.params}}
+        description = (f"{tool.summary} (connector {tool.connector_id}, a write: it is queued for a person's approval"
+                       " and not run now)" if tool.writes else f"{tool.summary} (connector {tool.connector_id}, read only)")
         if kind == "anthropic":
             out.append({"name": tool.name, "description": description, "input_schema": schema})
         else:
@@ -155,7 +165,7 @@ def result_messages(kind: str, results: list[tuple[ToolCall, dict, bool]]) -> li
 
 
 def run_call(call: ToolCall, tools: Mapping[str, Tool], gate: Any, policy: Any, executor: Any, store: Any,
-             actor: str) -> tuple[dict, dict]:
+             actor: str, run_id: str | None = None) -> tuple[dict, dict]:
     """One call, fail closed: (the answer the model gets, the audit line). Never raises."""
     from .connector_exec import ConnectorRefused
 
@@ -169,8 +179,9 @@ def run_call(call: ToolCall, tools: Mapping[str, Tool], gate: Any, policy: Any, 
         return ({"error": f"refused: the arguments are a JSON object of {', '.join(tool.params) or 'nothing'}"},
                 {**audit, "status": "refused", "reason": "invalid_arguments"})
     try:
-        answer = executor.execute(store, tool.connector_id, {"action": tool.action, "params": call.arguments},
-                                  actor=actor)
+        body = {"action": tool.action, "params": call.arguments}
+        answer = (executor.execute(store, tool.connector_id, body, actor=actor, run_id=run_id) if tool.writes
+                  else executor.execute(store, tool.connector_id, body, actor=actor))
     except ConnectorRefused as exc:
         return {"error": f"refused: {exc.code}"}, {**audit, "status": "refused", "reason": exc.code}
     except Exception as exc:  # noqa: BLE001 - a failed call is the model's to hear about, never the step's crash

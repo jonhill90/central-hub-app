@@ -823,6 +823,7 @@ _ONTOLOGY_TABLE = re.compile(r"\bontology_(meta|kinds|predicates)\b")
 _BOX_TABLE = re.compile(r"\bbox_(executions|events|templates)\b")  # spec 0050: templates
 _SCHEDULE_TABLE = re.compile(r"(?<!\.)\bscheduled_triggers\b")  # spec 0047
 _SKILL_SOURCE_TABLE = re.compile(r"(?<!\.)\bskill_sources\b")  # spec 0049
+_APPROVAL_TABLE = re.compile(r"(?<!\.)\bconnector_approvals\b")  # spec 0059
 
 
 class PgWorkbenchStore(WorkbenchStore):
@@ -904,6 +905,7 @@ class PgWorkbenchStore(WorkbenchStore):
         sql = _BOX_TABLE.sub(r"loop.box_\1", sql)  # spec 0046
         sql = _SCHEDULE_TABLE.sub("loop.scheduled_triggers", sql)  # spec 0047
         sql = _SKILL_SOURCE_TABLE.sub("loop.skill_sources", sql)  # spec 0049
+        sql = _APPROVAL_TABLE.sub("loop.connector_approvals", sql)  # spec 0059
         return _CHAT_TABLE.sub(r"loop.chat_\1", sql).replace("?", "%s")
 
     def _claim_lock(self) -> str:

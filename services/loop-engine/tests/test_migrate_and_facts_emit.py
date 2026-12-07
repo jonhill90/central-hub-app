@@ -65,12 +65,13 @@ def aborted(store, run_id="emit-abort-1"):
 def test_migrate_runs_twice_on_postgres_16_and_keeps_every_row(empty_db, monkeypatch, capsys):
     monkeypatch.setenv(ENV, empty_db)
     assert main(["migrate", "--pg-dsn-env", ENV]) == 0
-    assert "schema loop ready (agent_messages, box_events, box_executions, box_templates, chat_messages, chat_threads, effect_ledger, events, harness_jobs, harness_workers, ontology_history, ontology_kinds, ontology_meta, ontology_predicates, ontology_versions, rag_chunks, rag_documents, rag_retrievals, runs, runtime_facts, scheduled_triggers, skill_sources, steer_inbox, steps, usage_ledger, work_events, work_tasks, workbench_agents, workbench_changes, workbench_connectors, workbench_models, workbench_plugins, workbench_providers)" in capsys.readouterr().out
+    assert "schema loop ready (agent_messages, box_events, box_executions, box_templates, chat_messages, chat_threads, connector_approvals, effect_ledger, events, harness_jobs, harness_workers, ontology_history, ontology_kinds, ontology_meta, ontology_predicates, ontology_versions, rag_chunks, rag_documents, rag_retrievals, runs, runtime_facts, scheduled_triggers, skill_sources, steer_inbox, steps, usage_ledger, work_events, work_tasks, workbench_agents, workbench_changes, workbench_connectors, workbench_models, workbench_plugins, workbench_providers)" in capsys.readouterr().out
     first = schema_objects(empty_db)
-    assert len(first[3]) == 35  # every trigger of the file; only the change trail (spec 0040) of the workbench has any;
+    assert len(first[3]) == 38  # every trigger of the file; only the change trail (spec 0040) of the workbench has any;
     # spec 0041's runtime facts add two, spec 0043's chat messages two, spec 0046's box events two and spec 0056's effect
     # ledger three (compensated once, no delete, no truncate); spec 0057's agent messages three (acked once, no delete,
-    # no truncate), ontology versions three (content fixed, no delete, no truncate) and ontology history two
+    # no truncate), ontology versions three (content fixed, no delete, no truncate) and ontology history two; spec
+    # 0059's connector approvals three (moves once, no delete, no truncate)
     with PgCheckpointStore(empty_db) as store:
         receipt = delivered(store, "kept-1")
         store.create_run("kept-2", "g/v1", "a" * 64, {})
@@ -117,7 +118,7 @@ def test_two_migrations_at_once_take_turns(empty_db):
         t.join(60)
     assert errors == []
     assert results == [
-        ["agent_messages", "box_events", "box_executions", "box_templates", "chat_messages", "chat_threads", "effect_ledger", "events", "harness_jobs", "harness_workers", "ontology_history", "ontology_kinds", "ontology_meta", "ontology_predicates", "ontology_versions", "rag_chunks", "rag_documents", "rag_retrievals", "runs", "runtime_facts", "scheduled_triggers", "skill_sources", "steer_inbox", "steps", "usage_ledger",
+        ["agent_messages", "box_events", "box_executions", "box_templates", "chat_messages", "chat_threads", "connector_approvals", "effect_ledger", "events", "harness_jobs", "harness_workers", "ontology_history", "ontology_kinds", "ontology_meta", "ontology_predicates", "ontology_versions", "rag_chunks", "rag_documents", "rag_retrievals", "runs", "runtime_facts", "scheduled_triggers", "skill_sources", "steer_inbox", "steps", "usage_ledger",
          "work_events", "work_tasks", "workbench_agents", "workbench_changes",
          "workbench_connectors", "workbench_models", "workbench_plugins", "workbench_providers"]
     ] * 3

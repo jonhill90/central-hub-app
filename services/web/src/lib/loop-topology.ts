@@ -70,15 +70,20 @@ export function topologyModel(graphs: readonly Graph[]): Topology {
 export interface ForceSim {
   x: Float64Array; y: Float64Array; vx: Float64Array; vy: Float64Array
   r: Float64Array; pinned: Uint8Array
+  /** Spec 0068: the room a node's label needs beyond its dot, kept clear by the collision force (agents most). */
+  pad: Float64Array
   links: { s: number; t: number; dist: number; strength: number }[]
 }
 
+/** Spec 0068: the extra collision room per kind, so the busy centre's agents and loops spread enough for their labels. */
+const LABEL_PAD: Record<TopoKind, number> = { agent: 12, loop: 6, tool: 0 }
+const SPREAD = 2.6
 const LINK_DIST: Record<TopoEdge['kind'], number> = { 'loop-agent': 120, 'loop-tool': 46, 'agent-tool': 70 }
 
 /** Seeded starting positions: each node at a place drawn from its own id, the loops on a wide ring. */
 export function forceSim(t: Pick<Topology, 'nodes' | 'edges'>): ForceSim {
   const n = t.nodes.length, index = new Map(t.nodes.map((v, i) => [v.id, i]))
-  const sim: ForceSim = { x: new Float64Array(n), y: new Float64Array(n), vx: new Float64Array(n), vy: new Float64Array(n), r: new Float64Array(n), pinned: new Uint8Array(n), links: [] }
+  const sim: ForceSim = { x: new Float64Array(n), y: new Float64Array(n), vx: new Float64Array(n), vy: new Float64Array(n), r: new Float64Array(n), pinned: new Uint8Array(n), pad: new Float64Array(n), links: [] }
   const loops = t.nodes.filter((v) => v.kind === 'loop')
   t.nodes.forEach((v, i) => {
     const r = rng(seedOf(v.id)), a = r() * Math.PI * 2
@@ -87,6 +92,7 @@ export function forceSim(t: Pick<Topology, 'nodes' | 'edges'>): ForceSim {
     sim.x[i] = TOPO_W / 2 + Math.cos(la) * rad * 1.3
     sim.y[i] = TOPO_H / 2 + Math.sin(la) * rad
     sim.r[i] = v.r
+    sim.pad[i] = LABEL_PAD[v.kind]
   })
   const deg = t.nodes.map((v) => Math.max(1, v.degree))
   for (const e of t.edges) {
@@ -99,7 +105,7 @@ export function forceSim(t: Pick<Topology, 'nodes' | 'edges'>): ForceSim {
 /** One tick at `alpha` (1 hot, 0 cold): links, all-pairs repulsion, a pull to the centre and collision. Pinned nodes
  *  hold their place. Mutates `sim`. */
 export function forceTick(sim: ForceSim, alpha: number): void {
-  const { x, y, vx, vy, r, pinned, links } = sim, n = x.length
+  const { x, y, vx, vy, r, pinned, links } = sim, n = x.length, pad = sim.pad ?? new Float64Array(n)
   for (const l of links) {
     let dx = x[l.t] + vx[l.t] - x[l.s] - vx[l.s], dy = y[l.t] + vy[l.t] - y[l.s] - vy[l.s]
     const d = Math.hypot(dx, dy) || 1e-6
@@ -112,9 +118,10 @@ export function forceTick(sim: ForceSim, alpha: number): void {
     let d2 = dx * dx + dy * dy
     if (d2 < 1e-6) { dx = ((i * 7 + j * 13) % 11) / 11 - 0.5; dy = ((i * 5 + j * 3) % 7) / 7 - 0.5; d2 = dx * dx + dy * dy }
     if (d2 > 260 * 260) continue
-    const f = (-300 * alpha) / d2
+    // Spec 0068: two labelled nodes (agents, loops) push apart harder, so the busy centre spreads for its labels.
+    const f = (-300 * alpha * (pad[i] && pad[j] ? SPREAD : 1)) / d2
     vx[i] += dx * f; vy[i] += dy * f; vx[j] -= dx * f; vy[j] -= dy * f
-    const min = r[i] + r[j] + 4, d = Math.sqrt(d2)
+    const min = r[i] + r[j] + 4 + pad[i] + pad[j], d = Math.sqrt(d2)
     if (d < min) {
       const push = ((min - d) / d) * 0.5
       vx[i] -= dx * push; vy[i] -= dy * push; vx[j] += dx * push; vy[j] += dy * push
@@ -175,3 +182,72 @@ export function neighbours(t: Pick<Topology, 'edges'>, id: string): Set<string> 
   for (const e of t.edges) { if (e.source === id) out.add(e.target); if (e.target === id) out.add(e.source) }
   return out
 }
+
+// --- Spec 0068 (XR-M42): uncluttered labels and the hopping tag -------------------------------------------------------
+
+/** Where a node's label is drawn: its baseline point and its anchor, chosen so no two shown labels overlap. */
+export interface TopoLabel { x: number; y: number; anchor: 'start' | 'middle' | 'end' }
+export interface TopoRect { x: number; y: number; w: number; h: number }
+/** Each kind's label size in px (app.css' .topo-t) and the share of it a character is wide, a little generous. */
+export const LABEL_PX: Record<TopoKind, number> = { loop: 11, agent: 13, tool: 10 }
+const CHAR_EM = 0.62
+const GAP = 3
+
+/** The box a label covers when drawn at `p` (its baseline point and anchor). */
+export function labelRect(n: Pick<TopoNode, 'kind' | 'label'>, p: TopoLabel): TopoRect {
+  const h = LABEL_PX[n.kind] + 2, w = n.label.length * LABEL_PX[n.kind] * CHAR_EM + 4
+  const x = p.anchor === 'middle' ? p.x - w / 2 : p.anchor === 'end' ? p.x - w : p.x
+  return { x, y: p.y - h * 0.82, w, h }
+}
+const area = (a: TopoRect, b: TopoRect) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+
+/** The places a node's label may take, nearest first: above, below, right, left, then the four corners, then the
+ *  same a line further out. */
+function candidates(n: TopoNode): TopoLabel[] {
+  const h = LABEL_PX[n.kind], r = n.r, out: TopoLabel[] = []
+  for (const far of [0, h + GAP]) {
+    out.push(
+      { x: n.x, y: n.y - r - GAP - far, anchor: 'middle' },
+      { x: n.x, y: n.y + r + h + far, anchor: 'middle' },
+      { x: n.x + r + GAP + far, y: n.y + h * 0.35, anchor: 'start' },
+      { x: n.x - r - GAP - far, y: n.y + h * 0.35, anchor: 'end' },
+      { x: n.x + r * 0.7 + far, y: n.y - r * 0.7 - GAP - far, anchor: 'start' },
+      { x: n.x - r * 0.7 - far, y: n.y - r * 0.7 - GAP - far, anchor: 'end' },
+      { x: n.x + r * 0.7 + far, y: n.y + r * 0.7 + h + far, anchor: 'start' },
+      { x: n.x - r * 0.7 - far, y: n.y + r * 0.7 + h + far, anchor: 'end' },
+    )
+  }
+  return out
+}
+
+/** Places the labels of the nodes `shown` picks (the loops and agents by default): the busiest first, each at the
+ *  first candidate that covers no label placed before it and no other node's dot and stays on the stage, or else at
+ *  the candidate that covers least. Deterministic and pure. */
+export function placeLabels(nodes: readonly TopoNode[], shown: (n: TopoNode) => boolean = (n) => n.kind !== 'tool'): Map<string, TopoLabel> {
+  const rank: Record<TopoKind, number> = { agent: 0, loop: 1, tool: 2 }
+  const order = nodes.filter(shown).sort((a, b) => rank[a.kind] - rank[b.kind] || b.degree - a.degree || a.id.localeCompare(b.id))
+  const dots = nodes.map((n) => ({ id: n.id, box: { x: n.x - n.r, y: n.y - n.r, w: n.r * 2, h: n.r * 2 } }))
+  const placed: TopoRect[] = [], out = new Map<string, TopoLabel>()
+  for (const n of order) {
+    let best: TopoLabel | null = null, bestCost = Infinity
+    for (const c of candidates(n)) {
+      const box = labelRect(n, c)
+      const off = Math.max(0, -box.x) + Math.max(0, box.x + box.w - TOPO_W) + Math.max(0, -box.y) + Math.max(0, box.y + box.h - TOPO_H)
+      let cost = off * 40
+      for (const p of placed) cost += area(box, p) * 4
+      for (const d of dots) if (d.id !== n.id) cost += area(box, d.box)
+      if (cost < bestCost) { best = c; bestCost = cost }
+      if (cost === 0) break
+    }
+    out.set(n.id, best!)
+    placed.push(labelRect(n, best!))
+  }
+  return out
+}
+
+/** The nodes the hopping tag steps across: the agents and loops with the most links, busiest first (at most `max`). */
+export function hopOrder(t: Pick<Topology, 'nodes'>, max = 8): string[] {
+  return t.nodes.filter((n) => n.kind !== 'tool').sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id)).slice(0, max).map((n) => n.id)
+}
+/** Milliseconds the hopping tag rests on each node. */
+export const HOP_MS = 2600

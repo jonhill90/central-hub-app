@@ -40,7 +40,7 @@ describe('/runs pages (spec 0022)', () => {
 
   it('opens one run: its steps, verdicts, token counts, receipts and events', async () => {
     const html = await renderRun('r-delivered')
-    expect(html).toContain('<code>r-delivered</code>')
+    expect(html).toContain('<code class="wrap">r-delivered</code>')
     expect(html).toContain('class="pill run run-DELIVERED"')
     expect(html).toContain('2000 in, 340 out')
     expect(html).toContain('sha256 ' + 'a'.repeat(64))

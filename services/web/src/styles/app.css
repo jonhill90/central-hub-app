@@ -26,6 +26,13 @@ h2 { font-size: 19px; letter-spacing: -.01em; margin: 28px 0 10px; }
 .crumbs li a { color: var(--muted); text-decoration: none; }
 .crumbs li a:hover { color: var(--text); text-decoration: underline; }
 .crumbs [aria-current="page"] { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
+/* Spec 0068: a deep trail (a notebook note under its folders) keeps its slashes spaced: Central Hub stays whole, the
+   crumbs between shrink first (each to an ellipsis, 4ch at least), then the current page's (to 8ch). */
+.crumbs { overflow: hidden; }
+.crumbs li { flex: none; }
+.crumbs li:not(:first-child):not(:last-child) { flex: 0 4 auto; min-width: 4ch; }
+.crumbs li:last-child { flex: 0 1 auto; min-width: 8ch; }
+.crumbs li a { display: block; min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
 .search { position: relative; flex: 0 1 448px; min-width: 0; display: flex; align-items: center; gap: 8px; color: var(--muted); background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 0 6px 0 12px; height: 36px; box-shadow: var(--shadow-sm); }
 .search:hover { border-color: var(--border); }
 .search:focus-within { border-color: var(--accent); }
@@ -149,13 +156,15 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--border); borde
 }
 
 @media (max-width: 720px) {
-  .shell, .shell.collapsed { grid-template-columns: 1fr; }
+  /* Spec 0068 (UI-LAYOUT): minmax(0, 1fr), so a long last crumb (a run id, a note's name) ellipsizes instead of
+     widening the one column, and with it the top bar and the page, past a phone's screen. */
+  .shell, .shell.collapsed { grid-template-columns: minmax(0, 1fr); }
   .topbar { gap: 8px; padding: 0 10px; }
   .bar-start { gap: 8px; }
   .crumbs li:not(:last-child) { display: none; }
   .crumbs li:last-child::before { display: none; }
   .crumbs [aria-current="page"] { max-width: 14ch; }
-  main { padding: 20px 16px; }
+  main { padding: 20px 16px; overflow-x: clip; }
   .side { position: static; height: auto; grid-row: auto; }
   dl { grid-template-columns: 1fr; }
   .search { flex: none; margin-left: auto; border: 0; background: none; padding: 0; height: auto; box-shadow: none; }
@@ -2275,13 +2284,38 @@ main h1 > svg { flex: none; }
 .cc-top .xr-nightshift .xr-idle { margin-top: 8px; font-size: 12.5px; }
 .cc-top .xr-milestones { padding: 10px 16px 12px; overflow-x: auto; }
 .cc-top .xr-milestones .xr-head { margin-bottom: 6px; }
-@media (max-width: 1180px) { .cc-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "hero hero" "ns ask" "ms ms" "ov ov"; } .xr-overnight-strip, .xr-ons-counts { flex-wrap: wrap; } }
+@media (max-width: 1180px) { .cc-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "hero hero" "ns ask" "ms ms" "ov ov"; } .xr-overnight-strip, .xr-ons-counts { flex-wrap: wrap; } .xr-ons-counts { flex: 1 1 auto; min-width: 0; } }
 @media (max-width: 760px) {
   .cc-top { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "ns" "ask" "ms" "ov"; }
   .xr-overnight-strip, .xr-ons-counts { flex-wrap: wrap; }
   .xr-ons-newest { flex-basis: 100%; text-align: left; white-space: normal; }
   .cc-top-ask { max-height: none; }
   .cc-top .xr-track { min-width: 520px; }
+}
+/* Spec 0068 (XR-MILESTONE-OVERNIGHT): a phone's first screen. The head is tighter and its quick actions keep one row;
+   the overnight strip and the milestone track come first, each one compact row (the strip's counts and the track
+   scroll sideways inside their cards), then the Systems × Agents map, shorter. A desktop keeps its layout. */
+@media (max-width: 640px) {
+  .cc-head { gap: 8px; margin-bottom: 10px; }
+  .cc-head h1 { font-size: 23px; }
+  .cc-pulse { font-size: 13px; }
+  .cc-actions { flex-wrap: nowrap; gap: 6px; max-width: 100%; }
+  .cc-actions .btn { padding: 5px 9px; font-size: 13px; gap: 5px; white-space: nowrap; }
+  .cc-top { grid-template-areas: "ov" "ms" "hero" "ns" "ask"; gap: 10px; }
+  .xr-overnight-strip { flex-wrap: wrap; gap: 4px 10px; padding: 8px 12px; }
+  .xr-overnight-strip h2 { font-size: 13.5px; }
+  .xr-overnight-strip .xr-sub { font-size: 12px; }
+  .xr-ons-counts { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .xr-ons-counts::-webkit-scrollbar { display: none; }
+  .xr-ons-counts li { flex: none; }
+  .xr-ons-newest { flex-basis: 100%; white-space: nowrap; }
+  .cc-top .xr-milestones { padding: 8px 12px 10px; }
+  .cc-top .xr-milestones .xr-head { margin-bottom: 2px; }
+  .cc-top .xr-track { min-width: 440px; }
+  .cc-top .xr-track li > span:not(.xr-ms) { display: none; }
+  .cc-top .sam { padding: 8px 10px; }
+  .cc-top .sam-svg { max-height: 220px; }
+  .cc-top .sam-why { display: none; }
 }
 /* Linked brushing (XR-M03, HomeBrush.tsx): a stat pointed at spotlights the items of its kind and dims the rest. */
 .home-brush [data-brush-key] { transition: opacity .18s ease, box-shadow .18s ease; }
@@ -2373,6 +2407,20 @@ main h1 { display: flex; align-items: center; gap: 10px; }
 .c4-edge-pill { fill: var(--surface); stroke: var(--border-subtle); }
 .c4-arrow { fill: var(--muted); }
 .c4-detail { margin: 8px 0 0; min-height: 2.6em; color: var(--text); overflow-wrap: anywhere; }
+/* Spec 0068: the boxes' brand marks and the Required vs Optional legend. An optional box's outline is dashed; a gated
+   one keeps its own warn dash. */
+.c4-brand { pointer-events: none; }
+.c4-brand .brand-icon { color: var(--text); }
+.c4-node.n-optional:not(.k-gated) .c4-shape { stroke-dasharray: 6 3; }
+.c4-node.n-required .c4-shape { stroke-width: 2; }
+.c4-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--muted); }
+.c4-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.c4-legend svg { width: 22px; height: 14px; flex: none; }
+.c4-legend .brand-icon { width: 14px; height: 14px; color: var(--text); }
+.c4-key { fill: var(--raised); stroke: var(--cat-3); stroke-width: 1.6; }
+.c4-key.req { stroke-width: 2; }
+.c4-key.opt { stroke-dasharray: 4 2; }
+.c4-key.off { fill: none; stroke: var(--warn); stroke-dasharray: 4 3; }
 .topo-svg { touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-subtle); }
 .topo-bg { fill: transparent; cursor: grab; }
 .topo-svg:active .topo-bg { cursor: grabbing; }
@@ -2403,7 +2451,16 @@ main h1 { display: flex; align-items: center; gap: 10px; }
 .topo-legend li { display: inline-flex; align-items: center; gap: 5px; }
 .topo-key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 .topo-key.k-loop { border-radius: calc(var(--radius) / 2); }
-@media (prefers-reduced-motion: reduce) { .c4-node, .c4-shape, .c4-edge, .topo-edge, .topo-node { transition: none; } }
+/* Spec 0068: the hopping tag over the topology's busiest agents and loops; it drops in on each new node, and is held
+   still under reduced motion (it then stays on one node). */
+.topo-hop { pointer-events: none; }
+.topo-hop-pill { fill: var(--raised); stroke: var(--info); stroke-width: 1.2; }
+.topo-hop-t { font-size: 11px; font-weight: 600; fill: var(--text); }
+.topo-hop-in { animation: topo-hop .55s cubic-bezier(.3, 1.5, .5, 1) both; }
+.topo-hop.still .topo-hop-in { animation: none; }
+@keyframes topo-hop { 0% { transform: translateY(-14px); opacity: 0; } 55% { transform: translateY(3px); opacity: 1; } 100% { transform: translateY(0); opacity: 1; } }
+html[data-motion="reduced"] .topo-hop-in { animation: none; }
+@media (prefers-reduced-motion: reduce) { .c4-node, .c4-shape, .c4-edge, .topo-edge, .topo-node { transition: none; } .topo-hop-in { animation: none; } }
 /* end spec 0064: harness C4 and topology */
 
 /* Spec 0066: the Systems × Agents map, the Command Center's first card (SystemsAgentsMap.tsx). */

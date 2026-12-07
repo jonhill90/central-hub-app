@@ -54,6 +54,14 @@ and grid on a desktop's first screen with at least one card. Every page must car
 must show its graph card: with --notebook-dir (HUB_NOTEBOOK_DIR for the web app; its path is never written out) the
 vault drawn by WebGL in 3D, lit, with no NaN position; without it, the honest empty state. notebook_connected says which.
 
+Spec 0068 (UI-LAYOUT): with --notebook-dir it also drives one real folder and one real note of the notebook
+(notebook_pages: the first folder by name holding a Markdown note, and that note), recorded under the route keys
+/notebook#folder and /notebook#note (PNGs `<viewport>-notebook-folder.png` and `-notebook-note.png`, their paths and
+titles never written out). Every page's layout check also needs no page-level breadcrumb trail of its own beside the
+shell's (page_trails, a `Hub / ...` line in main) and no sideways scroll (overflow_x, the page's scrollWidth past its
+clientWidth). A phone's first screen on / must show the overnight strip and the milestone track
+(FIRST_SCREEN_PHONE).
+
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
 /facts assertions) and proof-manifest.json (the git commit, the dump's sha256, the database's counts, the time, the
 viewports, every PNG's sha256 and whether the assertions passed). Neither holds a path outside --out, a password, the
@@ -113,6 +121,9 @@ FIRST_SCREEN = {"/facts": (("facts-activity-chip",), ("desktop-dark", "desktop-l
                 # Spec 0066: the studio's palette and grid, and /notebook's graph card (its 3D stage or its empty state).
                 "/studio": (("studio-palette", "studio-grid"), ("desktop-dark", "desktop-light")),
                 "/notebook": (("notebook-graph",), ("desktop-dark", "desktop-light"))}
+# Spec 0068 (XR-MILESTONE-OVERNIGHT): a phone's first screen on / shows the overnight strip and the milestone track (the
+# map, night shift and asks follow them); a desktop's needs all five (FIRST_SCREEN).
+FIRST_SCREEN_PHONE = {"/": (("home-changed-overnight", "home-milestones"), ("mobile-dark",))}
 # Scrollable containers on /studio start above the fold and extend past 900px as cards stack vertically.
 FIRST_SCREEN_START_ONLY = frozenset({"studio-palette", "studio-grid"})
 TESTIDS = {route: list(ids) for route, (ids, _) in FIRST_SCREEN.items()}
@@ -130,6 +141,10 @@ VIEWPORTS = (
     {"name": "desktop-light", "width": 1440, "height": 900, "color_scheme": "light", "mobile": False},
     {"name": "mobile-dark", "width": 390, "height": 844, "color_scheme": "dark", "mobile": True},
 )
+# Spec 0068 (UI-LAYOUT): with --notebook-dir, one real folder and one real note of the notebook are driven too, under
+# these route keys and PNG names, never their own paths (notebook_pages picks them; nothing names them in the output).
+NOTEBOOK_PAGES = {"folder": {"key": "/notebook#folder", "shot": "notebook-folder"},
+                  "note": {"key": "/notebook#note", "shot": "notebook-note"}}
 # Spec 0064 (XR-LIVING-BRAIN): one extra /facts capture per viewport with the toolbar's Fibonacci Brain view on (the
 # only click the harness makes: the switch has no address), its route key and PNG name, and the least share of the 2D
 # stage its drawing must light.
@@ -301,6 +316,11 @@ def evaluate_layout(r: dict) -> list[str]:
         fails.append(f"h1_count {r.get('h1_count')} != 1")
     elif (r.get("h1_display") or [None])[0] not in ("flex", "inline-flex"):
         fails.append(f"h1 display {(r.get('h1_display') or [None])[0]} is not flex")
+    # Spec 0068: no page-level "Hub / Notebook / ..." trail beside the shell's breadcrumb, and no sideways scroll.
+    if r.get("page_trails", 0):
+        fails.append(f"page_trails {r.get('page_trails')} != 0: a page-level breadcrumb trail beside the shell's")
+    if r.get("overflow_x", 0) > 0:
+        fails.append(f"overflow_x {r.get('overflow_x')}: the page scrolls sideways")
     return fails
 
 
@@ -310,6 +330,8 @@ def evaluate_spec0062(r: dict) -> list[str]:
     fails = []
     route, viewport = r["route"], r["viewport"]
     ids, viewports = FIRST_SCREEN.get(route, ((), ()))
+    if viewport not in viewports:
+        ids, viewports = FIRST_SCREEN_PHONE.get(route, ((), ()))
     if viewport in viewports:
         seen = r.get("testids_first_screen") or {}
         for i in ids:
@@ -550,7 +572,7 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "loop_rows_after_seed": db_counts.get("loop_rows_after_seed"),
         "postgres_version": pg_version,
         "routes": list(ROUTES),
-        "extra_captures": [BRAIN["key"]],
+        "extra_captures": [BRAIN["key"]] + [p["key"] for p in NOTEBOOK_PAGES.values() if p["key"] in metrics["routes"]],
         "run_detail_routes": sorted(metrics["run_detail_checks"]),
         "viewports": [dict(v) for v in VIEWPORTS],
         "screenshots": files,
@@ -874,6 +896,50 @@ def run_driver(config: dict, work: Path) -> list[dict]:
 # --- the run ---------------------------------------------------------------------------------------------------------
 
 
+def notebook_pages(root: Path) -> dict:
+    """Spec 0068: the address of one real folder and one real note of the notebook at `root`, as the web app serves
+    them (/notebook/<path>): the first folder, by name, that holds a Markdown note, and that note. Hidden entries and
+    symlinks are skipped (the app refuses them); an empty notebook gives none."""
+    from urllib.parse import quote
+
+    root_real = root.resolve()
+
+    def visible(p: Path) -> bool:
+        return not any(part.startswith(".") for part in p.relative_to(root).parts)
+
+    def safe_inside(p: Path) -> bool:
+        if p.is_symlink():
+            return False
+        try:
+            r = p.resolve(strict=True)
+            return r == root_real or root_real in r.parents
+        except OSError:
+            return False
+
+    def address(p: Path) -> str:
+        return "/notebook/" + "/".join(quote(part) for part in p.relative_to(root).parts)
+
+    folders = sorted(d for d in root.iterdir() if not d.is_symlink() and d.is_dir() and visible(d) and safe_inside(d))
+    for folder in folders:
+        found = []
+        for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
+            dp = Path(dirpath)
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if not d.startswith(".") and not (dp / d).is_symlink() and safe_inside(dp / d)
+            )
+            for fn in sorted(filenames):
+                if fn.startswith(".") or not fn.endswith(".md"):
+                    continue
+                np = dp / fn
+                if not np.is_symlink() and np.is_file() and visible(np) and safe_inside(np):
+                    found.append(np)
+        found.sort(key=lambda n: (len(n.relative_to(folder).parts), str(n)))
+        if found:
+            return {"folder": address(folder), "note": address(found[0])}
+    return {}
+
+
 def harness(args: argparse.Namespace) -> int:
     facts_sql = Path(args.facts_sql).expanduser().resolve()
     if not facts_sql.is_file():
@@ -949,6 +1015,15 @@ def harness(args: argparse.Namespace) -> int:
                 results = run_driver({**driver, "phase": "empty-workbench", "routes": list(ROUTES), "testids": TESTIDS,
                                       "results": str(work / "results.json"),
                                       "brain": {**BRAIN, "viewports": [v["name"] for v in VIEWPORTS]}}, work)
+                # Spec 0068: one real notebook folder and note, under their route keys (their paths are not written).
+                pages = notebook_pages(Path(notebook_dir)) if notebook_dir else {}
+                if pages:
+                    keys = {url: NOTEBOOK_PAGES[kind]["key"] for kind, url in pages.items()}
+                    nb_results = run_driver({**driver, "phase": "empty-workbench", "routes": list(pages.values()), "testids": {},
+                                             "results": str(work / "results-notebook.json"),
+                                             "shot_names": {url: NOTEBOOK_PAGES[kind]["shot"] for kind, url in pages.items()},
+                                             "route_keys": keys}, work)
+                    results += [{k: v for k, v in r.items() if k not in ("h1", "title", "console_error_texts", "page_error_texts", "bad_responses")} for r in nb_results]
                 # The empty workbench's rows, counted before anything is seeded: the gate's 0-row assertion is these.
                 after = db.loop_rows()
                 # Spec 0064: the recorded-run phase, one real dry run of loop-engine's own, then its page.

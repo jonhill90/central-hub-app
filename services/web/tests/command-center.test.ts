@@ -193,8 +193,8 @@ describe('the workbench pulse (spec 0037)', () => {
     expect(askMetric({ available: false, reason: 'sign_in_off', detail: 'closed' })).toEqual({ known: false, value: null, detail: 'closed' })
     expect(readFileSync('src/app/page.tsx', 'utf8')).toContain("api.runs.list({ status: 'PAUSED_ASK', limit: 50 })")
   })
-  it('the old pages lost their plain "Hub" link, which the top bar\'s breadcrumb already gives, and /runs is headed Loops', () => {
+  it('the old pages lost their plain "Hub" link, which the top bar\'s breadcrumb already gives, and /runs is headed Runs, the menu\'s label (spec 0068)', () => {
     for (const f of ['runs', 'facts', 'profile', 'harness']) expect(readFileSync(`src/app/${f}/page.tsx`, 'utf8'), f).not.toContain('<Link href="/">Hub</Link></p>')
-    expect(readFileSync('src/app/runs/page.tsx', 'utf8')).toContain('<Activity size={24} aria-hidden="true" /> Loops</h1>')
+    expect(readFileSync('src/app/runs/page.tsx', 'utf8')).toContain('<Activity size={24} aria-hidden="true" /> Runs</h1>')
   })
 })

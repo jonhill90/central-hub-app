@@ -144,6 +144,70 @@ def changed(base: dict, route: str, viewport: str | None, **fields) -> list[dict
     return [{**r, **fields} if r["route"] == route and viewport in (None, r["viewport"]) else r for r in results(base)]
 
 
+class Spec0068(unittest.TestCase):
+    """Spec 0068 (UI-LAYOUT): a page-level breadcrumb trail or a sideways scroll fails the layout check, and with a
+    notebook one real folder and one real note are driven under route keys that never name their paths."""
+
+    def test_a_page_level_trail_or_a_sideways_scroll_fails_the_gate(self):
+        for route, viewport, fields, want in (
+            ("/notebook", None, {"page_trails": 1}, "page_trails 1 != 0"),
+            ("/agents", "mobile-dark", {"overflow_x": 12}, "overflow_x 12: the page scrolls sideways"),
+        ):
+            with self.subTest(route=route, fields=fields):
+                tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=changed(WAVE1_GOOD, route, viewport, **fields))
+                with tmp:
+                    self.assertFalse(m["gate_pass"])
+                    self.assertIn(want, " | ".join(f for fs in m["ui_layout_failures"].values() for f in fs))
+        res = changed(WAVE1_GOOD, "/agents", None, page_trails=0, overflow_x=0)
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertTrue(m["gate_pass"])
+
+    def test_the_run_detail_page_must_not_scroll_sideways_on_a_phone(self):
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", run_res=[{**r, "overflow_x": 12} if r["viewport"] == "mobile-dark" else r for r in run_results()])
+        with tmp:
+            self.assertFalse(m["gate_pass"])
+            self.assertIn("the page scrolls sideways", json.dumps(m["run_detail_failures"]))
+
+    def test_notebook_pages_picks_the_first_folder_with_a_note_and_that_note(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.assertEqual(H.notebook_pages(root), {})
+            (root / ".hidden").mkdir()
+            (root / ".hidden" / "a.md").write_text("x")
+            (root / "00 empty").mkdir()
+            (root / "01 notes" / "deep").mkdir(parents=True)
+            (root / "01 notes" / "deep" / "inner.md").write_text("x")
+            (root / "01 notes" / "z top.md").write_text("x")
+            (root / "01 notes" / ".draft.md").write_text("x")
+            (root / "02 more").mkdir()
+            (root / "02 more" / "b.md").write_text("x")
+            self.assertEqual(H.notebook_pages(root), {"folder": "/notebook/01%20notes", "note": "/notebook/01%20notes/z%20top.md"})
+
+    def test_the_notebook_pages_are_keyed_and_their_paths_never_written(self):
+        src = (HERE / "realdata_visual_harness.py").read_text()
+        self.assertIn('"route_keys": keys', src)
+        self.assertEqual({p["key"] for p in H.NOTEBOOK_PAGES.values()}, {"/notebook#folder", "/notebook#note"})
+        driver = (HERE / "realdata_playwright.mjs").read_text()
+        self.assertIn("(cfg.route_keys ?? {})[route]", driver)
+        self.assertIn("if (keyed) r.final_path = r.signed_in ? r.route : '/auth/'", driver)
+        self.assertIn("page_trails:", driver)
+        self.assertIn("overflow_x:", driver)
+        res = results(WAVE1_GOOD) + [{**HEALTHY, "route": p["key"], "viewport": v["name"], "screenshot": f"{v['name']}-{p['shot']}.png",
+                                      "screenshot_full": f"{v['name']}-{p['shot']}-full.png", "page_trails": 0, "overflow_x": 0}
+                                     for p in H.NOTEBOOK_PAGES.values() for v in H.VIEWPORTS]
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertTrue(m["gate_pass"])
+            self.assertIn("/notebook#note", m["extra_captures"])
+            self.assertIn("/notebook#folder", metrics["ui_layout"])
+        bad = [{**r, "page_trails": 1} if r["route"] == "/notebook#note" else r for r in res]
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=bad)
+        with tmp:
+            self.assertFalse(m["gate_pass"])
+            self.assertIn("/notebook#note desktop-dark", m["ui_layout_failures"])
+
+
 class Spec0064(unittest.TestCase):
     def test_covers_chat_identity_extensions_and_notebook_search(self):
         for route in ("/chat", "/connect/identity", "/connect/extensions", "/notebook/search", "/systems"):
@@ -393,10 +457,17 @@ class Spec0062(unittest.TestCase):
                     self.assertIn(want, " | ".join(f for fs in m[key].values() for f in fs))
 
     def test_a_phone_need_not_show_the_home_cards_on_its_first_screen(self):
-        res = changed(WAVE1_GOOD, "/", "mobile-dark", testids_first_screen={})
+        # Spec 0068: but it must show the overnight strip and the milestone track.
+        ids = {i: ON for i in ("home-changed-overnight", "home-milestones")}
+        res = changed(WAVE1_GOOD, "/", "mobile-dark", testids_first_screen=ids)
         tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
         with tmp:
             self.assertTrue(m["gate_pass"])
+        res = changed(WAVE1_GOOD, "/", "mobile-dark", testids_first_screen={**ids, "home-milestones": {**ON, "first_screen": False, "top": 900}})
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertFalse(m["gate_pass"])
+            self.assertIn("home-milestones is not on the first screen", " | ".join(f for fs in m["spec0062_failures"].values() for f in fs))
 
     def test_first_screen_delta_is_reported_against_the_baseline(self):
         res = results(WAVE1_GOOD)

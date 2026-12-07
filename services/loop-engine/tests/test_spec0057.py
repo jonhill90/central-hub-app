@@ -633,8 +633,9 @@ def test_counterfactual_replay_errors_fail_closed(tmp_path):
         store.create_run("r-del", "broken/v1", "b" * 64, {})
         store.set_run_status("r-del", "DELIVERED", final_node="deliver", receipt_sha256="e" * 64)
         store.record_step(
-            "evo-err", 0, "evolve_candidate", 1, "PASS", None,
-            {"candidates": [{"graph_id": "broken/v1", "candidate_graph_id": "broken/v2",
+            "evo-err", 0, "evolve_candidate", 1, "ok", "PASS",
+            {"check": "evolve_candidate",
+             "candidates": [{"graph_id": "broken/v1", "candidate_graph_id": "broken/v2",
                              "candidate_sha256": "c" * 64, "valid": True, "candidate": bad_candidate}]},
             "d" * 64,
         )

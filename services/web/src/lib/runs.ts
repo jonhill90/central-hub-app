@@ -29,7 +29,23 @@ export interface RunStep {
   step_index: number; node_id: string; round_num: number; status: string; verdict: string | null
   tokens_in: number; tokens_out: number; receipt_sha256: string; created_at: string
 }
-export interface RunEvent { kind: string; node_id: string | null; step_index: number | null; created_at: string }
+export interface RunEvent { kind: string; node_id: string | null; step_index: number | null; created_at: string; message?: RunMessage }
+/** Spec 0057: an agent_message event: a typed message this run sent (out), got (in) or acknowledged (ack). */
+export interface RunMessage {
+  direction: 'in' | 'out' | 'ack'; message_id: string; from_run_id: string; to_run_id: string
+  from_agent: string | null; to_agent: string | null; channel: string; message_type: string | null; summary: string | null
+}
+const MESSAGE_DIRECTIONS = ['in', 'out', 'ack'] as const
+
+/** An agent_message event's body as a RunMessage; undefined for any other event or a body that is not one. */
+export function runMessage(kind: unknown, body: unknown): RunMessage | undefined {
+  if (kind !== 'agent_message' || !body || typeof body !== 'object') return undefined
+  const b = body as Record<string, unknown>
+  const s = (v: unknown) => (typeof v === 'string' ? v : null)
+  if (!MESSAGE_DIRECTIONS.includes(b.direction as never) || !s(b.message_id) || !s(b.from_run_id) || !s(b.to_run_id) || !s(b.channel)) return undefined
+  return { direction: b.direction as RunMessage['direction'], message_id: s(b.message_id)!, from_run_id: s(b.from_run_id)!, to_run_id: s(b.to_run_id)!,
+    from_agent: s(b.from_agent), to_agent: s(b.to_agent), channel: s(b.channel)!, message_type: s(b.message_type), summary: s(b.summary)?.slice(0, 200) ?? null }
+}
 export interface RunQuery { status: RunStatus | null; limit: number }
 export type RunsUnavailable = { available: false; reason: 'sign_in_off' | 'loop_schema_unavailable'; detail: string }
 export type RunList = RunsUnavailable | { available: true; filters: { status: RunStatus | null }; limit: number; count: number; truncated: boolean; runs: RunSummary[] }
@@ -132,7 +148,10 @@ export async function get(runId: string): Promise<RunDetail> {
       tokens_in: num(s.tokens_in), tokens_out: num(s.tokens_out), receipt_sha256: str(s.receipt_sha256), created_at: str(s.created_at),
     })),
     steps_total: num(found.counts.steps),
-    events: found.events.map((e) => ({ kind: str(e.kind), node_id: opt(e.node_id), step_index: e.step_index === null || e.step_index === undefined ? null : num(e.step_index), created_at: str(e.created_at) })),
+    events: found.events.map((e) => {
+      const message = runMessage(e.kind, e.body)
+      return { kind: str(e.kind), node_id: opt(e.node_id), step_index: e.step_index === null || e.step_index === undefined ? null : num(e.step_index), created_at: str(e.created_at), ...(message ? { message } : {}) }
+    }),
     events_total: num(found.counts.events),
   }
 }

@@ -114,11 +114,27 @@ export const SEARCH_NODE = /search|explor|retriev|research|scout|fan|lookup|craw
 export const JUDGE_NODE = /judge|review|verif|eval|grade|panel|check|test|gate|critic/i
 const RUN_EVENT_KIND: Record<string, ActivityKind> = {
   created: 'step_started', resumed: 'step_started', finished: 'run_completed', ask: 'paused_ask', answer: 'agent_coordination', steer: 'agent_coordination',
-  collision_override: 'escalated', reclaim_freed: 'agent_coordination',
+  collision_override: 'escalated', reclaim_freed: 'agent_coordination', agent_message: 'agent_coordination',
 }
 const RUN_EVENT_TEXT: Record<string, string> = {
   created: 'started', resumed: 'resumed', finished: 'finished', ask: 'asked a person a question', answer: 'got its answer from a person', steer: 'was steered by a person',
   collision_override: 'overrode a lease collision', reclaim_freed: 'had its lease freed for another worker',
+  agent_message: 'exchanged a message with another run',
+}
+/** Spec 0057: an agent_message event in a line of the run page's event table. */
+export function messageText(m: NonNullable<RunEvent['message']>): string {
+  const peer = m.direction === 'out' ? `to run ${m.to_run_id}` : `from run ${m.from_run_id}`
+  const who = [m.from_agent, m.to_agent].some(Boolean) ? ` (${m.from_agent ?? '?'} → ${m.to_agent ?? '?'})` : ''
+  return `${m.direction === 'ack' ? 'acknowledged' : m.direction === 'out' ? 'sent' : 'received'} ${m.message_type ?? 'message'} ${peer} on ${m.channel}${who}`
+}
+
+/** Spec 0057: who said what to whom, for an agent_message event: the sending agent (or run) to the receiving one. */
+function messageLine(graph: string, m: NonNullable<RunEvent['message']>): { agent: string; peer: string; label: string } {
+  const from = m.from_agent ?? `run ${m.from_run_id}`, to = m.to_agent ?? `run ${m.to_run_id}`
+  const what = `${m.message_type ?? 'message'} on ${m.channel}${m.summary ? `: ${m.summary.slice(0, 80)}` : ''}`
+  if (m.direction === 'ack') return { agent: to, peer: from, label: `${graph} acknowledged a message from run ${m.from_run_id} on ${m.channel}` }
+  if (m.direction === 'out') return { agent: from, peer: to, label: `${graph} sent a ${what} to run ${m.to_run_id}` }
+  return { agent: from, peer: to, label: `${graph} received a ${what} from run ${m.from_run_id}` }
 }
 
 /** One run's steps and events: each step settled (and its verdict), each event the engine recorded. A step at a search
@@ -139,6 +155,13 @@ export function fromRunDetail(d: RunDetailRows): HubActivityEvent[] {
     const kind = (ACTIVITY_KINDS as readonly string[]).includes(e.kind) ? (e.kind as ActivityKind) : RUN_EVENT_KIND[e.kind]
     if (!kind) return
     const person = e.kind === 'answer' || e.kind === 'steer'
+    if (e.kind === 'agent_message' && e.message) {
+      const m = messageLine(run.graph_id, e.message)
+      out.push(ev({ id: `rev:${run.run_id}:${e.created_at}:${e.kind}:${e.message.message_id}:${e.message.direction}:${i}`, kind, at: e.created_at, source: 'loop.run_events',
+        agent: m.agent, peer: m.peer, target: e.message.direction === 'out' ? e.message.to_run_id : e.message.from_run_id, runId: run.run_id, nodeId: e.node_id,
+        stepIndex: e.step_index, status: run.status, href: runHref(run.run_id), label: m.label }))
+      return
+    }
     out.push(ev({ id: `rev:${run.run_id}:${e.created_at}:${e.kind}:${e.step_index ?? ''}:${i}`, kind, at: e.created_at, source: 'loop.run_events', agent: person ? 'owner' : run.graph_id,
       peer: person ? run.graph_id : null, target: e.node_id ?? run.run_id, runId: run.run_id, nodeId: e.node_id, stepIndex: e.step_index, status: run.status, href: runHref(run.run_id),
       label: `${run.graph_id} ${RUN_EVENT_TEXT[e.kind] ?? e.kind.replaceAll('_', ' ')}${e.node_id ? ` at ${e.node_id}` : ''}` }))

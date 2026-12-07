@@ -569,6 +569,8 @@ def make_handler(
                 if url.query:
                     raise _Refused(400, "GET /graphs takes no query")
                 return self._graphs()
+            if parts == ["graphs", "compose"] and method == "POST":
+                return self._compose(self._body())
             if parts[:1] == ["graphs"] and len(parts) >= 2:
                 if method != "GET":
                     raise _Refused(405, "method not allowed")
@@ -602,6 +604,11 @@ def make_handler(
                 return self._knowledge(method, parts[1:], url.query)
             if parts[:1] == ["workbench"]:
                 return self._workbench(method, parts[1:], url.query)
+            if (parts[:1] == ["runs"] and len(parts) == 5 and parts[2] == "messages" and parts[4] == "ack"
+                    and RUN_ID.match(urllib.parse.unquote(parts[1]))):
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                return self._ack(urllib.parse.unquote(parts[1]), urllib.parse.unquote(parts[3]))
             if parts[:1] != ["runs"] or len(parts) > 3 or (len(parts) >= 2 and not parts[1]):
                 raise _Refused(404, "not found")
             if len(parts) >= 2 and not RUN_ID.match(urllib.parse.unquote(parts[1])):
@@ -622,13 +629,17 @@ def make_handler(
                 return self._fork(run_id, self._body())  # type: ignore[arg-type]
             if method == "GET" and action == "effects":
                 return self._effects(run_id, urllib.parse.parse_qs(url.query, keep_blank_values=True))  # type: ignore[arg-type]
+            if method == "GET" and action == "messages":
+                return self._messages(run_id, urllib.parse.parse_qs(url.query, keep_blank_values=True))  # type: ignore[arg-type]
+            if method == "POST" and action == "messages":
+                return self._send_message(run_id, self._body())  # type: ignore[arg-type]
             if method == "GET" and action is None:
                 return self._detail(run_id)  # type: ignore[arg-type]
             if method == "POST" and action == "steer":
                 return self._steer(run_id, self._body())  # type: ignore[arg-type]
             if method == "POST" and action == "answer":
                 return self._answer(run_id, self._body())  # type: ignore[arg-type]
-            if action not in (None, "steer", "answer", "resume", "reclaim", "heartbeat", "fork", "effects"):
+            if action not in (None, "steer", "answer", "resume", "reclaim", "heartbeat", "fork", "effects", "messages"):
                 raise _Refused(404, "not found")
             raise _Refused(405, "method not allowed")
 
@@ -780,6 +791,80 @@ def make_handler(
                 children = getattr(store, "child_runs", lambda _r: [])(run_id)
             self._send(200, {"run_id": run_id, "parent_run_id": run.parent_run_id, "count": len(effects),
                              "limit": limit, "effects": effects, "child_runs": children[:200]})
+
+        def _messages(self, run_id: str, query: dict) -> None:
+            """Spec 0057: a run's messages, oldest first (direction in, out or both; a channel; unacked only)."""
+            if set(query) - {"direction", "channel", "unacked", "limit"} or any(len(v) != 1 for v in query.values()):
+                raise _Refused(400, "the query takes direction, channel, unacked and limit, each once")
+            direction = query.get("direction", ["both"])[0]
+            if direction not in ("in", "out", "both"):
+                raise _Refused(400, "direction is in, out or both")
+            unacked = query.get("unacked", ["false"])[0]
+            if unacked not in ("true", "false"):
+                raise _Refused(400, "unacked is true or false")
+            limit = _int(query["limit"][0], "limit", 1, 200) if "limit" in query else 100
+            channel = query["channel"][0] if "channel" in query else None
+            with contextlib.closing(store_factory()) as store:
+                if store.get_run(run_id) is None:
+                    raise _Refused(404, "no such run")
+                try:
+                    rows = store.agent_messages(run_id, direction=direction, channel=channel,
+                                                unacked=unacked == "true", limit=limit)
+                except CheckpointError as exc:
+                    if "schema loop" in str(exc) or "apply sql" in str(exc):
+                        raise
+                    raise _Refused(400, str(exc)) from None
+            self._send(200, {"run_id": run_id, "direction": direction, "count": len(rows), "limit": limit,
+                             "messages": rows})
+
+        def _send_message(self, run_id: str, body: dict) -> None:
+            """Spec 0057: this run sends another a typed message, once (201 new, 200 sent before)."""
+            allowed = {"to_run_id", "payload", "channel", "message_type", "from_agent", "to_agent", "in_reply_to", "key"}
+            if set(body) - allowed or "to_run_id" not in body or "payload" not in body:
+                raise _Refused(400, 'the body is {"to_run_id", "payload": {...}, "channel"?, "message_type"?, '
+                                    '"from_agent"?, "to_agent"?, "in_reply_to"?, "key"?}')
+            key = body.get("key")
+            if key is not None and (not isinstance(key, str) or not 1 <= len(key) <= 128):
+                raise _Refused(400, "key is 1 to 128 characters")
+            with contextlib.closing(store_factory()) as store:
+                for rid in (run_id, body["to_run_id"]):
+                    if not isinstance(rid, str) or not RUN_ID.match(rid) or store.get_run(rid) is None:
+                        raise _Refused(404, "no such run")
+                try:
+                    row, created = store.send_agent_message(
+                        run_id, body["to_run_id"], body["payload"], channel=body.get("channel", "default"),
+                        message_type=body.get("message_type", "note"), from_agent=body.get("from_agent"),
+                        to_agent=body.get("to_agent"), in_reply_to=body.get("in_reply_to"), key=key)
+                except CheckpointError as exc:
+                    if "apply sql" in str(exc):
+                        raise
+                    raise _Refused(400, str(exc)) from None
+            self._send(201 if created else 200, {**row, "created": created})
+
+        def _ack(self, run_id: str, message_id: str) -> None:
+            with contextlib.closing(store_factory()) as store:
+                if store.get_run(run_id) is None:
+                    raise _Refused(404, "no such run")
+                try:
+                    done = store.ack_agent_message(message_id, run_id)
+                except CheckpointError as exc:
+                    if "apply sql" in str(exc):
+                        raise
+                    raise _Refused(404, "no such message to this run") from None
+                row = store.get_agent_message(message_id)
+            self._send(200, {**row, "acked": done})
+
+        def _compose(self, body: dict) -> None:
+            """Spec 0057: POST /graphs/compose, a loop specification to a validated graph and its PR draft. Writes
+            nothing: `loop-engine compose` writes the file."""
+            from .composer import ComposeError, compose, pr_draft
+
+            try:
+                graph = compose(body)
+            except ComposeError as exc:
+                return self._send(422, {"error": "the specification makes no valid graph", "valid": False,
+                                        "problems": exc.problems[:50]})
+            self._send(200, {"valid": True, "graph": graph, "pr_draft": pr_draft(graph, body), "written": False})
 
         def _reclaim(self, run_id: str, body: dict) -> None:
             if dispatcher is None:
@@ -1366,7 +1451,7 @@ _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"in
                           "secrets": frozenset({"status"}), "boxes": frozenset({"status"}),
                           "box-templates": frozenset({"preview"})}
 _LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
-_LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat"})
+_LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat", "messages"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
 
@@ -1480,7 +1565,9 @@ def _rag_ingest(factory: Callable[[], RagStore], body: dict) -> tuple[int, dict]
             raise
     return (201 if done.created else 200), {"doc_id": done.doc_id, "content_sha256": done.content_sha256,
                                             "created": done.created, "chunk_ids": list(done.chunk_ids),
-                                            "chunks": len(done.chunk_ids)}
+                                            "chunks": len(done.chunk_ids), "embedded": done.embedded,
+                                            "embedding_model": done.embedding_model,
+                                            "embedding_error": done.embedding_error}
 
 
 def _rag_search(factory: Callable[[], RagStore], body: dict) -> dict:
@@ -1501,7 +1588,8 @@ def _rag_search(factory: Callable[[], RagStore], body: dict) -> dict:
     return {
         "query": found.query, "top_k": top_k, "count": len(found.hits), "retrieval_id": found.retrieval_id,
         "retrieval_recorded": found.retrieval_id is not None, "vector_search_ok": found.vector_search_ok,
-        "fallback_reason": found.fallback_reason,
+        "fallback_reason": found.fallback_reason, "query_embedded": found.query_embedded,
+        "embedding_error": found.embedding_error,
         "hits": [{"chunk_id": h.chunk_id, "doc_id": h.doc_id, "chunk_index": h.chunk_index, "source_ref": h.source_ref,
                   "content_sha256": h.content_sha256, "content": h.content[:RAG_CONTENT_SHOWN],
                   "score": round(h.score, 6), "fts_score": round(h.fts_score, 6)} for h in found.hits],

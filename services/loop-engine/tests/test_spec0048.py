@@ -95,7 +95,7 @@ def test_the_seven_operational_graphs_are_valid_and_every_script_is_an_operation
         assert {n["check"] for n in data["nodes"] if n["kind"] == "script"} <= OPS_CHECKS, name
     for name in ("saga-compensate", "ontology-evolve", "topology-route"):  # each mutation waits for a person
         assert "owner_approval" in {n["id"] for n in starter(name)["nodes"] if n["kind"] == "ask"}
-    assert len(list(GRAPHS_DIR.glob("*.json"))) == 16
+    assert len(list(GRAPHS_DIR.glob("*.json"))) == 19  # spec 0057 adds three delivery loops
 
 
 def test_without_its_store_each_new_check_is_blocked_never_a_pass():
@@ -484,7 +484,8 @@ def test_graph_evolve_classifies_the_telemetry_and_records_a_bounded_proposal(st
     assert receipt["applied"] is True and receipt["graphs_changed"] is False
     with stores["work"]() as board:
         task = board.get_task(receipt["task_id"])
-    assert "fidelity_check" in task["description"] and task["labels"] == ["loop:graph-evolve"]
+    # Spec 0057: the excessive rounds and the noisy judge change the graph, so a candidate is attached too.
+    assert "fidelity_check" in task["description"] and task["labels"] == ["loop:graph-evolve", "graph-candidate"]
     dry = run_to_stop(dispatcher(stores, live=False), start={"graph": "graph-evolve.json", "run_id": "evo-dry"})
     assert dry.status == "DELIVERED" and outputs(d, "evo-dry")["record_recommendation"]["applied"] is False
     with stores["work"]() as board:

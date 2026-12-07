@@ -596,9 +596,21 @@
      "check": "evolve_draft"
     },
     {
+     "id": "synthesize_candidate",
+     "kind": "script",
+     "description": "Deterministic (spec 0057): a candidate loop graph for each graph a finding changes structurally (a bounded max_rounds one higher, a noisy judge's explicit checklist; its id's version one higher), or inputs.candidate, each checked by every V01-V08 rule. PASS when every candidate is valid, FAIL when one is not.",
+     "check": "evolve_candidate"
+    },
+    {
+     "id": "counterfactual_replay",
+     "kind": "script",
+     "description": "Deterministic (spec 0057): each candidate walked by the real runner over its baseline's recorded runs, every node answered from that run's own recorded verdicts, on a throwaway in-memory store; no side effect. PASS when no delivered run would stop delivering, FAIL when one would.",
+     "check": "evolve_counterfactual"
+    },
+    {
      "id": "record_recommendation",
      "kind": "script",
-     "description": "Deterministic: the audited recommendation receipt and, live with a board, a /work task listing the changes. A dry run records would_create_task only; no graph file is ever written.",
+     "description": "Deterministic: the audited recommendation receipt and, live with a board, a /work task listing the changes with each candidate graph's JSON in its description and its validation and counterfactual replay as a structured comment. A dry run records would_create_task only; no graph file is ever written.",
      "check": "evolve_record"
     },
     {
@@ -612,6 +624,18 @@
      "kind": "deliver",
      "description": "No graph needs tuning, or no run has ended yet.",
      "action": "graphs_healthy"
+    },
+    {
+     "id": "candidate_invalid",
+     "kind": "abort",
+     "description": "A candidate graph fails a V01-V08 rule; nothing was recorded.",
+     "reason": "candidate_invalid"
+    },
+    {
+     "id": "candidate_regressed",
+     "kind": "abort",
+     "description": "Replayed over the recorded runs, a candidate would stop a delivered run delivering; nothing was recorded.",
+     "reason": "candidate_regressed"
     },
     {
      "id": "telemetry_unavailable",
@@ -654,13 +678,43 @@
     },
     {
      "from": "draft_tuning",
-     "to": "record_recommendation",
+     "to": "synthesize_candidate",
      "on": "PASS"
     },
     {
      "from": "draft_tuning",
      "to": "telemetry_unavailable",
      "on": "OTHERWISE"
+    },
+    {
+     "from": "synthesize_candidate",
+     "to": "counterfactual_replay",
+     "on": "PASS"
+    },
+    {
+     "from": "synthesize_candidate",
+     "to": "candidate_invalid",
+     "on": "FAIL"
+    },
+    {
+     "from": "synthesize_candidate",
+     "to": "telemetry_unavailable",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "counterfactual_replay",
+     "to": "record_recommendation",
+     "on": "PASS"
+    },
+    {
+     "from": "counterfactual_replay",
+     "to": "candidate_regressed",
+     "on": "FAIL"
+    },
+    {
+     "from": "counterfactual_replay",
+     "to": "telemetry_unavailable",
+     "on": "BLOCKED"
     },
     {
      "from": "record_recommendation",
@@ -673,7 +727,7 @@
      "on": "OTHERWISE"
     }
    ],
-   "description": "G-Evolve, one of Central Hub's own deterministic operational loops (not the paper's): read the recent runs' and steps' telemetry (completion, abort and failure rates, rounds, exhausted bounds, the slowest and flakiest node of each graph), classify the optimization opportunities by fixed rules, draft a bounded tuning proposal and record it as an audited recommendation. No graph file is changed."
+   "description": "G-Evolve, one of Central Hub's own deterministic operational loops (not the paper's): read the recent runs' and steps' telemetry (completion, abort and failure rates, rounds, exhausted bounds, the slowest and flakiest node of each graph), classify the optimization opportunities by fixed rules, draft a bounded tuning proposal, emit each structural change as a candidate graph checked by V01-V08 and replayed over the recorded runs, and record it on a /work ticket. No graph file is changed."
   },
   {
    "name": "high-risk-security-audit-loop.json",
@@ -877,6 +931,129 @@
     }
    ],
    "description": "Scan a change, classify its risk from the diff, and audit it with a blind three-judge panel (security, privacy, least privilege) that must all pass. A blocked judge aborts (fail closed); a high-risk change also needs a person's sign-off before it is delivered."
+  },
+  {
+   "name": "hook-loop.json",
+   "valid": true,
+   "id": "hook-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "static_hooks",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "static_hooks",
+     "kind": "script",
+     "description": "Deterministic: the change's diff (inputs.diff) holds no conflict marker or left-in debugger call and no secret-looking literal, and every changed file is inside inputs.allowed_paths and outside inputs.forbidden_paths.",
+     "check": "hook_static"
+    },
+    {
+     "id": "targeted_tests",
+     "kind": "script",
+     "description": "The repository's targeted tests for the change, an allowlisted argv bound by serve's --repo-gate-config (check hook_tests) and run in a detached worktree; BLOCKED when nothing binds it.",
+     "check": "hook_tests"
+    },
+    {
+     "id": "repair",
+     "kind": "worker",
+     "description": "Fix what the failed hook reported, inside the same paths, and commit it on the task branch.",
+     "agent": "builder",
+     "model": "builder"
+    },
+    {
+     "id": "rollback",
+     "kind": "script",
+     "description": "Deterministic: the rollback of the change (git revert of inputs.base_sha..inputs.head_sha, or discarding an uncommitted change) drafted as an argv plan and recorded; nothing is pushed or run.",
+     "check": "hook_rollback"
+    },
+    {
+     "id": "owner_check",
+     "kind": "ask",
+     "description": "A person decides when a hook could not run (blocked).",
+     "question": "A verification hook could not run. Treat the change as verified anyway?",
+     "deadline_days": 3
+    },
+    {
+     "id": "hooks_passed",
+     "kind": "deliver",
+     "description": "Every hook passed: the change is verified.",
+     "action": "hook_verdict_pass"
+    },
+    {
+     "id": "rolled_back",
+     "kind": "abort",
+     "description": "The hooks still fail after the repairs; the rollback is drafted.",
+     "reason": "hook_rolled_back"
+    },
+    {
+     "id": "rollback_failed",
+     "kind": "abort",
+     "description": "Not even the rollback could be drafted; a person must look.",
+     "reason": "hook_rollback_failed"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "static_hooks",
+     "to": "targeted_tests",
+     "on": "PASS"
+    },
+    {
+     "from": "static_hooks",
+     "to": "repair",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "rollback"
+    },
+    {
+     "from": "static_hooks",
+     "to": "owner_check",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "targeted_tests",
+     "to": "hooks_passed",
+     "on": "PASS"
+    },
+    {
+     "from": "targeted_tests",
+     "to": "repair",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "rollback"
+    },
+    {
+     "from": "targeted_tests",
+     "to": "owner_check",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "repair",
+     "to": "static_hooks",
+     "on": null
+    },
+    {
+     "from": "rollback",
+     "to": "rolled_back",
+     "on": "PASS"
+    },
+    {
+     "from": "rollback",
+     "to": "rollback_failed",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "owner_check",
+     "to": "hooks_passed",
+     "on": "YES"
+    },
+    {
+     "from": "owner_check",
+     "to": "rollback",
+     "on": "NO"
+    }
+   ],
+   "description": "A deterministic pre/post-change verification hook: static checks (lint, secret-looking text, path boundaries) on the change, then its targeted test gate. Pass, or repair within bounds; when the repairs run out, draft the rollback of the change and stop. A person decides only when a check is blocked."
   },
   {
    "name": "infra-change-loop.json",
@@ -1085,7 +1262,7 @@
     {
      "id": "validate_patch",
      "kind": "script",
-     "description": "Deterministic schema rules: names the ontology's own patterns accept and it does not have yet, no removal or rename, no new single-valued predicate, every kind used known or added, drafted against the ontology as it is now.",
+     "description": "Deterministic schema rules: names the ontology's own patterns accept and it does not have yet, no removal or rename, no new single-valued predicate, every kind used known or added, drafted against the ontology in force; then the whole document it makes, its version above the one in force and backward compatible.",
      "check": "ontology_validate"
     },
     {
@@ -1098,14 +1275,26 @@
     {
      "id": "record_proposal",
      "kind": "script",
-     "description": "Deterministic: draft the patch again; when its sha256 is the approved one, record the receipt and (live, unless inputs.create_task is false) a /work task to apply it. ontology.json is not written. A dry run records would_create_task only.",
+     "description": "Deterministic: draft the patch again; when its sha256 is the approved one, record the version as proposed, the receipt and (live, unless inputs.create_task is false) a /work task to land it by pull request. ontology.json is not written. A dry run records would_create_task only.",
      "check": "ontology_propose"
+    },
+    {
+     "id": "apply_version",
+     "kind": "script",
+     "description": "Deterministic (spec 0057): with inputs.apply true, put the approved version in force in one transaction, the version in force before kept as its rollback snapshot and the change an ontology_change effect of this run; FAIL when apply was not asked (the version stays proposed). loop-engine ontology-versions rollback takes it back.",
+     "check": "ontology_apply"
     },
     {
      "id": "proposed",
      "kind": "deliver",
-     "description": "The approved patch was recorded as a proposal.",
+     "description": "The approved patch was recorded as a proposed version.",
      "action": "ontology_patch_proposed"
+    },
+    {
+     "id": "applied",
+     "kind": "deliver",
+     "description": "The approved version is in force; the one before is its rollback snapshot.",
+     "action": "ontology_version_applied"
     },
     {
      "id": "ontology_current",
@@ -1192,7 +1381,7 @@
     },
     {
      "from": "record_proposal",
-     "to": "proposed",
+     "to": "apply_version",
      "on": "PASS"
     },
     {
@@ -1206,9 +1395,24 @@
      "from": "record_proposal",
      "to": "facts_unavailable",
      "on": "BLOCKED"
+    },
+    {
+     "from": "apply_version",
+     "to": "applied",
+     "on": "PASS"
+    },
+    {
+     "from": "apply_version",
+     "to": "proposed",
+     "on": "FAIL"
+    },
+    {
+     "from": "apply_version",
+     "to": "facts_unavailable",
+     "on": "BLOCKED"
     }
    ],
-   "description": "G-Onto, one of Central Hub's own deterministic operational loops (not the paper's): scan the runtime facts and the ontology projection for predicates, entity kinds and domains the ontology does not name, draft a backward-compatible additive ontology.json patch, validate it, wait for a person's approval and record the proposal (and a task to apply it by pull request). ontology.json itself is never written."
+   "description": "G-Onto, one of Central Hub's own deterministic operational loops: scan the runtime facts for predicates, kinds and domains the ontology in force does not name, draft an additive patch, validate it and the versioned document it makes, wait for a person's approval, record it as a proposed version (and a task to land it by pull request) and, with inputs.apply, put it in force, the one before kept as its rollback snapshot. ontology.json itself is never written."
   },
   {
    "name": "plan-decompose-loop.json",
@@ -1533,6 +1737,127 @@
     }
    ],
    "description": "Build a change, pass the deterministic gate, route by risk to a two- or three-judge panel, then deliver, send it back to the builder at most twice, or ask a person."
+  },
+  {
+   "name": "provenance-loop.json",
+   "valid": true,
+   "id": "provenance-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "collect_claims",
+   "max_rounds": 2,
+   "nodes": [
+    {
+     "id": "collect_claims",
+     "kind": "worker",
+     "description": "List every factual claim of the document under audit as a fenced json {\"claims\": [{\"claim\", \"tag\", \"source\", \"basis\"}]}: tag measured_live or sourced with the source it rests on, inferred with its basis, not_tested when nothing backs it.",
+     "agent": "researcher",
+     "model": "researcher"
+    },
+    {
+     "id": "tag_check",
+     "kind": "script",
+     "description": "Deterministic: every claim has one of the four tags; measured_live and sourced name a source, inferred names its basis; not_tested claims are counted and fail only when inputs.require_tested is true.",
+     "check": "provenance_tags"
+    },
+    {
+     "id": "citation_check",
+     "kind": "judge",
+     "description": "Does each measured_live or sourced claim say no more than its cited source supports, and does the source exist as cited? On a model family other than the auditor's.",
+     "criteria": "provenance_citations",
+     "agent": "reviewer",
+     "model": "judge-source-check"
+    },
+    {
+     "id": "grounding_check",
+     "kind": "judge",
+     "description": "Is any assertion of the document missing from the claim list, or tagged higher than its evidence allows? Sees the document and the list, never the other judge's verdict.",
+     "criteria": "grounded_assertions",
+     "agent": "reviewer",
+     "model": "judge-fidelity"
+    },
+    {
+     "id": "unresolved",
+     "kind": "ask",
+     "description": "A person decides when the provenance cannot be settled within the rounds, or a check is blocked or escalates.",
+     "question": "The provenance audit could not settle every claim on its own. Deliver it with the unsettled claims flagged?",
+     "deadline_days": 7
+    },
+    {
+     "id": "deliver_audit",
+     "kind": "deliver",
+     "description": "Publish the provenance verdict: each claim, its tag and source, the flagged ones, and the judges' receipts.",
+     "action": "publish_provenance_audit"
+    },
+    {
+     "id": "audit_declined",
+     "kind": "abort",
+     "description": "A person declined to deliver an audit with unsettled claims.",
+     "reason": "provenance_unsettled"
+    }
+   ],
+   "panels": [
+    {
+     "id": "provenance_panel",
+     "description": "Citations and grounding, in parallel and blind to each other; both must pass.",
+     "judges": [
+      "citation_check",
+      "grounding_check"
+     ],
+     "join": "all"
+    }
+   ],
+   "edges": [
+    {
+     "from": "collect_claims",
+     "to": "tag_check",
+     "on": null
+    },
+    {
+     "from": "tag_check",
+     "to": "provenance_panel",
+     "on": "PASS"
+    },
+    {
+     "from": "tag_check",
+     "to": "collect_claims",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "unresolved"
+    },
+    {
+     "from": "tag_check",
+     "to": "unresolved",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "provenance_panel",
+     "to": "deliver_audit",
+     "on": "PASS"
+    },
+    {
+     "from": "provenance_panel",
+     "to": "collect_claims",
+     "on": "FAIL",
+     "max_rounds": 2,
+     "on_exhausted": "unresolved"
+    },
+    {
+     "from": "provenance_panel",
+     "to": "unresolved",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "unresolved",
+     "to": "deliver_audit",
+     "on": "YES"
+    },
+    {
+     "from": "unresolved",
+     "to": "audit_declined",
+     "on": "NO"
+    }
+   ],
+   "description": "Audit a document's claims for provenance: list each claim with its source tag (measured_live, sourced, inferred or not_tested), check every tag deterministically, then have two independent judges verify the citations and flag ungrounded assertions. Deliver the provenance verdict only when both pass; otherwise re-audit within bounds, or ask a person."
   },
   {
    "name": "research-synthesize-loop.json",
@@ -2413,6 +2738,139 @@
     }
    ],
    "description": "G-Topology, one of Central Hub's own deterministic operational loops (not the paper's): read the workbench's providers, models (lane, tokens a second, latency) and agents and the recent steps' outcomes, score each model reliability x health x speed, recommend a primary and a fallback for the fast, heavy and verify lanes, and, when inputs.apply is true and a person approves, set each agent's models to its lane's (a dry run previews)."
+  },
+  {
+   "name": "zeroshot-loop.json",
+   "valid": true,
+   "id": "zeroshot-loop/v1",
+   "format": "loop-engine-graph/v1",
+   "entry": "plan",
+   "max_rounds": 3,
+   "nodes": [
+    {
+     "id": "plan",
+     "kind": "worker",
+     "description": "One short plan for the brief and its exit criteria, with the files it may touch as a fenced json {\"scope\": [\"path/or/glob\", ...]}.",
+     "agent": "planner",
+     "model": "planner"
+    },
+    {
+     "id": "build",
+     "kind": "worker",
+     "description": "Make the planned change, inside the declared scope only, and commit it on the task branch.",
+     "agent": "builder",
+     "model": "builder"
+    },
+    {
+     "id": "scope_gate",
+     "kind": "script",
+     "description": "Deterministic: every changed file is inside the plan's scope (inputs.scope, else the plan's fenced scope) and there are at most inputs.max_files (default 20) of them.",
+     "check": "diff_scope"
+    },
+    {
+     "id": "blind_verify",
+     "kind": "judge",
+     "description": "Does the change meet the acceptance criteria? The verifier sees only the criteria and the diff: never the plan, the builder's notes or an earlier verdict.",
+     "criteria": "blind_acceptance",
+     "agent": "reviewer",
+     "model": "judge-acceptance"
+    },
+    {
+     "id": "repair",
+     "kind": "worker",
+     "description": "Fix what the gate or the verifier found, inside the same scope.",
+     "agent": "builder",
+     "model": "builder"
+    },
+    {
+     "id": "escalate",
+     "kind": "ask",
+     "description": "A person decides when the verifier escalates or a check is blocked.",
+     "question": "The zeroshot run could not verify its change on its own. Ship it as it is?",
+     "deadline_days": 7
+    },
+    {
+     "id": "ship",
+     "kind": "deliver",
+     "description": "Mark the pull request ready for its owner's merge.",
+     "action": "ready_pull_request"
+    },
+    {
+     "id": "repair_budget_exhausted",
+     "kind": "abort",
+     "description": "Three repairs did not pass the gate and the verifier.",
+     "reason": "repair_budget_exhausted"
+    },
+    {
+     "id": "rejected",
+     "kind": "abort",
+     "description": "A person declined the change.",
+     "reason": "rejected_by_person"
+    }
+   ],
+   "panels": [],
+   "edges": [
+    {
+     "from": "plan",
+     "to": "build",
+     "on": null
+    },
+    {
+     "from": "build",
+     "to": "scope_gate",
+     "on": null
+    },
+    {
+     "from": "scope_gate",
+     "to": "blind_verify",
+     "on": "PASS"
+    },
+    {
+     "from": "scope_gate",
+     "to": "repair",
+     "on": "FAIL",
+     "max_rounds": 3,
+     "on_exhausted": "repair_budget_exhausted"
+    },
+    {
+     "from": "scope_gate",
+     "to": "escalate",
+     "on": "BLOCKED"
+    },
+    {
+     "from": "blind_verify",
+     "to": "ship",
+     "on": "PASS"
+    },
+    {
+     "from": "blind_verify",
+     "to": "repair",
+     "on": "FAIL",
+     "max_rounds": 3,
+     "on_exhausted": "repair_budget_exhausted"
+    },
+    {
+     "from": "blind_verify",
+     "to": "escalate",
+     "on": "OTHERWISE"
+    },
+    {
+     "from": "repair",
+     "to": "scope_gate",
+     "on": null
+    },
+    {
+     "from": "escalate",
+     "to": "ship",
+     "on": "YES"
+    },
+    {
+     "from": "escalate",
+     "to": "rejected",
+     "on": "NO"
+    }
+   ],
+   "description": "Zeroshot-style fast delivery: plan once with a declared diff scope, build, hold the diff to that scope, then a blind verifier judges the change against the acceptance criteria alone. Repair at most three times; exit when the verifier passes, the repairs run out, or a person decides."
   }
  ]
 }

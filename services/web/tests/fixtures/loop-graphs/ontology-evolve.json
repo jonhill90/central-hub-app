@@ -2,8 +2,8 @@
  "name": "ontology-evolve.json",
  "valid": true,
  "id": "ontology-evolve/v1",
- "description": "G-Onto, one of Central Hub's own deterministic operational loops (not the paper's): scan the runtime facts and the ontology projection for predicates, entity kinds and domains the ontology does not name, draft a backward-compatible additive ontology.json patch, validate it, wait for a person's approval and record the proposal (and a task to apply it by pull request). ontology.json itself is never written.",
- "node_count": 11,
+ "description": "G-Onto, one of Central Hub's own deterministic operational loops: scan the runtime facts for predicates, kinds and domains the ontology in force does not name, draft an additive patch, validate it and the versioned document it makes, wait for a person's approval, record it as a proposed version (and a task to land it by pull request) and, with inputs.apply, put it in force, the one before kept as its rollback snapshot. ontology.json itself is never written.",
+ "node_count": 13,
  "max_rounds": 1,
  "format": "loop-engine-graph/v1",
  "entry": "scan_facts",
@@ -23,7 +23,7 @@
   {
    "id": "validate_patch",
    "kind": "script",
-   "description": "Deterministic schema rules: names the ontology's own patterns accept and it does not have yet, no removal or rename, no new single-valued predicate, every kind used known or added, drafted against the ontology as it is now.",
+   "description": "Deterministic schema rules: names the ontology's own patterns accept and it does not have yet, no removal or rename, no new single-valued predicate, every kind used known or added, drafted against the ontology in force; then the whole document it makes, its version above the one in force and backward compatible.",
    "check": "ontology_validate"
   },
   {
@@ -36,14 +36,26 @@
   {
    "id": "record_proposal",
    "kind": "script",
-   "description": "Deterministic: draft the patch again; when its sha256 is the approved one, record the receipt and (live, unless inputs.create_task is false) a /work task to apply it. ontology.json is not written. A dry run records would_create_task only.",
+   "description": "Deterministic: draft the patch again; when its sha256 is the approved one, record the version as proposed, the receipt and (live, unless inputs.create_task is false) a /work task to land it by pull request. ontology.json is not written. A dry run records would_create_task only.",
    "check": "ontology_propose"
+  },
+  {
+   "id": "apply_version",
+   "kind": "script",
+   "description": "Deterministic (spec 0057): with inputs.apply true, put the approved version in force in one transaction, the version in force before kept as its rollback snapshot and the change an ontology_change effect of this run; FAIL when apply was not asked (the version stays proposed). loop-engine ontology-versions rollback takes it back.",
+   "check": "ontology_apply"
   },
   {
    "id": "proposed",
    "kind": "deliver",
-   "description": "The approved patch was recorded as a proposal.",
+   "description": "The approved patch was recorded as a proposed version.",
    "action": "ontology_patch_proposed"
+  },
+  {
+   "id": "applied",
+   "kind": "deliver",
+   "description": "The approved version is in force; the one before is its rollback snapshot.",
+   "action": "ontology_version_applied"
   },
   {
    "id": "ontology_current",
@@ -130,7 +142,7 @@
   },
   {
    "from": "record_proposal",
-   "to": "proposed",
+   "to": "apply_version",
    "on": "PASS"
   },
   {
@@ -142,6 +154,21 @@
   },
   {
    "from": "record_proposal",
+   "to": "facts_unavailable",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "apply_version",
+   "to": "applied",
+   "on": "PASS"
+  },
+  {
+   "from": "apply_version",
+   "to": "proposed",
+   "on": "FAIL"
+  },
+  {
+   "from": "apply_version",
    "to": "facts_unavailable",
    "on": "BLOCKED"
   }

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1640 980" width="1640" height="980" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" role="img" aria-labelledby="t d">
-<title id="t">central-hub-app: three services and what they use</title><desc id="d">Blocks: a person in a browser reaches the web app&#x27;s pages (/, /runs, /facts, /agents, /harness, /profile) through its sign-in guard, which signs in against the platform&#x27;s Keycloak. An agent reaches hub-mcp with a bearer token; hub-mcp has 18 read tools and 11 admin-gated tools: 4 for loops, 6 for the shared task board, 1 to assert a fact. The web app&#x27;s API and hub-mcp&#x27;s loop tools call loop-engine&#x27;s serve API, which runs the 16 loop definitions with checkpoints, judge panels through OmniRoute, and emit-facts. The web app, hub-mcp and loop-engine use facts-db, PostgreSQL 16 holding the bi-temporal fact graph and the schema loop.</desc>
+<title id="t">central-hub-app: three services and what they use</title><desc id="d">Blocks: a person in a browser reaches the web app&#x27;s pages (/, /runs, /facts, /agents, /harness, /profile) through its sign-in guard, which signs in against the platform&#x27;s Keycloak. An agent reaches hub-mcp with a bearer token; hub-mcp has 18 read tools and 11 admin-gated tools: 4 for loops, 6 for the shared task board, 1 to assert a fact. The web app&#x27;s API and hub-mcp&#x27;s loop tools call loop-engine&#x27;s serve API, which runs the 19 loop definitions with checkpoints, judge panels through OmniRoute, and emit-facts. The web app, hub-mcp and loop-engine use facts-db, PostgreSQL 16 holding the bi-temporal fact graph and the schema loop.</desc>
 <style>
 :root{--plate:#f5f7fb;--tray:#e8eef7;--tray-s:#a3b3cc;--body:#ffffff;--body-s:#9fb0c8;--ink:#14213a;--sub:#475772;
 --glyph-bg:#e6edf8;--glyph:#1d3050;--casing:#f5f7fb;--pill:#ffffff;--shadow:#14213a;--risk:#b3261e;
@@ -127,8 +127,8 @@
 </g>
 <g><rect x="685" y="274" width="310" height="116" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="685" y="270" width="310" height="116" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M685 282a12 12 0 0 1 12-12h286a12 12 0 0 1 12 12v2H685z" style="fill:var(--git)"/>
 <rect x="695" y="313.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(700.3 318.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="12" r="4"/><circle cx="14" cy="36" r="4"/><circle cx="34" cy="18" r="4"/><path d="M14 16v16M34 22c0 8-20 4-20 10"/></g></g>
-<text x="749" y="312.5" font-size="13.5" font-weight="700" style="fill:var(--ink)">16 loop definitions</text>
-<text x="749" y="326.5" font-size="11.5" style="fill:var(--sub)">9 delivery: pr-review · bugfix …</text>
+<text x="749" y="312.5" font-size="13.5" font-weight="700" style="fill:var(--ink)">19 loop definitions</text>
+<text x="749" y="326.5" font-size="11.5" style="fill:var(--sub)">12 delivery: pr-review · bugfix …</text>
 <text x="749" y="340.0" font-size="11.5" style="fill:var(--sub)">research · audit · eval · plan …</text>
 <text x="749" y="353.5" font-size="11.5" style="fill:var(--sub)">7 operational, the hub&#x27;s own:</text>
 <text x="749" y="367.0" font-size="11.5" style="fill:var(--sub)">task DAG · recovery · saga …</text>

@@ -1,0 +1,87 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "zeroshot-loop/v1",
+  "description": "Zeroshot-style fast delivery: plan once with a declared diff scope, build, hold the diff to that scope, then a blind verifier judges the change against the acceptance criteria alone. Repair at most three times; exit when the verifier passes, the repairs run out, or a person decides.",
+  "entry": "plan",
+  "connections": {
+    "omniroute": {
+      "adapter": "openai-compatible",
+      "description": "The model routing layer. Its endpoint and credential are bound by the runner at run time, never written here."
+    }
+  },
+  "nodes": [
+    {
+      "id": "plan",
+      "kind": "worker",
+      "description": "One short plan for the brief and its exit criteria, with the files it may touch as a fenced json {\"scope\": [\"path/or/glob\", ...]}.",
+      "runner": {"connection": "omniroute", "model": "planner"},
+      "agent": "planner"
+    },
+    {
+      "id": "build",
+      "kind": "worker",
+      "description": "Make the planned change, inside the declared scope only, and commit it on the task branch.",
+      "runner": {"connection": "omniroute", "model": "builder"},
+      "agent": "builder"
+    },
+    {
+      "id": "scope_gate",
+      "kind": "script",
+      "description": "Deterministic: every changed file is inside the plan's scope (inputs.scope, else the plan's fenced scope) and there are at most inputs.max_files (default 20) of them.",
+      "check": "diff_scope"
+    },
+    {
+      "id": "blind_verify",
+      "kind": "judge",
+      "description": "Does the change meet the acceptance criteria? The verifier sees only the criteria and the diff: never the plan, the builder's notes or an earlier verdict.",
+      "runner": {"connection": "omniroute", "model": "judge-acceptance"},
+      "criteria": "blind_acceptance",
+      "agent": "reviewer"
+    },
+    {
+      "id": "repair",
+      "kind": "worker",
+      "description": "Fix what the gate or the verifier found, inside the same scope.",
+      "runner": {"connection": "omniroute", "model": "builder"},
+      "agent": "builder"
+    },
+    {
+      "id": "escalate",
+      "kind": "ask",
+      "description": "A person decides when the verifier escalates or a check is blocked.",
+      "question": "The zeroshot run could not verify its change on its own. Ship it as it is?",
+      "deadline_days": 7
+    },
+    {
+      "id": "ship",
+      "kind": "deliver",
+      "description": "Mark the pull request ready for its owner's merge.",
+      "action": "ready_pull_request"
+    },
+    {
+      "id": "repair_budget_exhausted",
+      "kind": "abort",
+      "description": "Three repairs did not pass the gate and the verifier.",
+      "reason": "repair_budget_exhausted"
+    },
+    {
+      "id": "rejected",
+      "kind": "abort",
+      "description": "A person declined the change.",
+      "reason": "rejected_by_person"
+    }
+  ],
+  "edges": [
+    {"from": "plan", "to": "build"},
+    {"from": "build", "to": "scope_gate"},
+    {"from": "scope_gate", "on": "PASS", "to": "blind_verify"},
+    {"from": "scope_gate", "on": "FAIL", "to": "repair", "max_rounds": 3, "on_exhausted": "repair_budget_exhausted"},
+    {"from": "scope_gate", "on": "BLOCKED", "to": "escalate"},
+    {"from": "blind_verify", "on": "PASS", "to": "ship"},
+    {"from": "blind_verify", "on": "FAIL", "to": "repair", "max_rounds": 3, "on_exhausted": "repair_budget_exhausted"},
+    {"from": "blind_verify", "on": "OTHERWISE", "to": "escalate"},
+    {"from": "repair", "to": "scope_gate"},
+    {"from": "escalate", "on": "YES", "to": "ship"},
+    {"from": "escalate", "on": "NO", "to": "rejected"}
+  ]
+}

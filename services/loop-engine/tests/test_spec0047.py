@@ -303,7 +303,7 @@ def test_the_three_operational_graphs_are_valid_and_every_script_is_an_operation
         kinds = {n["kind"] for n in data["nodes"]}
         assert kinds <= {"script", "ask", "deliver", "abort"}, name  # no model is ever called
         assert {n["check"] for n in data["nodes"] if n["kind"] == "script"} <= OPS_CHECKS
-    assert len(list(GRAPHS_DIR.glob("*.json"))) == 16  # spec 0048 adds four
+    assert len(list(GRAPHS_DIR.glob("*.json"))) == 19  # spec 0048 adds four, spec 0057 three
 
 
 def test_topological_waves_layer_the_dag_and_name_a_cycle():

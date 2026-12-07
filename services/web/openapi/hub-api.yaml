@@ -2779,10 +2779,25 @@ components:
       additionalProperties: false
       required: [kind, node_id, step_index, created_at]
       properties:
-        kind: {enum: [created, resumed, ask, answer, steer, finished, collision_override, reclaim_freed]}
+        kind: {enum: [created, resumed, ask, answer, steer, finished, collision_override, reclaim_freed, agent_message]}
         node_id: {type: [string, 'null']}
         step_index: {type: [integer, 'null'], minimum: 0}
         created_at: {$ref: '#/components/schemas/RunTime'}
+        message:
+          description: Spec 0057, an agent_message event only, a typed message this run sent (out), got (in) or acknowledged (ack); never its payload
+          type: object
+          additionalProperties: false
+          required: [direction, message_id, from_run_id, to_run_id, from_agent, to_agent, channel, message_type, summary]
+          properties:
+            direction: {enum: [in, out, ack]}
+            message_id: {type: string, pattern: '^msg-[0-9a-f]{24}$'}
+            from_run_id: {$ref: '#/components/schemas/RunId'}
+            to_run_id: {$ref: '#/components/schemas/RunId'}
+            from_agent: {type: [string, 'null']}
+            to_agent: {type: [string, 'null']}
+            channel: {type: string}
+            message_type: {type: [string, 'null']}
+            summary: {type: [string, 'null'], maxLength: 200}
     RunsState:
       oneOf:
         - type: object

@@ -1,0 +1,81 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "provenance-loop/v1",
+  "description": "Audit a document's claims for provenance: list each claim with its source tag (measured_live, sourced, inferred or not_tested), check every tag deterministically, then have two independent judges verify the citations and flag ungrounded assertions. Deliver the provenance verdict only when both pass; otherwise re-audit within bounds, or ask a person.",
+  "entry": "collect_claims",
+  "connections": {
+    "omniroute": {
+      "adapter": "openai-compatible",
+      "description": "The model routing layer. Its endpoint and credential are bound by the runner at run time, never written here."
+    }
+  },
+  "nodes": [
+    {
+      "id": "collect_claims",
+      "kind": "worker",
+      "description": "List every factual claim of the document under audit as a fenced json {\"claims\": [{\"claim\", \"tag\", \"source\", \"basis\"}]}: tag measured_live or sourced with the source it rests on, inferred with its basis, not_tested when nothing backs it.",
+      "runner": {"connection": "omniroute", "model": "researcher"},
+      "agent": "researcher"
+    },
+    {
+      "id": "tag_check",
+      "kind": "script",
+      "description": "Deterministic: every claim has one of the four tags; measured_live and sourced name a source, inferred names its basis; not_tested claims are counted and fail only when inputs.require_tested is true.",
+      "check": "provenance_tags"
+    },
+    {
+      "id": "citation_check",
+      "kind": "judge",
+      "description": "Does each measured_live or sourced claim say no more than its cited source supports, and does the source exist as cited? On a model family other than the auditor's.",
+      "runner": {"connection": "omniroute", "model": "judge-source-check"},
+      "criteria": "provenance_citations",
+      "agent": "reviewer"
+    },
+    {
+      "id": "grounding_check",
+      "kind": "judge",
+      "description": "Is any assertion of the document missing from the claim list, or tagged higher than its evidence allows? Sees the document and the list, never the other judge's verdict.",
+      "runner": {"connection": "omniroute", "model": "judge-fidelity"},
+      "criteria": "grounded_assertions",
+      "agent": "reviewer"
+    },
+    {
+      "id": "unresolved",
+      "kind": "ask",
+      "description": "A person decides when the provenance cannot be settled within the rounds, or a check is blocked or escalates.",
+      "question": "The provenance audit could not settle every claim on its own. Deliver it with the unsettled claims flagged?",
+      "deadline_days": 7
+    },
+    {
+      "id": "deliver_audit",
+      "kind": "deliver",
+      "description": "Publish the provenance verdict: each claim, its tag and source, the flagged ones, and the judges' receipts.",
+      "action": "publish_provenance_audit"
+    },
+    {
+      "id": "audit_declined",
+      "kind": "abort",
+      "description": "A person declined to deliver an audit with unsettled claims.",
+      "reason": "provenance_unsettled"
+    }
+  ],
+  "panels": [
+    {
+      "id": "provenance_panel",
+      "description": "Citations and grounding, in parallel and blind to each other; both must pass.",
+      "judges": ["citation_check", "grounding_check"],
+      "join": "all"
+    }
+  ],
+  "edges": [
+    {"from": "collect_claims", "to": "tag_check"},
+    {"from": "tag_check", "on": "PASS", "to": "provenance_panel"},
+    {"from": "tag_check", "on": "FAIL", "to": "collect_claims", "max_rounds": 2, "on_exhausted": "unresolved"},
+    {"from": "tag_check", "on": "BLOCKED", "to": "unresolved"},
+    {"from": "provenance_panel", "on": "PASS", "to": "deliver_audit"},
+    {"from": "provenance_panel", "on": "FAIL", "to": "collect_claims", "max_rounds": 2, "on_exhausted": "unresolved"},
+    {"from": "provenance_panel", "on": "OTHERWISE", "to": "unresolved"},
+    {"from": "unresolved", "on": "YES", "to": "deliver_audit"},
+    {"from": "unresolved", "on": "NO", "to": "audit_declined"}
+  ]
+}

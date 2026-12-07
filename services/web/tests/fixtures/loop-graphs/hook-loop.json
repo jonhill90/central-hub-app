@@ -1,0 +1,124 @@
+{
+ "name": "hook-loop.json",
+ "valid": true,
+ "id": "hook-loop/v1",
+ "description": "A deterministic pre/post-change verification hook: static checks (lint, secret-looking text, path boundaries) on the change, then its targeted test gate. Pass, or repair within bounds; when the repairs run out, draft the rollback of the change and stop. A person decides only when a check is blocked.",
+ "node_count": 8,
+ "max_rounds": 2,
+ "format": "loop-engine-graph/v1",
+ "entry": "static_hooks",
+ "nodes": [
+  {
+   "id": "static_hooks",
+   "kind": "script",
+   "description": "Deterministic: the change's diff (inputs.diff) holds no conflict marker or left-in debugger call and no secret-looking literal, and every changed file is inside inputs.allowed_paths and outside inputs.forbidden_paths.",
+   "check": "hook_static"
+  },
+  {
+   "id": "targeted_tests",
+   "kind": "script",
+   "description": "The repository's targeted tests for the change, an allowlisted argv bound by serve's --repo-gate-config (check hook_tests) and run in a detached worktree; BLOCKED when nothing binds it.",
+   "check": "hook_tests"
+  },
+  {
+   "id": "repair",
+   "kind": "worker",
+   "description": "Fix what the failed hook reported, inside the same paths, and commit it on the task branch.",
+   "agent": "builder",
+   "model": "builder"
+  },
+  {
+   "id": "rollback",
+   "kind": "script",
+   "description": "Deterministic: the rollback of the change (git revert of inputs.base_sha..inputs.head_sha, or discarding an uncommitted change) drafted as an argv plan and recorded; nothing is pushed or run.",
+   "check": "hook_rollback"
+  },
+  {
+   "id": "owner_check",
+   "kind": "ask",
+   "description": "A person decides when a hook could not run (blocked).",
+   "question": "A verification hook could not run. Treat the change as verified anyway?",
+   "deadline_days": 3
+  },
+  {
+   "id": "hooks_passed",
+   "kind": "deliver",
+   "description": "Every hook passed: the change is verified.",
+   "action": "hook_verdict_pass"
+  },
+  {
+   "id": "rolled_back",
+   "kind": "abort",
+   "description": "The hooks still fail after the repairs; the rollback is drafted.",
+   "reason": "hook_rolled_back"
+  },
+  {
+   "id": "rollback_failed",
+   "kind": "abort",
+   "description": "Not even the rollback could be drafted; a person must look.",
+   "reason": "hook_rollback_failed"
+  }
+ ],
+ "panels": [],
+ "edges": [
+  {
+   "from": "static_hooks",
+   "to": "targeted_tests",
+   "on": "PASS"
+  },
+  {
+   "from": "static_hooks",
+   "to": "repair",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "rollback"
+  },
+  {
+   "from": "static_hooks",
+   "to": "owner_check",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "targeted_tests",
+   "to": "hooks_passed",
+   "on": "PASS"
+  },
+  {
+   "from": "targeted_tests",
+   "to": "repair",
+   "on": "FAIL",
+   "max_rounds": 2,
+   "on_exhausted": "rollback"
+  },
+  {
+   "from": "targeted_tests",
+   "to": "owner_check",
+   "on": "BLOCKED"
+  },
+  {
+   "from": "repair",
+   "to": "static_hooks",
+   "on": null
+  },
+  {
+   "from": "rollback",
+   "to": "rolled_back",
+   "on": "PASS"
+  },
+  {
+   "from": "rollback",
+   "to": "rollback_failed",
+   "on": "OTHERWISE"
+  },
+  {
+   "from": "owner_check",
+   "to": "hooks_passed",
+   "on": "YES"
+  },
+  {
+   "from": "owner_check",
+   "to": "rollback",
+   "on": "NO"
+  }
+ ]
+}

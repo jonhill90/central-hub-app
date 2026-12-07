@@ -7,7 +7,7 @@ import { graphTopology, type GraphEntry, type GraphTopology } from '@/lib/loop-c
 import { CATALOG_FILTERS, OPERATIONAL_GRAPHS, filterGraphs, isOperational, operationalBadge } from '@/lib/operational-graphs'
 import { GraphCatalog } from '@/components/GraphCatalog'
 
-// Spec 0048: the sixteen graphs loop-engine ships, the seven operational ones of arXiv:2608.21156v2 badged, and the
+// Spec 0048: the graphs loop-engine ships (sixteen then, nineteen since spec 0057), the seven operational ones of arXiv:2608.21156v2 badged, and the
 // /loops catalog's All / Operational / Delivery pills. tests/fixtures/loop-graphs/ is what GET /graphs/<name> draws
 // (CI's topology check compares it with services/loop-engine/graphs/).
 const DIR = 'tests/fixtures/loop-graphs'
@@ -16,13 +16,14 @@ const load = (n: string) => graphTopology(JSON.parse(readFileSync(path.join(DIR,
 const ENTRIES: GraphEntry[] = NAMES.map((n) => ({ name: n, valid: true, id: load(n).id, node_count: load(n).nodes.length }))
 
 describe('the four new operational graphs (spec 0048)', () => {
-  it('sixteen valid graphs; each new one is scripts, asks and ends only, with its own checks', () => {
-    expect(NAMES).toHaveLength(16)
+  it('nineteen valid graphs since spec 0057; each new one of spec 0048 is scripts, asks and ends only, with its own checks', () => {
+    expect(NAMES).toHaveLength(19)
     for (const n of NAMES) expect(load(n).valid, n).toBe(true)
     const checks = (n: string) => load(n).nodes.filter((x) => x.kind === 'script').map((x) => x.check)
     expect(checks('saga-compensate.json')).toEqual(['saga_inspect', 'saga_plan', 'saga_compensate', 'saga_verify'])
-    expect(checks('ontology-evolve.json')).toEqual(['ontology_scan', 'ontology_draft', 'ontology_validate', 'ontology_propose'])
-    expect(checks('graph-evolve.json')).toEqual(['evolve_collect', 'evolve_classify', 'evolve_draft', 'evolve_record'])
+    // Spec 0057: G-Onto applies an approved version; G-Evolve checks and replays a candidate graph.
+    expect(checks('ontology-evolve.json')).toEqual(['ontology_scan', 'ontology_draft', 'ontology_validate', 'ontology_propose', 'ontology_apply'])
+    expect(checks('graph-evolve.json')).toEqual(['evolve_collect', 'evolve_classify', 'evolve_draft', 'evolve_candidate', 'evolve_counterfactual', 'evolve_record'])
     expect(checks('topology-route.json')).toEqual(['topology_collect', 'topology_score', 'topology_recommend', 'topology_apply'])
     for (const n of ['saga-compensate.json', 'ontology-evolve.json', 'graph-evolve.json', 'topology-route.json']) {
       expect(new Set(load(n).nodes.map((x) => x.kind)), n).toEqual(new Set(load(n).nodes.map((x) => x.kind).filter((k) => ['script', 'ask', 'deliver', 'abort'].includes(k))))
@@ -50,26 +51,26 @@ describe('the four new operational graphs (spec 0048)', () => {
 })
 
 describe('the /loops graph catalog filter pills (spec 0048)', () => {
-  it('splits the sixteen into seven operational and nine delivery graphs, the filter keeping the order', () => {
+  it('splits the nineteen into seven operational and twelve delivery graphs, the filter keeping the order', () => {
     expect(CATALOG_FILTERS).toEqual(['all', 'operational', 'delivery'])
     expect(filterGraphs(ENTRIES, 'all')).toEqual(ENTRIES)
     const ops = filterGraphs(ENTRIES, 'operational')
     const delivery = filterGraphs(ENTRIES, 'delivery')
-    expect([ops.length, delivery.length]).toEqual([7, 9])
+    expect([ops.length, delivery.length]).toEqual([7, 12])
     expect(ops.map((g) => g.name)).toEqual(NAMES.filter((n) => n in OPERATIONAL_GRAPHS))
     expect(delivery.map((g) => g.name)).toContain('pr-review-loop.json')
     expect(delivery.some((g) => isOperational(g.name))).toBe(false)
   })
   it('renders the count, the three pills with All pressed, and every operational badge', () => {
     const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: [...ENTRIES, { name: 'broken.json', valid: false }] }))
-    expect(html).toContain(' Loop Definitions (16)</h2>')
+    expect(html).toContain(' Loop Definitions (19)</h2>')
     expect(html).toContain('role="group" aria-label="Show loop definitions"')
-    expect(html).toContain('aria-pressed="true">All <b>16</b></button>')
+    expect(html).toContain('aria-pressed="true">All <b>19</b></button>')
     expect(html).toContain('aria-pressed="false">Operational <b>7</b></button>')
-    expect(html).toContain('aria-pressed="false">Delivery <b>9</b></button>')
+    expect(html).toContain('aria-pressed="false">Delivery <b>12</b></button>')
     for (const badge of Object.values(OPERATIONAL_GRAPHS)) expect(html).toContain(`<span class="gc-tag">${badge}</span>`)
     expect(html.match(/<li class="gc-op">/g)).toHaveLength(7)
-    expect(html.match(/<li>/g)).toHaveLength(9)
+    expect(html.match(/<li>/g)).toHaveLength(12)
     expect(html).toContain('href="/runs?view=graph&amp;graph=topology-route.json"')
     expect(html).not.toContain('broken.json')
   })

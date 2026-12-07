@@ -38,6 +38,14 @@ created, a fact asserted, a connector called), append-only but for one change: a
 run, the kind and the target, so a resumed step records nothing twice. `copy_steps` copies a run's settled steps up
 to a step index into another run (a fork, `POST /runs/<id>/fork`), each row as it was. An older SQLite file keeps its
 status CHECK and so refuses WAITING_CHILDREN until it is made again.
+
+Spec 0057 adds two records. `agent_messages`: a typed message one run sends another (from_run_id, to_run_id, the
+agents, a channel, a type, what it replies to, a JSON payload), sent once by its id, acknowledged once by the run it is
+to, never deleted; sending and acknowledging are `agent_message` events on the runs' timelines. `ontology_versions` and
+`ontology_history`: versioned ontology documents proposed by ontology_evolve.py, at most one `active` (in force), each
+apply superseding the one in force and each rollback restoring it, every step an append-only history row naming the
+sha256 of the document in force before (the rollback snapshot), and an apply within a run an `ontology_change` effect.
+An older SQLite file keeps its event-kind and effect-kind CHECKs, and so refuses those until it is made again.
 """
 
 from __future__ import annotations
@@ -58,14 +66,23 @@ OPEN_STATUSES = ("RUNNING", "PAUSED_ASK", "UNKNOWN", "WAITING_CHILDREN")
 # Runs that hold a slot: running on some server, or not seen to stop. A parked run (WAITING_CHILDREN, spec 0056) holds none.
 SLOT_STATUSES = ("RUNNING", "UNKNOWN")
 # Spec 0056: the effect ledger's kinds and statuses.
-EFFECT_KINDS = ("child_run", "task_created", "fact_asserted", "connector_call", "repo_gate", "rollback")
+EFFECT_KINDS = ("child_run", "task_created", "fact_asserted", "connector_call", "repo_gate", "rollback",
+                "agent_message", "ontology_change")  # spec 0057: the last two
 EFFECT_STATUSES = ("applied", "compensated", "irreversible", "recorded")
 EFFECT_ID = re.compile(r"^fx-[0-9a-f]{24}$")
 EFFECT_TARGET_MAX = 300
 EFFECT_LIST_MAX = 500
+# Spec 0057: the agents' messages between runs.
+MESSAGE_ID = re.compile(r"^msg-[0-9a-f]{24}$")
+MESSAGE_TYPES = ("request", "reply", "note", "handoff", "finding")
+MESSAGE_CHANNEL = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,63}$")
+MESSAGE_AGENT = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+MESSAGE_PAYLOAD_MAX = 8_000
+MESSAGE_LIST_MAX = 200
 STEP_STATUSES = ("ok", "crash", "timeout", "malformed")
 STEP_VERDICTS = ("PASS", "FAIL", "BLOCKED", "ESCALATE", "YES", "NO")
-EVENT_KINDS = ("created", "resumed", "ask", "answer", "steer", "finished", "collision_override", "reclaim_freed")
+EVENT_KINDS = ("created", "resumed", "ask", "answer", "steer", "finished", "collision_override", "reclaim_freed",
+               "agent_message")  # spec 0057: agent_message
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_STEER = 4000
@@ -112,7 +129,7 @@ CREATE TABLE IF NOT EXISTS events (
   event_id   INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id     TEXT NOT NULL REFERENCES runs (run_id),
   kind       TEXT NOT NULL CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished',
-                                         'collision_override', 'reclaim_freed')),
+                                         'collision_override', 'reclaim_freed', 'agent_message')),
   node_id    TEXT,
   step_index INTEGER,
   body       TEXT NOT NULL,
@@ -148,7 +165,7 @@ CREATE TABLE IF NOT EXISTS effect_ledger (
   run_id         TEXT NOT NULL REFERENCES runs (run_id),
   step_id        TEXT,
   effect_kind    TEXT NOT NULL CHECK (effect_kind IN ('child_run', 'task_created', 'fact_asserted', 'connector_call',
-                                                      'repo_gate', 'rollback')),
+                                                      'repo_gate', 'rollback', 'agent_message', 'ontology_change')),
   target_ref     TEXT NOT NULL CHECK (length(target_ref) BETWEEN 1 AND 300),
   payload_json   TEXT NOT NULL CHECK (json_type(payload_json) = 'object'),
   status         TEXT NOT NULL CHECK (status IN ('applied', 'compensated', 'irreversible', 'recorded')),
@@ -165,6 +182,72 @@ CREATE TRIGGER IF NOT EXISTS effect_ledger_compensated_once BEFORE UPDATE ON eff
     OR NEW.target_ref IS NOT OLD.target_ref OR NEW.payload_json IS NOT OLD.payload_json
     OR NEW.created_at IS NOT OLD.created_at
   BEGIN SELECT RAISE(ABORT, 'an effect is marked compensated once and never changed otherwise'); END;
+CREATE TABLE IF NOT EXISTS agent_messages (
+  message_id    TEXT PRIMARY KEY CHECK (length(message_id) = 28),
+  from_run_id   TEXT NOT NULL REFERENCES runs (run_id),
+  to_run_id     TEXT NOT NULL REFERENCES runs (run_id),
+  from_agent    TEXT CHECK (from_agent IS NULL OR length(from_agent) BETWEEN 1 AND 64),
+  to_agent      TEXT CHECK (to_agent IS NULL OR length(to_agent) BETWEEN 1 AND 64),
+  channel       TEXT NOT NULL CHECK (length(channel) BETWEEN 1 AND 64),
+  message_type  TEXT NOT NULL CHECK (message_type IN ('request', 'reply', 'note', 'handoff', 'finding')),
+  in_reply_to   TEXT,
+  payload_json  TEXT NOT NULL CHECK (json_type(payload_json) = 'object'),
+  created_at    TEXT NOT NULL,
+  acked_at      TEXT,
+  CHECK (from_run_id <> to_run_id)
+);
+CREATE INDEX IF NOT EXISTS agent_messages_to ON agent_messages (to_run_id, created_at);
+CREATE INDEX IF NOT EXISTS agent_messages_from ON agent_messages (from_run_id, created_at);
+CREATE TRIGGER IF NOT EXISTS agent_messages_no_delete BEFORE DELETE ON agent_messages
+  BEGIN SELECT RAISE(ABORT, 'agent_messages is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS agent_messages_acked_once BEFORE UPDATE ON agent_messages
+  WHEN OLD.acked_at IS NOT NULL OR NEW.acked_at IS NULL OR NEW.message_id IS NOT OLD.message_id
+    OR NEW.from_run_id IS NOT OLD.from_run_id OR NEW.to_run_id IS NOT OLD.to_run_id
+    OR NEW.from_agent IS NOT OLD.from_agent OR NEW.to_agent IS NOT OLD.to_agent OR NEW.channel IS NOT OLD.channel
+    OR NEW.message_type IS NOT OLD.message_type OR NEW.in_reply_to IS NOT OLD.in_reply_to
+    OR NEW.payload_json IS NOT OLD.payload_json OR NEW.created_at IS NOT OLD.created_at
+  BEGIN SELECT RAISE(ABORT, 'an agent message is acknowledged once and never changed otherwise'); END;
+CREATE TABLE IF NOT EXISTS ontology_versions (
+  version_id         TEXT PRIMARY KEY CHECK (length(version_id) = 27),
+  version            TEXT NOT NULL CHECK (length(version) BETWEEN 3 AND 16),
+  base_version       TEXT NOT NULL CHECK (length(base_version) BETWEEN 3 AND 16),
+  base_sha256        TEXT NOT NULL CHECK (length(base_sha256) = 64),
+  document_json      TEXT NOT NULL CHECK (json_type(document_json) = 'object'),
+  document_sha256    TEXT NOT NULL CHECK (length(document_sha256) = 64),
+  patch_json         TEXT NOT NULL CHECK (json_type(patch_json) = 'object'),
+  status             TEXT NOT NULL CHECK (status IN ('proposed', 'active', 'superseded', 'rolled_back')),
+  proposed_by_run_id TEXT,
+  created_at         TEXT NOT NULL,
+  applied_at         TEXT,
+  rolled_back_at     TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ontology_versions_one_active ON ontology_versions (status) WHERE status = 'active';
+CREATE TRIGGER IF NOT EXISTS ontology_versions_no_delete BEFORE DELETE ON ontology_versions
+  BEGIN SELECT RAISE(ABORT, 'ontology_versions are never deleted'); END;
+CREATE TRIGGER IF NOT EXISTS ontology_versions_content_fixed BEFORE UPDATE ON ontology_versions
+  WHEN NEW.version_id IS NOT OLD.version_id OR NEW.version IS NOT OLD.version
+    OR NEW.base_version IS NOT OLD.base_version OR NEW.base_sha256 IS NOT OLD.base_sha256
+    OR NEW.document_json IS NOT OLD.document_json OR NEW.document_sha256 IS NOT OLD.document_sha256
+    OR NEW.patch_json IS NOT OLD.patch_json OR NEW.proposed_by_run_id IS NOT OLD.proposed_by_run_id
+    OR NEW.created_at IS NOT OLD.created_at
+  BEGIN SELECT RAISE(ABORT, 'an ontology version''s content never changes, only its status'); END;
+CREATE TABLE IF NOT EXISTS ontology_history (
+  seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+  version_id      TEXT NOT NULL REFERENCES ontology_versions (version_id),
+  action          TEXT NOT NULL CHECK (action IN ('propose', 'apply', 'rollback')),
+  from_version_id TEXT,
+  to_version_id   TEXT,
+  snapshot_sha256 TEXT NOT NULL CHECK (length(snapshot_sha256) = 64),
+  actor           TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
+  run_id          TEXT,
+  effect_id       TEXT,
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ontology_history_version ON ontology_history (version_id, seq);
+CREATE TRIGGER IF NOT EXISTS ontology_history_append_only_u BEFORE UPDATE ON ontology_history
+  BEGIN SELECT RAISE(ABORT, 'ontology_history is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS ontology_history_append_only_d BEFORE DELETE ON ontology_history
+  BEGIN SELECT RAISE(ABORT, 'ontology_history is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS runs_no_delete BEFORE DELETE ON runs
   BEGIN SELECT RAISE(ABORT, 'runs are never deleted'); END;
 CREATE TRIGGER IF NOT EXISTS runs_identity_fixed BEFORE UPDATE ON runs
@@ -474,6 +557,189 @@ class CheckpointStore:
             "UPDATE effect_ledger SET status = 'compensated', compensated_by = ? WHERE effect_id = ? AND status = 'applied'",
             (compensated_by, effect_id))
         return cursor.rowcount == 1
+
+    # --- spec 0057: the agents' messages between runs, and the ontology's versions --------------------------------------
+    # Written once for both stores: `_q` runs one statement (`?` a parameter, `?j` a JSON one, `?t` a time) on the
+    # tables `_T` prefixes, `_qtx` is one transaction. PgCheckpointStore gives the PostgreSQL forms.
+
+    _T = ""
+
+    def _q(self, sql: str, params: tuple = ()) -> Any:
+        return self._db.execute(sql.replace("?j", "?").replace("?t", "?").format(t=self._T), params)
+
+    def _qtx(self) -> Any:
+        return self._tx()
+
+    def send_agent_message(self, from_run_id: str, to_run_id: str, payload: dict, *, channel: str = "default",
+                           message_type: str = "note", from_agent: str | None = None, to_agent: str | None = None,
+                           in_reply_to: str | None = None, key: Any = None) -> tuple[dict, bool]:
+        """One typed message from a run to another (spec 0057), once: its id comes from the two runs, the channel, the
+        type, what it replies to and `key` (else the payload), so a step that sends again adds nothing. A new message is
+        an `agent_message` event on both runs' timelines (the payload stays in the message). (the row, created)."""
+        row = _message_row(from_run_id, to_run_id, payload, channel, message_type, from_agent, to_agent, in_reply_to,
+                           key)
+        for run_id in (from_run_id, to_run_id):
+            self._require_run(run_id)
+        if in_reply_to is not None and self.get_agent_message(in_reply_to) is None:
+            raise CheckpointError("in_reply_to names no message")
+        with self._qtx():
+            if self._q("SELECT 1 FROM {t}agent_messages WHERE message_id = ?", (row[0],)).fetchone() is not None:
+                created = False
+            else:
+                self._q("INSERT INTO {t}agent_messages (message_id, from_run_id, to_run_id, from_agent, to_agent, channel,"
+                        " message_type, in_reply_to, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?j, ?t)",
+                        (*row, self._clock()))
+                note = _message_event(row, payload)
+                self._event(from_run_id, "agent_message", {**note, "direction": "out"})
+                self._event(to_run_id, "agent_message", {**note, "direction": "in"})
+                created = True
+        return self.get_agent_message(row[0]), created  # type: ignore[return-value]
+
+    def get_agent_message(self, message_id: str) -> dict | None:
+        if not isinstance(message_id, str) or not MESSAGE_ID.match(message_id):
+            return None
+        found = self._q("SELECT * FROM {t}agent_messages WHERE message_id = ?", (message_id,)).fetchone()
+        return None if found is None else _message(found)
+
+    def agent_messages(self, run_id: str, *, direction: str = "both", channel: str | None = None,
+                       unacked: bool = False, limit: int = MESSAGE_LIST_MAX) -> list[dict]:
+        """A run's messages, oldest first: `in` (to it), `out` (from it) or `both`; one channel's, or only those not yet
+        acknowledged."""
+        if direction not in ("in", "out", "both"):
+            raise CheckpointError("direction is in, out or both")
+        if type(limit) is not int or not 1 <= limit <= MESSAGE_LIST_MAX:
+            raise CheckpointError(f"limit is a whole number from 1 to {MESSAGE_LIST_MAX}")
+        where = {"in": "to_run_id = ?", "out": "from_run_id = ?", "both": "(to_run_id = ? OR from_run_id = ?)"}[direction]
+        params: list = [run_id] * (2 if direction == "both" else 1)
+        if channel is not None:
+            where += " AND channel = ?"
+            params.append(channel)
+        if unacked:
+            where += " AND acked_at IS NULL"
+        rows = self._q(f"SELECT * FROM {{t}}agent_messages WHERE {where} ORDER BY created_at, message_id LIMIT ?",
+                       (*params, limit)).fetchall()
+        return [_message(r) for r in rows]
+
+    def ack_agent_message(self, message_id: str, run_id: str) -> bool:
+        """The run a message was sent to acknowledges it, once (an `agent_message` event says so); False when it was
+        acknowledged before. CheckpointError when it is not that run's message."""
+        found = self.get_agent_message(message_id)
+        if found is None or found["to_run_id"] != run_id:
+            raise CheckpointError("no such message to this run")
+        with self._qtx():
+            done = self._q("UPDATE {t}agent_messages SET acked_at = ?t WHERE message_id = ? AND acked_at IS NULL",
+                           (self._clock(), message_id)).rowcount == 1
+            if done:
+                self._event(run_id, "agent_message", {"direction": "ack", "message_id": message_id,
+                                                      "channel": found["channel"], "from_run_id": found["from_run_id"],
+                                                      "to_run_id": run_id})
+        return done
+
+    def ontology_versions(self, limit: int = 50) -> list[dict]:
+        """Every ontology version recorded (spec 0057), newest first."""
+        rows = self._q("SELECT * FROM {t}ontology_versions ORDER BY created_at DESC, version_id DESC LIMIT ?",
+                       (max(1, min(int(limit), 500)),)).fetchall()
+        return [_onto_version(r) for r in rows]
+
+    def get_ontology_version(self, version_id: str) -> dict | None:
+        found = self._q("SELECT * FROM {t}ontology_versions WHERE version_id = ?", (version_id,)).fetchone()
+        return None if found is None else _onto_version(found)
+
+    def active_ontology_version(self) -> dict | None:
+        """The applied version now in force, or None: the file's own ontology.json is."""
+        found = self._q("SELECT * FROM {t}ontology_versions WHERE status = 'active'").fetchone()
+        return None if found is None else _onto_version(found)
+
+    def ontology_history(self, version_id: str | None = None) -> list[dict]:
+        if version_id is None:
+            rows = self._q("SELECT * FROM {t}ontology_history ORDER BY seq").fetchall()
+        else:
+            rows = self._q("SELECT * FROM {t}ontology_history WHERE version_id = ? ORDER BY seq", (version_id,)).fetchall()
+        return [{k: r[k] for k in ("seq", "version_id", "action", "from_version_id", "to_version_id",
+                                   "snapshot_sha256", "actor", "run_id", "effect_id")}
+                | {"created_at": iso_utc(r["created_at"])} for r in rows]
+
+    def propose_ontology_version(self, version: dict, *, actor: str, run_id: str | None = None) -> tuple[dict, bool]:
+        """Record a validated version (ontology_evolve.proposed_version's) as proposed, once by its id."""
+        with self._qtx():
+            if self._q("SELECT 1 FROM {t}ontology_versions WHERE version_id = ?", (version["version_id"],)).fetchone():
+                created = False
+            else:
+                self._q("INSERT INTO {t}ontology_versions (version_id, version, base_version, base_sha256, document_json,"
+                        " document_sha256, patch_json, status, proposed_by_run_id, created_at) VALUES (?, ?, ?, ?, ?j, ?,"
+                        " ?j, 'proposed', ?, ?t)",
+                        (version["version_id"], version["version"], version["base_version"], version["base_sha256"],
+                         canonical_json(version["document"]), version["document_sha256"],
+                         canonical_json(version["patch"]), run_id, self._clock()))
+                self._history(version["version_id"], "propose", None, None, version["base_sha256"], actor, run_id, None)
+                created = True
+        return self.get_ontology_version(version["version_id"]), created  # type: ignore[return-value]
+
+    def apply_ontology_version(self, version_id: str, file_sha256: str, *, actor: str,
+                               run_id: str | None = None) -> dict:
+        """Make a proposed (or rolled back) version the one in force, in one transaction: the version in force before
+        is superseded and kept as the rollback snapshot (its sha256 in the history row); with `run_id`, an
+        `ontology_change` effect of that run. Idempotent: a version in force already changes nothing. 409 when the
+        version was drafted against another ontology than the one in force now (`file_sha256` is the file's, in
+        force when no version is)."""
+        with self._qtx():
+            target = self.get_ontology_version(version_id)
+            if target is None:
+                raise OntologyVersionError(404, "no such ontology version")
+            if target["status"] == "active":
+                return {"version_id": version_id, "changed": False, "status": "active"}
+            current = self.active_ontology_version()
+            current_sha = current["document_sha256"] if current else file_sha256
+            if target["base_sha256"] != current_sha:
+                raise OntologyVersionError(409, "the version was drafted against another ontology than the one in "
+                                                "force: propose it again")
+            effect_id = None
+            if run_id is not None:
+                effect_id = self.record_effect(run_id, "ontology_change", f"ontology:{version_id}", {
+                    "version": target["version"], "from_version_id": current["version_id"] if current else None,
+                    "document_sha256": target["document_sha256"], "snapshot_sha256": current_sha})["effect_id"]
+            if current is not None:
+                self._q("UPDATE {t}ontology_versions SET status = 'superseded' WHERE version_id = ?",
+                        (current["version_id"],))
+            self._q("UPDATE {t}ontology_versions SET status = 'active', applied_at = ?t, rolled_back_at = NULL"
+                    " WHERE version_id = ?", (self._clock(), version_id))
+            self._history(version_id, "apply", current["version_id"] if current else None, version_id, current_sha,
+                          actor, run_id, effect_id)
+        return {"version_id": version_id, "changed": True, "status": "active", "effect_id": effect_id,
+                "superseded": current["version_id"] if current else None, "snapshot_sha256": current_sha}
+
+    def rollback_ontology_version(self, version_id: str, *, actor: str, run_id: str | None = None) -> dict:
+        """Take the version in force back, in one transaction: it is rolled_back and the version it superseded (its
+        apply's history row names it) is in force again, or the file's ontology when it superseded none; the apply's
+        effect, when one was recorded, is marked compensated. Idempotent: a version rolled back already changes
+        nothing. 409 for a version not in force (roll back the newer one first)."""
+        with self._qtx():
+            target = self.get_ontology_version(version_id)
+            if target is None:
+                raise OntologyVersionError(404, "no such ontology version")
+            if target["status"] == "rolled_back":
+                return {"version_id": version_id, "changed": False, "status": "rolled_back"}
+            if target["status"] != "active":
+                raise OntologyVersionError(409, f"the version is {target['status']}, not in force: only the version "
+                                                "in force is rolled back")
+            applied = [h for h in self.ontology_history(version_id) if h["action"] == "apply"][-1]
+            previous = applied["from_version_id"]
+            self._q("UPDATE {t}ontology_versions SET status = 'rolled_back', rolled_back_at = ?t WHERE version_id = ?",
+                    (self._clock(), version_id))
+            if previous is not None:
+                self._q("UPDATE {t}ontology_versions SET status = 'active' WHERE version_id = ?", (previous,))
+            compensated = False
+            if applied["effect_id"]:
+                compensated = self.compensate_effect(applied["effect_id"], run_id or version_id)
+            self._history(version_id, "rollback", version_id, previous, target["document_sha256"], actor, run_id, None)
+        return {"version_id": version_id, "changed": True, "status": "rolled_back", "restored": previous,
+                "effect_compensated": compensated}
+
+    def _history(self, version_id: str, action: str, from_id: str | None, to_id: str | None, snapshot: str,
+                 actor: str, run_id: str | None, effect_id: str | None) -> None:
+        self._q("INSERT INTO {t}ontology_history (version_id, action, from_version_id, to_version_id, snapshot_sha256,"
+                " actor, run_id, effect_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?t)",
+                (version_id, action, from_id, to_id, snapshot, actor[:128], run_id, effect_id, self._clock()))
 
     # --- a fork (spec 0056) ---------------------------------------------------------------------------------------------
 
@@ -845,6 +1111,83 @@ def _effect(row: Any) -> dict:
     payload = row["payload_json"]
     out["payload"] = json.loads(payload) if isinstance(payload, str) else payload
     out["created_at"] = iso_utc(row["created_at"])
+    return out
+
+
+
+
+class OntologyVersionError(CheckpointError):
+    """An ontology version cannot be applied or rolled back as asked: 404 or 409, and a fixed sentence."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _message_row(from_run_id: Any, to_run_id: Any, payload: Any, channel: Any, message_type: Any, from_agent: Any,
+                 to_agent: Any, in_reply_to: Any, key: Any) -> tuple:
+    """(message id, the row's values but its time), every field checked."""
+    import hashlib
+
+    for run_id in (from_run_id, to_run_id):
+        if not isinstance(run_id, str) or not RUN_ID.match(run_id):
+            raise CheckpointError("a message names the run it is from and the run it is to")
+    if from_run_id == to_run_id:
+        raise CheckpointError("a run sends a message to another run, never to itself")
+    if not isinstance(channel, str) or not MESSAGE_CHANNEL.match(channel):
+        raise CheckpointError("channel is 1 to 64 lower-case letters, digits, '_', '.', ':' or '-'")
+    if message_type not in MESSAGE_TYPES:
+        raise CheckpointError(f"message_type is one of {', '.join(MESSAGE_TYPES)}")
+    for agent in (from_agent, to_agent):
+        if agent is not None and (not isinstance(agent, str) or not MESSAGE_AGENT.match(agent)):
+            raise CheckpointError("an agent is a workbench agent id")
+    if in_reply_to is not None and (not isinstance(in_reply_to, str) or not MESSAGE_ID.match(in_reply_to)):
+        raise CheckpointError("in_reply_to is a message id")
+    if not isinstance(payload, dict):
+        raise CheckpointError("a message's payload is a JSON object")
+    try:
+        body = canonical_json(payload)
+    except (TypeError, ValueError):
+        raise CheckpointError("a message's payload is a JSON object") from None
+    if len(body) > MESSAGE_PAYLOAD_MAX:
+        raise CheckpointError(f"a message's payload is at most {MESSAGE_PAYLOAD_MAX:,} characters of JSON")
+    from .ontology import looks_like_a_credential
+
+    if looks_like_a_credential(body):
+        raise CheckpointError("a message's payload looks like it holds a credential; it is not sent")
+    digest = hashlib.sha256(canonical_json([from_run_id, to_run_id, channel, message_type, in_reply_to,
+                                            body if key is None else key]).encode("utf-8")).hexdigest()
+    return ("msg-" + digest[:24], from_run_id, to_run_id, from_agent, to_agent, channel, message_type, in_reply_to,
+            body)
+
+
+def _message_event(row: tuple, payload: dict) -> dict:
+    note = {"message_id": row[0], "from_run_id": row[1], "to_run_id": row[2], "from_agent": row[3],
+            "to_agent": row[4], "channel": row[5], "message_type": row[6]}
+    if row[7] is not None:
+        note["in_reply_to"] = row[7]
+    if isinstance(payload.get("summary"), str):
+        note["summary"] = payload["summary"][:200]
+    return note
+
+
+def _message(row: Any) -> dict:
+    out = {k: row[k] for k in ("message_id", "from_run_id", "to_run_id", "from_agent", "to_agent", "channel",
+                               "message_type", "in_reply_to")}
+    payload = row["payload_json"]
+    out["payload"] = json.loads(payload) if isinstance(payload, str) else payload
+    out["created_at"], out["acked_at"] = iso_utc(row["created_at"]), iso_utc(row["acked_at"])
+    return out
+
+
+def _onto_version(row: Any) -> dict:
+    out = {k: row[k] for k in ("version_id", "version", "base_version", "base_sha256", "document_sha256", "status",
+                               "proposed_by_run_id")}
+    for key, column in (("document", "document_json"), ("patch", "patch_json")):
+        value = row[column]
+        out[key] = json.loads(value) if isinstance(value, str) else value
+    for key in ("created_at", "applied_at", "rolled_back_at"):
+        out[key] = iso_utc(row[key])
     return out
 
 

@@ -217,6 +217,7 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
         "runtime_facts", "workbench_connectors", "workbench_plugins", "chat_threads", "chat_messages", "harness_workers",
         "harness_jobs", "ontology_meta", "ontology_kinds", "ontology_predicates", "box_executions", "box_events",
         "scheduled_triggers", "skill_sources", "box_templates", "effect_ledger",
+        "agent_messages", "ontology_versions", "ontology_history",  # spec 0057, the checkpoint store's
     }
     # Spec 0056's effect_ledger is the checkpoint store's, beside its runs. Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's, spec 0035's
     # workbench_* tables the workbench store's, spec 0039's work_* tables the task board's and spec 0041's runtime_facts
@@ -225,6 +226,7 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
             SqliteRuntimeFactsStore() as facts:
         for table, columns in pg.items():
             db = (ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_")
+                  else store._db if table in ("ontology_versions", "ontology_history")
                   else wb._db if table.startswith(("workbench_", "chat_", "harness_", "ontology_", "box_", "scheduled_", "skill_"))
                   else work._db if table.startswith("work_")
                   else facts._db if table == "runtime_facts" else store._db)

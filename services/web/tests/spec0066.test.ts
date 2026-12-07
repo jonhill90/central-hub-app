@@ -396,4 +396,28 @@ describe('what spec 0066 took out, and its rules', () => {
     const bad = new RegExp(['#[0-9a-fA-F]{3,8}\\b', '/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini', 'ts' + '\\.net', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+'].join('|'))
     for (const f of files) expect(src(f), f).not.toMatch(bad)
   })
+  it('vaultFiles stops symlink cycles and reads oversized notes strictly up to VAULT_MAX_BYTES', async () => {
+    const { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { VAULT_MAX_BYTES, vaultFiles } = await import('../src/lib/notebook')
+    const dir = mkdtempSync(join(tmpdir(), 'hub-nb-cycle-'))
+    const prevDir = process.env.HUB_NOTEBOOK_DIR
+    const prevOpen = process.env.HUB_ALLOW_OPEN_DATA
+    try {
+      mkdirSync(join(dir, 'sub'))
+      writeFileSync(join(dir, 'sub', 'a.md'), '# A\n' + 'x'.repeat(VAULT_MAX_BYTES + 4096))
+      symlinkSync(dir, join(dir, 'sub', 'loop-back'))
+      process.env.HUB_NOTEBOOK_DIR = dir
+      process.env.HUB_ALLOW_OPEN_DATA = 'yes'
+      const res = vaultFiles()
+      expect(res.files).toHaveLength(1)
+      expect(res.files[0].path).toBe('sub/a.md')
+      expect(Buffer.byteLength(res.files[0].text, 'utf8')).toBeLessThanOrEqual(VAULT_MAX_BYTES)
+    } finally {
+      if (prevDir === undefined) delete process.env.HUB_NOTEBOOK_DIR; else process.env.HUB_NOTEBOOK_DIR = prevDir
+      if (prevOpen === undefined) delete process.env.HUB_ALLOW_OPEN_DATA; else process.env.HUB_ALLOW_OPEN_DATA = prevOpen
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

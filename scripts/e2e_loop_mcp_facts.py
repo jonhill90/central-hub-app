@@ -13,7 +13,7 @@ PostgreSQL 16's initdb and pg_ctl under /tmp, on a Unix socket only, removed aft
 
 In that database it applies facts-db's three tables with facts_loader's and facts_reader's grants, and loop-engine's
 schema with `migrate`, run twice. Every role signs in with a random password from a libpq password file, so no DSN
-holds one. Then it starts `serve` on a free loopback port with a random bearer token and the sixteen starter graphs,
+holds one. Then it starts `serve` on a free loopback port with a random bearer token and the nineteen starter graphs,
 and checks, in order, the numbered acceptance lines of spec 0027 (one `ok` line each), with spec 0031's check (the
 pressure gate's typed absence, a collision overridden through loop_start with an audited force_reason, and reclaim)
 and spec 0038's (a live chat turn with a workbench agent, against a stand-in OpenAI-compatible provider on loopback

@@ -534,3 +534,13 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 - **`/agents`:** an idle scene says "standing by" once.
 - **`/harness`:** the C4 legend reads "CC0/MIT brand marks & custom system icons" and names the boxes drawn in-house; the hopping tag takes the first place clear of every label and dot (`placeHop()` in `src/lib/loop-topology.ts`).
 - Tested in `tests/spec0070.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).
+
+## An ask card on every first screen and an agent roster that comes alive (spec 0071)
+
+[Spec 0071](../specs/0071-home-ask-card-mobile-and-agents-roster-stat-sheet.md):
+
+- **Graph runs, attributed to agents** (`src/lib/agent-roster.ts`): a loop event at a node is the event of the agent that node runs as (`graphAgents()`, `attributeToAgents()`); a run is one of an agent's sessions when a step at one of its nodes settled (`runsOfAgent()`, `agentSessions()`, `liveSessions()`).
+- **`/`:** the Default-if-no-reply card is I7's NEEDS YOUR CALL card: who waits and where, the 24h deadline bar and `No reply by HH:MM UTC → stays paused (fail-closed)`, its edge pulsing. With no ask it says `All clear — no pending escalation; asks show their 24h default here.` over an empty 24h track and the default an ask would take. At 640px or narrower it comes first, before the overnight strip and the milestone track, so all three are on a phone's first screen. The head is a hero band and each first-screen card is raised in its own tone, in both themes.
+- **`/agents`:** the page opens on the roster (`RosterGrid` in `src/components/interactions/AgentRoster.tsx`): one card per workbench agent or sheet, and each starter blueprint no agent has taken as a dashed ghost node. Each card has its role picture in a status aura (working, waiting, asleep, ghost), its bot head, model, box, skills, tools and loops, its live activity, its sessions and its page. The agent cursor lands on the agent acting most recently, or is parked and says so. Labels wrap; none is cut.
+- **`/agents/[agent]`:** I1's stat sheet (`StatSheetI1`): the heading, the sheet's purpose, the rules, then six rows (Skills, Tools, Loops, Ceiling, Box, Runs) that fill row by row; a row the events touch is lit. Beside it the sessions list (the agent's runs: status, node, verdict badge, link to `/runs/[runId]`; the page reads the steps of its loops' newest 8 runs) and the fleet as cards with bot heads and the cursor, then the newest turn.
+- Tested in `tests/spec0071.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).

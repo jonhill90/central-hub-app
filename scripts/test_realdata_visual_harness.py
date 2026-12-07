@@ -48,17 +48,26 @@ FACTS_FS_OK = {"stage": {"top": 220, "bottom": 660}, "dock": {"top": 300, "botto
 WORK_OK = {"work_backlog": {"top": 150, "bottom": 1900, "kpis": {"top": 210, "bottom": 300}, "connected": True, "view": "active",
                             "rows": 50, "first_bucket": "open", "rows_on_first_screen": 4},
            "work_deck": {"top": 1950, "bottom": 2000, "compact": True, "events": 0}}
+# Spec 0071: / 's ask card, /agents' roster and /agents/builder's I1 sheet, sessions and fleet when they pass.
+ASK_OK = {"top": 160, "bottom": 500, "first_screen": True, "starts_on_first_screen": True, "asks": 0, "state": "idle", "preview": True, "deadline_bars": 1}
+ROSTER_OK = {"top": 190, "bottom": 900, "cards": 6, "ghosts": 4, "bot_heads": 6, "role_pictures": 6, "chips": 30, "links": 6,
+             "cards_on_first_screen": 3, "clipped_labels": 0, "working": 0, "cursor": "parked", "awake_cards": 0, "sessions": 0}
+SHEET_OK = {"top": 300, "bottom": 760, "starts_on_first_screen": True, "first_screen": True, "heading": True, "meaning": True, "rules": 3,
+            "rows": 6, "rows_with_meaning": 6, "rows_filled": 4, "squares": 120, "squares_on": 40, "lit_rows": 0, "runs_known": False, "clipped_labels": 0}
+SESSIONS_IDLE = {"top": 300, "bottom": 400, "sessions": 0, "has_seed": False, "links": 0, "verdict_badges": 0, "status_pills": 0, "idle": True}
+FLEET_IDLE = {"cards": 2, "bot_heads": 2, "awake": 0, "cursor": "parked", "cursor_marks": 1}
 PAGE_OK = {
     "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": {**GL_FACTS, "drift": 2.4},
                "facts_first_screen": FACTS_FS_OK, "hover_probe": HOVER_OK},
     "/": {"testids_first_screen": {i: ON for i in ("home-systems-map", "home-night-shift", "home-milestones",
                                                          "home-default-if-no-reply", "home-changed-overnight")},
           "renderers": ["svg"], "systems_map": MAP_OK, "home_backlog": {"top": 700, "connected": True, "total": 268, "done": 120},
-          "home_clipped": {"overnight": 0, "milestones": 0}, "sam_why_truncated": False},
+          "home_clipped": {"overnight": 0, "milestones": 0}, "sam_why_truncated": False, "home_ask": ASK_OK},
     "/work": WORK_OK,
     "/harness": {"topo_hop": {"hop": "agent:builder", "side": "above", "overlaps": 0, "labels": 30}},
     "/dictionary": {"dictionary_cards": {"cards": 120, "min_card_font_px": 11.5, "static_fallback_cards": 0}},
-    "/agents": {"agents_at_work": {"working": 0, "lanes": 0, "walking": 0, "bots": 6, "standing_by_dupes": 0}},
+    "/agents": {"agents_at_work": {"working": 0, "lanes": 0, "walking": 0, "bots": 6, "standing_by_dupes": 0}, "agents_roster": ROSTER_OK},
+    "/agents/builder": {"agent_sheet": SHEET_OK, "agent_sessions": SESSIONS_IDLE, "agent_fleet": FLEET_IDLE, "agent_turn": False},
     "/studio": {"testids_first_screen": {"studio-palette": ON, "studio-grid": ON}, "studio": {"cards": 7, "preset": "command-ops"}},
     "/notebook": {"testids_first_screen": {"notebook-graph": ON}, "notebook_graph": {"state": "empty", "nodes": 0, "edges": 0}},
     "/runs": {"loop_definition_cards": 19, "runs_first_screen": {"deck": {"top": 160, "bottom": 640}, "idle": True, "sorter": {"top": 220, "bottom": 500}}},
@@ -89,18 +98,25 @@ def results(graph: dict | None, **route) -> list[dict]:
     return out
 
 
-AGENTS_RUN_OK = {"agents_at_work": {"working": 1, "lanes": 1, "walking": 1, "bots": 6, "standing_by_dupes": 0}}
+AGENTS_RUN_OK = {"agents_at_work": {"working": 1, "lanes": 1, "walking": 1, "bots": 6, "standing_by_dupes": 0},
+                 "agents_roster": {**ROSTER_OK, "working": 2, "cursor": "landed", "awake_cards": 2, "sessions": 2}}
+SHEET_RUN_OK = {"agent_sheet": {**SHEET_OK, "lit_rows": 2, "runs_known": True},
+                "agent_sessions": {"top": 300, "bottom": 420, "sessions": 1, "has_seed": True, "links": 1, "verdict_badges": 1, "status_pills": 1, "idle": False},
+                "agent_fleet": {**FLEET_IDLE, "awake": 2, "cursor": "landed"}, "agent_turn": True}
 
 
-def run_results(agents: dict | None = None, **fields) -> list[dict]:
+def run_results(agents: dict | None = None, sheet: dict | None = None, **fields) -> list[dict]:
     """Spec 0064: the recorded-run phase's rows, /runs/<id> in every viewport (with `fields` changed); spec 0070: and
-    /agents under its route key (with `agents` changed)."""
+    /agents under its route key (with `agents` changed); spec 0071: and /agents/builder under its key (`sheet`)."""
     return [{**HEALTHY, **RUN_PAGE_OK, "route": H.RUN_DETAIL_ROUTE, "viewport": v["name"], "phase": "recorded-run",
              "screenshot": f"{v['name']}-{H.RUN_DETAIL_SHOT}.png", "screenshot_full": f"{v['name']}-{H.RUN_DETAIL_SHOT}-full.png",
              **fields} for v in H.VIEWPORTS] + [
             {**HEALTHY, **AGENTS_RUN_OK, "route": H.AGENTS_RUN["key"], "viewport": v["name"], "phase": "recorded-run",
              "screenshot": f"{v['name']}-{H.AGENTS_RUN['shot']}.png", "screenshot_full": f"{v['name']}-{H.AGENTS_RUN['shot']}-full.png",
-             **(agents or {})} for v in H.VIEWPORTS]
+             **(agents or {})} for v in H.VIEWPORTS] + [
+            {**HEALTHY, **SHEET_RUN_OK, "route": H.AGENT_SHEET_RUN["key"], "viewport": v["name"], "phase": "recorded-run",
+             "screenshot": f"{v['name']}-{H.AGENT_SHEET_RUN['shot']}.png", "screenshot_full": f"{v['name']}-{H.AGENT_SHEET_RUN['shot']}-full.png",
+             **(sheet or {})} for v in H.VIEWPORTS]
 
 
 def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, run_res: list[dict] | None = None,
@@ -130,8 +146,8 @@ class Manifest(unittest.TestCase):
         with tmp:
             self.assertEqual(m["facts_sql_sha256"], hashlib.sha256(FIXTURE.read_bytes()).hexdigest())
             # Spec 0064: and the brain capture and the recorded run's page, in every viewport; spec 0070: and /agents
-            # after the recorded run.
-            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 3) * len(H.VIEWPORTS))
+            # after the recorded run; spec 0071: and /agents/builder after it.
+            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 4) * len(H.VIEWPORTS))
             for s in m["screenshots"]:
                 self.assertEqual(s["sha256"], hashlib.sha256((out / s["file"]).read_bytes()).hexdigest())
             self.assertEqual(m["metrics_sha256"], hashlib.sha256((out / "metrics.json").read_bytes()).hexdigest())
@@ -227,6 +243,80 @@ class Spec0070(unittest.TestCase):
                 self.assertTrue(any(x.startswith(want) for f in metrics["agents_run_checks"].values() for x in f["failures"]), want)
 
 
+class Spec0071(unittest.TestCase):
+    """Spec 0071: / 's ask card on every first screen, /agents' roster of ghost-node cards with no clipped label, and
+    /agents/builder's I1 stat sheet, sessions list and fleet, lit and filled by the recorded run."""
+    def check(self, route: str, viewport: str = "desktop-dark", **fields) -> list[str]:
+        return H.evaluate_spec0071({**HEALTHY, **PAGE_OK.get(route, {}), "route": route, "viewport": viewport, **fields})
+
+    def test_a_passing_run_records_spec0071_and_gates_on_it(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(metrics["spec0071_pass"] and m["assert_spec0071_pass"] and m["gate_pass"], m["spec0071_failures"])
+            self.assertEqual(set(metrics["spec0071_checks"]), {"/", "/agents", "/agents/builder", H.AGENTS_RUN["key"]})
+            self.assertEqual(set(metrics["agent_sheet_run_checks"]), {v["name"] for v in H.VIEWPORTS})
+            self.assertIn("/agents/builder#recorded-run", m["extra_captures"])
+            self.assertIn("desktop-dark-agents-builder-recorded-run.png", {s["file"] for s in m["screenshots"]})
+
+    def test_every_page_passes_in_every_viewport(self):
+        for route in ("/", "/agents", "/agents/builder"):
+            for v in H.VIEWPORTS:
+                self.assertEqual(self.check(route, v["name"]), [], f"{route} {v['name']}")
+
+    def test_home_needs_the_whole_ask_card_on_every_first_screen(self):
+        for v in H.VIEWPORTS:
+            f = self.check("/", v["name"], home_ask={**ASK_OK, "top": 700, "bottom": 1100, "first_screen": False})
+            self.assertTrue(any(x.startswith("the Default-if-no-reply card spans 700 to 1100") for x in f), (v["name"], f))
+        self.assertIn("no Default-if-no-reply card on /", self.check("/", home_ask=None))
+        self.assertIn("the Default-if-no-reply card has no 24h deadline bar", self.check("/", home_ask={**ASK_OK, "deadline_bars": 0}))
+        self.assertIn("the idle Default-if-no-reply card shows no default preview", self.check("/", home_ask={**ASK_OK, "preview": False}))
+        self.assertEqual(self.check("/", home_ask={**ASK_OK, "asks": 1, "state": "waiting", "preview": False}), [])
+
+    def test_agents_needs_the_roster_first_with_no_clipped_label(self):
+        self.assertIn("no agent roster on /agents", self.check("/agents", agents_roster=None))
+        self.assertIn("3 clipped labels on the roster", self.check("/agents", "mobile-dark", agents_roster={**ROSTER_OK, "clipped_labels": 3}))
+        self.assertIn("1 roster cards, fewer than 2", self.check("/agents", agents_roster={**ROSTER_OK, "cards": 1, "bot_heads": 1, "role_pictures": 1, "links": 1}))
+        self.assertIn("5 of 6 roster cards have a bot head", self.check("/agents", agents_roster={**ROSTER_OK, "bot_heads": 5}))
+        self.assertIn("the roster starts at 1200, not on the first screen", self.check("/agents", agents_roster={**ROSTER_OK, "top": 1200}))
+        self.assertIn("no roster card whole on the first screen", self.check("/agents", agents_roster={**ROSTER_OK, "cards_on_first_screen": 0}))
+
+    def test_the_agent_sheet_needs_i1s_parts(self):
+        f = self.check("/agents/builder", agent_sheet={**SHEET_OK, "heading": False, "meaning": False, "rules": 0})
+        self.assertEqual(len(f), 3, f)
+        self.assertIn("the stat sheet has 5 rows (5 with a meaning), not 6", self.check("/agents/builder", agent_sheet={**SHEET_OK, "rows": 5, "rows_with_meaning": 5}))
+        self.assertIn("the stat sheet draws 100 squares, not 120", self.check("/agents/builder", agent_sheet={**SHEET_OK, "squares": 100}))
+        self.assertIn("no stat sheet row is filled", self.check("/agents/builder", agent_sheet={**SHEET_OK, "rows_filled": 0}))
+        self.assertIn("the stat sheet starts at 1000, not on the first screen", self.check("/agents/builder", "mobile-dark", agent_sheet={**SHEET_OK, "top": 1000, "starts_on_first_screen": False}))
+        self.assertIn("no sessions list on /agents/builder", self.check("/agents/builder", agent_sessions=None))
+
+    def test_the_recorded_run_lights_the_sheet_and_lists_the_seeded_run(self):
+        for sheet, want in (({"agent_sheet": {**SHEET_OK, "lit_rows": 0, "runs_known": True}}, "no stat sheet row lit"),
+                            ({"agent_sheet": {**SHEET_OK, "lit_rows": 1, "runs_known": False}}, "the stat sheet's runs row is not known"),
+                            ({"agent_sessions": {**SHEET_RUN_OK["agent_sessions"], "has_seed": False}}, "the sessions list does not hold the seeded run"),
+                            ({"agent_sessions": {**SHEET_RUN_OK["agent_sessions"], "verdict_badges": 0}}, "sessions 1: status pills 1, verdict badges 0"),
+                            ({"agent_fleet": {**FLEET_IDLE, "awake": 0}}, "no awake bot head in the fleet"),
+                            ({"agent_fleet": {**FLEET_IDLE, "awake": 1, "cursor_marks": 0}}, "no agent cursor in the fleet"),
+                            ({"agent_turn": False}, "no turn card after the recorded run"),
+                            ({"overflow_x": 40}, "")):
+            tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", run_res=run_results(sheet=sheet))
+            with tmp:
+                self.assertFalse(m["assert_spec0071_pass"] or m["gate_pass"], want)
+                self.assertTrue(any(x.startswith(want) for f in metrics["agent_sheet_run_checks"].values() for x in f["failures"]), want)
+
+    def test_the_roster_after_the_recorded_run_is_checked_too(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", run_res=run_results(agents={"agents_roster": {**ROSTER_OK, "clipped_labels": 2}}))
+        with tmp:
+            self.assertFalse(m["assert_spec0071_pass"] or m["gate_pass"])
+            self.assertIn(f"{H.AGENTS_RUN['key']} desktop-dark", m["spec0071_failures"])
+
+    def test_the_manifest_names_no_agent_run_or_node(self):
+        tmp, out, _, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            text = json.dumps(m)
+            for word in ("data-session", "data-roster", "pr-review-loop", "builder at", "reviewer at"):
+                self.assertNotIn(word, text)
+
+
 class Spec0068(unittest.TestCase):
     """Spec 0068 (UI-LAYOUT): a page-level breadcrumb trail or a sideways scroll fails the layout check, and with a
     notebook one real folder and one real note are driven under route keys that never name their paths."""
@@ -310,7 +400,7 @@ class Spec0064(unittest.TestCase):
             self.assertTrue(m["assert_brain_pass"] and m["assert_run_detail_pass"] and m["gate_pass"])
             self.assertEqual(set(metrics["brain_checks"]), {v["name"] for v in H.VIEWPORTS})
             self.assertEqual(set(metrics["run_detail_checks"]), {"/runs/gate-pr-review"})
-            self.assertEqual(m["extra_captures"], ["/facts#brain", "/agents#recorded-run"])
+            self.assertEqual(m["extra_captures"], ["/facts#brain", "/agents#recorded-run", "/agents/builder#recorded-run"])
             self.assertEqual(m["run_detail_routes"], ["/runs/gate-pr-review"])
             files = {s["file"] for s in m["screenshots"]}
             self.assertIn("desktop-dark-facts-brain.png", files)

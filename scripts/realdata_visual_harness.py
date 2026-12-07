@@ -73,6 +73,16 @@ label. /dictionary's cards set no text under 11px and none falls back to a stati
 photographs /agents (route key /agents#recorded-run, `<viewport>-agents-recorded-run.png`), whose strip must show a
 working agent and a walking bot (XR-AGENTS-AT-WORK).
 
+Spec 0071 (spec0071_checks, assert_spec0071_pass): /'s Default-if-no-reply card is whole on the first screen in every
+viewport (a phone's too), with its 24h deadline bar and, with no ask, its honest default preview. /agents opens on the
+roster: at least ROSTER_MIN_CARDS ghost-node cards, each with a role picture, a bot head and the jump to its page, the
+roster starting on the first screen with a card whole on it, and no clipped label. /agents/builder's I1 stat sheet
+starts on the first screen with its heading, meaning, rules and I1_ROWS rows, each with its meaning and 20 squares, some
+filled. The recorded-run phase also photographs /agents/builder (route key /agents/builder#recorded-run,
+`<viewport>-agents-builder-recorded-run.png`): there a sheet row is lit by the run's events, the runs row is known, the
+sessions list holds the seeded run (a flag, never its id) with its status and verdict badge, and the fleet's bot heads
+are awake (evaluate_agent_sheet_run).
+
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
 /facts assertions) and proof-manifest.json (the git commit, the dump's sha256, the database's counts, the time, the
 viewports, every PNG's sha256 and whether the assertions passed). Neither holds a path outside --out, a password, the
@@ -179,6 +189,10 @@ PROJECTION = ("ontology_meta", "ontology_kinds", "ontology_predicates")
 FACTS_DOCK_MIN_VISIBLE = 120
 DICT_MIN_FONT_PX = 11
 AGENTS_RUN = {"route": "/agents", "key": "/agents#recorded-run", "shot": "agents-recorded-run"}
+# Spec 0071: the recorded-run phase's /agents/builder capture, the least roster cards /agents opens on, and I1's rows.
+AGENT_SHEET_RUN = {"route": "/agents/builder", "key": "/agents/builder#recorded-run", "shot": "agents-builder-recorded-run"}
+ROSTER_MIN_CARDS = 2
+I1_ROWS = 6
 ROLES = ("loop_engine", "facts_loader", "facts_reader")
 DB_NAME = "hub_facts"
 PG_BIN_DIRS = ("/usr/lib/postgresql/16/bin", "/opt/homebrew/opt/postgresql@16/bin", "/usr/local/opt/postgresql@16/bin")
@@ -586,6 +600,86 @@ def evaluate_agents_run(r: dict) -> list[str]:
     return fails
 
 
+def evaluate_spec0071(r: dict) -> list[str]:
+    """Spec 0071: /'s ask card whole on every first screen; /agents' roster of ghost-node cards on the first screen with
+    no clipped label; /agents/builder's I1 stat sheet (heading, meaning, rules, six rows filled) starting on it."""
+    route = r["route"]
+    fails: list[str] = []
+    if route == "/":
+        a = r.get("home_ask")
+        if not a:
+            fails.append("no Default-if-no-reply card on /")
+        else:
+            if not a.get("first_screen"):
+                fails.append(f"the Default-if-no-reply card spans {a.get('top')} to {a.get('bottom')}, not whole on the first screen")
+            if not a.get("deadline_bars"):
+                fails.append("the Default-if-no-reply card has no 24h deadline bar")
+            if not a.get("asks") and a.get("state") == "idle" and not a.get("preview"):
+                fails.append("the idle Default-if-no-reply card shows no default preview")
+    if route in ("/agents", AGENTS_RUN["key"]):
+        ro = r.get("agents_roster")
+        if not ro:
+            fails.append("no agent roster on /agents")
+        else:
+            if (ro.get("cards") or 0) < ROSTER_MIN_CARDS:
+                fails.append(f"{ro.get('cards')} roster cards, fewer than {ROSTER_MIN_CARDS}")
+            for k, what in (("bot_heads", "a bot head"), ("role_pictures", "a role picture"), ("links", "a link to its page")):
+                if ro.get(k) != ro.get("cards"):
+                    fails.append(f"{ro.get(k)} of {ro.get('cards')} roster cards have {what}")
+            if not 0 <= (ro.get("top") if isinstance(ro.get("top"), (int, float)) else -1) < _vh(r["viewport"]):
+                fails.append(f"the roster starts at {ro.get('top')}, not on the first screen")
+            if not ro.get("cards_on_first_screen"):
+                fails.append("no roster card whole on the first screen")
+            if ro.get("clipped_labels"):
+                fails.append(f"{ro['clipped_labels']} clipped labels on the roster")
+    if route in (AGENT_SHEET_RUN["route"], AGENT_SHEET_RUN["key"]):
+        st = r.get("agent_sheet")
+        if not st:
+            fails.append("no I1 stat sheet on /agents/builder")
+        else:
+            if not st.get("starts_on_first_screen"):
+                fails.append(f"the stat sheet starts at {st.get('top')}, not on the first screen")
+            for k, what in (("heading", "heading"), ("meaning", "one-line meaning"), ("rules", "rules")):
+                if not st.get(k):
+                    fails.append(f"the stat sheet has no {what}")
+            if st.get("rows") != I1_ROWS or st.get("rows_with_meaning") != I1_ROWS:
+                fails.append(f"the stat sheet has {st.get('rows')} rows ({st.get('rows_with_meaning')} with a meaning), not {I1_ROWS}")
+            if st.get("squares") != I1_ROWS * 20:
+                fails.append(f"the stat sheet draws {st.get('squares')} squares, not {I1_ROWS * 20}")
+            if not st.get("rows_filled"):
+                fails.append("no stat sheet row is filled")
+            if st.get("clipped_labels"):
+                fails.append(f"{st['clipped_labels']} clipped labels on the stat sheet")
+        if not r.get("agent_sessions"):
+            fails.append("no sessions list on /agents/builder")
+    return fails
+
+
+def evaluate_agent_sheet_run(r: dict) -> list[str]:
+    """Spec 0071 (XR-T10, XR-HI1, XR-M24, XR-H26): /agents/builder after the recorded run: healthy, UI-LAYOUT, the
+    sheet's checks, a row lit by the run's events with the runs row known, the seeded run in the sessions list with its
+    status pill, verdict badge and link, and an awake bot head in the fleet."""
+    fails = evaluate_route(r) + evaluate_layout(r) + evaluate_spec0071(r)
+    st = r.get("agent_sheet") or {}
+    if not st.get("lit_rows"):
+        fails.append("no stat sheet row lit by the recorded run")
+    if not st.get("runs_known"):
+        fails.append("the stat sheet's runs row is not known after the recorded run")
+    ss = r.get("agent_sessions") or {}
+    if not ss.get("has_seed"):
+        fails.append("the sessions list does not hold the seeded run")
+    if not ss.get("sessions") or ss.get("status_pills") != ss.get("sessions") or ss.get("verdict_badges") != ss.get("sessions") or ss.get("links") != ss.get("sessions"):
+        fails.append(f"sessions {ss.get('sessions')}: status pills {ss.get('status_pills')}, verdict badges {ss.get('verdict_badges')}, links {ss.get('links')}")
+    fl = r.get("agent_fleet") or {}
+    if not fl.get("awake"):
+        fails.append("no awake bot head in the fleet after the recorded run")
+    if not fl.get("cursor_marks"):
+        fails.append("no agent cursor in the fleet")
+    if not r.get("agent_turn"):
+        fails.append("no turn card after the recorded run")
+    return fails
+
+
 def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
     """Spec 0062 (VH-0C-FIRSTSCREEN): each route's first-screen change against --baseline's PNG of the same route and
     viewport (changed_ratio: the share of pixels changed by more than 16 of 255), and the mean per route."""
@@ -613,10 +707,18 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
              for r in results if r["route"] == BRAIN["key"] for f in [evaluate_brain(r)]}
     run_detail: dict = {}
     agents_run: dict = {}
+    s71: dict = {}
+    sheet_run: dict = {}
     for r in run_results or []:
         if r["route"] == AGENTS_RUN["key"]:
             f = evaluate_agents_run(r)
             agents_run[r["viewport"]] = {"pass": not f, "failures": f}
+            f71 = evaluate_spec0071(r)
+            s71.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f71, "failures": f71}
+            continue
+        if r["route"] == AGENT_SHEET_RUN["key"]:
+            f = evaluate_agent_sheet_run(r)
+            sheet_run[r["viewport"]] = {"pass": not f, "failures": f}
             continue
         f = evaluate_run_detail(r, seed)
         run_detail.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
@@ -638,6 +740,9 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             s66.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f66, "failures": f66}
             f70 = evaluate_spec0070(r, notebook)
             s70.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f70, "failures": f70}
+            if r["route"] in ("/", "/agents", AGENT_SHEET_RUN["route"]):
+                f71 = evaluate_spec0071(r)
+                s71.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f71, "failures": f71}
         if r["route"] in WEBGL_ROUTES:
             gl = evaluate_spec0063(r)
             webgl.setdefault(r["route"], {})[r["viewport"]] = {"pass": not gl, "failures": gl}
@@ -664,7 +769,11 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             "spec0070_checks": s70, "agents_run_checks": agents_run,
             "dictionary_cards": {r["viewport"]: r.get("dictionary_cards") for r in results if r["route"] == "/dictionary"},
             "spec0070_pass": bool(s70) and all(c["pass"] for by in s70.values() for c in by.values())
-            and bool(agents_run) and all(c["pass"] for c in agents_run.values())}
+            and bool(agents_run) and all(c["pass"] for c in agents_run.values()),
+            "spec0071_checks": s71, "agent_sheet_run_checks": sheet_run,
+            "spec0071_pass": all(route in s71 for route in ("/", "/agents", AGENT_SHEET_RUN["route"]))
+            and all(c["pass"] for by in s71.values() for c in by.values())
+            and bool(sheet_run) and all(c["pass"] for c in sheet_run.values())}
 
 
 def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: str, db_counts: dict, header: dict | None,
@@ -689,6 +798,9 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
     s70_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0070_checks"].items()
                 for v, c in by.items() if not c["pass"]}
     s70_fail.update({f"{AGENTS_RUN['key']} {v}": c["failures"] for v, c in metrics["agents_run_checks"].items() if not c["pass"]})
+    s71_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0071_checks"].items()
+                for v, c in by.items() if not c["pass"]}
+    s71_fail.update({f"{AGENT_SHEET_RUN['key']} {v}": c["failures"] for v, c in metrics["agent_sheet_run_checks"].items() if not c["pass"]})
     assert_facts = bool(metrics["facts_assertions"]) and not facts_fail
     match = counts_match(header, db_counts)
     return {
@@ -711,7 +823,8 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "postgres_version": pg_version,
         "routes": list(ROUTES),
         "extra_captures": [BRAIN["key"]] + [p["key"] for p in NOTEBOOK_PAGES.values() if p["key"] in metrics["routes"]]
-        + ([AGENTS_RUN["key"]] if metrics["agents_run_checks"] else []),
+        + ([AGENTS_RUN["key"]] if metrics["agents_run_checks"] else [])
+        + ([AGENT_SHEET_RUN["key"]] if metrics["agent_sheet_run_checks"] else []),
         "run_detail_routes": sorted(metrics["run_detail_checks"]),
         "viewports": [dict(v) for v in VIEWPORTS],
         "screenshots": files,
@@ -736,11 +849,13 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "run_detail_failures": run_fail,
         "assert_spec0070_pass": metrics["spec0070_pass"],
         "spec0070_failures": s70_fail,
+        "assert_spec0071_pass": metrics["spec0071_pass"],
+        "spec0071_failures": s71_fail,
         # Only a real export whose header the database matches can pass: a fixture self-test never does.
         "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0
                       and metrics["ui_layout_pass"] and metrics["spec0062_pass"] and metrics["spec0063_pass"]
                       and metrics["spec0066_pass"] and metrics["brain_pass"] and metrics["run_detail_pass"]
-                      and metrics["spec0070_pass"]),
+                      and metrics["spec0070_pass"] and metrics["spec0071_pass"]),
     }
 
 
@@ -1173,10 +1288,13 @@ def harness(args: argparse.Namespace) -> int:
                 log(f"seeded run {seed['run_id']}: {seed['status']}, receipt {seed['receipt']}, {seed['steps']} steps"
                     + (f" ({seed['error']})" if seed.get("error") else ""))
                 # Spec 0070 (XR-AGENTS-AT-WORK): and /agents with that run read, under its own route key.
-                run_results = run_driver({**driver, "phase": "recorded-run", "routes": [RUN_DETAIL_ROUTE, AGENTS_RUN["route"]], "testids": {},
-                                          "results": str(work / "results-run.json"),
-                                          "shot_names": {RUN_DETAIL_ROUTE: RUN_DETAIL_SHOT, AGENTS_RUN["route"]: AGENTS_RUN["shot"]},
-                                          "route_keys": {AGENTS_RUN["route"]: AGENTS_RUN["key"]}}, work)
+                # Spec 0071 (XR-T10, XR-HI1, XR-M24): and /agents/builder, whose node ran in it, under its own key; the
+                # driver gets the seeded run's id only to say whether the sessions list holds it.
+                run_results = run_driver({**driver, "phase": "recorded-run", "routes": [RUN_DETAIL_ROUTE, AGENTS_RUN["route"], AGENT_SHEET_RUN["route"]],
+                                          "testids": {}, "results": str(work / "results-run.json"), "seed_run_id": RUN_SEED["run_id"],
+                                          "shot_names": {RUN_DETAIL_ROUTE: RUN_DETAIL_SHOT, AGENTS_RUN["route"]: AGENTS_RUN["shot"],
+                                                         AGENT_SHEET_RUN["route"]: AGENT_SHEET_RUN["shot"]},
+                                          "route_keys": {AGENTS_RUN["route"]: AGENTS_RUN["key"], AGENT_SHEET_RUN["route"]: AGENT_SHEET_RUN["key"]}}, work)
         after_seed = db.loop_rows()
     workbench_rows = {t: n for t, n in after.items() if t not in PROJECTION}
     db_counts = {**counts, "loop_rows": sum(workbench_rows.values()), "loop_rows_before_serve": sum(before.values()),
@@ -1214,7 +1332,11 @@ def harness(args: argparse.Namespace) -> int:
                           "work_backlog", "home_backlog", "home_clipped", "sam_why_truncated", "facts_first_screen", "hover_probe",
                           "runs_first_screen", "agents_at_work", "topo_hop", "dictionary_cards") if r.get(k) is not None}
                           for r in results + run_results if r["route"] in ("/", "/work", "/facts", "/runs", "/agents", "/harness", "/dictionary", AGENTS_RUN["key"])},
-                      "run_detail": {r["viewport"]: {"stamps": r.get("stamps"), "org_chart": r.get("org_chart")} for r in run_results},
+                      "assert_spec0071_pass": manifest["assert_spec0071_pass"], "spec0071_failures": manifest["spec0071_failures"],
+                      "spec0071": {f"{r['route']} {r['viewport']}": {k: r.get(k) for k in (
+                          "home_ask", "agents_roster", "agent_sheet", "agent_sessions", "agent_fleet", "agent_turn") if r.get(k) is not None}
+                          for r in results + run_results if r["route"] in ("/", "/agents", AGENT_SHEET_RUN["route"], AGENTS_RUN["key"], AGENT_SHEET_RUN["key"])},
+                      "run_detail": {r["viewport"]: {"stamps": r.get("stamps"), "org_chart": r.get("org_chart")} for r in run_results if r["route"] == RUN_DETAIL_ROUTE},
                       "loop_definition_cards_source": sorted({r.get("loop_definition_cards_source") for r in results if r["route"] == "/runs"} - {None}),
                       "loop_rows_after_seed": db_counts["loop_rows_after_seed"],
                       "gate_pass": manifest["gate_pass"], "db_counts": {k: db_counts[k] for k in ("entities", "evidence", "facts", "entity_to_entity_edges", "loop_rows")},

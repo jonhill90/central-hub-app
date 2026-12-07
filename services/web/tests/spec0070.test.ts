@@ -368,7 +368,7 @@ describe('the real-data gate checks spec 0070 in Chromium', () => {
   const py = src('../../scripts/realdata_visual_harness.py'), mjs = src('../../scripts/realdata_playwright.mjs')
   it('photographs /agents after the recorded run and needs a working agent and a walking bot (XR-AGENTS-AT-WORK)', () => {
     expect(py).toContain('AGENTS_RUN = {"route": "/agents", "key": "/agents#recorded-run", "shot": "agents-recorded-run"}')
-    expect(py).toContain('"routes": [RUN_DETAIL_ROUTE, AGENTS_RUN["route"]]')
+    expect(py).toContain('"routes": [RUN_DETAIL_ROUTE, AGENTS_RUN["route"]')
     expect(py).toContain('no walking bot after the recorded run')
     expect(mjs).toContain("walking: aw.querySelectorAll('.xr-bot.walking').length")
   })
@@ -383,7 +383,7 @@ describe('the real-data gate checks spec 0070 in Chromium', () => {
     expect(mjs).toContain("r.screenshot_hover = r.screenshot.replace(/\\.png$/, '-hover.png')")
     expect(py).toContain('the 3D nodes do not drift')
     expect(py).toContain('covers {hop.get(\'overlaps\')} labels')
-    expect(py).toContain('and metrics["spec0070_pass"]),')
+    expect(py).toContain('and metrics["spec0070_pass"]')
   })
 })
 

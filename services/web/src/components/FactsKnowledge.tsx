@@ -106,6 +106,8 @@ export function ContradictionsStrip({ items, onFocus }: { items: Contradiction[]
       <div className="contra-head">
         <AlertTriangle size={16} aria-hidden="true" />
         <strong>Contradictions ({items.length})</strong>
+        {/* Spec 0074 (XR-H47): both facts of a contradiction stay active, with their evidence, until a person supersedes one. */}
+        <span className="contra-review" data-testid="contra-review" title="Both facts stay active, with their evidence, until a person supersedes one">REVIEW REQUIRED · both sources kept</span>
         <span className="small">Active facts disagree on a single-valued predicate. Supersede the wrong one, or check the evidence.</span>
         {items.length > 3 && <button type="button" className="btn sm" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show all'}</button>}
       </div>

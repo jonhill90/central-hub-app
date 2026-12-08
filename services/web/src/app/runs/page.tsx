@@ -59,7 +59,8 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
   const query = Object.fromEntries(runQuery)
   const agent = value('agent').slice(0, 128) || null
   // Spec 0054: the agents' live loop activity, from the same runs read, the newest runs' steps and the /work board.
-  const activity = await activityView({ runs: !failed(answer) && answer.available ? answer.runs : null, work: true })
+  // Spec 0074 (XR-H45, XR-H47): and the agent boxes with their terminal lines (an admin's, loop control on).
+  const activity = await activityView({ runs: !failed(answer) && answer.available ? answer.runs : null, work: true, boxRead: { limit: 10, details: 3 } })
   return (
     <>
       <div className="wb-page-head">

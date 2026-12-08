@@ -306,7 +306,8 @@ describe('the gate: spec 0073\'s checks, its /#recorded-run capture and its hygi
   const py = read('../../scripts/realdata_visual_harness.py'), mjs = read('../../scripts/realdata_playwright.mjs')
   it('photographs / while the ask waits, redacts its error texts, and gates on assert_spec0073_pass', () => {
     expect(py).toContain('HOME_RUN = {"route": "/", "key": "/#recorded-run", "shot": "home-recorded-run"}')
-    expect(py).toContain('REDACTED_RUN_ROUTES = (FACTS_RUN["key"], WIKI_RUN["key"], HOME_RUN["key"])')
+    // Spec 0074 adds RUNS_SETTLED["key"] to REDACTED_RUN_ROUTES.
+    expect(py).toContain('REDACTED_RUN_ROUTES = (FACTS_RUN["key"], WIKI_RUN["key"], HOME_RUN["key"], RUNS_SETTLED["key"])')
     expect(py).toContain('beats = (RUNS_RUN, FACTS_RUN, WIKI_RUN, HOME_RUN)')
     expect(py).toContain('"assert_spec0073_pass": metrics["spec0073_pass"]')
     expect(py).toContain('and metrics["spec0073_pass"])')

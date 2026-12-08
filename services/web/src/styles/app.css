@@ -3064,3 +3064,112 @@ html[data-motion="reduced"] .xd-grid .xr-cell.live { animation: none; }
   .facts-xr-dock .xd-tree-svg { height: 18px; width: 50px; }
   .lkg-bar { margin-bottom: 4px; }
 }
+
+/* spec 0074 (XR-HI5, XR-H02): /facts' dock keeps every beat visible. A desktop's blocks carry their grade's cell, the
+   trail's legend its counts and the "returned unasked" marker sits before the step's value, so no ellipsis cuts it. On a
+   390x844 phone the stage is 184px (below) and the dock's tiles are compact rather than cut: the spotlight with the Tangle →
+   tree chip under it, the waffle tile headed by I5's headline with its five blocks one line each over the 20x5 cells,
+   and the trail tile's verdict, step dots, refusal or unasked cue and the four-state legend with its counts. */
+.xd-blocks strong { display: inline-flex; align-items: center; gap: 3px; }
+.xd-blocks li > strong::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: calc(var(--radius) / 2); background: var(--raised); }
+.xd-blocks li.g-measured_live > strong::before { background: var(--text); }
+.xd-blocks li.g-sourced > strong::before { background: linear-gradient(135deg, transparent 49%, var(--info) 50%); box-shadow: inset 0 0 0 1px var(--info); }
+.xd-blocks li.g-inferred > strong::before { background: transparent; outline: 1px dashed var(--muted); outline-offset: -1px; }
+.xd-blocks li.g-not_tested > strong::before { background: color-mix(in srgb, var(--warn) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 60%, transparent); }
+.xd-blocks li[data-block="live"] > strong::before { background: transparent; box-shadow: 0 0 0 2px var(--cat-2); }
+.xd-grid.fill .xr-cell { animation: hub-count-up var(--hub-dur-fast) var(--hub-ease) both; animation-delay: calc(var(--i, 0) * 6ms); }
+.xr-trail-legend b { margin-left: 3px; font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
+.xr-unasked { white-space: nowrap; }
+.xr-unasked-cue { display: none; margin: 2px 0 0; font-size: 11px; font-weight: 600; color: var(--warn); }
+.xd-tree-t { white-space: normal; }
+@media (max-width: 640px) {
+  .lkg-stage { height: 196px; }
+  .facts-xr-dock { grid-template-columns: minmax(0, .85fr) minmax(0, 1.25fr) minmax(0, .95fr); grid-template-areas: "spot waffle proof" "tree waffle proof"; align-items: start; }
+  .facts-xr-dock > .xd-spot { grid-area: spot; }
+  .facts-xr-dock > .xd-waffle { grid-area: waffle; }
+  .facts-xr-dock > .xd-proof { grid-area: proof; }
+  .facts-xr-dock > .xd-tree { grid-area: tree; flex-direction: column; align-items: flex-start; gap: 1px; padding: 2px 4px; font-size: 11px; }
+  .facts-xr-dock .xd-tree-t .muted { display: none; }
+  .facts-xr-dock .xd-tree-go { font-size: 11px; }
+  .facts-xr-dock .xd-waffle .xd-h { white-space: normal; overflow: visible; }
+  .facts-xr-dock .xd-h-word, .facts-xr-dock .xd-blocks .xd-live { display: none; }
+  .facts-xr-dock .xd-headline { font-size: 11.5px; color: var(--text); }
+  .facts-xr-dock .xd-blocks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin: 2px 0 3px; }
+  .facts-xr-dock .xd-blocks li { display: flex; align-items: baseline; gap: 4px; padding: 0 0 0 4px; border: 0; border-left: 2px solid var(--muted); border-radius: calc(var(--radius) / 2); min-width: 0; }
+  .facts-xr-dock .xd-blocks li.g-measured_live { border-left-color: var(--text); }
+  .facts-xr-dock .xd-blocks li.g-sourced, .facts-xr-dock .xd-blocks li.live.on { border-left-color: var(--info); }
+  .facts-xr-dock .xd-blocks li.g-not_tested { border-left-color: var(--warn); }
+  .facts-xr-dock .xd-blocks strong { font-size: 11.5px; line-height: 1.25; }
+  .facts-xr-dock .xd-blocks li > strong::before { display: none; }
+  .facts-xr-dock .xd-blocks small { font-size: 11px; line-height: 1.25; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .facts-xr-dock .xr-proof .xr-head h3 { display: none; }
+  .facts-xr-dock .xr-refused { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; font-size: 11px; line-height: 1.25; margin-top: 3px; overflow-wrap: anywhere; }
+  .facts-xr-dock .xr-unasked-cue { display: block; }
+  .facts-xr-dock .xr-trail-legend { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 3px; font-size: 11px; line-height: 1.25; }
+  .facts-xr-dock .xr-trail-legend li { white-space: nowrap; min-width: 0; }
+  .facts-xr-dock .xr-trail-legend i { width: 7px; height: 7px; }
+}
+/* spec 0074 (XR-HI5): the fold. The contradictions strip is one tight band and the spotlight's local graph shorter, so a
+   1440x900 desktop ends the Tangle → tree chip above the fold; on a phone the strip's head keeps one line (the review
+   tag ellipsised, its whole text in its title) so the waffle and the chip end above 844px. Nothing is hidden. */
+.contra { padding: 6px 12px; margin-bottom: 10px; }
+.contra-list { margin-top: 4px; }
+.contra-list li { padding: 2px 8px; }
+.contra-list .btn.sm { padding: 2px 10px; font-size: 12.5px; }
+.facts-xr-dock .xd-local { height: 52px; }
+@media (max-width: 640px) {
+  .contra { margin-bottom: 6px; }
+  .contra-head { flex-wrap: nowrap; min-width: 0; }
+  .contra-head > strong { flex: none; }
+  .contra-head > .contra-review { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .contra-list li { padding: 2px 6px; }
+  .contra-list .btn.sm { padding: 1px 8px; font-size: 12px; }
+  .lkg-stage { height: 184px; }
+  .facts-xr-dock .xd-local { height: 32px; }
+}
+
+/* spec 0074 (XR-H50, XR-H12, XR-H45, XR-H47, XR-H04): the beats under /facts' graph on the default view. */
+.fb-beats { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin: 12px 0; align-items: start; }
+.fb-beats > .xr-card { margin: 0; min-width: 0; }
+.fb-tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; padding: 2px 8px; border-radius: 999px; color: var(--cat-3); border: 1px solid color-mix(in srgb, var(--cat-3) 60%, transparent); background: color-mix(in srgb, var(--cat-3) 12%, transparent); white-space: nowrap; }
+.fb-fed { margin: 2px 0 6px; }
+.fb-tree-svg { display: block; width: 100%; height: auto; max-height: 180px; }
+.fb-tree-label { font-size: 15px; fill: var(--muted); }
+.fb-touched { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.fb-touched li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fb-touched li > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-roles { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.fb-roles li { font-size: 11px; font-weight: 700; letter-spacing: .06em; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--muted); }
+.fb-roles li.on { color: var(--text); border-color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
+.fb-roles b { margin-left: 2px; font-variant-numeric: tabular-nums; }
+.fb-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
+.fb-lines li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fb-lines time { flex: none; font-family: ui-monospace, monospace; color: var(--muted); font-size: 11.5px; }
+.fb-role-tag { flex: none; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; padding: 1px 6px; border-radius: calc(var(--radius) / 2); background: color-mix(in srgb, var(--cat-2) 18%, transparent); color: var(--text); }
+.fb-text, .fb-cmd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-cmd { font-family: ui-monospace, monospace; font-size: 12px; color: var(--text); }
+.fb-term { background: color-mix(in srgb, var(--text) 6%, var(--raised)); border-radius: calc(var(--radius) / 2); padding: 2px 6px; }
+.fb-cite-grid { display: grid; gap: 2px; font-size: 12px; }
+.fb-cite-row { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(var(--fb-cols, 5), minmax(0, 1fr)); gap: 2px; align-items: center; }
+.fb-cite-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-cite-head > span { font-size: 11px; font-weight: 600; color: var(--muted); text-align: center; }
+.fb-cite-row > [role="rowheader"] { font-weight: 600; }
+.fb-cite-cell { text-align: center; border-radius: calc(var(--radius) / 2); font-variant-numeric: tabular-nums; min-height: 18px; line-height: 18px; background: color-mix(in srgb, var(--info) calc(var(--fb-a, 0) * 100%), transparent); }
+.fb-cite-cell.on { color: var(--text); font-weight: 600; }
+
+/* spec 0074 (XR-H47): a contradiction says both sources are kept and that a person reviews it. */
+.contra-review { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .05em; padding: 1px 6px; border-radius: calc(var(--radius) / 2); color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent); white-space: nowrap; }
+
+/* spec 0074 (XR-H15, XR-H39, XR-H49): /runs' sorter costs, fork lineage, the search fan's metric strip and stepper. */
+.xr-bin-cost { font-weight: 500; fill: var(--muted); }
+.xr-tree-fork { font-size: 11px; color: var(--info); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.xr-fork-count { font-weight: 600; }
+.xr-metric-strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin: 0 0 6px; }
+.xr-metric-strip > div { border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) / 2); padding: 2px 6px; min-width: 0; }
+.xr-metric-strip dt { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.xr-metric-strip dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.xr-refine { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; padding: 0; font-size: 11px; }
+.xr-refine li { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--muted); letter-spacing: .04em; }
+.xr-refine li.on { color: var(--text); border-color: var(--cat-2); }
+.xr-refine li.at { background: color-mix(in srgb, var(--cat-2) 22%, transparent); font-weight: 700; }
+@media (max-width: 640px) { .xr-metric-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

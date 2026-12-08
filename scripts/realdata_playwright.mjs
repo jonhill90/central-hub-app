@@ -28,6 +28,11 @@
 // Spec 0073: read0073() reads / 's first screen and ask questions, /facts' dock panels, /harness' hop pointer and /runs'
 // night-shift footer; with cfg.dictionary_audit, /dictionary's capture ends with its seeded random-sample audit
 // (dictionaryAudit: the API's 1:1 counts, every rendered card of each visited page, and each sampled card animating).
+// Spec 0074: read0074() reads what each beat really shows, not whether it is in the DOM: an element counts as drawn only
+// when it and every ancestor are displayed and visible, its box is not empty and it lies across the viewport's width,
+// and as on the first screen only when its box is also within the viewport's height (/facts' dock beats, its beats under
+// the graph, /runs' sorter costs, forks, search route, stepper and metric strip, box terminal lines and the night shift's
+// footer). Counts and flags only.
 // Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
 // Node's global root (`npm root -g`), as a tool like psql is.
 import { createRequire } from 'node:module'
@@ -445,7 +450,9 @@ function read0073() {
   const vh = innerHeight
   const q = (s) => document.querySelector(s)
   const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) } }
-  const whole = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= vh + 1 }
+  // Spec 0074: whole means displayed and visible (it and every ancestor) as well as its box on the first screen.
+  const displayed = (el) => { for (let e = el; e && e.nodeType === 1; e = e.parentElement) { const c = getComputedStyle(e); if (c.display === 'none' || c.visibility === 'hidden' || c.visibility === 'collapse' || parseFloat(c.opacity) === 0) return false } return true }
+  const whole = (el) => { if (!el || !displayed(el)) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= vh + 1 && r.left >= -1 && r.right <= innerWidth + 1 }
   const out = {}
   const hero = q('[data-testid="home-hero"]')
   if (hero) {
@@ -464,9 +471,11 @@ function read0073() {
     const tree = q('[data-testid="facts-xr-tree"]')
     out.dock = { stage: box(q('.lkg-stage')), spotlight: whole(q('[data-testid="facts-xr-spotlight"]')), waffle: whole(q('[data-testid="facts-xr-waffle"]')),
       proof: whole(q('[data-testid="facts-xr-proof"]')), proof_rows: rows.length, proof_rows_on_screen: rows.filter(whole).length,
-      proof_box: box(q('[data-testid="facts-xr-proof"]')), headline: !!q('[data-testid="facts-xr-headline"]'), blocks: dock.querySelectorAll('.xd-blocks [data-block]').length,
+      // Spec 0074 (XR-HI5): the headline and the blocks count only when drawn whole on the first screen.
+      proof_box: box(q('[data-testid="facts-xr-proof"]')), headline: whole(q('[data-testid="facts-xr-headline"]')), blocks: [...dock.querySelectorAll('.xd-blocks [data-block]')].filter(whole).length,
       tree: !!tree, tree_on_screen: whole(tree), tree_nodes: Number(tree?.getAttribute('data-tree-nodes') ?? 0), tangle_nodes: Number(tree?.getAttribute('data-tangle-nodes') ?? 0),
-      tree_href: tree?.getAttribute('href') ?? null, legend: Number(dock.querySelector('[data-proof-legend]')?.getAttribute('data-proof-legend') ?? 0) }
+      // Spec 0074 (XR-H02): the legend's states drawn whole, not the attribute of a hidden list.
+      tree_href: tree?.getAttribute('href') ?? null, legend: [...dock.querySelectorAll('[data-proof-legend] li')].filter(whole).length }
   }
   const hop = q('[data-topo-hop]'), ptr = q('[data-hop-tip]')
   if (hop && ptr) {
@@ -485,6 +494,61 @@ function read0073() {
   }
   const foot = q('[data-testid="night-shift-foot"]')
   if (foot) out.night_foot = { job: Number(foot.getAttribute('data-ns-job') ?? 0), hold: Number(foot.getAttribute('data-ns-hold') ?? 0), ready: foot.getAttribute('data-ns-ready') === 'true' }
+  return out
+}
+
+/** Spec 0074: each beat as really drawn (see the header): counts and flags only, no node, agent, run or label. A text
+ *  is `cut` when an ellipsis or a clamp hides part of it (its scroll box is wider or taller than its client box). */
+function read0074() {
+  const vw = innerWidth, vh = innerHeight
+  const q = (s) => document.querySelector(s)
+  const all = (s, root = document) => [...root.querySelectorAll(s)]
+  const displayed = (el) => { for (let e = el; e && e.nodeType === 1; e = e.parentElement) { const c = getComputedStyle(e); if (c.display === 'none' || c.visibility === 'hidden' || c.visibility === 'collapse' || parseFloat(c.opacity) === 0) return false } return true }
+  const drawn = (el) => { if (!el || !displayed(el)) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= vw + 1 }
+  const onScreen = (el) => { if (!drawn(el)) return false; const r = el.getBoundingClientRect(); return r.top >= -1 && r.bottom <= vh + 1 }
+  const cut = (el) => !!el && el.nodeType === 1 && !(el instanceof SVGElement) && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+  const num = (el, a) => Number(el?.getAttribute(a) ?? 0) || 0
+  const out = {}
+  const dock = q('[data-testid="facts-xr-dock"]')
+  if (dock) {
+    const head = dock.querySelector('[data-testid="facts-xr-headline"]'), h3 = head?.closest('h3')
+    const blocks = all('.xd-blocks [data-block]', dock)
+    const legend = all('.xr-trail-legend li', dock)
+    const proof = dock.querySelector('[data-proof-verdict]')
+    out.dock = { headline: onScreen(head), headline_cut: cut(h3), headline_counted: /\d/.test(head?.innerText ?? ''),
+      blocks: blocks.length, blocks_on_screen: blocks.filter(onScreen).length, blocks_cut: blocks.map((b) => b.querySelector('small')).filter((s) => onScreen(s) && cut(s)).length,
+      blocks_numbers: blocks.filter((b) => onScreen(b.querySelector('strong'))).length,
+      legend: legend.length, legend_on_screen: legend.filter(onScreen).length, legend_counts: legend.filter((li) => onScreen(li.querySelector('b'))).length,
+      verdict: proof?.getAttribute('data-proof-verdict') ?? null,
+      refused: onScreen(dock.querySelector('[data-testid="proof-refused"]')), unasked: all('[data-unasked]', dock).some(onScreen),
+      spotlight: onScreen(dock.querySelector('[data-testid="facts-xr-spotlight"]')), waffle: onScreen(dock.querySelector('[data-testid="facts-xr-waffle"]')),
+      proof: onScreen(dock.querySelector('[data-testid="facts-xr-proof"]')), tree: onScreen(dock.querySelector('[data-testid="facts-xr-tree"]')) }
+  }
+  const beats = q('[data-testid="facts-beats"]')
+  if (beats) {
+    const wiki = q('[data-testid="facts-wiki-preview"]'), log = q('[data-testid="facts-live-log"]'), cite = q('[data-testid="facts-citation-matrix"]'), ask = q('[data-testid="facts-ask-brain-link"]')
+    out.facts_beats = { wiki: drawn(wiki), wiki_tag: drawn(q('[data-testid="facts-wiki-tag"]')), wiki_sources: num(wiki, 'data-wiki-sources'), wiki_entries: num(wiki, 'data-wiki-entries'),
+      wiki_tree_nodes: num(wiki, 'data-tree-nodes'), wiki_touched: num(wiki, 'data-wiki-touched'), wiki_open: q('[data-testid="facts-wiki-open"]')?.getAttribute('href') ?? null,
+      log: drawn(log), log_lines: log ? all('[data-log-line]', log).filter(drawn).length : 0, log_terminal: log ? all('[data-log-line="terminal"]', log).filter(drawn).length : 0,
+      roles: log ? all('[data-role]', log).filter(drawn).length : 0, roles_lit: log ? all('[data-role].on', log).filter(drawn).length : 0,
+      cite: drawn(cite), cite_cells: cite ? all('.fb-cite-cell.on', cite).filter(drawn).length : 0,
+      ask: drawn(ask), ask_href: ask?.getAttribute('href') ?? null, review: drawn(q('[data-testid="contra-review"]')) }
+  }
+  const deck = q('[data-deck="runs"], [data-deck="run"]')
+  if (deck) {
+    const sorter = deck.querySelector('[aria-label="Verdict sorter"]')
+    const tree = deck.querySelector('[data-tree-forks]'), fan = deck.querySelector('[aria-label="Search fan and entropy trace"]')
+    const box = deck.querySelector('[data-box-terminal]')
+    out.runs = { cost_bins: num(sorter, 'data-cost-bins'), cost_priced: num(sorter, 'data-cost-priced'), cost_labels: sorter ? all('.xr-bin-cost', sorter).filter(drawn).length : 0,
+      cost_total: drawn(sorter?.querySelector('[data-testid="sorter-cost-total"]')),
+      forks: num(tree, 'data-tree-forks'), fork_lines: tree ? all('.xr-tree-fork', tree).filter(drawn).length : 0, fork_count: drawn(tree?.querySelector('[data-testid="tree-fork-count"]')),
+      route_label: drawn(fan?.querySelector('[data-testid="search-route-label"]')), metrics: fan ? all('[data-metric]', fan).filter(drawn).length : 0,
+      refine: fan ? all('[data-testid="search-refine"] li', fan).filter(drawn).length : 0, refine_at: fan ? Number(fan.getAttribute('data-refine-at') ?? -1) : -1,
+      box_terminal: num(box, 'data-box-terminal'), box_terminal_lines: box ? all('[data-box-line="terminal"]', box).filter(drawn).length : 0 }
+  }
+  const foot = q('[data-testid="night-shift-foot"]')
+  if (foot) out.night_foot = { drawn: drawn(foot), ready: foot.getAttribute('data-ns-ready') === 'true', ready_drawn: drawn(foot.querySelector('.xr-ns-ready')),
+    job: num(foot, 'data-ns-job'), hold: num(foot, 'data-ns-hold') }
   return out
 }
 
@@ -651,6 +715,8 @@ async function capture(ctx, vp, route, brain = false) {
     Object.assign(r, await page.evaluate(read0072))
     // Spec 0073: the first screens, the dock's panels, the hopping tag's pointer and the night shift's footer.
     r.spec0073 = await page.evaluate(read0073)
+    // Spec 0074: what each beat really draws (displayed, visible, a box on the screen).
+    r.spec0074 = await page.evaluate(read0074)
     if (r.runs_beats?.sprite && r.runs_beats.sprite_hops > 1) {
       await page.waitForTimeout(2100)
       const again = await page.evaluate(() => Number(document.querySelector('[data-testid="pickup-sprite"]')?.getAttribute('data-hop-tile') ?? -1))

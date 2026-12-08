@@ -224,7 +224,7 @@ describe('the loop graph\'s cards and node inspector (spec 0037)', () => {
 const SECRET = 'oidc-cockpit-secret'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-cockpit-'))
 writeFileSync(path.join(dir, 'client-secret'), SECRET)
-const VIEWER = seal({ sub: 'u1', name: 'person', groups: ['lab-viewers'], exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const VIEWER = seal({ sub: 'u1', name: 'person', groups: ['lab-viewers'], exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 let asked: string[] = []
 let server: Server
 let BASE = ''

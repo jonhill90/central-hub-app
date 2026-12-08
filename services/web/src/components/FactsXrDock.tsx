@@ -35,16 +35,22 @@ const NEAR_MAX = 8
 const NEAR_CHIPS = 2
 
 /** Spec 0072 (XR-H02): the spotlit node's local graph: it in the middle, its neighbours round it, a link to each; a link
- *  to a node an agent's event touched is lit, and a node a contradiction names is ringed red. */
+ *  to a node an agent's event touched is lit, and a node a contradiction names is ringed red. Spec 0079 (XR-H02): the
+ *  neighbours sit on a dotted ring line, and the spotlit node, whose proof trail the dock shows, wears the yellow active
+ *  marker. */
 export function LocalGraph({ focus, near, name, touched, contra }: { focus: string; near: readonly string[]; name: (id: string) => string; touched: ReadonlySet<string>; contra: ReadonlySet<string> }) {
   const W = 240, H = 72, cx = W / 2, cy = H / 2
   const at = near.map((id, i) => { const a = -Math.PI / 2 + (i * Math.PI * 2) / near.length; return { id, x: cx + Math.cos(a) * 96, y: cy + Math.sin(a) * 27 } })
   const lit = at.filter((p) => touched.has(p.id) || touched.has(focus)).length
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="xd-local" role="img" aria-label={`${name(focus)} and ${near.length} neighbours`} data-testid="facts-xr-local"
-      data-local-links={at.length} data-local-lit={lit} data-local-contra={[focus, ...near].filter((id) => contra.has(id)).length}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="xd-local" role="img" aria-label={`${name(focus)} and ${near.length} neighbours; its proof trail is marked`} data-testid="facts-xr-local"
+      data-local-links={at.length} data-local-lit={lit} data-local-contra={[focus, ...near].filter((id) => contra.has(id)).length} data-local-ring="true" data-local-active="true">
+      {/* Spec 0079 (XR-H02): the dotted ring line the neighbours sit on. */}
+      <ellipse cx={cx} cy={cy} rx={96} ry={27} className="xd-l-ring" data-testid="facts-xr-local-ring" />
       {at.map((p) => <line key={`l-${p.id}`} x1={cx} y1={cy} x2={p.x} y2={p.y} className={`xd-l-link${touched.has(p.id) || touched.has(focus) ? ' on' : ''}`} />)}
       {at.map((p) => <g key={p.id}><circle cx={p.x} cy={p.y} r={4.5} className={`xd-l-node${touched.has(p.id) ? ' on' : ''}${contra.has(p.id) ? ' contra' : ''}`} /><title>{name(p.id)}</title></g>)}
+      {/* Spec 0079 (XR-H02): the yellow active marker round the node whose proof trail the dock shows. */}
+      <circle cx={cx} cy={cy} r={10.5} className="xd-l-active" data-testid="facts-xr-local-active" />
       <circle cx={cx} cy={cy} r={7} className={`xd-l-focus${contra.has(focus) ? ' contra' : ''}`}><title>{name(focus)}</title></circle>
     </svg>
   )

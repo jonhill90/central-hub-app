@@ -3261,6 +3261,8 @@ components:
         parent_run_id:
           allOf: [{$ref: '#/components/schemas/RunId'}]
           description: "Spec 0062: the run that started this one (loop.runs.parent_run_id, spec 0056); left out when it has none"
+        current_node: {type: string, minLength: 1, description: "Spec 0079: the node of its newest step (loop.steps); left out with no step"}
+        step_count: {type: integer, minimum: 1, description: "Spec 0079: how many steps it has taken; left out with no step"}
     RunLease:
       type: object
       additionalProperties: false

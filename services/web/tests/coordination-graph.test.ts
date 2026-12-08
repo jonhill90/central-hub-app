@@ -292,7 +292,7 @@ describe('the page reads the board on the server for the graph (spec 0043)', () 
   const SECRET = 'oidc-coordination-graph-secret'
   const dir = mkdtempSync(path.join(tmpdir(), 'hub-cg-'))
   writeFileSync(path.join(dir, 'client-secret'), SECRET)
-  const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+  const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
   let server: Server
   let BASE = ''
   let calls: string[] = []

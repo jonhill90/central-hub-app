@@ -50,15 +50,16 @@ export function identityView(cfg: AuthConfig, viewer: { signedIn: boolean; name:
 export const IDENTITY_PROVIDERS: { id: IdpId; name: string; protocol: string; issuer: string; steps: string[] }[] = [
   { id: 'keycloak', name: 'Keycloak', protocol: 'OpenID Connect', issuer: 'https://sso.example.com/realms/<realm>', steps: [
     'A confidential client central-hub-app with the standard flow on and the app\'s /auth/callback as its redirect URI.',
-    'A groups mapper on the client (full group path off) so the ID token carries groups; lab-admins for the admins.',
+    'A groups mapper on the client so the ID token carries groups (a full path\'s leading / is dropped); lab-admins for the admins.',
   ] },
   { id: 'authentik', name: 'authentik', protocol: 'OpenID Connect', issuer: 'https://auth.example.com/application/o/<app>/', steps: [
     'An OAuth2/OpenID provider and application, confidential, redirect URI the app\'s /auth/callback.',
-    'A scope mapping that puts groups in the ID token for the openid scope: the app asks for openid alone.',
+    'Groups in the ID token: the app asks for the groups scope when the discovery document lists it, else a scope mapping on openid.',
   ] },
   { id: 'entra', name: 'Microsoft Entra ID', protocol: 'OpenID Connect', issuer: 'https://login.microsoftonline.com/<tenant-id>/v2.0', steps: [
     'An app registration with a web redirect URI to the app\'s /auth/callback and a client secret.',
-    'Group claims on in the token configuration; Entra sends group object ids, so the allowed and admin groups name those ids.',
+    'Group claims on in the token configuration; Entra sends group object ids, so a mounted group-map file maps them to lab-admins and lab-viewers.',
+    'Its client id is the app registration\'s id: mount it as client-id beside the three files.',
   ] },
   { id: 'github', name: 'GitHub OAuth', protocol: 'OAuth 2.0 (not OpenID Connect)', issuer: 'through a broker', steps: [
     'GitHub issues no ID token, so the app cannot use it directly: add GitHub as an identity provider in Keycloak or authentik and sign in through that.',

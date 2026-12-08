@@ -5,7 +5,9 @@ import { SESSION_COOKIE } from '@/lib/auth/guard'
 import { configured } from '@/lib/loop-control'
 import { loadWorkbench } from '@/lib/workbench-control'
 import { loadHarness } from '@/lib/harness-workers'
-import type { HarnessView } from '@/lib/acpx'
+import type { HarnessView, WbHarnessWorkers } from '@/lib/acpx'
+import { boxRequest } from '@/lib/box-live'
+import type { WbBoxStatus } from '@/lib/boxes'
 import { loadVault, type VaultView } from '@/lib/secret-vault'
 import type { WorkbenchView } from '@/lib/workbench-catalog'
 import { loadCoordinationWork } from '@/lib/work-board'
@@ -74,4 +76,16 @@ export async function systemsExtras(canWrite: boolean): Promise<{ approvals: App
   if (!configured()) return { approvals: await loadApprovals(() => undefined, false), paperclip: await loadPaperclip(() => undefined) }
   const c = (await cookies()).get(SESSION_COOKIE)?.value
   return { approvals: await loadApprovals(() => c, canWrite), paperclip: await loadPaperclip(() => c) }
+}
+
+/** Spec 0079: whether c1's agents are at work, for /systems' live agent sprite: the acpx workers (an admin's read) and the
+ *  agent boxes' status (GET /workbench/boxes/status, an admin's too), one after the other on one cookie read. A refused
+ *  or failed read is null, never a guess; with loop control off nothing is read or called. */
+export async function liveAgentsView(): Promise<{ workers: WbHarnessWorkers | null; boxes: WbBoxStatus | null }> {
+  if (!configured()) return { workers: null, boxes: null }
+  const c = (await cookies()).get(SESSION_COOKIE)?.value
+  const harness = await loadHarness(() => c)
+  const req = new Request('http://app.invalid/api/v1/workbench/boxes/status', { headers: c ? { cookie: `${SESSION_COOKIE}=${c}` } : {} })
+  const a = await boxRequest(req, 'status').catch(() => null)
+  return { workers: harness.workers, boxes: a?.body.ok === true ? a.body.result as unknown as WbBoxStatus : null }
 }

@@ -24,11 +24,12 @@
 // did (XR-H15); the tree marks a forked run with its source and step and counts the forks (XR-H39); the search fan labels
 // its active route, steps the refinement stepper and draws the metric strip, each from recorded rows (XR-H49); the box
 // card counts and draws its terminal lines as typed (XR-H45, XR-H47).
+// Spec 0079 (XR-H49): the route label counts the re-routes a run recorded (searchReroutes), when it recorded any.
 // No hook; a deck passes the live events in.
 import Link from 'next/link'
 import type { RunSummary } from '@/lib/hub'
 import {
-  REFINE, STEPPER, VERDICT_BINS, activeRoute, agentTree, ago, entropyTrace, escalations, handoffFlows, refinement, runForks, searchFan, searchMetrics, sessionLog, swarmPlume, taskPickups, usd, verdictSorter, verifiedStamp, type HubActivityEvent,
+  REFINE, STEPPER, VERDICT_BINS, activeRoute, agentTree, ago, entropyTrace, escalations, handoffFlows, refinement, runForks, searchFan, searchMetrics, searchReroutes, sessionLog, swarmPlume, taskPickups, usd, verdictSorter, verifiedStamp, type HubActivityEvent,
   type OrgChart, type RadarBlip,
 } from '@/lib/hub-activity-stream'
 import { CountUp } from '../CountUp'
@@ -259,6 +260,8 @@ export function SearchFanTrace({ events }: { events: readonly HubActivityEvent[]
   const route = activeRoute(fan)
   const metrics = searchMetrics(events)
   const refine = refinement(events)
+  // Spec 0079 (XR-H49): a run that went back to a search node it had settled (a FAIL routed back to gather).
+  const reroutes = searchReroutes(events)
   const frontNode = fan.find((n) => n.front)
   const frontBranch = frontNode ? fan.find((n) => n.id === frontNode.parent) : undefined
   const W = 260, H = 150, rx = W / 2, ry = H - 10
@@ -275,7 +278,7 @@ export function SearchFanTrace({ events }: { events: readonly HubActivityEvent[]
   return (
     <section className="xr-card" aria-label="Search fan and entropy trace" data-fan={fan.length} data-trace={trace.length} data-fan-branches={branches.length}
       data-fan-route={fan.filter((n) => n.on && n.parent).length} data-fan-front={fan.some((n) => n.front) ? 'true' : undefined}
-      data-refine-at={refine.at} data-route-label={route ? 'true' : undefined}>
+      data-refine-at={refine.at} data-route-label={route ? 'true' : undefined} data-fan-reroutes={reroutes}>
       <div className="xr-head"><h3>Search fan &amp; entropy trace</h3><span className="xr-sub">search branches, and output tokens per step (spikes where a verdict flipped)</span></div>
       {!fan.length && !trace.length ? <IdleNote>No search or evaluation step has run: a search branch fans out here and each step adds a point to the trace.</IdleNote> : <>
         <dl className="xr-metric-strip" aria-label="Search metrics" data-testid="search-metrics" data-metrics={6}>
@@ -293,7 +296,7 @@ export function SearchFanTrace({ events }: { events: readonly HubActivityEvent[]
             {fan.filter((n) => n.parent).map((n) => { const a = pos.get(n.parent!), b = pos.get(n.id); return a && b ? <line key={n.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`xr-fan-edge${n.on ? ' on' : ''}`} /> : null })}
             {fan.map((n) => { const p = pos.get(n.id); return p ? <circle key={n.id} cx={p.x} cy={p.y} r={n.depth === 0 ? 4 : n.front ? 4.5 : 3} className={`xr-fan-node${n.on ? ' on' : ''}${n.front ? ' front hub-beacon' : ''}`} data-fan-node={n.id}><title>{n.label}</title></circle> : null })}
             {frontNode && <text x={6} y={12} fontSize="10.5" fill="var(--muted)">{`search front: ${short(`${frontBranch?.label ?? 'search'} · ${frontNode.label}`, 30)}`}</text>}
-            {route && <text x={W - 6} y={H - 2} textAnchor="end" fontSize="10.5" fontWeight="700" fill="var(--text)" data-testid="search-route-label">{`route ${route.route} · depth ${route.depth} · ${route.hops} ${route.hops === 1 ? 'hop' : 'hops'}`}</text>}
+            {route && <text x={W - 6} y={H - 2} textAnchor="end" fontSize="10.5" fontWeight="700" fill="var(--text)" data-testid="search-route-label">{`route ${route.route} · depth ${route.depth} · ${route.hops} ${route.hops === 1 ? 'hop' : 'hops'}${reroutes ? ` · ↻ ${reroutes} ${reroutes === 1 ? 're-route' : 're-routes'}` : ''}`}</text>}
           </svg>
           <svg viewBox={`0 0 ${TW} ${TH}`} className="xr-svg" role="img" aria-label={`${trace.length} steps traced, ${trace.filter((s) => s.spike).length} verdict flips`}>
             <line x1={8} y1={TH - 14} x2={TW - 8} y2={TH - 14} className="xr-axis" />

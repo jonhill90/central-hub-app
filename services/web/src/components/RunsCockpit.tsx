@@ -6,6 +6,8 @@
 // with no run the view switcher stays and the view shows the illustrated empty state and the night-shift grid it will
 // fill; the graph view falls back to the graphs this build ships with when loop-engine's own cannot be read. Spec 0062:
 // the agent radar above (RunsActivityDeck) filters every view to one agent's runs (?agent=, or its pick on this page).
+// Spec 0079: a live run's card (RUNNING, PAUSED_ASK, WAITING_CHILDREN) carries the live agent sprite with its step and
+// elapsed time, as does the graph view's latest run when it is live; a finished run's card has none.
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { LayoutGrid, ListTree, Network, Table2 } from 'lucide-react'
@@ -19,6 +21,8 @@ import { RunPill, short, when } from './RunParts'
 import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
 import { BUNDLED_ENTRIES, bundledTopology } from '@/lib/bundled-graphs'
 import { EmptyStateVisual } from './EmptyStateVisual'
+import { SPRITE_LABEL, runSprite } from '@/lib/live-agents'
+import { LiveAgentBadge } from './LiveAgentSprite'
 import { NightShiftPreview } from './NightShiftPreview'
 import { RUNS_AGENT_EVENT, runsAgentHref } from './interactions/decks'
 
@@ -119,13 +123,21 @@ function TreeView({ runs }: { runs: RunSummary[] }) {
   )
 }
 
-function GridView({ runs }: { runs: RunSummary[] }) {
+/** Spec 0079: the live agent on a live run, at its step, with how long it has run; nothing on any other run. */
+function RunLive({ r, asOf }: { r: RunSummary; asOf: string | null }) {
+  const state = runSprite(r.status)
+  if (!state) return null
+  return <LiveAgentBadge state={state} label={`${r.run_id} ${SPRITE_LABEL[state]}`} node={r.current_node ?? r.final_node} steps={r.step_count ?? null} since={r.created_at} asOf={asOf ?? r.updated_at} />
+}
+
+function GridView({ runs, asOf }: { runs: RunSummary[]; asOf: string | null }) {
   return (
     <div className="night-grid">
       {runs.map((r) => (
-        <article key={r.run_id} className={`night-card t-${r.status}`}>
+        <article key={r.run_id} className={`night-card t-${r.status}`} data-live={runSprite(r.status) ? 'true' : undefined}>
           <div className="night-top"><RunPill status={r.status} /><span className="badge">{r.graph_id}</span></div>
           <h3><Link href={`/runs/${encodeURIComponent(r.run_id)}`}>{r.run_id}</Link></h3>
+          <RunLive r={r} asOf={asOf} />
           <dl className="kv small">
             <dt>Final node</dt><dd>{r.final_node ?? <span className="muted">none yet</span>}</dd>
             <dt>Tokens</dt><dd>{r.total_tokens_in} in · {r.total_tokens_out} out</dd>
@@ -143,7 +155,7 @@ function GridView({ runs }: { runs: RunSummary[] }) {
 
 type Loaded = { graphs: GraphEntry[] | null; note: string | null }
 
-function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; initial: Loaded | null; selected: string | null; topology: GraphTopology | null }) {
+function GraphView({ runs, initial, selected, topology, asOf }: { runs: RunSummary[]; initial: Loaded | null; selected: string | null; topology: GraphTopology | null; asOf: string | null }) {
   const [list, setList] = useState<Loaded | null>(initial)
   const [name, setName] = useState<string | null>(selected)
   const [topo, setTopo] = useState<GraphTopology | null>(topology)
@@ -208,6 +220,7 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
                 <span>Latest run: <Link href={`/runs/${encodeURIComponent(latest.run_id)}`}>{latest.run_id}</Link></span> <RunPill status={latest.status} />
                 {latest.final_node && <span className="muted">at <code>{latest.final_node}</code></span>}
                 {latest.status === 'DELIVERED' && latest.receipt_sha256 && <ReceiptStamp sha={latest.receipt_sha256} />}
+                <RunLive r={latest} asOf={asOf} />
               </> : <span className="muted">No run of this graph in the list.</span>}
               <span className="muted">· entry <code>{shown.entry}</code> · up to {shown.max_rounds} {shown.max_rounds === 1 ? 'retry' : 'retries'} on an edge</span>
             </div>
@@ -221,7 +234,9 @@ function GraphView({ runs, initial, selected, topology }: { runs: RunSummary[]; 
   )
 }
 
-export function RunsCockpit({ runs: all, view, explicit, query, graphs, selected, topology, filtered = false, canStart = false, agent = null }: {
+export function RunsCockpit({ runs: all, view, explicit, query, graphs, selected, topology, filtered = false, canStart = false, agent = null, asOf = null }: {
+  /** Spec 0079: when the runs were read (the server's clock), for a live run's elapsed time. */
+  asOf?: string | null
   runs: RunSummary[]; view: RunsView; explicit: boolean
   /** Spec 0062: show only this agent's runs (its loop graph), as the address or the agent radar picked. */
   agent?: string | null
@@ -258,7 +273,7 @@ export function RunsCockpit({ runs: all, view, explicit, query, graphs, selected
         })}
       </nav>
       {who && <p className="small xr-agent-filter" data-agent-filter={who}>Showing the {runs.length} {runs.length === 1 ? 'run' : 'runs'} of <strong>{who}</strong>, of {all.length} read. <Link href={runsAgentHref(null, query)} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); setWho(null); window.history.replaceState(null, '', runsAgentHref(null, Object.fromEntries(new URLSearchParams(window.location.search)))); window.dispatchEvent(new CustomEvent(RUNS_AGENT_EVENT, { detail: null })) }}>Show every agent</Link></p>}
-      {shown === 'graph' ? <GraphView runs={runs} initial={graphs} selected={selected} topology={topology} />
+      {shown === 'graph' ? <GraphView runs={runs} initial={graphs} selected={selected} topology={topology} asOf={asOf} />
         : !runs.length ? (
           <EmptyStateVisual art="runs" title={filtered || who ? 'No run matches this filter' : 'No run yet: the night shift is idle'}
             text={filtered ? 'Clear the status filter to see every run.' : canStart ? 'Pick a loop definition in Start a run above; its jobs fill this grid and every view here.' : 'Nothing has run on this hub. An admin starts a loop here; meanwhile every loop definition is drawn below and in the graph view.'}
@@ -267,7 +282,7 @@ export function RunsCockpit({ runs: all, view, explicit, query, graphs, selected
           </EmptyStateVisual>
         )
         : shown === 'tree' ? <TreeView runs={runs} />
-        : shown === 'grid' ? <GridView runs={runs} />
+        : shown === 'grid' ? <GridView runs={runs} asOf={asOf} />
         : (
           <>
             <VerdictSorter runs={runs} active={verdict} pick={setVerdict} />

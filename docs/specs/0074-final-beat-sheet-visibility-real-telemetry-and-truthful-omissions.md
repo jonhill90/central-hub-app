@@ -255,9 +255,9 @@ The hub draws only what its rows record. Each beat below is drawn, replaced by a
 - **XR-H49 (search fan + entropy trace):**
   - Drawn: the fan, its labelled route, the refinement stepper, the metric strip and the trace.
   - The gate's fan is one branch and its trace flat: the recorded research run gathers once, and dry steps use 0 tokens.
+  - The next cycle's re-route (corrected by spec 0079): both research graphs route a failed panel back to `gather` (`deep-research-verify-loop`'s `verify_panel` and `research-synthesize-loop`'s `cross_check`, FAIL → `gather`, up to two rounds). A run that does records a second `gather` step, a further leaf on the fan's branch that becomes the front, and the route label counts it ("↻ *n* re-route"). The gate's recorded research run passes its panel, so it records none.
   - Left out:
     - The search-gain curve: loop-engine records no gain per search step.
-    - The next cycle's re-route: no run re-routes.
     - The entropy number: tokens are the recorded measure.
 
 ## Rules

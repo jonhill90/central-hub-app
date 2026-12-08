@@ -1,4 +1,5 @@
 import { Workflow } from 'lucide-react'
+import { hub, type RunList } from '@/lib/hub'
 import { BUNDLED_GRAPHS, graphsOrBundled } from '@/lib/bundled-graphs'
 import { GRAPH_FILE, type GraphTopology } from '@/lib/loop-control'
 import { LoopsExplorer } from '@/components/LoopsExplorer'
@@ -18,7 +19,9 @@ const settle = async <T,>(p: Promise<T>): Promise<T | null> => { try { return aw
 export default async function Loops({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams
   const wanted = typeof sp.graph === 'string' && GRAPH_FILE.test(sp.graph) ? sp.graph : null
-  const live = await settle(viewGraphs())
+  // Spec 0079: the runs, for the live agent on a graph with a run in flight; a failed read shows none live.
+  const [live, runList] = await Promise.all([settle(viewGraphs()), settle<RunList>(hub().runs.list({ status: null, limit: 50 }))])
+  const runs = runList && 'runs' in runList ? runList.runs : null
   const { graphs, source } = graphsOrBundled(live?.graphs)
   let topologies: GraphTopology[]
   let note: string | null = source === 'live' ? null : `${live?.note ?? 'loop-engine could not be asked for its graphs.'} These are the graphs this build ships with; a run starts only once loop control is on.`
@@ -38,7 +41,7 @@ export default async function Loops({ searchParams }: { searchParams: Promise<Se
         <h1><Workflow size={24} aria-hidden="true" /> Loops</h1>
         <p className="muted">Graphs &amp; nested loops: every loop definition loop-engine can run, drawn whole. Each step is a card, each verdict an edge, each retry loop a frame you can fold into one sub-loop card; pick a step or an edge for what the graph file says. A run&apos;s own drawing, with its verdicts, is on Runs.</p>
       </div>
-      <LoopsExplorer graphs={topologies} source={source} note={note} initial={wanted} />
+      <LoopsExplorer graphs={topologies} source={source} note={note} initial={wanted} runs={runs} asOf={new Date().toISOString()} />
       <ScheduledLoops view={schedules} graphs={(start?.graphs ?? []).map((g) => ({ name: g.name, id: g.id }))} />
     </>
   )

@@ -69,7 +69,7 @@ function setEnv(on = true) {
 }
 beforeEach(() => { seen = []; reply = () => ({ status: 200, body: {} }); jar.value = undefined; setEnv() })
 
-const session = (groups: string[], name = 'Rex.Builder@lab') => seal({ sub: 'u1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[], name = 'Rex.Builder@lab') => seal({ sub: 'u1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 

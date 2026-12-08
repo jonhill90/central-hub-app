@@ -84,7 +84,13 @@ describe.skipIf(!ADMIN_DSN)('runs view, reader against a PostgreSQL 16 server (s
     expect(all.runs.find((r) => r.run_id === 'r-delivered')).toEqual({
       run_id: 'r-delivered', graph_id: 'review-loop', status: 'DELIVERED', final_node: 'deliver', total_tokens_in: 2000, total_tokens_out: 340,
       created_at: '2026-12-01T10:00:00.250000Z', updated_at: '2026-12-01T10:05:00.000000Z', finished_at: '2026-12-01T10:05:00.000000Z', receipt_sha256: 'a'.repeat(64),
+      // Spec 0079: its newest step's node and how many steps it took.
+      current_node: 'deliver', step_count: 3,
     })
+    // Spec 0079: a run with no step has neither (r-paused), and the running one is at its newest step.
+    expect(all.runs.find((r) => r.run_id === 'r-paused')).not.toHaveProperty('current_node')
+    expect(all.runs.find((r) => r.run_id === 'r-paused')).not.toHaveProperty('step_count')
+    expect(all.runs.find((r) => r.run_id === 'r-running')).toMatchObject({ current_node: 'build', step_count: 1 })
     expect(all.runs.map((r) => [r.run_id, r.finished_at !== null, r.total_tokens_in])).toEqual([['r-running', false, 500], ['r-paused', false, 0], ['r-failed', true, 7], ['r-delivered', true, 2000], ['r-aborted', true, 0]])
     for (const s of ['RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED'] as const) expect(ok(await list({ status: s, limit: 50 })).runs.map((r) => r.status)).toEqual([s])
     const two = ok(await list({ status: null, limit: 2 }))

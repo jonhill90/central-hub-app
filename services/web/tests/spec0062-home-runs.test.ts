@@ -206,7 +206,7 @@ describe('the glass side panel and the live logo (XR-HILL90-PATTERNS)', () => {
 const SECRET = 'oidc-spec0062-test-secret'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-0062-'))
 writeFileSync(path.join(dir, 'client-secret'), SECRET)
-const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 const box = (box_id: string, run_id: string | null, status: WbBox['status'], at: string): WbBox => ({

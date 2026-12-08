@@ -81,10 +81,16 @@ RUNS74_OK = {"cost_bins": 2, "cost_priced": 0, "cost_labels": 2, "cost_total": T
              "route_label": True, "metrics": 6, "refine": 4, "refine_at": 3, "box_terminal": 1, "box_terminal_lines": 1}
 SETTLED74_OK = {"night_foot": {"drawn": True, "ready": True, "ready_drawn": True, "job": 5, "hold": 0}}
 SEEDS74_OK = {"fork_recorded": True, "box_terminal_recorded": True, "ask_answered": True, "task_done": True, "runs_settled": True}
+# Spec 0079: /facts' dock local graph's ring and marker, the self-turn and (after the recorded run) the message line, when
+# they pass, and the message seed.
+B79_OK = {"local": {"ring": True, "active": True, "active_warn": True}, "log_messages": 0}
+B79_RUN_OK = {**B79_OK, "log_messages": 1}
+SPIN79_OK = {"reduced": False, "advance": 0.072}
+SEEDS79_OK = {"message_recorded": True}
 PAGE_OK = {
     "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": {**GL_FACTS, "drift": 2.4},
                "facts_first_screen": FACTS_FS_OK, "hover_probe": HOVER_OK, "spec0073": {"dock": DOCK_X_OK},
-               "spec0074": {"dock": DOCK74_OK, "facts_beats": FB74_OK}},
+               "spec0074": {"dock": DOCK74_OK, "facts_beats": FB74_OK}, "beats79": B79_OK, "spin79": SPIN79_OK},
     "/": {"testids_first_screen": {i: ON for i in ("home-systems-map", "home-night-shift", "home-milestones",
                                                          "home-default-if-no-reply", "home-changed-overnight", "home-hero", "home-start-run")},
           "renderers": ["svg"], "systems_map": MAP_OK, "home_backlog": {"top": 700, "connected": True, "total": 268, "done": 120},
@@ -145,7 +151,8 @@ WIKI_OK = {"entities": 224, "hubs": 30, "tangle_nodes": 40, "tangle_links": 25, 
 BEATS_OK = {H.RUNS_RUN["key"]: {"runs_beats": RUNS_BEATS_OK, "spec0073": {"night_foot": {"job": 4, "hold": 1, "ready": False}},
                                  "spec0074": {"runs": RUNS74_OK, "night_foot": {"drawn": True, "ready": False, "ready_drawn": False, "job": 4, "hold": 1}}},
             H.FACTS_RUN["key"]: {"gl_state": {**GL_FACTS, "xr": GL_XR_OK}, "facts_dock_beats": DOCK_BEATS_OK, "spec0073": {"dock": DOCK_X_OK},
-                                 "spec0074": {"dock": {**DOCK74_OK, "verdict": "rejected", "refused": True, "unasked": False}, "facts_beats": FB74_RUN_OK}},
+                                 "spec0074": {"dock": {**DOCK74_OK, "verdict": "rejected", "refused": True, "unasked": False}, "facts_beats": FB74_RUN_OK},
+                                 "beats79": B79_RUN_OK, "spin79": SPIN79_OK},
             # Spec 0074 (XR-H27): /runs once every run settled.
             H.RUNS_SETTLED["key"]: {"loop_definition_cards": 19, "spec0074": SETTLED74_OK},
             H.WIKI_RUN["key"]: {"wiki": WIKI_OK},
@@ -174,7 +181,7 @@ def run_results(agents: dict | None = None, sheet: dict | None = None, beats: di
 
 def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, run_res: list[dict] | None = None,
                  seed: dict | None = SEED_OK, counts: dict | None = None, notebook: bool = False, seeds: dict | None = SEEDS_OK,
-                 seeds74: dict | None = SEEDS74_OK, **route):
+                 seeds74: dict | None = SEEDS74_OK, seeds79: dict | None = SEEDS79_OK, **route):
     """A manifest from made-up results, with real PNG files on disk so their sha256 is read back."""
     tmp = tempfile.TemporaryDirectory()
     out = Path(tmp.name)
@@ -186,7 +193,7 @@ def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = Non
         for key in ("screenshot", "screenshot_full"):
             (out / r[key]).write_bytes(f"png {r[key]}".encode())
             shots.append({"file": r[key], "route": r["route"], "viewport": r["viewport"]})
-    metrics = H.build_metrics(res, counts, run_results=run_res, seed=seed, notebook=notebook, seeds=seeds, seeds74=seeds74)
+    metrics = H.build_metrics(res, counts, run_results=run_res, seed=seed, notebook=notebook, seeds=seeds, seeds74=seeds74, seeds79=seeds79)
     (out / "metrics.json").write_text(json.dumps(metrics))
     manifest = H.build_manifest(out=out, metrics=metrics, facts_sql=FIXTURE, facts_sha256=H.sha256_file(FIXTURE),
                                 db_counts=counts, header=H.header_counts(FIXTURE.read_text()), git={"sha": "abc", "dirty": False},
@@ -701,6 +708,72 @@ class Spec0074(unittest.TestCase):
                 self.assertNotIn(word, text)
             self.assertTrue(all(isinstance(v, bool) for v in m["spec0074_seeds"].values()))
             self.assertTrue(all(isinstance(v, list) for v in m["spec0074_failures"].values()))
+
+
+class Beats79(unittest.TestCase):
+    """Spec 0079 (XR-H02, XR-H12, XR-H47): /facts' dock local graph's dotted ring line and yellow active marker, the 3D
+    stage's self-turn advancing its yaw, and after the recorded run the live log's agent message line; the message seed."""
+    def check(self, route: str, viewport: str = "desktop-dark", **fields) -> list[str]:
+        base = {**HEALTHY, **PAGE_OK.get(route, {}), **BEATS_OK.get(route, {})}
+        return H.evaluate_beats79({**base, "route": route, "viewport": viewport, **fields})
+
+    def test_a_passing_run_records_beats79_and_gates_on_it(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(metrics["beats79_pass"] and m["assert_beats79_pass"] and m["gate_pass"], m["beats79_failures"])
+            self.assertEqual(set(metrics["beats79_checks"]), {"/facts", H.FACTS_RUN["key"]})
+            self.assertEqual(m["beats79_seeds"], SEEDS79_OK)
+        for route in ("/facts", H.FACTS_RUN["key"]):
+            for v in H.VIEWPORTS:
+                self.assertEqual(self.check(route, v["name"]), [], f"{route} {v['name']}")
+
+    def test_xr_h02_the_local_graph_needs_its_dotted_ring_and_yellow_active_marker_drawn(self):
+        for route in ("/facts", H.FACTS_RUN["key"]):
+            for change, want in (({"ring": False}, "the local graph's dotted ring line is not drawn"),
+                                 ({"active": False}, "the local graph's yellow active marker: drawn False"),
+                                 ({"active_warn": False}, "the local graph's yellow active marker: drawn True, yellow False")):
+                f = self.check(route, "mobile-dark", beats79={**B79_RUN_OK, "local": {**B79_OK["local"], **change}})
+                self.assertTrue(any(x.startswith(want) for x in f), (route, change, f))
+            self.assertIn("no local graph in the dock", self.check(route, beats79={"log_messages": 1}))
+
+    def test_xr_h12_the_3d_stage_yaw_must_advance_by_its_self_turn(self):
+        for adv in (0, -0.01, None):
+            f = self.check("/facts", spin79={"reduced": False, "advance": adv})
+            self.assertTrue(any(x.startswith("the 3D stage's yaw advanced") for x in f), (adv, f))
+        self.assertTrue(self.check(H.FACTS_RUN["key"], spin79=None))
+        # Motion reduced, or a 2D stage: the stage holds still and nothing is asked of it.
+        self.assertEqual(self.check("/facts", gl_state={**GL_FACTS, "reduced": True}, spin79={"advance": 0}), [])
+        self.assertEqual(self.check("/facts", gl_state={**GL_FACTS, "renderer": "canvas-2d"}, spin79=None), [])
+
+    def test_xr_h47_the_recorded_runs_facts_needs_an_agent_message_line(self):
+        self.assertEqual(self.check(H.FACTS_RUN["key"], beats79={**B79_RUN_OK, "log_messages": 0}), ["live log: 0 agent message lines drawn"])
+        # Before any run, /facts may have none.
+        self.assertEqual(self.check("/facts", beats79=B79_OK), [])
+
+    def test_gate_fails_on_a_failed_beat_or_the_message_seed(self):
+        bad_phone = [{**r, "spin79": {"reduced": False, "advance": 0}} if r["route"] == "/facts" and r["viewport"] == "mobile-dark" else r
+                     for r in results(WAVE1_GOOD)]
+        for kw in ({"res": bad_phone}, {"seeds79": {"message_recorded": False}}, {"seeds79": None},
+                   {"run_res": run_results(beats={H.FACTS_RUN["key"]: {"beats79": {**B79_RUN_OK, "log_messages": 0}}})}):
+            tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", **kw)
+            with tmp:
+                self.assertFalse(m["assert_beats79_pass"] or m["gate_pass"], list(kw))
+
+    def test_the_driver_reads_the_beats_as_drawn_and_the_seed_goes_through_serve(self):
+        src = (HERE / "realdata_playwright.mjs").read_text()
+        for needle in ("function readBeats79()", "probe.style.color = 'var(--warn)'", "getComputedStyle(active).stroke === warn",
+                       "[data-log-line=\"message\"]", "r.beats79 = await page.evaluate(readBeats79)", "cfg.spin_wait_ms",
+                       "window.__FACTS_GRAPH_STATE__?.camera?.yaw"):
+            self.assertIn(needle, src)
+        harness = (HERE / "realdata_visual_harness.py").read_text()
+        self.assertIn("/runs/{m['from']}/messages", harness)
+        # The message goes from the run /facts reads (paused on its ask) to another seeded run.
+        self.assertEqual((H.MESSAGE_SEED["from"], H.MESSAGE_SEED["to"]), (H.ASK_SEED["run_id"], H.RESEARCH_SEED["run_id"]))
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            text = json.dumps({k: m[k] for k in ("beats79_failures", "beats79_seeds", "assert_beats79_pass")})
+            for word in (H.MESSAGE_SEED["summary"], H.MESSAGE_SEED["key"], H.MESSAGE_SEED["from_agent"], H.ASK_SEED["run_id"]):
+                self.assertNotIn(word, text)
 
 
 class Spec0068(unittest.TestCase):

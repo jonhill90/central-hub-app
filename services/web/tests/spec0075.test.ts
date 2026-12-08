@@ -29,7 +29,7 @@ const SITE = 'https://hub.example.com'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-0075-'))
 writeFileSync(path.join(dir, 'client-secret'), SECRET)
 const ENV = { HUB_AUTH: 'oidc', HUB_OIDC_ISSUER: 'https://sso.example.com/realms/lab', HUB_OIDC_CLIENT_SECRET_FILE: path.join(dir, 'client-secret'), HUB_PUBLIC_URLS: SITE, LOOP_ENGINE_API_URL: `http://${LOOPBACK_IP}:8090` }
-const ADMIN = seal({ sub: 'u1', name: 'Owner', groups: ['lab-admins'], exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const ADMIN = seal({ sub: 'u1', name: 'Owner', groups: ['lab-admins'], exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const TIME = '2026-12-07T10:00:00.000000+00:00'
 const ROW = { ...OMNI, key_hint: null, enabled: true, status: 'unknown', latency_ms: null, last_checked_at: null, has_secret_ref: true, created_at: TIME, updated_at: TIME, secret_status: 'ready' }
 

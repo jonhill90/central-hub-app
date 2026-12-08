@@ -2,12 +2,16 @@
 // Spec 0077: /systems' Infrastructure Command Center. The platform health strip (c1, the VPS app host, the hypervisor,
 // the edge's DNS and TLS), each tile with its honesty tag, and the fleet table, filtered by host, status and type or by
 // words; a row opens a detail card with its source and quick links to /runs, /connect and /facts. Everything shown was
-// read on the server (systems-command.ts); this component only filters and opens, and changes nothing.
+// read on the server (systems-command.ts); this component only filters and opens, and changes nothing. Spec 0079: the c1
+// tile and the agent rows (agent boxes, acpx workers) carry the live agent sprite while a box runs or a worker is on a job;
+// read and idle, it is parked; not read, it is not drawn.
 import Link from 'next/link'
 import { useState } from 'react'
 import { Activity, Globe, Lock, Search, X } from 'lucide-react'
 import { FLEET_ALL, filterFleet, fleetFacets, type FleetFilter, type FleetRow, type FleetStatus, type FleetType, type HealthBar, type HealthTile } from '@/lib/systems-command'
 import { BrandTile } from './BrandIcon'
+import { LiveAgentSprite } from './LiveAgentSprite'
+import type { FleetLive } from '@/lib/live-agents'
 
 const STATUS_LABEL: Record<FleetStatus, string> = { up: 'Up', down: 'Down', configured: 'Configured', unknown: 'Unknown' }
 
@@ -22,12 +26,14 @@ function Bar({ b }: { b: HealthBar }) {
   )
 }
 
-function Tile({ t }: { t: HealthTile }) {
+function Tile({ t, live = null }: { t: HealthTile; live?: FleetLive | null }) {
+  const agents = t.id === 'c1' && live && live.label !== 'not read' ? live : null
   return (
     <article className={`scc-tile s-${t.state}`} data-health={t.id} data-state={t.state}>
       <header className="scc-tile-h">
         {t.brand ? <BrandTile slug={t.brand} /> : <span className="wb-pmono brand-tile" aria-hidden="true"><Globe size={20} /></span>}
         <Link href={t.href} className="scc-tile-name">{t.label}</Link>
+        {agents && <span className="scc-live" data-testid="c1-live-agents" data-live={agents.state ? 'true' : 'false'}><LiveAgentSprite state={agents.state} label={`c1 agents: ${agents.label}`} parked size={24} />{agents.label}</span>}
         <span className={`so-badge s-${t.state === 'design' ? 'configured' : t.state}`}><i aria-hidden="true" />{t.badge}</span>
       </header>
       <p className="scc-honesty" data-honesty><Lock size={11} aria-hidden="true" />{t.honesty}</p>
@@ -50,7 +56,7 @@ function Meter({ v }: { v: number | null }) {
   return <span className={`scc-meter${p >= 85 ? ' hot' : ''}`} title={`${p}%`}><i style={{ width: `${p}%` }} /><em>{p}%</em></span>
 }
 
-export function SystemsCommandView({ tiles, rows }: { tiles: HealthTile[]; rows: FleetRow[] }) {
+export function SystemsCommandView({ tiles, rows, live = null }: { tiles: HealthTile[]; rows: FleetRow[]; live?: FleetLive | null }) {
   const [f, setF] = useState<FleetFilter>(FLEET_ALL)
   const [open, setOpen] = useState<string | null>(null)
   const facets = fleetFacets(rows)
@@ -63,7 +69,7 @@ export function SystemsCommandView({ tiles, rows }: { tiles: HealthTile[]; rows:
         <h2 id="scc-title"><Activity size={18} aria-hidden="true" /> Infrastructure Command Center</h2>
         <span className="muted small">Real reads only: each tile says where its state came from. Nothing here changes a system.</span>
       </div>
-      <div className="scc-strip" data-testid="platform-health">{tiles.map((t) => <Tile key={t.id} t={t} />)}</div>
+      <div className="scc-strip" data-testid="platform-health">{tiles.map((t) => <Tile key={t.id} t={t} live={live} />)}</div>
 
       <div className="scc-fleet" data-testid="fleet-table">
         <div className="scc-fleet-h">
@@ -89,7 +95,8 @@ export function SystemsCommandView({ tiles, rows }: { tiles: HealthTile[]; rows:
               <tbody>
                 {shown.map((r) => (
                   <tr key={r.id} className={`st-${r.status}${open === r.id ? ' on' : ''}`} data-row={r.id}>
-                    <td><button type="button" className="scc-row-btn" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}>{r.name}</button></td>
+                    <td><button type="button" className="scc-row-btn" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}>{r.name}</button>
+                      {r.live !== undefined && <LiveAgentSprite state={r.live ?? null} label={`${r.name}: ${r.live ? 'an agent at work' : 'no agent at work'}`} parked size={20} />}</td>
                     <td><span className="badge">{r.type}</span></td><td>{r.host}</td>
                     <td><span className={`scc-st st-${r.status}`}><i aria-hidden="true" />{r.statusLabel}</span></td>
                     <td><Meter v={r.cpu} /></td><td><Meter v={r.mem} /></td><td><Meter v={r.disk} /></td>

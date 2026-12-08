@@ -8,7 +8,8 @@ import { configured } from '@/lib/loop-control'
 import { buildSystemsOverview, overviewCounts, type SystemCard } from '@/lib/systems-overview'
 import { connectorsRead, fleetRows, healthTiles } from '@/lib/systems-command'
 import { SystemsCommandView } from '@/components/SystemsCommandView'
-import { systemsView } from '../workbench-view'
+import { liveAgentsView, systemsView } from '../workbench-view'
+import { fleetLive } from '@/lib/live-agents'
 
 export const dynamic = 'force-dynamic'
 
@@ -93,19 +94,21 @@ export default async function Systems() {
   const [px, facts, runs, sys] = await Promise.all([
     api.systems.proxmox(), settle<FactStats>(api.facts.stats()), settle<RunList>(api.runs.list({ status: null, limit: 50 })), systemsView(),
   ])
+  // Spec 0079: after the reads above, not beside them (loop-engine takes a bounded burst of new connections).
+  const agents = await liveAgentsView().catch(() => ({ workers: null, boxes: null }))
   const inCluster = Boolean(process.env.KUBERNETES_SERVICE_HOST)
   const cards = buildSystemsOverview({
     inCluster, loopConfigured: configured(), workbench: sys.view, runs, proxmox: px, facts, vault: sys.vault, paperclip: sys.paperclip,
   })
   const counts = overviewCounts(cards)
-  const command = { cards, proxmox: px, ...connectorsRead(sys.view), paperclip: sys.paperclip, inCluster }
+  const command = { cards, proxmox: px, ...connectorsRead(sys.view), paperclip: sys.paperclip, inCluster, ...agents }
   return (
     <>
       <div className="wb-page-head">
         <h1><Server size={24} aria-hidden="true" /> Systems</h1>
         <p className="muted">What each system reported, with the time it reported it, and the agents&apos; container boxes. The command center, status cards and racks show and never change anything.</p>
       </div>
-      <SystemsCommandView tiles={healthTiles(command)} rows={fleetRows(command)} />
+      <SystemsCommandView tiles={healthTiles(command)} rows={fleetRows(command)} live={fleetLive(agents)} />
       <section className="so" data-testid="systems-overview" aria-labelledby="so-title">
         <div className="so-head">
           <h2 id="so-title">Connected Systems</h2>

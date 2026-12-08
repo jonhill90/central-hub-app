@@ -21,7 +21,7 @@ const { default: Run } = await import('@/app/runs/[runId]/page')
 const SECRET = 'oidc-page-secret'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-loop-page-'))
 writeFileSync(path.join(dir, 'client-secret'), SECRET)
-const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const render = async () => renderToStaticMarkup(await Runs({ searchParams: Promise.resolve({}) }))
 const renderRun = async (runId: string) => renderToStaticMarkup(await Run({ params: Promise.resolve({ runId }) }))
 const ENV_KEYS = ['HUB_AUTH', 'HUB_OIDC_ISSUER', 'HUB_OIDC_CLIENT_SECRET_FILE', 'HUB_PUBLIC_URLS', 'HUB_FACTS_DSN', 'LOOP_ENGINE_API_URL']

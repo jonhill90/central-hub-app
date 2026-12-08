@@ -130,6 +130,13 @@ counted and its lineage line, the search fan's route label, its six metrics and 
 terminal line; on /runs/gate-pr-review the box's terminal line; on /runs#settled the night shift's READY footer with
 nothing on hold. The seeds' outcome is kept as flags (spec0074_seeds).
 
+Spec 0079 (beats79_checks, assert_beats79_pass): once gate-contradiction pauses on its ask, it sends gate-deep-research
+one typed message through serve's own POST /runs/<id>/messages (MESSAGE_SEED; spec 0057 records it as an agent_message
+event on both runs). evaluate_beats79 needs, on /facts and /facts#recorded-run in every viewport, the dock local graph's
+dotted ring line and its yellow active marker (stroked in --warn) drawn (XR-H02), and the 3D stage's camera yaw advanced
+SPIN_WAIT_MS after the stage settled, by its self-turn, unless motion is reduced (XR-H12); after the recorded run, the
+live log's agent message line drawn (XR-H47). The seed's outcome is kept as a flag (beats79_seeds).
+
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
 /facts assertions) and proof-manifest.json (the git commit, the dump's sha256, the database's counts, the time, the
 viewports, every PNG's sha256 and whether the assertions passed). Neither holds a path outside --out, a password, the
@@ -276,6 +283,12 @@ BOX_SEED = {"agent_id": FACT_ACTOR, "display_name": "Researcher", "owner": "real
             "run_id": RUN_SEED["run_id"], "note": "read the recorded gate run's receipt and steps"}
 RUNS_SETTLED = {"route": "/runs", "key": "/runs#settled", "shot": "runs-settled"}
 ASK_ANSWER = "YES"
+# Spec 0079 (XR-H47): the recorded-run phase's agent message, from the run paused on its ask (so /facts reads it) to the
+# research run; and how long the driver waits between its two reads of the 3D stage's yaw (XR-H12).
+MESSAGE_SEED = {"from": ASK_SEED["run_id"], "to": RESEARCH_SEED["run_id"], "channel": "gate", "message_type": "note",
+                "from_agent": "reviewer", "to_agent": FACT_ACTOR, "key": "realdata-harness-message",
+                "summary": "the contradiction waits on its owner's answer"}
+SPIN_WAIT_MS = 1200
 ERROR_TEXTS = ("console_error_texts", "page_error_texts", "bad_responses")
 REDACTED_RUN_ROUTES = (FACTS_RUN["key"], WIKI_RUN["key"], HOME_RUN["key"], RUNS_SETTLED["key"])
 ROLES = ("loop_engine", "facts_loader", "facts_reader")
@@ -978,6 +991,42 @@ def evaluate_spec0074(r: dict) -> list[str]:
     return fails
 
 
+def evaluate_beats79(r: dict) -> list[str]:
+    """Spec 0079 (XR-H02, XR-H12, XR-H47), as counts and flags of what is really drawn (readBeats79): on /facts and
+    /facts#recorded-run the dock local graph's dotted ring line and yellow active marker, and the 3D stage's yaw advanced
+    by its self-turn (unless motion is reduced); after the recorded run the live log's agent message line."""
+    route = r["route"]
+    fails: list[str] = []
+
+    def need(ok: bool, what: str) -> None:
+        if not ok:
+            fails.append(what)
+
+    if route not in ("/facts", FACTS_RUN["key"]):
+        return fails
+    b = r.get("beats79") or {}
+    loc = b.get("local")
+    if not loc:
+        fails.append("no local graph in the dock")
+    else:
+        need(bool(loc.get("ring")), "the local graph's dotted ring line is not drawn")
+        need(bool(loc.get("active")) and bool(loc.get("active_warn")),
+             f"the local graph's yellow active marker: drawn {loc.get('active')}, yellow {loc.get('active_warn')}")
+    gl = r.get("gl_state") or {}
+    if gl.get("renderer") == "webgl-3d" and not gl.get("reduced"):
+        spin = r.get("spin79") or {}
+        adv = spin.get("advance")
+        need(isinstance(adv, (int, float)) and adv > 0, f"the 3D stage's yaw advanced {adv} in {SPIN_WAIT_MS} ms, not by its self-turn")
+    if route == FACTS_RUN["key"]:
+        need(b.get("log_messages", 0) > 0, f"live log: {b.get('log_messages')} agent message lines drawn")
+    return fails
+
+
+def evaluate_seeds79(seeds: dict | None) -> list[str]:
+    """Spec 0079: the agent message, as a flag."""
+    return [] if (seeds or {}).get("message_recorded") else ["no agent message was recorded"]
+
+
 def evaluate_seeds74(seeds: dict | None) -> list[str]:
     """Spec 0074: the fork, the box's terminal line and the settle phase, as flags."""
     s = seeds or {}
@@ -1044,7 +1093,8 @@ def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
 
 def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseline_sha: str | None = None,
                   run_results: list[dict] | None = None, seed: dict | None = None, notebook: bool = False,
-                  seeds: dict | None = None, dict_expect: dict | None = None, seeds74: dict | None = None) -> dict:
+                  seeds: dict | None = None, dict_expect: dict | None = None, seeds74: dict | None = None,
+                  seeds79: dict | None = None) -> dict:
     """metrics.json: every route by viewport, /facts' canvas numbers, Wave 1's assertions by viewport, spec 0062's
     layout and page assertions and first-screen change, and spec 0064's brain capture (/facts#brain, among `results`)
     and recorded-run phase (`run_results`, /runs/<id> after `seed`)."""
@@ -1072,6 +1122,12 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
         if r["route"] in ("/facts", FACTS_RUN["key"], RUNS_RUN["key"], RUN_DETAIL_ROUTE, RUNS_SETTLED["key"]):
             f = evaluate_spec0074(r)
             s74.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
+    # Spec 0079: the local graph's ring and marker, the self-turn and the message line, on /facts and its recorded run.
+    s79: dict = {}
+    for r in [*results, *(run_results or [])]:
+        if r["route"] in ("/facts", FACTS_RUN["key"]):
+            f = evaluate_beats79(r)
+            s79.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
     for r in results:
         if r["route"] == BRAIN["key"]:
             f = evaluate_spec0072(r)
@@ -1162,6 +1218,9 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             "spec0074_checks": s74, "spec0074_seeds": seeds74, "spec0074_seed_failures": evaluate_seeds74(seeds74),
             "spec0074_pass": all(k in s74 for k in ("/facts", FACTS_RUN["key"], RUNS_RUN["key"], RUN_DETAIL_ROUTE, RUNS_SETTLED["key"]))
             and all(c["pass"] for by in s74.values() for c in by.values()) and not evaluate_seeds74(seeds74),
+            "beats79_checks": s79, "beats79_seeds": seeds79, "beats79_seed_failures": evaluate_seeds79(seeds79),
+            "beats79_pass": all(k in s79 for k in ("/facts", FACTS_RUN["key"]))
+            and all(c["pass"] for by in s79.values() for c in by.values()) and not evaluate_seeds79(seeds79),
             "spec0071_checks": s71, "agent_sheet_run_checks": sheet_run,
             "spec0071_pass": all(route in s71 for route in ("/", "/agents", AGENT_SHEET_RUN["route"]))
             and all(c["pass"] for by in s71.values() for c in by.values())
@@ -1203,6 +1262,10 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
                 for v, c in by.items() if not c["pass"]}
     if metrics["spec0074_seed_failures"]:
         s74_fail["seeds"] = metrics["spec0074_seed_failures"]
+    b79_fail = {f"{route} {v}": c["failures"] for route, by in metrics["beats79_checks"].items()
+                for v, c in by.items() if not c["pass"]}
+    if metrics["beats79_seed_failures"]:
+        b79_fail["seeds"] = metrics["beats79_seed_failures"]
     assert_facts = bool(metrics["facts_assertions"]) and not facts_fail
     match = counts_match(header, db_counts)
     return {
@@ -1268,12 +1331,16 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "assert_spec0074_pass": metrics["spec0074_pass"],
         "spec0074_failures": s74_fail,
         "spec0074_seeds": {k: v for k, v in (metrics.get("spec0074_seeds") or {}).items() if isinstance(v, bool)},
+        # Spec 0079: flags and counts only; no run, agent or message.
+        "assert_beats79_pass": metrics["beats79_pass"],
+        "beats79_failures": b79_fail,
+        "beats79_seeds": {k: v for k, v in (metrics.get("beats79_seeds") or {}).items() if isinstance(v, bool)},
         # Only a real export whose header the database matches can pass: a fixture self-test never does.
         "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0
                       and metrics["ui_layout_pass"] and metrics["spec0062_pass"] and metrics["spec0063_pass"]
                       and metrics["spec0066_pass"] and metrics["brain_pass"] and metrics["run_detail_pass"]
                       and metrics["spec0070_pass"] and metrics["spec0071_pass"] and metrics["spec0072_pass"]
-                      and metrics["spec0074_pass"] and metrics["spec0073_pass"]),
+                      and metrics["spec0074_pass"] and metrics["beats79_pass"] and metrics["spec0073_pass"]),
     }
 
 
@@ -1556,6 +1623,17 @@ def seed_box(serve_url: str, token: str) -> bool:
     return code == 200 and any(e.get("kind") == "terminal" for e in body.get("events") or [])
 
 
+def seed_message(serve_url: str, token: str) -> bool:
+    """Spec 0079 (XR-H47): MESSAGE_SEED through serve's own POST /runs/<id>/messages (spec 0057): one typed message from
+    the run paused on its ask to the research run, which loop-engine records as an agent_message event on both. True when
+    it was recorded (201, or 200 when sent before)."""
+    m = MESSAGE_SEED
+    code, body = http_json("POST", f"{serve_url}/runs/{m['from']}/messages", token, {
+        "to_run_id": m["to"], "payload": {"summary": m["summary"]}, "channel": m["channel"], "message_type": m["message_type"],
+        "from_agent": m["from_agent"], "to_agent": m["to_agent"], "key": m["key"]})
+    return code in (200, 201) and body.get("to_run_id") == m["to"]
+
+
 def settle_runs(serve_url: str, token: str) -> dict:
     """Spec 0074 (XR-H27): the settle phase. gate-contradiction's ask answered (POST /runs/<id>/answer) and the run
     resumed (POST /runs/<id>/resume), the handed-off task moved to done (PATCH /workbench/tasks/<id>, by the agent it was
@@ -1789,7 +1867,9 @@ def harness(args: argparse.Namespace) -> int:
                 log(f"web app and serve up; driving Chromium over {len(ROUTES)} routes x {len(VIEWPORTS)} viewports")
                 driver = {"base_url": base, "cookie": {"name": "hub_session", "value": cookie},
                           "viewports": list(VIEWPORTS), "out_dir": str(out), "playwright_module": args.playwright_module,
-                          "chromium": args.chromium, "baseline_dir": str(baseline) if baseline else ""}
+                          "chromium": args.chromium, "baseline_dir": str(baseline) if baseline else "",
+                          # Spec 0079 (XR-H12): the wait between the driver's two reads of /facts' 3D yaw.
+                          "spin_wait_ms": SPIN_WAIT_MS}
                 dict_expect = dictionary_expected()
                 results = run_driver({**driver, "phase": "empty-workbench", "routes": list(ROUTES), "testids": TESTIDS,
                                       "results": str(work / "results.json"),
@@ -1819,6 +1899,8 @@ def harness(args: argparse.Namespace) -> int:
                 handoff = seed_handoff(serve_url, token)
                 contradiction = seed_contradiction(serve_url, token, db)
                 ask = seed_run(serve_url, token, ASK_SEED)
+                # Spec 0079 (XR-H47): the paused run sends the research run a message (a flag only).
+                seeds79 = {"message_recorded": seed_message(serve_url, token)}
                 seeds = {"research_delivered": research.get("status") == "DELIVERED", "ask_paused": ask.get("status") == "PAUSED_ASK",
                          "handoff_recorded": handoff, "contradiction_recorded": contradiction}
                 log(f"spec 0072 seeds: {seeds}")
@@ -1848,7 +1930,7 @@ def harness(args: argparse.Namespace) -> int:
                  "loop_nonempty_tables": sorted(t for t, n in workbench_rows.items() if n),
                  "loop_rows_after_seed": sum(n for t, n in after_seed.items() if t not in PROJECTION)}
     metrics = build_metrics(results, db_counts, mode, baseline_sha, run_results=run_results, seed=seed, notebook=bool(notebook_dir), seeds=seeds,
-                            dict_expect=dict_expect, seeds74=seeds74)
+                            dict_expect=dict_expect, seeds74=seeds74, seeds79=seeds79)
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2, sort_keys=True) + "\n")
     shots = [{"file": r[key], "route": r["route"], "viewport": r["viewport"], "capture": cap,
               "phase": r.get("phase", "empty-workbench")}
@@ -1890,6 +1972,8 @@ def harness(args: argparse.Namespace) -> int:
                       "dictionary_reconcile": manifest["dictionary_reconcile"],
                       "assert_spec0074_pass": manifest["assert_spec0074_pass"], "spec0074_failures": manifest["spec0074_failures"],
                       "spec0074_seeds": manifest["spec0074_seeds"],
+                      "assert_beats79_pass": manifest["assert_beats79_pass"], "beats79_failures": manifest["beats79_failures"],
+                      "beats79_seeds": manifest["beats79_seeds"],
                       "spec0074": {f"{r['route']} {r['viewport']}": r.get("spec0074") for r in results + run_results
                                    if r["route"] in ("/facts", FACTS_RUN["key"], RUNS_RUN["key"], RUN_DETAIL_ROUTE, RUNS_SETTLED["key"])},
                       "spec0073": {f"{r['route']} {r['viewport']}": r.get("spec0073") for r in results + run_results

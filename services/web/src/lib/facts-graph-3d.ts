@@ -29,6 +29,15 @@ export function idleDrift(src: { x: ArrayLike<number>; y: ArrayLike<number>; z: 
   }
 }
 
+/** Spec 0079 (XR-H12): the stage's self-turn. Once ORBIT_IDLE_MS have passed since the last input (no drag held, motion
+ *  not reduced), the camera yaws ORBIT_YAW_PER_MS radians a millisecond (a turn in about 105 s); otherwise its yaw is
+ *  kept. Pure: the frame loop passes its own clock, so the turn is a function of time. */
+export const ORBIT_IDLE_MS = 2500
+export const ORBIT_YAW_PER_MS = 0.00006
+export function autoSpinYaw(yaw: number, dt: number, now: number, lastInput: number, still: boolean, dragging = false): number {
+  return still || dragging || now - lastInput <= ORBIT_IDLE_MS ? yaw : yaw + Math.max(0, dt) * ORBIT_YAW_PER_MS
+}
+
 /** Each node's group: the root of the constellation it hangs in (follow `parent` up). Nodes with no parent and no member
  *  (isolated) share one group, so they gather as a loose halo rather than each taking an anchor of its own. */
 export function groupsOf(nodes: readonly Pick<LgNode, 'id' | 'parent'>[]): { groupOf: Int32Array; count: number } {

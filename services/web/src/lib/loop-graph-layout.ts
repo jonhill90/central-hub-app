@@ -3,16 +3,20 @@
 //
 // - Ranks. A depth-first walk from the entry, in the graph file's edge order, finds the edges that go back (the retries);
 //   every other edge points forward, and each step sits in the column of its longest path from the entry.
-// - Rows. The main lane (from the entry, each step's first PASS or plain edge, else YES, never to an abort) keeps row 0;
-//   the rest of a column is ordered by barycentre sweeps (down by predecessors, up by successors), aborts and deliveries
-//   last. Every card in a row is top-aligned, so the gaps between rows are free stripes ("channels") the whole width.
+// - Rows. Spec 0079: every forward edge longer than one column leaves a placeholder in each column it passes, so each
+//   edge crosses one gutter at a time; two such segments in a gutter whose edges share no step cross exactly when their
+//   ends swap order. Each column is ordered by barycentre sweeps, then by swaps and moves (from the sweeps' order and from
+//   seeded shuffles of it, within a fixed budget) that lower that count, then keep the main lane (from the entry, each
+//   step's first PASS or plain edge, else YES, never to an abort) on one row, an abort's placeholders under every card
+//   (the bottom lane), aborts and deliveries last and the edges short. A step that ends the run may move to a later
+//   column where that untangles more. Every card in a row is top-aligned.
 // - Cards. A column is as wide as its widest card, and a card as wide as its full id, its kind badge and its status pill:
 //   no id is ever cut short.
-// - Edges. One to the next column is a cubic curve inside the gutter between them; a longer one runs right in the
-//   gutter after its source, along a channel's own track, and down or up the gutter before its target (straight along
-//   its row when that row is empty between them), so it never crosses a card; an edge to an abort takes the bottom
-//   channel. A retry leaves through its source's top (row 0) or its gutter and arcs back over every card in a lane of
-//   its own; a step's edge to itself is a small bracket on its right.
+// - Edges. A curve across each gutter (horizontal at both ends, so two curves cross only where their ends swap), a
+//   straight run through each column a placeholder holds; none crosses a card. A retry leaves through its card's top
+//   and arcs back over every card in a lane of its own when its card tops its column (else it runs up a gutter track);
+//   where an arc would leave a crossing, the retry is drawn back through the columns instead ('return'). A step's edge
+//   to itself is a small bracket on its right. countEdgeCrossings checks the result exactly (tests/spec0079.test.ts).
 // - Labels. Each edge's pill slides along its own path to the first spot that touches no card, no other pill and no
 //   loop frame's title; failing that it spirals out from the middle. So PASS, BLOCKED, FAIL and OTHERWISE never stack.
 // - Nested loops. Each strongly connected set of steps (the body of a retry loop) is a frame, titled with its round cap;
@@ -34,7 +38,7 @@ export interface LoopNode extends Rect {
   /** A folded loop's steps and round cap. */
   sub: { members: string[]; maxRounds: number | null } | null
 }
-export type LoopRoute = 'adjacent' | 'straight' | 'channel' | 'back' | 'self'
+export type LoopRoute = 'adjacent' | 'straight' | 'channel' | 'back' | 'return' | 'self'
 export interface LoopEdge {
   key: string; from: string; to: string; on: EdgeOn | null; label: string; maxRounds: number | null; exhausted: boolean
   route: LoopRoute; path: string
@@ -66,6 +70,11 @@ const PAD = 28
 const TRACK = 10
 const LANE_STEP = 22
 const GAP0 = 40
+const DUMMY_H = 16
+const DUMMY_GAP = 26
+const RESTARTS = 40
+/** How many column orderings one drawing may try in all: a graph that cannot be untangled stops there. */
+const BUDGET = 200
 const JUDGE_H = 26
 const PANEL_HEAD = 62
 
@@ -74,6 +83,7 @@ export const idWidth = (s: string) => Math.ceil(s.length * ID_CHAR)
 const pillWidth = (s: string) => Math.ceil(s.length * SMALL_CHAR + 14)
 export const labelWidth = (s: string) => Math.ceil(s.length * LABEL_CHAR + 16)
 const r1 = (n: number) => Math.round(n * 10) / 10
+const bits = (m: number) => { let n = 0; for (; m; m &= m - 1) n++; return n }
 
 /** Whether two rectangles share any area (touching edges do not count). */
 export function rectsOverlap(a: Rect, b: Rect): boolean {
@@ -184,8 +194,20 @@ function pillOf(v: Vertex, entry: boolean): string | null {
   return who ? clipPill(who) : entry ? 'entry' : null
 }
 
-/** Lays out a graph; `collapsed` names the loop bodies (by LoopBody id) drawn folded into one sub-loop card. */
+const drawn = new Map<string, LoopLayout>()
+/** Lays out a graph; `collapsed` names the loop bodies (by LoopBody id) drawn folded into one sub-loop card. The same
+ *  graph and folds give the same drawing, so the last few are kept rather than untangled again. */
 export function layoutLoopGraph(t: Topology, o: { collapsed?: readonly string[] } = {}): LoopLayout {
+  const key = JSON.stringify([t.entry, t.nodes, t.edges, t.panels, o.collapsed ?? []])
+  const hit = drawn.get(key)
+  if (hit) return hit
+  const l = untangle(t, o)
+  if (drawn.size >= 64) drawn.delete(drawn.keys().next().value!)
+  drawn.set(key, l)
+  return l
+}
+
+function untangle(t: Topology, o: { collapsed?: readonly string[] }): LoopLayout {
   const base = baseGraph(t)
   let vertices = base.vertices, links = base.links, entry = t.entry
   // Fold the loops asked for.
@@ -244,42 +266,186 @@ export function layoutLoopGraph(t: Topology, o: { collapsed?: readonly string[] 
     lane.add(pick.to); cur = pick.to
   }
 
-  // Columns, ordered by barycentre sweeps.
-  const cols: string[][] = []
-  for (const v of vertices) (cols[rank.get(v.id)!] ??= []).push(v.id)
-  for (let c = 0; c < cols.length; c++) cols[c] ??= []
-  const posIn = new Map<string, number>()
-  const index = () => { for (const col of cols) col.forEach((id, i) => posIn.set(id, i)) }
-  const sink = (id: string) => { const k = byId.get(id)!.kind; return k === 'abort' ? 2 : k === 'deliver' && !lane.has(id) ? 1 : 0 }
-  const sortCol = (c: number, near: (id: string) => number[]) => {
-    const key = new Map(cols[c].map((id) => {
-      const ns = near(id)
-      return [id, lane.has(id) ? -1e6 : sink(id) * 1e4 + (ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : posIn.get(id)!) + order.get(id)! * 1e-4]
-    }))
-    cols[c].sort((a, b) => key.get(a)! - key.get(b)!)
-  }
-  index()
-  for (let sweep = 0; sweep < 4; sweep++) {
-    for (let c = 1; c < cols.length; c++) { sortCol(c, (id) => links.filter((l, i) => forward[i] && l.to === id).map((l) => posIn.get(l.from)!)); index() }
-    for (let c = cols.length - 2; c >= 0; c--) { sortCol(c, (id) => links.filter((l, i) => forward[i] && l.from === id).map((l) => posIn.get(l.to)!)); index() }
-  }
-  const rowOf = new Map<string, number>()
-  for (const col of cols) {
-    const start = col.some((id) => lane.has(id)) ? 0 : 1
-    col.forEach((id, i) => rowOf.set(id, start + i))
-  }
-  const rows = Math.max(1, ...[...rowOf.values()].map((r) => r + 1))
-  const at = (c: number, r: number) => cols[c]?.some((id) => rowOf.get(id) === r) ?? false
+  // Columns. A forward edge longer than one column leaves a placeholder ("dummy") in each column it passes, so every
+  // forward edge is drawn one gutter at a time; so does a retry drawn back through the columns (`ret`) rather than over
+  // them. An edge to an abort keeps its placeholders under every card (the bottom lane); the main lane's step keeps the
+  // top of its column. Each column is then ordered to untangle them.
+  let budget = BUDGET
+  const arrange = (rank: Map<string, number>, ret: ReadonlySet<number>) => {
+    budget--
+    const cols: string[][] = []
+    for (const v of vertices) (cols[rank.get(v.id)!] ??= []).push(v.id)
+    for (let c = 0; c < cols.length; c++) cols[c] ??= []
+    const toAbort = links.map((l, i) => forward[i] && byId.get(l.to)!.kind === 'abort' && rank.get(l.to)! - rank.get(l.from)! > 1)
+    const dummyOf = new Map<string, { i: number; c: number; bottom: boolean }>()
+    // Each chain runs left to right: a forward edge from its source, a retry drawn back from its target.
+    const chain = links.map((l, i) => {
+      if (!forward[i] && !ret.has(i)) return [] as string[]
+      const [a, b] = ret.has(i) ? [l.to, l.from] : [l.from, l.to]
+      const ids = [a]
+      for (let c = rank.get(a)! + 1; c < rank.get(b)!; c++) {
+        const d = `\u0000${i}@${c}`
+        dummyOf.set(d, { i, c, bottom: toAbort[i] }); cols[c].push(d); ids.push(d)
+      }
+      return [...ids, b]
+    })
+    // The segments in each gutter (gutter g lies between column g and g + 1).
+    const segs: { p: string; q: string; i: number }[][] = cols.map(() => [])
+    const colOf = (id: string) => dummyOf.get(id)?.c ?? rank.get(id)!
+    chain.forEach((ids, i) => { for (let k = 1; k < ids.length; k++) segs[colOf(ids[k - 1])].push({ p: ids[k - 1], q: ids[k], i }) })
+    const l0 = (id: string) => (dummyOf.has(id) ? links[dummyOf.get(id)!.i].from : id)
+    const ends = (i: number) => [links[i].from, links[i].to]
+    const sharesEnd = (i: number, j: number) => { const [a, b] = ends(i), [c, d] = ends(j); return a === c || a === d || b === c || b === d }
+    const isBottom = (id: string) => dummyOf.get(id)?.bottom ?? false
+    const sink = (id: string) => { if (dummyOf.has(id)) return 0; const k = byId.get(id)!.kind; return k === 'abort' ? 2 : k === 'deliver' && !lane.has(id) ? 1 : 0 }
+    const backEnds = links.flatMap((l, i) => (back.has(i) && !ret.has(i) ? [l.from, l.to] : []))
 
-  // Each edge's route and the channel, lane and gutter tracks it takes.
+    const posIn = new Map<string, number>()
+    const index = () => { for (const col of cols) col.forEach((id, i) => posIn.set(id, i)) }
+    // Barycentre sweeps first: the lane on top, the bottom lane under the rest, aborts and deliveries last.
+    const group = (id: string) => (lane.has(id) ? 0 : isBottom(id) ? 2 : 1)
+    const sortCol = (c: number, near: (id: string) => number[]) => {
+      const key = new Map(cols[c].map((id) => {
+        const ns = near(id)
+        return [id, group(id) * 1e7 + sink(id) * 1e4 + (ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : posIn.get(id)!) + (order.get(l0(id)) ?? 0) * 1e-4]
+      }))
+      cols[c].sort((a, b) => key.get(a)! - key.get(b)!)
+    }
+    index()
+    for (let sweep = 0; sweep < 4; sweep++) {
+      for (let c = 1; c < cols.length; c++) { sortCol(c, (id) => segs[c - 1].filter((s) => s.q === id).map((s) => posIn.get(s.p)!)); index() }
+      for (let c = cols.length - 2; c >= 0; c--) { sortCol(c, (id) => segs[c].filter((s) => s.p === id).map((s) => posIn.get(s.q)!)); index() }
+    }
+    // Then the crossings themselves: two segments in a gutter whose edges share no step cross exactly when their ends
+    // swap order; a retry arcs over the cards only from the top of its column. Swaps and moves inside a column that lower
+    // that count (then lift deliveries and aborts down, then shorten the edges) are kept, until none does.
+    const gutterCost = (g: number) => {
+      const { x, near, span } = gutterKnots(g)
+      return x * 1000 + near * 40 + span
+    }
+    const gutterKnots = (g: number) => {
+      let x = 0, near = 0, span = 0
+      const s = segs[g] ?? []
+      for (let a = 0; a < s.length; a++) {
+        span += Math.abs(posIn.get(s[a].p)! - posIn.get(s[a].q)!)
+        for (let b = a + 1; b < s.length; b++) {
+          if (s[a].i === s[b].i) continue
+          // Two edges to (or from) one step may cross without counting, but they had better not.
+          if ((posIn.get(s[a].p)! - posIn.get(s[b].p)!) * (posIn.get(s[a].q)! - posIn.get(s[b].q)!) < 0) { if (sharesEnd(s[a].i, s[b].i)) near++; else x++ }
+        }
+      }
+      return { x, near, span }
+    }
+    // What is left to untangle: crossings, and retries that cannot leave from the top of their column.
+    const knots = () => cols.reduce((n, _, c) => n + gutterKnots(c).x, 0) + backEnds.filter((id) => posIn.get(id) !== 0).length
+    const colCost = (c: number) => {
+      let cost = 0
+      for (const id of backEnds) if (rank.get(id) === c && posIn.get(id) !== 0) cost += 1000
+      cols[c].forEach((id, k) => {
+        if (lane.has(id)) cost += k * 300
+        for (let j = k + 1; j < cols[c].length; j++) {
+          if (sink(id) > sink(cols[c][j])) cost += 5
+          if (isBottom(id) && !isBottom(cols[c][j])) cost += 300
+        }
+      })
+      return cost
+    }
+    const around = (c: number) => gutterCost(c - 1) + gutterCost(c) + colCost(c)
+    const reindex = (c: number) => cols[c].forEach((id, i) => posIn.set(id, i))
+    const descend = () => {
+      for (let pass = 0; pass < 24; pass++) {
+        let better = false
+        for (let c = 0; c < cols.length; c++) {
+          const col = cols[c]
+          for (let a = 0; a < col.length; a++) for (let b = 0; b < col.length; b++) {
+            if (a === b) continue
+            const before = around(c), saved = [...col]
+            if (a < b) { const t = col[a]; col[a] = col[b]; col[b] = t } else { const [m] = col.splice(a, 1); col.splice(b, 0, m) }
+            reindex(c)
+            if (around(c) < before) better = true
+            else { col.splice(0, col.length, ...saved); reindex(c) }
+          }
+        }
+        if (!better) break
+      }
+      return cols.reduce((sum, _, c) => sum + gutterCost(c) + colCost(c), 0)
+    }
+    // From the sweeps' order, then (while any crossing is left) from seeded shuffles of it: the cheapest order wins, and the
+    // same graph always gets the same one.
+    let best = descend(), bestCols = cols.map((col) => [...col])
+    const seed = [...cols.map((col) => [...col])]
+    let rand = 0x9e3779b9
+    const next = () => { rand ^= rand << 13; rand ^= rand >>> 17; rand ^= rand << 5; return (rand >>> 0) / 2 ** 32 }
+    for (let k = 0; k < RESTARTS && knots() > 0 && budget > 0; k++, budget--) {
+      seed.forEach((col, c) => {
+        const s = [...col]
+        for (let i = s.length - 1; i > 0; i--) { const j = Math.floor(next() * (i + 1)); [s[i], s[j]] = [s[j], s[i]] }
+        cols[c] = s; reindex(c)
+      })
+      const cost = descend()
+      if (cost < best) { best = cost; bestCols = cols.map((col) => [...col]) }
+      bestCols.forEach((col, c) => { cols[c] = col; reindex(c) })
+    }
+    bestCols.forEach((col, c) => { cols[c] = col; reindex(c) })
+    return { cols, dummyOf, chain, segs, ret, rank, knots: knots() }
+  }
+  // A step that ends the run (no edge out) may sit further right, which can free a step two edges both reach: each is
+  // tried in each later column, kept where it untangles more.
+  const pushSinks = (rk: Map<string, number>, ret: ReadonlySet<number>) => {
+    let got = arrange(rk, ret)
+    const lastCol = got.cols.length
+    for (const v of vertices) {
+      if (!got.knots) break
+      if (v.id === entry) continue
+      for (let c = got.rank.get(v.id)! + 1; c <= lastCol; c++) {
+        const rk2 = new Map(got.rank).set(v.id, c)
+        if (links.some((l, i) => forward[i] && rk2.get(l.to)! <= rk2.get(l.from)!)) break
+        const tried = arrange(rk2, ret)
+        if (tried.knots < got.knots) got = tried
+      }
+    }
+    return got
+  }
+  // Retries arc over the cards; only where that leaves a crossing is one (then two...) drawn back through the columns.
+  const backList = links.map((_, i) => i).filter((i) => back.has(i))
+  const masks = Array.from({ length: backList.length <= 4 ? 2 ** backList.length : 1 }, (_, m) => m)
+    .sort((a, b) => bits(a) - bits(b) || a - b)
+  let arranged = pushSinks(new Map(rank), new Set())
+  for (const m of masks.slice(1)) {
+    if (!arranged.knots) break
+    const tried = pushSinks(new Map(rank), new Set(backList.filter((_, k) => m & (1 << k))))
+    if (tried.knots < arranged.knots) arranged = tried
+  }
+  const { cols, dummyOf, chain, segs, ret } = arranged
+  for (const [id, c] of arranged.rank) rank.set(id, c)
+  const isBottom = (id: string) => dummyOf.get(id)?.bottom ?? false
+
+  // Rows: the lane's steps share a row (an edge may pass over it, so it need not be the top one); a column off the lane
+  // starts a row below it; the placeholders closing a column on the way to an abort run under every card (the bottom lane).
+  const onLane = (id: string) => lane.has(id) || (dummyOf.has(id) && !ret.has(dummyOf.get(id)!.i) && lane.has(links[dummyOf.get(id)!.i].from) && lane.has(links[dummyOf.get(id)!.i].to))
+  const laneAt = cols.map((col) => col.findIndex(onLane))
+  const laneRow = Math.max(0, ...laneAt)
+  const tail = cols.map((col) => { let k = col.length; while (k > 0 && isBottom(col[k - 1])) k--; return k })
+  const rowOf = new Map<string, number>()
+  cols.forEach((col, c) => col.slice(0, tail[c]).forEach((id, k) => rowOf.set(id, (laneAt[c] >= 0 ? laneRow - laneAt[c] : laneRow + 1) + k)))
+  const cardRows = Math.max(1, ...[...rowOf.values()].map((r) => r + 1))
+  cols.forEach((col, c) => col.slice(tail[c]).forEach((id, k) => rowOf.set(id, cardRows + k)))
+  const rows = Math.max(1, ...[...rowOf.values()].map((r) => r + 1))
+  const top0 = new Set(cols.map((col) => col[0]).filter(Boolean))
+
+  // Each edge's route.
   const routes: LoopRoute[] = links.map((l, i) => {
     if (l.from === l.to) return 'self'
+    if (ret.has(i)) return 'return'
     if (back.has(i)) return 'back'
-    const a = rank.get(l.from)!, b = rank.get(l.to)!, ra = rowOf.get(l.from)!, rb = rowOf.get(l.to)!
-    if (b === a + 1) return 'adjacent'
-    if (ra === rb && Array.from({ length: b - a - 1 }, (_, k) => a + 1 + k).every((c) => !at(c, ra))) return 'straight'
-    return 'channel'
+    if (chain[i].length === 2) return 'adjacent'
+    return chain[i].every((id) => rowOf.get(id) === rowOf.get(l.from)) ? 'straight' : 'channel'
   })
+  const exitsRight = (i: number) => routes[i] === 'back' && !top0.has(links[i].from)
+  const entersLeft = (i: number) => routes[i] === 'back' && !top0.has(links[i].to)
+  // Which card a chain leaves by its right side, and which it reaches by its left.
+  const rightOf = (i: number) => (chain[i].length ? chain[i][0] : exitsRight(i) || routes[i] === 'self' ? links[i].from : null)
+  const leftOf = (i: number) => (chain[i].length ? chain[i][chain[i].length - 1] : entersLeft(i) ? links[i].to : null)
   // Card sizes.
   const size = new Map<string, { w: number; h: number; text: string; badge: string; pill: string | null }>()
   for (const v of vertices) {
@@ -289,8 +455,8 @@ export function layoutLoopGraph(t: Topology, o: { collapsed?: readonly string[] 
     const pill = pillOf(v, isEntry)
     let w = Math.max(MIN_W, idWidth(text) + ID_PAD, 12 + pillWidth(badge) + 10 + (pill ? pillWidth(pill) : 0) + 12)
     // A card with many edges in or out grows, so its ports keep apart.
-    const out = links.filter((l, i) => l.from === v.id && (routes[i] !== 'back' || rowOf.get(l.from) !== 0)).length
-    const into = links.filter((l, i) => l.to === v.id && routes[i] !== 'self' && (routes[i] !== 'back' || rowOf.get(l.to) !== 0)).length
+    const out = links.filter((_, i) => rightOf(i) === v.id).length
+    const into = links.filter((_, i) => leftOf(i) === v.id).length
     let h = Math.max(CARD_H, 30 + Math.max(out, into) * 11)
     if (v.panel) {
       w = Math.max(w, ...v.panel.judges.map((j) => idWidth(j) + 56))
@@ -298,31 +464,17 @@ export function layoutLoopGraph(t: Topology, o: { collapsed?: readonly string[] 
     }
     size.set(v.id, { w, h, text, badge, pill })
   }
-  const colW = cols.map((col) => Math.max(MIN_W, ...col.map((id) => size.get(id)!.w)))
-  const rowH = Array.from({ length: rows }, (_, r) => Math.max(CARD_H, ...vertices.filter((v) => rowOf.get(v.id) === r).map((v) => size.get(v.id)!.h)))
+  const colW = cols.map((col) => Math.max(MIN_W, ...col.filter((id) => byId.has(id)).map((id) => size.get(id)!.w)))
+  const hasCard = (r: number) => vertices.some((v) => rowOf.get(v.id) === r)
+  const rowH = Array.from({ length: rows }, (_, r) => (hasCard(r) ? Math.max(CARD_H, ...vertices.filter((v) => rowOf.get(v.id) === r).map((v) => size.get(v.id)!.h)) : DUMMY_H))
 
-  const channel = links.map((l, i) => {
-    if (routes[i] !== 'channel') return -1
-    if (byId.get(l.to)!.kind === 'abort') return rows
-    const ra = rowOf.get(l.from)!, rb = rowOf.get(l.to)!
-    return Math.min(rows, Math.min(ra, rb) + 1)
-  })
-  const chanCount = new Array(rows + 1).fill(0)
-  const chanTrack = links.map((_, i) => (channel[i] >= 0 ? chanCount[channel[i]]++ : -1))
-  const straightCount = new Map<number, number>()
-  const straightTrack = links.map((l, i) => {
-    if (routes[i] !== 'straight') return -1
-    const r = rowOf.get(l.from)!; const k = straightCount.get(r) ?? 0; straightCount.set(r, k + 1); return k
-  })
   // Retries: the shorter span flies lower.
   const backIdx = links.map((_, i) => i).filter((i) => routes[i] === 'back')
     .sort((i, j) => (rank.get(links[i].from)! - rank.get(links[i].to)!) - (rank.get(links[j].from)! - rank.get(links[j].to)!) || i - j)
   const laneOf = new Map(backIdx.map((i, k) => [i, k]))
-  // Gutter g lies after column g (g = -1: the left margin).
+  // A retry that cannot leave (or reach) its card's top runs up (or down) a track in a gutter (g = -1: the left margin).
   const gutterUse = new Map<number, number[]>()
   const use = (g: number, i: number) => { gutterUse.set(g, [...(gutterUse.get(g) ?? []), i]) }
-  const exitsRight = (i: number) => routes[i] === 'channel' || routes[i] === 'straight' || (routes[i] === 'back' && rowOf.get(links[i].from)! !== 0)
-  const entersLeft = (i: number) => routes[i] === 'channel' || routes[i] === 'straight' || (routes[i] === 'back' && rowOf.get(links[i].to)! !== 0)
   links.forEach((l, i) => {
     if (exitsRight(i)) use(rank.get(l.from)!, i)
     if (entersLeft(i)) use(rank.get(l.to)! - 1, i)
@@ -332,7 +484,7 @@ export function layoutLoopGraph(t: Topology, o: { collapsed?: readonly string[] 
     const labels = links.filter((l, i) => routes[i] === 'adjacent' && rank.get(l.from) === g && l.label).map((l) => labelWidth(l.label) + 28)
     const self = links.some((l, i) => routes[i] === 'self' && rank.get(l.from) === g) ? 64 : 0
     // A busy gutter (many curves to the next column) widens, so its pills and curves keep apart.
-    const busy = links.filter((l, i) => routes[i] === 'adjacent' && rank.get(l.from) === g).length
+    const busy = segs[g]?.length ?? 0
     return Math.max(g < 0 ? (n ? 24 : 0) : COL_GAP + Math.max(0, busy - 3) * 14, (n + 1) * TRACK + 24, self, ...labels)
   }
 
@@ -341,11 +493,10 @@ export function layoutLoopGraph(t: Topology, o: { collapsed?: readonly string[] 
   const left = PAD + gutterW(-1)
   const colX: number[] = []
   for (let c = 0, x = left; c < cols.length; c++) { colX.push(x); x += colW[c] + gutterW(c) }
-  const chanH = (k: number) => (k === rows ? (chanCount[k] ? 16 + chanCount[k] * TRACK : 0) : Math.max(ROW_GAP, 50 + chanCount[k] * TRACK))
   const top = PAD + overheadH + GAP0
   const rowY: number[] = []
-  for (let r = 0, y = top; r < rows; r++) { rowY.push(y); y += rowH[r] + chanH(r + 1) }
-  const chanTop = (k: number) => rowY[k - 1] + rowH[k - 1]
+  for (let r = 0, y = top; r < rows; r++) { rowY.push(y); y += rowH[r] + (r + 1 < rows && hasCard(r) && hasCard(r + 1) ? ROW_GAP : DUMMY_GAP) }
+  const dummyY = (id: string) => { const r = rowOf.get(id)!; return rowY[r] + Math.min(rowH[r], CARD_H) / 2 }
 
   const nodes: LoopNode[] = vertices.map((v) => {
     const s = size.get(v.id)!, c = rank.get(v.id)!, r = rowOf.get(v.id)!
@@ -358,8 +509,8 @@ export function layoutLoopGraph(t: Topology, o: { collapsed?: readonly string[] 
   })
   const nodeOf = new Map(nodes.map((n) => [n.id, n]))
 
-  // Ports: outgoing on a card's right, incoming on its left, retries of row 0 on its top; each side's ports spread by
-  // where the other end sits.
+  // Ports: outgoing on a card's right, incoming on its left, retries from a column's top on its top; each side's ports
+  // in the order of the next step (or placeholder) along each edge, so edges leaving one card never cross by its side.
   const portY = new Map<string, number>(), portX = new Map<string, number>()
   const spread = (id: string, side: 'R' | 'L' | 'T', items: { i: number; key: number }[]) => {
     const n = nodeOf.get(id)!
@@ -372,9 +523,8 @@ export function layoutLoopGraph(t: Topology, o: { collapsed?: readonly string[] 
     })
   }
   for (const n of nodes) {
-    const keyOf = (other: string) => { const o = nodeOf.get(other)!; return o.y + o.h / 2 + o.x * 1e-3 }
-    spread(n.id, 'R', links.flatMap((l, i) => (l.from === n.id && (routes[i] !== 'back' || exitsRight(i)) ? [{ i, key: routes[i] === 'self' ? 1e9 : routes[i] === 'back' ? -1e9 : keyOf(l.to) }] : [])))
-    spread(n.id, 'L', links.flatMap((l, i) => (l.to === n.id && routes[i] !== 'self' && (routes[i] !== 'back' || entersLeft(i)) ? [{ i, key: routes[i] === 'back' ? -1e9 : keyOf(l.from) }] : [])))
+    spread(n.id, 'R', links.flatMap((_, i) => (rightOf(i) !== n.id ? [] : [{ i, key: routes[i] === 'self' ? 1e9 : routes[i] === 'back' ? -1e9 : rowOf.get(chain[i][1])! }])))
+    spread(n.id, 'L', links.flatMap((_, i) => (leftOf(i) !== n.id ? [] : [{ i, key: routes[i] === 'back' ? -1e9 : rowOf.get(chain[i][chain[i].length - 2])! }])))
     spread(n.id, 'T', links.flatMap((l, i) => (routes[i] === 'back' && ((l.from === n.id && !exitsRight(i)) || (l.to === n.id && !entersLeft(i))) ? [{ i: l.from === n.id ? i : i + 1e5, key: l.from === n.id ? 1 : 0 }] : [])))
   }
   const trackX = (g: number, i: number) => {
@@ -389,24 +539,31 @@ export function layoutLoopGraph(t: Topology, o: { collapsed?: readonly string[] 
     const route = routes[i]
     let pts: [number, number][]
     let path: string
-    if (route === 'adjacent') {
-      const x1 = a.x + a.w, y1 = portY.get(`R${i}`)!, x2 = b.x, y2 = portY.get(`L${i}`)!
-      const dx = (x2 - x1) / 2
-      const p = [[x1, y1], [x1 + dx, y1], [x2 - dx, y2], [x2, y2]]
-      pts = Array.from({ length: 25 }, (_, k) => bez(k / 24, p))
-      path = `M${r1(x1)},${r1(y1)} C${r1(x1 + dx)},${r1(y1)} ${r1(x2 - dx)},${r1(y2)} ${r1(x2)},${r1(y2)}`
-    } else if (route === 'self') {
+    if (route === 'self') {
       const x = a.x + a.w, y = portY.get(`R${i}`)!
       pts = [[x, y - 9], [x + 30, y - 9], [x + 30, y + 9], [x, y + 9]]
       path = rounded(pts, 7)
+    } else if (route !== 'back') {
+      // Card or placeholder to the next, one gutter at a time: a curve across each gutter, a straight run through each
+      // column a placeholder holds. A retry drawn back runs the same chain right to left.
+      const lc = nodeOf.get(chain[i][0])!, rc = nodeOf.get(chain[i][chain[i].length - 1])!
+      let stops: [number, number][] = [[lc.x + lc.w, portY.get(`R${i}`)!]], curve: boolean[] = []
+      for (const d of chain[i].slice(1, -1)) { const c = dummyOf.get(d)!.c, y = dummyY(d); stops.push([colX[c], y], [colX[c] + colW[c], y]); curve.push(true, false) }
+      stops.push([rc.x, portY.get(`L${i}`)!]); curve.push(true)
+      if (route === 'return') { stops = stops.reverse(); curve = curve.reverse() }
+      pts = [[stops[0][0], stops[0][1]]]
+      path = `M${r1(stops[0][0])},${r1(stops[0][1])}`
+      for (let k = 1; k < stops.length; k++) {
+        const [x1, y1] = stops[k - 1], [x2, y2] = stops[k]
+        if (curve[k - 1]) {
+          const dx = (x2 - x1) / 2, p = [[x1, y1], [x1 + dx, y1], [x2 - dx, y2], [x2, y2]]
+          for (let s = 1; s <= 24; s++) pts.push(bez(s / 24, p))
+          path += ` C${r1(x1 + dx)},${r1(y1)} ${r1(x2 - dx)},${r1(y2)} ${r1(x2)},${r1(y2)}`
+        } else { pts.push([x2, y2]); path += ` L${r1(x2)},${r1(y2)}` }
+      }
     } else {
       const start: [number, number][] = [], end: [number, number][] = []
-      let midY: number
-      if (route === 'back') midY = PAD + overheadH - 10 - laneOf.get(i)! * LANE_STEP
-      else if (route === 'straight') {
-        const r = rowOf.get(l.from)!, n = straightCount.get(r)!
-        midY = rowY[r] + rowH[r] / 2 + (straightTrack[i] - (n - 1) / 2) * TRACK
-      } else midY = chanTop(channel[i]) + 38 + chanTrack[i] * TRACK
+      const midY = PAD + overheadH - 10 - laneOf.get(i)! * LANE_STEP
       if (exitsRight(i)) { const y1 = portY.get(`R${i}`)!, gx = trackX(rank.get(l.from)!, i); start.push([a.x + a.w, y1], [gx, y1], [gx, midY]) }
       else { const x1 = portX.get(`T${i}`)!; start.push([x1, a.y], [x1, midY]) }
       if (entersLeft(i)) { const y2 = portY.get(`L${i}`)!, gx = trackX(rank.get(l.to)! - 1, i); end.push([gx, midY], [gx, y2], [b.x, y2]) }
@@ -500,3 +657,34 @@ export function along(pts: [number, number][], f: number): [number, number] {
   }
   return pts[0]
 }
+
+// --- crossings (spec 0079) ----------------------------------------------------------------------------------------------
+
+/** Where two segments cross inside both (an end touching the other segment does not count), else null. */
+export function segmentCrossing(p: [number, number], q: [number, number], r: [number, number], s: [number, number]): [number, number] | null {
+  const dx1 = q[0] - p[0], dy1 = q[1] - p[1], dx2 = s[0] - r[0], dy2 = s[1] - r[1]
+  const den = dx1 * dy2 - dy1 * dx2
+  if (Math.abs(den) < 1e-9) return null
+  const t = ((r[0] - p[0]) * dy2 - (r[1] - p[1]) * dx2) / den
+  const u = ((r[0] - p[0]) * dy1 - (r[1] - p[1]) * dx1) / den
+  const eps = 1e-6
+  return t > eps && t < 1 - eps && u > eps && u < 1 - eps ? [p[0] + t * dx1, p[1] + t * dy1] : null
+}
+
+export interface EdgeCrossing { a: string; b: string; at: [number, number] }
+/** Every point where two edges that share no step cross, by exact segment intersection of their polylines. */
+export function edgeCrossings(l: Pick<LoopLayout, 'edges'>): EdgeCrossing[] {
+  const out: EdgeCrossing[] = []
+  for (let i = 0; i < l.edges.length; i++) for (let j = i + 1; j < l.edges.length; j++) {
+    const e = l.edges[i], f = l.edges[j]
+    if (e.from === f.from || e.from === f.to || e.to === f.from || e.to === f.to) continue
+    const seen: [number, number][] = []
+    for (let a = 1; a < e.points.length; a++) for (let b = 1; b < f.points.length; b++) {
+      const at = segmentCrossing(e.points[a - 1], e.points[a], f.points[b - 1], f.points[b])
+      if (at && !seen.some((s) => Math.hypot(s[0] - at[0], s[1] - at[1]) < 0.5)) { seen.push(at); out.push({ a: e.key, b: f.key, at }) }
+    }
+  }
+  return out
+}
+/** How many times edges that share no step cross each other: 0 is a planar drawing. */
+export const countEdgeCrossings = (l: Pick<LoopLayout, 'edges'>) => edgeCrossings(l).length

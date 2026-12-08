@@ -121,7 +121,7 @@ export function adminGroups(env: Env = process.env): Set<string> {
 export function sessionFrom(cookie: string | undefined, env: Env = process.env, now = Date.now()): Session | null {
   const cfg = loadConfig(env)
   if (cfg.mode !== 'oidc') return null
-  const s = unseal<Session>(cookie, deriveKey(cfg.secret, 'session'), now)
+  const s = unseal<Session>(cookie, deriveKey(cfg, 'session'), now)
   return s && typeof s.sub === 'string' && Array.isArray(s.groups) ? s : null
 }
 

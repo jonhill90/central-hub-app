@@ -25,7 +25,7 @@ const TID = 'bt-0123456789abcdef'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-0050-'))
 writeFileSync(path.join(dir, 'token'), TOKEN)
 writeFileSync(path.join(dir, 'client-secret'), SECRET)
-const session = (groups: string[], name = 'person') => seal({ sub: 'u1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[], name = 'person') => seal({ sub: 'u1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 const TEMPLATE: BoxTemplate = {

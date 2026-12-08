@@ -39,6 +39,13 @@ export const OIDC_SWAP_FILES = [
   { file: 'client-secret', holds: 'The confidential client\'s secret from the new issuer, as a mounted Secret.', env: 'HUB_OIDC_CLIENT_SECRET_FILE' },
   { file: 'public-urls', holds: 'This app\'s https origins, which must match the redirect URIs registered at the new issuer.', env: 'HUB_PUBLIC_URLS' },
 ] as const
+/** Spec 0079: two more files auth/config.ts reads when they are there, for an issuer that needs them: the client id it
+ *  assigned (Entra ID's app registration id; else central-hub-app) and a group map from the group ids it sends to the
+ *  names the app admits. Neither is needed by Keycloak, Dex or Pocket ID. */
+export const OIDC_OPTIONAL_FILES = [
+  { file: 'client-id', holds: 'The client id the issuer assigned, when it is not central-hub-app.', env: 'HUB_OIDC_CLIENT_ID' },
+  { file: 'group-map', holds: 'One <group id>=<name> per line: the issuer\'s group ids mapped to lab-admins and lab-viewers.', env: 'HUB_OIDC_GROUP_MAP' },
+] as const
 
 export interface OidcContractRow { label: string; value: string; live: boolean }
 /** The contract as this app is set now: each value read live, or what it must be when sign-in is off or broken. */

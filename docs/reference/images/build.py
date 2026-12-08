@@ -548,8 +548,8 @@ def figures(c, problems):
         desc=(f"A person in a browser reaches the web app over HTTPS: its {len(pages)} pages ({', '.join(pages)}), the /dictionary "
               f"of {n(c['cards'])} cards ({n(c['words'])} words and {n(c['terms'])} terms), the /api/v1 contract with one data client "
               f"and the sign-in guard, which signs in against the platform's Keycloak. An agent reaches hub-mcp with a bearer token: "
-              f"{c['tools']} tools, {c['read']} that read and {c['admin']} admin-gated tools that call loop-engine and never write a "
-              f"database. Both call loop-engine's serve API, which validates and runs {c['graphs']} loop definitions "
+              f"{c['tools']} tools, {c['read']} that read and {c['admin']} admin-gated tools that call loop-engine (gateway_invoke "
+              f"an allowed external MCP server instead) and never write a database. Both call loop-engine's serve API, which validates and runs {c['graphs']} loop definitions "
               f"({c['delivery']} delivery and {c['operational']} operational) with a checkpointed runner, a scheduler and live boxes. "
               f"All three keep their data in facts-db, PostgreSQL 16 with the bi-temporal fact graph and schema loop. "
               f"OmniRoute on the VPS is not reachable from c1 while vps-egress is off."),

@@ -75,7 +75,7 @@ A black or white mark has no token and is drawn in the text colour. An unknown s
 | `homeassistant` | Home Assistant | Simple Icons 16.37.0 | CC0-1.0 | [`icons/homeassistant.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/homeassistant.svg) | text colour | Home Assistant (a c1 app; drawings) |
 | `omniroute` | OmniRoute | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-omniroute` | OmniRoute slot and preset |
 | `acpx` | acpx subscription harness | Drawn for this repository | This repository's own | — (plain geometry, stroked) | text colour | Any other acpx harness |
-| `hub-mcp` | hub-mcp | Drawn for this repository | This repository's own | — (plain geometry, stroked) | text colour | hub-mcp (35 tools) |
+| `hub-mcp` | hub-mcp | Drawn for this repository | This repository's own | — (plain geometry, stroked) | text colour | hub-mcp (37 tools) |
 | `entra` | Microsoft Entra ID | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-entra` | Microsoft Entra ID identity provider |
 | `keycloak` | Keycloak | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-keycloak` | `keycloak` connector, the Keycloak sign-in provider |
 | `openbao` | OpenBao | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-openbao` | `openbao` connector |

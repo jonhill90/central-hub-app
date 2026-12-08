@@ -1,5 +1,5 @@
 """Spec 0059: hub-mcp's Paperclip read tools, registered only with HUB_MCP_PAPERCLIP_ENABLED=1. A default server keeps
-exactly its 35 tools (29 before spec 0078); with the switch on, paperclip_status and paperclip_tasks are listed too and each is one GET to a
+exactly its 37 tools (35 before spec 0080, 29 before spec 0078); with the switch on, paperclip_status and paperclip_tasks are listed too and each is one GET to a
 stub loop-engine (never the network) with the bearer token, behind the readers' group gate."""
 
 import asyncio
@@ -38,17 +38,17 @@ def reload_server(monkeypatch):
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "true", "yes", " 1"])
-def test_off_by_default_the_server_keeps_its_35_tools(reload_server, value):
+def test_off_by_default_the_server_keeps_its_37_tools(reload_server, value):
     reload_server(value)
     names = _names()
-    assert tuple(names) == ORDER and len(names) == 35
+    assert tuple(names) == ORDER and len(names) == 37
     assert not set(paperclip.TOOLS) & set(names)
 
 
-def test_on_the_two_paperclip_tools_are_registered_after_the_35(reload_server):
+def test_on_the_two_paperclip_tools_are_registered_after_the_37(reload_server):
     reload_server("1")
     names = _names()
-    assert tuple(names) == ORDER + paperclip.TOOLS and len(names) == 37
+    assert tuple(names) == ORDER + paperclip.TOOLS and len(names) == 39
     docs = {t.name: t.description or "" for t in asyncio.run(server.mcp.list_tools())}
     assert all("Admin only" not in docs[n] for n in paperclip.TOOLS)
 

@@ -382,6 +382,6 @@ def test_gateway_policy_status_reports_servers_counts_and_pins_and_never_the_pat
 
 def test_the_six_tools_are_registered_and_gateway_policy_status_needs_no_admin():
     names = [t.name for t in asyncio.run(server.mcp.list_tools())]
-    assert names[-6:] == [*chat.TOOLS, "gateway_policy_status"]
+    assert names[-8:-2] == [*chat.TOOLS, "gateway_policy_status"]  # spec 0080's two come after
     with as_caller({"lab-viewers"}, "mcp:viewer"):
         assert server.gateway_policy_status()["available"] is True

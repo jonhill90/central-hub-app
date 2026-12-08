@@ -1,5 +1,5 @@
-"""Spec 0043: hub-mcp's tool inventory, the list the web app's /connect card shows. The server registers exactly 35 tools
-(29 before spec 0078), in this order; 22 are read-only and 13 are admin-gated control tools, each refused to a signed-in
+"""Spec 0043: hub-mcp's tool inventory, the list the web app's /connect card shows. The server registers exactly 37 tools
+(35 before spec 0080, 29 before spec 0078), in this order; 23 are read-only and 14 are admin-gated control tools, each refused to a signed-in
 caller who is not in HUB_MCP_ADMIN_GROUPS before any argument is checked or any call is made. Spec 0078: three of the
 read-only tools (chat_list_threads, chat_read_thread, approval_list) are admin only as well, as the web app's /chat is.
 """
@@ -14,12 +14,13 @@ READ_ONLY = (
     "hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats",
     "loop_runs", "loop_run_detail", "loop_graphs", "work_list", "work_get", "ontology_read", "facts_neighbors",
     "facts_path", "facts_blast_radius", "facts_contradictions", "rag_search", "chat_list_threads", "chat_read_thread",
-    "approval_list", "gateway_policy_status",
+    "approval_list", "gateway_policy_status", "gateway_list_tools",
 )
 ADMIN_READS = ("chat_list_threads", "chat_read_thread", "approval_list")
 ADMIN_GATED = (
     "loop_start", "loop_steer", "loop_approve", "loop_resume", "work_create", "work_claim", "work_update",
     "work_handoff", "work_release", "work_comment", "facts_assert", "chat_send", "approval_decide",
+    "gateway_invoke",
 )
 ORDER = (
     "hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats",
@@ -27,7 +28,7 @@ ORDER = (
     "work_list", "work_get", "work_create", "work_claim", "work_update", "work_handoff", "work_release",
     "work_comment", "ontology_read", "facts_neighbors", "facts_path", "facts_blast_radius", "facts_contradictions",
     "rag_search", "facts_assert", "chat_list_threads", "chat_read_thread", "chat_send", "approval_list",
-    "approval_decide", "gateway_policy_status",
+    "approval_decide", "gateway_policy_status", "gateway_list_tools", "gateway_invoke",
 )
 # The fewest arguments each admin tool takes; the caller is refused before any of them is checked.
 ADMIN_CALLS = {
@@ -36,7 +37,7 @@ ADMIN_CALLS = {
     "work_release": ("t", "a"), "work_comment": ("t", "a", "b"),
     "facts_assert": ("svc:a", "status", "up", "sourced", "doc", "ref"),
     "chat_list_threads": (), "chat_read_thread": ("ct-00000000",), "chat_send": ("hi", "a"), "approval_list": (),
-    "approval_decide": ("apr-" + "0" * 24, "approve"),
+    "approval_decide": ("apr-" + "0" * 24, "approve"), "gateway_invoke": ("docs", "search"),
 }
 
 
@@ -44,10 +45,10 @@ def _tools() -> list:
     return asyncio.run(server.mcp.list_tools())
 
 
-def test_the_server_registers_35_tools_22_read_only_and_13_admin_gated():
+def test_the_server_registers_37_tools_23_read_only_and_14_admin_gated():
     names = [t.name for t in _tools()]
-    assert tuple(names) == ORDER and len(names) == 35 == len(set(names))
-    assert len(READ_ONLY) == 22 and len(ADMIN_GATED) == 13
+    assert tuple(names) == ORDER and len(names) == 37 == len(set(names))
+    assert len(READ_ONLY) == 23 and len(ADMIN_GATED) == 14
     assert set(READ_ONLY) | set(ADMIN_GATED) == set(names) and not set(READ_ONLY) & set(ADMIN_GATED)
     admin_doc = {t.name for t in _tools() if "Admin only" in (t.description or "")}
     assert admin_doc == set(ADMIN_GATED)  # the marker of a control tool; the three admin reads say HUB_MCP_ADMIN_GROUPS

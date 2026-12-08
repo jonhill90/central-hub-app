@@ -108,10 +108,10 @@ export const isPinnedSkill = (slug: string) => SKILL_SLUGS.has(slug)
 export type ToolGroup = 'hub-mcp' | 'worker'
 export interface ToolEntry { id: string; group: ToolGroup; summary: string; writes: boolean }
 
-/** hub-mcp's 35 tools, in the order services/mcp/src/hub_mcp/server.py registers them (spec 0043): 22 read-only, and
- *  13 admin-gated control tools (writes: the four loop controls, the six task board changes, facts_assert, and spec
- *  0078's chat_send and approval_decide), each off unless hub-mcp's loop control is set and refused to a caller outside
- *  its admin groups. Spec 0078's chat and approval reads are admin only too, as /chat is. Then the worker's own tools. */
+/** hub-mcp's 37 tools, in the order services/mcp/src/hub_mcp/server.py registers them (spec 0043): 23 read-only, and
+ *  14 admin-gated control tools (writes: the four loop controls, the six task board changes, facts_assert, spec 0078's
+ *  chat_send and approval_decide, and spec 0080's gateway_invoke), each off unless hub-mcp's loop control (for
+ *  gateway_invoke, its gateway policy) is set and refused to a caller outside its admin groups. Spec 0078's chat and approval reads are admin only too, as /chat is. Then the worker's own tools. */
 export const TOOLS: ToolEntry[] = [
   { id: 'hub_orient', group: 'hub-mcp', summary: 'Start here: a compact summary of the hub', writes: false },
   { id: 'notebook_search', group: 'hub-mcp', summary: 'Search the notebook\'s clean subtrees', writes: false },
@@ -148,6 +148,8 @@ export const TOOLS: ToolEntry[] = [
   { id: 'approval_list', group: 'hub-mcp', summary: 'Connector writes awaiting approval (admin)', writes: false },
   { id: 'approval_decide', group: 'hub-mcp', summary: 'Approve or reject a write you did not request (admin)', writes: true },
   { id: 'gateway_policy_status', group: 'hub-mcp', summary: 'The MCP gateway\'s default-deny policy for external servers', writes: false },
+  { id: 'gateway_list_tools', group: 'hub-mcp', summary: 'An allowed external MCP server\'s tools, each with its live schema digest and decision', writes: false },
+  { id: 'gateway_invoke', group: 'hub-mcp', summary: 'Call an allowed external tool whose schema still matches its pin (admin)', writes: true },
   { id: 'git_worktree', group: 'worker', summary: 'A worktree of its own per run', writes: true },
   { id: 'test_runner', group: 'worker', summary: 'Run the tests in the worktree', writes: false },
   { id: 'safe_fetch', group: 'worker', summary: 'The SSRF-pinned fetcher (spec 0033)', writes: false },
@@ -427,6 +429,28 @@ export function filterModels(models: readonly WbModel[], query: string, provider
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   return models.filter((m) => (!providers.length || providers.includes(m.provider_id)) && (!enabledOnly || m.enabled)
     && words.every((w) => `${m.model_id} ${m.display_name} ${m.provider_id} ${m.capabilities.join(' ')}`.toLowerCase().includes(w)))
+}
+
+/** Spec 0080: loop-engine's PINNED_CONNECTOR_ENDPOINTS, restated (rule 9): a kind whose key goes to one endpoint only. */
+export const PINNED_CONNECTOR_ENDPOINTS: Readonly<Record<string, string>> = { cloudflare: 'https://api.cloudflare.com/client/v4' }
+
+/** A pinned kind's endpoint as loop-engine stores it (https on 443 to the exact host, its path or none, a trailing '/'
+ *  allowed), or null when the URL is not that endpoint. Any other kind is not pinned: undefined. */
+export function pinnedEndpoint(kind: string | null | undefined, url: string): string | null | undefined {
+  const pinned = kind ? PINNED_CONNECTOR_ENDPOINTS[kind] : undefined
+  if (pinned === undefined) return undefined
+  let u: URL
+  try { u = new URL(url.trim()) } catch { return null }
+  const want = new URL(pinned)
+  const path = u.pathname.replace(/\/+$/, '')
+  const ok = u.protocol === want.protocol && u.hostname.toLowerCase() === want.hostname && u.port === '' && !u.username && !u.password
+    && !url.includes('?') && !url.includes('#') && (path === '' || path === want.pathname)
+  return ok ? pinned : null
+}
+
+/** The form's sentence for a pinned kind's wrong endpoint, before anything is sent; null when it is fine or not pinned. */
+export function pinnedEndpointProblem(kind: string | null | undefined, url: string): string | null {
+  return pinnedEndpoint(kind, url) === null ? `A ${kind} connector's endpoint is ${PINNED_CONNECTOR_ENDPOINTS[kind as string]}: its key goes nowhere else.` : null
 }
 
 /** Raw API keys never go in a form: the same test the server applies to secret_ref and key_hint, for an early warning. */

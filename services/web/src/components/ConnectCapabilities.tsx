@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Boxes, KeyRound, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserPlus, X, Zap } from 'lucide-react'
 import {
   ACCESS_MODE_CHOICES, ACCESS_MODE_LABELS, CONNECTOR_KIND_CHOICES, CONNECTOR_KIND_LABELS, CONNECTOR_STATUS_LABELS, CONNECTOR_TEMPLATES,
-  HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, SECRET_STATUS_LABELS, SKILLS_CATALOG, TOOLS, bundledMarketplace, filterMarket, installBody, looksLikeKey, num,
+  HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, SECRET_STATUS_LABELS, SKILLS_CATALOG, TOOLS, bundledMarketplace, filterMarket, installBody, looksLikeKey, num, pinnedEndpointProblem,
   type AccessMode, type ConnectorKind, type ConnectorStatus, type ConnectorTemplate, type MarketItem, type WbAgent, type WbConnector, type WbMarketplace, type WbPlugin, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { agentPath, connectorPath, pluginPath, send, sentence } from './workbench-api'
@@ -213,6 +213,9 @@ export function ConnectorDrawer({ form, taken, vault, onVault, onClose, onSaved,
     setKey('') // spec 0045: the key leaves the page's state now, whatever happens next
     if (looksLikeKey(f.secret_ref) || looksLikeKey(f.key_hint)) { setErr('That looks like a key. Raw keys are never sent or stored: name where it is kept instead.'); return }
     if (f.mode === 'create' && taken.includes(slug)) { setErr(`A connector ${slug} already exists`); return }
+    // Spec 0080: a pinned kind's wrong endpoint is refused here, before the key or the connector is sent anywhere.
+    const pinProblem = pinnedEndpointProblem(f.kind, f.endpoint_url)
+    if (pinProblem) { setErr(pinProblem); return }
     let secretRef = f.secret_ref.trim() || null
     let keyHint = f.key_hint.trim() || null
     setBusy(true); setErr(null)

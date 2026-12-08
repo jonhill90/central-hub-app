@@ -69,6 +69,8 @@ describe('the harness catalog (spec 0030)', () => {
       // Spec 0050: the box templates, reads too.
       'GET /api/v1/workbench/box-templates', 'POST /api/v1/workbench/box-templates', 'POST /api/v1/workbench/box-templates/preview',
       'PATCH /api/v1/workbench/box-templates/{templateId}', 'DELETE /api/v1/workbench/box-templates/{templateId}',
+      // Spec 0080: saving or deleting a /studio dashboard; its reads are any signed-in caller's.
+      'PUT /api/v1/studio/dashboards/{dashboardId}', 'DELETE /api/v1/studio/dashboards/{dashboardId}',
     ])
   })
   it('lists every graph with its validity and a topology link, the API, the seams, the agents, areas and rooms', () => {
@@ -107,7 +109,7 @@ describe('the harness catalog (spec 0030)', () => {
     expect(html.match(/class="gthumb"/g)).toHaveLength(19)
     expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
     expect(html).toContain('href="/agents/builder"')
-    expect(html).toMatch(/API operations<\/div><div class="n">99<\/div>/) // 18 and the notebook graph (spec 0066), the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043), the harness workers and jobs' 2 (spec 0044), the secret vault's 3 (spec 0045) and the boxes' 6 and a connector's execute (spec 0046) and the schedules' 5 (spec 0047) and the skill sources' 4 (spec 0049) and the box templates' 5 (spec 0050) and the dictionary (spec 0055) and the fork (spec 0056) and the box terminal's 5 (spec 0058) and the approval queue's 3, a marketplace import and Paperclip's status (spec 0059)
+    expect(html).toMatch(/API operations<\/div><div class="n">103<\/div>/) // 18 and the notebook graph (spec 0066), the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043), the harness workers and jobs' 2 (spec 0044), the secret vault's 3 (spec 0045) and the boxes' 6 and a connector's execute (spec 0046) and the schedules' 5 (spec 0047) and the skill sources' 4 (spec 0049) and the box templates' 5 (spec 0050) and the dictionary (spec 0055) and the fork (spec 0056) and the box terminal's 5 (spec 0058) and the approval queue's 3, a marketplace import and Paperclip's status (spec 0059) and the studio dashboards' 4 (spec 0080)
     expect(html).toMatch(/Loop graphs<\/div><div class="n">19<\/div><small class="muted">19 bundled; loop control off/)
   })
   it('is in the menu, the palette and the Command Center\'s workspaces', () => {

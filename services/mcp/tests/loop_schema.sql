@@ -10,8 +10,8 @@
 -- migrations at once take turns.
 -- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
 -- grants only the task board's, change trail's, runtime facts', connectors', plugins', chat's, harness queue's,
--- ontology projection's, boxes', scheduled triggers' and skill sources' table rights (specs 0039 to 0049) to facts-db's
--- facts_reader and facts_loader, where they exist.
+-- ontology projection's, boxes', scheduled triggers', skill sources' and studio dashboards' table rights (specs 0039 to
+-- 0080) to facts-db's facts_reader and facts_loader, where they exist.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
@@ -46,6 +46,8 @@
 -- applies and rolls back; two more event and effect kinds (agent_message; agent_message and ontology_change).
 -- Spec 0059: loop.connector_approvals holds the connector writes waiting for a person (comment_issue, create_pr,
 -- append_note, Paperclip's), each approved or rejected once and an approved one run once with its receipt.
+-- Spec 0080: loop.studio_dashboards holds /studio's dashboard workspaces (pages of widget cards, as JSON of at most
+-- 256 KiB that holds no key), each replaced whole by its last writer, whom updated_by names, or deleted.
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -835,6 +837,18 @@ CREATE TABLE IF NOT EXISTS loop.connector_approvals (
 );
 CREATE INDEX IF NOT EXISTS connector_approvals_status ON loop.connector_approvals (status, created_at);
 
+-- Spec 0080: /studio's dashboards (src/loop_engine/studio_dashboards.py), the same columns as SqliteWorkbenchStore's.
+-- Configuration, replaced whole in place by PUT and removed by DELETE, so no trigger guards it; payload_json is the
+-- workspace of pages and cards, checked by the store (shape, size, nothing shaped like a key) before it is written.
+CREATE TABLE IF NOT EXISTS loop.studio_dashboards (
+  id            TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  name          TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  payload_json  TEXT NOT NULL CHECK (length(payload_json) <= 262144 AND payload_json LIKE '{%}'),
+  updated_by    TEXT NOT NULL CHECK (length(updated_by) BETWEEN 1 AND 128),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -1035,6 +1049,8 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- Spec 0059: the connector approvals, for loop-engine: it reads, queues and decides them (UPDATE, which the trigger
 -- allows only for a decision and its outcome), never DELETE; facts_reader never reads them (a queued write's
 -- parameters, a comment's body say, are read only through loop-engine, by an admin).
+-- Spec 0080: the studio dashboards, for loop-engine: it reads, saves, replaces and deletes them; facts_reader never
+-- reads them (a person's own dashboards, read only through loop-engine).
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -1075,6 +1091,7 @@ BEGIN
     GRANT SELECT, INSERT ON loop.ontology_history TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
     GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.studio_dashboards TO facts_loader;
   END IF;
 END
 $$;

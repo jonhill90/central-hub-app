@@ -46,6 +46,7 @@
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
 import type { WbAgent, WbConnector, WbMarketplace, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
+import { PINNED_CONNECTOR_ENDPOINTS, pinnedEndpoint } from './workbench-catalog'
 import { c1EgressStatus, checkC1Egress, proxiedHosts, proxiedTarget } from './c1-egress'
 
 export const WB_MAX_REQUEST = 64 * 1024 // an agent's soul_md is up to 16,000 characters
@@ -365,8 +366,10 @@ export function checkConnectorSecretRef(v: unknown): string | null {
 
 /** A connector's endpoint: https to a named host, or http or https to loopback or a cluster Service, and http only
  *  with no secret_ref; no user, password, query, fragment, address literal or anything that looks like a key.
+ *  Spec 0080: a kind in PINNED_CONNECTOR_ENDPOINTS (cloudflare) is its one endpoint, https://api.cloudflare.com/client/v4,
+ *  as loop-engine pins it (spec 0078), and is sent as that; anything else is refused here, before any call.
  *  loop-engine checks it again. */
-export function checkEndpointUrl(v: unknown, secretRef: string | null, env: Record<string, string | undefined> = process.env): string {
+export function checkEndpointUrl(v: unknown, secretRef: string | null, env: Record<string, string | undefined> = process.env, kind: string | null = null): string {
   const s = text(v, 'endpoint_url', 1, 512)
   if (/[^\x21-\x7e]/.test(s) || s.includes('\\')) bad('endpoint_url holds only printable ASCII, with no space or backslash')
   if (looksLikeAKey(s)) bad('endpoint_url holds no key: name where it is kept in secret_ref')
@@ -376,6 +379,9 @@ export function checkEndpointUrl(v: unknown, secretRef: string | null, env: Reco
   const authority = s.replace(/^[a-z]+:\/\//i, '').split('/')[0]
   if (!u.hostname || u.username || u.password || authority.includes('@') || s.includes('?') || s.includes('#')) bad('endpoint_url names no user, password, query or fragment')
   if (u.port === '0') bad('endpoint_url\'s port is from 1 to 65535')
+  const pinned = pinnedEndpoint(kind, s)
+  if (pinned === null) return bad(`a ${kind} connector's endpoint_url is ${PINNED_CONNECTOR_ENDPOINTS[kind as string]}: its key goes nowhere else`)
+  if (pinned !== undefined) return pinned
   const host = u.hostname.toLowerCase()
   const local = isLocalHost(host)
   const literal = /^[0-9.]+$/.test(host) || host.startsWith('[')
@@ -405,7 +411,7 @@ export function checkConnector(body: Json, pathId: string | null): Json {
   if ('key_hint' in body) out.key_hint = checkKeyHint(body.key_hint)
   if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
   if ('notes' in body) out.notes = freeText(body.notes, 'notes', 1000)
-  if ('endpoint_url' in body) out.endpoint_url = checkEndpointUrl(body.endpoint_url, (out.secret_ref as string | null | undefined) ?? null)
+  if ('endpoint_url' in body) out.endpoint_url = checkEndpointUrl(body.endpoint_url, (out.secret_ref as string | null | undefined) ?? null, process.env, (out.kind as string | undefined) ?? null)
   if (pathId === null) {
     for (const k of ['id', 'name', 'kind', 'endpoint_url']) if (!(k in out)) bad(`a new connector names ${k}`)
   } else {

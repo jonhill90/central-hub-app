@@ -139,7 +139,7 @@ describe('the control-plane map in place of the flow atlas (spec 0076)', () => {
     expect(CP_LANES.map((l) => l.label)).toEqual(['Clients', 'Edge & identity', 'Hub services', 'Runtime & secrets', 'Stores', 'Execution & external'])
     expect(m.nodes.map((n) => n.label)).toEqual(['Browser', 'Phone', 'Agent · MCP', 'Ingress gateway', 'Keycloak', 'central-hub-app', 'hub-mcp', 'loop-engine', 'OpenBao', 'facts-db', 'Notebook', 'Agent boxes', 'GitHub', 'VPS (gated)'])
     const text = JSON.stringify(m)
-    expect(text).toContain('35 tools · 22 read'); expect(text).toContain(`${API_SURFACE.length} API ops`); expect(text).toContain('858 facts'); expect(text).toContain('19 loop graphs')
+    expect(text).toContain('37 tools · 23 read'); expect(text).toContain(`${API_SURFACE.length} API ops`); expect(text).toContain('858 facts'); expect(text).toContain('19 loop graphs')
     // A count it could not read says so; it is never 0.
     expect(m.nodes.find((n) => n.id === 'notebook')).toMatchObject({ stat: 'not read', state: 'unread' })
     expect(m.nodes.find((n) => n.id === 'boxes')).toMatchObject({ stat: 'not read', state: 'unread' })

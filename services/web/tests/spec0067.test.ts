@@ -317,7 +317,7 @@ describe('/systems\' Connected Systems cards (spec 0067)', () => {
     expect(by.c1).toMatchObject({ state: 'live', badge: 'In cluster' })
     expect(by.proxmox).toMatchObject({ state: 'live', badge: 'Live feed', facts: [{ label: 'Nodes', value: '1' }, { label: 'Guests running', value: '1 / 2' }] })
     expect(by['facts-db']).toMatchObject({ state: 'live', facts: [{ label: 'Entities', value: '1,204' }, { label: 'Active facts', value: '2,876' }] })
-    expect(by['hub-mcp']).toMatchObject({ state: 'configured', badge: 'Configured · not tested', facts: [{ label: 'Tools', value: '35 (22 read-only)' }] })
+    expect(by['hub-mcp']).toMatchObject({ state: 'configured', badge: 'Configured · not tested', facts: [{ label: 'Tools', value: '37 (23 read-only)' }] })
     expect(by['loop-engine']).toMatchObject({ state: 'live', badge: 'Reachable', facts: [{ label: 'Active runs', value: '2' }, { label: 'Runs', value: '3' }] })
     expect(by.openbao).toMatchObject({ state: 'live', badge: 'OpenBao live', facts: [{ label: 'Writable', value: 'yes' }, { label: 'Secrets', value: '2' }] })
     expect(by.github).toMatchObject({ state: 'live', badge: 'Connected' })

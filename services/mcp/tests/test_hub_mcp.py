@@ -486,7 +486,8 @@ def test_mcp_stdio_initialize_list_call(nb):
                              "work_release", "work_comment",
                              "ontology_read", "facts_neighbors", "facts_path", "facts_blast_radius", "facts_contradictions",
                              "rag_search", "facts_assert", "chat_list_threads", "chat_read_thread", "chat_send",
-                             "approval_list", "approval_decide", "gateway_policy_status"}  # spec 0078
+                             "approval_list", "approval_decide", "gateway_policy_status",  # spec 0078
+                             "gateway_list_tools", "gateway_invoke"}  # spec 0080
 
                 res = await session.call_tool("notebook_search", {"query": "zebra", "limit": 25})
                 assert not _is_error(res)

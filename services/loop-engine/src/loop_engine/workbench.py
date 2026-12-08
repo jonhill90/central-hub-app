@@ -64,6 +64,8 @@ provider, always, and no other); every answer carries the effective lane. `recor
 measured, latency_ms and tokens_per_sec (output tokens a second), on its model and tokens_per_sec on its provider, so
 /connect and /agents show each lane's speed. The same database keeps the scheduled triggers (scheduler.py).
 
+Spec 0080: the same database keeps /studio's dashboards (`studio_dashboards`, replaced whole; studio_dashboards.py).
+
 Spec 0043: the same database keeps /chat's threads (`chat_threads`, changed in place) and their append-only messages
 (`chat_messages`); `chat_threads.py` reads and writes them through this store, and `_append_usage` lets a chat turn write
 its usage ledger row in the same transaction as its messages.
@@ -1751,6 +1753,14 @@ CREATE TRIGGER IF NOT EXISTS connector_approvals_moves_once BEFORE UPDATE ON con
   BEGIN SELECT RAISE(ABORT, 'a connector approval moves pending, approved or rejected, then executed or failed, once'); END;
 CREATE TRIGGER IF NOT EXISTS connector_approvals_no_delete BEFORE DELETE ON connector_approvals
   BEGIN SELECT RAISE(ABORT, 'connector_approvals is never deleted'); END;
+CREATE TABLE IF NOT EXISTS studio_dashboards (
+  id            TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 64),
+  name          TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  payload_json  TEXT NOT NULL CHECK (json_type(payload_json) = 'object' AND length(payload_json) <= 262144),
+  updated_by    TEXT NOT NULL CHECK (length(updated_by) BETWEEN 1 AND 128),
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON workbench_changes (entity_kind, entity_id, seq);
 CREATE TRIGGER IF NOT EXISTS workbench_changes_no_update BEFORE UPDATE ON workbench_changes
   BEGIN SELECT RAISE(ABORT, 'workbench_changes is append-only'); END;

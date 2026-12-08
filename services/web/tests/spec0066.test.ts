@@ -195,7 +195,7 @@ describe('the Systems × Agents map (spec 0066)', () => {
     expect(MODEL.systems.map((s) => s.id).sort()).toEqual([...MAP_SYSTEMS].sort())
     expect(MODEL.agents.find((a) => a.id === 'reviewer')).toMatchObject({ nodes: 24, loops: 11 })
     const sys = (id: string) => MODEL.systems.find((s) => s.id === id)!
-    expect([sys('loop-engine').value, sys('hub-mcp').value, sys('facts-db').value, sys('notebook').value]).toEqual([19, 35, 858, 5471])
+    expect([sys('loop-engine').value, sys('hub-mcp').value, sys('facts-db').value, sys('notebook').value]).toEqual([19, 37, 858, 5471])
     const ids = new Set(MODEL.edges.map((e) => e.id))
     for (const a of MAP_AGENTS) { expect(ids.has(`loop-engine>${a}`), a).toBe(true); expect(ids.has(`${a}>hub-mcp`), a).toBe(true) }
     for (const id of ['builder>github', 'operator>c1', 'researcher>facts-db', 'synthesizer>notebook', 'builder>vps', 'reviewer>openbao', 'hub-mcp>loop-engine', 'loop-engine>facts-db']) expect(ids.has(id), id).toBe(true)

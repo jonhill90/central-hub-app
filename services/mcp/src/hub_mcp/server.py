@@ -1,6 +1,7 @@
 """hub-mcp server. Read-only tools, plus opt-in loop control (spec 0024: admin-only actions; spec 0026: loop_graphs,
 read-only; spec 0039: the shared task board's admin-only changes; spec 0041: the knowledge graph's reads and its
-admin-only facts_assert; spec 0078: /chat's threads and the approval queue, admin only, and the MCP gateway's policy);
+admin-only facts_assert; spec 0078: /chat's threads and the approval queue, admin only, and the MCP gateway's policy;
+spec 0080: the gateway's forwarding to external MCP servers, its listing read-only and its call admin only);
 stdio by default, optional OIDC-guarded streamable-http."""
 
 from __future__ import annotations
@@ -18,8 +19,8 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import (auth, c1, chat, gateway_policy, graph, knowledge, loop_control, loops, notebook, orient, paperclip,
-                     remote, work)
+from hub_mcp import (auth, c1, chat, gateway_policy, gateway_proxy, graph, knowledge, loop_control, loops, notebook,
+                     orient, paperclip, remote, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -459,8 +460,34 @@ def gateway_policy_status() -> dict:
     return gateway_policy.status()
 
 
+# Spec 0080: the gateway's forwarding (gateway_proxy.py). Neither calls loop-engine; the policy file is the opt-in.
+
+@mcp.tool()
+def gateway_list_tools(server: str) -> dict:
+    """An allowed external MCP server's tools (its tools/list over MCP Streamable HTTP, at the URL the gateway policy
+    pins), each with its live schema_sha256 (sha256 of the canonical JSON of {name, description, inputSchema}) and the
+    policy's decision: allow | approval_gated | tool_denied | schema_drift_refused. Only an allow tool is callable
+    through gateway_invoke; only allow and approval_gated tools show their description and inputSchema. A refusal is
+    ok false with a fixed reason (policy_invalid, server_not_allowed, upstream_not_configured, upstream_url_refused,
+    upstream_unreachable, upstream_timeout, ...). Read-only: any signed-in caller; never calls a tool.
+    """
+    return gateway_proxy.list_tools(server)
+
+
+@mcp.tool()
+def gateway_invoke(server: str, tool: str, arguments: dict | None = None) -> dict:
+    """Call one tool of an allowed external MCP server through the gateway (tools/call). Refused with no upstream call
+    on policy_invalid, server_not_allowed or tool_denied; then the upstream's live tool definition is hashed and
+    compared with the policy's pin, and the call is refused on schema_drift_refused (a "rug pull") or
+    approval_required. Only an allow tool whose live schema_sha256 equals its pin is called. arguments: an object of
+    at most 65,536 bytes as JSON. Your sign-in token and hub-mcp's own secrets are never sent upstream; the answer is
+    the tool's content, structuredContent and isError, capped, and an upstream failure is a fixed reason. Admin only.
+    """
+    return gateway_proxy.invoke(server, tool, arguments)
+
+
 # Spec 0059: Paperclip's two read tools, registered only with HUB_MCP_PAPERCLIP_ENABLED=1 (paperclip.py), so a default
-# hub-mcp keeps exactly its 35 tools (29 before spec 0078).
+# hub-mcp keeps exactly its 37 tools (35 before spec 0080, 29 before spec 0078).
 def paperclip_status() -> dict:
     """Paperclip through loop-engine (GET /workbench/paperclip/status): whether loop-engine's Paperclip adapter is on
     (enabled), its vps-egress proxy (configured, hosts), its reachability from c1 (c1_egress: reachable,

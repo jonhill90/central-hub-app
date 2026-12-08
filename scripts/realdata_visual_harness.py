@@ -6,9 +6,9 @@ graph, measured and photographed with no click, and bound to the dump's sha256 i
 
 It makes a throwaway PostgreSQL 16 cluster under /tmp (initdb and pg_ctl from PATH or the usual PostgreSQL 16 folders,
 as scripts/e2e_loop_mcp_facts.py finds them, on a free loopback port, every role signing in with a random password
-from a libpq password file), or uses the superuser URI in REALDATA_PG_DSN (a throwaway server only, a container for
-example). In one new database it applies facts-db's three tables (services/loop-engine/tests/facts_db_tables.sql) with
-facts_loader's and facts_reader's grants and loop-engine's schema with `loop-engine migrate`, then loads --facts-sql
+from a libpq password file), or uses the superuser URI in REALDATA_PG_DSN (a throwaway server on a loopback host only, a
+container for example; any other host is refused). In one new database it applies facts-db's three tables
+(services/loop-engine/tests/facts_db_tables.sql) with facts_loader's and facts_reader's grants and loop-engine's schema with `loop-engine migrate`, then loads --facts-sql
 unchanged with psql as facts_loader in one transaction, the way the dump's header says it is loaded. Nothing else is
 written: schema loop keeps zero rows, as on the live cluster's empty workbench (until spec 0064's recorded-run phase).
 
@@ -83,6 +83,23 @@ filled. The recorded-run phase also photographs /agents/builder (route key /agen
 sessions list holds the seeded run (a flag, never its id) with its status and verdict badge, and the fleet's bot heads
 are awake (evaluate_agent_sheet_run).
 
+Spec 0072 (spec0072_checks, assert_spec0072_pass): the recorded-run phase also starts, through serve's own POST /runs,
+one dry run of deep-research-verify-loop.json (its gather step a search branch, its judges' verdicts) and one of
+contradiction-resolve.json (it pauses on its owner's ask), records one hand-off on the task board (a task claimed by
+builder and handed to reviewer through /workbench/tasks) and asserts, through POST /workbench/facts, one real
+contradicting pair: two runtime `status` facts with different values on one of the busiest real entities of the loaded
+dump, after one on another, so a fact_contradicted event, a link pulse and the agent's orb come from real rows (the
+entities are picked in the database and never written out). It then photographs /runs (route key /runs#recorded-run,
+`<viewport>-runs-recorded-run.png`), /facts (/facts#recorded-run, `<viewport>-facts-recorded-run.png`) and the Compiled
+Wiki at its own address (/facts#wiki, `<viewport>-facts-wiki.png`). evaluate_spec0072 needs, as counts and flags only:
+on /runs the verdict sorter's verdicts and particles, the hand-off Sankey's bands and particles, the night shift's
+filled slots, its brief-to-grid threads and the pick-up sprite (moving between two reads), the VERIFIED stamp with its
+checks and session log, the terminal tree's branches, the escalation bar with the paused ask, the search fan's branches
+and front and the entropy trace's points; on /facts the 3D stage's gloss and lens streak, a contradiction arc, verb tags,
+link pulses, an orb, the agent cursor, the clusters' bubbles and orreries (one lit), the dock's live waffle, proof trail
+and local graph (its contradiction ringed); on /facts#wiki the tangle and the tree, the evidence-grade badges and the
+touched entities lit and open; on /facts#brain the bubbles and orreries. The seeds' outcome is kept as flags.
+
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
 /facts assertions) and proof-manifest.json (the git commit, the dump's sha256, the database's counts, the time, the
 viewports, every PNG's sha256 and whether the assertions passed). Neither holds a path outside --out, a password, the
@@ -109,6 +126,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -193,10 +211,25 @@ AGENTS_RUN = {"route": "/agents", "key": "/agents#recorded-run", "shot": "agents
 AGENT_SHEET_RUN = {"route": "/agents/builder", "key": "/agents/builder#recorded-run", "shot": "agents-builder-recorded-run"}
 ROSTER_MIN_CARDS = 2
 I1_ROWS = 6
+# Spec 0072: the recorded-run phase's other seeds (a research run with a search step and judges, a run that pauses on its
+# owner's ask, a hand-off on the task board, a contradicting pair of runtime facts by FACT_ACTOR) and its captures.
+RESEARCH_SEED = {"graph": "deep-research-verify-loop.json", "run_id": "gate-deep-research", "dry_run": True}
+ASK_SEED = {"graph": "contradiction-resolve.json", "run_id": "gate-contradiction", "dry_run": True}
+HANDOFF = {"id": "gate-handoff", "title": "Review the recorded gate run", "from": "builder", "to": "reviewer"}
+FACT_ACTOR = "researcher"
+FACT_SUBJECT = "db:facts-db"  # the database the gate loads, as the ontology names one
+RUNS_RUN = {"route": "/runs", "key": "/runs#recorded-run", "shot": "runs-recorded-run"}
+FACTS_RUN = {"route": "/facts", "key": "/facts#recorded-run", "shot": "facts-recorded-run"}
+WIKI_RUN = {"route": "/facts#wiki", "key": "/facts#wiki", "shot": "facts-wiki"}
+# The driver's raw error strings, kept out of metrics.json and the manifest for the captures that could quote a notebook
+# path, an entity id or a secret (the notebook's pages, /facts#recorded-run and /facts#wiki): only their counts stay.
+ERROR_TEXTS = ("console_error_texts", "page_error_texts", "bad_responses")
+REDACTED_RUN_ROUTES = (FACTS_RUN["key"], WIKI_RUN["key"])
 ROLES = ("loop_engine", "facts_loader", "facts_reader")
 DB_NAME = "hub_facts"
 PG_BIN_DIRS = ("/usr/lib/postgresql/16/bin", "/opt/homebrew/opt/postgresql@16/bin", "/usr/local/opt/postgresql@16/bin")
 DSN_ENV = "REALDATA_PG_DSN"
+LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 WAIT = 90
 HEADER_ROWS = re.compile(r"^-- Rows: (\d+) entities, (\d+) evidence, (\d+) facts\b", re.MULTILINE)
 
@@ -322,6 +355,14 @@ def evaluate_facts(graph: dict | None, width: int) -> list[str]:
     if not graph.get("settled", False):
         fails.append("the layout had not settled when measured")
     return fails
+
+
+def redact_error_texts(r: dict, drop: tuple[str, ...] = ()) -> dict:
+    """A capture without the driver's raw error strings (ERROR_TEXTS, which can quote an entity id or a secret) and the
+    `drop` keys: the counts stay, `bad_response_count` for the dropped answers."""
+    out = {k: v for k, v in r.items() if k not in ERROR_TEXTS + drop}
+    out["bad_response_count"] = r.get("http_4xx", 0) + r.get("http_5xx", 0)
+    return out
 
 
 def evaluate_route(r: dict) -> list[str]:
@@ -680,6 +721,75 @@ def evaluate_agent_sheet_run(r: dict) -> list[str]:
     return fails
 
 
+def evaluate_spec0072(r: dict) -> list[str]:
+    """Spec 0072: the recorded beats, as counts and flags: /runs' sorter, Sankey, night shift, stamp, tree, escalation bar,
+    search fan and trace; /facts' 3D overlays and dock; the Compiled Wiki; the brain's bubbles and orreries."""
+    route = r["route"]
+    fails: list[str] = []
+
+    def need(ok: bool, what: str) -> None:
+        if not ok:
+            fails.append(what)
+
+    if route == RUNS_RUN["key"]:
+        b = r.get("runs_beats") or {}
+        need(b.get("sorter_verdicts", 0) > 0 and b.get("sorter_particles", 0) > 0,
+             f"verdict sorter: {b.get('sorter_verdicts')} verdicts, {b.get('sorter_particles')} particles")
+        need(b.get("handoffs", 0) > 0 and b.get("sankey_bands", 0) > 0 and b.get("handoff_particles", 0) > 0,
+             f"hand-off Sankey: {b.get('handoffs')} hand-offs, {b.get('sankey_bands')} bands, {b.get('handoff_particles')} particles")
+        need(b.get("night_filled", 0) > 0 and b.get("threads") == b.get("night_filled"),
+             f"night shift: {b.get('night_filled')} filled slots, {b.get('threads')} brief-to-grid threads")
+        need(bool(b.get("sprite")) and b.get("sprite_hops", 0) > 0, f"no task pick-up sprite ({b.get('sprite_hops')} hops)")
+        need(b.get("sprite_hops", 0) < 2 or bool(b.get("sprite_moved")), "the task pick-up sprite did not hop to another tile")
+        need(b.get("stamp") == "VERIFIED" and b.get("stamp_checks", 0) > 0 and b.get("stamp_log", 0) > 0,
+             f"stamp {b.get('stamp')}: {b.get('stamp_checks')} checks, {b.get('stamp_log')} log lines")
+        need(b.get("tree_branches", 0) > 0, f"terminal agent tree: {b.get('tree_branches')} branches")
+        need(bool(b.get("escalation_bar")) and b.get("escalations", 0) > 0, f"escalation bar: {b.get('escalations')} escalations")
+        need(b.get("fan_branches", 0) > 0 and bool(b.get("fan_front")), f"search fan: {b.get('fan_branches')} branches, front {b.get('fan_front')}")
+        need(b.get("trace_points", 0) > 0, f"entropy trace: {b.get('trace_points')} points")
+    if route == FACTS_RUN["key"]:
+        x = (r.get("gl_state") or {}).get("xr") or {}
+        need(bool(x.get("gloss")) and bool(x.get("lens")), f"3D gloss {x.get('gloss')}, lens streak {x.get('lens')}")
+        for k in ("arcs", "tags", "pulses", "orbs", "bubbles", "orreries", "orreries_lit"):
+            need(x.get(k, 0) > 0, f"3D stage drew {x.get(k)} {k}")
+        need(bool(x.get("cursor")), "no agent cursor on the 3D stage")
+        d = r.get("facts_dock_beats") or {}
+        need(d.get("waffle_live", 0) > 0, f"dock waffle: {d.get('waffle_live')} squares live")
+        need(bool(d.get("proof")), "no proof trail in the dock")
+        need(d.get("local_links", 0) > 0 and d.get("local_contra", 0) > 0,
+             f"dock local graph: {d.get('local_links')} links, {d.get('local_contra')} contradicted")
+        need(d.get("agents_on_graph", 0) > 0, "no agent cursor over the graph")
+    if route == WIKI_RUN["key"]:
+        w = r.get("wiki") or {}
+        need(w.get("tree_nodes", 0) > 1 and w.get("tangle_nodes", 0) > 0, f"tangle → tree: {w.get('tangle_nodes')} tangle nodes, {w.get('tree_nodes')} tree nodes")
+        need(w.get("badges", 0) > 0, f"{w.get('badges')} evidence-grade badges")
+        need(w.get("touched", 0) > 0 and w.get("open_touched", 0) > 0, f"{w.get('touched')} entities touched, {w.get('open_touched')} touched hubs open")
+    if route == BRAIN["key"]:
+        bs = (r.get("brain") or {}).get("clusters") or {}
+        need(bs.get("bubbles", 0) > 0 and bs.get("orreries", 0) > 0, f"brain: {bs.get('bubbles')} bubbles, {bs.get('orreries')} orreries")
+    return fails
+
+
+def evaluate_beats_run(r: dict) -> list[str]:
+    """Spec 0072: a recorded-run capture: healthy, UI-LAYOUT and its beats."""
+    return evaluate_route(r) + evaluate_layout(r) + evaluate_spec0072(r)
+
+
+def evaluate_seeds(seeds: dict | None) -> list[str]:
+    """Spec 0072: the recorded-run phase's seeds, as flags."""
+    s = seeds or {}
+    fails = []
+    if not s.get("research_delivered"):
+        fails.append("the research run did not deliver")
+    if not s.get("ask_paused"):
+        fails.append("the ask run did not pause on its ask")
+    if not s.get("handoff_recorded"):
+        fails.append("no hand-off was recorded on the task board")
+    if not s.get("contradiction_recorded"):
+        fails.append("no contradicting pair of runtime facts was asserted")
+    return fails
+
+
 def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
     """Spec 0062 (VH-0C-FIRSTSCREEN): each route's first-screen change against --baseline's PNG of the same route and
     viewport (changed_ratio: the share of pixels changed by more than 16 of 255), and the mean per route."""
@@ -698,7 +808,8 @@ def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
 
 
 def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseline_sha: str | None = None,
-                  run_results: list[dict] | None = None, seed: dict | None = None, notebook: bool = False) -> dict:
+                  run_results: list[dict] | None = None, seed: dict | None = None, notebook: bool = False,
+                  seeds: dict | None = None) -> dict:
     """metrics.json: every route by viewport, /facts' canvas numbers, Wave 1's assertions by viewport, spec 0062's
     layout and page assertions and first-screen change, and spec 0064's brain capture (/facts#brain, among `results`)
     and recorded-run phase (`run_results`, /runs/<id> after `seed`)."""
@@ -709,7 +820,16 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
     agents_run: dict = {}
     s71: dict = {}
     sheet_run: dict = {}
+    s72: dict = {}
+    for r in results:
+        if r["route"] == BRAIN["key"]:
+            f = evaluate_spec0072(r)
+            s72.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
     for r in run_results or []:
+        if r["route"] in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"]):
+            f = evaluate_beats_run(r)
+            s72.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
+            continue
         if r["route"] == AGENTS_RUN["key"]:
             f = evaluate_agents_run(r)
             agents_run[r["viewport"]] = {"pass": not f, "failures": f}
@@ -724,7 +844,8 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
         run_detail.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
     run_routes: dict = {}
     for r in run_results or []:
-        run_routes.setdefault(r["route"], {})[r["viewport"]] = {k: v for k, v in r.items() if k not in ("route", "viewport")}
+        kept = redact_error_texts(r) if r["route"] in REDACTED_RUN_ROUTES else r
+        run_routes.setdefault(r["route"], {})[r["viewport"]] = {k: v for k, v in kept.items() if k not in ("route", "viewport")}
     widths = {v["name"]: v["width"] for v in VIEWPORTS}
     facts, assertions, route_checks, layout, checks, webgl, s66, s70 = {}, {}, {}, {}, {}, {}, {}, {}
     for r in results:
@@ -770,6 +891,9 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             "dictionary_cards": {r["viewport"]: r.get("dictionary_cards") for r in results if r["route"] == "/dictionary"},
             "spec0070_pass": bool(s70) and all(c["pass"] for by in s70.values() for c in by.values())
             and bool(agents_run) and all(c["pass"] for c in agents_run.values()),
+            "spec0072_checks": s72, "spec0072_seeds": seeds, "spec0072_seed_failures": evaluate_seeds(seeds),
+            "spec0072_pass": all(k in s72 for k in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"], BRAIN["key"]))
+            and all(c["pass"] for by in s72.values() for c in by.values()) and not evaluate_seeds(seeds),
             "spec0071_checks": s71, "agent_sheet_run_checks": sheet_run,
             "spec0071_pass": all(route in s71 for route in ("/", "/agents", AGENT_SHEET_RUN["route"]))
             and all(c["pass"] for by in s71.values() for c in by.values())
@@ -801,6 +925,10 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
     s71_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0071_checks"].items()
                 for v, c in by.items() if not c["pass"]}
     s71_fail.update({f"{AGENT_SHEET_RUN['key']} {v}": c["failures"] for v, c in metrics["agent_sheet_run_checks"].items() if not c["pass"]})
+    s72_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0072_checks"].items()
+                for v, c in by.items() if not c["pass"]}
+    if metrics["spec0072_seed_failures"]:
+        s72_fail["seeds"] = metrics["spec0072_seed_failures"]
     assert_facts = bool(metrics["facts_assertions"]) and not facts_fail
     match = counts_match(header, db_counts)
     return {
@@ -824,7 +952,8 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "routes": list(ROUTES),
         "extra_captures": [BRAIN["key"]] + [p["key"] for p in NOTEBOOK_PAGES.values() if p["key"] in metrics["routes"]]
         + ([AGENTS_RUN["key"]] if metrics["agents_run_checks"] else [])
-        + ([AGENT_SHEET_RUN["key"]] if metrics["agent_sheet_run_checks"] else []),
+        + ([AGENT_SHEET_RUN["key"]] if metrics["agent_sheet_run_checks"] else [])
+        + [k for k in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"]) if k in metrics["spec0072_checks"]],
         "run_detail_routes": sorted(metrics["run_detail_checks"]),
         "viewports": [dict(v) for v in VIEWPORTS],
         "screenshots": files,
@@ -851,11 +980,15 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "spec0070_failures": s70_fail,
         "assert_spec0071_pass": metrics["spec0071_pass"],
         "spec0071_failures": s71_fail,
+        # Spec 0072: flags only; no run, node, entity or label.
+        "assert_spec0072_pass": metrics["spec0072_pass"],
+        "spec0072_failures": s72_fail,
+        "spec0072_seeds": {k: v for k, v in (metrics.get("spec0072_seeds") or {}).items() if isinstance(v, bool)},
         # Only a real export whose header the database matches can pass: a fixture self-test never does.
         "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0
                       and metrics["ui_layout_pass"] and metrics["spec0062_pass"] and metrics["spec0063_pass"]
                       and metrics["spec0066_pass"] and metrics["brain_pass"] and metrics["run_detail_pass"]
-                      and metrics["spec0070_pass"] and metrics["spec0071_pass"]),
+                      and metrics["spec0070_pass"] and metrics["spec0071_pass"] and metrics["spec0072_pass"]),
     }
 
 
@@ -883,16 +1016,29 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def dsn_server(dsn: str) -> dict:
+    """REALDATA_PG_DSN as the superuser's {host, port, user, password}. Its host must be loopback (LOOPBACK_HOSTS): the
+    harness creates roles and writes runs and facts, so it never points at a server off this machine."""
+    try:
+        u = urllib.parse.urlsplit(dsn)
+        port = u.port
+    except ValueError:
+        u, port = None, None
+    if u is None or u.scheme not in ("postgres", "postgresql") or not u.username or not u.hostname:
+        raise SetupError(f"{DSN_ENV} must be postgresql://user:password@host:port/")
+    if u.hostname.lower() not in LOOPBACK_HOSTS:
+        raise SetupError(f"{DSN_ENV} must name a loopback host ({', '.join(LOOPBACK_HOSTS)}): the harness writes to it")
+    return {"user": urllib.parse.unquote(u.username), "password": urllib.parse.unquote(u.password or ""),
+            "host": u.hostname, "port": str(port or 5432)}
+
+
 @contextlib.contextmanager
 def pg_server(locale: str):
-    """The superuser's {host, port, user, password}: REALDATA_PG_DSN's server, or a throwaway cluster on a free
-    loopback port, stopped and removed afterwards."""
+    """The superuser's {host, port, user, password}: REALDATA_PG_DSN's server (loopback only), or a throwaway cluster
+    on a free loopback port, stopped and removed afterwards."""
     dsn = os.environ.get(DSN_ENV, "").strip()
     if dsn:
-        m = re.match(r"^postgres(?:ql)?://([^:@/]+)(?::([^@/]*))?@([^:/]+)(?::(\d+))?/?", dsn)
-        if not m:
-            raise SetupError(f"{DSN_ENV} must be postgresql://user:password@host:port/")
-        yield {"user": m[1], "password": urllib.request.unquote(m[2] or ""), "host": m[3], "port": m[4] or "5432"}
+        yield dsn_server(dsn)
         return
     initdb, pg_ctl = _tool("initdb"), _tool("pg_ctl")
     base = Path(tempfile.mkdtemp(prefix="rdh-pg-", dir="/tmp"))  # short: a socket path has a length limit
@@ -932,7 +1078,8 @@ class Database:
         return f"host={self.admin['host']} port={self.admin['port']} dbname={DB_NAME} user={role} sslmode=disable"
 
     def uri(self, role: str) -> str:
-        return f"postgresql://{role}@{self.admin['host']}:{self.admin['port']}/{DB_NAME}?sslmode=disable"
+        host = f"[{self.admin['host']}]" if ":" in self.admin["host"] else self.admin["host"]  # an IPv6 literal
+        return f"postgresql://{role}@{host}:{self.admin['port']}/{DB_NAME}?sslmode=disable"
 
     def run(self, sql: str | None = None, *, role: str | None = None, db: str = DB_NAME, file: Path | None = None,
             single: bool = False) -> str:
@@ -1032,16 +1179,17 @@ def http_json(method: str, url: str, token: str, body: dict | None = None) -> tu
         return 0, {}
 
 
-def seed_run(serve_url: str, token: str) -> dict:
-    """Spec 0064: RUN_SEED started through serve's own POST /runs (its dispatcher, stub executors in a dry run) and
-    awaited until it settles; what GET /runs/<id> then says. Never raises: a refusal is the seed's `error`."""
-    status, body = http_json("POST", f"{serve_url}/runs", token, RUN_SEED)
-    seed = {**RUN_SEED, "started": status == 202, "status": None, "receipt": False, "steps": 0, "events": 0}
+def seed_run(serve_url: str, token: str, spec: dict = RUN_SEED) -> dict:
+    """Spec 0064: RUN_SEED (spec 0072: or another `spec`) started through serve's own POST /runs (its dispatcher, stub
+    executors in a dry run) and awaited until it settles (a pause on an ask is settled); what GET /runs/<id> then says.
+    Never raises: a refusal is the seed's `error`."""
+    status, body = http_json("POST", f"{serve_url}/runs", token, spec)
+    seed = {**spec, "started": status == 202, "status": None, "receipt": False, "steps": 0, "events": 0}
     if status != 202:
         return {**seed, "error": f"POST /runs answered {status}: {str(body.get('error', ''))[:200]}"}
     deadline = time.monotonic() + WAIT
     while time.monotonic() < deadline:
-        status, body = http_json("GET", f"{serve_url}/runs/{RUN_SEED['run_id']}", token)
+        status, body = http_json("GET", f"{serve_url}/runs/{spec['run_id']}", token)
         run = body.get("run") or {}
         if status == 200 and run.get("status") not in (None, *RUN_GOING):
             return {**seed, "status": run.get("status"), "receipt": bool(run.get("receipt_sha256")),
@@ -1049,6 +1197,38 @@ def seed_run(serve_url: str, token: str) -> dict:
                     "events": len(body.get("events") or [])}
         time.sleep(0.3)
     return {**seed, "status": (body.get("run") or {}).get("status"), "error": f"the run did not settle in {WAIT}s"}
+
+
+def seed_handoff(serve_url: str, token: str) -> bool:
+    """Spec 0072: one hand-off on the task board through serve's own /workbench/tasks: a task made and claimed by
+    HANDOFF["from"], then handed to HANDOFF["to"]. True when all three answered as they should."""
+    base = f"{serve_url}/workbench/tasks"
+    made, _ = http_json("POST", base, token, {"id": HANDOFF["id"], "title": HANDOFF["title"], "actor": HANDOFF["from"]})
+    claimed, _ = http_json("POST", f"{base}/{HANDOFF['id']}/claim", token, {"actor": HANDOFF["from"]})
+    handed, _ = http_json("POST", f"{base}/{HANDOFF['id']}/handoff", token,
+                          {"actor": HANDOFF["from"], "to_agent": HANDOFF["to"], "note": "The recorded gate run is ready for review."})
+    return (made, claimed, handed) == (201, 200, 200)
+
+
+def seed_contradiction(serve_url: str, token: str, db: Database) -> bool:
+    """Spec 0072: a real contradicting pair through serve's own POST /workbench/facts, by FACT_ACTOR, on FACT_SUBJECT.
+    The ontology takes no dump entity as a subject (their kinds are the notebook's), so FACT_SUBJECT is first tied to the
+    dump's busiest entity (the hub of its biggest cluster) by `backup`, whose range takes any value; then, a second later
+    so the pair is the newest event, two different `status` values. The hub is picked in the database, never written out."""
+    hub = db.run("SELECT e.entity_id FROM public.entities e JOIN public.facts f ON f.object_value = e.entity_id OR "
+                 "(f.subject_id = e.entity_id AND EXISTS (SELECT 1 FROM public.entities o WHERE o.entity_id = f.object_value)) "
+                 "WHERE f.superseded_at IS NULL GROUP BY e.entity_id ORDER BY count(*) DESC, e.entity_id LIMIT 1")
+
+    def fact(predicate: str, value: str, grade: str, kind: str) -> bool:
+        code, _ = http_json("POST", f"{serve_url}/workbench/facts", token, {
+            "subject": FACT_SUBJECT, "predicate": predicate, "object": value, "trust_grade": grade, "evidence_kind": kind,
+            "evidence_ref": f"realdata-harness:{kind}", "evidence_text": f"The real-data harness's recorded run ({kind}).", "actor": FACT_ACTOR})
+        return code == 201
+
+    if not hub or not fact("backup", hub, "sourced", "doc"):
+        return False
+    time.sleep(1.1)
+    return fact("status", "healthy", "measured_live", "probe") and fact("status", "degraded", "sourced", "doc")
 
 
 @contextlib.contextmanager
@@ -1280,28 +1460,40 @@ def harness(args: argparse.Namespace) -> int:
                                              "results": str(work / "results-notebook.json"),
                                              "shot_names": {url: NOTEBOOK_PAGES[kind]["shot"] for kind, url in pages.items()},
                                              "route_keys": keys}, work)
-                    results += [{k: v for k, v in r.items() if k not in ("h1", "title", "console_error_texts", "page_error_texts", "bad_responses")} for r in nb_results]
+                    results += [redact_error_texts(r, ("h1", "title")) for r in nb_results]
                 # The empty workbench's rows, counted before anything is seeded: the gate's 0-row assertion is these.
                 after = db.loop_rows()
                 # Spec 0064: the recorded-run phase, one real dry run of loop-engine's own, then its page.
                 seed = seed_run(serve_url, token)
                 log(f"seeded run {seed['run_id']}: {seed['status']}, receipt {seed['receipt']}, {seed['steps']} steps"
                     + (f" ({seed['error']})" if seed.get("error") else ""))
+                # Spec 0072: a research run, a hand-off, a contradicting pair and a run paused on its ask (flags only). The
+                # pair comes first: contradiction-resolve pulls the live contradictions, and with none it delivers at once.
+                research = seed_run(serve_url, token, RESEARCH_SEED)
+                handoff = seed_handoff(serve_url, token)
+                contradiction = seed_contradiction(serve_url, token, db)
+                ask = seed_run(serve_url, token, ASK_SEED)
+                seeds = {"research_delivered": research.get("status") == "DELIVERED", "ask_paused": ask.get("status") == "PAUSED_ASK",
+                         "handoff_recorded": handoff, "contradiction_recorded": contradiction}
+                log(f"spec 0072 seeds: {seeds}")
                 # Spec 0070 (XR-AGENTS-AT-WORK): and /agents with that run read, under its own route key.
                 # Spec 0071 (XR-T10, XR-HI1, XR-M24): and /agents/builder, whose node ran in it, under its own key; the
                 # driver gets the seeded run's id only to say whether the sessions list holds it.
-                run_results = run_driver({**driver, "phase": "recorded-run", "routes": [RUN_DETAIL_ROUTE, AGENTS_RUN["route"], AGENT_SHEET_RUN["route"]],
+                # Spec 0072: and /runs, /facts and /facts#wiki, each under its own route key.
+                beats = (RUNS_RUN, FACTS_RUN, WIKI_RUN)
+                run_results = run_driver({**driver, "phase": "recorded-run", "routes": [RUN_DETAIL_ROUTE, AGENTS_RUN["route"], AGENT_SHEET_RUN["route"], *(b["route"] for b in beats)],
                                           "testids": {}, "results": str(work / "results-run.json"), "seed_run_id": RUN_SEED["run_id"],
                                           "shot_names": {RUN_DETAIL_ROUTE: RUN_DETAIL_SHOT, AGENTS_RUN["route"]: AGENTS_RUN["shot"],
-                                                         AGENT_SHEET_RUN["route"]: AGENT_SHEET_RUN["shot"]},
-                                          "route_keys": {AGENTS_RUN["route"]: AGENTS_RUN["key"], AGENT_SHEET_RUN["route"]: AGENT_SHEET_RUN["key"]}}, work)
+                                                         AGENT_SHEET_RUN["route"]: AGENT_SHEET_RUN["shot"], **{b["route"]: b["shot"] for b in beats}},
+                                          "route_keys": {AGENTS_RUN["route"]: AGENTS_RUN["key"], AGENT_SHEET_RUN["route"]: AGENT_SHEET_RUN["key"],
+                                                         **{b["route"]: b["key"] for b in beats}}}, work)
         after_seed = db.loop_rows()
     workbench_rows = {t: n for t, n in after.items() if t not in PROJECTION}
     db_counts = {**counts, "loop_rows": sum(workbench_rows.values()), "loop_rows_before_serve": sum(before.values()),
                  "loop_tables": len(after), "loop_ontology_projection_rows": sum(after.get(t, 0) for t in PROJECTION),
                  "loop_nonempty_tables": sorted(t for t, n in workbench_rows.items() if n),
                  "loop_rows_after_seed": sum(n for t, n in after_seed.items() if t not in PROJECTION)}
-    metrics = build_metrics(results, db_counts, mode, baseline_sha, run_results=run_results, seed=seed, notebook=bool(notebook_dir))
+    metrics = build_metrics(results, db_counts, mode, baseline_sha, run_results=run_results, seed=seed, notebook=bool(notebook_dir), seeds=seeds)
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2, sort_keys=True) + "\n")
     shots = [{"file": r[key], "route": r["route"], "viewport": r["viewport"], "capture": cap,
               "phase": r.get("phase", "empty-workbench")}
@@ -1337,6 +1529,12 @@ def harness(args: argparse.Namespace) -> int:
                           "home_ask", "agents_roster", "agent_sheet", "agent_sessions", "agent_fleet", "agent_turn") if r.get(k) is not None}
                           for r in results + run_results if r["route"] in ("/", "/agents", AGENT_SHEET_RUN["route"], AGENTS_RUN["key"], AGENT_SHEET_RUN["key"])},
                       "run_detail": {r["viewport"]: {"stamps": r.get("stamps"), "org_chart": r.get("org_chart")} for r in run_results if r["route"] == RUN_DETAIL_ROUTE},
+                      "assert_spec0072_pass": manifest["assert_spec0072_pass"], "spec0072_failures": manifest["spec0072_failures"],
+                      "spec0072_seeds": manifest["spec0072_seeds"],
+                      "spec0072": {f"{r['route']} {r['viewport']}": {k: r.get(k) for k in ("runs_beats", "facts_dock_beats", "wiki") if r.get(k) is not None}
+                                   | ({"gl_xr": (r.get("gl_state") or {}).get("xr")} if r["route"] == FACTS_RUN["key"] else {})
+                                   | ({"brain_clusters": (r.get("brain") or {}).get("clusters")} if r["route"] == BRAIN["key"] else {})
+                                   for r in results + run_results if r["route"] in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"], BRAIN["key"])},
                       "loop_definition_cards_source": sorted({r.get("loop_definition_cards_source") for r in results if r["route"] == "/runs"} - {None}),
                       "loop_rows_after_seed": db_counts["loop_rows_after_seed"],
                       "gate_pass": manifest["gate_pass"], "db_counts": {k: db_counts[k] for k in ("entities", "evidence", "facts", "entity_to_entity_edges", "loop_rows")},

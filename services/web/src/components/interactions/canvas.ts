@@ -186,14 +186,46 @@ export function paintGloss(ctx: CanvasRenderingContext2D, x: number, y: number, 
   ctx.fillStyle = lo; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill()
 }
 
-/** #4: an orrery ring round a hub, a small moon on it at the hub's own phase (still: at rest). */
-export function paintOrrery(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, phase: number, t: number, still: boolean, lw: number) {
-  const a = phase * Math.PI * 2 + (still ? 0 : t / 9000)
-  ctx.save(); ctx.strokeStyle = color; ctx.globalAlpha = 0.35; ctx.lineWidth = lw
+/** #4: an orrery ring round a hub, a small moon on it at the hub's own phase (still: at rest). Spec 0072 (XR-H04): `lit`
+ *  (an agent event in the hub's cluster) draws it brighter, its moon turning three times as fast. */
+export function paintOrrery(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, phase: number, t: number, still: boolean, lw: number, lit = false) {
+  const a = phase * Math.PI * 2 + (still ? 0 : (t / 9000) * (lit ? 3 : 1))
+  ctx.save(); ctx.strokeStyle = color; ctx.globalAlpha = lit ? 0.75 : 0.35; ctx.lineWidth = lit ? lw * 1.6 : lw
   ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.34, -0.35, 0, Math.PI * 2); ctx.stroke()
   ctx.globalAlpha = 0.9; ctx.fillStyle = color
   const mx = x + Math.cos(a) * r * Math.cos(-0.35) - Math.sin(a) * r * 0.34 * Math.sin(-0.35)
   const my = y + Math.cos(a) * r * Math.sin(-0.35) + Math.sin(a) * r * 0.34 * Math.cos(-0.35)
   ctx.beginPath(); ctx.arc(mx, my, lw * 2.2, 0, Math.PI * 2); ctx.fill()
+  ctx.restore()
+}
+
+/** Spec 0072 (XR-H04): a hub's cluster as one bubble round its members, a faint fill and rim in its kind's colour;
+ *  `lit` (an agent event in the cluster) draws it stronger. */
+export function paintClusterBubble(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, lit: boolean, dark: boolean) {
+  ctx.save()
+  const g = ctx.createRadialGradient(x, y, r * 0.2, x, y, r)
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, color)
+  ctx.globalAlpha = (lit ? 0.22 : 0.08) * (dark ? 1 : 0.8)
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill()
+  ctx.globalAlpha = lit ? 0.6 : 0.2; ctx.strokeStyle = color; ctx.lineWidth = lit ? 1.4 : 1
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke()
+  ctx.restore()
+}
+
+/** Spec 0072 (XR-H12, 731): the agent's cursor on the stage: a pointer at the node it last acted on, with its mark,
+ *  its name and its verb. Still, it rests there; else it bobs a little toward the node. */
+export function paintAgentCursor(ctx: CanvasRenderingContext2D, p: Pt, agent: string, verb: string, tone: Tones, t: number, still: boolean, w: number) {
+  const bob = still ? 0 : Math.sin(t / 520) * 2.5
+  const x = p.x + p.r * 0.7 + bob, y = p.y + p.r * 0.7 + bob
+  const c = tone.verb(verb)
+  ctx.save()
+  ctx.fillStyle = c; ctx.strokeStyle = tone.surface; ctx.lineWidth = 1.5
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 4, y + 14); ctx.lineTo(x + 7, y + 9); ctx.lineTo(x + 13, y + 8); ctx.closePath(); ctx.fill(); ctx.stroke()
+  ctx.font = '600 10px ui-monospace, monospace'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'
+  const text = `${agentMark(agent)} ${agent.length > 16 ? `${agent.slice(0, 15)}…` : agent} · ${verb}`
+  const tw = ctx.measureText(text).width + 12
+  const bx = Math.min(w - tw - 4, x + 12), by = y + 12
+  ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect?.(bx, by, tw, 16, 8); ctx.fill()
+  ctx.fillStyle = tone.dark ? tone.bg : tone.surface; ctx.fillText(text, bx + 6, by + 8.5)
   ctx.restore()
 }

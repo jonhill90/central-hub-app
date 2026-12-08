@@ -4,6 +4,8 @@
 // entity reads as sentences, one per fact it is the subject of: the current ones (not superseded) first, each with when
 // it held (valid_from, valid_to) and when the graph learnt it (recorded_at), then the superseded ones as "was", with when
 // they were replaced. Pure: worked out from the facts the page read, nothing made up and nothing read here.
+// Spec 0072 (XR-H50, XR-HI5): wikiTouches (the entities the agents' events touched, for the wiki to light and open),
+// tangleTree (the tangle of hubs and members, the outline it becomes and each hub's move) and gradeCells.
 import type { EntityMeta, Fact, TrustGrade } from './hub'
 import { ENTITY_KINDS, entityKind, isEntity, type EntityKind } from './facts-graph-layout'
 
@@ -76,4 +78,74 @@ export function compileWiki(facts: readonly Fact[], meta: Readonly<Record<string
   }).filter((s) => s.hubs.length)
   const superseded = facts.filter((f) => f.superseded_at !== null).length
   return { sections, entities: ids.size, facts: facts.length, current: facts.length - superseded, superseded }
+}
+
+// --- spec 0072 (XR-H50, XR-HI5): the wiki wired to the agents' events, and the tangle turned into a tree -------------
+
+/** What the agents' events touched in the wiki: each entity an event names (its node or target, or the subject of the
+ *  fact it names), with the newest event's verb and whether a contradiction names it. */
+export interface WikiTouch { verb: string; agent: string; at: string; contradicted: boolean }
+export function wikiTouches(events: readonly { kind: string; verb: string; agent: string; at: string; nodeId: string | null; target: string | null; factId: string | null }[],
+  facts: readonly Pick<Fact, 'fact_id' | 'subject_id'>[]): Map<string, WikiTouch> {
+  const subjectOf = new Map(facts.map((f) => [f.fact_id, f.subject_id]))
+  const ids = new Set(facts.map((f) => f.subject_id))
+  const out = new Map<string, WikiTouch>()
+  for (const e of [...events].sort((a, b) => cmp(b.at, a.at))) {
+    const named = [e.nodeId, e.target, e.factId ? subjectOf.get(e.factId) ?? null : null].filter((x): x is string => !!x && ids.has(x))
+    for (const id of new Set(named)) {
+      const t = out.get(id)
+      if (!t) out.set(id, { verb: e.verb, agent: e.agent, at: e.at, contradicted: e.kind === 'fact_contradicted' })
+      else if (e.kind === 'fact_contradicted') t.contradicted = true
+    }
+  }
+  return out
+}
+
+export interface TangleNode { id: string; x: number; y: number }
+export interface TreeNode { id: string; label: string; depth: 0 | 1 | 2; parent: string | null; x: number; y: number; touched: boolean; count: number }
+export interface TangleTree { tangle: TangleNode[]; links: [string, string][]; tree: TreeNode[]; moves: { id: string; from: { x: number; y: number }; to: { x: number; y: number } }[] }
+const h01 = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return ((h >>> 0) % 10007) / 10007 }
+
+/** The tangle and the tree it becomes, in a W x H box: on the left the wiki's hubs and their busiest members scattered
+ *  with the relationships among them (the tangle), on the right the outline (wiki → kind → hub), and for each hub its
+ *  move from its place in the tangle to its place in the tree. A hub is touched when an event touched it or a member. */
+export function tangleTree(w: CompiledWiki, facts: readonly Pick<Fact, 'subject_id' | 'object_value'>[], touched: ReadonlySet<string> = new Set(),
+  o: { W?: number; H?: number; kinds?: number; hubs?: number; members?: number } = {}): TangleTree {
+  const W = o.W ?? 560, H = o.H ?? 200, half = W * 0.42
+  const kinds = w.sections.slice(0, o.kinds ?? 5)
+  const picked = kinds.map((k) => ({ k, hubs: k.hubs.slice(0, o.hubs ?? 3) }))
+  const ent = new Set<string>()
+  for (const { hubs } of picked) for (const h of hubs) { ent.add(h.hub.id); for (const m of h.members.slice(0, o.members ?? 3)) ent.add(m.id) }
+  const tangle = [...ent].sort().map((id) => ({ id, x: 14 + h01(id) * (half - 28), y: 14 + h01(`${id}#y`) * (H - 28) }))
+  const seen = new Set<string>()
+  const links: [string, string][] = []
+  for (const f of facts) {
+    if (!ent.has(f.subject_id) || !ent.has(f.object_value) || f.subject_id === f.object_value) continue
+    const k = f.subject_id < f.object_value ? `${f.subject_id}\u0000${f.object_value}` : `${f.object_value}\u0000${f.subject_id}`
+    if (seen.has(k)) continue
+    seen.add(k); links.push([f.subject_id, f.object_value])
+  }
+  const tree: TreeNode[] = [{ id: 'wiki', label: 'wiki', depth: 0, parent: null, x: half + 30, y: H / 2, touched: false, count: w.entities }]
+  const hubCount = picked.reduce((s, x) => s + x.hubs.length, 0)
+  let row = 0
+  picked.forEach(({ k, hubs }, ki) => {
+    const kid = `kind:${k.kind}`
+    const hubTouched = hubs.some((h) => touched.has(h.hub.id) || h.members.some((m) => touched.has(m.id)))
+    tree.push({ id: kid, label: k.label, depth: 1, parent: 'wiki', x: half + 110, y: 12 + ((ki + 0.5) * (H - 24)) / Math.max(1, picked.length), touched: hubTouched, count: k.entities })
+    for (const h of hubs) {
+      tree.push({ id: h.hub.id, label: h.hub.label, depth: 2, parent: kid, x: half + 210, y: 10 + ((row + 0.5) * (H - 20)) / Math.max(1, hubCount), count: h.members.length + 1,
+        touched: touched.has(h.hub.id) || h.members.some((m) => touched.has(m.id)) })
+      row++
+    }
+  })
+  const at = new Map(tangle.map((t) => [t.id, t]))
+  const moves = tree.filter((n) => n.depth === 2 && at.has(n.id)).map((n) => ({ id: n.id, from: { x: at.get(n.id)!.x, y: at.get(n.id)!.y }, to: { x: n.x, y: n.y } }))
+  return { tangle, links, tree, moves }
+}
+
+/** Spec 0072 (XR-HI5): an entity's facts as evidence-grade cells, best grade first, the superseded ones marked. */
+export function gradeCells(e: Pick<WikiEntry, 'current' | 'was'>): { grade: TrustGrade; was: boolean }[] {
+  const order: TrustGrade[] = ['measured_live', 'sourced', 'inferred', 'not_tested']
+  return [...e.current.map((s) => ({ grade: s.grade, was: false })), ...e.was.map((s) => ({ grade: s.grade, was: true }))]
+    .sort((a, b) => order.indexOf(a.grade) - order.indexOf(b.grade) || Number(a.was) - Number(b.was))
 }

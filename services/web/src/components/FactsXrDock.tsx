@@ -7,6 +7,8 @@
 // With no agent event it says so and shows the graph's own counts and hub; nothing is made up. No hook.
 // Spec 0070 (XR-T03, live): the waffle lights the squares of the facts the events touched (waffleLive), so it changes as
 // the activity stream replays or brings events; each grade's legend counts its touched facts.
+// Spec 0072 (XR-H02): the spotlight draws the spotlit node's local graph (LocalGraph), its links to the nodes the events
+// touched lit and a node a recorded contradiction names ringed red.
 import type { Fact } from '@/lib/hub'
 import type { HubActivityEvent } from '@/lib/hub-activity-stream'
 import { dockFact, waffleLive, waffleShares, type DockFocusSource, type DockGraph } from '@/lib/facts-xr-dock'
@@ -16,6 +18,22 @@ import { ProofTrailPanel } from './interactions/Evidence'
 const GRADE_TEXT = { measured_live: 'measured live', sourced: 'sourced', inferred: 'inferred', not_tested: 'not tested' } as const
 const SOURCE_TEXT: Record<DockFocusSource, string> = { hover: 'hovered', selected: 'picked', event: 'newest agent event', hub: 'busiest hub', none: '' }
 const NEAR_MAX = 8
+
+/** Spec 0072 (XR-H02): the spotlit node's local graph: it in the middle, its neighbours round it, a link to each; a link
+ *  to a node an agent's event touched is lit, and a node a contradiction names is ringed red. */
+export function LocalGraph({ focus, near, name, touched, contra }: { focus: string; near: readonly string[]; name: (id: string) => string; touched: ReadonlySet<string>; contra: ReadonlySet<string> }) {
+  const W = 240, H = 112, cx = W / 2, cy = H / 2
+  const at = near.map((id, i) => { const a = -Math.PI / 2 + (i * Math.PI * 2) / near.length; return { id, x: cx + Math.cos(a) * 92, y: cy + Math.sin(a) * 40 } })
+  const lit = at.filter((p) => touched.has(p.id) || touched.has(focus)).length
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="xd-local" role="img" aria-label={`${name(focus)} and ${near.length} neighbours`} data-testid="facts-xr-local"
+      data-local-links={at.length} data-local-lit={lit} data-local-contra={[focus, ...near].filter((id) => contra.has(id)).length}>
+      {at.map((p) => <line key={`l-${p.id}`} x1={cx} y1={cy} x2={p.x} y2={p.y} className={`xd-l-link${touched.has(p.id) || touched.has(focus) ? ' on' : ''}`} />)}
+      {at.map((p) => <g key={p.id}><circle cx={p.x} cy={p.y} r={4.5} className={`xd-l-node${touched.has(p.id) ? ' on' : ''}${contra.has(p.id) ? ' contra' : ''}`} /><title>{name(p.id)}</title></g>)}
+      <circle cx={cx} cy={cy} r={7} className={`xd-l-focus${contra.has(focus) ? ' contra' : ''}`}><title>{name(focus)}</title></circle>
+    </svg>
+  )
+}
 
 export function FactsXrDock({ graph, facts, focus, source, event, events, onFocus, still = false }: {
   /** The nodes drawn, their hubs and each one's 1-hop neighbours (dockGraph). */
@@ -33,6 +51,9 @@ export function FactsXrDock({ graph, facts, focus, source, event, events, onFocu
   const fact = dockFact(focus, facts, source === 'event' ? event : null)
   const nearList = [...((focus && graph.near.get(focus)) || [])].filter((id) => !id.startsWith('lit:'))
   const entities = graph.nodes.filter((n) => n.kind === 'entity').length
+  // Spec 0072: the nodes the events touched, and those a contradiction names, for the local graph.
+  const touched = new Set(events.flatMap((e) => [e.nodeId, e.target]).filter((x): x is string => !!x))
+  const contra = new Set(events.filter((e) => e.kind === 'fact_contradicted' && e.nodeId).map((e) => e.nodeId!))
   return (
     <aside className="facts-xr-dock glass-panel" data-testid="facts-xr-dock" aria-label="Spotlight, evidence and proof" data-dock-focus={focus ?? ''} data-dock-source={source} data-dock-events={events.length}>
       <section className="xd-sec xd-spot" aria-label="Neighbour spotlight" data-testid="facts-xr-spotlight" data-near={nearList.length}>
@@ -40,6 +61,7 @@ export function FactsXrDock({ graph, facts, focus, source, event, events, onFocu
         {focus ? <>
           <p className="xd-focus"><strong title={focus}>{name(focus)}</strong> <span className="muted">{nearList.length} {nearList.length === 1 ? 'neighbour' : 'neighbours'}</span></p>
           {source === 'event' && event && <p className="xd-event small"><VerbPill verb={event.verb} /> <span className="muted">{event.agent}</span></p>}
+          {nearList.length > 0 && <LocalGraph focus={focus} near={nearList.slice(0, NEAR_MAX)} name={name} touched={touched} contra={contra} />}
           {nearList.length > 0 && (
             <ul className="xd-near" aria-label={`Neighbours of ${name(focus)}`}>
               {nearList.slice(0, NEAR_MAX).map((id) => <li key={id}><button type="button" className="chip" title={id} onClick={() => onFocus?.(id)}>{name(id)}</button></li>)}

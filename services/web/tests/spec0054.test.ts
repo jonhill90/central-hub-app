@@ -463,7 +463,9 @@ describe('the shared motion vocabulary (spec 0054, XR-MOTION)', () => {
     // Spec 0068: the walking bots' patrol, turned name and step.
     'hub-walk', 'hub-walk-face', 'hub-step',
     // Spec 0071: an open ask's pulsing edge and the agent cursor's glide.
-    'hub-ask-pulse', 'hub-cursor-glide']
+    'hub-ask-pulse', 'hub-cursor-glide',
+    // Spec 0072: the task pick-up sprite's hop and the verified stamp's flash before it lands.
+    'hub-sprite-hop', 'hub-stamp-flash']
   it('defines the eleven keyframes (and spec 0068\'s three), each with its utility class, and is imported by the root layout', () => {
     for (const n of NAMES) { expect(css, n).toContain(`@keyframes ${n} `); expect(css, n).toMatch(new RegExp(`\\.${n} \\{ [^}]*animation: ${n} `)) }
     expect(readFileSync('src/app/layout.tsx', 'utf8')).toContain("import '@/styles/motion.css'")

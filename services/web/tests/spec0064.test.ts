@@ -344,8 +344,8 @@ describe('the recorded events light the components not yet replayed (spec 0064)'
     expect(h).toContain('data-pickup="agent_coordination"')
   })
 
-  it('XR-H49: the entropy trace plots each recorded step (the recording has no search node, so the fan stays empty)', () => {
-    expect(searchFan(EVENTS)).toEqual([])
+  it('XR-H49: the entropy trace plots each recorded step (spec 0072: deep-research-verify-loop\'s gather now opens the fan)', () => {
+    expect(searchFan(EVENTS).filter((n) => n.depth === 1).map((n) => n.label)).toEqual(['gather'])
     const trace = entropyTrace(EVENTS)
     expect(trace.length).toBeGreaterThan(10)
     const h = html(createElement(SearchFanTrace, { events: EVENTS }))

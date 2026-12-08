@@ -16,13 +16,18 @@
 //   RadarAgentPicker (XR-M22) the agents as blips on a radar (angle by name, nearer the centre the more recent) that
 //                            filters the runs and the org chart; its sweep is hub-sweep, still when motion is reduced
 //   BoxActivityCard (XR-STREAM) an agent box's start, terminal lines and end, from loop.box_executions and box_events
+// Spec 0072 (XR-H15, XR-H39, XR-H49): the verdict sorter's trajectories into the judge, a drifting trace label and
+// climbing counts; the hand-off Sankey's particles along its bands; the search fan's branches, route and front counted;
+// RunStampCard, /runs' own verified stamp sequence (check bars filling one by one, the stamp flashing then landing,
+// advisor moments and the session log) for the newest delivered run.
 // No hook; a deck passes the live events in.
 import Link from 'next/link'
 import type { RunSummary } from '@/lib/hub'
 import {
-  STEPPER, VERDICT_BINS, agentTree, ago, entropyTrace, escalations, handoffFlows, searchFan, swarmPlume, taskPickups, verdictSorter, verifiedStamp, type HubActivityEvent,
+  STEPPER, VERDICT_BINS, agentTree, ago, entropyTrace, escalations, handoffFlows, searchFan, sessionLog, swarmPlume, taskPickups, verdictSorter, verifiedStamp, type HubActivityEvent,
   type OrgChart, type RadarBlip,
 } from '@/lib/hub-activity-stream'
+import { CountUp } from '../CountUp'
 import { verbTone } from './GraphOverlays'
 import { IdleNote, VerbPill } from './parts'
 
@@ -91,6 +96,47 @@ export function VerifiedStamp({ run, events, still = false }: { run: Pick<RunSum
   )
 }
 
+/** Spec 0072 (XR-H39): /runs' own verified stamp, for `run` (stampRun: the newest run delivered with a receipt): its
+ *  named check bars filling one after the other, the stamp flashing and then landing once they are full, the advisor
+ *  moments (each judging step's verdict) and the run's session log. With no run, the honest idle note. */
+export function RunStampCard({ run, events, still = false }: { run: Pick<RunSummary, 'run_id' | 'graph_id' | 'status' | 'receipt_sha256'> | null; events: readonly HubActivityEvent[]; still?: boolean }) {
+  const mine = run ? events.filter((e) => e.runId === run.run_id) : []
+  const s = verifiedStamp(run, mine)
+  const log = run ? sessionLog(events, run.run_id) : []
+  const advisor = log.filter((l) => l.advisor)
+  const step = 0.6
+  return (
+    <section className="xr-card xr-stamp-seq" aria-label="Verified stamp sequence" data-testid="runs-stamp" data-stamp={run ? s.state : undefined}
+      data-checks={s.checks.length} data-log={log.length} data-advisor={advisor.length}>
+      <div className="xr-head"><h3>Verified stamp</h3><span className="xr-sub">{run ? <>newest delivered run · <Link href={`/runs/${encodeURIComponent(run.run_id)}`}>{short(run.run_id, 24)}</Link></> : 'no run read yet'}</span></div>
+      {!run ? <IdleNote>No run yet: the newest run delivered with a receipt fills its check bars here, one by one, then gets its stamp.</IdleNote> : <>
+        <div className="xr-stamp-wrap">
+          {s.checks.length ? (
+            <ul className="xr-checks">
+              {s.checks.map((c, i) => (
+                <li key={c.label} className={`xr-check ${c.state}`} data-check={c.label}>
+                  <span className="xr-mono" title={c.label}>{short(c.label, 16)}</span>
+                  <span className="xr-check-bar"><i className={still ? undefined : 'hub-fill-bar'} style={{ width: `${Math.round((c.total ? c.passed / c.total : 0) * 100) || 4}%`, animationDelay: still ? undefined : `${i * step}s` }} /></span>
+                  <span aria-label={c.state}>{c.state === 'ok' ? '✓' : c.state === 'bad' ? '✗' : '…'}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <IdleNote>No judging step of this run recorded a verdict.</IdleNote>}
+          <div className={`xr-stamp s-${s.state}${still ? '' : ' hub-stamp-flash'}`} style={still ? undefined : { animationDelay: `${s.checks.length * step}s` }} role="img"
+            aria-label={`${s.state}${s.sha256 ? `, receipt sha256 ${s.sha256.slice(0, 12)}` : ''}`}>
+            <b>{s.state === 'VERIFIED' ? '✓ VERIFIED' : s.state}</b>
+            <code>{s.sha256 ? `sha256 ${s.sha256.slice(0, 12)}` : 'no receipt yet'}</code>
+          </div>
+        </div>
+        {advisor.length > 0 && <p className="xr-advisor small" data-testid="runs-stamp-advisor">{advisor.slice(-3).map((a) => <span key={`${a.at}-${a.node}`} className="xr-chip">advisor · {short(a.node ?? '', 16)} {a.verdict}</span>)}</p>}
+        <ol className="xr-session-log" aria-label="Session log">
+          {log.map((l, i) => <li key={`${l.at}-${i}`} data-advisor={l.advisor || undefined}><time dateTime={l.at}>{l.at.slice(11, 19)}</time> <span title={l.text}>{short(l.text, 56)}</span></li>)}
+        </ol>
+      </>}
+    </section>
+  )
+}
+
 /** The cheap layer's line: at or above it a run reads sharp; below it, the decision goes to a person. */
 export const ESCALATION_LINE = 0.6
 export function EscalationBar({ events, now = null }: { events: readonly HubActivityEvent[]; now?: number | null }) {
@@ -114,7 +160,10 @@ export function EscalationBar({ events, now = null }: { events: readonly HubActi
   )
 }
 
-/** Spec 0069: `compact` lays the same sorter out narrower (shorter lane names, no outcome word), for /runs' first screen. */
+/** Spec 0069: `compact` lays the same sorter out narrower (shorter lane names, no outcome word), for /runs' first screen.
+ *  Spec 0072 (XR-H15): each judge lane sends a particle along its trajectory into the judge, the newest verdict's lane
+ *  name drifts along its bin's stream as a trace label, and the bins' counts and the total climb to their values; none
+ *  moves when motion is reduced. */
 export function VerdictSorter({ events, still = false, compact = false }: { events: readonly HubActivityEvent[]; still?: boolean; compact?: boolean }) {
   const s = verdictSorter(events)
   const lanes = s.lanes.slice(0, 6)
@@ -125,9 +174,14 @@ export function VerdictSorter({ events, still = false, compact = false }: { even
   const binY = (i: number) => 14 + i * 26
   const out = judgeX + 16, bend = (binX - out) * 0.4
   const binPath = (i: number) => `M${out},${H / 2} C${out + bend},${H / 2} ${binX - bend},${binY(i) + 9} ${binX},${binY(i) + 9}`
+  const lanePath = (i: number) => `M${laneX},${laneY(i)} C${laneX + 40},${laneY(i)} ${judgeX - 30},${H / 2} ${judgeX},${H / 2}`
+  // The newest verdict: its lane's name drifts along its bin's stream.
+  const newest = [...events].filter((e) => e.kind === 'step_completed' && e.verdict && e.nodeId).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))[0] ?? null
+  const driftBin = newest ? bins.findIndex((b) => b.id === newest.verdict) : -1
+  const particles = still ? 0 : lanes.length + bins.filter((b) => b.count > 0).length
   return (
-    <section className={`xr-card${compact ? ' xr-sorter-compact' : ''}`} aria-label="Verdict sorter" data-verdicts={s.total}>
-      <div className="xr-head"><h3>Verdict sorter</h3><span className="xr-sub">{s.total} {s.total === 1 ? 'verdict' : 'verdicts'}{s.passAtK ? ` · pass@${s.passAtK.k}: ${s.passAtK.passed}/${s.passAtK.of} judges passed at least once` : ''}</span></div>
+    <section className={`xr-card${compact ? ' xr-sorter-compact' : ''}`} aria-label="Verdict sorter" data-verdicts={s.total} data-sorter-particles={particles} data-sorter-lanes={lanes.length}>
+      <div className="xr-head"><h3>Verdict sorter</h3><span className="xr-sub"><CountUp value={s.total} /> {s.total === 1 ? 'verdict' : 'verdicts'}{s.passAtK ? ` · pass@${s.passAtK.k}: ${s.passAtK.passed}/${s.passAtK.of} judges passed at least once` : ''}</span></div>
       {!s.total ? <IdleNote>No judge has ruled yet: every PASS, FAIL, BLOCKED and ESCALATE a step records streams from its judge into a bin here.</IdleNote> : (
         <svg viewBox={`0 0 ${W} ${H}`} className="xr-svg xr-sorter-svg" role="img" aria-label={bins.map((b) => `${b.id} ${b.count}`).join(', ')}>
           <rect x={judgeX} y={8} width={16} height={H - 16} rx={4} className="xr-judge" />
@@ -135,15 +189,17 @@ export function VerdictSorter({ events, still = false, compact = false }: { even
           {lanes.map((l, i) => (
             <g key={l.node} data-lane={l.node} data-outcome={l.outcome}>
               <text x={4} y={laneY(i) + 4}>{short(l.node, name)} <tspan className="muted">{l.pass}/{l.total}{l.outcome !== 'single' && !compact ? ` ${l.outcome}` : ''}</tspan></text>
-              <path d={`M${laneX},${laneY(i)} C${laneX + 40},${laneY(i)} ${judgeX - 30},${H / 2} ${judgeX},${H / 2}`} className="xr-lane" stroke="var(--muted)" />
+              <path d={lanePath(i)} className="xr-lane" stroke="var(--muted)" />
+              {!still && <circle r={2} cx={0} cy={0} className="xr-traj-particle hub-orb-glide" data-trajectory={l.node} style={{ offsetPath: `path('${lanePath(i)}')`, animationDuration: `${1.8 + i * 0.25}s` }} />}
             </g>
           ))}
           {bins.map((b, i) => (
             <g key={b.id} data-bin={b.id}>
               <path d={binPath(i)} className={`xr-lane xr-c-${b.id}`} strokeOpacity={b.count ? 0.6 : 0.15} strokeWidth={1 + Math.min(6, b.count)} fill="none" />
               <rect x={binX} y={binY(i)} width={124} height={18} rx={4} className={`xr-bin xr-bin-fill xr-c-${b.id}`} />
-              <text x={binX + 8} y={binY(i) + 13}>{b.id} <tspan fontWeight="700">{b.count}</tspan></text>
+              <text x={binX + 8} y={binY(i) + 13}>{b.id} <tspan fontWeight="700"><CountUp value={b.count} /></tspan></text>
               {!still && b.count > 0 && <circle r={2.4} cx={0} cy={0} className={`xr-particle hub-orb-glide xr-c-${b.id}`} style={{ offsetPath: `path('${binPath(i)}')`, animationDuration: `${1.6 + i * 0.3}s` }} />}
+              {!still && i === driftBin && newest?.nodeId && <text className="xr-drift-label hub-orb-glide" data-drift={b.id} style={{ offsetPath: `path('${binPath(i)}')`, animationDuration: '4.2s' }}>{short(newest.nodeId, 12)}</text>}
             </g>
           ))}
         </svg>
@@ -152,17 +208,27 @@ export function VerdictSorter({ events, still = false, compact = false }: { even
   )
 }
 
-export function HandoffFlow({ events }: { events: readonly HubActivityEvent[] }) {
+/** #15 (spec 0072, XR-H15): the hand-offs as a Sankey, one band per pair, its width the tasks handed, with particles
+ *  travelling along each band (one per hand-off, at most three) from the agent that handed to the one that took it; the
+ *  total climbs to its value. Still when motion is reduced. */
+export function HandoffFlow({ events, still = false }: { events: readonly HubActivityEvent[]; still?: boolean }) {
   const flows = handoffFlows(events).slice(0, 8)
   const froms = [...new Set(flows.map((f) => f.from))], tos = [...new Set(flows.map((f) => f.to))]
   const H = Math.max(80, Math.max(froms.length, tos.length) * 30 + 16), W = 520
   const y = (list: string[], v: string) => 16 + list.indexOf(v) * ((H - 32) / Math.max(1, list.length - 1 || 1)) + (list.length === 1 ? (H - 32) / 2 : 0)
+  const band = (f: { from: string; to: string }) => `M150,${y(froms, f.from)} C260,${y(froms, f.from)} 260,${y(tos, f.to)} 370,${y(tos, f.to)}`
+  const total = flows.reduce((s, f) => s + f.count, 0)
+  const particles = still ? 0 : flows.reduce((s, f) => s + Math.min(3, f.count), 0)
   return (
-    <section className="xr-card" aria-label="Hand-off flow" data-handoffs={flows.length}>
-      <div className="xr-head"><h3>Hand-off flow</h3><span className="xr-sub">{flows.reduce((s, f) => s + f.count, 0)} hand-offs between agents</span></div>
+    <section className="xr-card" aria-label="Hand-off flow" data-handoffs={flows.length} data-handoff-particles={particles}>
+      <div className="xr-head"><h3>Hand-off flow</h3><span className="xr-sub"><CountUp value={total} /> hand-offs between agents</span></div>
       {!flows.length ? <IdleNote>No agent has handed work to another yet: each hand-off draws a band from one agent to the next.</IdleNote> : (
         <svg viewBox={`0 0 ${W} ${H}`} className="xr-svg xr-flow-svg" role="img" aria-label={flows.map((f) => `${f.from} to ${f.to}: ${f.count}`).join(', ')}>
-          {flows.map((f) => <path key={`${f.from}>${f.to}`} d={`M150,${y(froms, f.from)} C260,${y(froms, f.from)} 260,${y(tos, f.to)} 370,${y(tos, f.to)}`} className="xr-flow-band" strokeWidth={3 + f.count * 4} data-flow={`${f.from}>${f.to}`} />)}
+          {flows.map((f) => <path key={`${f.from}>${f.to}`} d={band(f)} className="xr-flow-band" strokeWidth={3 + f.count * 4} data-flow={`${f.from}>${f.to}`} />)}
+          {!still && flows.flatMap((f, fi) => Array.from({ length: Math.min(3, f.count) }, (_, k) => (
+            <circle key={`p-${f.from}>${f.to}-${k}`} r={3} cx={0} cy={0} className="xr-handoff-particle hub-orb-glide" data-handoff-particle={`${f.from}>${f.to}`}
+              style={{ offsetPath: `path('${band(f)}')`, animationDuration: `${2.2 + fi * 0.2}s`, animationDelay: `${(k * 2.2) / Math.min(3, f.count)}s` }} />
+          )))}
           {froms.map((a) => <g key={`f-${a}`}><rect x={6} y={y(froms, a) - 11} width={144} height={22} rx={5} className="xr-flow-node" /><text x={14} y={y(froms, a) + 4}>{short(a, 20)}</text></g>)}
           {tos.map((a) => <g key={`t-${a}`}><rect x={370} y={y(tos, a) - 11} width={144} height={22} rx={5} className="xr-flow-node" /><text x={378} y={y(tos, a) + 4}>{short(a, 20)}</text></g>)}
         </svg>
@@ -186,7 +252,8 @@ export function SearchFanTrace({ events }: { events: readonly HubActivityEvent[]
   const TW = 300, TH = 120, X = (i: number) => 8 + (i * (TW - 16)) / Math.max(1, trace.length - 1), Y = (v: number) => TH - 14 - v * (TH - 30)
   const line = trace.map((s, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(s.value).toFixed(1)}`).join(' ')
   return (
-    <section className="xr-card" aria-label="Search fan and entropy trace" data-fan={fan.length} data-trace={trace.length}>
+    <section className="xr-card" aria-label="Search fan and entropy trace" data-fan={fan.length} data-trace={trace.length} data-fan-branches={branches.length}
+      data-fan-route={fan.filter((n) => n.on && n.parent).length} data-fan-front={fan.some((n) => n.front) ? 'true' : undefined}>
       <div className="xr-head"><h3>Search fan &amp; entropy trace</h3><span className="xr-sub">search branches, and output tokens per step (spikes where a verdict flipped)</span></div>
       {!fan.length && !trace.length ? <IdleNote>No search or evaluation step has run: a search branch fans out here and each step adds a point to the trace.</IdleNote> : (
         <div className="xr-grid-2" style={{ margin: 0 }}>

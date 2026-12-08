@@ -5,11 +5,13 @@
 //   DefaultIfNoReplyCard (1450) each run waiting on a person, with a deadline bar and what happens if no one answers
 //   NightShiftGrid (1443)       one tile per job (run, task, box), filling as it settles, ghost tiles when free
 //   ChangedOvernightStrip       spec 0064: the overnight digest as one row on the first screen, under the milestones
+//   Spec 0072 (XR-H27): on /runs the night shift draws brief-to-grid threads and the hopping task pick-up sprite
 // No hook; the home deck passes the live events in. Spec 0062: each item names its kind in data-brush-key (runs, tasks,
 // boxes, asks, facts, graphs) so a stat pointed at on / spotlights it (HomeBrush.tsx).
 import Link from 'next/link'
 import { CheckCircle2 } from 'lucide-react'
-import { ASK_FALLBACK, ago, askCountdowns, milestones, nightShift, overnightDigest, type Escalation, type HubActivityEvent } from '@/lib/hub-activity-stream'
+import { ASK_FALLBACK, ago, askCountdowns, milestones, nightShift, overnightDigest, pickupHops, type Escalation, type HubActivityEvent } from '@/lib/hub-activity-stream'
+import { PickupSprite } from './PickupSprite'
 import { IdleNote } from './parts'
 
 const MILESTONE_BRUSH: Record<string, string> = { facts: 'facts', graphs: 'graphs', run: 'runs', claim: 'tasks', handoff: 'tasks', verified: 'runs' }
@@ -122,27 +124,42 @@ export function DefaultIfNoReplyCard({ asks, now, timeoutMs = 24 * 3_600_000, kn
   )
 }
 
-export function NightShiftGrid({ events, size = 9, title = 'Night shift', action = null, now = null }: { events: readonly HubActivityEvent[]; size?: number; title?: string; action?: { href: string; label: string } | null; now?: number | null }) {
+/** Spec 0072 (XR-H27): with `beats` (/runs), a thread runs from the brief to each job's tile and the task pick-up sprite
+ *  hops from tile to tile in pick-up order (PickupSprite); the static mascot is then left out. */
+export function NightShiftGrid({ events, size = 9, title = 'Night shift', action = null, now = null, beats = null }: { events: readonly HubActivityEvent[]; size?: number; title?: string; action?: { href: string; label: string } | null; now?: number | null
+  beats?: { still: boolean } | null }) {
   const ns = nightShift(events, size)
   const cur = ns.slots.findIndex((s) => s.state === 'active' || s.state === 'waiting')
   const cols = size <= 9 ? 3 : size <= 12 ? 4 : 6
+  const hops = beats ? pickupHops(ns) : []
+  const rows = Math.max(1, Math.ceil(size / cols))
+  const threads = beats ? ns.slots.flatMap((s, i) => (s.state === 'idle' ? [] : [{ i, x: (((i % cols) + 0.5) / cols) * 100, y: (Math.floor(i / cols) / rows) * 100 + 2, state: s.state }])) : []
   return (
-    <section className="xr-card xr-nightshift" aria-labelledby={`xr-ns-${size}`} data-night-shift={ns.taken ? 'live' : 'idle'} data-taken={ns.taken}>
+    <section className="xr-card xr-nightshift" aria-labelledby={`xr-ns-${size}`} data-night-shift={ns.taken ? 'live' : 'idle'} data-taken={ns.taken}
+      data-night-filled={beats ? ns.taken : undefined} data-threads={beats ? threads.length : undefined}>
       <div className="xr-head"><h2 id={`xr-ns-${size}`}>{title}</h2>{action && <Link className="btn sm" href={action.href}>{action.label}</Link>}</div>
       <div className="xr-ns">
         <div className="xr-ns-brief"><span>jobs</span><b>{ns.done}/{ns.taken || size}</b><span>{ns.taken ? `${ns.active} going now` : 'idle · ready'}</span>{now !== null && <span>{new Date(now).toISOString().slice(11, 16)} UTC</span>}</div>
-        <div className="xr-ns-grid" style={{ ['--xr-ns-cols' as string]: cols }}>
+        <div className={`xr-ns-grid${beats ? ' xr-ns-beats' : ''}`} style={{ ['--xr-ns-cols' as string]: cols }}>
           {ns.slots.map((s, i) => {
             const body = <>
               <span className="xr-ns-label" title={s.detail}>{s.label}</span>
               <span className="xr-ns-bar"><i className={s.state === 'idle' ? undefined : 'hub-fill-bar'} style={{ width: `${Math.round(s.progress * 100)}%` }} /></span>
               <span className="muted small">{s.state === 'idle' ? 'free' : s.state}</span>
-              {i === cur && <span className="xr-ns-mascot hub-orbit-float" aria-hidden="true" />}
+              {i === cur && !beats && <span className="xr-ns-mascot hub-orbit-float" aria-hidden="true" />}
             </>
             const cls = `xr-ns-tile s-${s.state}${s.state === 'active' ? ' hub-shimmer' : ''}`
             return s.href ? <Link key={s.id} href={s.href} className={cls} data-slot={s.state} data-brush-key={slotBrush(s.id, s.state)}>{body}</Link>
               : <span key={s.id} className={cls} data-slot={s.state} data-brush-key={slotBrush(s.id, s.state)} aria-hidden={s.state === 'idle' ? 'true' : undefined}>{body}</span>
           })}
+          {beats && threads.length > 0 && (
+            <svg className="xr-ns-threads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              <circle cx={0} cy={0} r={1.6} className="xr-ns-thread-root" vectorEffect="non-scaling-stroke" />
+              {threads.map((t) => <path key={t.i} d={`M0,0 C${(t.x * 0.4).toFixed(2)},0 ${t.x.toFixed(2)},${Math.max(0, t.y - 12).toFixed(2)} ${t.x.toFixed(2)},${t.y.toFixed(2)}`}
+                className={`xr-brief-thread s-${t.state}${beats.still ? '' : ' hub-thread-flow'}`} vectorEffect="non-scaling-stroke" data-thread={t.i} />)}
+            </svg>
+          )}
+          {beats && <PickupSprite hops={hops} cols={cols} size={size} still={beats.still} />}
         </div>
       </div>
       {!ns.taken && <IdleNote>No job has run yet: each run, claimed task or agent box takes a tile here and fills it as it settles.</IdleNote>}

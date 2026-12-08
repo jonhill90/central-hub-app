@@ -14,6 +14,9 @@
 // Spec 0069 (XR-T02): the spotlit node (hovered, else picked, else the node of the newest agent event, `spot`) gets a
 // lens streak and its 1-hop neighbours a thin halo; a spot alone dims nothing, so the labels stay as they were. The
 // hovered node is reported (onHover) for /facts' dock.
+// Spec 0072 (XR-H04, XR-H12, XR-H45, XR-H47): every node a glossy sphere (in the dark theme's glow too), each busy hub's
+// cluster a bubble with an orrery ring round the hub (lit, its moon faster, when an agent's event lands in it), and the
+// newest event's agent cursor at its node; the frame reports what it drew (`xr`).
 // Spec 0070 (XR-HILL90-PATTERNS): besides the orbit, each node drifts a little round its place (idleDrift, a slow
 // harmonic wobble); reduced motion holds every node exactly where the layout put it. The stage, its labels and its
 // picking all read the drifted positions; the layout and the positions kept for the next graph do not.
@@ -25,10 +28,10 @@ import type { ContradictionArc, LinkPulse, OrbPath, VerbTag } from '@/lib/hub-ac
 import { THEME_EVENT } from '@/lib/profile-prefs'
 import { bodyRadius, driftAmplitude, idleDrift, layoutFacts3D, placeLabels3D, spriteSize } from '@/lib/facts-graph-3d'
 import {
-  Graph3DRenderer, PITCH_MAX, curvePoint, ease, fitDistance, gridFloor, mix, pickRay, pixelScale, project, readTheme, rgba, scale, screenRay, starfield,
+  GLOSSY_SPHERES, Graph3DRenderer, PITCH_MAX, curvePoint, ease, fitDistance, gridFloor, mix, pickRay, pixelScale, project, readTheme, rgba, scale, screenRay, starfield,
   viewProjection, type Camera, type Frame, type GlTheme, type Layout3D, type LineBatch, type PointBatch, type Rgb, type Vec3,
 } from '@/lib/webgl-graph-3d'
-import { paintAgentOrbs, paintContradictions, paintLensStreak, paintLinkPulses, paintVerbTags, type Tones } from './interactions/canvas'
+import { paintAgentCursor, paintAgentOrbs, paintClusterBubble, paintContradictions, paintLensStreak, paintLinkPulses, paintOrrery, paintVerbTags, type Tones } from './interactions/canvas'
 
 export interface Graph3DCommand { op: 'in' | 'out' | 'fit' | 'focus'; id?: string; n: number }
 export interface Graph3DStageProps {
@@ -45,7 +48,17 @@ export interface Graph3DStageProps {
   spot?: string | null
   /** Spec 0069: called when the hovered node changes (null when none). */
   onHover?: (id: string | null) => void
+  /** Spec 0072 (XR-H12): the agent of the newest event drawn, its verb and its node: its cursor is drawn there. */
+  cursor?: { node: string; agent: string; verb: string } | null
 }
+
+/** Spec 0072: how many of the agents' overlays the last frame drew, for the harness (counts and flags only). */
+export interface FactsXrState {
+  gloss: boolean; lens: boolean; tags: number; pulses: number; arcs: number; orbs: number
+  bubbles: number; orreries: number; orreries_lit: number; cursor: boolean
+}
+/** Spec 0072 (XR-H04): the hubs whose clusters get a bubble and an orrery on the 3D stage, the busiest first. */
+export const ORRERY_HUBS = 12
 
 /** What the harness reads besides __HUB_GRAPH_METRICS__: which renderer drew, and how. */
 export interface FactsGraphState {
@@ -56,6 +69,8 @@ export interface FactsGraphState {
   /** Spec 0070: the hovered node, how far each node drifts (world units, 0 when still) and where the busiest labelled
    *  hub is on the stage (stage pixels), for the harness's neighbour-hover check. */
   hovered: string | null; drift: number; probe: { id: string; x: number; y: number } | null
+  /** Spec 0072: the gloss, lens streak, verb tags, pulses, arcs, orbs, cluster bubbles, orreries and cursor drawn. */
+  xr: FactsXrState
 }
 type Win = { __HUB_GRAPH_METRICS__?: GraphMetrics; __FACTS_GRAPH_STATE__?: FactsGraphState }
 
@@ -135,6 +150,13 @@ export function Graph3DStage(props: Graph3DStageProps) {
   const edgeById = useMemo(() => new Map(graph.edges.map((x) => [x.id, x])), [graph])
   const sizes = useMemo(() => Float32Array.from(graph.nodes, (n) => spriteSize(n.degree, n.kind === 'literal')), [graph])
   const radii = useMemo(() => Float32Array.from(sizes, (s) => bodyRadius(s) * 1.15), [sizes])
+  // Spec 0072 (XR-H04): each hub's cluster (it and the nodes that hang off it), the busiest ORRERY_HUBS of them.
+  const clusters = useMemo(() => {
+    const m = new Map<string, string[]>()
+    for (const nd of graph.nodes) if (nd.parent) m.set(nd.parent, [...(m.get(nd.parent) ?? []), nd.id])
+    return graph.hubs.map((h) => ({ hub: h, members: m.get(h) ?? [] })).filter((c) => c.members.length > 0)
+      .sort((a, b) => b.members.length - a.members.length || (a.hub < b.hub ? -1 : 1)).slice(0, ORRERY_HUBS)
+  }, [graph])
 
   const size = () => { const c = glCanvas.current; return c ? { w: Math.max(1, c.clientWidth), h: Math.max(1, c.clientHeight) } : { w: 800, h: 560 } }
   /** Frames the settled (or settling) cloud: its median centre, the distance that holds 92% of it. */
@@ -187,6 +209,7 @@ export function Graph3DStage(props: Graph3DStageProps) {
   }, [graph, reduced])
 
   useEffect(() => { dirty.current = true }, [props.selected, props.hits, props.pathEdges, props.contra, props.brush, props.touches, props.xr, props.comets, props.hologram, props.spot])
+  useEffect(() => { dirty.current = true }, [props.cursor])
   useEffect(() => { if (props.selected && !reduced) ripple.current = { id: props.selected, t0: performance.now() } }, [props.selected, reduced])
 
   const flyTo = (id: string, closer: boolean) => {
@@ -420,11 +443,28 @@ export function Graph3DStage(props: Graph3DStageProps) {
       for (const id of p.contra) ring(id, t.c['--danger'], 7, 2)
       if (p.selected) ring(p.selected, t.c['--text'], 4, 2)
       const lens = focus ?? (p.spot && index.has(p.spot) ? p.spot : null)
+      let lensDrawn = false
       if (lens) {
         for (const id of nbrs.get(lens) ?? []) ring(id, t.c['--info'], 3, 1.25, [], 0.7)
         ring(lens, t.c['--info'], 8, 1.5, [], 0.9)
         const s = screen.get(lens)
-        if (s) paintLensStreak(ctx, s, w, css(t.c['--info'], 0.85))
+        if (s) { paintLensStreak(ctx, s, w, css(t.c['--info'], 0.85)); lensDrawn = true }
+      }
+      // Spec 0072 (XR-H04): each busy hub's cluster as a bubble round its members and an orrery ring round the hub; a
+      // cluster an agent's event names (a tag, an arc, an orb's stop or the spot) is lit and its moon turns faster.
+      const evNodes = new Set<string>([...p.xr.tags.map((x) => x.node), ...p.xr.arcs.map((x) => x.node), ...p.xr.orbs.flatMap((x) => x.nodes), ...(p.spot ? [p.spot] : [])])
+      let bubbles = 0, orreries = 0, orreriesLit = 0
+      if (p.hologram) for (const cl of clusters) {
+        const hs = screen.get(cl.hub)
+        if (!hs || (focus && !isLit(cl.hub))) continue
+        const col = kindRgb(t, graph.nodes[index.get(cl.hub)!].ek)
+        const lit = evNodes.has(cl.hub) || cl.members.some((m) => evNodes.has(m))
+        let r = hs.r + 14
+        for (const m of cl.members) { const q = screen.get(m); if (q) r = Math.max(r, Math.hypot(q.x - hs.x, q.y - hs.y) + q.r + 6) }
+        r = Math.min(r, Math.min(w, h) * 0.32)
+        paintClusterBubble(ctx, hs.x, hs.y, r, css(col), lit, dark); bubbles++
+        paintOrrery(ctx, hs.x, hs.y, hs.r + 9, css(col), (index.get(cl.hub)! * 0.618) % 1, now, still, 1, lit); orreries++
+        if (lit) orreriesLit++
       }
       const rp = ripple.current
       if (rp && !still) {
@@ -439,6 +479,8 @@ export function Graph3DStage(props: Graph3DStageProps) {
       if (p.xr.pulses.length) paintLinkPulses(ctx, p.xr.pulses, at, tone, now, still)
       if (p.xr.arcs.length) paintContradictions(ctx, p.xr.arcs, at, tone)
       if (p.xr.orbs.length) paintAgentOrbs(ctx, p.xr.orbs, at, tone, now, still)
+      const cur = p.cursor ? screen.get(p.cursor.node) : undefined
+      if (p.cursor && cur) paintAgentCursor(ctx, cur, p.cursor.agent, p.cursor.verb, tone, now, still, w)
       // Labels: greedy in stage pixels, never overlapping; nearer labels stronger.
       const nearSet = new Set<string>([...(focus ? [focus, ...near!] : []), ...p.hits, ...(p.selected ? [p.selected] : [])])
       const measure = (text: string, px: number) => {
@@ -484,13 +526,16 @@ export function Graph3DStage(props: Graph3DStageProps) {
         lit_pixel_ratio: lit.current, visible_labels: metrics.visible_labels, top_hubs_labelled: metrics.top_hubs_labelled, label_overlap_ratio: metrics.label_overlap_ratio,
         theme: dark ? 'dark' as const : 'light' as const, reduced: still, selected: p.selected,
         hovered: hover.current, drift: Math.round(amp * 100) / 100, probe,
+        xr: { gloss: GLOSSY_SPHERES, lens: lensDrawn, tags: p.xr.tags.filter((x) => screen.has(x.node)).length,
+          pulses: p.xr.pulses.filter((x) => screen.has(x.from) && screen.has(x.to)).length, arcs: p.xr.arcs.filter((x) => screen.has(x.node)).length,
+          orbs: p.xr.orbs.filter((x) => x.nodes.some((id) => screen.has(id))).length, bubbles, orreries, orreries_lit: orreriesLit, cursor: !!(p.cursor && cur) },
       })
       // Keep the latest positions, so a filtered graph starts where this one was.
       if (moving || !positions.current.size) { const kept = new Map<string, Vec3>(); graph.nodes.forEach((nd, i) => kept.set(nd.id, [L.x[i], L.y[i], L.z[i]])); positions.current = kept }
     }
     raf = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(raf)
-  }, [graph, index, nbrs, sizes, edgeById])
+  }, [graph, index, nbrs, sizes, edgeById, clusters])
 
   const local = (e: { clientX: number; clientY: number }) => { const r = glCanvas.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
   const pick = (x: number, y: number) => {

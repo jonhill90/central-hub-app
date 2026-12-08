@@ -32,6 +32,8 @@
 // Spec 0069: beside the stage (below it on a phone), FactsXrDock: the neighbour spotlight, the evidence-grade waffle and
 // the spotlit node's proof trail, on the first screen; the hovered node, else the picked one, else the newest agent
 // event's node, else the busiest hub is spotlit, and the 3D stage haloes it and its neighbours.
+// Spec 0072: the 3D stage's agent cursor at the newest event's node, its hubs' bubbles and orreries (on the brain too),
+// and the Compiled Wiki at its own address, /facts#wiki, lit by the same events.
 
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -52,7 +54,7 @@ import { BRAIN, brainLayout, cometsFromEvents, type Comet } from '@/lib/facts-br
 import { BlastAndPath, SourceBadge } from './FactsKnowledge'
 import { agentCursors, contradictionArcs, linkPulses, orbPaths, stepperStage, verbTags, type ContradictionArc as XrArc, type HubActivityEvent, type LinkPulse as XrPulse, type OrbPath, type VerbTag } from '@/lib/hub-activity-stream'
 import type { StreamStatus } from './useHubActivityStream'
-import { paintAgentOrbs, paintComets, paintContradictions, paintGloss, paintLensStreak, paintLinkPulses, paintOrrery, paintPedestal, paintVerbTags, pedestalRingAt, pedestalRings, type Tones } from './interactions/canvas'
+import { paintAgentOrbs, paintClusterBubble, paintComets, paintContradictions, paintGloss, paintLensStreak, paintLinkPulses, paintOrrery, paintPedestal, paintVerbTags, pedestalRingAt, pedestalRings, type Tones } from './interactions/canvas'
 import { FactsWiki } from './FactsWiki'
 import { useCountUp } from './useCountUp'
 import { ActivityStepper, AgentOrbLayer, ContradictionArc, NeighbourSpotlight, VerbTagOverlay, type OverlayNode } from './interactions/GraphOverlays'
@@ -394,12 +396,24 @@ function LiveStage({ graph, selected, onSelect, blast, touches, hologram, reduce
         ctx.beginPath(); ctx.arc(hub.x, hub.y, r, 0, Math.PI * 2); ctx.stroke()
       }
       ctx.setLineDash([])
-      // Spec 0054 (#4): each hub's orrery ring, a moon on it at the hub's own phase.
+    }
+    // Spec 0054 (#4): each hub's orrery ring, a moon on it at the hub's own phase. Spec 0072 (XR-H04): on the brain too,
+    // where each hub's cluster is a bubble round it (its size by its members, as they are spread over the brain); a
+    // cluster an agent's event names is lit and its moon turns faster.
+    let bubbles = 0, orreries = 0, orreriesLit = 0
+    if (holo) {
+      const evNodes = new Set<string>([...layers.tags.map((x) => x.node), ...layers.arcs.map((x) => x.node), ...layers.orbs.flatMap((x) => x.nodes)])
       for (const id of graph.hubs) {
         const hub = byId.get(id)
-        if (hub && lit(id) && hub.r * v.k >= 6) paintOrrery(ctx, hub.x, hub.y, hub.r + px(9), kindColor(pal, hub.ek), hash01(id), now, still, px(1))
+        if (!hub || !lit(id) || (!brain && hub.r * v.k < 6)) continue
+        const ms = members.get(id) ?? []
+        const on = evNodes.has(id) || ms.some((m) => evNodes.has(m.id))
+        if (brain) { paintClusterBubble(ctx, hub.x, hub.y, hub.r + px(12) + Math.sqrt(ms.length) * px(7), kindColor(pal, hub.ek), on, pal.dark); bubbles++ }
+        paintOrrery(ctx, hub.x, hub.y, hub.r + px(9), kindColor(pal, hub.ek), hash01(id), now, still, px(1), on); orreries++
+        if (on) orreriesLit++
       }
     }
+    if (brain) (window as unknown as { __FACTS_BRAIN_STATE__?: object }).__FACTS_BRAIN_STATE__ = Object.freeze({ bubbles, orreries, orreries_lit: orreriesLit })
     const touched = new Set(tc.keys())
     // Edges: a gentle curve with a gradient between its two ends' kind colours, fainter the longer it is.
     for (const e of graph.edges) {
@@ -782,6 +796,18 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const wiki = mode === 'wiki'
   const projection: Projection = mode === 'brain' ? 'brain' : 'constellation'
   const show3d = mode === '3d' && !noGl
+  // Spec 0072 (XR-H50): the Compiled Wiki has an address, /facts#wiki: it opens on it, and switching to or from it says so.
+  useEffect(() => {
+    const read = () => { if (window.location.hash === '#wiki') setMode('wiki') }
+    read()
+    window.addEventListener('hashchange', read)
+    return () => window.removeEventListener('hashchange', read)
+  }, [])
+  const hashRead = useRef(false)
+  useEffect(() => {
+    if (!hashRead.current) { hashRead.current = true; return }
+    if ((window.location.hash === '#wiki') !== wiki) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${wiki ? '#wiki' : ''}`)
+  }, [wiki])
   const [ring, setRing] = useState<number | null>(null)
   // Spec 0070: on a phone the grade and kind pills fold behind one Filters button (app.css), so the 3D stage and the
   // dock reach the first screen; a desktop always shows them.
@@ -914,7 +940,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
         </div>
       </div>
       {!shown.length ? <p className="needs">No fact {grade ? `graded ${grade} ` : ''}{vAt ? `held at ${when(vAt, '')} ` : ''}was recorded by {at ? when(at, '') : 'now'}.</p> : wiki ? (
-        <FactsWiki facts={shown} meta={meta} onFocus={(id) => { setMode('3d'); focusOn(id) }} />
+        <FactsWiki facts={shown} meta={meta} onFocus={(id) => { setMode('3d'); focusOn(id) }} events={onGraph} still={reduced} />
       ) : (
         <div className="fg-wrap has-insp">
           <div className="lkg-main">
@@ -929,6 +955,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
               {show3d ? (
                 <Graph3DStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}
                   hits={hits} pathEdges={pathEdges} contra={contra} command={cmd} xr={xr} comets={comets} brush={brush} onFallback={() => setNoGl(true)} spot={latest?.node ?? null} onHover={setHover}
+                  cursor={latest ? { node: latest.node, agent: latest.event.agent, verb: latest.event.verb } : null}
                   tip={(id) => { const n = lg.nodes.find((x) => x.id === id); return n ? <NodeTip n={n} /> : null }} />
               ) : (
                 <LiveStage graph={lg} selected={sel} onSelect={(id) => { setSel(id); setPathTo('') }} blast={blast} touches={touches} hologram={hologram} reduced={reduced}

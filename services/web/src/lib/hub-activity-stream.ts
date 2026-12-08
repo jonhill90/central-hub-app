@@ -108,8 +108,9 @@ export function fromRuns(runs: readonly RunSummary[]): HubActivityEvent[] {
   })
 }
 
-/** A step node that searches, explores or retrieves: drawn as a branch of the search fan. */
-export const SEARCH_NODE = /search|explor|retriev|research|scout|fan|lookup|crawl|rag/i
+/** A step node that searches, explores or retrieves: drawn as a branch of the search fan. Spec 0072 (XR-H49): and one
+ *  that gathers sources (deep-research-verify-loop's and research-synthesize-loop's `gather`). */
+export const SEARCH_NODE = /search|explor|retriev|research|scout|fan|lookup|crawl|rag|gather/i
 /** A step node that judges: its verdicts go to the verdict sorter. */
 export const JUDGE_NODE = /judge|review|verif|eval|grade|panel|check|test|gate|critic/i
 const RUN_EVENT_KIND: Record<string, ActivityKind> = {
@@ -440,6 +441,13 @@ export function nightShift(events: readonly HubActivityEvent[], size = 9): Night
   return { slots, size, taken, done: slots.filter((s) => s.state === 'done').length, active: slots.filter((s) => s.state === 'active' || s.state === 'waiting').length }
 }
 
+/** Spec 0072 (XR-H27): the tiles the task pick-up sprite hops across, in the order their jobs were picked up (oldest
+ *  first, each tile's newest event deciding when), so it lands last on the newest job. Free tiles are never a stop. */
+export function pickupHops(ns: NightShift): number[] {
+  return ns.slots.map((s, i) => ({ i, at: s.at })).filter((x): x is { i: number; at: string } => x.at !== null)
+    .sort((a, b) => cmp(a.at, b.at) || a.i - b.i).map((x) => x.i)
+}
+
 // --- 1444 terminal agent tree -------------------------------------------------------------------------------------------
 
 export interface TreeLeaf { node: string; status: 'running' | 'done' | 'waiting' | string; verdict: string | null; rounds: number; at: string; active: boolean }
@@ -545,6 +553,22 @@ export function verifiedStamp(run: Pick<RunSummary, 'status' | 'receipt_sha256'>
   const failed = checks.some((c) => c.state === 'bad') || run?.status === 'FAILED' || run?.status === 'ABORTED'
   const state: StampState = failed ? 'FAIL' : run?.status === 'DELIVERED' && run.receipt_sha256 ? 'VERIFIED' : checks.length && checks.every((c) => c.state === 'ok') ? 'PASS' : 'PENDING'
   return { state, sha256: run?.receipt_sha256 ?? null, checks }
+}
+
+/** Spec 0072 (XR-H39): the run /runs stamps: the newest one delivered with a receipt, else the newest run read. */
+export function stampRun<R extends Pick<RunSummary, 'run_id' | 'status' | 'receipt_sha256' | 'updated_at'>>(runs: readonly R[]): R | null {
+  const newest = [...runs].sort((a, b) => cmp(b.updated_at, a.updated_at) || cmp(a.run_id, b.run_id))
+  return newest.find((r) => r.status === 'DELIVERED' && r.receipt_sha256) ?? newest[0] ?? null
+}
+
+export interface SessionLine { at: string; node: string | null; text: string; verdict: string | null; advisor: boolean }
+/** Spec 0072 (XR-H39): one run's session log, oldest first: each step it settled and each event it recorded. A judging
+ *  step's verdict is an advisor moment (the cheap layer's advice the stamp rests on). */
+export function sessionLog(events: readonly HubActivityEvent[], runId: string, max = 12): SessionLine[] {
+  return events.filter((e) => e.runId === runId && (e.kind === 'step_completed' || e.source === 'loop.run_events'))
+    .sort((a, b) => cmp(a.at, b.at) || (a.stepIndex ?? -1) - (b.stepIndex ?? -1) || cmp(a.id, b.id))
+    .slice(-max)
+    .map((e) => ({ at: e.at, node: e.nodeId, text: e.label, verdict: e.verdict, advisor: e.kind === 'step_completed' && !!e.verdict && !!e.nodeId && JUDGE_NODE.test(e.nodeId) }))
 }
 
 // --- 1447 verdict sorter and #15 hand-off flow --------------------------------------------------------------------------

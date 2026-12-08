@@ -64,6 +64,8 @@ import { ProofTrailPanel } from './interactions/Evidence'
 import { Graph3DStage } from './Graph3DStage'
 import { FactsXrDock } from './FactsXrDock'
 import { dockFocus, dockGraph, latestEventNode } from '@/lib/facts-xr-dock'
+import { citationMatrix, sourcesFed } from '@/lib/facts-beats'
+import { AskYourBrain, CitationMatrixCard, CompiledWikiPreview, LiveLog } from './FactsBeats'
 
 const when = (t: string | null, open: string) => (t ? t.replace('T', ' ').replace('Z', ' UTC') : open)
 const TOUCH_LABEL = { read: 'read', asserted: 'asserted', verified: 'verified' } as const
@@ -891,6 +893,14 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
     const touchedIds = new Set(wikiTouches(onGraph, shown).keys())
     return { tree: tangleTree(w, shown, touchedIds), hubs: w.sections.reduce((n, k) => n + k.hubs.length, 0), kinds: w.sections.length, entities: w.entities }
   }, [wiki, shown, meta, onGraph])
+  // Spec 0074 (XR-H50, XR-H12, XR-H45, XR-H47, XR-H04): the beats under the graph on the default view: the Compiled Wiki's
+  // preview with the entries the newest events touched, the live log (every activity event, a box's terminal lines
+  // among them), the way to ask this graph on /chat and the citation matrix.
+  const nodeName = (id: string) => lg?.nodes.find((n) => n.id === id)?.name ?? (Object.hasOwn(meta, id) ? meta[id].label : id)
+  const wikiTouched = useMemo(() => [...wikiTouches(onGraph, shown).entries()].sort((a, b) => (a[1].at < b[1].at ? 1 : a[1].at > b[1].at ? -1 : 0))
+    .map(([id, t]) => ({ id, name: nodeName(id), verb: t.verb as HubActivityEvent['verb'] })), [onGraph, shown, lg, meta]) // eslint-disable-line react-hooks/exhaustive-deps -- nodeName reads lg and meta
+  const cites = useMemo(() => citationMatrix(shown), [shown])
+  const fed = useMemo(() => sourcesFed(shown), [shown])
 
   return (
     <section className={`graph-view lkg${hologram ? ' lkg-holo' : ''}`} aria-label="Knowledge graph">
@@ -949,7 +959,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
       </div>
       {!shown.length ? <p className="needs">No fact {grade ? `graded ${grade} ` : ''}{vAt ? `held at ${when(vAt, '')} ` : ''}was recorded by {at ? when(at, '') : 'now'}.</p> : wiki ? (
         <FactsWiki facts={shown} meta={meta} onFocus={(id) => { setMode('3d'); focusOn(id) }} events={onGraph} still={reduced} />
-      ) : (
+      ) : (<>
         <div className="fg-wrap has-insp">
           <div className="lkg-main">
             {cursors.length > 0 && (
@@ -1019,7 +1029,13 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
           )}
           </div>
         </div>
-      )}
+        <div className="fb-beats" data-testid="facts-beats">
+          {treeChip && <CompiledWikiPreview {...treeChip} sources={fed} touched={wikiTouched} />}
+          <LiveLog events={activity} />
+          <CitationMatrixCard m={cites} name={nodeName} />
+          <AskYourBrain />
+        </div>
+      </>)}
       {(rTicks.length >= 2 || vTicks.length >= 2) && (
         <details className="lkg-time-box" open={at !== null || vAt !== null || undefined}>
           <summary><History size={14} aria-hidden="true" /> Time travel <span className="muted small">valid time and recorded time{at || vAt ? ' · on' : ''}</span></summary>

@@ -65,6 +65,12 @@ export interface HubActivityEvent {
   /** One plain sentence: what happened. */
   label: string
   href: string | null
+  /** Spec 0074 (XR-H15): the USD a step reported (loop.steps.cost_usd); left out when it reported none. */
+  cost?: number
+  /** Spec 0074 (XR-H39): a forked run's source run and the last step it copied (spec 0056); left out for any other. */
+  forkOf?: { run: string; step: number }
+  /** Spec 0074 (XR-H45, XR-H47): a box event's line kind: a line typed in its terminal, or its lifecycle. */
+  line?: 'terminal' | 'lifecycle'
 }
 
 type Draft = Pick<HubActivityEvent, 'id' | 'kind' | 'at' | 'source' | 'agent' | 'label'> & Partial<Omit<HubActivityEvent, 'verb'>>
@@ -99,7 +105,8 @@ export interface ActivityInput {
 /** A run as it stands: running at a node, paused on an ask, or ended. */
 export function fromRuns(runs: readonly RunSummary[]): HubActivityEvent[] {
   return runs.map((r) => {
-    const base = { source: 'loop.runs' as const, agent: r.graph_id, target: r.run_id, runId: r.run_id, nodeId: r.final_node, status: r.status, href: runHref(r.run_id), value: r.total_tokens_out }
+    const base = { source: 'loop.runs' as const, agent: r.graph_id, target: r.run_id, runId: r.run_id, nodeId: r.final_node, status: r.status, href: runHref(r.run_id), value: r.total_tokens_out,
+      ...(r.forked_from ? { forkOf: { run: r.forked_from.run_id, step: r.forked_from.step } } : {}) }
     if (r.status === 'RUNNING') return ev({ ...base, id: `run:${r.run_id}:running`, kind: 'step_started', at: r.updated_at, label: `${r.graph_id} is running${r.final_node ? ` at ${r.final_node}` : ''}` })
     if (r.status === 'PAUSED_ASK') return ev({ ...base, id: `run:${r.run_id}:ask`, kind: 'paused_ask', at: r.updated_at, label: `${r.graph_id} paused on a question${r.final_node ? ` at ${r.final_node}` : ''}` })
     if (r.status === 'UNKNOWN') return ev({ ...base, id: `run:${r.run_id}:unknown`, kind: 'escalated', at: r.updated_at, label: `${r.graph_id} is in an unknown state` })
@@ -145,7 +152,8 @@ export function fromRunDetail(d: RunDetailRows): HubActivityEvent[] {
   const { run } = d
   const out: HubActivityEvent[] = []
   for (const s of d.steps) {
-    const base = { source: 'loop.run_steps' as const, agent: run.graph_id, target: s.node_id, runId: run.run_id, nodeId: s.node_id, stepIndex: s.step_index, status: s.status, verdict: s.verdict, sha256: s.receipt_sha256, value: s.tokens_out, href: runHref(run.run_id), at: s.created_at }
+    const base = { source: 'loop.run_steps' as const, agent: run.graph_id, target: s.node_id, runId: run.run_id, nodeId: s.node_id, stepIndex: s.step_index, status: s.status, verdict: s.verdict, sha256: s.receipt_sha256, value: s.tokens_out, href: runHref(run.run_id), at: s.created_at,
+      ...(s.cost_usd !== undefined && Number.isFinite(Number(s.cost_usd)) ? { cost: Number(s.cost_usd) } : {}) }
     const key = `step:${run.run_id}:${s.step_index}:${s.node_id}:${s.round_num}`
     out.push(ev({ ...base, id: key, kind: 'step_completed', label: `${s.node_id} settled ${s.status}${s.verdict ? ` · ${s.verdict}` : ''}` }))
     if (s.verdict) out.push(ev({ ...base, id: `${key}:verdict`, kind: s.verdict === 'ESCALATE' ? 'escalated' : 'verdict_recorded', label: `${s.node_id} recorded ${s.verdict}` }))
@@ -247,7 +255,7 @@ export function fromBoxes(boxes: readonly WbBox[], boxEvents: readonly BoxEventR
   for (const { box, events } of boxEvents) {
     for (const e of events) {
       if (e.kind !== 'terminal' && e.kind !== 'lifecycle') continue
-      out.push(ev({ id: `boxev:${box.box_id}:${e.seq}`, kind: 'box_command', at: e.created_at, source: 'loop.box_events', agent: box.agent_id, target: box.box_id, runId: box.run_id,
+      out.push(ev({ id: `boxev:${box.box_id}:${e.seq}`, kind: 'box_command', at: e.created_at, source: 'loop.box_events', agent: box.agent_id, target: box.box_id, runId: box.run_id, line: e.kind,
         label: `${box.agent_id}: ${e.line.slice(0, 100)}`, href: `/agents?agent=${encodeURIComponent(box.agent_id)}&tab=box` }))
     }
   }
@@ -451,9 +459,11 @@ export function pickupHops(ns: NightShift): number[] {
 // --- 1444 terminal agent tree -------------------------------------------------------------------------------------------
 
 export interface TreeLeaf { node: string; status: 'running' | 'done' | 'waiting' | string; verdict: string | null; rounds: number; at: string; active: boolean }
-export interface TreeBranch { id: string; agent: string; runId: string | null; status: string | null; href: string | null; leaves: TreeLeaf[]; active: boolean }
+export interface TreeBranch { id: string; agent: string; runId: string | null; status: string | null; href: string | null; leaves: TreeLeaf[]; active: boolean
+  /** Spec 0074 (XR-H39): the run this branch's run was forked from, and the last step it copied. */
+  forkOf?: { run: string; step: number } }
 /** The runs (and boxes and task owners) as branches, each with the steps it settled as leaves; the newest leaf of a run
- *  still going is the active one the travelling dot runs to. */
+ *  still going is the active one the travelling dot runs to. Spec 0074: forked runs come right after the active ones. */
 export function agentTree(events: readonly HubActivityEvent[], maxBranches = 8, maxLeaves = 8): TreeBranch[] {
   const branches = new Map<string, TreeBranch & { leafMap: Map<string, TreeLeaf> }>()
   for (const e of [...events].sort((a, b) => cmp(a.at, b.at))) {
@@ -470,6 +480,7 @@ export function agentTree(events: readonly HubActivityEvent[], maxBranches = 8, 
     }
     // Spec 0062: a box of a run is drawn on the run's branch, but only loop.runs says the run's own status.
     if (e.source === 'loop.runs' || e.kind === 'run_completed' || e.kind === 'task_claimed' || e.kind === 'task_completed' || (e.kind.startsWith('box_') && id.startsWith('box:'))) b.status = e.status ?? b.status
+    if (e.forkOf) b.forkOf = e.forkOf
     branches.set(id, b)
   }
   return [...branches.values()].map(({ leafMap, ...b }) => {
@@ -477,7 +488,16 @@ export function agentTree(events: readonly HubActivityEvent[], maxBranches = 8, 
     const active = b.status === 'RUNNING' || b.status === 'PAUSED_ASK' || b.status === 'in_progress' || b.status === 'running'
     if (active && leaves.length) leaves[leaves.length - 1] = { ...leaves[leaves.length - 1], active: true }
     return { ...b, leaves, active }
-  }).sort((a, b) => Number(b.active) - Number(a.active) || cmp(b.leaves[b.leaves.length - 1]?.at ?? '', a.leaves[a.leaves.length - 1]?.at ?? '')).slice(0, maxBranches)
+  // Spec 0074 (XR-H39): a fork follows the runs still going, so the cap never cuts the lineage its counter names.
+  }).sort((a, b) => Number(b.active) - Number(a.active) || Number(!!b.forkOf) - Number(!!a.forkOf) || cmp(b.leaves[b.leaves.length - 1]?.at ?? '', a.leaves[a.leaves.length - 1]?.at ?? '')).slice(0, maxBranches)
+}
+
+/** Spec 0074 (XR-H39): the forks among the runs read (spec 0056's POST /runs/<id>/fork), newest first: each fork's run, its
+ *  source run and the last step it copied. */
+export function runForks(events: readonly HubActivityEvent[]): { runId: string; from: string; step: number; at: string }[] {
+  const m = new Map<string, { runId: string; from: string; step: number; at: string }>()
+  for (const e of events) if (e.source === 'loop.runs' && e.runId && e.forkOf) m.set(e.runId, { runId: e.runId, from: e.forkOf.run, step: e.forkOf.step, at: e.at })
+  return [...m.values()].sort((a, b) => cmp(b.at, a.at) || cmp(a.runId, b.runId))
 }
 
 // --- 1452 escalation bar and 1450 default if no reply -------------------------------------------------------------------
@@ -594,17 +614,25 @@ export function sessionLog(events: readonly HubActivityEvent[], runId: string, m
 
 export const VERDICT_BINS = ['PASS', 'FAIL', 'BLOCKED', 'ESCALATE', 'YES', 'NO'] as const
 export interface JudgeLane { node: string; verdicts: string[]; pass: number; total: number; outcome: 'consensus' | 'split' | 'single' }
-export interface Sorter { lanes: JudgeLane[]; bins: { id: string; count: number }[]; total: number; passAtK: { k: number; passed: number; of: number } | null }
+/** Spec 0074 (XR-H15): a bin's reported cost: the USD its verdict steps reported and how many reported one (a dry run's
+ *  steps report none, so `priced` is 0 and nothing is summed: never a made-up $0). */
+export interface SorterBin { id: string; count: number; usd: number; priced: number }
+export interface Sorter { lanes: JudgeLane[]; bins: SorterBin[]; total: number; passAtK: { k: number; passed: number; of: number } | null
+  /** Spec 0074 (XR-H15): every verdict's reported cost, summed, and how many verdicts reported one. */
+  cost: { usd: number; priced: number } }
 /** 1447: every verdict a judging step recorded, lane by judge node, binned; a judge with more than one verdict in the
  *  same round is a panel, its outcome consensus or split. pass@k: of the k rounds a node judged, did any pass. */
 export function verdictSorter(events: readonly HubActivityEvent[]): Sorter {
   const lanes = new Map<string, JudgeLane>()
-  const bins = new Map<string, number>(VERDICT_BINS.map((b) => [b, 0]))
+  const bins = new Map<string, SorterBin>(VERDICT_BINS.map((b) => [b, { id: b, count: 0, usd: 0, priced: 0 }]))
   let total = 0
   for (const e of [...events].sort((a, b) => cmp(a.at, b.at))) {
     if (e.kind !== 'step_completed' || !e.verdict || !e.nodeId) continue
     total++
-    bins.set(e.verdict, (bins.get(e.verdict) ?? 0) + 1)
+    const bin = bins.get(e.verdict) ?? { id: e.verdict, count: 0, usd: 0, priced: 0 }
+    bin.count++
+    if (e.cost !== undefined) { bin.usd += e.cost; bin.priced++ }
+    bins.set(e.verdict, bin)
     const l = lanes.get(e.nodeId) ?? { node: e.nodeId, verdicts: [], pass: 0, total: 0, outcome: 'single' as const }
     l.verdicts.push(e.verdict); l.total++; if (e.verdict === 'PASS' || e.verdict === 'YES') l.pass++
     l.outcome = l.total < 2 ? 'single' : new Set(l.verdicts).size === 1 ? 'consensus' : 'split'
@@ -613,7 +641,14 @@ export function verdictSorter(events: readonly HubActivityEvent[]): Sorter {
   const list = [...lanes.values()].sort((a, b) => Number(JUDGE_NODE.test(b.node)) - Number(JUDGE_NODE.test(a.node)) || b.total - a.total || cmp(a.node, b.node))
   const judged = list.filter((l) => l.total >= 2)
   const passAtK = judged.length ? { k: Math.max(...judged.map((l) => l.total)), passed: judged.filter((l) => l.pass > 0).length, of: judged.length } : null
-  return { lanes: list, bins: [...bins.entries()].map(([id, count]) => ({ id, count })), total, passAtK }
+  const all = [...bins.values()]
+  return { lanes: list, bins: all, total, passAtK, cost: { usd: all.reduce((n, b) => n + b.usd, 0), priced: all.reduce((n, b) => n + b.priced, 0) } }
+}
+
+/** Spec 0074 (XR-H15): a reported cost as the sorter prints it: whole cents from a cent up, else up to six decimals. */
+export function usd(v: number): string {
+  if (v >= 0.01) return `$${v.toFixed(2)}`
+  return `$${v.toFixed(6).replace(/0+$/, '').replace(/\.$/, '.00')}`
 }
 
 export interface Handoff { from: string; to: string; count: number; tasks: string[]; at: string }
@@ -648,6 +683,44 @@ export function searchFan(events: readonly HubActivityEvent[], max = 24): FanNod
   front.front = true
   for (let n: FanNode | undefined = front; n; n = nodes.find((x) => x.id === n!.parent)) n.on = true
   return nodes
+}
+
+/** Spec 0074 (XR-H49): the fan's active route, labelled as the beat sheet labels it: which branch it ends on (its place
+ *  among the branches, from 1), its depth (the hops from the root to the front) and the search steps it was picked from. */
+export function activeRoute(fan: readonly FanNode[]): { route: number; depth: number; hops: number } | null {
+  const front = fan.find((n) => n.front)
+  if (!front) return null
+  const branches = fan.filter((n) => n.depth === 1)
+  const on = fan.filter((n) => n.on && n.parent)
+  const branch = on.find((n) => n.depth === 1)
+  return { route: branch ? branches.indexOf(branch) + 1 : 1, depth: on.length, hops: fan.filter((n) => n.depth === 2).length }
+}
+
+/** Spec 0074 (XR-H49): the top metric strip, each from recorded rows: breadth (search branches), depth (the active
+ *  route's hops), tokens (the steps' output tokens: loop-engine records no entropy, the trace's measure is tokens),
+ *  exploration (search steps), critic (judged verdicts) and diversity (distinct nodes that settled a step). */
+export interface SearchMetrics { breadth: number; depth: number; tokens: number; exploration: number; critic: number; diversity: number }
+export function searchMetrics(events: readonly HubActivityEvent[]): SearchMetrics {
+  const fan = searchFan(events)
+  const steps = events.filter((e) => e.kind === 'step_completed')
+  return { breadth: fan.filter((n) => n.depth === 1).length, depth: activeRoute(fan)?.depth ?? 0,
+    tokens: events.filter((e) => e.kind === 'entropy_sample').reduce((n, e) => n + (e.value ?? 0), 0),
+    exploration: events.filter((e) => e.kind === 'search_fan').length, critic: steps.filter((e) => !!e.verdict).length,
+    diversity: new Set(steps.map((e) => e.nodeId).filter(Boolean)).size }
+}
+
+/** Spec 0074 (XR-H49): the refinement stepper, each stage reached only by what the front's run recorded: EXPLORE a search
+ *  step settled, SEARCH FRONT the newest one is the front, SELECT ROUTE a judge of that run recorded a verdict after it,
+ *  SETTLE the run delivered. `at` is the furthest stage reached (-1 with no search step). */
+export const REFINE = ['EXPLORE', 'SEARCH FRONT', 'SELECT ROUTE', 'SETTLE'] as const
+export function refinement(events: readonly HubActivityEvent[]): { at: number; reached: boolean[] } {
+  const fans = events.filter((e) => e.kind === 'search_fan').sort((a, b) => cmp(a.at, b.at) || (a.stepIndex ?? 0) - (b.stepIndex ?? 0))
+  const front = fans[fans.length - 1]
+  if (!front) return { at: -1, reached: REFINE.map(() => false) }
+  const judged = events.some((e) => e.kind === 'step_completed' && e.runId === front.runId && !!e.verdict && (e.stepIndex ?? -1) > (front.stepIndex ?? -1))
+  const settled = events.some((e) => e.source === 'loop.runs' && e.runId === front.runId && e.status === 'DELIVERED')
+  const reached = [true, true, judged, judged && settled]
+  return { at: reached.lastIndexOf(true), reached }
 }
 
 export interface EntropySample { step: number; node: string; value: number; spike: boolean; front: boolean }

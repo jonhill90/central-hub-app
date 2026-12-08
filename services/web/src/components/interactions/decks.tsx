@@ -98,7 +98,8 @@ export function runsAgentHref(agent: string | null, query: Readonly<Record<strin
  *  the org chart here and the runs list below) and the agent org chart with its live link pulses. Spec 0069: the verdict
  *  sorter (compact) beside them, so the judges' verdicts are on the first screen. Spec 0072: the night shift with its
  *  brief-to-grid threads and hopping pick-up sprite beside the agent tree, then the newest delivered run's verified stamp
- *  beside the hand-off Sankey, then the search fan beside the swarm. */
+ *  beside the hand-off Sankey, then the search fan beside the swarm. Spec 0074: and, once a box is read, the agent boxes
+ *  beside the task pick-ups. */
 export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query = {} }: DeckProps & { runs: readonly RunSummary[]
   /** Spec 0062: the agent the address picked (?agent=), and the page's other parameters for the radar's links. */
   agent?: string | null; query?: Readonly<Record<string, string>> }) {
@@ -132,6 +133,7 @@ export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query
   // Spec 0070: with no event read, every view below the top row is idle, so they fold into one closed row (each still
   // drawn, with its own idle note) and the runs list, Start Run and the loop definitions come up the first screen.
   const idle = events.length === 0
+  const boxed = events.some((e) => e.kind.startsWith('box_'))
   const rest = (
     <>
       <EscalationBar events={events} now={now} />
@@ -148,7 +150,14 @@ export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query
         <SwarmPlume events={events} still={still} />
       </div>
       <EdgeBundledRunGraph runs={liveRuns} />
-      <TaskPickupStrip events={events} now={now} />
+      {/* Spec 0074 (XR-H45, XR-H47): once an agent box is read, its launches, terminal lines and ends beside the task
+          pick-ups (with none, the pick-ups alone, as before). */}
+      {boxed ? (
+        <div className="xr-grid-2">
+          <TaskPickupStrip events={events} now={now} />
+          <BoxActivityCard events={events} now={now} />
+        </div>
+      ) : <TaskPickupStrip events={events} now={now} />}
     </>
   )
   return (

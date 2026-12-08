@@ -584,3 +584,26 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 
   The spec lists each beat left out on purpose and what is drawn instead.
 - Tested in `tests/spec0073.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).
+
+## The final eleven beat-sheet items (spec 0074)
+
+[Spec 0074](../specs/0074-final-beat-sheet-visibility-real-telemetry-and-truthful-omissions.md):
+
+- **`/facts`' dock:**
+  - On a phone the stage is 184px and the three tiles are compact, not cut. The waffle tile is headed by I5's whole headline and lists its five blocks one line each. The trail tile has its verdict, its step dots, the refusal or "returned unasked" and the four-state legend.
+  - The legend counts each state over the facts drawn (`trailCounts()`).
+  - On a desktop each block carries its grade's cell and its meaning as its title, and "returned unasked" sits before the step's value.
+- **Under `/facts`' graph** (`FactsBeats.tsx`, `facts-beats.ts`):
+  - the Compiled Wiki's preview (its tree, its `COMPILED WIKI · LINKED` tag, the evidence sources fed and its entries, the touched entries), opening `#wiki`;
+  - the live log: the READER / WRITER / CHECKER / REVIEW role row, then the newest agent events with their time, an agent box's terminal line as typed under its agent's tag;
+  - the citation matrix;
+  - Ask your brain, which sends the question to `/chat`.
+  - The contradictions strip says REVIEW REQUIRED · both sources kept.
+  - `/facts` and `/runs` now read the agent boxes as `/runs/[runId]` does (an admin's, loop control on).
+- **`/runs`:**
+  - The verdict sorter labels each filled bin with the cost its steps reported (`loop.steps.cost_usd`), or "unpriced", and its header the total, or "cost not reported".
+  - The terminal tree counts the forks and marks each forked run with its source and step (the run's `forked_from_run_id` and `forked_from_step` inputs).
+  - The search fan labels its active route, steps the refinement stepper and draws the metric strip (breadth, depth, tokens, exploration, critic, diversity).
+  - Once a box is read, the box card sits beside the task pick-ups.
+- The spec lists every beat of the eleven items: drawn, replaced, or left out with its own true reason.
+- Tested in `tests/spec0074.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).

@@ -109,7 +109,8 @@ describe('/runs pages with loop control (spec 0025)', () => {
       expect(await render()).not.toContain('<select name="graph"')
       // A viewer's page asks for no graph; both read the Scheduled Loops panel's list (spec 0047).
       // Spec 0054: the live coordination deck reads the board's tasks; only the graph reads are counted here.
-      expect(asked.filter((a) => a !== 'GET /workbench/schedules' && !a.startsWith('GET /workbench/tasks'))).toEqual(['GET /graphs'])
+      // Spec 0074 (XR-H45, XR-H47): the deck's agent boxes are read too (an admin's, loop control on).
+      expect(asked.filter((a) => a !== 'GET /workbench/schedules' && !a.startsWith('GET /workbench/tasks') && !a.startsWith('GET /workbench/boxes'))).toEqual(['GET /graphs'])
     } finally {
       mock.closeAllConnections(); mock.close()
     }

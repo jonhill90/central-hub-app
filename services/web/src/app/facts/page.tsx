@@ -59,8 +59,9 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
   const facts = !failed(answer) && answer.available ? answer.facts : []
   // Spec 0054: the agents' activity on this graph: the touch rows above, the newest runs' steps, the runtime facts an
   // agent asserted or verified, and the contradictions among the facts drawn. Nothing more is read when it is empty.
+  // Spec 0074 (XR-H45, XR-H47): and the agent boxes' terminal lines (an admin's, loop control on), for the live log.
   const drawn = graph?.facts ?? facts
-  const activity = await activityView({ runs: touch.runs, tasks: touch.tasks, workEvents: touch.events, facts: drawn, details: touch.runs?.length ? 3 : 0,
+  const activity = await activityView({ runs: touch.runs, tasks: touch.tasks, workEvents: touch.events, facts: drawn, details: touch.runs?.length ? 3 : 0, boxRead: { limit: 10, details: 3 },
     contradictions: contradictions(drawn, control.ontology).map((c) => ({ subject: c.subject, predicate: c.predicate, objects: c.objects, facts: c.facts })) })
   const filtered = factQuery.length > 0
   const cockpit = (list: Fact[], d: ReturnType<typeof disclosure>) => (

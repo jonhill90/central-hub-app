@@ -65,6 +65,21 @@ The harness ([spec 0051](../specs/0051-real-data-visual-verification-harness.md)
 
    `spec0073_failures` names what failed. The manifest's `dictionary_reconcile` records the reconciliation's numbers (`words_present`, `words_expected`, `pdf_terms_present`, `pdf_terms_expected`, `static_fallback_cards`, `min_card_text_px`, the sample's size and its animated cards), and the summary's `spec0073` shows each page's boxes and flags.
 
+   Since [spec 0074](../specs/0074-final-beat-sheet-visibility-real-telemetry-and-truthful-omissions.md) it also needs `assert_spec0074_pass`. The driver's `read0074()` counts a beat only when it is really drawn: it and every ancestor displayed and visible, a box that is not empty and lies across the viewport's width, and for a first-screen beat within its height too. `read0073()`'s headline, blocks, legend and panels are read the same way.
+   - **Seeds of the recorded-run phase** (through serve's own routes, flags only in `spec0074_seeds`):
+     - a fork of `gate-pr-review` from step 0 (POST `/runs/gate-pr-review/fork`);
+     - one dry run of an agent box for that run (a workbench agent made for it, POST `/workbench/boxes` with `dry_run`), with one note typed into its terminal (POST `/workbench/boxes/<id>/exec`).
+   - **The settle phase:** after the recorded captures, `gate-contradiction`'s ask is answered (`/answer` then `/resume`) and the handed-off task moved to done (PATCH `/workbench/tasks/<id>`). Once every run has settled, `/runs` is photographed again (route key `/runs#settled`, `<viewport>-runs-settled.png`).
+   - **`/facts` and `/facts#recorded-run`:**
+     - on every first screen, a phone's included: I5's headline drawn and uncut, its five blocks with their numbers and no label cut, the trail's four legend states with their counts, the refusal (a rejected trail) or "returned unasked" (an unverified one), and the spotlight, waffle, trail and tree chip;
+     - under the graph: the Compiled Wiki preview going to `#wiki`, the live log with its four roles, the citation matrix and Ask your brain going to `/chat`;
+     - after the recorded run: the log's lines, a box terminal line, a touched wiki entry and REVIEW REQUIRED.
+   - **`/runs#recorded-run`:** each filled verdict bin's cost label and the total, the fork counted with its lineage line, the search route's label, six metrics and four stepper stages, and a box terminal line.
+   - **`/runs/gate-pr-review`:** a box terminal line.
+   - **`/runs#settled`:** the READY footer drawn with nothing on hold, the page healthy.
+
+   `spec0074_failures` names what failed, and the summary's `spec0074` shows each page's counts and flags.
+
 ## If it fails
 
 - **Exit 2, `could not set up`:** the line says why. `MISSING_SOURCE` means `--facts-sql` names no file; `--out must be outside the repository` means what it says; `NOT_A_REAL_EXPORT`, `NO_EXPORT_HEADER`, `COUNTS_MISMATCH`, `BELOW_REAL_FLOOR` and `SHA256_MISMATCH` mean the dump is not a real export, or not the one named; `psql as ... exited` carries the server's last words.
@@ -79,7 +94,7 @@ The harness stops `serve`, the web server and the cluster it made, and removes t
 
 ## Afterwards
 
-- In the pull request, name the command, the manifest's `git_sha`, `facts_sql_sha256`, `db_counts`, `assert_facts_pass`, `ui_layout_pass`, `assert_spec0062_pass`, `assert_spec0063_pass`, `assert_spec0066_pass`, `notebook_connected`, `assert_brain_pass`, `assert_run_detail_pass`, `assert_spec0070_pass`, `assert_spec0071_pass`, `assert_spec0072_pass`, `assert_spec0073_pass`, `dictionary_reconcile` and `gate_pass`, and with `--baseline` the `first_screen_delta` means.
+- In the pull request, name the command, the manifest's `git_sha`, `facts_sql_sha256`, `db_counts`, `assert_facts_pass`, `ui_layout_pass`, `assert_spec0062_pass`, `assert_spec0063_pass`, `assert_spec0066_pass`, `notebook_connected`, `assert_brain_pass`, `assert_run_detail_pass`, `assert_spec0070_pass`, `assert_spec0071_pass`, `assert_spec0072_pass`, `assert_spec0073_pass`, `dictionary_reconcile`, `assert_spec0074_pass`, `spec0074_seeds` and `gate_pass`, and with `--baseline` the `first_screen_delta` means.
 - Look at the PNGs yourself. The numbers say what was drawn, not whether it reads well.
 
 ## Related

@@ -13,6 +13,10 @@
 // are on a 1440x900 first screen (the dock rises beside the toolbar, app.css), and on a phone a strip of tiles under the
 // stage. The waffle gets I5's headline and five number blocks, counting up; a Tangle → tree chip (TangleTreeChip) puts
 // the Compiled Wiki's outline on the default view and opens it at /facts#wiki.
+// Spec 0074 (XR-HI5, XR-H02): every beat stays visible on a 390x844 phone, compact: the headline, whole, as the waffle
+// tile's heading, the five blocks one line each (a desktop's with their grade's cell swatch), the
+// trail's legend with its counts, and the refusal or "returned unasked" under the step dots. Each block's title gives its
+// grade's meaning; the waffle's cells fill in one after the other.
 import type { Fact } from '@/lib/hub'
 import type { HubActivityEvent } from '@/lib/hub-activity-stream'
 import type { TangleTree } from '@/lib/facts-wiki'
@@ -20,8 +24,11 @@ import { dockFact, waffleLive, waffleShares, type DockFocusSource, type DockGrap
 import { IdleNote, VerbPill } from './interactions/parts'
 import { ProofTrailPanel } from './interactions/Evidence'
 import { CountUp } from './CountUp'
+import { trailCounts } from '@/lib/facts-beats'
 
 const GRADE_TEXT = { measured_live: 'measured live', sourced: 'sourced', inferred: 'inferred', not_tested: 'not tested' } as const
+/** Spec 0074 (XR-HI5): what earns each grade, as docs/reference names the four trust grades, and its cell. */
+const GRADE_MEANS = { measured_live: 'seen on the live system (solid cell)', sourced: 'from a cited source (half cell)', inferred: 'reasoned, not observed (dashed cell)', not_tested: 'claimed, never checked (tinted cell)' } as const
 const SOURCE_TEXT: Record<DockFocusSource, string> = { hover: 'hovered', selected: 'picked', event: 'newest agent event', hub: 'busiest hub', none: '' }
 const NEAR_MAX = 8
 /** Spec 0073: the neighbour chips the dock lists (the local graph draws up to NEAR_MAX). */
@@ -84,6 +91,7 @@ export function FactsXrDock({ graph, facts, focus, source, event, events, onFocu
   // Spec 0072: the nodes the events touched, and those a contradiction names, for the local graph.
   const touched = new Set(events.flatMap((e) => [e.nodeId, e.target]).filter((x): x is string => !!x))
   const contra = new Set(events.filter((e) => e.kind === 'fact_contradicted' && e.nodeId).map((e) => e.nodeId!))
+  const counts = trailCounts(facts, events)
   return (
     <aside className="facts-xr-dock glass-panel" data-testid="facts-xr-dock" aria-label="Spotlight, evidence and proof" data-dock-focus={focus ?? ''} data-dock-source={source} data-dock-events={events.length}>
       <section className="xd-sec xd-spot" aria-label="Neighbour spotlight" data-testid="facts-xr-spotlight" data-near={nearList.length}>
@@ -104,17 +112,17 @@ export function FactsXrDock({ graph, facts, focus, source, event, events, onFocu
       <section className="xd-sec xd-waffle" aria-label="Evidence-grade waffle" data-testid="facts-xr-waffle" data-waffle-total={w.total} data-waffle-live={lw.total}>
         {/* Spec 0073 (XR-HI5): I5's headline, then its number blocks (the four grades and the facts touched live), each
             counting up to its real count, over the 1%-a-square waffle. */}
-        <h3 className="xd-h">Evidence grades <span className="xd-src xd-headline" data-testid="facts-xr-headline"><strong><CountUp value={w.total} /></strong> {w.total === 1 ? 'fact' : 'facts'} graded · 1 square = 1%</span></h3>
+        <h3 className="xd-h"><span className="xd-h-word">Evidence grades </span><span className="xd-src xd-headline" data-testid="facts-xr-headline" title="Method: each fact counted by the trust grade recorded with its evidence"><strong><CountUp value={w.total} /></strong> {w.total === 1 ? 'fact' : 'facts'} graded · 1 square = 1%</span></h3>
         <ul className="xd-blocks" data-blocks={w.shares.length + 1}>
-          {w.shares.map((s) => <li key={s.grade} className={`g-${s.grade}`} data-block={s.grade}><strong><CountUp value={s.count} /></strong><small>{GRADE_TEXT[s.grade]}{lw.byGrade[s.grade] > 0 && <span className="xd-live" data-live-grade={s.grade}> +{lw.byGrade[s.grade]} live</span>}</small></li>)}
+          {w.shares.map((s) => <li key={s.grade} className={`g-${s.grade}`} data-block={s.grade} title={`${GRADE_TEXT[s.grade]}: ${GRADE_MEANS[s.grade]}`}><strong><CountUp value={s.count} /></strong><small>{GRADE_TEXT[s.grade]}{lw.byGrade[s.grade] > 0 && <span className="xd-live" data-live-grade={s.grade}> +{lw.byGrade[s.grade]} live</span>}</small></li>)}
           <li className={`live${lw.total ? ' on' : ''}`} data-block="live"><strong><CountUp value={lw.total} /></strong><small>touched live</small></li>
         </ul>
-        <div className="xd-grid" role="img" aria-label={w.shares.map((s) => `${GRADE_TEXT[s.grade]} ${s.count}`).join(', ')}>
-          {w.squares.map((g, i) => <span key={i} className={`xr-cell${g ? ` g-${g}` : ' empty'}${lw.cells[i] ? ' live' : ''}`} />)}
+        <div className={`xd-grid${still ? '' : ' fill'}`} role="img" aria-label={w.shares.map((s) => `${GRADE_TEXT[s.grade]} ${s.count}`).join(', ')}>
+          {w.squares.map((g, i) => <span key={i} className={`xr-cell${g ? ` g-${g}` : ' empty'}${lw.cells[i] ? ' live' : ''}`} style={{ ['--i' as string]: i }} />)}
         </div>
       </section>
       <section className="xd-sec xd-proof" data-testid="facts-xr-proof">
-        {fact ? <ProofTrailPanel fact={fact} events={events} still={still} compact /> : <IdleNote>No fact to trace yet: the spotlit node&apos;s evidence chain shows here.</IdleNote>}
+        {fact ? <ProofTrailPanel fact={fact} events={events} still={still} compact counts={counts} /> : <IdleNote>No fact to trace yet: the spotlit node&apos;s evidence chain shows here.</IdleNote>}
       </section>
       {tree && <TangleTreeChip {...tree} />}
     </aside>

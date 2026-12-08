@@ -30,8 +30,15 @@ const RUN_SELECT = 'SELECT r.run_id, r.graph_id, r.status, r.final_node, r.recei
   // Spec 0062: the run that started this one (spec 0056's parent_run_id), through to_jsonb so an older schema reads as none.
   + " (to_jsonb(r) ->> 'parent_run_id') AS parent_run_id,"
   // Spec 0064 (XR-M24): the paths a dry run declared (loop.runs.changed_files_json, JSON text), through to_jsonb too.
-  + " (to_jsonb(r) ->> 'changed_files_json') AS changed_files_json"
-  + ' FROM loop.runs AS r LEFT JOIN LATERAL (SELECT SUM(s.tokens_in) AS tokens_in, SUM(s.tokens_out) AS tokens_out'
+  + " (to_jsonb(r) ->> 'changed_files_json') AS changed_files_json,"
+  // Spec 0074 (XR-H39): a fork's lineage, the two inputs loop-engine's POST /runs/<id>/fork records (spec 0056); no other
+  // input is read.
+  + " (r.inputs ->> 'forked_from_run_id') AS forked_from_run_id, (r.inputs ->> 'forked_from_step') AS forked_from_step,"
+  // Spec 0074 (XR-H15): the cost its steps reported (loop.steps.cost_usd, NULL when a step reported none, never 0) and how
+  // many reported one, through to_jsonb so a schema from before the column reads as none reported.
+  + ' t.cost_usd::text AS cost_usd, COALESCE(t.priced_steps, 0)::text AS priced_steps'
+  + ' FROM loop.runs AS r LEFT JOIN LATERAL (SELECT SUM(s.tokens_in) AS tokens_in, SUM(s.tokens_out) AS tokens_out,'
+  + " SUM((to_jsonb(s) ->> 'cost_usd')::numeric) AS cost_usd, COUNT(to_jsonb(s) ->> 'cost_usd') AS priced_steps"
   + ' FROM loop.steps AS s WHERE s.run_id = r.run_id) AS t ON true'
 
 // $1 status or NULL, $2 rows to fetch. Newest change first, as loop-engine's own list orders.
@@ -52,7 +59,9 @@ export const RUN_SQL = `${RUN_SELECT.replace(' FROM loop.runs AS r', `${LEASE_SE
 export const DIFF_MAX = 12000
 export const STEPS_SQL = `SELECT step_index, node_id, round_num, status, verdict, tokens_in::text AS tokens_in, tokens_out::text AS tokens_out, receipt_sha256, ${T('created_at')} AS created_at,`
   + ` CASE WHEN jsonb_typeof(output -> 'diff') = 'string' THEN left(output ->> 'diff', ${DIFF_MAX}) END AS diff,`
-  + " CASE WHEN jsonb_typeof(output -> 'changed_files') = 'array' THEN output -> 'changed_files' END AS changed_files"
+  + " CASE WHEN jsonb_typeof(output -> 'changed_files') = 'array' THEN output -> 'changed_files' END AS changed_files,"
+  // Spec 0074 (XR-H15): the step's reported cost (NULL when it reported none), through to_jsonb as above.
+  + " (to_jsonb(s) ->> 'cost_usd') AS cost_usd"
   + ' FROM (SELECT * FROM loop.steps WHERE run_id = $1::text ORDER BY seq DESC LIMIT $2::int) AS s ORDER BY step_index, seq'
 // Spec 0057: an agent_message event's body (the two runs, agents, channel and type; never the payload) is read too.
 export const EVENTS_SQL = `SELECT kind, node_id, step_index, ${T('created_at')} AS created_at,`

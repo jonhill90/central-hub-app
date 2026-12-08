@@ -69,9 +69,22 @@ DICT_AUDIT_OK = {"seed_used": True, "words_present": 1453, "words_extra": 0, "pd
                  "categories_total": 151, "categories_sampled": 32, "pages_visited": 32, "rendered_cards_checked": 520, "rendered_min_card_font_px": 11.5,
                  "rendered_static_fallback_cards": 0, "sampled_cards": 32, "animated_cards": 32, "sampled_static_fallback_cards": 0,
                  "sampled_min_card_font_px": 11.5, "page_size": 24}
+# Spec 0074: what /facts' dock and its beats under the graph really draw, /runs' beats after the recorded run, the run
+# page's box terminal line and settled /runs' READY footer, when they pass, and the phase's seeds.
+DOCK74_OK = {"headline": True, "headline_cut": False, "headline_counted": True, "blocks": 5, "blocks_on_screen": 5, "blocks_cut": 0, "blocks_numbers": 5,
+             "legend": 4, "legend_on_screen": 4, "legend_counts": 4, "verdict": "unverified", "refused": False, "unasked": True,
+             "spotlight": True, "waffle": True, "proof": True, "tree": True}
+FB74_OK = {"wiki": True, "wiki_tag": True, "wiki_sources": 224, "wiki_entries": 224, "wiki_tree_nodes": 21, "wiki_touched": 0, "wiki_open": "#wiki",
+           "log": True, "log_lines": 0, "log_terminal": 0, "roles": 4, "roles_lit": 0, "cite": True, "cite_cells": 12, "ask": True, "ask_href": "/chat", "review": False}
+FB74_RUN_OK = {**FB74_OK, "wiki_touched": 2, "log_lines": 6, "log_terminal": 1, "roles_lit": 2, "review": True}
+RUNS74_OK = {"cost_bins": 2, "cost_priced": 0, "cost_labels": 2, "cost_total": True, "forks": 1, "fork_lines": 1, "fork_count": True,
+             "route_label": True, "metrics": 6, "refine": 4, "refine_at": 3, "box_terminal": 1, "box_terminal_lines": 1}
+SETTLED74_OK = {"night_foot": {"drawn": True, "ready": True, "ready_drawn": True, "job": 5, "hold": 0}}
+SEEDS74_OK = {"fork_recorded": True, "box_terminal_recorded": True, "ask_answered": True, "task_done": True, "runs_settled": True}
 PAGE_OK = {
     "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": {**GL_FACTS, "drift": 2.4},
-               "facts_first_screen": FACTS_FS_OK, "hover_probe": HOVER_OK, "spec0073": {"dock": DOCK_X_OK}},
+               "facts_first_screen": FACTS_FS_OK, "hover_probe": HOVER_OK, "spec0073": {"dock": DOCK_X_OK},
+               "spec0074": {"dock": DOCK74_OK, "facts_beats": FB74_OK}},
     "/": {"testids_first_screen": {i: ON for i in ("home-systems-map", "home-night-shift", "home-milestones",
                                                          "home-default-if-no-reply", "home-changed-overnight", "home-hero", "home-start-run")},
           "renderers": ["svg"], "systems_map": MAP_OK, "home_backlog": {"top": 700, "connected": True, "total": 268, "done": 120},
@@ -93,7 +106,8 @@ COUNTS = {"entities": 2, "evidence": 1, "facts": 3, "entity_to_entity_edges": 1,
 BRAIN_OK = {"graph_mode": "brain", "brain_pressed": True, "hologram": True, "stage_renderer": "canvas-2d", "lit_pixel_ratio": 0.04,
             "clusters": {"bubbles": 12, "orreries": 12, "orreries_lit": 0}}
 SEED_OK = {**H.RUN_SEED, "started": True, "status": "DELIVERED", "receipt": True, "steps": 6, "events": 12}
-RUN_PAGE_OK = {"stamps": ["VERIFIED"], "org_chart": {"nodes": 1, "edges": 0, "drawn_nodes": 1}}
+RUN_PAGE_OK = {"stamps": ["VERIFIED"], "org_chart": {"nodes": 1, "edges": 0, "drawn_nodes": 1},
+               "spec0074": {"runs": {**{k: 0 for k in RUNS74_OK}, "box_terminal": 1, "box_terminal_lines": 1}}}
 
 
 def results(graph: dict | None, **route) -> list[dict]:
@@ -127,8 +141,12 @@ GL_XR_OK = {"gloss": True, "lens": True, "tags": 6, "pulses": 1, "arcs": 1, "orb
 DOCK_BEATS_OK = {"waffle_live": 3, "proof": True, "proof_verdict": "rejected", "local_links": 8, "local_lit": 8, "local_contra": 1, "agents_on_graph": 2, "dock_events": 12}
 WIKI_OK = {"entities": 224, "hubs": 30, "tangle_nodes": 40, "tangle_links": 25, "tree_nodes": 21, "tree_touched": 2, "badges": 861, "cells": 861,
            "touched": 2, "open_touched": 2, "contradicted": 1}
-BEATS_OK = {H.RUNS_RUN["key"]: {"runs_beats": RUNS_BEATS_OK, "spec0073": {"night_foot": {"job": 4, "hold": 1, "ready": False}}},
-            H.FACTS_RUN["key"]: {"gl_state": {**GL_FACTS, "xr": GL_XR_OK}, "facts_dock_beats": DOCK_BEATS_OK, "spec0073": {"dock": DOCK_X_OK}},
+BEATS_OK = {H.RUNS_RUN["key"]: {"runs_beats": RUNS_BEATS_OK, "spec0073": {"night_foot": {"job": 4, "hold": 1, "ready": False}},
+                                 "spec0074": {"runs": RUNS74_OK, "night_foot": {"drawn": True, "ready": False, "ready_drawn": False, "job": 4, "hold": 1}}},
+            H.FACTS_RUN["key"]: {"gl_state": {**GL_FACTS, "xr": GL_XR_OK}, "facts_dock_beats": DOCK_BEATS_OK, "spec0073": {"dock": DOCK_X_OK},
+                                 "spec0074": {"dock": {**DOCK74_OK, "verdict": "rejected", "refused": True, "unasked": False}, "facts_beats": FB74_RUN_OK}},
+            # Spec 0074 (XR-H27): /runs once every run settled.
+            H.RUNS_SETTLED["key"]: {"loop_definition_cards": 19, "spec0074": SETTLED74_OK},
             H.WIKI_RUN["key"]: {"wiki": WIKI_OK},
             # Spec 0073 (XR-T09, XR-HI7): / while the ask run waits on its ask.
             H.HOME_RUN["key"]: {"home_ask": {**ASK_OK, "asks": 1, "state": "waiting", "preview": False}, "spec0073": {"home": HOME_RUN_X_OK}}}
@@ -150,11 +168,12 @@ def run_results(agents: dict | None = None, sheet: dict | None = None, beats: di
              **(sheet or {})} for v in H.VIEWPORTS] + [
             {**HEALTHY, **BEATS_OK[b["key"]], "route": b["key"], "viewport": v["name"], "phase": "recorded-run",
              "screenshot": f"{v['name']}-{b['shot']}.png", "screenshot_full": f"{v['name']}-{b['shot']}-full.png",
-             **((beats or {}).get(b["key"]) or {})} for b in (H.RUNS_RUN, H.FACTS_RUN, H.WIKI_RUN, H.HOME_RUN) for v in H.VIEWPORTS]
+             **((beats or {}).get(b["key"]) or {})} for b in (H.RUNS_RUN, H.FACTS_RUN, H.WIKI_RUN, H.HOME_RUN, H.RUNS_SETTLED) for v in H.VIEWPORTS]
 
 
 def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, run_res: list[dict] | None = None,
-                 seed: dict | None = SEED_OK, counts: dict | None = None, notebook: bool = False, seeds: dict | None = SEEDS_OK, **route):
+                 seed: dict | None = SEED_OK, counts: dict | None = None, notebook: bool = False, seeds: dict | None = SEEDS_OK,
+                 seeds74: dict | None = SEEDS74_OK, **route):
     """A manifest from made-up results, with real PNG files on disk so their sha256 is read back."""
     tmp = tempfile.TemporaryDirectory()
     out = Path(tmp.name)
@@ -166,7 +185,7 @@ def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = Non
         for key in ("screenshot", "screenshot_full"):
             (out / r[key]).write_bytes(f"png {r[key]}".encode())
             shots.append({"file": r[key], "route": r["route"], "viewport": r["viewport"]})
-    metrics = H.build_metrics(res, counts, run_results=run_res, seed=seed, notebook=notebook, seeds=seeds)
+    metrics = H.build_metrics(res, counts, run_results=run_res, seed=seed, notebook=notebook, seeds=seeds, seeds74=seeds74)
     (out / "metrics.json").write_text(json.dumps(metrics))
     manifest = H.build_manifest(out=out, metrics=metrics, facts_sql=FIXTURE, facts_sha256=H.sha256_file(FIXTURE),
                                 db_counts=counts, header=H.header_counts(FIXTURE.read_text()), git={"sha": "abc", "dirty": False},
@@ -181,7 +200,7 @@ class Manifest(unittest.TestCase):
             self.assertEqual(m["facts_sql_sha256"], hashlib.sha256(FIXTURE.read_bytes()).hexdigest())
             # Spec 0064: and the brain capture and the recorded run's page, in every viewport; spec 0070: and /agents
             # after the recorded run; spec 0071: and /agents/builder after it; spec 0072: and /runs, /facts and /facts#wiki.
-            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 8) * len(H.VIEWPORTS))  # spec 0073: and /#recorded-run
+            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 9) * len(H.VIEWPORTS))  # spec 0073: and /#recorded-run; spec 0074: /runs#settled
             for s in m["screenshots"]:
                 self.assertEqual(s["sha256"], hashlib.sha256((out / s["file"]).read_bytes()).hexdigest())
             self.assertEqual(m["metrics_sha256"], hashlib.sha256((out / "metrics.json").read_bytes()).hexdigest())
@@ -578,6 +597,111 @@ class Spec0073(unittest.TestCase):
             self.assertTrue(all(isinstance(v, (int, float, str)) or v is None for v in m["dictionary_reconcile"].values()))
 
 
+class Spec0074(unittest.TestCase):
+    """Spec 0074: each beat counted only as really drawn: /facts' dock beats on every first screen (a phone's included) and
+    its beats under the graph, /runs' sorter costs, fork lineage, search route, metrics and stepper and the box terminal
+    line, the run page's box terminal line, and settled /runs' READY footer; the fork, box and settle seeds as flags."""
+    def check(self, route: str, viewport: str = "desktop-dark", **fields) -> list[str]:
+        base = {**HEALTHY, **PAGE_OK.get(route, {}), **BEATS_OK.get(route, {}), **(RUN_PAGE_OK if route == H.RUN_DETAIL_ROUTE else {})}
+        return H.evaluate_spec0074({**base, "route": route, "viewport": viewport, **fields})
+
+    def test_a_passing_run_records_spec0074_and_gates_on_it(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(metrics["spec0074_pass"] and m["assert_spec0074_pass"] and m["gate_pass"], m["spec0074_failures"])
+            self.assertTrue({"/facts", H.FACTS_RUN["key"], H.RUNS_RUN["key"], H.RUN_DETAIL_ROUTE, H.RUNS_SETTLED["key"]} <= set(metrics["spec0074_checks"]))
+            self.assertIn(H.RUNS_SETTLED["key"], m["extra_captures"])
+            self.assertIn("mobile-dark-runs-settled.png", {s["file"] for s in m["screenshots"]})
+            self.assertEqual(m["spec0074_seeds"], SEEDS74_OK)
+
+    def test_every_capture_passes_in_every_viewport(self):
+        for route in ("/facts", H.FACTS_RUN["key"], H.RUNS_RUN["key"], H.RUN_DETAIL_ROUTE, H.RUNS_SETTLED["key"]):
+            for v in H.VIEWPORTS:
+                self.assertEqual(self.check(route, v["name"]), [], f"{route} {v['name']}")
+
+    def test_the_dock_beats_must_be_drawn_on_every_first_screen_not_only_present(self):
+        k = H.FACTS_RUN["key"]
+        run_dock = BEATS_OK[k]["spec0074"]["dock"]
+        for route, dock in (("/facts", DOCK74_OK), (k, run_dock)):
+            for v in ("desktop-dark", "mobile-dark"):
+                for change, want in (({"headline": False}, "I5's headline drawn False"), ({"headline_cut": True}, "I5's headline drawn True, cut True"),
+                                     ({"blocks_on_screen": 0}, "I5's blocks: 0 of 5 on the first screen"), ({"blocks_cut": 1}, "I5's blocks: 5 of 5 on the first screen, 5 numbers, 1 labels cut"),
+                                     ({"blocks_numbers": 0}, "I5's blocks: 5 of 5 on the first screen, 0 numbers"),
+                                     ({"legend_on_screen": 0}, "the trail's legend: 0 of 4"), ({"legend_counts": 0}, "the trail's legend: 4 of 4 states on the first screen, 0 counts"),
+                                     ({"tree": False}, "the dock's tree is not drawn"), ({"waffle": False}, "the dock's waffle is not drawn")):
+                    f = self.check(route, v, spec0074={"dock": {**dock, **change}, "facts_beats": PAGE_OK["/facts"]["spec0074"]["facts_beats"] if route == "/facts" else FB74_RUN_OK})
+                    self.assertTrue(any(x.startswith(want) for x in f), (route, v, change, f))
+        # The cue follows the trail's verdict: a rejected trail needs its refusal, an unverified one its unasked marker.
+        self.assertTrue(any(x.startswith("a rejected trail's refusal") for x in self.check(k, spec0074={"dock": {**run_dock, "refused": False}, "facts_beats": FB74_RUN_OK})))
+        self.assertTrue(any(x.startswith("an unverified trail's 'returned unasked'") for x in self.check("/facts", "mobile-dark", spec0074={"dock": {**DOCK74_OK, "unasked": False}, "facts_beats": FB74_OK})))
+        self.assertEqual(self.check("/facts", spec0074={}), ["no facts dock"])
+
+    def test_the_beats_under_the_graph_and_after_the_recorded_run(self):
+        for change, want in (({"wiki_tag": False}, "Compiled Wiki preview"), ({"wiki_open": "/facts"}, "Compiled Wiki preview"), ({"roles": 3}, "live log drawn True with 3 roles"),
+                             ({"cite_cells": 0}, "citation matrix drawn True with 0 cells"), ({"ask_href": "/chat?x"}, "ask your brain drawn True, href_ok False")):
+            f = self.check("/facts", spec0074={"dock": DOCK74_OK, "facts_beats": {**FB74_OK, **change}})
+            self.assertTrue(any(x.startswith(want) for x in f), (change, f))
+        k = H.FACTS_RUN["key"]
+        run_dock = BEATS_OK[k]["spec0074"]["dock"]
+        for change, want in (({"log_terminal": 0}, "live log: 0 box terminal lines"), ({"log_lines": 0}, "live log: 0 lines"),
+                             ({"wiki_touched": 0}, "Compiled Wiki preview: 0 entries touched"), ({"review": False}, "the contradictions' REVIEW REQUIRED")):
+            f = self.check(k, spec0074={"dock": run_dock, "facts_beats": {**FB74_RUN_OK, **change}})
+            self.assertTrue(any(x.startswith(want) for x in f), (change, f))
+        # Before any event the log may be empty and nothing touched.
+        self.assertEqual(self.check("/facts", spec0074={"dock": DOCK74_OK, "facts_beats": FB74_OK}), [])
+
+    def test_runs_needs_costs_forks_the_search_beats_and_a_terminal_line(self):
+        k = H.RUNS_RUN["key"]
+        for change, want in (({"cost_labels": 1}, "verdict sorter cost: 1 of 2"), ({"cost_total": False}, "verdict sorter cost"),
+                             ({"forks": 0}, "fork lineage: 0 forks"), ({"fork_lines": 0}, "fork lineage: 1 forks, 0 lines"),
+                             ({"route_label": False}, "search fan: route label False"), ({"metrics": 5}, "search fan: route label True, 5 metrics"),
+                             ({"refine": 3}, "search fan: route label True, 6 metrics, 3 stepper"), ({"box_terminal_lines": 0}, "agent box: 0 terminal lines")):
+            f = self.check(k, spec0074={"runs": {**RUNS74_OK, **change}})
+            self.assertTrue(any(x.startswith(want) for x in f), (change, f))
+        # A reported cost is drawn too; an unpriced bin's label counts the same.
+        self.assertEqual(self.check(k, spec0074={"runs": {**RUNS74_OK, "cost_priced": 2}}), [])
+        self.assertEqual(self.check(H.RUN_DETAIL_ROUTE, spec0074={"runs": {**RUNS74_OK, "box_terminal_lines": 0}}), ["the run's agent box: 0 terminal lines drawn"])
+
+    def test_settled_runs_needs_the_ready_footer_with_nothing_on_hold(self):
+        k = H.RUNS_SETTLED["key"]
+        for change in ({"ready": False}, {"ready_drawn": False}, {"hold": 1}, {"drawn": False}, {"job": 0}):
+            f = self.check(k, spec0074={"night_foot": {**SETTLED74_OK["night_foot"], **change}})
+            self.assertTrue(f and f[0].startswith("night shift footer"), (change, f))
+
+    def test_gate_fails_on_a_failed_beat_seed_capture_or_settled_page(self):
+        bad_phone = [{**r, "spec0074": {"dock": {**DOCK74_OK, "blocks_on_screen": 0}, "facts_beats": FB74_OK}}
+                     if r["route"] == "/facts" and r["viewport"] == "mobile-dark" else r for r in results(WAVE1_GOOD)]
+        for kw in ({"res": bad_phone}, {"seeds74": {**SEEDS74_OK, "fork_recorded": False}}, {"seeds74": {**SEEDS74_OK, "runs_settled": False}}, {"seeds74": None},
+                   {"run_res": [r for r in run_results() if r["route"] != H.RUNS_SETTLED["key"]]},
+                   {"run_res": run_results(beats={H.RUNS_SETTLED["key"]: {"console_errors": 1}})}):
+            tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", **kw)
+            with tmp:
+                self.assertFalse(m["assert_spec0074_pass"] or m["gate_pass"], list(kw))
+
+    def test_the_driver_reads_rendered_visibility_not_presence(self):
+        src = (HERE / "realdata_playwright.mjs").read_text()
+        for needle in ("function read0074()", "getComputedStyle(e)", "c.display === 'none'", "c.visibility === 'hidden'", "r.width > 0 && r.height > 0",
+                       "r.top >= -1 && r.bottom <= vh + 1", "r.spec0074 = await page.evaluate(read0074)"):
+            self.assertIn(needle, src)
+        # read0073's headline, blocks and legend are read as drawn whole, never by presence or an attribute.
+        self.assertIn("headline: whole(q('[data-testid=\"facts-xr-headline\"]'))", src)
+        self.assertNotIn("headline: !!q('[data-testid=\"facts-xr-headline\"]')", src)
+        self.assertNotIn("getAttribute('data-proof-legend')", src)
+
+    def test_the_seeds_go_through_serves_own_routes_and_the_manifest_names_nothing(self):
+        src = (HERE / "realdata_visual_harness.py").read_text()
+        for route in ('/runs/{FORK_SEED[\'source\']}/fork', "/workbench/boxes", "/exec", "/answer", "/resume", '"PATCH"'):
+            self.assertIn(route, src)
+        self.assertTrue(H.BOX_SEED["run_id"] == H.RUN_SEED["run_id"] and H.FORK_SEED["source"] == H.RUN_SEED["run_id"])
+        tmp, out, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            text = json.dumps(m)
+            for word in (H.FORK_SEED["run_id"], H.BOX_SEED["note"], H.BOX_SEED["agent_id"], H.HANDOFF["id"], "bx-"):
+                self.assertNotIn(word, text)
+            self.assertTrue(all(isinstance(v, bool) for v in m["spec0074_seeds"].values()))
+            self.assertTrue(all(isinstance(v, list) for v in m["spec0074_failures"].values()))
+
+
 class Spec0068(unittest.TestCase):
     """Spec 0068 (UI-LAYOUT): a page-level breadcrumb trail or a sideways scroll fails the layout check, and with a
     notebook one real folder and one real note are driven under route keys that never name their paths."""
@@ -662,7 +786,7 @@ class Spec0064(unittest.TestCase):
             self.assertEqual(set(metrics["brain_checks"]), {v["name"] for v in H.VIEWPORTS})
             self.assertEqual(set(metrics["run_detail_checks"]), {"/runs/gate-pr-review"})
             self.assertEqual(m["extra_captures"], ["/facts#brain", "/agents#recorded-run", "/agents/builder#recorded-run",
-                                                   "/runs#recorded-run", "/facts#recorded-run", "/facts#wiki", "/#recorded-run"])
+                                                   "/runs#recorded-run", "/facts#recorded-run", "/facts#wiki", "/#recorded-run", "/runs#settled"])
             self.assertEqual(m["run_detail_routes"], ["/runs/gate-pr-review"])
             files = {s["file"] for s in m["screenshots"]}
             self.assertIn("desktop-dark-facts-brain.png", files)

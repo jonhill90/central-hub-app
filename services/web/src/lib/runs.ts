@@ -28,6 +28,12 @@ export interface RunSummary {
   parent_run_id?: string
   /** Spec 0064: the paths a dry run declared it changes (loop.runs.changed_files_json); left out when it names none. */
   changed_files?: string[]
+  /** Spec 0074 (XR-H39): the run this one was forked from and the last step it copied (spec 0056's fork inputs); left out
+   *  for a run that is no fork. */
+  forked_from?: { run_id: string; step: number }
+  /** Spec 0074 (XR-H15): the USD its steps reported (loop.steps.cost_usd summed) and how many steps reported one; left out
+   *  when none did (a dry run reports none: NULL, never 0). */
+  cost_usd?: string; priced_steps?: number
 }
 export interface RunStep {
   step_index: number; node_id: string; round_num: number; status: string; verdict: string | null
@@ -36,6 +42,8 @@ export interface RunStep {
   diff?: string
   /** Spec 0064: the paths the step's worker changed (its output's `changed_files`, as the CLI builder records them). */
   changed_files?: string[]
+  /** Spec 0074 (XR-H15): the USD the step reported (loop.steps.cost_usd); left out when it reported none. */
+  cost_usd?: string
 }
 
 import { isSafeRepoPath, pathList, sanitizeDiff } from './diff-sanitize'
@@ -119,6 +127,12 @@ const absent = (x: object): x is RunsUnavailable => 'available' in x && x.availa
 const str = (v: unknown): string => String(v)
 const opt = (v: unknown): string | null => (v === null || v === undefined ? null : String(v))
 const num = (v: unknown): number => Number(v)
+/** Spec 0074: a reported cost as loop-engine stores it (NUMERIC(10,6), never negative), else undefined. */
+const COST = /^[0-9]{1,9}(\.[0-9]{1,6})?$/
+const cost = (v: unknown): string | undefined => (typeof v === 'string' && COST.test(v) ? v : undefined)
+const forkOf = (r: Record<string, unknown>): RunSummary['forked_from'] =>
+  (typeof r.forked_from_run_id === 'string' && RUN_ID_RE.test(r.forked_from_run_id) && typeof r.forked_from_step === 'string' && /^[0-9]{1,9}$/.test(r.forked_from_step)
+    ? { run_id: r.forked_from_run_id, step: Number(r.forked_from_step) } : undefined)
 
 function toRun(r: Record<string, unknown>): RunSummary {
   return {
@@ -127,6 +141,8 @@ function toRun(r: Record<string, unknown>): RunSummary {
     created_at: str(r.created_at), updated_at: str(r.updated_at), finished_at: opt(r.finished_at), receipt_sha256: opt(r.receipt_sha256),
     ...(typeof r.parent_run_id === 'string' && r.parent_run_id ? { parent_run_id: r.parent_run_id } : {}),
     ...(pathList(r.changed_files_json) ? { changed_files: pathList(r.changed_files_json) } : {}),
+    ...(forkOf(r) ? { forked_from: forkOf(r) } : {}),
+    ...(cost(r.cost_usd) && num(r.priced_steps) > 0 ? { cost_usd: cost(r.cost_usd), priced_steps: num(r.priced_steps) } : {}),
   }
 }
 
@@ -163,6 +179,7 @@ export async function get(runId: string): Promise<RunDetail> {
         tokens_in: num(s.tokens_in), tokens_out: num(s.tokens_out), receipt_sha256: str(s.receipt_sha256), created_at: str(s.created_at),
         ...(safeDiff ? { diff: safeDiff } : {}),
         ...(pathList(s.changed_files) ? { changed_files: pathList(s.changed_files) } : {}),
+        ...(cost(s.cost_usd) ? { cost_usd: cost(s.cost_usd) } : {}),
       }
     }),
     steps_total: num(found.counts.steps),

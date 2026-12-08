@@ -4,8 +4,12 @@
 //   ProofTrailPanel (1439) one fact's chain source -> evidence -> fact -> verification, lit step by step, ending
 //                         certified, rejected or waiting. Spec 0073 (XR-H02): with the fixed legend and the
 //                         checker's refusal caption.
+// Spec 0074 (XR-H02): the legend counts each state over the facts drawn (`counts`), the "returned unasked" marker sits
+// before the step's value so no ellipsis cuts it, and a phone's tile gets its own one-line cue (the refusal or the
+// unasked marker) under the step dots.
 // Both draw only the facts and events passed in. No hook.
 import type { Fact } from '@/lib/hub'
+import type { TrailCounts } from '@/lib/facts-beats'
 import { GRADE_ORDER, evidenceWaffle, proofTrailSteps, type HubActivityEvent } from '@/lib/hub-activity-stream'
 import { IdleNote } from './parts'
 
@@ -46,7 +50,9 @@ export const TRAIL_LEGEND = [
 /** Spec 0073 (XR-H02): `compact` (the /facts dock) keeps each step to one line, its detail in the row's title. Every trail
  *  draws the fixed legend; a rejected one says the checker refused its line, and an unverified one marks its last step
  *  "returned unasked": no checker was asked of it yet. */
-export function ProofTrailPanel({ fact, events = [], still = false, compact = false }: { fact: Fact | null; events?: readonly HubActivityEvent[]; still?: boolean; compact?: boolean }) {
+export function ProofTrailPanel({ fact, events = [], still = false, compact = false, counts = null }: { fact: Fact | null; events?: readonly HubActivityEvent[]; still?: boolean; compact?: boolean
+  /** Spec 0074 (XR-H02): each legend state's count over the facts drawn; null draws the legend without counts. */
+  counts?: TrailCounts | null }) {
   if (!fact) return <IdleNote>Pick a fact to see its proof trail: source, evidence, the fact, and who verified it.</IdleNote>
   const { steps, verdict } = proofTrailSteps(fact, events)
   const refused = verdict === 'rejected' ? steps.find((s) => s.key === 'fact')?.value ?? null : null
@@ -57,13 +63,14 @@ export function ProofTrailPanel({ fact, events = [], still = false, compact = fa
         {steps.map((s, i) => (
           <li key={s.key} className={s.state} style={{ ['--i' as string]: i }} data-step={s.key} title={compact && s.detail ? `${s.label}: ${s.value} · ${s.detail}` : undefined}>
             <span className="xr-step-dot" aria-hidden="true">{s.state === 'ok' ? '✓' : s.state === 'bad' ? '✗' : i + 1}</span>
-            <span><strong>{s.label}</strong> <span className="xr-mono">{s.value}</span>{s.key === 'verification' && verdict === 'unverified' && <span className="xr-unasked" data-unasked="true"> returned unasked</span>}{s.detail && !compact && <small>{s.detail}</small>}</span>
+            <span><strong>{s.label}</strong> {s.key === 'verification' && verdict === 'unverified' && <><span className="xr-unasked" data-unasked="true"> returned unasked</span> </>}<span className="xr-mono">{s.value}</span>{s.detail && !compact && <small>{s.detail}</small>}</span>
           </li>
         ))}
       </ol>
       {refused && <p className="xr-refused" data-testid="proof-refused">The checker refuses the line: <span className="xr-mono">{refused}</span></p>}
-      <ul className="xr-trail-legend" aria-label="Proof trail states" data-proof-legend={TRAIL_LEGEND.length}>
-        {TRAIL_LEGEND.map((l) => <li key={l.id} className={`tl-${l.id}${l.of === null || l.of === verdict ? ' on' : ''}`}><i aria-hidden="true" />{l.text}</li>)}
+      {compact && verdict === 'unverified' && <p className="xr-unasked-cue" data-unasked="true">returned unasked</p>}
+      <ul className="xr-trail-legend" aria-label="Proof trail states" data-proof-legend={TRAIL_LEGEND.length} data-proof-legend-counts={counts ? 'true' : undefined}>
+        {TRAIL_LEGEND.map((l) => <li key={l.id} className={`tl-${l.id}${l.of === null || l.of === verdict ? ' on' : ''}`}><i aria-hidden="true" />{l.text}{counts && <b data-legend-count={counts[l.id]}>{counts[l.id].toLocaleString('en-US')}</b>}</li>)}
       </ul>
     </section>
   )

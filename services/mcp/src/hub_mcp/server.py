@@ -1,6 +1,7 @@
 """hub-mcp server. Read-only tools, plus opt-in loop control (spec 0024: admin-only actions; spec 0026: loop_graphs,
 read-only; spec 0039: the shared task board's admin-only changes; spec 0041: the knowledge graph's reads and its
-admin-only facts_assert); stdio by default, optional OIDC-guarded streamable-http."""
+admin-only facts_assert; spec 0078: /chat's threads and the approval queue, admin only, and the MCP gateway's policy);
+stdio by default, optional OIDC-guarded streamable-http."""
 
 from __future__ import annotations
 
@@ -17,7 +18,8 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import auth, c1, graph, knowledge, loop_control, loops, notebook, orient, paperclip, remote, work
+from hub_mcp import (auth, c1, chat, gateway_policy, graph, knowledge, loop_control, loops, notebook, orient, paperclip,
+                     remote, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -391,8 +393,74 @@ def facts_assert(
                                   evidence_sha256, evidence_text, supersedes_fact_id, source_run_id, actor)
 
 
+# Spec 0078: /chat's threads and the connector approval queue (chat.py), each one call to loop-engine serve through
+# loop_control.py with X-Central-Hub-Actor mcp:<user>, all five admin only as on the web; and the gateway's policy.
+
+@mcp.tool()
+def chat_list_threads(agent_id: str | None = None, include_archived: bool = False, limit: int = 50) -> dict:
+    """/chat's threads from every surface (the web app on a phone or a desk, and harnesses like this one), the last
+    changed first (GET /workbench/chat/threads): thread_id, agent_id, title, message_count, archived, the linked task
+    and run, and times. agent_id filters to one agent; limit 1..200. Read-only, and only for a caller in
+    HUB_MCP_ADMIN_GROUPS (a transcript is an admin's, as on the web; any other caller is refused); off unless
+    HUB_MCP_LOOP_API_URL is set (loop_control_not_configured, no call).
+    """
+    return chat.list_threads(agent_id, include_archived, limit)
+
+
+@mcp.tool()
+def chat_read_thread(thread_id: str) -> dict:
+    """One /chat thread (GET /workbench/chat/threads/<thread_id>, thread_id ct-...): the thread and its newest 1,000
+    messages in order, each with role, content, status, model and tokens, and who sent a user message
+    (metadata.actor: web:<user> or mcp:<user>) when known. Read-only; the same callers as chat_list_threads.
+    """
+    return chat.read_thread(thread_id)
+
+
+@mcp.tool()
+def chat_send(message: str, agent_id: str | None = None, thread_id: str | None = None,
+              model_id: str | None = None) -> dict:
+    """Send one turn to a workbench agent (POST /workbench/chat), kept in its thread so the web app's /chat shows it.
+    thread_id continues a thread (its conversation is read and sent first; its agent answers unless agent_id names
+    it); agent_id alone starts a new thread. message 1..32,000 characters. loop-engine's policy gate still decides
+    and spends budget; a subscription harness's turn may answer status 202 with the reply kept later. You are
+    recorded as the sender. Admin only and off by default, as loop_start.
+    """
+    return chat.send(message, agent_id, thread_id, model_id)
+
+
+@mcp.tool()
+def approval_list(status: str = "pending", limit: int = 50) -> dict:
+    """Connector writes queued for a person's approval (GET /workbench/approvals), the newest first, with the pending
+    count: approval_id, connector_id, kind, action, params, run_id, requested_by, status, decided_by and receipt.
+    status: pending (default) | approved | rejected | executed | failed | all; limit 1..200. Read-only; the same
+    callers as chat_list_threads.
+    """
+    return chat.list_approvals(status, limit)
+
+
+@mcp.tool()
+def approval_decide(approval_id: str, decision: str, note: str | None = None) -> dict:
+    """Approve or reject one queued connector write (POST /workbench/approvals/<approval_id>/approve|reject).
+    decision: approve (the write runs once, with the connector's key) | reject. note up to 500 characters. You are
+    recorded as the decider, and you may not approve a write you requested yourself: ok false, status 403, code
+    self_approval_forbidden. Already decided: status 409, code approval_not_pending. Admin only and off by default,
+    as loop_start.
+    """
+    return chat.decide(approval_id, decision, note)
+
+
+@mcp.tool()
+def gateway_policy_status() -> dict:
+    """The MCP gateway's default-deny policy for external MCP servers (HUB_MCP_GATEWAY_POLICY_FILE): whether one is
+    configured and valid, its sha256, and per allowed server how many tools are allowed, approval-gated, denied and
+    schema-pinned. Every external tool not allowed by a valid policy, or whose input schema no longer matches its
+    pinned sha256, is refused (server_not_allowed, tool_denied, schema_drift_refused, approval_required). Read-only.
+    """
+    return gateway_policy.status()
+
+
 # Spec 0059: Paperclip's two read tools, registered only with HUB_MCP_PAPERCLIP_ENABLED=1 (paperclip.py), so a default
-# hub-mcp keeps exactly its 29 tools.
+# hub-mcp keeps exactly its 35 tools (29 before spec 0078).
 def paperclip_status() -> dict:
     """Paperclip through loop-engine (GET /workbench/paperclip/status): whether loop-engine's Paperclip adapter is on
     (enabled), its vps-egress proxy (configured, hosts), its reachability from c1 (c1_egress: reachable,

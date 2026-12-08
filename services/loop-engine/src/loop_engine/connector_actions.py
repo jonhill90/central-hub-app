@@ -70,6 +70,9 @@ class Action:
     build: Callable[[Mapping[str, Any]], Request] | None = None
     shape: Callable[[Any, Mapping[str, Any]], tuple[Any, bool]] | None = None
     key: str = "required"  # "required" (secret_ref_missing without one) or "optional" (the call goes keyless)
+    # Spec 0078: the parameters that are an upstream's opaque ids (Cloudflare's 32 hex digits), which `build` checks
+    # against a fixed alphabet: the approval queue's look-alike-key test passes them, and only them.
+    ids: tuple[str, ...] = ()
 
 
 # --- the parameters ------------------------------------------------------------------------------------------------------

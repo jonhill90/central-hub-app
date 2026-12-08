@@ -7,6 +7,8 @@ switches add one path each: liveBoxes adds the Kubernetes API server (a Cilium p
 OpenBao server pods, and a VPS egress grant would add the vps-egress proxy (not granted to loop-engine today). So a
 connector on a lab address (Proxmox, OPNsense, Grafana, Keycloak, an Obsidian Local REST API) is unreachable from c1
 whatever its key, and a page should say so rather than let a probe time out.
+Spec 0078: a `cloudflare` connector's endpoint, `https://api.cloudflare.com/client/v4`, is a public HTTPS name on 443,
+so it is `reachable` by that rule with no switch; the same kind pointed at a private or tailnet name is not.
 
 `c1_egress(kind, endpoint_url, environ)` answers `{"status", "reason"}`, `status` one of:
 

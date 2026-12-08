@@ -12,9 +12,9 @@ updated: 2026-12-06
 
 How the parts fit today. This file is living: it changes with each pull request that changes how the parts fit. It holds no "why" (see [`decisions/`](decisions/README.md)) and no steps (see [`runbooks/`](runbooks/README.md)). Settings and stores are in [the web app reference](reference/web-app.md) and [hub-mcp's README](../services/mcp/README.md).
 
-Status: the code on `main` as of 2026-12-06 (specs up to 0060). Three services, all three deployed on c1 by the platform repository, `jonhill90/central-hub` (as of 2026-12-06, c1 runs app commit `b60a2655`, spec 0055, which bundles 16 of today's 19 loop graphs; the switches are in [How the platform runs them on c1](#how-the-platform-runs-them-on-c1)). The web app reads, apart from its pickup loop and its opt-in, admin-only loop control. hub-mcp reads by default; with loop control on (as on c1) it offers 11 admin-gated write tools, 29 tools in all (31 with `HUB_MCP_PAPERCLIP_ENABLED=1`), which call loop-engine with its API token and never write a database (platform D-0073, proposed, which amends platform D-0046 rule 21, "hub-mcp stays read-only"; [index](https://github.com/jonhill90/central-hub/blob/main/docs/decisions/README.md)). loop-engine validates its 19 bundled loop graphs and runs them with checkpoints, from a checkout, CI, or its API on c1.
+Status: the code on `main` as of 2026-12-06 (specs up to 0060). Three services, all three deployed on c1 by the platform repository, `jonhill90/central-hub` (as of 2026-12-06, c1 runs app commit `b60a2655`, spec 0055, which bundles 16 of today's 19 loop graphs; the switches are in [How the platform runs them on c1](#how-the-platform-runs-them-on-c1)). The web app reads, apart from its pickup loop and its opt-in, admin-only loop control. hub-mcp reads by default; with loop control on (as on c1) it offers 13 admin-gated write tools, 35 tools in all (37 with `HUB_MCP_PAPERCLIP_ENABLED=1`), which call loop-engine with its API token and never write a database (platform D-0073, proposed, which amends platform D-0046 rule 21, "hub-mcp stays read-only"; [index](https://github.com/jonhill90/central-hub/blob/main/docs/decisions/README.md)). loop-engine validates its 19 bundled loop graphs and runs them with checkpoints, from a checkout, CI, or its API on c1.
 
-![The three services and what they use: a person reaches the web cockpit, an agent reaches hub-mcp's 29 tools (18 read-only, 11 admin-gated), both reach loop-engine only through its HTTP API, and the stores below are the platform's](reference/images/central-hub-app-overview.svg)
+![The three services and what they use: a person reaches the web cockpit, an agent reaches hub-mcp's 35 tools (22 read-only, 13 admin-gated), both reach loop-engine only through its HTTP API, and the stores below are the platform's](reference/images/central-hub-app-overview.svg)
 
 The drawings on this page come from [`reference/images/build.py`](reference/images/README.md); the Mermaid diagrams below hold the full detail.
 
@@ -39,9 +39,9 @@ flowchart LR
     pages -.->|"admin forms"| control
   end
 
-  subgraph mcp["services/mcp: hub-mcp, 29 tools"]
-    reads["18 reads: hub_orient, notebook, c1_read, github_read, graph_query, facts_neighbors, work_list, loop_runs, rag_search"]
-    writes["11 admin-gated writes: loop_start, loop_steer, work_create, facts_assert and more"]
+  subgraph mcp["services/mcp: hub-mcp, 35 tools"]
+    reads["22 reads: hub_orient, notebook, c1_read, github_read, graph_query, facts_neighbors, work_list, loop_runs, rag_search, chat_read_thread, approval_list, gateway_policy_status"]
+    writes["13 admin-gated writes: loop_start, loop_steer, work_create, facts_assert, chat_send, approval_decide and more"]
   end
 
   subgraph le["services/loop-engine"]
@@ -216,7 +216,7 @@ flowchart TB
     app["central-hub-app (loopControl on)"]
   end
   subgraph nsmcp["namespace hub-mcp"]
-    hubmcp["hub-mcp (loopControl on, 29 tools)"]
+    hubmcp["hub-mcp (loopControl on, 35 tools)"]
   end
   subgraph nsle["namespace loop-engine"]
     le["loop-engine (maxConcurrentRuns 2, scheduler on, liveWorkbench on)"]

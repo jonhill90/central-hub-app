@@ -135,6 +135,9 @@ LOCAL_KINDS = ("ollama", "openai_compatible")
 
 # Spec 0040: the one host a kind's key is for, unless the deployment allows another by name.
 PINNED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
+# Spec 0078: the one endpoint a connector kind's key is for, with no exception (not loopback, not the egress proxy).
+# Its value is the endpoint as stored; the paths it may be named by besides are "" and "/".
+PINNED_CONNECTOR_ENDPOINTS = {"cloudflare": "https://api.cloudflare.com/client/v4"}
 ALLOWED_HOSTS_ENV = "LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS"
 HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
 CHANGE_KINDS = ("agent", "provider", "model", "connector", "plugin", "secret", "box", "schedule", "skill_source",
@@ -151,9 +154,10 @@ PROBE_TIMEOUT = 5.0
 PROBE_MAX_BYTES = 65_536
 
 # Spec 0042: the systems an agent may reach (connectors) and the skills and plugins installed for agents. Spec 0049: and
-# the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API.
+# the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API. Spec 0078: and
+# Cloudflare's API (connector_cloudflare.py).
 CONNECTOR_KINDS = ("proxmox", "grafana", "opnsense", "keycloak", "obsidian", "azure_tofu", "mcp_server", "git_forge",
-                   "openbao", "kubernetes", "paperclip", "tailscale")
+                   "openbao", "kubernetes", "paperclip", "tailscale", "cloudflare")
 CONNECTOR_STATUSES = ("not_tested", "connected", "auth_required", "unreachable", "error")
 ACCESS_MODES = ("read_only", "approval_gated")
 # What a connector's probe asks under its endpoint_url: a path each system answers without a key ('' is the URL itself).
@@ -161,7 +165,11 @@ CONNECTOR_PROBE_PATHS = {
     "proxmox": "/api2/json/version", "grafana": "/api/health", "opnsense": "/api/core/firmware/status",
     "keycloak": "/.well-known/openid-configuration", "obsidian": "/", "azure_tofu": "", "mcp_server": "", "git_forge": "",
     "openbao": "/v1/sys/health", "kubernetes": "/version", "paperclip": "", "tailscale": "/api/v2",
+    "cloudflare": "/user/tokens/verify",
 }
+# Spec 0078: the statuses a kind's keyless probe answers when it is there and wants the key the probe never sends,
+# besides 401 and 403 (Cloudflare's API answers a call with no Authorization header 400).
+PROBE_AUTH_STATUSES = {"cloudflare": (400,)}
 # A connector's env: secret_ref names one of these and nothing else (secret_resolver.py reads them), never a variable
 # named for a place or a connection.
 CONNECTOR_ENV_PREFIXES = ("LOOP_ENGINE_CONNECTOR_", "HUB_CONNECTOR_")
@@ -410,11 +418,13 @@ def check_connector_secret_ref(value: Any) -> str | None:
     return ref
 
 
-def check_endpoint_url(value: Any, secret_ref: str | None) -> str:
+def check_endpoint_url(value: Any, secret_ref: str | None, kind: str | None = None) -> str:
     """Spec 0042, a connector's endpoint: https to a named host that is not local, or http or https to loopback or a
     cluster Service; never an address literal other than loopback (the web app's rule too). http only for a connector
     with no secret_ref, so a key never goes in plaintext. A path is kept (a Keycloak realm, say); no user, password,
-    query or fragment, and nothing that looks like a key anywhere in it."""
+    query or fragment, and nothing that looks like a key anywhere in it. Spec 0078: a kind in PINNED_CONNECTOR_ENDPOINTS
+    (cloudflare) is its one endpoint, https on 443 to that exact host, and is stored as it; any other is refused, so its
+    key is never sent elsewhere."""
     _text(value, "endpoint_url", 1, MAX_URL)
     if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in value) or "\\" in value:
         raise WorkbenchInvalid("endpoint_url holds only printable ASCII, with no space or backslash")
@@ -433,6 +443,13 @@ def check_endpoint_url(value: Any, secret_ref: str | None) -> str:
         raise WorkbenchInvalid("endpoint_url names no user, password, query or fragment")
     if port is not None and not 1 <= port <= 65535:
         raise WorkbenchInvalid("endpoint_url's port is from 1 to 65535")
+    pinned = PINNED_CONNECTOR_ENDPOINTS.get(kind) if kind is not None else None
+    if pinned is not None:
+        want = urlsplit(pinned)
+        if (scheme != want.scheme or host.lower() != want.hostname or port not in (None, 443)
+                or split.path.rstrip("/") not in ("", want.path)):
+            raise WorkbenchInvalid(f"a {kind} connector's endpoint_url is {pinned}: its key goes nowhere else")
+        return pinned
     if egress_proxy.proxy_for(value) is not None:
         # Spec 0059: a host the deployment's VPS egress proxy allowlists by name (never an address), reached only
         # through that proxy, so http (the tailnet's own encryption) is allowed for it alone, with or without a key.
@@ -485,7 +502,7 @@ def check_connector(data: Any, *, partial: bool) -> dict:
             if required not in out:
                 raise WorkbenchInvalid(f"a new connector names {required}")
         out = {"access_mode": "read_only", "secret_ref": None, "key_hint": None, "enabled": True, "notes": "", **out}
-        out["endpoint_url"] = check_endpoint_url(out["endpoint_url"], out["secret_ref"])
+        out["endpoint_url"] = check_endpoint_url(out["endpoint_url"], out["secret_ref"], out["kind"])
     return out
 
 
@@ -1012,7 +1029,7 @@ class WorkbenchStore:
         if expected is not None and expected != current["version"]:
             raise WorkbenchConflict("the connector changed since the version you read")
         merged = {**current, **changes}
-        merged["endpoint_url"] = check_endpoint_url(merged["endpoint_url"], merged["secret_ref"])
+        merged["endpoint_url"] = check_endpoint_url(merged["endpoint_url"], merged["secret_ref"], merged["kind"])
         moved = merged["endpoint_url"] != current["endpoint_url"] or merged["kind"] != current["kind"]
         settable = [k for k in CONNECTOR_FIELDS if k != "id"]
         sql = f"UPDATE workbench_connectors SET {', '.join(f'{c} = ?' for c in settable)}, updated_at = ?, version = version + 1"
@@ -1492,7 +1509,7 @@ CREATE TABLE IF NOT EXISTS workbench_connectors (
   name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
                                                'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip',
-                                               'tailscale')),
+                                               'tailscale', 'cloudflare')),
   endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512),
   access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
   secret_ref      TEXT,
@@ -1786,9 +1803,10 @@ def _allow_auth_required(db: sqlite3.Connection) -> None:
 def _allow_new_connector_kinds(db: sqlite3.Connection) -> None:
     """Spec 0049: a file made before the openbao, kubernetes, paperclip and tailscale connectors has the old kind CHECK, which
     SQLite cannot alter; the table is made again with the new one and its rows copied in order (foreign keys off for the
-    swap, and checked after), as _allow_auth_required does for the providers."""
+    swap, and checked after), as _allow_auth_required does for the providers. Spec 0078: and one made before the
+    cloudflare kind the same way."""
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_connectors'").fetchone()
-    if row is None or "'tailscale'" in row["sql"]:
+    if row is None or all(word in row["sql"] for word in ("'tailscale'", "'cloudflare'")):
         return
     create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_connectors (", 1)[1].split(");", 1)[0]
     db.execute("PRAGMA foreign_keys = OFF")
@@ -2082,7 +2100,7 @@ def probe_provider(
 def connector_probe_target(connector: dict) -> tuple[str, bool]:
     """The URL a connector's probe asks (its kind's keyless path under endpoint_url, the endpoint re-checked) and whether
     it is the local path."""
-    base = check_endpoint_url(connector["endpoint_url"], connector["secret_ref"])
+    base = check_endpoint_url(connector["endpoint_url"], connector["secret_ref"], connector["kind"])
     url = base + CONNECTOR_PROBE_PATHS[connector["kind"]]
     return url, is_local_host(urlsplit(url).hostname)
 
@@ -2115,7 +2133,7 @@ def probe_connector(
             status, reason, code = "error", "probe_error", None
         elif 200 <= code < 300:
             status, reason = "connected", None
-        elif code in (401, 403):
+        elif code in (401, 403) or code in PROBE_AUTH_STATUSES.get(connector["kind"], ()):
             status, reason = "auth_required", "auth_required"
         elif 400 <= code < 500:
             status, reason = "error", "client_error"

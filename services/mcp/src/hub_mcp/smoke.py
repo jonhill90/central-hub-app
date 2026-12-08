@@ -26,7 +26,8 @@ EXPECTED_TOOLS = frozenset(
      "loop_runs", "loop_run_detail", "loop_graphs", "loop_start", "loop_steer", "loop_approve", "loop_resume",
      "work_list", "work_get", "work_create", "work_claim", "work_update", "work_handoff", "work_release",
      "work_comment", "ontology_read", "facts_neighbors", "facts_path", "facts_blast_radius", "facts_contradictions",
-     "rag_search", "facts_assert"}
+     "rag_search", "facts_assert", "chat_list_threads", "chat_read_thread", "chat_send", "approval_list",
+     "approval_decide", "gateway_policy_status"}
 )
 # hub-mcp's modes (spec 0024): read+loop-control when HUB_MCP_LOOP_API_URL turns the loop control tools on.
 MODES = ("read-only", "read+loop-control")

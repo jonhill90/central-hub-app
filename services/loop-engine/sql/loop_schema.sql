@@ -435,7 +435,7 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
                                                'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip',
-                                               'tailscale')),
+                                               'tailscale', 'cloudflare')),
   endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512 AND endpoint_url ~ '^https?://'),
   access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
   secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
@@ -450,12 +450,12 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- Spec 0049: the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API are
--- kinds too; a database
+-- kinds too, and spec 0078 Cloudflare's API; a database
 -- made before them has the old CHECK, replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_kind_check;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_kind_check
   CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge',
-                  'openbao', 'kubernetes', 'paperclip', 'tailscale'));
+                  'openbao', 'kubernetes', 'paperclip', 'tailscale', 'cloudflare'));
 -- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_secret_ref_check;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_secret_ref_check

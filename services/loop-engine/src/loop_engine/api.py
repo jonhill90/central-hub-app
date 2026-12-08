@@ -243,6 +243,11 @@ behind LOOP_ENGINE_PAPERCLIP_ENABLED (paperclip.py), the approval queue for ever
     POST   /workbench/approvals/<id>/approve {"note"?}: the write run once with the connector's key: {"approval",
                                              "result"}; 409 approval_not_pending when it was decided already
     POST   /workbench/approvals/<id>/reject  {"note"?}: {"approval"}; 409 approval_not_pending
+Spec 0078: the approver (X-Central-Hub-Actor, else `api`) is never the write's requester: an approve by the actor who
+queued it is 403 `self_approval_forbidden`, compared without case or a surface prefix (`mcp:alice` is
+`web:alice`), and the row stays pending. A chat turn's
+X-Central-Hub-Actor (the web app's `web:<user>`, hub-mcp's `mcp:<user>`) is kept on its user message's metadata as
+`actor`.
     POST   /workbench/marketplace/import     {"source_id", "path"?, "item"?, "install"?, "sha256"?}: the source's
                                              manifest fetched, checked and its items listed (200), or one installed as
                                              a plugin row (201 with "installed"); 403 host_not_allowed or ssrf_blocked,
@@ -1802,7 +1807,7 @@ def make_handler(
             return 200, store.list_changes(entity_kind=kind, entity_id=parsed.get("id", [None])[0], limit=limit), None
 
         def _wb_chat(self, store: WorkbenchStore, method: str, key: Any, body: dict | None, _: Any):
-            answer = chat.run(store, body)  # type: ignore[union-attr]
+            answer = chat.run(store, body, actor=self._actor)  # type: ignore[union-attr] - spec 0078: who sent it
             if answer.get("status") in ("queued", "claimed", "running"):
                 return 202, answer, None  # spec 0044: a harness turn still running; its reply is kept when it ends
             if not answer["usage_recorded"] and not quiet:

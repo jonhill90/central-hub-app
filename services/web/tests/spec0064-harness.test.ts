@@ -18,30 +18,30 @@ const G = [...BUNDLED_GRAPHS]
 const overlap = (a: C4Node, b: C4Node) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
 describe('C4 architecture diagram (XR-MI6)', () => {
-  it('quotes the owners\' counts: hub-mcp 29 tools (18 read-only, 11 admin-gated), 19 bundled loop graphs', () => {
-    expect(FACTS).toEqual({ mcpTools: 29, mcpAdminTools: 11, loopGraphs: 19 })
+  it('quotes the owners\' counts: hub-mcp 35 tools (22 read-only, 13 admin-gated), 19 bundled loop graphs', () => {
+    expect(FACTS).toEqual({ mcpTools: 35, mcpAdminTools: 13, loopGraphs: 19 })  // spec 0078: was 29 and 11
   })
   it('names the real parts at each level', () => {
     const text = (l: (typeof C4_LEVELS)[number]) => { const m = c4Model(l, FACTS); return JSON.stringify([m.nodes, m.boundaries]) }
     for (const l of C4_LEVELS) {
       const s = text(l)
       for (const name of ['Person', 'Agent', 'Keycloak', 'OpenBao', 'VPS lane', 'GitHub', 'OIDC']) expect(s, `${l} ${name}`).toContain(name)
-      for (const name of ['hub-mcp', '29 tools', 'loop-engine', l === 'components' ? '19 loop graphs' : '19 bundled loop graphs', 'facts-db', 'PostgreSQL 16']) expect(s, `${l} ${name}`).toContain(name)
+      for (const name of ['hub-mcp', '35 tools', 'loop-engine', l === 'components' ? '19 loop graphs' : '19 bundled loop graphs', 'facts-db', 'PostgreSQL 16']) expect(s, `${l} ${name}`).toContain(name)
     }
     const ctr = c4Model('containers', FACTS)
     const node = (id: string) => ctr.nodes.find((n) => n.id === id)!
     expect(node('web').label).toBe('central-hub-app')
     expect(node('web').tech).toContain('Next.js')
-    expect(node('mcp').tech).toBe('29 tools, 11 admin-gated')
-    expect(node('mcp').desc).toContain('18 read-only')
+    expect(node('mcp').tech).toBe('35 tools, 13 admin-gated')
+    expect(node('mcp').desc).toContain('22 read-only')
     expect(node('le').tech).toBe('19 bundled loop graphs')
     expect(node('db').tech).toBe('PostgreSQL 16')
     expect(node('vps').kind).toBe('gated')
     expect(ctr.edges.find((e) => e.to === 'vps')!.dashed).toBe(true)
     const comp = c4Model('components', FACTS)
-    expect(comp.boundaries.map((b) => b.label)).toEqual(['central-hub-app', 'hub-mcp · 29 tools', 'loop-engine', 'facts-db · PostgreSQL 16'])
-    expect(comp.nodes.map((n) => n.label)).toEqual(expect.arrayContaining(['18 read tools', '11 write tools', '19 loop graphs', 'schema loop']))
-    expect(c4Model('context', FACTS).nodes.find((n) => n.id === 'hub')!.desc).toMatch(/hub-mcp \(29 tools: 18 read-only, 11 admin-gated\)/)
+    expect(comp.boundaries.map((b) => b.label)).toEqual(['central-hub-app', 'hub-mcp · 35 tools', 'loop-engine', 'facts-db · PostgreSQL 16'])
+    expect(comp.nodes.map((n) => n.label)).toEqual(expect.arrayContaining(['22 read tools', '13 write tools', '19 loop graphs', 'schema loop']))
+    expect(c4Model('context', FACTS).nodes.find((n) => n.id === 'hub')!.desc).toMatch(/hub-mcp \(35 tools: 22 read-only, 13 admin-gated\)/)
   })
   it('follows its facts rather than fixed numbers', () => {
     const m = c4Model('containers', { mcpTools: 31, mcpAdminTools: 13, loopGraphs: 20 })

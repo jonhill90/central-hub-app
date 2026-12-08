@@ -479,8 +479,10 @@ def run_workbench_chat(
     facts_factory: Callable[[], Any] | None = None,
     harness_wait: float = HARNESS_WAIT,
     sleep: Callable[[float], None] = time.sleep,
+    actor: str | None = None,
 ) -> dict:
-    """One chat turn, in the order the module names, kept in its thread; ChatRefused for every refusal or failure."""
+    """One chat turn, in the order the module names, kept in its thread; ChatRefused for every refusal or failure.
+    Spec 0078: `actor`, who sent it, is kept on the user message's metadata."""
     agent_id, messages, asked = check_chat_request(body)
     thread_id = check_thread_ref(body)
     agent = store.get_agent(agent_id)
@@ -495,12 +497,12 @@ def run_workbench_chat(
         answer, usage, reservation = _admitted(agent, agent_id, asked, messages, store, gate, transport, environ,
                                                secrets_dir, timer, facts_factory)
     except _ViaHarness as via:
-        return _harness_turn(store, via, thread, agent, messages, harness_wait, sleep)
+        return _harness_turn(store, via, thread, agent, messages, harness_wait, sleep, actor)
     except ChatRefused as exc:
-        exc.extra.update(_keep_refusal(store, thread, agent, prompt, exc))
+        exc.extra.update(_keep_refusal(store, thread, agent, prompt, exc, actor))
         raise
     try:
-        kept = _keep_turn(store, gate, thread, agent, prompt, answer, usage, usage_in_store)
+        kept = _keep_turn(store, gate, thread, agent, prompt, answer, usage, usage_in_store, actor)
     finally:
         gate.release(reservation)
     _record_speed(store, answer)
@@ -635,7 +637,7 @@ def harness_prompt(system: str, messages: list[dict]) -> str:
 
 
 def _harness_turn(store: WorkbenchStore, via: _ViaHarness, thread: dict | None, agent: Mapping[str, Any],
-                  messages: list[dict], wait: float, sleep: Callable[[float], None]) -> dict:
+                  messages: list[dict], wait: float, sleep: Callable[[float], None], actor: str | None = None) -> dict:
     """Spec 0044: the turn queued for its harness, kept and waited for as the module says."""
     provider, model_id = via.provider, via.model_id
     harness = provider_harness(provider)
@@ -646,10 +648,10 @@ def _harness_turn(store: WorkbenchStore, via: _ViaHarness, thread: dict | None, 
         refused = ChatRefused(503, "harness_unavailable",
                               f"no online worker runs {harness or 'the harness'}; start one (see /connect)", **named,
                               harness=harness)
-        refused.extra.update(_keep_refusal(store, thread, agent, prompt, refused))
+        refused.extra.update(_keep_refusal(store, thread, agent, prompt, refused, actor))
         raise refused
     try:
-        kept = append_prompt(store, thread=thread, agent=dict(agent), prompt=prompt)
+        kept = append_prompt(store, thread=thread, agent=dict(agent), prompt=prompt, actor=actor)
     except _KEPT_FAILURES:
         raise ChatRefused(503, "harness_unavailable", "the turn could not be kept, so it was not queued", **named,
                           harness=harness) from None
@@ -701,7 +703,7 @@ def _no_history() -> dict:
 
 
 def _keep_turn(store: WorkbenchStore, gate: PolicyGate, thread: dict | None, agent: Mapping[str, Any], prompt: str,
-               answer: dict, usage: tuple, usage_in_store: bool) -> dict:
+               answer: dict, usage: tuple, usage_in_store: bool, actor: str | None = None) -> dict:
     """The usage row written and the turn kept in its thread: one transaction with `usage_in_store`, else the gate's row
     first. What the answer adds: usage_recorded, usage_id, the thread's ids, thread_created and history_recorded."""
     reply = {"role": "assistant", "content": answer["reply"], "status": "ok", "provider_id": answer["provider_id"],
@@ -714,21 +716,22 @@ def _keep_turn(store: WorkbenchStore, gate: PolicyGate, thread: dict | None, age
     if usage_in_store:
         try:
             kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=reply,
-                               usage=(*usage, gate.now()))
+                               usage=(*usage, gate.now()), actor=actor)
             return {**_ids(kept), "usage_recorded": True, "usage_id": kept["usage_id"], "history_recorded": True}
         except _KEPT_FAILURES:
             recorded, usage_id = gate.record_usage_row(*usage)
             return {**_no_history(), "usage_recorded": recorded, "usage_id": _text_id(usage_id)}
     recorded, usage_id = gate.record_usage_row(*usage)
     try:
-        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=reply, usage_id=usage_id)
+        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=reply, usage_id=usage_id,
+                           actor=actor)
     except _KEPT_FAILURES:
         return {**_no_history(), "usage_recorded": recorded, "usage_id": _text_id(usage_id)}
     return {**_ids(kept), "usage_recorded": recorded, "usage_id": kept["usage_id"], "history_recorded": True}
 
 
 def _keep_refusal(store: WorkbenchStore, thread: dict | None, agent: Mapping[str, Any], prompt: str,
-                  refused: ChatRefused) -> dict:
+                  refused: ChatRefused, actor: str | None = None) -> dict:
     """A refused or failed turn kept as the prompt and a `system` receipt (blocked, or error for a provider's failure);
     the ids the refusal names, history_recorded false when it could not be kept."""
     meta = {"code": refused.code, "http_status": refused.status,
@@ -737,7 +740,7 @@ def _keep_refusal(store: WorkbenchStore, thread: dict | None, agent: Mapping[str
                "model_id": refused.extra.get("model_id"), "provider_id": refused.extra.get("provider_id"),
                "metadata": meta}
     try:
-        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=receipt)
+        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=receipt, actor=actor)
     except _KEPT_FAILURES:
         return _no_history()
     return {**_ids(kept), "history_recorded": True}
@@ -805,10 +808,10 @@ class WorkbenchChat:
         # Spec 0043: serve's ledger is the workbench's own database, so a turn's usage row joins its messages' transaction.
         self._usage_in_store = usage_in_store
 
-    def run(self, store: WorkbenchStore, body: Any) -> dict:
+    def run(self, store: WorkbenchStore, body: Any, actor: str | None = None) -> dict:
         return run_workbench_chat(body, store, self.gate, self._transport, environ=self._environ,
                                   secrets_dir=self._secrets_dir, usage_in_store=self._usage_in_store,
-                                  facts_factory=self.facts_factory, harness_wait=self.harness_wait)
+                                  facts_factory=self.facts_factory, harness_wait=self.harness_wait, actor=actor)
 
     def secret_status(self, provider: Mapping[str, Any]) -> str:
         return describe_provider_secret_status(provider["kind"], provider["base_url"], provider["secret_ref"],

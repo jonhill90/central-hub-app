@@ -11,7 +11,9 @@ answers `{connector_id, kind, action, status, http_status, latency_ms, reason, d
   (`path`; at most 32 KiB) and `search_notes` (`query`, `limit` 1 to 20, default 10).
 - Spec 0059: the lab systems' reads (connector_reads.py: Proxmox, Grafana, OPNsense, Keycloak, OpenBao, Kubernetes,
   each key sent in its own scheme) and Paperclip's catalog (paperclip.py, behind LOOP_ENGINE_PAPERCLIP_ENABLED).
-- Writes (`comment_issue`, `create_pr`, `append_note`, Paperclip's two) are never run on the call: on a `read_only`
+- Spec 0078: **Cloudflare** (`cloudflare`, against `https://api.cloudflare.com/client/v4`; connector_cloudflare.py):
+  `verify_token`, `list_zones`, `list_dns_records` and the write `upsert_dns_record`.
+- Writes (`comment_issue`, `create_pr`, `append_note`, Paperclip's two, `upsert_dns_record`) are never run on the call: on a `read_only`
   connector they are 403 `read_only_connector`; on an `approval_gated` one they are queued (connector_approvals.py,
   202 `queued` with the approval's id) and run once, with the key, when a person approves them (`run_approved`).
   Every other action is a read, which either mode allows.
@@ -23,7 +25,8 @@ no sentence names it, a path of the vault or the upstream's text. A GitHub conne
 repositories, at GitHub's lower rate); an Obsidian one must.
 
 The endpoint is checked again (`workbench.check_endpoint_url`: https, or http to loopback or a cluster Service with no
-key; never an address literal), the action's path is built from checked segments, each percent-encoded, under it, and
+key; never an address literal; spec 0078: a `cloudflare` one is https://api.cloudflare.com/client/v4 and nothing
+else), the action's path is built from checked segments, each percent-encoded, under it, and
 no redirect is followed. A public host goes through `safe_fetch.safe_request`: every address it resolves to must be
 public and the first is pinned, so a name that resolves to a private or link-local address is refused
 (`ssrf_blocked`). Loopback or a cluster Service (a self-hosted Obsidian beside loop-engine) is reached directly. The
@@ -67,12 +70,14 @@ from .connector_actions import (
     quoted as _quoted,
 )
 from .connector_approvals import Approvals
+from .connector_cloudflare import CLOUDFLARE_ACTIONS
 from .connector_reads import READ_CATALOG
 from .providers import redact_tree
 from .safe_fetch import FetchError, SsrfBlockedError, safe_request
 from .secret_resolver import SecretResolutionError, resolve_connector_secret
 from .workbench import (
     MAX_INT,
+    PINNED_CONNECTOR_ENDPOINTS,
     WorkbenchInvalid,
     WorkbenchNotFound,
     WorkbenchStore,
@@ -313,9 +318,10 @@ OBSIDIAN_ACTIONS: dict[str, Action] = {
     "append_note": Action("Append to a note (a write: queued for a person's approval)", ("path", "text"), True,
                           _append, _shape_appended),
 }
-# Spec 0059: the lab systems' reads (connector_reads.py) and Paperclip's catalog (paperclip.py), beside spec 0046's.
+# Spec 0059: the lab systems' reads (connector_reads.py) and Paperclip's catalog (paperclip.py), beside spec 0046's;
+# spec 0078: and Cloudflare's (connector_cloudflare.py).
 CATALOG: dict[str, dict[str, Action]] = {"git_forge": GITHUB_ACTIONS, "obsidian": OBSIDIAN_ACTIONS, **READ_CATALOG,
-                                         "paperclip": paperclip.ACTIONS}
+                                         "paperclip": paperclip.ACTIONS, "cloudflare": CLOUDFLARE_ACTIONS}
 
 
 def _ref(params: Mapping[str, Any]) -> str:
@@ -406,7 +412,8 @@ class ConnectorExecutor:
         params = _known(body.get("params", {}), action.params)
         action.build(params)  # type: ignore[misc] - every action has a builder; a bad parameter is refused here
         if action.writes:
-            row = self.approvals.enqueue(store, connector, name, dict(params), actor=actor or "api", run_id=run_id)
+            row = self.approvals.enqueue(store, connector, name, dict(params), actor=actor or "api", run_id=run_id,
+                                         ids=action.ids)
             return {"connector_id": connector["id"], "kind": connector["kind"], "action": name, "status": "queued",
                     "http_status": None, "latency_ms": None, "reason": "approval_required",
                     "data": {"approval_id": row["approval_id"], "approval_status": row["status"]}, "truncated": False}
@@ -428,8 +435,11 @@ class ConnectorExecutor:
         request = action.build(params)  # type: ignore[misc]
         token = self._token(connector, action)
         try:
-            base = check_endpoint_url(connector["endpoint_url"], connector["secret_ref"])
+            base = check_endpoint_url(connector["endpoint_url"], connector["secret_ref"], connector["kind"])
         except WorkbenchInvalid:
+            if connector["kind"] in PINNED_CONNECTOR_ENDPOINTS:  # spec 0078: a row saved elsewhere; its key is not sent
+                raise ConnectorRefused(409, "endpoint_not_allowed", f"a {connector['kind']} connector's endpoint_url is"
+                                       f" {PINNED_CONNECTOR_ENDPOINTS[connector['kind']]}: save it again on /connect") from None
             if connector["kind"] != "paperclip":
                 raise
             raise ConnectorRefused(409, "egress_not_allowed", "a Paperclip endpoint on the tailnet is reached only through"

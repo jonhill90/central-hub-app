@@ -15,7 +15,10 @@ hub-mcp stays read-only. When it is set, a call goes through, in order:
 3. the setting: HUB_MCP_LOOP_API_URL is https, or http on loopback or to a cluster Service (`*.svc`,
    `*.svc.cluster.local`), with no user, password, query or fragment; HUB_MCP_LOOP_API_TOKEN_FILE holds the bearer
    token, needed for any host but loopback. Anything else is `loop_control_misconfigured`;
-4. one request (GET /graphs, or a POST for the others): no proxy, no redirect followed, a 10-second timeout, at most MAX_BODY bytes read back.
+4. one request (GET /graphs, or a POST for the others): no proxy, no redirect followed, a 10-second timeout (a chat turn
+   CHAT_TIMEOUT_SECONDS), at most MAX_BODY bytes read back. Spec 0078: with a verified caller it carries
+   `X-Central-Hub-Actor: mcp:<preferred_username|sub>` (auth.current_actor), so loop-engine records who asked (a chat
+   message's sender, an approval's decider) rather than `api`, and refuses an approval by the one who requested it.
 
 Every reason is a fixed code (REASONS); no answer holds the URL, the token, the token file's path or an exception's
 text. loop-engine's answer comes back with the token, URL and token path cut out wherever they appear: its result
@@ -40,6 +43,9 @@ ADMIN_GROUPS_ENV = "HUB_MCP_ADMIN_GROUPS"
 DEFAULT_ADMIN_GROUPS = "lab-admins"
 
 TIMEOUT_SECONDS = 10
+CHAT_TIMEOUT_SECONDS = 120  # loop-engine's provider call (90 s) or harness wait (25 s), and the turn's keeping
+DECIDE_TIMEOUT_SECONDS = 30  # an approve runs the connector's write (10 s) before it answers
+ACTOR_HEADER = "X-Central-Hub-Actor"
 MAX_BODY = 256 * 1024
 TOKEN_MAX = 4096
 DETAIL_MAX = 300
@@ -86,8 +92,10 @@ STATUS_REASONS = {
     503: "loop_api_unavailable",
 }
 LOOP_API_ERROR = "loop_api_error"
-# loop-engine's refusal codes passed on as `code` (spec 0059: Paperclip's adapter switched off there); any other is dropped.
-PASSED_CODES = frozenset({"paperclip_disabled"})
+# loop-engine's refusal codes passed on as `code` (spec 0059: Paperclip's adapter switched off there; spec 0078: an
+# approval decided already or by its own requester, and a chat thread's refusals); any other is dropped.
+PASSED_CODES = frozenset({"paperclip_disabled", "approval_not_pending", "self_approval_forbidden", "thread_not_found",
+                          "thread_archived", "thread_agent_mismatch", "agent_not_found", "harness_unavailable"})
 REASONS = frozenset({NOT_CONFIGURED, MISCONFIGURED, FORBIDDEN, FORBIDDEN_READER, UNREACHABLE, TIMEOUT, REDIRECT, BAD_RESPONSE,
                      LOOP_API_ERROR, *STATUS_REASONS.values()})
 
@@ -199,7 +207,7 @@ def _scrub(text: str, secrets: tuple[str, ...]) -> str:
     return text[: DETAIL_MAX - 1] + "…" if len(text) > DETAIL_MAX else text
 
 
-def _call(path: str, body: dict | None, method: str | None = None) -> dict:
+def _call(path: str, body: dict | None, method: str | None = None, timeout: float = TIMEOUT_SECONDS) -> dict:
     """POST body as JSON to loop-engine at path (or `method`, such as PATCH, spec 0039), or GET it when body is None;
     the tool's answer. Never raises for loop-engine's state."""
     base, loopback = _base_url()
@@ -209,11 +217,14 @@ def _call(path: str, body: dict | None, method: str | None = None) -> dict:
         headers["Content-Type"] = "application/json"
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    actor = auth.current_actor()
+    if actor:  # spec 0078: already cut to loop-engine's actor alphabet, so nothing in it can end or fold a header
+        headers[ACTOR_HEADER] = actor
     data = None if body is None else json.dumps(body).encode("utf-8")
     method = method or ("GET" if body is None else "POST")
     req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
     try:
-        with _opener().open(req, timeout=TIMEOUT_SECONDS) as resp:
+        with _opener().open(req, timeout=timeout) as resp:
             status, raw = resp.status, resp.read(MAX_BODY + 1)
     except urllib.error.HTTPError as exc:
         status = exc.code
@@ -251,14 +262,18 @@ def _call(path: str, body: dict | None, method: str | None = None) -> dict:
                  "reason": STATUS_REASONS.get(status, LOOP_API_ERROR)}
     if isinstance(answer, dict) and isinstance(answer.get("error"), str):
         out["detail"] = _scrub(answer["error"], secrets)
-    if isinstance(answer, dict) and answer.get("code") in PASSED_CODES:
-        out["code"] = answer["code"]
+    if isinstance(answer, dict):
+        # A connector refusal names its code at the top; a chat refusal under `refusal` (spec 0078).
+        refusal = answer.get("refusal") if isinstance(answer.get("refusal"), dict) else {}
+        code = answer.get("code") if answer.get("code") in PASSED_CODES else refusal.get("code")
+        if code in PASSED_CODES:
+            out["code"] = code
     if isinstance(answer, dict) and isinstance(answer.get("errors"), list):
         out["errors"] = [_scrub(str(e), secrets) for e in answer["errors"][:ERRORS_MAX]]
     return out
 
 
-def _control(check_args, path_and_body, admin: bool = True) -> dict:
+def _control(check_args, path_and_body, admin: bool = True, timeout: float = TIMEOUT_SECONDS) -> dict:
     """The fixed order: configured, then the caller, then the arguments, then the setting and the one request."""
     if not configured():
         return _absent(NOT_CONFIGURED)
@@ -269,7 +284,7 @@ def _control(check_args, path_and_body, admin: bool = True) -> dict:
     check_args()
     path, body, *method = path_and_body()
     try:
-        return _call(path, body, *method)
+        return _call(path, body, *method, timeout=timeout)
     except _Absent as exc:
         return _absent(exc.reason)
 

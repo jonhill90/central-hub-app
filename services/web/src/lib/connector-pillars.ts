@@ -3,8 +3,8 @@
 // the same policy boundary). Pillar 2, Platform & Infrastructure Connectors: Cloudflare, Azure, OpenBao, Proxmox, GitHub,
 // OPNsense, Tailscale and Kubernetes (c1 / Talos), each with its capability mode, its secret boundary and where to
 // configure and test it. Every state is from this request's reads (the providers, the saved connectors, the acpx
-// workers); an entry nothing was saved for says "not connected", and Cloudflare, which loop-engine has no connector kind
-// for yet, says "catalog only". Nothing here reads or sends anything.
+// workers); an entry nothing was saved for says "not connected", and one loop-engine has no connector kind for says
+// "catalog only" (spec 0078 gave Cloudflare its kind, so none does today). Nothing here reads or sends anything.
 import type { HarnessView } from './acpx'
 import {
   CONNECTOR_TEMPLATES, HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT,
@@ -125,9 +125,9 @@ export function boundaryOf(ref: string | null | undefined): string {
 }
 
 interface PlatformSpec { id: string; name: string; brand: string | null; summary: string; kind: ConnectorKind | null; template: string | null; mode: AccessMode; boundary: string }
-/** Pillar 2's systems: each with its loop-engine connector kind and quick-connect template, or none yet (Cloudflare). */
+/** Pillar 2's systems: each with its loop-engine connector kind and quick-connect template (spec 0078: Cloudflare's too). */
 export const PLATFORM_CONNECTORS: readonly PlatformSpec[] = [
-  { id: 'cloudflare', name: 'Cloudflare', brand: null, summary: 'DNS zones and records, the DNS-01 challenge, Zero Trust.', kind: null, template: null, mode: 'approval_gated', boundary: 'OpenBao vault · connectors/cloudflare (a zone-scoped token)' },
+  { id: 'cloudflare', name: 'Cloudflare', brand: 'cloudflare', summary: 'DNS zones and records: list, read, and an approval-gated record upsert.', kind: 'cloudflare', template: 'cloudflare', mode: 'read_only', boundary: '' },
   { id: 'azure', name: 'Azure', brand: 'opentofu', summary: 'Plan and apply on Azure through OpenTofu.', kind: 'azure_tofu', template: 'azure-tofu', mode: 'approval_gated', boundary: '' },
   { id: 'openbao', name: 'OpenBao', brand: 'openbao', summary: 'The secrets vault: health and seal status.', kind: 'openbao', template: 'openbao', mode: 'read_only', boundary: '' },
   { id: 'proxmox', name: 'Proxmox VE', brand: 'proxmox', summary: 'VM and container lifecycle on the hypervisor.', kind: 'proxmox', template: 'proxmox', mode: 'approval_gated', boundary: '' },
@@ -143,7 +143,7 @@ export function platformPillar(view: WorkbenchView): PillarEntry[] {
     const t = CONNECTOR_TEMPLATES.find((x) => x.id === p.template) ?? null
     if (!p.kind) {
       return { id: p.id, name: p.name, brand: p.brand, summary: p.summary, state: 'catalog', status: 'Catalog only', mode: p.mode, boundary: p.boundary, configureHref: '/connect/systems', testId: null,
-        note: 'loop-engine has no Cloudflare connector kind yet: adding one is a loop-engine change. Until then nothing reads a zone.' }
+        note: `loop-engine has no ${p.name} connector kind yet: adding one is a loop-engine change.` }
     }
     const kind = p.kind
     const r = connector(view, (c) => c.kind === kind)

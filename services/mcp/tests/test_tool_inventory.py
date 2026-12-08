@@ -1,6 +1,7 @@
-"""Spec 0043: hub-mcp's tool inventory, the list the web app's /connect card shows. The server registers exactly 29 tools,
-in this order; 18 are read-only and 11 are admin-gated control tools, each refused to a signed-in caller who is not in
-HUB_MCP_ADMIN_GROUPS before any argument is checked or any call is made.
+"""Spec 0043: hub-mcp's tool inventory, the list the web app's /connect card shows. The server registers exactly 35 tools
+(29 before spec 0078), in this order; 22 are read-only and 13 are admin-gated control tools, each refused to a signed-in
+caller who is not in HUB_MCP_ADMIN_GROUPS before any argument is checked or any call is made. Spec 0078: three of the
+read-only tools (chat_list_threads, chat_read_thread, approval_list) are admin only as well, as the web app's /chat is.
 """
 
 import asyncio
@@ -12,18 +13,21 @@ from hub_mcp import auth, loop_control, server
 READ_ONLY = (
     "hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats",
     "loop_runs", "loop_run_detail", "loop_graphs", "work_list", "work_get", "ontology_read", "facts_neighbors",
-    "facts_path", "facts_blast_radius", "facts_contradictions", "rag_search",
+    "facts_path", "facts_blast_radius", "facts_contradictions", "rag_search", "chat_list_threads", "chat_read_thread",
+    "approval_list", "gateway_policy_status",
 )
+ADMIN_READS = ("chat_list_threads", "chat_read_thread", "approval_list")
 ADMIN_GATED = (
     "loop_start", "loop_steer", "loop_approve", "loop_resume", "work_create", "work_claim", "work_update",
-    "work_handoff", "work_release", "work_comment", "facts_assert",
+    "work_handoff", "work_release", "work_comment", "facts_assert", "chat_send", "approval_decide",
 )
 ORDER = (
     "hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats",
     "loop_runs", "loop_run_detail", "loop_graphs", "loop_start", "loop_steer", "loop_approve", "loop_resume",
     "work_list", "work_get", "work_create", "work_claim", "work_update", "work_handoff", "work_release",
     "work_comment", "ontology_read", "facts_neighbors", "facts_path", "facts_blast_radius", "facts_contradictions",
-    "rag_search", "facts_assert",
+    "rag_search", "facts_assert", "chat_list_threads", "chat_read_thread", "chat_send", "approval_list",
+    "approval_decide", "gateway_policy_status",
 )
 # The fewest arguments each admin tool takes; the caller is refused before any of them is checked.
 ADMIN_CALLS = {
@@ -31,6 +35,8 @@ ADMIN_CALLS = {
     "work_create": ("t",), "work_claim": ("t", "a"), "work_update": ("t", 1), "work_handoff": ("t", "a", "b", "n"),
     "work_release": ("t", "a"), "work_comment": ("t", "a", "b"),
     "facts_assert": ("svc:a", "status", "up", "sourced", "doc", "ref"),
+    "chat_list_threads": (), "chat_read_thread": ("ct-00000000",), "chat_send": ("hi", "a"), "approval_list": (),
+    "approval_decide": ("apr-" + "0" * 24, "approve"),
 }
 
 
@@ -38,20 +44,20 @@ def _tools() -> list:
     return asyncio.run(server.mcp.list_tools())
 
 
-def test_the_server_registers_29_tools_18_read_only_and_11_admin_gated():
+def test_the_server_registers_35_tools_22_read_only_and_13_admin_gated():
     names = [t.name for t in _tools()]
-    assert tuple(names) == ORDER and len(names) == 29 == len(set(names))
-    assert len(READ_ONLY) == 18 and len(ADMIN_GATED) == 11
+    assert tuple(names) == ORDER and len(names) == 35 == len(set(names))
+    assert len(READ_ONLY) == 22 and len(ADMIN_GATED) == 13
     assert set(READ_ONLY) | set(ADMIN_GATED) == set(names) and not set(READ_ONLY) & set(ADMIN_GATED)
     admin_doc = {t.name for t in _tools() if "Admin only" in (t.description or "")}
-    assert admin_doc == set(ADMIN_GATED)
+    assert admin_doc == set(ADMIN_GATED)  # the marker of a control tool; the three admin reads say HUB_MCP_ADMIN_GROUPS
 
 
 def test_each_admin_gated_tool_refuses_a_signed_in_caller_who_is_not_an_admin(monkeypatch):
     monkeypatch.setenv(loop_control.URL_ENV, "http://127.0.0.1:9")
     monkeypatch.delenv(loop_control.ADMIN_GROUPS_ENV, raising=False)
     calls = []
-    monkeypatch.setattr(loop_control, "_call", lambda *a: calls.append(a) or {"ok": True, "result": {"graphs": []}})
+    monkeypatch.setattr(loop_control, "_call", lambda *a, **k: calls.append(a) or {"ok": True, "result": {"graphs": []}})
     token = auth._caller.set(frozenset({"lab-viewers"}))
     try:
         for name, args in ADMIN_CALLS.items():
@@ -59,7 +65,7 @@ def test_each_admin_gated_tool_refuses_a_signed_in_caller_who_is_not_an_admin(mo
         assert server.loop_graphs().get("available") is not False  # a reader may list graphs
     finally:
         auth._caller.reset(token)
-    assert set(ADMIN_CALLS) == set(ADMIN_GATED) and calls == [("/graphs", None)]
+    assert set(ADMIN_CALLS) == set(ADMIN_GATED) | set(ADMIN_READS) and calls == [("/graphs", None)]
 
 
 @pytest.mark.parametrize("name", READ_ONLY)

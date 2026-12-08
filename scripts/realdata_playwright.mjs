@@ -21,7 +21,11 @@
 // (overflow_x); cfg.route_keys names a route's result by a key in place of its path (a real notebook folder or note).
 // Spec 0070: read0070() reads each page's first-screen and backlog-item numbers, and on a desktop's /facts, after both
 // PNGs, the pointer is moved onto the 3D stage's probe hub (no click) and the hovered page photographed (`-hover.png`).
-// Spec 0071: read0071() reads /'s ask card, /agents' roster and /agents/[agent]'s stat sheet, sessions and fleet. Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
+// Spec 0071: read0071() reads /'s ask card, /agents' roster and /agents/[agent]'s stat sheet, sessions and fleet.
+// Spec 0072: read0072() reads /runs' recorded beats, /facts' dock beats and the Compiled Wiki (counts and flags only);
+// on /runs the pick-up sprite's tile is read twice, a hop apart, to see it move; /facts#wiki waits for the wiki to open;
+// the brain capture also reads its clusters' bubbles and orreries (window.__FACTS_BRAIN_STATE__).
+// Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
 // Node's global root (`npm root -g`), as a tool like psql is.
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
@@ -280,6 +284,46 @@ function read0071(seed) {
   return out
 }
 
+/** Spec 0072: /runs' recorded beats (the verdict sorter, the hand-off Sankey, the night shift's threads and sprite, the
+ *  verified stamp, the terminal tree, the escalation bar, the search fan and the entropy trace), /facts' dock beats (the
+ *  live waffle, the proof trail, the local graph, the agents over the graph) and the Compiled Wiki (tangle, tree, badges,
+ *  touched entities). Counts and flags only: no node, run, entity or label leaves the page. */
+function read0072() {
+  const q = (s) => document.querySelector(s)
+  const all = (s) => [...document.querySelectorAll(s)]
+  const num = (el, a) => Number(el?.getAttribute(a) ?? 0) || 0
+  const out = {}
+  const deck = q('[data-deck="runs"]')
+  if (deck) {
+    const sorter = q('[data-testid="runs-verdict-sorter"] [data-verdicts]'), flow = deck.querySelector('[aria-label="Hand-off flow"]'), ns = deck.querySelector('[data-night-filled]')
+    const sprite = deck.querySelector('[data-testid="pickup-sprite"]'), stamp = deck.querySelector('[data-testid="runs-stamp"]'), fan = deck.querySelector('[data-fan-branches]')
+    const esc = deck.querySelector('[aria-label="Owner escalation"]')
+    out.runs_beats = { sorter_verdicts: num(sorter, 'data-verdicts'), sorter_particles: num(sorter, 'data-sorter-particles'),
+      handoffs: num(flow, 'data-handoffs'), sankey_bands: flow ? flow.querySelectorAll('[data-flow]').length : 0, handoff_particles: flow ? flow.querySelectorAll('.xr-handoff-particle').length : 0,
+      night_filled: num(ns, 'data-night-filled'), threads: ns ? ns.querySelectorAll('.xr-brief-thread').length : 0,
+      sprite: !!sprite, sprite_hops: num(sprite, 'data-hops'), sprite_tile: sprite ? num(sprite, 'data-hop-tile') : null,
+      stamp: stamp?.getAttribute('data-stamp') ?? null, stamp_checks: num(stamp, 'data-checks'), stamp_log: num(stamp, 'data-log'), stamp_advisor: num(stamp, 'data-advisor'),
+      tree_branches: num(deck.querySelector('[data-tree-branches]'), 'data-tree-branches'), escalation_bar: !!esc, escalations: num(esc, 'data-escalations'),
+      fan_branches: num(fan, 'data-fan-branches'), fan_route: num(fan, 'data-fan-route'), fan_front: fan?.getAttribute('data-fan-front') === 'true', trace_points: num(fan, 'data-trace') }
+  }
+  const dock = q('[data-testid="facts-xr-dock"]')
+  if (dock) {
+    const local = dock.querySelector('[data-testid="facts-xr-local"]')
+    out.facts_dock_beats = { waffle_live: num(dock.querySelector('[data-testid="facts-xr-waffle"]'), 'data-waffle-live'), proof: !!dock.querySelector('[data-proof-verdict]'),
+      proof_verdict: dock.querySelector('[data-proof-verdict]')?.getAttribute('data-proof-verdict') ?? null,
+      local_links: num(local, 'data-local-links'), local_lit: num(local, 'data-local-lit'), local_contra: num(local, 'data-local-contra'),
+      agents_on_graph: num(q('[data-agents-on-graph]'), 'data-agents-on-graph'), dock_events: num(dock, 'data-dock-events') }
+  }
+  const wiki = q('section.fw')
+  if (wiki) {
+    const tt = wiki.querySelector('[data-testid="wiki-tangle-tree"]')
+    out.wiki = { entities: num(wiki, 'data-wiki-entities'), hubs: num(wiki, 'data-wiki-hubs'), tangle_nodes: num(tt, 'data-tangle-nodes'), tangle_links: num(tt, 'data-tangle-links'),
+      tree_nodes: num(tt, 'data-tree-nodes'), tree_touched: num(tt, 'data-tree-touched'), badges: all('section.fw .fw-grade').length, cells: all('section.fw .fw-cells .xr-cell').length,
+      touched: all('section.fw .fw-entry.fw-touched').length, open_touched: all('section.fw details.fw-hot[open]').length, contradicted: all('section.fw .fw-entry[data-contradicted]').length }
+  }
+  return out
+}
+
 /** Spec 0070 (XR-HILL90-PATTERNS): on a desktop's /facts, the pointer moved onto the busiest labelled hub the 3D stage
  *  reports (its probe); what the stage and the dock then say. Null when the stage gives no probe. */
 async function hoverProbe(page) {
@@ -363,6 +407,8 @@ function readBrain() {
     hologram: !!document.querySelector('.lkg-stage.holo'),
     stage_renderer: stage?.getAttribute('data-renderer') ?? null,
     lit_pixel_ratio: lit,
+    // Spec 0072 (XR-H04): the clusters' bubbles and orreries the brain drew.
+    clusters: window.__FACTS_BRAIN_STATE__ ?? null,
   }
 }
 
@@ -416,6 +462,11 @@ async function capture(ctx, vp, route, brain = false) {
     })
   } else {
     await page.waitForTimeout(600)
+    // Spec 0072: /facts#wiki opens the Compiled Wiki once the page runs.
+    if (route.endsWith('#wiki')) {
+      try { await page.waitForFunction(() => !!document.querySelector('[data-testid="wiki-tangle-tree"]'), null, { timeout: 15000, polling: 100 }) } catch { r.wiki_wait = 'timed out before the wiki opened' }
+      await page.waitForTimeout(250)
+    }
     if (route === '/notebook' && await page.evaluate(() => !!document.querySelector('[data-testid="notebook-graph"][data-state="graph"]'))) {
       // Spec 0066: the vault in 3D draws and settles its layout (a browser with no WebGL says so).
       try { await page.waitForFunction(() => window.__NOTEBOOK_GRAPH_STATE__?.renderer === 'none' || window.__NOTEBOOK_GRAPH_STATE__?.settled === true, null, { timeout: FACTS_SETTLE_MS, polling: 100 }) } catch { r.notebook_wait = 'timed out before the layout settled' }
@@ -431,6 +482,15 @@ async function capture(ctx, vp, route, brain = false) {
   // squares are read and photographed once the last row has filled.
   if (!brain && await page.evaluate(() => !!document.querySelector('[data-testid="agent-stat-sheet"]'))) await page.waitForTimeout(1800)
   if (!brain) Object.assign(r, await page.evaluate(read0071, cfg.seed_run_id ?? null))
+  // Spec 0072: the recorded beats; on /runs the sprite's tile is read again a hop and a half later, to see it move.
+  if (!brain) {
+    Object.assign(r, await page.evaluate(read0072))
+    if (r.runs_beats?.sprite && r.runs_beats.sprite_hops > 1) {
+      await page.waitForTimeout(2100)
+      const again = await page.evaluate(() => Number(document.querySelector('[data-testid="pickup-sprite"]')?.getAttribute('data-hop-tile') ?? -1))
+      r.runs_beats.sprite_moved = again !== r.runs_beats.sprite_tile
+    }
+  }
   r.screenshot = shotName(vp, route, brain)
   await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot), fullPage: false })
   r.first_screen_delta = await firstScreenDelta(ctx, r.screenshot)

@@ -2,7 +2,7 @@
 // (src/lib/hub-activity-stream.ts) or live Hub counts, and shows an honest idle state when there are none.
 export { AgentCursor, BotHead, IdleNote, LiveBadge, VerbPill } from './parts'
 export { ActivityStepper, AgentOrbLayer, ContradictionArc, LinkPulse, NeighbourSpotlight, VerbTagOverlay, verbTone, type OverlayNode } from './GraphOverlays'
-export { paintAgentOrbs, paintContradictions, paintGloss, paintLensStreak, paintLinkPulses, paintOrrery, paintPedestal, paintVerbTags, toScreen, type Tones } from './canvas'
+export { paintAgentCursor, paintAgentOrbs, paintClusterBubble, paintContradictions, paintGloss, paintLensStreak, paintLinkPulses, paintOrrery, paintPedestal, paintVerbTags, toScreen, type Tones } from './canvas'
 export { EvidenceWaffle, ProofTrailPanel } from './Evidence'
 export { ChangedOvernightDigest, DefaultIfNoReplyCard, MilestoneTrack, NightShiftGrid, slotBrush } from './HomeInteractions'
 export { AgentOrgChart, BoxActivityCard, RadarAgentPicker, orgLayout } from './RunInteractions'

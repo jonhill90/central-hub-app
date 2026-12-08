@@ -2056,6 +2056,36 @@ main:has(> .facts-page), main:has(.facts-page) { max-width: 1440px; padding-top:
 .fw-was-tag { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
 .fw-link { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .fw-when { font-size: 11.5px; }
+/* Spec 0072 (XR-H50, XR-HI5): the wiki's evidence-grade badges and cells, the entities the agents' events touched, and the
+   tangle → tree figure. */
+.fw-grade { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 10.5px; font-weight: 600; white-space: nowrap; vertical-align: 1px; }
+.fw-grade.tg-measured_live { border-color: var(--text); color: var(--text); }
+.fw-grade.tg-sourced { border-color: var(--info); color: var(--info); }
+.fw-grade.tg-inferred { border-style: dashed; color: var(--muted); }
+.fw-grade.tg-not_tested { border-color: color-mix(in srgb, var(--warn) 70%, var(--border)); color: var(--warn); }
+.fw-cells { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 0 4px; }
+.fw-cells .xr-cell { display: inline-block; width: 9px; height: 9px; }
+.fw-cells .xr-cell.was { opacity: .45; }
+.fw-entry.fw-touched { border-left: 3px solid var(--cat-2); padding-left: 8px; background: color-mix(in srgb, var(--cat-2) 7%, transparent); border-radius: calc(var(--radius) / 2); }
+.fw-entry[data-contradicted] { border-left-color: var(--danger); }
+.fw-live { display: inline-flex; align-items: baseline; gap: 6px; font-weight: 400; }
+.fw-contra { padding: 0 6px; border: 1px solid var(--danger); border-radius: 999px; color: var(--danger); font-size: 10.5px; font-weight: 600; }
+.fw-hub.fw-hot { border-color: color-mix(in srgb, var(--cat-2) 55%, var(--border)); }
+.fw-live-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--cat-2); animation: hub-beacon 1.6s ease-in-out infinite; }
+.fw-tangle { margin: 0; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface); }
+.fw-tangle-svg { display: block; width: 100%; height: auto; }
+.fw-tangle-svg text { fill: var(--text); font: 10.5px system-ui, -apple-system, "Segoe UI", sans-serif; }
+.fw-tangle-svg .fw-t-cap { fill: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
+.fw-t-link { stroke: var(--muted); stroke-opacity: .35; stroke-width: .9; }
+.fw-t-dot { fill: var(--muted); }
+.fw-t-dot.on, .fw-t-node.on, .fw-t-move.on { fill: var(--cat-2); }
+.fw-t-branch { fill: none; stroke: var(--border); stroke-width: 1.2; }
+.fw-t-branch.on { stroke: var(--cat-2); stroke-width: 1.8; }
+.fw-t-node { fill: var(--info); }
+.fw-t-node.d0 { fill: var(--text); }
+.fw-t-move { fill: var(--info); opacity: .85; }
+@media (prefers-reduced-motion: reduce) { .fw-live-dot, .fw-t-move { animation: none; } }
+html[data-motion="reduced"] .fw-live-dot, html[data-motion="reduced"] .fw-t-move { animation: none; }
 @media (prefers-reduced-motion: reduce) { .lkg-chip-dot, .lkg-activity-chip.on .lkg-chip-dot { animation: none; } .lkg-ped-stat { transition: none; } }
 html[data-motion="reduced"] .lkg-activity-chip.on .lkg-chip-dot { animation: none; }
 html[data-motion="reduced"] .lkg-ped-stat { transition: none; }
@@ -2777,6 +2807,16 @@ input.studio-title:hover, input.studio-title:focus { border-color: var(--border)
 .xd-grid .xr-cell.live { box-shadow: 0 0 0 1.5px var(--info); animation: xd-live 1.8s ease-in-out infinite; }
 .xd-live { color: var(--info); font-weight: 600; }
 @keyframes xd-live { 50% { opacity: .55; } }
+/* Spec 0072 (XR-H02): the spotlit node's local graph in the dock. */
+.xd-local { display: block; width: 100%; max-width: 280px; height: auto; margin: 4px 0 6px; }
+.xd-l-link { stroke: var(--muted); stroke-opacity: .45; stroke-width: 1; }
+.xd-l-link.on { stroke: var(--cat-2); stroke-opacity: .9; stroke-width: 1.6; stroke-dasharray: 4 3; animation: hub-dash-flow 1.4s linear infinite; }
+.xd-l-node { fill: var(--raised); stroke: var(--info); stroke-width: 1.2; }
+.xd-l-node.on { fill: var(--cat-2); }
+.xd-l-focus { fill: var(--info); stroke: var(--surface); stroke-width: 2; }
+.xd-l-node.contra, .xd-l-focus.contra { stroke: var(--danger); stroke-width: 2.4; }
+@media (prefers-reduced-motion: reduce) { .xd-l-link.on { animation: none; } }
+html[data-motion="reduced"] .xd-l-link.on { animation: none; }
 @media (prefers-reduced-motion: reduce) { .xd-grid .xr-cell.live { animation: none; } }
 html[data-motion="reduced"] .xd-grid .xr-cell.live { animation: none; }
 @media (max-width: 900px) { .bl-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

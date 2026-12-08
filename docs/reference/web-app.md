@@ -544,3 +544,19 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 - **`/agents`:** the page opens on the roster (`RosterGrid` in `src/components/interactions/AgentRoster.tsx`): one card per workbench agent or sheet, and each starter blueprint no agent has taken as a dashed ghost node. Each card has its role picture in a status aura (working, waiting, asleep, ghost), its bot head, model, box, skills, tools and loops, its live activity, its sessions and its page. The agent cursor lands on the agent acting most recently, or is parked and says so. Labels wrap; none is cut.
 - **`/agents/[agent]`:** I1's stat sheet (`StatSheetI1`): the heading, the sheet's purpose, the rules, then six rows (Skills, Tools, Loops, Ceiling, Box, Runs) that fill row by row; a row the events touch is lit. Beside it the sessions list (the agent's runs: status, node, verdict badge, link to `/runs/[runId]`; the page reads the steps of its loops' newest 8 runs) and the fleet as cards with bot heads and the cursor, then the newest turn.
 - Tested in `tests/spec0071.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).
+
+## The last XR beats, fired by recorded events (spec 0072)
+
+[Spec 0072](../specs/0072-recorded-runs-and-facts-xr-beats.md):
+
+- **`/runs`:** the deck's views, under the escalation bar:
+  - the night shift with a thread from its brief to each filled tile, and the task pick-up sprite hopping from tile to tile in pick-up order (`PickupSprite`, `pickupHops()`), beside the terminal agent tree;
+  - the newest delivered run's verified stamp (`RunStampCard`: check bars filling one by one, the stamp flashing and landing, advisor moments and the session log), beside the hand-off Sankey, whose particles travel along its bands;
+  - the search fan, which a `gather` step now opens, beside the swarm.
+
+  The compact verdict sorter sends particles along its judges' trajectories, drifts the newest verdict's lane name and climbs to its counts.
+- **`/facts`:**
+  - **The 3D stage:** every sphere is glossy in both themes. The busiest hubs get a cluster bubble and an orrery, lit when an event lands in them, and the newest event's agent cursor sits at its node. The Fibonacci Brain draws the bubbles and orreries too.
+  - **The dock:** the spotlight draws the spotlit node's local graph.
+  - **The Compiled Wiki:** it opens at `/facts#wiki`, lights and opens the entities the events touched, badges every sentence with its evidence grade, gives every entity a row of grade cells, and shows the tangle becoming the tree.
+- Tested in `tests/spec0072.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).

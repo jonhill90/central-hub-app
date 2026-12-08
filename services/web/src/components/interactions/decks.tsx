@@ -5,11 +5,11 @@
 // shows its own idle state. `now` is the server's clock at render, so the page and the browser say the same ages.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { RunSummary } from '@/lib/hub'
-import { agentScenes, escalations, orgChart, radarBlips, statSheet, type HubActivityEvent, type StatInput } from '@/lib/hub-activity-stream'
+import { agentScenes, escalations, orgChart, radarBlips, stampRun, statSheet, type HubActivityEvent, type StatInput } from '@/lib/hub-activity-stream'
 import { useHubActivityStream, useReducedMotion } from '../useHubActivityStream'
 import { LiveBadge, IdleNote } from './parts'
 import { ChangedOvernightDigest, ChangedOvernightStrip, DefaultIfNoReplyCard, MilestoneTrack, NightShiftGrid } from './HomeInteractions'
-import { AgentOrgChart, BoxActivityCard, EdgeBundledRunGraph, EscalationBar, HandoffFlow, RadarAgentPicker, SearchFanTrace, SwarmPlume, TaskPickupStrip, TerminalAgentTree, VerdictSorter, VerifiedStamp } from './RunInteractions'
+import { AgentOrgChart, BoxActivityCard, EdgeBundledRunGraph, EscalationBar, HandoffFlow, RadarAgentPicker, RunStampCard, SearchFanTrace, SwarmPlume, TaskPickupStrip, TerminalAgentTree, VerdictSorter, VerifiedStamp } from './RunInteractions'
 import { AgentTurnCard, AgentsAtWorkStrip, FleetList, OneScenePerAgent, StatSheet20 } from './AgentInteractions'
 import type { TurnView } from '@/lib/harness-visuals'
 import { HoloAgentCard } from './HoloAgentCard'
@@ -94,7 +94,9 @@ export function runsAgentHref(agent: string | null, query: Readonly<Record<strin
 /** /runs and /loops: the owner's escalations, the night shift and the agent tree first; then the hand-offs, the search
  *  fan and its trace, the runs bundled by loop and the task pick-ups. Spec 0062: first of all the agent radar (it filters
  *  the org chart here and the runs list below) and the agent org chart with its live link pulses. Spec 0069: the verdict
- *  sorter (compact) beside them, so the judges' verdicts are on the first screen. */
+ *  sorter (compact) beside them, so the judges' verdicts are on the first screen. Spec 0072: the night shift with its
+ *  brief-to-grid threads and hopping pick-up sprite beside the agent tree, then the newest delivered run's verified stamp
+ *  beside the hand-off Sankey, then the search fan beside the swarm. */
 export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query = {} }: DeckProps & { runs: readonly RunSummary[]
   /** Spec 0062: the agent the address picked (?agent=), and the page's other parameters for the radar's links. */
   agent?: string | null; query?: Readonly<Record<string, string>> }) {
@@ -119,6 +121,12 @@ export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query
     window.dispatchEvent(new CustomEvent(RUNS_AGENT_EVENT, { detail: a }))
   }
   const live = liveRuns.some((r) => r.status === 'RUNNING')
+  // Spec 0072 (XR-H39): the run /runs stamps, the newest delivered with a receipt (its receipt as the stream says).
+  const stamped = useMemo(() => {
+    const r = stampRun(liveRuns)
+    const end = r ? events.find((e) => e.source === 'loop.runs' && e.runId === r.run_id) : undefined
+    return r ? { ...r, receipt_sha256: end?.sha256 ?? r.receipt_sha256 } : null
+  }, [liveRuns, events])
   // Spec 0070: with no event read, every view below the top row is idle, so they fold into one closed row (each still
   // drawn, with its own idle note) and the runs list, Start Run and the loop definitions come up the first screen.
   const idle = events.length === 0
@@ -126,17 +134,18 @@ export function RunsActivityDeck({ initial, poll, now, runs, agent = null, query
     <>
       <EscalationBar events={events} now={now} />
       <div className="xr-grid-2">
-        <NightShiftGrid events={events} now={now} title="Night-shift grid" />
+        <NightShiftGrid events={events} now={now} title="Night-shift grid" beats={{ still }} />
         <TerminalAgentTree events={events} />
       </div>
       <div className="xr-grid-2">
-        <HandoffFlow events={events} />
-        <SearchFanTrace events={events} />
+        <RunStampCard run={stamped} events={events} still={still} />
+        <HandoffFlow events={events} still={still} />
       </div>
       <div className="xr-grid-2">
+        <SearchFanTrace events={events} />
         <SwarmPlume events={events} still={still} />
-        <EdgeBundledRunGraph runs={liveRuns} />
       </div>
+      <EdgeBundledRunGraph runs={liveRuns} />
       <TaskPickupStrip events={events} now={now} />
     </>
   )

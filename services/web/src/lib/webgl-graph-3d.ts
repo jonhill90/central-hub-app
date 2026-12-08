@@ -8,8 +8,8 @@
 //   group's anchor on a Fibonacci sphere, so a hub's members gather round it as a 3D cluster instead of a flat ring. It is
 //   seeded from the node ids, never from Math.random, so the server, the browser and a test get the same picture;
 // - the renderer: one WebGL 1 context drawing a background gradient, lines (edges, rings, a grid floor) and point sprites
-//   (nodes, stars, comets) with depth fog; additive glow on a dark theme, alpha-blended lit spheres with a dark rim on a
-//   light one. `Graph3DRenderer.create` returns null when the browser gives no WebGL context (or a shader fails), and the
+//   (nodes, stars, comets) with depth fog; additive glow round a glossy sphere on a dark theme (spec 0072),
+//   alpha-blended lit spheres with a dark rim on a light one. `Graph3DRenderer.create` returns null when the browser gives no WebGL context (or a shader fails), and the
 //   caller draws its 2D picture instead.
 //
 // Colours are never written here: they are the theme's tokens (tokens.css), read with getComputedStyle and turned into
@@ -446,6 +446,9 @@ void main() {
   gl_FragColor = vec4(c, 1.0);
 }`
 
+/** Spec 0072 (XR-H45, XR-H47): the point shader draws every node as a glossy sphere, in both themes. */
+export const GLOSSY_SPHERES = true
+
 const POINT_VS = `
 attribute vec3 aPos; attribute vec3 aCol; attribute float aSize; attribute float aAlpha;
 uniform mat4 uVP; uniform float uScale; uniform vec2 uFog; uniform float uMaxPt;
@@ -467,10 +470,15 @@ void main() {
   float r2 = dot(c, c);
   if (r2 > 1.0) discard;
   if (uLight < 0.5) {
+    // Spec 0072 (XR-H45, XR-H47): a glossy sphere in the glow, its body shaded toward the rim and a crisp specular
+    // highlight up and to the left, as the light theme's lit spheres have.
     float core = smoothstep(0.10, 0.0, r2);
     float body = smoothstep(0.16, 0.06, r2);
     float halo = exp(-r2 * 6.0) * 0.45;
-    vec3 col = vCol * (halo + body * 0.75) + vec3(core * 0.55);
+    float shade = mix(1.0, 0.6, smoothstep(0.0, 0.16, r2));
+    vec2 g = c - vec2(-0.13, -0.15);
+    float gloss = exp(-dot(g, g) * 150.0) * body;
+    vec3 col = vCol * (halo + body * 0.8 * shade) + vec3(core * 0.3 + gloss * 0.9);
     gl_FragColor = vec4(col * vA, 1.0);
   } else {
     float R = 0.42;

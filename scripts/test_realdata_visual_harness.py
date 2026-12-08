@@ -77,7 +77,8 @@ PAGE_OK = {
 }
 COUNTS = {"entities": 2, "evidence": 1, "facts": 3, "entity_to_entity_edges": 1, "active_facts": 3, "loop_rows": 0}
 # Spec 0064: the /facts#brain capture and the recorded run's page when they pass.
-BRAIN_OK = {"graph_mode": "brain", "brain_pressed": True, "hologram": True, "stage_renderer": "canvas-2d", "lit_pixel_ratio": 0.04}
+BRAIN_OK = {"graph_mode": "brain", "brain_pressed": True, "hologram": True, "stage_renderer": "canvas-2d", "lit_pixel_ratio": 0.04,
+            "clusters": {"bubbles": 12, "orreries": 12, "orreries_lit": 0}}
 SEED_OK = {**H.RUN_SEED, "started": True, "status": "DELIVERED", "receipt": True, "steps": 6, "events": 12}
 RUN_PAGE_OK = {"stamps": ["VERIFIED"], "org_chart": {"nodes": 1, "edges": 0, "drawn_nodes": 1}}
 
@@ -105,9 +106,23 @@ SHEET_RUN_OK = {"agent_sheet": {**SHEET_OK, "lit_rows": 2, "runs_known": True},
                 "agent_fleet": {**FLEET_IDLE, "awake": 2, "cursor": "landed"}, "agent_turn": True}
 
 
-def run_results(agents: dict | None = None, sheet: dict | None = None, **fields) -> list[dict]:
+# Spec 0072: /runs, /facts and /facts#wiki after the recorded run when they pass, and the seeds' flags.
+RUNS_BEATS_OK = {"sorter_verdicts": 18, "sorter_particles": 9, "handoffs": 1, "sankey_bands": 1, "handoff_particles": 1, "night_filled": 4, "threads": 4,
+                 "sprite": True, "sprite_hops": 4, "sprite_tile": 0, "sprite_moved": True, "stamp": "VERIFIED", "stamp_checks": 5, "stamp_log": 9, "stamp_advisor": 4,
+                 "tree_branches": 4, "escalation_bar": True, "escalations": 1, "fan_branches": 1, "fan_route": 2, "fan_front": True, "trace_points": 17}
+GL_XR_OK = {"gloss": True, "lens": True, "tags": 6, "pulses": 1, "arcs": 1, "orbs": 2, "bubbles": 12, "orreries": 12, "orreries_lit": 2, "cursor": True}
+DOCK_BEATS_OK = {"waffle_live": 3, "proof": True, "proof_verdict": "rejected", "local_links": 8, "local_lit": 8, "local_contra": 1, "agents_on_graph": 2, "dock_events": 12}
+WIKI_OK = {"entities": 224, "hubs": 30, "tangle_nodes": 40, "tangle_links": 25, "tree_nodes": 21, "tree_touched": 2, "badges": 861, "cells": 861,
+           "touched": 2, "open_touched": 2, "contradicted": 1}
+BEATS_OK = {H.RUNS_RUN["key"]: {"runs_beats": RUNS_BEATS_OK}, H.FACTS_RUN["key"]: {"gl_state": {**GL_FACTS, "xr": GL_XR_OK}, "facts_dock_beats": DOCK_BEATS_OK},
+            H.WIKI_RUN["key"]: {"wiki": WIKI_OK}}
+SEEDS_OK = {"research_delivered": True, "ask_paused": True, "handoff_recorded": True, "contradiction_recorded": True}
+
+
+def run_results(agents: dict | None = None, sheet: dict | None = None, beats: dict | None = None, **fields) -> list[dict]:
     """Spec 0064: the recorded-run phase's rows, /runs/<id> in every viewport (with `fields` changed); spec 0070: and
-    /agents under its route key (with `agents` changed); spec 0071: and /agents/builder under its key (`sheet`)."""
+    /agents under its route key (with `agents` changed); spec 0071: and /agents/builder under its key (`sheet`); spec
+    0072: and /runs, /facts and /facts#wiki under theirs (`beats`, by route key)."""
     return [{**HEALTHY, **RUN_PAGE_OK, "route": H.RUN_DETAIL_ROUTE, "viewport": v["name"], "phase": "recorded-run",
              "screenshot": f"{v['name']}-{H.RUN_DETAIL_SHOT}.png", "screenshot_full": f"{v['name']}-{H.RUN_DETAIL_SHOT}-full.png",
              **fields} for v in H.VIEWPORTS] + [
@@ -116,11 +131,14 @@ def run_results(agents: dict | None = None, sheet: dict | None = None, **fields)
              **(agents or {})} for v in H.VIEWPORTS] + [
             {**HEALTHY, **SHEET_RUN_OK, "route": H.AGENT_SHEET_RUN["key"], "viewport": v["name"], "phase": "recorded-run",
              "screenshot": f"{v['name']}-{H.AGENT_SHEET_RUN['shot']}.png", "screenshot_full": f"{v['name']}-{H.AGENT_SHEET_RUN['shot']}-full.png",
-             **(sheet or {})} for v in H.VIEWPORTS]
+             **(sheet or {})} for v in H.VIEWPORTS] + [
+            {**HEALTHY, **BEATS_OK[b["key"]], "route": b["key"], "viewport": v["name"], "phase": "recorded-run",
+             "screenshot": f"{v['name']}-{b['shot']}.png", "screenshot_full": f"{v['name']}-{b['shot']}-full.png",
+             **((beats or {}).get(b["key"]) or {})} for b in (H.RUNS_RUN, H.FACTS_RUN, H.WIKI_RUN) for v in H.VIEWPORTS]
 
 
 def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, run_res: list[dict] | None = None,
-                 seed: dict | None = SEED_OK, counts: dict | None = None, notebook: bool = False, **route):
+                 seed: dict | None = SEED_OK, counts: dict | None = None, notebook: bool = False, seeds: dict | None = SEEDS_OK, **route):
     """A manifest from made-up results, with real PNG files on disk so their sha256 is read back."""
     tmp = tempfile.TemporaryDirectory()
     out = Path(tmp.name)
@@ -132,7 +150,7 @@ def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = Non
         for key in ("screenshot", "screenshot_full"):
             (out / r[key]).write_bytes(f"png {r[key]}".encode())
             shots.append({"file": r[key], "route": r["route"], "viewport": r["viewport"]})
-    metrics = H.build_metrics(res, counts, run_results=run_res, seed=seed, notebook=notebook)
+    metrics = H.build_metrics(res, counts, run_results=run_res, seed=seed, notebook=notebook, seeds=seeds)
     (out / "metrics.json").write_text(json.dumps(metrics))
     manifest = H.build_manifest(out=out, metrics=metrics, facts_sql=FIXTURE, facts_sha256=H.sha256_file(FIXTURE),
                                 db_counts=counts, header=H.header_counts(FIXTURE.read_text()), git={"sha": "abc", "dirty": False},
@@ -146,8 +164,8 @@ class Manifest(unittest.TestCase):
         with tmp:
             self.assertEqual(m["facts_sql_sha256"], hashlib.sha256(FIXTURE.read_bytes()).hexdigest())
             # Spec 0064: and the brain capture and the recorded run's page, in every viewport; spec 0070: and /agents
-            # after the recorded run; spec 0071: and /agents/builder after it.
-            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 4) * len(H.VIEWPORTS))
+            # after the recorded run; spec 0071: and /agents/builder after it; spec 0072: and /runs, /facts and /facts#wiki.
+            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 7) * len(H.VIEWPORTS))
             for s in m["screenshots"]:
                 self.assertEqual(s["sha256"], hashlib.sha256((out / s["file"]).read_bytes()).hexdigest())
             self.assertEqual(m["metrics_sha256"], hashlib.sha256((out / "metrics.json").read_bytes()).hexdigest())
@@ -317,6 +335,119 @@ class Spec0071(unittest.TestCase):
                 self.assertNotIn(word, text)
 
 
+class Spec0072(unittest.TestCase):
+    """Spec 0072: /runs, /facts and /facts#wiki after the recorded run (a research run, a paused ask, a hand-off and a
+    contradicting pair), and the brain's bubbles and orreries, held to counts and flags only."""
+    def check(self, key: str, viewport: str = "desktop-dark", **fields) -> list[str]:
+        return H.evaluate_beats_run({**HEALTHY, **BEATS_OK[key], "route": key, "viewport": viewport, **fields})
+
+    def test_a_passing_run_records_spec0072_and_gates_on_it(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(metrics["spec0072_pass"] and m["assert_spec0072_pass"] and m["gate_pass"], m["spec0072_failures"])
+            self.assertEqual(set(metrics["spec0072_checks"]), {H.RUNS_RUN["key"], H.FACTS_RUN["key"], H.WIKI_RUN["key"], H.BRAIN["key"]})
+            for key in (H.RUNS_RUN["key"], H.FACTS_RUN["key"], H.WIKI_RUN["key"]):
+                self.assertIn(key, m["extra_captures"])
+            self.assertNotIn(H.RUNS_RUN["key"], metrics["run_detail_checks"])
+            files = {s["file"] for s in m["screenshots"]}
+            for v in H.VIEWPORTS:
+                for shot in ("runs-recorded-run", "facts-recorded-run", "facts-wiki"):
+                    self.assertIn(f"{v['name']}-{shot}.png", files)
+            self.assertEqual(m["spec0072_seeds"], SEEDS_OK)
+
+    def test_every_capture_passes_in_every_viewport(self):
+        for key in BEATS_OK:
+            for v in H.VIEWPORTS:
+                self.assertEqual(self.check(key, v["name"]), [], f"{key} {v['name']}")
+
+    def test_runs_needs_every_beat(self):
+        k = H.RUNS_RUN["key"]
+        for change, want in (({"sorter_particles": 0}, "verdict sorter: 18 verdicts, 0 particles"),
+                             ({"handoff_particles": 0}, "hand-off Sankey: 1 hand-offs, 1 bands, 0 particles"),
+                             ({"threads": 2}, "night shift: 4 filled slots, 2 brief-to-grid threads"),
+                             ({"sprite": False}, "no task pick-up sprite"),
+                             ({"sprite_moved": False}, "the task pick-up sprite did not hop to another tile"),
+                             ({"stamp": "PENDING"}, "stamp PENDING"),
+                             ({"tree_branches": 0}, "terminal agent tree: 0 branches"),
+                             ({"escalations": 0}, "escalation bar: 0 escalations"),
+                             ({"fan_branches": 0}, "search fan: 0 branches"),
+                             ({"trace_points": 0}, "entropy trace: 0 points")):
+            f = self.check(k, runs_beats={**RUNS_BEATS_OK, **change})
+            self.assertTrue(any(x.startswith(want) for x in f), (change, f))
+        self.assertEqual(self.check(k, runs_beats={**RUNS_BEATS_OK, "sprite_hops": 1, "sprite_moved": False}), [])
+        self.assertTrue(self.check(k, runs_beats=None))
+
+    def test_facts_needs_the_3d_overlays_and_the_dock(self):
+        k = H.FACTS_RUN["key"]
+        for change, want in (({"gloss": False}, "3D gloss False"), ({"lens": False}, "3D gloss True, lens streak False"),
+                             ({"arcs": 0}, "3D stage drew 0 arcs"), ({"pulses": 0}, "3D stage drew 0 pulses"), ({"tags": 0}, "3D stage drew 0 tags"),
+                             ({"orbs": 0}, "3D stage drew 0 orbs"), ({"orreries_lit": 0}, "3D stage drew 0 orreries_lit"),
+                             ({"cursor": False}, "no agent cursor on the 3D stage")):
+            f = self.check(k, gl_state={**GL_FACTS, "xr": {**GL_XR_OK, **change}})
+            self.assertTrue(any(x.startswith(want) for x in f), (change, f))
+        for change, want in (({"waffle_live": 0}, "dock waffle: 0 squares live"), ({"proof": False}, "no proof trail in the dock"),
+                             ({"local_contra": 0}, "dock local graph: 8 links, 0 contradicted"), ({"agents_on_graph": 0}, "no agent cursor over the graph")):
+            f = self.check(k, facts_dock_beats={**DOCK_BEATS_OK, **change})
+            self.assertTrue(any(x.startswith(want) for x in f), (change, f))
+
+    def test_the_wiki_needs_the_tree_the_badges_and_the_touched_entities(self):
+        k = H.WIKI_RUN["key"]
+        for change, want in (({"tree_nodes": 1}, "tangle → tree: 40 tangle nodes, 1 tree nodes"), ({"badges": 0}, "0 evidence-grade badges"),
+                             ({"open_touched": 0}, "2 entities touched, 0 touched hubs open")):
+            f = self.check(k, wiki={**WIKI_OK, **change})
+            self.assertTrue(any(x.startswith(want) for x in f), (change, f))
+
+    def test_the_brain_needs_its_bubbles_and_orreries(self):
+        f = H.evaluate_spec0072({"route": H.BRAIN["key"], "viewport": "desktop-dark", "brain": {**BRAIN_OK, "clusters": None}})
+        self.assertEqual(f, ["brain: None bubbles, None orreries"])
+
+    def test_gate_fails_on_a_failed_capture_a_failed_seed_or_layout(self):
+        for kw in ({"run_res": run_results(beats={H.FACTS_RUN["key"]: {"facts_dock_beats": {**DOCK_BEATS_OK, "waffle_live": 0}}})},
+                   {"run_res": run_results(beats={H.RUNS_RUN["key"]: {"overflow_x": 12}})},
+                   {"seeds": {**SEEDS_OK, "contradiction_recorded": False}},
+                   {"run_res": [r for r in run_results() if r["route"] != H.WIKI_RUN["key"]]}):
+            tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", **kw)
+            with tmp:
+                self.assertFalse(m["assert_spec0072_pass"] or m["gate_pass"], kw)
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", seeds={**SEEDS_OK, "ask_paused": False})
+        with tmp:
+            self.assertEqual(m["spec0072_failures"]["seeds"], ["the ask run did not pause on its ask"])
+
+    def test_the_manifest_holds_flags_and_counts_only(self):
+        tmp, out, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            text = json.dumps(m)
+            for word in (H.FACT_ACTOR, H.HANDOFF["id"], H.HANDOFF["title"], H.RESEARCH_SEED["run_id"], H.ASK_SEED["run_id"], H.FACT_SUBJECT, "gather", "svc:"):
+                self.assertNotIn(word, text)
+            self.assertTrue(all(isinstance(v, bool) for v in m["spec0072_seeds"].values()))
+
+    def test_facts_captures_keep_error_counts_and_drop_error_texts(self):
+        leak = "project:secret-entity token=sk-live-0000"
+        texts = {"console_errors": 1, "console_error_texts": [leak], "page_errors": 1, "page_error_texts": [leak],
+                 "http_4xx": 1, "http_5xx": 1, "bad_responses": [f"404 /facts/{leak}", "500"]}
+        keyed = {H.FACTS_RUN["key"]: texts, H.WIKI_RUN["key"]: texts}
+        tmp, out, metrics, m = run_manifest(WAVE1_GOOD, "gate", run_res=run_results(beats=keyed))
+        with tmp:
+            for doc in (json.dumps(metrics), json.dumps(m), (out / "metrics.json").read_text()):
+                self.assertNotIn(leak, doc)
+            for key in (H.FACTS_RUN["key"], H.WIKI_RUN["key"]):
+                for row in metrics["run_detail_routes"][key].values():
+                    self.assertFalse(set(H.ERROR_TEXTS) & set(row))
+                    self.assertEqual((row["console_errors"], row["page_errors"], row["bad_response_count"]), (1, 1, 2))
+            self.assertFalse(m["assert_spec0072_pass"])  # the errors still fail the page, by their counts
+
+    def test_a_pg_dsn_off_loopback_is_refused(self):
+        for dsn in ("postgresql://postgres:pw@db.example.com:5432/", "postgresql://postgres:pw@203.0.113.5/",
+                    "postgres://postgres@127.0.0.2:5432/", "postgresql://postgres:pw@[2001:db8::1]:5432/",
+                    "postgresql://postgres:pw@localhost.example.com/", "mysql://postgres:pw@127.0.0.1/", "not a uri"):
+            with self.assertRaises(H.SetupError, msg=dsn):
+                H.dsn_server(dsn)
+        self.assertEqual(H.dsn_server("postgresql://postgres:p%40ss@127.0.0.1:55432/"),
+                         {"user": "postgres", "password": "p@ss", "host": "127.0.0.1", "port": "55432"})
+        self.assertEqual(H.dsn_server("postgres://postgres@[::1]/")["host"], "::1")
+        self.assertEqual(H.dsn_server("postgresql://postgres:pw@LOCALHOST:5433")["port"], "5433")
+
+
 class Spec0068(unittest.TestCase):
     """Spec 0068 (UI-LAYOUT): a page-level breadcrumb trail or a sideways scroll fails the layout check, and with a
     notebook one real folder and one real note are driven under route keys that never name their paths."""
@@ -400,7 +531,8 @@ class Spec0064(unittest.TestCase):
             self.assertTrue(m["assert_brain_pass"] and m["assert_run_detail_pass"] and m["gate_pass"])
             self.assertEqual(set(metrics["brain_checks"]), {v["name"] for v in H.VIEWPORTS})
             self.assertEqual(set(metrics["run_detail_checks"]), {"/runs/gate-pr-review"})
-            self.assertEqual(m["extra_captures"], ["/facts#brain", "/agents#recorded-run", "/agents/builder#recorded-run"])
+            self.assertEqual(m["extra_captures"], ["/facts#brain", "/agents#recorded-run", "/agents/builder#recorded-run",
+                                                   "/runs#recorded-run", "/facts#recorded-run", "/facts#wiki"])
             self.assertEqual(m["run_detail_routes"], ["/runs/gate-pr-review"])
             files = {s["file"] for s in m["screenshots"]}
             self.assertIn("desktop-dark-facts-brain.png", files)

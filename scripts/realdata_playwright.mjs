@@ -122,6 +122,9 @@ function readPage([empty, testids]) {
       return !!a && /^(Central )?Hub$/.test(a.innerText.trim()) && /^\s*(Central )?Hub\s*\//.test(el.innerText)
     }).length,
     overflow_x: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    // Spec 0076 (screen-fit): how far main stops short of the window's right edge (a capped column leaves a blank band
+    // on a wide screen) and its width; null when the page has no main.
+    main_fit: (() => { const m = document.querySelector('main'); if (!m) return null; const b = m.getBoundingClientRect(); return { right_gap: Math.round(document.documentElement.clientWidth - b.right), width: Math.round(b.width) } })(),
     testids_first_screen: Object.fromEntries(testids.map((id) => {
       const el = document.querySelector(`[data-testid="${id}"]`)
       if (!el) return [id, null]

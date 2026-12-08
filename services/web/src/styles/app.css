@@ -72,7 +72,10 @@ h2 { font-size: 19px; letter-spacing: -.01em; margin: 28px 0 10px; }
 .collapse { flex: none; margin: 8px 10px 12px; align-items: center; justify-content: center; gap: 8px; padding: 7px; font-size: 13px; color: var(--muted); background: var(--surface); border: 1px solid var(--border-subtle); display: none; }
 .collapse:hover { background: var(--raised); color: var(--text); border-color: var(--border); }
 .shell.js .collapse { display: flex; }
-main { grid-row: 2; padding: 28px 32px 32px; max-width: 1180px; width: 100%; min-width: 0; }
+/* Spec 0076: the main column is fluid, the full width beside the menu at every size (1440, 1920, 2560 and up), with a
+   padding that grows with the screen; no page is locked to the left half of a wide monitor. A paragraph keeps its own
+   reading measure (ch caps below), never the column. */
+main { grid-row: 2; padding: 28px clamp(16px, 2.2vw, 48px) 32px; max-width: none; width: 100%; min-width: 0; box-sizing: border-box; }
 
 /* Page parts */
 button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 12px; cursor: pointer; }
@@ -187,7 +190,7 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--border); borde
 .nb-list li > svg { margin-top: 3px; flex: none; color: var(--muted); }
 .nb-list p { margin: 2px 0; color: var(--muted); }
 .nb-folders li { padding: 6px 12px; }
-.nb-note { max-width: 860px; overflow-wrap: anywhere; }
+.nb-note { max-width: min(100%, 120ch); overflow-wrap: anywhere; }
 .nb-note table { border-collapse: collapse; display: block; overflow-x: auto; }
 .nb-note th, .nb-note td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
 .nb-note pre { overflow-x: auto; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
@@ -1975,7 +1978,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 
 /* Spec 0052: /facts above the fold. The head is one line, the description and the filter fold away, the strip is one line
    beside the view switch, and the graph's toolbar is two rows, so the canvas starts on the first screen; main is wider. */
-main:has(> .facts-page), main:has(.facts-page) { max-width: 1440px; padding-top: 20px; }
+main:has(> .facts-page), main:has(.facts-page) { max-width: none; padding-top: 20px; }
 .facts-page .facts-head { margin: 0 0 6px; justify-content: flex-start; }
 .facts-page .facts-head h1 { font-size: 24px; }
 .facts-page .facts-head .facts-sum { margin: 0; color: var(--muted); font-size: 13.5px; flex: 1 1 320px; }
@@ -2094,7 +2097,7 @@ html[data-motion="reduced"] .lkg-ped-stat { transition: none; }
    for graph, board and cockpit pages, the shared illustrated empty state, the home hero and night-shift preview, the
    loop-graph gallery, the starter blueprints, the agent identity header, the systems racks, the notebook orbit and the
    guardrails' gauge and gate. Every colour is a token; every motion stops when motion is reduced (the rules above). */
-main.wide { max-width: 1440px; }
+main.wide { max-width: none; }
 main h1:has(> svg) { display: flex; align-items: center; gap: 10px; }
 main h1 > svg { flex: none; }
 .wb-page-head { margin: 0 0 4px; }
@@ -2441,6 +2444,77 @@ html[data-motion="reduced"] .hub-logo-glow, html[data-motion="reduced"] .shell:h
    harness asserts on every route it photographs. */
 main h1 { display: flex; align-items: center; gap: 10px; }
 
+/* Spec 0076: /harness' Platform Architecture & Control-Plane overview (PlatformControlPlane.tsx, control-plane.ts) in place
+   of the radial flow atlas: the container map full width, a details rail beside it, and the seam matrix under it. The
+   map scales with its viewBox and the matrix scrolls inside its own box, so nothing pushes the page sideways at 390px. */
+.cp { margin: 0 0 18px; padding: 14px 16px 16px; min-width: 0; }
+.cp-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 0 0 10px; }
+.cp-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; }
+.cp-head p { margin: 0; flex: 1 1 360px; max-width: 90ch; }
+.cp-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; color: var(--muted); }
+.cp-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.cp-sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.cp-sw.live { background: var(--cat-3); } .cp-sw.off { background: var(--warn); } .cp-sw.unread { background: var(--danger); }
+.cp-sw.opt { background: none; border: 1.5px dashed var(--muted); border-radius: calc(var(--radius) / 2); }
+.cp-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (min-width: 1800px) { .cp-body { grid-template-columns: minmax(0, 1fr) clamp(260px, 15vw, 340px); } }
+.cp-stage { min-width: 0; overflow-x: auto; overflow-y: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-subtle); background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px); background-size: 16px 16px; }
+.cp-svg { display: block; width: 100%; height: auto; min-width: 1040px; }
+.cp-svg text { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--text); }
+.cp-lane rect { fill: color-mix(in srgb, var(--surface) 55%, transparent); stroke: var(--border-subtle); }
+.cp-lane text { font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; fill: var(--muted); }
+.cp-edge { fill: none; stroke: var(--border); stroke-width: 1.6; transition: opacity .15s, stroke .15s; }
+.cp-edge.s-live { stroke: color-mix(in srgb, var(--cat-3) 70%, var(--border)); }
+.cp-edge.s-off { stroke: color-mix(in srgb, var(--warn) 65%, var(--border)); stroke-dasharray: 5 4; }
+.cp-edge.s-unread { stroke: color-mix(in srgb, var(--danger) 60%, var(--border)); }
+.cp-edge.dashed { stroke-dasharray: 6 5; }
+.cp-edge.lit { stroke: var(--info); stroke-width: 2.6; }
+.cp-edge.dim, .cp-pill.dim, .cp-node.dim { opacity: .28; }
+.cp-arrowhead { fill: var(--muted); }
+.cp-node { cursor: pointer; outline: none; transition: opacity .15s; }
+.cp-card { fill: var(--surface); stroke: var(--border); stroke-width: 1.3; }
+.cp-node.n-optional .cp-card { stroke-dasharray: 6 4; }
+.cp-node:hover .cp-card, .cp-node:focus-visible .cp-card, .cp-node.sel .cp-card { stroke: var(--info); stroke-width: 2.2; }
+.cp-rail { fill: var(--muted); }
+.cp-node.k-client .cp-rail { fill: var(--cat-1); } .cp-node.k-edge .cp-rail { fill: var(--cat-2); } .cp-node.k-service .cp-rail { fill: var(--cat-3); }
+.cp-node.k-runtime .cp-rail { fill: var(--cat-3); } .cp-node.k-store .cp-rail { fill: var(--info); } .cp-node.k-exec .cp-rail { fill: var(--warn); }
+.cp-dot { fill: var(--raised); stroke: var(--muted); }
+.cp-svg .cp-label { font-weight: 700; font-size: 15px; }
+.cp-svg .cp-tech { font-size: 12.5px; fill: var(--muted); }
+.cp-svg .cp-stat { font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--text); }
+.cp-state { fill: var(--muted); } .cp-state.s-live { fill: var(--cat-3); } .cp-state.s-off { fill: var(--warn); } .cp-state.s-unread { fill: var(--danger); }
+.cp-pill { cursor: pointer; transition: opacity .15s; }
+.cp-pill rect { fill: var(--surface); stroke: var(--border); }
+.cp-pill.lit rect { stroke: var(--info); fill: var(--info-bg); }
+.cp-svg .cp-pill text { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--text); }
+.cp-side { min-width: 0; padding: 10px 12px; grid-auto-flow: row; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-subtle); display: grid; gap: 6px; align-content: start; }
+.cp-side p { margin: 0; }
+.cp-side h3 { margin: 6px 0 0; font-size: 13px; }
+.cp-side-head { display: flex; align-items: center; gap: 8px; }
+.cp-side-head strong { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cp-side-stat { display: flex; align-items: center; gap: 6px; font: 600 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cp-side-seams { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.cp-need.n-required { color: var(--cat-3); border-color: var(--cat-3); }
+.cp-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 0; }
+.cp-kpis > div { padding: 6px 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.cp-kpis dt { font-size: 11.5px; color: var(--muted); }
+.cp-kpis dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cp-kpis dd.ok { color: var(--cat-3); }
+.cp-matrix-wrap { margin: 14px 0 0; min-width: 0; }
+.cp-matrix-wrap h3 { margin: 0 0 8px; font-size: 15px; }
+.cp-matrix-scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.cp-matrix { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 860px; }
+.cp-matrix th, .cp-matrix td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+.cp-matrix thead th { position: sticky; top: 0; background: var(--surface-subtle); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.cp-matrix tbody tr { cursor: pointer; }
+.cp-matrix tbody tr:hover, .cp-matrix tbody tr.lit { background: var(--info-bg); }
+.cp-matrix tbody th { font-weight: 600; white-space: nowrap; }
+.cp-ops { font-variant-numeric: tabular-nums; }
+.cp-dir { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 650; border: 1px solid var(--border); }
+.cp-dir.d-read { color: var(--info); border-color: var(--info); } .cp-dir.d-write { color: var(--warn); border-color: var(--warn); } .cp-dir.d-read-write { color: var(--text); }
+.cp-st.s-live { color: var(--cat-3); border-color: var(--cat-3); } .cp-st.s-off { color: var(--warn); border-color: var(--warn); } .cp-st.s-unread { color: var(--danger); border-color: var(--danger); }
+@media (max-width: 720px) { .cp { padding: 10px; } .cp-svg { min-width: 900px; } }
+
 /* spec 0064: /harness' C4 architecture diagram (XR-MI6) and loop/agent/tool force topology (XR-M42). Tokens only; the
    SVGs scale with their viewBox, so nothing overflows at 390px. */
 .harness-maps { display: grid; gap: 14px; margin: 18px 0; min-width: 0; }
@@ -2600,8 +2674,9 @@ html[data-motion="reduced"] .topo-hop-in { animation: none; }
 .nbg-sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; vertical-align: middle; margin-right: 2px; }
 .nbg-sw.t0 { background: var(--cat-1); } .nbg-sw.t1 { background: var(--cat-2); } .nbg-sw.t2 { background: var(--cat-3); } .nbg-sw.t3 { background: var(--gl-cyan); }
 .nbg-sw.t4 { background: var(--gl-violet); } .nbg-sw.t5 { background: var(--info); } .nbg-sw.t6 { background: var(--warn); } .nbg-sw.t7 { background: var(--danger); } .nbg-sw.t8 { background: var(--muted); }
-.nbg-body { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 12px; }
-.nbg-stage { position: relative; height: 520px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border-subtle); background: var(--surface-subtle); }
+/* Spec 0076: the notebook graph fills the column: a 1fr stage and a compact inspector rail, the stage as tall as the screen allows. */
+.nbg-body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(240px, 18vw, 320px); gap: 12px; }
+.nbg-stage { position: relative; height: clamp(520px, 70vh, 960px); border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border-subtle); background: var(--surface-subtle); }
 .nbg-gl, .nbg-labels { position: absolute; inset: 0; width: 100%; height: 100%; }
 .nbg-gl { touch-action: none; cursor: grab; }
 .nbg-labels { pointer-events: none; }

@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, Bot, BookOpen, BookA, LayoutDashboard, Layers, ListChecks, MessageSquare, Plug, Server, UserRound, Waypoints, ChevronsLeft, ChevronsRight, Home, Menu, Search, type LucideIcon } from 'lucide-react'
+import { Activity, Bot, BookOpen, BookA, LayoutDashboard, Layers, ListChecks, MessageSquare, Plug, Server, UserRound, Waypoints, Workflow, ChevronsLeft, ChevronsRight, Home, Menu, Search, type LucideIcon } from 'lucide-react'
 import { breadcrumb, currentLink, widePage, type Nav } from '@/lib/nav'
 import type { PendingAsks, Viewer } from '@/lib/viewer'
 import { HillLogo } from './HillLogo'
@@ -12,7 +12,7 @@ import { filterLinks, flattenNav } from '@/lib/palette'
 
 /** Presentation only: each workspace's icon. A link with no entry here gets the home icon. */
 const LINK_ICONS: Record<string, LucideIcon> = {
-  runs: Activity, chat: MessageSquare, work: ListChecks, systems: Server, agents: Bot, facts: Waypoints, notebook: BookOpen, harness: Layers, dictionary: BookA, studio: LayoutDashboard, connect: Plug, profile: UserRound,
+  runs: Activity, chat: MessageSquare, work: ListChecks, systems: Server, agents: Bot, facts: Waypoints, notebook: BookOpen, loops: Workflow, harness: Layers, dictionary: BookA, studio: LayoutDashboard, connect: Plug, profile: UserRound,
 }
 
 /** The side menu's open or shut state, kept in this browser (spec 0034); the key before spec 0034 is still read once. */

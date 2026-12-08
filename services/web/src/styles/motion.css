@@ -96,7 +96,7 @@
 .xr-stepper li + li::before { content: "→"; margin: 0 4px 0 -2px; color: var(--muted); font-weight: 400; }
 
 /* --- 1440 Evidence-grade waffle -------------------------------------------------------------------------------------- */
-.xr-waffle { display: grid; grid-template-columns: repeat(var(--xr-cols, 40), minmax(0, 1fr)); gap: 2px; max-width: 760px; }
+.xr-waffle { display: grid; grid-template-columns: repeat(var(--xr-cols, 40), minmax(0, 1fr)); gap: 2px; max-width: min(100%, 1200px); }
 .xr-cell { aspect-ratio: 1; border-radius: 2px; background: var(--raised); }
 .xr-cell.g-measured_live { background: var(--text); }
 .xr-cell.g-sourced { background: linear-gradient(135deg, transparent 49%, var(--info) 50%); box-shadow: inset 0 0 0 1px var(--info); }
@@ -295,29 +295,12 @@
 .xr-fleet li { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) / 1.5); font-size: 13px; min-width: 0; }
 .xr-fleet li > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* --- #38 / #1 Harness flow atlas ------------------------------------------------------------------------------------- */
-.xr-atlas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 14px; align-items: center; }
-.xr-atlas-svg .xr-ray { stroke: var(--cat-1); stroke-opacity: .12; stroke-width: .7; }
-.xr-atlas-svg .xr-spoke { fill: none; stroke: var(--border); stroke-width: 1.2; }
-.xr-atlas-svg .xr-spoke.on { stroke: var(--cat-1); stroke-width: 2.2; }
-.xr-atlas-svg .xr-hubcore { fill: var(--surface); stroke: var(--cat-1); stroke-width: 1.8; }
-.xr-atlas-svg .xr-panel { fill: var(--surface); stroke: var(--border); cursor: pointer; }
-.xr-atlas-svg .xr-panel-g:hover .xr-panel, .xr-atlas-svg .xr-panel-g.on .xr-panel, .xr-atlas-svg .xr-panel-g:focus-visible .xr-panel { stroke: var(--cat-1); stroke-width: 2; }
-.xr-atlas-svg .xr-panel-g:focus-visible { outline: none; }
-.xr-atlas-svg text { fill: var(--text); font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; }
-.xr-atlas-svg .xr-n { font: 700 15px ui-monospace, SFMono-Regular, Menlo, monospace; }
-.xr-atlas-svg .xr-dim { opacity: .35; }
-.xr-atlas-side .xr-list button { all: unset; cursor: pointer; display: flex; gap: 8px; align-items: center; width: 100%; padding: 3px 6px; border-radius: 6px; }
-.xr-atlas-side .xr-list button:hover, .xr-atlas-side .xr-list button[aria-pressed="true"] { background: var(--raised); }
-.xr-atlas-side .xr-list button:focus-visible { outline: 2px solid var(--accent); }
-
 /* --- notebook reads -------------------------------------------------------------------------------------------------- */
 .xr-nb-read { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; font-size: 13px; }
 .xr-nb-read code { overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
   .xr-ns { grid-template-columns: 1fr; }
-  .xr-atlas { grid-template-columns: 1fr; }
   .xr-esc-row { grid-template-columns: 1fr; }
   .xr-stamp-wrap { grid-template-columns: 1fr; }
   .xr-stat20-row { grid-template-columns: 1fr; gap: 4px; }

@@ -1,6 +1,6 @@
 'use client'
-// Spec 0062: /harness' loop lab, between the flow atlas and the catalog. The picked graph's amber pipeline (XR-M29) and
-// its walkthrough (XR-M37), the tools-to-loops graph with its arcs (XR-M38, M42) and the scheduled loops' cooldown rings
+// Spec 0062: /harness' loop lab, above the catalog (spec 0076: under the control-plane map). The picked graph's amber
+// pipeline (XR-M29) and its walkthrough (XR-M37), the tools-to-loops graph with its arcs (XR-M38, M42) and the scheduled loops' cooldown rings
 // (XR-M09). One state links them: the picked graph, and the brushed node (hovered in the pipeline, or the walkthrough's
 // station). Spec 0066 took out the orrery (XR-M10): its rings were decoration, not a flow anyone could read.
 // Every input is real: the graphs' topologies the page read, the activity events of this read, the schedules list.

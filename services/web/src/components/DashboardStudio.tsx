@@ -2,21 +2,31 @@
 // Spec 0066: /studio, the drag-and-drop dashboard studio (studio.ts is its pure half). A preset bar, a widget palette and
 // a 12-column grid of cards. A palette item is added with its "+ Add" button or dragged onto the grid (before the card it
 // is dropped on, or at the end); a card is dragged by its grip to reorder (or moved with its arrow buttons), resized with
-// its width (3, 4, 6, 8, 12 columns) and height (S, M, L) buttons, duplicated or deleted. A live widget draws the data the
-// page read on the server and the live activity stream, with the same components as the pages they come from; a prompt
-// box is a blank wireframe the person titles and writes instructions in. The layout is kept in this browser
-// (localStorage, STUDIO_KEY), checked when read back; "Export layout brief" copies or downloads it as Markdown and JSON.
+// its width and height (S, M, L) buttons, duplicated or deleted. A live widget draws the data the page read on the server
+// and the live activity stream, with the same components as the pages they come from; a prompt box is a blank wireframe
+// the person titles and writes instructions in. "Export layout brief" copies or downloads it as Markdown and JSON.
+// Spec 0076: a page builder. Tabs hold the workspace's pages (three starter pages, any new one blank or from a template,
+// renamed or deleted), kept in this browser (localStorage, WORKSPACE_KEY; spec 0066's STUDIO_KEY layout is taken in as a
+// page), checked when read back or imported. The palette is a categorized picker with a search; a card spans 1, 2 or 3
+// of four columns or the full row; Edit mode shows every tool and Preview mode none. Nine data widgets (studio/
+// StudioWidgets.tsx) draw the runs, facts, tasks and agents the page read, cut by the page's slicer when it has one.
 // HTML5 drag and drop and CSS grid only; no library.
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, ClipboardCopy, Copy, Download, FileJson, GripVertical, LayoutTemplate, Plus, RotateCcw, Trash2, X } from 'lucide-react'
+import {
+  ArrowLeft, ArrowRight, BarChart3, ClipboardCopy, Copy, Download, Eye, FileJson, Filter, GripVertical, LayoutTemplate, NotebookPen, PanelsTopLeft, Pencil,
+  Plus, RotateCcw, Search, Table2, Trash2, Upload, Workflow, X,
+} from 'lucide-react'
 import type { HubActivityEvent } from '@/lib/hub-activity-stream'
 import { agentScenes, escalations } from '@/lib/hub-activity-stream'
 import type { GraphTopology } from '@/lib/loop-control'
 import { MAP_AGENTS, type SystemsMapModel } from '@/lib/systems-map'
 import {
-  HEIGHTS, PRESETS, STUDIO_KEY, WIDGETS, WIDGET_IDS, WIDTHS, addCard, duplicateCard, exportBrief, moveCard, nudgeCard, parseLayout, presetLayout, removeCard,
-  updateCard, type StudioCard, type StudioLayout, type WidgetId,
+  BAR_SOURCES, CALLOUT_TONES, CATEGORIES, CATEGORY_LABELS, DIAGRAM_PRESETS, HEIGHTS, KPI_METRICS, MAX_PAGES, PRESETS, SOURCE_LABELS, SPANS, STUDIO_KEY,
+  TABLE_SOURCES, WIDGETS, WIDGET_IDS, WORKSPACE_KEY, activePage, addCard, addPage, applySlicer, configOf, defaultWorkspace, duplicateCard, exportBrief,
+  exportWorkspace, importStudio, moveCard, nudgeCard, openPage, parseWorkspace, removeCard, removePage, renamePage, setPage, updateCard,
+  type CardConfig, type SlicerState, type StudioAgent, type StudioCard, type StudioEvent, type StudioFact, type StudioLayout, type StudioRun, type StudioSet,
+  type StudioTask, type StudioWorkspace, type WidgetCategory, type WidgetId,
 } from '@/lib/studio'
 import { useHubActivityStream } from './useHubActivityStream'
 import { SystemsAgentsMap } from './SystemsAgentsMap'
@@ -25,6 +35,7 @@ import { FleetList } from './interactions/AgentInteractions'
 import { C4ArchitectureDiagram, type C4Facts } from './harness/C4ArchitectureDiagram'
 import { LoopTopologyGraph } from './harness/LoopTopologyGraph'
 import { PolicyGatePictogram, SpendGauge } from './GuardrailVisuals'
+import { ActivityFeed, BarChart, DataTable, DiagramView, FleetStrip, KpiSpark, MarkdownCallout, MiniFactGraph, SlicerBar } from './studio/StudioWidgets'
 
 export interface StudioData {
   now: number; poll: boolean; events: HubActivityEvent[]; asksKnown: boolean
@@ -36,11 +47,15 @@ export interface StudioData {
   c4: C4Facts
   topologies: GraphTopology[]
   spend: { spent: string | null; cap: number | null; known: boolean }
+  /** Spec 0076: the rows the data widgets draw, each null when the page could not read it (left out: not read). */
+  runs?: StudioRun[] | null; factRows?: StudioFact[] | null; tasks?: StudioTask[] | null; agents?: StudioAgent[] | null
 }
 
-const DEFAULT_PRESET = PRESETS[0].id
 const CARD_MIME = 'application/x-studio-card'
 const WIDGET_MIME = 'application/x-studio-widget'
+const CATEGORY_ICONS: Record<WidgetCategory, typeof Filter> = { filters: Filter, charts: BarChart3, tables: Table2, diagrams: Workflow, panels: PanelsTopLeft, notes: NotebookPen }
+/** The widgets the slicer cuts. */
+const SLICED = new Set<WidgetId>(['data_table', 'bar_chart', 'kpi_spark', 'activity_feed', 'fleet_strip', 'mini_graph'])
 
 function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }))
@@ -49,32 +64,49 @@ function download(name: string, text: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'dashboard'
+const toEvent = (e: HubActivityEvent): StudioEvent => ({ id: e.id, at: e.at, agent: e.agent, verb: e.verb, target: e.target, status: e.status, verdict: e.verdict, runId: e.runId })
 
-export function DashboardStudio({ data }: { data: StudioData }) {
-  const [layout, setLayout] = useState<StudioLayout>(() => presetLayout(DEFAULT_PRESET))
-  const [undo, setUndo] = useState<StudioLayout | null>(null)
+export function DashboardStudio({ data, initialMode = 'edit', initialWorkspace }: {
+  data: StudioData; initialMode?: 'edit' | 'preview'
+  /** A workspace to open instead of the one this browser kept (a test's, say). */
+  initialWorkspace?: StudioWorkspace
+}) {
+  const [ws, setWs] = useState<StudioWorkspace>(() => initialWorkspace ?? defaultWorkspace())
+  const [undo, setUndo] = useState<StudioWorkspace | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [mode, setMode] = useState<'edit' | 'preview'>(initialMode)
+  const [picker, setPicker] = useState(true)
+  const [pq, setPq] = useState('')
   const [over, setOver] = useState<string | null>(null)
   const [brief, setBrief] = useState<{ markdown: string; json: string } | null>(null)
+  const [json, setJson] = useState<string | null>(null)
+  const [imp, setImp] = useState<{ text: string; msg: string | null; ok: boolean } | null>(null)
   const [copied, setCopied] = useState(false)
+  const [template, setTemplate] = useState('blank')
   const dragging = useRef<string | null>(null)
   const { events } = useHubActivityStream({ initial: data.events, poll: data.poll })
 
-  // The layout this browser kept, read once after the first paint (the server draws the default preset).
+  // The workspace this browser kept (else spec 0066's single layout, as a page), read once after the first paint (the
+  // server draws the starter pages).
   useEffect(() => {
-    let saved: string | null = null
-    try { saved = localStorage.getItem(STUDIO_KEY) } catch { /* private window */ }
-    const l = parseLayout(saved)
-    if (l) setLayout(l)
+    if (initialWorkspace) return setLoaded(true)
+    let saved: string | null = null, old: string | null = null
+    try { saved = localStorage.getItem(WORKSPACE_KEY); old = saved ? null : localStorage.getItem(STUDIO_KEY) } catch { /* private window */ }
+    const w = parseWorkspace(saved) ?? parseWorkspace(old)
+    if (w) setWs(w)
     setLoaded(true)
-  }, [])
+  }, [initialWorkspace])
   useEffect(() => {
     if (!loaded) return
-    try { localStorage.setItem(STUDIO_KEY, JSON.stringify(layout)) } catch { /* private window or full */ }
-  }, [layout, loaded])
+    try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify(ws)) } catch { /* private window or full */ }
+  }, [ws, loaded])
 
-  const change = (next: StudioLayout, keep = false) => { if (keep) setUndo(layout); setLayout(next); setBrief(null) }
-  const pick = (id: string) => change(presetLayout(id), true)
+  const page = activePage(ws)
+  const layout: StudioLayout = page
+  const edit = mode === 'edit'
+  const swap = (next: StudioWorkspace, keep = false) => { if (keep) setUndo(ws); setWs(next); setBrief(null); setJson(null) }
+  const change = (next: StudioLayout, keep = false) => swap(setPage(ws, page.id, { cards: next.cards, name: next.name, preset: next.preset }), keep)
+  const slice = (s: SlicerState) => setWs(setPage(ws, page.id, { slicer: s }))
 
   const dropOn = (before: string | null) => (e: DragEvent) => {
     e.preventDefault(); setOver(null)
@@ -95,8 +127,41 @@ export function DashboardStudio({ data }: { data: StudioData }) {
     claims: events.filter((e) => e.kind === 'task_claimed').length, handoffs: events.filter((e) => e.kind === 'task_handoff').length,
     verified: events.filter((e) => e.kind === 'run_completed' && e.source === 'loop.runs' && e.status === 'DELIVERED' && e.sha256).length,
   }), [events, data.facts, data.graphs])
+  const base: StudioSet = useMemo(() => ({ runs: data.runs ?? null, facts: data.factRows ?? null, tasks: data.tasks ?? null, agents: data.agents ?? null, events: events.map(toEvent) }), [data.runs, data.factRows, data.tasks, data.agents, events])
+  const sliced = useMemo(() => (layout.cards.some((c) => c.widget === 'slicer') ? applySlicer(base, page.slicer, data.now) : base), [base, layout.cards, page.slicer, data.now])
+
+  const setConfig = (c: StudioCard, patch: CardConfig) => change(updateCard(layout, c.id, { config: patch }))
+  const choose = (c: StudioCard, k: 'source' | 'metric' | 'tone', list: readonly string[], name: string) => (
+    <label className="studio-config-field">{name}
+      <select value={configOf(c, k)} onChange={(e) => setConfig(c, { [k]: e.target.value })}>{list.map((s) => <option key={s} value={s}>{SOURCE_LABELS[s] ?? s}</option>)}</select>
+    </label>
+  )
+  const config = (c: StudioCard): ReactNode => {
+    if (!edit) return null
+    switch (c.widget) {
+      case 'data_table': return choose(c, 'source', TABLE_SOURCES, 'Source')
+      case 'bar_chart': return choose(c, 'source', BAR_SOURCES, 'Source')
+      case 'kpi_spark': return choose(c, 'metric', KPI_METRICS, 'Metric')
+      case 'markdown': return choose(c, 'tone', CALLOUT_TONES, 'Tone')
+      case 'diagram': return (
+        <label className="studio-config-field">Preset
+          <select value={configOf(c, 'text').startsWith('preset:') ? configOf(c, 'text') : ''} onChange={(e) => e.target.value && setConfig(c, { text: e.target.value })}>
+            <option value="">Custom source</option>
+            {Object.entries(DIAGRAM_PRESETS).map(([k, p]) => <option key={k} value={`preset:${k}`}>{p.label}</option>)}
+          </select>
+        </label>
+      )
+      default: return null
+    }
+  }
+  const sourceBox = (c: StudioCard, label: string) => {
+    const v = configOf(c, 'text')
+    const shown = c.widget === 'diagram' && v.startsWith('preset:') ? DIAGRAM_PRESETS[v.slice(7)]?.source ?? '' : v
+    return edit ? <textarea className="st-source" aria-label={label} value={shown} maxLength={2000} spellCheck={false} onChange={(e) => setConfig(c, { text: e.target.value })} /> : null
+  }
 
   const body = (c: StudioCard): ReactNode => {
+    const d = SLICED.has(c.widget) ? sliced : base
     switch (c.widget) {
       case 'systems_map': return <SystemsAgentsMap model={data.map} events={events} now={data.now} />
       case 'live_runs': return <NightShiftGrid events={events} now={data.now} action={{ href: '/runs', label: 'Loops' }} />
@@ -145,41 +210,109 @@ export function DashboardStudio({ data }: { data: StudioData }) {
       case 'custom_box': return (
         <div className="st-wire">
           <label className="small muted" htmlFor={`${c.id}-prompt`}>What should go here?</label>
-          <textarea id={`${c.id}-prompt`} value={c.prompt} maxLength={2000} placeholder="e.g. Show live agents hitting Proxmox and OpenBao here"
+          <textarea id={`${c.id}-prompt`} value={c.prompt} maxLength={2000} placeholder="e.g. Show live agents hitting Proxmox and OpenBao here" readOnly={!edit}
             onChange={(e) => change(updateCard(layout, c.id, { prompt: e.target.value }))} />
         </div>
       )
+      case 'slicer': return <SlicerBar data={base} value={page.slicer} onChange={slice} />
+      case 'kpi_spark': return <KpiSpark metric={configOf(c, 'metric')} data={d} now={data.now} />
+      case 'bar_chart': return <BarChart source={configOf(c, 'source')} data={d} />
+      case 'data_table': return <DataTable source={configOf(c, 'source')} data={d} />
+      case 'fleet_strip': return <FleetStrip data={d} now={data.now} />
+      case 'mini_graph': return <MiniFactGraph data={d} />
+      case 'activity_feed': return <ActivityFeed data={d} now={data.now} />
+      case 'diagram': return <div className={`st-split${edit ? ' editing' : ''}`}>{sourceBox(c, 'Diagram source')}<DiagramView source={configOf(c, 'text')} /></div>
+      case 'markdown': return <div className={`st-split${edit ? ' editing' : ''}`}>{sourceBox(c, 'Markdown')}<MarkdownCallout text={configOf(c, 'text')} tone={configOf(c, 'tone')} /></div>
     }
   }
 
-  const openBrief = () => { setBrief(exportBrief(layout)); setCopied(false) }
-  const copy = async () => { if (!brief) return; try { await navigator.clipboard.writeText(brief.markdown); setCopied(true) } catch { setCopied(false) } }
+  const openBrief = () => { setBrief(exportBrief(layout)); setJson(null); setCopied(false) }
+  const openJson = () => { setJson(exportWorkspace(ws)); setBrief(null); setCopied(false) }
+  const copy = async (s: string) => { try { await navigator.clipboard.writeText(s); setCopied(true) } catch { setCopied(false) } }
+  const runImport = (text: string) => {
+    const r = importStudio(ws, text)
+    if (!r.ok) return setImp({ text, msg: r.error, ok: false })
+    swap(r.workspace, true)
+    setImp({ text: '', msg: `Imported ${r.added} ${r.added === 1 ? 'page' : 'pages'}.`, ok: true })
+  }
+  const q = pq.trim().toLowerCase()
+  const shelf = (cat: WidgetCategory) => WIDGET_IDS.filter((id) => WIDGETS[id].category === cat && (!q || `${WIDGETS[id].title} ${WIDGETS[id].blurb}`.toLowerCase().includes(q)))
 
   return (
-    <div className="studio" data-testid="studio" data-cards={layout.cards.length} data-preset={layout.preset}>
-      <section className="studio-bar card" data-testid="studio-presets" aria-label="Starter presets">
-        <div className="studio-name">
-          <LayoutTemplate size={18} aria-hidden="true" />
-          <input value={layout.name} maxLength={80} aria-label="Dashboard name" onChange={(e) => setLayout({ ...layout, name: e.target.value })} />
-        </div>
-        <div className="studio-presets" role="group" aria-label="Start from a preset">
-          {PRESETS.map((p) => (
-            <button key={p.id} type="button" className="studio-preset" aria-pressed={layout.preset === p.id} onClick={() => pick(p.id)} title={p.blurb}>
-              <strong>{p.name}</strong><small>{p.inspiration}</small>
-            </button>
+    <div className={`studio ${edit ? 'editing' : 'preview'}`} data-testid="studio" data-cards={layout.cards.length} data-preset={layout.preset} data-mode={mode} data-page={page.id}>
+      <section className="studio-bar card" data-testid="studio-presets" aria-label="Pages and tools">
+        <div className="studio-tabs" role="tablist" aria-label="Dashboard pages" data-testid="studio-tabs">
+          {ws.pages.map((p) => (
+            <span key={p.id} className="studio-tab-wrap">
+              <button type="button" role="tab" className="studio-tab" aria-selected={p.id === page.id} data-page={p.id} onClick={() => setWs(openPage(ws, p.id))}>
+                <LayoutTemplate size={14} aria-hidden="true" />{p.name || 'Untitled page'} <small>{p.cards.length}</small>
+              </button>
+              {edit && p.id === page.id && ws.pages.length > 1 && (
+                <button type="button" className="tool studio-tab-x" aria-label={`Delete the page ${p.name}`} onClick={() => swap(removePage(ws, p.id), true)}><X size={13} aria-hidden="true" /></button>
+              )}
+            </span>
           ))}
+          {edit && ws.pages.length < MAX_PAGES && (
+            <span className="studio-newpage">
+              <select value={template} onChange={(e) => setTemplate(e.target.value)} aria-label="New page from">
+                <option value="blank">Blank page</option>
+                {PRESETS.filter((p) => p.id !== 'blank').map((p) => <option key={p.id} value={p.id}>{p.name} ({p.inspiration})</option>)}
+              </select>
+              <button type="button" className="btn sm" onClick={() => swap(addPage(ws, template))}><Plus size={14} aria-hidden="true" />New page</button>
+            </span>
+          )}
         </div>
-        <div className="studio-actions">
-          {undo && <button type="button" className="btn sm" onClick={() => { setLayout(undo); setUndo(null) }}><RotateCcw size={15} aria-hidden="true" />Undo</button>}
-          <button type="button" className="btn primary sm" data-testid="studio-export" onClick={openBrief}><FileJson size={15} aria-hidden="true" />Export layout brief</button>
+        <div className="studio-row">
+          <div className="studio-name">
+            <Pencil size={15} aria-hidden="true" />
+            <input value={page.name} maxLength={80} aria-label="Page name" readOnly={!edit} onChange={(e) => setWs(renamePage(ws, page.id, e.target.value))} />
+          </div>
+          <div className="studio-seg studio-mode" role="group" aria-label="Mode" data-testid="studio-mode">
+            <button type="button" aria-pressed={edit} onClick={() => setMode('edit')}><Pencil size={13} aria-hidden="true" />Edit</button>
+            <button type="button" aria-pressed={!edit} onClick={() => setMode('preview')}><Eye size={13} aria-hidden="true" />Preview</button>
+          </div>
+          <div className="studio-actions">
+            {edit && <button type="button" className="btn sm" aria-expanded={picker} onClick={() => setPicker(!picker)}><Plus size={15} aria-hidden="true" />Add widget</button>}
+            {undo && <button type="button" className="btn sm" onClick={() => { setWs(undo); setUndo(null) }}><RotateCcw size={15} aria-hidden="true" />Undo</button>}
+            <button type="button" className="btn sm" data-testid="studio-import" aria-expanded={imp !== null} onClick={() => setImp(imp ? null : { text: '', msg: null, ok: false })}><Upload size={15} aria-hidden="true" />Import JSON</button>
+            <button type="button" className="btn sm" onClick={openJson}><FileJson size={15} aria-hidden="true" />Export JSON</button>
+            <button type="button" className="btn primary sm" data-testid="studio-export" onClick={openBrief}><FileJson size={15} aria-hidden="true" />Export layout brief</button>
+          </div>
         </div>
       </section>
+
+      {imp && (
+        <section className="card studio-brief" aria-label="Import a layout" data-testid="studio-import-panel">
+          <div className="studio-brief-head">
+            <h2>Import a layout or workspace</h2>
+            <label className="btn sm"><Upload size={15} aria-hidden="true" />Choose a .json file
+              <input type="file" accept="application/json,.json" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (f && f.size < 512_000) runImport(await f.text()); else if (f) setImp({ text: '', msg: 'That file is too large for a layout.', ok: false }) }} />
+            </label>
+            <button type="button" className="btn primary sm" disabled={!imp.text.trim()} onClick={() => runImport(imp.text)}>Import</button>
+            <button type="button" className="tool" aria-label="Close the import" onClick={() => setImp(null)}><X size={16} aria-hidden="true" /></button>
+          </div>
+          <textarea value={imp.text} aria-label="Paste layout JSON" placeholder='Paste an exported workspace ({"version": 2, ...}) or one layout ({"version": 1, ...})' onChange={(e) => setImp({ ...imp, text: e.target.value, msg: null })} />
+          {imp.msg && <p className={`small ${imp.ok ? 'st-ok' : 'st-err'}`} role="status">{imp.msg}</p>}
+        </section>
+      )}
+
+      {json && (
+        <section className="card studio-brief" aria-label="Workspace JSON">
+          <div className="studio-brief-head">
+            <h2>Workspace JSON <small className="muted">{ws.pages.length} pages</small></h2>
+            <button type="button" className="btn sm" onClick={() => copy(json)}><ClipboardCopy size={15} aria-hidden="true" />{copied ? 'Copied' : 'Copy JSON'}</button>
+            <button type="button" className="btn sm" onClick={() => download('studio-workspace.json', json, 'application/json')}><Download size={15} aria-hidden="true" />Download .json</button>
+            <button type="button" className="tool" aria-label="Close the JSON" onClick={() => setJson(null)}><X size={16} aria-hidden="true" /></button>
+          </div>
+          <textarea readOnly value={json} aria-label="The workspace, as JSON" />
+        </section>
+      )}
 
       {brief && (
         <section className="card studio-brief" aria-label="Layout brief">
           <div className="studio-brief-head">
             <h2>Layout brief</h2>
-            <button type="button" className="btn sm" onClick={copy}><ClipboardCopy size={15} aria-hidden="true" />{copied ? 'Copied' : 'Copy Markdown'}</button>
+            <button type="button" className="btn sm" onClick={() => copy(brief.markdown)}><ClipboardCopy size={15} aria-hidden="true" />{copied ? 'Copied' : 'Copy Markdown'}</button>
             <button type="button" className="btn sm" onClick={() => download(`${slug(layout.name)}.md`, brief.markdown, 'text/markdown')}><Download size={15} aria-hidden="true" />Download .md</button>
             <button type="button" className="btn sm" onClick={() => download(`${slug(layout.name)}.json`, brief.json, 'application/json')}><Download size={15} aria-hidden="true" />Download .json</button>
             <button type="button" className="tool" aria-label="Close the brief" onClick={() => setBrief(null)}><X size={16} aria-hidden="true" /></button>
@@ -188,52 +321,79 @@ export function DashboardStudio({ data }: { data: StudioData }) {
         </section>
       )}
 
-      <div className="studio-main">
-        <aside className="studio-palette card" data-testid="studio-palette" aria-label="Widgets">
-          <h2>Widgets</h2>
-          <p className="muted small">Drag onto the grid, or add at the end.</p>
-          <ul>
-            {WIDGET_IDS.map((id) => (
-              <li key={id} draggable onDragStart={(e) => { e.dataTransfer.setData(WIDGET_MIME, id); e.dataTransfer.effectAllowed = 'copy' }} className={id === 'custom_box' ? 'wire' : undefined}>
-                <span><strong>{WIDGETS[id].title}</strong><small className="muted">{WIDGETS[id].blurb}</small></span>
-                <button type="button" className="btn sm" onClick={() => change(addCard(layout, id))} aria-label={`Add ${WIDGETS[id].title}`}><Plus size={14} aria-hidden="true" />Add</button>
-              </li>
-            ))}
-          </ul>
-        </aside>
+      <div className={`studio-main${edit && picker ? '' : ' no-palette'}`}>
+        {edit && picker && (
+          <aside className="studio-palette card" data-testid="studio-palette" aria-label="Widgets">
+            <div className="studio-picker-head">
+              <h2>Add a widget</h2>
+              <button type="button" className="tool" aria-label="Close the widget picker" onClick={() => setPicker(false)}><X size={15} aria-hidden="true" /></button>
+            </div>
+            <label className="st-table-search"><Search size={14} aria-hidden="true" /><input type="search" value={pq} onChange={(e) => setPq(e.target.value)} placeholder={`Search ${WIDGET_IDS.length} widgets`} aria-label="Search widgets" /></label>
+            <p className="muted small">Drag onto the grid, or add at the end.</p>
+            <div className="studio-picker-body" data-testid="studio-picker">
+              {CATEGORIES.map((cat) => {
+                const list = shelf(cat)
+                if (!list.length) return null
+                const Icon = CATEGORY_ICONS[cat]
+                return (
+                  <section key={cat} className="studio-shelf" aria-label={CATEGORY_LABELS[cat]} data-category={cat}>
+                    <h3><Icon size={14} aria-hidden="true" />{CATEGORY_LABELS[cat]} <small>{list.length}</small></h3>
+                    <ul>
+                      {list.map((id) => (
+                        <li key={id} draggable onDragStart={(e) => { e.dataTransfer.setData(WIDGET_MIME, id); e.dataTransfer.effectAllowed = 'copy' }} className={id === 'custom_box' ? 'wire' : undefined}>
+                          <span><strong>{WIDGETS[id].title}</strong><small className="muted">{WIDGETS[id].blurb}</small></span>
+                          <button type="button" className="btn sm" onClick={() => change(addCard(layout, id))} aria-label={`Add ${WIDGETS[id].title}`}><Plus size={14} aria-hidden="true" />Add</button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )
+              })}
+              {CATEGORIES.every((cat) => !shelf(cat).length) && <p className="muted small">No widget matches “{pq}”.</p>}
+            </div>
+          </aside>
+        )}
 
-        <section className="studio-grid" data-testid="studio-grid" aria-label="Dashboard grid" onDragOver={allow('end')} onDrop={dropOn(null)} onDragLeave={() => setOver(null)}>
+        <section className="studio-grid" data-testid="studio-grid" aria-label="Dashboard grid" onDragOver={edit ? allow('end') : undefined} onDrop={edit ? dropOn(null) : undefined} onDragLeave={() => setOver(null)}>
           {layout.cards.map((c, i) => (
-            <article key={c.id} className={`studio-card card h-${c.h}${c.widget === 'custom_box' ? ' wire' : ''}${over === c.id ? ' over' : ''}`} style={{ gridColumn: `span ${c.w}` }}
+            <article key={c.id} className={`studio-card card h-${c.h} w-${c.w}${c.widget === 'custom_box' ? ' wire' : ''}${over === c.id ? ' over' : ''}`} style={{ gridColumn: `span ${c.w}` }}
               data-card={c.id} data-widget={c.widget} data-w={c.w} data-h={c.h}
-              onDragOver={(e) => { e.stopPropagation(); allow(c.id)(e) }} onDrop={(e) => { e.stopPropagation(); dropOn(c.id)(e) }}>
+              onDragOver={edit ? (e) => { e.stopPropagation(); allow(c.id)(e) } : undefined} onDrop={edit ? (e) => { e.stopPropagation(); dropOn(c.id)(e) } : undefined}>
               <header className="studio-card-head">
-                <span className="studio-grip" draggable aria-hidden="true" title="Drag to move"
-                  onDragStart={(e) => { dragging.current = c.id; e.dataTransfer.setData(CARD_MIME, c.id); e.dataTransfer.effectAllowed = 'move'; const card = e.currentTarget.closest('article'); if (card) e.dataTransfer.setDragImage(card, 24, 16) }} onDragEnd={() => { dragging.current = null; setOver(null) }}>
-                  <GripVertical size={15} />
-                </span>
-                {c.widget === 'custom_box'
-                  ? <input className="studio-title" value={c.title} maxLength={80} aria-label="Box title" onChange={(e) => change(updateCard(layout, c.id, { title: e.target.value }))} />
+                {edit && (
+                  <span className="studio-grip" draggable aria-hidden="true" title="Drag to move"
+                    onDragStart={(e) => { dragging.current = c.id; e.dataTransfer.setData(CARD_MIME, c.id); e.dataTransfer.effectAllowed = 'move'; const card = e.currentTarget.closest('article'); if (card) e.dataTransfer.setDragImage(card, 24, 16) }} onDragEnd={() => { dragging.current = null; setOver(null) }}>
+                    <GripVertical size={15} />
+                  </span>
+                )}
+                {edit && c.widget !== 'slicer'
+                  ? <input className="studio-title" value={c.title} maxLength={80} aria-label="Card title" onChange={(e) => change(updateCard(layout, c.id, { title: e.target.value }))} />
                   : <h3 className="studio-title">{c.title}</h3>}
-                <div className="studio-tools">
-                  <span className="studio-seg" role="group" aria-label="Width in columns">
-                    {WIDTHS.map((w) => <button key={w} type="button" aria-pressed={c.w === w} onClick={() => change(updateCard(layout, c.id, { w }))} title={`${w} of 12 columns`}>{w}</button>)}
-                  </span>
-                  <span className="studio-seg" role="group" aria-label="Height">
-                    {HEIGHTS.map((h) => <button key={h} type="button" aria-pressed={c.h === h} onClick={() => change(updateCard(layout, c.id, { h }))}>{h[0].toUpperCase()}</button>)}
-                  </span>
-                  <button type="button" className="tool" aria-label={`Move ${c.title} back`} disabled={i === 0} onClick={() => change(nudgeCard(layout, c.id, -1))}><ArrowLeft size={14} aria-hidden="true" /></button>
-                  <button type="button" className="tool" aria-label={`Move ${c.title} forward`} disabled={i === layout.cards.length - 1} onClick={() => change(nudgeCard(layout, c.id, 1))}><ArrowRight size={14} aria-hidden="true" /></button>
-                  <button type="button" className="tool" aria-label={`Duplicate ${c.title}`} onClick={() => change(duplicateCard(layout, c.id))}><Copy size={14} aria-hidden="true" /></button>
-                  <button type="button" className="tool" aria-label={`Delete ${c.title}`} onClick={() => change(removeCard(layout, c.id), true)}><Trash2 size={14} aria-hidden="true" /></button>
-                </div>
+                {edit && (
+                  <div className="studio-tools">
+                    <span className="studio-seg" role="group" aria-label="Span">
+                      {SPANS.map((s) => <button key={s.w} type="button" aria-pressed={c.w === s.w} onClick={() => change(updateCard(layout, c.id, { w: s.w }))} title={`${s.label}: ${s.w} of 12 columns`}>{s.label}</button>)}
+                    </span>
+                    <span className="studio-seg" role="group" aria-label="Height">
+                      {HEIGHTS.map((h) => <button key={h} type="button" aria-pressed={c.h === h} onClick={() => change(updateCard(layout, c.id, { h }))}>{h[0].toUpperCase()}</button>)}
+                    </span>
+                    <button type="button" className="tool" aria-label={`Move ${c.title} left`} disabled={i === 0} onClick={() => change(nudgeCard(layout, c.id, -1))}><ArrowLeft size={14} aria-hidden="true" /></button>
+                    <button type="button" className="tool" aria-label={`Move ${c.title} right`} disabled={i === layout.cards.length - 1} onClick={() => change(nudgeCard(layout, c.id, 1))}><ArrowRight size={14} aria-hidden="true" /></button>
+                    <button type="button" className="tool" aria-label={`Duplicate ${c.title}`} onClick={() => change(duplicateCard(layout, c.id))}><Copy size={14} aria-hidden="true" /></button>
+                    <button type="button" className="tool" aria-label={`Delete ${c.title}`} onClick={() => change(removeCard(layout, c.id), true)}><Trash2 size={14} aria-hidden="true" /></button>
+                  </div>
+                )}
               </header>
+              {edit && config(c) && <div className="studio-config">{config(c)}</div>}
               <div className="studio-body">{body(c)}</div>
             </article>
           ))}
-          <div className={`studio-drop${over === 'end' ? ' over' : ''}`} style={{ gridColumn: 'span 12' }} aria-hidden={layout.cards.length > 0}>
-            {layout.cards.length ? 'Drop a widget here to add it at the end' : 'Blank canvas: drag a widget here, or press Add in the palette'}
-          </div>
+          {edit && (
+            <div className={`studio-drop${over === 'end' ? ' over' : ''}`} style={{ gridColumn: 'span 12' }} aria-hidden={layout.cards.length > 0}>
+              {layout.cards.length ? 'Drop a widget here to add it at the end' : 'Blank page: drag a widget here, or press Add in the picker'}
+            </div>
+          )}
+          {!edit && !layout.cards.length && <p className="muted studio-empty" style={{ gridColumn: 'span 12' }}>This page has no card yet. Switch to Edit to add one.</p>}
         </section>
       </div>
     </div>

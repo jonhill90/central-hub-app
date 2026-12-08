@@ -10,5 +10,4 @@ export { ESCALATION_LINE, EdgeBundledRunGraph, EscalationBar, HandoffFlow, Searc
 export { AgentsAtWorkStrip, FleetList, OneScenePerAgent, SceneArt, StatSheet20 } from './AgentInteractions'
 export { HoloAgentCard } from './HoloAgentCard'
 export { NotebookReadActivityCard, TaskCoordinationStrip } from './WorkInteractions'
-export { HarnessFlowAtlas, litSpokes, type AtlasSpoke } from './HarnessFlowAtlas'
 export { AgentDetailDeck, AgentsActivityDeck, HomeActivityDeck, NightShiftDeck, RUNS_AGENT_EVENT, NotebookActivityDeck, RunDetailActivityDeck, RunsActivityDeck, WorkActivityDeck, eventsOfAgent, type DeckProps } from './decks'

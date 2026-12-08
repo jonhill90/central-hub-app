@@ -7,6 +7,8 @@ import '@/styles/loops.css'
 import '@/styles/studio.css'
 // Spec 0077: the workspace v2 styles (/chat, /systems' command center, /connect's pillars and auth matrix), last.
 import '@/styles/workspace-v2.css'
+// Spec 0079: the live agent sprite's sheet.
+import '@/styles/sprites.css'
 import { hub } from '@/lib/hub'
 import { buildNav } from '@/lib/nav'
 import { readPendingAsks, readViewer } from '@/lib/viewer'

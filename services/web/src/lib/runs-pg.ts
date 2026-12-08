@@ -36,9 +36,12 @@ const RUN_SELECT = 'SELECT r.run_id, r.graph_id, r.status, r.final_node, r.recei
   + " (r.inputs ->> 'forked_from_run_id') AS forked_from_run_id, (r.inputs ->> 'forked_from_step') AS forked_from_step,"
   // Spec 0074 (XR-H15): the cost its steps reported (loop.steps.cost_usd, NULL when a step reported none, never 0) and how
   // many reported one, through to_jsonb so a schema from before the column reads as none reported.
-  + ' t.cost_usd::text AS cost_usd, COALESCE(t.priced_steps, 0)::text AS priced_steps'
+  + ' t.cost_usd::text AS cost_usd, COALESCE(t.priced_steps, 0)::text AS priced_steps,'
+  // Spec 0079: how many steps it has taken and its newest step's node, where a live run's agent is now.
+  + ' t.step_count::text AS step_count,'
+  + ' (SELECT c.node_id FROM loop.steps AS c WHERE c.run_id = r.run_id ORDER BY c.seq DESC LIMIT 1) AS current_node'
   + ' FROM loop.runs AS r LEFT JOIN LATERAL (SELECT SUM(s.tokens_in) AS tokens_in, SUM(s.tokens_out) AS tokens_out,'
-  + " SUM((to_jsonb(s) ->> 'cost_usd')::numeric) AS cost_usd, COUNT(to_jsonb(s) ->> 'cost_usd') AS priced_steps"
+  + " SUM((to_jsonb(s) ->> 'cost_usd')::numeric) AS cost_usd, COUNT(to_jsonb(s) ->> 'cost_usd') AS priced_steps, COUNT(*) AS step_count"
   + ' FROM loop.steps AS s WHERE s.run_id = r.run_id) AS t ON true'
 
 // $1 status or NULL, $2 rows to fetch. Newest change first, as loop-engine's own list orders.

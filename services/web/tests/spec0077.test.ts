@@ -256,8 +256,10 @@ describe('/connect/identity: the auth replaceability matrix (spec 0077)', () => 
   it('the exit path is the three files auth/config.ts really reads: issuer, client-secret and public-urls', () => {
     expect(OIDC_SWAP_FILES.map((f) => f.file)).toEqual(['issuer', 'client-secret', 'public-urls'])
     const asked: string[] = []
-    const cfg = loadConfig({ HUB_AUTH: 'oidc', HUB_OIDC_DIR: '/mnt/oidc' }, (f) => { asked.push(path.basename(f)); return f.endsWith('public-urls') ? 'https://hub.example.com' : f.endsWith('issuer') ? 'https://id.example.com' : 's' })
-    expect(asked.sort()).toEqual(['client-secret', 'issuer', 'public-urls'])
+    // An absent group-map reads as empty (a bare 's' there would be a malformed entry, which breaks sign-in).
+    const cfg = loadConfig({ HUB_AUTH: 'oidc', HUB_OIDC_DIR: '/mnt/oidc' }, (f) => { asked.push(path.basename(f)); return f.endsWith('public-urls') ? 'https://hub.example.com' : f.endsWith('issuer') ? 'https://id.example.com' : f.endsWith('group-map') ? '' : 's' })
+    // Spec 0079: and, when they are there, the optional client-id and group-map files (OIDC_OPTIONAL_FILES).
+    expect(asked.sort()).toEqual(['client-id', 'client-secret', 'group-map', 'issuer', 'public-urls'])
     expect(cfg.mode).toBe('oidc')
   })
   it('draws the matrix with the active option marked and one picked to compare', () => {

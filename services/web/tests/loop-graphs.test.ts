@@ -57,7 +57,7 @@ function setEnv(on = true) {
   Object.assign(process.env, { HUB_AUTH: 'oidc', HUB_OIDC_ISSUER: 'https://sso.example.com/realms/lab', HUB_OIDC_CLIENT_SECRET_FILE: path.join(dir, 'client-secret'), HUB_PUBLIC_URLS: SITE })
   if (on) Object.assign(process.env, { LOOP_ENGINE_API_URL: BASE, LOOP_ENGINE_API_TOKEN_FILE: TOKEN_FILE })
 }
-const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['/lab-viewers'])
 const get = (cookie?: string) => graphsRoute(new Request(SITE + '/api/v1/runs/graphs', { headers: cookie ? { cookie: `hub_session=${cookie}` } : {} }))

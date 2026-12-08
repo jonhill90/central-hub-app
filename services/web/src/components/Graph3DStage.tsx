@@ -26,7 +26,7 @@ import { graphMetrics, neighbours, type BlastRadius, type GraphMetrics, type Liv
 import type { Comet } from '@/lib/facts-brain'
 import type { ContradictionArc, LinkPulse, OrbPath, VerbTag } from '@/lib/hub-activity-stream'
 import { THEME_EVENT } from '@/lib/profile-prefs'
-import { bodyRadius, driftAmplitude, idleDrift, layoutFacts3D, placeLabels3D, spriteSize } from '@/lib/facts-graph-3d'
+import { autoSpinYaw, bodyRadius, driftAmplitude, idleDrift, layoutFacts3D, placeLabels3D, spriteSize } from '@/lib/facts-graph-3d'
 import {
   GLOSSY_SPHERES, Graph3DRenderer, PITCH_MAX, curvePoint, ease, fitDistance, gridFloor, mix, pickRay, pixelScale, project, readTheme, rgba, scale, screenRay, starfield,
   viewProjection, type Camera, type Frame, type GlTheme, type Layout3D, type LineBatch, type PointBatch, type Rgb, type Vec3,
@@ -115,7 +115,6 @@ const touchRgb = (t: GlTheme, k: Touch['kind']): Rgb => (k === 'read' ? t.c['--i
 const SEG = 10
 /** How far an edge bows toward the graph's centre (0 straight): the edges gather into soft bundles. */
 const BOW = 0.24
-const ORBIT_IDLE_MS = 2500
 const font = (strong: boolean, size: number) => `${strong ? 600 : 500} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`
 
 export function Graph3DStage(props: Graph3DStageProps) {
@@ -295,7 +294,9 @@ export function Graph3DStage(props: Graph3DStageProps) {
         vel.current.yaw *= keep; vel.current.pitch *= keep
         moving = true
       }
-      if (!p.reduced && !drag.current && now - lastInput.current > ORBIT_IDLE_MS) { c.yaw += dt * 0.00006; moving = true }
+      // Spec 0079 (XR-H12): the self-turn after ORBIT_IDLE_MS idle (autoSpinYaw).
+      const spun = autoSpinYaw(c.yaw, dt, now, lastInput.current, p.reduced, !!drag.current)
+      if (spun !== c.yaw) { c.yaw = spun; moving = true }
       const focus = hover.current ?? p.selected
       const animating = stageAnimates(p, !!focus || (ripple.current !== null && now - ripple.current.t0 < 1600))
       const drifting = !p.reduced

@@ -56,7 +56,7 @@
 .lg-line { fill: none; stroke: var(--muted); stroke-width: 1.7; }
 .lg-edge-hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
 .lg-arrow { fill: var(--muted); }
-.lg-edge.r-back .lg-line { stroke-dasharray: 6 4; }
+.lg-edge.r-back .lg-line, .lg-edge.r-return .lg-line { stroke-dasharray: 6 4; }
 .lg-edge.on-PASS .lg-line, .lg-edge.on-YES .lg-line { stroke: var(--text); }
 .lg-edge.on-FAIL .lg-line, .lg-edge.on-NO .lg-line { stroke: var(--danger); }
 .lg-edge.on-BLOCKED .lg-line, .lg-edge.on-ESCALATE .lg-line, .lg-edge.on-OTHERWISE .lg-line, .lg-edge.lg-exhausted .lg-line { stroke: var(--warn); }

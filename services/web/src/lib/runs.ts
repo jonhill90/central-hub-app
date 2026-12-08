@@ -34,6 +34,8 @@ export interface RunSummary {
   /** Spec 0074 (XR-H15): the USD its steps reported (loop.steps.cost_usd summed) and how many steps reported one; left out
    *  when none did (a dry run reports none: NULL, never 0). */
   cost_usd?: string; priced_steps?: number
+  /** Spec 0079: the node of its newest step and how many steps it has taken (loop.steps); left out with no step. */
+  current_node?: string; step_count?: number
 }
 export interface RunStep {
   step_index: number; node_id: string; round_num: number; status: string; verdict: string | null
@@ -143,6 +145,8 @@ function toRun(r: Record<string, unknown>): RunSummary {
     ...(pathList(r.changed_files_json) ? { changed_files: pathList(r.changed_files_json) } : {}),
     ...(forkOf(r) ? { forked_from: forkOf(r) } : {}),
     ...(cost(r.cost_usd) && num(r.priced_steps) > 0 ? { cost_usd: cost(r.cost_usd), priced_steps: num(r.priced_steps) } : {}),
+    ...(typeof r.current_node === 'string' && r.current_node ? { current_node: r.current_node } : {}),
+    ...(num(r.step_count) > 0 ? { step_count: num(r.step_count) } : {}),
   }
 }
 

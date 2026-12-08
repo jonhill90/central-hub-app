@@ -6,20 +6,31 @@
 // them, each with its verdict's pill. The toolbar zooms in and out, fits the drawing and resets it; Ctrl or Cmd with the
 // wheel zooms at the pointer, a drag on the background pans. A step or an edge is picked by a click, or by Enter or Space
 // on it: its edges light, the rest dim, and the Node & Edge Inspector beside the drawing says what the graph file holds.
-// Colours are the theme's tokens; nothing is fetched.
+// Colours are the theme's tokens; nothing is fetched. Spec 0079: edges run one gutter at a time through placeholders (no
+// two edges that share no step cross where a drawing without crossings exists); a graph's live run perches the live
+// agent sprite on its step's card, and the inspector names the run.
+import Link from 'next/link'
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Maximize2, Minus, Plus, RotateCcw, X } from 'lucide-react'
 import { KIND_LABEL, inspectNode, type Topology } from '@/lib/graph-layout'
+import { SPRITE_LABEL, type GraphLive } from '@/lib/live-agents'
+import { LiveAgentBadge, LiveAgentSprite } from './LiveAgentSprite'
 import { layoutLoopGraph, loopBodies, type LoopEdge, type LoopLayout, type LoopNode, type Rect } from '@/lib/loop-graph-layout'
 
 /** The smallest scale a card's id still reads at: below it the drawing opens at this scale on its entry end, else whole. */
 const READABLE = 0.5
 type Pick = { type: 'node' | 'edge'; id: string } | null
 const ROUTE_TEXT: Record<LoopEdge['route'], string> = {
-  adjacent: 'to the next column', straight: 'along its row', channel: 'through a channel between rows', back: 'a retry, arcing back over the graph', self: 'back to the same step',
+  adjacent: 'to the next column', straight: 'along its row', channel: 'through a channel between rows', back: 'a retry, arcing back over the graph', return: 'a retry, running back through the columns', self: 'back to the same step',
 }
 
-export function LoopGraphSvg({ topology, idPrefix, label }: { topology: Topology; idPrefix: string; label: string }) {
+export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = null }: {
+  topology: Topology; idPrefix: string; label: string
+  /** Spec 0079: this graph's newest live run (live-agents.ts's graphLive), whose agent perches on its step's card. */
+  live?: GraphLive | null
+  /** When the runs were read (the server's clock), for the live run's elapsed time. */
+  asOf?: string | null
+}) {
   const [collapsed, setCollapsed] = useState<string[]>([])
   const l: LoopLayout = useMemo(() => layoutLoopGraph(topology, { collapsed }), [topology, collapsed])
   const bodies = useMemo(() => loopBodies(topology), [topology])
@@ -94,6 +105,8 @@ export function LoopGraphSvg({ topology, idPrefix, label }: { topology: Topology
   const arrow = `${idPrefix}-arrow`
   const zoomPct = Math.round((fit.w / vb.w) * 100)
   const counts = { loops: bodies.length, panels: topology.panels.length }
+  // The card the live agent perches on: its step's, or the folded sub-loop holding it.
+  const perch = live ? l.nodes.find((n) => n.id === live.perch) ?? l.nodes.find((n) => n.sub?.members.includes(live.perch)) ?? null : null
 
   return (
     <div className="lg" data-testid="loop-graph" data-graph={label}>
@@ -145,9 +158,16 @@ export function LoopGraphSvg({ topology, idPrefix, label }: { topology: Topology
               ))}
             </g>
             <g className="lg-nodes">
-              {l.nodes.map((n) => <Card key={n.id} n={n} sel={node?.id === n.id} dim={focus && !near.has(n.id)} sub={n.sub ? () => toggle(n.id) : null}
+              {l.nodes.map((n) => <Card key={n.id} n={n} sel={node?.id === n.id} dim={focus && !near.has(n.id)} sub={n.sub ? () => toggle(n.id) : null} live={perch?.id === n.id}
                 onPick={() => pick({ type: 'node', id: n.id })} onKeys={keys({ type: 'node', id: n.id })} pickJudge={(j) => pick({ type: 'node', id: j })} />)}
             </g>
+            {live && perch && (
+              <g className="lg-live-perch" data-testid="loop-live-perch" data-perch={perch.id} data-run={live.run_id} transform={`translate(${perch.x + perch.w - 150},${perch.y - 30})`}>
+                <rect x={0} y={8} width={112} height={18} rx={9} className="lg-live-tag" />
+                <text x={10} y={21} className="lg-live-text">● LIVE · {SPRITE_LABEL[live.state]}</text>
+                <LiveAgentSprite state={live.state} label={`${live.run_id} ${SPRITE_LABEL[live.state]} at ${live.node ?? perch.id}`} size={32} inline={{ x: 116, y: 0 }} />
+              </g>
+            )}
             <g className="lg-labels">
               {l.edges.filter((e) => e.labelRect).map((e) => (
                 <g key={e.key} className={`lg-hit lg-pill-g${e.on ? ` on-${e.on}` : ''}${e.exhausted ? ' lg-exhausted' : ''}${edgeCls(e.key)}`} role="button" tabIndex={0}
@@ -170,6 +190,12 @@ export function LoopGraphSvg({ topology, idPrefix, label }: { topology: Topology
           : edge ? <EdgeInfo e={edge} jump={(id) => setSel({ type: 'node', id })} />
           : (
             <>
+              {live && (
+                <p className="small lg-live-note" data-testid="loop-live-note">
+                  <LiveAgentBadge state={live.state} label={`${live.run_id} ${SPRITE_LABEL[live.state]}`} node={live.node} steps={live.steps} since={live.created_at} asOf={asOf ?? live.updated_at} />{' '}
+                  <Link href={`/runs/${encodeURIComponent(live.run_id)}`}>{live.run_id}</Link>{live.count > 1 && <span className="muted"> and {live.count - 1} more live</span>}
+                </p>
+              )}
               <p className="muted small">Pick a step, a judge or an edge&apos;s pill (click it, or focus it and press Enter) for what the graph file says about it.</p>
               <dl className="lg-summary">
                 <div><dt>Steps</dt><dd>{topology.nodes.length}</dd></div>
@@ -187,12 +213,12 @@ export function LoopGraphSvg({ topology, idPrefix, label }: { topology: Topology
   )
 }
 
-function Card({ n, sel, dim, sub, onPick, onKeys, pickJudge }: {
-  n: LoopNode; sel: boolean; dim: boolean; sub: (() => void) | null; onPick: () => void; onKeys: (e: KeyboardEvent) => void; pickJudge: (id: string) => void
+function Card({ n, sel, dim, sub, live = false, onPick, onKeys, pickJudge }: {
+  n: LoopNode; sel: boolean; dim: boolean; sub: (() => void) | null; live?: boolean; onPick: () => void; onKeys: (e: KeyboardEvent) => void; pickJudge: (id: string) => void
 }) {
   const badgeW = Math.ceil(n.badge.length * 6.3 + 14), pillW = n.pill ? Math.ceil(n.pill.length * 6.3 + 14) : 0
   return (
-    <g className={`lg-hit lg-node k-${n.kind}${n.entry ? ' lg-entry' : ''}${n.lane ? ' lg-lane' : ''}${sel ? ' lg-sel' : ''}${dim ? ' lg-dim' : ''}`} transform={`translate(${n.x},${n.y})`}
+    <g className={`lg-hit lg-node k-${n.kind}${n.entry ? ' lg-entry' : ''}${n.lane ? ' lg-lane' : ''}${sel ? ' lg-sel' : ''}${dim ? ' lg-dim' : ''}${live ? ' lg-live' : ''}`} transform={`translate(${n.x},${n.y})`}
       role="button" tabIndex={0} aria-pressed={sel} aria-label={`${n.text}, ${n.kind === 'subloop' ? 'folded sub-loop' : KIND_LABEL[n.kind]}${n.pill ? `, ${n.pill}` : ''}`} data-node={n.id}
       onClick={(ev) => { ev.stopPropagation(); onPick() }} onDoubleClick={sub ? (ev) => { ev.stopPropagation(); sub() } : undefined} onKeyDown={onKeys}>
       <title>{n.text}</title>

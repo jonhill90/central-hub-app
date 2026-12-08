@@ -33,6 +33,8 @@
 // and as on the first screen only when its box is also within the viewport's height (/facts' dock beats, its beats under
 // the graph, /runs' sorter costs, forks, search route, stepper and metric strip, box terminal lines and the night shift's
 // footer). Counts and flags only.
+// Spec 0079: readBeats79() reads /facts' dock local graph's dotted ring line and yellow active marker as drawn and the
+// live log's agent message lines; /facts' 3D yaw is read twice, cfg.spin_wait_ms apart, to see the self-turn advance.
 // Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
 // Node's global root (`npm root -g`), as a tool like psql is.
 import { createRequire } from 'node:module'
@@ -555,6 +557,30 @@ function read0074() {
   return out
 }
 
+/** Spec 0079 (XR-H02, XR-H47): the dock local graph's dotted ring line and its active marker as drawn, and whether the
+ *  marker is stroked in the theme's --warn (the yellow), resolved through a probe; the live log's agent message lines
+ *  drawn. Counts and flags only. */
+function readBeats79() {
+  const vw = innerWidth
+  const q = (s) => document.querySelector(s)
+  const displayed = (el) => { for (let e = el; e && e.nodeType === 1; e = e.parentElement) { const c = getComputedStyle(e); if (c.display === 'none' || c.visibility === 'hidden' || c.visibility === 'collapse' || parseFloat(c.opacity) === 0) return false } return true }
+  const drawn = (el) => { if (!el || !displayed(el)) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= vw + 1 }
+  const out = {}
+  const local = q('[data-testid="facts-xr-local"]')
+  if (local) {
+    const active = local.querySelector('[data-testid="facts-xr-local-active"]'), ring = local.querySelector('[data-testid="facts-xr-local-ring"]')
+    const probe = document.createElement('i')
+    probe.style.color = 'var(--warn)'
+    local.parentElement.appendChild(probe)
+    const warn = getComputedStyle(probe).color
+    probe.remove()
+    out.local = { ring: drawn(ring) && getComputedStyle(ring).strokeDasharray !== 'none', active: drawn(active), active_warn: !!active && getComputedStyle(active).stroke === warn }
+  }
+  const log = q('[data-testid="facts-live-log"]')
+  out.log_messages = log ? [...log.querySelectorAll('[data-log-line="message"]')].filter(drawn).length : 0
+  return out
+}
+
 /** Spec 0070 (XR-HILL90-PATTERNS): on a desktop's /facts, the pointer moved onto the busiest labelled hub the 3D stage
  *  reports (its probe); what the stage and the dock then say. Null when the stage gives no probe. */
 async function hoverProbe(page) {
@@ -691,6 +717,12 @@ async function capture(ctx, vp, route, brain = false) {
       const { hovered, probe, ...rest } = st
       return { ...rest, hovered: !!hovered, probe: probe ? { x: probe.x, y: probe.y } : null }
     })
+    // Spec 0079 (XR-H12): the camera's yaw read again cfg.spin_wait_ms later, with no input, to see the self-turn advance.
+    if (!brain && r.gl_state?.camera) {
+      await page.waitForTimeout(cfg.spin_wait_ms ?? 1200)
+      const yaw = await page.evaluate(() => window.__FACTS_GRAPH_STATE__?.camera?.yaw ?? null)
+      r.spin79 = { reduced: !!r.gl_state.reduced, advance: typeof yaw === 'number' ? Math.round((yaw - r.gl_state.camera.yaw) * 1000) / 1000 : null }
+    }
   } else {
     await page.waitForTimeout(600)
     // Spec 0072: /facts#wiki opens the Compiled Wiki once the page runs.
@@ -720,6 +752,8 @@ async function capture(ctx, vp, route, brain = false) {
     r.spec0073 = await page.evaluate(read0073)
     // Spec 0074: what each beat really draws (displayed, visible, a box on the screen).
     r.spec0074 = await page.evaluate(read0074)
+    // Spec 0079: the local graph's ring and marker, and the live log's message lines.
+    r.beats79 = await page.evaluate(readBeats79)
     if (r.runs_beats?.sprite && r.runs_beats.sprite_hops > 1) {
       await page.waitForTimeout(2100)
       const again = await page.evaluate(() => Number(document.querySelector('[data-testid="pickup-sprite"]')?.getAttribute('data-hop-tile') ?? -1))

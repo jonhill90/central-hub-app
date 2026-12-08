@@ -5,10 +5,15 @@ export const b64u = (b: Buffer | string): string => Buffer.from(b).toString('bas
 
 export type Purpose = 'session' | 'login'
 
-/** One signing key per client secret and per cookie purpose, so a cookie made for one use is refused for another
- *  (a login cookie, which anyone can get from /auth/login, must never pass as a session). */
-export function deriveKey(secret: string, purpose: Purpose): Buffer {
-  return Buffer.from(hkdfSync('sha256', secret, 'central-hub-app', `${purpose}-cookie-v2`, 32))
+/** Whom a cookie key belongs to: the provider, this app's client there, and the client secret. */
+export interface KeyOwner { issuer: string; clientId: string; secret: string }
+
+/** One signing key per provider, client, client secret and cookie purpose, so a cookie made for one use is refused for
+ *  another (a login cookie, which anyone can get from /auth/login, must never pass as a session), and, spec 0079, a
+ *  cookie made under one provider is refused under another even if both were given the same client secret. */
+export function deriveKey(owner: KeyOwner, purpose: Purpose): Buffer {
+  const info = JSON.stringify([`${purpose}-cookie-v3`, owner.issuer, owner.clientId])
+  return Buffer.from(hkdfSync('sha256', owner.secret, 'central-hub-app', info, 32))
 }
 
 /** `<payload>.<mac>`; the payload is JSON, so a cookie carries no secret and is only tamper-proof. */
@@ -39,7 +44,7 @@ export function pkce(): { verifier: string; challenge: string } {
 export const randomToken = (): string => b64u(randomBytes(24))
 
 export interface Jwk { kty: string; kid?: string; n?: string; e?: string; alg?: string; use?: string }
-export interface IdClaims { iss: string; aud: string | string[]; sub: string; exp: number; nonce?: string; preferred_username?: string; groups?: string[] }
+export interface IdClaims { iss: string; aud: string | string[]; sub: string; exp: number; nonce?: string; preferred_username?: string; name?: string; email?: string; groups?: string[] }
 export interface Expect { issuer: string; audience: string; nonce: string; now?: number }
 
 /** Verify an RS256 ID token against the realm's keys: signature, issuer, audience, expiry, nonce. Throws a plain reason. */

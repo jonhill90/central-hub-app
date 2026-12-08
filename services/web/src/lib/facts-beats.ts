@@ -2,7 +2,8 @@
 // of its own, no hook. Each one names only what a row records:
 //   trailCounts     (XR-H02)  the proof trail legend's count of each state over every fact drawn
 //   liveLog         (XR-H12, XR-H45, XR-H47) the newest agent events, each with its time, its agent as a tag and what it
-//                   did; an agent box's terminal line is its own typed line (loop.box_events, kind terminal)
+//                   did; an agent box's terminal line is its own typed line (loop.box_events, kind terminal); spec 0079:
+//                   an agent message between runs (agent_message) is a message line naming who it went to
 //   roleRow         (XR-H47)  the four roles an agent plays on the graph, each lit by the events of its verb
 //   citationMatrix  (XR-H47)  the busiest entities against the kinds of evidence their facts cite
 //   sourcesFed      (XR-H50)  how many distinct evidence sources the Compiled Wiki's entries are compiled from
@@ -25,14 +26,24 @@ export function trailCounts(facts: readonly Fact[], events: readonly HubActivity
   return out
 }
 
-export interface LogLine { id: string; at: string; time: string; tag: string; verb: ActivityVerb; text: string; terminal: boolean; href: string | null }
+export interface LogLine { id: string; at: string; time: string; tag: string; verb: ActivityVerb; text: string; terminal: boolean; href: string | null
+  /** Spec 0079 (XR-H47): a message one run's agent sent another (agent_message, spec 0057), and who it went to. */
+  message: boolean; peer: string | null }
 const LOG_KINDS = new Set(['fact_read', 'fact_asserted', 'fact_verified', 'fact_contradicted', 'notebook_read', 'box_command', 'agent_coordination', 'task_handoff'])
+const MESSAGE = /:agent_message:([^:]+):(in|out):\d+$/
+/** Spec 0079 (XR-H47): an agent_message run event (fromRunDetail keeps the kind, message id and direction in its id): the
+ *  beat sheet's SHARED CHAT line. An acknowledgement is not a message line. */
+export const isAgentMessage = (e: HubActivityEvent) => e.kind === 'agent_coordination' && e.source === 'loop.run_events' && MESSAGE.test(e.id)
 /** XR-H12, XR-H45, XR-H47: the newest `max` events an agent made on or around the graph, newest first: each with its UTC
  *  time, its agent as the line's tag and what it did. A box's terminal line is the command or note as typed (its `$` or
  *  `#` kept); a box's lifecycle lines are left to /runs. The newest terminal line keeps its place: when newer graph
- *  events would push it out, it takes the oldest line's slot, still in time order. */
+ *  events would push it out, it takes the oldest line's slot, still in time order. Spec 0079 (XR-H47): an agent
+ *  message between runs is a message line, its receiver kept as `peer`; a message read from both runs is one line, the
+ *  sender's. */
 export function liveLog(events: readonly HubActivityEvent[], max = 6): LogLine[] {
-  const all = events.filter((e) => LOG_KINDS.has(e.kind) && (e.kind !== 'box_command' || e.line === 'terminal'))
+  const msg = (e: HubActivityEvent) => (isAgentMessage(e) ? MESSAGE.exec(e.id) : null)
+  const sent = new Set(events.map(msg).filter((m) => m?.[2] === 'out').map((m) => m![1]))
+  const all = events.filter((e) => LOG_KINDS.has(e.kind) && (e.kind !== 'box_command' || e.line === 'terminal') && (msg(e)?.[2] !== 'in' || !sent.has(msg(e)![1])))
     .slice().sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
   const shown = all.slice(0, max)
   const term = all.find((e) => e.kind === 'box_command')
@@ -41,7 +52,8 @@ export function liveLog(events: readonly HubActivityEvent[], max = 6): LogLine[]
     .map((e) => {
       const terminal = e.kind === 'box_command'
       const text = terminal && e.label.startsWith(`${e.agent}: `) ? e.label.slice(e.agent.length + 2) : e.label
-      return { id: e.id, at: e.at, time: e.at.slice(11, 19), tag: e.agent, verb: e.verb, text, terminal, href: e.href }
+      const message = isAgentMessage(e)
+      return { id: e.id, at: e.at, time: e.at.slice(11, 19), tag: e.agent, verb: e.verb, text, terminal, href: e.href, message, peer: message ? e.peer : null }
     })
 }
 

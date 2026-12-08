@@ -15,7 +15,7 @@ export function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname
   if ((isControlPost(req.method, path) || isGraphsGet(req.method, path) || isGraphGet(req.method, path) || isWorkbenchPath(path)) && !configured()) return NextResponse.next()
   const cfg = loadConfig()
-  const key = cfg.mode === 'oidc' ? deriveKey(cfg.secret, 'session') : null
+  const key = cfg.mode === 'oidc' ? deriveKey(cfg, 'session') : null
   const d = decide(cfg, key, req.nextUrl.pathname, req.nextUrl.search, req.cookies.get(SESSION_COOKIE)?.value)
   if (d.action === 'allow') return NextResponse.next()
   if (d.action === 'deny') return NextResponse.json({ error: d.message }, { status: d.status })

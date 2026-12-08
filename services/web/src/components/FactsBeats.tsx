@@ -4,7 +4,8 @@
 //                       sources fed into it and its entries counting up, and the entities the newest events touched lit
 //                       with their verb; the wiki itself is one click (or /facts#wiki) away.
 //   LiveLog             (XR-H12, XR-H45, XR-H47) the role row, then the newest agent events with their time; an agent box's
-//                       terminal line is drawn as typed, with its agent as the line's tag.
+//                       terminal line is drawn as typed, with its agent as the line's tag. Spec 0079 (XR-H47): an agent
+//                       message between runs is a message line, its sender as the tag and its receiver after the arrow.
 //   AskYourBrain        (XR-H04) the way to ask this graph a question: /chat answers with the most relevant active runtime
 //                       facts of this graph in the agent's context and keeps their fact ids with the reply.
 //   CitationMatrixCard  (XR-H47) the busiest entities against the kinds of evidence their facts cite.
@@ -47,7 +48,8 @@ export function LiveLog({ events }: { events: readonly HubActivityEvent[] }) {
   const lines = liveLog(events, 6)
   const roles = roleRow(events)
   return (
-    <section className="xr-card fb-log" aria-label="Live log" data-testid="facts-live-log" data-log-lines={lines.length} data-log-terminal={lines.filter((l) => l.terminal).length}>
+    <section className="xr-card fb-log" aria-label="Live log" data-testid="facts-live-log" data-log-lines={lines.length} data-log-terminal={lines.filter((l) => l.terminal).length}
+      data-log-messages={lines.filter((l) => l.message).length}>
       <div className="xr-head"><h3>Live log</h3><span className="xr-sub">the newest agent events, UTC</span></div>
       <ul className="fb-roles" aria-label="Roles on this graph" data-roles={roles.length} data-roles-lit={roles.filter((r) => r.count > 0).length}>
         {roles.map((r) => <li key={r.id} className={r.count ? 'on' : undefined} data-role={r.id} title={r.agents.length ? r.agents.join(', ') : 'none yet'}>{r.text} <b>{r.count}</b></li>)}
@@ -55,10 +57,13 @@ export function LiveLog({ events }: { events: readonly HubActivityEvent[] }) {
       {!lines.length ? <IdleNote>No agent event yet: each read, assertion, check, contradiction and box terminal line is logged here with its time.</IdleNote> : (
         <ol className="fb-lines">
           {lines.map((l) => (
-            <li key={l.id} className={l.terminal ? 'fb-term' : undefined} data-log-line={l.terminal ? 'terminal' : 'event'}>
+            <li key={l.id} className={l.terminal ? 'fb-term' : l.message ? 'fb-msg' : undefined} data-log-line={l.terminal ? 'terminal' : l.message ? 'message' : 'event'}>
               <time dateTime={l.at}>{l.time}</time>
               <span className="fb-role-tag" title={l.tag}>{short(l.tag, 14).toUpperCase()}</span>
-              {l.terminal ? <code className="fb-cmd" title={l.text}>{l.text}</code> : <><VerbPill verb={l.verb} /> <span className="fb-text" title={l.text}>{l.text}</span></>}
+              {l.terminal ? <code className="fb-cmd" title={l.text}>{l.text}</code>
+                // Spec 0079 (XR-H47): a message line names who it went to, then what the run recorded of it.
+                : l.message ? <><span className="fb-msg-to" title={l.peer ?? ''}>→ {short(l.peer ?? '?', 14).toUpperCase()}</span> <span className="fb-text" title={l.text}>{l.text}</span></>
+                : <><VerbPill verb={l.verb} /> <span className="fb-text" title={l.text}>{l.text}</span></>}
             </li>
           ))}
         </ol>

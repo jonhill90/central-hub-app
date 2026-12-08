@@ -8,6 +8,9 @@ import type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './hub'
 import type { PaperclipView } from './paperclip'
 import { scrub, type SystemCard, type SystemFact, type SystemState } from './systems-overview'
 import type { ConnectorStatus, WbConnector } from './workbench-catalog'
+import type { WbHarnessWorkers } from './acpx'
+import type { WbBoxStatus } from './boxes'
+import { fleetLive, type SpriteState } from './live-agents'
 
 export type HealthState = SystemState | 'design'
 export interface HealthBar { label: string; value: number | null; text: string }
@@ -28,6 +31,9 @@ export interface CommandInput {
   gap: string | null
   paperclip: PaperclipView
   inCluster: boolean
+  /** Spec 0079: the acpx workers and the agent boxes' status, when read (null: not read, or refused). */
+  workers?: WbHarnessWorkers | null
+  boxes?: WbBoxStatus | null
 }
 
 /** The VPS app host's services: Docker Compose apps behind Caddy's TLS edge. Each is linked when a saved connector names it. */
@@ -176,6 +182,8 @@ export type FleetStatus = 'up' | 'down' | 'configured' | 'unknown'
 export interface FleetRow {
   id: string; name: string; type: FleetType; host: string; status: FleetStatus; statusLabel: string
   cpu: number | null; mem: number | null; disk: number | null; metrics: string; source: string; detail: string; href: string
+  /** Spec 0079: the live agent sprite's state on this row: only a row of agents really at work has one. */
+  live?: SpriteState | null
 }
 const share = (a: number | null, b: number | null) => (a == null || !b ? null : Math.min(1, Math.max(0, a / b)))
 const PX_TYPE: Record<ProxmoxResource['type'], FleetType> = { node: 'Node', qemu: 'VM', lxc: 'LXC', storage: 'Storage' }
@@ -200,6 +208,20 @@ export function fleetRows(i: CommandInput): FleetRow[] {
     if (!c) continue
     rows.push({ id: `c1:${id}`, name: c.label, type: 'Pod', host: 'c1', status: STATE_STATUS[c.state], statusLabel: c.badge, cpu: null, mem: null, disk: null,
       metrics: c.facts.map((f) => `${f.label} ${f.value}`).join(' · ') || 'no metrics', source: 'This request\'s read', detail: c.detail, href: c.href })
+  }
+  // Spec 0079: the agents themselves, when read: the agent boxes on c1 and the acpx workers, each live only while at work.
+  const live = fleetLive({ workers: i.workers ?? null, boxes: i.boxes ?? null })
+  if (i.boxes) {
+    const b = i.boxes
+    rows.push({ id: 'c1:agent-boxes', name: 'agent boxes', type: 'Pod', host: 'c1', status: b.live_enabled ? 'up' : 'configured', statusLabel: b.live_enabled ? `${b.active_count}/${b.max_active} running` : 'live boxes off',
+      cpu: null, mem: null, disk: null, metrics: `${b.active_count} of ${b.max_active} boxes running`, source: 'loop-engine box status', live: b.live_enabled && b.active_count > 0 ? 'working' : null,
+      detail: b.live_enabled ? 'The agents\' container boxes (Kubernetes Jobs) loop-engine launches; a running one is an agent at work.' : 'Live boxes are off: launches are dry runs.', href: '/systems#systems-box-builder' })
+  }
+  if (i.workers) {
+    const w = i.workers
+    rows.push({ id: 'c1:acpx-workers', name: 'acpx workers', type: 'Pod', host: 'c1', status: w.online > 0 ? 'up' : 'down', statusLabel: `${w.online}/${w.count} online`,
+      cpu: null, mem: null, disk: null, metrics: `${live.busy} on a job · ${w.queue.queued} queued · ${w.queue.running} running`, source: 'loop-engine harness workers', live: live.busy > 0 ? 'working' : null,
+      detail: 'The acpx harness workers that claim jobs from loop-engine; one on a job is an agent at work.', href: '/connect' })
   }
   if (i.inCluster) rows.push({ id: 'c1:web', name: 'central-hub-app', type: 'Pod', host: 'c1', status: 'up', statusLabel: 'Serving this page', cpu: null, mem: null, disk: null, metrics: 'no metrics', source: 'This process', detail: 'The web app itself, answering this request from its pod.', href: '/systems' })
   for (const s of vpsServices(i.connectors)) {

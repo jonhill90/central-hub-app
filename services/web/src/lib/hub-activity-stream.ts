@@ -696,6 +696,21 @@ export function activeRoute(fan: readonly FanNode[]): { route: number; depth: nu
   return { route: branch ? branches.indexOf(branch) + 1 : 1, depth: on.length, hops: fan.filter((n) => n.depth === 2).length }
 }
 
+/** Spec 0079 (XR-H49): the re-routes the runs recorded: each search step a run settled at a search node it had already
+ *  settled (deep-research-verify-loop's verify_panel and research-synthesize-loop's cross_check route a FAIL back to
+ *  gather, up to two rounds). Each is a further leaf on its branch, and the newest becomes the front. 0 when no run
+ *  went back. */
+export function searchReroutes(events: readonly HubActivityEvent[]): number {
+  const seen = new Set<string>()
+  let n = 0
+  for (const e of events.filter((x) => x.kind === 'search_fan').sort((a, b) => (a.stepIndex ?? 0) - (b.stepIndex ?? 0) || cmp(a.at, b.at))) {
+    const k = `${e.runId ?? ''}\u0000${e.nodeId ?? ''}`
+    if (seen.has(k)) n++
+    seen.add(k)
+  }
+  return n
+}
+
 /** Spec 0074 (XR-H49): the top metric strip, each from recorded rows: breadth (search branches), depth (the active
  *  route's hops), tokens (the steps' output tokens: loop-engine records no entropy, the trace's measure is tokens),
  *  exploration (search steps), critic (judged verdicts) and diversity (distinct nodes that settled a step). */

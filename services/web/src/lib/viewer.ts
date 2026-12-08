@@ -28,7 +28,7 @@ export function viewerFrom(cookie: string | undefined, env: Record<string, strin
   if (cfg.mode === 'off') return SIGNED_OFF
   if (cfg.mode !== 'oidc') return { ...SIGNED_OFF, authMode: 'oidc' }
   const accountUrl = `${cfg.issuer}/account`
-  const s = unseal<Session>(cookie, deriveKey(cfg.secret, 'session'), now)
+  const s = unseal<Session>(cookie, deriveKey(cfg, 'session'), now)
   if (!s || typeof s.sub !== 'string' || !Array.isArray(s.groups)) return { ...SIGNED_OFF, authMode: 'oidc', accountUrl }
   const name = typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, NAME_MAX) : s.sub.slice(0, NAME_MAX)
   const groups = s.groups.filter((g): g is string => typeof g === 'string').map((g) => g.replace(/^\/+/, '').slice(0, NAME_MAX)).slice(0, GROUPS_MAX)

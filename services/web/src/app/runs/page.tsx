@@ -84,7 +84,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
             {answer.count > 0 && <p>{answer.count} {answer.count === 1 ? 'run' : 'runs'}{answer.filters.status ? ` with status ${answer.filters.status}` : ''}.{answer.truncated && <strong> More runs match than the limit of {answer.limit}.</strong>}</p>}
             {/* Spec 0053: always the cockpit, its own empty state inside, so the view switcher never vanishes. */}
             <RunsCockpit runs={answer.runs} view={view} explicit={view === asked} query={query} graphs={cockpit} selected={selected} topology={topology}
-              filtered={Boolean(answer.filters.status)} canStart={control} agent={agent} />
+              filtered={Boolean(answer.filters.status)} canStart={control} agent={agent} asOf={new Date().toISOString()} />
           </>
         )}
     </>

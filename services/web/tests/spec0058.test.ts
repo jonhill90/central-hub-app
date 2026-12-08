@@ -31,7 +31,7 @@ const SITE = 'https://hub.example.com'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-tty-'))
 writeFileSync(path.join(dir, 'token'), TOKEN)
 writeFileSync(path.join(dir, 'client-secret'), SECRET)
-const sealed = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const sealed = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const ADMIN = sealed(['lab-admins'])
 const VIEWER = sealed(['lab-viewers'])
 const T = '2026-12-06T12:00:00.000000+00:00'

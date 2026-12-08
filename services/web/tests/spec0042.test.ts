@@ -68,7 +68,7 @@ function setEnv(on = true) {
 }
 beforeEach(() => { seen = []; reply = () => ({ status: 200, body: {} }); setEnv() })
 
-const session = (groups: string[]) => seal({ sub: 'u1', name: 'Owner Admin', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[]) => seal({ sub: 'u1', name: 'Owner Admin', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 function req(method: string, p: string, body?: unknown, opts: { cookie?: string | null; headers?: Record<string, string> } = {}): Request {

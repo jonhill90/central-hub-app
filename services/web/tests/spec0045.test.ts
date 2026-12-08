@@ -31,7 +31,7 @@ const RAW_KEY = 'sk-ant-api03-' + 'Zq9'.repeat(20)
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-vault-'))
 writeFileSync(path.join(dir, 'token'), TOKEN)
 writeFileSync(path.join(dir, 'client-secret'), SECRET)
-const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 const T = '2026-12-06T09:00:00.000000+00:00'

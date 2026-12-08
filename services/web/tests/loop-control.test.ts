@@ -61,7 +61,7 @@ function setEnv(on = true) {
   process.env.HUB_PUBLIC_URLS = SITE
   if (on) { process.env.LOOP_ENGINE_API_URL = BASE; process.env.LOOP_ENGINE_API_TOKEN_FILE = TOKEN_FILE }
 }
-const session = (groups: string[], key = deriveKey(SECRET, 'session')) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, key)
+const session = (groups: string[], key = deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session')) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, key)
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 
@@ -125,7 +125,7 @@ describe('the origin, the caller and the payload come before any call (rules 2 t
 
   it('answers 401 sign_in_required without a valid session, with no call', async () => {
     setEnv()
-    for (const cookie of [null, 'junk', session(['lab-admins'], deriveKey('another-secret', 'session')), session(['lab-admins'], deriveKey(SECRET, 'login'))]) {
+    for (const cookie of [null, 'junk', session(['lab-admins'], deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: 'another-secret' }, 'session')), session(['lab-admins'], deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'login'))]) {
       for (const a of await answers(all({ cookie }))) {
         expect(a.status).toBe(401)
         expect(JSON.parse(a.text)).toEqual({ error: 'sign in first', reason: 'sign_in_required' })

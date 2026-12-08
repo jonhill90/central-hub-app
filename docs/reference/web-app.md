@@ -53,10 +53,13 @@ Every page sits in one shell (`src/components/Shell.tsx`, [spec 0034](../specs/0
 | Setting | Meaning |
 |---|---|
 | `HUB_AUTH` | `off` (default) or `oidc` |
-| `HUB_OIDC_DIR` | A folder with three files: `issuer` (the realm address, https), `client-secret` and `public-urls` (the https origins the app is served on, one per line). Default `/var/run/hub/oidc` |
-| `HUB_OIDC_CLIENT_ID` | Default `central-hub-app` |
-| `HUB_OIDC_INTERNAL_URL` | Where the app itself calls the token and key addresses, when it reaches the provider by another route than the browser does. Default: the issuer |
-| `HUB_OIDC_ALLOWED_GROUPS` | Comma list; empty means any account of the realm. Matches the `groups` claim |
+| `HUB_OIDC_DIR` | A folder with three files: `issuer` (the realm address, https), `client-secret` and `public-urls` (the https origins the app is served on, one per line). Since spec 0079, two optional ones: `client-id` (for a provider that assigns it, such as Entra ID's app registration id) and `group-map` (one `<group id>=<name>` per line, `#` for a comment, mapping the ids a provider such as Entra ID sends to `lab-admins` and `lab-viewers`). Default `/var/run/hub/oidc` |
+| `HUB_OIDC_CLIENT_ID` | Overrides the `client-id` file. Default `central-hub-app` |
+| `HUB_OIDC_GROUP_MAP` | Overrides the `group-map` file; entries separated by commas or new lines |
+| `HUB_OIDC_INTERNAL_URL` | Where the app itself reads the discovery document and calls the token and key addresses, when it reaches the provider by another route than the browser does (those addresses are moved onto it). Default: the issuer |
+| `HUB_OIDC_ALLOWED_GROUPS` | Comma list; empty means any account of the realm. Matches the `groups` claim, after Keycloak's leading `/` is dropped and the group map applied |
+
+Since [spec 0079](../specs/0079-live-agent-sprites-zero-crossing-loops-and-oidc-swap-proof.md) the provider's addresses come from its discovery document, `<issuer>/.well-known/openid-configuration`. The app uses it only when it names the same issuer and every address is https, and keeps it 10 minutes. Without one, it uses Keycloak's `/protocol/openid-connect/*` paths, as before. The scope adds `profile` and `groups` when the provider lists them. Sign-out goes to the provider's `end_session_endpoint`; with none, back to the home page. `tests/spec0079-auth-swap.test.ts` signs in through a Keycloak, a Dex-like and an Entra ID mock with the same code and environment.
 
 Spec: [0007](../specs/0007-sign-in-with-openid-connect.md).
 
@@ -670,7 +673,7 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
   - the active provider, read live;
   - the OIDC contract;
   - Keycloak, Entra ID through Keycloak, a generic FOSS issuer, and authentik Enterprise flagged against STD-0006;
-  - the exit path: replace the three files under `HUB_OIDC_DIR` (`issuer`, `client-secret`, `public-urls`) and restart. No app code changes.
+  - the exit path: replace the three files under `HUB_OIDC_DIR` (`issuer`, `client-secret`, `public-urls`) and restart. No app code changes. A provider that assigns the client id or names groups by id (Entra ID) also mounts `client-id` and `group-map` (spec 0079).
 - **`/chat`** (`ChatWorkspace.tsx`, `chat-workspace.ts`):
   - The workspace fills the screen under the top bar.
   - **Desktop:** a 280px threads rail, the conversation, and a closable Context rail.
@@ -682,3 +685,26 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
   - **Channels strip:** `Web active · Phone responsive · Rex bridge ready for token/channel`.
   - The chat routes are unchanged.
 - Tested in `tests/spec0077.test.ts`.
+
+## Live agent sprites, loop drawings without crossings and the sign-in swap (spec 0079)
+
+[Spec 0079](../specs/0079-live-agent-sprites-zero-crossing-loops-and-oidc-swap-proof.md):
+
+- **The live agent sprite** (`LiveAgentSprite.tsx`, `live-agents.ts`, styles in `src/styles/sprites.css`, imported once from `src/app/layout.tsx`). It is the night-shift grid's orange bot with its packet.
+  - It moves only for real work. A run that is `RUNNING` hops with its packet (`working`). One at `PAUSED_ASK` stands in an amber pulse (`waiting_ask`). One at `WAITING_CHILDREN` sends its packet along an arc (`handed_off`). On c1, an acpx worker on a job or a running agent box is `working`.
+  - With nothing live it is parked (still, eyes shut) where the read was made, and absent where nothing was read. Reduced motion stops every keyframe.
+- **Where it perches:**
+  - **`/loops`:** a graph with a live run says `live` on its rail card. Its drawing perches the sprite with a `LIVE` tag on the run's current step, or on the folded sub-loop holding that step. The inspector names the run, its step, its step count and its elapsed time.
+  - **`/runs`:** each live run's card in the night-shift grid has the sprite, its step, its step count and its elapsed time; so does the graph view's latest run when it is live.
+  - **`/systems`:** the sprite sits on the c1 tile, and on two fleet rows, `agent boxes` and `acpx workers`, read by `liveAgentsView()` in `src/app/workbench-view.ts`. Both reads are an admin's; a refused read is not drawn.
+- **Where a run is:** the runs reader (`runs-pg.ts`) adds `current_node` (its newest step's node) and `step_count` to each run. Both are left out for a run with no step, and the OpenAPI document lists them.
+- **Loop drawings** (`loop-graph-layout.ts`):
+  - A long edge runs through a placeholder in each column it passes, so it crosses one gutter at a time. Columns are ordered to remove crossings, within a fixed budget, and a drawing is cached.
+  - A retry still arcs over the cards. Where that would cross another edge, it is drawn back through the columns instead (`return`, dashed).
+  - `countEdgeCrossings(layout)` counts the points where two edges that share no step cross. It is 0 for 16 of the 19 bundled graphs, open and folded. The other three cannot reach 0: `high-risk-security-audit-loop` (5) and `pr-review-loop` (1) contain a K3,3, and `hook-loop` (1) has a fan that every left-to-right drawing crosses.
+- **The beat-sheet's last four:**
+  - `XR-H02`: the dock's local graph has a yellow ring on the spotlit node and a dotted ring its neighbours sit on.
+  - `XR-H12`: the 3D graph's self-turn is the pure `autoSpinYaw` (`facts-graph-3d.ts`).
+  - `XR-H47`: a message between runs is its own live-log line, sender → receiver. The gate seeds one (`MESSAGE_SEED`).
+  - `XR-H49`: the research fan counts a re-route (a second `gather` after a failed check) and labels it.
+- Tested in `tests/spec0079.test.ts`, `tests/spec0079-auth-swap.test.ts`, `tests/spec0079-beats.test.ts` and `scripts/test_realdata_visual_harness.py`.

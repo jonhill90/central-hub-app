@@ -32,7 +32,7 @@ const { default: GuardrailsPage } = await import('@/app/connect/guardrails/page'
 const SECRET = 'oidc-workbench-ui-secret'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-wb-ui-'))
 writeFileSync(path.join(dir, 'client-secret'), SECRET)
-const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey(SECRET, 'session'))
+const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const T = '2026-12-04T09:00:00.000000Z'
 
 const agent = (id: string, over: Partial<WbAgent> = {}): WbAgent => ({

@@ -1,0 +1,63 @@
+/* Spec 0079: the live agent sprite (LiveAgentSprite.tsx). It moves only with the `live` class, which it has only for an
+   agent a read found at work; parked, it is still. Every keyframe stops under prefers-reduced-motion and /profile's
+   Reduce motion (html[data-motion="reduced"]): the sprite then stands in its state's pose. */
+.las { display: inline-block; overflow: visible; vertical-align: middle; flex: none; }
+.las-shadow { fill: var(--text); opacity: .14; }
+.las-shell { fill: var(--raised); stroke: var(--cat-2); stroke-width: 1.8; }
+.las-ant, .las-leg { stroke: var(--cat-2); stroke-width: 1.6; stroke-linecap: round; }
+.las-tip { fill: var(--cat-2); }
+.las-eye { fill: var(--text); }
+.las-shut { stroke: var(--text); stroke-width: 1.4; stroke-linecap: round; }
+.las-packet rect { fill: var(--info); }
+.las-packet line { stroke: var(--info); stroke-width: 1.2; }
+.las-body, .las-packet, .las-shadow { transform-box: fill-box; transform-origin: 50% 100%; }
+
+.las-parked { opacity: .55; }
+.las-parked .las-shell { stroke: var(--muted); }
+.las-parked .las-ant, .las-parked .las-leg { stroke: var(--muted); }
+.las-parked .las-tip { fill: var(--muted); }
+.las-parked .las-packet rect { fill: var(--border); }
+
+/* working: a hop with its packet, and its shadow shrinking under it. */
+@keyframes las-hop { 0%, 100% { transform: translateY(0); } 35% { transform: translateY(-5px); } 60% { transform: translateY(0); } 75% { transform: translateY(-1.2px); } }
+@keyframes las-shadow { 0%, 100% { transform: scaleX(1); opacity: .14; } 35% { transform: scaleX(.6); opacity: .07; } }
+@keyframes las-bob { 0%, 100% { transform: rotate(0); } 35% { transform: rotate(-8deg); } }
+.las.live.las-working .las-body { animation: las-hop .9s var(--hub-ease, ease-out) infinite; }
+.las.live.las-working .las-shadow { animation: las-shadow .9s var(--hub-ease, ease-out) infinite; }
+.las.live.las-working .las-packet { animation: las-bob .9s ease-in-out infinite; }
+
+/* waiting_ask: still, in an amber pulse. */
+.las-ring { fill: none; stroke: var(--warn); stroke-width: 1.6; transform-box: fill-box; transform-origin: center; }
+.las-waiting_ask .las-shell { stroke: var(--warn); }
+.las-waiting_ask .las-tip { fill: var(--warn); }
+@keyframes las-pulse { 0% { transform: scale(.7); opacity: .9; } 100% { transform: scale(1.25); opacity: 0; } }
+.las.live.las-waiting_ask .las-ring { animation: las-pulse 1.6s ease-out infinite; }
+
+/* handed_off: the packet flies along the arc to the next agent. */
+.las-arc { fill: none; stroke: var(--info); stroke-width: 1.2; stroke-dasharray: 2 2.4; opacity: .8; }
+@keyframes las-fly { 0% { transform: translate(0, 0); opacity: 1; } 50% { transform: translate(5px, -8px); } 90% { transform: translate(9px, -2px); opacity: 1; } 100% { transform: translate(9px, -2px); opacity: 0; } }
+.las.live.las-handed_off .las-packet-fly { animation: las-fly 1.4s var(--hub-ease, ease-out) infinite; }
+
+/* The badge beside a live run or row: the sprite, "live · working" and where and how long. */
+.las-badge { display: inline-flex; align-items: center; gap: 8px; padding: 2px 10px 2px 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 12px; line-height: 1.25; }
+.las-badge-t { display: grid; }
+.las-badge-t small { color: var(--muted); }
+.las-dot { display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
+.las-badge.las-waiting_ask { border-color: var(--warn); }
+.las-badge.las-waiting_ask .las-dot { background: var(--warn); }
+@keyframes las-dot { 50% { opacity: .35; } }
+.las-badge .las-dot { animation: las-dot 1.6s ease-in-out infinite; }
+.las-elapsed { font-variant-numeric: tabular-nums; }
+
+/* Where it perches: on a /loops step card, a /runs card, a /systems row and tile. */
+.lg-live-perch .lg-live-tag { fill: var(--surface); stroke: var(--cat-2); stroke-width: 1; }
+.lg-live-perch .lg-live-text { fill: var(--text); font-size: 10.5px; font-weight: 600; }
+.lg-node.lg-live .lg-card { stroke: var(--cat-2); stroke-width: 2; }
+.lx-live { margin-left: auto; color: var(--cat-2); font-size: 11px; font-weight: 600; }
+.night-card .las-badge { margin: 4px 0 2px; }
+.scc-live { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; font-size: 11px; color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .las *, .las-badge .las-dot { animation: none !important; }
+}
+html[data-motion="reduced"] .las *, html[data-motion="reduced"] .las-badge .las-dot { animation: none !important; }

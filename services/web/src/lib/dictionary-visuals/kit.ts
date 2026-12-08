@@ -17,6 +17,9 @@
 //   which the painter scales down further; the painter hands each routine a context whose font is never smaller than
 //   MIN_FONT_PX (11px) once drawn, whatever size the routine asks for (minFontContext).
 //
+// - Spec 0073 (DICT-RECONCILE): every card animates. A routine that draws the same frame at every moment (tried once on
+//   an offscreen canvas, isStill) gets the engine's sweep, a soft band of light crossing its picture (paintSweep).
+//
 // Packs load with a dynamic import (packs/index.ts), once each, so a page fetches only the packs its cards need.
 import { MIN_FONT_PX, STILL_T, VH, VW, toRgb, type Painter, type Tone, type VisualFamily } from '../dictionary-visual-engine'
 import { PACK_LOADERS } from './packs'
@@ -165,29 +168,69 @@ export function minFontContext(g: G, min: number): G {
 }
 
 /** The painter of a ported routine: the card's own drawing, scaled into the engine's box; `fallback` if it ever throws. */
+/** Spec 0073 (DICT-RECONCILE): a routine that draws the same frame at every time is still; it gets the engine's sweep (a
+ *  soft band of light crossing its picture every SWEEP_S cycles), so every card animates. Pure: `t` in cycles. */
+export const SWEEP_S = 3.2
+export function paintSweep(g: G, t: number, tone: Tone) {
+  const u = (((t % SWEEP_S) + SWEEP_S) % SWEEP_S) / SWEEP_S, x = -40 + u * (VW + 80)
+  const [r, gr, b] = toRgb(tone.info)
+  const band = g.createLinearGradient(x - 28, 0, x + 28, 0)
+  band.addColorStop(0, `rgba(${r},${gr},${b},0)`); band.addColorStop(0.5, `rgba(${r},${gr},${b},0.22)`); band.addColorStop(1, `rgba(${r},${gr},${b},0)`)
+  g.save(); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.fillStyle = band; g.fillRect(x - 28, 0, 56, VH)
+  g.fillStyle = `rgba(${r},${gr},${b},0.55)`; g.fillRect(x - 0.5, VH - 3, 1.5, 3); g.restore()
+}
+
+/** Spec 0073: whether a routine draws the same pixels at three moments of its cycle, tried once on an offscreen canvas;
+ *  null where the page has none (the server, the tests), which leaves the routine as it is. */
+export function isStill(paint: (g: G, t: number) => void): boolean | null {
+  if (typeof OffscreenCanvas === 'undefined') return null
+  try {
+    const frames = [STILL_T, STILL_T + 0.7, STILL_T + 1.9].map((t) => {
+      const c = new OffscreenCanvas(VW, VH), g = c.getContext('2d') as unknown as G | null
+      if (!g) return null
+      paint(g, t)
+      return g.getImageData(0, 0, VW, VH).data
+    })
+    if (frames.some((f) => !f)) return null
+    const [a, ...rest] = frames as Uint8ClampedArray[]
+    return rest.every((f) => f.length === a.length && f.every((v, i) => v === a[i]))
+  } catch {
+    return null
+  }
+}
+
 export function bespokePainter(key: string, page: PackPage, card: PackCard, family: VisualFamily, fallback: Painter): Painter {
   let failed = false
+  let still: boolean | null | undefined
   const s = Math.min(VW / card.w, VH / card.h)
   // Spec 0068: the smallest font, in the routine's units, that is MIN_FONT_PX once scaled by s into the engine's box
   // (whose 280 units are drawn at least 280 CSS px wide on a card).
   const minFont = MIN_FONT_PX / s
+  const paint = (g: G, t: number) => {
+    g.save()
+    try {
+      g.translate((VW - card.w * s) / 2, (VH - card.h * s) / 2); g.scale(s, s)
+      g.beginPath(); g.rect(0, 0, card.w, card.h); g.clip()
+      g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.shadowBlur = 0; g.shadowOffsetX = 0; g.shadowOffsetY = 0
+      g.setLineDash([]); g.lineDashOffset = 0; g.lineWidth = 1; g.lineCap = 'butt'; g.lineJoin = 'miter'; g.filter = 'none'
+      g.font = `${Math.max(10, Math.ceil(minFont * 100) / 100)}px ${MONO}`; g.textAlign = 'start'; g.textBaseline = 'alphabetic'; g.imageSmoothingEnabled = true
+      card.draw(minFontContext(g, minFont), Math.max(0, (t - STILL_T) * 1000 + STILL_MS))
+    } finally {
+      g.restore()
+    }
+  }
   return {
     family, routine: `notebook:${key}`, periodMs: 1000, kind: 'bespoke',
     draw(g, t, tone) {
       if (failed) { fallback.draw(g, t, tone); return }
       page.setTone(tone)
-      g.save()
       try {
-        g.translate((VW - card.w * s) / 2, (VH - card.h * s) / 2); g.scale(s, s)
-        g.beginPath(); g.rect(0, 0, card.w, card.h); g.clip()
-        g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.shadowBlur = 0; g.shadowOffsetX = 0; g.shadowOffsetY = 0
-        g.setLineDash([]); g.lineDashOffset = 0; g.lineWidth = 1; g.lineCap = 'butt'; g.lineJoin = 'miter'; g.filter = 'none'
-        g.font = `${Math.max(10, Math.ceil(minFont * 100) / 100)}px ${MONO}`; g.textAlign = 'start'; g.textBaseline = 'alphabetic'; g.imageSmoothingEnabled = true
-        card.draw(minFontContext(g, minFont), Math.max(0, (t - STILL_T) * 1000 + STILL_MS))
+        // Spec 0073: tried once, after the tone is set, whether this routine moves at all.
+        if (still === undefined) still = isStill(paint)
+        paint(g, t)
+        if (still) paintSweep(g, t, tone)
       } catch {
         failed = true; stats.errors++; publish()
-      } finally {
-        g.restore()
       }
     },
   }

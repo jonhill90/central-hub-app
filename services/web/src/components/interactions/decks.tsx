@@ -5,7 +5,7 @@
 // shows its own idle state. `now` is the server's clock at render, so the page and the browser say the same ages.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { RunSummary } from '@/lib/hub'
-import { agentScenes, escalations, orgChart, radarBlips, stampRun, statSheet, type HubActivityEvent, type StatInput } from '@/lib/hub-activity-stream'
+import { agentScenes, escalations, orgChart, radarBlips, stampRun, statSheet, type AskQuestions, type HubActivityEvent, type StatInput } from '@/lib/hub-activity-stream'
 import { useHubActivityStream, useReducedMotion } from '../useHubActivityStream'
 import { LiveBadge, IdleNote } from './parts'
 import { ChangedOvernightDigest, ChangedOvernightStrip, DefaultIfNoReplyCard, MilestoneTrack, NightShiftGrid } from './HomeInteractions'
@@ -34,9 +34,11 @@ export type HomePart = (typeof HOME_PARTS)[number]
  *  night shift and the asks side by side, the milestone track under them, each with its data-testid (spec 0064: and the
  *  one-row overnight strip under the track, so both are above the fold at 1440x900); `parts` picks
  *  which of the deck's parts show (the overnight digest further down the page, on its own). */
-export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown = true, lead = null, map, parts = HOME_PARTS }: DeckProps & { facts: number | null; graphs: number | null
+export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown = true, lead = null, map, parts = HOME_PARTS, questions = {} }: DeckProps & { facts: number | null; graphs: number | null
   /** Whether the asks could be read; when not, the ask card says so instead of "All clear". */
   asksKnown?: boolean
+  /** Spec 0073 (XR-HI7): the ask nodes' questions, for the ask card. */
+  questions?: AskQuestions
   /** Spec 0062: the first screen's hero; with it the deck is the top grid (night shift, asks, milestones). */
   lead?: ReactNode
   /** Spec 0066: the Systems × Agents map as the hero, pulsed by this deck's own live events. */
@@ -54,7 +56,7 @@ export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown 
       <section className="xr-deck cc-top" aria-label="The hub at a glance and its night shift" data-deck="home-top" data-events={events.length} data-stream={status}>
         <div className="cc-top-hero">{map ? <SystemsAgentsMap model={map.model} stats={map.stats} events={events} now={now} /> : lead}</div>
         <div className="cc-top-ns" data-testid="home-night-shift"><NightShiftGrid events={events} now={now} action={{ href: '/runs', label: 'Loops' }} /></div>
-        <div className="cc-top-ask" data-testid="home-default-if-no-reply"><DefaultIfNoReplyCard asks={asks} now={now} known={asksKnown} /></div>
+        <div className="cc-top-ask" data-testid="home-default-if-no-reply"><DefaultIfNoReplyCard asks={asks} now={now} known={asksKnown} questions={questions} /></div>
         <div className="cc-top-ms" data-testid="home-milestones"><MilestoneTrack counts={counts} /></div>
         <div className="cc-top-ov" data-testid="home-changed-overnight"><ChangedOvernightStrip events={events} now={now} /></div>
       </section>
@@ -68,7 +70,7 @@ export function HomeActivityDeck({ initial, poll, now, facts, graphs, asksKnown 
       {(has('overnight') || has('asks')) && (
         <div className="xr-grid-2">
           {has('overnight') && <ChangedOvernightDigest events={events} now={now} />}
-          {has('asks') && <DefaultIfNoReplyCard asks={asks} now={now} known={asksKnown} />}
+          {has('asks') && <DefaultIfNoReplyCard asks={asks} now={now} known={asksKnown} questions={questions} />}
         </div>
       )}
     </section>

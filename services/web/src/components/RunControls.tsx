@@ -115,7 +115,7 @@ export function StartRun({ graphs = null, liveEnabled = false }: { graphs?: Grap
     if (body) void send(body)
   }
   return (
-    <section className="run-control" aria-label="Start a run">
+    <section className="run-control" id="start" aria-label="Start a run">
       <h2>Start a run <span className={`live-mode${liveEnabled ? ' on' : ''}`} title={liveEnabled ? 'loop-engine runs live workers and judges as their workbench agents, behind the policy gate' : 'loop-engine was started without --allow-live-workbench: dry runs only'}>{liveEnabled ? 'Live runs: on (gated)' : 'Live runs: off'}</span></h2>
       <form className="facts-filter" onSubmit={submit}>
         <GraphField graphs={graphs ?? []} />

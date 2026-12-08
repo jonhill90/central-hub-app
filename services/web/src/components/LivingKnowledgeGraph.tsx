@@ -56,6 +56,7 @@ import { agentCursors, contradictionArcs, linkPulses, orbPaths, stepperStage, ve
 import type { StreamStatus } from './useHubActivityStream'
 import { paintAgentOrbs, paintClusterBubble, paintComets, paintContradictions, paintGloss, paintLensStreak, paintLinkPulses, paintOrrery, paintPedestal, paintVerbTags, pedestalRingAt, pedestalRings, type Tones } from './interactions/canvas'
 import { FactsWiki } from './FactsWiki'
+import { compileWiki, tangleTree, wikiTouches } from '@/lib/facts-wiki'
 import { useCountUp } from './useCountUp'
 import { ActivityStepper, AgentOrbLayer, ContradictionArc, NeighbourSpotlight, VerbTagOverlay, type OverlayNode } from './interactions/GraphOverlays'
 import { AgentCursor, LiveBadge } from './interactions/parts'
@@ -883,6 +884,13 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const latest = useMemo(() => latestEventNode(onGraph, nodeIds), [onGraph, nodeIds])
   const dg = useMemo(() => dockGraph(lg ?? sg!), [lg, sg])
   const spot = dockFocus({ hover, selected: drawnSel ? sel : null, eventNode: latest?.node ?? null, hubs: dg.hubs, drawn: nodeIds })
+  // Spec 0073 (XR-H50): the Compiled Wiki's tangle → tree for the dock's chip, lit by the same events as the wiki.
+  const treeChip = useMemo(() => {
+    if (wiki || !shown.length) return null
+    const w = compileWiki(shown, meta)
+    const touchedIds = new Set(wikiTouches(onGraph, shown).keys())
+    return { tree: tangleTree(w, shown, touchedIds), hubs: w.sections.reduce((n, k) => n + k.hubs.length, 0), kinds: w.sections.length, entities: w.entities }
+  }, [wiki, shown, meta, onGraph])
 
   return (
     <section className={`graph-view lkg${hologram ? ' lkg-holo' : ''}`} aria-label="Knowledge graph">
@@ -976,7 +984,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
             {lg && <p className="muted small lkg-hint">{show3d ? 'Drag to orbit, shift-drag to pan, scroll or use + / − to zoom, double-click a node to fly to it.' : 'Drag the background to pan, scroll or use + / − to zoom, drag a node to pin it (double-click releases it).'} {reduced ? 'Motion is reduced: nothing animates.' : ''}{noGl && mode === '3d' ? ' This browser gives no WebGL, so the graph is drawn flat.' : ''}</p>}
           </div>
           <div className="lkg-side">
-          <FactsXrDock graph={dg} facts={shown} focus={spot.id} source={spot.source} event={latest?.event ?? null} events={onGraph} onFocus={focusOn} still={reduced} />
+          <FactsXrDock graph={dg} facts={shown} focus={spot.id} source={spot.source} event={latest?.event ?? null} events={onGraph} onFocus={focusOn} still={reduced} tree={treeChip} />
           {sel && own && (
             <aside className="card inspector lkg-insp glass-panel" aria-label="Selected node">
               <div className="insp-head">

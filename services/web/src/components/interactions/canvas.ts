@@ -98,7 +98,8 @@ export function paintAgentOrbs(ctx: CanvasRenderingContext2D, paths: readonly Or
   ctx.restore()
 }
 
-/** 1046: a red dashed arc over each contradicted node and its CONFLICT tag. */
+/** 1046: a red dashed arc over each contradicted node and its tag. Spec 0073 (XR-H12): the tag is the beat sheet's CONTRA
+ *  pill (a filled red pill with the count of values that disagree). */
 export function paintContradictions(ctx: CanvasRenderingContext2D, arcs: readonly ContradictionArc[], at: (id: string) => Pt | null, tone: Tones) {
   ctx.save()
   ctx.strokeStyle = tone.danger; ctx.fillStyle = tone.danger; ctx.lineWidth = 1.8; ctx.setLineDash([5, 4])
@@ -108,7 +109,9 @@ export function paintContradictions(ctx: CanvasRenderingContext2D, arcs: readonl
     if (!p) continue
     const r = p.r + 12
     ctx.beginPath(); ctx.arc(p.x, p.y, r, Math.PI, Math.PI * 2); ctx.stroke()
-    ctx.fillText(`CONFLICT · ${c.values}`, p.x + r + 4, p.y)
+    const text = `CONTRA · ${c.values}`, w = ctx.measureText(text).width + 10, x = p.x + r + 4
+    ctx.save(); ctx.setLineDash([]); ctx.beginPath(); ctx.roundRect(x, p.y - 8, w, 16, 8); ctx.fill(); ctx.restore()
+    ctx.save(); ctx.fillStyle = tone.surface; ctx.fillText(text, x + 5, p.y); ctx.restore()
   }
   ctx.restore()
 }

@@ -60,7 +60,8 @@ describe('the side menu in four sections (spec 0067)', () => {
     expect(filterLinks(links, 'harness').map((l) => l.href)).toEqual(['/harness'])
   })
   it('CI counts the twelve links and the home page\'s three quick actions', () => {
-    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 15')
+    // Spec 0073: Start a run joins the home page's quick actions (12 sidebar + 4 quick actions = 16).
+    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 16')
   })
 })
 

@@ -2,7 +2,8 @@
 //   EvidenceWaffle (1440) one square per fact, filled by how well it is backed: solid measured_live, half sourced,
 //                         dashed inferred, tinted not_tested; a superseded fact faded, a fact an agent touched ringed.
 //   ProofTrailPanel (1439) one fact's chain source -> evidence -> fact -> verification, lit step by step, ending
-//                         certified, rejected or waiting.
+//                         certified, rejected or waiting. Spec 0073 (XR-H02): with the fixed legend and the
+//                         checker's refusal caption.
 // Both draw only the facts and events passed in. No hook.
 import type { Fact } from '@/lib/hub'
 import { GRADE_ORDER, evidenceWaffle, proofTrailSteps, type HubActivityEvent } from '@/lib/hub-activity-stream'
@@ -34,20 +35,36 @@ export function EvidenceWaffle({ facts, events = [], cols = 40, max = 1000, stil
   )
 }
 
-export function ProofTrailPanel({ fact, events = [], still = false }: { fact: Fact | null; events?: readonly HubActivityEvent[]; still?: boolean }) {
+/** Spec 0073 (XR-H02): the beat sheet's fixed legend, every state a trail can end in; the one this trail is in is on. */
+export const TRAIL_LEGEND = [
+  { id: 'asserted', text: 'asserted', of: null },
+  { id: 'certified', text: 'certified', of: 'certified' },
+  { id: 'rejected', text: 'rejected', of: 'rejected' },
+  { id: 'unasked', text: 'unasked', of: 'unverified' },
+] as const
+
+/** Spec 0073 (XR-H02): `compact` (the /facts dock) keeps each step to one line, its detail in the row's title. Every trail
+ *  draws the fixed legend; a rejected one says the checker refused its line, and an unverified one marks its last step
+ *  "returned unasked": no checker was asked of it yet. */
+export function ProofTrailPanel({ fact, events = [], still = false, compact = false }: { fact: Fact | null; events?: readonly HubActivityEvent[]; still?: boolean; compact?: boolean }) {
   if (!fact) return <IdleNote>Pick a fact to see its proof trail: source, evidence, the fact, and who verified it.</IdleNote>
   const { steps, verdict } = proofTrailSteps(fact, events)
+  const refused = verdict === 'rejected' ? steps.find((s) => s.key === 'fact')?.value ?? null : null
   return (
-    <section className="xr-card xr-proof" aria-label={`Proof trail of ${fact.fact_id}`} data-proof-verdict={verdict}>
+    <section className={`xr-card xr-proof${compact ? ' compact' : ''}`} aria-label={`Proof trail of ${fact.fact_id}`} data-proof-verdict={verdict} data-proof-rows={steps.length}>
       <div className="xr-head"><h3>Proof trail <code className="muted small">{fact.fact_id}</code></h3><span className={`xr-verb ${verdict === 'certified' ? 'xr-v-verifying' : verdict === 'rejected' ? 'xr-v-contradicting' : 'xr-v-standing-by'}`}>{verdict === 'certified' ? '✓ certified' : verdict === 'rejected' ? '✗ rejected' : 'unverified'}</span></div>
       <ol className={`xr-trail${still ? '' : ' play'}`}>
         {steps.map((s, i) => (
-          <li key={s.key} className={s.state} style={{ ['--i' as string]: i }} data-step={s.key}>
+          <li key={s.key} className={s.state} style={{ ['--i' as string]: i }} data-step={s.key} title={compact && s.detail ? `${s.label}: ${s.value} · ${s.detail}` : undefined}>
             <span className="xr-step-dot" aria-hidden="true">{s.state === 'ok' ? '✓' : s.state === 'bad' ? '✗' : i + 1}</span>
-            <span><strong>{s.label}</strong> <span className="xr-mono">{s.value}</span>{s.detail && <small>{s.detail}</small>}</span>
+            <span><strong>{s.label}</strong> <span className="xr-mono">{s.value}</span>{s.key === 'verification' && verdict === 'unverified' && <span className="xr-unasked" data-unasked="true"> returned unasked</span>}{s.detail && !compact && <small>{s.detail}</small>}</span>
           </li>
         ))}
       </ol>
+      {refused && <p className="xr-refused" data-testid="proof-refused">The checker refuses the line: <span className="xr-mono">{refused}</span></p>}
+      <ul className="xr-trail-legend" aria-label="Proof trail states" data-proof-legend={TRAIL_LEGEND.length}>
+        {TRAIL_LEGEND.map((l) => <li key={l.id} className={`tl-${l.id}${l.of === null || l.of === verdict ? ' on' : ''}`}><i aria-hidden="true" />{l.text}</li>)}
+      </ul>
     </section>
   )
 }

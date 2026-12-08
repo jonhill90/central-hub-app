@@ -255,7 +255,7 @@ describe('XR-H12, XR-H45, XR-H47: a real contradicting pair fires the arc, the p
   it('a page with no script draws the arc and the agents\' marks on the static graph, with the cursor bar', () => {
     const h = html(createElement(LivingKnowledgeGraph, { facts: FACTS, query: {}, activity: FACT_EVENTS }))
     expect(h).toContain('data-contradiction="svc:hub"')
-    expect(h).toMatch(/CONFLICT · (<!-- -->)?2/)
+    expect(h).toMatch(/CONTRA · (<!-- -->)?2/)  // spec 0073 (XR-H12): the CONTRA pill
     expect(h).toMatch(/data-agents-on-graph="[1-9]/)
     expect(h).toContain('data-agent="researcher"')
   })

@@ -307,7 +307,7 @@ describe('every interaction component, live and idle (spec 0054)', () => {
     expect(orbs).toContain('data-orb="researcher"')
     expect(orbs).toContain('data-pulse="area:agent-coordination&gt;project:central-hub"')
     expect(html(createElement('svg', null, createElement(LinkPulse, { from: nodes.get('area:agent-coordination')!, to: nodes.get('project:central-hub')! })))).toContain('hub-dash-flow')
-    expect(html(createElement('svg', null, createElement(ContradictionArc, { nodes, arcs: contradictionArcs(DAY, ids) })))).toMatch(/CONFLICT · (<!-- -->)?2/)
+    expect(html(createElement('svg', null, createElement(ContradictionArc, { nodes, arcs: contradictionArcs(DAY, ids) })))).toMatch(/CONTRA · (<!-- -->)?2/)
     expect(html(createElement('svg', null, createElement(NeighbourSpotlight, { nodes, focus: 'project:central-hub', near: new Set(['area:agent-coordination']), width: 400, height: 300 })))).toContain('data-spotlight="project:central-hub"')
     expect(html(createElement(ActivityStepper, { stage: 'VERIFY' }))).toContain('<li class="now">VERIFY</li>')
     expect(html(createElement(ActivityStepper, { stage: null }))).toContain('data-stage="idle"')

@@ -6,6 +6,8 @@ import { EmptyStateVisual } from '@/components/EmptyStateVisual'
 import { BoxTemplateBuilder } from '@/components/BoxTemplateBuilder'
 import { configured } from '@/lib/loop-control'
 import { buildSystemsOverview, overviewCounts, type SystemCard } from '@/lib/systems-overview'
+import { connectorsRead, fleetRows, healthTiles } from '@/lib/systems-command'
+import { SystemsCommandView } from '@/components/SystemsCommandView'
 import { systemsView } from '../workbench-view'
 
 export const dynamic = 'force-dynamic'
@@ -83,22 +85,27 @@ function HostTile({ r }: { r: ProxmoxResource }) {
 // Spec 0011: what each system reported and when. Spec 0053: a rack per Proxmox node with a tile per guest, each with its
 // CPU, memory and disk bars, the tables kept below; with no snapshot, a dashed rack that says it awaits the first probe.
 // Spec 0067: above them, the Connected Systems cards (systems-overview.ts) from this request's reads; below them, the Box
-// Builder & Templates that /agents had, with its agents and connectors from the same workbench read.
+// Builder & Templates that /agents had, with its agents and connectors from the same workbench read. Spec 0077: first, the
+// Infrastructure Command Center (SystemsCommandView.tsx): four platform health tiles and the filterable fleet table, built
+// from the same reads (systems-command.ts); the cards, racks and Box Builder follow as the detail.
 export default async function Systems() {
   const api = hub()
   const [px, facts, runs, sys] = await Promise.all([
     api.systems.proxmox(), settle<FactStats>(api.facts.stats()), settle<RunList>(api.runs.list({ status: null, limit: 50 })), systemsView(),
   ])
+  const inCluster = Boolean(process.env.KUBERNETES_SERVICE_HOST)
   const cards = buildSystemsOverview({
-    inCluster: Boolean(process.env.KUBERNETES_SERVICE_HOST), loopConfigured: configured(), workbench: sys.view, runs, proxmox: px, facts, vault: sys.vault, paperclip: sys.paperclip,
+    inCluster, loopConfigured: configured(), workbench: sys.view, runs, proxmox: px, facts, vault: sys.vault, paperclip: sys.paperclip,
   })
   const counts = overviewCounts(cards)
+  const command = { cards, proxmox: px, ...connectorsRead(sys.view), paperclip: sys.paperclip, inCluster }
   return (
     <>
       <div className="wb-page-head">
         <h1><Server size={24} aria-hidden="true" /> Systems</h1>
-        <p className="muted">What each system reported, with the time it reported it, and the agents&apos; container boxes. The status cards and racks show and never change anything.</p>
+        <p className="muted">What each system reported, with the time it reported it, and the agents&apos; container boxes. The command center, status cards and racks show and never change anything.</p>
       </div>
+      <SystemsCommandView tiles={healthTiles(command)} rows={fleetRows(command)} />
       <section className="so" data-testid="systems-overview" aria-labelledby="so-title">
         <div className="so-head">
           <h2 id="so-title">Connected Systems</h2>

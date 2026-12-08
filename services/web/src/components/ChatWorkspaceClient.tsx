@@ -15,9 +15,16 @@
 // harness and the worker, asks /api/v1/workbench/harness/jobs/<id> every 1.5 seconds (for at most about ten minutes, and
 // never once the page is gone), and when the job ends reads the thread again, where loop-engine kept the reply or the
 // receipt. Each reply carries a provenance pill: the skills and facts injected into its prompt and the ontology's version.
+//
+// Spec 0077: the phone-first command workspace (ChatWorkspace.tsx, chat-workspace.ts, workspace-v2.css). The threads rail
+// is on the left (280px) with search, pins (this device's), rename and archive, each thread under its title (never its
+// id) with its Needs approval or Active run pill; the agents and spend sit in a right Context rail that can be closed;
+// the header picks the agent and the mode. A reply is drawn from its Markdown with action cards from what its turn
+// carried; slash chips sit above the composer; the Channels strip says Web · Phone · Rex. On a phone the rail is a
+// slide-over drawer behind a Threads button and the composer stays at thumb height.
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Archive, ArchiveRestore, Bot, Box, KeyRound, Lightbulb, ListChecks, ListPlus, MessageSquare, MessagesSquare, Plus, Search, Send, ShieldCheck, Sparkles, Workflow, Wrench } from 'lucide-react'
+import { AlertTriangle, Bot, Box, KeyRound, Lightbulb, ListChecks, ListPlus, MessageSquare, MessagesSquare, PanelRight, Plus, Search, Send, ShieldCheck, Sparkles, Workflow, Wrench } from 'lucide-react'
 import {
   CHAT_STARTERS, ceiling, chatHistory, chatModels, money, num, readiness, receipt,
   type WbAgent, type WbChatError, type WbChatResult, type WbUsage, type WorkbenchView,
@@ -31,6 +38,11 @@ import { AssertFactDrawer, CreateTaskDrawer, type ReplyRef } from './ChatActionD
 import { send as request, sendChat, sentence } from './workbench-api'
 import { BrandIcon } from './BrandIcon'
 import { agentSlug } from '@/lib/brand-icons'
+import {
+  PINS_KEY, RUNS_UNKNOWN, arrangeThreads, hasDefaultTitle, parseSlash, readPins, slashDraft, threadTitle, titleFromPrompt, togglePin, turnCards,
+  type ChatRunState, type SlashCommand,
+} from '@/lib/chat-workspace'
+import { ChannelsStrip, RichMessage, SlashChips, ThreadRow, TurnCards } from './ChatWorkspace'
 
 /** One message on the page: a kept one (with its id) or one sent a moment ago; a reply sent now carries its receipt. */
 interface Turn {
@@ -52,6 +64,12 @@ const SECRET_CODES = ['secret_not_mounted', 'secret_ref_missing', 'secret_ref_di
 /** Spec 0044: a harness job /chat is following: the conversation it belongs to, its thread, and what it last said. */
 interface PendingJob { key: string; threadId: string | null; agentId: string; job_id: string; harness: string; status: JobStatus; worker: string | null; note: string | null }
 
+/** Spec 0077: what a reply's turn carried, for its action cards: the injected context and the harness that ran it. */
+const turnMeta = (t: Pick<Turn, 'result' | 'kept'>) => {
+  const h = t.kept?.metadata.harness
+  return { context: t.result?.context ?? t.kept?.metadata.context ?? null, harness: t.result?.harness ?? (typeof h === 'string' ? h : null) }
+}
+
 /** A reply's provenance pill (spec 0044): what was injected into its prompt, and the harness that ran it. */
 export function ProvenancePill({ turn }: { turn: Pick<Turn, 'result' | 'kept'> }) {
   const ctx = turn.result?.context ?? turn.kept?.metadata.context
@@ -62,7 +80,7 @@ export function ProvenancePill({ turn }: { turn: Pick<Turn, 'result' | 'kept'> }
   return <span className="ch-prov" title={label} aria-label={label}><Sparkles size={11} aria-hidden="true" />{ctx ? provenanceText(ctx, via) : `via ${via}`}</span>
 }
 
-export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { view: WorkbenchView; initialAgent?: string; initialThread?: string }) {
+export function ChatWorkspaceClient({ view, initialAgent, initialThread, runs = RUNS_UNKNOWN }: { view: WorkbenchView; initialAgent?: string; initialThread?: string; runs?: ChatRunState }) {
   const live = view.state === 'on' && view.agents !== null
   const agents = view.agents ?? []
   const [selected, setSelected] = useState<string | null>(() => (agents.find((a) => a.agent_id === initialAgent) ?? agents[0])?.agent_id ?? null)
@@ -84,6 +102,11 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
   const [jobNote, setJobNote] = useState<string | null>(null)
   const stream = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
+  // Spec 0077: the rail's search and this device's pins, the phone's threads drawer and the desktop's Context rail.
+  const [threadQ, setThreadQ] = useState('')
+  const [pins, setPins] = useState<string[]>([])
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [ctxOpen, setCtxOpen] = useState(true)
 
   const agent = agents.find((a) => a.agent_id === selected) ?? null
   const threadsOn = live && view.canWrite
@@ -101,6 +124,14 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
   const shown = agents.filter((a) => words.every((w) => `${a.display_name} ${a.handle} ${a.agent_id} ${a.role} ${a.primary_model ?? ''}`.toLowerCase().includes(w)))
 
   useEffect(() => { stream.current?.scrollTo({ top: stream.current.scrollHeight }) }, [thread.length, busy, selected, openId])
+  useEffect(() => { try { setPins(readPins(window.localStorage.getItem(PINS_KEY))) } catch { /* no storage: no pins */ } }, [])
+  function pin(id: string) {
+    setPins((p) => {
+      const next = togglePin(p, id)
+      try { window.localStorage.setItem(PINS_KEY, JSON.stringify(next)) } catch { /* kept for this page only */ }
+      return next
+    })
+  }
 
   const address = useCallback((agentId: string, threadId: string | null) => {
     const u = new URL(window.location.href)
@@ -177,6 +208,7 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
 
   function openThread(threadId: string | null) {
     if (!agent) return
+    setDrawerOpen(false)
     setOpen((o) => ({ ...o, [agent.agent_id]: threadId })); setErr(null)
     if (threadId) setTurns((t) => { const { [threadId]: _, ...rest } = t; return rest }) // read it again: another tab may have added to it
     else setTurns((t) => ({ ...t, [`new:${agent.agent_id}`]: [] }))
@@ -192,6 +224,28 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
     setTurns((m) => ({ ...m, [t.thread_id]: [] }))
     setOpen((o) => ({ ...o, [agent.agent_id]: t.thread_id }))
     address(agent.agent_id, t.thread_id)
+    setDrawerOpen(false)
+    box.current?.focus()
+  }
+
+  /** Spec 0077: a new name for a thread, through the same PATCH as archive; false (and the reason shown) when refused. */
+  async function rename(t: WbChatThread, title: string): Promise<boolean> {
+    const r = await request<{ thread: WbChatThread }>('PATCH', threadPath(t.thread_id), { title })
+    if (!r.ok) { setListErr(sentence(r.error)); return false }
+    replaceThread(r.result.thread)
+    return true
+  }
+
+  /** Spec 0077: a slash chip or a typed command. A prompt fills the composer to be read first; a link opens its page. */
+  function runSlash(c: SlashCommand, rest = '') {
+    const text = slashDraft(c, rest)
+    if (text !== null) { setDraft(text); box.current?.focus(); return }
+    if (c.kind === 'link') window.location.assign(c.href)
+  }
+  function submit() {
+    const slash = parseSlash(draft)
+    if (slash) runSlash(slash.command, slash.rest)
+    else void send(draft)
   }
 
   async function setArchive(t: WbChatThread, value: boolean) {
@@ -220,6 +274,8 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
     if (!agent || !model || !canSend || !content) return
     const id = agent.agent_id
     const key = openId ?? `new:${id}`
+    // Spec 0077: an empty thread made with + New thread is named from its first prompt, as loop-engine names one it makes.
+    const rename1 = active && hasDefaultTitle(active, agent.display_name) ? titleFromPrompt(content) : null
     // The kept conversation goes back as history: answered prompts and their replies, never a refusal's receipt.
     const messages = chatHistory(threadHistory(thread), content)
     setTurns((t) => ({ ...t, [key]: [...(t[key] ?? []), { role: 'user', status: 'ok', content, message_id: null }] }))
@@ -242,7 +298,7 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
       const tid = res.thread_id ?? null
       setTurns((t) => ({ ...t, [tid ?? key]: sent, ...(tid && tid !== key ? { [key]: [] } : {}) }))
       if (tid && tid !== openId) { setOpen((o) => ({ ...o, [id]: tid })); address(id, tid) }
-      if (tid && threadsOn) void readList(id, archived)
+      if (tid && threadsOn) void (rename1 && active && tid === active.thread_id ? rename(active, rename1) : readList(id, archived))
       const cost = res.cost_usd === null ? 0 : Number(res.cost_usd)
       const priced = res.cost_usd === null ? 0 : 1
       // A turn the ledger recorded is part of today's numbers, which were read when the page loaded.
@@ -268,202 +324,225 @@ export function ChatWorkspaceClient({ view, initialAgent, initialThread }: { vie
     }
   }
 
+  const shownThreads = list ? arrangeThreads(list, pins, threadQ) : undefined
+  const asks = runs.known ? runs.asks.length : null
+  const awaiting = Boolean(active?.run_id && runs.known && runs.asks.includes(active.run_id))
   return (
-    <div className={`ch-ws${threadsOn ? ' with-threads' : ''}`}>
-      <aside className="ch-rail" aria-label="Agents">
-        <div className="wb-ro-head">
-          <div className="wb-ro-r1"><strong>Agents</strong><span className="wb-count">{live ? agents.length : '—'}</span></div>
-          <label className="wb-search"><Search size={14} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter agents…" aria-label="Filter agents" /></label>
-        </div>
-        <div className="ch-list">
-          {live && shown.map((a) => {
-            const r = readiness(a, view.models, view.providers)
-            return (
-              <button key={a.agent_id} type="button" className={`ch-ag${a.agent_id === selected ? ' on' : ''}`} aria-pressed={a.agent_id === selected} onClick={() => pick(a.agent_id)}>
-                <span className={`wb-mono st-${a.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(a, view.models, view.providers)} size={18} /></span>
-                <span className="ch-ag-t">
-                  <b>{a.display_name}</b>
-                  <small>{a.role || a.handle}</small>
-                  <small className="ch-ag-m"><span className={`ch-ready r-${r.state}`} title={r.detail}><span className="ch-rdot" aria-hidden="true" />{r.label}</span><code>{a.primary_model ?? 'no model'}</code></small>
-                </span>
-              </button>
-            )
-          })}
-          {live && agents.length > 0 && shown.length === 0 && <p className="wb-empty-s">Nothing matches.</p>}
-          {live && agents.length === 0 && <p className="wb-empty-s">No workbench agent yet: <Link href="/agents?new=1">create one in Studio</Link>.</p>}
-          {!live && <p className="wb-empty-s">Workbench agents appear here once loop control is on.</p>}
-        </div>
-        <dl className="wb-ro-foot" aria-label="Spend">
-          <div><dt>Spend today</dt><dd>{view.usage ? todaySpend(view.usage, spent) : 'Unavailable'}</dd></div>
-          <div><dt>Calls today</dt><dd>{view.usage ? num(view.usage.calls + spent.recorded) : 'Unavailable'}</dd></div>
-          <div><dt>This page</dt><dd>{spent.turns === 0 ? 'No turns yet' : `${spent.turns} turn${spent.turns === 1 ? '' : 's'} · ${num(spent.tokens)} tok${spent.priced ? ` · $${spent.cost.toFixed(4)}` : ''}`}</dd></div>
-        </dl>
-      </aside>
-
+    <div className="chw" data-chat-workspace="v2">
+      <ChannelsStrip />
       {threadsOn && agent && (
-        <aside className="ch-threads" aria-label={`${agent.display_name}'s threads`}>
-          <div className="ch-th-head">
-            <strong><MessagesSquare size={15} aria-hidden="true" />Threads</strong>
-            <span className="wb-count">{list ? list.length : '—'}</span>
-            <button type="button" className="btn sm primary ch-th-new" onClick={newThread} disabled={busy}><Plus size={14} aria-hidden="true" />New thread</button>
+        <div className="chw-bar" data-testid="chat-mobile-bar">
+          <button type="button" className="btn sm chw-bar-threads" aria-expanded={drawerOpen} aria-controls="chw-threads" onClick={() => setDrawerOpen((o) => !o)}>
+            <MessagesSquare size={15} aria-hidden="true" />Threads{list ? <span className="wb-count">{list.length}</span> : null}
+          </button>
+          <span className="chw-bar-t">{active ? threadTitle(active) : 'New conversation'}</span>
+          <button type="button" className="btn sm primary chw-bar-new" onClick={newThread} disabled={busy} aria-label="New thread" title="New thread"><Plus size={15} aria-hidden="true" /></button>
+        </div>
+      )}
+      <div className={`ch-ws${threadsOn ? ' with-threads' : ''}${ctxOpen ? '' : ' no-ctx'}`}>
+        <aside className="ch-rail" aria-label="Agents">
+          <div className="wb-ro-head">
+            <div className="wb-ro-r1"><strong>Agents</strong><span className="wb-count">{live ? agents.length : '—'}</span></div>
+            <label className="wb-search"><Search size={14} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter agents…" aria-label="Filter agents" /></label>
           </div>
-          <label className="ch-th-arch"><input type="checkbox" checked={archived} onChange={(e) => showArchived(e.target.checked)} />Show archived</label>
-          {listErr && <p className="wb-note error ch-th-err">{listErr}</p>}
-          <ol className="ch-th-list">
-            <li>
-              <button type="button" className={`ch-th${openId === null ? ' on' : ''}`} aria-current={openId === null ? 'true' : undefined} onClick={() => openThread(null)}>
-                <span className="ch-th-t"><b>New conversation</b><small>Kept as a thread once you send</small></span>
-              </button>
-            </li>
-            {list === undefined && <li className="ch-th-empty muted">Reading threads…</li>}
-            {list && list.length === 0 && <li className="ch-th-empty muted">No {archived ? '' : 'open '}threads with {agent.display_name} yet.</li>}
-            {list?.map((t) => (
-              <li key={t.thread_id} className={t.archived ? 'arch' : undefined}>
-                <button type="button" className={`ch-th${t.thread_id === openId ? ' on' : ''}`} aria-current={t.thread_id === openId ? 'true' : undefined} onClick={() => openThread(t.thread_id)} title={t.title}>
-                  <span className="ch-th-t">
-                    <b>{t.title}</b>
-                    <small>{t.message_count} message{t.message_count === 1 ? '' : 's'} · {threadWhen(t.last_message_at)}{t.archived ? ' · archived' : ''}</small>
+          <div className="ch-list">
+            {live && shown.map((a) => {
+              const r = readiness(a, view.models, view.providers)
+              return (
+                <button key={a.agent_id} type="button" className={`ch-ag${a.agent_id === selected ? ' on' : ''}`} aria-pressed={a.agent_id === selected} onClick={() => pick(a.agent_id)}>
+                  <span className={`wb-mono st-${a.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(a, view.models, view.providers)} size={18} /></span>
+                  <span className="ch-ag-t">
+                    <b>{a.display_name}</b>
+                    <small>{a.role || a.handle}</small>
+                    <small className="ch-ag-m"><span className={`ch-ready r-${r.state}`} title={r.detail}><span className="ch-rdot" aria-hidden="true" />{r.label}</span><code>{a.primary_model ?? 'no model'}</code></small>
                   </span>
                 </button>
-                {(t.task_id || t.run_id) && (
-                  <span className="ch-th-pills">
-                    {t.task_id && <Link className="ch-pill task" href={`/work?task=${encodeURIComponent(t.task_id)}`} title={`Task ${t.task_id} on /work`}><ListChecks size={11} aria-hidden="true" />{t.task_id}</Link>}
-                    {t.run_id && <Link className="ch-pill run" href={`/runs/${encodeURIComponent(t.run_id)}`} title={`Run ${t.run_id}`}><Workflow size={11} aria-hidden="true" />{t.run_id}</Link>}
-                  </span>
-                )}
-                <button type="button" className="tool ch-th-act" aria-label={t.archived ? `Restore ${t.title}` : `Archive ${t.title}`} title={t.archived ? 'Restore' : 'Archive'} onClick={() => setArchive(t, !t.archived)}>
-                  {t.archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />}
+              )
+            })}
+            {live && agents.length > 0 && shown.length === 0 && <p className="wb-empty-s">Nothing matches.</p>}
+            {live && agents.length === 0 && <p className="wb-empty-s">No workbench agent yet: <Link href="/agents?new=1">create one in Studio</Link>.</p>}
+            {!live && <p className="wb-empty-s">Workbench agents appear here once loop control is on.</p>}
+          </div>
+          <dl className="wb-ro-foot" aria-label="Spend">
+            <div><dt>Spend today</dt><dd>{view.usage ? todaySpend(view.usage, spent) : 'Unavailable'}</dd></div>
+            <div><dt>Calls today</dt><dd>{view.usage ? num(view.usage.calls + spent.recorded) : 'Unavailable'}</dd></div>
+            <div><dt>This page</dt><dd>{spent.turns === 0 ? 'No turns yet' : `${spent.turns} turn${spent.turns === 1 ? '' : 's'} · ${num(spent.tokens)} tok${spent.priced ? ` · $${spent.cost.toFixed(4)}` : ''}`}</dd></div>
+          </dl>
+        </aside>
+
+        {threadsOn && agent && drawerOpen && <button type="button" className="chw-scrim" aria-label="Close threads" onClick={() => setDrawerOpen(false)} />}
+        {threadsOn && agent && (
+          <aside id="chw-threads" className={`ch-threads${drawerOpen ? ' open' : ''}`} aria-label={`${agent.display_name}'s threads`}>
+            <div className="ch-th-head">
+              <strong><MessagesSquare size={15} aria-hidden="true" />Threads</strong>
+              <span className="wb-count">{list ? list.length : '—'}</span>
+              <button type="button" className="btn sm primary ch-th-new" onClick={newThread} disabled={busy}><Plus size={14} aria-hidden="true" />New thread</button>
+            </div>
+            <label className="wb-search chw-th-search"><Search size={14} aria-hidden="true" /><input type="search" value={threadQ} onChange={(e) => setThreadQ(e.target.value)} placeholder="Search threads…" aria-label="Search threads" /></label>
+            <label className="ch-th-arch"><input type="checkbox" checked={archived} onChange={(e) => showArchived(e.target.checked)} />Show archived</label>
+            {listErr && <p className="wb-note error ch-th-err">{listErr}</p>}
+            <ol className="ch-th-list">
+              <li>
+                <button type="button" className={`ch-th${openId === null ? ' on' : ''}`} aria-current={openId === null ? 'true' : undefined} onClick={() => openThread(null)}>
+                  <span className="ch-th-t"><b>New conversation</b><small>Kept as a thread once you send</small></span>
                 </button>
               </li>
-            ))}
-          </ol>
-        </aside>
-      )}
+              {list === undefined && <li className="ch-th-empty muted">Reading threads…</li>}
+              {list && list.length === 0 && <li className="ch-th-empty muted">No {archived ? '' : 'open '}threads with {agent.display_name} yet.</li>}
+              {list && list.length > 0 && shownThreads?.length === 0 && <li className="ch-th-empty muted">No thread matches “{threadQ.trim()}”.</li>}
+              {shownThreads?.map((t) => (
+                <ThreadRow key={t.thread_id} t={t} on={t.thread_id === openId} pinned={pins.includes(t.thread_id)} runs={runs}
+                  onOpen={() => openThread(t.thread_id)} onPin={() => pin(t.thread_id)} onRename={(title) => rename(t, title)} onArchive={() => setArchive(t, !t.archived)} />
+              ))}
+            </ol>
+            <p className="chw-th-foot muted">Pins are kept on this device; names and archives in loop-engine.</p>
+          </aside>
+        )}
 
-      <section className="ch-main" aria-label="Conversation">
-        {live && agents.length > 0 && (
-          <label className="ch-picker"><span>Agent</span>
-            <select value={selected ?? ''} onChange={(e) => pick(e.target.value)}>
-              {agents.map((a) => <option key={a.agent_id} value={a.agent_id}>{a.display_name} · {readiness(a, view.models, view.providers).label}</option>)}
-            </select>
-          </label>
-        )}
-        {threadsOn && agent && list && (
-          <label className="ch-picker ch-th-picker"><span>Thread</span>
-            <select value={openId ?? ''} onChange={(e) => openThread(e.target.value || null)}>
-              <option value="">New conversation</option>
-              {list.map((t) => <option key={t.thread_id} value={t.thread_id}>{t.title}{t.archived ? ' (archived)' : ''}</option>)}
-            </select>
-          </label>
-        )}
-        {!live ? <Absence view={view} />
-          : !agent ? (
-            <div className="wb-empty">
-              <span className="icon-box"><Bot size={22} aria-hidden="true" /></span>
-              <h2>No workbench agent yet</h2>
-              <p className="muted">Create an agent in Studio, give it a model, and talk to it here.</p>
-              <Link className="btn primary" href="/agents?new=1">Open Studio</Link>
-            </div>
-          ) : (
-            <>
-              <header className="ch-head">
-                <span className={`wb-mono lg st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={24} /></span>
-                <div className="ch-head-t">
-                  <h2>{active ? active.title : agent.display_name}</h2>
-                  <small className="muted">{active ? <>{agent.display_name} · {active.message_count} kept message{active.message_count === 1 ? '' : 's'}{active.archived ? ' · archived' : ''}</> : (agent.role || agent.handle)}</small>
-                  {(active?.task_id || active?.run_id) && (
-                    <span className="ch-head-pills">
-                      {active.task_id && <Link className="ch-pill task" href={`/work?task=${encodeURIComponent(active.task_id)}`}><ListChecks size={12} aria-hidden="true" />{active.task_id}</Link>}
-                      {active.run_id && <Link className="ch-pill run" href={`/runs/${encodeURIComponent(active.run_id)}`}><Workflow size={12} aria-hidden="true" />{active.run_id}</Link>}
-                    </span>
+        <section className="ch-main" aria-label="Conversation">
+          {live && agents.length > 0 && (
+            <label className="ch-picker"><span>Agent</span>
+              <select value={selected ?? ''} onChange={(e) => pick(e.target.value)}>
+                {agents.map((a) => <option key={a.agent_id} value={a.agent_id}>{a.display_name} · {readiness(a, view.models, view.providers).label}</option>)}
+              </select>
+            </label>
+          )}
+          {threadsOn && agent && list && (
+            <label className="ch-picker ch-th-picker"><span>Thread</span>
+              <select value={openId ?? ''} onChange={(e) => openThread(e.target.value || null)}>
+                <option value="">New conversation</option>
+                {list.map((t) => <option key={t.thread_id} value={t.thread_id}>{t.title}{t.archived ? ' (archived)' : ''}</option>)}
+              </select>
+            </label>
+          )}
+          {!live ? <Absence view={view} />
+            : !agent ? (
+              <div className="wb-empty">
+                <span className="icon-box"><Bot size={22} aria-hidden="true" /></span>
+                <h2>No workbench agent yet</h2>
+                <p className="muted">Create an agent in Studio, give it a model, and talk to it here.</p>
+                <Link className="btn primary" href="/agents?new=1">Open Studio</Link>
+              </div>
+            ) : (
+              <>
+                <header className="ch-head">
+                  <span className={`wb-mono lg st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={24} /></span>
+                  <div className="ch-head-t">
+                    <h2>{active ? threadTitle(active) : agent.display_name}</h2>
+                    <small className="muted">{active ? <>{agent.display_name} · {active.message_count} kept message{active.message_count === 1 ? '' : 's'}{active.archived ? ' · archived' : ''}</> : (agent.role || agent.handle)}</small>
+                    {(active?.task_id || active?.run_id) && (
+                      <span className="ch-head-pills">
+                        {awaiting && <span className="chw-pill p-approval">Needs approval</span>}
+                        {active.task_id && <Link className="ch-pill task" href={`/work?task=${encodeURIComponent(active.task_id)}`}><ListChecks size={12} aria-hidden="true" />{active.task_id}</Link>}
+                        {active.run_id && <Link className="ch-pill run" href={`/runs/${encodeURIComponent(active.run_id)}`}><Workflow size={12} aria-hidden="true" />{active.run_id}</Link>}
+                      </span>
+                    )}
+                  </div>
+                  <div className="chw-modes" role="group" aria-label="Agent and mode">
+                    <span className={`ch-ready r-${ready?.state}`} title={ready?.detail}><span className="ch-rdot" aria-hidden="true" />{ready?.label}</span>
+                    <label className="chw-sel"><span className="sr-only">Agent</span>
+                      <select value={agent.agent_id} onChange={(e) => pick(e.target.value)} aria-label="Agent">
+                        {agents.map((a) => <option key={a.agent_id} value={a.agent_id}>{a.display_name} · {readiness(a, view.models, view.providers).label}</option>)}
+                      </select>
+                    </label>
+                    <label className="chw-sel"><span className="sr-only">Mode</span>
+                      <select defaultValue="agent" aria-label="Mode">
+                        <option value="agent">Workbench agent</option>
+                        <option value="graph" disabled>Direct Graph Chat · not wired yet</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="ch-head-acts">
+                    <button type="button" className="btn sm chw-ctx-btn" aria-pressed={ctxOpen} onClick={() => setCtxOpen((o) => !o)} title={ctxOpen ? 'Hide the Context rail' : 'Show the Context rail'}><PanelRight size={14} aria-hidden="true" />Context</button>
+                    <Link className="btn sm" href={`/agents?agent=${encodeURIComponent(agent.agent_id)}`}>Edit in Studio</Link>
+                  </div>
+                </header>
+                <ul className="ch-facts" aria-label="Agent summary">
+                  <li className="ch-badge"><span className={`ch-ready r-${ready?.state}`}><span className="ch-rdot" aria-hidden="true" />{ready?.label}</span><code>{model ?? 'no model'}</code></li>
+                  <li><Sparkles size={13} aria-hidden="true" />{agent.skills.length} skill{agent.skills.length === 1 ? '' : 's'}</li>
+                  <li><Wrench size={13} aria-hidden="true" />{agent.tools.length} tools &amp; MCP</li>
+                  <li><Box size={13} aria-hidden="true" />{agent.box_runtime} on {agent.box_target}</li>
+                  <li><ShieldCheck size={13} aria-hidden="true" />{ceiling(agent)}</li>
+                </ul>
+                {view.canWrite ? null : <p className="wb-note info ch-note">{READ_ONLY}. Threads are kept for admins only.</p>}
+                {active?.archived && <p className="wb-note info ch-note">This thread is archived: restore it to add to it, or start a new one.</p>}
+                <SetupNotice agent={agent} ready={ready} />
+                <div className="ch-stream" ref={stream} aria-live="polite" aria-busy={loading !== null}>
+                  {loading !== null && loading === openId ? <p className="muted ch-loading">Reading the thread…</p>
+                    : thread.length === 0 && !busy ? (
+                    <div className="ch-empty">
+                      <span className="icon-box"><MessageSquare size={20} aria-hidden="true" /></span>
+                      <h3>{active ? `${threadTitle(active)}: no messages yet` : `Start a conversation with ${agent.display_name}`}</h3>
+                      <p className="muted">{model ? <>On <code>{model}</code>, within {ceiling(agent)}.{threadsOn ? ' Kept as a thread.' : ''}</> : 'This agent has no model yet.'}</p>
+                      <div className="ch-starters">
+                        {CHAT_STARTERS.map((s) => <button key={s} type="button" className="ch-starter" disabled={!canSend || active?.archived} title={view.canWrite ? undefined : READ_ONLY} onClick={() => send(s)}>{s}</button>)}
+                      </div>
+                    </div>
+                  ) : (
+                    <ol className="ch-msgs">
+                      {thread.map((t, i) => (
+                        <li key={t.message_id ?? `p${i}`} className={`ch-msg ${t.role === 'user' ? 'u' : t.role === 'system' ? `s ${t.status}` : 'a'}`}>
+                          {t.role === 'assistant' && <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={16} /></span>}
+                          {t.role === 'system' && <span className="ch-sys-ic" aria-hidden="true"><AlertTriangle size={14} /></span>}
+                          <div className="ch-msg-b">
+                            {t.role === 'system' ? <div className="ch-bubble"><strong>{t.status === 'error' ? 'Failed' : 'Refused'}</strong>{t.kept && typeof t.kept.metadata.code === 'string' ? <code className="ch-code">{t.kept.metadata.code}</code> : null} {said(t.content)}</div>
+                              : t.role === 'assistant' ? <div className="ch-bubble md"><RichMessage text={t.content} /></div>
+                              : <div className="ch-bubble">{t.content}</div>}
+                            {t.result && <p className="ch-receipt"><code>{receipt(t.result)}</code>{t.result.reply_truncated && <span> · reply cut at 32,000 characters</span>}</p>}
+                            {!t.result && t.kept && t.role === 'assistant' && <p className="ch-receipt"><code>{keptReceipt(t.kept)}</code></p>}
+                            {t.role === 'assistant' && <ProvenancePill turn={t} />}
+                            {t.role === 'assistant' && t.status === 'ok' && <TurnCards cards={turnCards(turnMeta(t), { run_id: active?.run_id ?? null, awaiting })} />}
+                            {t.role === 'assistant' && t.status === 'ok' && view.canWrite && (
+                              <div className="ch-acts" role="group" aria-label="Act on this reply">
+                                <button type="button" className="ch-act" onClick={() => setDrawer({ kind: 'task', reply: { content: t.content, message_id: t.message_id, agent, thread: active } })}><ListPlus size={13} aria-hidden="true" />Create Task</button>
+                                <button type="button" className="ch-act" onClick={() => setDrawer({ kind: 'fact', reply: { content: t.content, message_id: t.message_id, agent, thread: active } })}><Lightbulb size={13} aria-hidden="true" />Assert Fact</button>
+                              </div>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                      {busy && (
+                        <li className="ch-msg a pending">
+                          <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={16} /></span>
+                          <div className="ch-msg-b"><div className="ch-bubble"><span className="ch-dots" aria-label="Waiting for the reply"><i /><i /><i /></span> {agent.display_name} is typing on {model}…</div></div>
+                        </li>
+                      )}
+                      {waiting && job && (
+                        <li className="ch-msg a pending ch-job" aria-busy="true">
+                          <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={16} /></span>
+                          <div className="ch-msg-b">
+                            <div className="ch-bubble"><span className="ch-dots" aria-hidden="true"><i /><i /><i /></span> {pendingText(job.harness, job.status, job.worker)}</div>
+                            <p className="ch-receipt"><code>{job.job_id} · {job.status}{job.note ? ` · ${job.note}` : ''}</code></p>
+                          </div>
+                        </li>
+                      )}
+                    </ol>
                   )}
                 </div>
-                <div className="ch-head-acts">
-                  <Link className="btn sm" href={`/agents?agent=${encodeURIComponent(agent.agent_id)}`}>Edit in Studio</Link>
-                </div>
-              </header>
-              <ul className="ch-facts" aria-label="Agent summary">
-                <li className="ch-badge"><span className={`ch-ready r-${ready?.state}`}><span className="ch-rdot" aria-hidden="true" />{ready?.label}</span><code>{model ?? 'no model'}</code></li>
-                <li><Sparkles size={13} aria-hidden="true" />{agent.skills.length} skill{agent.skills.length === 1 ? '' : 's'}</li>
-                <li><Wrench size={13} aria-hidden="true" />{agent.tools.length} tools &amp; MCP</li>
-                <li><Box size={13} aria-hidden="true" />{agent.box_runtime} on {agent.box_target}</li>
-                <li><ShieldCheck size={13} aria-hidden="true" />{ceiling(agent)}</li>
-              </ul>
-              {view.canWrite ? null : <p className="wb-note info ch-note">{READ_ONLY}. Threads are kept for admins only.</p>}
-              {active?.archived && <p className="wb-note info ch-note">This thread is archived: restore it to add to it, or start a new one.</p>}
-              <SetupNotice agent={agent} ready={ready} />
-              <div className="ch-stream" ref={stream} aria-live="polite" aria-busy={loading !== null}>
-                {loading !== null && loading === openId ? <p className="muted ch-loading">Reading the thread…</p>
-                  : thread.length === 0 && !busy ? (
-                  <div className="ch-empty">
-                    <span className="icon-box"><MessageSquare size={20} aria-hidden="true" /></span>
-                    <h3>{active ? `${active.title}: no messages yet` : `Start a conversation with ${agent.display_name}`}</h3>
-                    <p className="muted">{model ? <>On <code>{model}</code>, within {ceiling(agent)}.{threadsOn ? ' Kept as a thread.' : ''}</> : 'This agent has no model yet.'}</p>
-                    <div className="ch-starters">
-                      {CHAT_STARTERS.map((s) => <button key={s} type="button" className="ch-starter" disabled={!canSend || active?.archived} title={view.canWrite ? undefined : READ_ONLY} onClick={() => send(s)}>{s}</button>)}
-                    </div>
+                {jobNote && <p className="wb-note info ch-note" role="status">{jobNote}</p>}
+                {err && <ChatErrorCallout err={err} />}
+                <form className="ch-composer" onSubmit={(e) => { e.preventDefault(); submit() }}>
+                  <SlashChips onPrompt={(c) => runSlash(c)} disabled={!view.canWrite || !model || Boolean(active?.archived)} asks={asks} />
+                  <div className="ch-comp-row">
+                    <label className="ch-model"><span>Model</span>
+                      <select value={model ?? ''} disabled={choices.length < 2 || busy} onChange={(e) => setPicked((p) => ({ ...p, [agent.agent_id]: e.target.value }))}>
+                        {choices.length === 0 && <option value="">No model</option>}
+                        {choices.map((m, i) => <option key={m} value={m}>{m}{i === 0 ? ' (primary)' : ' (fallback)'}</option>)}
+                      </select>
+                    </label>
+                    <span className="ch-hint">Enter sends · Shift+Enter for a new line · / for commands</span>
                   </div>
-                ) : (
-                  <ol className="ch-msgs">
-                    {thread.map((t, i) => (
-                      <li key={t.message_id ?? `p${i}`} className={`ch-msg ${t.role === 'user' ? 'u' : t.role === 'system' ? `s ${t.status}` : 'a'}`}>
-                        {t.role === 'assistant' && <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={16} /></span>}
-                        {t.role === 'system' && <span className="ch-sys-ic" aria-hidden="true"><AlertTriangle size={14} /></span>}
-                        <div className="ch-msg-b">
-                          {t.role === 'system' ? <div className="ch-bubble"><strong>{t.status === 'error' ? 'Failed' : 'Refused'}</strong>{t.kept && typeof t.kept.metadata.code === 'string' ? <code className="ch-code">{t.kept.metadata.code}</code> : null} {said(t.content)}</div>
-                            : <div className="ch-bubble">{t.content}</div>}
-                          {t.result && <p className="ch-receipt"><code>{receipt(t.result)}</code>{t.result.reply_truncated && <span> · reply cut at 32,000 characters</span>}</p>}
-                          {!t.result && t.kept && t.role === 'assistant' && <p className="ch-receipt"><code>{keptReceipt(t.kept)}</code></p>}
-                          {t.role === 'assistant' && <ProvenancePill turn={t} />}
-                          {t.role === 'assistant' && t.status === 'ok' && view.canWrite && (
-                            <div className="ch-acts" role="group" aria-label="Act on this reply">
-                              <button type="button" className="ch-act" onClick={() => setDrawer({ kind: 'task', reply: { content: t.content, message_id: t.message_id, agent, thread: active } })}><ListPlus size={13} aria-hidden="true" />Create Task</button>
-                              <button type="button" className="ch-act" onClick={() => setDrawer({ kind: 'fact', reply: { content: t.content, message_id: t.message_id, agent, thread: active } })}><Lightbulb size={13} aria-hidden="true" />Assert Fact</button>
-                            </div>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                    {busy && (
-                      <li className="ch-msg a pending">
-                        <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={16} /></span>
-                        <div className="ch-msg-b"><div className="ch-bubble"><span className="ch-dots" aria-label="Waiting for the reply"><i /><i /><i /></span> Asking {model}…</div></div>
-                      </li>
-                    )}
-                    {waiting && job && (
-                      <li className="ch-msg a pending ch-job" aria-busy="true">
-                        <span className={`wb-mono sm st-${agent.status}`} aria-hidden="true"><BrandIcon slug={agentSlug(agent, view.models, view.providers)} size={16} /></span>
-                        <div className="ch-msg-b">
-                          <div className="ch-bubble"><span className="ch-dots" aria-hidden="true"><i /><i /><i /></span> {pendingText(job.harness, job.status, job.worker)}</div>
-                          <p className="ch-receipt"><code>{job.job_id} · {job.status}{job.note ? ` · ${job.note}` : ''}</code></p>
-                        </div>
-                      </li>
-                    )}
-                  </ol>
-                )}
-              </div>
-              {jobNote && <p className="wb-note info ch-note" role="status">{jobNote}</p>}
-              {err && <ChatErrorCallout err={err} />}
-              <form className="ch-composer" onSubmit={(e) => { e.preventDefault(); send(draft) }}>
-                <div className="ch-comp-row">
-                  <label className="ch-model"><span>Model</span>
-                    <select value={model ?? ''} disabled={choices.length < 2 || busy} onChange={(e) => setPicked((p) => ({ ...p, [agent.agent_id]: e.target.value }))}>
-                      {choices.length === 0 && <option value="">No model</option>}
-                      {choices.map((m, i) => <option key={m} value={m}>{m}{i === 0 ? ' (primary)' : ' (fallback)'}</option>)}
-                    </select>
-                  </label>
-                  <span className="ch-hint">Enter sends · Shift+Enter for a new line</span>
-                </div>
-                <div className="ch-comp-in">
-                  <textarea ref={box} rows={2} value={draft} maxLength={32000} aria-label={`Message ${agent.display_name}`} placeholder={canSend || busy ? `Message ${agent.display_name}…` : view.canWrite ? 'Set a model in Studio to chat' : READ_ONLY}
-                    disabled={!view.canWrite || !model || active?.archived} onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft) } }} />
-                  <button type="submit" className="btn primary" disabled={!canSend || !draft.trim() || active?.archived} title={view.canWrite ? undefined : READ_ONLY}><Send size={15} aria-hidden="true" />{busy ? 'Sending…' : 'Send'}</button>
-                </div>
-              </form>
-            </>
-          )}
-      </section>
+                  <div className="ch-comp-in">
+                    <textarea ref={box} rows={2} value={draft} maxLength={32000} aria-label={`Message ${agent.display_name}`} placeholder={canSend || busy ? `Message ${agent.display_name}…` : view.canWrite ? 'Set a model in Studio to chat' : READ_ONLY}
+                      disabled={!view.canWrite || !model || active?.archived} onChange={(e) => setDraft(e.target.value)} enterKeyHint="send"
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }} />
+                    <button type="submit" className="btn primary" disabled={!canSend || !draft.trim() || active?.archived} title={view.canWrite ? undefined : READ_ONLY}><Send size={15} aria-hidden="true" />{busy ? 'Sending…' : 'Send'}</button>
+                  </div>
+                </form>
+              </>
+            )}
+        </section>
+      </div>
       {drawer?.kind === 'task' && <CreateTaskDrawer reply={drawer.reply} agents={agents} onClose={() => setDrawer(null)} onLinked={replaceThread} />}
       {drawer?.kind === 'fact' && <AssertFactDrawer reply={drawer.reply} onClose={() => setDrawer(null)} />}
     </div>

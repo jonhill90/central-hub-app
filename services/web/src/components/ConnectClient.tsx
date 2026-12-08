@@ -17,7 +17,7 @@
 // through the vps-egress proxy or `Needs egress switch` until the deployment allowlists its host.
 import { PolicyGatePictogram, SpendGauge } from './GuardrailVisuals'
 import Link from 'next/link'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Activity, Cpu, Fingerprint, KeyRound, Lock, Plug, Plus, RefreshCw, Search, Server, ShieldCheck, Store, Trash2, X, Zap } from 'lucide-react'
 import {
   ACPX_HARNESS_CHOICES, CONNECT_TABS, COST_RE, KIND_LABELS, PROVIDER_KIND_CHOICES, isHarnessKind, SECRET_STATUS_LABELS, STATUS_LABELS,
@@ -98,7 +98,7 @@ export function ConnectNav({ current }: { current: ConnectTab }) {
   )
 }
 
-export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault = VAULT_OFF, initialTab, initialModal, identity, sources, approvals, paperclip }: {
+export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault = VAULT_OFF, initialTab, initialModal, identity, sources, approvals, paperclip, lead, tail }: {
   view: WorkbenchView; harness?: HarnessView; vault?: VaultView; initialTab: ConnectTab; initialModal?: boolean
   /** Spec 0049: the sign-in settings and viewer, for Identity & Access. */
   identity?: IdentityView
@@ -107,6 +107,9 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
   /** Spec 0059: the approval queue's first read, and Paperclip's status, for Systems & Infrastructure. */
   approvals?: ApprovalsView
   paperclip?: PaperclipView
+  /** Spec 0077: a section's own panel under the tabs (the two pillars on /connect), and one after it (the auth matrix). */
+  lead?: ReactNode
+  tail?: ReactNode
 }) {
   const live = view.state === 'on'
   const [vault, setVault] = useState<VaultView>(initialVault)
@@ -129,6 +132,7 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
       )}
       {live && !view.canWrite && <p className="needs" role="status"><strong>Read-only.</strong> Connecting, testing and switching models need an admin (lab-admins).</p>}
       {fb && <p className={`wb-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>}
+      {lead}
 
       {tab === 'models' && (
         <>
@@ -153,6 +157,7 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
         </>
       )}
       {tab === 'policies' && <GuardrailsSection view={view} vault={vault} />}
+      {tail}
 
       {form && <ProviderModal form={form} vault={vault} onVault={onVault} onClose={() => setForm(null)}
         onChanged={putProvider}

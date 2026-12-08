@@ -5,6 +5,8 @@ import '@/styles/motion.css'
 // Spec 0076: the loop graph explorer's and the studio builder's own sheets, after the shared ones.
 import '@/styles/loops.css'
 import '@/styles/studio.css'
+// Spec 0077: the workspace v2 styles (/chat, /systems' command center, /connect's pillars and auth matrix), last.
+import '@/styles/workspace-v2.css'
 import { hub } from '@/lib/hub'
 import { buildNav } from '@/lib/nav'
 import { readPendingAsks, readViewer } from '@/lib/viewer'

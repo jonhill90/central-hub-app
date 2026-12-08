@@ -651,3 +651,34 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
   - **To add a widget,** add it to `WIDGETS` and `WIDGET_IDS` with its category, and draw it in `StudioWidgets.tsx`. If the Slicer should narrow it, let `applySlicer` filter its rows.
   - **Data:** the page reads the runs, up to 80 facts, the task board and the agents on the server. A widget never makes up a number: a source that cannot be read says so.
 - Tested in `tests/spec0076.test.ts`, `tests/spec0076-loops.test.ts` and `tests/spec0076-studio.test.ts`.
+
+## Systems command center, two connector pillars, auth replaceability and phone-first chat (spec 0077)
+
+[Spec 0077](../specs/0077-systems-command-two-pillar-connectors-auth-replaceability-and-mobile-chat.md):
+
+- **Styles:** all in `src/styles/workspace-v2.css`, imported once from `src/app/layout.tsx` after `app.css` and `motion.css`. Each rule is scoped under `.chw`, `.scc`, `.cp` or `.arp`.
+- **`/systems`** (`SystemsCommandView.tsx`, `systems-command.ts`): the Infrastructure Command Center comes first.
+  - Four health tiles: c1, the VPS app host, the hypervisor and the edge's DNS and TLS. Each carries an honesty tag saying where its state came from; the edge tile is the design, never a probe.
+  - The fleet table lists the Proxmox nodes, VMs, LXCs and storage, the c1 services and the VPS services. It filters by host, status, type or words, and a row opens a detail card with links to `/runs`, `/connect` and `/facts`.
+  - Spec 0067's cards, the racks and the Box Builder follow unchanged.
+- **`/connect`** (`ConnectPillars.tsx`, `connector-pillars.ts`): under the tabs, two pillars.
+  - **AI Connectors & Agent Gateways:** model providers and routers, agent runtimes, and the MCP Gateway (hub-mcp, other saved MCP servers, an open slot).
+  - **Platform & Infrastructure Connectors:** Cloudflare, Azure, OpenBao, Proxmox, GitHub, OPNsense, Tailscale and Kubernetes. Each card shows its capability mode, its secret boundary, and Configure / Test.
+  - Cloudflare is catalog only until loop-engine has a Cloudflare connector kind.
+  - `ConnectClient` takes `lead` and `tail` slots for a section's own panels.
+- **`/connect/identity`** (`AuthReplaceabilityPanel.tsx`, `auth-replaceability.ts`), the replaceability matrix:
+  - the active provider, read live;
+  - the OIDC contract;
+  - Keycloak, Entra ID through Keycloak, a generic FOSS issuer, and authentik Enterprise flagged against STD-0006;
+  - the exit path: replace the three files under `HUB_OIDC_DIR` (`issuer`, `client-secret`, `public-urls`) and restart. No app code changes.
+- **`/chat`** (`ChatWorkspace.tsx`, `chat-workspace.ts`):
+  - The workspace fills the screen under the top bar.
+  - **Desktop:** a 280px threads rail, the conversation, and a closable Context rail.
+  - **Phone:** a thread-switcher bar, a slide-over threads drawer, a full-screen stream and a sticky, safe-area composer.
+  - **Threads:** search; pins kept on the device (`localStorage` `hub.chat.pinned`); rename and archive through the thread PATCH; titles never a raw id; Needs approval and Active run pills from the runs read on the page.
+  - **Header:** the agent and mode selector.
+  - **Composer:** slash chips `/run`, `/status`, `/facts`, `/approve` and `/work`. A link opens its page; a prompt fills the composer.
+  - **Replies:** Markdown drawn as elements (never HTML), with Copy on code blocks, a small Mermaid flowchart drawing, and action cards from what each turn carried.
+  - **Channels strip:** `Web active · Phone responsive · Rex bridge ready for token/channel`.
+  - The chat routes are unchanged.
+- Tested in `tests/spec0077.test.ts`.

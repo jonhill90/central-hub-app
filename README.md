@@ -17,10 +17,10 @@ As of 2026-12-06, c1 runs app commit `b60a2655` (spec 0055), which bundles 16 of
 | Service | What it is | Stack |
 |---|---|---|
 | [`services/web`](services/web) | The web app: pages and the read-only `/api/v1` | Next.js, Node 22 |
-| [`services/mcp`](services/mcp/README.md) | `hub-mcp`, the MCP server agents use: reads by default, 13 admin-gated write tools through loop-engine | Python 3.11+, uv |
+| [`services/mcp`](services/mcp/README.md) | `hub-mcp`, the MCP server agents use: reads by default, 14 admin-gated write tools (13 through loop-engine, one through its MCP gateway) | Python 3.11+, uv |
 | [`services/loop-engine`](services/loop-engine/README.md) | `loop-engine`: declarative loop graphs, their static validator and their checkpointed runner (specs 0016, 0019) | Python 3.11+ standard library, uv |
 
-![The three services: the web cockpit's pages, hub-mcp's 35 tools and loop-engine's API, 19 loop definitions and runner, with the platform's Keycloak, facts-db, OmniRoute and read sources below](docs/reference/images/central-hub-app-overview.svg)
+![The three services: the web cockpit's pages, hub-mcp's 37 tools and loop-engine's API, 19 loop definitions and runner, with the platform's Keycloak, facts-db, OmniRoute and read sources below](docs/reference/images/central-hub-app-overview.svg)
 
 How the parts fit, with one run's path through loop-engine and the fact graph's model, is drawn in [`docs/architecture.md`](docs/architecture.md); the drawings come from [`docs/reference/images/build.py`](docs/reference/images/README.md).
 

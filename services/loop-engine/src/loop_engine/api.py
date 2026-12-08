@@ -177,6 +177,17 @@ policy. `command`, `allowed_hosts` and `connector_ids` are arrays; none holds a 
     PATCH  /workbench/box-templates/<id>     the fields named: 200 {"box_template"}
     DELETE /workbench/box-templates/<id>     {"deleted": true, "template_id"}
 
+Spec 0080, /studio's dashboards (studio_dashboards.py) on the same store: the web app's dashboard workspaces (pages of
+widget cards), so one built at one desk opens at another. A payload is JSON of at most 256 KiB that holds no key:
+
+    GET    /workbench/studio/dashboards        {"dashboards", "count"}: each one's id, name, updated_by, created_at,
+                                               updated_at and payload_chars (never its payload), the last saved first
+    GET    /workbench/studio/dashboards/<id>   {"dashboard"}: one with its payload
+    PUT    /workbench/studio/dashboards/<id>   {"name", "payload"}: created (201) or replaced whole (200) {"dashboard"},
+                                               updated_by the X-Central-Hub-Actor; 400 for a payload over 256 KiB or one
+                                               holding anything shaped like a key
+    DELETE /workbench/studio/dashboards/<id>   {"deleted": true, "id"}
+
 Spec 0058, usable agent boxes: a box's own short-lived token (box_auth.py), its interactive terminal (box_tty.py) and the
 read-only watch of its loopback sidecar (box_watch.py), on the same store:
 
@@ -350,6 +361,8 @@ from .harness_dispatch import (
 )
 from .scheduler import Scheduler, SchedulerOff, check_schedule_id
 from .skill_sources import SkillSources, check_source_id
+from .studio_dashboards import PAYLOAD_MAX as STUDIO_PAYLOAD_MAX
+from .studio_dashboards import StudioDashboards
 from .work_store import LIST_DEFAULT as TASKS_DEFAULT
 from .work_store import LIST_MAX as TASKS_MAX
 from .work_store import WorkStore, check_task_id
@@ -554,6 +567,7 @@ def make_handler(
     watch = watch_relay if watch_relay is not None else WatchRelay(boxes, mode=ttys.mode)
     schedules = scheduler if scheduler is not None else Scheduler(workbench_factory, dispatcher)  # spec 0047: off
     sources = SkillSources()  # spec 0049
+    dashboards = StudioDashboards()  # spec 0080
     templates = BoxTemplates()  # spec 0050
     executor = connector_executor if connector_executor is not None else ConnectorExecutor(vault=vault)
     importer = marketplace_import if marketplace_import is not None else MarketplaceImport()  # spec 0059
@@ -696,6 +710,8 @@ def make_handler(
                 return self._boxes(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "skill-sources"]:
                 return self._skill_sources(method, parts[2:], url.query)
+            if parts[:3] == ["workbench", "studio", "dashboards"]:  # spec 0080
+                return self._studio_dashboards(method, parts[3:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
                 return self._box_templates(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "schedules"]:
@@ -1330,6 +1346,36 @@ def make_handler(
                     return self._send(200, {"skill_source": sources.update(store, source_id, body, actor=actor)})
                 return self._send(200, sources.delete(store, source_id, actor=actor))
 
+        # --- studio dashboards (spec 0080) -----------------------------------------------------------------------------
+
+        def _studio_dashboards(self, method: str, rest: list[str], query: str) -> None:
+            if method != "PUT" and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if rest == []:
+                allowed: tuple[str, ...] = ("GET",)
+            elif len(rest) == 1 and rest[0]:
+                allowed = ("GET", "PUT", "DELETE")
+            else:
+                raise _Refused(404, "not found")
+            if method not in allowed:
+                raise _Refused(405, "method not allowed")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            if query:
+                raise _Refused(400, "the studio dashboard paths take no query")
+            actor = self._workbench_actor()
+            dashboard_id = urllib.parse.unquote(rest[0]) if rest else None
+            body = self._body(STUDIO_PAYLOAD_MAX + 4096) if method == "PUT" else None
+            with contextlib.closing(workbench_factory()) as store:
+                if dashboard_id is None:
+                    return self._send(200, dashboards.listing(store))
+                if method == "GET":
+                    return self._send(200, {"dashboard": dashboards.get(store, dashboard_id)})
+                if method == "PUT":
+                    saved, created = dashboards.put(store, dashboard_id, body, actor=actor)
+                    return self._send(201 if created else 200, {"dashboard": saved})
+                return self._send(200, dashboards.delete(store, dashboard_id))
+
         # --- spec 0059: the approval queue, marketplace import and Paperclip ------------------------------------------------
 
         def _workbench_actor(self) -> str:
@@ -1821,13 +1867,13 @@ def make_handler(
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
 _LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness",
                               "secrets", "boxes", "schedules", "skill-sources", "box-templates", "approvals",
-                              "paperclip"})
+                              "paperclip", "studio"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
                           "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"}),
                           "secrets": frozenset({"status"}), "boxes": frozenset({"status"}),
                           "box-templates": frozenset({"preview"}), "marketplace": frozenset({"import"}),
-                          "paperclip": frozenset({"status", "tasks"})}
+                          "paperclip": frozenset({"status", "tasks"}), "studio": frozenset({"dashboards"})}
 _LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat", "messages"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})

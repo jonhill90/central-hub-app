@@ -81,12 +81,12 @@ describe('Cloudflare as a platform connector (spec 0078)', () => {
 
 describe('hub-mcp\'s spec 0078 tools on the inventory', () => {
   const hub = TOOLS.filter((t) => t.group === 'hub-mcp')
-  it('lists the six new tools last, in the server\'s order: the chat and approval writes admin-gated, the rest read-only', () => {
-    expect(hub.slice(-6).map((t) => [t.id, t.writes])).toEqual([
+  it('lists the six new tools in the server\'s order, before spec 0080\'s two: the chat and approval writes admin-gated, the rest read-only', () => {
+    expect(hub.slice(-8, -2).map((t) => [t.id, t.writes])).toEqual([
       ['chat_list_threads', false], ['chat_read_thread', false], ['chat_send', true], ['approval_list', false],
       ['approval_decide', true], ['gateway_policy_status', false],
     ])
-    expect([HUB_MCP_TOOL_COUNT, HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_ADMIN_TOOL_COUNT]).toEqual([35, 22, 13])
+    expect([HUB_MCP_TOOL_COUNT, HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_ADMIN_TOOL_COUNT]).toEqual([37, 23, 14])  // spec 0080's two gateway tools since
     for (const id of ['chat_list_threads', 'chat_read_thread', 'chat_send', 'approval_list', 'approval_decide']) {
       expect(hub.find((t) => t.id === id)!.summary, id).toMatch(/\(admin\)$/)
     }

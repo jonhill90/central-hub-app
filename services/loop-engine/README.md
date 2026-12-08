@@ -121,7 +121,7 @@ The nineteen files are the loop definitions `GET /graphs` lists: twelve delivery
 three) and seven operational loops (the seven between). The operational loops and their G-* nicknames (G-Exec, G-Recover, G-Contradict,
 G-Saga, G-Onto, G-Evolve, G-Topology) are Central Hub's own deterministic designs, inspired by the runtime-state recovery
 of Fig. 8 of arXiv:2608.21156v2 and by SagaLLM's compensation; the paper defines no operational loop and none of these
-names (spec 0049 corrected the earlier attribution). hub-mcp exposes 35 tools, `loop_graphs` among them, which lists
+names (spec 0049 corrected the earlier attribution). hub-mcp exposes 37 tools, `loop_graphs` among them, which lists
 these nineteen.
 
 ## Run a graph
@@ -635,6 +635,19 @@ Spec 0049. Beside the pinned jonhill90/skills catalog, an admin registers where 
 | `DELETE /workbench/skill-sources/<id>` | | `{"deleted": true, "source_id"}` |
 
 A source is `{"source_id": "src-<16 hex>", "name", "kind", "repo_url", "ref", "description", "skill_markdown", "enabled", "created_by", "created_at", "updated_at"}`; `created_by` is the `X-Central-Hub-Actor` that made it. Each create, change and deletion is a `skill_source` row of the change trail. **Grants:** `facts_loader` `SELECT, INSERT, UPDATE, DELETE` on `loop.skill_sources`; `facts_reader` `SELECT` only.
+
+## Studio dashboards
+
+Spec 0080 ([the spec](../../docs/specs/0080-mcp-gateway-proxy-studio-persistence-and-cloudflare-ui-pin.md)). The web app's `/studio` workspace (pages of widget cards) kept on the server, so a dashboard built at one desk opens at another and on a phone: `loop.studio_dashboards` (or the `--db` file's `studio_dashboards`), through [`src/loop_engine/studio_dashboards.py`](src/loop_engine/studio_dashboards.py). A dashboard is `{"id", "name", "payload", "updated_by", "created_at", "updated_at"}`: `id` a slug, `name` one line of at most 120 characters, `payload` an object whose `pages` is 1 to 12 page objects of at most 40 card objects each, at most 8 levels deep and 256 KiB as UTF-8 JSON, with no string in it (key or value) shaped like a key (`looks_like_a_key`; `400`, never echoing it). `updated_by` is the last writer's `X-Central-Hub-Actor`, else `api`. A `PUT` replaces the whole dashboard (the last save wins); at most 100 are kept.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /workbench/studio/dashboards` | | `{"dashboards", "count"}`: each one's `id`, `name`, `updated_by`, `created_at`, `updated_at` and `payload_chars`, never its payload, the last saved first |
+| `GET /workbench/studio/dashboards/<id>` | | `{"dashboard"}`, with its payload; `404` when there is none |
+| `PUT /workbench/studio/dashboards/<id>` | `{"name", "payload"}` (and `id`, the path's) | `201 {"dashboard"}` when created, `200` when replaced |
+| `DELETE /workbench/studio/dashboards/<id>` | | `{"deleted": true, "id"}` |
+
+**Grants:** `facts_loader` `SELECT, INSERT, UPDATE, DELETE` on `loop.studio_dashboards`; `facts_reader` none.
 
 ### Box templates
 

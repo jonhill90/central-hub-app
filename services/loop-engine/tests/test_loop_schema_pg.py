@@ -156,7 +156,7 @@ def test_the_schema_applies_cleanly_on_postgres_16(server, db):
     )
     assert tables == (
         "agent_messages,box_events,box_executions,box_templates,chat_messages,chat_threads,connector_approvals,effect_ledger,events,harness_jobs,harness_workers,ontology_history,ontology_kinds,ontology_meta,ontology_predicates,ontology_versions,rag_chunks,rag_documents,rag_retrievals,runs,runtime_facts,"
-        "scheduled_triggers,skill_sources,steer_inbox,steps,usage_ledger,"
+        "scheduled_triggers,skill_sources,steer_inbox,steps,studio_dashboards,usage_ledger,"
         "work_events,work_tasks,workbench_agents,workbench_changes,workbench_connectors,workbench_models,workbench_plugins,workbench_providers"
     )
 
@@ -168,14 +168,15 @@ def test_columns_match_the_sqlite_store(server, db):
               "harness_workers", "harness_jobs", "ontology_meta", "ontology_kinds", "ontology_predicates",
               "box_executions", "box_events", "scheduled_triggers", "skill_sources", "box_templates",
               "agent_messages", "ontology_versions", "ontology_history",  # spec 0057
-              "connector_approvals")  # spec 0059
+              "connector_approvals",  # spec 0059
+              "studio_dashboards")  # spec 0080
     with CheckpointStore() as store, SqliteUsageLedger() as ledger, SqliteRagStore() as rag, \
             SqliteWorkbenchStore() as wb, SqliteWorkStore() as work, SqliteRuntimeFactsStore() as facts:
         for table in tables:
             local = (ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_")
                      else store._db if table in ("ontology_versions", "ontology_history")
                      else wb._db if table.startswith(("workbench_", "chat_", "harness_", "ontology_", "box_", "scheduled_", "skill_",
-                                                      "connector_"))
+                                                      "connector_", "studio_"))
                      else work._db if table.startswith("work_")
                      else facts._db if table == "runtime_facts" else store._db)
             sqlite_columns = [r[1] for r in local.execute(f"PRAGMA table_info({table})")]

@@ -331,7 +331,7 @@ function scrub(text: string, secrets: string[]): string {
   return t.length > DETAIL_MAX ? t.slice(0, DETAIL_MAX - 1) + '…' : t
 }
 
-async function readCapped(res: Response): Promise<Buffer | null> {
+async function readCapped(res: Response, maxBody = MAX_BODY): Promise<Buffer | null> {
   if (!res.body) return Buffer.alloc(0)
   const reader = res.body.getReader()
   const chunks: Buffer[] = []
@@ -340,7 +340,7 @@ async function readCapped(res: Response): Promise<Buffer | null> {
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > MAX_BODY) { await reader.cancel().catch(() => undefined); return null }
+    if (size > maxBody) { await reader.cancel().catch(() => undefined); return null }
     chunks.push(Buffer.from(value))
   }
   return Buffer.concat(chunks)
@@ -352,7 +352,8 @@ export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 /** One request to loop-engine: a GET with no body, a POST with one, or the method named. `extra` is a header the
  *  caller has checked already, such as spec 0040's X-Central-Hub-Actor. */
-export async function call(path: string, body: Json | null, deps: Required<Pick<Deps, 'env' | 'fetchFn' | 'readFile' | 'timeoutMs'>>, method?: Method, extra: Record<string, string> = {}): Promise<Answer> {
+/** `maxBody` (spec 0080): a route whose answer may be larger than MAX_BODY names its own cap (a studio dashboard). */
+export async function call(path: string, body: Json | null, deps: Required<Pick<Deps, 'env' | 'fetchFn' | 'readFile' | 'timeoutMs'>>, method?: Method, extra: Record<string, string> = {}, maxBody = MAX_BODY): Promise<Answer> {
   const { base, loopback } = baseUrl(deps.env)
   const token = readToken(loopback, deps.env, deps.readFile)
   const host = new URL(base).host
@@ -376,7 +377,7 @@ export async function call(path: string, body: Json | null, deps: Required<Pick<
     refuse(502, 'loop_api_redirect_refused')
   }
   let raw: Buffer | null
-  try { raw = await readCapped(res) } catch (e) {
+  try { raw = await readCapped(res, maxBody) } catch (e) {
     const name = (e as { name?: string })?.name
     return refuse(name === 'TimeoutError' || name === 'AbortError' ? 504 : 502, name === 'TimeoutError' || name === 'AbortError' ? 'loop_api_timeout' : 'loop_api_bad_response')
   }

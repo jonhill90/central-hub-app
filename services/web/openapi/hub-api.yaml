@@ -1957,6 +1957,65 @@ paths:
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/studio/dashboards:
+    get:
+      operationId: listStudioDashboards
+      summary: /studio's dashboards kept by loop-engine, each one's id, name, who saved it last and when, never its pages (loop-engine GET /workbench/studio/dashboards). Read-only, any signed-in caller (spec 0080)
+      description: With loop control off, 200 {available false, dashboards []} and no call; the studio keeps its pages in the browser. Never cached.
+      responses:
+        '200': {description: The dashboards, or available false while loop control is off, content: {application/json: {schema: {oneOf: [{$ref: '#/components/schemas/StudioDashboardListResult'}, {$ref: '#/components/schemas/StudioDashboardsOff'}]}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/studio/dashboards/{dashboardId}:
+    get:
+      operationId: getStudioDashboard
+      summary: One /studio dashboard with its pages of widget cards (loop-engine GET /workbench/studio/dashboards/<id>). Read-only, any signed-in caller (spec 0080)
+      description: With loop control off, 200 {available false, dashboard null} and no call. Never cached.
+      parameters:
+        - {name: dashboardId, in: path, required: true, schema: {$ref: '#/components/schemas/StudioDashboardId'}}
+      responses:
+        '200': {description: The dashboard, or available false while loop control is off, content: {application/json: {schema: {oneOf: [{$ref: '#/components/schemas/StudioDashboardResult'}, {$ref: '#/components/schemas/StudioDashboardsOff'}]}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    put:
+      operationId: putStudioDashboard
+      summary: Save a /studio dashboard whole, its pages of at most 256 KiB as JSON with nothing shaped like a key; the saver is kept as updated_by (loop-engine PUT /workbench/studio/dashboards/<id>). Admins only (spec 0080)
+      description: From this site only. Created (201) or replaced (200); the last save wins.
+      parameters:
+        - {name: dashboardId, in: path, required: true, schema: {$ref: '#/components/schemas/StudioDashboardId'}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/StudioDashboardInput'}}}
+      responses:
+        '200': {description: The dashboard as replaced, content: {application/json: {schema: {$ref: '#/components/schemas/StudioDashboardResult'}}}}
+        '201': {description: The dashboard as created, content: {application/json: {schema: {$ref: '#/components/schemas/StudioDashboardResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+    delete:
+      operationId: deleteStudioDashboard
+      summary: Delete a /studio dashboard (loop-engine DELETE /workbench/studio/dashboards/<id>). Admins only (spec 0080)
+      parameters:
+        - {name: dashboardId, in: path, required: true, schema: {$ref: '#/components/schemas/StudioDashboardId'}}
+      responses:
+        '200': {description: The dashboard was deleted, content: {application/json: {schema: {$ref: '#/components/schemas/StudioDashboardDeletedResult'}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '403': {$ref: '#/components/responses/WorkbenchForbidden'}
+        '404': {$ref: '#/components/responses/WorkbenchNotFound'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
 components:
   schemas:
     C1Egress:
@@ -3520,6 +3579,96 @@ components:
         collision: {const: true, description: "a 409 from POST /api/v1/runs because an open run changes one of its changed_files (spec 0031)"}
     WorkbenchSlug: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
     WorkbenchModelId: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$'}
+    # Spec 0080: /studio's dashboards.
+    StudioDashboardId: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+    StudioWorkspace:
+      type: object
+      description: The studio's workspace (studio.ts), checked again by the browser when read back; nothing in it shaped like a key.
+      required: [pages]
+      properties:
+        pages: {type: array, minItems: 1, maxItems: 12, items: {type: object, required: [cards], properties: {cards: {type: array, maxItems: 40, items: {type: object}}}}}
+    StudioDashboardInput:
+      type: object
+      additionalProperties: false
+      required: [name, payload]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        payload: {$ref: '#/components/schemas/StudioWorkspace'}
+    StudioDashboardMeta:
+      type: object
+      additionalProperties: false
+      required: [id, name, updated_by, created_at, updated_at, payload_chars]
+      properties:
+        id: {$ref: '#/components/schemas/StudioDashboardId'}
+        name: {type: string, maxLength: 120}
+        updated_by: {type: string, maxLength: 128}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        payload_chars: {type: integer, minimum: 0}
+    StudioDashboard:
+      type: object
+      additionalProperties: false
+      required: [id, name, payload, updated_by, created_at, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/StudioDashboardId'}
+        name: {type: string, maxLength: 120}
+        payload: {$ref: '#/components/schemas/StudioWorkspace'}
+        updated_by: {type: string, maxLength: 128}
+        created_at: {$ref: '#/components/schemas/WorkbenchTime'}
+        updated_at: {$ref: '#/components/schemas/WorkbenchTime'}
+    StudioDashboardsOff:
+      type: object
+      additionalProperties: false
+      required: [available, reason]
+      properties:
+        available: {const: false}
+        reason: {const: loop_control_not_configured}
+        dashboards: {type: array, maxItems: 0}
+        dashboard: {type: 'null'}
+    StudioDashboardListResult:
+      type: object
+      additionalProperties: false
+      required: [available, ok, status, result]
+      properties:
+        available: {const: true}
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [dashboards, count]
+          properties:
+            dashboards: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/StudioDashboardMeta'}}
+            count: {type: integer, minimum: 0}
+    StudioDashboardResult:
+      type: object
+      additionalProperties: false
+      required: [available, ok, status, result]
+      properties:
+        available: {const: true}
+        ok: {const: true}
+        status: {enum: [200, 201]}
+        result:
+          type: object
+          additionalProperties: false
+          required: [dashboard]
+          properties:
+            dashboard: {$ref: '#/components/schemas/StudioDashboard'}
+    StudioDashboardDeletedResult:
+      type: object
+      additionalProperties: false
+      required: [available, ok, status, result]
+      properties:
+        available: {const: true}
+        ok: {const: true}
+        status: {const: 200}
+        result:
+          type: object
+          additionalProperties: false
+          required: [deleted, id]
+          properties:
+            deleted: {const: true}
+            id: {$ref: '#/components/schemas/StudioDashboardId'}
     WorkbenchTime: {type: string, pattern: '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$'}
     WorkbenchText128: {type: string, minLength: 1, maxLength: 128, pattern: '^[^\x00-\x1f\x7f-\x9f]*[^\s\x00-\x1f\x7f-\x9f][^\x00-\x1f\x7f-\x9f]*$'}
     WorkbenchNames:

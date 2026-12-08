@@ -18,6 +18,12 @@
 .studio-mode button { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 5px 10px; }
 .studio-brief textarea { min-height: 160px; }
 .st-ok { color: var(--accent); margin: 0; } .st-err { color: var(--danger); margin: 0; font-weight: 600; }
+/* Spec 0080: where the workspace is kept, a chip with its words: on c1 (accent), this browser only (muted), or a failed
+   save (amber); saving and loading are dashed. */
+.studio-sync { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--muted); background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: 999px; }
+.studio-sync.saved { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.studio-sync.saving, .studio-sync.loading { border-style: dashed; }
+.studio-sync.error { color: var(--warn); background: var(--warn-bg); border-color: var(--warn); }
 
 /* The picker beside the grid, or none: the grid takes the whole width. */
 .studio-main { grid-template-columns: 280px minmax(0, 1fr); }

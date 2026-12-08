@@ -1,7 +1,7 @@
 """Paperclip's read tools, `paperclip_status` and `paperclip_tasks` (spec 0059), behind their own switch.
 
 Off by default: the server registers the two tools only when HUB_MCP_PAPERCLIP_ENABLED is exactly `1`, so a default
-hub-mcp keeps its 35 tools (spec 0078) and nothing about Paperclip is listed. Each tool is one GET to `loop-engine serve` through
+hub-mcp keeps its 37 tools (spec 0080) and nothing about Paperclip is listed. Each tool is one GET to `loop-engine serve` through
 loop_control.py's `_control`, so its setting (HUB_MCP_LOOP_API_URL, HUB_MCP_LOOP_API_TOKEN_FILE), caller check, no
 proxy, no redirect, 10-second timeout and redaction are the same as loop_graphs'. Both only read: any signed-in caller
 hub-mcp admits may call them (HUB_MCP_ADMIN_GROUPS does not apply); an unknown caller of an HTTP app is refused

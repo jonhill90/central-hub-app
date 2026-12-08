@@ -212,7 +212,7 @@ def test_the_server_registers_the_control_tools_and_loop_graphs(env):
         return {t.name: t for t in await server.mcp.list_tools()}
 
     tools = asyncio.run(run())
-    assert {*CONTROL_TOOLS, "loop_graphs"} <= set(tools) and len(tools) == 35
+    assert {*CONTROL_TOOLS, "loop_graphs"} <= set(tools) and len(tools) == 37
     graphs_schema = tools["loop_graphs"].input_schema if hasattr(tools["loop_graphs"], "input_schema") \
         else tools["loop_graphs"].inputSchema
     assert not graphs_schema.get("properties") and not graphs_schema.get("required")
@@ -696,13 +696,13 @@ def test_the_unauthenticated_loopback_app_runs_control_tools_once_configured(eng
 def test_smoke_passes_in_loop_control_mode_and_calls_no_control_tool(oidc_app, engine, env, capsys):
     from hub_mcp import smoke
 
-    assert {*CONTROL_TOOLS, "loop_graphs"} <= smoke.EXPECTED_TOOLS and len(smoke.EXPECTED_TOOLS) == 35
+    assert {*CONTROL_TOOLS, "loop_graphs"} <= smoke.EXPECTED_TOOLS and len(smoke.EXPECTED_TOOLS) == 37
     env.setenv("HUB_MCP_TOKEN", _token(groups=["lab-admins"]))
     code = smoke.main(["--url", oidc_app, "--no-expect-oidc", "--token-env", "HUB_MCP_TOKEN", "--json"])
     receipt = json.loads(capsys.readouterr().out)
     steps = {s["step"]: s for s in receipt["steps"]}
     assert code == 0 and receipt["verdict"] == "PASS"
-    assert steps["healthz"]["detail"] == "ok, read+loop-control" and steps["tools_list"]["detail"] == "35 tools"
+    assert steps["healthz"]["detail"] == "ok, read+loop-control" and steps["tools_list"]["detail"] == "37 tools"
     assert engine.requests == []
 
 

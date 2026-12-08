@@ -11,6 +11,10 @@
 // of four columns or the full row; Edit mode shows every tool and Preview mode none. Nine data widgets (studio/
 // StudioWidgets.tsx) draw the runs, facts, tasks and agents the page read, cut by the page's slicer when it has one.
 // HTML5 drag and drop and CSS grid only; no library.
+// Spec 0080: with loop control on and a sign-in, the workspace is the server's dashboard STUDIO_DASHBOARD_ID
+// (/api/v1/studio/dashboards, kept by loop-engine): read once after the first paint and, for an admin, saved there a
+// moment after each change, so it opens the same at every desk and on a phone. A chip says where it is: "Saved to c1"
+// or "Local browser only". The browser's copy is always kept too, so a failed save loses nothing.
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import {
@@ -28,6 +32,8 @@ import {
   type CardConfig, type SlicerState, type StudioAgent, type StudioCard, type StudioEvent, type StudioFact, type StudioLayout, type StudioRun, type StudioSet,
   type StudioTask, type StudioWorkspace, type WidgetCategory, type WidgetId,
 } from '@/lib/studio'
+import { LOCAL_ONLY, STUDIO_DASHBOARD_ID, SYNC_LABELS, afterLoad, dashboardPath, initialSync, type Dashboard, type StudioSync, type SyncState } from '@/lib/studio-dashboards'
+import { send } from './workbench-api'
 import { useHubActivityStream } from './useHubActivityStream'
 import { SystemsAgentsMap } from './SystemsAgentsMap'
 import { ChangedOvernightStrip, DefaultIfNoReplyCard, MilestoneTrack, NightShiftGrid } from './interactions/HomeInteractions'
@@ -52,6 +58,8 @@ export interface StudioData {
 }
 
 const CARD_MIME = 'application/x-studio-card'
+const SAVE_DELAY_MS = 800
+const DASHBOARD_NAME = 'Studio workspace'
 const WIDGET_MIME = 'application/x-studio-widget'
 const CATEGORY_ICONS: Record<WidgetCategory, typeof Filter> = { filters: Filter, charts: BarChart3, tables: Table2, diagrams: Workflow, panels: PanelsTopLeft, notes: NotebookPen }
 /** The widgets the slicer cuts. */
@@ -66,10 +74,12 @@ function download(name: string, text: string, type: string) {
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'dashboard'
 const toEvent = (e: HubActivityEvent): StudioEvent => ({ id: e.id, at: e.at, agent: e.agent, verb: e.verb, target: e.target, status: e.status, verdict: e.verdict, runId: e.runId })
 
-export function DashboardStudio({ data, initialMode = 'edit', initialWorkspace }: {
+export function DashboardStudio({ data, initialMode = 'edit', initialWorkspace, sync = LOCAL_ONLY }: {
   data: StudioData; initialMode?: 'edit' | 'preview'
   /** A workspace to open instead of the one this browser kept (a test's, say). */
   initialWorkspace?: StudioWorkspace
+  /** Spec 0080: whether the server keeps this caller's dashboard, and whether they may save it. */
+  sync?: StudioSync
 }) {
   const [ws, setWs] = useState<StudioWorkspace>(() => initialWorkspace ?? defaultWorkspace())
   const [undo, setUndo] = useState<StudioWorkspace | null>(null)
@@ -84,6 +94,12 @@ export function DashboardStudio({ data, initialMode = 'edit', initialWorkspace }
   const [copied, setCopied] = useState(false)
   const [template, setTemplate] = useState('blank')
   const dragging = useRef<string | null>(null)
+  const server = sync.server && !initialWorkspace
+  const [syncState, setSyncState] = useState<SyncState>(() => (server ? initialSync(sync) : 'local'))
+  const lastSaved = useRef<string | null>(null)
+  // Saved to the server only once its copy was read (or it has none): a failed read never lets this browser's older
+  // copy overwrite the server's.
+  const serverRead = useRef(false)
   const { events } = useHubActivityStream({ initial: data.events, poll: data.poll })
 
   // The workspace this browser kept (else spec 0066's single layout, as a page), read once after the first paint (the
@@ -94,12 +110,35 @@ export function DashboardStudio({ data, initialMode = 'edit', initialWorkspace }
     try { saved = localStorage.getItem(WORKSPACE_KEY); old = saved ? null : localStorage.getItem(STUDIO_KEY) } catch { /* private window */ }
     const w = parseWorkspace(saved) ?? parseWorkspace(old)
     if (w) setWs(w)
-    setLoaded(true)
-  }, [initialWorkspace])
+    if (!server) return setLoaded(true)
+    // Spec 0080: the server's copy wins over this browser's, once read; until then the browser's is shown.
+    let gone = false
+    send<{ dashboard: Dashboard }>('GET', dashboardPath(STUDIO_DASHBOARD_ID)).then((r) => {
+      if (gone) return
+      const kept = r.ok ? parseWorkspace(JSON.stringify(r.result.dashboard.payload)) : null
+      if (kept) { setWs(kept); lastSaved.current = JSON.stringify(kept) }
+      const state = afterLoad(r, sync.canWrite)
+      serverRead.current = state === 'saved'
+      setSyncState(state)
+      setLoaded(true)
+    })
+    return () => { gone = true }
+  }, [initialWorkspace, server, sync.canWrite])
   useEffect(() => {
     if (!loaded) return
     try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify(ws)) } catch { /* private window or full */ }
-  }, [ws, loaded])
+    if (!server || !sync.canWrite || !serverRead.current) return
+    const text = JSON.stringify(ws)
+    if (text === lastSaved.current) return
+    setSyncState('saving')
+    const t = setTimeout(() => {
+      send<{ dashboard: Dashboard }>('PUT', dashboardPath(STUDIO_DASHBOARD_ID), { name: DASHBOARD_NAME, payload: ws }).then((r) => {
+        if (r.ok) lastSaved.current = text
+        setSyncState(r.ok ? 'saved' : 'error')
+      })
+    }, SAVE_DELAY_MS)
+    return () => clearTimeout(t)
+  }, [ws, loaded, server, sync.canWrite])
 
   const page = activePage(ws)
   const layout: StudioLayout = page
@@ -239,7 +278,7 @@ export function DashboardStudio({ data, initialMode = 'edit', initialWorkspace }
   const shelf = (cat: WidgetCategory) => WIDGET_IDS.filter((id) => WIDGETS[id].category === cat && (!q || `${WIDGETS[id].title} ${WIDGETS[id].blurb}`.toLowerCase().includes(q)))
 
   return (
-    <div className={`studio ${edit ? 'editing' : 'preview'}`} data-testid="studio" data-cards={layout.cards.length} data-preset={layout.preset} data-mode={mode} data-page={page.id}>
+    <div className={`studio ${edit ? 'editing' : 'preview'}`} data-testid="studio" data-cards={layout.cards.length} data-preset={layout.preset} data-mode={mode} data-page={page.id} data-sync={syncState}>
       <section className="studio-bar card" data-testid="studio-presets" aria-label="Pages and tools">
         <div className="studio-tabs" role="tablist" aria-label="Dashboard pages" data-testid="studio-tabs">
           {ws.pages.map((p) => (
@@ -267,6 +306,7 @@ export function DashboardStudio({ data, initialMode = 'edit', initialWorkspace }
             <Pencil size={15} aria-hidden="true" />
             <input value={page.name} maxLength={80} aria-label="Page name" readOnly={!edit} onChange={(e) => setWs(renamePage(ws, page.id, e.target.value))} />
           </div>
+          <span className={`studio-sync ${syncState}`} role="status" data-testid="studio-sync" title={server ? 'Kept by loop-engine on c1, so every desk and phone opens the same pages' : 'Kept in this browser\'s storage only'}>{SYNC_LABELS[syncState]}</span>
           <div className="studio-seg studio-mode" role="group" aria-label="Mode" data-testid="studio-mode">
             <button type="button" aria-pressed={edit} onClick={() => setMode('edit')}><Pencil size={13} aria-hidden="true" />Edit</button>
             <button type="button" aria-pressed={!edit} onClick={() => setMode('preview')}><Eye size={13} aria-hidden="true" />Preview</button>

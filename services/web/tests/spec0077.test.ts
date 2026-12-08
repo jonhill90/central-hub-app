@@ -178,8 +178,8 @@ describe('/connect: two pillars, AI connectors and the MCP Gateway beside platfo
     expect(all.acpx).toMatchObject({ state: 'live', status: '1 of 2 workers online' })
     expect(all.paperclip).toMatchObject({ state: 'live', testId: 'paperclip' })
     expect(g[2].entries.map((e) => e.id)).toEqual(['hub-mcp', 'mcp:docs-mcp', 'mcp-slot'])
-    expect(all['hub-mcp'].summary).toBe(`${HUB_MCP_TOOL_COUNT} tools: ${HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT} read-only, and ${HUB_MCP_ADMIN_TOOL_COUNT} admin-gated writes that are off unless loop control is on.`)
-    expect([HUB_MCP_TOOL_COUNT, HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT]).toEqual([35, 22])  // spec 0078: was 29, 18
+    expect(all['hub-mcp'].summary).toBe(`${HUB_MCP_TOOL_COUNT} tools: ${HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT} read-only, and ${HUB_MCP_ADMIN_TOOL_COUNT} admin-gated writes, each off unless loop control (or, for gateway_invoke, the MCP gateway's policy) is set.`)
+    expect([HUB_MCP_TOOL_COUNT, HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT]).toEqual([37, 23])  // spec 0080: was 35, 22 (29, 18 before spec 0078)
     expect(all['mcp-slot']).toMatchObject({ state: 'catalog', status: 'Open slot' })
     expect(aiPillar(OFF_VIEW, { state: 'off', workers: null, note: null }).flatMap((x) => x.entries).filter((e) => e.id !== 'mcp-slot').every((e) => e.state === 'off')).toBe(true)
   })

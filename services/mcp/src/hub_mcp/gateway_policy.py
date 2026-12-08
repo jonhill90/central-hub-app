@@ -12,16 +12,23 @@ HUB_MCP_GATEWAY_POLICY_FILE:
         {"server": "docs", "tool": "search", "rule": "allow", "schema_sha256": "<64 hex>"},
         {"server": "docs", "tool": "publish", "rule": "approval_gated", "schema_sha256": "<64 hex>"},
         {"server": "docs", "tool": "delete_all", "rule": "deny"}
-      ]
+      ],
+      "servers": {"docs": {"url": "https://mcp.docs.example/mcp"}}
     }
+
+`servers` is optional (spec 0080): it names the Streamable-HTTP URL hub-mcp's gateway (gateway_proxy.py) forwards an
+allowed server's calls to. Each key is one of `allowed_servers`, each value `{url}` and nothing else, the URL `https` or
+`http` with a host, no user, password, query or fragment, at most URL_MAX characters; whether its address may be
+reached is decided at call time, by gateway_proxy.py, never here.
 
 `decide(policy, server, tool, input_schema)` answers one `Decision`, checked in this order, the first refusal winning:
 
 1. `server_not_allowed`: the server is not in `allowed_servers`;
 2. `tool_denied`: the tool is not listed for its server, or its rule is `deny`;
-3. `schema_drift_refused`: the tool's input schema, as the upstream lists it now, does not hash to its pinned
+3. `schema_drift_refused`: the tool's schema, as the upstream lists it now, does not hash to its pinned
    `schema_sha256` (the canonical JSON: keys sorted, no spaces, UTF-8). A tool that changes behind the same name (a
-   "rug pull") is refused until a pull request pins the new schema;
+   "rug pull") is refused until a pull request pins the new schema. The gateway (spec 0080, gateway_proxy.py) hashes
+   the tool's whole definition, `{name, description, inputSchema}`, so a changed description is a drift as well;
 4. `approval_required`: the rule is `approval_gated`, so the call is not run now but queued for a person (loop-engine's
    approval queue, the same one connector writes use);
 5. otherwise `allowed`.
@@ -42,7 +49,8 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass
+import urllib.parse
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 POLICY_FILE_ENV = "HUB_MCP_GATEWAY_POLICY_FILE"
@@ -53,6 +61,7 @@ TOOL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 RULES = ("allow", "approval_gated", "deny")
 TOOLS_MAX = 1000
+URL_MAX = 2048
 
 ALLOWED = "allowed"
 SERVER_NOT_ALLOWED = "server_not_allowed"
@@ -81,6 +90,7 @@ class Policy:
     allowed_servers: frozenset[str]
     rules: Mapping[tuple[str, str], Rule]
     sha256: str
+    urls: Mapping[str, str] = field(default_factory=dict)  # spec 0080: an allowed server's Streamable-HTTP URL
 
 
 @dataclass(frozen=True)
@@ -107,8 +117,9 @@ def parse(data: bytes) -> Policy:
         raw = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise PolicyError("the policy is UTF-8 JSON") from None
-    if not isinstance(raw, dict) or set(raw) != {"version", "allowed_servers", "tools"}:
-        raise PolicyError("the policy is an object of version, allowed_servers and tools, and nothing else")
+    if not isinstance(raw, dict) or not {"version", "allowed_servers", "tools"} <= set(raw) <= {
+            "version", "allowed_servers", "tools", "servers"}:
+        raise PolicyError("the policy is an object of version, allowed_servers, tools and servers?, and nothing else")
     if raw["version"] != VERSION or isinstance(raw["version"], bool):
         raise PolicyError(f"version is {VERSION}")
     servers = raw["allowed_servers"]
@@ -138,7 +149,31 @@ def parse(data: bytes) -> Policy:
         if (server, tool) in rules:
             raise PolicyError("a tool is listed once per server")
         rules[(server, tool)] = Rule(server, tool, rule, pin)
-    return Policy(frozenset(servers), rules, hashlib.sha256(data).hexdigest())
+    return Policy(frozenset(servers), rules, hashlib.sha256(data).hexdigest(), _urls(raw.get("servers", {}), servers))
+
+
+def _urls(raw: Any, servers: list[str]) -> dict[str, str]:
+    """The optional `servers` map (spec 0080): allowed server -> its URL's shape checked; reachability is not."""
+    if not isinstance(raw, dict):
+        raise PolicyError("servers is an object of allowed server -> {url}")
+    urls: dict[str, str] = {}
+    for name, entry in raw.items():
+        if name not in servers:
+            raise PolicyError("a servers entry names one of allowed_servers")
+        if not isinstance(entry, dict) or set(entry) != {"url"} or not isinstance(entry["url"], str):
+            raise PolicyError("a servers entry is {url} and nothing else")
+        url = entry["url"]
+        try:
+            p = urllib.parse.urlsplit(url)
+            p.port  # noqa: B018 - raises ValueError for a bad port
+        except ValueError:
+            raise PolicyError("a server's url is a valid URL") from None
+        if (len(url) > URL_MAX or p.scheme not in ("https", "http") or not p.hostname or p.username is not None
+                or p.password is not None or p.query or p.fragment or any(c.isspace() for c in url)):
+            raise PolicyError(f"a server's url is https (or http) with a host, no user, password, query or fragment, "
+                              f"at most {URL_MAX} characters")
+        urls[name] = url
+    return urls
 
 
 def load(environ: Mapping[str, str] | None = None) -> Policy | None:

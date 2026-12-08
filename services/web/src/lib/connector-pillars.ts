@@ -96,7 +96,7 @@ export function aiPillar(view: WorkbenchView, harness: HarnessView): PillarGroup
   const hub = connector(view, (c) => c.kind === 'mcp_server' && /hub[\s_-]?mcp/i.test(`${c.id} ${c.name}`))
   const external = (view.connectors ?? []).filter((c) => c.kind === 'mcp_server' && !/hub[\s_-]?mcp/i.test(`${c.id} ${c.name}`))
   const gateway: PillarEntry[] = [
-    { id: 'hub-mcp', name: 'hub-mcp', brand: 'mcp', summary: `${HUB_MCP_TOOL_COUNT} tools: ${readOnly} read-only, and ${HUB_MCP_ADMIN_TOOL_COUNT} admin-gated writes that are off unless loop control is on.`,
+    { id: 'hub-mcp', name: 'hub-mcp', brand: 'mcp', summary: `${HUB_MCP_TOOL_COUNT} tools: ${readOnly} read-only, and ${HUB_MCP_ADMIN_TOOL_COUNT} admin-gated writes, each off unless loop control (or, for gateway_invoke, the MCP gateway's policy) is set.`,
       configureHref: '/connect/systems', note: hub.c ? undefined : 'Save it as an MCP connector to track its health here.', ...pick(hub) },
     ...external.map((c) => ({ id: `mcp:${c.id}`, name: c.name, brand: 'mcp', summary: 'An external MCP server behind the same policy boundary.', configureHref: '/connect/systems',
       ...(c.enabled ? CONN[c.status] : { state: 'off' as const, status: 'Saved · switched off' }), testId: c.id })),

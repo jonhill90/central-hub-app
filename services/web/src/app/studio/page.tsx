@@ -1,4 +1,9 @@
+import { cookies } from 'next/headers'
 import { LayoutDashboard } from 'lucide-react'
+import { SESSION_COOKIE } from '@/lib/auth/guard'
+import { configured } from '@/lib/loop-control'
+import { LOCAL_ONLY } from '@/lib/studio-dashboards'
+import { studioSync } from '@/lib/studio-dashboards-control'
 import { hub, type FactAnswer, type FactStats, type RunList, type TaskBoardRead } from '@/lib/hub'
 import type { StudioAgent, StudioFact, StudioRun, StudioTask } from '@/lib/studio'
 import { graphsOrBundled, BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
@@ -18,7 +23,8 @@ const kpi = (label: string, m: Pulse, href: string) => ({ label, known: m.known,
 
 // Spec 0066: the dashboard studio. The page reads what the Command Center reads (the runs and the asks, the fact graph's
 // counts, the workbench, the loop graphs, the notebook and the agents' activity) and hands it to the studio, whose live
-// widgets draw only that; the layout itself lives in the browser. Spec 0076: and the rows its data widgets draw (the runs,
+// widgets draw only that; the layout itself lives in the browser. Spec 0080: and on the server, with loop control on and
+// a sign-in (studioSync makes no call; the studio reads and saves through /api/v1/studio/dashboards). Spec 0076: and the rows its data widgets draw (the runs,
 // the newest facts, the work board's tasks, the agents), each null when it cannot be read.
 export default async function Studio() {
   const api = hub()
@@ -29,6 +35,8 @@ export default async function Studio() {
     settle<FactAnswer>(api.facts.query({ subject: null, predicate: null, valid_at: null, recorded_at: null, min_trust: null, limit: 80 })),
     settle<TaskBoardRead>(api.runs.tasks()), settle(api.getAgents()),
   ])
+  // With loop control off no cookie is read: the studio keeps its pages in this browser.
+  const sync = configured() ? studioSync(await cookies().then((j) => j.get(SESSION_COOKIE)?.value).catch(() => undefined)) : LOCAL_ONLY
   const root = notebook && notebook.connected ? await settle(api.notebook.folder('')) : null
   const loops = graphsOrBundled(graphs?.graphs)
   const live = list && list.available ? list : null
@@ -68,7 +76,7 @@ export default async function Studio() {
         <h1><LayoutDashboard size={24} aria-hidden="true" /> Studio</h1>
         <p className="muted">Build your own dashboard pages: start from a starter page or a template, add slicers, tables, charts, diagrams and live hub panels from the picker, span and reorder them, preview the result, and export the layout as JSON or as a brief an agent can build.</p>
       </div>
-      <DashboardStudio data={data} />
+      <DashboardStudio data={data} sync={sync} />
     </>
   )
 }

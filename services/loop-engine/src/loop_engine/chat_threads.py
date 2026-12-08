@@ -262,8 +262,17 @@ def resolve_thread(store: WorkbenchStore, thread_id: str | None, agent_id: str) 
     return thread
 
 
+def _prompt_meta(prompt: str, actor: str | None) -> str:
+    """The user message's metadata: whether its text was redacted and, spec 0078, who sent it (the serve request's
+    X-Central-Hub-Actor: `web:<user>` from a page, `mcp:<user>` from hub-mcp) when it was named."""
+    meta: dict[str, Any] = {"redacted": kept_text(prompt) != prompt[:CONTENT_MAX]}
+    if actor:
+        meta["actor"] = actor
+    return canonical_json(meta)
+
+
 def append_turn(store: WorkbenchStore, *, thread: dict | None, agent: dict, prompt: str, reply: dict,
-                usage: tuple | None = None, usage_id: int | None = None) -> dict:
+                usage: tuple | None = None, usage_id: int | None = None, actor: str | None = None) -> dict:
     """The prompt and its reply (or receipt) appended to `thread`, or to a new thread of `agent` titled from the prompt,
     in one transaction with the thread's counts; with `usage` (principal, model, tokens_in, tokens_out, cost_usd,
     recorded_at), the reply's usage ledger row is written in that transaction too and its usage_id named.
@@ -296,7 +305,7 @@ def append_turn(store: WorkbenchStore, *, thread: dict | None, agent: dict, prom
                 "tokens_out": 0, "cost_usd": None, "created_at": now}
         store._insert("chat_messages", {**base, "message_id": user_id, "seq": seq + 1, "role": "user",
                                         "content": kept_text(prompt), "status": "ok",
-                                        "metadata_json": canonical_json({"redacted": kept_text(prompt) != prompt[:CONTENT_MAX]})})
+                                        "metadata_json": _prompt_meta(prompt, actor)})
         content = reply["content"]
         meta = {**reply.get("metadata", {}), "redacted": kept_text(content) != content[:CONTENT_MAX]}
         store._insert("chat_messages", {
@@ -311,7 +320,8 @@ def append_turn(store: WorkbenchStore, *, thread: dict | None, agent: dict, prom
             "usage_id": None if usage_id is None else str(usage_id), "thread_created": thread is None}
 
 
-def append_prompt(store: WorkbenchStore, *, thread: dict | None, agent: dict, prompt: str) -> dict:
+def append_prompt(store: WorkbenchStore, *, thread: dict | None, agent: dict, prompt: str,
+                  actor: str | None = None) -> dict:
     """Spec 0044: the user's prompt alone, appended to `thread` or to a new thread of `agent` titled from it, in one
     transaction with the thread's counts. Answers {"thread_id", "user_message_id", "thread_created"}."""
     now = store._now()
@@ -329,7 +339,7 @@ def append_prompt(store: WorkbenchStore, *, thread: dict | None, agent: dict, pr
             "thread_id": thread_id, "provider_id": None, "model_id": None, "usage_id": None, "tokens_in": 0,
             "tokens_out": 0, "cost_usd": None, "created_at": now, "message_id": user_id, "seq": seq, "role": "user",
             "content": kept_text(prompt), "status": "ok",
-            "metadata_json": canonical_json({"redacted": kept_text(prompt) != prompt[:CONTENT_MAX]}),
+            "metadata_json": _prompt_meta(prompt, actor),
         })
     return {"thread_id": thread_id, "user_message_id": user_id, "thread_created": thread is None}
 

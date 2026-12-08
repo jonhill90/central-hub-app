@@ -108,9 +108,10 @@ export const isPinnedSkill = (slug: string) => SKILL_SLUGS.has(slug)
 export type ToolGroup = 'hub-mcp' | 'worker'
 export interface ToolEntry { id: string; group: ToolGroup; summary: string; writes: boolean }
 
-/** hub-mcp's 29 tools, in the order services/mcp/src/hub_mcp/server.py registers them (spec 0043): 18 read-only, and
- *  11 admin-gated control tools (writes: the four loop controls, the six task board changes and facts_assert), each off
- *  unless hub-mcp's loop control is set and refused to a caller outside its admin groups. Then the worker's own tools. */
+/** hub-mcp's 35 tools, in the order services/mcp/src/hub_mcp/server.py registers them (spec 0043): 22 read-only, and
+ *  13 admin-gated control tools (writes: the four loop controls, the six task board changes, facts_assert, and spec
+ *  0078's chat_send and approval_decide), each off unless hub-mcp's loop control is set and refused to a caller outside
+ *  its admin groups. Spec 0078's chat and approval reads are admin only too, as /chat is. Then the worker's own tools. */
 export const TOOLS: ToolEntry[] = [
   { id: 'hub_orient', group: 'hub-mcp', summary: 'Start here: a compact summary of the hub', writes: false },
   { id: 'notebook_search', group: 'hub-mcp', summary: 'Search the notebook\'s clean subtrees', writes: false },
@@ -141,6 +142,12 @@ export const TOOLS: ToolEntry[] = [
   { id: 'facts_contradictions', group: 'hub-mcp', summary: 'Active facts that disagree', writes: false },
   { id: 'rag_search', group: 'hub-mcp', summary: 'Search loop-engine\'s retrieval chunks, with citations', writes: false },
   { id: 'facts_assert', group: 'hub-mcp', summary: 'Append one runtime fact, checked against the ontology (admin)', writes: true },
+  { id: 'chat_list_threads', group: 'hub-mcp', summary: '/chat\'s threads from web, phone and harnesses (admin)', writes: false },
+  { id: 'chat_read_thread', group: 'hub-mcp', summary: 'One thread\'s messages and who sent them (admin)', writes: false },
+  { id: 'chat_send', group: 'hub-mcp', summary: 'Send a turn to an agent\'s thread (admin)', writes: true },
+  { id: 'approval_list', group: 'hub-mcp', summary: 'Connector writes awaiting approval (admin)', writes: false },
+  { id: 'approval_decide', group: 'hub-mcp', summary: 'Approve or reject a write you did not request (admin)', writes: true },
+  { id: 'gateway_policy_status', group: 'hub-mcp', summary: 'The MCP gateway\'s default-deny policy for external servers', writes: false },
   { id: 'git_worktree', group: 'worker', summary: 'A worktree of its own per run', writes: true },
   { id: 'test_runner', group: 'worker', summary: 'Run the tests in the worktree', writes: false },
   { id: 'safe_fetch', group: 'worker', summary: 'The SSRF-pinned fetcher (spec 0033)', writes: false },
@@ -306,8 +313,8 @@ export const STATUS_LABELS: Record<ProviderStatus, string> = { connected: 'conne
 
 // --- connectors, plugins and the agent box (spec 0042) ----------------------------------------------------------------------
 
-// Spec 0049: and OpenBao, Kubernetes, Paperclip and Tailscale.
-export const CONNECTOR_KIND_CHOICES = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip', 'tailscale'] as const
+// Spec 0049: and OpenBao, Kubernetes, Paperclip and Tailscale; spec 0078: and Cloudflare.
+export const CONNECTOR_KIND_CHOICES = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip', 'tailscale', 'cloudflare'] as const
 export type ConnectorKind = (typeof CONNECTOR_KIND_CHOICES)[number]
 export type ConnectorStatus = 'not_tested' | 'connected' | 'auth_required' | 'unreachable' | 'error'
 export const ACCESS_MODE_CHOICES = ['read_only', 'approval_gated'] as const
@@ -347,7 +354,7 @@ export interface BoxSpec {
 
 export const CONNECTOR_KIND_LABELS: Record<ConnectorKind, string> = {
   proxmox: 'Proxmox', grafana: 'Grafana', opnsense: 'OPNsense', keycloak: 'Keycloak', obsidian: 'Obsidian', azure_tofu: 'Azure OpenTofu',
-  mcp_server: 'MCP server', git_forge: 'Git forge', openbao: 'OpenBao', kubernetes: 'Kubernetes', paperclip: 'Paperclip', tailscale: 'Tailscale',
+  mcp_server: 'MCP server', git_forge: 'Git forge', openbao: 'OpenBao', kubernetes: 'Kubernetes', paperclip: 'Paperclip', tailscale: 'Tailscale', cloudflare: 'Cloudflare',
 }
 export const CONNECTOR_STATUS_LABELS: Record<ConnectorStatus, string> = {
   not_tested: 'not tested', connected: 'connected', auth_required: 'auth required', unreachable: 'unreachable', error: 'error',
@@ -357,7 +364,8 @@ export const ACCESS_MODE_LABELS: Record<AccessMode, string> = { read_only: 'Read
 export interface ConnectorTemplate { kind: ConnectorKind; id: string; name: string; summary: string; endpoint: string; access_mode: AccessMode; secret_ref: string }
 
 /** The quick-connect cards on /connect/systems: a starting form for each system, every endpoint a placeholder to replace.
- *  Spec 0049: GitHub, OpenBao, the c1 Kubernetes API, Paperclip and Tailscale beside spec 0042's six. */
+ *  Spec 0049: GitHub, OpenBao, the c1 Kubernetes API, Paperclip and Tailscale beside spec 0042's six. Spec 0078: and
+ *  Cloudflare's API, read-only to start (its one write, upsert_dns_record, is queued only on an approval-gated one). */
 export const CONNECTOR_TEMPLATES: ConnectorTemplate[] = [
   { kind: 'proxmox', id: 'proxmox', name: 'Proxmox VE', summary: 'VM and container lifecycle', endpoint: 'https://pve.example.com:8006', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/proxmox' },
   { kind: 'grafana', id: 'grafana', name: 'Grafana', summary: 'Dashboards, panels and alerts', endpoint: 'https://grafana.example.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/grafana' },
@@ -370,6 +378,7 @@ export const CONNECTOR_TEMPLATES: ConnectorTemplate[] = [
   { kind: 'kubernetes', id: 'kubernetes-c1', name: 'Kubernetes (c1)', summary: 'The c1 cluster\'s API: nodes, workloads and jobs', endpoint: 'https://kubernetes.default.svc.cluster.local', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/kubernetes-c1' },
   { kind: 'paperclip', id: 'paperclip', name: 'Paperclip', summary: 'Agent company orchestration: goals, tickets and budgets', endpoint: 'https://paperclip.example.com', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/paperclip' },
   { kind: 'tailscale', id: 'tailscale', name: 'Tailscale', summary: 'The tailnet\'s devices, ACLs and keys', endpoint: 'https://api.tailscale.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/tailscale' },
+  { kind: 'cloudflare', id: 'cloudflare', name: 'Cloudflare', summary: 'DNS zones and records through a zone-scoped API token', endpoint: 'https://api.cloudflare.com/client/v4', access_mode: 'read_only', secret_ref: 'vault:connectors/cloudflare' },
 ]
 
 /** The marketplace items whose name, slug, category or description has every word, of one category (or all), installed only when asked. */

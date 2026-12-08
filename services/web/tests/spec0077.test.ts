@@ -179,24 +179,24 @@ describe('/connect: two pillars, AI connectors and the MCP Gateway beside platfo
     expect(all.paperclip).toMatchObject({ state: 'live', testId: 'paperclip' })
     expect(g[2].entries.map((e) => e.id)).toEqual(['hub-mcp', 'mcp:docs-mcp', 'mcp-slot'])
     expect(all['hub-mcp'].summary).toBe(`${HUB_MCP_TOOL_COUNT} tools: ${HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT} read-only, and ${HUB_MCP_ADMIN_TOOL_COUNT} admin-gated writes that are off unless loop control is on.`)
-    expect([HUB_MCP_TOOL_COUNT, HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT]).toEqual([29, 18])
+    expect([HUB_MCP_TOOL_COUNT, HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT]).toEqual([35, 22])  // spec 0078: was 29, 18
     expect(all['mcp-slot']).toMatchObject({ state: 'catalog', status: 'Open slot' })
     expect(aiPillar(OFF_VIEW, { state: 'off', workers: null, note: null }).flatMap((x) => x.entries).filter((e) => e.id !== 'mcp-slot').every((e) => e.state === 'off')).toBe(true)
   })
   it('pillar 2 lists Cloudflare, Azure, OpenBao, Proxmox, GitHub, OPNsense, Tailscale and Kubernetes with mode and secret boundary', () => {
     const p = platformPillar(VIEW)
     expect(p.map((e) => e.name)).toEqual(['Cloudflare', 'Azure', 'OpenBao', 'Proxmox VE', 'GitHub', 'OPNsense', 'Tailscale', 'Kubernetes · c1 / Talos'])
-    expect(PLATFORM_CONNECTORS.find((x) => x.id === 'cloudflare')?.kind).toBeNull()
+    // Spec 0078: Cloudflare is a real connector kind now, no longer catalog only (spec0078.test.ts).
+    expect(PLATFORM_CONNECTORS.find((x) => x.id === 'cloudflare')?.kind).toBe('cloudflare')
     const by = Object.fromEntries(p.map((e) => [e.id, e]))
-    expect(by.cloudflare).toMatchObject({ state: 'catalog', status: 'Catalog only', mode: 'approval_gated', testId: null })
-    expect(by.cloudflare.note).toMatch(/no Cloudflare connector kind yet/)
+    expect(by.cloudflare).toMatchObject({ state: 'off', status: 'Not connected', mode: 'read_only', boundary: 'OpenBao vault · connectors/cloudflare', testId: null })
     expect(by.github).toMatchObject({ state: 'live', mode: 'read_only', boundary: 'OpenBao · c1/connectors/github', testId: 'github' })
     expect(by.proxmox).toMatchObject({ state: 'degraded', status: 'Unreachable', mode: 'approval_gated', boundary: 'OpenBao vault · connectors/proxmox' })
     expect(by.tailscale).toMatchObject({ state: 'off', status: 'Not connected', mode: 'read_only', boundary: 'OpenBao · c1/connectors/tailscale', testId: null })
     expect(by.kubernetes.mode).toBe('approval_gated')
     for (const e of p) { expect(['read_only', 'approval_gated']).toContain(e.mode); expect(e.boundary, e.id).toBeTruthy() }
     expect([boundaryOf(null), boundaryOf('env:X'), boundaryOf('k8s:ns/s')]).toEqual(['No key (read with none)', 'Environment of loop-engine (from a k8s secret)', 'Kubernetes secret'])
-    expect(platformPillar(OFF_VIEW).filter((e) => e.id !== 'cloudflare').every((e) => e.status === 'Loop control off')).toBe(true)
+    expect(platformPillar(OFF_VIEW).every((e) => e.status === 'Loop control off')).toBe(true)
   })
   it('draws both pillars with capability badges and Configure / Test; Test is an admin\'s on a saved connector', () => {
     const h = html(createElement(ConnectPillars, { ai: aiPillar(VIEW, HARNESS), platform: platformPillar(VIEW), canTest: true }))
@@ -221,7 +221,7 @@ describe('/connect: two pillars, AI connectors and the MCP Gateway beside platfo
     expect(h.indexOf('<a aria-current="page" href="/connect">')).toBeLessThan(h.indexOf('data-testid="connect-pillars"'))
     expect(h.indexOf('data-pillar="ai"')).toBeLessThan(h.indexOf('data-pillar="platform"'))
     expect(h.indexOf('data-testid="connect-pillars"')).toBeLessThan(h.indexOf('id="cx-models-title"'))
-    expect(h).toContain('data-connector="cloudflare" data-state="catalog"')
+    expect(h).toContain('data-connector="cloudflare" data-state="off"')  // spec 0078: was catalog
   })
 })
 

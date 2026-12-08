@@ -227,9 +227,9 @@ describe('the Connect workspace (spec 0049)', () => {
     expect(matchesLane(savedLane(P('v', { base_url: 'http://127.0.0.1:8000/v1', lane: 'open_weight_fast' })), 'local')).toBe(true)
     expect(matchesLane(savedLane(P('v', { base_url: 'http://127.0.0.1:8000/v1', lane: 'open_weight_fast' })), 'api')).toBe(false)
   })
-  it('Systems & Infrastructure: hub-mcp\'s 29 tools and a marked card for OpenBao, Kubernetes, Proxmox, OPNsense, GitHub, Obsidian, Grafana, Paperclip and Tailscale', () => {
+  it('Systems & Infrastructure: hub-mcp\'s 35 tools and a marked card for OpenBao, Kubernetes, Proxmox, OPNsense, GitHub, Obsidian, Grafana, Paperclip and Tailscale', () => {
     const html = connect('connectors', {}, { ...VIEW, connectors: [] })
-    expect(html).toContain('29 tools')
+    expect(html).toContain('35 tools')  // spec 0078: was 29
     expect(html).toContain('data-brand="hub-mcp"')
     for (const [name, slug] of [['OpenBao', 'openbao'], ['Kubernetes (c1)', 'kubernetes'], ['Proxmox VE', 'proxmox'], ['OPNsense', 'opnsense'], ['GitHub', 'github'], ['Obsidian', 'obsidian'], ['Grafana', 'grafana'], ['Paperclip', 'paperclip'], ['Tailscale', 'tailscale']]) {
       expect(html, name).toMatch(new RegExp(`data-brand="${slug}"[^]*?<b>${name.replace(/[()]/g, '\\$&')}</b>`))

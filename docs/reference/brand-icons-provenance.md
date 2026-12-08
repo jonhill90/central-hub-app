@@ -59,6 +59,7 @@ A black or white mark has no token and is drawn in the text colour. An unknown s
 | `proxmox` | Proxmox VE | Simple Icons 16.37.0 | CC0-1.0 | [`icons/proxmox.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/proxmox.svg) | `--brand-proxmox` | `proxmox` connector |
 | `opnsense` | OPNsense | Simple Icons 16.37.0 | CC0-1.0 | [`icons/opnsense.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/opnsense.svg) | `--brand-opnsense` | `opnsense` connector |
 | `grafana` | Grafana | Simple Icons 16.37.0 | CC0-1.0 | [`icons/grafana.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/grafana.svg) | `--brand-grafana` | `grafana` connector |
+| `cloudflare` | Cloudflare | Simple Icons 16.37.0 | CC0-1.0 | [`icons/cloudflare.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/cloudflare.svg) | text colour | `cloudflare` connector (spec 0078) |
 | `tailscale` | Tailscale | Simple Icons 16.37.0 | CC0-1.0 | [`icons/tailscale.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/tailscale.svg) | text colour | `tailscale` connector |
 | `docker` | Docker | Simple Icons 16.37.0 | CC0-1.0 | [`icons/docker.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/docker.svg) | `--brand-docker` | Docker (box runtimes) |
 | `postgres` | PostgreSQL | Simple Icons 16.37.0 | CC0-1.0 | [`icons/postgresql.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/postgresql.svg) | `--brand-postgres` | PostgreSQL |
@@ -74,7 +75,7 @@ A black or white mark has no token and is drawn in the text colour. An unknown s
 | `homeassistant` | Home Assistant | Simple Icons 16.37.0 | CC0-1.0 | [`icons/homeassistant.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/homeassistant.svg) | text colour | Home Assistant (a c1 app; drawings) |
 | `omniroute` | OmniRoute | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-omniroute` | OmniRoute slot and preset |
 | `acpx` | acpx subscription harness | Drawn for this repository | This repository's own | — (plain geometry, stroked) | text colour | Any other acpx harness |
-| `hub-mcp` | hub-mcp | Drawn for this repository | This repository's own | — (plain geometry, stroked) | text colour | hub-mcp (29 tools) |
+| `hub-mcp` | hub-mcp | Drawn for this repository | This repository's own | — (plain geometry, stroked) | text colour | hub-mcp (35 tools) |
 | `entra` | Microsoft Entra ID | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-entra` | Microsoft Entra ID identity provider |
 | `keycloak` | Keycloak | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-keycloak` | `keycloak` connector, the Keycloak sign-in provider |
 | `openbao` | OpenBao | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-openbao` | `openbao` connector |

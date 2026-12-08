@@ -6,7 +6,9 @@ valid exp/iss, our audience in `aud` (or as `azp`) and at least one allowed
 group. Tokens are never logged or echoed back.
 
 The verified caller's groups are kept for the request in a ContextVar (`current_caller`), so a tool can ask for more
-than the allowed groups (spec 0024: the loop control tools need an admin group).
+than the allowed groups (spec 0024: the loop control tools need an admin group). Spec 0078: and who the caller is
+(`current_actor`): `mcp:` and the token's `preferred_username`, else its `sub`, cut to loop-engine's actor alphabet, which
+loop_control.py sends to loop-engine as `X-Central-Hub-Actor`.
 """
 
 from __future__ import annotations
@@ -50,12 +52,33 @@ KeyResolver = Callable[[str], Any]
 # their `finally`; the MCP SDK runs a stateless request's tool in a copy of this context.
 LOCAL_CALLER = "local-unauthenticated"
 _caller: contextvars.ContextVar[frozenset[str] | str | None] = contextvars.ContextVar("hub_mcp_caller", default=None)
+# Spec 0078: the verified caller's identity, `mcp:<preferred_username|sub>`, or None (no token, or no usable claim).
+_actor: contextvars.ContextVar[str | None] = contextvars.ContextVar("hub_mcp_actor", default=None)
+ACTOR_PREFIX = "mcp:"
+ACTOR_MAX = 128  # loop-engine's X-Central-Hub-Actor: ^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$
+_ACTOR_OUT = re.compile(r"[^A-Za-z0-9._:@-]")
 # Set once an HTTP app is built: from then on a tool that finds no caller refuses rather than taking itself for stdio.
 _http_app_built = False
 
 
 def current_caller() -> frozenset[str] | str | None:
     return _caller.get()
+
+
+def current_actor() -> str | None:
+    """Who the verified caller is, as loop-engine records an actor (spec 0078); None without a verified token."""
+    return _actor.get()
+
+
+def actor_from_claims(claims: Mapping[str, Any]) -> str | None:
+    """`mcp:` and the token's preferred_username (else its sub), every character outside loop-engine's actor alphabet
+    made '-', cut to 128 characters; None when neither claim names anyone."""
+    for claim in ("preferred_username", "sub"):
+        value = claims.get(claim)
+        if isinstance(value, str) and value.strip("-. "):
+            name = _ACTOR_OUT.sub("-", value.strip())
+            return (ACTOR_PREFIX + name)[:ACTOR_MAX]
+    return None
 
 
 def http_app_built() -> bool:
@@ -407,9 +430,11 @@ class BearerAuthMiddleware:
             return
         scope.setdefault("state", {})["hub_mcp_subject"] = claims.get("sub", "")
         reset = _caller.set(self.verifier.groups(claims))
+        reset_actor = _actor.set(actor_from_claims(claims))
         try:
             await self.app(scope, receive, send)
         finally:
+            _actor.reset(reset_actor)
             _caller.reset(reset)
 
 

@@ -169,7 +169,7 @@ export function healthTiles(i: CommandInput): HealthTile[] {
       { label: 'Inside names', value: 'split-horizon resolver' },
     ],
     bars: [], services: [],
-    callout: { text: 'Cloudflare is in the connector catalog; loop-engine has no Cloudflare connector kind yet, so nothing here reads a zone.', href: '/connect', label: 'See the catalog' },
+    callout: { text: 'Cloudflare is a platform connector (spec 0078): save one with a zone-scoped token on /connect/systems to list its zones and records. This tile still probes nothing.', href: '/connect/systems', label: 'Connect Cloudflare' },
   }
   return [c1Tile, vps, hyper, edge]
 }

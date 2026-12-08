@@ -13,6 +13,12 @@ of `loop.connector_approvals` (or the workbench file's `connector_approvals`) an
   a reject after an approve, or an approve after a reject is 409 `approval_not_pending` and runs nothing. A trigger in
   both stores refuses any other move and any change to the request (connector, action, parameters, run, requester),
   and no row is ever deleted.
+- **Not your own (spec 0078).** The person who approves a write is never the one who asked for it: an approver equal to
+  the row's `requested_by` is 403 `self_approval_forbidden` and the row stays pending, so an agent or a session cannot
+  approve the write it queued. Both sides are the `X-Central-Hub-Actor` serve was given (the web app's `web:<user>`,
+  hub-mcp's `mcp:<user>`), or `api` when none was: an unattributed caller cannot approve an unattributed request
+  either. They are compared without case and without a surface prefix (`web:`, `mcp:`, `cli:`, `rex:`, `agent:`), so
+  a person who queued a write through hub-mcp cannot approve it on the web app; the row keeps each actor as given. Rejecting is never refused this way: the requester may withdraw.
 - **Idempotent requests.** A write a run asks for (a deliver node's `ready_pull_request`, a worker's tool call) has an
   id made from the run, the connector, the action and the parameters, so a step tried again queues nothing new; a
   request from a page gets a random id.
@@ -44,6 +50,7 @@ LIST_MAX = 200
 NOTE_MAX = 500
 PARAMS_MAX = 8192
 RECEIPT_DATA_MAX = 4096
+SURFACES = ("web", "mcp", "cli", "rex", "agent")  # the prefixes an actor names its surface by, stripped to compare
 COLUMNS = ("approval_id, connector_id, kind, action, params_json, run_id, requested_by, status, decided_by, decided_at,"
            " decision_note, receipt_json, created_at, updated_at")
 
@@ -101,6 +108,26 @@ def not_pending() -> ConnectorRefused:
     return ConnectorRefused(409, "approval_not_pending", "the approval is no longer pending: it was decided already")
 
 
+def self_approval() -> ConnectorRefused:
+    return ConnectorRefused(403, "self_approval_forbidden", "the write's requester cannot approve it: another person must")
+
+
+def _canonical_actor(name: str) -> str:
+    """The person behind an actor (spec 0078): without case and without a surface prefix, so `mcp:alice` and
+    `web:Alice` are one. Only the comparison uses it; the row keeps the actor as given."""
+    text = name.strip().casefold()
+    while True:  # every leading prefix: `web:mcp:alice` is alice too
+        surface, sep, rest = text.partition(":")
+        if not (sep and surface in SURFACES and rest):
+            return text
+        text = rest
+
+
+def same_actor(a: str | None, b: str | None) -> bool:
+    """Whether two actors are one (spec 0078): both non-empty and the same person on any surface (_canonical_actor)."""
+    return bool(a) and bool(b) and _canonical_actor(a) == _canonical_actor(b)  # type: ignore[arg-type]
+
+
 class Approvals:
     """The queue's rules over a workbench store; `clock` for tests."""
 
@@ -130,10 +157,12 @@ class Approvals:
         return {"approvals": approvals, "count": len(approvals), "pending": int(pending[0]["n"])}
 
     def enqueue(self, store: WorkbenchStore, connector: dict, action: str, params: dict, *, actor: str | None,
-                run_id: str | None = None) -> dict:
-        """The write queued, pending; the row as stored. The same run asking the same write again gets the same row."""
+                run_id: str | None = None, ids: tuple[str, ...] = ()) -> dict:
+        """The write queued, pending; the row as stored. The same run asking the same write again gets the same row.
+        `ids` names the parameters the action's builder checked as an upstream's opaque ids (spec 0078), which the
+        look-alike-key test passes; every other parameter is tested."""
         requested_by = check_change_actor(actor)
-        _no_key(params)
+        _no_key({k: v for k, v in params.items() if k not in ids})
         text = canonical_json(params)
         if len(text) > PARAMS_MAX:
             raise ConnectorRefused(400, "invalid_params", f"params are at most {PARAMS_MAX} characters as JSON")
@@ -165,7 +194,11 @@ class Approvals:
         call). `run(approval)` is connector_exec's run of an approved request; `record_effect(approval, receipt)` writes
         the run's effect and answers its id (None when there is no run or no ledger)."""
         decided_by, text = check_change_actor(actor), _note(note)
-        self.get(store, approval_id)
+        current = self.get(store, approval_id)
+        if current["status"] != "pending":
+            raise not_pending()
+        if same_actor(decided_by, current["requested_by"]):  # spec 0078: requested_by never changes (a trigger holds it)
+            raise self_approval()
         now = store._param(self._now(store))
         if store._write("UPDATE connector_approvals SET status = 'approved', decided_by = ?, decided_at = ?,"
                         " decision_note = ?, updated_at = ? WHERE approval_id = ? AND status = 'pending'",
@@ -199,4 +232,5 @@ def _bounded(data: Any) -> Any:
     return data if len(text) <= RECEIPT_DATA_MAX else {"sha256": sha256_hex(data), "bytes": len(text), "truncated": True}
 
 
-__all__ = ["APPROVAL_ID", "Approvals", "LIST_DEFAULT", "LIST_MAX", "STATUSES", "check_approval_id", "not_pending"]
+__all__ = ["APPROVAL_ID", "Approvals", "LIST_DEFAULT", "LIST_MAX", "STATUSES", "check_approval_id", "not_pending",
+           "same_actor", "self_approval"]

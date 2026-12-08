@@ -75,7 +75,7 @@ def serve():
 
 def test_openbao_kubernetes_paperclip_and_tailscale_are_connector_kinds_with_keyless_probe_paths():
     assert CONNECTOR_KINDS == ("proxmox", "grafana", "opnsense", "keycloak", "obsidian", "azure_tofu", "mcp_server",
-                               "git_forge", "openbao", "kubernetes", "paperclip", "tailscale")
+                               "git_forge", "openbao", "kubernetes", "paperclip", "tailscale", "cloudflare")  # + spec 0078
     assert [CONNECTOR_PROBE_PATHS[k] for k in ("openbao", "kubernetes", "paperclip", "tailscale")] == [
         "/v1/sys/health", "/version", "", "/api/v2"]
     assert set(CONNECTOR_PROBE_PATHS) == set(CONNECTOR_KINDS)

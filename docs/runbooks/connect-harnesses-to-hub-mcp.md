@@ -79,7 +79,7 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
    ```json
    {"mcpServers": {"hub-mcp": {"type": "http", "url": "https://mcp.<zone>/mcp", "headers": {"Authorization": "Bearer ${HUB_MCP_TOKEN}"}}}}
    ```
-   expect: `claude mcp list` shows `hub-mcp` connected; `/mcp` lists 29 tools (31 on a server started with `HUB_MCP_PAPERCLIP_ENABLED=1`, which adds `paperclip_status` and `paperclip_tasks`, [spec 0059](../specs/0059-connectors-approval-queue-marketplace-and-paperclip.md)). First prompt: `Call the hub_orient tool from hub-mcp and summarise it in five lines.`
+   expect: `claude mcp list` shows `hub-mcp` connected; `/mcp` lists 35 tools (37 on a server started with `HUB_MCP_PAPERCLIP_ENABLED=1`, which adds `paperclip_status` and `paperclip_tasks`, [spec 0059](../specs/0059-connectors-approval-queue-marketplace-and-paperclip.md)). First prompt: `Call the hub_orient tool from hub-mcp and summarise it in five lines.`
 
 3. **Codex CLI.** In `~/.codex/config.toml`:
    ```toml
@@ -88,14 +88,14 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
    bearer_token_env_var = "HUB_MCP_TOKEN"
    ```
    why: Codex reads the token from the named variable on each start, so the file holds no secret. For OAuth instead, leave out `bearer_token_env_var` and run `codex mcp login hub_mcp`, which uses the `401`'s metadata; it needs dynamic registration, so with the realm refusing it, keep the header form. `[not tested]` against `mcp.<zone>`; the command itself was replayed against a loopback hub-mcp on 2026-12-06 (Receipts).
-   expect: `codex mcp list` shows `hub_mcp`; in a session, `/mcp` lists its 29 tools, and the first prompt is the same as for Claude Code.
+   expect: `codex mcp list` shows `hub_mcp`; in a session, `/mcp` lists its 35 tools, and the first prompt is the same as for Claude Code.
 
 4. **Claude Desktop.** Desktop's own "custom connectors" are reached from Anthropic's cloud, not from your machine, so they cannot reach a tailnet-only `mcp.<zone>` (see step 8). Use a local stdio bridge instead, in `claude_desktop_config.json` (Settings, Developer, Edit Config):
    ```json
    {"mcpServers": {"hub-mcp": {"command": "npx", "args": ["-y", "mcp-remote@<pinned version>", "https://mcp.<zone>/mcp", "--static-oauth-client-info", "{\"client_id\":\"hub-mcp\"}"]}}}
    ```
    why: `mcp-remote` (MIT, third party, runs on your machine only and is no part of this repository) speaks stdio to Desktop and streamable HTTP with OAuth to `hub-mcp`, from your machine on the tailnet. Pin a version at least 14 days old, as for any part here. `[not tested]`.
-   expect: after a restart, Desktop's tools menu shows `hub-mcp` with 29 tools; a browser opens the realm's sign-in on first use.
+   expect: after a restart, Desktop's tools menu shows `hub-mcp` with 35 tools; a browser opens the realm's sign-in on first use.
 
 5. **GitHub Copilot in VS Code, and the Copilot CLI.** VS Code, in the workspace's `.vscode/mcp.json` (or the user profile's `mcp.json`):
    ```json
@@ -105,14 +105,14 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
    ```
    why: VS Code follows the `401` to the realm; when dynamic registration is refused it asks for a client ID: enter `hub-mcp`. For the header form, add `"headers": {"Authorization": "Bearer ${input:hub-mcp-token}"}` and an `"inputs"` entry `{"type": "promptString", "id": "hub-mcp-token", "description": "hub-mcp token", "password": true}`, so the token is asked for, not written. `[not tested]`.
    Copilot CLI: `/mcp add` in a session, type `HTTP`, URL `https://mcp.<zone>/mcp`, and a header `Authorization: Bearer ${HUB_MCP_TOKEN}`; it is saved in `~/.copilot/mcp-config.json`. `[not tested]`.
-   expect: VS Code's `MCP: List Servers` shows `hub-mcp` running with 29 tools; in the Copilot CLI, `/mcp` shows it connected.
+   expect: VS Code's `MCP: List Servers` shows `hub-mcp` running with 35 tools; in the Copilot CLI, `/mcp` shows it connected.
 
 6. **Antigravity.** In its MCP settings (Manage MCP Servers, View raw config), add:
    ```json
    {"mcpServers": {"hub-mcp": {"serverUrl": "https://mcp.<zone>/mcp", "headers": {"Authorization": "Bearer <token>"}}}}
    ```
    why: Antigravity's raw config takes a remote server by `serverUrl`; whether it expands environment variables in headers or signs in by OAuth was not checked, so the header holds a token pasted from step 1, which then sits in that file until it expires: keep the file out of git and remove the token after use. If that is not acceptable, use the stdio bridge of step 4 (`"command": "npx", "args": [...]`) instead. `[not tested]`.
-   expect: the server shows 29 tools in Antigravity's MCP panel.
+   expect: the server shows 35 tools in Antigravity's MCP panel.
 
 7. **Pi, OpenClaw, Hermes, Paperclip, Rex, and any other harness.** Whatever its config looks like, the contract is:
    - Transport: MCP streamable HTTP, `POST https://mcp.<zone>/mcp`, `Content-Type: application/json`, `Accept: application/json, text/event-stream`. The server is stateless and answers JSON (no session ID to keep); send `MCP-Protocol-Version` after `initialize`.
@@ -120,7 +120,7 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
    - Boot: the first tool call of every session is `hub_orient` with no arguments; its answer (at most 6,000 bytes, [spec 0017](../specs/0017-hub-mcp-orient-tool.md)) goes into the session's context before the first real step. A part that says `available: false` is a fact to report, not an error.
    - Read-only by default: every tool reads; the eleven admin-gated tools change something only when the server turns loop control on and the caller is an admin.
    why: the same contract for every harness means one checklist (step 9) proves any of them, and the harness's own config is the only part that differs. `[not tested]` for each of these harnesses.
-   expect: the harness's own tool list shows the 29 tools.
+   expect: the harness's own tool list shows the 35 tools.
 
 8. **Cloud clients: claude.ai and Claude Projects.** Not possible yet. Their custom connectors call the MCP server from Anthropic's cloud, which is not on the tailnet, so `mcp.<zone>` is unreachable for them. They need a public HTTPS edge for `hub-mcp` (Gate 3 of the platform's plan: a Caddy edge on a public server), which does not exist yet. Until it does, there are no steps here; do not expose `hub-mcp` by any other means.
    why: a step that cannot work is not written down.
@@ -130,7 +130,7 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
    > Call hub-mcp's hub_orient tool and nothing else. Then answer in at most eight lines: (1) the notebook's head_sha; (2) the graph's facts and active_facts counts; (3) the subject and predicate of the newest recent fact; (4) how many c1 apps there are and one app's name, sync and health; (5) which parts say available false, and their reasons; (6) the number of tools hub-mcp lists. Quote values exactly; do not guess.
 
    Then check, with one tick each:
-   - [ ] The tool list shows exactly the 29 tools, in this order: `hub_orient`, `notebook_search`, `notebook_read`, `c1_read`, `github_read`, `graph_query`, `graph_stats`, `loop_runs`, `loop_run_detail`, `loop_graphs`, `loop_start`, `loop_steer`, `loop_approve`, `loop_resume`, `work_list`, `work_get`, `work_create`, `work_claim`, `work_update`, `work_handoff`, `work_release`, `work_comment`, `ontology_read`, `facts_neighbors`, `facts_path`, `facts_blast_radius`, `facts_contradictions`, `rag_search`, `facts_assert` (and `paperclip_status`, `paperclip_tasks` after them only when the server sets `HUB_MCP_PAPERCLIP_ENABLED=1`). Eighteen only read; eleven are admin-gated and answer `available: false` unless the server turns loop control on.
+   - [ ] The tool list shows exactly the 35 tools, in this order: `hub_orient`, `notebook_search`, `notebook_read`, `c1_read`, `github_read`, `graph_query`, `graph_stats`, `loop_runs`, `loop_run_detail`, `loop_graphs`, `loop_start`, `loop_steer`, `loop_approve`, `loop_resume`, `work_list`, `work_get`, `work_create`, `work_claim`, `work_update`, `work_handoff`, `work_release`, `work_comment`, `ontology_read`, `facts_neighbors`, `facts_path`, `facts_blast_radius`, `facts_contradictions`, `rag_search`, `facts_assert`, `chat_list_threads`, `chat_read_thread`, `chat_send`, `approval_list`, `approval_decide`, `gateway_policy_status` (and `paperclip_status`, `paperclip_tasks` after them only when the server sets `HUB_MCP_PAPERCLIP_ENABLED=1`). Twenty-two only read; thirteen are admin-gated and answer `available: false` unless the server turns loop control on. The chat and approval reads answer only a caller in `HUB_MCP_ADMIN_GROUPS` too (spec 0078).
    - [ ] `hub_orient` was called (the front end shows the call), once, with no arguments, and returned without an error.
    - [ ] The answers match step 1's run, or `hub_orient` called from another connected front end at the same time: the same `head_sha`, counts and newest fact. A front end that invents values, or answers without calling the tool, fails.
    - [ ] Every `available: false` is reported with its reason, not hidden.

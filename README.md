@@ -2,7 +2,7 @@
 
 The Central Hub's own services: the web app, the agents' workbench (agents, chat, the task board, loops, facts and the Connect workspace), the MCP server agents use to read the notebook, c1, GitHub and the fact graph, and `loop-engine`, the agents' declarative work loops and the runner that executes them.
 
-**Status.** The platform repository, `jonhill90/central-hub`, holds the deploy files and runs all three services on its cluster c1; nothing is published from here. The web app reads, apart from its pickup loop (spec 0013, off unless `HUB_LOOP=on`) and its admin-only loop control. hub-mcp reads by default; with loop control on (as on c1) it offers 11 admin-gated write tools, 29 tools in all, which call loop-engine with its API token and never write a database (platform D-0073, proposed). loop-engine validates and runs the 19 bundled loop graphs with checkpoints, from a checkout, CI or its API on c1.
+**Status.** The platform repository, `jonhill90/central-hub`, holds the deploy files and runs all three services on its cluster c1; nothing is published from here. The web app reads, apart from its pickup loop (spec 0013, off unless `HUB_LOOP=on`) and its admin-only loop control. hub-mcp reads by default; with loop control on (as on c1) it offers 13 admin-gated write tools, 35 tools in all, which call loop-engine with its API token and never write a database (platform D-0073, proposed). loop-engine validates and runs the 19 bundled loop graphs with checkpoints, from a checkout, CI or its API on c1.
 
 As of 2026-12-06, c1 runs app commit `b60a2655` (spec 0055), which bundles 16 of today's 19 loop graphs. loop-engine's switches there ([values file](https://github.com/jonhill90/central-hub/blob/main/hosts/kubernetes/home/c1/apps/loop-engine/values.yaml), [runbook](https://github.com/jonhill90/central-hub/blob/main/docs/runbooks/run-loop-engine-on-c1.md); the full table is in [`docs/architecture.md`](docs/architecture.md#how-the-platform-runs-them-on-c1)):
 
@@ -17,10 +17,10 @@ As of 2026-12-06, c1 runs app commit `b60a2655` (spec 0055), which bundles 16 of
 | Service | What it is | Stack |
 |---|---|---|
 | [`services/web`](services/web) | The web app: pages and the read-only `/api/v1` | Next.js, Node 22 |
-| [`services/mcp`](services/mcp/README.md) | `hub-mcp`, the MCP server agents use: reads by default, 11 admin-gated write tools through loop-engine | Python 3.11+, uv |
+| [`services/mcp`](services/mcp/README.md) | `hub-mcp`, the MCP server agents use: reads by default, 13 admin-gated write tools through loop-engine | Python 3.11+, uv |
 | [`services/loop-engine`](services/loop-engine/README.md) | `loop-engine`: declarative loop graphs, their static validator and their checkpointed runner (specs 0016, 0019) | Python 3.11+ standard library, uv |
 
-![The three services: the web cockpit's pages, hub-mcp's 29 tools and loop-engine's API, 19 loop definitions and runner, with the platform's Keycloak, facts-db, OmniRoute and read sources below](docs/reference/images/central-hub-app-overview.svg)
+![The three services: the web cockpit's pages, hub-mcp's 35 tools and loop-engine's API, 19 loop definitions and runner, with the platform's Keycloak, facts-db, OmniRoute and read sources below](docs/reference/images/central-hub-app-overview.svg)
 
 How the parts fit, with one run's path through loop-engine and the fact graph's model, is drawn in [`docs/architecture.md`](docs/architecture.md); the drawings come from [`docs/reference/images/build.py`](docs/reference/images/README.md).
 

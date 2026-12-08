@@ -10,6 +10,9 @@
 // openai_compatible provider (OmniRoute on the VPS) on a host the vps-egress proxy allowlists, on one of its ports
 // (proxiedTarget), is reachable; one on a tailnet name, or on a name at one of those ports, that it does not allow
 // needs the egress switch, as Paperclip does. No other kind is ever proxied.
+//
+// Spec 0078: a cloudflare connector's endpoint, https://api.cloudflare.com/client/v4, is a public HTTPS name on 443, so
+// the rule below answers reachable with no switch; the kind pointed at a private or tailnet name is not.
 
 export const C1_EGRESS_STATUSES = ['reachable', 'unreachable_from_c1', 'needs_egress_switch'] as const
 export type C1EgressStatus = (typeof C1_EGRESS_STATUSES)[number]

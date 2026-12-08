@@ -531,3 +531,6 @@ html[data-motion="reduced"] .pin-badge.flash { animation: none; }
 .ad-fleet-name { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .ad-fleet-tags { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ad-fleet-card .ar-cursor { top: 4px; right: 6px; }
+/* Spec 0073 (XR-H12): the contradiction's CONTRA pill: filled in the contradiction's red, its words on the page's face. */
+.xr-contra-pill { fill: var(--xr-contra); }
+.xr-contras .xr-contra-tag { fill: var(--surface); }

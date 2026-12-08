@@ -25,6 +25,9 @@
 // Spec 0072: read0072() reads /runs' recorded beats, /facts' dock beats and the Compiled Wiki (counts and flags only);
 // on /runs the pick-up sprite's tile is read twice, a hop apart, to see it move; /facts#wiki waits for the wiki to open;
 // the brain capture also reads its clusters' bubbles and orreries (window.__FACTS_BRAIN_STATE__).
+// Spec 0073: read0073() reads / 's first screen and ask questions, /facts' dock panels, /harness' hop pointer and /runs'
+// night-shift footer; with cfg.dictionary_audit, /dictionary's capture ends with its seeded random-sample audit
+// (dictionaryAudit: the API's 1:1 counts, every rendered card of each visited page, and each sampled card animating).
 // Playwright is not a dependency of this repository: it is loaded from --playwright-module, or found under
 // Node's global root (`npm root -g`), as a tool like psql is.
 import { createRequire } from 'node:module'
@@ -215,6 +218,114 @@ function read0070() {
   return out
 }
 
+/** Spec 0073 (DICT-RECONCILE): read0070's dictionary measure on its own, for the sample audit's pages (each function
+ *  the page runs is sent alone, so it cannot call another): every rendered card on the page, the smallest text any of
+ *  them sets (canvases aside) and how many fell back to a static concept picture. */
+function dictCards() {
+  const shown = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' }
+  const cards = [...document.querySelectorAll('.dv-card')].filter(shown)
+  let min = Infinity
+  for (const c of cards) {
+    const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT)
+    for (let t = w.nextNode(); t; t = w.nextNode()) {
+      const el = t.parentElement
+      if (!t.textContent.trim() || !el || el.closest('canvas') || !shown(el)) continue
+      min = Math.min(min, parseFloat(getComputedStyle(el).fontSize))
+    }
+  }
+  return { cards: cards.length, min_card_font_px: Number.isFinite(min) ? min : null,
+    static_fallback_cards: cards.filter((c) => c.querySelector('.dv-vis-bespoke') && c.querySelector('canvas[data-visual="concept"]')).length }
+}
+
+/** Spec 0073 (DICT-RECONCILE): the dictionary read through the app's own API, page after page: how many of the
+ *  manifest's numbered words (w1..wN) and paper terms it serves, and the categories with their counts. Counts only. */
+async function dictIndex(expectWords) {
+  const get = async (q) => { const r = await fetch(`/api/v1/dictionary?${new URLSearchParams(q)}`, { credentials: 'same-origin' }); return r.ok ? r.json() : null }
+  const first = await get({ page: '1', facets: '1' })
+  if (!first) return null
+  const keys = new Set(first.cards.map((c) => c.key))
+  for (let p = 2; p <= first.pages; p++) { const r = await get({ page: String(p) }); if (!r) return null; for (const c of r.cards) keys.add(c.key) }
+  let words = 0
+  for (let i = 1; i <= expectWords; i++) if (keys.has(`w${i}`)) words++
+  return { total: first.total, served: keys.size, words_present: words, words_extra: [...keys].filter((k) => /^w\d+$/.test(k) && !(Number(k.slice(1)) >= 1 && Number(k.slice(1)) <= expectWords)).length,
+    pdf_terms_present: [...keys].filter((k) => !/^w\d+$/.test(k)).length, sources: first.facets?.sources ?? null,
+    categories: (first.facets?.categories ?? []).map((c) => ({ name: c.name, count: c.count })) }
+}
+
+/** Spec 0073 (DICT-RECONCILE): whether the card at `index` animates: scrolled into view (the canvases paint only on
+ *  screen), its canvas read up to six times 0.9s apart (some routines step every few seconds); animated when a later
+ *  frame differs from the first. */
+async function cardAnimates(index) {
+  const card = [...document.querySelectorAll('.dv-card')][index]
+  const c = card?.querySelector('canvas')
+  if (!c) return { animated: false, canvas: false }
+  card.scrollIntoView({ block: 'center' })
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
+  const hash = () => { try { const d = c.toDataURL(); let h = 2166136261; for (let i = 0; i < d.length; i += 7) h = Math.imul(h ^ d.charCodeAt(i), 16777619); return h >>> 0 } catch { return null } }
+  await wait(500)
+  const first = hash()
+  for (let i = 0; i < 5 && first !== null; i++) {
+    await wait(900)
+    const h = hash()
+    if (h !== null && h !== first) return { animated: true, canvas: true }
+  }
+  return { animated: false, canvas: true }
+}
+
+/** A deterministic PRNG (mulberry32) from a string seed, so every run samples the same cards. */
+function seeded(seed) {
+  let h = 1779033703 ^ seed.length
+  for (let i = 0; i < seed.length; i++) { h = Math.imul(h ^ seed.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19) }
+  let a = h >>> 0
+  return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+}
+
+/** Spec 0073 (DICT-RECONCILE): the dictionary's random-sample audit on a page already on /dictionary. The API index
+ *  (dictIndex) gives the 1:1 counts and the categories; a seeded shuffle picks `cfg.cards` distinct categories (spread
+ *  over all of them, not page 1), and in each a seeded page and card. Every visited page's rendered cards are all
+ *  checked for their smallest text and static fallbacks, and each sampled card for animating. Counts only: no term,
+ *  category or card key leaves the page. */
+async function dictionaryAudit(page, a) {
+  const index = await page.evaluate(dictIndex, a.words_expected)
+  if (!index) return { error: 'the dictionary API could not be read' }
+  const rand = seeded(a.seed)
+  const cats = index.categories.map((c) => ({ ...c })).sort((x, y) => (x.name < y.name ? -1 : 1))
+  for (let i = cats.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [cats[i], cats[j]] = [cats[j], cats[i]] }
+  const picked = cats.slice(0, Math.min(a.cards, cats.length))
+  const out = { seed_used: true, words_present: index.words_present, words_extra: index.words_extra, pdf_terms_present: index.pdf_terms_present,
+    cards_served: index.served, cards_total: index.total, categories_total: cats.length, categories_sampled: 0, pages_visited: 0,
+    rendered_cards_checked: 0, rendered_min_card_font_px: null, rendered_static_fallback_cards: 0,
+    sampled_cards: 0, animated_cards: 0, sampled_static_fallback_cards: 0, sampled_min_card_font_px: null, page_size: a.page_size }
+  const lo = (x, y) => (x === null ? y : y === null ? x : Math.min(x, y))
+  for (const c of picked) {
+    const pages = Math.max(1, Math.ceil(c.count / a.page_size))
+    const p = 1 + Math.floor(rand() * pages)
+    await page.goto(`${cfg.base_url}/dictionary?${new URLSearchParams({ category: c.name, page: String(p) })}`, { waitUntil: 'networkidle', timeout: 60000 })
+    await page.waitForTimeout(300)
+    const all = await page.evaluate(dictCards)
+    if (!all.cards) continue
+    out.pages_visited++
+    out.categories_sampled++
+    out.rendered_cards_checked += all.cards
+    out.rendered_min_card_font_px = lo(out.rendered_min_card_font_px, all.min_card_font_px)
+    out.rendered_static_fallback_cards += all.static_fallback_cards
+    const i = Math.floor(rand() * all.cards)
+    const one = await page.evaluate((k) => {
+      const card = [...document.querySelectorAll('.dv-card')][k]
+      let min = Infinity
+      const w = document.createTreeWalker(card, NodeFilter.SHOW_TEXT)
+      for (let t = w.nextNode(); t; t = w.nextNode()) { const el = t.parentElement; if (t.textContent.trim() && el && !el.closest('canvas')) min = Math.min(min, parseFloat(getComputedStyle(el).fontSize)) }
+      return { min: Number.isFinite(min) ? min : null, fallback: !!(card.querySelector('.dv-vis-bespoke') && card.querySelector('canvas[data-visual="concept"]')) }
+    }, i)
+    const anim = await page.evaluate(cardAnimates, i)
+    out.sampled_cards++
+    if (anim.animated) out.animated_cards++
+    if (one.fallback) out.sampled_static_fallback_cards++
+    out.sampled_min_card_font_px = lo(out.sampled_min_card_font_px, one.min)
+  }
+  return out
+}
+
 /** Spec 0071: / 's Default-if-no-reply card (where it sits, its asks and its state), /agents' roster (its ghost-node
  *  cards, their bot heads, how many start on the first screen and any clipped label: text cut by its box or a child past
  *  its card's edge) and /agents/[agent]'s I1 stat sheet (heading, meaning, rules, rows filled and lit), sessions list and
@@ -321,6 +432,59 @@ function read0072() {
       tree_nodes: num(tt, 'data-tree-nodes'), tree_touched: num(tt, 'data-tree-touched'), badges: all('section.fw .fw-grade').length, cells: all('section.fw .fw-cells .xr-cell').length,
       touched: all('section.fw .fw-entry.fw-touched').length, open_touched: all('section.fw details.fw-hot[open]').length, contradicted: all('section.fw .fw-entry[data-contradicted]').length }
   }
+  return out
+}
+
+/** Spec 0073: what its checks need, read in the page with no click, as boxes, counts and flags only (no node, agent,
+ *  run, term or label leaves the page): / 's first screen (the hero, Start a run, the ask card with its question lines
+ *  and deadline bars, the overnight strip, the milestone track and the night shift, each whole on it or not); /facts'
+ *  stage, each dock panel, the proof trail's rows and the Tangle → tree chip; /harness' hopping tag's pointer (the node
+ *  its tip is nearest, compared to the one it names, and how far the tip is from that dot's rim, in graph units); /runs'
+ *  night-shift footer. */
+function read0073() {
+  const vh = innerHeight
+  const q = (s) => document.querySelector(s)
+  const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) } }
+  const whole = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= vh + 1 }
+  const out = {}
+  const hero = q('[data-testid="home-hero"]')
+  if (hero) {
+    const ask = q('[data-testid="home-default-if-no-reply"]')
+    const qs = ask ? [...ask.querySelectorAll('[data-testid="ask-question"]')] : []
+    out.home = { first_screen: Object.fromEntries([['hero', hero], ['start_run', q('[data-testid="home-start-run"]')], ['ask', ask], ['overnight', q('[data-testid="home-changed-overnight"]')],
+      ['milestones', q('[data-testid="home-milestones"]')], ['night_shift', q('[data-testid="home-night-shift"]')]].map(([k, el]) => [k, whole(el)])),
+    start_run_href: q('[data-testid="home-start-run"]')?.getAttribute('href') ?? null,
+    ask_items: ask ? ask.querySelectorAll('.xr-ask-item').length : 0, questions: qs.length, questions_known: qs.filter((x) => x.getAttribute('data-known') === 'true').length,
+    questions_on_screen: qs.filter(whole).length, question_above_bar: qs.every((x) => { const bar = x.parentElement?.querySelector('.xr-deadline'); return !!bar && x.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top + 1 }),
+    deadline_bars: ask ? ask.querySelectorAll('.xr-deadline').length : 0, ask_state: ask?.querySelector('.xr-askcard')?.getAttribute('data-ask-state') ?? null }
+  }
+  const dock = q('[data-testid="facts-xr-dock"]')
+  if (dock) {
+    const rows = [...dock.querySelectorAll('[data-testid="facts-xr-proof"] .xr-trail li')]
+    const tree = q('[data-testid="facts-xr-tree"]')
+    out.dock = { stage: box(q('.lkg-stage')), spotlight: whole(q('[data-testid="facts-xr-spotlight"]')), waffle: whole(q('[data-testid="facts-xr-waffle"]')),
+      proof: whole(q('[data-testid="facts-xr-proof"]')), proof_rows: rows.length, proof_rows_on_screen: rows.filter(whole).length,
+      proof_box: box(q('[data-testid="facts-xr-proof"]')), headline: !!q('[data-testid="facts-xr-headline"]'), blocks: dock.querySelectorAll('.xd-blocks [data-block]').length,
+      tree: !!tree, tree_on_screen: whole(tree), tree_nodes: Number(tree?.getAttribute('data-tree-nodes') ?? 0), tangle_nodes: Number(tree?.getAttribute('data-tangle-nodes') ?? 0),
+      tree_href: tree?.getAttribute('href') ?? null, legend: Number(dock.querySelector('[data-proof-legend]')?.getAttribute('data-proof-legend') ?? 0) }
+  }
+  const hop = q('[data-topo-hop]'), ptr = q('[data-hop-tip]')
+  if (hop && ptr) {
+    const [tx, ty] = (ptr.getAttribute('data-hop-tip') ?? '').split(' ').map(Number)
+    let best = null
+    for (const g of document.querySelectorAll('[data-topo-node]')) {
+      const d = g.querySelector('.topo-dot')
+      if (!d) continue
+      const cx = d.tagName === 'circle' ? Number(d.getAttribute('cx')) : Number(d.getAttribute('x')) + Number(d.getAttribute('width')) / 2
+      const cy = d.tagName === 'circle' ? Number(d.getAttribute('cy')) : Number(d.getAttribute('y')) + Number(d.getAttribute('height')) / 2
+      const r = d.tagName === 'circle' ? Number(d.getAttribute('r')) : Number(d.getAttribute('width')) / 2
+      const gap = Math.max(0, Math.hypot(tx - cx, ty - cy) - r)
+      if (!best || gap < best.gap) best = { id: g.getAttribute('data-topo-node'), gap }
+    }
+    out.hop_tip = { tip_on_named: !!best && best.id === hop.getAttribute('data-topo-hop'), tip_gap: best ? Math.round(best.gap * 100) / 100 : null, stem: !!ptr.querySelector('.topo-hop-stem') }
+  }
+  const foot = q('[data-testid="night-shift-foot"]')
+  if (foot) out.night_foot = { job: Number(foot.getAttribute('data-ns-job') ?? 0), hold: Number(foot.getAttribute('data-ns-hold') ?? 0), ready: foot.getAttribute('data-ns-ready') === 'true' }
   return out
 }
 
@@ -485,6 +649,8 @@ async function capture(ctx, vp, route, brain = false) {
   // Spec 0072: the recorded beats; on /runs the sprite's tile is read again a hop and a half later, to see it move.
   if (!brain) {
     Object.assign(r, await page.evaluate(read0072))
+    // Spec 0073: the first screens, the dock's panels, the hopping tag's pointer and the night shift's footer.
+    r.spec0073 = await page.evaluate(read0073)
     if (r.runs_beats?.sprite && r.runs_beats.sprite_hops > 1) {
       await page.waitForTimeout(2100)
       const again = await page.evaluate(() => Number(document.querySelector('[data-testid="pickup-sprite"]')?.getAttribute('data-hop-tile') ?? -1))
@@ -497,6 +663,11 @@ async function capture(ctx, vp, route, brain = false) {
   // The whole page as well, for review (captured, not scrolled); the numbers above were read before either PNG.
   r.screenshot_full = r.screenshot.replace(/\.png$/, '-full.png')
   await page.screenshot({ path: path.join(cfg.out_dir, r.screenshot_full), fullPage: true })
+  // Spec 0073 (DICT-RECONCILE): after both PNGs, the dictionary's seeded random-sample audit, in cfg.dictionary_audit's
+  // viewports; it pages away from /dictionary, so it comes last.
+  if (route === '/dictionary' && cfg.dictionary_audit && (cfg.dictionary_audit.viewports ?? []).includes(vp.name)) {
+    try { r.dictionary_audit = await dictionaryAudit(page, cfg.dictionary_audit) } catch { r.dictionary_audit = { error: 'dictionary_audit_failed' } }
+  }
   // Spec 0070: after both PNGs, a desktop's /facts is hovered on its probe hub and photographed hovered.
   if (route === '/facts' && !brain && !vp.mobile) {
     await page.evaluate(() => window.scrollTo(0, 0))

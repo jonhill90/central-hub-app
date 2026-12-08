@@ -10,7 +10,7 @@
 // RUNNING the page says so (data-hub-live) and the shell's logo glows. Spec 0070: the notebook's Program Backlog as one
 // card under the first screen's grid (BacklogSummaryCard), Verified done of the total and what is open.
 import Link from 'next/link'
-import { Activity, BellRing, Bot, CheckCircle2, CircleDollarSign, Cpu, Gauge, Layers, ListChecks, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
+import { Activity, BellRing, Play, Bot, CheckCircle2, CircleDollarSign, Cpu, Gauge, Layers, ListChecks, MessageSquare, Plug, Plus, Server, UserRound, Waypoints } from 'lucide-react'
 import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
 import { systemsMapModel } from '@/lib/systems-map'
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
@@ -21,7 +21,7 @@ import { EmptyStateVisual } from './EmptyStateVisual'
 import { RUN_STATUSES, type FactStats, type RunList } from '@/lib/hub'
 import { BOARD, agentPulse, askMetric, deriveRunBoard, factMetric, providerPulse, pulseLine, spendPulse, waited, waitingAsks, type Pulse, type WorkbenchPulseView } from '@/lib/command-center'
 import { RunPill, when } from './RunParts'
-import { fromRuns, mergeActivity, type HubActivityEvent } from '@/lib/hub-activity-stream'
+import { askQuestionMap, fromRuns, mergeActivity, type HubActivityEvent } from '@/lib/hub-activity-stream'
 import { CountUp } from './CountUp'
 import { HomeBrush } from './HomeBrush'
 import { BacklogSummaryCard } from './BacklogSummaryCard'
@@ -36,6 +36,9 @@ function Kpi({ label, m, Icon, href, alert, brush }: { label: string; m: Pulse; 
     </Link>
   )
 }
+
+/** Spec 0073 (ROUTE-HOME): where the hero's Start a run goes: /runs' start form (RunControls' `#start`). */
+export const START_RUN_HREF = '/runs#start'
 
 export const WORKSPACES = [
   { href: '/runs', label: 'Loops', text: 'Loop cockpit: graph, tree, grid and verdicts', Icon: Activity },
@@ -83,19 +86,22 @@ export function CommandCenter({ sheets, list, asked = list, stats, view, now, lo
   ]
   return (
     <HomeBrush live={running}>
-      <div className="cc-head wb-page-head">
+      <div className="cc-head wb-page-head" data-testid="home-hero">
         <div>
           <h1><Gauge size={24} aria-hidden="true" /> Command Center</h1>
           <p className="muted cc-pulse">{pulseLine(list, view, asked)}</p>
         </div>
+        {/* Spec 0073 (ROUTE-HOME): Start a run first, on every first screen; it jumps to /runs' own start form. On a phone
+            the other actions keep their icons and lose their words (app.css), so the row stays one line. */}
         <nav className="cc-actions" aria-label="Quick actions">
-          <Link className="btn primary sm" href="/agents?new=1"><Plus size={16} aria-hidden="true" />New Agent</Link>
-          <Link className="btn sm" href="/connect?connect=1"><Plug size={16} aria-hidden="true" />Connect Provider</Link>
-          <Link className="btn sm" href="/runs"><Activity size={16} aria-hidden="true" />Loops</Link>
+          <Link className="btn primary sm cc-start-run" href={START_RUN_HREF} data-testid="home-start-run"><Play size={16} aria-hidden="true" />Start a run</Link>
+          <Link className="btn sm" href="/agents?new=1" aria-label="New Agent"><Plus size={16} aria-hidden="true" /><span className="cc-act-text">New Agent</span></Link>
+          <Link className="btn sm" href="/connect?connect=1" aria-label="Connect Provider"><Plug size={16} aria-hidden="true" /><span className="cc-act-text">Connect Provider</span></Link>
+          <Link className="btn sm" href="/runs" aria-label="Loops"><Activity size={16} aria-hidden="true" /><span className="cc-act-text">Loops</span></Link>
         </nav>
       </div>
       <HomeActivityDeck initial={initial} poll={activity?.poll ?? false} now={now} facts={stats && stats.available ? stats.facts : null} graphs={loops?.count ?? null}
-        asksKnown={liveAsks !== null} map={{ model: map, stats: mapStats }} />
+        asksKnown={liveAsks !== null} map={{ model: map, stats: mapStats }} questions={askQuestionMap(graphs)} />
       <BacklogSummaryCard read={backlog} />
       <section className="tiles kpis cc-kpis" aria-label="Key numbers">
         <Kpi label="Agents" m={agentPulse(view, sheets)} Icon={Bot} href="/agents" brush="agents" />

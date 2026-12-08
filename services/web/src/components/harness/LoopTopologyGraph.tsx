@@ -10,6 +10,8 @@
 // Spec 0068: the loops' and agents' labels are placed clear of each other and of the dots (placeLabels), and a tag hops
 // across the busiest agents and loops (hopOrder), one every HOP_MS; it rests on the node hovered or focused, and under
 // reduced motion it stays on that node or the busiest one and never moves by itself.
+// Spec 0073 (XR-M42): a stem runs from the tag's caret to the rim of the node it names (placeHop's `stem`), so a tag
+// lifted clear of the labels still points at its own node and at no other.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { GraphTopology } from '@/lib/loop-control'
 import { HOP_MS, TOPO_H, TOPO_W, forceTick, hopOrder, neighbours, placeHop, placeLabels, settledSim, topologyLayout, type ForceSim, type TopoNode } from '@/lib/loop-topology'
@@ -207,6 +209,13 @@ export function LoopTopologyGraph({ graphs }: { graphs: readonly GraphTopology[]
               </g>
             )
           })}
+          {/* Spec 0073 (XR-M42): the tag's stem, from its caret to the rim of the node it names. */}
+          {hopNode && hopAt && (
+            <g className="topo-hop-pointer" aria-hidden="true" data-hop-tip={`${hopAt.tip.x.toFixed(2)} ${hopAt.tip.y.toFixed(2)}`}>
+              <line x1={hopAt.stem.x1} y1={hopAt.stem.y1} x2={hopAt.stem.x2} y2={hopAt.stem.y2} className="topo-hop-stem" style={{ strokeWidth: 1.4 * hopS }} />
+              <circle cx={hopAt.tip.x} cy={hopAt.tip.y} r={2.2 * hopS} className="topo-hop-tipdot" />
+            </g>
+          )}
           {hopNode && hopAt && (
             <g key={hopNode.id} className={`topo-hop${reduced ? ' still' : ''}`} data-topo-hop={hopNode.id} data-hop-side={hopAt.below ? 'below' : 'above'} aria-hidden="true"
               transform={`translate(${hopAt.x} ${hopAt.y}) scale(${hopS})`}>

@@ -290,6 +290,7 @@ describe('XR-MILESTONE-OVERNIGHT: a phone\'s Command Center', () => {
   })
   it('the real-data gate needs both on a phone\'s first screen', () => {
     const py = src('../../scripts/realdata_visual_harness.py')
-    expect(py).toContain('FIRST_SCREEN_PHONE = {"/": (("home-changed-overnight", "home-milestones"), ("mobile-dark",))}')
+    // Spec 0073 widened the phone's list (the hero, Start a run, the ask card and the night shift too); both stay in it.
+    expect(py).toMatch(/FIRST_SCREEN_PHONE = \{"\/": \(\([^)]*"home-changed-overnight", "home-milestones",[^)]*\), \("mobile-dark",\)\)\}/)
   })
 })

@@ -257,13 +257,39 @@ export const HOP_MS = 2600
 /** The tag's width for its text, at scale 1 (app.css' .topo-hop-t): 6.3 a character and 8 each side. */
 export const hopTagWidth = (text: string) => text.length * 6.3 + 16
 /** Where the hopping tag sits: its centre (`x`, `y`, the transform's translate), whether it hangs below its node (its
- *  caret then points up), the caret's x in the tag's own units, and the box it covers in graph units. */
-export interface HopPlace { x: number; y: number; below: boolean; caret: number; rect: TopoRect }
+ *  caret then points up), the caret's x in the tag's own units, and the box it covers in graph units. Spec 0073
+ *  (XR-M42): and its pointer, a stem from the caret's tip (`stem.x1`, `stem.y1`) to `tip`, the point on its own node's
+ *  rim facing the caret, so the tag always ends on the node it names, however far it is lifted. */
+export interface HopPlace { x: number; y: number; below: boolean; caret: number; rect: TopoRect
+  stem: { x1: number; y1: number; x2: number; y2: number }; tip: { x: number; y: number } }
+
+/** Spec 0073 (XR-M42): the stem from a caret tip at (`cx`, `cy`) to the rim of `n` facing it. */
+export function hopStem(n: Pick<TopoNode, 'x' | 'y' | 'r'>, cx: number, cy: number): HopPlace['stem'] {
+  const dx = cx - n.x, dy = cy - n.y, d = Math.hypot(dx, dy) || 1
+  return { x1: cx, y1: cy, x2: n.x + (dx / d) * n.r, y2: n.y + (dy / d) * n.r }
+}
+/** How near the segment (a)-(b) comes to the point (p). */
+const segDist = (ax: number, ay: number, bx: number, by: number, px: number, py: number) => {
+  const vx = bx - ax, vy = by - ay, l = vx * vx + vy * vy
+  const t = l ? Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / l)) : 0
+  return Math.hypot(ax + t * vx - px, ay + t * vy - py)
+}
+/** Spec 0073 (XR-M42): the node a placed tag's pointer lands on: the one whose dot its tip is nearest (by distance to the
+ *  rim), with that distance. The tag names the right node when this is its own and the distance is about 0. */
+export function hopTarget(p: Pick<HopPlace, 'tip'>, nodes: readonly TopoNode[]): { id: string; gap: number } | null {
+  let best: { id: string; gap: number } | null = null
+  for (const m of nodes) {
+    const gap = Math.max(0, Math.hypot(p.tip.x - m.x, p.tip.y - m.y) - m.r)
+    if (!best || gap < best.gap - 1e-9) best = { id: m.id, gap }
+  }
+  return best
+}
 
 /** Places the hopping tag for node `n`: the first of its candidate places (above its node, then below, each one to four
  *  lines further out, each centred, then shifted left and right) whose box covers no label in `labels` (its own node's
- *  included), no other node's dot and stays on the stage; else the one that covers least. `s` is the tag's scale in
- *  graph units (1 at the home view). Pure, so the unit test and the browser check the same box. */
+ *  included), no other node's dot and stays on the stage, and (spec 0073) whose stem to its node crosses no other dot;
+ *  else the one that covers least. `s` is the tag's scale in graph units (1 at the home view). Pure, so the unit test and
+ *  the browser check the same box. */
 export function placeHop(n: TopoNode, text: string, labels: ReadonlyMap<string, TopoLabel>, nodes: readonly TopoNode[], s = 1): HopPlace {
   const W = hopTagWidth(text) * s, H = 20 * s
   const boxes = nodes.flatMap((m) => { const l = labels.get(m.id); return l ? [labelRect(m, l)] : [] })
@@ -279,9 +305,14 @@ export function placeHop(n: TopoNode, text: string, labels: ReadonlyMap<string, 
     let cost = off * 40
     for (const b of boxes) cost += area(rect, b) * 4
     for (const d of dots) cost += area(rect, d)
+    const caret = Math.max(-W / 2 + 10 * s, Math.min(W / 2 - 10 * s, n.x - x)) / s
+    // Spec 0073 (XR-M42): the stem from the caret's tip to the node must pass no other node's dot, or the tag would seem
+    // to point at that one.
+    const stem = hopStem(n, x + caret * s, below ? y - 13 * s : y + 13 * s)
+    for (const m of nodes) if (m.id !== n.id && segDist(stem.x1, stem.y1, stem.x2, stem.y2, m.x, m.y) < m.r + 3) cost += 400
     if (cost < bestCost) {
       bestCost = cost
-      best = { x, y, below, caret: Math.max(-W / 2 + 10 * s, Math.min(W / 2 - 10 * s, n.x - x)) / s, rect }
+      best = { x, y, below, caret, rect, stem, tip: { x: stem.x2, y: stem.y2 } }
     }
     if (cost === 0) return best!
   }

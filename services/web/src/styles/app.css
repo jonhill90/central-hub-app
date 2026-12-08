@@ -2903,3 +2903,164 @@ html[data-motion="reduced"] .xd-grid .xr-cell.live { animation: none; }
   .cc-top-ask .xr-deadline { margin: 4px 0 2px; }
   .cc-top-ask .xr-fallback { font-size: 12.5px; }
 }
+
+/* spec 0073: / (ROUTE-HOME, XR-T09, XR-HI7) — Start a run leads the hero's actions, the ask card draws its question line
+   above the deadline bar, and a phone's first screen holds the hero, the ask card, the overnight strip, the milestone
+   track and the night shift (the Systems × Agents map follows them). */
+.cc-start-run { box-shadow: 0 0 0 1px color-mix(in srgb, var(--cat-3) 45%, transparent), 0 6px 18px -8px color-mix(in srgb, var(--cat-3) 85%, transparent); }
+.xr-askcard .xr-ask-question { margin: 2px 0 4px; font-size: 13.5px; font-weight: 600; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; }
+.xr-askcard .xr-ask-question[data-known="false"] { font-weight: 500; color: var(--muted); }
+@media (max-width: 640px) {
+  .cc-head { padding: 10px 12px; margin-bottom: 8px; gap: 6px; }
+  .cc-head h1 { font-size: 21px; }
+  .cc-pulse { font-size: 12.5px; margin: 2px 0 0; }
+  .cc-actions .btn { padding: 5px 8px; }
+  .cc-actions .cc-act-text { display: none; }
+  .cc-top { grid-template-areas: "ask" "ov" "ms" "ns" "hero"; gap: 8px; margin-bottom: 10px; }
+  .cc-top-ask > .xr-card { padding: 8px 12px; }
+  .cc-top-ask .xr-head { margin-bottom: 2px; }
+  .cc-top-ask .xr-ask-clear { font-size: 12.5px; padding: 4px 8px; margin-bottom: 4px; }
+  .cc-top-ask .xr-ask-preview { padding: 4px 8px; }
+  .cc-top-ask .xr-ask-preview .xr-ask-label { display: none; }
+  .cc-top-ask .xr-fallback { font-size: 12px; margin: 2px 0 0; }
+  .cc-top-ask .xr-askcard .xr-ask-question { font-size: 12.5px; }
+  .xr-overnight-strip { padding: 6px 12px; gap: 2px 8px; }
+  .xr-overnight-strip .xr-ons-newest { display: none; }
+  .cc-top .xr-milestones { padding: 6px 12px 8px; }
+  .cc-top .xr-track { row-gap: 4px; }
+  .cc-top-ns > .xr-card { padding: 8px 12px; }
+  .cc-top-ns .xr-head { margin-bottom: 4px; }
+  .cc-top-ns .xr-head h2 { font-size: 14px; }
+  .cc-top-ns .xr-ns { gap: 4px; }
+  .cc-top-ns .xr-ns-brief { padding: 2px 8px; }
+  .cc-top-ns .xr-ns-brief b { font-size: 14px; }
+  .cc-top-ns .xr-ns-grid { gap: 4px; }
+  .cc-top-ns .xr-ns-tile { min-height: 0; padding: 3px 6px; gap: 2px; }
+  .cc-top-ns .xr-ns-tile > .muted.small { display: none; }
+  .cc-top-ns .xr-nightshift .xr-idle { display: none; }
+}
+
+/* spec 0073 (XR-M42): the hopping tag's stem, from its caret to the rim of the node it names, ending in a dot on it. */
+.topo-hop-pointer { pointer-events: none; }
+.topo-hop-stem { stroke: var(--info); stroke-linecap: round; }
+.topo-hop-tipdot { fill: var(--info); stroke: var(--surface); stroke-width: .8; }
+
+/* spec 0073 (XR-T02, XR-T03, XR-T04, XR-HI5, XR-H02, XR-H50): /facts' dock on the first screen. On a desktop it rises
+   beside the toolbar (the graph's section a two-column grid, the dock spanning the toolbar's and the stage's rows) and
+   its three panels are compact, the proof trail one line a step, so the spotlight, the waffle and the whole trail end
+   above a 1440x900 fold even with the contradictions strip above. On a phone it is a strip of three tiles straight under
+   a 220px stage, with the Tangle → tree chip under them. */
+@media (min-width: 1101px) {
+  .lkg:has(> .fg-wrap.has-insp) { display: grid; grid-template-columns: minmax(0, 1fr) 320px; column-gap: 12px; align-items: start; }
+  .lkg:has(> .fg-wrap.has-insp) > * { grid-column: 1 / -1; }
+  .lkg:has(> .fg-wrap.has-insp) > .lkg-bar { grid-column: 1; grid-row: 1; }
+  .lkg > .fg-wrap.has-insp { display: contents; }
+  .lkg > .fg-wrap.has-insp > .lkg-main { grid-column: 1; grid-row: 2; }
+  .lkg > .fg-wrap.has-insp > .lkg-side { grid-column: 2; grid-row: 1 / span 2; }
+  .facts-xr-dock { max-height: clamp(420px, 72vh, 720px); }
+}
+.facts-xr-dock { gap: 6px; padding: 8px 12px; }
+.xd-sec + .xd-sec { padding-top: 6px; }
+.xd-h { margin-bottom: 2px; }
+.xd-focus { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.xd-focus > strong { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xd-event { display: inline-flex; align-items: center; gap: 4px; }
+.xd-local { max-width: none; height: 72px; margin: 2px 0; }
+.xd-near { flex-wrap: nowrap; margin-top: 2px; min-width: 0; }
+.xd-near li { min-width: 0; }
+.xd-idle-line { margin-top: 4px; }
+.xd-headline strong { color: var(--text); }
+.xd-blocks { list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; margin: 2px 0 4px; padding: 0; }
+.xd-blocks li { display: grid; gap: 0; padding: 2px 4px; border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) / 2); border-top: 2px solid var(--muted); min-width: 0; padding-inline: 3px; }
+.xd-blocks li.g-measured_live { border-top-color: var(--text); }
+.xd-blocks li.g-sourced { border-top-color: var(--info); }
+.xd-blocks li.g-inferred { border-top-color: var(--muted); }
+.xd-blocks li.g-not_tested { border-top-color: var(--warn); }
+.xd-blocks li.live.on { border-top-color: var(--info); background: color-mix(in srgb, var(--info) 10%, transparent); }
+.xd-blocks strong { font-size: 14px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.xd-blocks small { font-size: 11px; color: var(--muted); line-height: 1.2; letter-spacing: -.01em; overflow-wrap: normal; }
+.xd-blocks .xd-live { display: block; }
+.xd-grid { grid-template-columns: repeat(25, minmax(0, 1fr)); }
+.facts-xr-dock .xr-proof .xr-head { gap: 2px 8px; }
+.facts-xr-dock .xr-proof .xr-head code { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+.xr-proof.compact .xr-trail { margin-top: 4px; }
+.xr-proof.compact .xr-trail li { grid-template-columns: 18px minmax(0, 1fr); gap: 6px; padding: 0 0 4px; font-size: 12px; }
+.xr-proof.compact .xr-trail li::before { left: 8px; top: 16px; }
+.xr-proof.compact .xr-step-dot { width: 18px; height: 18px; font-size: 10px; }
+.xr-proof.compact .xr-trail li > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xr-unasked { font-weight: 600; color: var(--warn); }
+.xr-refused { margin: 2px 0 0; font-size: 12px; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xr-trail-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 4px 0 0; padding: 0; font-size: 11px; color: var(--muted); }
+.xr-trail-legend li { display: inline-flex; align-items: center; gap: 4px; opacity: .6; }
+.xr-trail-legend li.on { opacity: 1; color: var(--text); font-weight: 600; }
+.xr-trail-legend i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--info); }
+.xr-trail-legend .tl-certified i { background: var(--cat-3); border-color: var(--cat-3); }
+.xr-trail-legend .tl-rejected i { background: var(--danger); border-color: var(--danger); }
+.xr-trail-legend .tl-unasked i { border-style: dashed; border-color: var(--muted); }
+.xd-tree { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) / 2); color: var(--text); text-decoration: none; font-size: 12px; min-width: 0; }
+.xd-tree:hover, .xd-tree:focus-visible { border-color: var(--info); }
+.xd-tree-svg { flex: none; width: 64px; height: 23px; }
+.xd-tree-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xd-tree-go { flex: none; color: var(--info); font-weight: 600; }
+@media (max-width: 640px) {
+  .lkg-stage { height: 220px; }
+  .contra { padding: 6px 10px; margin-bottom: 8px; }
+  .contra-head > .small { display: none; }
+  .contra-list { margin-top: 4px; }
+  .contra-list li { padding: 4px 6px; font-size: 12.5px; gap: 2px 8px; }
+  .xr-agents-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: 6px; }
+  .xr-agents-bar::-webkit-scrollbar { display: none; }
+  .xr-agents-bar > * { flex: none; }
+  .facts-xr-dock { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 6px 8px; max-height: none; }
+  .facts-xr-dock > .xd-sec + .xd-sec { border-top: 0; padding-top: 0; border-left: 1px solid var(--glass-border); padding-left: 6px; }
+  .facts-xr-dock .xd-h { font-size: 11.5px; }
+  .facts-xr-dock .xd-h .xd-src:not(.xd-headline) { display: none; }
+  .facts-xr-dock .xd-headline { font-size: 11px; }
+  .facts-xr-dock .xd-focus { font-size: 12px; }
+  .facts-xr-dock .xd-focus > .muted { font-size: 11px; }
+  .facts-xr-dock .xd-event, .facts-xr-dock .xd-near, .facts-xr-dock .xd-idle-line, .facts-xr-dock .xd-blocks, .facts-xr-dock .xr-trail-legend, .facts-xr-dock .xr-refused { display: none; }
+  .facts-xr-dock .xd-local { height: 40px; }
+  .facts-xr-dock .xd-grid { grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 1px; margin-top: 2px; }
+  .facts-xr-dock .xr-proof .xr-head h3 { font-size: 11.5px; }
+  .facts-xr-dock .xr-proof .xr-head code { display: none; }
+  .facts-xr-dock .xr-proof .xr-verb { font-size: 11px; padding: 0 5px; }
+  .facts-xr-dock .xr-proof.compact .xr-trail { display: flex; gap: 4px; margin-top: 4px; }
+  .facts-xr-dock .xr-proof.compact .xr-trail li { display: block; padding: 0; }
+  .facts-xr-dock .xr-proof.compact .xr-trail li::before, .facts-xr-dock .xr-proof.compact .xr-trail li > span:last-child { display: none; }
+  .facts-xr-dock .xd-proof .xr-idle { font-size: 11px; }
+  .facts-xr-dock > .xd-tree { grid-column: 1 / -1; }
+}
+
+/* spec 0073 (XR-H27): the night shift's footer on /runs: JOB n · its name, the jobs on hold, READY once none is going. */
+.xr-ns-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.xr-ns-foot .xr-mono { color: var(--text); font-weight: 600; letter-spacing: .04em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.xr-ns-hold.on { color: var(--warn); font-weight: 600; }
+.xr-ns-ready { color: var(--cat-3); font-weight: 700; letter-spacing: .06em; }
+
+/* spec 0073 (XR-T02..T04, XR-T09): a phone's first screen after a recorded run. On /facts the agents bar follows the dock
+   (it is not a first-screen part) in one row that scrolls inside itself, the activity chip shares its row with the
+   search, each contradiction is one scrolling row and the tiles' headings keep one line; on / an ask's who-and-where
+   line is one line, its card tighter, the milestone track one row of six and the night shift's third row left out when
+   all its tiles are free, so the night shift still ends on the first screen. */
+@media (max-width: 640px) {
+  .fg-wrap.has-insp > .lkg-main > .xr-agents-bar { order: 3; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .lkg-tools .lkg-activity-chip { flex: 0 1 auto; max-width: 52%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .graph-bar .lkg-tools label.lkg-search { flex: 1 1 120px; }
+  .contra-list li { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .contra-list li > * { flex: none; }
+  .contra-vals { flex-wrap: nowrap; }
+  .facts-xr-dock .xd-h { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cc-top-ask .xr-ask-item { padding: 6px 8px; }
+  .cc-top-ask .xr-ask-q { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
+  .cc-top-ask .xr-ask-item .xr-fallback { font-size: 11.5px; }
+  .cc-top .xr-track { grid-auto-flow: column; grid-template-columns: repeat(6, minmax(0, 1fr)); row-gap: 0; }
+  .cc-top .xr-track li:nth-child(3n + 1)::before { display: block; }
+  .cc-top .xr-track li:first-child::before { display: none; }
+  .cc-top .xr-track b { font-size: 11px; line-height: 1.2; }
+  .cc-top-ns .xr-ns-grid > .s-idle:nth-child(n + 7) { display: none; }
+  .facts-xr-dock { gap: 4px; padding: 4px 6px; }
+  .facts-xr-dock .xd-local { height: 32px; margin: 0; }
+  .facts-xr-dock > .xd-tree { padding: 2px 6px; }
+  .facts-xr-dock .xd-tree-svg { height: 18px; width: 50px; }
+  .lkg-bar { margin-bottom: 4px; }
+}

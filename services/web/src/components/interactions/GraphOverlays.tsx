@@ -109,7 +109,9 @@ export function ContradictionArc({ nodes, arcs }: { nodes: Nodes; arcs: readonly
           <g key={c.node} data-contradiction={c.node}>
             <title>{c.label}</title>
             <path d={`M${n.x - r},${n.y} A${r},${r} 0 1 1 ${n.x + r},${n.y}`} className="xr-contra" />
-            <text x={n.x + r + 4} y={n.y + 4} className="xr-contra-tag">CONFLICT · {c.values}</text>
+            {/* Spec 0073 (XR-H12): the CONTRA pill. */}
+            <rect x={n.x + r + 2} y={n.y - 7} width={58 + String(c.values).length * 6} height={15} rx={7.5} className="xr-contra-pill" />
+            <text x={n.x + r + 7} y={n.y + 4} className="xr-contra-tag">CONTRA · {c.values}</text>
           </g>
         )
       })}

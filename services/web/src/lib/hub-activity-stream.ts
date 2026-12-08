@@ -516,12 +516,31 @@ export function escalations(events: readonly HubActivityEvent[]): Escalation[] {
 /** loop-engine's own rule for an unanswered ask (spec 0025, fail-closed): the run stays paused and nothing runs until a
  *  person answers. A timeout is the page's to show, never a fallback the engine takes. */
 export const ASK_FALLBACK = 'stays paused (fail-closed): nothing runs until a person answers'
-export interface AskCountdown { runId: string; agent: string; node: string | null; waitedMs: number; share: number; overdue: boolean; fallback: string; href: string | null }
-/** 1450: each waiting ask's deadline bar: the share of `timeoutMs` it has waited (1 = overdue), and the fallback. */
-export function askCountdowns(list: readonly Escalation[], now: number, timeoutMs = 24 * 3_600_000): AskCountdown[] {
+export interface AskCountdown { runId: string; agent: string; node: string | null; waitedMs: number; share: number; overdue: boolean; fallback: string; href: string | null
+  /** Spec 0073 (XR-HI7): the question the run asks, as its graph's ask node words it; null when the graph is not known. */
+  question: string | null }
+/** Spec 0073 (XR-HI7): each ask node's question by `<graph id>\u0000<node id>`, and by `<graph id>\u0000` for a graph with
+ *  one ask node (a run paused with no node named). The same words loop-engine records with the ask (runner.py). */
+export type AskQuestions = Readonly<Record<string, string>>
+export function askQuestionMap(graphs: readonly { id: string; nodes: readonly { id: string; kind: string; question?: string }[] }[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const g of graphs) {
+    const asks = g.nodes.filter((n) => n.kind === 'ask' && n.question)
+    for (const n of asks) out[`${g.id}\u0000${n.id}`] = n.question!
+    if (asks.length === 1) out[`${g.id}\u0000`] = asks[0].question!
+  }
+  return out
+}
+/** The question an ask waits on: its graph's (the run's graph id is the escalation's agent) at its node. */
+export const askQuestion = (q: AskQuestions, graph: string, node: string | null): string | null =>
+  (node !== null && Object.hasOwn(q, `${graph}\u0000${node}`) ? q[`${graph}\u0000${node}`] : Object.hasOwn(q, `${graph}\u0000`) ? q[`${graph}\u0000`] : null)
+/** 1450: each waiting ask's deadline bar: the share of `timeoutMs` it has waited (1 = overdue), the fallback and (spec
+ *  0073) its question. */
+export function askCountdowns(list: readonly Escalation[], now: number, timeoutMs = 24 * 3_600_000, questions: AskQuestions = {}): AskCountdown[] {
   return list.filter((e) => e.reason === 'paused_ask').map((e) => {
     const waited = Math.max(0, now - ms(e.since))
-    return { runId: e.runId, agent: e.agent, node: e.node, waitedMs: Number.isNaN(waited) ? 0 : waited, share: Number.isNaN(waited) ? 0 : Math.min(1, waited / timeoutMs), overdue: waited >= timeoutMs, fallback: ASK_FALLBACK, href: e.href }
+    return { runId: e.runId, agent: e.agent, node: e.node, waitedMs: Number.isNaN(waited) ? 0 : waited, share: Number.isNaN(waited) ? 0 : Math.min(1, waited / timeoutMs), overdue: waited >= timeoutMs, fallback: ASK_FALLBACK, href: e.href,
+      question: askQuestion(questions, e.agent, e.node) }
   })
 }
 
@@ -768,6 +787,18 @@ export function milestones(c: { facts: number | null; graphs: number | null; run
 }
 
 /** A short, stable two-letter mark for an agent's cursor and bot head. */
+/** Spec 0073 (XR-H26): each agent's own tone, so its bot head reads as its own on every page: the six catalog agents
+ *  (systems-map's MAP_AGENTS) each a fixed one, any other agent one picked by its name. Tokens only, both themes. */
+export const AGENT_TONES = ['var(--cat-1)', 'var(--cat-2)', 'var(--cat-3)', 'var(--info)', 'var(--warn)',
+  'color-mix(in srgb, var(--cat-1) 55%, var(--cat-2))', 'color-mix(in srgb, var(--cat-3) 55%, var(--cat-1))', 'color-mix(in srgb, var(--warn) 55%, var(--cat-3))'] as const
+const TONE_OF: Record<string, number> = { builder: 0, reviewer: 1, researcher: 2, planner: 3, operator: 4, synthesizer: 5 }
+export function agentTone(agent: string): string {
+  const id = agent.replace(/^[^:]*:/, '').toLowerCase()
+  if (Object.hasOwn(TONE_OF, id)) return AGENT_TONES[TONE_OF[id]]
+  let h = 2166136261
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
+  return AGENT_TONES[(h >>> 0) % AGENT_TONES.length]
+}
 export const agentMark = (agent: string) => (agent.replace(/^[^:]*:/, '').split(/[-_.\s/]+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2) || agent.slice(0, 2)).toUpperCase()
 /** A verb as a CSS class suffix: "handing off" -> "handing-off". */
 export const verbClass = (v: ActivityVerb | 'standing by') => `xr-v-${v.replace(' ', '-')}`

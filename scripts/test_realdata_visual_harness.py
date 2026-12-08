@@ -56,16 +56,29 @@ SHEET_OK = {"top": 300, "bottom": 760, "starts_on_first_screen": True, "first_sc
             "rows": 6, "rows_with_meaning": 6, "rows_filled": 4, "squares": 120, "squares_on": 40, "lit_rows": 0, "runs_known": False, "clipped_labels": 0}
 SESSIONS_IDLE = {"top": 300, "bottom": 400, "sessions": 0, "has_seed": False, "links": 0, "verdict_badges": 0, "status_pills": 0, "idle": True}
 FLEET_IDLE = {"cards": 2, "bot_heads": 2, "awake": 0, "cursor": "parked", "cursor_marks": 1}
+# Spec 0073: / 's first screen (idle and with the paused ask), /facts' dock, /harness' hop pointer, /dictionary's sample
+# audit and /runs' night-shift footer when they pass.
+HOME_X_OK = {"first_screen": {k: True for k in H.HOME_FIRST_SCREEN}, "start_run_href": "/runs#start", "ask_items": 0, "questions": 0,
+             "questions_known": 0, "questions_on_screen": 0, "question_above_bar": True, "deadline_bars": 1, "ask_state": "idle"}
+HOME_RUN_X_OK = {**HOME_X_OK, "ask_items": 1, "questions": 1, "questions_known": 1, "questions_on_screen": 1, "ask_state": "waiting"}
+DOCK_X_OK = {"stage": {"top": 300, "bottom": 520, "height": 220}, "spotlight": True, "waffle": True, "proof": True, "proof_rows": 4,
+             "proof_rows_on_screen": 4, "proof_box": {"top": 600, "bottom": 760, "height": 160}, "headline": True, "blocks": 5, "tree": True,
+             "tree_on_screen": True, "tree_nodes": 21, "tangle_nodes": 40, "tree_href": "#wiki", "legend": 4}
+HOP_X_OK = {"tip_on_named": True, "tip_gap": 0, "stem": True}
+DICT_AUDIT_OK = {"seed_used": True, "words_present": 1453, "words_extra": 0, "pdf_terms_present": 996, "cards_served": 2449, "cards_total": 2449,
+                 "categories_total": 151, "categories_sampled": 32, "pages_visited": 32, "rendered_cards_checked": 520, "rendered_min_card_font_px": 11.5,
+                 "rendered_static_fallback_cards": 0, "sampled_cards": 32, "animated_cards": 32, "sampled_static_fallback_cards": 0,
+                 "sampled_min_card_font_px": 11.5, "page_size": 24}
 PAGE_OK = {
     "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": {**GL_FACTS, "drift": 2.4},
-               "facts_first_screen": FACTS_FS_OK, "hover_probe": HOVER_OK},
+               "facts_first_screen": FACTS_FS_OK, "hover_probe": HOVER_OK, "spec0073": {"dock": DOCK_X_OK}},
     "/": {"testids_first_screen": {i: ON for i in ("home-systems-map", "home-night-shift", "home-milestones",
-                                                         "home-default-if-no-reply", "home-changed-overnight")},
+                                                         "home-default-if-no-reply", "home-changed-overnight", "home-hero", "home-start-run")},
           "renderers": ["svg"], "systems_map": MAP_OK, "home_backlog": {"top": 700, "connected": True, "total": 268, "done": 120},
-          "home_clipped": {"overnight": 0, "milestones": 0}, "sam_why_truncated": False, "home_ask": ASK_OK},
+          "home_clipped": {"overnight": 0, "milestones": 0}, "sam_why_truncated": False, "home_ask": ASK_OK, "spec0073": {"home": HOME_X_OK}},
     "/work": WORK_OK,
-    "/harness": {"topo_hop": {"hop": "agent:builder", "side": "above", "overlaps": 0, "labels": 30}},
-    "/dictionary": {"dictionary_cards": {"cards": 120, "min_card_font_px": 11.5, "static_fallback_cards": 0}},
+    "/harness": {"topo_hop": {"hop": "agent:builder", "side": "above", "overlaps": 0, "labels": 30}, "spec0073": {"hop_tip": HOP_X_OK}},
+    "/dictionary": {"dictionary_cards": {"cards": 120, "min_card_font_px": 11.5, "static_fallback_cards": 0}, "dictionary_audit": DICT_AUDIT_OK},
     "/agents": {"agents_at_work": {"working": 0, "lanes": 0, "walking": 0, "bots": 6, "standing_by_dupes": 0}, "agents_roster": ROSTER_OK},
     "/agents/builder": {"agent_sheet": SHEET_OK, "agent_sessions": SESSIONS_IDLE, "agent_fleet": FLEET_IDLE, "agent_turn": False},
     "/studio": {"testids_first_screen": {"studio-palette": ON, "studio-grid": ON}, "studio": {"cards": 7, "preset": "command-ops"}},
@@ -114,8 +127,11 @@ GL_XR_OK = {"gloss": True, "lens": True, "tags": 6, "pulses": 1, "arcs": 1, "orb
 DOCK_BEATS_OK = {"waffle_live": 3, "proof": True, "proof_verdict": "rejected", "local_links": 8, "local_lit": 8, "local_contra": 1, "agents_on_graph": 2, "dock_events": 12}
 WIKI_OK = {"entities": 224, "hubs": 30, "tangle_nodes": 40, "tangle_links": 25, "tree_nodes": 21, "tree_touched": 2, "badges": 861, "cells": 861,
            "touched": 2, "open_touched": 2, "contradicted": 1}
-BEATS_OK = {H.RUNS_RUN["key"]: {"runs_beats": RUNS_BEATS_OK}, H.FACTS_RUN["key"]: {"gl_state": {**GL_FACTS, "xr": GL_XR_OK}, "facts_dock_beats": DOCK_BEATS_OK},
-            H.WIKI_RUN["key"]: {"wiki": WIKI_OK}}
+BEATS_OK = {H.RUNS_RUN["key"]: {"runs_beats": RUNS_BEATS_OK, "spec0073": {"night_foot": {"job": 4, "hold": 1, "ready": False}}},
+            H.FACTS_RUN["key"]: {"gl_state": {**GL_FACTS, "xr": GL_XR_OK}, "facts_dock_beats": DOCK_BEATS_OK, "spec0073": {"dock": DOCK_X_OK}},
+            H.WIKI_RUN["key"]: {"wiki": WIKI_OK},
+            # Spec 0073 (XR-T09, XR-HI7): / while the ask run waits on its ask.
+            H.HOME_RUN["key"]: {"home_ask": {**ASK_OK, "asks": 1, "state": "waiting", "preview": False}, "spec0073": {"home": HOME_RUN_X_OK}}}
 SEEDS_OK = {"research_delivered": True, "ask_paused": True, "handoff_recorded": True, "contradiction_recorded": True}
 
 
@@ -134,7 +150,7 @@ def run_results(agents: dict | None = None, sheet: dict | None = None, beats: di
              **(sheet or {})} for v in H.VIEWPORTS] + [
             {**HEALTHY, **BEATS_OK[b["key"]], "route": b["key"], "viewport": v["name"], "phase": "recorded-run",
              "screenshot": f"{v['name']}-{b['shot']}.png", "screenshot_full": f"{v['name']}-{b['shot']}-full.png",
-             **((beats or {}).get(b["key"]) or {})} for b in (H.RUNS_RUN, H.FACTS_RUN, H.WIKI_RUN) for v in H.VIEWPORTS]
+             **((beats or {}).get(b["key"]) or {})} for b in (H.RUNS_RUN, H.FACTS_RUN, H.WIKI_RUN, H.HOME_RUN) for v in H.VIEWPORTS]
 
 
 def run_manifest(graph: dict | None, run_mode: str, res: list[dict] | None = None, run_res: list[dict] | None = None,
@@ -165,7 +181,7 @@ class Manifest(unittest.TestCase):
             self.assertEqual(m["facts_sql_sha256"], hashlib.sha256(FIXTURE.read_bytes()).hexdigest())
             # Spec 0064: and the brain capture and the recorded run's page, in every viewport; spec 0070: and /agents
             # after the recorded run; spec 0071: and /agents/builder after it; spec 0072: and /runs, /facts and /facts#wiki.
-            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 7) * len(H.VIEWPORTS))
+            self.assertEqual(len(m["screenshots"]), 2 * (len(H.ROUTES) + 8) * len(H.VIEWPORTS))  # spec 0073: and /#recorded-run
             for s in m["screenshots"]:
                 self.assertEqual(s["sha256"], hashlib.sha256((out / s["file"]).read_bytes()).hexdigest())
             self.assertEqual(m["metrics_sha256"], hashlib.sha256((out / "metrics.json").read_bytes()).hexdigest())
@@ -356,7 +372,7 @@ class Spec0072(unittest.TestCase):
             self.assertEqual(m["spec0072_seeds"], SEEDS_OK)
 
     def test_every_capture_passes_in_every_viewport(self):
-        for key in BEATS_OK:
+        for key in (H.RUNS_RUN["key"], H.FACTS_RUN["key"], H.WIKI_RUN["key"]):
             for v in H.VIEWPORTS:
                 self.assertEqual(self.check(key, v["name"]), [], f"{key} {v['name']}")
 
@@ -448,6 +464,120 @@ class Spec0072(unittest.TestCase):
         self.assertEqual(H.dsn_server("postgresql://postgres:pw@LOCALHOST:5433")["port"], "5433")
 
 
+class Spec0073(unittest.TestCase):
+    """Spec 0073: / 's first screen and its ask card firing at /#recorded-run, /facts' dock above the fold, /harness'
+    hopping tag pointing at its own node, /dictionary's seeded random-sample audit and /runs' night-shift footer."""
+    def check(self, route: str, viewport: str = "desktop-dark", **fields) -> list[str]:
+        base = {**HEALTHY, **PAGE_OK.get(route, {}), **BEATS_OK.get(route, {})}
+        return H.evaluate_spec0073({**base, "route": route, "viewport": viewport, **fields}, H.dictionary_expected())
+
+    def test_a_passing_run_records_spec0073_and_gates_on_it(self):
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            self.assertTrue(metrics["spec0073_pass"] and m["assert_spec0073_pass"] and m["gate_pass"], m["spec0073_failures"])
+            self.assertEqual(set(metrics["spec0073_checks"]), {"/", H.HOME_RUN["key"], "/facts", H.FACTS_RUN["key"], "/harness", "/dictionary", H.RUNS_RUN["key"]})
+            self.assertIn(H.HOME_RUN["key"], m["extra_captures"])
+            self.assertIn("desktop-dark-home-recorded-run.png", {s["file"] for s in m["screenshots"]})
+            self.assertNotIn(H.HOME_RUN["key"], metrics["run_detail_checks"])
+            # DICT-RECONCILE: the reconciliation the backlog names, from the gate's own audit.
+            r = m["dictionary_reconcile"]
+            self.assertEqual((r["words_present"], r["words_expected"], r["pdf_terms_present"], r["pdf_terms_expected"]), (1453, 1453, 996, 996))
+            self.assertEqual((r["static_fallback_cards"], r["sampled_cards"], r["animated_cards"]), (0, 32, 32))
+            self.assertGreaterEqual(r["min_card_text_px"], H.DICT_MIN_FONT_PX)
+
+    def test_every_page_passes_in_every_viewport(self):
+        for route in ("/", "/facts", "/harness", "/dictionary", H.HOME_RUN["key"], H.FACTS_RUN["key"], H.RUNS_RUN["key"]):
+            for v in H.VIEWPORTS:
+                self.assertEqual(self.check(route, v["name"]), [], f"{route} {v['name']}")
+
+    def test_home_needs_its_six_parts_and_start_a_run_on_every_first_screen(self):
+        for part in H.HOME_FIRST_SCREEN:
+            for v in ("desktop-dark", "mobile-dark"):
+                f = self.check("/", v, spec0073={"home": {**HOME_X_OK, "first_screen": {**HOME_X_OK["first_screen"], part: False}}})
+                self.assertEqual(f, [f"not whole on the first screen: {part}"], (part, v))
+        f = self.check("/", spec0073={"home": {**HOME_X_OK, "start_run_href": "/runs"}})
+        self.assertEqual(f, ["Start a run goes to /runs, not /runs#start"])
+        self.assertEqual(self.check("/", spec0073={}), ["no Command Center hero on /"])
+
+    def test_the_recorded_ask_must_fire_with_its_question_above_its_bar(self):
+        k = H.HOME_RUN["key"]
+        for change, want in (({"ask_state": "idle", "ask_items": 0}, "the ask card does not fire on the paused ask"),
+                             ({"questions_known": 0}, "0 of 1 asks draw their question line"),
+                             ({"question_above_bar": False}, "the question line is not above the deadline bar"),
+                             ({"deadline_bars": 0}, "the ask card has no 24h deadline bar")):
+            f = self.check(k, spec0073={"home": {**HOME_RUN_X_OK, **change}})
+            self.assertTrue(any(x.startswith(want) for x in f), (change, f))
+        # The idle / passes without an ask; the recorded one does not.
+        self.assertTrue(self.check(k, spec0073={"home": HOME_X_OK}))
+
+    def test_facts_needs_all_three_panels_and_every_proof_row_above_the_fold(self):
+        for k in ("/facts", H.FACTS_RUN["key"]):
+            for change, want in (({"proof": False}, "the dock's proof is not whole on the first screen"),
+                                 ({"spotlight": False}, "the dock's spotlight is not whole"), ({"waffle": False}, "the dock's waffle is not whole"),
+                                 ({"proof_rows_on_screen": 1}, "1 of 4 proof-trail rows on the first screen"),
+                                 ({"blocks": 4}, "the waffle's headline True and 4 number blocks"), ({"legend": 0}, "the proof trail's legend has 0 states"),
+                                 ({"tree": False}, "Tangle → tree chip"), ({"tree_on_screen": False}, "the Tangle → tree chip is not on the first screen"),
+                                 ({"stage": {"top": 900, "bottom": 1120, "height": 220}}, "the stage starts at 900")):
+                f = self.check(k, spec0073={"dock": {**DOCK_X_OK, **change}})
+                self.assertTrue(any(x.startswith(want) for x in f), (k, change, f))
+        f = self.check("/facts", "mobile-dark", spec0073={"dock": {**DOCK_X_OK, "stage": {"top": 300, "bottom": 556, "height": 256}}})
+        self.assertEqual(f, [f"a phone's stage is 256px tall, over {H.PHONE_STAGE_MAX}"])
+        self.assertEqual(self.check("/facts", "desktop-dark", spec0073={"dock": {**DOCK_X_OK, "stage": {"top": 300, "bottom": 900, "height": 600}}}), [])
+
+    def test_harness_needs_the_tag_to_point_at_its_own_node(self):
+        self.assertTrue(any(x.startswith("the hopping tag's tip is not on the node it names") for x in self.check("/harness", spec0073={"hop_tip": {**HOP_X_OK, "tip_on_named": False}})))
+        self.assertTrue(any(x.startswith("the hopping tag's tip is not on the node it names") for x in self.check("/harness", spec0073={"hop_tip": {**HOP_X_OK, "tip_gap": 9}})))
+        self.assertEqual(self.check("/harness", spec0073={"hop_tip": {**HOP_X_OK, "stem": False}}), ["the hopping tag has no stem to its node"])
+        self.assertEqual(self.check("/harness", spec0073={}), ["no hopping tag pointer on /harness"])
+
+    def test_dictionary_needs_a_seeded_sample_every_card_animated_and_the_1_to_1_counts(self):
+        for change, want in (({"sampled_cards": 24, "animated_cards": 24, "categories_sampled": 24}, "24 cards sampled from 24 categories"),
+                             ({"categories_sampled": 1}, "32 cards sampled from 1 categories"),
+                             ({"animated_cards": 31}, "31 of 32 sampled cards animate"),
+                             ({"rendered_static_fallback_cards": 1}, "static fallbacks: 1 rendered"),
+                             ({"rendered_min_card_font_px": 10}, "rendered_min_card_font_px 10 < 11"),
+                             ({"words_present": 1452}, "words 1452 of 1453"), ({"pdf_terms_present": 995}, "paper terms 995 of 996"),
+                             ({"cards_served": 2448}, "2448 cards served of 2449")):
+            f = self.check("/dictionary", dictionary_audit={**DICT_AUDIT_OK, **change})
+            self.assertTrue(any(x.startswith(want) for x in f), (change, f))
+        self.assertEqual(self.check("/dictionary", dictionary_audit=None), ["no dictionary sample audit"])
+        self.assertEqual(self.check("/dictionary", dictionary_audit={"error": "goto http://127.0.0.1:3000/dictionary?category=SecretCat failed"}), ["dictionary sample audit failed"])
+        # Only the audit's viewports run it; the others keep spec 0070's page check.
+        self.assertEqual(self.check("/dictionary", "mobile-dark", dictionary_audit=None), [])
+        self.assertEqual(H.DICT_AUDIT["cards"], 32)
+
+    def test_runs_needs_the_night_shift_footer(self):
+        self.assertTrue(self.check(H.RUNS_RUN["key"], spec0073={}))
+        self.assertTrue(self.check(H.RUNS_RUN["key"], spec0073={"night_foot": {"job": 0, "hold": 0, "ready": False}}))
+
+    def test_gate_fails_on_any_spec0073_failure_or_a_missing_capture(self):
+        bad_home = [{**r, "spec0073": {"home": {**HOME_X_OK, "first_screen": {**HOME_X_OK["first_screen"], "night_shift": False}}}}
+                    if r["route"] == "/" and r["viewport"] == "mobile-dark" else r for r in results(WAVE1_GOOD)]
+        no_audit = [{k: v for k, v in r.items() if k != "dictionary_audit"} for r in results(WAVE1_GOOD)]
+        for kw in ({"res": bad_home}, {"res": no_audit},
+                   {"run_res": [r for r in run_results() if r["route"] != H.HOME_RUN["key"]]},
+                   {"run_res": run_results(beats={H.HOME_RUN["key"]: {"spec0073": {"home": HOME_X_OK}}})}):
+            tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", **kw)
+            with tmp:
+                self.assertFalse(m["assert_spec0073_pass"] or m["gate_pass"], kw.keys())
+
+    def test_home_recorded_run_drops_error_texts_and_the_manifest_names_nothing(self):
+        leak = "gate-contradiction token=sk-live-0000"
+        texts = {"console_errors": 1, "console_error_texts": [leak], "page_errors": 0, "page_error_texts": [], "http_4xx": 0, "http_5xx": 0, "bad_responses": [leak]}
+        tmp, out, metrics, m = run_manifest(WAVE1_GOOD, "gate", run_res=run_results(beats={H.HOME_RUN["key"]: texts}))
+        with tmp:
+            for doc in (json.dumps(metrics), json.dumps(m)):
+                self.assertNotIn(leak, doc)
+            self.assertIn(H.HOME_RUN["key"], H.REDACTED_RUN_ROUTES)
+            self.assertFalse(m["assert_spec0073_pass"])  # the error still fails the page, by its count
+        tmp, out, metrics, m = run_manifest(WAVE1_GOOD, "gate")
+        with tmp:
+            text = json.dumps(m)
+            for word in (H.ASK_SEED["run_id"], "contradiction-resolve", "owner_approval", "researcher", "vocabulary", "agent:"):
+                self.assertNotIn(word, text)
+            self.assertTrue(all(isinstance(v, (int, float, str)) or v is None for v in m["dictionary_reconcile"].values()))
+
+
 class Spec0068(unittest.TestCase):
     """Spec 0068 (UI-LAYOUT): a page-level breadcrumb trail or a sideways scroll fails the layout check, and with a
     notebook one real folder and one real note are driven under route keys that never name their paths."""
@@ -532,7 +662,7 @@ class Spec0064(unittest.TestCase):
             self.assertEqual(set(metrics["brain_checks"]), {v["name"] for v in H.VIEWPORTS})
             self.assertEqual(set(metrics["run_detail_checks"]), {"/runs/gate-pr-review"})
             self.assertEqual(m["extra_captures"], ["/facts#brain", "/agents#recorded-run", "/agents/builder#recorded-run",
-                                                   "/runs#recorded-run", "/facts#recorded-run", "/facts#wiki"])
+                                                   "/runs#recorded-run", "/facts#recorded-run", "/facts#wiki", "/#recorded-run"])
             self.assertEqual(m["run_detail_routes"], ["/runs/gate-pr-review"])
             files = {s["file"] for s in m["screenshots"]}
             self.assertIn("desktop-dark-facts-brain.png", files)
@@ -762,8 +892,9 @@ class Spec0062(unittest.TestCase):
                     self.assertIn(want, " | ".join(f for fs in m[key].values() for f in fs))
 
     def test_a_phone_need_not_show_the_home_cards_on_its_first_screen(self):
-        # Spec 0068: but it must show the overnight strip and the milestone track.
-        ids = {i: ON for i in ("home-changed-overnight", "home-milestones")}
+        # Spec 0068: but it must show the overnight strip and the milestone track; spec 0073: and the hero, its Start a
+        # run, the ask card and the night shift (the map may follow them).
+        ids = {i: ON for i in ("home-changed-overnight", "home-milestones", "home-hero", "home-start-run", "home-default-if-no-reply", "home-night-shift")}
         res = changed(WAVE1_GOOD, "/", "mobile-dark", testids_first_screen=ids)
         tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
         with tmp:

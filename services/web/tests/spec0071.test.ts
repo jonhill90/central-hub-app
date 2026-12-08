@@ -103,7 +103,8 @@ describe('/: the Default-if-no-reply ask card, I7 (XR-T09, XR-HI7)', () => {
 
   it('a phone puts the asks first, then the overnight strip and the milestone track; each first-screen card is raised in its tone', () => {
     const app = css('app.css')
-    const phone = app.slice(app.lastIndexOf('@media (max-width: 640px) {'))
+    // Spec 0073's own phone block follows (it puts the night shift before the map); this is 0071's.
+    const phone = app.slice(app.indexOf('/* spec 0071: / (ROUTE-HOME'), app.indexOf('/* spec 0073: / (ROUTE-HOME'))
     expect(phone).toMatch(/\.cc-top \{ grid-template-areas: "ask" "ov" "ms" "hero" "ns"; \}/)
     // The 0071 block follows spec 0068's own phone block, so it wins.
     expect(app.lastIndexOf('"ask" "ov" "ms" "hero" "ns"')).toBeGreaterThan(app.indexOf('grid-template-areas: "ov" "ms" "hero" "ns" "ask"'))

@@ -10,7 +10,7 @@
 // boxes, asks, facts, graphs) so a stat pointed at on / spotlights it (HomeBrush.tsx).
 import Link from 'next/link'
 import { CheckCircle2 } from 'lucide-react'
-import { ASK_FALLBACK, ago, askCountdowns, milestones, nightShift, overnightDigest, pickupHops, type Escalation, type HubActivityEvent } from '@/lib/hub-activity-stream'
+import { ASK_FALLBACK, ago, askCountdowns, milestones, nightShift, overnightDigest, pickupHops, type AskQuestions, type Escalation, type HubActivityEvent } from '@/lib/hub-activity-stream'
 import { PickupSprite } from './PickupSprite'
 import { IdleNote } from './parts'
 
@@ -84,14 +84,16 @@ export const askLeft = (waitedMs: number, timeoutMs: number) => {
   return left <= 0 ? 'overdue' : left >= 3_600_000 ? `${Math.floor(left / 3_600_000)}h left` : `${Math.max(1, Math.floor(left / 60_000))}m left`
 }
 
-/** 1450 / I7: each run waiting on a person as I7's NEEDS YOUR CALL card: who is waiting and where, the deadline bar of
+/** 1450 / I7: each run waiting on a person as I7's NEEDS YOUR CALL card: its question (spec 0073), who is waiting and where, the deadline bar of
  *  its 24h, "No reply by HH:MM UTC → <default>" and the link to answer it; the border pulses while any is open. Spec
  *  0071: compact, so it is on a phone's first screen too (at most `max`, then how many more); with none, the honest
  *  all-clear and the default an ask would take (an empty 24h track), never a made-up ask. */
-export function DefaultIfNoReplyCard({ asks, now, timeoutMs = 24 * 3_600_000, known = true, max = 3 }: { asks: readonly Escalation[]; now: number; timeoutMs?: number
+export function DefaultIfNoReplyCard({ asks, now, timeoutMs = 24 * 3_600_000, known = true, max = 3, questions = {} }: { asks: readonly Escalation[]; now: number; timeoutMs?: number
   /** Whether the runs (and so the asks) could be read at all. */
-  known?: boolean; max?: number }) {
-  const list = askCountdowns(asks, now, timeoutMs)
+  known?: boolean; max?: number
+  /** Spec 0073 (XR-HI7): each ask node's question (askQuestionMap), so the card draws what the run asks. */
+  questions?: AskQuestions }) {
+  const list = askCountdowns(asks, now, timeoutMs, questions)
   const hours = Math.round(timeoutMs / 3_600_000)
   const state = !known ? 'unknown' : !list.length ? 'idle' : list.some((a) => a.overdue) ? 'overdue' : 'waiting'
   return (
@@ -112,6 +114,8 @@ export function DefaultIfNoReplyCard({ asks, now, timeoutMs = 24 * 3_600_000, kn
           {list.slice(0, max).map((a) => (
             <li key={a.runId} className={`xr-ask-item hub-ask-pulse${a.overdue ? ' late' : ''}`} data-ask={a.runId} data-brush-key="asks runs">
               <p className="xr-ask-label">Needs your call <span className="xr-when">{askLeft(a.waitedMs, timeoutMs)}</span></p>
+              {/* Spec 0073 (XR-HI7): I7's question line, above the deadline bar: the ask's own words, or where it waits. */}
+              <p className="xr-ask-question" data-testid="ask-question" data-known={a.question ? 'true' : 'false'}>{a.question ?? <>A question waits{a.node ? <> at <code>{a.node}</code></> : null}: open the run to read it.</>}</p>
               <p className="xr-ask-q">{a.agent}{a.node ? <> at <code>{a.node}</code></> : null} <span className="xr-when">waiting {ago(new Date(now - a.waitedMs).toISOString(), now).replace(' ago', '')}</span></p>
               <div className="xr-deadline" role="img" aria-label={`${Math.round(a.share * 100)}% of the deadline gone`}><span className={`hub-fill-bar${a.overdue ? ' late' : ''}`} style={{ width: `${Math.max(3, Math.round(a.share * 100))}%` }} /></div>
               <p className="xr-fallback">{a.overdue ? 'Past the deadline: ' : <>No reply by <strong>{askDeadline(now, a.waitedMs, timeoutMs)} UTC</strong> → </>}<strong>{a.fallback}</strong>. {a.href && <Link href={a.href}>Review &amp; answer</Link>}</p>
@@ -122,6 +126,14 @@ export function DefaultIfNoReplyCard({ asks, now, timeoutMs = 24 * 3_600_000, kn
       )}
     </section>
   )
+}
+
+/** Spec 0073 (XR-H27): the night shift's footer: the newest job picked up (its place in pick-up order and its name), the
+ *  jobs on hold (waiting on a person), and whether the shift is ready (jobs taken and none going or held). */
+export function nightFooter(ns: ReturnType<typeof nightShift>, hops: readonly number[]): { job: number; name: string; hold: number; ready: boolean } {
+  const last = hops.length ? ns.slots[hops[hops.length - 1]] : null
+  const hold = ns.slots.filter((s) => s.state === 'waiting').length
+  return { job: hops.length, name: last?.label ?? '', hold, ready: ns.taken > 0 && ns.active === 0 && hold === 0 }
 }
 
 /** Spec 0072 (XR-H27): with `beats` (/runs), a thread runs from the brief to each job's tile and the task pick-up sprite
@@ -162,6 +174,18 @@ export function NightShiftGrid({ events, size = 9, title = 'Night shift', action
           {beats && <PickupSprite hops={hops} cols={cols} size={size} still={beats.still} />}
         </div>
       </div>
+      {beats && ns.taken > 0 && (() => {
+        // Spec 0073 (XR-H27): the beat sheet's footer from the real jobs: the newest job picked up as JOB n · its name, how
+        // many are on hold (waiting on a person), and, once none is going or held, READY at the read's time.
+        const f = nightFooter(ns, hops)
+        return (
+          <p className="xr-ns-foot" data-testid="night-shift-foot" data-ns-job={f.job} data-ns-hold={f.hold} data-ns-ready={f.ready ? 'true' : 'false'}>
+            <span className="xr-mono">JOB {f.job} · {f.name}</span>
+            <span className={`xr-ns-hold${f.hold ? ' on' : ''}`}>{f.hold} on hold</span>
+            {f.ready && <span className="xr-ns-ready">READY{now !== null ? ` · ${new Date(now).toISOString().slice(11, 16)} UTC` : ''} · {ns.done} {ns.done === 1 ? 'job' : 'jobs'} settled</span>}
+          </p>
+        )
+      })()}
       {!ns.taken && <IdleNote>No job has run yet: each run, claimed task or agent box takes a tile here and fills it as it settles.</IdleNote>}
     </section>
   )

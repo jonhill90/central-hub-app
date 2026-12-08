@@ -70,7 +70,8 @@ describe('XR-T03: the dock\'s evidence-grade waffle', () => {
     expect(w.squares.every((g) => g === null)).toBe(true)
     const h = html(createElement(FactsXrDock, { graph: dockGraph({ nodes: [], edges: [] }), facts: [], focus: null, source: 'none', event: null, events: [] }))
     expect(h).toContain('data-waffle-total="0"')
-    expect(h).toContain('0 facts · 1 square = 1%')
+    // Spec 0073 (XR-HI5): the waffle's headline counts its facts.
+    expect(h).toContain('<strong>0</strong> facts graded · 1 square = 1%')
     expect((h.match(/class="xr-cell empty"/g) ?? []).length).toBe(WAFFLE_SQUARES)
     expect(h).toContain('No node is drawn, so nothing is spotlit.')
     expect(h).toContain('No fact to trace yet')
@@ -135,7 +136,8 @@ describe('the dock: a frosted glass panel with real data, and idle honestly', ()
     expect(h).toContain('data-near="3"')
     expect(h).toContain('busiest hub')
     expect(h).toContain('data-waffle-total="6"')
-    expect(h).toContain('sourced <strong>3</strong>')
+    // Spec 0073 (XR-HI5): each grade is a number block.
+    expect(h).toContain('<strong>3</strong><small>sourced')
     expect(h).toMatch(/aria-label="Proof trail of f-\d+"/)
     // No agent event: the dock says so and shows the graph's own counts, never a made-up agent.
     expect(h).toContain('data-dock-events="0"')

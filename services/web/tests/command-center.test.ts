@@ -159,7 +159,8 @@ describe('the workbench pulse (spec 0037)', () => {
     expect(h).toMatch(/Verified Facts<\/div><div class="n">18<\/div><small class="muted">9 entities, 15 active<\/small>/)
     expect(h).toMatch(/Spend Today<\/div><div class="n">\$0\.42<\/div>/)
     expect(h).toMatch(ASK_TILE)
-    expect(h).toMatch(/<nav class="cc-actions" aria-label="Quick actions"><a class="btn primary sm" href="\/agents\?new=1">.*New Agent<\/a><a class="btn sm" href="\/connect\?connect=1">.*Connect Provider<\/a><a class="btn sm" href="\/runs">.*Loops<\/a><\/nav>/)
+    // Spec 0073 (ROUTE-HOME): Start a run leads the quick actions; the others keep their words for a desktop.
+    expect(h).toMatch(/<nav class="cc-actions" aria-label="Quick actions"><a class="btn primary sm cc-start-run" data-testid="home-start-run" href="\/runs#start">.*Start a run<\/a><a class="btn sm" aria-label="New Agent" href="\/agents\?new=1">.*New Agent<\/span><\/a><a class="btn sm" aria-label="Connect Provider" href="\/connect\?connect=1">.*Connect Provider<\/span><\/a><a class="btn sm" aria-label="Loops" href="\/runs">.*Loops<\/span><\/a><\/nav>/)
     // Spec 0049: the static Lab Map (whose rooms said "not connected" whatever was live) is gone from the home page.
     expect(h).not.toContain('Lab Map')
     expect(h).not.toContain('lab-map')

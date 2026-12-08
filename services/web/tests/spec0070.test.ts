@@ -235,10 +235,11 @@ describe('XR-T03: the dock\'s waffle lights live as events are replayed', () => 
     const before = dock([]), after = dock(rtEvents)
     expect(before).toContain('data-waffle-live="0"')
     expect(before).not.toContain(' live"')
-    expect(before).not.toContain('touched live')
+    // Spec 0073 (XR-HI5): the touched-live number block is always there, at 0 and not lit before the first event.
+    expect(before).toContain('<li class="live" data-block="live"><strong>0</strong><small>touched live')
     const total = waffleLive(RT, waffleShares(RT), rtEvents).total
     expect(after).toContain(`data-waffle-live="${total}"`)
-    expect(after).toContain(`${total} touched live`)
+    expect(after).toContain(`<strong>${total}</strong><small>touched live`)
     expect((after.match(/class="xr-cell g-[a-z_]+ live"/g) ?? []).length).toBeGreaterThan(0)
     expect(after).toMatch(/data-live-grade="measured_live"> \+\d+ live/)
     // Spec 0069's empty squares keep their class.

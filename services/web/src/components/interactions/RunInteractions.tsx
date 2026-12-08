@@ -174,6 +174,9 @@ export function VerdictSorter({ events, still = false, compact = false }: { even
   const binY = (i: number) => 14 + i * 26
   const out = judgeX + 16, bend = (binX - out) * 0.4
   const binPath = (i: number) => `M${out},${H / 2} C${out + bend},${H / 2} ${binX - bend},${binY(i) + 9} ${binX},${binY(i) + 9}`
+  // Spec 0073 (XR-H15): the drifting label's own path stops short of its bin and rides above the stream, its text ending
+  // at the path's point, so it never covers the bin's "PASS 11".
+  const driftPath = (i: number) => `M${out},${H / 2 - 5} C${out + bend},${H / 2 - 5} ${binX - bend},${binY(i) + 3} ${binX - 6},${binY(i) + 3}`
   const lanePath = (i: number) => `M${laneX},${laneY(i)} C${laneX + 40},${laneY(i)} ${judgeX - 30},${H / 2} ${judgeX},${H / 2}`
   // The newest verdict: its lane's name drifts along its bin's stream.
   const newest = [...events].filter((e) => e.kind === 'step_completed' && e.verdict && e.nodeId).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))[0] ?? null
@@ -199,7 +202,7 @@ export function VerdictSorter({ events, still = false, compact = false }: { even
               <rect x={binX} y={binY(i)} width={124} height={18} rx={4} className={`xr-bin xr-bin-fill xr-c-${b.id}`} />
               <text x={binX + 8} y={binY(i) + 13}>{b.id} <tspan fontWeight="700"><CountUp value={b.count} /></tspan></text>
               {!still && b.count > 0 && <circle r={2.4} cx={0} cy={0} className={`xr-particle hub-orb-glide xr-c-${b.id}`} style={{ offsetPath: `path('${binPath(i)}')`, animationDuration: `${1.6 + i * 0.3}s` }} />}
-              {!still && i === driftBin && newest?.nodeId && <text className="xr-drift-label hub-orb-glide" data-drift={b.id} style={{ offsetPath: `path('${binPath(i)}')`, animationDuration: '4.2s' }}>{short(newest.nodeId, 12)}</text>}
+              {!still && i === driftBin && newest?.nodeId && <text className="xr-drift-label hub-orb-glide" data-drift={b.id} textAnchor="end" style={{ offsetPath: `path('${driftPath(i)}')`, animationDuration: '4.2s' }}>{short(newest.nodeId, 12)}</text>}
             </g>
           ))}
         </svg>

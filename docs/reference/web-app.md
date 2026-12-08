@@ -560,3 +560,27 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
   - **The dock:** the spotlight draws the spotlit node's local graph.
   - **The Compiled Wiki:** it opens at `/facts#wiki`, lights and opens the entities the events touched, badges every sentence with its evidence grade, gives every entity a row of grade cells, and shows the tangle becoming the tree.
 - Tested in `tests/spec0072.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).
+
+## The last twenty open items (spec 0073)
+
+[Spec 0073](../specs/0073-home-start-run-facts-dock-fold-hop-target-and-beat-sheet-parity.md):
+
+- **`/`:**
+  - The hero's quick actions start with **Start a run**, which jumps to `/runs#start`, the start form (`RunControls`' `id="start"`).
+  - The Default-if-no-reply card draws each ask's own question under "Needs your call", above its 24h bar. The question comes from the graph's ask node (`askQuestionMap()` over the bundled graphs); an unknown graph's ask says a question waits at its node.
+  - A phone's first screen holds the hero, the ask card, the overnight strip, the milestone track and the night shift; the Systems × Agents map follows them.
+- **`/facts`:**
+  - On a desktop the dock rises beside the toolbar, and its spotlight, waffle and proof trail (one line a step) all end above a 1440x900 fold. On a phone it is a strip of three tiles under a 220px stage.
+  - The waffle has I5's headline and five number blocks, counting up.
+  - The proof trail has the fixed asserted / certified / rejected / unasked legend, says when the checker refuses a line, and marks an unverified step "returned unasked".
+  - A Tangle → tree chip (the Compiled Wiki's own outline, small) opens `/facts#wiki`.
+- **`/harness`:** the hopping tag has a stem from its caret to the rim of the node it names (`placeHop()`'s `stem` and `tip`, `hopTarget()`).
+- **`/dictionary`:** a notebook routine that draws the same frame at every moment (`isStill()`, tried once offscreen) gets the engine's sweep (`paintSweep()`), so every card animates.
+- **Beats:**
+  - a contradiction's CONTRA pill;
+  - the sorter's drifting label clear of its bin;
+  - each agent's bot head in its own tone (`agentTone()`);
+  - `/runs`' night shift footer: JOB n · its name, the jobs on hold, and READY once none is going.
+
+  The spec lists each beat left out on purpose and what is drawn instead.
+- Tested in `tests/spec0073.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).

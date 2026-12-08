@@ -100,6 +100,17 @@ link pulses, an orb, the agent cursor, the clusters' bubbles and orreries (one l
 and local graph (its contradiction ringed); on /facts#wiki the tangle and the tree, the evidence-grade badges and the
 touched entities lit and open; on /facts#brain the bubbles and orreries. The seeds' outcome is kept as flags.
 
+Spec 0073 (spec0073_checks, assert_spec0073_pass): / shows its hero, Start a run (to /runs#start), the ask card, the
+overnight strip, the milestone track and the night shift whole on every first screen, a phone's included; the
+recorded-run phase also photographs / while the ask run waits (route key /#recorded-run, `<viewport>-home-recorded-run.png`,
+its error strings dropped), where the ask card fires with each ask's question above its 24h bar. /facts and
+/facts#recorded-run show the dock's spotlight, waffle and proof trail with all four rows whole on every first screen, I5's
+headline and five blocks, the trail's legend and the Tangle → tree chip, and a phone's stage is at most PHONE_STAGE_MAX px.
+/harness' hopping tag has a stem whose tip is on the node it names. /dictionary, in DICT_AUDIT's viewports, is audited:
+the API's 1:1 counts against the dictionary's manifest, a seeded sample of 32 cards from 32 categories each animating,
+and every rendered card of each visited page at least 11px with no static fallback; the manifest's dictionary_reconcile
+records those numbers. /runs#recorded-run shows the night shift's footer.
+
 Out come metrics.json (every route's numbers, /facts' canvas numbers from window.__HUB_GRAPH_METRICS__, and Wave 1's
 /facts assertions) and proof-manifest.json (the git commit, the dump's sha256, the database's counts, the time, the
 viewports, every PNG's sha256 and whether the assertions passed). Neither holds a path outside --out, a password, the
@@ -155,14 +166,17 @@ ROUTES = ("/", "/facts", "/agents", "/runs", "/work", "/loops", "/connect", "/di
 FIRST_SCREEN = {"/facts": (("facts-activity-chip",), ("desktop-dark", "desktop-light", "mobile-dark")),
                 # Spec 0064 (XR-MILESTONE-OVERNIGHT): and the one-row overnight strip under the milestone track.
                 # Spec 0066: and the Systems × Agents map in the hero's place.
-                "/": (("home-systems-map", "home-night-shift", "home-milestones", "home-default-if-no-reply", "home-changed-overnight"),
-                      ("desktop-dark", "desktop-light")),
+                # Spec 0073 (ROUTE-HOME): and the hero with its Start a run.
+                "/": (("home-systems-map", "home-night-shift", "home-milestones", "home-default-if-no-reply", "home-changed-overnight",
+                       "home-hero", "home-start-run"), ("desktop-dark", "desktop-light")),
                 # Spec 0066: the studio's palette and grid, and /notebook's graph card (its 3D stage or its empty state).
                 "/studio": (("studio-palette", "studio-grid"), ("desktop-dark", "desktop-light")),
                 "/notebook": (("notebook-graph",), ("desktop-dark", "desktop-light"))}
 # Spec 0068 (XR-MILESTONE-OVERNIGHT): a phone's first screen on / shows the overnight strip and the milestone track (the
 # map, night shift and asks follow them); a desktop's needs all five (FIRST_SCREEN).
-FIRST_SCREEN_PHONE = {"/": (("home-changed-overnight", "home-milestones"), ("mobile-dark",))}
+# Spec 0073 (ROUTE-HOME, XR-T09): and the hero, its Start a run, the ask card and the night shift (the map follows them).
+FIRST_SCREEN_PHONE = {"/": (("home-hero", "home-start-run", "home-default-if-no-reply", "home-changed-overnight", "home-milestones",
+                             "home-night-shift"), ("mobile-dark",))}
 # Scrollable containers on /studio start above the fold and extend past 900px as cards stack vertically.
 FIRST_SCREEN_START_ONLY = frozenset({"studio-palette", "studio-grid"})
 TESTIDS = {route: list(ids) for route, (ids, _) in FIRST_SCREEN.items()}
@@ -221,10 +235,18 @@ FACT_SUBJECT = "db:facts-db"  # the database the gate loads, as the ontology nam
 RUNS_RUN = {"route": "/runs", "key": "/runs#recorded-run", "shot": "runs-recorded-run"}
 FACTS_RUN = {"route": "/facts", "key": "/facts#recorded-run", "shot": "facts-recorded-run"}
 WIKI_RUN = {"route": "/facts#wiki", "key": "/facts#wiki", "shot": "facts-wiki"}
+# Spec 0073: the recorded-run phase's / capture (the ask card firing on gate-contradiction's paused ask), the dictionary's
+# seeded random-sample audit (DICT-RECONCILE), the dictionary's own counts, and the tallest a phone's /facts stage may be.
+HOME_RUN = {"route": "/", "key": "/#recorded-run", "shot": "home-recorded-run"}
+DICT_DATA = WEB / "src" / "lib" / "dictionary-data" / "manifest-meta.json"
+DICT_AUDIT = {"seed": "spec0073-dict-reconcile", "cards": 32, "viewports": ["desktop-dark"], "page_size": 24}
+PHONE_STAGE_MAX = 230
+HOME_FIRST_SCREEN = ("hero", "start_run", "ask", "overnight", "milestones", "night_shift")
 # The driver's raw error strings, kept out of metrics.json and the manifest for the captures that could quote a notebook
-# path, an entity id or a secret (the notebook's pages, /facts#recorded-run and /facts#wiki): only their counts stay.
+# path, an entity id or a secret (the notebook's pages, /facts#recorded-run, /facts#wiki and spec 0073's /#recorded-run):
+# only their counts stay.
 ERROR_TEXTS = ("console_error_texts", "page_error_texts", "bad_responses")
-REDACTED_RUN_ROUTES = (FACTS_RUN["key"], WIKI_RUN["key"])
+REDACTED_RUN_ROUTES = (FACTS_RUN["key"], WIKI_RUN["key"], HOME_RUN["key"])
 ROLES = ("loop_engine", "facts_loader", "facts_reader")
 DB_NAME = "hub_facts"
 PG_BIN_DIRS = ("/usr/lib/postgresql/16/bin", "/opt/homebrew/opt/postgresql@16/bin", "/usr/local/opt/postgresql@16/bin")
@@ -770,6 +792,111 @@ def evaluate_spec0072(r: dict) -> list[str]:
     return fails
 
 
+def dictionary_expected() -> dict:
+    """Spec 0073 (DICT-RECONCILE): the dictionary's own counts (manifest-meta.json): its words, paper terms and cards."""
+    m = json.loads(DICT_DATA.read_text(encoding="utf-8"))
+    return {"words": m["words"], "pdf_terms": m["pdf_terms"], "total_cards": m["total_cards"]}
+
+
+def evaluate_spec0073(r: dict, expect: dict | None = None) -> list[str]:
+    """Spec 0073, as boxes, counts and flags: / 's six first-screen parts whole on every first screen and Start a run
+    going to /runs' start form; /#recorded-run's ask card firing with its real question above its 24h bar; /facts'
+    three dock panels and the proof trail's every row whole on the first screen (a phone's stage at most
+    PHONE_STAGE_MAX px), with I5's headline and blocks, the trail's legend and the Tangle → tree chip; /harness' hopping
+    tag pointing at the node it names; /dictionary's seeded random-sample audit and 1:1 counts (`expect`); /runs'
+    night-shift footer after the recorded run."""
+    route, viewport = r["route"], r["viewport"]
+    vh, phone = _vh(viewport), viewport.startswith("mobile")
+    x = r.get("spec0073") or {}
+    fails: list[str] = []
+
+    def need(ok: bool, what: str) -> None:
+        if not ok:
+            fails.append(what)
+
+    if route in ("/", HOME_RUN["key"]):
+        h = x.get("home")
+        if not h:
+            return ["no Command Center hero on /"]
+        off = [k for k in HOME_FIRST_SCREEN if not (h.get("first_screen") or {}).get(k)]
+        need(not off, f"not whole on the first screen: {', '.join(off)}")
+        need(h.get("start_run_href") == "/runs#start", f"Start a run goes to {h.get('start_run_href')}, not /runs#start")
+        need(h.get("deadline_bars", 0) > 0, "the ask card has no 24h deadline bar")
+        if route == HOME_RUN["key"]:
+            need(h.get("ask_state") in ("waiting", "overdue") and h.get("ask_items", 0) > 0,
+                 f"the ask card does not fire on the paused ask (state {h.get('ask_state')}, {h.get('ask_items')} asks)")
+            need(h.get("questions", 0) == h.get("ask_items", 0) and h.get("questions_known", 0) == h.get("ask_items", 0),
+                 f"{h.get('questions_known')} of {h.get('ask_items')} asks draw their question line")
+            need(h.get("questions_on_screen", 0) > 0 and bool(h.get("question_above_bar")), "the question line is not above the deadline bar on the first screen")
+    if route in ("/facts", FACTS_RUN["key"]):
+        d = x.get("dock")
+        if not d:
+            return fails + ["no facts dock"]
+        for k in ("spotlight", "waffle", "proof"):
+            need(bool(d.get(k)), f"the dock's {k} is not whole on the first screen")
+        need(d.get("proof_rows", 0) == 4 and d.get("proof_rows_on_screen") == d.get("proof_rows"),
+             f"{d.get('proof_rows_on_screen')} of {d.get('proof_rows')} proof-trail rows on the first screen, not 4 of 4")
+        need(bool(d.get("headline")) and d.get("blocks") == 5, f"the waffle's headline {d.get('headline')} and {d.get('blocks')} number blocks, not 5")
+        need(d.get("legend") == 4, f"the proof trail's legend has {d.get('legend')} states, not 4")
+        need(bool(d.get("tree")) and d.get("tangle_nodes", 0) > 0 and d.get("tree_nodes", 0) > 1 and d.get("tree_href") == "#wiki",
+             f"Tangle → tree chip: {d.get('tangle_nodes')} tangle nodes, {d.get('tree_nodes')} tree nodes, to {d.get('tree_href')}")
+        need(bool(d.get("tree_on_screen")), "the Tangle → tree chip is not on the first screen")
+        st = d.get("stage") or {}
+        need(isinstance(st.get("top"), (int, float)) and 0 <= st["top"] < vh, f"the stage starts at {st.get('top')}, not on the first screen")
+        if phone:
+            need((st.get("height") or 0) <= PHONE_STAGE_MAX, f"a phone's stage is {st.get('height')}px tall, over {PHONE_STAGE_MAX}")
+    if route == "/harness":
+        t = x.get("hop_tip")
+        if not t:
+            fails.append("no hopping tag pointer on /harness")
+        else:
+            need(bool(t.get("stem")), "the hopping tag has no stem to its node")
+            need(bool(t.get("tip_on_named")) and isinstance(t.get("tip_gap"), (int, float)) and t["tip_gap"] <= 0.5,
+                 f"the hopping tag's tip is not on the node it names (on it {t.get('tip_on_named')}, {t.get('tip_gap')} from the dot)")
+    if route == "/dictionary" and viewport in DICT_AUDIT["viewports"]:
+        a = r.get("dictionary_audit")
+        if not a:
+            fails.append("no dictionary sample audit")
+        elif a.get("error"):
+            fails.append("dictionary sample audit failed")
+        else:
+            e = expect or {}
+            need(a.get("sampled_cards", 0) >= DICT_AUDIT["cards"] and a.get("categories_sampled") == a.get("sampled_cards"),
+                 f"{a.get('sampled_cards')} cards sampled from {a.get('categories_sampled')} categories, not {DICT_AUDIT['cards']} from as many")
+            need(a.get("animated_cards") == a.get("sampled_cards"), f"{a.get('animated_cards')} of {a.get('sampled_cards')} sampled cards animate")
+            need(a.get("rendered_static_fallback_cards") == 0 and a.get("sampled_static_fallback_cards") == 0,
+                 f"static fallbacks: {a.get('rendered_static_fallback_cards')} rendered, {a.get('sampled_static_fallback_cards')} sampled")
+            for k in ("rendered_min_card_font_px", "sampled_min_card_font_px"):
+                need(isinstance(a.get(k), (int, float)) and a[k] >= DICT_MIN_FONT_PX, f"{k} {a.get(k)} < {DICT_MIN_FONT_PX}")
+            need(a.get("rendered_cards_checked", 0) >= a.get("sampled_cards", 0), f"{a.get('rendered_cards_checked')} rendered cards checked")
+            if e:
+                need(a.get("words_present") == e["words"] and not a.get("words_extra"), f"words {a.get('words_present')} of {e['words']} ({a.get('words_extra')} extra)")
+                need(a.get("pdf_terms_present") == e["pdf_terms"], f"paper terms {a.get('pdf_terms_present')} of {e['pdf_terms']}")
+                need(a.get("cards_served") == e["total_cards"] == a.get("cards_total"), f"{a.get('cards_served')} cards served of {e['total_cards']}")
+    if route == RUNS_RUN["key"]:
+        f = x.get("night_foot")
+        need(bool(f) and f.get("job", 0) > 0, f"no night-shift footer naming its newest job ({f})")
+    return fails
+
+
+def dictionary_reconcile(results: list[dict], expect: dict) -> dict | None:
+    """Spec 0073 (DICT-RECONCILE): the reconciliation the backlog item names, from the gate's own audit: words and paper
+    terms present against expected, the static fallbacks and smallest card text over every card read, and the sample."""
+    a = next((r.get("dictionary_audit") for r in results if r["route"] == "/dictionary" and r.get("dictionary_audit")
+              and not r["dictionary_audit"].get("error")), None)
+    if not a:
+        return None
+    page = [r.get("dictionary_cards") or {} for r in results if r["route"] == "/dictionary"]
+    fonts = [v for v in [a.get("rendered_min_card_font_px"), a.get("sampled_min_card_font_px")] + [p.get("min_card_font_px") for p in page]
+             if isinstance(v, (int, float))]
+    return {"words_present": a.get("words_present"), "words_expected": expect["words"], "pdf_terms_present": a.get("pdf_terms_present"),
+            "pdf_terms_expected": expect["pdf_terms"], "cards_served": a.get("cards_served"), "cards_expected": expect["total_cards"],
+            "static_fallback_cards": (a.get("rendered_static_fallback_cards") or 0) + sum(p.get("static_fallback_cards") or 0 for p in page),
+            "min_card_text_px": min(fonts) if fonts else None, "sampled_cards": a.get("sampled_cards"), "animated_cards": a.get("animated_cards"),
+            "categories_sampled": a.get("categories_sampled"), "categories_total": a.get("categories_total"),
+            "rendered_cards_checked": (a.get("rendered_cards_checked") or 0) + sum(p.get("cards") or 0 for p in page), "seed": DICT_AUDIT["seed"]}
+
+
 def evaluate_beats_run(r: dict) -> list[str]:
     """Spec 0072: a recorded-run capture: healthy, UI-LAYOUT and its beats."""
     return evaluate_route(r) + evaluate_layout(r) + evaluate_spec0072(r)
@@ -809,7 +936,7 @@ def first_screen_delta(results: list[dict], baseline_sha: str | None) -> dict:
 
 def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseline_sha: str | None = None,
                   run_results: list[dict] | None = None, seed: dict | None = None, notebook: bool = False,
-                  seeds: dict | None = None) -> dict:
+                  seeds: dict | None = None, dict_expect: dict | None = None) -> dict:
     """metrics.json: every route by viewport, /facts' canvas numbers, Wave 1's assertions by viewport, spec 0062's
     layout and page assertions and first-screen change, and spec 0064's brain capture (/facts#brain, among `results`)
     and recorded-run phase (`run_results`, /runs/<id> after `seed`)."""
@@ -821,6 +948,16 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
     s71: dict = {}
     sheet_run: dict = {}
     s72: dict = {}
+    s73: dict = {}
+    expect = dict_expect if dict_expect is not None else dictionary_expected()
+    for r in results:
+        if r["route"] in ("/", "/facts", "/harness", "/dictionary"):
+            f = evaluate_spec0073(r, expect)
+            s73.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
+    for r in run_results or []:
+        if r["route"] in (FACTS_RUN["key"], RUNS_RUN["key"]):
+            f = evaluate_spec0073(r, expect)
+            s73.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
     for r in results:
         if r["route"] == BRAIN["key"]:
             f = evaluate_spec0072(r)
@@ -839,6 +976,11 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
         if r["route"] == AGENT_SHEET_RUN["key"]:
             f = evaluate_agent_sheet_run(r)
             sheet_run[r["viewport"]] = {"pass": not f, "failures": f}
+            continue
+        if r["route"] == HOME_RUN["key"]:
+            # Spec 0073 (XR-T09, XR-HI7): / after the ask run paused: healthy, UI-LAYOUT and the ask card firing.
+            f = evaluate_route(r) + evaluate_layout(r) + evaluate_spec0073(r, expect)
+            s73.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
             continue
         f = evaluate_run_detail(r, seed)
         run_detail.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
@@ -894,6 +1036,10 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             "spec0072_checks": s72, "spec0072_seeds": seeds, "spec0072_seed_failures": evaluate_seeds(seeds),
             "spec0072_pass": all(k in s72 for k in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"], BRAIN["key"]))
             and all(c["pass"] for by in s72.values() for c in by.values()) and not evaluate_seeds(seeds),
+            "spec0073_checks": s73, "dictionary_reconcile": dictionary_reconcile(results, expect),
+            "spec0073_pass": all(k in s73 for k in ("/", HOME_RUN["key"], "/facts", FACTS_RUN["key"], "/harness", "/dictionary", RUNS_RUN["key"]))
+            and all(c["pass"] for by in s73.values() for c in by.values())
+            and any(r["route"] == "/dictionary" and r.get("dictionary_audit") for r in results),
             "spec0071_checks": s71, "agent_sheet_run_checks": sheet_run,
             "spec0071_pass": all(route in s71 for route in ("/", "/agents", AGENT_SHEET_RUN["route"]))
             and all(c["pass"] for by in s71.values() for c in by.values())
@@ -929,6 +1075,8 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
                 for v, c in by.items() if not c["pass"]}
     if metrics["spec0072_seed_failures"]:
         s72_fail["seeds"] = metrics["spec0072_seed_failures"]
+    s73_fail = {f"{route} {v}": c["failures"] for route, by in metrics["spec0073_checks"].items()
+                for v, c in by.items() if not c["pass"]}
     assert_facts = bool(metrics["facts_assertions"]) and not facts_fail
     match = counts_match(header, db_counts)
     return {
@@ -953,7 +1101,8 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "extra_captures": [BRAIN["key"]] + [p["key"] for p in NOTEBOOK_PAGES.values() if p["key"] in metrics["routes"]]
         + ([AGENTS_RUN["key"]] if metrics["agents_run_checks"] else [])
         + ([AGENT_SHEET_RUN["key"]] if metrics["agent_sheet_run_checks"] else [])
-        + [k for k in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"]) if k in metrics["spec0072_checks"]],
+        + [k for k in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"]) if k in metrics["spec0072_checks"]]
+        + ([HOME_RUN["key"]] if HOME_RUN["key"] in metrics["spec0073_checks"] else []),
         "run_detail_routes": sorted(metrics["run_detail_checks"]),
         "viewports": [dict(v) for v in VIEWPORTS],
         "screenshots": files,
@@ -984,11 +1133,16 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "assert_spec0072_pass": metrics["spec0072_pass"],
         "spec0072_failures": s72_fail,
         "spec0072_seeds": {k: v for k, v in (metrics.get("spec0072_seeds") or {}).items() if isinstance(v, bool)},
+        # Spec 0073: flags and counts only; the dictionary's reconciliation names no term or category.
+        "assert_spec0073_pass": metrics["spec0073_pass"],
+        "spec0073_failures": s73_fail,
+        "dictionary_reconcile": metrics["dictionary_reconcile"],
         # Only a real export whose header the database matches can pass: a fixture self-test never does.
         "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0
                       and metrics["ui_layout_pass"] and metrics["spec0062_pass"] and metrics["spec0063_pass"]
                       and metrics["spec0066_pass"] and metrics["brain_pass"] and metrics["run_detail_pass"]
-                      and metrics["spec0070_pass"] and metrics["spec0071_pass"] and metrics["spec0072_pass"]),
+                      and metrics["spec0070_pass"] and metrics["spec0071_pass"] and metrics["spec0072_pass"]
+                      and metrics["spec0073_pass"]),
     }
 
 
@@ -1449,8 +1603,11 @@ def harness(args: argparse.Namespace) -> int:
                 driver = {"base_url": base, "cookie": {"name": "hub_session", "value": cookie},
                           "viewports": list(VIEWPORTS), "out_dir": str(out), "playwright_module": args.playwright_module,
                           "chromium": args.chromium, "baseline_dir": str(baseline) if baseline else ""}
+                dict_expect = dictionary_expected()
                 results = run_driver({**driver, "phase": "empty-workbench", "routes": list(ROUTES), "testids": TESTIDS,
                                       "results": str(work / "results.json"),
+                                      # Spec 0073 (DICT-RECONCILE): /dictionary's seeded random-sample audit.
+                                      "dictionary_audit": {**DICT_AUDIT, "words_expected": dict_expect["words"]},
                                       "brain": {**BRAIN, "viewports": [v["name"] for v in VIEWPORTS]}}, work)
                 # Spec 0068: one real notebook folder and note, under their route keys (their paths are not written).
                 pages = notebook_pages(Path(notebook_dir)) if notebook_dir else {}
@@ -1480,7 +1637,8 @@ def harness(args: argparse.Namespace) -> int:
                 # Spec 0071 (XR-T10, XR-HI1, XR-M24): and /agents/builder, whose node ran in it, under its own key; the
                 # driver gets the seeded run's id only to say whether the sessions list holds it.
                 # Spec 0072: and /runs, /facts and /facts#wiki, each under its own route key.
-                beats = (RUNS_RUN, FACTS_RUN, WIKI_RUN)
+                # Spec 0073 (XR-T09, XR-HI7): and / while gate-contradiction waits on its ask, under its own route key.
+                beats = (RUNS_RUN, FACTS_RUN, WIKI_RUN, HOME_RUN)
                 run_results = run_driver({**driver, "phase": "recorded-run", "routes": [RUN_DETAIL_ROUTE, AGENTS_RUN["route"], AGENT_SHEET_RUN["route"], *(b["route"] for b in beats)],
                                           "testids": {}, "results": str(work / "results-run.json"), "seed_run_id": RUN_SEED["run_id"],
                                           "shot_names": {RUN_DETAIL_ROUTE: RUN_DETAIL_SHOT, AGENTS_RUN["route"]: AGENTS_RUN["shot"],
@@ -1493,7 +1651,8 @@ def harness(args: argparse.Namespace) -> int:
                  "loop_tables": len(after), "loop_ontology_projection_rows": sum(after.get(t, 0) for t in PROJECTION),
                  "loop_nonempty_tables": sorted(t for t, n in workbench_rows.items() if n),
                  "loop_rows_after_seed": sum(n for t, n in after_seed.items() if t not in PROJECTION)}
-    metrics = build_metrics(results, db_counts, mode, baseline_sha, run_results=run_results, seed=seed, notebook=bool(notebook_dir), seeds=seeds)
+    metrics = build_metrics(results, db_counts, mode, baseline_sha, run_results=run_results, seed=seed, notebook=bool(notebook_dir), seeds=seeds,
+                            dict_expect=dict_expect)
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2, sort_keys=True) + "\n")
     shots = [{"file": r[key], "route": r["route"], "viewport": r["viewport"], "capture": cap,
               "phase": r.get("phase", "empty-workbench")}
@@ -1531,6 +1690,10 @@ def harness(args: argparse.Namespace) -> int:
                       "run_detail": {r["viewport"]: {"stamps": r.get("stamps"), "org_chart": r.get("org_chart")} for r in run_results if r["route"] == RUN_DETAIL_ROUTE},
                       "assert_spec0072_pass": manifest["assert_spec0072_pass"], "spec0072_failures": manifest["spec0072_failures"],
                       "spec0072_seeds": manifest["spec0072_seeds"],
+                      "assert_spec0073_pass": manifest["assert_spec0073_pass"], "spec0073_failures": manifest["spec0073_failures"],
+                      "dictionary_reconcile": manifest["dictionary_reconcile"],
+                      "spec0073": {f"{r['route']} {r['viewport']}": r.get("spec0073") for r in results + run_results
+                                   if r["route"] in ("/", "/facts", "/harness", HOME_RUN["key"], FACTS_RUN["key"], RUNS_RUN["key"])},
                       "spec0072": {f"{r['route']} {r['viewport']}": {k: r.get(k) for k in ("runs_beats", "facts_dock_beats", "wiki") if r.get(k) is not None}
                                    | ({"gl_xr": (r.get("gl_state") or {}).get("xr")} if r["route"] == FACTS_RUN["key"] else {})
                                    | ({"brain_clusters": (r.get("brain") or {}).get("clusters")} if r["route"] == BRAIN["key"] else {})

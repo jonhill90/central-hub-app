@@ -36,11 +36,11 @@ const LEAK = new RegExp(['/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini'
 
 describe('the side menu in four sections (spec 0067)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('has Command, Fleet & Infra, Knowledge and Tools with twelve links, /harness named Architecture', () => {
+  it('has Command, Fleet & Infra, Knowledge and Tools with thirteen links (spec 0076: Loops), /harness named Architecture', () => {
     expect(nav.sections.map((s) => s.label)).toEqual(['Command', 'Fleet & Infra', 'Knowledge', 'Tools'])
     const links = nav.sections.flatMap((s) => s.links)
-    expect(links).toHaveLength(12)
-    expect(links.map((l) => l.href)).toEqual(['/', '/work', '/runs', '/chat', '/agents', '/systems', '/connect', '/notebook', '/facts', '/studio', '/harness', '/dictionary'])
+    expect(links).toHaveLength(13)
+    expect(links.map((l) => l.href)).toEqual(['/', '/work', '/runs', '/loops', '/chat', '/agents', '/systems', '/connect', '/notebook', '/facts', '/studio', '/harness', '/dictionary'])
     const harness = links.find((l) => l.href === '/harness')!
     expect(harness.label).toBe('Architecture')
     expect(harness.hint).toMatch(/harness/i)
@@ -53,15 +53,16 @@ describe('the side menu in four sections (spec 0067)', () => {
     expect(src('src/components/TopBarTools.tsx')).toContain('<Link href="/profile"')
     expect(src('src/components/Shell.tsx')).toContain('<Avatar viewer={viewer} />')
   })
-  it('marks Runs on /loops and /runs, and finds Runs by "loops" and Architecture by "harness"', () => {
-    for (const p of ['/runs', '/loops', '/runs/run-1']) expect(currentLink(nav, p)?.id, p).toBe('runs')
+  it('marks Runs on /runs, Loops on /loops (spec 0076), and finds Loops by "loops" and Architecture by "harness"', () => {
+    for (const p of ['/runs', '/runs/run-1']) expect(currentLink(nav, p)?.id, p).toBe('runs')
+    expect(currentLink(nav, '/loops')?.id).toBe('loops')
     const links = flattenNav(nav)
-    expect(filterLinks(links, 'loops').map((l) => l.href)).toEqual(['/runs'])
+    expect(filterLinks(links, 'loops').map((l) => l.href)).toEqual(['/loops'])
     expect(filterLinks(links, 'harness').map((l) => l.href)).toEqual(['/harness'])
   })
-  it('CI counts the twelve links and the home page\'s three quick actions', () => {
-    // Spec 0073: Start a run joins the home page's quick actions (12 sidebar + 4 quick actions = 16).
-    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 16')
+  it('CI counts the thirteen links and the home page\'s four quick actions', () => {
+    // Spec 0073: Start a run joins the home page's quick actions; spec 0076: Loops joins the menu (13 + 4 = 17).
+    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 17')
   })
 })
 
@@ -241,7 +242,8 @@ describe('the Box Builder on /systems, out of /agents (spec 0067)', () => {
     expect(h).toContain('data-testid="agents-boxes-link"')
     expect(h).toContain('Manage container boxes &amp; templates on Systems →')
     await expect(Agents({ searchParams: Promise.resolve({ view: 'boxes' }) })).rejects.toMatchObject({ digest: expect.stringContaining('/systems#systems-box-builder') })
-    expect(src('src/app/harness/page.tsx')).toContain("href: '/systems#systems-box-builder'")
+    // Spec 0076: /harness' link to the Box Builder is the control-plane map's Agent boxes card.
+    expect(src('src/lib/control-plane.ts')).toContain("href: '/systems#systems-box-builder'")
   })
   it('/systems shows the Connected Systems cards, the Proxmox racks and the Box Builder, read-only with loop control off', async () => {
     delete process.env.LOOP_ENGINE_API_URL

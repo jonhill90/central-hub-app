@@ -2,6 +2,9 @@ import type { ReactNode } from 'react'
 import '@/styles/app.css'
 // Spec 0054: the shared motion vocabulary and the X-research interaction components' styles, after app.css.
 import '@/styles/motion.css'
+// Spec 0076: the loop graph explorer's and the studio builder's own sheets, after the shared ones.
+import '@/styles/loops.css'
+import '@/styles/studio.css'
 import { hub } from '@/lib/hub'
 import { buildNav } from '@/lib/nav'
 import { readPendingAsks, readViewer } from '@/lib/viewer'

@@ -249,10 +249,11 @@ describe('the Systems × Agents map (spec 0066)', () => {
 
 describe('the dashboard studio\'s layouts (spec 0066)', () => {
   it('has five presets and twelve widgets, the prompt box among them', () => {
-    expect(PRESETS.map((p) => `${p.name} (${p.inspiration})`)).toEqual(['Command Ops (Grafana Night)', 'Focus Desk (Linear)', 'SRE Systems (Datadog)', 'Morning Briefing (Briefing)', 'Blank Canvas (Your own)'])
-    expect(WIDGET_IDS).toHaveLength(12)
+    // Spec 0076 puts its three starter pages before these presets and adds nine data widgets (tests/spec0076-studio.test.ts).
+    expect(PRESETS.slice(3).map((p) => `${p.name} (${p.inspiration})`)).toEqual(['Command Ops (Grafana Night)', 'Focus Desk (Linear)', 'SRE Systems (Datadog)', 'Morning Briefing (Briefing)', 'Blank Canvas (Your own)'])
+    expect(WIDGET_IDS.slice(0, 12)).toHaveLength(12)
     expect(WIDGETS.custom_box.title).toBe('Custom Wireframe / Prompt Box')
-    expect([...WIDTHS]).toEqual([3, 4, 6, 8, 12]); expect([...HEIGHTS]).toEqual(['sm', 'md', 'lg'])
+    expect([...WIDTHS]).toEqual([3, 4, 6, 8, 9, 12])  // spec 0076: 9 for its 3-col span; expect([...HEIGHTS]).toEqual(['sm', 'md', 'lg'])
     expect(STUDIO_KEY).toBe('central-hub-studio-v1')
     expect(presetLayout('blank').cards).toEqual([])
     const sre = presetLayout('sre-systems')
@@ -313,13 +314,14 @@ const STUDIO_DATA: StudioData = {
 describe('the /studio page (spec 0066)', () => {
   it('draws the Command Ops preset by default, the palette and the export button, every live widget from real data', () => {
     const h = html(createElement(DashboardStudio, { data: STUDIO_DATA }))
-    expect(h).toContain('data-testid="studio" data-cards="7" data-preset="command-ops"')
+    // Spec 0076: the first starter page, Command Overview, opens by default.
+    expect(h).toContain('data-testid="studio" data-cards="11" data-preset="command-overview"')
     for (const id of ['studio-presets', 'studio-palette', 'studio-grid', 'studio-export']) expect(h).toContain(`data-testid="${id}"`)
     for (const id of WIDGET_IDS) expect(h).toContain(`aria-label="Add ${WIDGETS[id].title.replace(/&/g, '&amp;')}"`)
     expect(h).toMatch(/data-card="systems_map-1" data-widget="systems_map" data-w="8" data-h="lg"/)
     expect(h).toContain('style="grid-column:span 8"')
     expect(h).toContain('data-testid="home-systems-map"')
-    expect(h).toMatch(/aria-pressed="true" title="[^"]+"><strong>Command Ops<\/strong>/)
+    expect(h).toMatch(/role="tab" class="studio-tab" aria-selected="true"[^>]*>.*Command Overview/)
     expect(h).toContain('Export layout brief')
   })
   it('the page reads the hub on the server and is in the side menu under Tools (spec 0067), wide', async () => {
@@ -379,13 +381,14 @@ describe('the top bar\'s feedback pins (spec 0066)', () => {
 // --- what spec 0066 took out, and its rules ---------------------------------------------------------------------------------
 
 describe('what spec 0066 took out, and its rules', () => {
-  it('the orbital hologram, the orrery and the notebook\'s dot-globe are gone; the harness keeps its atlas, pipeline, C4 and topology', async () => {
+  it('the orbital hologram, the orrery and the notebook\'s dot-globe are gone; the harness keeps its pipeline, C4 and topology', async () => {
     for (const f of ['src/components/HomeHero.tsx', 'src/components/HomeBrain3D.tsx', 'src/components/harness/LoopOrrery.tsx', 'src/components/NotebookOrbitCard.tsx', 'src/lib/notebook-orbit.ts']) expect(existsSync(f), f).toBe(false)
     delete process.env.LOOP_ENGINE_API_URL
     const h = html(await Harness())
     expect(h).not.toMatch(/harness-orrery|Loop orrery/)
     for (const id of ['harness-loop-lab', 'harness-pipeline']) expect(h).toContain(`data-testid="${id}"`)
-    expect(h).toContain('Harness flow atlas')
+    // Spec 0076: the flow atlas gave way to the control-plane map.
+    expect(h).not.toContain('Harness flow atlas'); expect(h).toContain('data-testid="harness-control-plane"')
     expect(h).toContain('aria-label="Architecture and loop topology"')
     expect(src('src/styles/app.css')).not.toMatch(/\.hh-|\.nbo|hv-orbit|home-hero/)
   })

@@ -1,0 +1,148 @@
+/* Spec 0076: /loops, the loop graph explorer (LoopGraphSvg.tsx, loop-graph-layout.ts) and its nested loop frames.
+   Every colour is a theme token; the stage pans and zooms inside its own box, so the page never scrolls sideways. */
+
+/* The explorer: filters and search, the graph rail, the drawing. */
+.lx { display: grid; gap: 12px; margin: 0 0 20px; min-width: 0; }
+.lx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.lx-filters { display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: 100%; padding: 3px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.lx-filter { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; font-size: 13px; font-weight: 600; color: var(--muted); background: none; border: 1px solid transparent; border-radius: var(--radius); }
+.lx-filter b { font-variant-numeric: tabular-nums; color: var(--text); }
+.lx-filter:hover { color: var(--text); background: var(--raised); }
+.lx-filter[aria-pressed="true"] { color: var(--text); background: var(--surface); border-color: var(--info); box-shadow: var(--shadow-sm); }
+.lx-filter:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.lx-search { display: flex; align-items: center; gap: 6px; flex: 1 1 200px; max-width: 360px; min-width: 0; padding: 0 10px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.lx-search input { flex: 1; min-width: 0; padding: 6px 0; font: inherit; font-size: 13px; color: var(--text); background: none; border: 0; outline: none; }
+.lx-note { margin: -4px 0 0; }
+.lx-body { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 14px; align-items: start; min-width: 0; }
+.lx-rail { position: sticky; top: 72px; max-height: calc(100vh - 96px); overflow: auto; min-width: 0; padding: 8px; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.lx-rail ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.lx-card { display: grid; gap: 3px; width: 100%; padding: 8px 10px; text-align: left; color: var(--text); background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); cursor: pointer; }
+.lx-card strong { font-size: 13px; overflow-wrap: anywhere; }
+.lx-card small { font-size: 11.5px; }
+.lx-card:hover { border-color: var(--info); background: var(--raised); }
+.lx-card[aria-current="true"] { border-color: var(--info); background: var(--info-bg); box-shadow: inset 3px 0 0 var(--info); }
+.lx-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.lx-tag { padding: 0 7px; font-size: 10.5px; font-weight: 650; line-height: 1.7; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; }
+.lx-tag.op { color: var(--info); border-color: var(--info); }
+.lx-main { display: grid; gap: 8px; min-width: 0; }
+.lx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; }
+.lx-head h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.lx-runs { margin-left: auto; }
+.lx-desc { margin: 0; max-width: 110ch; color: var(--muted); }
+
+/* The drawing and its inspector rail. */
+.lg { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; min-width: 0; }
+.lg-stage-wrap { display: grid; gap: 6px; min-width: 0; container-type: inline-size; }
+.lg-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.lg-toolbar .tool { padding: 5px; }
+.lg-zoom { min-width: 44px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); text-align: center; }
+.lg-folds { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.lg-fold { max-width: 100%; padding: 2px 10px; font-size: 11.5px; font-weight: 600; color: var(--muted); background: var(--surface-subtle); border: 1px dashed var(--border); border-radius: 999px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-fold[aria-pressed="true"] { color: var(--text); border-style: solid; border-color: var(--info); background: var(--info-bg); }
+.lg-hint { margin-left: auto; }
+.lg-stage { position: relative; width: 100%; height: clamp(380px, calc(100cqw * var(--lg-ratio, .45)), min(80vh, 980px)); overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius); background-color: var(--surface-subtle); background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px); background-size: 16px 16px; }
+.lg-svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: pan-y pinch-zoom; user-select: none; }
+.lg-svg:active { cursor: grabbing; }
+
+/* Loop frames. */
+.lg-frame-box { fill: color-mix(in srgb, var(--info) 5%, transparent); stroke: var(--info); stroke-width: 1.4; stroke-dasharray: 7 5; }
+.lg-frame-pill { fill: var(--surface); stroke: var(--info); }
+.lg-frame-text { fill: var(--info); font: 650 12px system-ui, sans-serif; }
+.lg-frame-head { cursor: pointer; }
+.lg-frame-head:hover .lg-frame-pill, .lg-frame-head:focus-visible .lg-frame-pill { fill: var(--info-bg); stroke-width: 2; }
+.lg-frame-head:focus { outline: none; }
+
+/* Edges and their pills. */
+.lg-line { fill: none; stroke: var(--muted); stroke-width: 1.7; }
+.lg-edge-hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
+.lg-arrow { fill: var(--muted); }
+.lg-edge.r-back .lg-line { stroke-dasharray: 6 4; }
+.lg-edge.on-PASS .lg-line, .lg-edge.on-YES .lg-line { stroke: var(--text); }
+.lg-edge.on-FAIL .lg-line, .lg-edge.on-NO .lg-line { stroke: var(--danger); }
+.lg-edge.on-BLOCKED .lg-line, .lg-edge.on-ESCALATE .lg-line, .lg-edge.on-OTHERWISE .lg-line, .lg-edge.lg-exhausted .lg-line { stroke: var(--warn); }
+.lg-pill { fill: var(--surface); stroke: var(--border); }
+.lg-pill-text { fill: var(--text); font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.lg-pill-g { cursor: pointer; }
+.lg-pill-g.on-PASS .lg-pill, .lg-pill-g.on-YES .lg-pill { stroke: var(--text); }
+.lg-pill-g.on-FAIL .lg-pill, .lg-pill-g.on-NO .lg-pill { stroke: var(--danger); fill: var(--danger-bg); }
+.lg-pill-g.on-BLOCKED .lg-pill, .lg-pill-g.on-ESCALATE .lg-pill, .lg-pill-g.on-OTHERWISE .lg-pill, .lg-pill-g.lg-exhausted .lg-pill { stroke: var(--warn); fill: var(--warn-bg); }
+.lg-pill-g:focus { outline: none; }
+.lg-pill-g:focus-visible .lg-pill, .lg-pill-g[aria-pressed="true"] .lg-pill { stroke-width: 2.4; }
+.lg-edge, .lg-pill-g, .lg-node { transition: opacity .15s; }
+.lg-dim { opacity: .2; }
+.lg-lit .lg-line { stroke-width: 2.6; }
+
+/* Cards. */
+.lg-node { cursor: pointer; }
+.lg-node:focus { outline: none; }
+.lg-card { fill: var(--surface); stroke: var(--border); stroke-width: 1.4; filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text) 14%, transparent)); }
+.lg-stack { fill: var(--raised); }
+.lg-node:hover .lg-card { stroke: var(--info); }
+.lg-node:focus-visible .lg-card, .lg-sel .lg-card { stroke: var(--info); stroke-width: 2.6; }
+.lg-entry .lg-card { stroke: var(--text); stroke-width: 2; }
+.k-abort .lg-card { stroke-dasharray: 5 3; }
+.lg-rail { fill: var(--muted); }
+.k-worker .lg-rail { fill: var(--info); }
+.k-judge .lg-rail, .k-panel .lg-rail { fill: var(--logo-light); }
+.k-script .lg-rail { fill: var(--cat-2); }
+.k-diamond .lg-rail, .k-deliver .lg-rail { fill: var(--text); }
+.k-ask .lg-rail { fill: var(--warn); }
+.k-abort .lg-rail { fill: var(--danger); }
+.k-subloop .lg-rail { fill: var(--info); }
+.lg-badge { fill: var(--surface-subtle); stroke: var(--border-subtle); }
+.lg-badge-text { fill: var(--muted); font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .02em; }
+.lg-status { fill: var(--raised); stroke: var(--border-subtle); }
+.lg-status-text { fill: var(--text); font: 600 10.5px system-ui, sans-serif; }
+.k-deliver .lg-status { fill: var(--info-bg); stroke: var(--info); }
+.k-abort .lg-status { fill: var(--danger-bg); stroke: var(--danger); }
+.lg-id { fill: var(--text); font: 600 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.lg-judge { cursor: pointer; }
+.lg-judge:focus { outline: none; }
+.lg-judge-box { fill: var(--surface-subtle); stroke: var(--border); }
+.lg-judge:hover .lg-judge-box, .lg-judge:focus-visible .lg-judge-box { stroke: var(--info); }
+.lg-judge-text { fill: var(--text); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* The inspector. */
+.lg-inspector { position: sticky; top: 72px; display: grid; gap: 8px; align-content: start; min-width: 0; max-height: calc(100vh - 96px); overflow: auto; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.lg-insp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lg-insp-head h3 { margin: 0; font-size: 14px; }
+.lg-insp-body { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.lg-insp-body h4 { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+.lg-insp-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.lg-kind { padding: 0 8px; font-size: 11px; font-weight: 700; line-height: 1.8; text-transform: uppercase; border-radius: 999px; color: var(--text); background: var(--raised); border: 1px solid var(--border); }
+.lg-members { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+.lg-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.lg-summary div { padding: 6px 8px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.lg-summary dt { font-size: 11.5px; color: var(--muted); }
+.lg-summary dd { margin: 0; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lg-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.lg-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.lg-sw { width: 4px; height: 12px; border-radius: 2px; background: var(--muted); }
+.lg-legend .k-worker .lg-sw { background: var(--info); }
+.lg-legend .k-judge .lg-sw, .lg-legend .k-panel .lg-sw { background: var(--logo-light); }
+.lg-legend .k-script .lg-sw { background: var(--cat-2); }
+.lg-legend .k-diamond .lg-sw, .lg-legend .k-deliver .lg-sw { background: var(--text); }
+.lg-legend .k-ask .lg-sw { background: var(--warn); }
+.lg-legend .k-abort .lg-sw { background: var(--danger); }
+
+/* Under 2300px the inspector sits under the drawing, and under 1600px the graph list is a strip above it, so the drawing
+   keeps the column's whole width and a graph's ids stay readable when it is fitted to the screen. */
+@media (max-width: 2300px) {
+  .lg { grid-template-columns: minmax(0, 1fr); }
+  .lg-inspector { position: static; max-height: none; }
+  .lg-inspector .lg-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 1600px) {
+  .lx-body { grid-template-columns: minmax(0, 1fr); }
+  .lx-rail { position: static; max-height: none; overflow-x: auto; overflow-y: hidden; }
+  .lx-rail ul { display: flex; gap: 6px; }
+  .lx-rail li { flex: 0 0 230px; }
+  .lx-card { height: 100%; }
+}
+@media (max-width: 720px) {
+  .lg-stage { height: clamp(320px, calc(100cqw * var(--lg-ratio, .45)), 64vh); }
+  .lg-hint { display: none; }
+  .lx-runs { margin-left: 0; }
+  .lx-search { max-width: none; flex-basis: 100%; }
+}
+html[data-motion="reduced"] .lg-edge, html[data-motion="reduced"] .lg-pill-g, html[data-motion="reduced"] .lg-node { transition: none; }

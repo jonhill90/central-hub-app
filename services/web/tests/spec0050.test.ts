@@ -165,8 +165,8 @@ describe('the visual dictionary (spec 0050)', () => {
     const nav = buildNav(loadCatalog('catalog'))
     expect(nav.sections.find((s) => s.id === 'tools')!.links.map((l) => l.href)).toContain('/dictionary')
     expect(filterLinks(flattenNav(nav), 'dict').map((l) => l.href)).toEqual(['/dictionary'])
-    // Spec 0073: Start a run joins the home page's quick actions (12 sidebar + 4 quick actions = 16).
-    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 16')
+    // Spec 0073: Start a run joins the home page's quick actions; spec 0076: Loops joins the menu (13 + 4 = 17).
+    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 17')
   })
 })
 

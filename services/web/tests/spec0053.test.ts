@@ -49,16 +49,16 @@ describe('the shared illustrated empty state (spec 0053)', () => {
 
 describe('one head, one breadcrumb, the wide column and /loops in the menu (spec 0053)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('/loops highlights Loops and its breadcrumb is Central Hub / Loops', () => {
-    expect(currentLink(nav, '/loops')?.id).toBe('runs')
-    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Runs' }])
+  it('/loops highlights Loops and its breadcrumb is Central Hub / Loops (its own link since spec 0076)', () => {
+    expect(currentLink(nav, '/loops')?.id).toBe('loops')
+    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops' }])
     expect(currentLink(nav, '/runs/r-1')?.id).toBe('runs')
   })
-  it('the graph, board and cockpit pages use main.wide; reading pages keep 1180px', () => {
-    for (const p of ['/', '/facts', '/agents', '/agents/builder', '/runs', '/loops', '/runs/r-1', '/work', '/harness', '/systems']) expect(widePage(p), p).toBe(true)
-    for (const p of ['/chat', '/notebook', '/profile', '/connect', '/dictionary', '/areas/x']) expect(widePage(p), p).toBe(false)
+  it('the graph, board and cockpit pages use main.wide; since spec 0076 every main column is fluid, none capped', () => {
+    for (const p of ['/', '/facts', '/agents', '/agents/builder', '/runs', '/loops', '/runs/r-1', '/work', '/harness', '/systems', '/notebook']) expect(widePage(p), p).toBe(true)
+    for (const p of ['/chat', '/profile', '/connect', '/dictionary', '/areas/x']) expect(widePage(p), p).toBe(false)
     const css = readFileSync('src/styles/app.css', 'utf8')
-    expect(css).toMatch(/main\.wide \{ max-width: 1440px; \}/)
+    expect(css).toMatch(/main\.wide \{ max-width: none; \}/)
     expect(css).toMatch(/main h1:has\(> svg\) \{ display: flex; align-items: center;/)
     expect(readFileSync('src/components/Shell.tsx', 'utf8')).toContain("<main className={widePage(path) ? 'wide' : undefined}>")
   })
@@ -96,7 +96,7 @@ describe('the bundled loop graphs (spec 0053)', () => {
     expect(h).toContain('bundled with this build')
     expect(h).toMatch(/pr-review-loop\/v1<\/strong>/)
     expect(h).toMatch(/\d+ nodes · \d+ edges/)
-    expect(h).toContain('href="/runs?view=graph&amp;graph=task-dag-execute.json"')
+    expect(h).toContain('href="/loops?graph=task-dag-execute.json"')  // spec 0076: the full drawing is on /loops
   })
 })
 

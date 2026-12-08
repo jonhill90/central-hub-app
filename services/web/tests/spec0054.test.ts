@@ -20,9 +20,9 @@ import {
 import { overlayRunRead, readRunActivity } from '@/components/useHubActivityStream'
 import {
   ActivityStepper, AgentCursor, AgentOrbLayer, AgentsAtWorkStrip, ChangedOvernightDigest, ContradictionArc, DefaultIfNoReplyCard, EdgeBundledRunGraph,
-  EscalationBar, EvidenceWaffle, FleetList, HandoffFlow, HarnessFlowAtlas, HoloAgentCard, LinkPulse, MilestoneTrack, NeighbourSpotlight, NightShiftGrid,
+  EscalationBar, EvidenceWaffle, FleetList, HandoffFlow, HoloAgentCard, LinkPulse, MilestoneTrack, NeighbourSpotlight, NightShiftGrid,
   NotebookReadActivityCard, OneScenePerAgent, ProofTrailPanel, SearchFanTrace, StatSheet20, SwarmPlume, TaskCoordinationStrip, TaskPickupStrip, TerminalAgentTree,
-  VerbTagOverlay, VerdictSorter, VerifiedStamp, litSpokes, type AtlasSpoke, type OverlayNode,
+  VerbTagOverlay, VerdictSorter, VerifiedStamp, type OverlayNode,
 } from '@/components/interactions'
 import { AgentDetailDeck, AgentsActivityDeck, HomeActivityDeck, NightShiftDeck, NotebookActivityDeck, RunDetailActivityDeck, RunsActivityDeck, WorkActivityDeck } from '@/components/interactions/decks'
 import { LivingKnowledgeGraph } from '@/components/LivingKnowledgeGraph'
@@ -381,23 +381,14 @@ describe('every interaction component, live and idle (spec 0054)', () => {
     expect(html(createElement(HoloAgentCard, { scene: null }))).toContain('Now: standing by')
     expect(html(createElement(FleetList, { scenes, now: NOW }))).toContain('data-fleet="researcher"')
   })
-  it('work, notebook and harness: coordination, notebook reads, the flow atlas', () => {
+  it('work and notebook: coordination and notebook reads (spec 0076 removed the harness flow atlas)', () => {
     const tc = html(createElement(TaskCoordinationStrip, { events: DAY, now: NOW }))
     expect(tc).toContain('data-handoff="planner&gt;researcher"'); expect(tc).toContain('data-claim="t-ontology"')
     expect(html(createElement(TaskCoordinationStrip, { events: NONE }))).toContain('data-idle="true"')
     const nb = html(createElement(NotebookReadActivityCard, { events: DAY, now: NOW }))
     expect(nb).toContain('data-read="00-inbox/00a-animations/animation-catalog.md"')
     expect(html(createElement(NotebookReadActivityCard, { events: NONE }))).toContain('No agent has read a note lately')
-    const spokes: AtlasSpoke[] = [
-      { id: 'graphs', label: 'Loop graphs', count: 16, detail: 'bundled', filter: 'graphs' }, { id: 'mcp', label: 'MCP tools', count: 29, detail: 'hub-mcp', href: '/connect' },
-      { id: 'api', label: 'API operations', count: 86, detail: 'x', filter: 'api' }, { id: 'facts', label: 'Facts graph', count: 858, detail: 'x', href: '/facts' },
-      { id: 'notebook', label: 'Notebook', count: null, detail: 'not connected', href: '/notebook' }, { id: 'boxes', label: 'Agent boxes', count: null, detail: 'x', href: '/agents?view=boxes' },
-    ]
-    const atlas = html(createElement(HarnessFlowAtlas, { spokes, events: DAY, onFilter: () => {} }))
-    expect(atlas).toContain('data-spoke="graphs" data-lit="true"'); expect(atlas).toContain('data-panel="facts"'); expect(atlas).toContain('>858<')
-    expect(litSpokes(DAY)).toEqual(new Set(['graphs', 'mcp', 'api', 'facts', 'notebook', 'boxes', 'agents']))
-    const idle = html(createElement(HarnessFlowAtlas, { spokes, events: NONE }))
-    expect(idle).toContain('data-atlas-lit="0"'); expect(idle).not.toContain('data-lit="true"'); expect(idle).toContain('No spoke is lit')
+    // Spec 0076 took the flow atlas off /harness (the control-plane map replaces it; tests/spec0076.test.ts).
   })
 })
 
@@ -431,7 +422,7 @@ describe('the decks each route mounts (spec 0054)', () => {
     expect(idle).not.toContain('data-verb-tag='); expect(idle).not.toContain('data-orb='); expect(idle).not.toContain('data-agents-on-graph')
     expect(idle).toContain('No agent touched this graph in the last 24h')
   })
-  it('every route is wired: the decks are mounted by the pages and the atlas by /harness', () => {
+  it('every route is wired: the decks are mounted by the pages, and /harness draws the control plane (spec 0076)', () => {
     const src = (f: string) => readFileSync(f, 'utf8')
     expect(src('src/components/CommandCenter.tsx')).toMatch(/<HomeActivityDeck[\s\S]*<NightShiftDeck|<NightShiftDeck[\s\S]*<HomeActivityDeck/)
     expect(src('src/app/runs/page.tsx')).toContain('<RunsActivityDeck')
@@ -440,13 +431,14 @@ describe('the decks each route mounts (spec 0054)', () => {
     expect(src('src/app/agents/[agent]/page.tsx')).toContain('<AgentDetailDeck')
     expect(src('src/app/work/page.tsx')).toContain('<WorkActivityDeck')
     expect(src('src/app/notebook/page.tsx')).toContain('<NotebookActivityDeck')
-    expect(src('src/components/HarnessCatalogClient.tsx')).toContain('<HarnessFlowAtlas')
+    expect(src('src/app/harness/page.tsx')).toContain('<PlatformControlPlane')
+    expect(src('src/components/HarnessCatalogClient.tsx')).not.toContain('HarnessFlowAtlas')
     expect(src('src/components/FactsCockpit.tsx')).toContain('<EvidenceWaffle')
     expect(src('src/components/LivingKnowledgeGraph.tsx')).toMatch(/paintVerbTags[\s\S]*paintAgentOrbs|paintAgentOrbs[\s\S]*paintVerbTags/)
     expect(src('src/components/LivingKnowledgeGraph.tsx')).toContain('paintPedestal(')
   })
   it('makes nothing up: no random numbers, timers or SMIL in the components, and no new dependency', () => {
-    for (const f of ['parts.tsx', 'GraphOverlays.tsx', 'canvas.ts', 'Evidence.tsx', 'HomeInteractions.tsx', 'RunInteractions.tsx', 'AgentInteractions.tsx', 'HoloAgentCard.tsx', 'WorkInteractions.tsx', 'HarnessFlowAtlas.tsx', 'decks.tsx']) {
+    for (const f of ['parts.tsx', 'GraphOverlays.tsx', 'canvas.ts', 'Evidence.tsx', 'HomeInteractions.tsx', 'RunInteractions.tsx', 'AgentInteractions.tsx', 'HoloAgentCard.tsx', 'WorkInteractions.tsx', 'decks.tsx']) {
       const s = readFileSync(`src/components/interactions/${f}`, 'utf8')
       expect(s, f).not.toMatch(/Math\.random|setInterval|<animate/)
     }

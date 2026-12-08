@@ -41,9 +41,9 @@ describe('nav builder', () => {
 describe('grouped workbench menu (spec 0034)', () => {
   const nav = buildNav(loadCatalog('catalog'))
   it('groups the workspaces as Command, Fleet & Infra, Knowledge and Tools, in order, each page once (spec 0067)', () => {
-    // Spec 0067: four sections of twelve links; /harness is named Architecture; Profile is the avatar menu's.
+    // Spec 0067: four sections; /harness is named Architecture; Profile is the avatar menu's. Spec 0076: Loops joins Command.
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
-      ['Command', ['Home /', 'Work /work', 'Runs /runs', 'Chat /chat']],
+      ['Command', ['Home /', 'Work /work', 'Runs /runs', 'Loops /loops', 'Chat /chat']],
       ['Fleet & Infra', ['Agents /agents', 'Systems /systems', 'Connect /connect']],
       ['Knowledge', ['Notebook /notebook', 'Facts /facts']],
       ['Tools', ['Studio /studio', 'Architecture /harness', 'Dictionary /dictionary']],
@@ -69,7 +69,7 @@ describe('grouped workbench menu (spec 0034)', () => {
     expect(currentLink(nav, '/')?.id).toBe('hub')
     expect(currentLink(nav, '/runs')?.id).toBe('runs')
     expect(currentLink(nav, '/runs/run-1')?.id).toBe('runs')
-    expect(currentLink(nav, '/loops')?.id).toBe('runs')
+    expect(currentLink(nav, '/loops')?.id).toBe('loops')
     expect(currentLink(nav, '/profile')?.id).toBe('profile')
     expect(currentLink(nav, '/runsx')).toBeNull()
     expect(currentLink(nav, '/areas/x')).toBeNull()

@@ -171,6 +171,8 @@ FIXTURE_MODE = "fixture-self-test"
 FIXTURE_WORDS = ("fixture", "seed")
 # A real export's floor: the notebook's graph is far above it; a hand-made sample is far below.
 REAL_FLOOR = {"entities": 100, "facts": 300}
+# Spec 0076 (screen-fit): the most main may stop short of the window's right edge (a scrollbar's rounding, no more).
+MAIN_RIGHT_GAP_MAX = 2
 ROUTES = ("/", "/facts", "/agents", "/runs", "/work", "/loops", "/connect", "/dictionary", "/harness",
           # Spec 0062: the pages G9 found never photographed, each one an empty workbench still serves with 200: an
           # agent sheet of the catalog, an area and a room of the catalog, and /connect's Systems and Guardrails tabs.
@@ -190,14 +192,17 @@ FIRST_SCREEN = {"/facts": (("facts-activity-chip",), ("desktop-dark", "desktop-l
                        "home-hero", "home-start-run"), ("desktop-dark", "desktop-light")),
                 # Spec 0066: the studio's palette and grid, and /notebook's graph card (its 3D stage or its empty state).
                 "/studio": (("studio-palette", "studio-grid"), ("desktop-dark", "desktop-light")),
-                "/notebook": (("notebook-graph",), ("desktop-dark", "desktop-light"))}
+                "/notebook": (("notebook-graph",), ("desktop-dark", "desktop-light")),
+                # Spec 0076: /harness opens on the control-plane map (in place of the flow atlas).
+                "/harness": (("harness-control-plane",), ("desktop-dark", "desktop-light"))}
 # Spec 0068 (XR-MILESTONE-OVERNIGHT): a phone's first screen on / shows the overnight strip and the milestone track (the
 # map, night shift and asks follow them); a desktop's needs all five (FIRST_SCREEN).
 # Spec 0073 (ROUTE-HOME, XR-T09): and the hero, its Start a run, the ask card and the night shift (the map follows them).
 FIRST_SCREEN_PHONE = {"/": (("home-hero", "home-start-run", "home-default-if-no-reply", "home-changed-overnight", "home-milestones",
                              "home-night-shift"), ("mobile-dark",))}
 # Scrollable containers on /studio start above the fold and extend past 900px as cards stack vertically.
-FIRST_SCREEN_START_ONLY = frozenset({"studio-palette", "studio-grid"})
+# Spec 0076: and /harness' control-plane map, whose seam matrix runs on below the fold.
+FIRST_SCREEN_START_ONLY = frozenset({"studio-palette", "studio-grid", "harness-control-plane"})
 TESTIDS = {route: list(ids) for route, (ids, _) in FIRST_SCREEN.items()}
 LOOP_DEFINITIONS = 19  # the bundled loop graphs (services/loop-engine/graphs), each a card on /runs
 TOP_HUBS = 12
@@ -440,6 +445,10 @@ def evaluate_layout(r: dict) -> list[str]:
         fails.append(f"page_trails {r.get('page_trails')} != 0: a page-level breadcrumb trail beside the shell's")
     if r.get("overflow_x", 0) > 0:
         fails.append(f"overflow_x {r.get('overflow_x')}: the page scrolls sideways")
+    # Spec 0076 (screen-fit): main reaches the window's right edge, so a wide screen has no blank band beside the page.
+    fit = r.get("main_fit")
+    if isinstance(fit, dict) and isinstance(fit.get("right_gap"), (int, float)) and fit["right_gap"] > MAIN_RIGHT_GAP_MAX:
+        fails.append(f"main stops {fit['right_gap']}px short of the right edge: the column is capped")
     return fails
 
 

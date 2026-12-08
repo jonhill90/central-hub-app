@@ -1,7 +1,7 @@
 // Spec 0053: every loop definition as a card with its picture: the graph's small drawing (GraphThumb), its id, its
-// counts and its description, linking to the full drawing on /runs. /harness shows it to every visitor, so the catalog is
-// never "None to show.": the bundled graphs (src/lib/bundled-graphs.ts) are drawn when loop-engine's own list cannot be
-// read, and the heading says which list it is. No hook.
+// counts and its description, linking to the full drawing on /loops (spec 0076; it was /runs' graph view). /harness
+// shows it to every visitor, so the catalog is never "None to show.": the bundled graphs (src/lib/bundled-graphs.ts)
+// are drawn when loop-engine's own list cannot be read, and the heading says which list it is. No hook.
 import Link from 'next/link'
 import { Workflow } from 'lucide-react'
 import type { GraphEntry } from '@/lib/loop-control'
@@ -24,7 +24,7 @@ export function LoopGraphGallery({ graphs, source, note }: { graphs: GraphEntry[
           const op = isOperational(g.name)
           return (
             <li key={g.name} className={`card lgg-card${op ? ' lgg-op' : ''}`}>
-              <Link href={`/runs?view=graph&graph=${encodeURIComponent(g.name)}`} className="lgg-link">
+              <Link href={`/loops?graph=${encodeURIComponent(g.name)}`} className="lgg-link">
                 <div className="lgg-thumb">{t ? <GraphThumb topology={t} label={`${g.id ?? g.name}: ${t.nodes.length} steps`} /> : <span className="muted small">drawn on /runs</span>}</div>
                 <div className="lgg-top">
                   <strong className="lgg-id">{g.id ?? g.name}</strong>

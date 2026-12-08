@@ -17,8 +17,11 @@ const SECTIONS: NavSection[] = [
   { id: 'command', label: 'Command', links: [
     { id: 'hub', label: 'Home', href: '/' },
     { id: 'work', label: 'Work', href: '/work' },
-    // Spec 0049: the runs of the loop definitions; /loops is the same page, its catalog headed Loop Definitions.
-    { id: 'runs', label: 'Runs', href: '/runs', keywords: 'loops' },
+    // Spec 0049: the runs of the loop definitions.
+    { id: 'runs', label: 'Runs', href: '/runs' },
+    // Spec 0076: the loop definitions themselves, flat graphs and nested multi-round loops, on a page of their own (no
+    // longer an alias of /runs, nor buried in Architecture).
+    { id: 'loops', label: 'Loops', href: '/loops', hint: 'Graphs & nested loops', keywords: 'graphs loop definitions nested sub-loops' },
     { id: 'chat', label: 'Chat', href: '/chat' },
   ] },
   { id: 'fleet', label: 'Fleet & Infra', links: [
@@ -60,8 +63,9 @@ export function buildNav(c: Catalog): Nav {
   }
 }
 
-/** Spec 0053: a page served at a second address that belongs to a workspace's link: /loops is the Runs page. */
-const ALIASES: Record<string, string> = { '/loops': 'runs' }
+/** Spec 0053: a page served at a second address that belongs to a workspace's link. Spec 0076: /loops has its own link
+ *  now, so none is left; the table stays for the next one. */
+const ALIASES: Record<string, string> = {}
 
 /** The workspace a page belongs to: its own link, the one whose path it is under, or the one it is an alias of. Home
  *  matches only `/`. */
@@ -71,9 +75,9 @@ export function currentLink(nav: Nav, pathname: string): NavLink | null {
   return nav.top.find((l) => pathname === l.href || (l.href !== '/' && pathname.startsWith(l.href + '/'))) ?? null
 }
 
-/** Spec 0053: the graph, board and cockpit pages, whose main column may grow to 1440px (main.wide) so a drawing is not
- *  cut to the reading width; every other page keeps 1180px. */
-const WIDE = ['/', '/facts', '/agents', '/runs', '/loops', '/work', '/harness', '/systems', '/studio']
+/** Spec 0053: the graph, board and cockpit pages (main.wide). Spec 0076: every page's main column is fluid, the full
+ *  width beside the menu (app.css), so this only marks the pages whose drawings also bleed to the column's edges. */
+const WIDE = ['/', '/facts', '/agents', '/runs', '/loops', '/work', '/harness', '/systems', '/studio', '/notebook']
 export function widePage(pathname: string): boolean {
   return WIDE.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')))
 }

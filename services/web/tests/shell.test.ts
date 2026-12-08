@@ -84,7 +84,7 @@ describe('the grouped side menu (spec 0034; no Lab Map since spec 0049)', () => 
     const heads = [...html.matchAll(/<p class="nav-head" id="nav-(\w+)">([^<]+)<\/p>/g)].map((m) => m[2])
     expect(heads).toEqual(['Command', 'Fleet &amp; Infra', 'Knowledge', 'Tools'])
     for (const s of nav.sections) for (const l of s.links) expect(html).toContain(`href="${l.href}"`)
-    expect(html.match(/<a /g)).toHaveLength(12)
+    expect(html.match(/<a /g)).toHaveLength(13)
     expect(html).not.toContain('href="/profile"')
     // Spec 0049: the stale Lab Map is gone from the menu: no disclosure, and no area or room link.
     expect(html).not.toContain('lab-map')
@@ -92,7 +92,7 @@ describe('the grouped side menu (spec 0034; no Lab Map since spec 0049)', () => 
     for (const a of nav.areas) { expect(html).not.toContain(`href="${a.href}"`); for (const r of a.children) expect(html).not.toContain(`href="${r.href}"`) }
   })
   it('marks exactly the current workspace, also under it', () => {
-    for (const [p, href] of [['/', '/'], ['/runs', '/runs'], ['/runs/run-1', '/runs'], ['/facts', '/facts'], ['/connect', '/connect'], ['/loops', '/runs']]) {
+    for (const [p, href] of [['/', '/'], ['/runs', '/runs'], ['/runs/run-1', '/runs'], ['/facts', '/facts'], ['/connect', '/connect'], ['/loops', '/loops']]) {
       const html = side(render(p))
       const current = [...html.matchAll(/<a [^>]*>/g)].map((m) => m[0]).filter((a) => a.includes('aria-current="page"')).map((a) => a.match(/href="([^"]+)"/)?.[1])
       expect(current, p).toEqual([href])

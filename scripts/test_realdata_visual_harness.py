@@ -90,11 +90,12 @@ PAGE_OK = {
           "renderers": ["svg"], "systems_map": MAP_OK, "home_backlog": {"top": 700, "connected": True, "total": 268, "done": 120},
           "home_clipped": {"overnight": 0, "milestones": 0}, "sam_why_truncated": False, "home_ask": ASK_OK, "spec0073": {"home": HOME_X_OK}},
     "/work": WORK_OK,
-    "/harness": {"topo_hop": {"hop": "agent:builder", "side": "above", "overlaps": 0, "labels": 30}, "spec0073": {"hop_tip": HOP_X_OK}},
+    "/harness": {"topo_hop": {"hop": "agent:builder", "side": "above", "overlaps": 0, "labels": 30}, "spec0073": {"hop_tip": HOP_X_OK},
+                 "testids_first_screen": {"harness-control-plane": {**ON, "first_screen": False, "bottom": 1400}}},
     "/dictionary": {"dictionary_cards": {"cards": 120, "min_card_font_px": 11.5, "static_fallback_cards": 0}, "dictionary_audit": DICT_AUDIT_OK},
     "/agents": {"agents_at_work": {"working": 0, "lanes": 0, "walking": 0, "bots": 6, "standing_by_dupes": 0}, "agents_roster": ROSTER_OK},
     "/agents/builder": {"agent_sheet": SHEET_OK, "agent_sessions": SESSIONS_IDLE, "agent_fleet": FLEET_IDLE, "agent_turn": False},
-    "/studio": {"testids_first_screen": {"studio-palette": ON, "studio-grid": ON}, "studio": {"cards": 7, "preset": "command-ops"}},
+    "/studio": {"testids_first_screen": {"studio-palette": ON, "studio-grid": ON}, "studio": {"cards": 11, "preset": "command-overview"}},
     "/notebook": {"testids_first_screen": {"notebook-graph": ON}, "notebook_graph": {"state": "empty", "nodes": 0, "edges": 0}},
     "/runs": {"loop_definition_cards": 19, "runs_first_screen": {"deck": {"top": 160, "bottom": 640}, "idle": True, "sorter": {"top": 220, "bottom": 500}}},
     "/connect/systems": {"egress_badges": [{"status": "unreachable_from_c1", "kind": "obsidian"},
@@ -771,6 +772,20 @@ class Spec0064(unittest.TestCase):
         for route in ("/chat", "/connect/identity", "/connect/extensions", "/notebook/search", "/systems"):
             self.assertIn(route, H.ROUTES)
         self.assertEqual(len(set(H.ROUTES)), len(H.ROUTES))
+
+    def test_harness_needs_the_control_plane_on_its_first_screen(self):
+        # Spec 0076: the map starts on a desktop's first screen; its matrix may run on below.
+        res = changed(WAVE1_GOOD, "/harness", "desktop-dark", testids_first_screen={})
+        tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertFalse(m["gate_pass"])
+
+    def test_a_capped_main_column_fails_the_layout(self):
+        # Spec 0076 (screen-fit): main must reach the window's right edge; a 1180px cap leaves a band on a wide screen.
+        self.assertEqual(H.evaluate_layout({**HEALTHY, "main_fit": {"right_gap": 0, "width": 1208}}), [])
+        self.assertEqual(H.evaluate_layout({**HEALTHY, "main_fit": None}), [])
+        self.assertEqual(H.evaluate_layout({**HEALTHY, "main_fit": {"right_gap": 740, "width": 1180}}),
+                         ["main stops 740px short of the right edge: the column is capped"])
 
     def test_a_new_route_breaking_ui_layout_fails_the_gate(self):
         res = changed(WAVE1_GOOD, "/connect/identity", "desktop-dark", h1_count=2)

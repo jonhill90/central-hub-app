@@ -334,7 +334,8 @@ jobs:
           # actions, which the greedy match runs on into. Spec 0050: and the Dictionary, twelve workspaces.
           # Spec 0066: and Studio, thirteen workspaces. Spec 0067: four sections of twelve; Profile moved to the avatar menu.
           # Spec 0073: Start a run joins the home page's quick actions (four), so twelve plus four = sixteen.
-          test "$n" -eq 16
+          # Spec 0076: Loops gets its own link under Command, thirteen workspaces, so thirteen plus four = seventeen.
+          test "$n" -eq 17
   image:
     runs-on: ubuntu-latest
     defaults:

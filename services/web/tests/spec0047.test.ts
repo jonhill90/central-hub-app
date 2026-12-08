@@ -238,14 +238,14 @@ describe('the graphs and the /loops page (spec 0047; sixteen since spec 0048, ni
     expect(load('contradiction-resolve.json').nodes.find((x) => x.id === 'owner_approval')?.kind).toBe('ask')
     expect(Object.keys(OPERATIONAL_GRAPHS)).toEqual(expect.arrayContaining(['contradiction-resolve.json', 'error-recovery.json', 'task-dag-execute.json']))
   })
-  it('the catalog lists every valid graph and marks the operational ones; /loops is the Loops page', () => {
+  it('the catalog lists every valid graph and marks the operational ones; /loops is its own page since spec 0076', () => {
     const entries: GraphEntry[] = names.map((n) => ({ name: n, valid: true, id: load(n).id, node_count: load(n).nodes.length }))
     const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: [...entries, { name: 'broken.json', valid: false }] }))
     expect(html).toContain(' Loop Definitions (19)</h2>')
     expect(html).toContain('G-Exec · task DAG waves')
     expect(html).toContain('href="/runs?view=graph&amp;graph=error-recovery.json"')
     expect(html).not.toContain('broken.json')
-    expect(LoopsPage).toBe(RunsPage)
+    expect(LoopsPage).not.toBe(RunsPage)  // spec 0076: the loop graph explorer, no longer the Runs page
   })
 })
 

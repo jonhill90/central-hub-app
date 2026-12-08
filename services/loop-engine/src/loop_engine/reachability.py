@@ -18,6 +18,12 @@ It reads no DNS and opens no socket: the answer is the policy's, from the kind, 
 deployment's own switches (LOOP_ENGINE_BOX_NAMESPACE, set with liveBoxes; LOOP_ENGINE_VAULT_BACKEND=openbao and
 LOOP_ENGINE_VAULT_ADDR; the egress proxy's LOOP_ENGINE_VPS_EGRESS_* settings, egress_proxy.py). The reason is a fixed
 sentence that names no host or address.
+
+Spec 0075: `provider_c1_egress(kind, base_url, environ)` is the same answer for a model provider. An `openai_compatible`
+provider on a host the egress proxy allowlists (OmniRoute on the VPS) is `reachable`; one on a tailnet name, or on a
+name at one of the proxy's ports, that it does not is `needs_egress_switch`, as Paperclip is. No other kind is ever
+proxied. An `acpx_harness` is `reachable`: loop-engine queues its turn for a worker and dials nothing. The rest is the
+connector rule: a private, loopback or cluster host is `unreachable_from_c1`, a public name off 443 too.
 """
 
 from __future__ import annotations
@@ -52,6 +58,10 @@ PROXY_ON = "the VPS over the tailnet, through the vps-egress proxy this deployme
 PROXY_OFF = ("on the VPS's tailnet: reachable only through the vps-egress proxy (vpsEgressEnabled, loop-engine as an"
              " allowed client, and LOOP_ENGINE_VPS_EGRESS_PROXY with the host in LOOP_ENGINE_VPS_EGRESS_HOSTS)")
 NO_ENDPOINT = "no endpoint to judge"
+PROVIDER_PROXY_OFF = ("on the VPS's tailnet: an openai_compatible provider there is reachable only through the vps-egress"
+                      " proxy (LOOP_ENGINE_VPS_EGRESS_PROXY with the host in LOOP_ENGINE_VPS_EGRESS_HOSTS, on one of"
+                      " LOOP_ENGINE_VPS_EGRESS_PORTS)")
+HARNESS = "a subscription harness: an acpx worker runs it off c1, and loop-engine dials no URL for it"
 
 
 def _answer(status: str, reason: str) -> dict:
@@ -109,4 +119,41 @@ def c1_egress(kind: str, endpoint_url: Any, environ: Mapping[str, str] | None = 
     return _answer("reachable", PUBLIC)
 
 
-__all__ = ["LAB_KINDS", "STATUSES", "c1_egress"]
+def provider_c1_egress(kind: str, base_url: Any, environ: Mapping[str, str] | None = None) -> dict:
+    """A model provider's reachability from c1's loop-engine (spec 0075; the module says how)."""
+    env = os.environ if environ is None else environ
+    if kind == "acpx_harness":
+        return _answer("reachable", HARNESS)
+    try:
+        split = urlsplit(str(base_url or ""))
+        host = (split.hostname or "").lower().rstrip(".")
+        port = split.port
+    except ValueError:
+        return _answer("unreachable_from_c1", NO_ENDPOINT)
+    if not host:
+        return _answer("unreachable_from_c1", NO_ENDPOINT)
+    local = host in LOCAL_HOSTS or host.endswith(CLUSTER_SUFFIXES)
+    if kind == "openai_compatible" and not local:
+        if egress_proxy.proxy_for(str(base_url), env) is not None:
+            return _answer("reachable", PROXY_ON)
+        if not _private_address(host) and not _is_literal(host) and (
+                host.endswith(TAILNET_SUFFIX) or (port is not None and port in egress_proxy.egress_ports(env))):
+            return _answer("needs_egress_switch", PROVIDER_PROXY_OFF)
+    if host in LOCAL_HOSTS or _private_address(host) or host.endswith(PRIVATE_SUFFIXES) or "." not in host:
+        return _answer("unreachable_from_c1", PRIVATE)
+    if host.endswith(CLUSTER_SUFFIXES):
+        return _answer("unreachable_from_c1", CLUSTER)
+    if split.scheme != "https" or (port is not None and port != 443):
+        return _answer("unreachable_from_c1", PUBLIC_PORT)
+    return _answer("reachable", PUBLIC)
+
+
+def _is_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+__all__ = ["LAB_KINDS", "STATUSES", "c1_egress", "provider_c1_egress"]

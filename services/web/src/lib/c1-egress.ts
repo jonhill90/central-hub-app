@@ -5,6 +5,11 @@
 // OPNsense, Grafana, Keycloak, a vault's Local REST API) is honestly unreachable from c1, whatever its probe would say,
 // and /connect badges it. loop-engine answers each saved connector's `c1_egress`; this is the same rule for the
 // quick-connect templates and for an older loop-engine that does not answer it. Pure: no file, no network.
+//
+// Spec 0075: a model provider has the same verdict (providerC1Egress, loop-engine's provider_c1_egress restated). An
+// openai_compatible provider (OmniRoute on the VPS) on a host the vps-egress proxy allowlists, on one of its ports
+// (proxiedTarget), is reachable; one on a tailnet name, or on a name at one of those ports, that it does not allow
+// needs the egress switch, as Paperclip does. No other kind is ever proxied.
 
 export const C1_EGRESS_STATUSES = ['reachable', 'unreachable_from_c1', 'needs_egress_switch'] as const
 export type C1EgressStatus = (typeof C1_EGRESS_STATUSES)[number]
@@ -16,7 +21,8 @@ export const C1_EGRESS_LABELS: Record<C1EgressStatus, string> = {
 
 /** The kinds that live on the lab's private network (or beside a person's desktop): never on c1's egress path. */
 export const LAB_KINDS = ['proxmox', 'opnsense', 'grafana', 'keycloak', 'obsidian'] as const
-const PRIVATE_SUFFIXES = ['.lan', '.local', '.internal', '.home.arpa']
+const PRIVATE_SUFFIXES = ['.lan', '.local', '.internal', '.home', '.home.arpa']
+const isLabPrivateSuffix = (h: string) => PRIVATE_SUFFIXES.some((s) => h.endsWith(s))
 const isTailnetName = (h: string) => {
   const parts = h.split('.')
   return parts.length >= 2 && parts[parts.length - 2] === 'ts' && parts[parts.length - 1] === 'net'
@@ -40,11 +46,68 @@ const isLoopback = (h: string) => h === 'localhost' || h === '[::1]' || h === ':
 const isClusterService = (h: string) => h.endsWith('.svc') || h.endsWith('.svc.cluster.local')
 const isPrivateName = (h: string) => PRIVATE_SUFFIXES.some((s) => h.endsWith(s)) || isTailnetName(h) || !h.includes('.')
 
+/** Validate LOOP_ENGINE_VPS_EGRESS_PROXY identically to loop-engine's egress_proxy._proxy_url:
+ *  http://<loopback or *.svc.cluster.local>[:port] with no credentials, query, fragment or path. */
+export function isValidProxyUrl(raw: string | null | undefined): boolean {
+  const value = (raw ?? '').trim()
+  if (!value) return false
+  let u: URL
+  try { u = new URL(value) } catch { return false }
+  if (u.protocol !== 'http:' || u.username || u.password || u.search || u.hash) return false
+  if (u.pathname !== '' && u.pathname !== '/') return false
+  const host = u.hostname.toLowerCase().replace(/\.+$/, '')
+  return Boolean(host) && (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1' || host.endsWith('.svc.cluster.local'))
+}
+
 /** The VPS hosts the deployment allows through the vps-egress proxy (LOOP_ENGINE_VPS_EGRESS_HOSTS), only while
- *  LOOP_ENGINE_VPS_EGRESS_PROXY is set; empty otherwise, so nothing is proxied by default. */
+ *  LOOP_ENGINE_VPS_EGRESS_PROXY is valid; empty otherwise, so nothing is proxied by default. */
 export function proxiedHosts(env: Env = process.env): Set<string> {
-  if (!(env.LOOP_ENGINE_VPS_EGRESS_PROXY ?? '').trim()) return new Set()
-  return new Set((env.LOOP_ENGINE_VPS_EGRESS_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean))
+  if (!isValidProxyUrl(env.LOOP_ENGINE_VPS_EGRESS_PROXY)) return new Set()
+  return new Set((env.LOOP_ENGINE_VPS_EGRESS_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase().replace(/\.+$/, '')).filter(Boolean))
+}
+
+/** The ports vps-egress lets through (LOOP_ENGINE_VPS_EGRESS_PORTS, else Paperclip's, OmniRoute's and OpenClaw's). */
+export const DEFAULT_EGRESS_PORTS = [3100, 20128, 18789] as const
+export function egressPorts(env: Env = process.env): number[] {
+  const raw = (env.LOOP_ENGINE_VPS_EGRESS_PORTS ?? '').trim()
+  if (!raw) return [...DEFAULT_EGRESS_PORTS]
+  const ports = raw.split(',').map((p) => p.trim())
+  return ports.every((p) => /^\d{1,5}$/.test(p) && Number(p) >= 1 && Number(p) <= 65535) ? ports.map(Number) : [...DEFAULT_EGRESS_PORTS]
+}
+
+const isAddress = (h: string) => /^[0-9.]+$/.test(h) || h.startsWith('[') || h.includes(':')
+
+/** Spec 0075, loop-engine's egress_proxy.proxy_for restated: http or https to a host NAME (never an address) the
+ *  deployment allowlists, on one of the proxy's ports, while LOOP_ENGINE_VPS_EGRESS_PROXY is set. */
+export function proxiedTarget(url: string | null | undefined, env: Env = process.env): boolean {
+  if (!url) return false
+  let u: URL
+  try { u = new URL(url) } catch { return false }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+  const host = u.hostname.toLowerCase().replace(/\.+$/, '')
+  if (!host || isAddress(host) || isLoopback(host) || isClusterService(host) || isLabPrivateSuffix(host)) return false
+  const hosts = proxiedHosts(env)
+  if ([...hosts].some((h) => isAddress(h) || isLoopback(h) || isClusterService(h) || isLabPrivateSuffix(h))) return false // a bad allowlist opens nothing
+  return hosts.has(host) && egressPorts(env).includes(portOf(url) ?? -1)
+}
+
+const PROVIDER_PROXY_REASON = 'the VPS over the tailnet, through the vps-egress proxy this deployment names and allowlists'
+export const PROVIDER_SWITCH_REASON = 'on the VPS\'s tailnet: an openai_compatible provider there is reached only through the vps-egress proxy (LOOP_ENGINE_VPS_EGRESS_PROXY with the host in LOOP_ENGINE_VPS_EGRESS_HOSTS, on one of its ports)'
+
+/** Spec 0075: whether loop-engine on c1 can reach a model provider of `kind` at `baseUrl` (the module says how). */
+export function providerC1Egress(kind: string, baseUrl?: string | null, env: Env = process.env): C1Egress {
+  if (kind === 'acpx_harness') return { status: 'reachable', reason: 'a subscription harness: an acpx worker runs it off c1, and loop-engine dials no URL for it' }
+  const host = hostOf(baseUrl)
+  if (!host) return { status: 'unreachable_from_c1', reason: 'no endpoint to judge' }
+  const local = isLoopback(host) || isClusterService(host)
+  if (kind === 'openai_compatible' && !local) {
+    if (proxiedTarget(baseUrl, env)) return { status: 'reachable', reason: PROVIDER_PROXY_REASON }
+    if (!isAddress(host) && (isTailnetName(host) || egressPorts(env).includes(portOf(baseUrl) ?? -1))) return { status: 'needs_egress_switch', reason: PROVIDER_SWITCH_REASON }
+  }
+  if (local || isAddress(host) || isPrivateName(host)) return { status: 'unreachable_from_c1', reason: PRIVATE_REASON }
+  const port = portOf(baseUrl)
+  if (!baseUrl!.toLowerCase().startsWith('https:') || (port !== null && port !== 443)) return { status: 'unreachable_from_c1', reason: 'loop-engine\'s c1 NetworkPolicy allows public HTTPS on port 443 only' }
+  return { status: 'reachable', reason: 'a public HTTPS name on 443, which loop-engine\'s c1 egress allows' }
 }
 
 /** Whether loop-engine on c1 can reach a connector of `kind` at `endpointUrl` (the module says how). */

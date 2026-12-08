@@ -49,6 +49,12 @@ provider through `safe_fetch.safe_request` (every address the name resolves to m
 no redirect is followed) and an `ollama` or `openai_compatible` provider on loopback or a cluster Service straight
 to that host, still with no redirect. Every error text is redacted (`providers.redact`) of the key and of anything
 that looks like one, and names no URL or address.
+
+Spec 0075: an `openai_compatible` provider whose base_url's host the VPS egress proxy allowlists (OmniRoute on the VPS,
+egress_proxy.py) is sent through that proxy alone (`ProviderCall.proxied`), with the same timeout, size limit and no
+redirect; the allowlist is read again at the call and by `egress_proxy.send`. A base_url c1 cannot reach (http to a
+host neither local nor allowlisted, an address that is not public, or a proxied host once the proxy is unset) is 409
+`egress_not_allowed`, and nothing is dialled.
 """
 
 from __future__ import annotations
@@ -66,6 +72,7 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
+from . import egress_proxy
 from .policy_gate import (
     COST_STEP,
     PolicyError,
@@ -86,6 +93,7 @@ from .secret_resolver import SecretResolutionError, describe_provider_secret_sta
 from .workbench import (
     LOCAL_KINDS,
     SLUG,
+    EgressNotAllowed,
     provider_harness,
     WorkbenchConflict,
     WorkbenchError,
@@ -113,6 +121,8 @@ ANTHROPIC_VERSION = "2023-06-01"
 DETAIL_MAX = 240
 HARNESS_WAIT = 25.0  # seconds a /chat turn waits for its harness job before it answers 202 (spec 0044)
 HARNESS_PROMPT_MAX = 300_000
+EGRESS_DETAIL = ("the provider's base_url is not one c1 can reach: http and the VPS go only through the VPS egress proxy"
+                 " (LOOP_ENGINE_VPS_EGRESS_PROXY, with the host in LOOP_ENGINE_VPS_EGRESS_HOSTS)")
 CHAT_PATHS = {"openai": "/chat/completions", "openai_compatible": "/chat/completions", "anthropic": "/v1/messages",
               "ollama": "/api/chat"}
 
@@ -251,16 +261,18 @@ def system_prompt(agent: Mapping[str, Any]) -> tuple[str, bool]:
 
 @dataclass(frozen=True)
 class ProviderCall:
-    """One POST to a provider. `local` is True for a LOCAL_KINDS provider on loopback or a cluster Service."""
+    """One POST to a provider. `local` is True for a LOCAL_KINDS provider on loopback or a cluster Service; `proxied`
+    (spec 0075) for an openai_compatible provider on a host the VPS egress proxy allowlists."""
 
     url: str
     body: bytes
     headers: dict = field(default_factory=dict)
     local: bool = False
     timeout: float = PROVIDER_TIMEOUT
+    proxied: bool = False
 
     def __repr__(self) -> str:  # the headers hold the key
-        return f"ProviderCall(local={self.local}, bytes={len(self.body)})"
+        return f"ProviderCall(local={self.local}, proxied={self.proxied}, bytes={len(self.body)})"
 
 
 @dataclass(frozen=True)
@@ -274,7 +286,19 @@ Transport = Callable[[ProviderCall], ProviderAnswer]
 
 def default_transport(call: ProviderCall) -> ProviderAnswer:
     """A public provider through safe_request (pinned, public addresses only, no redirect); a local one straight to its
-    loopback or cluster host, no redirect. FetchError, with its reason code, when it is refused or fails."""
+    loopback or cluster host, no redirect; a proxied one through the VPS egress proxy only (spec 0075), its allowlist
+    read again here. FetchError, with its reason code, when it is refused or fails."""
+    if call.proxied:
+        proxy = egress_proxy.proxy_for(call.url)
+        if proxy is None:
+            raise FetchError("the VPS egress proxy is not set or does not allow the host", "egress_not_allowed")
+        try:
+            status, data = egress_proxy.send(
+                proxy, call.url, "POST", {"User-Agent": USER_AGENT, "Accept": "application/json", **call.headers},
+                call.body, timeout=call.timeout, max_bytes=MAX_RESPONSE)
+        except egress_proxy.ProxyRefused:
+            raise FetchError("the target is not on the egress proxy's allowlist", "egress_not_allowed") from None
+        return ProviderAnswer(status, data)
     if not call.local:
         page = safe_request(call.url, method="POST", body=call.body, headers=call.headers, timeout=call.timeout,
                             max_bytes=MAX_RESPONSE)
@@ -334,7 +358,8 @@ def provider_call(provider: Mapping[str, Any], key: str | None, model_id: str, s
     if tools:
         payload["tools"] = tools
     local = kind in LOCAL_KINDS and is_local_host(urlsplit(url).hostname)
-    return ProviderCall(url, json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers, local)
+    proxied = kind == "openai_compatible" and not local and egress_proxy.proxy_for(url) is not None
+    return ProviderCall(url, json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers, local, proxied=proxied)
 
 
 def _count(value: Any) -> int | None:
@@ -551,6 +576,8 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
 
     try:
         call = provider_call(provider, key, model_id, system, messages)
+    except EgressNotAllowed:
+        raise ChatRefused(409, "egress_not_allowed", EGRESS_DETAIL, **named, **where) from None
     except WorkbenchInvalid:
         raise ChatRefused(502, "provider_error", "the provider's base_url is not one the workbench allows",
                           **named, **where) from None
@@ -558,6 +585,8 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
     try:
         answer = transport(call)
     except FetchError as exc:
+        if exc.reason == "egress_not_allowed":
+            raise ChatRefused(409, "egress_not_allowed", EGRESS_DETAIL, **named, **where) from None
         raise ChatRefused(502, "provider_error", f"the provider could not be reached ({exc.reason})",
                           **named, **where) from None
     except Exception:  # noqa: BLE001 - a transport that fails in any other way is a failed call, never a 500

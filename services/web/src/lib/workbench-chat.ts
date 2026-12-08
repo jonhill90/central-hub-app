@@ -58,6 +58,8 @@ export const CHAT_CODES: Record<string, { status: number; reason: WbReason }> = 
   secret_ref_disallowed: { status: 503, reason: 'secret_unavailable' },
   secret_invalid: { status: 503, reason: 'secret_unavailable' },
   provider_error: { status: 502, reason: 'provider_error' },
+  // Spec 0075: a provider c1 cannot reach (the VPS without the vps-egress proxy, say); nothing was dialled.
+  egress_not_allowed: { status: 409, reason: 'model_not_available' },
   // Spec 0043: the thread a turn names.
   thread_not_found: { status: 404, reason: 'not_found' },
   thread_archived: { status: 409, reason: 'conflict' },

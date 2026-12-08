@@ -214,7 +214,8 @@ bearer call without it.
 Spec 0038: each provider answer also carries `secret_status` (ready, not_required, not_mounted, missing_ref or
 disallowed; secret_resolver.py), whether its key can be found now, never the key. Without a `chat` (no usage ledger)
 POST /workbench/chat is 503. A chat refusal is `{"error": <sentence>, "refusal": {"code", "detail", ...}}`, its status
-the one workbench_chat.py names.
+the one workbench_chat.py names. Spec 0075: each provider answer also carries `c1_egress`
+(reachability.provider_c1_egress), and an openai_compatible provider c1 cannot reach is refused 409 egress_not_allowed.
 
 Without a `dispatcher` (`serve` without `--graphs-dir`) it runs no step and resumes nothing, and the last two are
 `403`: a steer waits in the run's inbox and an answer in its events until a controller resumes the run
@@ -328,7 +329,7 @@ from .connector_approvals import STATUSES as APPROVAL_STATUSES
 from .connector_approvals import check_approval_id
 from .connector_exec import ConnectorExecutor, ConnectorRefused
 from .marketplace_import import MarketplaceImport
-from .reachability import c1_egress
+from .reachability import c1_egress, provider_c1_egress
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import marketplace
 from .harness_dispatch import (
@@ -1713,7 +1714,8 @@ def make_handler(
 
         def _wb_providers(self, store: WorkbenchStore, method: str, key: str | None, body: dict | None, action: Any):
             def shown(p: dict) -> dict:
-                return {**p, "secret_status": secret_status(p)}
+                return {**p, "secret_status": secret_status(p),
+                        "c1_egress": provider_c1_egress(p["kind"], p["base_url"])}  # spec 0075
 
             if key is None and method == "GET":
                 providers = [shown(p) for p in store.list_providers()]

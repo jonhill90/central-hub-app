@@ -17,6 +17,10 @@ and `safe_fetch` stands unchanged, so the RFC 6890 private, CGNAT (tailnet), lin
 refused for any host the allowlist does not name. `send` is the exchange: an `http://` target is one absolute-form
 request to the proxy, an `https://` one a CONNECT tunnel through it, then TLS with the target's own name. No redirect is
 followed and an answer is read up to `max_bytes`.
+
+Spec 0075: an `openai_compatible` model provider (OmniRoute) is carried the same way, its chat, model-list probe and
+nothing else, when its base_url's host is on the allowlist (workbench.check_base_url, workbench_chat.default_transport,
+workbench.default_probe). `send(..., truncate=True)` is the probe's read: the first `max_bytes`, the rest left unread.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-
 HOSTS_MAX = 16
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 CLUSTER_SUFFIX = ".svc.cluster.local"
+LAB_SUFFIXES = (".lan", ".local", ".internal", ".home", ".home.arpa")
 
 
 class ProxyRefused(ValueError):
@@ -75,8 +80,9 @@ def _hosts(value: str) -> frozenset[str]:
     if len(names) > HOSTS_MAX:
         raise ProxyRefused(f"{HOSTS_ENV} lists at most {HOSTS_MAX} hosts")
     for name in names:
-        if _is_address(name) or not HOST_NAME.match(name) or name in LOCAL_HOSTS or name.endswith(CLUSTER_SUFFIX):
-            raise ProxyRefused(f"{HOSTS_ENV} lists host names only: never an address, loopback or a cluster Service")
+        if (_is_address(name) or not HOST_NAME.match(name) or name in LOCAL_HOSTS
+                or name.endswith(CLUSTER_SUFFIX) or name.endswith(LAB_SUFFIXES)):
+            raise ProxyRefused(f"{HOSTS_ENV} lists host names only: never an address, loopback, lab or cluster Service")
     return frozenset(names)
 
 
@@ -129,6 +135,16 @@ class ProxyConfig:
         return {"configured": True, "hosts": len(self.hosts)}
 
 
+def egress_ports(environ: Mapping[str, str] | None = None) -> tuple[int, ...]:
+    """The ports vps-egress lets through: LOOP_ENGINE_VPS_EGRESS_PORTS when it parses, else the defaults."""
+    env = os.environ if environ is None else environ
+    try:
+        ports = str(env.get(PORTS_ENV, "") or "").strip()
+        return _ports(ports) if ports else DEFAULT_PORTS
+    except ProxyRefused:
+        return DEFAULT_PORTS
+
+
 def proxy_for(url: str, environ: Mapping[str, str] | None = None) -> ProxyConfig | None:
     """The proxy that carries `url`, or None (no proxy configured, or the target is not on its allowlist). A
     misconfigured proxy is None too: the call then falls to the ordinary rules, which refuse a tailnet target."""
@@ -142,9 +158,11 @@ def proxy_for(url: str, environ: Mapping[str, str] | None = None) -> ProxyConfig
 
 
 def send(config: ProxyConfig, url: str, method: str, headers: Mapping[str, str], body: bytes | None, *,
-         timeout: float, max_bytes: int, ssl_context: ssl.SSLContext | None = None) -> tuple[int, bytes]:
-    """One exchange with `url` through the proxy: (status, body up to max_bytes). FetchError when it cannot be had;
-    ProxyRefused when the target is not on the allowlist (checked again here, so no caller can skip it)."""
+         timeout: float, max_bytes: int, ssl_context: ssl.SSLContext | None = None,
+         truncate: bool = False) -> tuple[int, bytes]:
+    """One exchange with `url` through the proxy: (status, body up to max_bytes). FetchError when it cannot be had,
+    or when the answer is over max_bytes unless `truncate` (then the first max_bytes); ProxyRefused when the target is
+    not on the allowlist (checked again here, so no caller can skip it)."""
     split = urlsplit(url)
     scheme = split.scheme.lower()
     if not config.allows(split.hostname, split.port, scheme):
@@ -169,6 +187,8 @@ def send(config: ProxyConfig, url: str, method: str, headers: Mapping[str, str],
         if 300 <= resp.status < 400:
             raise FetchError("a redirect is never followed", "redirect_refused")
         data = resp.read(max_bytes + 1)
+        if len(data) > max_bytes and truncate:
+            return resp.status, data[:max_bytes]
         if len(data) > max_bytes:
             raise FetchError("the answer is over the size limit", "response_too_large")
         return resp.status, data
@@ -186,4 +206,6 @@ def send(config: ProxyConfig, url: str, method: str, headers: Mapping[str, str],
         conn.close()
 
 
-__all__ = ["DEFAULT_PORTS", "HOSTS_ENV", "PORTS_ENV", "PROXY_ENV", "ProxyConfig", "ProxyRefused", "proxy_for", "send"]
+__all__ = [
+    "DEFAULT_PORTS", "HOSTS_ENV", "PORTS_ENV", "PROXY_ENV", "ProxyConfig", "ProxyRefused", "egress_ports", "proxy_for", "send",
+]

@@ -40,10 +40,13 @@
 // approval-gated connector is queued (202, status `queued`) for an admin to approve (approvals-control.ts), never run on
 // the spot. Each connector row carries `c1_egress` (c1-egress.ts), and an endpoint may be http to a named VPS host only
 // while the deployment routes it through the vps-egress proxy (LOOP_ENGINE_VPS_EGRESS_PROXY and _HOSTS).
+//
+// Spec 0075: so may an openai_compatible provider's base_url (OmniRoute on the VPS), on one of the proxy's ports
+// (c1-egress.ts proxiedTarget), and each provider row carries loop-engine's `c1_egress` for it when it answers one.
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, controlState, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Method, type Reason } from './loop-control'
 import type { WbAgent, WbConnector, WbMarketplace, WbModel, WbProvider, WbUsage, WorkbenchView } from './workbench-catalog'
-import { c1EgressStatus, checkC1Egress, proxiedHosts } from './c1-egress'
+import { c1EgressStatus, checkC1Egress, proxiedHosts, proxiedTarget } from './c1-egress'
 
 export const WB_MAX_REQUEST = 64 * 1024 // an agent's soul_md is up to 16,000 characters
 export const LIST_MAX = 1000
@@ -239,9 +242,11 @@ export function checkKeyHint(v: unknown): string | null {
 const isLocalHost = (host: string) => LOCAL_HOSTS.has(host) || host.endsWith(CLUSTER_SUFFIX)
 
 /** https to a named host, or, for an ollama or (spec 0038) openai_compatible provider (or a kind not yet known),
- *  http or https to loopback or a cluster Service; no user, password, query, fragment or address literal.
- *  loop-engine checks it again, with the kind, and the probe checks every address the name resolves to. */
-export function checkBaseUrl(kind: string | null, v: unknown): string {
+ *  http or https to loopback or a cluster Service, or, for an openai_compatible provider (or a kind not yet known;
+ *  spec 0075), http or https to a host the vps-egress proxy allowlists on one of its ports; no user, password, query,
+ *  fragment or address literal. loop-engine checks it again, with the kind, and the probe checks every address the
+ *  name resolves to. */
+export function checkBaseUrl(kind: string | null, v: unknown, env: Record<string, string | undefined> = process.env): string {
   const s = text(v, 'base_url', 1, 512)
   if (/[^\x21-\x7e]/.test(s) || s.includes('\\')) bad('base_url holds only printable ASCII, with no space or backslash')
   // Spec 0044: an acpx_harness provider's is acpx://<harness> exactly, and only its is (a change that names no kind may
@@ -260,7 +265,9 @@ export function checkBaseUrl(kind: string | null, v: unknown): string {
   const host = u.hostname.toLowerCase()
   const local = isLocalHost(host)
   if (local && kind !== null && !(LOCAL_KINDS as readonly string[]).includes(kind)) bad('only an ollama or openai_compatible provider may be on loopback or a cluster Service')
-  if (u.protocol === 'http:' && !local) bad('base_url is https; http is only for a provider on loopback or a cluster Service')
+  // Spec 0075: OmniRoute on the VPS, reached only through the vps-egress proxy (a tailnet hop, so http with a key).
+  if (!local && (kind === 'openai_compatible' || kind === null) && proxiedTarget(s, env)) return s
+  if (u.protocol === 'http:' && !local) bad('base_url is https; http is only for a provider on loopback or a cluster Service, or an openai_compatible one on a host the vps-egress proxy allowlists')
   if (!local && (/^[0-9.]+$/.test(host) || host.startsWith('['))) bad('base_url names a host, not an address')
   return s
 }
@@ -461,13 +468,13 @@ export function checkAgent(body: Json, pathId: string | null): Json {
   return out
 }
 
-export function checkProvider(body: Json, pathId: string | null): Json {
+export function checkProvider(body: Json, pathId: string | null, env: Record<string, string | undefined> = process.env): Json {
   known(body, [...PROVIDER_FIELDS, 'lane'])
   const out: Json = {}
   if ('provider_id' in body) out.provider_id = slug(body.provider_id, 'provider_id')
   if ('display_name' in body) out.display_name = text(body.display_name, 'display_name', 1, 128)
   if ('kind' in body) out.kind = choice(body.kind, 'kind', PROVIDER_KINDS)
-  if ('base_url' in body) out.base_url = checkBaseUrl((out.kind as string | undefined) ?? null, body.base_url)
+  if ('base_url' in body) out.base_url = checkBaseUrl((out.kind as string | undefined) ?? null, body.base_url, env)
   if ('secret_ref' in body) out.secret_ref = inNamespace(checkSecretRef(body.secret_ref), 'providers')
   if ('key_hint' in body) out.key_hint = checkKeyHint(body.key_hint)
   if ('enabled' in body) out.enabled = flag(body.enabled, 'enabled')
@@ -559,8 +566,11 @@ export function providerOut(r: unknown): Json | null {
     && (r.lane === undefined || ((LANES as readonly unknown[]).includes(r.lane) && (r.lane === 'subscription') === acpx))
     && speedOk(r, 'tokens_per_sec') && (r.measured_at === undefined || r.measured_at === null || time(r.measured_at))
   if (!ok) return null
+  // Spec 0075: loop-engine's c1 egress verdict, checked; a bad one refuses the row (the page computes one for an older loop-engine).
+  const egress = r.c1_egress === undefined ? undefined : checkC1Egress(r.c1_egress)
+  if (egress === null) return null
   // secret_status is spec 0038's, harness spec 0044's and the lane and speed spec 0047's: each kept when loop-engine sends it.
-  return { ...pick(r, [...PROVIDER_FIELDS, 'status', 'latency_ms', 'last_checked_at', 'has_secret_ref', 'created_at', 'updated_at', ...(['secret_status', 'harness', 'lane', 'measured_at'] as const).filter((k) => r[k] !== undefined)]), ...speed(r, 'tokens_per_sec') }
+  return { ...pick(r, [...PROVIDER_FIELDS, 'status', 'latency_ms', 'last_checked_at', 'has_secret_ref', 'created_at', 'updated_at', ...(['secret_status', 'harness', 'lane', 'measured_at'] as const).filter((k) => r[k] !== undefined)]), ...speed(r, 'tokens_per_sec'), ...(egress ? { c1_egress: egress } : {}) }
 }
 
 export function modelOut(r: unknown): Json | null {
@@ -783,7 +793,7 @@ interface OpSpec {
   method: Method
   id?: (v: unknown) => string
   path: (id: string) => string
-  body?: (b: Json, id: string | null) => Json
+  body?: (b: Json, id: string | null, env: Record<string, string | undefined>) => Json
   result: (r: unknown) => Json | null
 }
 const agentId = (v: unknown) => slug(v, 'agent_id')
@@ -797,8 +807,8 @@ export const OPS: Record<Op, OpSpec> = {
   'agents.update': { method: 'PUT', id: agentId, path: at('/workbench/agents'), body: (b, id) => checkAgent(b, id), result: oneOut('agent', agentOut) },
   'agents.delete': { method: 'DELETE', id: agentId, path: at('/workbench/agents'), result: deletedOut('agent_id', SLUG) },
   'providers.list': { method: 'GET', path: () => '/workbench/providers', result: listOut('providers', providerOut) },
-  'providers.create': { method: 'POST', path: () => '/workbench/providers', body: (b) => checkProvider(b, null), result: oneOut('provider', providerOut) },
-  'providers.update': { method: 'PUT', id: providerId, path: at('/workbench/providers'), body: (b, id) => checkProvider(b, id), result: oneOut('provider', providerOut) },
+  'providers.create': { method: 'POST', path: () => '/workbench/providers', body: (b, _id, env) => checkProvider(b, null, env), result: oneOut('provider', providerOut) },
+  'providers.update': { method: 'PUT', id: providerId, path: at('/workbench/providers'), body: (b, id, env) => checkProvider(b, id, env), result: oneOut('provider', providerOut) },
   'providers.delete': { method: 'DELETE', id: providerId, path: at('/workbench/providers'), result: deletedOut('provider_id', SLUG) },
   'providers.test': {
     method: 'POST', id: providerId, path: (id) => `${at('/workbench/providers')(id)}/test`,
@@ -863,7 +873,7 @@ export async function workbench(req: Request, op: Op, id: string | null, deps: D
     if (write && !isAdmin(session, env)) refuse(403, 'forbidden_admin_required')
     if (new URL(req.url).search) bad('the workbench paths take no query')
     const key = spec.id ? spec.id(id) : ''
-    const body = spec.body ? spec.body(await readBody(req), spec.id ? key : null) : null
+    const body = spec.body ? spec.body(await readBody(req), spec.id ? key : null, env) : null
     return answer(await call(spec.path(key), body, callDeps(env, deps), spec.method, write ? { [ACTOR_HEADER]: changeActor(session) } : {}), spec)
   } catch (e) {
     return refusal(e)

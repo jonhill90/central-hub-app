@@ -13,6 +13,8 @@
 // not a place. Then the models table and the acpx workers (HarnessWorkers.tsx). Spec 0045: a provider form takes its key
 // in a password field and Save & Test stores it in the vault (VaultKeyField.tsx). Spec 0044: an acpx_harness provider's
 // base_url is one of the acpx:// harnesses, and it has no secret_ref or key hint at all.
+// Spec 0075: each card wears its c1 egress badge (C1EgressBadge.tsx): an OmniRoute on the VPS says `Reachable from c1`
+// through the vps-egress proxy or `Needs egress switch` until the deployment allowlists its host.
 import { PolicyGatePictogram, SpendGauge } from './GuardrailVisuals'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
@@ -37,6 +39,8 @@ import { BrandTile } from './BrandIcon'
 import { modelPath, providerPath, send, sentence } from './workbench-api'
 import { VaultKeyField, vaultWritable } from './VaultKeyField'
 import { LaneBadge } from './LaneBadge'
+import { C1EgressBadge } from './C1EgressBadge'
+import { providerC1Egress } from '@/lib/c1-egress'
 import { missingModels, modelLane, presetModelBody, type Lane, type OpenWeightPreset } from '@/lib/open-weight'
 import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultStored, type VaultView } from '@/lib/vault'
 
@@ -245,6 +249,7 @@ function ProvidersGrid({ view, harness, vault, providers, models, setProviders, 
                 <ProviderStatusPill status={p.status} />
               </div>
               <p className="wb-pv-lane"><LaneBadge lane={l} tokens_per_sec={p.tokens_per_sec} /></p>
+              <C1EgressBadge egress={p.c1_egress ?? providerC1Egress(p.kind, p.base_url, {})} showReachable={p.kind === 'openai_compatible'} />
               <dl className="wb-pv-meta">
                 <div><dt>Latency</dt><dd>{p.latency_ms !== null ? `${num(p.latency_ms)} ms` : p.last_checked_at ? 'No answer' : 'Not tested'}</dd></div>
                 <div><dt>Speed</dt><dd>{typeof p.tokens_per_sec === 'number' ? `${p.tokens_per_sec >= 100 ? Math.round(p.tokens_per_sec) : p.tokens_per_sec.toFixed(1)} tok/s` : 'Not measured'}</dd></div>

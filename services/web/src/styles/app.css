@@ -2298,6 +2298,7 @@ main h1 > svg { flex: none; }
 .c1-egress { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; padding: 1px 8px; font-size: 11.5px; font-weight: 650; line-height: 18px; white-space: nowrap; border-radius: 999px; border: 1px solid currentColor; }
 .c1-egress.unreachable_from_c1 { color: var(--danger); background: var(--danger-bg); }
 .c1-egress.needs_egress_switch { color: var(--warn); background: var(--warn-bg); }
+.c1-egress.reachable { color: var(--text); background: var(--accent-soft); }
 .wb-pv > .c1-egress { margin: 6px 0 2px; }
 /* Spec 0059: the approval queue (ApprovalQueue.tsx) and the inspected manifest (SkillSourcesPanel.tsx). */
 .cx-approvals { margin-bottom: 18px; }

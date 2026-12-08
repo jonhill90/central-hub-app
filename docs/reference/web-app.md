@@ -464,12 +464,14 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 | Setting | Meaning |
 |---|---|
 | `LOOP_ENGINE_VPS_EGRESS_PROXY`, `LOOP_ENGINE_VPS_EGRESS_HOSTS` | The same two settings loop-engine reads (`c1-egress.ts`, `checkEndpointUrl`): with the proxy set, a connector's endpoint may be `http` with a `secret_ref` to a named host on the comma list (the VPS's tailnet name, reached through the vps-egress proxy). Unset (the default), nothing changes: an address literal, an unlisted host, or no proxy is refused as before |
+| `LOOP_ENGINE_VPS_EGRESS_PORTS` | Spec 0075: the ports the proxy lets through (default `3100,20128,18789`), as loop-engine reads them; a provider's base_url is proxied only on one of them (`proxiedTarget`) |
 
 - **The order** (`src/lib/approvals-control.ts`, `marketplace-import-control.ts`, `paperclip-control.ts`): loop control off is `503` with no call; a change not from the app's own pages `403`; no session `401`; not an admin `403` (approvals and import); then the id (`apr-` and 24 hex), query and body are checked (`400`), one call, and the answer rebuilt to the contract's fields, every one checked, a row still holding a key's shape refused whole (`502`). loop-engine's refusal `code` is passed on only from `ACTION_CODES` or the import's `IMPORT_CODES`, with the app's sentence. Every answer is `no-store`.
 - **c1 egress badges** (`src/lib/c1-egress.ts`, `src/components/C1EgressBadge.tsx`): each saved connector carries loop-engine's `c1_egress` (or, from an older loop-engine, the app's own verdict by the same rule), and each quick-connect template is judged by its kind and example endpoint. loop-engine's NetworkPolicy on c1 allows DNS, facts-db and public HTTPS on 443 only, so Proxmox, OPNsense, Grafana, Keycloak and Obsidian, any loopback, cluster or private name, and any other port wear **Unreachable from c1** (danger on its fill); Paperclip, and an in-cluster OpenBao, wear **Needs egress switch** (warn) until the vps-egress proxy or `secretVault: openbao` is on; a reachable one wears nothing. The reason is the badge's title and screen-reader text; both colours pass 4.5:1 in both themes.
 - **`/connect/systems`:** the **Approval queue** panel (`src/components/ApprovalQueue.tsx`) above the saved systems lists the pending writes (connector and action, a one-line params summary, who asked and when, the run) with **Approve** and **Reject** and an optional decision note; with none, "No write actions are waiting for approval". A viewer is told the queue is an admin's, and nothing is called. **Run Action** is on every kind with actions now, and on an approval-gated connector offers its writes too, as **Queue for approval**. A **Paperclip** card (`PaperclipStatusCard.tsx`) says "Paperclip: off (disabled switch)" until loop-engine's switch is on, with the proxy's state, the egress badge and the adapter's actions.
 - **`/connect/extensions`:** each enabled skill source has **Inspect** (loop-engine fetches its manifest and answers its items, each with its version, category and declared capabilities) and then **Install** per item, pinned to the manifest's sha256 seen at inspection.
 - Tested in `tests/spec0059.test.ts` and `contract/workbench.test.ts`; `/harness` lists 98 operations (99 since spec 0066).
+- Spec 0075 widens the same settings to an `openai_compatible` model provider; see [its section](#omniroute-through-the-vps-egress-proxy-spec-0075).
 
 ## Systems map, notebook 3D, studio and feedback pins (spec 0066)
 
@@ -607,3 +609,20 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
   - Once a box is read, the box card sits beside the task pick-ups.
 - The spec lists every beat of the eleven items: drawn, replaced, or left out with its own true reason.
 - Tested in `tests/spec0074.test.ts`; the real-data gate's checks are in [the harness runbook](../runbooks/run-the-real-data-visual-harness.md).
+
+## OmniRoute through the VPS egress proxy (spec 0075)
+
+[Spec 0075](../specs/0075-omniroute-provider-over-vps-egress-proxy.md) lets an `openai_compatible` provider (OmniRoute on the VPS) be saved and called through the vps-egress proxy. On the web app's side:
+
+- **Saving** (`checkBaseUrl`, `checkProvider` in `src/lib/workbench-control.ts`): an `openai_compatible` base_url, `http` or `https`, is accepted when `proxiedTarget` (`src/lib/c1-egress.ts`) allows it:
+  - `LOOP_ENGINE_VPS_EGRESS_PROXY` is set;
+  - the host is a name on `LOOP_ENGINE_VPS_EGRESS_HOSTS`, never an address, and the list itself names no address, loopback or cluster Service;
+  - the port is on `LOOP_ENGINE_VPS_EGRESS_PORTS`.
+
+  For example `http://<the VPS's tailnet name>:20128/v1`, with its key in a `secret_ref`. Every other kind, an unlisted host, another port, an address, or no proxy is refused as before (`400`, no call). loop-engine checks it again.
+- **The badge** (`providerC1Egress`, `C1EgressBadge`): each provider row carries loop-engine's `c1_egress`, checked by `providerOut`. The AI Models & Harnesses card wears it as a connector card does:
+  - **Needs egress switch** for a tailnet name, or a name on one of the proxy's ports, that the deployment does not allowlist;
+  - **Unreachable from c1** for a private, loopback, cluster or off-443 host;
+  - **Reachable from c1** as well on an `openai_compatible` card (`showReachable`), so a VPS provider wired through the proxy says so.
+- **Chat:** loop-engine's `egress_not_allowed` refusal (the proxy unset after saving, or the host dropped from the list) is passed on as `409` with the `model_not_available` sentence, its code and its detail (`CHAT_CODES` in `src/lib/workbench-chat.ts`). **Test** on the card records `not_connected`, reason `egress_not_allowed`.
+- Tested in `tests/spec0075.test.ts`.

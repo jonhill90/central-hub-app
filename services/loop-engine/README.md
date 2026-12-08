@@ -684,6 +684,14 @@ Spec 0059 ([the spec](../../docs/specs/0059-connectors-approval-queue-marketplac
 | The egress proxy | `egress_proxy.py` | Only with `LOOP_ENGINE_VPS_EGRESS_PROXY` (else `HTTP_PROXY`; http to loopback or a cluster Service) and `LOOP_ENGINE_VPS_EGRESS_HOSTS` (host names) set: a listed name on one of `LOOP_ENGINE_VPS_EGRESS_PORTS` (default 3100, 20128, 18789) goes through the proxy (absolute-form http, or CONNECT for https); nothing else is proxied and no other SSRF rule changes |
 | Paperclip | `paperclip.py`, `GET /workbench/paperclip/status`, `GET /workbench/paperclip/tasks` | A `paperclip` connector's five actions behind `LOOP_ENGINE_PAPERCLIP_ENABLED=1` (`503 paperclip_disabled` otherwise, no call); its two writes go through the queue; a tailnet endpoint without the proxy is `409 egress_not_allowed`; the tasks route's company defaults to `LOOP_ENGINE_PAPERCLIP_COMPANY_ID` |
 
+Spec 0075 ([the spec](../../docs/specs/0075-omniroute-provider-over-vps-egress-proxy.md)) gives the same proxy to an `openai_compatible` model provider, OmniRoute on the VPS:
+
+- **Save.** `check_base_url` accepts its base_url, `http` or `https`, only while `egress_proxy.proxy_for` allows the target: the proxy is set, the host is a name on `LOOP_ENGINE_VPS_EGRESS_HOSTS`, and the port is on `LOOP_ENGINE_VPS_EGRESS_PORTS`.
+- **Chat and probe.** `workbench_chat.default_transport` (`ProviderCall.proxied`) and `default_probe` reach it through `egress_proxy.send`, with the same timeout, size cap and no redirect.
+- **Without the proxy.** A chat turn is `409 egress_not_allowed`, a probe `not_connected` with that reason, and nothing is dialled.
+- **The verdict.** `GET /workbench/providers` carries each provider's `c1_egress` (`reachability.provider_c1_egress`).
+- **Unchanged.** No other kind is proxied, and every other host meets `safe_request`'s rules as before.
+
 ## Graph evolution, the composer and messages between runs
 
 Spec 0057 ([the spec](../../docs/specs/0057-graph-evolution-composer-and-e2e.md)):

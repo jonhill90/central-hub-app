@@ -18,6 +18,12 @@ straight to that host, still with no redirect. Spec 0040 makes it honest: a 2xx 
 (`client_error`: a 404 never claims a connection), 500 and above `degraded`, and a refusal or failure `not_connected`
 with the fetcher's reason code. The probe is a parameter, so tests never reach the internet.
 
+Spec 0075: an `openai_compatible` provider (OmniRoute on the VPS) may name, over http or https, a host the deployment's
+VPS egress proxy allowlists by name on one of its ports (`egress_proxy.proxy_for`: LOOP_ENGINE_VPS_EGRESS_PROXY set,
+the host in LOOP_ENGINE_VPS_EGRESS_HOSTS, never an address); `check_base_url` admits it for that kind alone and only
+while the proxy is set, and the probe and the chat reach it only through the proxy. Any other http host, and any address
+that is not public, is `EgressNotAllowed` (a WorkbenchInvalid), which a chat turn answers as `egress_not_allowed`.
+
 Spec 0040 pins a key to its endpoint: an `anthropic` provider's base_url is https://api.anthropic.com and an `openai`
 one's https://api.openai.com, unless the deployment names the host in LOOP_ENGINE_ALLOWED_PROVIDER_HOSTS (a comma list
 of host names, empty by default); and a provider with a secret_ref on a cluster Service is reached over https only, so
@@ -179,6 +185,11 @@ class WorkbenchInvalid(ValueError):
     """A value the workbench refuses; its message names the field, never the value."""
 
 
+class EgressNotAllowed(WorkbenchInvalid):
+    """Spec 0075: a base_url c1's loop-engine cannot reach: http to a host that is neither local nor on the VPS egress
+    proxy's allowlist, or an address that is not public."""
+
+
 class WorkbenchNotFound(LookupError):
     """No such agent, provider or model."""
 
@@ -293,8 +304,9 @@ def is_local_host(host: str | None) -> bool:
 
 def check_base_url(kind: str, value: Any) -> str:
     """https to a host that is not local and, when it is an address, a public one; or, for an ollama or
-    openai_compatible provider only, http or https to loopback or a cluster Service. No user, password, query or
-    fragment. Returned without a trailing '/'."""
+    openai_compatible provider only, http or https to loopback or a cluster Service; or, for an openai_compatible
+    provider only (spec 0075), http or https to a host the VPS egress proxy allowlists, while it is set. No user,
+    password, query or fragment. Returned without a trailing '/'."""
     _text(value, "base_url", 1, MAX_URL)
     if kind == "acpx_harness" or value.startswith(HARNESS_SCHEME):
         if kind != "acpx_harness" or value not in harness_urls():
@@ -317,10 +329,15 @@ def check_base_url(kind: str, value: Any) -> str:
     if port is not None and not 1 <= port <= 65535:
         raise WorkbenchInvalid("base_url's port is from 1 to 65535")
     local = is_local_host(host)
+    if kind == "openai_compatible" and not local and egress_proxy.proxy_for(value) is not None:
+        # Spec 0075: OmniRoute on the VPS, a host name (never an address) the proxy allowlists on one of its ports,
+        # reached only through that proxy, so http (the tailnet's own encryption) is allowed for it alone.
+        return value.rstrip("/") if split.path not in ("", "/") else f"{scheme}://{split.netloc}"
     if local and kind not in LOCAL_KINDS:
         raise WorkbenchInvalid("only an ollama or openai_compatible provider may be on loopback or a cluster Service")
     if scheme == "http" and not local:
-        raise WorkbenchInvalid("base_url is https; http is only for a provider on loopback or a cluster Service")
+        raise EgressNotAllowed("base_url is https; http is only for a provider on loopback or a cluster Service, or an"
+                               " openai_compatible one on a host the VPS egress proxy allowlists")
     if not local:
         try:
             ipaddress.ip_address(host)
@@ -330,7 +347,7 @@ def check_base_url(kind: str, value: Any) -> str:
             try:
                 validate_public_ip(host)
             except SsrfBlockedError:
-                raise WorkbenchInvalid("base_url's address is not a public one") from None
+                raise EgressNotAllowed("base_url's address is not a public one") from None
     return value.rstrip("/") if split.path not in ("", "/") else f"{scheme}://{split.netloc}"
 
 
@@ -1960,8 +1977,17 @@ def probe_target(provider: dict) -> tuple[str, bool]:
 def default_probe(url: str, local: bool, *, timeout: float = PROBE_TIMEOUT, fetch: Callable = safe_fetch,
                   **fetch_options: Any) -> int:
     """The HTTP status of one GET, with no credential and no redirect followed; FetchError (with its reason code)
-    when it is refused or fails. Not local: `safe_fetch`, https to a public address only. Local: straight to the
-    loopback or cluster host, which is_local_host has admitted."""
+    when it is refused or fails. Not local: `safe_fetch`, https to a public address only, or (spec 0075) through the VPS
+    egress proxy for a host on its allowlist. Local: straight to the loopback or cluster host, which is_local_host has
+    admitted."""
+    proxy = None if local else egress_proxy.proxy_for(url)
+    if proxy is not None:
+        try:
+            status, _ = egress_proxy.send(proxy, url, "GET", {"User-Agent": USER_AGENT, "Accept": "application/json"},
+                                          None, timeout=timeout, max_bytes=PROBE_MAX_BYTES, truncate=True)
+        except egress_proxy.ProxyRefused:
+            raise FetchError("the target is not on the egress proxy's allowlist", "egress_not_allowed") from None
+        return status
     if not local:
         page = fetch(url, timeout=timeout, max_bytes=PROBE_MAX_BYTES, allow_truncated=True, **fetch_options)
         return page.status
@@ -2014,11 +2040,16 @@ def probe_provider(
     provider = store.get_provider(provider_id)
     if provider is None:
         raise WorkbenchNotFound("no such provider")
-    url, local = probe_target(provider)
+    try:
+        target: tuple[str, bool] | None = probe_target(provider)
+    except EgressNotAllowed:  # spec 0075: c1 cannot reach it (the egress proxy unset, say); nothing is dialled
+        target = None
     started = timer()
     code: int | None = None
     try:
-        code = probe(url, local)
+        if target is None:
+            raise FetchError("the base_url is reached only through the VPS egress proxy", "egress_not_allowed")
+        code = probe(*target)
     except FetchError as exc:
         status, reason, latency = "not_connected", exc.reason, None
     except Exception:  # noqa: BLE001 - a probe that fails in any other way is a failed probe, never a 500

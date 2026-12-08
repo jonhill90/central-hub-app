@@ -82,7 +82,7 @@ from .worker_tools import MAX_ROUNDS as MAX_TOOL_ROUNDS
 from .worker_tools import TOOL_PROVIDER_KINDS, granted_tools, parse_tool_reply, result_messages, run_call, tool_definitions
 from .safe_fetch import FetchError
 from .secret_resolver import SecretResolutionError, resolve_provider_secret
-from .workbench import WorkbenchError, WorkbenchInvalid, WorkbenchStore, provider_harness, tokens_per_second
+from .workbench import EgressNotAllowed, WorkbenchError, WorkbenchInvalid, WorkbenchStore, provider_harness, tokens_per_second
 from .workbench_chat import (
     GATE_DETAIL,
     RESERVED_REPLY_TOKENS,
@@ -264,6 +264,8 @@ class WorkbenchNodeExecutor:
                                      tools=tool_definitions(provider["kind"], tools) if tools else None)
             except SecretResolutionError as exc:
                 raise _Refused("crash", f"the provider's key is not available ({exc.code})") from None
+            except EgressNotAllowed:  # spec 0075
+                raise _Refused("crash", "the provider's base_url is not one c1 can reach (egress_not_allowed)") from None
             except WorkbenchInvalid:
                 raise _Refused("crash", "the provider's base_url is not one the workbench allows") from None
             started = time.monotonic()

@@ -52,6 +52,8 @@ export interface WbProvider {
   harness?: AcpxHarness | null
   /** Spec 0047: its lane (api, open_weight_fast or subscription) and the last live call's tokens a second. */
   lane?: 'api' | 'open_weight_fast' | 'subscription'; tokens_per_sec?: number | null; measured_at?: string | null
+  /** Spec 0075: whether loop-engine on c1 can reach it (c1-egress.ts providerC1Egress); absent from a loop-engine before it. */
+  c1_egress?: C1Egress
 }
 export interface WbModel {
   model_id: string; provider_id: string; display_name: string; context_window: number | null; capabilities: string[]; enabled: boolean; updated_at: string

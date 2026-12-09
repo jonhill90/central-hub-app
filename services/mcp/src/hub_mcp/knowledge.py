@@ -48,7 +48,27 @@ RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 ACTOR = re.compile(r"[A-Za-z0-9._:@-]{1,128}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-_TERM = re.compile(r"\w+")
+_TERM = re.compile(r"\w+(?:-\w+)*")
+_PG_OPERAND = re.compile(r"[a-z0-9]+")
+_ID_TERM = re.compile(r"[a-z]{1,6}-\d{2,}")
+_BM25_K1, _BM25_B = 1.2, 0.75
+MIN_IDF_COVERAGE = 0.5
+PG_CANDIDATES_MIN = 50
+PG_CANDIDATES_MAX = 200
+_STOPWORDS = frozenset({
+    "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "by", "can", "could",
+    "did", "do", "does", "for", "from", "had", "has", "have", "how", "i", "if", "in", "into",
+    "is", "it", "its", "may", "might", "must", "no", "not", "of", "on", "or", "our", "should",
+    "so", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this",
+    "to", "us", "was", "we", "were", "what", "when", "where", "which", "who", "whom", "why",
+    "will", "with", "would", "you", "your",
+})
+_CANONICAL_PREFIXES = (
+    "docs/decisions/", "docs/runbooks/", "docs/standards/",
+    "01h-handbook/", "02-projects/", "03-areas/", "01a-atomic/",
+)
+_RESEARCH_PREFIXES = ("01r-research/",)
+_LINK_PREFIXES = ("04r-repos/",)
 
 FACTS_MAX = 5000
 EDGES_SHOWN = 200
@@ -83,7 +103,8 @@ _CHUNKS = {
     "all": "SELECT c.chunk_id, c.doc_id, c.chunk_index, d.source_ref, d.content_sha256, c.content FROM {p}rag_chunks c"
            " JOIN {p}rag_documents d ON d.doc_id = c.doc_id ORDER BY c.chunk_id LIMIT {i}",
     "fts": "SELECT c.chunk_id, c.doc_id, c.chunk_index, d.source_ref, d.content_sha256, c.content,"
-           " ts_rank(to_tsvector('english', c.content), q.tsq)::float8 FROM loop.rag_chunks c"
+           " ts_rank(to_tsvector('english', c.content), q.tsq)::float8,"
+           " (SELECT count(*) FROM loop.rag_chunks)::integer FROM loop.rag_chunks c"
            " JOIN loop.rag_documents d ON d.doc_id = c.doc_id, (SELECT to_tsquery('english', %s::text) AS tsq) AS q"
            " WHERE to_tsvector('english', c.content) @@ q.tsq ORDER BY 7 DESC, c.chunk_id LIMIT %s::integer",
 }
@@ -324,6 +345,7 @@ def facts_contradictions(limit: int = 50) -> dict:
 
 
 def _terms(query: str) -> list[str]:
+    """Distinct lower-cased tokens preserving hyphenated IDs (e.g. d-0046, std-0006), capped at TERMS_MAX."""
     seen: dict[str, None] = {}
     for word in _TERM.findall(query.lower()):
         seen.setdefault(word, None)
@@ -332,19 +354,146 @@ def _terms(query: str) -> list[str]:
     return list(seen)
 
 
+def _stem(token: str) -> str:
+    """Light English inflection normalizer for lexical coverage checks; leaves hyphenated/ID/underscore tokens intact."""
+    if "-" in token or "_" in token or len(token) <= 3 or not token.isalpha():
+        return token
+    if token.endswith(("ies", "ied")) and len(token) > 4:
+        return token[:-3] + "y"
+    for suffix in ("ing", "ed"):
+        if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+            root = token[: -len(suffix)]
+            if len(root) >= 3 and root[-1] == root[-2] and root[-1] not in "lsz":
+                root = root[:-1]
+            return root[:-1] if len(root) > 3 and root.endswith("e") else root
+    if token.endswith("es") and len(token) > 4 and token[:-2].endswith(("s", "x", "z", "ch", "sh")):
+        return token[:-2]
+    if token.endswith("s") and not token.endswith("ss") and len(token) > 3:
+        root = token[:-1]
+        return root[:-1] if len(root) > 3 and root.endswith("e") else root
+    if token.endswith("e") and len(token) > 3:
+        return token[:-1]
+    return token
+
+
+def _content_stems(terms: list[str]) -> list[str]:
+    seen: dict[str, None] = {}
+    for t in terms:
+        low = t.lower()
+        if low in _STOPWORDS:
+            continue
+        seen.setdefault(_stem(low), None)
+    if not seen:
+        for t in terms:
+            seen.setdefault(_stem(t.lower()), None)
+    return list(seen)
+
+
+def _pg_terms(terms: list[str]) -> list[str]:
+    """Safe ASCII-alphanumeric operands for PostgreSQL `to_tsquery('english', ...)`."""
+    seen: dict[str, None] = {}
+    for t in terms:
+        low = t.lower()
+        if low in _STOPWORDS:
+            continue
+        for part in _PG_OPERAND.findall(low):
+            if part not in _STOPWORDS:
+                seen.setdefault(part, None)
+    if not seen:
+        for t in terms:
+            for part in _PG_OPERAND.findall(t.lower()):
+                seen.setdefault(part, None)
+    return list(seen)
+
+
+def _doc_tokens(text: str) -> tuple[int, dict[str, int]]:
+    """Return (raw_token_count, term_counts) preserving hyphenated IDs plus their hyphen-split sub-tokens."""
+    raw = _TERM.findall(text.lower())
+    counts: dict[str, int] = {}
+    for tok in raw:
+        key = _stem(tok)
+        counts[key] = counts.get(key, 0) + 1
+        if "-" in tok:
+            for sub in tok.split("-"):
+                if sub:
+                    skey = _stem(sub)
+                    counts[skey] = counts.get(skey, 0) + 1
+    return len(raw), counts
+
+
+def _source_prior(source_ref: str) -> float:
+    """Canonical authority multiplier by source_ref path (decisions/runbooks/standards/handbook/projects/areas > research > repos)."""
+    ref = (source_ref or "").lower().replace("\\", "/")
+    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _CANONICAL_PREFIXES):
+        return 1.25
+    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _RESEARCH_PREFIXES):
+        return 0.75
+    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _LINK_PREFIXES):
+        return 0.5
+    return 1.0
+
+
+def _passes_oov_gate(content_stems: list[str], df: dict[str, int], n_docs: int) -> bool:
+    """IDF-weighted out-of-vocabulary abstention gate: abstain when explicit IDs or too much query IDF is OOV."""
+    if not content_stems or n_docs <= 0:
+        return False
+    if any(_ID_TERM.fullmatch(t) and df.get(t, 0) == 0 for t in content_stems):
+        return False
+    total_idf = 0.0
+    covered_idf = 0.0
+    for t in content_stems:
+        d = df.get(t, 0)
+        w = math.log(1.0 + (n_docs - d + 0.5) / (d + 0.5))
+        total_idf += w
+        if d > 0:
+            covered_idf += w
+    return total_idf > 0.0 and (covered_idf / total_idf) >= MIN_IDF_COVERAGE
+
+
 def _hit(row, score: float) -> dict:
     return {"chunk_id": row[0], "doc_id": row[1], "chunk_index": row[2], "source_ref": row[3],
             "content_sha256": row[4], "content": row[5][:CONTENT_SHOWN], "score": round(score, 6)}
 
 
 def _rank_sqlite(rows, terms: list[str], top_k: int) -> list[dict]:
-    """A plain term-frequency rank (each query word once, damped), for a SQLite file with no full-text index."""
+    """BM25 + IDF-weighted OOV abstention gate + canonical source_ref prior, for a SQLite file."""
+    q_stems = _content_stems(terms)
+    if not q_stems or not rows:
+        return []
+    docs = [_doc_tokens(row[5]) for row in rows]
+    n_docs = len(docs)
+    df = {t: sum(1 for _, counts in docs if counts.get(t, 0) > 0) for t in q_stems}
+    if not _passes_oov_gate(q_stems, df, n_docs):
+        return []
+    avg_len = sum(length for length, _ in docs) / n_docs or 1.0
+    idf = {t: math.log(1.0 + (n_docs - df[t] + 0.5) / (df[t] + 0.5)) for t in q_stems}
     scored = []
-    for row in rows:
-        words = _TERM.findall(row[5].lower())
-        score = sum(1 + math.log(words.count(t)) for t in terms if t in words)
-        if score > 0:
-            scored.append((score / math.sqrt(len(words) or 1), row))
+    for row, (length, counts) in zip(rows, docs):
+        bm25 = math.fsum(
+            idf[t] * counts[t] * (_BM25_K1 + 1) / (counts[t] + _BM25_K1 * (1 - _BM25_B + _BM25_B * length / avg_len))
+            for t in q_stems
+            if counts.get(t, 0) > 0
+        )
+        if bm25 > 0:
+            scored.append((bm25 * _source_prior(row[3]), row))
+    scored.sort(key=lambda t: (-t[0], t[1][0]))
+    return [_hit(row, s) for s, row in scored[:top_k]]
+
+
+def _rank_pg(rows, terms: list[str], top_k: int) -> list[dict]:
+    """Post-filter PG ts_rank candidates with the IDF-weighted OOV abstention gate and canonical source_ref prior."""
+    q_stems = _content_stems(terms)
+    if not q_stems or not rows:
+        return []
+    docs = [_doc_tokens(row[5]) for row in rows]
+    n_docs = max(int(rows[0][7]) if len(rows[0]) > 7 and rows[0][7] is not None else 0, len(rows))
+    df = {t: sum(1 for _, counts in docs if counts.get(t, 0) > 0) for t in q_stems}
+    if not _passes_oov_gate(q_stems, df, n_docs):
+        return []
+    scored = []
+    for row, (_, counts) in zip(rows, docs):
+        if any(counts.get(t, 0) > 0 for t in q_stems):
+            scored.append((float(row[6]) * _source_prior(row[3]), row))
     scored.sort(key=lambda t: (-t[0], t[1][0]))
     return [_hit(row, s) for s, row in scored[:top_k]]
 
@@ -363,8 +512,12 @@ def rag_search(query: str, top_k: int = 5) -> dict:
         if not terms:
             return {"hits": []}
         if "fts" in sql:
-            rows = con.execute(sql["fts"], (" | ".join(terms), top_k)).fetchall()
-            return {"hits": [_hit(r, float(r[6])) for r in rows]}
+            pg_terms = _pg_terms(terms)
+            if not pg_terms:
+                return {"hits": []}
+            pool_limit = min(max(top_k * 8, PG_CANDIDATES_MIN), PG_CANDIDATES_MAX)
+            rows = con.execute(sql["fts"], (" | ".join(pg_terms), pool_limit)).fetchall()
+            return {"hits": _rank_pg(rows, terms, top_k)}
         return {"hits": _rank_sqlite(con.execute(sql["all"], (CHUNKS_MAX,)).fetchall(), terms, top_k)}
 
     answer = loops._read(run, ("rag_documents", "rag_chunks"), CHUNK_SQL)

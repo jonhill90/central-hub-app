@@ -22,6 +22,17 @@ ALLOWED_SUBTREES: dict[str, str] = {
     "04-resources/04r-repos": "link-note-only",
 }
 
+# Canonical authority multiplier per subtree: handbook, projects, areas and atomic notes outrank research notes and
+# repository link notes on equal matches, without hiding research when queried directly.
+SUBTREE_WEIGHTS: dict[str, float] = {
+    "01-notes/01h-handbook": 1.0,
+    "02-projects": 1.0,
+    "03-areas": 1.0,
+    "01-notes/01a-atomic": 1.0,
+    "01-notes/01r-research": 0.75,
+    "04-resources/04r-repos": 0.5,
+}
+
 SEARCH_LIMIT_MAX = 25
 READ_LINES_MAX = 250
 SNIPPET_CHARS = 200
@@ -32,7 +43,8 @@ META_KEYS = ("id", "title", "updated", "status")
 PHRASE_WEIGHT = 100  # the whole query, as words in order, in the title or the file name
 FIELD_WEIGHTS = {"title": 20, "project": 15, "stem": 12, "tags": 10, "description": 8, "path": 4}
 BODY_TERM_CAP = 3
-_WORD_RE = re.compile(r"[a-z0-9]+")
+_WORD_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_SUBWORD_RE = re.compile(r"[a-z0-9]+")
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -171,19 +183,32 @@ def _iter_notes(root: Path, folder: str | None):
                 yield path
 
 
+def _term_pattern(term: str) -> re.Pattern[str]:
+    lead = r"(?<![a-z0-9])" if term and term[0].isalnum() else ""
+    trail = r"(?![a-z0-9])" if term and term[-1].isalnum() else ""
+    return re.compile(f"{lead}{re.escape(term)}{trail}")
+
+
 def _snippet(lines: list[str], terms: list[str]) -> str:
+    patterns = [_term_pattern(t) for t in terms]
     for line in lines:
         low = line.lower()
-        for term in terms:
-            idx = low.find(term)
-            if idx >= 0:
-                start = max(0, idx - SNIPPET_CHARS // 2)
+        for pat in patterns:
+            m = pat.search(low)
+            if m is not None:
+                start = max(0, m.start() - SNIPPET_CHARS // 2)
                 return line[start : start + SNIPPET_CHARS].strip()
     return ""
 
 
 def _words(text: str) -> list[str]:
-    return _WORD_RE.findall(text.lower())
+    """Tokens preserving hyphenated IDs (e.g. d-0046, std-0006) plus their hyphen-split sub-tokens."""
+    out: list[str] = []
+    for tok in _WORD_RE.findall(text.lower()):
+        out.append(tok)
+        if "-" in tok:
+            out.extend(tok.split("-"))
+    return out
 
 
 def _has(words: set[str], term_words: list[str]) -> bool:
@@ -199,28 +224,31 @@ def _updated_ordinal(value: str) -> int:
         return 0
 
 
-def score(terms: list[str], rel: PurePosixPath, fields: dict[str, str], body: str) -> int:
+def score(terms: list[str], rel: PurePosixPath, fields: dict[str, str], body: str) -> float:
     """Signal first: the query as a phrase in the title or file name, then each term in the note's own fields
-    (FIELD_WEIGHTS), then each term's body count capped at BODY_TERM_CAP. Pure and deterministic."""
-    own = {
-        "title": _words(fields.get("title", "")),
-        "project": _words(fields.get("project", "")),
-        "stem": _words(rel.stem),
-        "tags": _words(fields.get("tags", "")),
-        "description": _words(fields.get("description", "")),
-        "path": _words(rel.parent.as_posix()),
+    (FIELD_WEIGHTS), then each term's word-boundary body count capped at BODY_TERM_CAP, weighted by the subtree's
+    canonical authority (SUBTREE_WEIGHTS). Pure and deterministic."""
+    raw_fields = {
+        "title": fields.get("title", ""),
+        "project": fields.get("project", ""),
+        "stem": rel.stem,
+        "tags": fields.get("tags", ""),
+        "description": fields.get("description", ""),
+        "path": rel.parent.as_posix(),
     }
-    phrase = " ".join(w for t in terms for w in _words(t))
+    phrase_re = _WORD_RE if any("-" in t for t in terms) else _SUBWORD_RE
+    phrase = " ".join(w for t in terms for w in phrase_re.findall(t.lower()))
     total = 0
-    if phrase and any(f" {phrase} " in f" {' '.join(own[k])} " for k in ("title", "stem")):
+    if phrase and any(f" {phrase} " in f" {' '.join(phrase_re.findall(raw_fields[k].lower()))} " for k in ("title", "stem")):
         total += PHRASE_WEIGHT
-    sets = {k: set(v) for k, v in own.items()}
+    sets = {k: set(_words(v)) for k, v in raw_fields.items()}
     low = body.lower()
     for term in terms:
-        term_words = _words(term)
+        term_words = _WORD_RE.findall(term.lower())
         total += sum(w for k, w in FIELD_WEIGHTS.items() if _has(sets[k], term_words))
-        total += min(low.count(term), BODY_TERM_CAP)
-    return total
+        total += min(len(_term_pattern(term).findall(low)), BODY_TERM_CAP)
+    weight = SUBTREE_WEIGHTS.get(_subtree_for(rel) or "", 1.0)
+    return total * weight
 
 
 def search(query: str, folder: str | None = None, limit: int = 10, root: Path | None = None) -> list[dict]:
@@ -231,6 +259,7 @@ def search(query: str, folder: str | None = None, limit: int = 10, root: Path | 
         raise ValueError("query must not be empty")
     limit = max(1, min(int(limit), SEARCH_LIMIT_MAX))
     root = _root(root)
+    patterns = [_term_pattern(t) for t in terms]
 
     hits: list[tuple[tuple, dict]] = []
     for path in _iter_notes(root, folder):
@@ -239,7 +268,7 @@ def search(query: str, folder: str | None = None, limit: int = 10, root: Path | 
         except OSError:
             continue
         low = text.lower()
-        if not all(t in low for t in terms):
+        if not all(p.search(low) for p in patterns):
             continue
         fields, body_start = parse_frontmatter(text)
         lines = text.splitlines()

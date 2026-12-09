@@ -53,8 +53,26 @@ MAX_DIMENSIONS = 8192
 MAX_TERMS = 64
 # The most chunks the text half hands to ranking; the vector half adds every chunk that has an embedding.
 FTS_CANDIDATES = 200
-_TERM = re.compile(r"\w+")
+FTS_CANDIDATES_MAX = 400
+_TERM = re.compile(r"\w+(?:-\w+)*")
+_PG_OPERAND = re.compile(r"[a-z0-9]+")
+_ID_TERM = re.compile(r"[a-z]{1,6}-\d{2,}")
 _BM25_K1, _BM25_B = 1.2, 0.75
+MIN_IDF_COVERAGE = 0.5
+_STOPWORDS = frozenset({
+    "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "by", "can", "could",
+    "did", "do", "does", "for", "from", "had", "has", "have", "how", "i", "if", "in", "into",
+    "is", "it", "its", "may", "might", "must", "no", "not", "of", "on", "or", "our", "should",
+    "so", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this",
+    "to", "us", "was", "we", "were", "what", "when", "where", "which", "who", "whom", "why",
+    "will", "with", "would", "you", "your",
+})
+_CANONICAL_PREFIXES = (
+    "docs/decisions/", "docs/runbooks/", "docs/standards/",
+    "01h-handbook/", "02-projects/", "03-areas/", "01a-atomic/",
+)
+_RESEARCH_PREFIXES = ("01r-research/",)
+_LINK_PREFIXES = ("04r-repos/",)
 
 
 class RagError(Exception):
@@ -113,6 +131,7 @@ class Candidate:
     content: str
     embedding_json: str | None
     fts: float
+    corpus_size: int | None = None
 
 
 VectorScorer = Callable[[Sequence[float], Sequence[float]], float]
@@ -134,13 +153,109 @@ def _unit_max(vector: Sequence[float]) -> list[float]:
 
 
 def query_terms(text: str) -> list[str]:
-    """The query's distinct words, lower-cased, in order, at most 64: the only part of a query that reaches SQL."""
+    """The query's distinct tokens, lower-cased and preserving hyphenated IDs, in order, at most 64."""
     seen: dict[str, None] = {}
     for word in _TERM.findall(text.lower()):
         seen.setdefault(word, None)
         if len(seen) == MAX_TERMS:
             break
     return list(seen)
+
+
+def _stem(token: str) -> str:
+    """Light English inflection normalizer for lexical coverage checks; leaves hyphenated/ID/underscore tokens intact."""
+    if "-" in token or "_" in token or len(token) <= 3 or not token.isalpha():
+        return token
+    if token.endswith(("ies", "ied")) and len(token) > 4:
+        return token[:-3] + "y"
+    for suffix in ("ing", "ed"):
+        if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+            root = token[: -len(suffix)]
+            if len(root) >= 3 and root[-1] == root[-2] and root[-1] not in "lsz":
+                root = root[:-1]
+            return root[:-1] if len(root) > 3 and root.endswith("e") else root
+    if token.endswith("es") and len(token) > 4 and token[:-2].endswith(("s", "x", "z", "ch", "sh")):
+        return token[:-2]
+    if token.endswith("s") and not token.endswith("ss") and len(token) > 3:
+        root = token[:-1]
+        return root[:-1] if len(root) > 3 and root.endswith("e") else root
+    if token.endswith("e") and len(token) > 3:
+        return token[:-1]
+    return token
+
+
+def _content_stems(terms: Sequence[str]) -> list[str]:
+    seen: dict[str, None] = {}
+    for t in terms:
+        low = t.lower()
+        if low in _STOPWORDS:
+            continue
+        seen.setdefault(_stem(low), None)
+    if not seen:
+        for t in terms:
+            seen.setdefault(_stem(t.lower()), None)
+    return list(seen)
+
+
+def pg_tsquery_terms(terms: Sequence[str]) -> list[str]:
+    """Safe ASCII-alphanumeric operands for PostgreSQL `to_tsquery('english', ...)`."""
+    seen: dict[str, None] = {}
+    for t in terms:
+        low = t.lower()
+        if low in _STOPWORDS:
+            continue
+        for part in _PG_OPERAND.findall(low):
+            if part not in _STOPWORDS:
+                seen.setdefault(part, None)
+    if not seen:
+        for t in terms:
+            for part in _PG_OPERAND.findall(t.lower()):
+                seen.setdefault(part, None)
+    return list(seen)
+
+
+def _doc_tokens(text: str) -> tuple[int, dict[str, int]]:
+    """Return (raw_token_count, term_counts) preserving hyphenated IDs plus their hyphen-split sub-tokens."""
+    raw = _TERM.findall(text.lower())
+    counts: dict[str, int] = {}
+    for tok in raw:
+        key = _stem(tok)
+        counts[key] = counts.get(key, 0) + 1
+        if "-" in tok:
+            for sub in tok.split("-"):
+                if sub:
+                    skey = _stem(sub)
+                    counts[skey] = counts.get(skey, 0) + 1
+    return len(raw), counts
+
+
+def source_prior(source_ref: str) -> float:
+    """Canonical authority multiplier by source_ref path (decisions/runbooks/standards/handbook/projects/areas > research > repos)."""
+    ref = (source_ref or "").lower().replace("\\", "/")
+    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _CANONICAL_PREFIXES):
+        return 1.25
+    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _RESEARCH_PREFIXES):
+        return 0.75
+    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _LINK_PREFIXES):
+        return 0.5
+    return 1.0
+
+
+def _passes_oov_gate(content_stems: Sequence[str], df: dict[str, int], n_docs: int) -> bool:
+    """IDF-weighted out-of-vocabulary abstention gate: abstain when explicit IDs or too much query IDF is OOV."""
+    if not content_stems or n_docs <= 0:
+        return False
+    if any(_ID_TERM.fullmatch(t) and df.get(t, 0) == 0 for t in content_stems):
+        return False
+    total_idf = 0.0
+    covered_idf = 0.0
+    for t in content_stems:
+        d = df.get(t, 0)
+        w = math.log(1.0 + (n_docs - d + 0.5) / (d + 0.5))
+        total_idf += w
+        if d > 0:
+            covered_idf += w
+    return total_idf > 0.0 and (covered_idf / total_idf) >= MIN_IDF_COVERAGE
 
 
 def check_embedding(vector: object, what: str = "an embedding") -> tuple[float, ...]:
@@ -172,11 +287,37 @@ def rank(
     query_embedding: tuple[float, ...] | None,
     limit: int,
     scorer: VectorScorer = cosine,
+    *,
+    terms: Sequence[str] | None = None,
 ) -> tuple[list[SearchHit], str | None, int]:
     """The hits, best first (ties by chunk id), the fallback reason (None when the vector half ran) and how many
-    candidates the vector half scored. A negative cosine counts as 0, so a vector never lowers a text match."""
-    top = max((c.fts for c in candidates), default=0.0)
-    fts = {c.chunk_id: (c.fts / top if top > 0 else 0.0) for c in candidates}
+    candidates the vector half scored. A negative cosine counts as 0, so a vector never lowers a text match.
+
+    When `terms` is provided, applies the IDF-weighted OOV abstention gate and canonical `source_ref` authority prior
+    before normalising raw FTS scores to 1.0 so unanswerable/adversarial text queries return no hits.
+    """
+    raw_fts: dict[int, float]
+    if terms is not None:
+        q_stems = _content_stems(terms)
+        tok_counts = {c.chunk_id: _doc_tokens(c.content)[1] for c in candidates}
+        n_docs = max((c.corpus_size or 0 for c in candidates), default=0)
+        n_docs = max(n_docs, len(candidates))
+        df = {t: sum(1 for counts in tok_counts.values() if counts.get(t, 0) > 0) for t in q_stems}
+        if not _passes_oov_gate(q_stems, df, n_docs):
+            raw_fts = {c.chunk_id: 0.0 for c in candidates}
+        else:
+            raw_fts = {
+                c.chunk_id: (
+                    c.fts * source_prior(c.source_ref)
+                    if c.fts > 0 and any(tok_counts[c.chunk_id].get(t, 0) > 0 for t in q_stems)
+                    else 0.0
+                )
+                for c in candidates
+            }
+    else:
+        raw_fts = {c.chunk_id: c.fts * source_prior(c.source_ref) for c in candidates}
+    top = max(raw_fts.values(), default=0.0)
+    fts = {c.chunk_id: (raw_fts[c.chunk_id] / top if top > 0 else 0.0) for c in candidates}
     vectors: dict[int, float] = {}
     reason = None
     if query_embedding is None:
@@ -307,8 +448,9 @@ class RagStore:
             produced, error = self._embed([query])
             vector = produced[0] if produced else None
             embedded = vector is not None
-        candidates = self._candidates(query_terms(query), vector is not None)
-        hits, reason, scored = rank(candidates, vector, limit, self._scorer)
+        terms = query_terms(query)
+        candidates = self._candidates(terms, vector is not None, limit=limit)
+        hits, reason, scored = rank(candidates, vector, limit, self._scorer, terms=terms)
         retrieval_id = None
         if record_citation:
             retrieval_id = self._record(run_id, query, canonical_json([h.chunk_id for h in hits]), reason)
@@ -319,7 +461,7 @@ class RagStore:
     def _write(self, source_ref: str, content_sha256: str, title: str | None, rows: list[tuple]) -> IngestResult:
         raise NotImplementedError
 
-    def _candidates(self, terms: list[str], want_vectors: bool) -> list[Candidate]:
+    def _candidates(self, terms: list[str], want_vectors: bool, limit: int = 10) -> list[Candidate]:
         raise NotImplementedError
 
     def _record(self, run_id: str | None, query: str, chunk_ids_json: str, reason: str | None) -> int:
@@ -414,7 +556,7 @@ class SqliteRagStore(RagStore):
             raise RagError(f"the store refused the document ({exc.__class__.__name__})") from None
         return IngestResult(int(doc_id), content_sha256, found is None, tuple(int(r[0]) for r in ids))
 
-    def _candidates(self, terms: list[str], want_vectors: bool) -> list[Candidate]:
+    def _candidates(self, terms: list[str], want_vectors: bool, limit: int = 10) -> list[Candidate]:
         try:
             with self._lock:
                 rows = self._db.execute(
@@ -426,10 +568,12 @@ class SqliteRagStore(RagStore):
             raise RagError(f"the store cannot be read ({exc.__class__.__name__})") from None
         scores = _bm25(terms, [r[5] for r in rows])
         text = sorted((i for i, s in enumerate(scores) if s > 0), key=lambda i: (-scores[i], rows[i][0]))
-        keep = set(text[:FTS_CANDIDATES])
+        pool_cap = min(max(limit * 8, FTS_CANDIDATES), FTS_CANDIDATES_MAX)
+        keep = set(text[:pool_cap])
         if want_vectors:
             keep |= {i for i, r in enumerate(rows) if r[6] is not None}
-        return [Candidate(*rows[i], fts=scores[i]) for i in sorted(keep)]
+        corpus_size = len(rows)
+        return [Candidate(*rows[i], fts=scores[i], corpus_size=corpus_size) for i in sorted(keep)]
 
     def _record(self, run_id: str | None, query: str, chunk_ids_json: str, reason: str | None) -> int:
         try:
@@ -477,20 +621,21 @@ def _stored_vector(text: str) -> tuple[float, ...]:
 
 
 def _bm25(terms: list[str], contents: list[str]) -> list[float]:
-    if not terms or not contents:
+    q_stems = _content_stems(terms)
+    if not q_stems or not contents:
         return [0.0] * len(contents)
-    docs = [_TERM.findall(c.lower()) for c in contents]
-    average = sum(len(d) for d in docs) / len(docs) or 1.0
-    counts = [{t: d.count(t) for t in terms} for d in docs]
-    df = {t: sum(1 for c in counts if c[t]) for t in terms}
-    idf = {t: math.log(1 + (len(docs) - df[t] + 0.5) / (df[t] + 0.5)) for t in terms}
+    docs = [_doc_tokens(c) for c in contents]
+    n_docs = len(docs)
+    average = sum(length for length, _ in docs) / n_docs or 1.0
+    df = {t: sum(1 for _, counts in docs if counts.get(t, 0) > 0) for t in q_stems}
+    idf = {t: math.log(1 + (n_docs - df[t] + 0.5) / (df[t] + 0.5)) for t in q_stems}
     return [
         math.fsum(
-            idf[t] * c[t] * (_BM25_K1 + 1) / (c[t] + _BM25_K1 * (1 - _BM25_B + _BM25_B * len(d) / average))
-            for t in terms
-            if c[t]
+            idf[t] * counts[t] * (_BM25_K1 + 1) / (counts[t] + _BM25_K1 * (1 - _BM25_B + _BM25_B * length / average))
+            for t in q_stems
+            if counts.get(t, 0) > 0
         )
-        for d, c in zip(docs, counts)
+        for length, counts in docs
     ]
 
 

@@ -131,7 +131,7 @@ export const KNOWLEDGE_METHODS: {
   {
     id: 'fact-graph',
     label: 'Fact Graph',
-    stack: 'PostgreSQL (865 active facts)',
+    stack: 'PostgreSQL (887 active facts · 229 entities)',
     strength: 'Exact entity hops, contradictions, temporal truth',
     exitArtifact: 'SQL dump + JSONL',
   },
@@ -396,6 +396,67 @@ export const STARTER_AGENT_PROFILES: AgentProfileV1[] = [
   },
 ]
 
+export interface KnowledgeMethodSummary {
+  method: KnowledgeMethod
+  label: string
+  status: 'measured' | 'not_tested'
+  recallAt5: number | null
+  mrr: number | null
+  inGraphMrr?: number | null
+  latencyMs: number | null
+  tokensPerQuery: number | null
+  abstentionRate: number | null
+  note: string
+}
+
+export const KNOWLEDGE_BENCHMARK_SUMMARY: KnowledgeMethodSummary[] = [
+  {
+    method: 'fact-graph',
+    label: 'Fact Graph',
+    status: 'measured',
+    recallAt5: 0.125,
+    mrr: 0.2,
+    inGraphMrr: 0.8,
+    latencyMs: 253,
+    tokensPerQuery: 4252,
+    abstentionRate: 1.0,
+    note: '5/5 in-graph oracle hit (100% ceiling); 5.3x leaner than hybrid; 0/30 repo docs ingested into public.facts, schema split with ontology',
+  },
+  {
+    method: 'obsidian-vault',
+    label: 'Markdown Vault',
+    status: 'measured',
+    recallAt5: 0.688,
+    mrr: 0.813,
+    latencyMs: 1815,
+    tokensPerQuery: 119641,
+    abstentionRate: 0.75,
+    note: 'Full corpus (3,495 files, 13,190 edges); highest recall, largest token footprint',
+  },
+  {
+    method: 'hybrid-bm25-vector-rag',
+    label: 'BM25+Graph',
+    status: 'measured',
+    recallAt5: 0.542,
+    mrr: 0.745,
+    latencyMs: 53,
+    tokensPerQuery: 22722,
+    abstentionRate: 1.0,
+    note: 'SQLite FTS5 + link graph + IDF abstention gate; 100% abstention (4/4)',
+  },
+  {
+    method: 'episodic-skills',
+    label: 'Episodic Skills',
+    status: 'not_tested',
+    recallAt5: null,
+    mrr: null,
+    latencyMs: null,
+    tokensPerQuery: null,
+    abstentionRate: null,
+    note: 'not tested',
+  },
+]
+
 const UNRUN = {
   precisionAt5: 'not tested',
   hallucinationRate: 'not tested',
@@ -411,7 +472,12 @@ export const KNOWLEDGE_PROVE_IT_MATRIX: KnowledgeBenchmarkTest[] = [
     goldEvidence: 'Frozen graph snapshots, git commits, run receipts',
     status: 'measured',
     results: {
-      'fact-graph': UNRUN,
+      'fact-graph': {
+        precisionAt5: 'R@5 0.29 / MRR 0.30 (3/8 in-graph)',
+        hallucinationRate: 'abstention 100% (4/4)',
+        tokensPerAnswer: '4,252 tok avg',
+        medianLatencyMs: '253 ms',
+      },
       'obsidian-vault': {
         precisionAt5: 'R@5 0.79 / MRR 0.88',
         hallucinationRate: 'abstention 75%',
@@ -434,7 +500,12 @@ export const KNOWLEDGE_PROVE_IT_MATRIX: KnowledgeBenchmarkTest[] = [
     goldEvidence: 'Reviewed edge list with evidence per hop',
     status: 'measured',
     results: {
-      'fact-graph': UNRUN,
+      'fact-graph': {
+        precisionAt5: 'R@5 0.08 / MRR 0.25 (1/12 in-graph)',
+        hallucinationRate: 'abstention 100% (4/4)',
+        tokensPerAnswer: '4,252 tok avg',
+        medianLatencyMs: '253 ms',
+      },
       'obsidian-vault': {
         precisionAt5: 'R@5 0.67 / MRR 0.88',
         hallucinationRate: 'abstention 75%',
@@ -457,7 +528,12 @@ export const KNOWLEDGE_PROVE_IT_MATRIX: KnowledgeBenchmarkTest[] = [
     goldEvidence: 'Independently labeled notebook passages',
     status: 'measured',
     results: {
-      'fact-graph': UNRUN,
+      'fact-graph': {
+        precisionAt5: 'R@5 0.13 / MRR 0.25 (1/6 in-graph)',
+        hallucinationRate: 'abstention 100% (4/4)',
+        tokensPerAnswer: '4,252 tok avg',
+        medianLatencyMs: '253 ms',
+      },
       'obsidian-vault': {
         precisionAt5: 'R@5 0.50 / MRR 0.50',
         hallucinationRate: 'abstention 75%',
@@ -480,7 +556,12 @@ export const KNOWLEDGE_PROVE_IT_MATRIX: KnowledgeBenchmarkTest[] = [
     goldEvidence: 'Frozen run events + approved recovery rubric',
     status: 'measured',
     results: {
-      'fact-graph': UNRUN,
+      'fact-graph': {
+        precisionAt5: 'R@5 0.00 / MRR 0.00 (0/9 in-graph)',
+        hallucinationRate: 'abstention 100% (4/4)',
+        tokensPerAnswer: '4,252 tok avg',
+        medianLatencyMs: '253 ms',
+      },
       'obsidian-vault': {
         precisionAt5: 'R@5 0.79 / MRR 1.00',
         hallucinationRate: 'abstention 75%',

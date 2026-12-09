@@ -24,6 +24,8 @@
                                   [--version-id ID] [--patch FILE] [--actor NAME]
     python -m loop_engine worker --hub-url URL --token-file FILE --worker-id ID --harnesses H[,H...]
                                  [--command-template T] [--workdir DIR] [--job-timeout S] [--max-jobs N]
+    python -m loop_engine rag-sync [--url URL (--token-file FILE | --token-env VAR)] --root PREFIX=DIR...
+                                   [--timeout S] [--max-chars N] [--dry-run] [--json]
 
 `validate` exits 0 when every file is a valid graph, 1 when any is not (each problem printed with its code and
 location), and 2 for a usage error. `run` validates first and runs nothing when the graph is invalid (exit 1); then it
@@ -1036,9 +1038,12 @@ def main(argv: list[str] | None = None) -> int:
     versions.add_argument("--db", help="the SQLite checkpoint file")
     pg_option(versions)
     from .harness_worker import add_arguments as worker_arguments
+    from .rag_sync import add_arguments as rag_sync_arguments
 
     worker = commands.add_parser("worker", help="the subscription harness pull worker an agent box runs (spec 0044)")
     worker_arguments(worker)
+    rag_sync = commands.add_parser("rag-sync", help="idempotently sync Markdown corpora to POST /workbench/rag/ingest")
+    rag_sync_arguments(rag_sync)
     args = parser.parse_args(argv)
     # A graph file may hold any text, even a lone surrogate, and a diagnostic may name it: print it escaped, never fail.
     if hasattr(sys.stdout, "reconfigure"):
@@ -1066,6 +1071,10 @@ def main(argv: list[str] | None = None) -> int:
         from .harness_worker import main as worker_main
 
         return worker_main(args)
+    if args.command == "rag-sync":
+        from .rag_sync import main as rag_sync_main
+
+        return rag_sync_main(args)
 
     results = [_validate(f) for f in args.files]
     valid = all(r["valid"] for r in results)

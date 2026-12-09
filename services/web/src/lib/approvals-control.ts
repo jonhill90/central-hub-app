@@ -15,7 +15,7 @@ import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps, type Reason } from './loop-control'
 import { ACTOR_HEADER, LEFT_KEY, SLUG, WB_REASONS, changeActor, executeOut, isObj, knownCode } from './workbench-control'
 import {
-  APPROVALS_LIST_MAX, APPROVAL_FILTERS, APPROVAL_ID_RE, APPROVAL_NOTE_MAX, APPROVAL_STATUSES,
+  APPROVALS_LIST_MAX, APPROVAL_FILTERS, APPROVAL_ID_RE, APPROVAL_NOTE_MAX, APPROVAL_STATUSES, PAYLOAD_SHA256_RE,
   type Approval, type ApprovalList, type ApprovalReceipt, type ApprovalsView,
 } from './approvals'
 
@@ -67,14 +67,26 @@ export function checkQuery(search: string): string {
   return s ? `?${s}` : ''
 }
 
-/** A decision's body: {} or {note}, the note at most 500 characters, lines allowed, nothing shaped like a key. */
-export function checkDecision(body: Json): Json {
-  if (Object.keys(body).some((k) => k !== 'note')) bad('a decision takes only note')
-  if (!('note' in body)) return {}
-  const n = body.note
-  if (typeof n !== 'string' || [...n].length > APPROVAL_NOTE_MAX) bad(`note is text of at most ${APPROVAL_NOTE_MAX} characters`)
-  if (CONTROL_BUT_LINES.test(n as string) || LEFT_KEY.test(n as string)) bad('note holds no control character and no key')
-  return { note: n }
+/** A decision's body: {} or {note} (and for approve, optional expected_payload_sha256), the note at most 500 characters,
+ *  lines allowed, nothing shaped like a key. */
+export function checkDecision(body: Json, op: 'approve' | 'reject' = 'approve'): Json {
+  const allowed = op === 'approve' ? new Set(['note', 'expected_payload_sha256']) : new Set(['note'])
+  if (Object.keys(body).some((k) => !allowed.has(k))) {
+    bad(op === 'approve' ? 'approve takes only note and expected_payload_sha256' : 'reject takes only note')
+  }
+  const out: Json = {}
+  if ('note' in body) {
+    const n = body.note
+    if (typeof n !== 'string' || [...n].length > APPROVAL_NOTE_MAX) bad(`note is text of at most ${APPROVAL_NOTE_MAX} characters`)
+    if (CONTROL_BUT_LINES.test(n as string) || LEFT_KEY.test(n as string)) bad('note holds no control character and no key')
+    out.note = n
+  }
+  if ('expected_payload_sha256' in body) {
+    const d = body.expected_payload_sha256
+    if (typeof d !== 'string' || !PAYLOAD_SHA256_RE.test(d)) bad('expected_payload_sha256 is 64 lower-case hex digits')
+    out.expected_payload_sha256 = d
+  }
+  return out
 }
 
 // --- what comes back -------------------------------------------------------------------------------------------------------
@@ -85,18 +97,22 @@ function receiptOut(r: unknown): ApprovalReceipt | null | undefined {
   const ok = (r.http_status === null || r.http_status === undefined || (Number.isSafeInteger(r.http_status) && (r.http_status as number) >= 100 && (r.http_status as number) <= 599))
     && (r.latency_ms === undefined || intOrNull(r.latency_ms)) && (r.reason === null || r.reason === undefined || (typeof r.reason === 'string' && /^[a-z0-9_]{1,40}$/.test(r.reason)))
     && (r.executed_at === null || r.executed_at === undefined || time(r.executed_at)) && (r.effect_id === null || r.effect_id === undefined || (typeof r.effect_id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(r.effect_id)))
+    && (r.payload_sha256 === undefined || (typeof r.payload_sha256 === 'string' && PAYLOAD_SHA256_RE.test(r.payload_sha256)))
   if (!ok) return undefined
   return {
     status: r.status, http_status: (r.http_status ?? null) as number | null, latency_ms: (r.latency_ms ?? null) as number | null,
     reason: (r.reason ?? null) as string | null, data: r.data ?? null, executed_at: (r.executed_at ?? null) as string | null, effect_id: (r.effect_id ?? null) as string | null,
+    ...(typeof r.payload_sha256 === 'string' ? { payload_sha256: r.payload_sha256 } : {}),
   }
 }
 
 export function approvalOut(r: unknown): Approval | null {
   if (!isObj(r)) return null
   const receipt = receiptOut(r.receipt)
+  const digestOk = r.payload_sha256 === undefined || (typeof r.payload_sha256 === 'string' && PAYLOAD_SHA256_RE.test(r.payload_sha256))
   const ok = typeof r.approval_id === 'string' && APPROVAL_ID_RE.test(r.approval_id) && SLUG.test(String(r.connector_id))
     && typeof r.kind === 'string' && SLUG.test(r.kind) && typeof r.action === 'string' && ACTION.test(r.action) && isObj(r.params)
+    && digestOk
     && (r.run_id === null || (typeof r.run_id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(r.run_id)))
     && text(r.requested_by, 128) && (APPROVAL_STATUSES as readonly unknown[]).includes(r.status)
     && (r.decided_by === null || text(r.decided_by, 128)) && timeOrNull(r.decided_at) && text(r.decision_note, APPROVAL_NOTE_MAX)
@@ -107,7 +123,8 @@ export function approvalOut(r: unknown): Approval | null {
   if (blob.length > PARAMS_MAX || LEFT_KEY.test(blob)) return null
   return {
     approval_id: r.approval_id as string, connector_id: r.connector_id as string, kind: r.kind as string, action: r.action as string,
-    params: r.params as Json, run_id: r.run_id as string | null, requested_by: r.requested_by as string, status: r.status as Approval['status'],
+    params: r.params as Json, ...(typeof r.payload_sha256 === 'string' ? { payload_sha256: r.payload_sha256 } : {}),
+    run_id: r.run_id as string | null, requested_by: r.requested_by as string, status: r.status as Approval['status'],
     decided_by: r.decided_by as string | null, decided_at: r.decided_at as string | null, decision_note: r.decision_note as string,
     receipt: receipt as ApprovalReceipt | null, created_at: r.created_at as string, updated_at: r.updated_at as string,
   }
@@ -177,7 +194,7 @@ export async function approvalRequest(req: Request, op: ApprovalOp, approvalId: 
     else {
       if (search) bad('a decision takes no query')
       path += `/${checkApprovalId(approvalId)}/${op}`
-      body = checkDecision(await readBody(req))
+      body = checkDecision(await readBody(req), op)
     }
     const a = await call(path, body, callDeps(env, deps), write ? 'POST' : 'GET', write ? { [ACTOR_HEADER]: changeActor(session) } : {})
     if (a.body.ok !== true) return refused(a)

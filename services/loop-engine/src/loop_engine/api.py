@@ -247,12 +247,13 @@ behind LOOP_ENGINE_PAPERCLIP_ENABLED (paperclip.py), the approval queue for ever
                                              unreachable_from_c1 or needs_egress_switch under c1's NetworkPolicy
     POST   /workbench/connectors/<id>/execute   a write on an approval-gated connector is queued, never run: 202
                                              {"status": "queued", "reason": "approval_required", "data": {"approval_id",
-                                             "approval_status"}}; 503 paperclip_disabled, 409 egress_not_allowed
+                                             "approval_status", "payload_sha256"}}; 503 paperclip_disabled, 409 egress_not_allowed
     GET    /workbench/approvals?status&limit {"approvals", "count", "pending"}, the newest first (status pending,
                                              approved, rejected, executed, failed or all; limit 1 to 200, default 50)
     GET    /workbench/approvals/<id>         {"approval"}
-    POST   /workbench/approvals/<id>/approve {"note"?}: the write run once with the connector's key: {"approval",
-                                             "result"}; 409 approval_not_pending when it was decided already
+    POST   /workbench/approvals/<id>/approve {"note"?, "expected_payload_sha256"?}: the write run once with the
+                                             connector's key: {"approval", "result"}; 409 approval_not_pending when it
+                                             was decided already, 409 stale_approval when expected_payload_sha256 mismatches
     POST   /workbench/approvals/<id>/reject  {"note"?}: {"approval"}; 409 approval_not_pending
 Spec 0078: the approver (X-Central-Hub-Actor, else `api`) is never the write's requester: an approve by the actor who
 queued it is 403 `self_approval_forbidden`, compared without case or a surface prefix (`mcp:alice` is
@@ -1416,15 +1417,21 @@ def make_handler(
                 with contextlib.closing(workbench_factory()) as store:
                     return self._send(200, {"approval": executor.approvals.get(store, approval_id)})
             body = self._body()
-            if set(body) - {"note"}:
-                raise _Refused(400, 'the body is {"note"?} and nothing else')
-            with contextlib.closing(workbench_factory()) as store:
-                if rest[1] == "reject":
+            if rest[1] == "reject":
+                if set(body) - {"note"}:
+                    raise _Refused(400, 'the body is {"note"?} and nothing else')
+                with contextlib.closing(workbench_factory()) as store:
                     return self._send(200, {"approval": executor.approvals.reject(store, approval_id, actor=actor,
                                                                                   note=body.get("note"))})
+            if set(body) - {"note", "expected_payload_sha256"}:
+                raise _Refused(400, 'the body is {"note"?, "expected_payload_sha256"?} and nothing else')
+            if "expected_payload_sha256" in body and body["expected_payload_sha256"] is None:
+                raise _Refused(400, "expected_payload_sha256 is 64 lower-case hex digits")
+            with contextlib.closing(workbench_factory()) as store:
                 approval, result = executor.approvals.approve(
                     store, approval_id, lambda a: executor.run_approved(store, a, actor), actor=actor,
-                    note=body.get("note"), record_effect=self._approval_effect)
+                    note=body.get("note"), expected_payload_sha256=body.get("expected_payload_sha256"),
+                    record_effect=self._approval_effect)
             self._send(200, {"approval": approval, "result": result})
 
         def _approval_effect(self, approval: dict, receipt: dict) -> str | None:

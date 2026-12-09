@@ -3,7 +3,7 @@
 // or the field a check refused, and that sentence is what the pages show.
 import type { ChatMessage, WbChatError, WbChatQueued, WbChatResult } from '@/lib/workbench-catalog'
 
-export type Sent<T> = { ok: true; result: T } | { ok: false; status: number; error: string; reason: string | null }
+export type Sent<T> = { ok: true; result: T } | { ok: false; status: number; error: string; reason: string | null; code?: string | null }
 
 export async function send<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: object): Promise<Sent<T>> {
   try {
@@ -14,7 +14,10 @@ export async function send<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE
     })
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
     if (res.ok && data.ok === true) return { ok: true, result: data.result as T }
-    return { ok: false, status: res.status, error: typeof data.error === 'string' ? data.error : 'the action failed', reason: typeof data.reason === 'string' ? data.reason : null }
+    return {
+      ok: false, status: res.status, error: typeof data.error === 'string' ? data.error : 'the action failed',
+      reason: typeof data.reason === 'string' ? data.reason : null, ...(typeof data.code === 'string' ? { code: data.code } : {}),
+    }
   } catch {
     return { ok: false, status: 0, error: 'the app could not be reached', reason: null }
   }

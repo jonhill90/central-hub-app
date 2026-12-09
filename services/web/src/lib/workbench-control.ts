@@ -106,6 +106,7 @@ export const ACTION_CODES: Readonly<Record<string, string>> = {
   // Spec 0059: the approval queue, the Paperclip switch and the vps-egress proxy.
   approval_not_pending: 'the approval was already decided: it is no longer pending',
   approval_failed: 'the approved action was tried once and failed; it is never run again',
+  stale_approval: 'the approval payload digest no longer matches what you reviewed: reload and verify before approving',
   paperclip_disabled: 'the Paperclip adapter is off in loop-engine (LOOP_ENGINE_PAPERCLIP_ENABLED)',
   egress_not_allowed: 'the target is reached only through the vps-egress proxy, which is not configured or does not allow that host',
   ssrf_blocked: 'the connector\'s host resolves to an address that is not public',

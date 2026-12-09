@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -44,6 +45,7 @@ from .connector_actions import ConnectorRefused
 from .workbench import WorkbenchInvalid, WorkbenchNotFound, WorkbenchStore, check_change_actor, looks_like_a_key
 
 APPROVAL_ID = re.compile(r"^apr-[0-9a-f]{24}$")
+PAYLOAD_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 STATUSES = ("pending", "approved", "rejected", "executed", "failed")
 LIST_DEFAULT = 50
 LIST_MAX = 200
@@ -57,6 +59,25 @@ COLUMNS = ("approval_id, connector_id, kind, action, params_json, run_id, reques
 
 def sha256_hex(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def payload_digest(
+    connector_id: str,
+    kind: str,
+    action: str,
+    params: dict,
+    *,
+    endpoint_url: str | None = None,
+    secret_ref: str | None = None,
+) -> str:
+    return sha256_hex({
+        "connector_id": connector_id,
+        "kind": kind,
+        "action": action,
+        "params": params,
+        "endpoint_url": endpoint_url,
+        "secret_ref": secret_ref,
+    })
 
 
 def check_approval_id(value: Any) -> str:
@@ -93,10 +114,18 @@ def _loads(text: Any) -> Any:
     return json.loads(text) if isinstance(text, str) else text
 
 
-def _approval(row: dict) -> dict:
+def _approval(row: dict, *, connector: dict | None = None) -> dict:
+    params = _loads(row["params_json"]) or {}
+    endpoint_url = connector.get("endpoint_url") if connector is not None else None
+    secret_ref = connector.get("secret_ref") if connector is not None else None
     return {
         "approval_id": row["approval_id"], "connector_id": row["connector_id"], "kind": row["kind"],
-        "action": row["action"], "params": _loads(row["params_json"]) or {}, "run_id": row["run_id"],
+        "action": row["action"], "params": params,
+        "payload_sha256": payload_digest(
+            row["connector_id"], row["kind"], row["action"], params,
+            endpoint_url=endpoint_url, secret_ref=secret_ref,
+        ),
+        "run_id": row["run_id"],
         "requested_by": row["requested_by"], "status": row["status"], "decided_by": row["decided_by"],
         "decided_at": iso_utc(row["decided_at"]) if row["decided_at"] is not None else None,
         "decision_note": row["decision_note"] or "", "receipt": _loads(row["receipt_json"]),
@@ -110,6 +139,14 @@ def not_pending() -> ConnectorRefused:
 
 def self_approval() -> ConnectorRefused:
     return ConnectorRefused(403, "self_approval_forbidden", "the write's requester cannot approve it: another person must")
+
+
+def stale_approval() -> ConnectorRefused:
+    return ConnectorRefused(
+        409,
+        "stale_approval",
+        "the approval's payload digest no longer matches what you reviewed: reload and verify before approving",
+    )
 
 
 def _canonical_actor(name: str) -> str:
@@ -142,7 +179,8 @@ class Approvals:
                            (check_approval_id(approval_id),))
         if not rows:
             raise WorkbenchNotFound("no such approval")
-        return _approval(rows[0])
+        connector = store.get_connector(rows[0]["connector_id"])
+        return _approval(rows[0], connector=connector)
 
     def listing(self, store: WorkbenchStore, *, status: str | None = None, limit: int = LIST_DEFAULT) -> dict:
         if status is not None and status not in STATUSES:
@@ -153,7 +191,13 @@ class Approvals:
             f"SELECT {COLUMNS} FROM connector_approvals WHERE (CAST(? AS TEXT) IS NULL OR status = CAST(? AS TEXT))"
             " ORDER BY created_at DESC, approval_id LIMIT ?", (status, status, limit))
         pending = store._rows("SELECT count(*) AS n FROM connector_approvals WHERE status = 'pending'", ())
-        approvals = [_approval(r) for r in rows]
+        connectors: dict[str, dict | None] = {}
+        approvals = []
+        for r in rows:
+            cid = r["connector_id"]
+            if cid not in connectors:
+                connectors[cid] = store.get_connector(cid)
+            approvals.append(_approval(r, connector=connectors[cid]))
         return {"approvals": approvals, "count": len(approvals), "pending": int(pending[0]["n"])}
 
     def enqueue(self, store: WorkbenchStore, connector: dict, action: str, params: dict, *, actor: str | None,
@@ -189,16 +233,25 @@ class Approvals:
         return self.get(store, approval_id)
 
     def approve(self, store: WorkbenchStore, approval_id: str, run: Callable[[dict], dict], *, actor: str | None,
-                note: Any = None, record_effect: Callable[[dict, dict], str | None] | None = None) -> tuple[dict, dict | None]:
+                note: Any = None, expected_payload_sha256: Any = None,
+                record_effect: Callable[[dict, dict], str | None] | None = None) -> tuple[dict, dict | None]:
         """Approve and run the write once: (the row as stored, the call's answer or None when it was refused before a
         call). `run(approval)` is connector_exec's run of an approved request; `record_effect(approval, receipt)` writes
         the run's effect and answers its id (None when there is no run or no ledger)."""
         decided_by, text = check_change_actor(actor), _note(note)
+        if expected_payload_sha256 is not None and (
+            not isinstance(expected_payload_sha256, str) or not PAYLOAD_SHA256.match(expected_payload_sha256)
+        ):
+            raise WorkbenchInvalid("expected_payload_sha256 is 64 lower-case hex digits")
         current = self.get(store, approval_id)
         if current["status"] != "pending":
             raise not_pending()
         if same_actor(decided_by, current["requested_by"]):  # spec 0078: requested_by never changes (a trigger holds it)
             raise self_approval()
+        if expected_payload_sha256 is not None and not hmac.compare_digest(
+            expected_payload_sha256, current["payload_sha256"]
+        ):
+            raise stale_approval()
         now = store._param(self._now(store))
         if store._write("UPDATE connector_approvals SET status = 'approved', decided_by = ?, decided_at = ?,"
                         " decision_note = ?, updated_at = ? WHERE approval_id = ? AND status = 'pending'",
@@ -213,6 +266,7 @@ class Approvals:
         except ConnectorRefused as exc:
             answer = None
             receipt = {"status": "refused", "http_status": None, "latency_ms": None, "reason": exc.code, "data": None}
+        receipt["payload_sha256"] = current["payload_sha256"]
         receipt["executed_at"] = iso_utc(self._now(store))
         receipt["effect_id"] = None
         if record_effect is not None and approval["run_id"] is not None:
@@ -232,5 +286,5 @@ def _bounded(data: Any) -> Any:
     return data if len(text) <= RECEIPT_DATA_MAX else {"sha256": sha256_hex(data), "bytes": len(text), "truncated": True}
 
 
-__all__ = ["APPROVAL_ID", "Approvals", "LIST_DEFAULT", "LIST_MAX", "STATUSES", "check_approval_id", "not_pending",
-           "same_actor", "self_approval"]
+__all__ = ["APPROVAL_ID", "Approvals", "LIST_DEFAULT", "LIST_MAX", "PAYLOAD_SHA256", "STATUSES", "check_approval_id",
+           "not_pending", "payload_digest", "same_actor", "self_approval", "stale_approval"]

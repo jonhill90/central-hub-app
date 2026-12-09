@@ -416,7 +416,8 @@ class ConnectorExecutor:
                                          ids=action.ids)
             return {"connector_id": connector["id"], "kind": connector["kind"], "action": name, "status": "queued",
                     "http_status": None, "latency_ms": None, "reason": "approval_required",
-                    "data": {"approval_id": row["approval_id"], "approval_status": row["status"]}, "truncated": False}
+                    "data": {"approval_id": row["approval_id"], "approval_status": row["status"],
+                             "payload_sha256": row["payload_sha256"]}, "truncated": False}
         return self._call(store, connector, name, action, params, actor)
 
     def run_approved(self, store: WorkbenchStore, approval: Mapping[str, Any], actor: str | None = None) -> dict:

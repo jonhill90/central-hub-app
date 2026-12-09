@@ -9,6 +9,7 @@ export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number]
 export const APPROVAL_FILTERS = [...APPROVAL_STATUSES, 'all'] as const
 export type ApprovalFilter = (typeof APPROVAL_FILTERS)[number]
 export const APPROVAL_ID_RE = /^apr-[0-9a-f]{24}$/
+export const PAYLOAD_SHA256_RE = /^[0-9a-f]{64}$/
 export const APPROVAL_NOTE_MAX = 500
 export const APPROVALS_LIST_MAX = 200
 export const APPROVALS_API = '/api/v1/workbench/approvals'
@@ -20,10 +21,10 @@ export const APPROVAL_STATUS_LABELS: Record<ApprovalStatus, string> = {
 
 export interface ApprovalReceipt {
   status: string; http_status: number | null; latency_ms: number | null; reason: string | null; data: unknown
-  executed_at: string | null; effect_id: string | null
+  executed_at: string | null; effect_id: string | null; payload_sha256?: string
 }
 export interface Approval {
-  approval_id: string; connector_id: string; kind: string; action: string; params: Record<string, unknown>; run_id: string | null
+  approval_id: string; connector_id: string; kind: string; action: string; params: Record<string, unknown>; payload_sha256?: string; run_id: string | null
   requested_by: string; status: ApprovalStatus; decided_by: string | null; decided_at: string | null; decision_note: string
   receipt: ApprovalReceipt | null; created_at: string; updated_at: string
 }

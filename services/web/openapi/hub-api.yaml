@@ -1664,12 +1664,12 @@ paths:
     post:
       operationId: approveConnectorApproval
       summary: Approve a queued write, which loop-engine then runs once with the connector's key, its receipt kept on the approval and, for a run's write, in the run's effect ledger (loop-engine POST /workbench/approvals/<id>/approve). Admins only (spec 0059)
-      description: From this site only. A decided approval is 409 approval_not_pending; it never runs twice.
+      description: From this site only. A decided approval is 409 approval_not_pending; a digest mismatch on expected_payload_sha256 is 409 stale_approval; it never runs twice.
       parameters:
         - {name: approvalId, in: path, required: true, schema: {$ref: '#/components/schemas/ApprovalId'}}
       requestBody:
         required: false
-        content: {application/json: {schema: {$ref: '#/components/schemas/ApprovalDecision'}}}
+        content: {application/json: {schema: {$ref: '#/components/schemas/ApprovalApproveDecision'}}}
       responses:
         '200': {description: The approval as decided and the action's outcome, content: {application/json: {schema: {$ref: '#/components/schemas/ApprovalApproveResult'}}}}
         '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
@@ -2033,6 +2033,12 @@ components:
       additionalProperties: false
       properties:
         note: {type: string, maxLength: 500, description: kept with the decision; nothing shaped like a key}
+    ApprovalApproveDecision:
+      type: object
+      additionalProperties: false
+      properties:
+        note: {type: string, maxLength: 500, description: kept with the decision; nothing shaped like a key}
+        expected_payload_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: optional SHA-256 hex digest of the reviewed approval payload; mismatch refuses with 409 stale_approval}
     ApprovalReceipt:
       type: object
       additionalProperties: false
@@ -2045,6 +2051,7 @@ components:
         data: {description: the action's answer as loop-engine bounded and redacted it}
         executed_at: {oneOf: [{$ref: '#/components/schemas/WorkbenchTime'}, {type: 'null'}]}
         effect_id: {type: [string, 'null'], pattern: '^[A-Za-z0-9_-]{1,64}$'}
+        payload_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
     Approval:
       type: object
       additionalProperties: false
@@ -2055,6 +2062,7 @@ components:
         kind: {$ref: '#/components/schemas/WorkbenchSlug'}
         action: {type: string, pattern: '^[a-z][a-z_]{1,31}$'}
         params: {type: object, description: the queued action's params; nothing shaped like a key}
+        payload_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: deterministic SHA-256 hex digest of connector_id, kind, action, canonical params, and live connector endpoint_url and secret_ref}
         run_id: {type: [string, 'null'], pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}
         requested_by: {type: string, maxLength: 128}
         status: {$ref: '#/components/schemas/ApprovalStatus'}

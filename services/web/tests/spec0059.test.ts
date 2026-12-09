@@ -19,7 +19,7 @@ import { POST as rejectRoute } from '@/app/api/v1/workbench/approvals/[approvalI
 import { POST as importRoute } from '@/app/api/v1/workbench/marketplace/import/route'
 import { GET as paperclipRoute } from '@/app/api/v1/workbench/paperclip/status/route'
 import { C1EgressBadge } from '@/components/C1EgressBadge'
-import { ApprovalQueue } from '@/components/ApprovalQueue'
+import { ApprovalQueue, STALE_APPROVAL_MESSAGE, approvalDecisionBody, approvalErrorText } from '@/components/ApprovalQueue'
 import { PaperclipStatusCard } from '@/components/PaperclipStatusCard'
 import { ConnectorsTab } from '@/components/ConnectCapabilities'
 import { RUN_ACTIONS, runActions, runParams } from '@/components/ConnectorRunAction'
@@ -281,6 +281,53 @@ describe('/api/v1/workbench/approvals* (spec 0059)', () => {
     expect(one).toContain('Reject')
     expect(one).toContain('Requested by web:person')
     expect(renderToStaticMarkup(createElement(ApprovalQueue, { view: { state: 'admin_only', canWrite: false, note: null, list: null } }))).toContain('admins (lab-admins) only')
+  })
+  it('revision-bound approvals: parses payload_sha256, forwards expected_payload_sha256 on approve only, maps 409 stale_approval, and renders the short digest badge', async () => {
+    const DIGEST = '0123456789abcdef'.repeat(4)
+    const PENDING_DIGEST: Approval = { ...PENDING, payload_sha256: DIGEST }
+    const EXECUTED_DIGEST: Approval = { ...EXECUTED, payload_sha256: DIGEST, receipt: { ...EXECUTED.receipt!, payload_sha256: DIGEST } }
+
+    // Parsing & strict validation of payload_sha256 (optional for older servers, 64 lowercase hex when present)
+    expect(approvalOut(PENDING_DIGEST)).toEqual(PENDING_DIGEST)
+    expect(approvalOut(EXECUTED_DIGEST)).toEqual(EXECUTED_DIGEST)
+    expect(approvalOut({ ...PENDING, payload_sha256: 'BAD' })).toBeNull()
+    expect(approvalOut({ ...PENDING, payload_sha256: DIGEST.toUpperCase() })).toBeNull()
+    expect(approvalOut({ ...EXECUTED, receipt: { ...EXECUTED.receipt!, payload_sha256: 'short' } })).toBeNull()
+
+    // checkDecision allows expected_payload_sha256 on approve only and validates format (including rejecting explicit null)
+    expect(checkDecision({ note: 'ok', expected_payload_sha256: DIGEST }, 'approve')).toEqual({ note: 'ok', expected_payload_sha256: DIGEST })
+    expect(why(() => checkDecision({ expected_payload_sha256: 'not-hex' }, 'approve'))).toContain('64 lower-case hex')
+    expect(why(() => checkDecision({ expected_payload_sha256: null }, 'approve'))).toContain('64 lower-case hex')
+    expect(why(() => checkDecision({ expected_payload_sha256: DIGEST }, 'reject'))).toContain('reject takes only note')
+
+    // Route forwarding + validation + 409 stale_approval mapping
+    setEnv()
+    expect((await approveRoute(req('POST', `/api/v1/workbench/approvals/${APR}/approve`, { expected_payload_sha256: 'BAD' }), aid(APR))).status).toBe(400)
+    expect((await approveRoute(req('POST', `/api/v1/workbench/approvals/${APR}/approve`, { expected_payload_sha256: null }), aid(APR))).status).toBe(400)
+    expect((await rejectRoute(req('POST', `/api/v1/workbench/approvals/${APR}/reject`, { expected_payload_sha256: DIGEST }), aid(APR))).status).toBe(400)
+    expect(seen).toHaveLength(0)
+
+    reply = () => ({ status: 200, body: { approval: EXECUTED_DIGEST, result: RESULT } })
+    const approved = await json(await approveRoute(req('POST', `/api/v1/workbench/approvals/${APR}/approve`, { note: 'verified', expected_payload_sha256: DIGEST }), aid(APR)))
+    expect(approved.status).toBe(200)
+    expect(approved.body.result).toEqual({ approval: EXECUTED_DIGEST, result: RESULT })
+    expect(seen.at(-1)).toMatchObject({ url: `/workbench/approvals/${APR}/approve`, body: { note: 'verified', expected_payload_sha256: DIGEST } })
+
+    reply = () => ({ status: 409, body: { error: 'loop-engine stale text', code: 'stale_approval' } })
+    const stale = await json(await approveRoute(req('POST', `/api/v1/workbench/approvals/${APR}/approve`, { expected_payload_sha256: DIGEST }), aid(APR)))
+    expect([stale.status, stale.body.code, stale.body.error]).toEqual([409, 'stale_approval', ACTION_CODES.stale_approval])
+
+    // ApprovalQueue renders short digest badge with full digest in title and builds expected_payload_sha256 on approve only
+    const withDigest = renderToStaticMarkup(createElement(ApprovalQueue, { view: { state: 'on', canWrite: true, note: null, list: { approvals: [PENDING_DIGEST], count: 1, pending: 1 } } }))
+    expect(withDigest).toContain(`title="${DIGEST}"`)
+    expect(withDigest).toContain(`sha256: ${DIGEST.slice(0, 12)}`)
+    const withoutDigest = renderToStaticMarkup(createElement(ApprovalQueue, { view: { state: 'on', canWrite: true, note: null, list: { approvals: [PENDING], count: 1, pending: 1 } } }))
+    expect(withoutDigest).not.toContain('sha256:')
+
+    expect(approvalDecisionBody(PENDING_DIGEST, 'approve', '  lgtm  ')).toEqual({ note: 'lgtm', expected_payload_sha256: DIGEST })
+    expect(approvalDecisionBody(PENDING_DIGEST, 'reject', 'nope')).toEqual({ note: 'nope' })
+    expect(approvalDecisionBody(PENDING, 'approve', '')).toEqual({})
+    expect(approvalErrorText({ status: 409, code: 'stale_approval', error: 'ignored' })).toBe(STALE_APPROVAL_MESSAGE)
   })
 })
 

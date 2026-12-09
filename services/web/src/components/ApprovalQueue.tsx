@@ -11,6 +11,20 @@ import { send, sentence } from './workbench-api'
 
 const OFF: ApprovalsView = { state: 'off', list: null, note: null, canWrite: false }
 const when = (iso: string) => iso.slice(0, 16).replace('T', ' ') + ' UTC'
+export const STALE_APPROVAL_MESSAGE = 'The approval payload digest no longer matches what you reviewed: reload and verify before approving.'
+
+export function approvalDecisionBody(a: Pick<Approval, 'payload_sha256'>, act: 'approve' | 'reject', note: string): Record<string, string> {
+  const body: Record<string, string> = {}
+  const trimmed = note.trim()
+  if (trimmed) body.note = trimmed.slice(0, APPROVAL_NOTE_MAX)
+  if (act === 'approve' && a.payload_sha256) body.expected_payload_sha256 = a.payload_sha256
+  return body
+}
+
+export function approvalErrorText(err: { status: number; error: string; code?: string | null }): string {
+  if (err.status === 409 && err.code === 'stale_approval') return STALE_APPROVAL_MESSAGE
+  return sentence(err.error)
+}
 
 export function ApprovalQueue({ view = OFF }: { view?: ApprovalsView }) {
   const [items, setItems] = useState<Approval[]>((view.list?.approvals ?? []).filter((a) => a.status === 'pending'))
@@ -21,10 +35,10 @@ export function ApprovalQueue({ view = OFF }: { view?: ApprovalsView }) {
 
   async function decide(a: Approval, act: 'approve' | 'reject') {
     setBusy(`${act}:${a.approval_id}`); setFb(null)
-    const body = note.trim() ? { note: note.trim().slice(0, APPROVAL_NOTE_MAX) } : {}
+    const body = approvalDecisionBody(a, act, note)
     const r = await send<{ approval: Approval; result?: { status: string; reason: string | null } | null }>('POST', approvalPath(a.approval_id, act), body)
     setBusy(null)
-    if (!r.ok) { setFb({ kind: 'error', text: sentence(r.error) }); return }
+    if (!r.ok) { setFb({ kind: 'error', text: approvalErrorText(r) }); return }
     setItems((xs) => xs.filter((x) => x.approval_id !== a.approval_id)); setNote('')
     const done = r.result.approval
     const outcome = act === 'reject' ? 'rejected: it will not run' : `${APPROVAL_STATUS_LABELS[done.status]}${r.result.result ? ` (${r.result.result.status}${r.result.result.reason ? `, ${r.result.result.reason}` : ''})` : ''}`
@@ -55,6 +69,7 @@ export function ApprovalQueue({ view = OFF }: { view?: ApprovalsView }) {
                     <small title={paramsSummary(a.params)}>{paramsSummary(a.params)}</small>
                     <small>Requested by {a.requested_by} · {when(a.created_at)}{a.run_id ? ` · run ${a.run_id}` : ''}</small>
                   </span>
+                  {a.payload_sha256 && <span className="wb-tag" title={a.payload_sha256}><code>sha256: {a.payload_sha256.slice(0, 12)}</code></span>}
                   <span className="wb-tag warn">{APPROVAL_STATUS_LABELS[a.status]}</span>
                   <button type="button" className="btn primary sm" disabled={!canWrite || busy !== null} onClick={() => decide(a, 'approve')}><Check size={14} aria-hidden="true" />{busy === `approve:${a.approval_id}` ? 'Approving…' : 'Approve'}</button>
                   <button type="button" className="btn sm danger" disabled={!canWrite || busy !== null} onClick={() => decide(a, 'reject')}><X size={14} aria-hidden="true" />{busy === `reject:${a.approval_id}` ? 'Rejecting…' : 'Reject'}</button>

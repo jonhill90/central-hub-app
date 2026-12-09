@@ -55,3 +55,123 @@
   /* spec 0063: the 3D graphs' glow hues (violet, cyan) and the deep backdrop they glow on (webgl-graph-3d.ts) */
   --gl-violet: #6d28d9; --gl-cyan: #0e7490; --gl-space: #f7f9fa;
 }
+
+/* Workspace theme presets & Studio swatch tokens (rgb() preserves contrast.test.ts light/dark hex extraction) */
+:root {
+  --swatch-paperclip: rgb(20 21 24);
+  --swatch-hill90: rgb(14 21 34);
+  --swatch-github: rgb(13 17 23);
+  --swatch-azure: rgb(17 20 24);
+  --swatch-light: rgb(246 248 250);
+  --stage-bg: rgb(7 11 18);
+  --stage-glow: rgb(22 34 54);
+  --stage-deep: rgb(9 14 24);
+  --stage-ink: rgb(205 217 229);
+  --owner-accent: rgb(192 132 252);
+}
+
+:root[data-theme-preset='hill90'] {
+  --bg: rgb(11 17 27);
+  --bg-subtle: rgb(14 21 34);
+  --surface: rgb(19 27 41);
+  --surface-subtle: rgb(16 23 36);
+  --raised: rgb(26 36 54);
+  --border: rgb(31 43 62);
+  --border-subtle: rgb(25 35 52);
+  --border-strong: rgb(45 62 88);
+  --text: rgb(230 237 243);
+  --muted: rgb(139 156 179);
+  --accent: rgb(82 163 39);
+  --accent-hover: rgb(100 189 52);
+  --accent-fill: rgb(76 149 36);
+  --accent-soft: rgb(82 163 39 / 0.14);
+  --on-accent: rgb(255 255 255);
+  --info: rgb(88 166 255);
+  --info-bg: rgb(88 166 255 / 0.12);
+  --warn: rgb(210 153 34);
+  --warn-bg: rgb(210 153 34 / 0.14);
+  --danger: rgb(248 81 73);
+  --danger-bg: rgb(248 81 73 / 0.14);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-md: 0 12px 32px -12px rgb(0 0 0 / 0.65);
+}
+
+:root[data-theme-preset='paperclip'] {
+  --bg: rgb(17 18 20);
+  --bg-subtle: rgb(21 22 25);
+  --surface: rgb(24 26 30);
+  --surface-subtle: rgb(20 22 25);
+  --raised: rgb(32 35 41);
+  --border: rgb(38 41 48);
+  --border-subtle: rgb(31 34 40);
+  --border-strong: rgb(54 59 69);
+  --text: rgb(236 238 242);
+  --muted: rgb(139 145 157);
+  --accent: rgb(82 163 39);
+  --accent-hover: rgb(100 189 52);
+  --accent-fill: rgb(76 149 36);
+  --accent-soft: rgb(82 163 39 / 0.14);
+  --on-accent: rgb(255 255 255);
+  --info: rgb(88 166 255);
+  --info-bg: rgb(88 166 255 / 0.12);
+  --warn: rgb(210 153 34);
+  --warn-bg: rgb(210 153 34 / 0.14);
+  --danger: rgb(248 81 73);
+  --danger-bg: rgb(248 81 73 / 0.14);
+}
+
+:root[data-theme-preset='github'] {
+  --bg: rgb(13 17 23);
+  --bg-subtle: rgb(9 13 19);
+  --surface: rgb(22 27 34);
+  --surface-subtle: rgb(18 23 30);
+  --raised: rgb(33 38 45);
+  --border: rgb(48 54 61);
+  --border-subtle: rgb(33 38 45);
+  --border-strong: rgb(72 79 88);
+  --text: rgb(230 237 243);
+  --muted: rgb(139 148 158);
+  --accent: rgb(47 129 247);
+  --accent-hover: rgb(88 166 255);
+  --accent-fill: rgb(31 111 235);
+  --accent-soft: rgb(47 129 247 / 0.15);
+  --on-accent: rgb(255 255 255);
+}
+
+:root[data-theme-preset='azure'] {
+  --bg: rgb(17 20 24);
+  --bg-subtle: rgb(13 16 20);
+  --surface: rgb(27 31 36);
+  --surface-subtle: rgb(22 26 31);
+  --raised: rgb(37 42 49);
+  --border: rgb(50 56 66);
+  --border-subtle: rgb(38 44 52);
+  --border-strong: rgb(70 79 92);
+  --text: rgb(243 246 250);
+  --muted: rgb(152 162 179);
+  --accent: rgb(0 120 212);
+  --accent-hover: rgb(40 153 245);
+  --accent-fill: rgb(0 120 212);
+  --accent-soft: rgb(0 120 212 / 0.16);
+  --on-accent: rgb(255 255 255);
+}
+
+:root[data-theme-preset='light'] {
+  --bg: rgb(246 248 250);
+  --bg-subtle: rgb(238 242 246);
+  --surface: rgb(255 255 255);
+  --surface-subtle: rgb(248 250 252);
+  --raised: rgb(238 242 246);
+  --border: rgb(216 222 228);
+  --border-subtle: rgb(230 235 240);
+  --border-strong: rgb(186 196 206);
+  --text: rgb(28 36 43);
+  --muted: rgb(87 99 112);
+  --accent: rgb(59 115 22);
+  --accent-hover: rgb(47 94 17);
+  --accent-fill: rgb(59 115 22);
+  --accent-soft: rgb(59 115 22 / 0.11);
+  --on-accent: rgb(255 255 255);
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-md: 0 12px 28px -12px rgb(15 23 42 / 0.16);
+}

@@ -60,7 +60,8 @@ describe('one head, one breadcrumb, the wide column and /loops in the menu (spec
     const css = readFileSync('src/styles/app.css', 'utf8')
     expect(css).toMatch(/main\.wide \{ max-width: none; \}/)
     expect(css).toMatch(/main h1:has\(> svg\) \{ display: flex; align-items: center;/)
-    expect(readFileSync('src/components/Shell.tsx', 'utf8')).toContain("<main className={widePage(path) ? 'wide' : undefined}>")
+    // Spec 0081: every main column is fluid wide (plus flush on /chat).
+    expect(readFileSync('src/components/Shell.tsx', 'utf8')).toContain("<main className={isChatFlush ? 'wide tkr-flush' : 'wide'}>")
   })
   it('no page draws a breadcrumb of its own where the shell has one, and every top page has an h1 with its icon', () => {
     for (const f of ['src/app/systems/page.tsx', 'src/app/areas/[area]/page.tsx', 'src/app/rooms/[room]/page.tsx', 'src/app/agents/[agent]/page.tsx', 'src/app/notebook/page.tsx', 'src/app/notebook/search/page.tsx', 'src/app/runs/[runId]/page.tsx']) {

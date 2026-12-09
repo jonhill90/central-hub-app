@@ -394,7 +394,9 @@ describe('the pages\' server-side read (spec 0036)', () => {
 describe('the shell and the styles (spec 0036)', () => {
   const css = readFileSync('src/styles/app.css', 'utf8')
   it('the menu\'s Connect link has the Plug icon, and the studio keeps a 260px roster that stacks on a phone', () => {
-    expect(readFileSync('src/components/Shell.tsx', 'utf8')).toMatch(/connect: Plug,/)
+    // Spec 0081: Plug icon is bound in HUB_ICONS (HubSelfEditor.tsx) and used by the Connect drawer in hub-workspace-doc.ts.
+    expect(readFileSync('src/components/studio/HubSelfEditor.tsx', 'utf8')).toMatch(/plug: Plug,/)
+    expect(readFileSync('src/lib/hub-workspace-doc.ts', 'utf8')).toContain("id: 'connect', label: 'Connect', icon: 'plug'")
     expect(css).toMatch(/\.wb-studio \{[^}]*grid-template-columns: 260px minmax\(0, 1fr\);/)
     expect(css).toMatch(/@media \(max-width: 860px\) \{\s*\.wb-studio \{ grid-template-columns: minmax\(0, 1fr\);/)
     expect(css).toMatch(/\.wb-table-scroll \{ position: relative;[^}]*overflow-x: auto;/)

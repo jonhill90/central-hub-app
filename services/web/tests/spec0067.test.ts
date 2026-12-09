@@ -60,9 +60,8 @@ describe('the side menu in four sections (spec 0067)', () => {
     expect(filterLinks(links, 'loops').map((l) => l.href)).toEqual(['/loops'])
     expect(filterLinks(links, 'harness').map((l) => l.href)).toEqual(['/harness'])
   })
-  it('CI counts the thirteen links and the home page\'s four quick actions', () => {
-    // Spec 0073: Start a run joins the home page's quick actions; spec 0076: Loops joins the menu (13 + 4 = 17).
-    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 17')
+  it('CI counts the six core links open in the side menu on SSR (spec 0081)', () => {
+    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 6')
   })
 })
 
@@ -197,7 +196,10 @@ describe('/work\'s Program Backlog panel (spec 0067)', () => {
     expect(h).toContain('aria-label="Search the backlog"')
     expect(h.match(/<tr class="b-/g)).toHaveLength(6)
     const page = src('src/app/work/page.tsx')
-    expect(page.indexOf('<WorkBacklog read={backlog} />')).toBeLessThan(page.indexOf('<WorkBoardClient'))
+    // Spec 0081: /work unifies live workBoardView() tasks and hub().notebook.backlog() inside HubWorkManager.
+    expect(page).toContain('workBoardView()')
+    expect(page).toContain('hub().notebook.backlog()')
+    expect(page).toContain('<HubWorkManager')
   })
   it('draws at most one page of rows, with Show more', () => {
     const many = { items: Array.from({ length: BACKLOG_PAGE + 7 }, (_, i) => item(`N-${i}`, '1', 'todo')) }

@@ -335,7 +335,9 @@ jobs:
           # Spec 0066: and Studio, thirteen workspaces. Spec 0067: four sections of twelve; Profile moved to the avatar menu.
           # Spec 0073: Start a run joins the home page's quick actions (four), so twelve plus four = sixteen.
           # Spec 0076: Loops gets its own link under Command, thirteen workspaces, so thirteen plus four = seventeen.
-          test "$n" -eq 17
+          # Spec 0081: CleanSidebarNav shows the six core workspace links open on SSR (drawers collapsed by default),
+          # with no secondary </nav> on /, so <nav id="side">...</nav> holds those six plain links.
+          test "$n" -eq 6
   image:
     runs-on: ubuntu-latest
     defaults:

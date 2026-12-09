@@ -1,0 +1,530 @@
+export type HubThemePreset = 'hill90' | 'paperclip' | 'github' | 'azure' | 'light'
+export type HubDensity = 'comfortable' | 'compact'
+
+export interface HubNavGroup {
+  id: string
+  label: string
+  icon: string
+  defaultOpen?: boolean
+}
+
+export interface HubNavItem {
+  id: string
+  label: string
+  href: string
+  icon: string
+  group: 'core' | string
+  kind?: 'link' | 'divider'
+  hidden?: boolean
+  pageId?: string
+}
+
+export type HubBlockType =
+  | 'PageHeader'
+  | 'Columns'
+  | 'Divider'
+  | 'KpiStat'
+  | 'SlicerBar'
+  | 'DataTable'
+  | 'MetricChart'
+  | 'NightShiftGrid'
+  | 'AgentTeamTree'
+  | 'VerifiedStamp'
+  | 'EscalationMeter'
+  | 'LiveAgentStage'
+  | 'InfraPulse'
+  | 'AgentRoster'
+  | 'AgentProfileBuilder'
+  | 'DrawingCanvas'
+  | 'MarkdownNote'
+
+export interface HubBlock {
+  id: string
+  type: HubBlockType
+  props: Record<string, string | number>
+  /** Only used when type === 'Columns' */
+  slots?: HubBlock[][]
+}
+
+export interface HubPageDoc {
+  id: string
+  slug: string
+  name: string
+  kind: 'home' | 'dashboard' | 'custom'
+  blocks: HubBlock[]
+}
+
+export interface HubWorkspaceDoc {
+  schemaVersion: 1
+  theme: HubThemePreset
+  density: HubDensity
+  navGroups: HubNavGroup[]
+  navItems: HubNavItem[]
+  pages: HubPageDoc[]
+}
+
+export const HUB_ICON_NAMES = [
+  'home',
+  'dashboard',
+  'chat',
+  'tasks',
+  'bot',
+  'book',
+  'server',
+  'activity',
+  'workflow',
+  'cpu',
+  'shield',
+  'plug',
+  'waypoints',
+  'booka',
+  'layers',
+  'hammer',
+  'settings',
+  'user',
+  'terminal',
+  'monitor',
+  'cloud',
+  'database',
+  'globe',
+  'folder',
+  'code',
+  'chart',
+  'git',
+  'sparkles',
+  'flame',
+  'wrench',
+  'key',
+  'lock',
+  'bell',
+  'compass',
+  'star',
+  'heart',
+] as const
+
+export interface BlockCatalogEntry {
+  type: HubBlockType
+  label: string
+  category: 'Layout' | 'Data & BI' | 'X-Motion & Agents' | 'Drawings & Notes'
+  desc: string
+  defaultProps: Record<string, string | number>
+  defaultSlots?: HubBlock[][]
+}
+
+export const BLOCK_CATALOG: BlockCatalogEntry[] = [
+  {
+    type: 'PageHeader',
+    label: 'Page Header',
+    category: 'Layout',
+    desc: 'Title, live status badge, and primary action button',
+    defaultProps: {
+      title: 'Workspace Overview',
+      subtitle: 'Live platform status and agent coordination',
+      badge: 'All Go',
+      ctaLabel: 'Open Live Stage',
+      ctaHref: '/chat',
+    },
+  },
+  {
+    type: 'Columns',
+    label: 'Columns Grid',
+    category: 'Layout',
+    desc: '2, 3, or 4 nested columns — drop any widget inside',
+    defaultProps: { columns: 2, gap: 'md' },
+    defaultSlots: [[], []],
+  },
+  {
+    type: 'Divider',
+    label: 'Section Divider',
+    category: 'Layout',
+    desc: 'Quiet horizontal rule with optional uppercase section label',
+    defaultProps: { label: 'SYSTEM INTELLIGENCE' },
+  },
+  {
+    type: 'KpiStat',
+    label: 'KPI Stat Tile',
+    category: 'Data & BI',
+    desc: 'Calm metric tile bound to live agents, tasks, vault, or custom value',
+    defaultProps: {
+      label: 'Platform Health',
+      binding: 'systemStatus',
+      customValue: '99.9%',
+      subtitle: '',
+      href: '/systems',
+      style: 'card',
+    },
+  },
+  {
+    type: 'SlicerBar',
+    label: 'Slicer / Filter Bar',
+    category: 'Data & BI',
+    desc: 'Interactive filter pills that live-filter tables, charts, and infra',
+    defaultProps: {
+      label: 'Platform',
+      filterKey: 'env',
+      optionsCsv: 'All, c1, VPS, Proxmox, Edge',
+    },
+  },
+  {
+    type: 'DataTable',
+    label: 'Data Table',
+    category: 'Data & BI',
+    desc: 'Searchable, sortable table reactive to Slicer filters',
+    defaultProps: {
+      title: 'Infrastructure & Services',
+      source: 'infra',
+      showSearch: 'yes',
+    },
+  },
+  {
+    type: 'MetricChart',
+    label: 'Chart / Progress',
+    category: 'Data & BI',
+    desc: 'Vertical bars or horizontal progress bars reactive to slicers',
+    defaultProps: {
+      title: 'Active Services by Platform',
+      chartType: 'bars',
+      seriesCsv: 'c1:14, VPS:7, Proxmox:5, Edge:3',
+    },
+  },
+  {
+    type: 'NightShiftGrid',
+    label: 'Night-Shift Grid',
+    category: 'X-Motion & Agents',
+    desc: 'Live hopping agent indicator sweeping active loop/job slots',
+    defaultProps: {
+      title: 'Night-Shift Grid',
+      subtitle: 'Autonomous loop slots & live status cursor',
+    },
+  },
+  {
+    type: 'AgentTeamTree',
+    label: 'Agent Team Tree',
+    category: 'X-Motion & Agents',
+    desc: 'Terminal-style graph of Coordinator, Paperclip, Hermes & OpenClaw workers',
+    defaultProps: {
+      title: 'Agent Team Topology',
+    },
+  },
+  {
+    type: 'VerifiedStamp',
+    label: 'Verified Stamp',
+    category: 'X-Motion & Agents',
+    desc: 'Evidence-gated check bars that stamp VERIFIED only when all pass',
+    defaultProps: {
+      title: 'Done Gate & Proof Checks',
+    },
+  },
+  {
+    type: 'EscalationMeter',
+    label: 'Escalation Bar',
+    category: 'X-Motion & Agents',
+    desc: 'Cheap deterministic vs frontier model routing confidence bars',
+    defaultProps: {
+      title: 'Model Routing & Escalation',
+    },
+  },
+  {
+    type: 'LiveAgentStage',
+    label: 'Live Agent Stage',
+    category: 'X-Motion & Agents',
+    desc: 'VNC / Terminal / Diff stream viewer',
+    defaultProps: {
+      title: 'Live Agent Watch',
+      agentName: 'agent-box-1',
+    },
+  },
+  {
+    type: 'AgentRoster',
+    label: 'Agents & Harnesses',
+    category: 'X-Motion & Agents',
+    desc: 'Live roster of configured agents with quick Watch links',
+    defaultProps: {
+      title: 'Agents & Harnesses',
+    },
+  },
+  {
+    type: 'AgentProfileBuilder',
+    label: 'Agent Profile Builder',
+    category: 'X-Motion & Agents',
+    desc: 'Composable agent profile (Role, Skills, hub-mcp Tools, Knowledge Method & Benchmark Matrix)',
+    defaultProps: {
+      title: 'Composable Agent Profile Builder',
+    },
+  },
+  {
+    type: 'InfraPulse',
+    label: 'Infrastructure Pulse',
+    category: 'X-Motion & Agents',
+    desc: 'Clickable c1, VPS, Proxmox, and Edge health list',
+    defaultProps: {
+      title: 'Infrastructure & Connected Platforms',
+    },
+  },
+  {
+    type: 'DrawingCanvas',
+    label: 'Drawing Canvas',
+    category: 'Drawings & Notes',
+    desc: 'Freehand pen, boxes & arrows whiteboard saved automatically',
+    defaultProps: {
+      title: 'Architecture Sketchpad',
+      height: 260,
+    },
+  },
+  {
+    type: 'MarkdownNote',
+    label: 'Note / Callout',
+    category: 'Drawings & Notes',
+    desc: 'Clean decision note or scratchpad card',
+    defaultProps: {
+      title: 'Workspace Note',
+      body: 'Every block, column, and sidebar drawer on this page is owned by Central Hub JSON — zero vendor lock-in.',
+      tone: 'neutral',
+    },
+  },
+]
+
+export function makeBlock(type: HubBlockType): HubBlock {
+  const spec = BLOCK_CATALOG.find((c) => c.type === type) || BLOCK_CATALOG[0]
+  const id = `blk-${type.toLowerCase()}-${Math.random().toString(36).slice(2, 8)}`
+  return {
+    id,
+    type,
+    props: { ...spec.defaultProps },
+    slots: spec.defaultSlots ? spec.defaultSlots.map((s) => [...s]) : undefined,
+  }
+}
+
+export const DEFAULT_NAV_GROUPS: HubNavGroup[] = [
+  { id: 'infra', label: 'Infra', icon: 'server', defaultOpen: false },
+  { id: 'connect', label: 'Connect', icon: 'plug', defaultOpen: false },
+  { id: 'build', label: 'Build', icon: 'hammer', defaultOpen: false },
+  { id: 'admin', label: 'Admin', icon: 'settings', defaultOpen: false },
+]
+
+export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
+  { id: 'home', label: 'Home', href: '/', icon: 'home', group: 'core', pageId: 'home' },
+  { id: 'dashboards', label: 'Dashboards', href: '/studio', icon: 'dashboard', group: 'core', pageId: 'studio-overview' },
+  { id: 'chat', label: 'Chat', href: '/chat', icon: 'chat', group: 'core' },
+  { id: 'tasks', label: 'Tasks', href: '/work', icon: 'tasks', group: 'core' },
+  { id: 'agents', label: 'Agents', href: '/agents', icon: 'bot', group: 'core' },
+  { id: 'knowledge', label: 'Knowledge', href: '/notebook', icon: 'book', group: 'core' },
+
+  { id: 'systems', label: 'Systems', href: '/systems', icon: 'server', group: 'infra' },
+  { id: 'runs', label: 'Runs', href: '/runs', icon: 'activity', group: 'infra' },
+  { id: 'loops', label: 'Loops & Graphs', href: '/loops', icon: 'workflow', group: 'infra' },
+
+  { id: 'connect-ai', label: 'AI & Harnesses', href: '/connect', icon: 'cpu', group: 'connect' },
+  { id: 'connect-id', label: 'Identity & Auth', href: '/connect/identity', icon: 'shield', group: 'connect' },
+  { id: 'connect-sys', label: 'Platform & MCP', href: '/connect/systems', icon: 'plug', group: 'connect' },
+
+  { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'build' },
+  { id: 'dictionary', label: 'Visual Dictionary', href: '/dictionary', icon: 'booka', group: 'build' },
+  { id: 'architecture', label: 'Architecture', href: '/harness', icon: 'layers', group: 'build' },
+
+  { id: 'profile', label: 'Preferences', href: '/profile', icon: 'user', group: 'admin' },
+]
+
+export const DEFAULT_PAGES: HubPageDoc[] = [
+  {
+    id: 'home',
+    slug: 'home',
+    name: 'Home',
+    kind: 'home',
+    blocks: [
+      {
+        id: 'home-hdr',
+        type: 'PageHeader',
+        props: {
+          title: 'Home',
+          subtitle: 'Central Hub Control Plane · c1 · VPS · Lab',
+          badge: 'All Go',
+          ctaLabel: 'Open Live Stage',
+          ctaHref: '/chat',
+        },
+      },
+      {
+        id: 'home-kpis',
+        type: 'Columns',
+        props: { columns: 4, gap: 'md' },
+        slots: [
+          [{ id: 'hk-1', type: 'KpiStat', props: { label: 'Agents', binding: 'runningAgents', customValue: '', subtitle: '', href: '/agents', style: 'minimal' } }],
+          [{ id: 'hk-2', type: 'KpiStat', props: { label: 'Tasks & Runs', binding: 'openTasks', customValue: '', subtitle: '', href: '/work', style: 'minimal' } }],
+          [{ id: 'hk-3', type: 'KpiStat', props: { label: 'Vault Notes', binding: 'noteCount', customValue: '', subtitle: '', href: '/notebook', style: 'minimal' } }],
+          [{ id: 'hk-4', type: 'KpiStat', props: { label: 'Platform Health', binding: 'systemStatus', customValue: '', subtitle: '', href: '/systems', style: 'minimal' } }],
+        ],
+      },
+      {
+        id: 'home-main',
+        type: 'Columns',
+        props: { columns: 2, gap: 'md' },
+        slots: [
+          [
+            { id: 'hm-ns', type: 'NightShiftGrid', props: { title: 'Night-Shift Grid', subtitle: 'Autonomous loop slots & live agent mascot' } },
+            { id: 'hm-infra', type: 'InfraPulse', props: { title: 'Infrastructure & Connected Platforms' } },
+          ],
+          [
+            { id: 'hm-tree', type: 'AgentTeamTree', props: { title: 'Agent Team Topology' } },
+            { id: 'hm-roster', type: 'AgentRoster', props: { title: 'Agents & Harnesses' } },
+          ],
+        ],
+      },
+    ],
+  },
+  {
+    id: 'studio-overview',
+    slug: 'command-overview',
+    name: 'Command Overview',
+    kind: 'dashboard',
+    blocks: [
+      {
+        id: 'so-slicer',
+        type: 'SlicerBar',
+        props: { label: 'Slice by Platform', filterKey: 'env', optionsCsv: 'All, c1, VPS, Proxmox, Edge' },
+      },
+      {
+        id: 'so-kpis',
+        type: 'Columns',
+        props: { columns: 4, gap: 'md' },
+        slots: [
+          [{ id: 'sk-1', type: 'KpiStat', props: { label: 'Agents', binding: 'runningAgents', customValue: '', subtitle: '', href: '/agents', style: 'card' } }],
+          [{ id: 'sk-2', type: 'KpiStat', props: { label: 'Loop Playbooks', binding: 'loopCount', customValue: '', subtitle: 'Graph definitions', href: '/loops', style: 'card' } }],
+          [{ id: 'sk-3', type: 'KpiStat', props: { label: 'Vault Notes', binding: 'noteCount', customValue: '', subtitle: '', href: '/notebook', style: 'card' } }],
+          [{ id: 'sk-4', type: 'KpiStat', props: { label: 'Platform Health', binding: 'systemStatus', customValue: '', subtitle: '', href: '/systems', style: 'card' } }],
+        ],
+      },
+      {
+        id: 'so-grid',
+        type: 'Columns',
+        props: { columns: 2, gap: 'md' },
+        slots: [
+          [
+            { id: 'so-tbl', type: 'DataTable', props: { title: 'Infrastructure Inventory', source: 'infra', showSearch: 'yes' } },
+            { id: 'so-stage', type: 'LiveAgentStage', props: { title: 'Live Agent Watch', agentName: 'agent-box-1' } },
+          ],
+          [
+            { id: 'so-chart', type: 'MetricChart', props: { title: 'Active Services by Platform', chartType: 'bars', seriesCsv: 'c1:14, VPS:7, Proxmox:5, Edge:3' } },
+            { id: 'so-verify', type: 'VerifiedStamp', props: { title: 'Done Gate & Proof Checks' } },
+            { id: 'so-esc', type: 'EscalationMeter', props: { title: 'Model Routing & Escalation' } },
+          ],
+        ],
+      },
+    ],
+  },
+  {
+    id: 'studio-whiteboard',
+    slug: 'whiteboard',
+    name: 'Whiteboard & Notes',
+    kind: 'dashboard',
+    blocks: [
+      {
+        id: 'wb-hdr',
+        type: 'PageHeader',
+        props: {
+          title: 'Architecture Whiteboard',
+          subtitle: 'Sketch diagrams, flows, and notes directly inside Central Hub',
+          badge: 'Native Studio',
+          ctaLabel: 'Knowledge Vault',
+          ctaHref: '/notebook',
+        },
+      },
+      {
+        id: 'wb-draw',
+        type: 'DrawingCanvas',
+        props: { title: 'Freeform Architecture Canvas', height: 380 },
+      },
+      {
+        id: 'wb-note',
+        type: 'MarkdownNote',
+        props: {
+          title: 'Self-Editable Platform (Zero Lock-In)',
+          body: 'Click "Studio" in the top bar on any page to rearrange blocks, nest columns, add widgets, or reshape your entire sidebar navigation — all stored as clean Central Hub JSON.',
+          tone: 'info',
+        },
+      },
+    ],
+  },
+]
+
+export const DEFAULT_WORKSPACE_DOC: HubWorkspaceDoc = {
+  schemaVersion: 1,
+  theme: 'paperclip',
+  density: 'comfortable',
+  navGroups: DEFAULT_NAV_GROUPS,
+  navItems: DEFAULT_NAV_ITEMS,
+  pages: DEFAULT_PAGES,
+}
+
+/* Recursive block tree helpers */
+export function findBlockById(blocks: HubBlock[], id: string): HubBlock | null {
+  for (const b of blocks) {
+    if (b.id === id) return b
+    if (b.slots) {
+      for (const col of b.slots) {
+        const hit = findBlockById(col, id)
+        if (hit) return hit
+      }
+    }
+  }
+  return null
+}
+
+export function updateBlockById(blocks: HubBlock[], id: string, updater: (b: HubBlock) => HubBlock): HubBlock[] {
+  return blocks.map((b) => {
+    if (b.id === id) return updater(b)
+    if (b.slots) {
+      return { ...b, slots: b.slots.map((col) => updateBlockById(col, id, updater)) }
+    }
+    return b
+  })
+}
+
+export function deleteBlockById(blocks: HubBlock[], id: string): HubBlock[] {
+  return blocks
+    .filter((b) => b.id !== id)
+    .map((b) => (b.slots ? { ...b, slots: b.slots.map((col) => deleteBlockById(col, id)) } : b))
+}
+
+export function moveBlockById(blocks: HubBlock[], id: string, delta: -1 | 1): HubBlock[] {
+  const idx = blocks.findIndex((b) => b.id === id)
+  if (idx !== -1) {
+    const next = idx + delta
+    if (next < 0 || next >= blocks.length) return blocks
+    const copy = [...blocks]
+    const [item] = copy.splice(idx, 1)
+    copy.splice(next, 0, item)
+    return copy
+  }
+  return blocks.map((b) => (b.slots ? { ...b, slots: b.slots.map((col) => moveBlockById(col, id, delta)) } : b))
+}
+
+export function duplicateBlockById(blocks: HubBlock[], id: string): HubBlock[] {
+  const cloneDeep = (b: HubBlock): HubBlock => ({
+    ...b,
+    id: `blk-${b.type.toLowerCase()}-${Math.random().toString(36).slice(2, 8)}`,
+    props: { ...b.props },
+    slots: b.slots ? b.slots.map((col) => col.map(cloneDeep)) : undefined,
+  })
+  const idx = blocks.findIndex((b) => b.id === id)
+  if (idx !== -1) {
+    const copy = [...blocks]
+    copy.splice(idx + 1, 0, cloneDeep(blocks[idx]))
+    return copy
+  }
+  return blocks.map((b) => (b.slots ? { ...b, slots: b.slots.map((col) => duplicateBlockById(col, id)) } : b))
+}
+
+export function insertBlockInColumn(blocks: HubBlock[], parentId: string, colIndex: number, newBlock: HubBlock): HubBlock[] {
+  return blocks.map((b) => {
+    if (b.id === parentId) {
+      const cols = b.slots ? b.slots.map((c) => [...c]) : [[], []]
+      while (cols.length <= colIndex) cols.push([])
+      cols[colIndex].push(newBlock)
+      return { ...b, slots: cols }
+    }
+    if (b.slots) {
+      return { ...b, slots: b.slots.map((col) => insertBlockInColumn(col, parentId, colIndex, newBlock)) }
+    }
+    return b
+  })
+}

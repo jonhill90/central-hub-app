@@ -429,7 +429,8 @@ describe('the decks each route mounts (spec 0054)', () => {
     expect(src('src/app/runs/[runId]/page.tsx')).toContain('<RunDetailActivityDeck')
     expect(src('src/app/agents/page.tsx')).toContain('<AgentsActivityDeck')
     expect(src('src/app/agents/[agent]/page.tsx')).toContain('<AgentDetailDeck')
-    expect(src('src/app/work/page.tsx')).toContain('<WorkActivityDeck')
+    // Spec 0081: /work mounts the unified HubWorkManager.
+    expect(src('src/app/work/page.tsx')).toContain('<HubWorkManager')
     expect(src('src/app/notebook/page.tsx')).toContain('<NotebookActivityDeck')
     expect(src('src/app/harness/page.tsx')).toContain('<PlatformControlPlane')
     expect(src('src/components/HarnessCatalogClient.tsx')).not.toContain('HarnessFlowAtlas')

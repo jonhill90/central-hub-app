@@ -324,10 +324,11 @@ describe('the /studio page (spec 0066)', () => {
     expect(h).toMatch(/role="tab" class="studio-tab" aria-selected="true"[^>]*>.*Command Overview/)
     expect(h).toContain('Export layout brief')
   })
-  it('the page reads the hub on the server and is in the side menu under Tools (spec 0067), wide', async () => {
+  it('the page reads the hub on the server and is in the side menu under Tools (spec 0067; native Studio since spec 0081)', async () => {
     const h = html(await Studio())
-    expect(h).toMatch(/<h1><svg[^>]*lucide-layout-dashboard[^>]*>.*<\/svg> Studio<\/h1>/)
-    expect(h).toContain('data-testid="studio-grid"')
+    expect(h).toContain('>Dashboards</h1>')
+    expect(h).toContain('data-testid="studio-sync"')
+    expect(h).toContain('Edit in Studio')
     const build = buildNav({ areas: [], rooms: [] }).sections.find((s) => s.id === 'tools')!
     expect(build.links.map((l) => l.href)).toContain('/studio')
     expect(widePage('/studio')).toBe(true)
@@ -367,8 +368,9 @@ describe('the top bar\'s feedback pins (spec 0066)', () => {
     expect(JSON.parse(pinsJson(pins)).pins).toHaveLength(2)
     expect(pinsBrief([])).toContain('No pin yet.')
   })
-  it('sits in the top bar beside the theme toggle on every page, and starts off', () => {
-    expect(src('src/components/Shell.tsx')).toContain('<PinFeedbackOverlay canSendTasks={canSendTasks} /><ThemeToggle />')
+  it('starts off and stays isolated (spec 0081 replaced the top-bar pin launcher with Studio + theme preset switcher)', () => {
+    expect(src('src/components/Shell.tsx')).toContain('onClick={launchStudioForCurrentRoute}')
+    expect(src('src/components/Shell.tsx')).toContain('onClick={cycleTheme}')
     const h = html(createElement(PinFeedbackOverlay))
     expect(h).toContain('data-testid="pin-toggle" aria-pressed="false"')
     expect(h).toContain('<span class="pin-word">Pin</span>')

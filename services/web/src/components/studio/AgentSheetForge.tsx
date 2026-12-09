@@ -18,6 +18,7 @@ import {
 import {
   STARTER_AGENT_PROFILES,
   KNOWLEDGE_METHODS,
+  KNOWLEDGE_BENCHMARK_SUMMARY,
   KNOWLEDGE_PROVE_IT_MATRIX,
   type AgentProfileV1,
   type KnowledgeMethod,
@@ -456,10 +457,10 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
         <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-subtle)', borderRadius: 10, padding: 14, overflowX: 'auto' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
-              <FlaskConical size={14} color="var(--warn)" /> Knowledge Method Benchmark Matrix (3,495 Markdown files · 13,190 graph edges)
+              <FlaskConical size={14} color="var(--warn)" /> Knowledge Method Benchmark Matrix (3,495 Markdown files · 13,190 graph edges · live c1 fact graph: 887 facts)
             </span>
             <span style={{ fontSize: 11, color: 'var(--accent)' }}>
-              Markdown Vault: 1815ms / ~120k tok · BM25+Graph: 53ms / ~23k tok / 100% abstention · Fact Graph &amp; Episodic Skills: not tested
+              Fact Graph: 253ms / 4,252 tok (5.3x leaner) / R@5 0.125 / MRR 0.200 (0.800 in-graph) / 100% abstention · Markdown Vault: 1815ms / ~120k tok · BM25+Graph: 53ms / ~23k tok / 100% abstention · Episodic Skills: not tested
             </span>
           </div>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
@@ -501,6 +502,43 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
               ))}
             </tbody>
           </table>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, marginTop: 12 }}>
+            {KNOWLEDGE_BENCHMARK_SUMMARY.map((item) => (
+              <div
+                key={item.method}
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: 'var(--surface)',
+                  border: '1px solid var(--border-subtle)',
+                  fontSize: 11,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <span style={{ fontWeight: 650, color: 'var(--text)' }}>{item.label}</span>
+                  <span
+                    style={{
+                      fontSize: 10,
+                      fontFamily: 'monospace',
+                      color: item.status === 'measured' ? 'var(--accent)' : 'var(--muted)',
+                    }}
+                  >
+                    {item.status === 'measured' ? 'measured live' : 'not tested'}
+                  </span>
+                </div>
+                {item.status === 'measured' && item.recallAt5 !== null && item.mrr !== null ? (
+                  <div style={{ fontFamily: 'monospace', color: 'var(--text)', marginBottom: 4 }}>
+                    R@5 {item.recallAt5.toFixed(3)} · MRR {item.mrr.toFixed(3)}
+                    {item.inGraphMrr != null ? ` (${item.inGraphMrr.toFixed(3)} in-graph)` : ''} · {item.latencyMs}ms ·{' '}
+                    {item.tokensPerQuery} tok · {Math.round((item.abstentionRate ?? 0) * 100)}% abstain
+                  </div>
+                ) : (
+                  <div style={{ fontFamily: 'monospace', color: 'var(--muted)', marginBottom: 4 }}>not tested</div>
+                )}
+                <div style={{ color: 'var(--muted)', lineHeight: 1.35 }}>{item.note}</div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

@@ -19,6 +19,7 @@ import {
   updateBlockById,
 } from '@/lib/hub-workspace-doc'
 import {
+  KNOWLEDGE_BENCHMARK_SUMMARY,
   KNOWLEDGE_METHODS,
   KNOWLEDGE_PROVE_IT_MATRIX,
   STARTER_AGENT_PROFILES,
@@ -106,22 +107,45 @@ describe('Composable Agent Profile Builder & empirical benchmark matrix (spec 00
     }
   })
 
-  it('records measured KT-01..KT-04 retrieval results and keeps unmeasured backends honestly not tested', () => {
+  it('records measured KT-01..KT-04 retrieval results including live Fact Graph with honest coverage notes and keeps Episodic Skills not tested', () => {
     expect(KNOWLEDGE_METHODS.map((k) => k.id)).toEqual(['fact-graph', 'obsidian-vault', 'hybrid-bm25-vector-rag', 'episodic-skills'])
     expect(KNOWLEDGE_PROVE_IT_MATRIX.map((r) => r.id)).toEqual(['KT-01', 'KT-02', 'KT-03', 'KT-04'])
+    expect(KNOWLEDGE_PROVE_IT_MATRIX[0].results['fact-graph'].precisionAt5).toBe('R@5 0.29 / MRR 0.30 (3/8 in-graph)')
+    expect(KNOWLEDGE_PROVE_IT_MATRIX[1].results['fact-graph'].precisionAt5).toBe('R@5 0.08 / MRR 0.25 (1/12 in-graph)')
+    expect(KNOWLEDGE_PROVE_IT_MATRIX[2].results['fact-graph'].precisionAt5).toBe('R@5 0.13 / MRR 0.25 (1/6 in-graph)')
+    expect(KNOWLEDGE_PROVE_IT_MATRIX[3].results['fact-graph'].precisionAt5).toBe('R@5 0.00 / MRR 0.00 (0/9 in-graph)')
     expect(KNOWLEDGE_PROVE_IT_MATRIX[0].results['obsidian-vault'].precisionAt5).toBe('R@5 0.79 / MRR 0.88')
     expect(KNOWLEDGE_PROVE_IT_MATRIX[0].results['hybrid-bm25-vector-rag'].precisionAt5).toBe('R@5 0.75 / MRR 0.81')
     expect(KNOWLEDGE_PROVE_IT_MATRIX[3].results['obsidian-vault'].precisionAt5).toBe('R@5 0.79 / MRR 1.00')
     expect(KNOWLEDGE_PROVE_IT_MATRIX[3].results['hybrid-bm25-vector-rag'].precisionAt5).toBe('R@5 0.67 / MRR 1.00')
     for (const row of KNOWLEDGE_PROVE_IT_MATRIX) {
       expect(row.status).toBe('measured')
-      expect(row.results['fact-graph'].precisionAt5).toBe('not tested')
+      expect(row.results['fact-graph'].precisionAt5).not.toBe('not tested')
+      expect(row.results['fact-graph'].medianLatencyMs).toBe('253 ms')
+      expect(row.results['fact-graph'].tokensPerAnswer).toBe('4,252 tok avg')
+      expect(row.results['fact-graph'].hallucinationRate).toBe('abstention 100% (4/4)')
       expect(row.results['episodic-skills'].precisionAt5).toBe('not tested')
     }
+    const fg = KNOWLEDGE_BENCHMARK_SUMMARY.find((s) => s.method === 'fact-graph')
+    expect(fg).toBeDefined()
+    expect(fg?.status).toBe('measured')
+    expect(fg?.recallAt5).toBe(0.125)
+    expect(fg?.mrr).toBe(0.2)
+    expect(fg?.inGraphMrr).toBe(0.8)
+    expect(fg?.latencyMs).toBe(253)
+    expect(fg?.tokensPerQuery).toBe(4252)
+    expect(fg?.abstentionRate).toBe(1.0)
+    expect(fg?.note).toContain('5/5 in-graph oracle hit')
+    expect(fg?.note).toContain('0/30 repo docs ingested into public.facts')
+    expect(fg?.note).toContain('schema split with ontology')
+    const ep = KNOWLEDGE_BENCHMARK_SUMMARY.find((s) => s.method === 'episodic-skills')
+    expect(ep?.status).toBe('not_tested')
+
     const forgeSrc = src('src/components/studio/AgentSheetForge.tsx')
+    expect(forgeSrc).toContain('Fact Graph: 253ms / 4,252 tok (5.3x leaner) / R@5 0.125 / MRR 0.200 (0.800 in-graph) / 100% abstention')
     expect(forgeSrc).toContain('Markdown Vault: 1815ms / ~120k tok')
     expect(forgeSrc).toContain('BM25+Graph: 53ms / ~23k tok / 100% abstention')
-    expect(forgeSrc).toContain('Fact Graph &amp; Episodic Skills: not tested')
+    expect(forgeSrc).toContain('Episodic Skills: not tested')
   })
 })
 

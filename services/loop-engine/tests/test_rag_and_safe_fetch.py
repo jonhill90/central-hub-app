@@ -27,6 +27,8 @@ from loop_engine.rag_store import (
     RagError,
     SqliteRagStore,
     cosine,
+    pg_tsquery_terms,
+    query_terms,
     rank,
 )
 from loop_engine.safe_fetch import (
@@ -732,6 +734,30 @@ def test_audited_search_abstains_on_adversarial_oov_and_boosts_canonical_refs(ma
         abstained = store.search(query, run_id="run-oov")
         assert (abstained.hits, abstained.chunk_ids) == ((), ()), query
     assert all(r["chunk_ids"] == [] for r in store.retrievals("run-oov"))
+
+
+def test_pg_tsquery_terms_strict_ascii_and_stopword_only_fallback():
+    assert pg_tsquery_terms(query_terms("foo_bar café")) == ["foo", "bar", "caf"]
+    assert pg_tsquery_terms(query_terms("D-0046 quantum_flux_capacitor 証拠")) == [
+        "d", "0046", "quantum", "flux", "capacitor",
+    ]
+    assert pg_tsquery_terms(query_terms("証拠")) == []
+    assert pg_tsquery_terms(query_terms("what is on")) == ["what", "is", "on"]
+
+    # Stopword-only queries fall back to raw query terms rather than falsely triggering OOV when terms exist.
+    with SqliteRagStore() as store:
+        store.ingest(chunk_document("what is on the schedule for today", "docs/runbooks/schedule.md"))
+        store.ingest(chunk_document("unrelated deployment checklist", "docs/runbooks/other.md"))
+        hit = store.search("what is on", record_citation=False)
+        assert [h.source_ref for h in hit.hits] == ["docs/runbooks/schedule.md"]
+        assert store.search("foo_bar café", record_citation=False).hits == ()
+
+    candidates = [
+        Candidate(1, 1, 0, "docs/runbooks/schedule.md", "a" * 64, "what is on the schedule for today", None, 0.8, 2),
+        Candidate(2, 2, 0, "docs/runbooks/other.md", "b" * 64, "unrelated deployment checklist", None, 0.1, 2),
+    ]
+    hits, _, _ = rank(candidates, None, limit=5, terms=query_terms("what is on"))
+    assert [h.source_ref for h in hits] == ["docs/runbooks/schedule.md"]
 
 
 def test_the_store_refuses_bad_input_and_writes_nothing(make_store):

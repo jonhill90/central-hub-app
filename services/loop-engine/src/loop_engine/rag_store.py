@@ -53,7 +53,9 @@ MAX_DIMENSIONS = 8192
 MAX_TERMS = 64
 # The most chunks the text half hands to ranking; the vector half adds every chunk that has an embedding.
 FTS_CANDIDATES = 200
+FTS_CANDIDATES_MAX = 400
 _TERM = re.compile(r"\w+(?:-\w+)*")
+_PG_OPERAND = re.compile(r"[a-z0-9]+")
 _ID_TERM = re.compile(r"[a-z]{1,6}-\d{2,}")
 _BM25_K1, _BM25_B = 1.2, 0.75
 MIN_IDF_COVERAGE = 0.5
@@ -189,18 +191,25 @@ def _content_stems(terms: Sequence[str]) -> list[str]:
         if low in _STOPWORDS:
             continue
         seen.setdefault(_stem(low), None)
+    if not seen:
+        for t in terms:
+            seen.setdefault(_stem(t.lower()), None)
     return list(seen)
 
 
 def pg_tsquery_terms(terms: Sequence[str]) -> list[str]:
-    """Safe pure-word terms for PostgreSQL `to_tsquery('english', ...)` (stopwords removed, hyphens split)."""
+    """Safe ASCII-alphanumeric operands for PostgreSQL `to_tsquery('english', ...)`."""
     seen: dict[str, None] = {}
     for t in terms:
         low = t.lower()
         if low in _STOPWORDS:
             continue
-        for part in low.split("-"):
-            if part and part not in _STOPWORDS:
+        for part in _PG_OPERAND.findall(low):
+            if part not in _STOPWORDS:
+                seen.setdefault(part, None)
+    if not seen:
+        for t in terms:
+            for part in _PG_OPERAND.findall(t.lower()):
                 seen.setdefault(part, None)
     return list(seen)
 
@@ -440,7 +449,7 @@ class RagStore:
             vector = produced[0] if produced else None
             embedded = vector is not None
         terms = query_terms(query)
-        candidates = self._candidates(terms, vector is not None)
+        candidates = self._candidates(terms, vector is not None, limit=limit)
         hits, reason, scored = rank(candidates, vector, limit, self._scorer, terms=terms)
         retrieval_id = None
         if record_citation:
@@ -452,7 +461,7 @@ class RagStore:
     def _write(self, source_ref: str, content_sha256: str, title: str | None, rows: list[tuple]) -> IngestResult:
         raise NotImplementedError
 
-    def _candidates(self, terms: list[str], want_vectors: bool) -> list[Candidate]:
+    def _candidates(self, terms: list[str], want_vectors: bool, limit: int = 10) -> list[Candidate]:
         raise NotImplementedError
 
     def _record(self, run_id: str | None, query: str, chunk_ids_json: str, reason: str | None) -> int:
@@ -547,7 +556,7 @@ class SqliteRagStore(RagStore):
             raise RagError(f"the store refused the document ({exc.__class__.__name__})") from None
         return IngestResult(int(doc_id), content_sha256, found is None, tuple(int(r[0]) for r in ids))
 
-    def _candidates(self, terms: list[str], want_vectors: bool) -> list[Candidate]:
+    def _candidates(self, terms: list[str], want_vectors: bool, limit: int = 10) -> list[Candidate]:
         try:
             with self._lock:
                 rows = self._db.execute(
@@ -559,7 +568,8 @@ class SqliteRagStore(RagStore):
             raise RagError(f"the store cannot be read ({exc.__class__.__name__})") from None
         scores = _bm25(terms, [r[5] for r in rows])
         text = sorted((i for i, s in enumerate(scores) if s > 0), key=lambda i: (-scores[i], rows[i][0]))
-        keep = set(text[:FTS_CANDIDATES])
+        pool_cap = min(max(limit * 8, FTS_CANDIDATES), FTS_CANDIDATES_MAX)
+        keep = set(text[:pool_cap])
         if want_vectors:
             keep |= {i for i, r in enumerate(rows) if r[6] is not None}
         corpus_size = len(rows)

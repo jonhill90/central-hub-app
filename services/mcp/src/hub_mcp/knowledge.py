@@ -49,10 +49,11 @@ ACTOR = re.compile(r"[A-Za-z0-9._:@-]{1,128}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _TERM = re.compile(r"\w+(?:-\w+)*")
+_PG_OPERAND = re.compile(r"[a-z0-9]+")
 _ID_TERM = re.compile(r"[a-z]{1,6}-\d{2,}")
 _BM25_K1, _BM25_B = 1.2, 0.75
 MIN_IDF_COVERAGE = 0.5
-PG_CANDIDATES_MIN = 25
+PG_CANDIDATES_MIN = 50
 PG_CANDIDATES_MAX = 200
 _STOPWORDS = frozenset({
     "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "by", "can", "could",
@@ -378,20 +379,29 @@ def _stem(token: str) -> str:
 def _content_stems(terms: list[str]) -> list[str]:
     seen: dict[str, None] = {}
     for t in terms:
-        if t in _STOPWORDS:
+        low = t.lower()
+        if low in _STOPWORDS:
             continue
-        seen.setdefault(_stem(t), None)
+        seen.setdefault(_stem(low), None)
+    if not seen:
+        for t in terms:
+            seen.setdefault(_stem(t.lower()), None)
     return list(seen)
 
 
 def _pg_terms(terms: list[str]) -> list[str]:
-    """Safe pure-word terms for PostgreSQL `to_tsquery('english', ...)` (hyphenated tokens split on `-`)."""
+    """Safe ASCII-alphanumeric operands for PostgreSQL `to_tsquery('english', ...)`."""
     seen: dict[str, None] = {}
     for t in terms:
-        if t in _STOPWORDS:
+        low = t.lower()
+        if low in _STOPWORDS:
             continue
-        for part in t.split("-"):
-            if part and part not in _STOPWORDS:
+        for part in _PG_OPERAND.findall(low):
+            if part not in _STOPWORDS:
+                seen.setdefault(part, None)
+    if not seen:
+        for t in terms:
+            for part in _PG_OPERAND.findall(t.lower()):
                 seen.setdefault(part, None)
     return list(seen)
 
@@ -505,7 +515,7 @@ def rag_search(query: str, top_k: int = 5) -> dict:
             pg_terms = _pg_terms(terms)
             if not pg_terms:
                 return {"hits": []}
-            pool_limit = min(max(top_k * 5, PG_CANDIDATES_MIN), PG_CANDIDATES_MAX)
+            pool_limit = min(max(top_k * 8, PG_CANDIDATES_MIN), PG_CANDIDATES_MAX)
             rows = con.execute(sql["fts"], (" | ".join(pg_terms), pool_limit)).fetchall()
             return {"hits": _rank_pg(rows, terms, top_k)}
         return {"hits": _rank_sqlite(con.execute(sql["all"], (CHUNKS_MAX,)).fetchall(), terms, top_k)}

@@ -272,6 +272,43 @@ def test_rank_pg_post_filter_abstains_on_oov_and_boosts_canonical_refs():
     assert knowledge._rank_pg(pg_rows, knowledge._terms("what does quantum_flux_capacitor keep on"), top_k=5) == []
 
 
+def test_pg_terms_strict_ascii_and_stopword_only_fallback(clean_env, tmp_path):
+    assert knowledge._pg_terms(knowledge._terms("foo_bar café")) == ["foo", "bar", "caf"]
+    assert knowledge._pg_terms(knowledge._terms("D-0046 quantum_flux_capacitor 証拠")) == [
+        "d", "0046", "quantum", "flux", "capacitor",
+    ]
+    assert knowledge._pg_terms(knowledge._terms("証拠")) == []
+    assert knowledge._pg_terms(knowledge._terms("what is on")) == ["what", "is", "on"]
+    assert knowledge.PG_CANDIDATES_MIN == 50
+
+    # Stopword-only queries fall back to raw query terms instead of falsely triggering OOV when terms exist.
+    lp = tmp_path / "stop.sqlite"
+    docs = [
+        ("docs/runbooks/status.md", "what is on the schedule for node-b"),
+        ("docs/runbooks/other.md", "deployment checklist without matching phrases"),
+    ]
+
+    def rows():
+        for i, (ref, text) in enumerate(docs, start=1):
+            sha = hashlib.sha256(text.encode()).hexdigest()
+            yield "rag_documents", ("doc_id", "source_ref", "content_sha256", "recorded_at"), (i, ref, sha, at(i))
+            yield "rag_chunks", ("chunk_id", "doc_id", "chunk_index", "content", "token_count", "chunk_sha256"), (
+                i, i, 0, text, len(text.split()), sha)
+
+    build(lp, SQLITE_LOOP, rows)
+    clean_env.setenv(LOOP_ENV, str(lp))
+    sw = knowledge.rag_search("what is on", top_k=3)
+    assert [h["source_ref"] for h in sw["hits"]] == ["docs/runbooks/status.md"]
+
+    pg_rows = [
+        (1, 1, 0, "docs/runbooks/status.md", "a" * 64, "what is on the schedule for node-b", 0.5, 2),
+        (2, 2, 0, "docs/runbooks/other.md", "b" * 64, "deployment checklist without matching phrases", 0.1, 2),
+    ]
+    pg_sw = knowledge._rank_pg(pg_rows, knowledge._terms("what is on"), top_k=3)
+    assert [h["source_ref"] for h in pg_sw] == ["docs/runbooks/status.md"]
+    assert knowledge._rank_pg(pg_rows, knowledge._terms("foo_bar café"), top_k=3) == []
+
+
 def test_the_server_lists_and_calls_the_knowledge_tools(lite):
     import asyncio
 
@@ -384,6 +421,8 @@ def test_pg_rag_search_ranks_by_full_text_and_the_reader_cannot_write(on_pg):
     assert (answer["mode"], answer["store"], answer["retrieval_recorded"]) == ("read_only", "postgres", False)
     assert answer["hits"][0]["source_ref"] == "doc:mcp"
     assert knowledge.rag_search("what does quantum_flux_capacitor depend on", top_k=3)["hits"] == []
+    assert knowledge.rag_search("foo_bar café", top_k=3)["hits"] == []
+    assert knowledge.rag_search("what is on", top_k=3)["hits"] == []
     assert knowledge.rag_search("the of and on", top_k=3)["hits"] == []
     with psycopg.connect(on_pg["dsn"], autocommit=True) as con:
         for statement in ("UPDATE loop.runtime_facts SET object = 'x'", "DELETE FROM loop.runtime_facts",

@@ -68,6 +68,7 @@ from .checkpoint import (
 from .policy_gate import LedgerError, UsageSummary, check_usage, utc_now, windows
 from .rag_store import (
     FTS_CANDIDATES,
+    FTS_CANDIDATES_MAX,
     Candidate,
     IngestResult,
     RagError,
@@ -775,10 +776,11 @@ class PgRagStore(RagStore):
 
         return self._run(write)
 
-    def _candidates(self, terms: list[str], want_vectors: bool) -> list[Candidate]:
-        # Each term sent to SQL is a run of word characters (stopwords removed, hyphens split), so joined with |
+    def _candidates(self, terms: list[str], want_vectors: bool, limit: int = 10) -> list[Candidate]:
+        # Each term sent to SQL is a strict ASCII-alphanumeric operand, so joined with |
         # it is a tsquery of alternatives and nothing else.
         pg_terms = pg_tsquery_terms(terms)
+        pool_cap = min(max(limit * 8, FTS_CANDIDATES), FTS_CANDIDATES_MAX)
         rows = self._run(
             lambda: self._db.execute(
                 "WITH q AS (SELECT to_tsquery('english', %(tsq)s) AS tsq),"
@@ -795,7 +797,7 @@ class PgRagStore(RagStore):
                 "   corpus.n"
                 " FROM picked JOIN loop.rag_chunks c USING (chunk_id) JOIN loop.rag_documents d USING (doc_id), q, corpus"
                 " ORDER BY c.chunk_id",
-                {"tsq": " | ".join(pg_terms), "cap": FTS_CANDIDATES, "vectors": want_vectors},
+                {"tsq": " | ".join(pg_terms), "cap": pool_cap, "vectors": want_vectors},
             ).fetchall()
         )
         return [Candidate(*r[:7], fts=float(r[7]), corpus_size=int(r[8])) for r in rows]

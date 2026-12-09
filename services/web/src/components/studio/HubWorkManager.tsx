@@ -32,6 +32,7 @@ export interface ManagedTask {
   title: string
   status: 'open' | 'in_progress' | 'merged' | 'blocked_owner' | 'done'
   wave: string
+  labels?: string[]
   priority: 'P0' | 'P1' | 'P2' | 'P3'
   assignee: string
   pr?: string | null
@@ -93,12 +94,14 @@ function toApiActor(name: string): string | null {
 }
 
 function toWaveLabel(wave: string): string[] {
-  const slug = wave
-    .trim()
+  const trimmed = wave.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'board') return []
+  const slug = trimmed
     .toLowerCase()
     .replace(/^wave\s*/i, '')
     .replace(/[^a-z0-9._-]+/g, '-')
     .replace(/^-+|-+$/g, '')
+    .slice(0, 35)
   const candidate = slug ? `wave:${slug}` : ''
   return candidate && LABEL_RE.test(candidate) ? [candidate] : []
 }
@@ -110,6 +113,7 @@ function mapServerTask(t: WorkTask): ManagedTask {
     title: t.title,
     status: fromApiStatus(t.status),
     wave,
+    labels: [...t.labels],
     priority: t.priority.toUpperCase() as ManagedTask['priority'],
     assignee: t.claimed_by || t.assignee_agent_id || 'Unassigned',
     doneWhen: t.acceptance.map((c) => c.text).join('; ') || undefined,
@@ -145,6 +149,12 @@ export function HubWorkManager({
   const [waveFilter, setWaveFilter] = useState('All')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | ManagedTask['status']>('active')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [inspectorDraft, setInspectorDraft] = useState<{
+    id: string
+    title: string
+    wave: string
+    notes: string
+  } | null>(null)
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice>(null)
@@ -201,54 +211,109 @@ export function HubWorkManager({
     }
   }
 
-  const reloadApiTasks = async () => {
+  const reloadApiTasks = async (): Promise<boolean> => {
     const res = await send<WorkTaskList>('GET', `${API}?limit=200`)
-    if (!res.ok) return
+    if (!res.ok) return false
     const fresh = res.result.tasks.map(mapServerTask)
     const freshIds = new Set(fresh.map((t) => t.id))
     setTasks((prev) => [...fresh, ...prev.filter((t) => t.source !== 'api' && !freshIds.has(t.id))])
+    return true
   }
 
   const updateTask = async (id: string, patch: Partial<ManagedTask>) => {
     const current = tasks.find((t) => t.id === id)
     if (!current) return
 
-    const optimistic = tasks.map((t) => (t.id === id ? { ...t, ...patch } : t))
+    const previousSnapshot: ManagedTask = {
+      ...current,
+      labels: current.labels ? [...current.labels] : undefined,
+    }
+
+    const restoreSnapshot = () => {
+      setTasks((prev) => prev.map((t) => (t.id === id ? previousSnapshot : t)))
+      setInspectorDraft((prev) =>
+        prev && prev.id === id
+          ? {
+              id: previousSnapshot.id,
+              title: previousSnapshot.title,
+              wave: previousSnapshot.wave,
+              notes: previousSnapshot.notes || '',
+            }
+          : prev,
+      )
+    }
+
+    if (patch.title !== undefined && !patch.title.trim()) {
+      restoreSnapshot()
+      setNotice({ kind: 'error', text: 'Task title cannot be empty.' })
+      return
+    }
+
+    const normalizedPatch: Partial<ManagedTask> = {
+      ...patch,
+      ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+      ...(patch.wave !== undefined ? { wave: patch.wave.trim() || 'Board' } : {}),
+    }
+
+    const optimistic = tasks.map((t) => (t.id === id ? { ...previousSnapshot, ...normalizedPatch } : t))
 
     if (current.source === 'api' && typeof current.version === 'number') {
       const apiBody: Record<string, unknown> = { expected_version: current.version }
-      if (patch.title !== undefined && patch.title.trim()) apiBody.title = patch.title.trim()
-      if (patch.status !== undefined) apiBody.status = toApiStatus(patch.status)
-      if (patch.priority !== undefined) apiBody.priority = toApiPriority(patch.priority)
-      if (patch.assignee !== undefined) apiBody.assignee_agent_id = toApiActor(patch.assignee)
-      if (patch.notes !== undefined) apiBody.description = patch.notes
+      if (normalizedPatch.title !== undefined) apiBody.title = normalizedPatch.title
+      if (normalizedPatch.status !== undefined) apiBody.status = toApiStatus(normalizedPatch.status)
+      if (normalizedPatch.priority !== undefined) apiBody.priority = toApiPriority(normalizedPatch.priority)
+      if (normalizedPatch.assignee !== undefined) apiBody.assignee_agent_id = toApiActor(normalizedPatch.assignee)
+      if (normalizedPatch.notes !== undefined) apiBody.description = normalizedPatch.notes
+      if (normalizedPatch.wave !== undefined) {
+        const trimmedWave = normalizedPatch.wave.trim()
+        const waveLabels = toWaveLabel(trimmedWave)
+        if (trimmedWave && trimmedWave.toLowerCase() !== 'board' && waveLabels.length === 0) {
+          restoreSnapshot()
+          setNotice({ kind: 'error', text: 'Wave must contain letters or numbers (or use Board to clear).' })
+          return
+        }
+        const nonWaveLabels = (previousSnapshot.labels ?? []).filter((l) => !l.startsWith('wave:'))
+        apiBody.labels = [...nonWaveLabels, ...waveLabels]
+      }
 
+      if (Object.keys(apiBody).length <= 1) {
+        restoreSnapshot()
+        return
+      }
+
+      setTasks(optimistic)
       setBusy(true)
       const res = await send<WorkTaskWrite>('PATCH', `${API}/${encodeURIComponent(id)}`, apiBody)
       setBusy(false)
 
       if (res.ok) {
         const updated = mapServerTask(res.result.task)
-        setTasks((prev) => prev.map((t) => (t.id === id ? { ...updated, wave: patch.wave ?? current.wave } : t)))
+        setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)))
         setNotice({ kind: 'ok', text: `Saved ${id} to loop-engine (v${res.result.task.version}).` })
         return
       }
       if (res.status === 409) {
-        setNotice({ kind: 'error', text: `${id} changed on loop-engine — reloaded latest state.` })
-        await reloadApiTasks()
+        restoreSnapshot()
+        const reloaded = await reloadApiTasks()
+        if (reloaded) {
+          setNotice({ kind: 'error', text: `${id} changed on loop-engine — reloaded latest state.` })
+        } else {
+          setNotice({ kind: 'error', text: `Could not reload latest task state after conflict (${id}).` })
+        }
         return
       }
       if (isOfflineResponse(res.status, res.reason)) {
-        saveOverlay(optimistic, id, patch)
+        saveOverlay(optimistic, id, normalizedPatch)
         setNotice({ kind: 'info', text: 'loop-engine is offline — saved locally in browser preview only.' })
         return
       }
+      restoreSnapshot()
       setNotice({ kind: 'error', text: sentence(res.error) })
       return
     }
 
     // Backlog or local preview items: persist locally and explain sync state clearly
-    saveOverlay(optimistic, id, patch)
+    saveOverlay(optimistic, id, normalizedPatch)
     if (current.source === 'backlog') {
       setNotice({ kind: 'info', text: `Updated ${id} locally (program backlog snapshot; use + New Task to persist on loop-engine).` })
     } else {
@@ -343,6 +408,26 @@ export function HubWorkManager({
   }, [tasks])
 
   const selected = selectedId ? tasks.find((t) => t.id === selectedId) || null : null
+
+  useEffect(() => {
+    if (!selected) {
+      setInspectorDraft(null)
+      return
+    }
+    setInspectorDraft({
+      id: selected.id,
+      title: selected.title,
+      wave: selected.wave,
+      notes: selected.notes || '',
+    })
+  }, [selected])
+
+  const activeDraft =
+    selected && inspectorDraft && inspectorDraft.id === selected.id
+      ? inspectorDraft
+      : selected
+        ? { id: selected.id, title: selected.title, wave: selected.wave, notes: selected.notes || '' }
+        : null
 
   return (
     <section aria-label="Tasks & Project Management" className="flex flex-col gap-4">
@@ -667,9 +752,28 @@ export function HubWorkManager({
                 <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">Title</label>
                 <input
                   className="hub-studio-input w-full text-sm font-medium"
-                  value={selected.title}
-                  onChange={(e) => setTasks((prev) => prev.map((t) => (t.id === selected.id ? { ...t, title: e.target.value } : t)))}
-                  onBlur={(e) => void updateTask(selected.id, { title: e.target.value })}
+                  disabled={busy}
+                  value={activeDraft?.title ?? selected.title}
+                  onChange={(e) =>
+                    setInspectorDraft((prev) =>
+                      prev && prev.id === selected.id
+                        ? { ...prev, title: e.target.value }
+                        : { id: selected.id, title: e.target.value, wave: selected.wave, notes: selected.notes || '' },
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                  }}
+                  onBlur={(e) => {
+                    const next = e.target.value
+                    if (next.trim() === selected.title) {
+                      if (next !== selected.title) {
+                        setInspectorDraft((prev) => (prev && prev.id === selected.id ? { ...prev, title: selected.title } : prev))
+                      }
+                      return
+                    }
+                    void updateTask(selected.id, { title: next })
+                  }}
                 />
               </div>
 
@@ -725,8 +829,29 @@ export function HubWorkManager({
                   <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">Wave / Milestone</label>
                   <input
                     className="hub-studio-input w-full"
-                    value={selected.wave}
-                    onChange={(e) => void updateTask(selected.id, { wave: e.target.value })}
+                    disabled={busy}
+                    value={activeDraft?.wave ?? selected.wave}
+                    onChange={(e) =>
+                      setInspectorDraft((prev) =>
+                        prev && prev.id === selected.id
+                          ? { ...prev, wave: e.target.value }
+                          : { id: selected.id, title: selected.title, wave: e.target.value, notes: selected.notes || '' },
+                      )
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur()
+                    }}
+                    onBlur={(e) => {
+                      const next = e.target.value
+                      const normalized = next.trim() || 'Board'
+                      if (normalized === selected.wave) {
+                        if (next !== selected.wave) {
+                          setInspectorDraft((prev) => (prev && prev.id === selected.id ? { ...prev, wave: selected.wave } : prev))
+                        }
+                        return
+                      }
+                      void updateTask(selected.id, { wave: next })
+                    }}
                   />
                 </div>
               </div>
@@ -743,9 +868,20 @@ export function HubWorkManager({
                 <textarea
                   rows={4}
                   className="hub-studio-input w-full resize-y"
-                  value={selected.notes || ''}
-                  onChange={(e) => setTasks((prev) => prev.map((t) => (t.id === selected.id ? { ...t, notes: e.target.value } : t)))}
-                  onBlur={(e) => void updateTask(selected.id, { notes: e.target.value })}
+                  disabled={busy}
+                  value={activeDraft?.notes ?? (selected.notes || '')}
+                  onChange={(e) =>
+                    setInspectorDraft((prev) =>
+                      prev && prev.id === selected.id
+                        ? { ...prev, notes: e.target.value }
+                        : { id: selected.id, title: selected.title, wave: selected.wave, notes: e.target.value },
+                    )
+                  }
+                  onBlur={(e) => {
+                    const next = e.target.value
+                    if (next === (selected.notes || '')) return
+                    void updateTask(selected.id, { notes: next })
+                  }}
                   placeholder="Add context, links, or agent handoff notes…"
                 />
               </div>

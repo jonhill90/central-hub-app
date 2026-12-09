@@ -43,8 +43,8 @@ superseded-by:
 - **Supersedes `/work` (`WorkBacklog` + `WorkActivityDeck` + `WorkBoardClient`)** of specs 0039, 0054, 0067, and 0070:
   - Server-side `src/app/work/page.tsx` reads live tasks through `workBoardView()` and program backlog items through `hub().notebook.backlog()` — preserving the `src/lib/hub.ts` data seam with zero `node:fs` imports in pages or components.
   - `HubWorkManager` renders Board, List, and Waves views with a slide-over inspector and `+ New Task` modal.
-  - `+ New Task` calls `POST /api/v1/workbench/tasks` and task edits call `PATCH /api/v1/workbench/tasks/[taskId]` with `expected_version` via `send()` (`X-Central-Hub-Action: 1`, `credentials: 'same-origin'`).
-  - Handles `409` stale version reloads and displays exact API errors for `400`/`401`/`403`; degrades to a local browser preview fallback with an explicit inline notice only when `loop-engine` is offline (`503 loop_control_not_configured`, network error, or `loop_api_unreachable`).
+  - `+ New Task` calls `POST /api/v1/workbench/tasks` and task edits (including wave `labels`) call `PATCH /api/v1/workbench/tasks/[taskId]` with `expected_version` via `send()` (`X-Central-Hub-Action: 1`, `credentials: 'same-origin'`).
+  - Snapshots pre-edit server state and rolls back both task state and inspector drafts on any non-offline `PATCH` failure (`400`/`401`/`403`/`5xx`); handles `409` stale version reloads and surfaces an explicit error notice if the conflict reload fails; degrades to a local browser preview fallback with an explicit inline notice only when `loop-engine` is offline (`503 loop_control_not_configured`, network error, or `loop_api_unreachable`).
 
 ### 4. Split-stage `/chat` (`src/app/chat/page.tsx`, `TinkerChat.tsx`)
 

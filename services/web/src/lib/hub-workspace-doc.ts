@@ -360,7 +360,7 @@ export const DEFAULT_PAGES: HubPageDoc[] = [
         props: { columns: 2, gap: 'md' },
         slots: [
           [
-            { id: 'hm-ns', type: 'NightShiftGrid', props: { title: 'Night-Shift Grid', subtitle: 'Autonomous loop slots & live agent mascot' } },
+            { id: 'hm-ns', type: 'NightShiftGrid', props: { title: 'Night-Shift Grid', subtitle: 'Autonomous loop slots & live status cursor' } },
             { id: 'hm-infra', type: 'InfraPulse', props: { title: 'Infrastructure & Connected Platforms' } },
           ],
           [

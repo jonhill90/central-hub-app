@@ -23,6 +23,7 @@ function fromWorkTask(t: WorkTask): ManagedTask {
     title: t.title,
     status,
     wave: waveLabel,
+    labels: [...t.labels],
     priority,
     assignee: t.claimed_by || t.assignee_agent_id || 'Unassigned',
     doneWhen: t.acceptance.map((c) => c.text).join('; ') || undefined,

@@ -1,5 +1,5 @@
-// Portable strict-FOSS AgentProfile v1 contract (composable Agent Profile & Loadout).
-// Synthesized from live Central Hub Agent Bake-Off (Hermes Agent + Paperclip + Central Hub spec 0030).
+// Portable strict-FOSS AgentProfile v1 contract (composable Agent Profile & Tool Access).
+// Synthesized from live Central Hub Agent Comparison Run (Hermes Agent + Paperclip + Central Hub spec 0030).
 // Plain engineering terminology, zero proprietary lock-in: exports cleanly to JSON, Markdown, and JSONL.
 
 export type AgentRole = 'Researcher' | 'Builder' | 'Verifier' | 'Knowledge Steward'
@@ -286,7 +286,7 @@ export const STARTER_AGENT_PROFILES: AgentProfileV1[] = [
     identity: {
       role: 'Verifier',
       secondaryRoles: [],
-      summary: "Independent Devil's Advocate & PASS/FAIL auditor",
+      summary: 'Independent Auditor & PASS/FAIL reviewer',
       mission: 'Audit raw diffs, enforce STD-0006 FOSS rules, verify live proofs against claims, and flag drift.',
       color: 'var(--danger)',
     },

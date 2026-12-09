@@ -65,13 +65,17 @@ describe('HubWorkManager API wiring and rendering (spec 0081)', () => {
     expect(off).toContain('data-testid="work-sync-mode">Local preview fallback</span>')
   })
 
-  it('calls POST and PATCH /api/v1/workbench/tasks through send() with expected_version and offline-only fallback', () => {
+  it('calls POST and PATCH /api/v1/workbench/tasks through send() with expected_version, rollback, wave labels, and 409 error notice', () => {
     const code = src('src/components/studio/HubWorkManager.tsx')
     expect(code).toContain("import { send, sentence } from '@/components/workbench-api'")
     expect(code).toContain("const API = '/api/v1/workbench/tasks'")
     expect(code).toContain("send<WorkTaskWrite>('POST', API, apiPayload)")
     expect(code).toContain("send<WorkTaskWrite>('PATCH', `${API}/${encodeURIComponent(id)}`, apiBody)")
     expect(code).toContain('expected_version: current.version')
+    expect(code).toContain('apiBody.labels = [...nonWaveLabels, ...waveLabels]')
+    expect(code).toContain('const previousSnapshot: ManagedTask')
+    expect(code).toContain('restoreSnapshot()')
+    expect(code).toContain('Could not reload latest task state after conflict')
     expect(code).toContain("reason === 'loop_control_not_configured'")
     expect(code).toContain("reason === 'loop_api_unreachable'")
     expect(code).toContain('res.status === 409')
@@ -91,7 +95,15 @@ describe('Composable Agent Profile Builder & empirical benchmark matrix (spec 00
     expect(h).toContain('Composable Agent Profile Builder (v1)')
     expect(h).toContain('Apache-2.0 · Zero Lock-In')
     expect(h).toContain('Knowledge Benchmark Matrix')
-    expect(h).not.toMatch(/character sheet|dungeon|guild|\brpg\b|\bquest\b/i)
+    expect(h).not.toMatch(/character sheet|dungeon|guild|\brpg\b|\bquest\b|bake-off|loadout|devil's advocate/i)
+    for (const f of [
+      'src/lib/agent-sheet-v1.ts',
+      'src/components/studio/AgentSheetForge.tsx',
+      'src/lib/hub-workspace-doc.ts',
+      '../../docs/specs/0081-native-workspace-studio-work-manager-and-agent-profiles.md',
+    ]) {
+      expect(src(f), f).not.toMatch(/bake-off|loadout|devil's advocate/i)
+    }
   })
 
   it('records measured KT-01..KT-04 retrieval results and keeps unmeasured backends honestly not tested', () => {
@@ -204,5 +216,7 @@ describe('Spec 0081 public-repo hygiene and locked runtime dependencies', () => 
     expect(Object.keys(pkg.dependencies).sort()).toEqual([
       '@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml',
     ])
+    expect(pkg.devDependencies.tailwindcss).toBe('4.3.5')
+    expect(pkg.devDependencies['@tailwindcss/postcss']).toBe('4.3.5')
   })
 })

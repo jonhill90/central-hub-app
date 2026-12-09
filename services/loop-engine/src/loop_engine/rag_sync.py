@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
+import stat
 import sys
 import unicodedata
 import urllib.error
@@ -402,18 +404,27 @@ class RagIngestClient:
 
 
 def _read_markdown(path: Path, max_chars: int) -> tuple[str | None, str | None]:
-    """Read and validate a UTF-8 Markdown file. Returns `(text, skip_bucket)`."""
+    """Read and validate a UTF-8 Markdown file with O_NOFOLLOW + bounded read. Returns `(text, skip_bucket)`."""
+    max_bytes = max(max_chars * 4, 4 * 1024 * 1024)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        info = path.stat()
+        fd = os.open(path, flags)
     except OSError:
         return None, "skipped_invalid"
-    # Even at 4 bytes/char (worst-case UTF-8), a file above max(max_chars * 4, 4 MiB) cannot fit max_chars.
-    if info.st_size > max(max_chars * 4, 4 * 1024 * 1024):
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
+            return None, "skipped_invalid"
+        if info.st_size > max_bytes:
+            os.close(fd)
+            return None, "skipped_oversize"
+        with os.fdopen(fd, "rb") as handle:
+            raw = handle.read(max_bytes + 1)
+    except OSError:
+        return None, "skipped_invalid"
+    if len(raw) > max_bytes:
         return None, "skipped_oversize"
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return None, "skipped_invalid"
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -492,8 +503,8 @@ def main(args: argparse.Namespace) -> int:
     try:
         if not args.root:
             raise RagSyncUsageError("at least one --root PREFIX=DIR is required")
-        if args.timeout <= 0:
-            raise RagSyncUsageError("--timeout must be greater than 0")
+        if not math.isfinite(args.timeout) or args.timeout <= 0:
+            raise RagSyncUsageError("--timeout must be a finite number greater than 0")
         if args.max_chars < 1:
             raise RagSyncUsageError("--max-chars must be at least 1")
         roots = [parse_root(spec) for spec in args.root]

@@ -55,6 +55,7 @@ WORKING_CONTRACT = (
     "Never read or print secrets",
     "WIP = 1",
     "c1 prod is sandbox: false",
+    "DNS: Split->Unbound; DNS-01 *.<zone>; plain naming",
 )
 TOOLS = {
     "hub_orient": "first call of a session: this summary",

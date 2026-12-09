@@ -141,8 +141,15 @@ def test_happy_path_sqlite_notebook_and_incluster_c1(nb, db, incluster):
                        "core": [], "apps": ["api", "web"]}
     assert incluster == ["/apis/argoproj.io/v1alpha1/applications"]
     assert "SENSITIVE" not in json.dumps(p)
-    assert p["working_contract"] == ["FOSS only (STD-0006)", "Tag claims [measured live]/[sourced]/[not tested]",
-                                     "Never read or print secrets", "WIP = 1", "c1 prod is sandbox: false"]
+    assert p["working_contract"] == [
+        "FOSS only (STD-0006)", "Tag claims [measured live]/[sourced]/[not tested]",
+        "Never read or print secrets", "WIP = 1", "c1 prod is sandbox: false",
+        "DNS: Split->Unbound; DNS-01 *.<zone>; plain naming",
+    ]
+    contract_json = json.dumps(p["working_contract"])
+    assert ("ts" + ".net") not in contract_json and not any(
+        f"{p}." in contract_json for p in ("100", "10")
+    )
     assert set(p["tools"]) == {"hub_orient", "notebook_search", "notebook_read", "graph_stats", "graph_query",
                                "c1_read", "github_read", "loop_runs", "loop_run_detail", "work_list", "work_get"}
     assert "trimmed" not in p

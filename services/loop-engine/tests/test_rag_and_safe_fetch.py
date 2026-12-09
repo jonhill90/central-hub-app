@@ -697,6 +697,43 @@ def test_a_search_without_citation_writes_nothing_and_one_with_it_writes_one_row
     assert store.retrievals("no-such-run") == []
 
 
+def test_audited_search_abstains_on_adversarial_oov_and_boosts_canonical_refs(make_store):
+    store = make_store()
+    docs = (
+        ("04-resources/04r-repos/vps-link.md", "D-0046 requires VPS secrets on host with strict permissions"),
+        ("01-notes/01r-research/vps-draft.md", "D-0046 requires VPS secrets on host with strict permissions."),
+        ("docs/decisions/D-0046-vps-secrets.md", "D-0046 requires VPS secrets on host with strict permissions!"),
+        ("01-notes/01h-handbook/standards.md", "STD-0006 mandates strict FOSS tooling with an exit path"),
+        ("03-areas/distractor.md", "Appendix D lists 0046 items and depends on nothing relevant"),
+    )
+    for ref, text in docs:
+        store.ingest(chunk_document(text, ref), title=ref)
+
+    ranked = store.search("D-0046 VPS secrets", limit=5, run_id="run-canon")
+    assert [h.source_ref for h in ranked.hits] == [
+        "docs/decisions/D-0046-vps-secrets.md",
+        "01-notes/01r-research/vps-draft.md",
+        "04-resources/04r-repos/vps-link.md",
+    ]
+    assert ranked.hits[0].score == pytest.approx(1.0)
+    assert ranked.hits[1].score < ranked.hits[0].score
+    assert ranked.hits[2].score < ranked.hits[1].score
+
+    std = store.search("STD-0006", record_citation=False)
+    assert [h.source_ref for h in std.hits] == ["01-notes/01h-handbook/standards.md"]
+
+    # Adversarial OOV / missing explicit ID / stopwords-only must abstain (never normalized to 1.0).
+    for query in (
+        "what does quantum_flux_capacitor depend on",
+        "D-9999 VPS secrets",
+        "the policy of quantum_unicorn on mars",
+        "the of and on",
+    ):
+        abstained = store.search(query, run_id="run-oov")
+        assert (abstained.hits, abstained.chunk_ids) == ((), ()), query
+    assert all(r["chunk_ids"] == [] for r in store.retrievals("run-oov"))
+
+
 def test_the_store_refuses_bad_input_and_writes_nothing(make_store):
     store = make_store()
     doc = chunk_document("one two three four", "s", target_tokens=2, overlap_tokens=0)

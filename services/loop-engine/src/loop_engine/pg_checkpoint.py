@@ -66,7 +66,17 @@ from .checkpoint import (
     cost_or_none,
 )
 from .policy_gate import LedgerError, UsageSummary, check_usage, utc_now, windows
-from .rag_store import FTS_CANDIDATES, Candidate, IngestResult, RagError, RagStore, VectorScorer, _retrieval, cosine
+from .rag_store import (
+    FTS_CANDIDATES,
+    Candidate,
+    IngestResult,
+    RagError,
+    RagStore,
+    VectorScorer,
+    _retrieval,
+    cosine,
+    pg_tsquery_terms,
+)
 from .runtime_facts import COLUMNS as FACT_COLUMNS
 from .runtime_facts import RuntimeFactsStore
 from .work_store import WorkStore
@@ -766,10 +776,13 @@ class PgRagStore(RagStore):
         return self._run(write)
 
     def _candidates(self, terms: list[str], want_vectors: bool) -> list[Candidate]:
-        # Each term is a run of word characters, so joined with | it is a tsquery of alternatives and nothing else.
+        # Each term sent to SQL is a run of word characters (stopwords removed, hyphens split), so joined with |
+        # it is a tsquery of alternatives and nothing else.
+        pg_terms = pg_tsquery_terms(terms)
         rows = self._run(
             lambda: self._db.execute(
                 "WITH q AS (SELECT to_tsquery('english', %(tsq)s) AS tsq),"
+                " corpus AS (SELECT count(*)::integer AS n FROM loop.rag_chunks),"
                 " text_hits AS (SELECT c.chunk_id FROM loop.rag_chunks c, q"
                 "   WHERE to_tsvector('english', c.content) @@ q.tsq"
                 "   ORDER BY ts_rank(to_tsvector('english', c.content), q.tsq) DESC, c.chunk_id LIMIT %(cap)s),"
@@ -778,13 +791,14 @@ class PgRagStore(RagStore):
                 " SELECT c.chunk_id, c.doc_id, c.chunk_index, d.source_ref, d.content_sha256, c.content,"
                 "   c.embedding_json,"
                 "   CASE WHEN to_tsvector('english', c.content) @@ q.tsq"
-                "     THEN ts_rank(to_tsvector('english', c.content), q.tsq)::float8 ELSE 0 END"
-                " FROM picked JOIN loop.rag_chunks c USING (chunk_id) JOIN loop.rag_documents d USING (doc_id), q"
+                "     THEN ts_rank(to_tsvector('english', c.content), q.tsq)::float8 ELSE 0 END,"
+                "   corpus.n"
+                " FROM picked JOIN loop.rag_chunks c USING (chunk_id) JOIN loop.rag_documents d USING (doc_id), q, corpus"
                 " ORDER BY c.chunk_id",
-                {"tsq": " | ".join(terms), "cap": FTS_CANDIDATES, "vectors": want_vectors},
+                {"tsq": " | ".join(pg_terms), "cap": FTS_CANDIDATES, "vectors": want_vectors},
             ).fetchall()
         )
-        return [Candidate(*r[:7], fts=float(r[7])) for r in rows]
+        return [Candidate(*r[:7], fts=float(r[7]), corpus_size=int(r[8])) for r in rows]
 
     def _record(self, run_id: str | None, query: str, chunk_ids_json: str, reason: str | None) -> int:
         row = self._run(

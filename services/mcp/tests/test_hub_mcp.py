@@ -277,6 +277,46 @@ def test_search_is_deterministic(nb):
     assert notebook.search("zebra", limit=25) == notebook.search("zebra", limit=25)
 
 
+def test_canonical_subtrees_outrank_newer_research_and_repos_without_hiding_research(nb):
+    _fm_note(nb / "01-notes/01r-research/r-new.md", "title: Quasar Notes\nupdated: 2026-12-09\nstatus: active", "quasar details")
+    _fm_note(nb / "04-resources/04r-repos/repo-new.md", "title: Quasar Notes\nupdated: 2026-12-09\nstatus: active", "quasar details")
+    _fm_note(nb / "01-notes/01h-handbook/h-old.md", "title: Quasar Notes\nupdated: 2026-11-01\nstatus: active", "quasar details")
+    _fm_note(nb / "02-projects/p-old.md", "title: Quasar Notes\nupdated: 2026-11-01\nstatus: active", "quasar details")
+    _fm_note(nb / "03-areas/a-old.md", "title: Quasar Notes\nupdated: 2026-11-01\nstatus: active", "quasar details")
+    _fm_note(nb / "01-notes/01a-atomic/at-old.md", "title: Quasar Notes\nupdated: 2026-11-01\nstatus: active", "quasar details")
+    paths = [h["path"] for h in notebook.search("quasar", limit=25)]
+    canonical = {
+        "01-notes/01h-handbook/h-old.md", "02-projects/p-old.md",
+        "03-areas/a-old.md", "01-notes/01a-atomic/at-old.md",
+    }
+    assert set(paths[:4]) == canonical
+    assert paths[4] == "01-notes/01r-research/r-new.md"
+    assert paths[5] == "04-resources/04r-repos/repo-new.md"
+
+    # Research is never hidden: a direct title match in research outranks a single body mention in a canonical area.
+    _fm_note(nb / "01-notes/01r-research/titanium.md", "title: Titanium\nupdated: 2026-11-01\nstatus: active", "titanium study")
+    _fm_note(nb / "03-areas/misc.md", "title: Misc\nupdated: 2026-12-09\nstatus: active", "mentions titanium once")
+    assert [h["path"] for h in notebook.search("titanium", limit=10)] == [
+        "01-notes/01r-research/titanium.md", "03-areas/misc.md",
+    ]
+
+
+def test_hyphenated_ids_and_word_boundary_body_matching(nb):
+    _fm_note(nb / "01-notes/01h-handbook/d0046.md", "title: Decision D-0046\nupdated: 2026-12-01",
+             "Applies STD-0006 and D-0046 on host.")
+    _fm_note(nb / "03-areas/distractor.md", "title: Appendix D 0046\nupdated: 2026-12-09",
+             "Section D lists 0046 items and github repos.")
+    _fm_note(nb / "03-areas/hub-note.md", "title: Central Hub\nupdated: 2026-12-01",
+             "The hub runs central-hub services, not github.")
+    assert [h["path"] for h in notebook.search("D-0046")] == ["01-notes/01h-handbook/d0046.md"]
+    assert [h["path"] for h in notebook.search("STD-0006")] == ["01-notes/01h-handbook/d0046.md"]
+    assert notebook.score(["d-0046"], notebook.PurePosixPath("03-areas/distractor.md"),
+                          {"title": "Appendix D 0046"}, "Section D lists 0046 items") == 0
+    assert notebook.score(["hub"], notebook.PurePosixPath("03-areas/distractor.md"),
+                          {}, "github hosts git repos") == 0
+    assert [h["path"] for h in notebook.search("hub")] == ["03-areas/hub-note.md"]
+
+
 # ---------- notebook_read ----------
 
 def test_read_returns_meta_and_numbered_lines(nb):

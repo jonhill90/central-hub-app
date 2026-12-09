@@ -78,13 +78,12 @@ describe('the H1 Twin Rolling Hills mark (spec 0034)', () => {
   })
 })
 
-describe('the grouped side menu (spec 0034; no Lab Map since spec 0049)', () => {
-  it('shows Command, Fleet & Infra, Knowledge and Tools with their links, Profile not among them, and no Lab Map', () => {
+describe('the grouped side menu (spec 0034; collapsible core + drawers since spec 0081)', () => {
+  it('shows the six core links and four collapsible drawers (Infra, Connect, Build, Admin), Profile collapsed, and no Lab Map', () => {
     const html = side(render('/'))
-    const heads = [...html.matchAll(/<p class="nav-head" id="nav-(\w+)">([^<]+)<\/p>/g)].map((m) => m[2])
-    expect(heads).toEqual(['Command', 'Fleet &amp; Infra', 'Knowledge', 'Tools'])
-    for (const s of nav.sections) for (const l of s.links) expect(html).toContain(`href="${l.href}"`)
-    expect(html.match(/<a /g)).toHaveLength(13)
+    for (const href of ['/', '/studio', '/chat', '/work', '/agents', '/notebook']) expect(html).toContain(`href="${href}"`)
+    for (const group of ['Infra', 'Connect', 'Build', 'Admin']) expect(html).toContain(`>${group}</span>`)
+    expect(html.match(/<a /g)).toHaveLength(6)
     expect(html).not.toContain('href="/profile"')
     // Spec 0049: the stale Lab Map is gone from the menu: no disclosure, and no area or room link.
     expect(html).not.toContain('lab-map')
@@ -117,8 +116,8 @@ describe('the grouped side menu (spec 0034; no Lab Map since spec 0049)', () => 
   it('folds to an icon rail with a tooltip on each item, remembered under hub_sidebar_collapsed', () => {
     expect(shellSrc).toContain("const COLLAPSED_KEY = 'hub_sidebar_collapsed'")
     expect(shellSrc).toMatch(/localStorage\.setItem\(COLLAPSED_KEY/)
-    // Spec 0067: expanded, a link with a hint (Architecture) shows it as its tooltip.
-    expect(shellSrc).toMatch(/title=\{collapsed \? l\.label : l\.hint\}/)
+    // Spec 0081: collapsed rail items show their label as tooltip via CleanSidebarNav.
+    expect(readFileSync('src/components/CleanSidebarNav.tsx', 'utf8')).toMatch(/title=\{collapsed \? item\.label : undefined\}/)
     expect(render('/')).toMatch(/<button type="button" class="collapse" aria-label="Collapse sidebar">/)
     expect(app).toMatch(/\.shell \{[^}]*grid-template-columns: 232px 1fr;/)
     expect(app).toMatch(/\.shell\.collapsed \{ grid-template-columns: 64px 1fr; \}/)

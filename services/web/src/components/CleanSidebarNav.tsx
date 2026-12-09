@@ -1,0 +1,137 @@
+'use client'
+import Link from 'next/link'
+import { usePathname } from 'next/navigation'
+import { ChevronRight, Compass, Folder, Home } from 'lucide-react'
+import { HUB_ICONS } from './studio/HubSelfEditor'
+import { useHubWorkspace } from './studio/HubWorkspaceProvider'
+
+function isRouteActive(path: string, href: string) {
+  if (href === '/') return path === '/'
+  return path === href || path.startsWith(`${href}/`)
+}
+
+export function CleanSidebarNav({
+  collapsed,
+  openGroups,
+  setOpenGroups,
+}: {
+  collapsed: boolean
+  openGroups: Record<string, boolean>
+  setOpenGroups: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
+}) {
+  const path = usePathname()
+  const { doc } = useHubWorkspace()
+
+  const coreItems = doc.navItems.filter((x) => x.group === 'core' && !x.hidden)
+
+  return (
+    <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-3">
+      <div className="flex flex-col gap-0.5">
+        {coreItems.map((item) => {
+          if (item.kind === 'divider') {
+            return (
+              <div key={item.id} className="my-2 px-2">
+                <div className="h-px bg-[var(--border)]" />
+              </div>
+            )
+          }
+          const Icon = HUB_ICONS[item.icon] || Home
+          const active = isRouteActive(path, item.href)
+          return (
+            <Link
+              key={item.id}
+              href={item.href}
+              title={collapsed ? item.label : undefined}
+              aria-current={active ? 'page' : undefined}
+              className={`group flex items-center gap-3 rounded-lg px-2.5 py-2 text-[13.5px] font-medium no-underline transition-colors ${
+                active
+                  ? 'bg-[var(--raised)] text-[var(--text)]'
+                  : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Icon
+                size={18}
+                strokeWidth={active ? 2 : 1.75}
+                className={active ? 'shrink-0 text-[var(--accent)]' : 'shrink-0 text-[var(--muted)] group-hover:text-[var(--text)]'}
+                aria-hidden="true"
+              />
+              {!collapsed && <span className="truncate">{item.label}</span>}
+            </Link>
+          )
+        })}
+      </div>
+
+      <div className="my-2.5 px-2">
+        <div className="h-px bg-[var(--border)]" />
+      </div>
+
+      <div className="flex flex-col gap-1">
+        {doc.navGroups.map((group) => {
+          const items = doc.navItems.filter((x) => x.group === group.id && !x.hidden)
+          if (items.length === 0) return null
+          const GroupIcon = HUB_ICONS[group.icon] || Folder
+          const hasActive = items.some((x) => x.kind !== 'divider' && isRouteActive(path, x.href))
+          const isOpen = openGroups[group.id] ?? (Boolean(group.defaultOpen) || hasActive)
+
+          return (
+            <div key={group.id} className="flex flex-col">
+              <button
+                type="button"
+                title={collapsed ? group.label : undefined}
+                aria-expanded={isOpen}
+                onClick={() => setOpenGroups((prev) => ({ ...prev, [group.id]: !isOpen }))}
+                className={`group flex w-full cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
+                  hasActive ? 'text-[var(--text)]' : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]'
+                }`}
+              >
+                <GroupIcon size={17} strokeWidth={1.75} className="shrink-0 opacity-85" aria-hidden="true" />
+                {!collapsed && (
+                  <>
+                    <span className="flex-1 truncate">{group.label}</span>
+                    <ChevronRight
+                      size={14}
+                      className={`shrink-0 opacity-55 transition-transform duration-150 ${isOpen ? 'rotate-90' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </>
+                )}
+              </button>
+
+              {!collapsed && isOpen && (
+                <div className="ml-4 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--border)] pl-2.5">
+                  {items.map((item) => {
+                    if (item.kind === 'divider') {
+                      return <div key={item.id} className="my-1.5 h-px bg-[var(--border)]" />
+                    }
+                    const Icon = HUB_ICONS[item.icon] || Compass
+                    const active = isRouteActive(path, item.href)
+                    return (
+                      <Link
+                        key={item.id}
+                        href={item.href}
+                        aria-current={active ? 'page' : undefined}
+                        className={`flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] no-underline transition-colors ${
+                          active
+                            ? 'bg-[var(--raised)] font-medium text-[var(--text)]'
+                            : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]'
+                        }`}
+                      >
+                        <Icon
+                          size={15}
+                          strokeWidth={1.75}
+                          className={active ? 'shrink-0 text-[var(--accent)]' : 'shrink-0 opacity-80'}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

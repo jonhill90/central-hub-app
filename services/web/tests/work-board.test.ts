@@ -329,22 +329,19 @@ describe('the /work coordination board (spec 0039)', () => {
     expect(copy).toContain('Build the /work board')
     expect(render({ state: 'signed_out', canWrite: false, actor: null, board: null, agents: null, notes: {} })).toContain('to read the task board')
   })
-  it('/work reads the board and the agents on the server for a signed-in admin, opens ?task=, and keeps the notebook\'s work graph folded below', async () => {
+  it('/work reads the board and the agents on the server for a signed-in admin and degrades cleanly when off (spec 0081)', async () => {
     jar.value = ADMIN
     reply = (s) => s.url.startsWith('/workbench/agents') ? { status: 200, body: { agents: [], count: 0 } }
-      : s.url.startsWith('/workbench/tasks?') ? { status: 200, body: LIST }
-        : { status: 200, body: { task: task(), events: [event(1), event(2, { kind: 'handoff', actor: 'rex', from_agent: 'rex', to_agent: 'neon', body: 'over to you' })], events_total: 2 } }
+      : { status: 200, body: LIST }
     const html = renderToStaticMarkup(await WorkPage({ searchParams: Promise.resolve({ task: 'spec-0039-board' }) }))
-    expect(html).toContain('Work &amp; Coordination')
-    expect(html).toContain('3 ready · 2 in progress · 1 in review · 1 blocked')
-    expect(html).toContain('rex → neon')
-    expect(html).toMatch(/<details class="wk-legacy"><summary>Legacy Catalog Threads/)
-    // Spec 0047: an admin's page also asks GET /graphs, whether Run Task DAG starts live runs.
-    expect(seen.map((s) => s.url).sort()).toEqual(['/graphs', '/workbench/agents', '/workbench/tasks/spec-0039-board', '/workbench/tasks?limit=200'])
+    expect(html).toContain('Tasks &amp; Projects')
+    expect(html).toContain('Build the /work board')
+    expect(html).toContain('Live loop-engine')
+    expect(seen.map((s) => s.url).sort()).toEqual(['/workbench/agents', '/workbench/tasks?limit=200'])
     setEnv(false)
     seen = []
     const off = renderToStaticMarkup(await WorkPage({ searchParams: Promise.resolve({}) }))
-    expect(off).toContain('Not connected.')
+    expect(off).toContain('Local preview fallback')
     expect(seen).toEqual([])
   })
 })

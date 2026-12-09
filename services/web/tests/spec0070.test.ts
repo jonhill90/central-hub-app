@@ -96,13 +96,11 @@ describe('/work: the Program Backlog told honestly and first on the page', () =>
     expect(rows).toEqual(['open', 'open', 'owner', 'open', 'merged', 'merged'])
     expect(h).toContain('class="pill bl-st b-merged" title="Merged (awaiting proof)">merged</span>')
   })
-  it('puts the backlog right under the head, then the live coordination, then the board', () => {
+  it('reads both the live task board and program backlog into HubWorkManager (spec 0081)', () => {
     const page = src('src/app/work/page.tsx')
-    const head = page.indexOf('className="wb-page-head"'), bl = page.indexOf('<WorkBacklog read={backlog} />')
-    expect(head).toBeGreaterThan(-1)
-    expect(bl).toBeGreaterThan(head)
-    expect(bl).toBeLessThan(page.indexOf('<WorkActivityDeck'))
-    expect(page.indexOf('<WorkActivityDeck')).toBeLessThan(page.indexOf('<WorkBoardClient'))
+    expect(page).toContain('workBoardView()')
+    expect(page).toContain('hub().notebook.backlog()')
+    expect(page).toContain('<HubWorkManager')
     expect(block0070()).toContain('.wb-page-head + .bl { margin-top: 8px; }')
   })
   it('the idle live coordination is one row, honest, with its live badge; the first task event opens it out', () => {
@@ -143,8 +141,8 @@ describe('/: the Program Backlog card, an uncut map line and a phone\'s wrapping
     expect(h).not.toContain('verified done')
     expect(html(createElement(BacklogSummaryCard, { read: null }))).toContain('Not connected: the program backlog cannot be read.')
   })
-  it('the page reads the backlog through the data client and draws the card under the first screen\'s grid', () => {
-    expect(src('src/app/page.tsx')).toContain('settle(api.notebook.backlog())')
+  it('the home page renders the native HubPageView while CommandCenter keeps BacklogSummaryCard wired (spec 0081)', () => {
+    expect(src('src/app/page.tsx')).toContain('<HubPageView pageId="home"')
     const cc = src('src/components/CommandCenter.tsx')
     expect(cc.indexOf('<BacklogSummaryCard read={backlog} />')).toBeGreaterThan(cc.indexOf('map={{ model: map, stats: mapStats }} />'))
     expect(cc.indexOf('<BacklogSummaryCard read={backlog} />')).toBeLessThan(cc.indexOf('aria-label="Key numbers"'))

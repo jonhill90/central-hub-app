@@ -17,10 +17,10 @@ describe('top bar', () => {
   it('the chosen dark theme is the default dark block (req 1)', () => {
     expect(tokens).toMatch(/:root, :root\[data-theme="dark"\] \{/)
   })
-  it('the top bar has a real search input, the bell, the toggle and the avatar (req 2)', () => {
+  it('the top bar has a real search input, the bell, the theme preset switcher and the avatar (req 2; spec 0081)', () => {
     expect(shell).toMatch(/<input[^>]*type="search"/)
-    // Spec 0029: the bell gets the pending asks and the avatar the viewer, both read by the layout on the server.
-    for (const tag of ['<Bell_ asks={asks} />', '<ThemeToggle />', '<Avatar viewer={viewer} />']) expect(shell).toContain(tag)
+    // Spec 0029 + spec 0081: the bell gets pending asks, the theme pill cycles workspace presets, and the avatar shows the viewer.
+    for (const tag of ['<Bell_ asks={asks} />', 'onClick={cycleTheme}', '<Avatar viewer={viewer} />']) expect(shell).toContain(tag)
   })
   it('the theme choice is saved and read back, with the browser blocked case caught (req 3)', () => {
     expect(tools).toMatch(/localStorage\.setItem\('theme'/)

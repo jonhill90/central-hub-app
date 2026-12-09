@@ -303,18 +303,20 @@ describe('the /chat workspace (spec 0038)', () => {
     expect(off).toContain('LOOP_ENGINE_API_URL is not set')
     expect(off).not.toContain('<textarea')
   })
-  it('/chat reads the workbench on the server for a signed-in admin and honours ?agent=', async () => {
+  it('/chat reads the workbench on the server for a signed-in admin and honours ?agent= (spec 0081)', async () => {
     process.env.LOOP_ENGINE_API_URL = BASE
     jar.value = ADMIN
     reply = (s) => ({ status: 200, body: s.url === '/workbench/agents' ? { agents: VIEW.agents } : s.url === '/workbench/providers' ? { providers: VIEW.providers } : s.url === '/workbench/models' ? { models: VIEW.models } : VIEW.usage })
     const html = renderToStaticMarkup(await ChatPage({ searchParams: Promise.resolve({ agent: 'verifier-sol' }) }))
-    expect(html).toContain('<h2>Verifier Sol</h2>')
-    expect(html).toMatch(/class="ch-ag on" aria-pressed="true">.*?<b>Verifier Sol<\/b>/)
+    expect(html).toContain('tkr-chat-shell')
+    expect(html).toContain('Verifier Sol')
+    expect(html).toContain('tkr-agent-chan active')
     expect(seen.map((s) => s.url).sort()).toEqual(['/workbench/agents', '/workbench/models', '/workbench/providers', '/workbench/usage'])
     expect((await loadWorkbench(() => ADMIN)).providers?.map((p) => p.secret_status)).toEqual(['not_required', 'not_mounted', 'ready'])
   })
-  it('the entry points: Chat in the menu after Loops, a Workspaces card, Open in Chat in Studio, key status and prices on /connect', () => {
-    expect(readFileSync('src/components/Shell.tsx', 'utf8')).toMatch(/chat: MessageSquare,/)
+  it('the entry points: Chat in the menu, a Workspaces card, Open in Chat in Studio, key status and prices on /connect', () => {
+    // Spec 0081: Chat icon is bound in HUB_ICONS (HubSelfEditor.tsx) and /chat in DEFAULT_NAV_ITEMS.
+    expect(readFileSync('src/components/studio/HubSelfEditor.tsx', 'utf8')).toMatch(/chat: MessageSquare,/)
     expect(WORKSPACES.map((w) => w.href).slice(0, 2)).toEqual(['/runs', '/chat'])
     const studio = renderToStaticMarkup(createElement(AgentsStudioClient, { view: VIEW, sheets: [], sheetsNote: null, initialAgent: 'architect-opus' }))
     expect(studio).toContain('href="/chat?agent=architect-opus"')
@@ -327,12 +329,16 @@ describe('the /chat workspace (spec 0038)', () => {
     expect(connect).toContain('>$2.50 / $10.00</td>')
     expect(connect).toContain('>Unpriced</td>')
   })
-  it('the client sends only through /api/v1/workbench with the action header, and the page imports only the component', () => {
+  it('the client sends only through /api/v1/workbench with the action header, and the page imports only TinkerChat (spec 0081)', () => {
     const src = readFileSync('src/components/ChatWorkspaceClient.tsx', 'utf8')
     expect(src.startsWith("'use client'")).toBe(true)
     expect(src).not.toMatch(/fetch\(/)
     expect(readFileSync('src/components/workbench-api.ts', 'utf8')).toContain("const CHAT_API = '/api/v1/workbench/chat'")
-    for (const m of readFileSync('src/app/chat/page.tsx', 'utf8').matchAll(/import \{([^}]+)\} from '@\/components\/(\w+)'/g)) expect(m[1].trim()).toBe('ChatWorkspaceClient')
+    const chatPageSrc = readFileSync('src/app/chat/page.tsx', 'utf8')
+    expect(chatPageSrc).toContain("from '@/components/TinkerChat'")
+    const tinkerChatSrc = readFileSync('src/components/TinkerChat.tsx', 'utf8')
+    expect(tinkerChatSrc).toContain("'/api/v1/workbench/chat'")
+    expect(tinkerChatSrc).toContain("'X-Central-Hub-Action': '1'")
     const css = readFileSync('src/styles/app.css', 'utf8')
     expect(css).toMatch(/@media \(max-width: 900px\) \{\s*\.ch-ws \{ grid-template-columns: minmax\(0, 1fr\);/)
     expect(css).toMatch(/\.ch-rail \{ display: none; \}/)

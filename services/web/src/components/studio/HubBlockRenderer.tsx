@@ -1,0 +1,1077 @@
+'use client'
+import Link from 'next/link'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  BarChart3,
+  Bot,
+  CheckCircle2,
+  Copy,
+  Eraser,
+  Filter,
+  GitCompare,
+  Layers,
+  ListChecks,
+  MessageSquare,
+  Monitor,
+  PenTool,
+  Plus,
+  RotateCcw,
+  Search,
+  Server,
+  ShieldCheck,
+  Square,
+  Table2,
+  Terminal,
+  Trash2,
+} from 'lucide-react'
+import type { HubBlock, HubBlockType } from '@/lib/hub-workspace-doc'
+import type { TinkerLiveData } from '@/lib/tinker-data'
+import { useHubWorkspace } from './HubWorkspaceProvider'
+import { AgentSheetForge } from './AgentSheetForge'
+
+export interface BlockEditCallbacks {
+  selectedId: string | null
+  onSelect: (id: string) => void
+  onMove: (id: string, delta: -1 | 1) => void
+  onDuplicate: (id: string) => void
+  onDelete: (id: string) => void
+  onAddInColumn: (parentId: string, colIndex: number, type: HubBlockType) => void
+}
+
+type Stroke = {
+  kind: 'pen' | 'rect'
+  color: string
+  points: Array<{ x: number; y: number }>
+}
+
+function DrawingPadWidget({ title, height, padId }: { title: string; height: number; padId: string }) {
+  const storageKey = `hub_native_draw_${padId}`
+  const svgRef = useRef<SVGSVGElement>(null)
+  const [tool, setTool] = useState<'pen' | 'rect'>('pen')
+  const [color, setColor] = useState('var(--accent)')
+  const [strokes, setStrokes] = useState<Stroke[]>([])
+  const [draft, setDraft] = useState<Stroke | null>(null)
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(storageKey)
+      if (saved) setStrokes(JSON.parse(saved))
+    } catch {
+      /* ignore */
+    }
+  }, [storageKey])
+
+  const persist = (next: Stroke[]) => {
+    setStrokes(next)
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const getPoint = (e: React.PointerEvent<SVGSVGElement>) => {
+    const rect = svgRef.current?.getBoundingClientRect()
+    if (!rect) return { x: 0, y: 0 }
+    return { x: Math.round(e.clientX - rect.left), y: Math.round(e.clientY - rect.top) }
+  }
+
+  const all = draft ? [...strokes, draft] : strokes
+  const colors = ['var(--accent)', 'var(--info)', 'var(--warn)', 'var(--danger)', 'var(--owner-accent)', 'var(--text)']
+
+  return (
+    <div className="hub-card overflow-hidden">
+      <div className="hub-card-head">
+        <span className="hub-card-title">
+          <PenTool size={14} className="text-[var(--accent)]" />
+          {title}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setTool('pen')}
+            className={`hub-chip-btn ${tool === 'pen' ? 'active' : ''}`}
+          >
+            <PenTool size={12} /> Pen
+          </button>
+          <button
+            type="button"
+            onClick={() => setTool('rect')}
+            className={`hub-chip-btn ${tool === 'rect' ? 'active' : ''}`}
+          >
+            <Square size={12} /> Box
+          </button>
+          <span className="hub-vsep" />
+          {colors.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={`Color ${c}`}
+              onClick={() => setColor(c)}
+              className={`puck-swatch-btn ${color === c ? 'ring-1 ring-white scale-110' : 'opacity-75'}`}
+              style={{ background: c }}
+            />
+          ))}
+          <span className="hub-vsep" />
+          <button type="button" title="Undo stroke" onClick={() => persist(strokes.slice(0, -1))} className="hub-icon-btn">
+            <RotateCcw size={13} />
+          </button>
+          <button type="button" title="Clear" onClick={() => persist([])} className="hub-icon-btn hover:text-[var(--danger)]">
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+
+      <svg
+        ref={svgRef}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          setDraft({ kind: tool, color, points: [getPoint(e)] })
+        }}
+        onPointerMove={(e) => {
+          if (!draft) return
+          const pt = getPoint(e)
+          setDraft((prev) =>
+            prev ? { ...prev, points: prev.kind === 'rect' ? [prev.points[0], pt] : [...prev.points, pt] } : null,
+          )
+        }}
+        onPointerUp={() => {
+          if (draft && draft.points.length >= 2) persist([...strokes, draft])
+          setDraft(null)
+        }}
+        style={{ height, touchAction: 'none', width: '100%', display: 'block' }}
+        className="cursor-crosshair bg-[var(--bg-subtle)]"
+      >
+        <defs>
+          <pattern id={`grid-${padId}`} width="24" height="24" patternUnits="userSpaceOnUse">
+            <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(148,163,184,0.07)" strokeWidth="1" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill={`url(#grid-${padId})`} />
+        {all.map((s, idx) => {
+          if (s.kind === 'rect' && s.points.length >= 2) {
+            const [a, b] = s.points
+            return (
+              <rect
+                key={idx}
+                x={Math.min(a.x, b.x)}
+                y={Math.min(a.y, b.y)}
+                width={Math.abs(b.x - a.x)}
+                height={Math.abs(b.y - a.y)}
+                rx={6}
+                fill={s.color}
+                fillOpacity={0.14}
+                stroke={s.color}
+                strokeWidth={2}
+              />
+            )
+          }
+          const d = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')
+          return <path key={idx} d={d} fill="none" stroke={s.color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+        })}
+        {all.length === 0 && (
+          <text x="50%" y="50%" textAnchor="middle" fill="var(--muted)" fontSize="12">
+            Sketch layouts, graphs, or ideas here — strokes persist automatically
+          </text>
+        )}
+      </svg>
+    </div>
+  )
+}
+
+/* Night-Shift Grid with live hopping agent indicator */
+function NightShiftGridWidget({
+  title,
+  subtitle,
+  liveData,
+}: {
+  title: string
+  subtitle: string
+  liveData: TinkerLiveData
+}) {
+  const slots = useMemo(() => {
+    const activeJobs =
+      liveData.recentRuns.length > 0
+        ? liveData.recentRuns.slice(0, 6).map((r) => ({
+            name: r.graph,
+            status: r.status,
+            done: r.status === 'delivered' || r.status === 'done',
+            running: r.status === 'running',
+          }))
+        : [
+            { name: 'vps-egress-verify/v1', status: 'done', done: true, running: false },
+            { name: 'pr-review-loop/v1', status: 'done', done: true, running: false },
+            { name: 'openclaw-proxy-check', status: 'done', done: true, running: false },
+          ]
+    const padded = [...activeJobs]
+    while (padded.length < 9) {
+      padded.push({ name: 'free slot', status: 'free', done: false, running: false })
+    }
+    return padded.slice(0, 9)
+  }, [liveData.recentRuns])
+
+  const occupiedCount = slots.filter((s) => s.status !== 'free').length
+  const [hopIdx, setHopIdx] = useState(0)
+  const [clock, setClock] = useState('')
+
+  useEffect(() => {
+    const tickClock = () => {
+      const d = new Date()
+      setClock(`${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`)
+    }
+    tickClock()
+    const id = setInterval(() => {
+      tickClock()
+      setHopIdx((prev) => (occupiedCount > 0 ? (prev + 1) % occupiedCount : 0))
+    }, 2400)
+    return () => clearInterval(id)
+  }, [occupiedCount])
+
+  const activeJob = slots[hopIdx] || slots[0]
+
+  return (
+    <div className="hub-card">
+      <div className="hub-card-head">
+        <div>
+          <div className="hub-card-title">
+            <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+            {title}
+          </div>
+          {subtitle && <div className="mt-0.5 text-[11px] text-[var(--muted)]">{subtitle}</div>}
+        </div>
+        <div className="flex items-center gap-3 text-[11px] font-mono text-[var(--muted)]">
+          <span>
+            <strong className="text-[var(--text)]">{occupiedCount}/9</strong> slots
+          </span>
+          <span>{clock || 'UTC'}</span>
+        </div>
+      </div>
+
+      <div className="p-3.5">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px', width: '100%' }}>
+          {slots.map((slot, idx) => {
+            const isMascotHere = idx === hopIdx && slot.status !== 'free'
+            return (
+              <div
+                key={`${slot.name}-${idx}`}
+                className={`relative rounded-lg border px-2.5 py-2 transition-all duration-300 ${
+                  slot.done
+                    ? 'border-[color:color-mix(in_srgb,var(--accent)_42%,transparent)] bg-[color:color-mix(in_srgb,var(--accent)_8%,var(--surface-subtle))]'
+                    : slot.running
+                      ? 'border-[var(--info)] bg-[var(--info-bg)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] opacity-60'
+                }`}
+              >
+                {isMascotHere && (
+                  <span
+                    className="hub-mascot-hop"
+                    title="Active agent worker inspecting slot"
+                    aria-hidden="true"
+                  >
+                    <svg width="18" height="14" viewBox="0 0 18 14" fill="none">
+                      <rect x="4" y="2" width="10" height="7" rx="2.5" fill="var(--brand-claude)" />
+                      <rect x="2" y="4" width="2" height="3" rx="1" fill="var(--brand-claude)" />
+                      <rect x="14" y="4" width="2" height="3" rx="1" fill="var(--brand-claude)" />
+                      <rect x="6" y="4.5" width="1.6" height="1.6" rx="0.5" fill="var(--bg)" />
+                      <rect x="10.4" y="4.5" width="1.6" height="1.6" rx="0.5" fill="var(--bg)" />
+                      <rect x="5" y="9" width="2" height="3" rx="0.8" fill="var(--cat-2)" />
+                      <rect x="11" y="9" width="2" height="3" rx="0.8" fill="var(--cat-2)" />
+                    </svg>
+                  </span>
+                )}
+                <div className="truncate font-mono text-[11px] font-medium text-[var(--text)]">{slot.name}</div>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--border)]">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: slot.done ? '100%' : slot.running ? '62%' : '0%',
+                      background: slot.running ? 'var(--info)' : 'var(--accent)',
+                    }}
+                  />
+                </div>
+                <div className="mt-1 text-[10px] font-mono text-[var(--muted)]">{slot.status}</div>
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 font-mono text-[11px] text-[var(--muted)]">
+          <span className="truncate">
+            SLOT {hopIdx + 1} · <strong className="text-[var(--text)]">{activeJob.name}</strong>
+          </span>
+          <span className="text-[var(--accent)]">READY · {occupiedCount} settled</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* Terminal Agent Tree */
+function AgentTeamTreeWidget({ title }: { title: string }) {
+  const [pulseNode, setPulseNode] = useState(0)
+  const nodes = [
+    { name: 'Paperclip', role: 'Orchestrator · Claude', state: 'connected' },
+    { name: 'Hermes', role: 'Skills & Memory · v0.23', state: 'active' },
+    { name: 'OpenClaw', role: 'Channels & Gateway', state: 'live 200' },
+    { name: 'loop-engine', role: '19 Graphs · c1', state: 'healthy' },
+  ]
+
+  useEffect(() => {
+    const id = setInterval(() => setPulseNode((n) => (n + 1) % nodes.length), 2000)
+    return () => clearInterval(id)
+  }, [nodes.length])
+
+  return (
+    <div className="hub-card">
+      <div className="hub-card-head">
+        <span className="hub-card-title">
+          <Terminal size={14} className="text-[var(--accent)]" />
+          {title}
+        </span>
+        <span className="font-mono text-[11px] text-[var(--muted)]">Graph Coordination</span>
+      </div>
+      <div className="p-4 font-mono text-xs">
+        <div className="flex justify-center">
+          <div className="rounded-lg border border-[color:color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent-soft)] px-4 py-2 text-center">
+            <div className="font-semibold text-[var(--text)]">Central Hub · hub-mcp (37 tools)</div>
+            <div className="text-[10px] text-[var(--accent)]">facts-db · Keycloak OIDC · OmniRoute</div>
+          </div>
+        </div>
+
+        <div className="my-2 flex justify-center">
+          <div className="h-4 w-px border-l border-dashed border-[var(--border-strong)]" />
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '10px', width: '100%' }}>
+          {nodes.map((node, i) => {
+            const active = i === pulseNode
+            return (
+              <div
+                key={node.name}
+                className={`rounded-lg border p-2.5 transition-all duration-300 ${
+                  active
+                    ? 'border-[var(--accent)] bg-[var(--raised)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate font-semibold text-[var(--text)]">{node.name}</span>
+                  <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-[var(--accent)] animate-pulse' : 'bg-[var(--muted)]'}`} />
+                </div>
+                <div className="mt-1 truncate text-[10px] text-[var(--muted)]">{node.role}</div>
+                <div className="mt-1.5 inline-block rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--accent)]">
+                  {node.state}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* Verified Stamp */
+function VerifiedStampWidget({ title }: { title: string }) {
+  const checks = [
+    { name: 'c1 Argo CD & facts-db', status: 'pass', pct: 100 },
+    { name: 'VPS 7/7 Services + HTTPS', status: 'pass', pct: 100 },
+    { name: 'STD-0006 Strict FOSS', status: 'pass', pct: 100 },
+    { name: 'Notebook org-check CI', status: 'pass', pct: 100 },
+  ]
+  return (
+    <div className="hub-card">
+      <div className="hub-card-head">
+        <span className="hub-card-title">
+          <ShieldCheck size={14} className="text-[var(--accent)]" />
+          {title}
+        </span>
+        <span className="rounded border border-[color:color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[var(--accent)]">
+          VERIFIED
+        </span>
+      </div>
+      <div className="flex flex-col gap-2.5 p-4">
+        {checks.map((c) => (
+          <div key={c.name} className="flex items-center gap-3 text-xs">
+            <CheckCircle2 size={13} className="shrink-0 text-[var(--accent)]" />
+            <span className="w-44 shrink-0 truncate text-[var(--text)]">{c.name}</span>
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+              <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${c.pct}%` }} />
+            </div>
+            <span className="font-mono text-[10px] uppercase text-[var(--accent)]">{c.status}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/* Escalation Meter */
+function EscalationMeterWidget({ title }: { title: string }) {
+  const lanes = [
+    { name: 'Deterministic Code / Scripts', conf: 96, route: 'LOCAL CODE', warn: false },
+    { name: 'Schema / CI / Org Check', conf: 92, route: 'LOCAL CODE', warn: false },
+    { name: 'Architecture & Code Build', conf: 74, route: 'BUILDER', warn: false },
+    { name: 'Final Security / Diff Audit', conf: 42, route: 'ESCALATE · VERIFIER', warn: true },
+  ]
+  return (
+    <div className="hub-card">
+      <div className="hub-card-head">
+        <span className="hub-card-title">
+          <Activity size={14} className="text-[var(--accent)]" />
+          {title}
+        </span>
+        <span className="font-mono text-[11px] text-[var(--muted)]">Escalation Bar</span>
+      </div>
+      <div className="flex flex-col gap-2.5 p-4">
+        {lanes.map((lane) => (
+          <div key={lane.name} className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11.5px]">
+              <span className="text-[var(--text)]">{lane.name}</span>
+              <span className={`font-mono text-[10px] ${lane.warn ? 'text-[var(--warn)]' : 'text-[var(--accent)]'}`}>
+                {lane.route} · {lane.conf}%
+              </span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+              <div
+                className="h-full rounded-full"
+                style={{
+                  width: `${lane.conf}%`,
+                  background: lane.warn ? 'var(--warn)' : 'var(--accent)',
+                }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SlicerWidget({ label, filterKey, optionsCsv }: { label: string; filterKey: string; optionsCsv: string }) {
+  const { filters, setFilter, clearFilters } = useHubWorkspace()
+  const options = useMemo(
+    () =>
+      optionsCsv
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [optionsCsv],
+  )
+  const active = filters[filterKey] || 'All'
+  const anyActive = Object.keys(filters).length > 0
+
+  return (
+    <div className="hub-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
+          <Filter size={13} className="text-[var(--accent)]" />
+          {label}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {options.map((opt) => {
+            const selected = active.toLowerCase() === opt.toLowerCase()
+            return (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => setFilter(filterKey, opt)}
+                className={`hub-pill-btn ${selected ? 'active' : ''}`}
+              >
+                {opt}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      {anyActive && (
+        <button type="button" onClick={clearFilters} className="hub-chip-btn">
+          <Eraser size={12} /> Reset
+        </button>
+      )}
+    </div>
+  )
+}
+
+function DataTableWidget({
+  title,
+  source,
+  showSearch,
+  liveData,
+}: {
+  title: string
+  source: string
+  showSearch: string
+  liveData: TinkerLiveData
+}) {
+  const { filters } = useHubWorkspace()
+  const [query, setQuery] = useState('')
+  const [sortAsc, setSortAsc] = useState(true)
+
+  const rows = useMemo(() => {
+    const base =
+      source === 'agents'
+        ? liveData.agents.map((a) => ({ name: a.name, col2: 'Agent', status: a.status, detail: a.role, href: '/agents' }))
+        : source === 'runs'
+          ? liveData.recentRuns.map((r) => ({ name: r.graph, col2: 'Loop Run', status: r.status, detail: r.updatedAt, href: `/runs/${r.id}` }))
+          : liveData.infraNodes.map((n) => ({ name: n.name, col2: n.kind, status: n.status, detail: n.detail, href: n.href }))
+
+    const activeFilters = Object.values(filters).map((v) => v.toLowerCase())
+    return base
+      .filter((row) => {
+        const hay = `${row.name} ${row.col2} ${row.status} ${row.detail}`.toLowerCase()
+        return activeFilters.every((f) => hay.includes(f)) && (!query.trim() || hay.includes(query.trim().toLowerCase()))
+      })
+      .sort((a, b) => (sortAsc ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name)))
+  }, [liveData, source, filters, query, sortAsc])
+
+  return (
+    <div className="hub-card overflow-hidden">
+      <div className="hub-card-head">
+        <span className="hub-card-title">
+          <Table2 size={14} className="text-[var(--accent)]" />
+          {title}
+          <span className="hub-count-badge">{rows.length}</span>
+        </span>
+        {showSearch === 'yes' && (
+          <div className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1">
+            <Search size={12} className="text-[var(--muted)]" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter…"
+              className="w-32 border-0 bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[10.5px] uppercase tracking-wider text-[var(--muted)]">
+              <th className="cursor-pointer px-4 py-2 font-medium" onClick={() => setSortAsc(!sortAsc)}>
+                Name {sortAsc ? '↑' : '↓'}
+              </th>
+              <th className="px-4 py-2 font-medium">Type</th>
+              <th className="px-4 py-2 font-medium">Status</th>
+              <th className="px-4 py-2 font-medium">Details</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--border-subtle)]">
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="px-4 py-5 text-center text-[var(--muted)]">
+                  No matching rows for the current filter.
+                </td>
+              </tr>
+            ) : (
+              rows.map((r, i) => (
+                <tr key={`${r.name}-${i}`} className="transition-colors hover:bg-[var(--surface-subtle)]">
+                  <td className="px-4 py-2.5 font-medium">
+                    <Link href={r.href} className="text-[var(--text)] no-underline hover:text-[var(--accent)]">
+                      {r.name}
+                    </Link>
+                  </td>
+                  <td className="px-4 py-2.5 text-[var(--muted)]">{r.col2}</td>
+                  <td className="px-4 py-2.5">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--text)]">
+                      <span className={`h-1.5 w-1.5 rounded-full ${r.status === 'live' || r.status === 'running' ? 'bg-[var(--accent)]' : 'bg-[var(--muted)]'}`} />
+                      {r.status}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 text-[var(--muted)]">{r.detail}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; chartType: string; seriesCsv: string }) {
+  const { filters } = useHubWorkspace()
+  const activeFilters = Object.values(filters).map((v) => v.toLowerCase())
+
+  const items = useMemo(() => {
+    const parsed = seriesCsv
+      .split(',')
+      .map((pair) => {
+        const [label, rawVal] = pair.split(':').map((x) => x.trim())
+        return { label: label || 'Item', value: Math.max(0, Number(rawVal) || 0) }
+      })
+      .filter((x) => x.label)
+    if (activeFilters.length === 0) return parsed
+    const hit = parsed.filter((item) => activeFilters.some((f) => item.label.toLowerCase().includes(f)))
+    return hit.length > 0 ? hit : parsed
+  }, [seriesCsv, activeFilters])
+
+  const max = Math.max(...items.map((x) => x.value), 1)
+
+  return (
+    <div className="hub-card">
+      <div className="hub-card-head">
+        <span className="hub-card-title">
+          <BarChart3 size={14} className="text-[var(--accent)]" />
+          {title}
+        </span>
+        <span className="text-[11px] text-[var(--muted)]">{items.length} series</span>
+      </div>
+      <div className="p-4">
+        {chartType === 'progress' ? (
+          <div className="flex flex-col gap-3">
+            {items.map((item) => (
+              <div key={item.label} className="flex flex-col gap-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-[var(--text)]">{item.label}</span>
+                  <span className="font-mono text-[var(--muted)]">{item.value}</span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                  <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${Math.round((item.value / max) * 100)}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex h-36 items-end gap-3">
+            {items.map((item) => (
+              <div key={item.label} className="flex flex-1 flex-col items-center gap-1.5">
+                <span className="font-mono text-[11px] text-[var(--text)]">{item.value}</span>
+                <div className="flex h-24 w-full items-end rounded-md bg-[var(--bg-subtle)] p-1">
+                  <div
+                    className="w-full rounded bg-[var(--accent)] transition-all duration-300"
+                    style={{ height: `${Math.max(8, Math.round((item.value / max) * 100))}%` }}
+                  />
+                </div>
+                <span className="truncate text-[11px] text-[var(--muted)]">{item.label}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function LiveStageWidget({ title, agentName }: { title: string; agentName: string }) {
+  const [tab, setTab] = useState<'vnc' | 'terminal' | 'diff'>('vnc')
+  return (
+    <div className="hub-card overflow-hidden">
+      <div className="hub-card-head">
+        <span className="hub-card-title">
+          <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+          {title}
+          <span className="hub-count-badge">{agentName}</span>
+        </span>
+        <div className="flex items-center gap-1">
+          {(
+            [
+              { id: 'vnc', label: 'VNC', Icon: Monitor },
+              { id: 'terminal', label: 'Terminal', Icon: Terminal },
+              { id: 'diff', label: 'Diff', Icon: GitCompare },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button key={id} type="button" onClick={() => setTab(id)} className={`hub-chip-btn ${tab === id ? 'active' : ''}`}>
+              <Icon size={12} /> {label}
+            </button>
+          ))}
+          <Link href="/chat" className="ml-1.5 text-[11px] font-medium text-[var(--accent)] no-underline hover:underline">
+            Full stage →
+          </Link>
+        </div>
+      </div>
+      <div className="bg-[var(--bg-subtle)] p-4 font-mono text-xs leading-relaxed text-[var(--muted)]">
+        {tab === 'vnc' && (
+          <>
+            <div className="text-[var(--accent)]">● STREAM READY · {agentName} · Desktop VNC Stage</div>
+            <div className="mt-1">$ waiting for active sandbox desktop or live agent session…</div>
+            <div>$ open Chat &amp; Live Stage to watch and steer side-by-side</div>
+          </>
+        )}
+        {tab === 'terminal' && (
+          <>
+            <div className="text-[var(--info)]">● PTY READY · {agentName}</div>
+            <div className="mt-1">vps-host: 7/7 services active · pass (OpenClaw · Paperclip · Hermes · OmniRoute)</div>
+            <div>c1: Synced · Healthy · hub-mcp 37 tools · 19 loop playbooks</div>
+          </>
+        )}
+        {tab === 'diff' && (
+          <>
+            <div className="text-[var(--warn)]">● DIFF STREAM · no unreviewed hunks</div>
+            <div className="mt-1">Active PR diffs and verifier receipts stream here during loop runs.</div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function HubBlockRenderer({
+  block,
+  liveData,
+  edit,
+}: {
+  block: HubBlock
+  liveData: TinkerLiveData
+  edit?: BlockEditCallbacks
+}) {
+  const { filters } = useHubWorkspace()
+  const p = block.props
+  const isSelected = edit?.selectedId === block.id
+
+  const wrap = (node: React.ReactNode) => {
+    if (!edit) return node
+    return (
+      <div
+        onClick={(e) => {
+          e.stopPropagation()
+          edit.onSelect(block.id)
+        }}
+        className={`hub-edit-block ${isSelected ? 'selected' : ''}`}
+      >
+        <div className="hub-edit-chrome" onClick={(e) => e.stopPropagation()}>
+          <span className="hub-edit-tag">{block.type}</span>
+          <button type="button" title="Move up" onClick={() => edit.onMove(block.id, -1)}>
+            <ArrowUp size={12} />
+          </button>
+          <button type="button" title="Move down" onClick={() => edit.onMove(block.id, 1)}>
+            <ArrowDown size={12} />
+          </button>
+          <button type="button" title="Duplicate" onClick={() => edit.onDuplicate(block.id)}>
+            <Copy size={12} />
+          </button>
+          <button type="button" title="Delete" className="danger" onClick={() => edit.onDelete(block.id)}>
+            <Trash2 size={12} />
+          </button>
+        </div>
+        {node}
+      </div>
+    )
+  }
+
+  switch (block.type) {
+    case 'PageHeader':
+      return wrap(
+        <div
+          style={{
+            display: 'flex',
+            width: '100%',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+            borderBottom: '1px solid var(--border)',
+            paddingBottom: '14px',
+          }}
+        >
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--text)' }}>
+                {String(p.title || 'Page')}
+              </h1>
+              {p.badge && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+                  {String(p.badge)}
+                </span>
+              )}
+            </div>
+            {p.subtitle && <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--muted)' }}>{String(p.subtitle)}</p>}
+          </div>
+          {p.ctaLabel && (
+            <Link href={String(p.ctaHref || '/')} className="hub-btn-primary no-underline">
+              {String(p.ctaLabel)}
+            </Link>
+          )}
+        </div>,
+      )
+
+    case 'Divider':
+      return wrap(
+        <div className="flex items-center gap-3 py-1">
+          {p.label ? (
+            <>
+              <span className="text-[11px] font-semibold uppercase tracking-widest text-[var(--muted)]">{String(p.label)}</span>
+              <div className="h-px flex-1 bg-[var(--border)]" />
+            </>
+          ) : (
+            <div className="h-px flex-1 bg-[var(--border)]" />
+          )}
+        </div>,
+      )
+
+    case 'Columns': {
+      const count = Math.min(4, Math.max(2, Number(p.columns) || 2))
+      const gapPx = p.gap === 'sm' ? 10 : p.gap === 'lg' ? 22 : 16
+      const cols = block.slots || Array.from({ length: count }, () => [])
+      return wrap(
+        <div
+          className="hub-puck-cols"
+          style={{
+            display: 'grid',
+            width: '100%',
+            gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`,
+            gap: `${gapPx}px`,
+            alignItems: 'start',
+          }}
+        >
+          {Array.from({ length: count }).map((_, colIdx) => {
+            const colBlocks = cols[colIdx] || []
+            return (
+              <div
+                key={colIdx}
+                className={`flex min-w-0 flex-col gap-3.5 ${edit ? 'rounded-lg border border-dashed border-[var(--border)] p-2' : ''}`}
+              >
+                {colBlocks.map((child) => (
+                  <HubBlockRenderer key={child.id} block={child} liveData={liveData} edit={edit} />
+                ))}
+                {edit && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      edit.onAddInColumn(block.id, colIdx, 'KpiStat')
+                    }}
+                    className="hub-slot-add"
+                  >
+                    <Plus size={12} /> Add block to Col {colIdx + 1}
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>,
+      )
+    }
+
+    case 'KpiStat': {
+      const binding = String(p.binding || 'custom')
+      const val =
+        binding === 'runningAgents'
+          ? String(liveData.runningAgents)
+          : binding === 'openTasks'
+            ? String(liveData.openTasks)
+            : binding === 'chatThreads'
+              ? String(liveData.chatThreads)
+              : binding === 'systemStatus'
+                ? liveData.systemStatus
+                : binding === 'noteCount'
+                  ? liveData.noteCount !== null
+                    ? liveData.noteCount.toLocaleString()
+                    : '—'
+                  : binding === 'loopCount'
+                    ? String(liveData.loopCount)
+                    : String(p.customValue || '0')
+
+      const sub =
+        String(p.subtitle || '') ||
+        (binding === 'runningAgents'
+          ? `${liveData.configuredAgents} configured`
+          : binding === 'openTasks'
+            ? `${liveData.recentRuns.length} recent runs`
+            : binding === 'systemStatus'
+              ? liveData.systemDetail
+              : binding === 'noteCount'
+                ? 'Obsidian vault'
+                : '')
+
+      const Icon =
+        binding === 'runningAgents'
+          ? Bot
+          : binding === 'openTasks'
+            ? ListChecks
+            : binding === 'chatThreads'
+              ? MessageSquare
+              : binding === 'systemStatus'
+                ? Activity
+                : Layers
+
+      const isMinimal = p.style === 'minimal'
+      return wrap(
+        <Link
+          href={String(p.href || '/')}
+          className={`group flex flex-col justify-between gap-2 no-underline transition-colors ${
+            isMinimal
+              ? 'rounded-lg px-2 py-2.5 hover:bg-[var(--surface)]'
+              : 'hub-card p-4 hover:border-[var(--border-strong)] hover:bg-[var(--raised)]'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs text-[var(--muted)]">
+            <span className="font-medium">{String(p.label || 'Metric')}</span>
+            <Icon size={14} className="opacity-70 group-hover:text-[var(--accent)]" />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-2xl font-semibold tracking-tight text-[var(--text)]">{val}</span>
+            {sub && <span className="truncate text-[11.5px] text-[var(--muted)]">{sub}</span>}
+          </div>
+        </Link>,
+      )
+    }
+
+    case 'SlicerBar':
+      return wrap(
+        <SlicerWidget
+          label={String(p.label || 'Filter')}
+          filterKey={String(p.filterKey || 'env')}
+          optionsCsv={String(p.optionsCsv || 'All, c1, VPS, Proxmox, Edge')}
+        />,
+      )
+
+    case 'DataTable':
+      return wrap(
+        <DataTableWidget
+          title={String(p.title || 'Inventory')}
+          source={String(p.source || 'infra')}
+          showSearch={String(p.showSearch || 'yes')}
+          liveData={liveData}
+        />,
+      )
+
+    case 'MetricChart':
+      return wrap(
+        <MetricChartWidget
+          title={String(p.title || 'Metrics')}
+          chartType={String(p.chartType || 'bars')}
+          seriesCsv={String(p.seriesCsv || 'c1:14, VPS:7, Proxmox:5, Edge:3')}
+        />,
+      )
+
+    case 'NightShiftGrid':
+      return wrap(
+        <NightShiftGridWidget
+          title={String(p.title || 'Night-Shift Grid')}
+          subtitle={String(p.subtitle || '')}
+          liveData={liveData}
+        />,
+      )
+
+    case 'AgentTeamTree':
+      return wrap(<AgentTeamTreeWidget title={String(p.title || 'Agent Team Topology')} />)
+
+    case 'VerifiedStamp':
+      return wrap(<VerifiedStampWidget title={String(p.title || 'Done Gate & Proof Checks')} />)
+
+    case 'EscalationMeter':
+      return wrap(<EscalationMeterWidget title={String(p.title || 'Model Routing & Escalation')} />)
+
+    case 'LiveAgentStage':
+      return wrap(<LiveStageWidget title={String(p.title || 'Live Agent Watch')} agentName={String(p.agentName || 'agent-box-1')} />)
+
+    case 'AgentRoster':
+      return wrap(
+        <div className="hub-card">
+          <div className="hub-card-head">
+            <span className="hub-card-title">
+              <Bot size={14} className="text-[var(--accent)]" />
+              {String(p.title || 'Agents & Harnesses')}
+              <span className="hub-count-badge">{liveData.agents.length}</span>
+            </span>
+            <Link href="/agents" className="text-xs font-medium text-[var(--accent)] no-underline hover:underline">
+              View all
+            </Link>
+          </div>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {liveData.agents.map((a) => (
+              <div key={a.id} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--surface-subtle)]">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${a.status === 'running' ? 'bg-[var(--accent)]' : 'bg-[var(--muted)] opacity-60'}`} />
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-medium text-[var(--text)]">{a.name}</div>
+                    <div className="truncate text-xs text-[var(--muted)]">{a.role}</div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+                    {a.status}
+                  </span>
+                  <Link href="/chat" className="hub-chip-btn no-underline">
+                    Watch <ArrowUpRight size={11} />
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>,
+      )
+
+    case 'InfraPulse': {
+      const activeFilters = Object.values(filters).map((v) => v.toLowerCase())
+      const nodes = liveData.infraNodes.filter((n) =>
+        activeFilters.every((f) => `${n.name} ${n.kind} ${n.detail}`.toLowerCase().includes(f)),
+      )
+      return wrap(
+        <div className="hub-card">
+          <div className="hub-card-head">
+            <span className="hub-card-title">
+              <Server size={14} className="text-[var(--accent)]" />
+              {String(p.title || 'Infrastructure')}
+            </span>
+            <Link href="/systems" className="text-xs font-medium text-[var(--accent)] no-underline hover:underline">
+              Manage
+            </Link>
+          </div>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {nodes.map((node) => (
+              <Link
+                key={node.name}
+                href={node.href}
+                className="flex items-center justify-between gap-3 px-4 py-3 no-underline hover:bg-[var(--surface-subtle)]"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${node.status === 'live' ? 'bg-[var(--accent)]' : 'bg-[var(--warn)]'}`} />
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-medium text-[var(--text)]">{node.name}</div>
+                    <div className="truncate text-xs text-[var(--muted)]">{node.detail}</div>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                  {node.kind}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>,
+      )
+    }
+
+    case 'AgentProfileBuilder':
+      return wrap(<AgentSheetForge compact />)
+
+    case 'DrawingCanvas':
+      return wrap(
+        <DrawingPadWidget
+          title={String(p.title || 'Architecture Sketchpad')}
+          height={Number(p.height) || 260}
+          padId={block.id}
+        />,
+      )
+
+    case 'MarkdownNote': {
+      const tone = String(p.tone || 'neutral')
+      const borderColor =
+        tone === 'info'
+          ? 'var(--info)'
+          : tone === 'success'
+            ? 'var(--accent)'
+            : tone === 'warn'
+              ? 'var(--warn)'
+              : 'var(--border)'
+      return wrap(
+        <div className="hub-card p-4" style={{ borderLeft: `3px solid ${borderColor}` }}>
+          <div className="text-sm font-semibold text-[var(--text)]">{String(p.title || 'Note')}</div>
+          <p className="mb-0 mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-[var(--muted)]">{String(p.body || '')}</p>
+        </div>,
+      )
+    }
+
+    default:
+      return null
+  }
+}

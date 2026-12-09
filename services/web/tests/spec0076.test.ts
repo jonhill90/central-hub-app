@@ -77,7 +77,13 @@ describe('Loops is a workspace of its own (spec 0076)', () => {
     expect(loops).toMatchObject({ label: 'Loops', href: '/loops', hint: 'Graphs & nested loops' })
     expect(nav.sections.find((s) => s.id === 'tools')!.links.map((l) => l.href)).toEqual(['/studio', '/harness', '/dictionary'])
     expect(nav.sections.flatMap((s) => s.links)).toHaveLength(13)
-    expect(src('src/components/Shell.tsx')).toMatch(/loops: Workflow, harness: Layers/)
+    // Spec 0081: nav icons live in HUB_ICONS (HubSelfEditor.tsx) and /loops + /harness in DEFAULT_NAV_ITEMS.
+    const icons = src('src/components/studio/HubSelfEditor.tsx')
+    expect(icons).toContain('workflow: Workflow')
+    expect(icons).toContain('layers: Layers')
+    const doc = src('src/lib/hub-workspace-doc.ts')
+    expect(doc).toContain("href: '/loops', icon: 'workflow'")
+    expect(doc).toContain("href: '/harness', icon: 'layers'")
   })
   it('/loops is no alias of /runs: it highlights Loops, its breadcrumb says Loops, and "loops" finds it', () => {
     expect(currentLink(nav, '/loops')?.id).toBe('loops')
@@ -87,8 +93,8 @@ describe('Loops is a workspace of its own (spec 0076)', () => {
     expect(filterLinks(flattenNav(nav), 'nested').map((l) => l.href)).toEqual(['/loops'])
     expect(src('src/app/loops/page.tsx')).not.toContain("import Runs from '../runs/page'")
   })
-  it('CI counts thirteen menu links and the home page\'s four quick actions', () => {
-    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 17')
+  it('CI counts the six core links rendered open on SSR (spec 0081)', () => {
+    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 6')
   })
   it('/harness\' gallery cards open the drawing on /loops', () => {
     expect(src('src/components/LoopGraphGallery.tsx')).toContain('href={`/loops?graph=${encodeURIComponent(g.name)}`}')

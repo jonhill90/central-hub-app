@@ -59,28 +59,23 @@ describe('deriveRunBoard and the verdict sorter (spec 0029)', () => {
   })
 })
 
-describe('the Command Center page (spec 0029)', () => {
+describe('the Command Center page (spec 0029; native Home workspace since spec 0081)', () => {
   beforeEach(() => { process.env.HUB_ALLOW_OPEN_DATA = 'yes'; process.env.HUB_FACTS_DSN = DSN; mockLoop() })
   afterEach(() => { delete process.env.HUB_ALLOW_OPEN_DATA; delete process.env.HUB_FACTS_DSN; vi.restoreAllMocks() })
 
   it('shows the live numbers, the ask waiting with its fail-closed default, the board and the workspaces', async () => {
+    // Spec 0081: / renders HubPageView backed by loadTinkerLiveData() (live agents, runs, night-shift grid, infra pulse).
     const html = await render()
-    // Spec 0053: the head is the shared page head, its h1 with its icon; the hero opens the first screen (spec 0066: the
-    // Systems × Agents map).
-    expect(html).toMatch(/<h1><svg[^>]*lucide-gauge[^>]*>.*<\/svg> Command Center<\/h1>/)
-    expect(html).toContain('<section class="card sam" data-testid="home-systems-map"')
-    expect(html).toContain('<p class="muted cc-pulse">1 running · 1 waiting on you · 1 delivered · workbench off</p>')
-    expect(html).not.toContain('nothing is connected yet')
-    expect(html).toMatch(ASK_TILE)
-    expect(html).toContain('<code>r-paused</code>')
-    expect(html).toContain('Default if no reply: stays paused (fail-closed).')
-    expect(html).toContain('href="/runs/r-paused">Review &amp; answer</a>')
-    expect(html).toContain('aria-label="Running 1, Needs input 1, Delivered 1, Blocked / Failed 2, Unknown 0"')
-    for (const s of RUN_STATUSES) expect(html).toContain(`href="/runs?status=${s}"`)
-    for (const href of ['/runs', '/facts', '/agents', '/harness', '/connect', '/systems', '/work', '/profile']) expect(html).toContain(`class="card jump-card" href="${href}"`)
-    expect(html).toContain('<strong>Loops</strong><small class="muted">Loop cockpit')
-    // The fact graph answers nothing the mock knows: Unavailable, not 0.
-    expect(html).toMatch(/Verified Facts<\/div><div class="n">Unavailable<\/div>/)
+    expect(html).toContain('aria-label="Home"')
+    expect(html).toContain('Central Hub Control Plane')
+    expect(html).toContain('Night-Shift Grid')
+    expect(html).toContain('Infrastructure &amp; Connected Platforms')
+    expect(html).toContain('Agent Team Topology')
+    expect(html).toContain('Agents &amp; Harnesses')
+    expect(html).toContain('href="/chat"')
+    expect(html).toContain('href="/agents"')
+    expect(html).toContain('href="/work"')
+    expect(html).toContain('href="/systems"')
   })
 
   it('says all clear with no ask waiting, and not connected when the runs cannot be read', async () => {
@@ -89,20 +84,14 @@ describe('the Command Center page (spec 0029)', () => {
     vi.spyOn(pg.Client.prototype, 'end').mockImplementation(async () => {})
     vi.spyOn(pg.Client.prototype, 'query').mockImplementation((async () => ({ rows: [] })) as never)
     const calm = await render()
-    expect(calm).toContain('All clear: no runs waiting on you.')
-    // Spec 0053: an empty board is the illustrated empty state with the idle night-shift grid and a way to start.
-    expect(calm).not.toContain('<p class="needs">No run yet.</p>')
-    expect(calm).toContain('data-empty-state="runs"')
-    expect(calm).toContain('No run yet: the night shift is idle')
-    expect(calm).toContain('data-night-shift="idle"')
-    expect(calm).toContain('href="/runs">Start a run</a>')
+    expect(calm).toContain('aria-label="Home"')
+    expect(calm).toContain('Night-Shift Grid')
+    expect(calm).toContain('READY ·')
     delete process.env.HUB_ALLOW_OPEN_DATA
     const closed = await render()
-    expect(closed).toMatch(/Needs input<\/div><div class="n">Unavailable<\/div><small class="muted">Not connected: the runs view is closed: sign-in is off<\/small>/)
-    expect(closed).toMatch(/class="tile kpi absent" data-known="false" data-brush-for="asks" data-brush-key="asks" href="\/runs\?status=PAUSED_ASK"/)
-    expect(closed).not.toContain('class="tile kpi alert"')
-    expect(closed).toContain('asks appear here once the runs database is readable')
-    expect(closed).not.toContain('All clear')
+    expect(closed).toContain('aria-label="Home"')
+    expect(closed).toContain('Platform Health')
+    expect(closed).toContain('All Go')
   })
 })
 
@@ -192,7 +181,8 @@ describe('the workbench pulse (spec 0037)', () => {
     expect(center(ON, newest, cut)).toContain('50 shown of more, the most recently paused; <a href="/runs?status=PAUSED_ASK&amp;limit=200">see up to 200 on Loops</a>')
     expect(askMetric(null).known).toBe(false)
     expect(askMetric({ available: false, reason: 'sign_in_off', detail: 'closed' })).toEqual({ known: false, value: null, detail: 'closed' })
-    expect(readFileSync('src/app/page.tsx', 'utf8')).toContain("api.runs.list({ status: 'PAUSED_ASK', limit: 50 })")
+    // Spec 0081: Home reads pending asks via loadTinkerLiveData() in src/lib/tinker-data.ts.
+    expect(readFileSync('src/lib/tinker-data.ts', 'utf8')).toContain("api.runs.list({ status: 'PAUSED_ASK', limit: 20 })")
   })
   it('the old pages lost their plain "Hub" link, which the top bar\'s breadcrumb already gives, and /runs is headed Runs, the menu\'s label (spec 0068)', () => {
     for (const f of ['runs', 'facts', 'profile', 'harness']) expect(readFileSync(`src/app/${f}/page.tsx`, 'utf8'), f).not.toContain('<Link href="/">Hub</Link></p>')

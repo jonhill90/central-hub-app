@@ -1,0 +1,171 @@
+'use client'
+import { useState } from 'react'
+import { LayoutDashboard, Pencil, Plus, Trash2 } from 'lucide-react'
+import { LOCAL_ONLY, SYNC_LABELS, initialSync, type StudioSync } from '@/lib/studio-dashboards'
+import type { TinkerLiveData } from '@/lib/tinker-data'
+import { HubBlockRenderer } from './HubBlockRenderer'
+import { useHubWorkspace } from './HubWorkspaceProvider'
+
+export function HubPageView({
+  pageId,
+  liveData,
+  showDashboardTabs = false,
+  sync = LOCAL_ONLY,
+}: {
+  pageId: string
+  liveData: TinkerLiveData
+  showDashboardTabs?: boolean
+  sync?: StudioSync
+}) {
+  const { doc, setDoc, openStudio } = useHubWorkspace()
+  const syncState = initialSync(sync)
+  const [activeDashId, setActiveDashId] = useState(pageId)
+  const [creating, setCreating] = useState(false)
+  const [newName, setNewName] = useState('')
+
+  const dashPages = doc.pages.filter((p) => p.kind === 'dashboard')
+  const targetId = showDashboardTabs ? activeDashId : pageId
+  const page =
+    doc.pages.find((p) => p.id === targetId || p.slug === targetId) ||
+    (showDashboardTabs ? dashPages[0] : doc.pages[0])
+
+  const createDash = () => {
+    const trimmed = newName.trim()
+    if (!trimmed) return
+    const slug =
+      trimmed
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || `dash-${Date.now()}`
+    const id = `dash-${slug}-${Date.now().toString(36)}`
+    setDoc((prev) => ({
+      ...prev,
+      pages: [
+        ...prev.pages,
+        {
+          id,
+          slug,
+          name: trimmed,
+          kind: 'dashboard',
+          blocks: [
+            {
+              id: `hdr-${id}`,
+              type: 'PageHeader',
+              props: {
+                title: trimmed,
+                subtitle: 'Custom Central Hub dashboard — click Edit in Studio to add widgets',
+                badge: 'Dashboard',
+                ctaLabel: '',
+                ctaHref: '/',
+              },
+            },
+          ],
+        },
+      ],
+    }))
+    setActiveDashId(id)
+    setNewName('')
+    setCreating(false)
+    openStudio(id)
+  }
+
+  const deleteDash = (id: string) => {
+    if (dashPages.length <= 1) return
+    setDoc((prev) => ({ ...prev, pages: prev.pages.filter((p) => p.id !== id) }))
+    if (activeDashId === id) {
+      const next = dashPages.find((p) => p.id !== id)
+      if (next) setActiveDashId(next.id)
+    }
+  }
+
+  return (
+    <>
+      <section aria-label={page.name} className="flex flex-col gap-4">
+        {showDashboardTabs && (
+          <header className="hub-puck-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="mr-1 flex items-center gap-2">
+                <LayoutDashboard size={17} className="text-[var(--accent)]" />
+                <h1 className="m-0 text-lg font-semibold tracking-tight text-[var(--text)]">Dashboards</h1>
+              </div>
+
+              {dashPages.map((p) => {
+                const active = p.id === page.id
+                return (
+                  <div
+                    key={p.id}
+                    className={`inline-flex items-center rounded-lg border text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-[color:color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveDashId(p.id)}
+                      className="cursor-pointer border-0 bg-transparent px-3 py-1.5 text-inherit"
+                    >
+                      {p.name}
+                    </button>
+                    {dashPages.length > 1 && active && (
+                      <button
+                        type="button"
+                        title="Delete dashboard"
+                        onClick={() => deleteDash(p.id)}
+                        className="mr-1 cursor-pointer rounded border-0 bg-transparent p-1 text-[var(--muted)] hover:text-[var(--danger)]"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+
+              {creating ? (
+                <div className="inline-flex items-center gap-1.5">
+                  <input
+                    autoFocus
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') createDash()
+                      if (e.key === 'Escape') setCreating(false)
+                    }}
+                    placeholder="Dashboard name…"
+                    className="hub-studio-input w-36"
+                  />
+                  <button type="button" onClick={createDash} className="hub-btn-primary text-xs">
+                    Add
+                  </button>
+                </div>
+              ) : (
+                <button type="button" onClick={() => setCreating(true)} className="hub-chip-btn border-dashed">
+                  <Plus size={12} /> New Page
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span
+                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] text-[var(--muted)]"
+                data-testid="studio-sync"
+                data-sync={syncState}
+              >
+                {SYNC_LABELS[syncState]}
+              </span>
+              <button type="button" onClick={() => openStudio(page.id)} className="hub-btn-primary">
+                <Pencil size={13} /> Edit in Studio
+              </button>
+            </div>
+          </header>
+        )}
+
+        <div className="hub-puck-render flex flex-col gap-4">
+          {page.blocks.map((block) => (
+            <HubBlockRenderer key={block.id} block={block} liveData={liveData} />
+          ))}
+        </div>
+      </section>
+    </>
+  )
+}

@@ -12,6 +12,7 @@ import { STARTER_BLUEPRINTS } from '@/lib/starter-blueprints'
 import { chipName, graphAgents, rosterCards } from '@/lib/agent-roster'
 import { roleOf } from '@/components/RolePictogram'
 import type { AgentView } from '@/lib/sheet'
+import { AgentSheetForge } from '@/components/studio/AgentSheetForge'
 
 export const dynamic = 'force-dynamic'
 
@@ -58,6 +59,7 @@ export default async function Agents({ searchParams }: { searchParams: Search })
         <h1><Bot size={24} aria-hidden="true" /> Agents Studio</h1>
         <p className="muted">Each workbench agent is kept in loop-engine: who it is, what it may use, its model and ceilings, and its box. Sheets are what an agent is <strong>meant to be</strong>.</p>
       </div>
+      <AgentSheetForge />
       <AgentsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} agents={known} roster={{ cards, map }} />
       <AgentsStudioClient view={view} sheets={sheets.list} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
         work={work} initialView={asked === 'graph' ? 'graph' : 'studio'} initialFilter={one(sp.filter)} runs={runs} boxTty={boxTtyEnabled()} />

@@ -2,17 +2,17 @@
 
 The Central Hub's own services: the web app, the agents' workbench (agents, chat, the task board, loops, facts and the Connect workspace), the MCP server agents use to read the notebook, c1, GitHub and the fact graph, and `loop-engine`, the agents' declarative work loops and the runner that executes them.
 
-**Status.** The platform repository, `jonhill90/central-hub`, holds the deploy files and runs all three services on its cluster c1; nothing is published from here. The web app reads, apart from its pickup loop (spec 0013, off unless `HUB_LOOP=on`) and its admin-only loop control. hub-mcp reads by default; with loop control on (as on c1) it offers 13 admin-gated write tools, 35 tools in all, which call loop-engine with its API token and never write a database (platform D-0073, proposed). loop-engine validates and runs the 19 bundled loop graphs with checkpoints, from a checkout, CI or its API on c1.
+**Status.** The platform repository, `jonhill90/central-hub`, holds the deploy files and runs all three services on its cluster c1; nothing is published from here. The web app reads, apart from its pickup loop (spec 0013, off unless `HUB_LOOP=on`) and its admin-only loop control. hub-mcp reads by default; with loop control on (as on c1) it offers 14 admin-gated write tools (13 through loop-engine, one through its MCP gateway), 37 tools in all, and never writes a database directly (platform D-0073). loop-engine validates and runs the 19 bundled loop graphs with checkpoints, from a checkout, CI or its API on c1.
 
-As of 2026-12-06, c1 runs app commit `b60a2655` (spec 0055), which bundles 16 of today's 19 loop graphs. loop-engine's switches there ([values file](https://github.com/jonhill90/central-hub/blob/main/hosts/kubernetes/home/c1/apps/loop-engine/values.yaml), [runbook](https://github.com/jonhill90/central-hub/blob/main/docs/runbooks/run-loop-engine-on-c1.md); the full table is in [`docs/architecture.md`](docs/architecture.md#how-the-platform-runs-them-on-c1)):
+As of 2026-12-09, c1 runs the 19 bundled loop graphs on its live pin ([values file](https://github.com/jonhill90/central-hub/blob/main/hosts/kubernetes/home/c1/apps/loop-engine/values.yaml), [runbook](https://github.com/jonhill90/central-hub/blob/main/docs/runbooks/run-loop-engine-on-c1.md); the full table is in [`docs/architecture.md`](docs/architecture.md#how-the-platform-runs-them-on-c1)):
 
 | Switch | On c1 |
 |---|---|
-| `maxConcurrentRuns` | 2 |
-| `liveWorkbench`, `scheduler` (tick 30 s), `liveBoxes` (namespace `hub-agents`) | on |
+| `maxConcurrentRuns` | 8 |
+| `liveWorkbench`, `scheduler` (tick 30 s), `liveBoxes` (namespace `hub-agents`, `boxTokens`, `tty: k8s`), `starterSeed`, `ragSync` | on |
 | `secretVault.backend` | `k8s-secret`: one Kubernetes Secret |
-| `providerSecrets`, `workerToken`, `workerRoute` | off |
-| `vpsEgressEnabled` (platform root) | off: OmniRoute and Paperclip are not reachable |
+| `workerToken`, `workerRoute`, `paperclip`, `vpsEgressEnabled` (platform root) | on |
+| `providerSecrets` | off |
 
 | Service | What it is | Stack |
 |---|---|---|

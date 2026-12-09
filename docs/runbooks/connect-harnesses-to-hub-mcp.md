@@ -4,7 +4,7 @@ kind: runbook
 title: Connect a harness to hub-mcp
 status: draft
 created: 2026-12-02
-updated: 2026-12-08
+updated: 2026-12-09
 mode: manual
 trigger: a new agent front end (CLI, editor, desktop or chat client, or an agent harness) should read the hub, or a connected one seems blind
 runner: the owner, on the machine the front end runs on
@@ -12,7 +12,7 @@ outcome: the front end lists hub-mcp's thirty-seven tools, calls hub_orient firs
 needs: a tailnet connection to the hub; a checkout of this repository with uv 0.10.10 and Python 3.11 or later (for the smoke check); an account in the realm's lab-admins or lab-viewers group; the front end itself
 private-values: [the DNS zone, written <zone>; the Keycloak realm, written <realm>]
 files: [services/mcp/src/hub_mcp/smoke.py, services/mcp/src/hub_mcp/paperclip.py, services/mcp/src/hub_mcp/auth.py, services/mcp/README.md, docs/specs/0018-mcp-oauth-discovery-and-smoke-client.md]
-last-tested: "2026-12-08, step 1's run without a token against mcp.<zone>: healthz, oauth_metadata and mcp_refuses_unauth PASS, verdict PASS. 2026-12-06, against a loopback hub-mcp only (macOS 27.0, uv 0.10.10, Python 3.12.13): the smoke client PASS with 29 tools (the count then), Claude Code 2.1.280 connected, Codex CLI 0.172.0 configured. See Receipts. The run with a token, and every front end, not yet replayed against mcp.<zone>; the OIDC path only in tests/test_oauth_metadata_and_smoke.py"
+last-tested: "2026-12-09, against live mcp.<zone>: step 1 without a token PASS (healthz ok read+loop-control, oauth_metadata 1 authorization server, mcp_refuses_unauth 401); Claude Code 2.1.280 (native OAuth, client ID hub-mcp) and Hermes Agent v0.21.2 (mcp-remote@0.18.1 with static client_id hub-mcp, 37 tools enabled) both passed FE-READ-PROOF with matching hub_orient values (head_sha 3cdc8e5c54b6, 887 active facts, 29 c1 apps, 0 unavailable backends). See Receipts. Codex CLI, Claude Desktop, Copilot, Antigravity and the device-token smoke run remain [not tested] against mcp.<zone>."
 superseded-by:
 ---
 
@@ -74,7 +74,7 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
    claude mcp add --transport http --scope user --client-id hub-mcp hub-mcp https://mcp.<zone>/mcp
    ```
    Then, in a session, `/mcp`, pick `hub-mcp`, and choose to authenticate; a browser opens the realm's sign-in.
-   why: Claude Code follows the `401`'s `resource_metadata` to the realm and keeps and refreshes the token itself. `--client-id` skips dynamic registration; if your version has no `--client-id`, use the header form below. `[not tested]` against `mcp.<zone>`; the command itself was replayed against a loopback hub-mcp on 2026-12-06 (Receipts).
+   why: Claude Code follows the `401`'s `resource_metadata` to the realm and keeps and refreshes the token itself. `--client-id` skips dynamic registration; if your version has no `--client-id`, use the header form below. Replayed live against `mcp.<zone>` with OAuth on 2026-12-09 (Receipts); the header form remains `[not tested]` against `mcp.<zone>`.
    Header form, in a project's `.mcp.json` that is not committed, with the token from step 1 exported before `claude` starts (Claude Code expands `${VAR}` in `.mcp.json`):
    ```json
    {"mcpServers": {"hub-mcp": {"type": "http", "url": "https://mcp.<zone>/mcp", "headers": {"Authorization": "Bearer ${HUB_MCP_TOKEN}"}}}}
@@ -119,7 +119,7 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
    - Sign-in: on `401`, read `resource_metadata` from `WWW-Authenticate`, fetch it, sign in at its `authorization_servers[0]` with the authorization code flow and PKCE `S256`, client ID `hub-mcp`, redirect on loopback, and send `Authorization: Bearer <access token>`; refresh before it expires. Or take a token from the environment as in step 1.
    - Boot: the first tool call of every session is `hub_orient` with no arguments; its answer (at most 6,000 bytes, [spec 0017](../specs/0017-hub-mcp-orient-tool.md)) goes into the session's context before the first real step. A part that says `available: false` is a fact to report, not an error.
    - Read-only by default: every tool reads; the fourteen admin-gated tools change something only when the server turns loop control on (for `gateway_invoke`, when its gateway policy allows the tool) and the caller is an admin.
-   why: the same contract for every harness means one checklist (step 9) proves any of them, and the harness's own config is the only part that differs. `[not tested]` for each of these harnesses.
+   why: the same contract for every harness means one checklist (step 9) proves any of them, and the harness's own config is the only part that differs. Hermes Agent was replayed live against `mcp.<zone>` on 2026-12-09 via `mcp-remote@0.18.1` with `--static-oauth-client-info '{"client_id":"hub-mcp"}'` (Receipts); Pi, OpenClaw, Paperclip and Rex remain `[not tested]`.
    expect: the harness's own tool list shows the 37 tools.
 
 8. **Cloud clients: claude.ai and Claude Projects.** Not possible yet. Their custom connectors call the MCP server from Anthropic's cloud, which is not on the tailnet, so `mcp.<zone>` is unreachable for them. They need a public HTTPS edge for `hub-mcp` (Gate 3 of the platform's plan: a Caddy edge on a public server), which does not exist yet. Until it does, there are no steps here; do not expose `hub-mcp` by any other means.
@@ -151,6 +151,14 @@ Never paste a token into a command line, a config file kept in git, or a chat; e
 - FE-READ-PROOF values differ: the front end did not call the tool, or called another server named `hub-mcp`; check its MCP list for duplicates.
 
 ## Receipts
+
+### 2026-12-09: live OAuth FE-READ-PROOF against `mcp.<zone>` (Claude Code + Hermes Agent)
+
+From a macOS workstation on the tailnet, against live `https://mcp.<zone>/mcp` (read+loop-control mode, 37 tools registered):
+
+1. Step 1 without a token (`uv run python -m hub_mcp.smoke --url https://mcp.<zone>`): `PASS healthz` (`ok, read+loop-control`), `PASS oauth_metadata` (`1 authorization server(s)`), `PASS mcp_refuses_unauth` (`401 with Bearer resource_metadata`), `verdict: PASS`.
+2. **Claude Code 2.1.280 (native OAuth, `client_id: hub-mcp`):** `claude mcp list` showed `hub-mcp` `✔ Connected` (HTTP). Running the exact step 9 FE-READ-PROOF prompt called `hub_orient` with no arguments and returned: `head_sha: 3cdc8e5c54b6`, `facts: 887`, `active_facts: 887`, newest fact `system:facts-export` / `loaded_notebook_sha`, `c1` total `29` (`headlamp`, `OutOfSync`, `Healthy`), and zero `available: false` backends.
+3. **Hermes Agent v0.21.2 (`mcp-remote@0.18.1`, static `client_id: hub-mcp` OAuth):** `37/37` tools enabled in the Hermes MCP registry. Running the exact step 9 FE-READ-PROOF prompt in a fresh session called `hub_orient` with no arguments and returned identical values byte-for-byte (`head_sha: 3cdc8e5c54b6`, `facts: 887`, `active_facts: 887`, newest fact `system:facts-export` / `loaded_notebook_sha`, `c1` total `29` with `headlamp` `OutOfSync` / `Healthy`, zero `available: false` backends, `trimmed: true` within the 6,000-byte budget).
 
 ### 2026-12-08: step 1 against `mcp.<zone>`, without a token
 
@@ -188,7 +196,7 @@ Replayed on 2026-12-06 on a macOS 27.0 workstation, against a hub-mcp started on
    Result: the temporary `config.toml` holds exactly step 3's `[mcp_servers.hub_mcp]` table (`url`, `bearer_token_env_var = "HUB_MCP_TOKEN"`, no token); `codex mcp list` shows `hub_mcp` enabled with `Bearer token` auth, and `get` shows `transport: streamable_http`. `codex mcp list` does not connect, so the connection itself was not proved here. Not done: the in-session `/mcp` tool count and FE-READ-PROOF, which need a signed-in Codex session.
 4. GitHub Copilot CLI: not installed on this machine (no `copilot` on the path; `gh copilot` is not a `gh` command here). Step 5 stays `[not tested]`.
 
-Still `[not tested]`: everything against `mcp.<zone>` with a token (step 1's second block, and each client's OAuth or header sign-in there), which needs the owner's account on the tailnet; Claude Desktop, Copilot, Antigravity and the other harnesses (steps 4 to 7).
+Still `[not tested]` against `mcp.<zone>`: step 1's device-grant token block, Codex CLI, Claude Desktop, GitHub Copilot, Antigravity, Pi, OpenClaw, Paperclip and Rex.
 
 ## Cleanup
 

@@ -999,8 +999,7 @@ function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; cha
       })
       .filter((x) => x.label)
     if (!active) return parsed
-    const hit = parsed.filter((item) => matchesHubFilters(item.label, filters))
-    return hit.length > 0 ? hit : parsed
+    return parsed.filter((item) => matchesHubFilters(item.label, filters))
   }, [seriesCsv, active, filters])
 
   const max = Math.max(...items.map((x) => x.value), 1)
@@ -1015,7 +1014,9 @@ function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; cha
         <span className="text-[11px] text-[var(--muted)]">{items.length} series</span>
       </div>
       <div className="p-4">
-        {chartType === 'progress' ? (
+        {items.length === 0 ? (
+          <div className="text-xs text-[var(--muted)]">No series match active slicer filters.</div>
+        ) : chartType === 'progress' ? (
           <div className="flex flex-col gap-3">
             {items.map((item) => (
               <div key={item.label} className="flex flex-col gap-1">

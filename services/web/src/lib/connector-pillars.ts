@@ -75,7 +75,7 @@ export function aiPillar(view: WorkbenchView, harness: HarnessView): PillarGroup
     { id: 'omniroute', name: 'OmniRoute', brand: 'omniroute', summary: 'The VPS LLM router: one OpenAI-compatible endpoint in front of many providers.', configureHref: '/connect?connect=1',
       ...provider(view, (p) => /omni[\s_-]?route/.test(where(p))) },
     { id: 'local', name: 'Local · open-weight', brand: 'ollama', summary: 'Ollama or vLLM on the lab\'s own hardware: no key, no data leaves.', configureHref: '/connect?connect=1',
-      ...provider(view, (p) => p.kind === 'ollama' || p.lane === 'open_weight_fast' || /vllm|ollama/.test(where(p))) },
+      ...provider(view, (p) => p.kind === 'ollama' || p.lane === 'open_weight_fast' || /vllm|ollama|llamacpp/.test(where(p))) },
   ]
   const workers = harness.workers
   const acpx: Pick<PillarEntry, 'state' | 'status'> = harness.state === 'on' && workers

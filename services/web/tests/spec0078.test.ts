@@ -28,9 +28,9 @@ const cf = (over: Partial<WbConnector> = {}): WbConnector => ({
 const view = (connectors: WbConnector[]): WorkbenchView => ({ state: 'on', canWrite: true, agents: [], providers: [], models: [], usage: null, connectors, notes: {} })
 
 describe('Cloudflare as a platform connector (spec 0078)', () => {
-  it('is a connector kind in both restated lists, last, as loop-engine\'s CONNECTOR_KINDS has it', () => {
+  it('is a connector kind in both restated lists, matching loop-engine\'s CONNECTOR_KINDS', () => {
     expect([...CONNECTOR_KINDS]).toEqual([...CONNECTOR_KIND_CHOICES])
-    expect(CONNECTOR_KINDS[CONNECTOR_KINDS.length - 1]).toBe('cloudflare')
+    expect(CONNECTOR_KINDS).toContain('cloudflare')
     expect(CONNECTOR_KIND_LABELS.cloudflare).toBe('Cloudflare')
   })
 

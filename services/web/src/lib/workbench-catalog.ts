@@ -315,8 +315,8 @@ export const STATUS_LABELS: Record<ProviderStatus, string> = { connected: 'conne
 
 // --- connectors, plugins and the agent box (spec 0042) ----------------------------------------------------------------------
 
-// Spec 0049: and OpenBao, Kubernetes, Paperclip and Tailscale; spec 0078: and Cloudflare.
-export const CONNECTOR_KIND_CHOICES = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip', 'tailscale', 'cloudflare'] as const
+// Spec 0049: and OpenBao, Kubernetes, Paperclip and Tailscale; spec 0078: Cloudflare; plus Web Feeds (RSS/Atom/JSON).
+export const CONNECTOR_KIND_CHOICES = ['proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip', 'tailscale', 'cloudflare', 'web_feed'] as const
 export type ConnectorKind = (typeof CONNECTOR_KIND_CHOICES)[number]
 export type ConnectorStatus = 'not_tested' | 'connected' | 'auth_required' | 'unreachable' | 'error'
 export const ACCESS_MODE_CHOICES = ['read_only', 'approval_gated'] as const
@@ -357,6 +357,7 @@ export interface BoxSpec {
 export const CONNECTOR_KIND_LABELS: Record<ConnectorKind, string> = {
   proxmox: 'Proxmox', grafana: 'Grafana', opnsense: 'OPNsense', keycloak: 'Keycloak', obsidian: 'Obsidian', azure_tofu: 'Azure OpenTofu',
   mcp_server: 'MCP server', git_forge: 'Git forge', openbao: 'OpenBao', kubernetes: 'Kubernetes', paperclip: 'Paperclip', tailscale: 'Tailscale', cloudflare: 'Cloudflare',
+  web_feed: 'Web Feeds · RSS / Atom / JSON',
 }
 export const CONNECTOR_STATUS_LABELS: Record<ConnectorStatus, string> = {
   not_tested: 'not tested', connected: 'connected', auth_required: 'auth required', unreachable: 'unreachable', error: 'error',
@@ -381,6 +382,7 @@ export const CONNECTOR_TEMPLATES: ConnectorTemplate[] = [
   { kind: 'paperclip', id: 'paperclip', name: 'Paperclip', summary: 'Agent company orchestration: goals, tickets and budgets', endpoint: 'https://paperclip.example.com', access_mode: 'approval_gated', secret_ref: 'openbao:c1/connectors/paperclip' },
   { kind: 'tailscale', id: 'tailscale', name: 'Tailscale', summary: 'The tailnet\'s devices, ACLs and keys', endpoint: 'https://api.tailscale.com', access_mode: 'read_only', secret_ref: 'openbao:c1/connectors/tailscale' },
   { kind: 'cloudflare', id: 'cloudflare', name: 'Cloudflare', summary: 'DNS zones and records through a zone-scoped API token', endpoint: 'https://api.cloudflare.com/client/v4', access_mode: 'read_only', secret_ref: 'vault:connectors/cloudflare' },
+  { kind: 'web_feed', id: 'web-feeds', name: 'Web Feeds · RSS / Atom / JSON', summary: 'Watch GitHub Releases (.atom), arXiv, blogs, or self-hosted RSSHub/Miniflux X feeds', endpoint: 'https://github.com/org/repo/releases.atom', access_mode: 'read_only', secret_ref: '' },
 ]
 
 /** The marketplace items whose name, slug, category or description has every word, of one category (or all), installed only when asked. */

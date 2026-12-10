@@ -122,7 +122,7 @@ def test_every_lab_kind_has_its_three_typed_reads_and_none_writes():
         "kubernetes": ["list_namespaces", "list_pods", "list_deployments"],
     }
     assert not any(a.writes for actions in READ_CATALOG.values() for a in actions.values())
-    assert set(CATALOG) == {"git_forge", "obsidian", "paperclip", "cloudflare", *READ_CATALOG}  # spec 0078: cloudflare
+    assert set(CATALOG) == {"git_forge", "obsidian", "paperclip", "cloudflare", "web_feed", *READ_CATALOG}  # spec 0078: cloudflare; + web_feed
 
 
 def test_proxmox_reads_send_a_pve_api_token_and_answer_named_fields_only(bench):

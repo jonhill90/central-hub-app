@@ -82,6 +82,8 @@ A black or white mark has no token and is drawn in the text colour. An unknown s
 | `paperclip` | Paperclip | Drawn for this repository | This repository's own | — (plain geometry, stroked) | `--brand-paperclip` | `paperclip` connector |
 
 | `antigravity` | Antigravity | Drawn for this repository | This repository's own | — (plain geometry, stroked: an arch with an upward arrow) | text colour | Antigravity (agent IDE, an MCP client of hub-mcp; drawings) |
+| `web-feed` | Web Feeds | Drawn for this repository | This repository's own | — (plain geometry, stroked: broadcast dot and two arcs) | text colour | `web_feed` connector (RSS 2.0 / Atom 1.0 / JSON Feed) |
+| `llamacpp` | llama.cpp | Drawn for this repository | This repository's own | — (plain geometry, stroked: minimal geometric llama silhouette) | text colour | `local-llamacpp` Open-Weight preset |
 | `nextjs` | Next.js | Simple Icons 16.37.0 | CC0-1.0 | [`icons/nextdotjs.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/nextdotjs.svg) | text colour | The web app's framework (drawings, spec 0065) |
 | `python` | Python | Simple Icons 16.37.0 | CC0-1.0 | [`icons/python.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/python.svg) | text colour | loop-engine and hub-mcp (drawings, spec 0065) |
 

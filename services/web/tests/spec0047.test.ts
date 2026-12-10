@@ -256,8 +256,8 @@ describe('the Fast Open-Weight lane and the Speed / Lane badge (spec 0047)', () 
     enabled: true, status: 'connected', latency_ms: 88, last_checked_at: T2, has_secret_ref: true, created_at: T2, updated_at: T2, ...over,
   })
   const model = (mid: string, pid: string, over: Partial<WbModel> = {}): WbModel => ({ model_id: mid, provider_id: pid, display_name: mid, context_window: 131072, capabilities: [], enabled: true, updated_at: T2, ...over })
-  it('offers six presets, each an open-weight form whose key goes to the vault (none for a local server)', () => {
-    expect(OPEN_WEIGHT_PRESETS.map((p) => p.provider_id)).toEqual(['omniroute-open', 'groq', 'cerebras', 'together', 'local-vllm', 'local-ollama'])
+  it('offers seven presets, each an open-weight form whose key goes to the vault (none for a keyless local server)', () => {
+    expect(OPEN_WEIGHT_PRESETS.map((p) => p.provider_id)).toEqual(['omniroute-open', 'groq', 'cerebras', 'together', 'local-vllm', 'local-ollama', 'local-llamacpp'])
     const ids = OPEN_WEIGHT_PRESETS.flatMap((p) => p.models.map((m) => m.model_id))
     expect(new Set(ids).size).toBe(ids.length)
     for (const p of OPEN_WEIGHT_PRESETS) {

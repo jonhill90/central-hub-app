@@ -71,6 +71,7 @@ from .connector_actions import (
 )
 from .connector_approvals import Approvals
 from .connector_cloudflare import CLOUDFLARE_ACTIONS
+from .connector_feeds import WEB_FEED_ACTIONS
 from .connector_reads import READ_CATALOG
 from .providers import redact_tree
 from .safe_fetch import FetchError, SsrfBlockedError, safe_request
@@ -319,9 +320,10 @@ OBSIDIAN_ACTIONS: dict[str, Action] = {
                           _append, _shape_appended),
 }
 # Spec 0059: the lab systems' reads (connector_reads.py) and Paperclip's catalog (paperclip.py), beside spec 0046's;
-# spec 0078: and Cloudflare's (connector_cloudflare.py).
+# spec 0078: Cloudflare's (connector_cloudflare.py); plus read-only web feeds (connector_feeds.py).
 CATALOG: dict[str, dict[str, Action]] = {"git_forge": GITHUB_ACTIONS, "obsidian": OBSIDIAN_ACTIONS, **READ_CATALOG,
-                                         "paperclip": paperclip.ACTIONS, "cloudflare": CLOUDFLARE_ACTIONS}
+                                         "paperclip": paperclip.ACTIONS, "cloudflare": CLOUDFLARE_ACTIONS,
+                                         "web_feed": WEB_FEED_ACTIONS}
 
 
 def _ref(params: Mapping[str, Any]) -> str:
@@ -549,7 +551,7 @@ class ConnectorExecutor:
                 split.hostname, split.port or 443, timeout=self._timeout, context=self._context(kind))
         else:
             conn = http.client.HTTPConnection(split.hostname, split.port or 80, timeout=self._timeout)
-        target = split.path + ("?" + split.query if split.query else "")
+        target = (split.path or "/") + ("?" + split.query if split.query else "")
         try:
             conn.request(request.method, target, body=body, headers={**headers, "Connection": "close"})
             resp = conn.getresponse()

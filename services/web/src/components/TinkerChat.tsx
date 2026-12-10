@@ -213,6 +213,9 @@ export function TinkerChat({
   const [pendingJob, setPendingJob] = useState<PendingHarnessJob | null>(null)
 
   const mountedRef = useRef(true)
+  const sendInFlightRef = useRef(false)
+  const hasPendingJobRef = useRef(false)
+  const openThreadAbortRef = useRef<AbortController | null>(null)
   const threadsReqSeqRef = useRef<Record<string, number>>({})
   const msgsReqSeqRef = useRef<Record<string, number>>({})
   const activeViewRef = useRef<{ agentId: string; serverThreadId: string | null }>({
@@ -224,8 +227,11 @@ export function TinkerChat({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      openThreadAbortRef.current?.abort()
     }
   }, [])
+
+  hasPendingJobRef.current = pendingJob !== null
 
   const useLiveThreads = liveControl && !liveFallback
   const agent = roster.find((a) => a.id === selectedId) ?? roster[0]
@@ -468,6 +474,7 @@ export function TinkerChat({
         if (res.ok && data.ok === true && data.result && typeof data.result === 'object') {
           const job = (data.result as { job?: WbHarnessJob }).job
           if (job && JOB_DONE.includes(job.status)) {
+            hasPendingJobRef.current = false
             setPendingJob(null)
             const aName = agentById(agentId).name
             if (threadId && isServerThreadId(threadId)) {
@@ -494,6 +501,7 @@ export function TinkerChat({
         /* keep polling until max polls */
       }
       if (polls >= JOB_POLL_MAX) {
+        hasPendingJobRef.current = false
         setPendingJob(null)
         setRailNote(`Harness job ${jobId} (${harness}) is still running; reopen the thread later for its reply.`)
         return
@@ -602,7 +610,10 @@ export function TinkerChat({
     setModelChoice(agentById(t.agent_id).model)
     setActiveServerThreadByAgent((prev) => ({ ...prev, [t.agent_id]: t.thread_id }))
     syncUrlParams(t.agent_id, t.thread_id)
-    void fetchServerThreadMessages(t.thread_id, agentById(t.agent_id).name)
+    openThreadAbortRef.current?.abort()
+    const ac = new AbortController()
+    openThreadAbortRef.current = ac
+    void fetchServerThreadMessages(t.thread_id, agentById(t.agent_id).name, ac.signal)
     setMobilePane('chat')
   }
 
@@ -753,11 +764,16 @@ export function TinkerChat({
 
   const sendMessage = async () => {
     const text = input.trim()
-    if (!text || sending || pendingJob !== null || isActiveArchived) return
+    if (!text || sendInFlightRef.current || hasPendingJobRef.current || sending || pendingJob !== null || isActiveArchived) return
+    sendInFlightRef.current = true
     const nowLabel = formatMsgTime()
     const originAgentId = agent.id
     const originAgentName = agent.name
     const originServerThreadId = activeServerThreadId
+    const invalidateThreadFetch = (key: string | null) => {
+      if (!key) return
+      msgsReqSeqRef.current[key] = (msgsReqSeqRef.current[key] ?? 0) + 1
+    }
     const stillOnOriginView = () =>
       mountedRef.current &&
       activeViewRef.current.agentId === originAgentId &&
@@ -793,6 +809,7 @@ export function TinkerChat({
 
       const localTargetId = activeLocalThread?.id ?? localThreads[0]?.id
       if (useLiveThreads) {
+        invalidateThreadFetch(targetKey)
         setServerMessagesByThread((prev) => ({
           ...prev,
           [targetKey]: [...(prev[targetKey] ?? []).filter((m) => !m.synthetic), userMsg],
@@ -824,6 +841,8 @@ export function TinkerChat({
           }
           const tid = isServerThreadId(result.thread_id) ? result.thread_id : originServerThreadId
           const finalKey = tid ?? targetKey
+          invalidateThreadFetch(targetKey)
+          invalidateThreadFetch(finalKey)
           const userWithId: TinkerChatMsg = {
             ...userMsg,
             id: result.user_message_id ?? userMsg.id,
@@ -858,6 +877,8 @@ export function TinkerChat({
           const tid = useLiveThreads && isServerThreadId(q.thread_id) ? q.thread_id : originServerThreadId
           if (useLiveThreads) {
             const finalKey = tid ?? targetKey
+            invalidateThreadFetch(targetKey)
+            invalidateThreadFetch(finalKey)
             const userWithId: TinkerChatMsg = {
               ...userMsg,
               id: q.user_message_id ?? userMsg.id,
@@ -873,6 +894,7 @@ export function TinkerChat({
             }
             if (tid) void fetchServerThreads(originAgentId, showArchived)
           }
+          hasPendingJobRef.current = true
           setPendingJob({
             jobId: q.job_id,
             harness: q.harness,
@@ -904,6 +926,8 @@ export function TinkerChat({
         }
         const tid = err.history_recorded && isServerThreadId(err.thread_id) ? err.thread_id : originServerThreadId
         const finalKey = tid ?? targetKey
+        invalidateThreadFetch(targetKey)
+        invalidateThreadFetch(finalKey)
         const userWithId: TinkerChatMsg = {
           ...userMsg,
           id: err.user_message_id ?? userMsg.id,
@@ -929,6 +953,7 @@ export function TinkerChat({
           status: 'error',
         }
         if (useLiveThreads) {
+          invalidateThreadFetch(targetKey)
           setServerMessagesByThread((prev) => ({
             ...prev,
             [targetKey]: [...(prev[targetKey] ?? []), netMsg],
@@ -937,6 +962,7 @@ export function TinkerChat({
           setLocalThreads((prev) => appendLocalMessages(prev, localTargetId, [netMsg], originAgentName))
         }
       } finally {
+        sendInFlightRef.current = false
         if (mountedRef.current) setSending(false)
       }
       return
@@ -955,6 +981,7 @@ export function TinkerChat({
     if (targetId) {
       setLocalThreads((prev) => appendLocalMessages(prev, targetId, [userMsg, replyMsg], originAgentName))
     }
+    sendInFlightRef.current = false
     setSending(false)
   }
 

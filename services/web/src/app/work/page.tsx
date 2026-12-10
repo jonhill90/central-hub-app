@@ -34,7 +34,7 @@ function fromWorkTask(t: WorkTask): ManagedTask {
   }
 }
 
-export default async function Work(_props?: { searchParams?: Promise<{ project?: string; view?: string; task?: string }> }) {
+export default async function Work(_props: { searchParams?: Promise<{ project?: string; view?: string; task?: string }> }) {
   const [board, backlog] = await Promise.all([
     workBoardView(),
     hub().notebook.backlog().catch(() => ({ connected: false as const, reason: 'the program backlog cannot be read' })),

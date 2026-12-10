@@ -201,6 +201,48 @@ describe('TinkerChat split stage and action header (spec 0081)', () => {
     expect(code).not.toContain('react-resizable-panels')
     expect(code).not.toContain('BlueprintProvider')
     expect(code).toContain("'X-Central-Hub-Action': '1'")
+    expect(h).toContain('data-mobile-pane="chat"')
+    expect(h).toContain('tkr-chat-mobile-bar')
+    expect(h).toContain('Stage')
+    expect(h).toContain('Channels')
+  })
+})
+
+describe('Mobile (390x844) and cross-page consistency polish', () => {
+  it('hides the topbar theme switcher on <640px and exposes it in the mobile sidebar drawer', () => {
+    const shell = src('src/components/Shell.tsx')
+    const css = src('src/styles/tinker-v2.css')
+    expect(shell).toContain('tkr-theme-desktop hidden sm:inline-flex')
+    expect(shell).toContain('tkr-mobile-drawer-theme sm:hidden')
+    expect(shell).toContain('tkr-studio-pill')
+    expect(css).toContain('.tkr-theme-desktop')
+    expect(css).toContain('.tkr-mobile-drawer-theme')
+  })
+
+  it('uses responsive grids across AgentSheetForge, HubWorkManager, and Home/Studio blocks', () => {
+    const forge = html(createElement(AgentSheetForge))
+    expect(forge).toContain('grid-cols-2 lg:grid-cols-4')
+    expect(forge).toContain('grid-cols-1 gap-3.5 lg:grid-cols-[1.15fr_1fr]')
+    expect(forge).toContain('grid-cols-2 gap-2 sm:grid-cols-4')
+    expect(forge).toContain('flex-wrap gap-1.5 sm:grid sm:grid-cols-6')
+
+    const work = html(createElement(HubWorkManager, { initialTasks: [] }))
+    expect(work).toContain('flex-nowrap items-center gap-1.5 overflow-x-auto')
+    expect(work).toContain('whitespace-nowrap')
+    expect(work).toContain('snap-x snap-mandatory')
+    expect(work).toContain('w-[85vw]')
+
+    const home = html(createElement(HubPageView, { pageId: 'home', liveData: LIVE_DATA }))
+    expect(home).toContain('grid-cols-2 lg:grid-cols-4')
+    expect(home).toContain('grid-cols-2 gap-2 sm:grid-cols-3')
+  })
+
+  it('keeps horizontal tab strips scrollable without shrinking labels and prevents horizontal overflow', () => {
+    const css = src('src/styles/tinker-v2.css')
+    expect(css).toContain('.cx-nav a,')
+    expect(css).toContain('flex: 0 0 auto;')
+    expect(css).toContain('-webkit-line-clamp: 3;')
+    expect(css).toContain('overflow-x: clip;')
   })
 })
 

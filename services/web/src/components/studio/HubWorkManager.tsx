@@ -519,20 +519,20 @@ export function HubWorkManager({
       )}
 
       {/* Filter Bar */}
-      <div className="hub-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1">
-            <Search size={13} className="text-[var(--muted)]" />
+      <div className="hub-card flex flex-col gap-2.5 px-3 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
+        <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-1 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="flex w-full items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 sm:w-auto">
+            <Search size={13} className="shrink-0 text-[var(--muted)]" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search tasks, IDs, assignees…"
-              className="w-48 border-0 bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
+              className="w-full min-w-0 border-0 bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)] sm:w-48"
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Filter size={12} className="text-[var(--muted)]" />
+          <div className="flex w-full max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:w-auto sm:pb-0">
+            <Filter size={12} className="shrink-0 text-[var(--muted)]" />
             {(
               [
                 { id: 'active', label: `Active & Blocked (${counts.active + counts.owner})` },
@@ -545,7 +545,7 @@ export function HubWorkManager({
                 key={opt.id}
                 type="button"
                 onClick={() => setStatusFilter(opt.id)}
-                className={`hub-pill-btn ${statusFilter === opt.id ? 'active' : ''}`}
+                className={`hub-pill-btn shrink-0 whitespace-nowrap px-3 py-1.5 text-xs ${statusFilter === opt.id ? 'active' : ''}`}
               >
                 {opt.label}
               </button>
@@ -557,7 +557,7 @@ export function HubWorkManager({
           aria-label="Filter by Wave"
           value={waveFilter}
           onChange={(e) => setWaveFilter(e.target.value)}
-          className="hub-studio-select"
+          className="hub-studio-select w-full sm:w-auto"
         >
           {waves.map((w) => (
             <option key={w} value={w}>
@@ -570,14 +570,7 @@ export function HubWorkManager({
       {/* BOARD VIEW */}
       {view === 'board' && (
         <div
-          style={{
-            display: 'grid',
-            width: '100%',
-            gridTemplateColumns: 'repeat(5, minmax(220px, 1fr))',
-            gap: '12px',
-            overflowX: 'auto',
-            alignItems: 'start',
-          }}
+          className="flex w-full snap-x snap-mandatory gap-3 overflow-x-auto pb-2 md:grid md:[grid-template-columns:repeat(5,minmax(220px,1fr))] md:items-start md:pb-0"
         >
           {COLUMNS.map((col) => {
             const colItems = (statusFilter === 'active' && col.id === 'done'
@@ -587,7 +580,10 @@ export function HubWorkManager({
             const totalInCol = tasks.filter((t) => t.status === col.id && (waveFilter === 'All' || t.wave === waveFilter)).length
 
             return (
-              <div key={col.id} className="hub-card flex flex-col overflow-hidden">
+              <div
+                key={col.id}
+                className="hub-card flex w-[85vw] max-w-[340px] shrink-0 snap-start flex-col overflow-hidden md:w-auto md:max-w-none"
+              >
                 <div className="hub-card-head">
                   <span className="hub-card-title text-xs">
                     <span className="h-2 w-2 rounded-full" style={{ background: col.dot }} />
@@ -690,14 +686,7 @@ export function HubWorkManager({
 
       {/* ROADMAP / WAVES VIEW */}
       {view === 'roadmap' && (
-        <div
-          style={{
-            display: 'grid',
-            width: '100%',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
-            gap: '12px',
-          }}
-        >
+        <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {roadmapStats.map((w) => {
             const pct = w.total ? Math.round((w.done / w.total) * 100) : 0
             return (

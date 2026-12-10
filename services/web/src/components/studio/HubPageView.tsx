@@ -82,9 +82,9 @@ export function HubPageView({
     <>
       <section aria-label={page.name} className="flex flex-col gap-4">
         {showDashboardTabs && (
-          <header className="hub-puck-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="mr-1 flex items-center gap-2">
+          <header className="hub-puck-toolbar flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] pb-3">
+            <div className="flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
+              <div className="mr-1 flex shrink-0 items-center gap-2">
                 <LayoutDashboard size={17} className="text-[var(--accent)]" />
                 <h1 className="m-0 text-lg font-semibold tracking-tight text-[var(--text)]">Dashboards</h1>
               </div>
@@ -94,7 +94,7 @@ export function HubPageView({
                 return (
                   <div
                     key={p.id}
-                    className={`inline-flex items-center rounded-lg border text-xs font-medium transition-colors ${
+                    className={`inline-flex shrink-0 items-center rounded-lg border text-xs font-medium transition-colors ${
                       active
                         ? 'border-[color:color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent-soft)] text-[var(--text)]'
                         : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
@@ -103,7 +103,7 @@ export function HubPageView({
                     <button
                       type="button"
                       onClick={() => setActiveDashId(p.id)}
-                      className="cursor-pointer border-0 bg-transparent px-3 py-1.5 text-inherit"
+                      className="cursor-pointer whitespace-nowrap border-0 bg-transparent px-3 py-1.5 text-inherit"
                     >
                       {p.name}
                     </button>

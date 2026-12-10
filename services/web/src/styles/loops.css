@@ -144,5 +144,6 @@
   .lg-hint { display: none; }
   .lx-runs { margin-left: 0; }
   .lx-search { max-width: none; flex-basis: 100%; }
+  .lg-inspector .lg-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 html[data-motion="reduced"] .lg-edge, html[data-motion="reduced"] .lg-pill-g, html[data-motion="reduced"] .lg-node { transition: none; }

@@ -72,7 +72,7 @@ import math
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from .checkpoint import RUN_ID, CheckpointError, canonical_json
 from .graph_analyze import contradictions
@@ -2229,16 +2229,123 @@ def _usable(model: dict, providers: dict[str, dict]) -> bool:
     return bool(model["enabled"]) and provider is not None and bool(provider["enabled"])
 
 
-def score_models(data: dict) -> list[dict]:
-    """Each usable model's score, reliability x health x speed, highest first: reliability is (ok + 1) / (calls + 2)
-    over the recent steps that ran on it (Laplace's rule, so a model never used is 0.5); health is its provider's last
-    probe (connected 1.0, auth_required 0.9, never probed 0.8, degraded 0.5, not_connected 0.3); speed is 0.5 + 0.5 x
-    (0.6 x its tokens a second over the fastest's + 0.4 x the lowest latency over its own), an unmeasured part 0.5."""
+EFFICIENCY_FLOOR = 0.85
+
+
+def _finite_float(value: Any, *, allow_zero: bool) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num):
+        return None
+    if allow_zero:
+        return num if num >= 0.0 else None
+    return num if num > 0.0 else None
+
+
+def _usage_per_call(entry: Mapping[str, Any] | None) -> tuple[float | None, float | None]:
+    """Extract (cost_per_call, tokens_per_call) from a usage_by_model entry; None for missing or invalid metrics."""
+    if not isinstance(entry, Mapping):
+        return None, None
+    calls = _finite_float(entry.get("calls"), allow_zero=False)
+    cost = _finite_float(entry.get("cost_per_call"), allow_zero=True)
+    if cost is None:
+        cost = _finite_float(entry.get("avg_cost_usd"), allow_zero=True)
+    if cost is None and calls is not None:
+        total_cost = _finite_float(entry.get("cost_usd"), allow_zero=True)
+        if total_cost is None:
+            total_cost = _finite_float(entry.get("total_cost_usd"), allow_zero=True)
+        if total_cost is not None:
+            cost = total_cost / calls
+    tokens = _finite_float(entry.get("tokens_per_call"), allow_zero=False)
+    if tokens is None:
+        tokens = _finite_float(entry.get("avg_tokens"), allow_zero=False)
+    if tokens is None and calls is not None:
+        total_tokens = _finite_float(entry.get("tokens_total"), allow_zero=False)
+        if total_tokens is None:
+            total_tokens = _finite_float(entry.get("tokens"), allow_zero=False)
+        if total_tokens is None:
+            t_in = _finite_float(entry.get("tokens_in"), allow_zero=True)
+            t_out = _finite_float(entry.get("tokens_out"), allow_zero=True)
+            if t_in is not None or t_out is not None:
+                combined = (t_in or 0.0) + (t_out or 0.0)
+                total_tokens = combined if combined > 0.0 else None
+        if total_tokens is not None:
+            tokens = total_tokens / calls
+    return cost, tokens
+
+
+def _efficiency_factors(
+    models: list[dict], usage_by_model: Mapping[str, Mapping[str, Any]]
+) -> dict[str, float]:
+    """Bounded efficiency multiplier in [EFFICIENCY_FLOOR, 1.0] favoring lower observed cost/token burn per call
+    without allowing an unreliable model to outrank a reliable one."""
+    cost_map: dict[str, float | None] = {}
+    tok_map: dict[str, float | None] = {}
+    for m in models:
+        mid = m["model_id"]
+        c, tok = _usage_per_call(usage_by_model.get(mid))
+        cost_map[mid] = c
+        tok_map[mid] = tok
+    costs = [c for c in cost_map.values() if c is not None]
+    toks = [t for t in tok_map.values() if t is not None]
+    min_cost = min(costs) if costs else None
+    max_cost = max(costs) if costs else None
+    min_tok = min(toks) if toks else None
+    factors: dict[str, float] = {}
+    span = 1.0 - EFFICIENCY_FLOOR
+    for m in models:
+        mid = m["model_id"]
+        c_norm: float | None = None
+        if costs:
+            c = cost_map[mid]
+            if c is None:
+                c_norm = 0.5
+            elif max_cost == 0.0 or max_cost == min_cost:
+                c_norm = 1.0
+            elif min_cost == 0.0:
+                c_norm = max(0.0, 1.0 - (c / max_cost))  # type: ignore[operator]
+            else:
+                c_norm = min(1.0, min_cost / c)  # type: ignore[operator]
+        t_norm: float | None = None
+        if toks:
+            t = tok_map[mid]
+            if t is None:
+                t_norm = 0.5
+            else:
+                t_norm = min(1.0, min_tok / t)  # type: ignore[operator]
+        if c_norm is not None and t_norm is not None:
+            raw = 0.7 * c_norm + 0.3 * t_norm
+        elif c_norm is not None:
+            raw = c_norm
+        elif t_norm is not None:
+            raw = t_norm
+        else:
+            factors[mid] = 1.0
+            continue
+        factors[mid] = max(EFFICIENCY_FLOOR, min(1.0, EFFICIENCY_FLOOR + span * raw))
+    return factors
+
+
+def score_models(
+    data: dict,
+    usage_by_model: Mapping[str, Mapping[str, Any]] | None = None,
+) -> list[dict]:
+    """Each usable model's score, reliability x health x speed (and optional bounded efficiency from `usage_by_model`),
+    highest first: reliability is (ok + 1) / (calls + 2) over the recent steps that ran on it (Laplace's rule, so a
+    model never used is 0.5); health is its provider's last probe (connected 1.0, auth_required 0.9, never probed 0.8,
+    degraded 0.5, not_connected 0.3); speed is 0.5 + 0.5 x (0.6 x its tokens a second over the fastest's + 0.4 x the
+    lowest latency over its own), an unmeasured part 0.5. When `usage_by_model` is provided, a bounded efficiency factor
+    in [0.85, 1.0] favors lower observed cost/token burn per call when reliability and health are comparable."""
     providers = data["providers"]
     models = [m for m in data["models"] if _usable(m, providers)]
     tps = [m["tokens_per_sec"] for m in models if m["tokens_per_sec"]]
     lat = [m["latency_ms"] for m in models if m["latency_ms"]]
     best_tps, best_lat = max(tps, default=None), min(lat, default=None)
+    efficiencies = _efficiency_factors(models, usage_by_model) if usage_by_model is not None else None
     out = []
     for m in models:
         calls = data["model_calls"].get(m["model_id"], {"calls": 0, "ok": 0})
@@ -2248,9 +2355,19 @@ def score_models(data: dict) -> list[dict]:
         t = m["tokens_per_sec"] / best_tps if m["tokens_per_sec"] and best_tps else 0.5
         lt = best_lat / m["latency_ms"] if m["latency_ms"] and best_lat else 0.5
         speed = 0.5 + 0.5 * (0.6 * t + 0.4 * lt)
-        out.append({"model_id": m["model_id"], "provider_id": m["provider_id"], "lane": provider["lane"],
-                    "calls": calls["calls"], "reliability": round(reliability, 4), "health": health,
-                    "speed": round(speed, 4), "score": round(reliability * health * speed, 4)})
+        base_score = reliability * health * speed
+        row: dict[str, Any] = {
+            "model_id": m["model_id"], "provider_id": m["provider_id"], "lane": provider["lane"],
+            "calls": calls["calls"], "reliability": round(reliability, 4), "health": health,
+            "speed": round(speed, 4),
+        }
+        if efficiencies is not None:
+            eff = efficiencies[m["model_id"]]
+            row["efficiency"] = round(eff, 4)
+            row["score"] = round(base_score * eff, 4)
+        else:
+            row["score"] = round(base_score, 4)
+        out.append(row)
     return sorted(out, key=lambda r: (-r["score"], r["model_id"]))
 
 
@@ -2305,12 +2422,15 @@ def agent_lane(agent: dict, data: dict) -> str:
     return "verify" if _VERIFY_ROLE.search(agent.get("role") or "") else "heavy"
 
 
-def routing_plan(data: dict) -> dict:
+def routing_plan(
+    data: dict,
+    usage_by_model: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict:
     """Each lane's primary and fallback model, and the agents whose models would change. fast: the open-weight fast
     models by speed then score (any model when there is none); heavy: the others by score; verify: by reliability x
     health, its primary on another provider than heavy's when one is there. A fallback is on another provider than its
     primary when one is there."""
-    scores = score_models(data)
+    scores = score_models(data, usage_by_model=usage_by_model)
 
     def pick(ranked: list[dict], avoid: str | None = None) -> tuple[str | None, str | None]:
         if not ranked:

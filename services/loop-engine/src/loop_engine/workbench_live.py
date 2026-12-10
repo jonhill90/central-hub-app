@@ -89,10 +89,13 @@ from .workbench_chat import (
     Transport,
     agent_policy,
     default_transport,
+    fetch_retryable_reason,
+    http_retryable_reason,
     parse_reply,
     price,
     provider_call,
     system_prompt,
+    transport_exception_retryable_reason,
 )
 
 LIVE_ENV = "LOOP_ENGINE_ALLOW_LIVE_WORKBENCH"
@@ -123,9 +126,13 @@ class ReplyArtifact:
 class _Refused(Exception):
     """A call the live path refused before or at the provider; its message is a fixed sentence."""
 
-    def __init__(self, status: str, message: str) -> None:
+    def __init__(self, status: str, message: str, *, code: str | None = None,
+                 retryable_reason: str | None = None, extra: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.code = code
+        self.retryable_reason = retryable_reason
+        self.extra = dict(extra) if extra else {}
 
 
 class WorkbenchNodeExecutor:
@@ -147,6 +154,7 @@ class WorkbenchNodeExecutor:
         connectors: Any = None,
         store_factory: Callable[[], Any] | None = None,
         judge_agents: frozenset[str] = frozenset(),
+        policy: PolicySpec | None = None,
     ) -> None:
         self._factory = workbench_factory
         self._gate = gate
@@ -161,6 +169,7 @@ class WorkbenchNodeExecutor:
         self._connectors = connectors
         self._store = store_factory
         self._judge_agents = judge_agents
+        self._policy_override = policy
 
     def execute(self, request: NodeRequest) -> NodeResult:
         if request.kind == "script":
@@ -173,7 +182,10 @@ class WorkbenchNodeExecutor:
         try:
             text, tokens_in, tokens_out, meta = self._call(request)
         except _Refused as exc:
-            return NodeResult(exc.status, blocked, {"error": str(exc), "agent": request.agent})
+            err_output: dict[str, Any] = {"error": str(exc), "agent": request.agent}
+            if exc.extra:
+                err_output.update(exc.extra)
+            return NodeResult(exc.status, blocked, err_output)
         if request.kind == "worker":
             self._artifact.set(text)
             return NodeResult("ok", None, {"summary": text, **meta}, tokens_in, tokens_out)
@@ -220,46 +232,102 @@ class WorkbenchNodeExecutor:
 
     def _call(self, request: NodeRequest) -> tuple[str, int, int, dict]:
         if not request.agent:
-            raise _Refused("crash", "the node names no workbench agent")
+            raise _Refused("crash", "the node names no workbench agent", code="no_agent")
         with contextlib.closing(self._factory()) as store:
             agent, assigned = self._agent_for(request, store)
             if agent is None:
-                raise _Refused("crash", "the node's workbench agent does not exist")
+                raise _Refused("crash", "the node's workbench agent does not exist", code="agent_not_found")
             model_id = agent.get("primary_model")
             if not model_id:
-                raise _Refused("crash", "the node's workbench agent has no primary model")
-            model = store.get_model(model_id)
-            provider = store.get_provider(model["provider_id"]) if model is not None else None
+                raise _Refused("crash", "the node's workbench agent has no primary model", code="no_model_configured")
             connectors = bound_connectors(store, agent)  # spec 0046
         try:
-            policy = agent_policy(agent)
+            policy = self._policy_override if self._policy_override is not None else agent_policy(agent)
         except Exception:  # noqa: BLE001 - a policy that cannot be built refuses the call
-            raise _Refused("crash", GATE_DETAIL["policy_invalid"]) from None
+            raise _Refused("crash", GATE_DETAIL["policy_invalid"], code="policy_invalid") from None
         system, _ = system_prompt(agent)
         brief = _brief(request)
         bundle = build_context(agent, brief, self._facts, connectors=connectors)
         system = f"{system}\n\n{bundle.text}\n\n{_instructions(request)}"
         messages = [{"role": "user", "content": brief}]
+        prompt_tokens = estimate_tokens(system, messages[0]["content"])
+        try:
+            return self._call_model(
+                request, agent, assigned, connectors, policy, model_id, system, brief, messages,
+                prompt_tokens, bundle.meta,
+            )
+        except _Refused as primary_exc:
+            retry_reason = primary_exc.retryable_reason
+            fallback_id = agent.get("fallback_model")
+            if not retry_reason or not fallback_id or fallback_id == model_id:
+                raise
+            try:
+                text, tokens_in, tokens_out, meta = self._call_model(
+                    request, agent, assigned, connectors, policy, fallback_id, system, brief, messages,
+                    prompt_tokens, bundle.meta,
+                )
+            except _Refused as fallback_exc:
+                primary_code = primary_exc.code or retry_reason
+                fallback_code = fallback_exc.code or "provider_error"
+                raise _Refused(
+                    primary_exc.status,
+                    f"primary model {model_id} failed ({primary_code}); fallback model {fallback_id} failed ({fallback_code})",
+                    code=primary_code,
+                    extra={
+                        "primary_model": model_id,
+                        "primary_error_code": primary_code,
+                        "primary_reason": retry_reason,
+                        "fallback_model": fallback_id,
+                        "fallback_error_code": fallback_code,
+                    },
+                ) from None
+            meta["fallback_used"] = True
+            meta["fallback_from"] = model_id
+            meta["fallback_reason"] = retry_reason
+            meta["model"] = fallback_id
+            return text, tokens_in, tokens_out, meta
+
+    def _call_model(
+        self,
+        request: NodeRequest,
+        agent: dict,
+        assigned: dict,
+        connectors: list[dict],
+        policy: PolicySpec,
+        model_id: str,
+        system: str,
+        brief: str,
+        messages: list[dict],
+        prompt_tokens: int,
+        context_meta: dict,
+    ) -> tuple[str, int, int, dict]:
         egress = self._gate.admit_egress_text((system, brief))
         if not egress.allowed:
             rule = egress.snapshot.get("rule", "secret")
-            raise _Refused("crash", f"the policy gate refused the call ({egress.reason}: {rule})")
+            raise _Refused("crash", f"the policy gate refused the call ({egress.reason}: {rule})",
+                           code=egress.reason)
+        with contextlib.closing(self._factory()) as store:
+            model = store.get_model(model_id)
+            provider = store.get_provider(model["provider_id"]) if model is not None else None
         subscription = provider is not None and provider["kind"] == "acpx_harness"  # spec 0044: costs 0
         priced = subscription or model is None or (model.get("input_cost_per_mtok") is not None
                                                    and model.get("output_cost_per_mtok") is not None)
-        prompt_tokens = estimate_tokens(system, messages[0]["content"])
         decision = self._gate.admit_model(
             policy, model_id, prompt_tokens, priced=priced, reserve=True,
             estimated_cost=Decimal(0) if subscription else None if model is None else price(
                 model, prompt_tokens, RESERVED_REPLY_TOKENS),
         )
         if not decision.allowed:
-            raise _Refused("crash", f"the policy gate refused the call ({decision.reason})")
+            raise _Refused("crash", f"the policy gate refused the call ({decision.reason})", code=decision.reason)
         try:
-            if model is None or not model["enabled"] or provider is None or not provider["enabled"]:
-                raise _Refused("crash", "the agent's model or its provider is missing or switched off")
+            if model is None or not model["enabled"]:
+                raise _Refused("crash", "the agent's model or its provider is missing or switched off",
+                               code="model_not_available", retryable_reason="model_not_available")
+            if provider is None or not provider["enabled"]:
+                raise _Refused("crash", "the agent's model or its provider is missing or switched off",
+                               code="provider_disabled", retryable_reason="provider_disabled")
             if provider["kind"] == "acpx_harness":
-                return self._via_harness(request, agent, policy, model_id, provider, system, brief, bundle.meta)
+                return self._via_harness(request, agent, policy, model_id, provider, system, brief, context_meta)
             try:
                 key = resolve_provider_secret(provider["kind"], provider["base_url"], provider["secret_ref"],
                                               environ=self._environ, secrets_dir=self._secrets_dir)
@@ -267,11 +335,13 @@ class WorkbenchNodeExecutor:
                 call = provider_call(provider, key, model_id, system, messages,
                                      tools=tool_definitions(provider["kind"], tools) if tools else None)
             except SecretResolutionError as exc:
-                raise _Refused("crash", f"the provider's key is not available ({exc.code})") from None
+                raise _Refused("crash", f"the provider's key is not available ({exc.code})", code=exc.code) from None
             except EgressNotAllowed:  # spec 0075
-                raise _Refused("crash", "the provider's base_url is not one c1 can reach (egress_not_allowed)") from None
+                raise _Refused("crash", "the provider's base_url is not one c1 can reach (egress_not_allowed)",
+                               code="egress_not_allowed") from None
             except WorkbenchInvalid:
-                raise _Refused("crash", "the provider's base_url is not one the workbench allows") from None
+                raise _Refused("crash", "the provider's base_url is not one the workbench allows",
+                               code="provider_error") from None
             started = time.monotonic()
             if tools:
                 reply, tool_audit = self._tool_loop(request, agent, policy, model_id, provider, key, system, messages,
@@ -281,7 +351,8 @@ class WorkbenchNodeExecutor:
                 try:
                     reply = parse_reply(provider["kind"], answer.body)
                 except (ValueError, UnicodeDecodeError, KeyError, TypeError, RecursionError):
-                    raise _Refused("malformed", f"the provider's answer is not a {provider['kind']} chat reply") from None
+                    raise _Refused("malformed", f"the provider's answer is not a {provider['kind']} chat reply",
+                                   code="malformed_reply") from None
                 tool_audit = None
             latency = int(round((time.monotonic() - started) * 1000))
             text = redact(reply.text, [key] if key else [])[:REPLY_MAX]
@@ -298,7 +369,7 @@ class WorkbenchNodeExecutor:
             "cost_usd": None if cost is None else str(cost), "latency_ms": latency, "tokens_per_sec": speed,
             "usage_recorded": recorded,
             "tokens_estimated": reply.tokens_in is None or reply.tokens_out is None,
-            "context": context_summary(bundle.meta),
+            "context": context_summary(context_meta),
         }
         if assigned:
             meta["assignee"] = assigned
@@ -310,11 +381,15 @@ class WorkbenchNodeExecutor:
         try:
             answer = self._transport(call)
         except FetchError as exc:
-            raise _Refused("crash", f"the provider could not be reached ({exc.reason})") from None
-        except Exception:  # noqa: BLE001 - a transport that fails in any other way is a failed call
-            raise _Refused("crash", "the provider could not be reached") from None
+            raise _Refused("crash", f"the provider could not be reached ({exc.reason})",
+                           code="provider_error", retryable_reason=fetch_retryable_reason(exc.reason)) from None
+        except Exception as exc:  # noqa: BLE001 - a transport that fails in any other way is a failed call
+            raise _Refused("crash", "the provider could not be reached",
+                           code="provider_error",
+                           retryable_reason=transport_exception_retryable_reason(exc)) from None
         if not 200 <= answer.status < 300:
-            raise _Refused("crash", f"the provider answered HTTP {answer.status}")
+            raise _Refused("crash", f"the provider answered HTTP {answer.status}",
+                           code="provider_error", retryable_reason=http_retryable_reason(answer.status))
         return answer
 
     def _tools(self, request: NodeRequest, agent: dict, provider: dict, connectors: list[dict]) -> dict:
@@ -344,7 +419,12 @@ class WorkbenchNodeExecutor:
                 if not again.allowed:
                     raise _Refused("crash", f"the policy gate refused a tool round ({again.reason})")
                 call = provider_call(provider, key, model_id, system, convo, tools=tool_definitions(kind, tools))
-            answer = self._send(call)
+            try:
+                answer = self._send(call)
+            except _Refused as exc:
+                if round_num > 1:
+                    raise _Refused(exc.status, str(exc), code=exc.code) from None
+                raise
             try:
                 reply = parse_tool_reply(kind, answer.body)
             except (ValueError, UnicodeDecodeError, KeyError, TypeError, RecursionError):

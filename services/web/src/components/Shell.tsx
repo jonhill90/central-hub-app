@@ -302,15 +302,20 @@ export function Shell({
         <div className="tools">
           <button
             type="button"
-            className="tkr-theme-pill"
+            className="tkr-theme-pill tkr-studio-pill"
             onClick={launchStudioForCurrentRoute}
             title="Open Central Hub Native Studio to edit pages, widgets, sidebar drawers, and themes"
           >
-            <Sparkles size={13} className="text-[var(--accent)]" aria-hidden="true" />
+            <Sparkles size={13} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <span>Studio</span>
           </button>
-          <button type="button" className="tkr-theme-pill" onClick={cycleTheme} title="Switch theme preset">
-            <PaletteIcon size={13} aria-hidden="true" />
+          <button
+            type="button"
+            className="tkr-theme-pill tkr-theme-desktop hidden sm:inline-flex"
+            onClick={cycleTheme}
+            title="Switch theme preset"
+          >
+            <PaletteIcon size={13} className="shrink-0" aria-hidden="true" />
             <span>{THEME_LABELS[doc.theme]}</span>
           </button>
           <Bell_ asks={asks} />
@@ -322,6 +327,19 @@ export function Shell({
 
       <nav id="side" className="side" aria-label="Main">
         <CleanSidebarNav collapsed={collapsed} openGroups={openGroups} setOpenGroups={setOpenGroups} />
+
+        <div className="tkr-mobile-drawer-theme sm:hidden">
+          <button
+            type="button"
+            className="tkr-drawer-theme-btn"
+            onClick={cycleTheme}
+            title="Switch theme preset"
+          >
+            <PaletteIcon size={15} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+            <span className="flex-1 text-left">Theme</span>
+            <span className="tkr-drawer-theme-val">{THEME_LABELS[doc.theme]}</span>
+          </button>
+        </div>
 
         <button
           type="button"

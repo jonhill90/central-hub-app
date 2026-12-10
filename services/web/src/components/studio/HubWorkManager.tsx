@@ -519,20 +519,20 @@ export function HubWorkManager({
       )}
 
       {/* Filter Bar */}
-      <div className="hub-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="hub-card work-filter-bar">
+        <div className="work-filter-left">
           <div className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1">
-            <Search size={13} className="text-[var(--muted)]" />
+            <Search size={13} className="shrink-0 text-[var(--muted)]" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search tasks, IDs, assignees…"
-              className="w-48 border-0 bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
+              className="w-full min-w-0 border-0 bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)] sm:w-48"
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Filter size={12} className="text-[var(--muted)]" />
+          <div className="work-filter-pills">
+            <Filter size={12} className="shrink-0 text-[var(--muted)]" />
             {(
               [
                 { id: 'active', label: `Active & Blocked (${counts.active + counts.owner})` },
@@ -545,7 +545,7 @@ export function HubWorkManager({
                 key={opt.id}
                 type="button"
                 onClick={() => setStatusFilter(opt.id)}
-                className={`hub-pill-btn ${statusFilter === opt.id ? 'active' : ''}`}
+                className={`hub-pill-btn shrink-0 whitespace-nowrap ${statusFilter === opt.id ? 'active' : ''}`}
               >
                 {opt.label}
               </button>
@@ -557,7 +557,7 @@ export function HubWorkManager({
           aria-label="Filter by Wave"
           value={waveFilter}
           onChange={(e) => setWaveFilter(e.target.value)}
-          className="hub-studio-select"
+          className="hub-studio-select w-full sm:w-auto"
         >
           {waves.map((w) => (
             <option key={w} value={w}>
@@ -569,16 +569,7 @@ export function HubWorkManager({
 
       {/* BOARD VIEW */}
       {view === 'board' && (
-        <div
-          style={{
-            display: 'grid',
-            width: '100%',
-            gridTemplateColumns: 'repeat(5, minmax(220px, 1fr))',
-            gap: '12px',
-            overflowX: 'auto',
-            alignItems: 'start',
-          }}
-        >
+        <div className="work-board-grid">
           {COLUMNS.map((col) => {
             const colItems = (statusFilter === 'active' && col.id === 'done'
               ? tasks.filter((t) => t.status === 'done' && (waveFilter === 'All' || t.wave === waveFilter)).slice(0, 10)
@@ -587,7 +578,10 @@ export function HubWorkManager({
             const totalInCol = tasks.filter((t) => t.status === col.id && (waveFilter === 'All' || t.wave === waveFilter)).length
 
             return (
-              <div key={col.id} className="hub-card flex flex-col overflow-hidden">
+              <div
+                key={col.id}
+                className="hub-card work-board-col flex flex-col overflow-hidden"
+              >
                 <div className="hub-card-head">
                   <span className="hub-card-title text-xs">
                     <span className="h-2 w-2 rounded-full" style={{ background: col.dot }} />
@@ -690,14 +684,7 @@ export function HubWorkManager({
 
       {/* ROADMAP / WAVES VIEW */}
       {view === 'roadmap' && (
-        <div
-          style={{
-            display: 'grid',
-            width: '100%',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
-            gap: '12px',
-          }}
-        >
+        <div className="work-roadmap-grid">
           {roadmapStats.map((w) => {
             const pct = w.total ? Math.round((w.done / w.total) * 100) : 0
             return (

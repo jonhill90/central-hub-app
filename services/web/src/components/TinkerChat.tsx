@@ -1,5 +1,5 @@
 'use client'
-import { useRef, useState } from 'react'
+import { useRef, useState, type CSSProperties } from 'react'
 import {
   Bot,
   FileCode2,
@@ -57,6 +57,7 @@ export function TinkerChat({
   )
   const [modelChoice, setModelChoice] = useState(roster[0].model)
   const [mode, setMode] = useState<'focus' | 'stage'>('stage')
+  const [mobilePane, setMobilePane] = useState<'chat' | 'stage' | 'channels'>('chat')
   const [stageTab, setStageTab] = useState<'vnc' | 'terminal' | 'diff' | 'loop'>('vnc')
   const [showThreads, setShowThreads] = useState(true)
   const [stagePct, setStagePct] = useState(56)
@@ -80,9 +81,10 @@ export function TinkerChat({
   const agent = roster.find((a) => a.id === selectedId) ?? roster[0]
   const toggleThreads = () => setShowThreads((prev) => !prev)
 
-  const selectAgent = (a: ChatAgentItem) => {
+  const selectAgent = (a: ChatAgentItem, switchToChat = false) => {
     setSelectedId(a.id)
     setModelChoice(a.model)
+    if (switchToChat) setMobilePane('chat')
   }
 
   const sendMessage = async () => {
@@ -142,7 +144,7 @@ export function TinkerChat({
   const renderStage = () => (
     <div className="tkr-stage">
       <div className="tkr-stage-bar">
-        <div className="tkr-segmented" role="tablist" aria-label="Live stage view">
+        <div className="tkr-segmented tkr-stage-tabs" role="tablist" aria-label="Live stage view">
           <button type="button" className={`tkr-seg-btn${stageTab === 'vnc' ? ' active' : ''}`} onClick={() => setStageTab('vnc')}>
             <Monitor size={13} /> Desktop (VNC)
           </button>
@@ -157,7 +159,7 @@ export function TinkerChat({
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="tkr-badge ok">
             <span className="tkr-dot live" />
             {paused ? 'Paused' : 'Live Stage'}
@@ -286,9 +288,9 @@ export function TinkerChat({
             }}
           />
           <div className="tkr-composer-foot">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
               <select
-                className="tkr-composer-select"
+                className="tkr-composer-select max-w-full"
                 aria-label="Select agent"
                 value={agent.id}
                 onChange={(e) => {
@@ -303,7 +305,7 @@ export function TinkerChat({
                 ))}
               </select>
               <select
-                className="tkr-composer-select"
+                className="tkr-composer-select max-w-full"
                 aria-label="Select model"
                 value={modelChoice}
                 onChange={(e) => setModelChoice(e.target.value)}
@@ -316,7 +318,7 @@ export function TinkerChat({
 
             <button
               type="button"
-              className="tkr-btn tkr-btn-primary"
+              className="tkr-btn tkr-btn-primary shrink-0"
               style={{ height: 30, padding: '0 12px' }}
               disabled={sending || !input.trim()}
               onClick={() => void sendMessage()}
@@ -330,20 +332,26 @@ export function TinkerChat({
   )
 
   return (
-    <div className="tkr-chat-shell">
+    <div className="tkr-chat-shell" data-mobile-pane={mobilePane}>
       <div className="tkr-chat-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button type="button" className="tkr-btn" style={{ height: 30, padding: '0 9px' }} onClick={toggleThreads} title="Toggle channels rail">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          <button
+            type="button"
+            className="tkr-btn tkr-chat-desktop-only shrink-0"
+            style={{ height: 30, padding: '0 9px' }}
+            onClick={toggleThreads}
+            title="Toggle channels rail"
+          >
             <PanelLeft size={15} />
           </button>
-          <span className={`tkr-dot${agent.status === 'online' ? ' live' : ''}`} />
-          <strong style={{ fontSize: 14 }}>{agent.name}</strong>
-          <span className="tkr-page-sub">{agent.role}</span>
+          <span className={`tkr-dot shrink-0${agent.status === 'online' ? ' live' : ''}`} />
+          <strong className="shrink-0 truncate text-sm max-w-[140px] sm:max-w-none">{agent.name}</strong>
+          <span className="tkr-page-sub min-w-0 truncate">{agent.role}</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className="tkr-badge">Web · Phone · Rex</span>
-          <div className="tkr-segmented" role="group" aria-label="Chat layout mode">
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="tkr-badge tkr-chat-md-only">Web · Phone · Rex</span>
+          <div className="tkr-segmented tkr-chat-desktop-only" role="group" aria-label="Chat layout mode">
             <button type="button" className={`tkr-seg-btn${mode === 'stage' ? ' active' : ''}`} onClick={() => setMode('stage')}>
               <Monitor size={13} /> Live Stage
             </button>
@@ -351,12 +359,59 @@ export function TinkerChat({
               <MessageSquare size={13} /> Focus
             </button>
           </div>
+          <button
+            type="button"
+            className="tkr-btn tkr-chat-mobile-only"
+            style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+            title="New conversation"
+            onClick={() => {
+              setMessages([
+                { id: `new-${Date.now()}`, who: 'agent', sender: agent.name, text: `Started a fresh thread with ${agent.name}.`, ts: 'now' },
+              ])
+              setMobilePane('chat')
+            }}
+          >
+            <Plus size={13} /> New
+          </button>
+        </div>
+      </div>
+
+      {/* Sticky mobile segmented view bar (<1024px): only one full-width pane renders at a time */}
+      <div className="tkr-chat-mobile-bar">
+        <div className="tkr-segmented tkr-chat-mobile-seg" role="group" aria-label="Chat view">
+          <button
+            type="button"
+            aria-pressed={mobilePane === 'chat'}
+            className={`tkr-seg-btn${mobilePane === 'chat' ? ' active' : ''}`}
+            onClick={() => setMobilePane('chat')}
+          >
+            <MessageSquare size={13} /> Chat
+          </button>
+          <button
+            type="button"
+            aria-pressed={mobilePane === 'stage'}
+            className={`tkr-seg-btn${mobilePane === 'stage' ? ' active' : ''}`}
+            onClick={() => setMobilePane('stage')}
+          >
+            <Monitor size={13} /> Stage
+          </button>
+          <button
+            type="button"
+            aria-pressed={mobilePane === 'channels'}
+            className={`tkr-seg-btn${mobilePane === 'channels' ? ' active' : ''}`}
+            onClick={() => setMobilePane('channels')}
+          >
+            <PanelLeft size={13} /> Channels
+          </button>
         </div>
       </div>
 
       <div className="tkr-chat-body">
-        {showThreads && (
-          <aside className="tkr-chat-rail-left" aria-label="Agent channels and threads">
+        {(showThreads || mobilePane === 'channels') && (
+          <aside
+            className={`tkr-chat-rail-left tkr-pane-channels${!showThreads ? ' tkr-desktop-hidden' : ''}`}
+            aria-label="Agent channels and threads"
+          >
             <div className="tkr-rail-sec">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <span className="tkr-rail-label" style={{ margin: 0 }}>Channels</span>
@@ -364,11 +419,12 @@ export function TinkerChat({
                   type="button"
                   className="tkr-nav-mini-btn"
                   title="New conversation"
-                  onClick={() =>
+                  onClick={() => {
                     setMessages([
                       { id: `new-${Date.now()}`, who: 'agent', sender: agent.name, text: `Started a fresh thread with ${agent.name}.`, ts: 'now' },
                     ])
-                  }
+                    setMobilePane('chat')
+                  }}
                 >
                   <Plus size={14} />
                 </button>
@@ -378,7 +434,7 @@ export function TinkerChat({
                   key={a.id}
                   type="button"
                   className={`tkr-agent-chan${a.id === agent.id ? ' active' : ''}`}
-                  onClick={() => selectAgent(a)}
+                  onClick={() => selectAgent(a, true)}
                 >
                   <span className={`tkr-dot${a.status === 'online' ? ' live' : ''}`} />
                   <Bot size={14} />
@@ -395,41 +451,41 @@ export function TinkerChat({
           </aside>
         )}
 
-        <div ref={splitRef} style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex' }}>
-          {mode === 'stage' ? (
-            <>
-              <div style={{ flex: `0 0 ${stagePct}%`, minWidth: '30%', height: '100%' }}>
-                {renderStage()}
-              </div>
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize live stage and chat"
-                className="tkr-splitter"
-                onPointerDown={(e) => {
-                  draggingRef.current = true
-                  e.currentTarget.setPointerCapture(e.pointerId)
-                }}
-                onPointerMove={(e) => {
-                  if (!draggingRef.current || !splitRef.current) return
-                  const rect = splitRef.current.getBoundingClientRect()
-                  if (rect.width <= 0) return
-                  const next = Math.min(76, Math.max(30, Math.round(((e.clientX - rect.left) / rect.width) * 100)))
-                  setStagePct(next)
-                }}
-                onPointerUp={() => {
-                  draggingRef.current = false
-                }}
-              />
-              <div style={{ flex: 1, minWidth: '24%', height: '100%' }}>
-                {renderChatColumn(false)}
-              </div>
-            </>
-          ) : (
-            <div style={{ flex: 1, minWidth: 0, height: '100%' }}>
-              {renderChatColumn(true)}
+        <div
+          ref={splitRef}
+          className="tkr-chat-split"
+          style={{ '--stage-pct': `${stagePct}%` } as CSSProperties}
+        >
+          {(mode === 'stage' || mobilePane === 'stage') && (
+            <div className={`tkr-pane-stage${mode !== 'stage' ? ' tkr-desktop-hidden' : ''}`}>
+              {renderStage()}
             </div>
           )}
+          {mode === 'stage' && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize live stage and chat"
+              className="tkr-splitter"
+              onPointerDown={(e) => {
+                draggingRef.current = true
+                e.currentTarget.setPointerCapture(e.pointerId)
+              }}
+              onPointerMove={(e) => {
+                if (!draggingRef.current || !splitRef.current) return
+                const rect = splitRef.current.getBoundingClientRect()
+                if (rect.width <= 0) return
+                const next = Math.min(76, Math.max(30, Math.round(((e.clientX - rect.left) / rect.width) * 100)))
+                setStagePct(next)
+              }}
+              onPointerUp={() => {
+                draggingRef.current = false
+              }}
+            />
+          )}
+          <div className={`tkr-pane-chat${mode === 'focus' ? ' focused' : ''}`}>
+            {renderChatColumn(mode === 'focus')}
+          </div>
         </div>
       </div>
     </div>

@@ -251,8 +251,8 @@ function NightShiftGridWidget({
         </div>
       </div>
 
-      <div className="p-3.5">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px', width: '100%' }}>
+      <div className="p-3 sm:p-3.5">
+        <div className="hub-night-grid">
           {slots.map((slot, idx) => {
             const isMascotHere = idx === hopIdx && slot.status !== 'free'
             return (
@@ -346,7 +346,7 @@ function AgentTeamTreeWidget({ title }: { title: string }) {
           <div className="h-4 w-px border-l border-dashed border-[var(--border-strong)]" />
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '10px', width: '100%' }}>
+        <div className="hub-team-grid">
           {nodes.map((node, i) => {
             const active = i === pulseNode
             return (
@@ -398,7 +398,7 @@ function VerifiedStampWidget({ title }: { title: string }) {
         {checks.map((c) => (
           <div key={c.name} className="flex items-center gap-3 text-xs">
             <CheckCircle2 size={13} className="shrink-0 text-[var(--accent)]" />
-            <span className="w-44 shrink-0 truncate text-[var(--text)]">{c.name}</span>
+            <span className="w-36 shrink-0 truncate text-[var(--text)] sm:w-44">{c.name}</span>
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
               <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${c.pct}%` }} />
             </div>
@@ -472,7 +472,7 @@ function SlicerWidget({ label, filterKey, optionsCsv }: { label: string; filterK
           <Filter size={13} className="text-[var(--accent)]" />
           {label}
         </span>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
           {options.map((opt) => {
             const selected = active.toLowerCase() === opt.toLowerCase()
             return (
@@ -480,7 +480,7 @@ function SlicerWidget({ label, filterKey, optionsCsv }: { label: string; filterK
                 key={opt}
                 type="button"
                 onClick={() => setFilter(filterKey, opt)}
-                className={`hub-pill-btn ${selected ? 'active' : ''}`}
+                className={`hub-pill-btn shrink-0 whitespace-nowrap ${selected ? 'active' : ''}`}
               >
                 {opt}
               </button>
@@ -670,7 +670,7 @@ function LiveStageWidget({ title, agentName }: { title: string; agentName: strin
           {title}
           <span className="hub-count-badge">{agentName}</span>
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {(
             [
               { id: 'vnc', label: 'VNC', Icon: Monitor },
@@ -813,14 +813,15 @@ export function HubBlockRenderer({
       const cols = block.slots || Array.from({ length: count }, () => [])
       return wrap(
         <div
-          className="hub-puck-cols"
-          style={{
-            display: 'grid',
-            width: '100%',
-            gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`,
-            gap: `${gapPx}px`,
-            alignItems: 'start',
-          }}
+          className={`hub-puck-cols ${
+            count === 4
+              ? 'grid-cols-2 lg:grid-cols-4'
+              : count === 3
+                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                : 'grid-cols-1 lg:grid-cols-2'
+          }`}
+          data-cols={count}
+          style={{ '--col-gap': `${gapPx}px` } as React.CSSProperties}
         >
           {Array.from({ length: count }).map((_, colIdx) => {
             const colBlocks = cols[colIdx] || []
@@ -897,19 +898,19 @@ export function HubBlockRenderer({
       return wrap(
         <Link
           href={String(p.href || '/')}
-          className={`group flex flex-col justify-between gap-2 no-underline transition-colors ${
+          className={`group flex min-w-0 flex-col justify-between gap-1.5 no-underline transition-colors sm:gap-2 ${
             isMinimal
-              ? 'rounded-lg px-2 py-2.5 hover:bg-[var(--surface)]'
-              : 'hub-card p-4 hover:border-[var(--border-strong)] hover:bg-[var(--raised)]'
+              ? 'rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2.5 hover:bg-[var(--surface)] sm:border-0 sm:bg-transparent sm:px-2 sm:py-2.5'
+              : 'hub-card p-3 hover:border-[var(--border-strong)] hover:bg-[var(--raised)] sm:p-4'
           }`}
         >
-          <div className="flex items-center justify-between text-xs text-[var(--muted)]">
-            <span className="font-medium">{String(p.label || 'Metric')}</span>
-            <Icon size={14} className="opacity-70 group-hover:text-[var(--accent)]" />
+          <div className="flex items-center justify-between gap-1.5 text-[11.5px] text-[var(--muted)] sm:text-xs">
+            <span className="truncate font-medium">{String(p.label || 'Metric')}</span>
+            <Icon size={14} className="shrink-0 opacity-70 group-hover:text-[var(--accent)]" />
           </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-2xl font-semibold tracking-tight text-[var(--text)]">{val}</span>
-            {sub && <span className="truncate text-[11.5px] text-[var(--muted)]">{sub}</span>}
+          <div className="hub-kpi-valrow">
+            <span className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">{val}</span>
+            {sub && <span className="truncate text-[11px] text-[var(--muted)] sm:text-[11.5px]">{sub}</span>}
           </div>
         </Link>,
       )

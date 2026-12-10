@@ -201,6 +201,61 @@ describe('TinkerChat split stage and action header (spec 0081)', () => {
     expect(code).not.toContain('react-resizable-panels')
     expect(code).not.toContain('BlueprintProvider')
     expect(code).toContain("'X-Central-Hub-Action': '1'")
+    expect(h).toContain('data-mobile-pane="chat"')
+    expect(h).toContain('tkr-chat-mobile-bar')
+    expect(h).toContain('role="group" aria-label="Chat view"')
+    expect(h).toContain('aria-pressed="true"')
+    expect(h).toContain('Stage')
+    expect(h).toContain('Channels')
+  })
+})
+
+describe('Mobile (390x844) and cross-page consistency polish', () => {
+  it('hides the topbar theme switcher on <640px and exposes it in the mobile sidebar drawer', () => {
+    const shell = src('src/components/Shell.tsx')
+    const css = src('src/styles/tinker-v2.css')
+    expect(shell).toContain('tkr-theme-desktop hidden sm:inline-flex')
+    expect(shell).toContain('tkr-mobile-drawer-theme sm:hidden')
+    expect(shell).toContain('tkr-studio-pill')
+    expect(css).toContain('.tkr-theme-desktop')
+    expect(css).toContain('.tkr-mobile-drawer-theme')
+  })
+
+  it('uses explicit semantic responsive grids across AgentSheetForge, HubWorkManager, and Home/Studio blocks', () => {
+    const forge = html(createElement(AgentSheetForge))
+    expect(forge).toContain('forge-role-grid')
+    expect(forge).toContain('forge-main-grid')
+    expect(forge).toContain('forge-budget-stats')
+    expect(forge).toContain('forge-metrics-row')
+    expect(forge).toContain('forge-km-grid')
+
+    const work = html(createElement(HubWorkManager, { initialTasks: [] }))
+    expect(work).toContain('work-filter-pills')
+    expect(work).toContain('whitespace-nowrap')
+    expect(work).toContain('work-board-grid')
+    expect(work).toContain('work-board-col')
+
+    const home = html(createElement(HubPageView, { pageId: 'home', liveData: LIVE_DATA }))
+    expect(home).toContain('data-cols="4"')
+    expect(home).toContain('hub-night-grid')
+    expect(home).toContain('hub-team-grid')
+
+    const css = src('src/styles/tinker-v2.css')
+    expect(css).toContain('.hub-night-grid')
+    expect(css).toContain('.hub-team-grid')
+    expect(css).toContain('.forge-main-grid')
+    expect(css).toContain('.forge-budget-stats')
+    expect(css).toContain('.forge-metrics-row')
+    expect(css).toContain('.work-board-grid')
+    expect(css).toContain('scroll-snap-type: x mandatory;')
+  })
+
+  it('keeps horizontal tab strips scrollable without shrinking labels and prevents horizontal overflow', () => {
+    const css = src('src/styles/tinker-v2.css')
+    expect(css).toContain('.cx-nav a,')
+    expect(css).toContain('flex: 0 0 auto;')
+    expect(css).toContain('-webkit-line-clamp: 3;')
+    expect(css).toContain('overflow-x: clip;')
   })
 })
 

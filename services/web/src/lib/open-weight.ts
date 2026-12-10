@@ -84,7 +84,13 @@ export const OPEN_WEIGHT_PRESETS: OpenWeightPreset[] = [
   {
     provider_id: 'local-llamacpp', display_name: 'Local llama.cpp (Qwen GPU)', kind: 'openai_compatible', base_url: 'http://127.0.0.1:8080/v1', keyed: true,
     hint: 'Self-hosted llama.cpp OpenAI-compatible server on loopback or HTTPS cluster Service',
-    models: [m('qwen3-8b', 'Qwen3 8B (llama.cpp)', 32768), m('qwen3.5-9b', 'Qwen3.5 9B (llama.cpp)', 32768), m('qwen3-embedding-0.6b', 'Qwen3 Embedding 0.6B', 32768)],
+    models: [
+      m('qwen4-35b-a3b', 'Qwen 4 35B-A3B (llama.cpp)', 32768),
+      m('qwen4-35b-a3b-uncensored', 'Qwen 4 35B-A3B Uncensored (llama.cpp)', 32768),
+      m('inkling-2-mini', 'Inkling 2 Mini 26B Looped MoE (llama.cpp)', 32768),
+      m('qwen3.5-9b', 'Qwen 3.5 9B (llama.cpp)', 32768),
+      m('qwen3-embedding-0.6b', 'Qwen 3 Embedding 0.6B', 32768),
+    ],
   },
 ]
 

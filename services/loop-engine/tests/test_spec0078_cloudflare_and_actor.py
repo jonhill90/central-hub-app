@@ -94,7 +94,7 @@ def run(store, executor, action, params=None, actor="web:owner"):
 
 
 def test_cloudflare_is_a_connector_kind_with_a_catalog_and_a_keyless_probe_path():
-    assert CONNECTOR_KINDS[-1] == "cloudflare" and set(CONNECTOR_PROBE_PATHS) == set(CONNECTOR_KINDS)
+    assert "cloudflare" in CONNECTOR_KINDS and set(CONNECTOR_PROBE_PATHS) == set(CONNECTOR_KINDS)
     assert CONNECTOR_PROBE_PATHS["cloudflare"] == "/user/tokens/verify"
     assert CATALOG["cloudflare"] is CLOUDFLARE_ACTIONS
     shown = {a["action"]: a["writes"] for a in catalog()["cloudflare"]}

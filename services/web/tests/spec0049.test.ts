@@ -89,7 +89,7 @@ describe('brand marks in place of monograms (spec 0049)', () => {
     for (const [i, s] of slugs.entries()) expect(s, providers[i].provider_id).not.toBeNull()
     expect(Object.fromEntries(providers.map((p, i) => [p.provider_id, slugs[i]]))).toEqual({
       anthropic: 'anthropic', openai: 'openai', omniroute: 'omniroute', openrouter: 'openrouter', 'omniroute-open': 'omniroute', groq: 'groq',
-      cerebras: 'cerebras', together: 'together', 'local-vllm': 'vllm', 'local-ollama': 'ollama', 'claude-max-acpx': 'claude', 'codex-plus-acpx': 'codex',
+      cerebras: 'cerebras', together: 'together', 'local-vllm': 'vllm', 'local-ollama': 'ollama', 'local-llamacpp': 'llamacpp', 'claude-max-acpx': 'claude', 'codex-plus-acpx': 'codex',
     })
     // The collisions monogram() made (OpenAI, OpenRouter and OPNsense all "OP") are distinct drawings now.
     const d = (s: BrandSlug) => BRAND_MARKS[s].d
@@ -205,7 +205,7 @@ describe('the Connect workspace (spec 0049)', () => {
     expect(html).not.toMatch(/Fast Open-Weight|ow-panel|Zero API Key/)
     expect(html).toContain('<h2 id="cx-pv-title">Providers &amp; Harnesses <span class="wb-count">2 saved</span></h2>')
     expect([...html.matchAll(/data-lane-filter="(\w+)">([^<]+)<span class="wb-n">(\d+)<\/span>/g)].map((m) => [m[1], m[2], Number(m[3])])).toEqual([
-      ['all', 'All', PROVIDER_CATALOG.length], ['subscription', 'Subscriptions', 2], ['open_weight_fast', 'Open-Weight', 6], ['api', 'API', 4], ['local', 'Local', 2],
+      ['all', 'All', PROVIDER_CATALOG.length], ['subscription', 'Subscriptions', 2], ['open_weight_fast', 'Open-Weight', 7], ['api', 'API', 4], ['local', 'Local', 3],
     ])
     expect(LANE_FILTERS.map((f) => f.label)).toEqual(['All', 'Subscriptions', 'Open-Weight', 'API', 'Local'])
     // One card a provider: groq is saved, so its preset is not offered again; each card has a mark, not letters.

@@ -109,6 +109,10 @@ export const BRAND_MARKS = {
     d: "M16.5 6.5v9a4.5 4.5 0 0 1-9 0V5.5a3 3 0 0 1 6 0V15a1.5 1.5 0 0 1-3 0V7.5" },
   antigravity: { title: "Antigravity", source: 'in-house', upstream: "antigravity", accent: false, stroke: true,
     d: "M3.5 19.5c1.5-8.5 15.5-8.5 17 0 M12 15V3.5 M8.5 7 12 3.5 15.5 7 M8 19.5h8" },
+  "web-feed": { title: "Web Feeds", source: 'in-house', upstream: "web-feed", accent: false, stroke: true,
+    d: "M6.5 18a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0Z M4 11.5a8.5 8.5 0 0 1 8.5 8.5 M4 5a15 15 0 0 1 15 15" },
+  llamacpp: { title: "llama.cpp", source: 'in-house', upstream: "llamacpp", accent: false, stroke: true,
+    d: "M6 19.5V8l3-4 2.5 3.5h4L18 4v15.5 M9 12.5h6 M9 16h4 M5 19.5h14" },
   // Spec 0065: the stacks the reference drawings name.
   nextjs: { title: "Next.js", source: 'simple-icons', upstream: "nextdotjs", accent: false,
     d: "M18.665 21.978C16.758 23.255 14.465 24 12 24 5.377 24 0 18.623 0 12S5.377 0 12 0s12 5.377 12 12c0 3.583-1.574 6.801-4.067 9.001L9.219 7.2H7.2v9.596h1.615V9.251l9.85 12.727Zm-3.332-8.533 1.6 2.061V7.2h-1.6v6.245Z" },
@@ -146,7 +150,7 @@ const HOSTS: [RegExp, BrandSlug][] = [
   [/(^|\.)anthropic\.com$/, 'anthropic'], [/(^|\.)openai\.com$/, 'openai'], [/(^|\.)groq\.com$/, 'groq'],
   [/(^|\.)cerebras\.ai$/, 'cerebras'], [/(^|\.)together\.(xyz|ai)$/, 'together'], [/(^|\.)openrouter\.ai$/, 'openrouter'],
   [/(^|\.)mistral\.ai$/, 'mistral'], [/(^|\.)huggingface\.co$/, 'huggingface'], [/generativelanguage\.googleapis\.com$/, 'gemini'],
-  [/omniroute/, 'omniroute'], [/vllm/, 'vllm'], [/ollama/, 'ollama'],
+  [/omniroute/, 'omniroute'], [/vllm/, 'vllm'], [/ollama/, 'ollama'], [/llamacpp|llama-cpp/, 'llamacpp'],
 ]
 /** The harness an acpx:// base_url names, as its maker's mark. */
 const HARNESSES: Record<string, BrandSlug> = { 'claude-acpx': 'claude', 'codex-acpx': 'codex', 'gemini-acpx': 'gemini' }
@@ -170,7 +174,7 @@ export function providerSlug(p: { provider_id: string; kind: string; base_url?: 
 const CONNECTOR_KINDS: Record<string, BrandSlug> = {
   proxmox: 'proxmox', grafana: 'grafana', opnsense: 'opnsense', keycloak: 'keycloak', obsidian: 'obsidian', azure_tofu: 'opentofu',
   mcp_server: 'mcp', git_forge: 'github', openbao: 'openbao', kubernetes: 'kubernetes', paperclip: 'paperclip', tailscale: 'tailscale',
-  cloudflare: 'cloudflare',
+  cloudflare: 'cloudflare', web_feed: 'web-feed',
 }
 export const connectorSlug = (kind: string): BrandSlug | null => CONNECTOR_KINDS[kind] ?? null
 

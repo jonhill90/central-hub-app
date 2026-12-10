@@ -157,9 +157,9 @@ PROBE_MAX_BYTES = 65_536
 
 # Spec 0042: the systems an agent may reach (connectors) and the skills and plugins installed for agents. Spec 0049: and
 # the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API. Spec 0078: and
-# Cloudflare's API (connector_cloudflare.py).
+# Cloudflare's API (connector_cloudflare.py); plus read-only web feeds (RSS/Atom/JSON Feed, connector_feeds.py).
 CONNECTOR_KINDS = ("proxmox", "grafana", "opnsense", "keycloak", "obsidian", "azure_tofu", "mcp_server", "git_forge",
-                   "openbao", "kubernetes", "paperclip", "tailscale", "cloudflare")
+                   "openbao", "kubernetes", "paperclip", "tailscale", "cloudflare", "web_feed")
 CONNECTOR_STATUSES = ("not_tested", "connected", "auth_required", "unreachable", "error")
 ACCESS_MODES = ("read_only", "approval_gated")
 # What a connector's probe asks under its endpoint_url: a path each system answers without a key ('' is the URL itself).
@@ -167,7 +167,7 @@ CONNECTOR_PROBE_PATHS = {
     "proxmox": "/api2/json/version", "grafana": "/api/health", "opnsense": "/api/core/firmware/status",
     "keycloak": "/.well-known/openid-configuration", "obsidian": "/", "azure_tofu": "", "mcp_server": "", "git_forge": "",
     "openbao": "/v1/sys/health", "kubernetes": "/version", "paperclip": "", "tailscale": "/api/v2",
-    "cloudflare": "/user/tokens/verify",
+    "cloudflare": "/user/tokens/verify", "web_feed": "",
 }
 # Spec 0078: the statuses a kind's keyless probe answers when it is there and wants the key the probe never sends,
 # besides 401 and 403 (Cloudflare's API answers a call with no Authorization header 400).
@@ -1511,7 +1511,7 @@ CREATE TABLE IF NOT EXISTS workbench_connectors (
   name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
                                                'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip',
-                                               'tailscale', 'cloudflare')),
+                                               'tailscale', 'cloudflare', 'web_feed')),
   endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512),
   access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
   secret_ref      TEXT,
@@ -1816,7 +1816,7 @@ def _allow_new_connector_kinds(db: sqlite3.Connection) -> None:
     swap, and checked after), as _allow_auth_required does for the providers. Spec 0078: and one made before the
     cloudflare kind the same way."""
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workbench_connectors'").fetchone()
-    if row is None or all(word in row["sql"] for word in ("'tailscale'", "'cloudflare'")):
+    if row is None or all(word in row["sql"] for word in ("'tailscale'", "'cloudflare'", "'web_feed'")):
         return
     create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS workbench_connectors (", 1)[1].split(");", 1)[0]
     db.execute("PRAGMA foreign_keys = OFF")

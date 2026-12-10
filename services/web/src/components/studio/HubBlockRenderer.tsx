@@ -5,21 +5,25 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   ArrowUpRight,
   BarChart3,
   Bot,
   CheckCircle2,
   Copy,
+  Download,
   Eraser,
   Filter,
   GitCompare,
   Layers,
   ListChecks,
   MessageSquare,
+  Minus,
   Monitor,
+  MoveUpRight,
   PenTool,
   Plus,
-  RotateCcw,
+  Redo2,
   Search,
   Server,
   ShieldCheck,
@@ -27,9 +31,42 @@ import {
   Table2,
   Terminal,
   Trash2,
+  Type,
+  Undo2,
+  X,
 } from 'lucide-react'
 import type { HubBlock, HubBlockType } from '@/lib/hub-workspace-doc'
 import type { TinkerLiveData } from '@/lib/tinker-data'
+import {
+  DEFAULT_DRAW_COLORS,
+  STROKE_WIDTHS,
+  canRedoDraw,
+  canUndoDraw,
+  computeArrowGeometry,
+  createDrawHistory,
+  exportDataTableToCsv,
+  exportDrawingToSvg,
+  getColumnAddableBlocks,
+  hasActiveFilters,
+  isSlicerOptionSelected,
+  matchesHubFilters,
+  nextSortState,
+  normalizeDrawStrokes,
+  normalizeFilterValues,
+  pushDrawState,
+  redoDrawHistory,
+  slugifyFilename,
+  sortDataTableRows,
+  strokeWidthToFontSize,
+  undoDrawHistory,
+  type DataTableSortKey,
+  type DataTableSortState,
+  type DrawHistory,
+  type DrawPoint,
+  type DrawStroke,
+  type DrawTool,
+  type StrokeSize,
+} from '@/lib/studio-widget-helpers'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { AgentSheetForge } from './AgentSheetForge'
 
@@ -42,31 +79,67 @@ export interface BlockEditCallbacks {
   onAddInColumn: (parentId: string, colIndex: number, type: HubBlockType) => void
 }
 
-type Stroke = {
-  kind: 'pen' | 'rect'
-  color: string
-  points: Array<{ x: number; y: number }>
+const DRAW_TOOLS: Array<{ id: DrawTool; label: string; Icon: typeof PenTool }> = [
+  { id: 'pen', label: 'Pen', Icon: PenTool },
+  { id: 'line', label: 'Line', Icon: Minus },
+  { id: 'arrow', label: 'Arrow', Icon: MoveUpRight },
+  { id: 'rect', label: 'Box', Icon: Square },
+  { id: 'text', label: 'Text', Icon: Type },
+]
+
+const STROKE_SIZES: StrokeSize[] = ['S', 'M', 'L']
+
+const COLOR_LABELS: Record<string, string> = {
+  'var(--accent)': 'Accent',
+  'var(--info)': 'Info',
+  'var(--warn)': 'Warning',
+  'var(--danger)': 'Danger',
+  'var(--owner-accent)': 'Owner',
+  'var(--text)': 'Ink',
+}
+
+function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function DrawingPadWidget({ title, height, padId }: { title: string; height: number; padId: string }) {
   const storageKey = `hub_native_draw_${padId}`
   const svgRef = useRef<SVGSVGElement>(null)
-  const [tool, setTool] = useState<'pen' | 'rect'>('pen')
-  const [color, setColor] = useState('var(--accent)')
-  const [strokes, setStrokes] = useState<Stroke[]>([])
-  const [draft, setDraft] = useState<Stroke | null>(null)
+  const textInputRef = useRef<HTMLInputElement>(null)
+  const [tool, setTool] = useState<DrawTool>('pen')
+  const [strokeSize, setStrokeSize] = useState<StrokeSize>('S')
+  const [color, setColor] = useState<string>(DEFAULT_DRAW_COLORS[0])
+  const [history, setHistory] = useState<DrawHistory>(() => createDrawHistory([]))
+  const [draft, setDraft] = useState<DrawStroke | null>(null)
+  const [pendingText, setPendingText] = useState<{ point: DrawPoint; value: string } | null>(null)
+
+  const strokes = history.present
+  const strokeWidth = STROKE_WIDTHS[strokeSize]
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem(storageKey)
-      if (saved) setStrokes(JSON.parse(saved))
+      if (saved) {
+        const parsed = normalizeDrawStrokes(JSON.parse(saved))
+        setHistory(createDrawHistory(parsed))
+      }
     } catch {
       /* ignore */
     }
   }, [storageKey])
 
-  const persist = (next: Stroke[]) => {
-    setStrokes(next)
+  useEffect(() => {
+    if (pendingText) {
+      textInputRef.current?.focus()
+    }
+  }, [pendingText])
+
+  const writeStorage = (next: DrawStroke[]) => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(next))
     } catch {
@@ -74,111 +147,347 @@ function DrawingPadWidget({ title, height, padId }: { title: string; height: num
     }
   }
 
-  const getPoint = (e: React.PointerEvent<SVGSVGElement>) => {
+  const commitStrokes = (next: DrawStroke[]) => {
+    setHistory((prev) => pushDrawState(prev, next))
+    writeStorage(next)
+  }
+
+  const handleUndo = () => {
+    setHistory((prev) => {
+      const next = undoDrawHistory(prev)
+      if (next !== prev) writeStorage(next.present)
+      return next
+    })
+  }
+
+  const handleRedo = () => {
+    setHistory((prev) => {
+      const next = redoDrawHistory(prev)
+      if (next !== prev) writeStorage(next.present)
+      return next
+    })
+  }
+
+  const handleClear = () => {
+    setPendingText(null)
+    if (strokes.length === 0) return
+    commitStrokes([])
+  }
+
+  const handleExportSvg = () => {
+    const svgEl = svgRef.current
+    const rect = svgEl?.getBoundingClientRect()
+    const computed = svgEl ? window.getComputedStyle(svgEl) : null
+    const resolveColor = (cssVarName: string) => computed?.getPropertyValue(cssVarName).trim() || ''
+    const svgMarkup = exportDrawingToSvg(strokes, {
+      width: rect && rect.width > 0 ? rect.width : 800,
+      height: rect && rect.height > 0 ? rect.height : height,
+      title,
+      background: 'var(--bg-subtle)',
+      resolveColor,
+    })
+    const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' })
+    triggerBlobDownload(blob, `${slugifyFilename(title, 'sketchpad')}.svg`)
+  }
+
+  const commitPendingText = () => {
+    if (!pendingText) return
+    const trimmed = pendingText.value.trim()
+    if (trimmed) {
+      commitStrokes([
+        ...strokes,
+        {
+          kind: 'text',
+          color,
+          strokeWidth,
+          points: [pendingText.point],
+          text: trimmed,
+        },
+      ])
+    }
+    setPendingText(null)
+  }
+
+  const getPoint = (e: React.PointerEvent<SVGSVGElement>): DrawPoint => {
     const rect = svgRef.current?.getBoundingClientRect()
     if (!rect) return { x: 0, y: 0 }
     return { x: Math.round(e.clientX - rect.left), y: Math.round(e.clientY - rect.top) }
   }
 
   const all = draft ? [...strokes, draft] : strokes
-  const colors = ['var(--accent)', 'var(--info)', 'var(--warn)', 'var(--danger)', 'var(--owner-accent)', 'var(--text)']
 
   return (
     <div className="hub-card overflow-hidden">
-      <div className="hub-card-head">
+      <div className="hub-card-head flex-wrap gap-2">
         <span className="hub-card-title">
           <PenTool size={14} className="text-[var(--accent)]" />
           {title}
         </span>
-        <div className="flex items-center gap-1.5">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Drawing tools">
+            {DRAW_TOOLS.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={tool === id}
+                onClick={() => {
+                  setTool(id)
+                  if (id !== 'text') setPendingText(null)
+                }}
+                className={`hub-chip-btn ${tool === id ? 'active' : ''}`}
+              >
+                <Icon size={12} /> {label}
+              </button>
+            ))}
+          </div>
+
+          <span className="hub-vsep" />
+
+          <div className="flex items-center gap-1" role="group" aria-label="Stroke width">
+            {STROKE_SIZES.map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                aria-label={`Stroke width ${sz}`}
+                aria-pressed={strokeSize === sz}
+                onClick={() => setStrokeSize(sz)}
+                className={`hub-chip-btn ${strokeSize === sz ? 'active' : ''}`}
+              >
+                {sz}
+              </button>
+            ))}
+          </div>
+
+          <span className="hub-vsep" />
+
+          <div className="flex items-center gap-1" role="group" aria-label="Stroke color">
+            {DEFAULT_DRAW_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`Color ${COLOR_LABELS[c] || c}`}
+                aria-pressed={color === c}
+                onClick={() => setColor(c)}
+                className={`puck-swatch-btn ${color === c ? 'ring-1 ring-white scale-110' : 'opacity-75'}`}
+                style={{ background: c }}
+              />
+            ))}
+          </div>
+
+          <span className="hub-vsep" />
+
           <button
             type="button"
-            onClick={() => setTool('pen')}
-            className={`hub-chip-btn ${tool === 'pen' ? 'active' : ''}`}
+            title="Undo"
+            aria-label="Undo drawing action"
+            disabled={!canUndoDraw(history)}
+            onClick={handleUndo}
+            className="hub-icon-btn disabled:opacity-35"
           >
-            <PenTool size={12} /> Pen
+            <Undo2 size={13} />
           </button>
           <button
             type="button"
-            onClick={() => setTool('rect')}
-            className={`hub-chip-btn ${tool === 'rect' ? 'active' : ''}`}
+            title="Redo"
+            aria-label="Redo drawing action"
+            disabled={!canRedoDraw(history)}
+            onClick={handleRedo}
+            className="hub-icon-btn disabled:opacity-35"
           >
-            <Square size={12} /> Box
+            <Redo2 size={13} />
           </button>
-          <span className="hub-vsep" />
-          {colors.map((c) => (
-            <button
-              key={c}
-              type="button"
-              aria-label={`Color ${c}`}
-              onClick={() => setColor(c)}
-              className={`puck-swatch-btn ${color === c ? 'ring-1 ring-white scale-110' : 'opacity-75'}`}
-              style={{ background: c }}
-            />
-          ))}
-          <span className="hub-vsep" />
-          <button type="button" title="Undo stroke" onClick={() => persist(strokes.slice(0, -1))} className="hub-icon-btn">
-            <RotateCcw size={13} />
+          <button
+            type="button"
+            title="Export SVG"
+            aria-label="Export SVG"
+            onClick={handleExportSvg}
+            className="hub-chip-btn"
+          >
+            <Download size={12} /> SVG
           </button>
-          <button type="button" title="Clear" onClick={() => persist([])} className="hub-icon-btn hover:text-[var(--danger)]">
+          <button
+            type="button"
+            title="Clear canvas"
+            aria-label="Clear canvas"
+            disabled={strokes.length === 0}
+            onClick={handleClear}
+            className="hub-icon-btn hover:text-[var(--danger)] disabled:opacity-35"
+          >
             <Trash2 size={13} />
           </button>
         </div>
       </div>
 
-      <svg
-        ref={svgRef}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId)
-          setDraft({ kind: tool, color, points: [getPoint(e)] })
-        }}
-        onPointerMove={(e) => {
-          if (!draft) return
-          const pt = getPoint(e)
-          setDraft((prev) =>
-            prev ? { ...prev, points: prev.kind === 'rect' ? [prev.points[0], pt] : [...prev.points, pt] } : null,
-          )
-        }}
-        onPointerUp={() => {
-          if (draft && draft.points.length >= 2) persist([...strokes, draft])
-          setDraft(null)
-        }}
-        style={{ height, touchAction: 'none', width: '100%', display: 'block' }}
-        className="cursor-crosshair bg-[var(--bg-subtle)]"
-      >
-        <defs>
-          <pattern id={`grid-${padId}`} width="24" height="24" patternUnits="userSpaceOnUse">
-            <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(148,163,184,0.07)" strokeWidth="1" />
-          </pattern>
-        </defs>
-        <rect width="100%" height="100%" fill={`url(#grid-${padId})`} />
-        {all.map((s, idx) => {
-          if (s.kind === 'rect' && s.points.length >= 2) {
-            const [a, b] = s.points
+      <div className="relative" onClick={(e) => e.stopPropagation()}>
+        <svg
+          ref={svgRef}
+          onPointerDown={(e) => {
+            const pt = getPoint(e)
+            if (tool === 'text') {
+              setPendingText({ point: pt, value: '' })
+              return
+            }
+            setPendingText(null)
+            e.currentTarget.setPointerCapture(e.pointerId)
+            setDraft({ kind: tool, color, strokeWidth, points: [pt] })
+          }}
+          onPointerMove={(e) => {
+            if (!draft) return
+            const pt = getPoint(e)
+            setDraft((prev) => {
+              if (!prev) return null
+              const twoPoint = prev.kind === 'rect' || prev.kind === 'line' || prev.kind === 'arrow'
+              return { ...prev, points: twoPoint ? [prev.points[0], pt] : [...prev.points, pt] }
+            })
+          }}
+          onPointerUp={() => {
+            if (draft && draft.points.length >= 2) {
+              commitStrokes([...strokes, draft])
+            }
+            setDraft(null)
+          }}
+          style={{ height, touchAction: 'none', width: '100%', display: 'block' }}
+          className={`${tool === 'text' ? 'cursor-text' : 'cursor-crosshair'} bg-[var(--bg-subtle)]`}
+        >
+          <defs>
+            <pattern id={`grid-${padId}`} width="24" height="24" patternUnits="userSpaceOnUse">
+              <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(148,163,184,0.07)" strokeWidth="1" />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill={`url(#grid-${padId})`} />
+          {all.map((s, idx) => {
+            const sw = s.strokeWidth ?? STROKE_WIDTHS.S
+            if (s.kind === 'rect' && s.points.length >= 2) {
+              const [a, b] = s.points
+              return (
+                <rect
+                  key={idx}
+                  x={Math.min(a.x, b.x)}
+                  y={Math.min(a.y, b.y)}
+                  width={Math.abs(b.x - a.x)}
+                  height={Math.abs(b.y - a.y)}
+                  rx={6}
+                  fill={s.color}
+                  fillOpacity={0.14}
+                  stroke={s.color}
+                  strokeWidth={sw}
+                />
+              )
+            }
+            if (s.kind === 'line' && s.points.length >= 2) {
+              const a = s.points[0]
+              const b = s.points[s.points.length - 1]
+              return (
+                <line
+                  key={idx}
+                  x1={a.x}
+                  y1={a.y}
+                  x2={b.x}
+                  y2={b.y}
+                  stroke={s.color}
+                  strokeWidth={sw}
+                  strokeLinecap="round"
+                />
+              )
+            }
+            if (s.kind === 'arrow' && s.points.length >= 2) {
+              const a = s.points[0]
+              const b = s.points[s.points.length - 1]
+              const geo = computeArrowGeometry(a, b, sw)
+              if (!geo) return null
+              return (
+                <g key={idx}>
+                  <line
+                    x1={a.x}
+                    y1={a.y}
+                    x2={geo.shaftEnd.x}
+                    y2={geo.shaftEnd.y}
+                    stroke={s.color}
+                    strokeWidth={sw}
+                    strokeLinecap="round"
+                  />
+                  <polygon points={geo.headPoints} fill={s.color} />
+                </g>
+              )
+            }
+            if (s.kind === 'text' && s.points.length >= 1 && s.text) {
+              const pt = s.points[0]
+              return (
+                <text
+                  key={idx}
+                  x={pt.x}
+                  y={pt.y}
+                  fill={s.color}
+                  fontSize={strokeWidthToFontSize(sw)}
+                  fontWeight={500}
+                >
+                  {s.text}
+                </text>
+              )
+            }
+            const d = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')
             return (
-              <rect
+              <path
                 key={idx}
-                x={Math.min(a.x, b.x)}
-                y={Math.min(a.y, b.y)}
-                width={Math.abs(b.x - a.x)}
-                height={Math.abs(b.y - a.y)}
-                rx={6}
-                fill={s.color}
-                fillOpacity={0.14}
+                d={d}
+                fill="none"
                 stroke={s.color}
-                strokeWidth={2}
+                strokeWidth={sw}
+                strokeLinecap="round"
+                strokeLinejoin="round"
               />
             )
-          }
-          const d = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')
-          return <path key={idx} d={d} fill="none" stroke={s.color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
-        })}
-        {all.length === 0 && (
-          <text x="50%" y="50%" textAnchor="middle" fill="var(--muted)" fontSize="12">
-            Sketch layouts, graphs, or ideas here — strokes persist automatically
-          </text>
+          })}
+          {all.length === 0 && !pendingText && (
+            <text x="50%" y="50%" textAnchor="middle" fill="var(--muted)" fontSize="12">
+              Sketch with Pen, Line, Arrow, Box, or Text — strokes persist automatically
+            </text>
+          )}
+        </svg>
+
+        {pendingText && (
+          <div
+            className="hub-draw-text-popover"
+            style={{
+              left: `${Math.max(8, pendingText.point.x)}px`,
+              top: `${Math.max(8, pendingText.point.y - 14)}px`,
+            }}
+          >
+            <input
+              ref={textInputRef}
+              type="text"
+              value={pendingText.value}
+              aria-label="Canvas text label"
+              placeholder="Label text…"
+              onChange={(e) => setPendingText((prev) => (prev ? { ...prev, value: e.target.value } : null))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  commitPendingText()
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setPendingText(null)
+                }
+              }}
+              className="hub-studio-input w-40"
+            />
+            <button type="button" onClick={commitPendingText} className="hub-btn-primary text-[11px]">
+              Add
+            </button>
+            <button
+              type="button"
+              aria-label="Cancel text label"
+              onClick={() => setPendingText(null)}
+              className="hub-icon-btn"
+            >
+              <X size={12} />
+            </button>
+          </div>
         )}
-      </svg>
+      </div>
     </div>
   )
 }
@@ -453,7 +762,7 @@ function EscalationMeterWidget({ title }: { title: string }) {
 }
 
 function SlicerWidget({ label, filterKey, optionsCsv }: { label: string; filterKey: string; optionsCsv: string }) {
-  const { filters, setFilter, clearFilters } = useHubWorkspace()
+  const { filters, toggleFilter, clearFilterKey, clearFilters } = useHubWorkspace()
   const options = useMemo(
     () =>
       optionsCsv
@@ -462,8 +771,11 @@ function SlicerWidget({ label, filterKey, optionsCsv }: { label: string; filterK
         .filter(Boolean),
     [optionsCsv],
   )
-  const active = filters[filterKey] || 'All'
-  const anyActive = Object.keys(filters).length > 0
+  const selectedValues = normalizeFilterValues(filters[filterKey])
+  const isKeyActive = selectedValues.length > 0
+  const otherKeysActive = Object.entries(filters).some(
+    ([k, v]) => k !== filterKey && normalizeFilterValues(v).length > 0,
+  )
 
   return (
     <div className="hub-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
@@ -471,31 +783,68 @@ function SlicerWidget({ label, filterKey, optionsCsv }: { label: string; filterK
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
           <Filter size={13} className="text-[var(--accent)]" />
           {label}
+          {selectedValues.length > 1 && <span className="hub-count-badge">{selectedValues.length}</span>}
         </span>
-        <div className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
+        <div
+          className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0"
+          role="group"
+          aria-label={`${label} multi-select filter`}
+        >
           {options.map((opt) => {
-            const selected = active.toLowerCase() === opt.toLowerCase()
+            const selected = isSlicerOptionSelected(filters[filterKey], opt)
             return (
               <button
                 key={opt}
                 type="button"
-                onClick={() => setFilter(filterKey, opt)}
+                aria-pressed={selected}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggleFilter(filterKey, opt)
+                }}
                 className={`hub-pill-btn shrink-0 whitespace-nowrap ${selected ? 'active' : ''}`}
               >
                 {opt}
               </button>
             )
           })}
+          {isKeyActive && (
+            <button
+              type="button"
+              data-testid={`slicer-clear-${filterKey}`}
+              aria-label={`Clear ${label} filter`}
+              onClick={(e) => {
+                e.stopPropagation()
+                clearFilterKey(filterKey)
+              }}
+              className="hub-chip-btn shrink-0"
+            >
+              <X size={11} /> Clear
+            </button>
+          )}
         </div>
       </div>
-      {anyActive && (
-        <button type="button" onClick={clearFilters} className="hub-chip-btn">
-          <Eraser size={12} /> Reset
+      {otherKeysActive && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            clearFilters()
+          }}
+          className="hub-chip-btn"
+        >
+          <Eraser size={12} /> Reset all
         </button>
       )}
     </div>
   )
 }
+
+const DATA_TABLE_COLUMNS: Array<{ key: DataTableSortKey; label: string; headerClass: string }> = [
+  { key: 'name', label: 'Name', headerClass: 'min-w-[140px]' },
+  { key: 'col2', label: 'Type', headerClass: 'min-w-[96px]' },
+  { key: 'status', label: 'Status', headerClass: 'min-w-[96px]' },
+  { key: 'detail', label: 'Details', headerClass: 'min-w-[200px]' },
+]
 
 function DataTableWidget({
   title,
@@ -510,7 +859,7 @@ function DataTableWidget({
 }) {
   const { filters } = useHubWorkspace()
   const [query, setQuery] = useState('')
-  const [sortAsc, setSortAsc] = useState(true)
+  const [sort, setSort] = useState<DataTableSortState>({ key: 'name', dir: 'asc' })
 
   const rows = useMemo(() => {
     const base =
@@ -520,47 +869,88 @@ function DataTableWidget({
           ? liveData.recentRuns.map((r) => ({ name: r.graph, col2: 'Loop Run', status: r.status, detail: r.updatedAt, href: `/runs/${r.id}` }))
           : liveData.infraNodes.map((n) => ({ name: n.name, col2: n.kind, status: n.status, detail: n.detail, href: n.href }))
 
-    const activeFilters = Object.values(filters).map((v) => v.toLowerCase())
-    return base
-      .filter((row) => {
-        const hay = `${row.name} ${row.col2} ${row.status} ${row.detail}`.toLowerCase()
-        return activeFilters.every((f) => hay.includes(f)) && (!query.trim() || hay.includes(query.trim().toLowerCase()))
-      })
-      .sort((a, b) => (sortAsc ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name)))
-  }, [liveData, source, filters, query, sortAsc])
+    const trimmedQuery = query.trim().toLowerCase()
+    const filtered = base.filter((row) => {
+      const hay = `${row.name} ${row.col2} ${row.status} ${row.detail}`
+      return matchesHubFilters(hay, filters) && (!trimmedQuery || hay.toLowerCase().includes(trimmedQuery))
+    })
+    return sortDataTableRows(filtered, sort.key, sort.dir)
+  }, [liveData, source, filters, query, sort])
+
+  const handleExportCsv = () => {
+    const csv = exportDataTableToCsv(rows)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    triggerBlobDownload(blob, `${slugifyFilename(title, 'table')}.csv`)
+  }
 
   return (
     <div className="hub-card overflow-hidden">
-      <div className="hub-card-head">
+      <div className="hub-card-head flex-wrap gap-2">
         <span className="hub-card-title">
           <Table2 size={14} className="text-[var(--accent)]" />
           {title}
           <span className="hub-count-badge">{rows.length}</span>
         </span>
-        {showSearch === 'yes' && (
-          <div className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1">
-            <Search size={12} className="text-[var(--muted)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter…"
-              className="w-32 border-0 bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
-            />
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+          {showSearch === 'yes' && (
+            <div className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1">
+              <Search size={12} className="text-[var(--muted)]" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter…"
+                aria-label={`Filter ${title}`}
+                className="w-28 border-0 bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)] sm:w-32"
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            title="Export CSV"
+            aria-label={`Export ${title} CSV`}
+            onClick={handleExportCsv}
+            className="hub-chip-btn shrink-0"
+          >
+            <Download size={12} /> CSV
+          </button>
+        </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left text-xs">
+      <div className="hub-table-scroll overflow-x-auto">
+        <table className="hub-data-table w-full min-w-[560px] border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[10.5px] uppercase tracking-wider text-[var(--muted)]">
-              <th className="cursor-pointer px-4 py-2 font-medium" onClick={() => setSortAsc(!sortAsc)}>
-                Name {sortAsc ? '↑' : '↓'}
-              </th>
-              <th className="px-4 py-2 font-medium">Type</th>
-              <th className="px-4 py-2 font-medium">Status</th>
-              <th className="px-4 py-2 font-medium">Details</th>
+              {DATA_TABLE_COLUMNS.map((col) => {
+                const isActive = sort.key === col.key
+                const ariaSort = isActive ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'
+                return (
+                  <th
+                    key={col.key}
+                    scope="col"
+                    aria-sort={ariaSort}
+                    className={`${col.headerClass} px-3.5 py-2 font-medium`}
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setSort((prev) => nextSortState(prev, col.key))
+                      }}
+                      className="hub-table-sort-btn"
+                    >
+                      <span>{col.label}</span>
+                      {isActive ? (
+                        <span aria-hidden="true" className="text-[var(--accent)]">
+                          {sort.dir === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown size={11} aria-hidden="true" className="opacity-45" />
+                      )}
+                    </button>
+                  </th>
+                )
+              })}
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -573,19 +963,19 @@ function DataTableWidget({
             ) : (
               rows.map((r, i) => (
                 <tr key={`${r.name}-${i}`} className="transition-colors hover:bg-[var(--surface-subtle)]">
-                  <td className="px-4 py-2.5 font-medium">
+                  <td className="min-w-[140px] whitespace-nowrap px-3.5 py-2.5 font-medium">
                     <Link href={r.href} className="text-[var(--text)] no-underline hover:text-[var(--accent)]">
                       {r.name}
                     </Link>
                   </td>
-                  <td className="px-4 py-2.5 text-[var(--muted)]">{r.col2}</td>
-                  <td className="px-4 py-2.5">
+                  <td className="min-w-[96px] whitespace-nowrap px-3.5 py-2.5 text-[var(--muted)]">{r.col2}</td>
+                  <td className="min-w-[96px] whitespace-nowrap px-3.5 py-2.5">
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--text)]">
                       <span className={`h-1.5 w-1.5 rounded-full ${r.status === 'live' || r.status === 'running' ? 'bg-[var(--accent)]' : 'bg-[var(--muted)]'}`} />
                       {r.status}
                     </span>
                   </td>
-                  <td className="px-4 py-2.5 text-[var(--muted)]">{r.detail}</td>
+                  <td className="min-w-[200px] px-3.5 py-2.5 text-[var(--muted)]">{r.detail}</td>
                 </tr>
               ))
             )}
@@ -598,7 +988,7 @@ function DataTableWidget({
 
 function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; chartType: string; seriesCsv: string }) {
   const { filters } = useHubWorkspace()
-  const activeFilters = Object.values(filters).map((v) => v.toLowerCase())
+  const active = useMemo(() => hasActiveFilters(filters), [filters])
 
   const items = useMemo(() => {
     const parsed = seriesCsv
@@ -608,10 +998,9 @@ function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; cha
         return { label: label || 'Item', value: Math.max(0, Number(rawVal) || 0) }
       })
       .filter((x) => x.label)
-    if (activeFilters.length === 0) return parsed
-    const hit = parsed.filter((item) => activeFilters.some((f) => item.label.toLowerCase().includes(f)))
-    return hit.length > 0 ? hit : parsed
-  }, [seriesCsv, activeFilters])
+    if (!active) return parsed
+    return parsed.filter((item) => matchesHubFilters(item.label, filters))
+  }, [seriesCsv, active, filters])
 
   const max = Math.max(...items.map((x) => x.value), 1)
 
@@ -625,7 +1014,9 @@ function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; cha
         <span className="text-[11px] text-[var(--muted)]">{items.length} series</span>
       </div>
       <div className="p-4">
-        {chartType === 'progress' ? (
+        {items.length === 0 ? (
+          <div className="text-xs text-[var(--muted)]">No series match active slicer filters.</div>
+        ) : chartType === 'progress' ? (
           <div className="flex flex-col gap-3">
             {items.map((item) => (
               <div key={item.label} className="flex flex-col gap-1">
@@ -709,6 +1100,87 @@ function LiveStageWidget({ title, agentName }: { title: string; agentName: strin
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+function ColumnBlockPicker({
+  colIndex,
+  onPick,
+}: {
+  colIndex: number
+  onPick: (type: HubBlockType) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const blocks = useMemo(() => getColumnAddableBlocks(), [])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div ref={containerRef} className="relative" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className="hub-slot-add"
+      >
+        <Plus size={12} /> Add block to Col {colIndex + 1}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label={`Choose block for column ${colIndex + 1}`}
+          data-testid={`col-block-picker-${colIndex}`}
+          className="hub-col-picker"
+        >
+          <div className="mb-1 flex items-center justify-between border-b border-[var(--border-subtle)] px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+            <span>Add to Col {colIndex + 1}</span>
+            <button
+              type="button"
+              aria-label="Close block picker"
+              onClick={() => setOpen(false)}
+              className="hub-icon-btn"
+            >
+              <X size={11} />
+            </button>
+          </div>
+          <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
+            {blocks.map((entry) => (
+              <button
+                key={entry.type}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onPick(entry.type)
+                  setOpen(false)
+                }}
+                className="hub-col-picker-item"
+              >
+                <span className="truncate font-medium text-[var(--text)]">{entry.label}</span>
+                <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">{entry.category}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -834,16 +1306,10 @@ export function HubBlockRenderer({
                   <HubBlockRenderer key={child.id} block={child} liveData={liveData} edit={edit} />
                 ))}
                 {edit && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      edit.onAddInColumn(block.id, colIdx, 'KpiStat')
-                    }}
-                    className="hub-slot-add"
-                  >
-                    <Plus size={12} /> Add block to Col {colIdx + 1}
-                  </button>
+                  <ColumnBlockPicker
+                    colIndex={colIdx}
+                    onPick={(type) => edit.onAddInColumn(block.id, colIdx, type)}
+                  />
                 )}
               </div>
             )
@@ -1003,9 +1469,8 @@ export function HubBlockRenderer({
       )
 
     case 'InfraPulse': {
-      const activeFilters = Object.values(filters).map((v) => v.toLowerCase())
       const nodes = liveData.infraNodes.filter((n) =>
-        activeFilters.every((f) => `${n.name} ${n.kind} ${n.detail}`.toLowerCase().includes(f)),
+        matchesHubFilters(`${n.name} ${n.kind} ${n.status} ${n.detail}`, filters),
       )
       return wrap(
         <div className="hub-card">

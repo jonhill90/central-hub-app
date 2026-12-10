@@ -4,6 +4,12 @@ import {
   DEFAULT_WORKSPACE_DOC,
   type HubWorkspaceDoc,
 } from '@/lib/hub-workspace-doc'
+import {
+  normalizeFilterValues,
+  toggleSlicerValue,
+  type HubFilters,
+  type HubFilterValue,
+} from '@/lib/studio-widget-helpers'
 
 const STORAGE_KEY = 'central_hub_workspace_doc_v1'
 
@@ -20,8 +26,10 @@ interface HubWorkspaceContextValue {
   openStudio: (pageId?: string) => void
   closeStudio: () => void
   setStudioPageId: (id: string) => void
-  filters: Record<string, string>
-  setFilter: (key: string, value: string) => void
+  filters: HubFilters
+  setFilter: (key: string, value: HubFilterValue) => void
+  toggleFilter: (key: string, value: string) => void
+  clearFilterKey: (key: string) => void
   clearFilters: () => void
   savedTick: number
 }
@@ -34,7 +42,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
   const [future, setFuture] = useState<HubWorkspaceDoc[]>([])
   const [studioOpen, setStudioOpen] = useState(false)
   const [studioPageId, setStudioPageId] = useState('home')
-  const [filters, setFilters] = useState<Record<string, string>>({})
+  const [filters, setFilters] = useState<HubFilters>({})
   const [savedTick, setSavedTick] = useState(0)
 
   useEffect(() => {
@@ -185,14 +193,36 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
 
   const closeStudio = useCallback(() => setStudioOpen(false), [])
 
-  const setFilter = useCallback((key: string, value: string) => {
+  const setFilter = useCallback((key: string, value: HubFilterValue) => {
     setFilters((prev) => {
-      if (!value || value === 'All') {
+      const normalized = normalizeFilterValues(value)
+      if (normalized.length === 0) {
         const next = { ...prev }
         delete next[key]
         return next
       }
-      return { ...prev, [key]: value }
+      return { ...prev, [key]: Array.isArray(value) ? normalized : normalized[0] }
+    })
+  }, [])
+
+  const toggleFilter = useCallback((key: string, value: string) => {
+    setFilters((prev) => {
+      const nextVal = toggleSlicerValue(prev[key], value)
+      if (!nextVal) {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      }
+      return { ...prev, [key]: nextVal }
+    })
+  }, [])
+
+  const clearFilterKey = useCallback((key: string) => {
+    setFilters((prev) => {
+      if (!(key in prev)) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
     })
   }, [])
 
@@ -215,6 +245,8 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
         setStudioPageId,
         filters,
         setFilter,
+        toggleFilter,
+        clearFilterKey,
         clearFilters,
         savedTick,
       }}
@@ -239,6 +271,8 @@ const FALLBACK_CONTEXT: HubWorkspaceContextValue = {
   setStudioPageId: () => {},
   filters: {},
   setFilter: () => {},
+  toggleFilter: () => {},
+  clearFilterKey: () => {},
   clearFilters: () => {},
   savedTick: 0,
 }

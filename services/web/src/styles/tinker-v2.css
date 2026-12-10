@@ -1852,12 +1852,23 @@ body {
   line-height: 1.3;
 }
 
-.hub-puck-render .puck-swatch-btn {
+.puck-swatch-btn,
+.hub-puck-render .puck-swatch-btn,
+.hub-studio-canvas .puck-swatch-btn {
+  display: inline-block;
+  flex: 0 0 16px;
   padding: 0 !important;
   width: 16px !important;
   height: 16px !important;
   min-width: 16px !important;
+  min-height: 16px !important;
+  max-width: 16px !important;
+  max-height: 16px !important;
   border-radius: 9999px !important;
+  border: 1px solid var(--border-strong);
+  box-sizing: border-box;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .hub-puck-btn-primary {
@@ -2304,6 +2315,87 @@ body {
 .hub-slot-add:hover {
   border-color: var(--accent) !important;
   color: var(--accent);
+}
+
+.hub-col-picker {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 220px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.hub-col-picker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px !important;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+  min-height: 0;
+}
+
+.hub-col-picker-item:hover {
+  background: var(--raised) !important;
+}
+
+.hub-draw-text-popover {
+  position: absolute;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  max-width: calc(100% - 16px);
+}
+
+.hub-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.hub-data-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+}
+
+.hub-table-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  min-height: 0;
+}
+
+.hub-table-sort-btn:hover {
+  color: var(--text);
+  background: transparent !important;
 }
 
 /* Quiet dark scrollbars so macOS never paints glaring white tracks */

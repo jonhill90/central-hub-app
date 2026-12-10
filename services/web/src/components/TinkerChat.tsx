@@ -212,6 +212,21 @@ export function TinkerChat({
   const [serverPins, setServerPins] = useState<string[]>([])
   const [pendingJob, setPendingJob] = useState<PendingHarnessJob | null>(null)
 
+  const mountedRef = useRef(true)
+  const threadsReqSeqRef = useRef<Record<string, number>>({})
+  const msgsReqSeqRef = useRef<Record<string, number>>({})
+  const activeViewRef = useRef<{ agentId: string; serverThreadId: string | null }>({
+    agentId: initialSelectedAgent.id,
+    serverThreadId: initialThread && isServerThreadId(initialThread) ? initialThread : null,
+  })
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   const useLiveThreads = liveControl && !liveFallback
   const agent = roster.find((a) => a.id === selectedId) ?? roster[0]
   const agentById = useCallback(
@@ -220,6 +235,7 @@ export function TinkerChat({
   )
 
   const activeServerThreadId = activeServerThreadByAgent[agent.id] ?? null
+  activeViewRef.current = { agentId: agent.id, serverThreadId: activeServerThreadId }
   const activeServerThread = useMemo(() => {
     const list = serverThreadsByAgent[agent.id] ?? []
     return activeServerThreadId ? list.find((t) => t.thread_id === activeServerThreadId) ?? null : null
@@ -332,15 +348,20 @@ export function TinkerChat({
 
   // --- Live threads API helpers ---
   const fetchServerThreads = useCallback(
-    async (agentId: string, includeArchived: boolean) => {
+    async (agentId: string, includeArchived: boolean, signal?: AbortSignal) => {
+      const seq = (threadsReqSeqRef.current[agentId] ?? 0) + 1
+      threadsReqSeqRef.current[agentId] = seq
+      const isStale = () => !mountedRef.current || signal?.aborted || threadsReqSeqRef.current[agentId] !== seq
       try {
         const res = await fetch(threadsQuery(agentId, includeArchived), {
           method: 'GET',
           credentials: 'same-origin',
           cache: 'no-store',
           headers: { Accept: 'application/json' },
+          signal,
         })
         const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+        if (isStale()) return null
         if (res.ok && data.ok === true && data.result) {
           const list = (data.result as WbChatThreadList).threads ?? []
           setServerThreadsByAgent((prev) => ({ ...prev, [agentId]: list }))
@@ -355,6 +376,7 @@ export function TinkerChat({
         setRailNote(typeof data.error === 'string' ? data.error : 'Could not load threads.')
         return null
       } catch {
+        if (isStale()) return null
         setLiveFallback(true)
         setRailNote('Could not reach threads API — using local browser threads.')
         return null
@@ -364,7 +386,10 @@ export function TinkerChat({
   )
 
   const fetchServerThreadMessages = useCallback(
-    async (threadId: string, agentName: string) => {
+    async (threadId: string, agentName: string, signal?: AbortSignal) => {
+      const seq = (msgsReqSeqRef.current[threadId] ?? 0) + 1
+      msgsReqSeqRef.current[threadId] = seq
+      const isStale = () => !mountedRef.current || signal?.aborted || msgsReqSeqRef.current[threadId] !== seq
       setLoadingThreadId(threadId)
       try {
         const res = await fetch(threadPath(threadId), {
@@ -372,8 +397,10 @@ export function TinkerChat({
           credentials: 'same-origin',
           cache: 'no-store',
           headers: { Accept: 'application/json' },
+          signal,
         })
         const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+        if (isStale()) return
         if (res.ok && data.ok === true && data.result) {
           const detail = data.result as WbChatThreadDetail
           const mapped = detail.messages.map((m) => messageFromThreadRow(m, agentName))
@@ -383,9 +410,12 @@ export function TinkerChat({
           setRailNote(typeof data.error === 'string' ? data.error : 'Could not read thread history.')
         }
       } catch {
+        if (isStale()) return
         setRailNote('Could not reach threads API to read messages.')
       } finally {
-        setLoadingThreadId((cur) => (cur === threadId ? null : cur))
+        if (mountedRef.current && msgsReqSeqRef.current[threadId] === seq) {
+          setLoadingThreadId((cur) => (cur === threadId ? null : cur))
+        }
       }
     },
     [],
@@ -394,14 +424,18 @@ export function TinkerChat({
   // Load live threads for selected agent when liveControl is enabled
   useEffect(() => {
     if (!useLiveThreads) return
-    void fetchServerThreads(agent.id, showArchived)
+    const ac = new AbortController()
+    void fetchServerThreads(agent.id, showArchived, ac.signal)
+    return () => ac.abort()
   }, [useLiveThreads, agent.id, showArchived, fetchServerThreads])
 
   // Load messages when an active server thread is opened and not yet cached
   useEffect(() => {
     if (!useLiveThreads || !activeServerThreadId) return
     if (serverMessagesByThread[activeServerThreadId] !== undefined) return
-    void fetchServerThreadMessages(activeServerThreadId, agent.name)
+    const ac = new AbortController()
+    void fetchServerThreadMessages(activeServerThreadId, agent.name, ac.signal)
+    return () => ac.abort()
   }, [
     useLiveThreads,
     activeServerThreadId,
@@ -719,8 +753,15 @@ export function TinkerChat({
 
   const sendMessage = async () => {
     const text = input.trim()
-    if (!text || sending || isActiveArchived) return
+    if (!text || sending || pendingJob !== null || isActiveArchived) return
     const nowLabel = formatMsgTime()
+    const originAgentId = agent.id
+    const originAgentName = agent.name
+    const originServerThreadId = activeServerThreadId
+    const stillOnOriginView = () =>
+      mountedRef.current &&
+      activeViewRef.current.agentId === originAgentId &&
+      activeViewRef.current.serverThreadId === originServerThreadId
     const userMsg: TinkerChatMsg = {
       id: `u-${Date.now()}`,
       who: 'user',
@@ -734,19 +775,19 @@ export function TinkerChat({
     setSending(true)
 
     if (liveControl) {
-      const targetKey = activeServerThreadId ?? serverDraftKey
+      const targetKey = originServerThreadId ?? serverDraftKey
       const historyBefore = useLiveThreads
         ? serverMessagesByThread[targetKey] ?? []
         : activeLocalThread?.messages ?? []
       const payload = buildChatRequestBody({
-        agentId: agent.id,
+        agentId: originAgentId,
         history: historyBefore,
         nextText: text,
         modelId: modelChoice,
-        threadId: useLiveThreads ? activeServerThreadId : null,
+        threadId: useLiveThreads ? originServerThreadId : null,
       })
       const shouldAutoRename =
-        useLiveThreads && activeServerThread !== null && hasDefaultTitle(activeServerThread, agent.name)
+        useLiveThreads && activeServerThread !== null && hasDefaultTitle(activeServerThread, originAgentName)
           ? titleFromPrompt(text)
           : null
 
@@ -757,7 +798,7 @@ export function TinkerChat({
           [targetKey]: [...(prev[targetKey] ?? []).filter((m) => !m.synthetic), userMsg],
         }))
       } else if (localTargetId) {
-        setLocalThreads((prev) => appendLocalMessages(prev, localTargetId, [userMsg], agent.name))
+        setLocalThreads((prev) => appendLocalMessages(prev, localTargetId, [userMsg], originAgentName))
       }
 
       try {
@@ -769,19 +810,19 @@ export function TinkerChat({
           body: JSON.stringify(payload),
         })
         const data = await res.json().catch(() => ({}))
+        if (!mountedRef.current) return
         const parsed = parseChatApiResponse(res.status, data)
 
         if (parsed.kind === 'reply') {
           const result = parsed.result
-          const replyMsg = messageFromChatResult(result, agent.name, formatMsgTime())
+          const replyMsg = messageFromChatResult(result, originAgentName, formatMsgTime())
           if (!useLiveThreads) {
             if (localTargetId) {
-              setLocalThreads((prev) => appendLocalMessages(prev, localTargetId, [replyMsg], agent.name))
+              setLocalThreads((prev) => appendLocalMessages(prev, localTargetId, [replyMsg], originAgentName))
             }
-            setSending(false)
             return
           }
-          const tid = isServerThreadId(result.thread_id) ? result.thread_id : activeServerThreadId
+          const tid = isServerThreadId(result.thread_id) ? result.thread_id : originServerThreadId
           const finalKey = tid ?? targetKey
           const userWithId: TinkerChatMsg = {
             ...userMsg,
@@ -792,9 +833,9 @@ export function TinkerChat({
             [finalKey]: [...historyBefore.filter((m) => !m.synthetic), userWithId, replyMsg],
             ...(tid && tid !== targetKey ? { [targetKey]: [] } : {}),
           }))
-          if (tid && tid !== activeServerThreadId) {
-            setActiveServerThreadByAgent((prev) => ({ ...prev, [agent.id]: tid }))
-            syncUrlParams(agent.id, tid)
+          if (tid && tid !== originServerThreadId && stillOnOriginView()) {
+            setActiveServerThreadByAgent((prev) => ({ ...prev, [originAgentId]: tid }))
+            syncUrlParams(originAgentId, tid)
           }
           if (tid) {
             if (shouldAutoRename && activeServerThread && tid === activeServerThread.thread_id) {
@@ -804,18 +845,17 @@ export function TinkerChat({
                 cache: 'no-store',
                 headers: WRITE_HEADERS,
                 body: JSON.stringify({ title: shouldAutoRename }),
-              }).finally(() => void fetchServerThreads(agent.id, showArchived))
+              }).finally(() => void fetchServerThreads(originAgentId, showArchived))
             } else {
-              void fetchServerThreads(agent.id, showArchived)
+              void fetchServerThreads(originAgentId, showArchived)
             }
           }
-          setSending(false)
           return
         }
 
         if (parsed.kind === 'queued') {
           const q = parsed.queued
-          const tid = useLiveThreads && isServerThreadId(q.thread_id) ? q.thread_id : activeServerThreadId
+          const tid = useLiveThreads && isServerThreadId(q.thread_id) ? q.thread_id : originServerThreadId
           if (useLiveThreads) {
             const finalKey = tid ?? targetKey
             const userWithId: TinkerChatMsg = {
@@ -827,11 +867,11 @@ export function TinkerChat({
               [finalKey]: [...historyBefore.filter((m) => !m.synthetic), userWithId],
               ...(tid && tid !== targetKey ? { [targetKey]: [] } : {}),
             }))
-            if (tid && tid !== activeServerThreadId) {
-              setActiveServerThreadByAgent((prev) => ({ ...prev, [agent.id]: tid }))
-              syncUrlParams(agent.id, tid)
+            if (tid && tid !== originServerThreadId && stillOnOriginView()) {
+              setActiveServerThreadByAgent((prev) => ({ ...prev, [originAgentId]: tid }))
+              syncUrlParams(originAgentId, tid)
             }
-            if (tid) void fetchServerThreads(agent.id, showArchived)
+            if (tid) void fetchServerThreads(originAgentId, showArchived)
           }
           setPendingJob({
             jobId: q.job_id,
@@ -839,10 +879,9 @@ export function TinkerChat({
             status: q.status,
             worker: null,
             note: null,
-            agentId: agent.id,
+            agentId: originAgentId,
             threadId: useLiveThreads ? tid : null,
           })
-          setSending(false)
           return
         }
 
@@ -859,12 +898,11 @@ export function TinkerChat({
         }
         if (!useLiveThreads) {
           if (localTargetId) {
-            setLocalThreads((prev) => appendLocalMessages(prev, localTargetId, [receiptMsg], agent.name))
+            setLocalThreads((prev) => appendLocalMessages(prev, localTargetId, [receiptMsg], originAgentName))
           }
-          setSending(false)
           return
         }
-        const tid = err.history_recorded && isServerThreadId(err.thread_id) ? err.thread_id : activeServerThreadId
+        const tid = err.history_recorded && isServerThreadId(err.thread_id) ? err.thread_id : originServerThreadId
         const finalKey = tid ?? targetKey
         const userWithId: TinkerChatMsg = {
           ...userMsg,
@@ -875,12 +913,13 @@ export function TinkerChat({
           [finalKey]: [...historyBefore.filter((m) => !m.synthetic), userWithId, receiptMsg],
           ...(tid && tid !== targetKey ? { [targetKey]: [] } : {}),
         }))
-        if (tid && tid !== activeServerThreadId) {
-          setActiveServerThreadByAgent((prev) => ({ ...prev, [agent.id]: tid }))
-          syncUrlParams(agent.id, tid)
+        if (tid && tid !== originServerThreadId && stillOnOriginView()) {
+          setActiveServerThreadByAgent((prev) => ({ ...prev, [originAgentId]: tid }))
+          syncUrlParams(originAgentId, tid)
         }
-        if (err.history_recorded && tid) void fetchServerThreads(agent.id, showArchived)
+        if (err.history_recorded && tid) void fetchServerThreads(originAgentId, showArchived)
       } catch {
+        if (!mountedRef.current) return
         const netMsg: TinkerChatMsg = {
           id: `sys-${Date.now()}`,
           who: 'system',
@@ -895,10 +934,10 @@ export function TinkerChat({
             [targetKey]: [...(prev[targetKey] ?? []), netMsg],
           }))
         } else if (localTargetId) {
-          setLocalThreads((prev) => appendLocalMessages(prev, localTargetId, [netMsg], agent.name))
+          setLocalThreads((prev) => appendLocalMessages(prev, localTargetId, [netMsg], originAgentName))
         }
       } finally {
-        setSending(false)
+        if (mountedRef.current) setSending(false)
       }
       return
     }
@@ -907,14 +946,14 @@ export function TinkerChat({
     const replyMsg: TinkerChatMsg = {
       id: `a-${Date.now()}`,
       who: 'agent',
-      sender: agent.name,
-      text: makeOfflineSandboxReply(agent.name, modelChoice, text),
+      sender: originAgentName,
+      text: makeOfflineSandboxReply(originAgentName, modelChoice, text),
       ts: nowLabel,
       status: 'ok',
     }
     const targetId = activeLocalThread?.id ?? localThreads[0]?.id
     if (targetId) {
-      setLocalThreads((prev) => appendLocalMessages(prev, targetId, [userMsg, replyMsg], agent.name))
+      setLocalThreads((prev) => appendLocalMessages(prev, targetId, [userMsg, replyMsg], originAgentName))
     }
     setSending(false)
   }
@@ -1217,7 +1256,7 @@ export function TinkerChat({
               type="button"
               className="tkr-btn tkr-btn-primary shrink-0"
               style={{ height: 30, padding: '0 12px' }}
-              disabled={sending || isActiveArchived || !input.trim()}
+              disabled={sending || pendingJob !== null || isActiveArchived || !input.trim()}
               onClick={() => void sendMessage()}
             >
               <Send size={13} /> Send

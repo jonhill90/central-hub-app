@@ -51,9 +51,11 @@ describe('local-llamacpp Qwen GPU preset', () => {
       hint: 'Self-hosted llama.cpp OpenAI-compatible server on loopback or HTTPS cluster Service',
     })
     expect(preset.models).toEqual([
-      { model_id: 'qwen3-8b', display_name: 'Qwen3 8B (llama.cpp)', context_window: 32768 },
-      { model_id: 'qwen3.5-9b', display_name: 'Qwen3.5 9B (llama.cpp)', context_window: 32768 },
-      { model_id: 'qwen3-embedding-0.6b', display_name: 'Qwen3 Embedding 0.6B', context_window: 32768 },
+      { model_id: 'qwen4-35b-a3b', display_name: 'Qwen 4 35B-A3B (llama.cpp)', context_window: 32768 },
+      { model_id: 'qwen4-35b-a3b-uncensored', display_name: 'Qwen 4 35B-A3B Uncensored (llama.cpp)', context_window: 32768 },
+      { model_id: 'inkling-2-mini', display_name: 'Inkling 2 Mini 26B Looped MoE (llama.cpp)', context_window: 32768 },
+      { model_id: 'qwen3.5-9b', display_name: 'Qwen 3.5 9B (llama.cpp)', context_window: 32768 },
+      { model_id: 'qwen3-embedding-0.6b', display_name: 'Qwen 3 Embedding 0.6B', context_window: 32768 },
     ])
 
     // Passes Spec 0040 checkProvider + checkKeyEndpoint on loopback with key and on HTTPS cluster Service with key
@@ -86,9 +88,9 @@ describe('local-llamacpp Qwen GPU preset', () => {
     expect(providerSlug(preset)).toBe('llamacpp')
     expect(BRAND_MARKS.llamacpp).toMatchObject({ title: 'llama.cpp', source: 'in-house', stroke: true, accent: false })
     expect(presetModelBody(preset, preset.models[0])).toEqual({
-      model_id: 'qwen3-8b',
+      model_id: 'qwen4-35b-a3b',
       provider_id: 'local-llamacpp',
-      display_name: 'Qwen3 8B (llama.cpp)',
+      display_name: 'Qwen 4 35B-A3B (llama.cpp)',
       context_window: 32768,
       capabilities: ['open-weight', 'fast'],
     })

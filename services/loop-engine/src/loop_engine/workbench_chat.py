@@ -130,6 +130,7 @@ CHAT_PATHS = {"openai": "/chat/completions", "openai_compatible": "/chat/complet
 GATE_STATUS = {
     "rpm_exceeded": 429, "daily_tokens_exceeded": 429, "daily_cost_exceeded": 429, "budget_probe_error": 503,
     "model_not_allowed": 403, "rpm_denied": 403, "tokens_denied": 403, "policy_invalid": 403, "cost_unpriced": 403,
+    "request_tokens_exceeded": 403, "secret_egress_blocked": 403,
 }
 GATE_DETAIL = {
     "rpm_exceeded": "the agent is at its requests-a-minute ceiling; try again in a minute",
@@ -141,6 +142,8 @@ GATE_DETAIL = {
     "tokens_denied": "the agent's daily token ceiling is 0",
     "policy_invalid": "the agent's policy is not well formed",
     "cost_unpriced": "the model has no price and the agent has a daily US dollar cap; price the model first",
+    "request_tokens_exceeded": "the prompt exceeds the agent's per-request token cap",
+    "secret_egress_blocked": "the outbound prompt matched a secret pattern and was blocked before egress",
 }
 
 
@@ -233,6 +236,7 @@ def agent_policy(agent: Mapping[str, Any]) -> PolicySpec:
         daily_tokens_limit=agent["daily_tokens_limit"],
         daily_cost_usd_limit=None if limit is None else Decimal(str(limit)),
         max_delegation_depth=agent.get("max_delegation_depth", 0),
+        max_request_tokens=agent.get("max_request_tokens"),
     )
 
 
@@ -537,6 +541,16 @@ def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messag
     # Spec 0044; spec 0046: and the connectors bound to the agent.
     bundle = build_context(agent, messages[-1]["content"], facts_factory, connectors=bound_connectors(store, agent))
     system = f"{system}\n\n{bundle.text}"
+    egress = gate.admit_egress_text((system, *(m["content"] for m in messages)))
+    if not egress.allowed:
+        rule = egress.snapshot.get("rule", "secret")
+        raise ChatRefused(
+            GATE_STATUS.get(egress.reason, 403),
+            egress.reason,
+            f"{GATE_DETAIL.get(egress.reason, 'the policy gate refused the call')} ({rule})",
+            **named,
+            rule=rule,
+        )
     prompt_tokens = estimate_tokens(system, *(m["content"] for m in messages))
     estimated = Decimal(0) if subscription else None if model is None else price(model, prompt_tokens,
                                                                                  RESERVED_REPLY_TOKENS)
@@ -735,12 +749,13 @@ def _keep_refusal(store: WorkbenchStore, thread: dict | None, agent: Mapping[str
     """A refused or failed turn kept as the prompt and a `system` receipt (blocked, or error for a provider's failure);
     the ids the refusal names, history_recorded false when it could not be kept."""
     meta = {"code": refused.code, "http_status": refused.status,
-            **{k: refused.extra[k] for k in ("provider_id", "model_id") if isinstance(refused.extra.get(k), str)}}
+            **{k: refused.extra[k] for k in ("provider_id", "model_id", "rule") if isinstance(refused.extra.get(k), str)}}
     receipt = {"role": "system", "content": refused.detail, "status": "error" if refused.status == 502 else "blocked",
                "model_id": refused.extra.get("model_id"), "provider_id": refused.extra.get("provider_id"),
                "metadata": meta}
+    stored_prompt = "[redacted: secret egress blocked]" if refused.code == "secret_egress_blocked" else prompt
     try:
-        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=receipt, actor=actor)
+        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=stored_prompt, reply=receipt, actor=actor)
     except _KEPT_FAILURES:
         return _no_history()
     return {**_ids(kept), "history_recorded": True}

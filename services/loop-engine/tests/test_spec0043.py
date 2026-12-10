@@ -346,8 +346,22 @@ def test_a_refused_or_failed_turn_is_kept_as_a_system_receipt_and_the_refusal_na
 
 def test_a_key_in_a_prompt_is_redacted_before_it_is_kept_and_never_titles_a_thread(chat):
     store, _, _, turn = chat
-    answer = turn(f"Use {RAW_KEY} for the deploy")
-    detail = chat_threads.thread_detail(store, answer["thread_id"])
+    transport = Recorder(body=REPLIES["openai"])
+    with pytest.raises(ChatRefused) as caught:
+        turn(f"Use {RAW_KEY} for the deploy", transport=transport)
+    assert (caught.value.status, caught.value.code) == (403, "secret_egress_blocked")
+    assert transport.calls == []
+    blocked_detail = chat_threads.thread_detail(store, caught.value.extra["thread_id"])
+    assert RAW_KEY[:12] not in json.dumps(blocked_detail)
+    # Defense-in-depth: chat_threads.append_turn still redacts any key before storage or auto-titling.
+    kept = chat_threads.append_turn(
+        store,
+        thread=None,
+        agent=store.get_agent(AGENT),
+        prompt=f"Use {RAW_KEY} for the deploy",
+        reply={"role": "assistant", "content": "ok", "status": "ok"},
+    )
+    detail = chat_threads.thread_detail(store, kept["thread_id"])
     assert RAW_KEY[:12] not in json.dumps(detail)
     assert detail["thread"]["title"] == "Use [redacted] for the deploy"
     assert detail["messages"][0]["content"] == "Use [redacted] for the deploy"

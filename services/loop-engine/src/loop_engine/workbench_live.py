@@ -66,7 +66,7 @@ from .dispatch import DispatchRefused
 from .graph_analyze import blast_radius, contradictions
 from .harness_dispatch import cancel_job, enqueue_job, online_workers, wait_for_job
 from .ontology import parse_entity
-from .policy_gate import PolicyGate, PolicySpec, estimate_tokens
+from .policy_gate import PolicyGate, PolicySpec, estimate_tokens, iter_egress_texts
 from .providers import (
     JUDGE_INSTRUCTIONS,
     worker_instructions,
@@ -240,6 +240,10 @@ class WorkbenchNodeExecutor:
         bundle = build_context(agent, brief, self._facts, connectors=connectors)
         system = f"{system}\n\n{bundle.text}\n\n{_instructions(request)}"
         messages = [{"role": "user", "content": brief}]
+        egress = self._gate.admit_egress_text((system, brief))
+        if not egress.allowed:
+            rule = egress.snapshot.get("rule", "secret")
+            raise _Refused("crash", f"the policy gate refused the call ({egress.reason}: {rule})")
         subscription = provider is not None and provider["kind"] == "acpx_harness"  # spec 0044: costs 0
         priced = subscription or model is None or (model.get("input_cost_per_mtok") is not None
                                                    and model.get("output_cost_per_mtok") is not None)
@@ -331,7 +335,11 @@ class WorkbenchNodeExecutor:
         counted = True
         for round_num in range(1, MAX_TOOL_ROUNDS + 1):
             if round_num > 1:
-                again = self._gate.admit_model(policy, model_id, estimate_tokens(system, json.dumps(convo)[:BRIEF_MAX]),
+                egress = self._gate.admit_egress_text(iter_egress_texts((system, convo)))
+                if not egress.allowed:
+                    rule = egress.snapshot.get("rule", "secret")
+                    raise _Refused("crash", f"the policy gate refused a tool round ({egress.reason}: {rule})")
+                again = self._gate.admit_model(policy, model_id, estimate_tokens(system, json.dumps(convo)),
                                                priced=priced, reserve=False)
                 if not again.allowed:
                     raise _Refused("crash", f"the policy gate refused a tool round ({again.reason})")

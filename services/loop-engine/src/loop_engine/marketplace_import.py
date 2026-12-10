@@ -38,6 +38,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import quote, urlsplit
 
 from .connector_actions import ConnectorRefused, check_path
+from .policy_gate import PolicyGate
 from .safe_fetch import FetchError, SsrfBlockedError, safe_request
 from .skill_sources import SkillSources, check_source_id
 from .workbench import PLUGIN_CATEGORY, WorkbenchInvalid, WorkbenchStore, check_change_actor, looks_like_a_key
@@ -46,6 +47,7 @@ HOSTS_ENV = "LOOP_ENGINE_MARKETPLACE_HOSTS"
 DEFAULT_HOSTS = ("github.com",)
 RAW_GITHUB = "raw.githubusercontent.com"
 MANIFEST_MAX = 262_144
+LICENSE_MAX = 120
 TIMEOUT = 10.0
 ITEMS_MAX = 200
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -92,17 +94,33 @@ def _capabilities(entry: Mapping[str, Any]) -> list[str]:
     return sorted(cap for key, cap in CAPABILITY_KEYS.items() if entry.get(key) not in (None, [], {}, ""))
 
 
-def _item(entry: Any, kind: str = "plugin") -> dict:
+def _clean_license(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    if looks_like_a_key(text) or any(looks_like_a_key(w) for w in text.split()):
+        raise _refused(422, "manifest_invalid", "the manifest's license looks like it holds a key")
+    if len(text) > LICENSE_MAX:
+        raise _refused(403, "license_not_foss", f"the manifest's license exceeds {LICENSE_MAX} characters")
+    return text
+
+
+def _item(entry: Any, kind: str = "plugin", *, default_license: Any = None, has_default_license: bool = False) -> dict:
     if not isinstance(entry, dict):
         raise _refused(422, "manifest_invalid", "a plugin entry is a JSON object")
     name = _clean(entry.get("name"), 120, "name", required=True)
     category = entry.get("category")
     version = entry.get("version")
-    return {"id": f"{kind}:{_slug(name)}", "kind": kind, "name": name,  # type: ignore[arg-type]
-            "version": _clean(version, 40, "version") if isinstance(version, str) else None,
-            "description": _clean(entry.get("description"), 500, "description") or "",
-            "category": category if isinstance(category, str) and PLUGIN_CATEGORY.match(category) else "imported",
-            "capabilities": _capabilities(entry)}
+    out = {"id": f"{kind}:{_slug(name)}", "kind": kind, "name": name,  # type: ignore[arg-type]
+           "version": _clean(version, 40, "version") if isinstance(version, str) else None,
+           "description": _clean(entry.get("description"), 500, "description") or "",
+           "category": category if isinstance(category, str) and PLUGIN_CATEGORY.match(category) else "imported",
+           "capabilities": _capabilities(entry)}
+    if "license" in entry:
+        out["license"] = _clean_license(entry.get("license"))
+    elif has_default_license:
+        out["license"] = _clean_license(default_license)
+    return out
 
 
 def _front_matter(text: str) -> dict:
@@ -127,8 +145,11 @@ def parse_manifest(kind: str, data: bytes) -> list[dict]:
         raise _refused(422, "manifest_invalid", "the manifest is not UTF-8 text") from None
     if kind == "skill":
         meta = _front_matter(text)
-        item = _item({"name": meta.get("name"), "description": meta.get("description"),
-                      "category": meta.get("category")}, "skill")
+        entry: dict[str, Any] = {"name": meta.get("name"), "description": meta.get("description"),
+                                 "category": meta.get("category")}
+        if "license" in meta:
+            entry["license"] = meta.get("license")
+        item = _item(entry, "skill")
         return [{**item, "capabilities": ["instructions"]}]
     try:
         doc = json.loads(text)
@@ -141,7 +162,9 @@ def parse_manifest(kind: str, data: bytes) -> list[dict]:
     plugins = doc.get("plugins")
     if not isinstance(plugins, list) or not 1 <= len(plugins) <= ITEMS_MAX:
         raise _refused(422, "manifest_invalid", f"a marketplace lists 1 to {ITEMS_MAX} plugins")
-    items = [_item(p) for p in plugins]
+    has_doc_license = "license" in doc
+    doc_license = doc.get("license")
+    items = [_item(p, default_license=doc_license, has_default_license=has_doc_license) for p in plugins]
     if len({i["id"] for i in items}) != len(items):
         raise _refused(422, "manifest_invalid", "two of the marketplace's plugins have the same id")
     return items
@@ -173,10 +196,13 @@ class MarketplaceImport:
     """The fetch, check and install (the module says how). `transport` and `resolver`/`connector` are for tests."""
 
     def __init__(self, *, environ: Mapping[str, str] | None = None, transport: Transport | None = None,
-                 resolver: Callable | None = None, connector: Callable | None = None, timeout: float = TIMEOUT) -> None:
+                 resolver: Callable | None = None, connector: Callable | None = None, timeout: float = TIMEOUT,
+                 gate: PolicyGate | None = None, require_license: bool = True) -> None:
         self._env = os.environ if environ is None else environ
         self._transport, self._resolver, self._connector, self._timeout = transport, resolver, connector, timeout
         self._sources = SkillSources()
+        self._gate = gate
+        self._require_license = require_license
 
     def _fetch(self, url: str) -> bytes:
         if self._transport is not None:
@@ -251,6 +277,10 @@ class MarketplaceImport:
             (i for i in items if item_name in (i["name"], i["id"].split(":", 1)[1])), None)
         if chosen is None:
             raise _refused(404, "no_such_item", "the manifest offers no such item")
+        if "license" in chosen or self._require_license:
+            admit = self._gate.admit_license if self._gate is not None else PolicyGate.admit_license
+            if not admit(chosen.get("license")).allowed:
+                raise _refused(403, "license_not_foss", "the item's license is not an approved FOSS SPDX license (STD-0006)")
         pinned = source["ref"] or ""
         if len(pinned) > 64:
             raise _refused(409, "ref_not_pinned", "the source's ref is longer than a plugin's pin (64 characters)")

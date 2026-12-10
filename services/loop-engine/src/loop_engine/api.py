@@ -22,6 +22,8 @@
                                   resumed from N + 1; the run itself is never changed (spec 0056)
     GET  /runs/<run id>/effects?limit=N  the run's effect ledger, oldest first (limit 1 to 500, default 200), and its
                                   child runs (spec 0056)
+    GET  /runs/<run id>/lessons   read-only trajectory distillation: structured procedural lessons, candidate SKILL.md,
+                                  and fail-closed verification (skill_distill.py); never writes to skills_catalog.json
 
 The workbench (spec 0035), on the store's own database (`workbench.py`), each answer the row as stored:
 
@@ -303,6 +305,7 @@ from .checkpoint import (
 from .dispatch import LEASE_TTL
 from .dispatch import PRESSURE_OFF, Dispatcher, DispatchRefused
 from .fault_localization import diagnose
+from .skill_distill import distill_run, redact_tainted_lessons, verify_candidate_skill
 from .graph_analyze import MAX_DEPTH, MAX_HOPS, blast_radius, contradictions, neighbors, shortest_path
 from .ontology import GRADE_NAMES, ONTOLOGY, looks_like_a_credential, projection_status
 from . import secret_vault
@@ -348,7 +351,7 @@ from .connector_exec import ConnectorExecutor, ConnectorRefused
 from .marketplace_import import MarketplaceImport
 from .reachability import c1_egress, provider_c1_egress
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
-from .marketplace import marketplace
+from .marketplace import catalog as skills_catalog, marketplace
 from .harness_dispatch import (
     HarnessRefused,
     check_job_id,
@@ -752,6 +755,10 @@ def make_handler(
                 return self._fork(run_id, self._body())  # type: ignore[arg-type]
             if method == "GET" and action == "effects":
                 return self._effects(run_id, urllib.parse.parse_qs(url.query, keep_blank_values=True))  # type: ignore[arg-type]
+            if method == "GET" and action == "lessons":
+                if url.query:
+                    raise _Refused(400, "GET /runs/<id>/lessons takes no query")
+                return self._lessons(run_id)  # type: ignore[arg-type]
             if method == "GET" and action == "messages":
                 return self._messages(run_id, urllib.parse.parse_qs(url.query, keep_blank_values=True))  # type: ignore[arg-type]
             if method == "POST" and action == "messages":
@@ -762,7 +769,7 @@ def make_handler(
                 return self._steer(run_id, self._body())  # type: ignore[arg-type]
             if method == "POST" and action == "answer":
                 return self._answer(run_id, self._body())  # type: ignore[arg-type]
-            if action not in (None, "steer", "answer", "resume", "reclaim", "heartbeat", "fork", "effects", "messages"):
+            if action not in (None, "steer", "answer", "resume", "reclaim", "heartbeat", "fork", "effects", "lessons", "messages"):
                 raise _Refused(404, "not found")
             raise _Refused(405, "method not allowed")
 
@@ -848,6 +855,78 @@ def make_handler(
             if detail is None:
                 raise _Refused(404, "no such run")
             self._send(200, detail)
+
+        def _lessons(self, run_id: str) -> None:
+            with contextlib.closing(store_factory()) as store:
+                run = store.get_run(run_id)
+                if run is None:
+                    raise _Refused(404, "no such run")
+                steps = store.steps(run_id)
+                events = store.events(run_id)
+                frontier = store.load_frontier(run_id)
+                graph = None if dispatcher is None else dispatcher.graph_for(run.graph_sha256)
+            catalog_skills: list[dict] | None = None
+            if workbench_factory is not None:
+                with contextlib.closing(workbench_factory()) as wb_store:
+                    installed = wb_store.list_plugins()
+                catalog_skills = [*skills_catalog().get("skills", []), *installed]
+            run_info = {
+                "run_id": run.run_id,
+                "graph_id": run.graph_id,
+                "graph_sha256": run.graph_sha256,
+                "status": run.status,
+                "final_node": run.final_node,
+                "next_node": frontier.next_node,
+            }
+            distilled = distill_run(run_info, steps, events, graph, catalog_skills=catalog_skills)
+            if not distilled["terminal"]:
+                return self._send(
+                    200,
+                    {
+                        "run_id": run_id,
+                        "status": run.status,
+                        "lessons": [],
+                        "candidate_skill": None,
+                        "verification": {
+                            "ok": False,
+                            "reasons": ["run_not_terminal"],
+                            "parsed": None,
+                            "duplicate_of": None,
+                            "sha256": "",
+                        },
+                        "note": distilled["note"],
+                    },
+                )
+            candidate = distilled["candidate_skill"]
+            verification = verify_candidate_skill(
+                candidate["markdown"],
+                lessons=distilled["lessons"],
+                catalog_skills=catalog_skills,
+            )
+            lessons = distilled["lessons"]
+            if "secret_egress_blocked" in verification["reasons"]:
+                candidate = {
+                    "id": candidate["id"],
+                    "name": candidate["name"],
+                    "slug": candidate["slug"],
+                    "license": candidate["license"],
+                    "version": candidate["version"],
+                    "category": candidate["category"],
+                    "sha256": verification["sha256"],
+                    "markdown": None,
+                    "redacted": True,
+                }
+                lessons = redact_tainted_lessons(lessons)
+            self._send(
+                200,
+                {
+                    "run_id": run_id,
+                    "status": run.status,
+                    "lessons": lessons,
+                    "candidate_skill": candidate,
+                    "verification": verification,
+                },
+            )
 
         def _steer(self, run_id: str, body: dict) -> None:
             message = body.get("message")
@@ -1882,7 +1961,7 @@ _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"in
                           "box-templates": frozenset({"preview"}), "marketplace": frozenset({"import"}),
                           "paperclip": frozenset({"status", "tasks"}), "studio": frozenset({"dashboards"})}
 _LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
-_LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat", "messages"})
+_LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat", "messages", "lessons"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
 

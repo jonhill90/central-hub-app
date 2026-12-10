@@ -67,8 +67,6 @@ from .checkpoint import (
 )
 from .policy_gate import LedgerError, UsageSummary, check_usage, utc_now, windows
 from .rag_store import (
-    FTS_CANDIDATES,
-    FTS_CANDIDATES_MAX,
     Candidate,
     IngestResult,
     RagError,
@@ -76,7 +74,7 @@ from .rag_store import (
     VectorScorer,
     _retrieval,
     cosine,
-    pg_tsquery_terms,
+    pg_candidates_query,
 )
 from .runtime_facts import COLUMNS as FACT_COLUMNS
 from .runtime_facts import RuntimeFactsStore
@@ -779,28 +777,9 @@ class PgRagStore(RagStore):
     def _candidates(self, terms: list[str], want_vectors: bool, limit: int = 10) -> list[Candidate]:
         # Each term sent to SQL is a strict ASCII-alphanumeric operand, so joined with |
         # it is a tsquery of alternatives and nothing else.
-        pg_terms = pg_tsquery_terms(terms)
-        pool_cap = min(max(limit * 8, FTS_CANDIDATES), FTS_CANDIDATES_MAX)
-        rows = self._run(
-            lambda: self._db.execute(
-                "WITH q AS (SELECT to_tsquery('english', %(tsq)s) AS tsq),"
-                " corpus AS (SELECT count(*)::integer AS n FROM loop.rag_chunks),"
-                " text_hits AS (SELECT c.chunk_id FROM loop.rag_chunks c, q"
-                "   WHERE to_tsvector('english', c.content) @@ q.tsq"
-                "   ORDER BY ts_rank(to_tsvector('english', c.content), q.tsq) DESC, c.chunk_id LIMIT %(cap)s),"
-                " picked AS (SELECT chunk_id FROM text_hits"
-                "   UNION SELECT chunk_id FROM loop.rag_chunks WHERE %(vectors)s AND embedding_json IS NOT NULL)"
-                " SELECT c.chunk_id, c.doc_id, c.chunk_index, d.source_ref, d.content_sha256, c.content,"
-                "   c.embedding_json,"
-                "   CASE WHEN to_tsvector('english', c.content) @@ q.tsq"
-                "     THEN ts_rank(to_tsvector('english', c.content), q.tsq)::float8 ELSE 0 END,"
-                "   corpus.n"
-                " FROM picked JOIN loop.rag_chunks c USING (chunk_id) JOIN loop.rag_documents d USING (doc_id), q, corpus"
-                " ORDER BY c.chunk_id",
-                {"tsq": " | ".join(pg_terms), "cap": pool_cap, "vectors": want_vectors},
-            ).fetchall()
-        )
-        return [Candidate(*r[:7], fts=float(r[7]), corpus_size=int(r[8])) for r in rows]
+        sql, params = pg_candidates_query(terms, want_vectors, limit=limit)
+        rows = self._run(lambda: self._db.execute(sql, params).fetchall())
+        return [Candidate(*r[:7], fts=float(r[7]), corpus_size=int(r[8]), title=r[9]) for r in rows]
 
     def _record(self, run_id: str | None, query: str, chunk_ids_json: str, reason: str | None) -> int:
         row = self._run(

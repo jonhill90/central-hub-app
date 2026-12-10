@@ -57,20 +57,50 @@ FTS_CANDIDATES_MAX = 400
 _TERM = re.compile(r"\w+(?:-\w+)*")
 _PG_OPERAND = re.compile(r"[a-z0-9]+")
 _ID_TERM = re.compile(r"[a-z]{1,6}-\d{2,}")
+_CANONICAL_ID_HYPHEN = re.compile(r"^(d|std|req|spec)-(\d{2,})$")
+_CANONICAL_ID_SPACE_PREFIXES = frozenset({"spec", "std", "req", "rb", "task"})
+_DIGITS_2PLUS = re.compile(r"^\d{2,}$")
+_SNAKE_TERM = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)+$")
+_CAMEL_TERM = re.compile(r"(?:[a-z0-9][A-Z]|[A-Z]{2,}[a-z])")
+_ALL_CAPS_ACRONYM = re.compile(r"^[A-Z]{3,}$")
+_DIGIT_ALPHA_CODE = re.compile(r"^(?=.*\d)(?=.*[a-z])[a-z0-9]{4,}$")
+_PROPER_NOUN = re.compile(r"^[A-Z][a-z]{3,}$")
+_RAW_TOKEN = re.compile(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*")
 _BM25_K1, _BM25_B = 1.2, 0.75
 MIN_IDF_COVERAGE = 0.5
+MIN_BEST_CHUNK_IDF_COVERAGE = 0.60
+MIN_SCATTERED_BEST_CHUNK_IDF = 0.43
+CANONICAL_ID_FILENAME_BOOST = 2.0
+CANONICAL_ID_TOKEN_BOOST = 1.35
+INDEX_ROLLUP_FACTOR = 0.70
 _STOPWORDS = frozenset({
     "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "by", "can", "could",
     "did", "do", "does", "for", "from", "had", "has", "have", "how", "i", "if", "in", "into",
-    "is", "it", "its", "may", "might", "must", "no", "not", "of", "on", "or", "our", "should",
-    "so", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this",
+    "is", "it", "its", "may", "might", "must", "no", "not", "of", "on", "or", "our", "s", "should",
+    "so", "t", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this",
     "to", "us", "was", "we", "were", "what", "when", "where", "which", "who", "whom", "why",
     "will", "with", "would", "you", "your",
+})
+_COMMON_KEBAB_WORDS = frozenset({
+    "admin", "all", "app", "append", "auto", "bare", "bi", "black", "blue", "box", "by", "cold",
+    "core", "cross", "dark", "day", "decision", "dev", "down", "dry", "end", "fast", "free", "full",
+    "gated", "green", "hard", "high", "hot", "in", "key", "live", "lived", "long", "low", "max",
+    "metal", "mid", "min", "multi", "net", "new", "non", "off", "old", "on", "one", "only", "open",
+    "ops", "out", "per", "post", "pre", "pro", "raw", "re", "read", "real", "record", "red", "run",
+    "safe", "self", "short", "slow", "soft", "sort", "sub", "temporal", "time", "to", "top", "two",
+    "up", "web", "white", "write", "zero",
 })
 _CANONICAL_PREFIXES = (
     "docs/decisions/", "docs/runbooks/", "docs/standards/",
     "01h-handbook/", "02-projects/", "03-areas/", "01a-atomic/",
 )
+_CANONICAL_ID_FOLDERS: dict[str, tuple[str, ...]] = {
+    "d": ("docs/decisions/",),
+    "std": ("docs/standards/",),
+    "spec": ("docs/specs/",),
+    "req": ("docs/requirements/",),
+}
+_INDEX_ROLLUP_NAMES = frozenset({"corrections.md", "readme.md", "index.md", "01a-atomic.md"})
 _RESEARCH_PREFIXES = ("01r-research/",)
 _LINK_PREFIXES = ("04r-repos/",)
 
@@ -132,6 +162,7 @@ class Candidate:
     embedding_json: str | None
     fts: float
     corpus_size: int | None = None
+    title: str | None = None
 
 
 VectorScorer = Callable[[Sequence[float], Sequence[float]], float]
@@ -229,33 +260,296 @@ def _doc_tokens(text: str) -> tuple[int, dict[str, int]]:
     return len(raw), counts
 
 
-def source_prior(source_ref: str) -> float:
-    """Canonical authority multiplier by source_ref path (decisions/runbooks/standards/handbook/projects/areas > research > repos)."""
+def extract_canonical_ids(terms: Sequence[str]) -> list[tuple[str, str, str]]:
+    """Extract canonical ID citations (`D-NNNN`, `STD-NNNN`, `REQ-NNNN`, `Spec NNNN`, `SPEC-NNNN`) from query terms.
+
+    Returns deduplicated `(prefix, zero_padded_4digit_num, exact_hyphen_token)` tuples in query order.
+    """
+    seen: dict[tuple[str, str], str] = {}
+    lows = [t.lower() for t in terms]
+    for i, low in enumerate(lows):
+        m = _CANONICAL_ID_HYPHEN.fullmatch(low)
+        if m:
+            prefix, raw_num = m.group(1), m.group(2)
+            num = raw_num.zfill(4)
+            seen.setdefault((prefix, num), f"{prefix}-{raw_num}")
+            continue
+        if low in _CANONICAL_ID_SPACE_PREFIXES and i + 1 < len(lows) and _DIGITS_2PLUS.fullmatch(lows[i + 1]):
+            prefix, raw_num = low, lows[i + 1]
+            num = raw_num.zfill(4)
+            seen.setdefault((prefix, num), f"{prefix}-{raw_num}")
+    return [(prefix, num, exact) for (prefix, num), exact in seen.items()]
+
+
+def _source_ref_basename(source_ref: str) -> str:
     ref = (source_ref or "").lower().replace("\\", "/")
-    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _CANONICAL_PREFIXES):
-        return 1.25
-    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _RESEARCH_PREFIXES):
-        return 0.75
-    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _LINK_PREFIXES):
-        return 0.5
+    path = ref.split(":", 1)[1] if ":" in ref else ref
+    return path.rsplit("/", 1)[-1]
+
+
+def matches_canonical_id_filename(source_ref: str, prefix: str, num: str) -> bool:
+    """True when `source_ref` is in the canonical folder for `prefix` and its basename starts with `num` (or `prefix-num`)."""
+    folders = _CANONICAL_ID_FOLDERS.get(prefix)
+    if not folders:
+        return False
+    ref = (source_ref or "").lower().replace("\\", "/")
+    if not any(ref.startswith(f) or f"/{f}" in ref or f":{f}" in ref for f in folders):
+        return False
+    base = _source_ref_basename(ref)
+    return base.startswith((f"{num}-", f"{num}.", f"{prefix}-{num}-", f"{prefix}-{num}."))
+
+
+def canonical_id_like_patterns(terms: Sequence[str]) -> list[str]:
+    """Lower-cased SQL `LIKE` patterns matching canonical ID filenames for PostgreSQL candidate retrieval."""
+    patterns: list[str] = []
+    seen: set[str] = set()
+    for prefix, num, _ in extract_canonical_ids(terms):
+        for folder in _CANONICAL_ID_FOLDERS.get(prefix, ()):
+            for pat in (
+                f"%{folder}{num}-%",
+                f"%{folder}{num}.%",
+                f"%{folder}{prefix}-{num}-%",
+                f"%{folder}{prefix}-{num}.%",
+            ):
+                if pat not in seen:
+                    seen.add(pat)
+                    patterns.append(pat)
+    return patterns
+
+
+def pg_candidates_query(terms: Sequence[str], want_vectors: bool, limit: int = 10) -> tuple[str, dict[str, Any]]:
+    """Build the PostgreSQL candidate retrieval SQL and parameter dict for `PgRagStore._candidates`."""
+    pg_terms = pg_tsquery_terms(terms)
+    id_patterns = canonical_id_like_patterns(terms)
+    pool_cap = min(max(limit * 8, FTS_CANDIDATES), FTS_CANDIDATES_MAX)
+    sql = (
+        "WITH q AS (SELECT to_tsquery('english', %(tsq)s) AS tsq),"
+        " corpus AS (SELECT count(*)::integer AS n FROM loop.rag_chunks),"
+        " text_hits AS (SELECT c.chunk_id FROM loop.rag_chunks c, q"
+        "   WHERE to_tsvector('english', c.content) @@ q.tsq"
+        "   ORDER BY ts_rank(to_tsvector('english', c.content), q.tsq) DESC, c.chunk_id LIMIT %(cap)s),"
+        " id_hits AS (SELECT DISTINCT ON (c.doc_id) c.chunk_id FROM loop.rag_chunks c"
+        "   JOIN loop.rag_documents d USING (doc_id)"
+        "   WHERE %(has_id_patterns)s AND lower(d.source_ref) LIKE ANY (%(id_patterns)s::text[])"
+        "   ORDER BY c.doc_id, c.chunk_index LIMIT %(cap)s),"
+        " picked AS (SELECT chunk_id FROM text_hits"
+        "   UNION SELECT chunk_id FROM id_hits"
+        "   UNION SELECT chunk_id FROM loop.rag_chunks WHERE %(vectors)s AND embedding_json IS NOT NULL)"
+        " SELECT c.chunk_id, c.doc_id, c.chunk_index, d.source_ref, d.content_sha256, c.content,"
+        "   c.embedding_json,"
+        "   CASE WHEN to_tsvector('english', c.content) @@ q.tsq"
+        "     THEN ts_rank(to_tsvector('english', c.content), q.tsq)::float8 ELSE 0 END,"
+        "   corpus.n, d.title"
+        " FROM picked JOIN loop.rag_chunks c USING (chunk_id) JOIN loop.rag_documents d USING (doc_id), q, corpus"
+        " ORDER BY c.chunk_id"
+    )
+    params: dict[str, Any] = {
+        "tsq": " | ".join(pg_terms),
+        "cap": pool_cap,
+        "vectors": want_vectors,
+        "has_id_patterns": bool(id_patterns),
+        "id_patterns": id_patterns,
+    }
+    return sql, params
+
+
+def _contains_exact_id(text: str | None, prefix: str, num: str, exact_tok: str) -> bool:
+    if not text:
+        return False
+    low = text.lower()
+    raw_num = exact_tok.split("-", 1)[1] if "-" in exact_tok else num
+    candidates = {f"{prefix}-{num}", f"{prefix} {num}", exact_tok, f"{prefix} {raw_num}"}
+    for needle in candidates:
+        if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", low):
+            return True
+    return False
+
+
+def canonical_id_boost(
+    source_ref: str,
+    title: str | None,
+    canonical_ids: Sequence[tuple[str, str, str]],
+) -> float:
+    """Boost canonical ID filename matches by 2.0x and title/source_ref exact-ID matches by 1.35x."""
+    if not canonical_ids:
+        return 1.0
+    if any(matches_canonical_id_filename(source_ref, prefix, num) for prefix, num, _ in canonical_ids):
+        return CANONICAL_ID_FILENAME_BOOST
+    if any(
+        _contains_exact_id(source_ref, prefix, num, exact) or _contains_exact_id(title, prefix, num, exact)
+        for prefix, num, exact in canonical_ids
+    ):
+        return CANONICAL_ID_TOKEN_BOOST
     return 1.0
 
 
-def _passes_oov_gate(content_stems: Sequence[str], df: dict[str, int], n_docs: int) -> bool:
-    """IDF-weighted out-of-vocabulary abstention gate: abstain when explicit IDs or too much query IDF is OOV."""
+def source_prior(source_ref: str) -> float:
+    """Canonical authority multiplier by source_ref path (decisions/runbooks/standards/specs/handbook/projects/areas >
+    research > repos), with index/roll-up files (`CORRECTIONS.md`, `README.md`, `index.md`, `01a-atomic.md`) de-boosted
+    by 0.70x."""
+    ref = (source_ref or "").lower().replace("\\", "/")
+    if any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _CANONICAL_PREFIXES):
+        prior = 1.25
+    elif any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _RESEARCH_PREFIXES):
+        prior = 0.75
+    elif any(ref.startswith(p) or f"/{p}" in ref or f":{p}" in ref for p in _LINK_PREFIXES):
+        prior = 0.5
+    else:
+        prior = 1.0
+    if _source_ref_basename(ref) in _INDEX_ROLLUP_NAMES:
+        prior *= INDEX_ROLLUP_FACTOR
+    return prior
+
+
+def _extract_anchor_stems(terms: Sequence[str], query: str | None) -> set[str]:
+    """Extract high-specificity anchor stems (explicit IDs, snake_case, technical kebab-case, CamelCase, acronyms,
+    digit-alpha codes, and mid-sentence proper nouns) that must exist in the candidate pool."""
+    anchors: set[str] = set()
+    for t in terms:
+        low = t.lower()
+        if _ID_TERM.fullmatch(low) or _SNAKE_TERM.fullmatch(low) or _DIGIT_ALPHA_CODE.fullmatch(low):
+            anchors.add(_stem(low))
+            continue
+        if "-" in low:
+            parts = [p for p in low.split("-") if p]
+            if (
+                len(parts) >= 2
+                and all(p.isalpha() for p in parts)
+                and not any(p in _STOPWORDS or p in _COMMON_KEBAB_WORDS for p in parts)
+            ):
+                anchors.add(_stem(low))
+    if not query:
+        return anchors
+    has_lower = any(ch.islower() for ch in query)
+    raw_matches = list(_RAW_TOKEN.finditer(query))
+    alpha_non_initial = [m.group(0) for m in raw_matches[1:] if m.group(0).isalpha()]
+    lower_non_initial = sum(1 for w in alpha_non_initial if w[0].islower())
+    is_sentence_case = has_lower and (len(alpha_non_initial) == 0 or lower_non_initial >= len(alpha_non_initial) / 2)
+    for idx, match in enumerate(raw_matches):
+        raw = match.group(0)
+        low = raw.lower()
+        if low in _STOPWORDS:
+            continue
+        if _CAMEL_TERM.search(raw):
+            anchors.add(_stem(low))
+            continue
+        if has_lower and _ALL_CAPS_ACRONYM.fullmatch(raw):
+            anchors.add(_stem(low))
+            continue
+        if _DIGIT_ALPHA_CODE.fullmatch(low):
+            anchors.add(_stem(low))
+            continue
+        if is_sentence_case and idx > 0 and _PROPER_NOUN.fullmatch(raw):
+            prefix_slice = query[raw_matches[idx - 1].end() : match.start()]
+            if not any(p in prefix_slice for p in (".", "?", "!", "\n")):
+                anchors.add(_stem(low))
+    return anchors
+
+
+def _kebab_phrase_pattern(token: str) -> re.Pattern[str] | None:
+    """Compile a boundary-anchored regex matching a non-ID kebab-case token with hyphen, underscore, or whitespace."""
+    if "-" not in token or _ID_TERM.fullmatch(token):
+        return None
+    parts = [re.escape(p) for p in token.split("-") if p]
+    if len(parts) < 2:
+        return None
+    sep = r"[-_\s]+"
+    return re.compile(rf"(?<![a-z0-9]){sep.join(parts)}(?![a-z0-9])")
+
+
+def _passes_oov_gate(
+    content_stems: Sequence[str],
+    df: dict[str, int],
+    n_docs: int,
+    *,
+    anchor_stems: set[str] | None = None,
+    canonical_ids: Sequence[tuple[str, str, str]] = (),
+    candidates: Sequence[Candidate] = (),
+    tok_counts: dict[int, dict[str, int]] | None = None,
+) -> bool:
+    """IDF-weighted + anchor-aware out-of-vocabulary abstention gate.
+
+    Abstains when:
+      1. Any explicit canonical ID (`D-9999`, `Spec 9999`, `STD-9999`, etc.) has zero matching candidates;
+      2. Any high-specificity anchor term (explicit ID, `snake_case`, technical `kebab-case`, `CamelCase`,
+         all-caps acronym, digit-alpha code, or mid-sentence proper noun) has zero matches (non-ID `kebab-case`
+         anchors accept hyphen-, underscore-, or whitespace-separated equivalence such as `fact-graph` ~ `fact graph`);
+      3. Any hyphenated content term has zero literal/space-equivalent matches and an unseen segment (`len >= 5`);
+      4. Candidate-pool IDF coverage falls below `MIN_IDF_COVERAGE`;
+      5. On mixed-token queries with an unmatched non-stopword content token (`len >= 4`), either no single
+         candidate chunk reaches `MIN_BEST_CHUNK_IDF_COVERAGE`, or all matched tokens are high-DF generic words.
+    """
     if not content_stems or n_docs <= 0:
         return False
     if any(_ID_TERM.fullmatch(t) and df.get(t, 0) == 0 for t in content_stems):
         return False
+    for prefix, num, exact in canonical_ids:
+        matched_id = any(
+            matches_canonical_id_filename(c.source_ref, prefix, num)
+            or _contains_exact_id(c.source_ref, prefix, num, exact)
+            or _contains_exact_id(c.title, prefix, num, exact)
+            or _contains_exact_id(c.content, prefix, num, exact)
+            for c in candidates
+        )
+        if not matched_id:
+            return False
+    if anchor_stems:
+        for anchor in anchor_stems:
+            if df.get(anchor, 0) == 0:
+                in_tokens = tok_counts is not None and any(counts.get(anchor, 0) > 0 for counts in tok_counts.values())
+                if not in_tokens:
+                    pat = _kebab_phrase_pattern(anchor)
+                    if pat is None or not any(pat.search(c.content.lower()) for c in candidates):
+                        return False
+    if tok_counts is not None:
+        for t in content_stems:
+            if "-" in t and df.get(t, 0) == 0:
+                for seg in t.split("-"):
+                    sseg = _stem(seg)
+                    if len(seg) >= 5 and seg not in _STOPWORDS:
+                        if not any(counts.get(sseg, 0) > 0 for counts in tok_counts.values()):
+                            return False
+    idf: dict[str, float] = {}
     total_idf = 0.0
     covered_idf = 0.0
     for t in content_stems:
         d = df.get(t, 0)
         w = math.log(1.0 + (n_docs - d + 0.5) / (d + 0.5))
+        idf[t] = w
         total_idf += w
         if d > 0:
             covered_idf += w
-    return total_idf > 0.0 and (covered_idf / total_idf) >= MIN_IDF_COVERAGE
+    if total_idf <= 0.0 or (covered_idf / total_idf) < MIN_IDF_COVERAGE:
+        return False
+    unmatched = [t for t in content_stems if df.get(t, 0) == 0 and len(t) >= 4]
+    if tok_counts is not None:
+        if unmatched and len(content_stems) >= 4:
+            best_chunk_cov = max(
+                (
+                    math.fsum(idf[t] for t in content_stems if counts.get(t, 0) > 0) / total_idf
+                    for counts in tok_counts.values()
+                ),
+                default=0.0,
+            )
+            if best_chunk_cov < MIN_BEST_CHUNK_IDF_COVERAGE:
+                return False
+        elif len(content_stems) >= 8:
+            best_chunk_cov = max(
+                (
+                    math.fsum(idf[t] for t in content_stems if counts.get(t, 0) > 0) / total_idf
+                    for counts in tok_counts.values()
+                ),
+                default=0.0,
+            )
+            if best_chunk_cov < MIN_SCATTERED_BEST_CHUNK_IDF:
+                return False
+        unmatched_long = [t for t in unmatched if len(t) >= 5]
+        matched = [t for t in content_stems if df.get(t, 0) > 0]
+        if unmatched_long and matched and len(candidates) >= 10:
+            generic_floor = max(3, int(len(candidates) * 0.25))
+            if all(df.get(t, 0) >= generic_floor for t in matched):
+                return False
+    return True
 
 
 def check_embedding(vector: object, what: str = "an embedding") -> tuple[float, ...]:
@@ -289,31 +583,71 @@ def rank(
     scorer: VectorScorer = cosine,
     *,
     terms: Sequence[str] | None = None,
+    query: str | None = None,
+    max_chunks_per_doc: int | None = None,
 ) -> tuple[list[SearchHit], str | None, int]:
     """The hits, best first (ties by chunk id), the fallback reason (None when the vector half ran) and how many
     candidates the vector half scored. A negative cosine counts as 0, so a vector never lowers a text match.
 
-    When `terms` is provided, applies the IDF-weighted OOV abstention gate and canonical `source_ref` authority prior
-    before normalising raw FTS scores to 1.0 so unanswerable/adversarial text queries return no hits.
+    When `terms` is provided, applies the anchor-aware IDF-weighted OOV abstention gate, canonical `source_ref`
+    authority prior (with index/roll-up de-boost), canonical ID filename/title boost, and per-document deduplication
+    (`max_chunks_per_doc=1` by default) before slicing to `limit`.
     """
     raw_fts: dict[int, float]
     if terms is not None:
         q_stems = _content_stems(terms)
+        canonical_ids = extract_canonical_ids(terms)
+        anchor_stems = _extract_anchor_stems(terms, query)
         tok_counts = {c.chunk_id: _doc_tokens(c.content)[1] for c in candidates}
+        kebab_patterns = {t: pat for t in anchor_stems if (pat := _kebab_phrase_pattern(t)) is not None}
+        if kebab_patterns:
+            for c in candidates:
+                counts = tok_counts[c.chunk_id]
+                low = c.content.lower()
+                for t, pat in kebab_patterns.items():
+                    if counts.get(t, 0) == 0 and pat.search(low):
+                        counts[t] = 1
+        if canonical_ids:
+            for c in candidates:
+                counts = tok_counts[c.chunk_id]
+                for prefix, num, exact in canonical_ids:
+                    if matches_canonical_id_filename(c.source_ref, prefix, num):
+                        raw_num = exact.split("-", 1)[1] if "-" in exact else num
+                        for tok in (exact, f"{prefix}-{num}", prefix, num, raw_num):
+                            key = _stem(tok)
+                            if counts.get(key, 0) == 0:
+                                counts[key] = 1
         n_docs = max((c.corpus_size or 0 for c in candidates), default=0)
         n_docs = max(n_docs, len(candidates))
         df = {t: sum(1 for counts in tok_counts.values() if counts.get(t, 0) > 0) for t in q_stems}
-        if not _passes_oov_gate(q_stems, df, n_docs):
+        if not _passes_oov_gate(
+            q_stems,
+            df,
+            n_docs,
+            anchor_stems=anchor_stems,
+            canonical_ids=canonical_ids,
+            candidates=candidates,
+            tok_counts=tok_counts,
+        ):
             raw_fts = {c.chunk_id: 0.0 for c in candidates}
         else:
-            raw_fts = {
-                c.chunk_id: (
-                    c.fts * source_prior(c.source_ref)
-                    if c.fts > 0 and any(tok_counts[c.chunk_id].get(t, 0) > 0 for t in q_stems)
-                    else 0.0
-                )
-                for c in candidates
-            }
+            top_text_fts = max((c.fts for c in candidates if c.fts > 0), default=0.0)
+            raw_fts = {}
+            for c in candidates:
+                id_boost = canonical_id_boost(c.source_ref, c.title, canonical_ids)
+                base_fts = c.fts
+                if id_boost >= CANONICAL_ID_FILENAME_BOOST and c.chunk_index == 0:
+                    id_in_body = any(
+                        _contains_exact_id(c.content, prefix, num, exact)
+                        for prefix, num, exact in canonical_ids
+                        if matches_canonical_id_filename(c.source_ref, prefix, num)
+                    )
+                    if base_fts <= 0.0 or not id_in_body:
+                        base_fts = max(base_fts, top_text_fts if top_text_fts > 0 else 1.0)
+                if base_fts > 0 and any(tok_counts[c.chunk_id].get(t, 0) > 0 for t in q_stems):
+                    raw_fts[c.chunk_id] = base_fts * source_prior(c.source_ref) * id_boost
+                else:
+                    raw_fts[c.chunk_id] = 0.0
     else:
         raw_fts = {c.chunk_id: c.fts * source_prior(c.source_ref) for c in candidates}
     top = max(raw_fts.values(), default=0.0)
@@ -352,6 +686,18 @@ def rank(
                 )
             )
     hits.sort(key=lambda h: (-h.score, h.chunk_id))
+    per_doc_cap = max_chunks_per_doc if max_chunks_per_doc is not None else (1 if terms is not None else None)
+    if per_doc_cap is not None and per_doc_cap > 0:
+        deduped: list[SearchHit] = []
+        per_doc: dict[int, int] = {}
+        for hit in hits:
+            seen_n = per_doc.get(hit.doc_id, 0)
+            if seen_n < per_doc_cap:
+                deduped.append(hit)
+                per_doc[hit.doc_id] = seen_n + 1
+                if len(deduped) == limit:
+                    break
+        return deduped, reason, len(vectors)
     return hits[:limit], reason, len(vectors)
 
 
@@ -450,7 +796,7 @@ class RagStore:
             embedded = vector is not None
         terms = query_terms(query)
         candidates = self._candidates(terms, vector is not None, limit=limit)
-        hits, reason, scored = rank(candidates, vector, limit, self._scorer, terms=terms)
+        hits, reason, scored = rank(candidates, vector, limit, self._scorer, terms=terms, query=query)
         retrieval_id = None
         if record_citation:
             retrieval_id = self._record(run_id, query, canonical_json([h.chunk_id for h in hits]), reason)
@@ -561,7 +907,7 @@ class SqliteRagStore(RagStore):
             with self._lock:
                 rows = self._db.execute(
                     "SELECT c.chunk_id, c.doc_id, c.chunk_index, d.source_ref, d.content_sha256, c.content,"
-                    " c.embedding_json FROM rag_chunks c JOIN rag_documents d ON d.doc_id = c.doc_id"
+                    " c.embedding_json, d.title FROM rag_chunks c JOIN rag_documents d ON d.doc_id = c.doc_id"
                     " ORDER BY c.chunk_id"
                 ).fetchall()
         except sqlite3.Error as exc:
@@ -570,10 +916,17 @@ class SqliteRagStore(RagStore):
         text = sorted((i for i, s in enumerate(scores) if s > 0), key=lambda i: (-scores[i], rows[i][0]))
         pool_cap = min(max(limit * 8, FTS_CANDIDATES), FTS_CANDIDATES_MAX)
         keep = set(text[:pool_cap])
+        canonical_ids = extract_canonical_ids(terms)
+        if canonical_ids:
+            seen_id_docs: set[int] = set()
+            for i, r in enumerate(rows):
+                if r[1] not in seen_id_docs and any(matches_canonical_id_filename(r[3], p, n) for p, n, _ in canonical_ids):
+                    keep.add(i)
+                    seen_id_docs.add(r[1])
         if want_vectors:
             keep |= {i for i, r in enumerate(rows) if r[6] is not None}
         corpus_size = len(rows)
-        return [Candidate(*rows[i], fts=scores[i], corpus_size=corpus_size) for i in sorted(keep)]
+        return [Candidate(*rows[i][:7], fts=scores[i], corpus_size=corpus_size, title=rows[i][7]) for i in sorted(keep)]
 
     def _record(self, run_id: str | None, query: str, chunk_ids_json: str, reason: str | None) -> int:
         try:
@@ -625,6 +978,14 @@ def _bm25(terms: list[str], contents: list[str]) -> list[float]:
     if not q_stems or not contents:
         return [0.0] * len(contents)
     docs = [_doc_tokens(c) for c in contents]
+    anchor_kebab = _extract_anchor_stems(terms, None)
+    kebab_patterns = {t: pat for t in anchor_kebab if (pat := _kebab_phrase_pattern(t)) is not None}
+    if kebab_patterns:
+        for content, (_, counts) in zip(contents, docs):
+            low = content.lower()
+            for t, pat in kebab_patterns.items():
+                if counts.get(t, 0) == 0 and pat.search(low):
+                    counts[t] = 1
     n_docs = len(docs)
     average = sum(length for length, _ in docs) / n_docs or 1.0
     df = {t: sum(1 for _, counts in docs if counts.get(t, 0) > 0) for t in q_stems}

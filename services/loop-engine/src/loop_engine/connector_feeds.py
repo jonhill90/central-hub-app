@@ -126,6 +126,8 @@ def _clean_url(value: Any) -> str | None:
         return None
     if split.scheme.lower() not in ("http", "https") or not split.netloc:
         return None
+    if split.username is not None or split.password is not None or "@" in split.netloc:
+        return None
     return raw[:LINK_MAX]
 
 

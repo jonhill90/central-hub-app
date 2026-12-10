@@ -39,16 +39,16 @@ describe('web_feed connector kind in /connect catalog', () => {
 describe('local-llamacpp Qwen GPU preset', () => {
   const T = '2026-12-10T00:00:00.000000Z'
 
-  it('defines the TLS cluster-Service llama.cpp preset with Qwen models and vault key', () => {
+  it('defines the neutral loopback llama.cpp preset with Qwen models and vault key', () => {
     const preset = OPEN_WEIGHT_PRESETS.find((p) => p.provider_id === 'local-llamacpp')!
     expect(preset).toBeDefined()
     expect(preset).toMatchObject({
       provider_id: 'local-llamacpp',
       display_name: 'Local llama.cpp (Qwen GPU)',
       kind: 'openai_compatible',
-      base_url: 'https://local-llm-egress.local-llm.svc.cluster.local:8443/v1',
+      base_url: 'http://127.0.0.1:8080/v1',
       keyed: true,
-      hint: 'Self-hosted llama.cpp OpenAI-compatible server on local GPU VM or cluster Service',
+      hint: 'Self-hosted llama.cpp OpenAI-compatible server on loopback or HTTPS cluster Service',
     })
     expect(preset.models).toEqual([
       { model_id: 'qwen3-8b', display_name: 'Qwen3 8B (llama.cpp)', context_window: 32768 },
@@ -56,7 +56,7 @@ describe('local-llamacpp Qwen GPU preset', () => {
       { model_id: 'qwen3-embedding-0.6b', display_name: 'Qwen3 Embedding 0.6B', context_window: 32768 },
     ])
 
-    // Passes Spec 0040 checkProvider + checkKeyEndpoint (HTTPS on cluster Service with secret_ref)
+    // Passes Spec 0040 checkProvider + checkKeyEndpoint on loopback with key and on HTTPS cluster Service with key
     expect(checkProvider({
       provider_id: preset.provider_id,
       display_name: preset.display_name,
@@ -65,6 +65,22 @@ describe('local-llamacpp Qwen GPU preset', () => {
       secret_ref: 'vault:providers/local-llamacpp',
       lane: 'open_weight_fast',
     }, null)).toMatchObject({ provider_id: 'local-llamacpp', kind: 'openai_compatible', lane: 'open_weight_fast' })
+    expect(checkProvider({
+      provider_id: preset.provider_id,
+      display_name: preset.display_name,
+      kind: preset.kind,
+      base_url: 'https://llm.example.svc.cluster.local:8443/v1',
+      secret_ref: 'vault:providers/local-llamacpp',
+      lane: 'open_weight_fast',
+    }, null)).toMatchObject({ provider_id: 'local-llamacpp', kind: 'openai_compatible', lane: 'open_weight_fast' })
+    expect(() => checkProvider({
+      provider_id: preset.provider_id,
+      display_name: preset.display_name,
+      kind: preset.kind,
+      base_url: 'http://llm.example.svc.cluster.local:8080/v1',
+      secret_ref: 'vault:providers/local-llamacpp',
+      lane: 'open_weight_fast',
+    }, null)).toThrow()
 
     expect(isLocalProvider(preset)).toBe(true)
     expect(providerSlug(preset)).toBe('llamacpp')
@@ -81,7 +97,7 @@ describe('local-llamacpp Qwen GPU preset', () => {
   it('surfaces a saved local-llamacpp provider under the Local open-weight pillar entry', () => {
     const prov: WbProvider = {
       provider_id: 'local-llamacpp', display_name: 'Local llama.cpp (Qwen GPU)', kind: 'openai_compatible',
-      base_url: 'https://local-llm-egress.local-llm.svc.cluster.local:8443/v1', secret_ref: 'vault:providers/local-llamacpp',
+      base_url: 'http://127.0.0.1:8080/v1', secret_ref: 'vault:providers/local-llamacpp',
       key_hint: null, enabled: true, status: 'connected', latency_ms: 22, last_checked_at: T, has_secret_ref: true,
       created_at: T, updated_at: T, lane: 'open_weight_fast',
     }

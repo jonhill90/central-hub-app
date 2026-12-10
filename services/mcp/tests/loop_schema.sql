@@ -454,7 +454,7 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- Spec 0049: the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API are
--- kinds too, and spec 0078 Cloudflare's API; a database
+-- kinds too, spec 0078 Cloudflare's API, and web_feed (RSS/Atom/JSON Feed); a database
 -- made before them has the old CHECK, replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_kind_check;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_kind_check

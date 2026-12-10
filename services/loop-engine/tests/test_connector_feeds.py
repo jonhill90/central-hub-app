@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 
 import pytest
+from conftest import SERVICE
 
 from loop_engine import connector_feeds
 from loop_engine.connector_actions import Unsupported
@@ -245,6 +246,8 @@ def test_field_truncation_and_unsafe_link_rejection():
         "items": [
             {"id": "1", "title": long_title, "url": long_link, "summary": long_summary},
             {"id": "2", "title": "Bad Link", "url": "javascript:alert(1)", "external_url": "data:text/html,hi"},
+            {"id": "3", "title": "Userinfo Pass", "url": "https://user:pass@feeds.example.com/item",
+             "external_url": "https://user@feeds.example.com/alt"},
         ],
     }).encode("utf-8")
     parsed = parse_feed(payload)
@@ -254,6 +257,17 @@ def test_field_truncation_and_unsafe_link_rejection():
     assert len(parsed["items"][0]["summary"]) == 800
     assert len(parsed["items"][0]["link"]) == 512
     assert parsed["items"][1]["link"] is None
+    assert parsed["items"][2]["link"] is None
+
+    rss_userinfo = (
+        b'<?xml version="1.0"?><rss version="2.0"><channel>'
+        b"<title>Auth Feed</title><link>https://user:secret@feeds.example.com/rss</link>"
+        b"<item><title>One</title><link>https://alice:pw@feeds.example.com/1</link></item>"
+        b"</channel></rss>"
+    )
+    parsed_rss = parse_feed(rss_userinfo)
+    assert parsed_rss["feed_url"] is None
+    assert parsed_rss["items"][0]["link"] is None
 
 
 # --- hard XML security (XXE / DOCTYPE / ENTITY) --------------------------------------------------------------------------
@@ -535,3 +549,42 @@ def test_loopback_feed_root_url_without_path(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_postgres_old_connectors_table_migrates_to_web_feed(pg_server):
+    """Idempotent PG migration upgrades an older loop.workbench_connectors CHECK to allow `web_feed`."""
+    import psycopg
+
+    def pg(dsn: str, statement: str, *params):
+        with psycopg.connect(dsn, autocommit=True) as con:
+            cur = con.execute(statement, params or None)
+            return cur.fetchall() if cur.description else []
+
+    schema_sql = (SERVICE / "sql" / "loop_schema.sql").read_text(encoding="utf-8")
+    old_schema_sql = schema_sql.replace(", 'web_feed'", "")
+    assert "'web_feed'" not in old_schema_sql
+
+    name = pg_server.fresh_db(schema=False)
+    dsn = pg_server.dsn(name)
+    try:
+        pg(dsn, old_schema_sql)
+        pg(dsn, "INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url) VALUES"
+                " ('cf', 'Cloudflare', 'cloudflare', 'https://api.cloudflare.com/client/v4')")
+        with pytest.raises(psycopg.errors.CheckViolation):
+            pg(dsn, "INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url) VALUES"
+                    " ('gh-atom', 'GH Atom', 'web_feed', 'https://github.com/org/repo/releases.atom')")
+        for _ in range(2):  # idempotent on re-run
+            pg(dsn, schema_sql)
+        assert pg(dsn, "SELECT id, kind FROM loop.workbench_connectors") == [("cf", "cloudflare")]
+        pg(dsn, "INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url) VALUES"
+                " ('gh-atom', 'GH Atom', 'web_feed', 'https://github.com/org/repo/releases.atom')")
+        assert pg(dsn, "SELECT id, kind FROM loop.workbench_connectors ORDER BY id") == [
+            ("cf", "cloudflare"),
+            ("gh-atom", "web_feed"),
+        ]
+        with pytest.raises(psycopg.errors.CheckViolation):
+            pg(dsn, "INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url) VALUES"
+                    " ('bad', 'Bad', 'bogus_kind', 'https://feeds.example.com/rss.xml')")
+    finally:
+        pg_server.drop_db(name)
+

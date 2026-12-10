@@ -22,15 +22,17 @@ this process's.
 from __future__ import annotations
 
 import datetime
+import re
 import sqlite3
 import threading
 import unicodedata
 from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
-from typing import Any, Callable, Iterable, Mapping, Protocol
+from typing import Any, Callable, Iterable, Iterator, Mapping, Protocol
 
 from .checkpoint import RUN_ID
 from .providers import NodeExecutor, NodeRequest, NodeResult
+from .validator import SECRET_PATTERNS
 
 MAX_PRINCIPAL = 128
 MAX_NAME = 256
@@ -38,25 +40,90 @@ MAX_TOKENS = 2**31 - 1  # INTEGER in both ledgers
 COST_STEP = Decimal("0.000001")  # NUMERIC(10,6)
 MAX_ROW_COST = Decimal("9999.999999")
 RPM_WINDOW = datetime.timedelta(seconds=60)
+MAX_LICENSE_LEN = 256
+MAX_EGRESS_DEPTH = 16
 
 ALLOWED = "allowed"
-# Every reason a gate refuses, in the order admit_model checks them.
+# Every reason a gate refuses, in the order admit_model checks them, plus egress and license gates.
 DENY_REASONS = (
     "policy_invalid",
     "model_not_allowed",
     "rpm_denied",
     "tokens_denied",
+    "request_tokens_exceeded",
     "budget_probe_error",
     "rpm_exceeded",
     "daily_tokens_exceeded",
     "daily_cost_exceeded",
     "tool_not_allowed",
     "cost_unpriced",
+    "secret_egress_blocked",
+    "license_not_foss",
 )
+
+# Canonical secret detectors reused from validator.SECRET_PATTERNS (V08), plus Stripe-style sk_ prefixes.
+EGRESS_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = SECRET_PATTERNS + (
+    ("API key (sk_)", re.compile(r"\bsk_[A-Za-z0-9_-]{16,}")),
+)
+
+# Strict OSI/FSF FOSS SPDX allowlist (STD-0006). BSL-1.0 is Boost Software License 1.0 (FOSS), distinct from BUSL-1.1.
+FOSS_SPDX_ALLOWLIST: frozenset[str] = frozenset({
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+    "GPL-2.0-only",
+    "GPL-2.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+    "Unlicense",
+    "0BSD",
+    "CC0-1.0",
+    "Zlib",
+    "BSL-1.0",
+})
+_FOSS_SPDX_LOWER: frozenset[str] = frozenset(lid.lower() for lid in FOSS_SPDX_ALLOWLIST)
+
+# Explicit source-available / open-core denylist traps (STD-0006).
+NON_FOSS_LICENSE_DENYLIST: frozenset[str] = frozenset({
+    "BUSL-1.1",
+    "ELv2",
+    "SSPL-1.0",
+    "Commons-Clause",
+    "Elastic-2.0",
+    "Proprietary",
+})
+_NON_FOSS_DENY_EXACT: frozenset[str] = frozenset({
+    *(lid.lower() for lid in NON_FOSS_LICENSE_DENYLIST),
+    "source-available",
+    "unlicensed",
+    "all-rights-reserved",
+})
+_NON_FOSS_DENY_PREFIXES: tuple[str, ...] = (
+    "busl-",
+    "sspl-",
+    "fsl-",
+    "polyform-",
+    "elastic-",
+    "commons-clause",
+)
+_SPDX_TOKEN = re.compile(r"\(|\)|[A-Za-z0-9.+_-]+")
 
 
 class PolicyError(ValueError):
     """A policy, usage row or argument that is not well formed."""
+
+
+class EgressDepthExceededError(PolicyError):
+    """An outbound payload nested deeper than MAX_EGRESS_DEPTH cannot be safely scanned."""
 
 
 class DelegationError(PolicyError):
@@ -74,6 +141,13 @@ class PolicyDeniedError(Exception):
         super().__init__(f"the policy gate refused the call: {reason}")
         self.reason = reason
         self.snapshot = dict(snapshot or {})
+
+    @property
+    def code(self) -> str:
+        return self.reason
+
+
+PolicyDenied = PolicyDeniedError
 
 
 class LedgerError(Exception):
@@ -105,6 +179,12 @@ def _count(value: Any, what: str, limit: int | None = None) -> int:
     return value
 
 
+def _positive_count(value: Any, what: str, limit: int | None = None) -> int:
+    if type(value) is not int or value <= 0 or (limit is not None and value > limit):
+        raise PolicyError(f"{what} is a positive whole number" + (f" up to {limit}" if limit is not None else ""))
+    return value
+
+
 def _money(value: Any, what: str) -> Decimal:
     if not isinstance(value, Decimal):
         raise PolicyError(f"{what} is a Decimal")
@@ -116,7 +196,7 @@ def _money(value: Any, what: str) -> Decimal:
 @dataclass(frozen=True)
 class PolicySpec:
     """What one principal may do. Every default allows nothing; 0 refuses every call. `daily_cost_usd_limit` None is
-    no cost cap (tokens still are one); Decimal 0 refuses every call."""
+    no cost cap (tokens still are one); Decimal 0 refuses every call. `max_request_tokens` None is no per-request cap."""
 
     principal: str
     allowed_models: frozenset[str] = frozenset()
@@ -125,6 +205,7 @@ class PolicySpec:
     daily_tokens_limit: int = 0
     daily_cost_usd_limit: Decimal | None = None
     max_delegation_depth: int = 0
+    max_request_tokens: int | None = None
 
     def __post_init__(self) -> None:
         _name(self.principal, "principal", MAX_PRINCIPAL)
@@ -135,6 +216,8 @@ class PolicySpec:
         _count(self.max_delegation_depth, "max_delegation_depth")
         if self.daily_cost_usd_limit is not None:
             _money(self.daily_cost_usd_limit, "daily_cost_usd_limit")
+        if self.max_request_tokens is not None:
+            _positive_count(self.max_request_tokens, "max_request_tokens")
 
 
 def narrow_policy(parent: PolicySpec, child: PolicySpec) -> PolicySpec:
@@ -150,6 +233,12 @@ def narrow_policy(parent: PolicySpec, child: PolicySpec) -> PolicySpec:
         cost = parent.daily_cost_usd_limit
     else:
         cost = min(parent.daily_cost_usd_limit, child.daily_cost_usd_limit)
+    if parent.max_request_tokens is None:
+        req_tokens = child.max_request_tokens
+    elif child.max_request_tokens is None:
+        req_tokens = parent.max_request_tokens
+    else:
+        req_tokens = min(parent.max_request_tokens, child.max_request_tokens)
     return PolicySpec(
         principal=child.principal,
         allowed_models=parent.allowed_models & child.allowed_models,
@@ -158,6 +247,7 @@ def narrow_policy(parent: PolicySpec, child: PolicySpec) -> PolicySpec:
         daily_tokens_limit=min(parent.daily_tokens_limit, child.daily_tokens_limit),
         daily_cost_usd_limit=cost,
         max_delegation_depth=min(parent.max_delegation_depth - 1, child.max_delegation_depth),
+        max_request_tokens=req_tokens,
     )
 
 
@@ -446,6 +536,12 @@ class PolicyGate:
             return GateDecision(False, "rpm_denied")
         if policy.daily_tokens_limit <= 0:
             return GateDecision(False, "tokens_denied")
+        if policy.max_request_tokens is not None and estimated_tokens > policy.max_request_tokens:
+            return GateDecision(
+                False,
+                "request_tokens_exceeded",
+                {"estimated_tokens": estimated_tokens, "max_request_tokens": policy.max_request_tokens},
+            )
         if policy.daily_cost_usd_limit is not None and priced is not True:
             return GateDecision(False, "cost_unpriced")
         with self._principal_lock(policy.principal):
@@ -462,6 +558,7 @@ class PolicyGate:
                 "rpm_limit": policy.rpm_limit,
                 "daily_tokens": usage.daily_tokens,
                 "estimated_tokens": estimated_tokens,
+                "max_request_tokens": policy.max_request_tokens,
                 "in_flight_requests": held_requests,
                 "in_flight_tokens": held_tokens,
                 "in_flight_cost_usd": str(held_cost),
@@ -505,6 +602,45 @@ class PolicyGate:
             return GateDecision(False, "tool_not_allowed")
         return GateDecision(True, ALLOWED)
 
+    @staticmethod
+    def admit_egress_text(texts: Iterable[str | None]) -> GateDecision:
+        """Pre-egress secret-pattern gate: scans outbound system/user/tool/message texts before any provider call.
+        Returns `secret_egress_blocked` naming ONLY the rule category, never echoing any matched secret substring."""
+        if isinstance(texts, str):
+            items: Iterable[Any] = (texts,)
+        elif isinstance(texts, bytes) or not isinstance(texts, Iterable):
+            return GateDecision(False, "policy_invalid")
+        else:
+            items = texts
+        try:
+            for item in items:
+                if item is None:
+                    continue
+                if not isinstance(item, str):
+                    return GateDecision(False, "policy_invalid")
+                for label, pattern in EGRESS_SECRET_PATTERNS:
+                    if pattern.search(item):
+                        return GateDecision(False, "secret_egress_blocked", {"rule": label})
+        except EgressDepthExceededError:
+            return GateDecision(False, "secret_egress_blocked", {"rule": "nesting_depth_exceeded"})
+        return GateDecision(True, ALLOWED)
+
+    @staticmethod
+    def admit_license(license_id: str | None) -> GateDecision:
+        """Strict fail-closed FOSS SPDX license gate (STD-0006). Rejects missing, unknown, proprietary, and
+        source-available/open-core licenses (e.g. BUSL-1.1, ELv2, SSPL-1.0, Commons-Clause, FSL-*, PolyForm-*)."""
+        if not isinstance(license_id, str):
+            return GateDecision(False, "license_not_foss", {"reason": "missing_license"})
+        cleaned = license_id.strip()
+        if not cleaned or len(cleaned) > MAX_LICENSE_LEN:
+            return GateDecision(False, "license_not_foss", {"reason": "missing_license"})
+        if any(unicodedata.category(c).startswith("C") for c in cleaned):
+            return GateDecision(False, "license_not_foss", {"reason": "invalid_spdx_expression"})
+        ok, detail = _evaluate_spdx(cleaned)
+        if not ok:
+            return GateDecision(False, "license_not_foss", {"reason": detail})
+        return GateDecision(True, ALLOWED, {"reason": detail})
+
     def record_usage(
         self,
         principal: str,
@@ -537,6 +673,129 @@ class PolicyGate:
                 self._gaps += 1
             return False, None
         return True, usage_id if type(usage_id) is int else None
+
+
+# --- SPDX license expression evaluator (STD-0006) -------------------------------------------------------------------
+
+
+class _SpdxSyntaxError(ValueError):
+    """Malformed SPDX license expression."""
+
+
+def _is_denied_license(token_lower: str) -> bool:
+    if token_lower in _NON_FOSS_DENY_EXACT:
+        return True
+    return any(token_lower.startswith(prefix) for prefix in _NON_FOSS_DENY_PREFIXES)
+
+
+def _tokenize_spdx(expr: str) -> list[str] | None:
+    tokens: list[str] = []
+    pos = 0
+    length = len(expr)
+    while pos < length:
+        if expr[pos].isspace():
+            pos += 1
+            continue
+        match = _SPDX_TOKEN.match(expr, pos)
+        if match is None:
+            return None
+        tokens.append(match.group(0))
+        pos = match.end()
+    return tokens or None
+
+
+def _evaluate_spdx(expr: str) -> tuple[bool, str]:
+    tokens = _tokenize_spdx(expr)
+    if not tokens:
+        return False, "invalid_spdx_expression"
+    idx = 0
+
+    def parse_or(depth: int) -> tuple[bool, str]:
+        nonlocal idx
+        ok, reason = parse_and(depth)
+        while idx < len(tokens) and tokens[idx].lower() == "or":
+            idx += 1
+            r_ok, r_reason = parse_and(depth)
+            if ok or r_ok:
+                ok, reason = True, "foss_spdx"
+            elif reason != "denied_license":
+                reason = r_reason
+        return ok, reason
+
+    def parse_and(depth: int) -> tuple[bool, str]:
+        nonlocal idx
+        ok, reason = parse_primary(depth)
+        while idx < len(tokens) and tokens[idx].lower() == "and":
+            idx += 1
+            r_ok, r_reason = parse_primary(depth)
+            if ok and r_ok:
+                ok, reason = True, "foss_spdx"
+            else:
+                fail_reason = "denied_license" if "denied_license" in (reason, r_reason) else (
+                    r_reason if ok else reason
+                )
+                ok, reason = False, fail_reason
+        return ok, reason
+
+    def parse_primary(depth: int) -> tuple[bool, str]:
+        nonlocal idx
+        if depth > 16 or idx >= len(tokens):
+            raise _SpdxSyntaxError("unexpected end or excessive nesting")
+        tok = tokens[idx]
+        if tok == "(":
+            idx += 1
+            ok, reason = parse_or(depth + 1)
+            if idx >= len(tokens) or tokens[idx] != ")":
+                raise _SpdxSyntaxError("unclosed parenthesis")
+            idx += 1
+            return ok, reason
+        low = tok.lower()
+        if tok == ")" or low in ("and", "or", "with"):
+            raise _SpdxSyntaxError("unexpected operator")
+        idx += 1
+        if idx < len(tokens) and tokens[idx].lower() == "with":
+            idx += 1
+            if idx >= len(tokens) or tokens[idx] in ("(", ")") or tokens[idx].lower() in ("and", "or", "with"):
+                raise _SpdxSyntaxError("missing exception after WITH")
+            exc_low = tokens[idx].lower()
+            idx += 1
+            if _is_denied_license(low) or _is_denied_license(exc_low):
+                return False, "denied_license"
+            return False, "not_in_foss_allowlist"
+        if _is_denied_license(low):
+            return False, "denied_license"
+        if low in _FOSS_SPDX_LOWER:
+            return True, "foss_spdx"
+        return False, "not_in_foss_allowlist"
+
+    try:
+        ok, reason = parse_or(0)
+        if idx != len(tokens):
+            return False, "invalid_spdx_expression"
+        return ok, reason
+    except _SpdxSyntaxError:
+        return False, "invalid_spdx_expression"
+
+
+def iter_egress_texts(value: Any, *, _depth: int = 0) -> Iterator[str]:
+    """Yield every text string inside a nested prompt/request payload for pre-egress secret scanning and token
+    estimation. Fails closed (`EgressDepthExceededError`) when nesting exceeds MAX_EGRESS_DEPTH so secrets cannot be
+    smuggled past the scan in deeply nested containers."""
+    if _depth > MAX_EGRESS_DEPTH:
+        raise EgressDepthExceededError(f"outbound payload nested deeper than {MAX_EGRESS_DEPTH} levels")
+    if value is None:
+        return
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for k, v in value.items():
+            yield k if isinstance(k, str) else str(k)
+            yield from iter_egress_texts(v, _depth=_depth + 1)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            yield from iter_egress_texts(item, _depth=_depth + 1)
+    else:
+        yield str(value)
 
 
 # --- The provider wrapper --------------------------------------------------------------------------------------------
@@ -576,8 +835,19 @@ class GatedProvider:
         return tuple(getattr(self._inner, "redaction_values", lambda: ())() or ())
 
     def execute(self, request: NodeRequest) -> NodeResult:
+        payload = (
+            request.description,
+            request.criteria,
+            request.artifact,
+            request.inputs,
+            request.feedback,
+            request.steer,
+        )
+        egress = self._gate.admit_egress_text(iter_egress_texts(payload))
+        if not egress.allowed:
+            raise PolicyDeniedError(egress.reason, egress.snapshot)
         model = request.model or ""
-        estimate = estimate_tokens(request.description, request.artifact, *map(str, request.inputs.values()))
+        estimate = estimate_tokens(*iter_egress_texts(payload))
         try:
             cost = None if self._estimate_cost is None else self._estimate_cost(request, estimate)
         except Exception:  # noqa: BLE001 - an estimate that cannot be had is no estimate

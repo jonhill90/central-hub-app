@@ -781,11 +781,11 @@ def test_the_approval_queue_s_postgres_grants_and_trigger_hold(pg_db):
 # --- CONN-MARKETPLACE ----------------------------------------------------------------------------------------------------
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
-MARKET = {"name": "hub-market", "plugins": [
+MARKET = {"name": "hub-market", "license": "MIT", "plugins": [
     {"name": "Repo Tools", "description": "Git helpers", "version": "1.2.0", "category": "engineering",
      "commands": ["./commands"], "mcpServers": {"x": {}}},
     {"name": "notes", "description": "Notes", "skills": ["./skills"]}]}
-SKILL_MD = "---\nname: tidy-docs\ndescription: Tidy a doc folder\n---\n\n# Tidy\n"
+SKILL_MD = "---\nname: tidy-docs\ndescription: Tidy a doc folder\nlicense: MIT\n---\n\n# Tidy\n"
 
 
 def _source(store, **over):

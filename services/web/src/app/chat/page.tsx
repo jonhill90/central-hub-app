@@ -15,13 +15,24 @@ export default async function Chat({ searchParams }: { searchParams: Search }) {
   ])
 
   const wbAgents = view && 'agents' in view && Array.isArray(view.agents) ? view.agents : []
+  const wbModels = view && 'models' in view && Array.isArray(view.models) ? view.models : []
   const agents: ChatAgentItem[] = wbAgents.map((a) => ({
     id: a.agent_id,
     name: a.display_name || a.handle || a.agent_id,
     role: a.role || 'Workbench agent',
     model: a.primary_model || 'claude-subscription',
+    fallbackModel: a.fallback_model ?? undefined,
     status: a.status === 'running' ? 'online' : 'idle',
   }))
+  const availableModels = wbModels.filter((m) => m.enabled).map((m) => m.model_id)
 
-  return <TinkerChat agents={agents} initialAgent={one(sp.agent)} liveControl={liveControl} />
+  return (
+    <TinkerChat
+      agents={agents}
+      initialAgent={one(sp.agent)}
+      initialThread={one(sp.thread)}
+      availableModels={availableModels}
+      liveControl={liveControl}
+    />
+  )
 }

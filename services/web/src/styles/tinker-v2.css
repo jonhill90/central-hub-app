@@ -890,10 +890,51 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 14px;
+  gap: 8px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-subtle);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.tkr-stage-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.tkr-stage-tabs {
+  flex-shrink: 0;
+}
+
+.tkr-stage-tabs .tkr-seg-btn {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11.5px;
+  gap: 4px;
+}
+
+.tkr-stage-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.tkr-stage-status {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.tkr-stage-btn {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tkr-stage-viewport {
@@ -1012,6 +1053,266 @@ body {
   gap: 8px;
   font-size: 11.5px;
   color: var(--muted);
+}
+
+.tkr-msg-copy {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 120ms ease, background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.tkr-msg:hover .tkr-msg-copy,
+.tkr-msg-copy:focus-visible {
+  opacity: 1;
+}
+
+.tkr-msg-copy:hover {
+  background: var(--raised);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.tkr-msg-user-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tkr-msg-sys {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.tkr-msg-pending {
+  opacity: 0.85;
+  border-style: dashed;
+}
+
+.tkr-msg-code {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.tkr-msg-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tkr-msg-receipt code {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tkr-msg .chm code {
+  background: var(--bg);
+}
+
+.tkr-msg .chm-code {
+  background: var(--bg);
+}
+
+.tkr-chat-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Recent Threads Rail */
+.tkr-threads-sec {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 0;
+  overflow: hidden;
+}
+
+.tkr-threads-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tkr-thread-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.tkr-new-thread-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.tkr-thread-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.tkr-thread-search:focus-within {
+  border-color: var(--accent);
+}
+
+.tkr-thread-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.tkr-thread-arch-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.tkr-thread-note {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.tkr-thread-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tkr-thread-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.tkr-thread-row:hover {
+  background: var(--raised);
+}
+
+.tkr-thread-row.active {
+  background: var(--accent-soft);
+  border-color: rgb(82 163 39 / 0.3);
+}
+
+.tkr-thread-row.archived {
+  opacity: 0.68;
+}
+
+.tkr-thread-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tkr-thread-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  min-width: 0;
+}
+
+.tkr-thread-meta {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tkr-thread-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding-right: 4px;
+  flex-shrink: 0;
+}
+
+.tkr-thread-rename {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 4px 6px;
 }
 
 .tkr-composer-wrap {
@@ -2473,8 +2774,14 @@ body {
 
   .tkr-stage-bar {
     flex-wrap: wrap;
+    overflow-x: visible;
     gap: 8px;
     padding: 8px 10px;
+  }
+
+  .tkr-stage-actions {
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .tkr-stage-tabs {

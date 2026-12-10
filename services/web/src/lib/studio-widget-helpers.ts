@@ -48,6 +48,12 @@ export interface DrawHistory {
 }
 
 const VALID_DRAW_TOOLS = new Set<DrawTool>(['pen', 'line', 'arrow', 'rect', 'text'])
+const MAX_DRAW_COORD = 100000
+
+function clampDrawCoord(n: number): number {
+  const clamped = Math.max(-MAX_DRAW_COORD, Math.min(MAX_DRAW_COORD, n))
+  return Math.round(clamped * 10) / 10
+}
 
 export function normalizeDrawStrokes(raw: unknown): DrawStroke[] {
   if (!Array.isArray(raw)) return []
@@ -69,7 +75,7 @@ export function normalizeDrawStrokes(raw: unknown): DrawStroke[] {
         const px = Number((pt as Record<string, unknown>).x)
         const py = Number((pt as Record<string, unknown>).y)
         if (Number.isFinite(px) && Number.isFinite(py)) {
-          points.push({ x: Math.round(px * 10) / 10, y: Math.round(py * 10) / 10 })
+          points.push({ x: clampDrawCoord(px), y: clampDrawCoord(py) })
         }
       }
     }
@@ -132,18 +138,26 @@ export interface ArrowGeometry {
  * so thicker strokes never poke past the arrow tip.
  */
 export function computeArrowGeometry(from: DrawPoint, to: DrawPoint, strokeWidth = 2): ArrowGeometry | null {
-  const dx = to.x - from.x
-  const dy = to.y - from.y
+  if (!Number.isFinite(from.x) || !Number.isFinite(from.y) || !Number.isFinite(to.x) || !Number.isFinite(to.y)) {
+    return null
+  }
+  const fx = clampDrawCoord(from.x)
+  const fy = clampDrawCoord(from.y)
+  const tx = clampDrawCoord(to.x)
+  const ty = clampDrawCoord(to.y)
+  const dx = tx - fx
+  const dy = ty - fy
   const len = Math.hypot(dx, dy)
-  if (len < 2) return null
+  if (!Number.isFinite(len) || len < 2) return null
 
+  const sw = Number.isFinite(strokeWidth) && strokeWidth > 0 ? Math.min(24, Math.max(1, strokeWidth)) : 2
   const ux = dx / len
   const uy = dy / len
-  const headLen = Math.min(len * 0.6, Math.max(10, strokeWidth * 3.8))
+  const headLen = Math.min(len * 0.6, Math.max(10, sw * 3.8))
   const headHalfWidth = headLen * 0.45
 
-  const baseX = to.x - ux * headLen
-  const baseY = to.y - uy * headLen
+  const baseX = tx - ux * headLen
+  const baseY = ty - uy * headLen
 
   const leftX = baseX - uy * headHalfWidth
   const leftY = baseY + ux * headHalfWidth
@@ -152,10 +166,10 @@ export function computeArrowGeometry(from: DrawPoint, to: DrawPoint, strokeWidth
 
   const r = (n: number) => Math.round(n * 10) / 10
   const shaftEnd = {
-    x: r(to.x - ux * (headLen * 0.72)),
-    y: r(to.y - uy * (headLen * 0.72)),
+    x: r(tx - ux * (headLen * 0.72)),
+    y: r(ty - uy * (headLen * 0.72)),
   }
-  const headPoints = `${r(to.x)},${r(to.y)} ${r(leftX)},${r(leftY)} ${r(rightX)},${r(rightY)}`
+  const headPoints = `${r(tx)},${r(ty)} ${r(leftX)},${r(leftY)} ${r(rightX)},${r(rightY)}`
   return { shaftEnd, headPoints }
 }
 
@@ -220,8 +234,11 @@ export interface ExportSvgOptions {
  * (zero raw innerHTML injection).
  */
 export function exportDrawingToSvg(strokes: DrawStroke[], options: ExportSvgOptions = {}): string {
-  const width = Math.max(100, Math.round(options.width ?? 800))
-  const height = Math.max(100, Math.round(options.height ?? 320))
+  const rawW = typeof options.width === 'number' && Number.isFinite(options.width) ? options.width : 800
+  const rawH = typeof options.height === 'number' && Number.isFinite(options.height) ? options.height : 320
+  const width = Math.min(16384, Math.max(100, Math.round(rawW)))
+  const height = Math.min(16384, Math.max(100, Math.round(rawH)))
+  const safeStrokes = normalizeDrawStrokes(strokes)
   const safeTitle = options.title ? escapeXml(options.title) : ''
   const bg = options.background ? escapeXml(resolveSafeSvgColor(options.background, options.resolveColor)) : ''
 
@@ -236,7 +253,7 @@ export function exportDrawingToSvg(strokes: DrawStroke[], options: ExportSvgOpti
     lines.push(`  <rect width="100%" height="100%" fill="${bg}" />`)
   }
 
-  for (const s of strokes) {
+  for (const s of safeStrokes) {
     const strokeColor = escapeXml(resolveSafeSvgColor(s.color, options.resolveColor))
     const sw = typeof s.strokeWidth === 'number' && Number.isFinite(s.strokeWidth) && s.strokeWidth > 0 ? s.strokeWidth : STROKE_WIDTHS.S
 
@@ -322,7 +339,7 @@ export function sortDataTableRows(rows: DataTableRow[], sortKey: DataTableSortKe
   })
 }
 
-const FORMULA_TRIGGER_RE = /^[=+\-@\t\r]|^\s+[=+\-@]/
+const FORMULA_TRIGGER_RE = /^[=+\-@\t\r\n]|^[\s\r\n]+[=+\-@]/
 
 /**
  * Escapes a single CSV cell per RFC 4180 and neutralizes spreadsheet formula injection

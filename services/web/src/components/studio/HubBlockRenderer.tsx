@@ -46,8 +46,8 @@ import {
   createDrawHistory,
   exportDataTableToCsv,
   exportDrawingToSvg,
-  flattenFilterTokens,
   getColumnAddableBlocks,
+  hasActiveFilters,
   isSlicerOptionSelected,
   matchesHubFilters,
   nextSortState,
@@ -104,7 +104,7 @@ function triggerBlobDownload(blob: Blob, filename: string) {
   a.href = url
   a.download = filename
   a.click()
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function DrawingPadWidget({ title, height, padId }: { title: string; height: number; padId: string }) {
@@ -988,7 +988,7 @@ function DataTableWidget({
 
 function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; chartType: string; seriesCsv: string }) {
   const { filters } = useHubWorkspace()
-  const activeFilters = useMemo(() => flattenFilterTokens(filters), [filters])
+  const active = useMemo(() => hasActiveFilters(filters), [filters])
 
   const items = useMemo(() => {
     const parsed = seriesCsv
@@ -998,10 +998,10 @@ function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; cha
         return { label: label || 'Item', value: Math.max(0, Number(rawVal) || 0) }
       })
       .filter((x) => x.label)
-    if (activeFilters.length === 0) return parsed
-    const hit = parsed.filter((item) => activeFilters.some((f) => item.label.toLowerCase().includes(f)))
+    if (!active) return parsed
+    const hit = parsed.filter((item) => matchesHubFilters(item.label, filters))
     return hit.length > 0 ? hit : parsed
-  }, [seriesCsv, activeFilters])
+  }, [seriesCsv, active, filters])
 
   const max = Math.max(...items.map((x) => x.value), 1)
 

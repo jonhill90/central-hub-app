@@ -75,6 +75,7 @@ from urllib.parse import urlsplit
 from . import egress_proxy
 from .policy_gate import (
     COST_STEP,
+    PolicyDeniedError,
     PolicyError,
     PolicyGate,
     PolicySpec,
@@ -88,7 +89,7 @@ from .chat_threads import ChatThreadRefused, append_prompt, append_turn, check_t
 from .context_builder import bound_connectors, build_context, context_summary
 from .harness_dispatch import enqueue_job, job_finalized, online_workers, wait_for_job
 from .providers import redact
-from .safe_fetch import USER_AGENT, FetchError, RedirectRefusedError, safe_request
+from .safe_fetch import USER_AGENT, FetchError, RedirectRefusedError, SsrfBlockedError, UrlRefusedError, safe_request
 from .secret_resolver import SecretResolutionError, describe_provider_secret_status, resolve_provider_secret
 from .workbench import (
     LOCAL_KINDS,
@@ -147,21 +148,82 @@ GATE_DETAIL = {
 }
 
 
+RETRYABLE_FETCH_REASONS = frozenset({
+    "timeout",
+    "connect_failed",
+    "dns_failed",
+    "connection_reset",
+    "eof",
+    "protocol_error",
+    "unreachable",
+    "provider_unreachable",
+})
+
+
+def http_retryable_reason(status: int) -> str | None:
+    """Canonical fallback reason for retryable upstream HTTP status codes (429 and 5xx); None for 4xx/other."""
+    if status == 429:
+        return "http_429"
+    if 500 <= status < 600:
+        return "http_5xx"
+    return None
+
+
+def fetch_retryable_reason(reason: str | None) -> str | None:
+    """Strict allowlist of transient network FetchError reasons; unknown/security/TLS/size errors fail closed (None)."""
+    if reason not in RETRYABLE_FETCH_REASONS:
+        return None
+    if reason == "timeout":
+        return "timeout"
+    return "provider_unreachable"
+
+
+def transport_exception_retryable_reason(exc: BaseException) -> str | None:
+    """Strict allowlist for non-FetchError transport exceptions: only transient timeout/network OS errors retry.
+    PolicyDeniedError, SSRF/egress/TLS/permission, and arbitrary exceptions always fail closed (None)."""
+    if isinstance(
+        exc,
+        (
+            PolicyDeniedError,
+            PolicyError,
+            SsrfBlockedError,
+            RedirectRefusedError,
+            UrlRefusedError,
+            FetchError,
+            EgressNotAllowed,
+            SecretResolutionError,
+            ssl.SSLError,
+            PermissionError,
+        ),
+    ):
+        return None
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, (ConnectionError, OSError)):
+        return "provider_unreachable"
+    return None
+
+
 class _ViaHarness(Exception):
     """Spec 0044: the turn's model is an acpx_harness provider's; what the queued turn needs (not an error)."""
 
-    def __init__(self, provider: dict, model_id: str, system: str, truncated: bool, context: dict) -> None:
+    def __init__(self, provider: dict, model_id: str, system: str, truncated: bool, context: dict,
+                 *, fallback_from: str | None = None, fallback_reason: str | None = None) -> None:
         super().__init__("via harness")
         self.provider, self.model_id, self.system, self.truncated, self.context = (provider, model_id, system,
                                                                                    truncated, context)
+        self.fallback_from = fallback_from
+        self.fallback_reason = fallback_reason
 
 
 class ChatRefused(Exception):
     """A chat turn that was refused or failed: the HTTP status, a code, a sentence and what the page may show."""
 
-    def __init__(self, status: int, code: str, detail: str, **extra: Any) -> None:
+    def __init__(self, status: int, code: str, detail: str, *, retryable_reason: str | None = None,
+                 **extra: Any) -> None:
         super().__init__(detail)
         self.status, self.code, self.detail, self.extra = status, code, detail, extra
+        self.retryable_reason = retryable_reason
 
     def body(self) -> dict:
         return {"error": self.detail, "refusal": {"code": self.code, "detail": self.detail, **self.extra}}
@@ -484,6 +546,7 @@ def run_workbench_chat(
     harness_wait: float = HARNESS_WAIT,
     sleep: Callable[[float], None] = time.sleep,
     actor: str | None = None,
+    policy: PolicySpec | None = None,
 ) -> dict:
     """One chat turn, in the order the module names, kept in its thread; ChatRefused for every refusal or failure.
     Spec 0078: `actor`, who sent it, is kept on the user message's metadata."""
@@ -499,7 +562,7 @@ def run_workbench_chat(
     prompt = messages[-1]["content"]
     try:
         answer, usage, reservation = _admitted(agent, agent_id, asked, messages, store, gate, transport, environ,
-                                               secrets_dir, timer, facts_factory)
+                                               secrets_dir, timer, facts_factory, policy_override=policy)
     except _ViaHarness as via:
         return _harness_turn(store, via, thread, agent, messages, harness_wait, sleep, actor)
     except ChatRefused as exc:
@@ -519,28 +582,48 @@ def _record_speed(store: WorkbenchStore, answer: dict) -> None:
         store.record_call_speed(answer["model_id"], answer.get("latency_ms"), answer.get("tokens_per_sec"))
 
 
-def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messages: list[dict], store: WorkbenchStore,
-              gate: PolicyGate, transport: Transport, environ: Mapping[str, str] | None, secrets_dir: str | None,
-              timer: Callable[[], float], facts_factory: Callable[[], Any] | None = None) -> tuple[dict, tuple, Any]:
-    """Steps 2 to 6 but the ledger: the answer, its usage row's values and the gate's reservation, which the caller lets
-    go once the row is written. The reservation is let go here when the turn is refused."""
-    model_id = asked or agent.get("primary_model")
-    if not model_id:
-        raise ChatRefused(400, "no_model_configured", "the agent has no primary model; set one on /agents")
-    named = {"agent_id": agent_id, "model_id": model_id}
+def _combined_fallback_refusal(
+    primary_exc: ChatRefused,
+    fallback_exc: ChatRefused,
+    primary_id: str,
+    fallback_id: str,
+    retry_reason: str,
+) -> ChatRefused:
+    """Combine a retryable primary failure and a subsequent fallback failure using structured safe codes only
+    (never interpolating raw upstream/transport exception text)."""
+    detail = f"primary model {primary_id} failed ({primary_exc.code}); fallback model {fallback_id} failed ({fallback_exc.code})"
+    extra = {
+        **primary_exc.extra,
+        "primary_model": primary_id,
+        "primary_error_code": primary_exc.code,
+        "primary_reason": retry_reason,
+        "fallback_model": fallback_id,
+        "fallback_error_code": fallback_exc.code,
+        "fallback_status": fallback_exc.status,
+    }
+    return ChatRefused(primary_exc.status, primary_exc.code, detail, **extra)
 
-    try:
-        policy = agent_policy(agent)
-    except (PolicyError, KeyError, InvalidOperation, TypeError):
-        raise ChatRefused(403, "policy_invalid", GATE_DETAIL["policy_invalid"], **named) from None
-    model = store.get_model(model_id)
-    subscription = is_subscription(store, model)
-    priced = subscription or model is None or (model.get("input_cost_per_mtok") is not None
-                                               and model.get("output_cost_per_mtok") is not None)
-    system, truncated = system_prompt(agent)
-    # Spec 0044; spec 0046: and the connectors bound to the agent.
-    bundle = build_context(agent, messages[-1]["content"], facts_factory, connectors=bound_connectors(store, agent))
-    system = f"{system}\n\n{bundle.text}"
+
+def _try_model_turn(
+    agent: Mapping[str, Any],
+    agent_id: str,
+    model_id: str,
+    policy: PolicySpec,
+    system: str,
+    truncated: bool,
+    messages: list[dict],
+    prompt_tokens: int,
+    store: WorkbenchStore,
+    gate: PolicyGate,
+    transport: Transport,
+    environ: Mapping[str, str] | None,
+    secrets_dir: str | None,
+    timer: Callable[[], float],
+    bundle_meta: dict,
+) -> tuple[dict, tuple, Any]:
+    """Run egress check, PolicyGate admission + reservation, and provider execution for one model.
+    Releases the reservation cleanly on any exception before propagating."""
+    named = {"agent_id": agent_id, "model_id": model_id}
     egress = gate.admit_egress_text((system, *(m["content"] for m in messages)))
     if not egress.allowed:
         rule = egress.snapshot.get("rule", "secret")
@@ -551,7 +634,10 @@ def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messag
             **named,
             rule=rule,
         )
-    prompt_tokens = estimate_tokens(system, *(m["content"] for m in messages))
+    model = store.get_model(model_id)
+    subscription = is_subscription(store, model)
+    priced = subscription or model is None or (model.get("input_cost_per_mtok") is not None
+                                               and model.get("output_cost_per_mtok") is not None)
     estimated = Decimal(0) if subscription else None if model is None else price(model, prompt_tokens,
                                                                                  RESERVED_REPLY_TOKENS)
     decision = gate.admit_model(policy, model_id, prompt_tokens, priced=priced, reserve=True, estimated_cost=estimated)
@@ -561,12 +647,59 @@ def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messag
                           policy=_snapshot(decision.snapshot))
     try:
         answer, usage = _turn(agent, agent_id, model, model_id, named, policy, system, truncated, messages,
-                              prompt_tokens, store, transport, environ, secrets_dir, timer, bundle.meta)
+                              prompt_tokens, store, transport, environ, secrets_dir, timer, bundle_meta)
     except BaseException:
         gate.release(decision.reservation)
         raise
-    answer["context"] = context_summary(bundle.meta)
+    answer["context"] = context_summary(bundle_meta)
     return answer, usage, decision.reservation
+
+
+def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messages: list[dict], store: WorkbenchStore,
+              gate: PolicyGate, transport: Transport, environ: Mapping[str, str] | None, secrets_dir: str | None,
+              timer: Callable[[], float], facts_factory: Callable[[], Any] | None = None,
+              *, policy_override: PolicySpec | None = None) -> tuple[dict, tuple, Any]:
+    """Steps 2 to 6 but the ledger: the answer, its usage row's values and the gate's reservation, which the caller lets
+    go once the row is written. The reservation is let go here when the turn is refused, and when falling back from a
+    retryable primary failure to the agent's configured `fallback_model`."""
+    model_id = asked or agent.get("primary_model")
+    if not model_id:
+        raise ChatRefused(400, "no_model_configured", "the agent has no primary model; set one on /agents")
+    named = {"agent_id": agent_id, "model_id": model_id}
+
+    try:
+        policy = policy_override if policy_override is not None else agent_policy(agent)
+    except (PolicyError, KeyError, InvalidOperation, TypeError):
+        raise ChatRefused(403, "policy_invalid", GATE_DETAIL["policy_invalid"], **named) from None
+    system, truncated = system_prompt(agent)
+    # Spec 0044; spec 0046: and the connectors bound to the agent.
+    bundle = build_context(agent, messages[-1]["content"], facts_factory, connectors=bound_connectors(store, agent))
+    system = f"{system}\n\n{bundle.text}"
+    prompt_tokens = estimate_tokens(system, *(m["content"] for m in messages))
+    try:
+        return _try_model_turn(agent, agent_id, model_id, policy, system, truncated, messages,
+                               prompt_tokens, store, gate, transport, environ, secrets_dir, timer, bundle.meta)
+    except ChatRefused as primary_exc:
+        retry_reason = primary_exc.retryable_reason
+        fallback_id = agent.get("fallback_model")
+        if not retry_reason or not fallback_id or fallback_id == model_id:
+            raise
+        try:
+            answer, usage, reservation = _try_model_turn(
+                agent, agent_id, fallback_id, policy, system, truncated, messages,
+                prompt_tokens, store, gate, transport, environ, secrets_dir, timer, bundle.meta,
+            )
+        except _ViaHarness as via:
+            via.fallback_from = model_id
+            via.fallback_reason = retry_reason
+            raise
+        except ChatRefused as fallback_exc:
+            raise _combined_fallback_refusal(primary_exc, fallback_exc, model_id, fallback_id, retry_reason) from None
+        answer["fallback_used"] = True
+        answer["fallback_from"] = model_id
+        answer["fallback_reason"] = retry_reason
+        answer["model"] = fallback_id
+        return answer, usage, reservation
 
 
 def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | None, model_id: str, named: dict,
@@ -576,11 +709,12 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
     """Steps 4 to 6, once the gate has admitted the call and holds its slot: the answer and the usage row's values
     (principal, model, tokens_in, tokens_out, cost), which `_keep_turn` writes."""
     if model is None or not model["enabled"]:
-        raise ChatRefused(422, "model_not_available", "the model is not in the workbench or is switched off", **named)
+        raise ChatRefused(422, "model_not_available", "the model is not in the workbench or is switched off",
+                          retryable_reason="model_not_available", **named)
     provider = store.get_provider(model["provider_id"])
     if provider is None or not provider["enabled"]:
-        raise ChatRefused(422, "provider_disabled", "the model's provider is missing or switched off", **named,
-                          provider_id=model["provider_id"])
+        raise ChatRefused(422, "provider_disabled", "the model's provider is missing or switched off",
+                          retryable_reason="provider_disabled", **named, provider_id=model["provider_id"])
     where = {"provider_id": provider["provider_id"], "provider_name": provider["display_name"]}
     if provider["kind"] == "acpx_harness":
         raise _ViaHarness(provider, model_id, system, truncated, context or {})
@@ -604,15 +738,16 @@ def _turn(agent: Mapping[str, Any], agent_id: str, model: Mapping[str, Any] | No
         if exc.reason == "egress_not_allowed":
             raise ChatRefused(409, "egress_not_allowed", EGRESS_DETAIL, **named, **where) from None
         raise ChatRefused(502, "provider_error", f"the provider could not be reached ({exc.reason})",
-                          **named, **where) from None
-    except Exception:  # noqa: BLE001 - a transport that fails in any other way is a failed call, never a 500
-        raise ChatRefused(502, "provider_error", "the provider could not be reached", **named, **where) from None
+                          retryable_reason=fetch_retryable_reason(exc.reason), **named, **where) from None
+    except Exception as exc:  # noqa: BLE001 - a transport that fails in any other way is a failed call, never a 500
+        raise ChatRefused(502, "provider_error", "the provider could not be reached",
+                          retryable_reason=transport_exception_retryable_reason(exc), **named, **where) from None
     latency = max(0, min(2**31 - 1, int(round((timer() - started) * 1000))))
     if not 200 <= answer.status < 300:
         said = _provider_message(answer.body)
         raise ChatRefused(502, "provider_error",
                           _detail(f"the provider answered HTTP {answer.status}" + (f": {said}" if said else ""), key),
-                          **named, **where)
+                          retryable_reason=http_retryable_reason(answer.status), **named, **where)
     try:
         reply = parse_reply(provider["kind"], answer.body)
     except (ValueError, UnicodeDecodeError, KeyError, TypeError, RecursionError):
@@ -681,6 +816,13 @@ def _harness_turn(store: WorkbenchStore, via: _ViaHarness, thread: dict | None, 
            "thread_created": kept["thread_created"], "history_recorded": True}
     common = {**named, "agent_name": agent["display_name"], "provider_kind": "acpx_harness", "harness": harness,
               "context": context_summary(via.context)}
+    if via.fallback_from:
+        common.update({
+            "fallback_used": True,
+            "fallback_from": via.fallback_from,
+            "fallback_reason": via.fallback_reason,
+            "model": model_id,
+        })
     if job["status"] in _PENDING:
         return {**common, **ids, "status": job["status"], "job_id": job["job_id"], "assistant_message_id": None,
                 "usage_recorded": False, "usage_id": None}
@@ -720,13 +862,18 @@ def _keep_turn(store: WorkbenchStore, gate: PolicyGate, thread: dict | None, age
                answer: dict, usage: tuple, usage_in_store: bool, actor: str | None = None) -> dict:
     """The usage row written and the turn kept in its thread: one transaction with `usage_in_store`, else the gate's row
     first. What the answer adds: usage_recorded, usage_id, the thread's ids, thread_created and history_recorded."""
+    reply_meta = {
+        **{k: answer.get(k) for k in ("provider_name", "provider_kind", "finish_reason", "latency_ms",
+                                      "tokens_per_sec", "tokens_estimated", "reply_truncated", "truncated")},
+        "context": answer.get("context"),
+    }
+    if answer.get("fallback_used"):
+        reply_meta["fallback_used"] = True
+        reply_meta["fallback_from"] = answer.get("fallback_from")
+        reply_meta["fallback_reason"] = answer.get("fallback_reason")
     reply = {"role": "assistant", "content": answer["reply"], "status": "ok", "provider_id": answer["provider_id"],
              "model_id": answer["model_id"], "tokens_in": answer["tokens_in"], "tokens_out": answer["tokens_out"],
-             "cost_usd": answer["cost_usd"],
-             "metadata": {**{k: answer.get(k) for k in ("provider_name", "provider_kind", "finish_reason", "latency_ms",
-                                                       "tokens_per_sec",
-                                                   "tokens_estimated", "reply_truncated", "truncated")},
-                          "context": answer.get("context")}}
+             "cost_usd": answer["cost_usd"], "metadata": reply_meta}
     if usage_in_store:
         try:
             kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=reply,
@@ -749,7 +896,10 @@ def _keep_refusal(store: WorkbenchStore, thread: dict | None, agent: Mapping[str
     """A refused or failed turn kept as the prompt and a `system` receipt (blocked, or error for a provider's failure);
     the ids the refusal names, history_recorded false when it could not be kept."""
     meta = {"code": refused.code, "http_status": refused.status,
-            **{k: refused.extra[k] for k in ("provider_id", "model_id", "rule") if isinstance(refused.extra.get(k), str)}}
+            **{k: refused.extra[k] for k in ("provider_id", "model_id", "rule",
+                                             "primary_error_code", "fallback_error_code",
+                                             "fallback_model", "primary_reason")
+               if isinstance(refused.extra.get(k), str)}}
     receipt = {"role": "system", "content": refused.detail, "status": "error" if refused.status == 502 else "blocked",
                "model_id": refused.extra.get("model_id"), "provider_id": refused.extra.get("provider_id"),
                "metadata": meta}

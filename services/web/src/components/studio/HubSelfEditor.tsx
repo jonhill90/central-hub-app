@@ -811,7 +811,7 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
 
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-3 text-[11.5px] leading-relaxed text-[var(--muted)]">
                 <strong className="text-[var(--text)]">Tip:</strong> Click any block on the canvas to edit its fields, or switch to the{' '}
-                <strong className="text-[var(--text)]">Sidebar</strong> tab on the left to rename Core items, change icons, add dividers, or create
+                <strong className="text-[var(--text)]">Nav</strong> tab on the left to rename Core items, change icons, add dividers, or create
                 drawers.
               </div>
             </div>

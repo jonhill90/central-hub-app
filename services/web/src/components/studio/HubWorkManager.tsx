@@ -374,6 +374,9 @@ export function HubWorkManager({
         }
         restoreSnapshot()
         setNotice({ kind: 'error', text: sentence(res.error) })
+      } catch {
+        restoreSnapshot()
+        setNotice({ kind: 'error', text: `Failed to save ${id} — rolled back local change.` })
       } finally {
         unmarkTaskInFlight(id)
       }
@@ -419,23 +422,41 @@ export function HubWorkManager({
 
       if (res.ok) {
         let created = mapServerTask(res.result.task)
+        let followUpKind: 'ok' | 'error' = 'ok'
         let followUpNotice = `Created task ${created.id} in loop-engine.`
         if (input.status === 'done' && created.status !== 'done') {
-          const closeRes = await send<WorkTaskWrite>('PATCH', `${API}/${encodeURIComponent(created.id)}`, {
-            expected_version: res.result.task.version,
-            status: 'done',
-          })
-          if (closeRes.ok) {
-            created = mapServerTask(closeRes.result.task)
-            followUpNotice = `Created task ${created.id} in Verified Done (v${closeRes.result.task.version}).`
-          } else {
-            followUpNotice = `Created task ${created.id} in Backlog (could not auto-mark Done: ${sentence(closeRes.error)}).`
+          try {
+            const closeRes = await send<WorkTaskWrite>('PATCH', `${API}/${encodeURIComponent(created.id)}`, {
+              expected_version: res.result.task.version,
+              status: 'done',
+            })
+            if (closeRes.ok) {
+              created = mapServerTask(closeRes.result.task)
+              followUpNotice = `Created task ${created.id} in Verified Done (v${closeRes.result.task.version}).`
+            } else if (closeRes.status === 409) {
+              const reloaded = await reloadApiTasks()
+              if (!reloaded) setTasks((prev) => [created, ...prev])
+              if (input.selectAfterCreate) setSelectedId(created.id)
+              setNotice({
+                kind: 'error',
+                text: reloaded
+                  ? `Created task ${created.id}, but marking Done conflicted on loop-engine — reloaded latest state.`
+                  : `Created task ${created.id}, but marking Done conflicted and reload failed.`,
+              })
+              return false
+            } else {
+              followUpKind = 'error'
+              followUpNotice = `Created task ${created.id} in Backlog (could not auto-mark Done: ${sentence(closeRes.error)}).`
+            }
+          } catch {
+            followUpKind = 'error'
+            followUpNotice = `Created task ${created.id} in Backlog (network error while marking Done).`
           }
         }
         setTasks((prev) => [created, ...prev])
         if (input.selectAfterCreate) setSelectedId(created.id)
-        setNotice({ kind: 'ok', text: followUpNotice })
-        return true
+        setNotice({ kind: followUpKind, text: followUpNotice })
+        return followUpKind === 'ok'
       }
 
       if (isOfflineResponse(res.status, res.reason)) {
@@ -459,6 +480,9 @@ export function HubWorkManager({
       }
 
       setNotice({ kind: 'error', text: sentence(res.error) })
+      return false
+    } catch {
+      setNotice({ kind: 'error', text: 'Failed to create task — check loop-engine connectivity.' })
       return false
     } finally {
       inFlightCreateRef.current = false

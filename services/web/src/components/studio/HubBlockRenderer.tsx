@@ -252,7 +252,7 @@ function NightShiftGridWidget({
       </div>
 
       <div className="p-3 sm:p-3.5">
-        <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3">
+        <div className="hub-night-grid">
           {slots.map((slot, idx) => {
             const isMascotHere = idx === hopIdx && slot.status !== 'free'
             return (
@@ -346,7 +346,7 @@ function AgentTeamTreeWidget({ title }: { title: string }) {
           <div className="h-4 w-px border-l border-dashed border-[var(--border-strong)]" />
         </div>
 
-        <div className="grid w-full grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="hub-team-grid">
           {nodes.map((node, i) => {
             const active = i === pulseNode
             return (
@@ -908,7 +908,7 @@ export function HubBlockRenderer({
             <span className="truncate font-medium">{String(p.label || 'Metric')}</span>
             <Icon size={14} className="shrink-0 opacity-70 group-hover:text-[var(--accent)]" />
           </div>
-          <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-2">
+          <div className="hub-kpi-valrow">
             <span className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">{val}</span>
             {sub && <span className="truncate text-[11px] text-[var(--muted)] sm:text-[11.5px]">{sub}</span>}
           </div>

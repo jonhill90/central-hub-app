@@ -71,15 +71,9 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
   const totalSkillTokens = active.capabilities.skills.reduce((acc, s) => acc + s.tokenCostEst, 0)
 
   return (
-    <section
-      className={`mb-5 min-w-0 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] ${
-        compact ? 'p-3.5 sm:p-4' : 'p-3.5 sm:p-5'
-      }`}
-    >
+    <section className={`forge-shell${compact ? ' compact' : ''}`}>
       {/* Header Bar */}
-      <div
-        className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3.5"
-      >
+      <div className="forge-header">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Sliders size={16} color="var(--info)" className="shrink-0" />
@@ -105,13 +99,12 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="forge-actions">
           {(['profile', 'matrix', 'json'] as const).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setTab(t)}
-              className="shrink-0 whitespace-nowrap"
               style={{
                 padding: '6px 12px',
                 borderRadius: 8,
@@ -129,8 +122,10 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
           <button
             type="button"
             onClick={copyJson}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap"
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
               padding: '6px 10px',
               borderRadius: 8,
               fontSize: 12,
@@ -147,11 +142,7 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
       </div>
 
       {/* Role Selector Strip */}
-      <div
-        className={`mb-4 grid gap-2.5 ${
-          profiles.length >= 5 ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5' : 'grid-cols-2 lg:grid-cols-4'
-        }`}
-      >
+      <div className={`forge-role-grid${profiles.length >= 5 ? ' cols-5' : ''}`}>
         {profiles.map((profile) => {
           const isSel = profile.id === active.id
           return (
@@ -187,10 +178,10 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
       </div>
 
       {tab === 'profile' && (
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-[1.15fr_1fr]">
+        <div className="forge-main-grid">
           {/* Left Column: Budgets + Empirical Telemetry + Skills + Tools */}
-          <div className="flex min-w-0 flex-col gap-3">
-            <div className="min-w-0 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:p-3.5">
+          <div className="forge-col">
+            <div className="forge-panel">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
                   <Cpu size={14} color={active.identity.color} /> Budgets &amp; Model Binding
@@ -199,27 +190,27 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
                   {active.model.binding}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <div className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-2">
-                  <div className="text-[10px] uppercase text-[var(--muted)]">Task Token Cap</div>
+              <div className="forge-budget-stats">
+                <div className="forge-stat-box">
+                  <div style={{ fontSize: 10, color: 'var(--muted)', textTransform: 'uppercase' }}>Task Token Cap</div>
                   <div style={{ fontSize: 14, fontWeight: 650, color: 'var(--text)', marginTop: 2 }}>
                     {Math.round(active.budgets.maxTokensPerTask / 1000)}k
                   </div>
                 </div>
-                <div className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-2">
-                  <div className="text-[10px] uppercase text-[var(--muted)]">Gated Writes/Day</div>
+                <div className="forge-stat-box">
+                  <div style={{ fontSize: 10, color: 'var(--muted)', textTransform: 'uppercase' }}>Gated Writes/Day</div>
                   <div style={{ fontSize: 14, fontWeight: 650, color: 'var(--warn)', marginTop: 2 }}>
                     {active.budgets.dailyGatedWriteCap > 0 ? `${active.budgets.dailyGatedWriteCap} max` : '0 (RO)'}
                   </div>
                 </div>
-                <div className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-2">
-                  <div className="text-[10px] uppercase text-[var(--muted)]">Verification</div>
-                  <div className="mt-0.5 break-words text-[13px] font-semibold text-[var(--accent)]">
+                <div className="forge-stat-box">
+                  <div style={{ fontSize: 10, color: 'var(--muted)', textTransform: 'uppercase' }}>Verification</div>
+                  <div style={{ fontSize: 13, fontWeight: 650, color: 'var(--accent)', marginTop: 2, overflowWrap: 'anywhere' }}>
                     {active.budgets.verificationRigor}
                   </div>
                 </div>
-                <div className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-2">
-                  <div className="text-[10px] uppercase text-[var(--muted)]">Reasoning</div>
+                <div className="forge-stat-box">
+                  <div style={{ fontSize: 10, color: 'var(--muted)', textTransform: 'uppercase' }}>Reasoning</div>
                   <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
                     {(['low', 'medium', 'high'] as const).map((lvl) => (
                       <button
@@ -245,7 +236,7 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
               </div>
 
               {/* Evidence-Backed Evaluation Metrics (unmeasured until n >= 50 benchmark runs) */}
-              <div className="mt-2 flex flex-wrap gap-1.5 sm:grid sm:grid-cols-6">
+              <div className="forge-metrics-row">
                 {[
                   { label: 'Success', metric: 'task %' },
                   { label: 'Latency', metric: 'p50 ms' },
@@ -257,18 +248,18 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
                   <div
                     key={st.label}
                     title={`${st.label} (${st.metric}) — unmeasured until benchmark runs (n >= 50)`}
-                    className="min-w-[92px] flex-1 rounded-[7px] border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] p-1.5 text-center sm:min-w-0"
+                    className="forge-metric-chip"
                   >
-                    <div style={{ fontSize: 10, fontWeight: 650, color: 'var(--text)' }}>{st.label}</div>
+                    <div style={{ fontSize: 10.5, fontWeight: 650, color: 'var(--text)' }}>{st.label}</div>
                     <div style={{ fontSize: 12, fontFamily: 'monospace', color: 'var(--muted)', marginTop: 1 }}>—</div>
-                    <div style={{ fontSize: 9, color: 'var(--muted)' }}>{st.metric}</div>
+                    <div style={{ fontSize: 9.5, color: 'var(--muted)' }}>{st.metric}</div>
                   </div>
                 ))}
               </div>
             </div>
 
             {/* Loaded Skills */}
-            <div className="min-w-0 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:p-3.5">
+            <div className="forge-panel">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
                   <Layers size={14} color="var(--gl-violet)" /> On-Demand Skills
@@ -294,7 +285,7 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
             </div>
 
             {/* MCP Tool Permissions */}
-            <div className="min-w-0 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:p-3.5">
+            <div className="forge-panel">
               <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', marginBottom: 8 }}>
                 MCP Tool Permissions ({active.capabilities.mcp.server})
               </div>
@@ -336,15 +327,15 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
           </div>
 
           {/* Right Column: Knowledge Method Swapper + Execution Governance */}
-          <div className="flex min-w-0 flex-col gap-3">
-            <div className="min-w-0 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:p-3.5">
+          <div className="forge-col">
+            <div className="forge-panel">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
                   <Database size={14} color="var(--accent)" /> Primary Knowledge Method (Click to Swap)
                 </span>
                 <span style={{ fontSize: 11, color: 'var(--muted)' }}>topK={active.knowledge.topK}</span>
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="forge-km-grid">
                 {KNOWLEDGE_METHODS.map((km) => {
                   const isPrim = active.knowledge.primary === km.id
                   const isFb = active.knowledge.fallback.includes(km.id)
@@ -381,7 +372,7 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
               </div>
             </div>
 
-            <div className="min-w-0 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:p-3.5">
+            <div className="forge-panel">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
                   <Lock size={14} color="var(--danger)" /> Guardrails &amp; Execution Governance
@@ -390,20 +381,20 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
                   WIP={active.guardrails.maxConcurrentTasks} · defaultDeny
                 </span>
               </div>
-              <div className="mb-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                <div className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-2">
+              <div className="forge-gov-grid">
+                <div className="forge-stat-box">
                   <div style={{ fontSize: 10, color: 'var(--muted)', textTransform: 'uppercase' }}>Reviewer</div>
                   <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', marginTop: 2 }}>
                     {active.guardrails.execution.reviewer ?? 'None'}
                   </div>
                 </div>
-                <div className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-2">
+                <div className="forge-stat-box">
                   <div style={{ fontSize: 10, color: 'var(--muted)', textTransform: 'uppercase' }}>Approver</div>
                   <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--warn)', marginTop: 2 }}>
                     {active.guardrails.execution.approver ?? 'Read-Only'}
                   </div>
                 </div>
-                <div className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-2">
+                <div className="forge-stat-box">
                   <div style={{ fontSize: 10, color: 'var(--muted)', textTransform: 'uppercase' }}>Watchdog</div>
                   <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--info)', marginTop: 2 }}>
                     {active.guardrails.execution.watchdog ?? 'None'}
@@ -420,7 +411,7 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
       )}
 
       {tab === 'matrix' && (
-        <div className="min-w-0 overflow-x-auto rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 sm:p-3.5">
+        <div className="forge-panel overflow-x-auto">
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
               <FlaskConical size={14} color="var(--warn)" /> Knowledge Method Benchmark Matrix (3,495 Markdown files · 13,190 graph edges · live c1 fact graph: 887 facts)
@@ -468,11 +459,12 @@ export function AgentSheetForge({ compact = false }: { compact?: boolean }) {
               ))}
             </tbody>
           </table>
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="forge-bench-grid">
             {KNOWLEDGE_BENCHMARK_SUMMARY.map((item) => (
               <div
                 key={item.method}
-                className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-2 text-[11px]"
+                className="forge-stat-box"
+                style={{ fontSize: 11 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
                   <span style={{ fontWeight: 650, color: 'var(--text)' }}>{item.label}</span>

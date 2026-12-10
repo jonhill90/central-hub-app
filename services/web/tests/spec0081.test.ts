@@ -221,22 +221,33 @@ describe('Mobile (390x844) and cross-page consistency polish', () => {
     expect(css).toContain('.tkr-mobile-drawer-theme')
   })
 
-  it('uses responsive grids across AgentSheetForge, HubWorkManager, and Home/Studio blocks', () => {
+  it('uses explicit semantic responsive grids across AgentSheetForge, HubWorkManager, and Home/Studio blocks', () => {
     const forge = html(createElement(AgentSheetForge))
-    expect(forge).toContain('grid-cols-2 lg:grid-cols-4')
-    expect(forge).toContain('grid-cols-1 gap-3.5 lg:grid-cols-[1.15fr_1fr]')
-    expect(forge).toContain('grid-cols-2 gap-2 sm:grid-cols-4')
-    expect(forge).toContain('flex-wrap gap-1.5 sm:grid sm:grid-cols-6')
+    expect(forge).toContain('forge-role-grid')
+    expect(forge).toContain('forge-main-grid')
+    expect(forge).toContain('forge-budget-stats')
+    expect(forge).toContain('forge-metrics-row')
+    expect(forge).toContain('forge-km-grid')
 
     const work = html(createElement(HubWorkManager, { initialTasks: [] }))
-    expect(work).toContain('flex-nowrap items-center gap-1.5 overflow-x-auto')
+    expect(work).toContain('work-filter-pills')
     expect(work).toContain('whitespace-nowrap')
-    expect(work).toContain('snap-x snap-mandatory')
-    expect(work).toContain('w-[85vw]')
+    expect(work).toContain('work-board-grid')
+    expect(work).toContain('work-board-col')
 
     const home = html(createElement(HubPageView, { pageId: 'home', liveData: LIVE_DATA }))
-    expect(home).toContain('grid-cols-2 lg:grid-cols-4')
-    expect(home).toContain('grid-cols-2 gap-2 sm:grid-cols-3')
+    expect(home).toContain('data-cols="4"')
+    expect(home).toContain('hub-night-grid')
+    expect(home).toContain('hub-team-grid')
+
+    const css = src('src/styles/tinker-v2.css')
+    expect(css).toContain('.hub-night-grid')
+    expect(css).toContain('.hub-team-grid')
+    expect(css).toContain('.forge-main-grid')
+    expect(css).toContain('.forge-budget-stats')
+    expect(css).toContain('.forge-metrics-row')
+    expect(css).toContain('.work-board-grid')
+    expect(css).toContain('scroll-snap-type: x mandatory;')
   })
 
   it('keeps horizontal tab strips scrollable without shrinking labels and prevents horizontal overflow', () => {

@@ -519,9 +519,9 @@ export function HubWorkManager({
       )}
 
       {/* Filter Bar */}
-      <div className="hub-card flex flex-col gap-2.5 px-3 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
-        <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-1 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="flex w-full items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 sm:w-auto">
+      <div className="hub-card work-filter-bar">
+        <div className="work-filter-left">
+          <div className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1">
             <Search size={13} className="shrink-0 text-[var(--muted)]" />
             <input
               value={query}
@@ -531,7 +531,7 @@ export function HubWorkManager({
             />
           </div>
 
-          <div className="flex w-full max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:w-auto sm:pb-0">
+          <div className="work-filter-pills">
             <Filter size={12} className="shrink-0 text-[var(--muted)]" />
             {(
               [
@@ -545,7 +545,7 @@ export function HubWorkManager({
                 key={opt.id}
                 type="button"
                 onClick={() => setStatusFilter(opt.id)}
-                className={`hub-pill-btn shrink-0 whitespace-nowrap px-3 py-1.5 text-xs ${statusFilter === opt.id ? 'active' : ''}`}
+                className={`hub-pill-btn shrink-0 whitespace-nowrap ${statusFilter === opt.id ? 'active' : ''}`}
               >
                 {opt.label}
               </button>
@@ -569,9 +569,7 @@ export function HubWorkManager({
 
       {/* BOARD VIEW */}
       {view === 'board' && (
-        <div
-          className="flex w-full snap-x snap-mandatory gap-3 overflow-x-auto pb-2 md:grid md:[grid-template-columns:repeat(5,minmax(220px,1fr))] md:items-start md:pb-0"
-        >
+        <div className="work-board-grid">
           {COLUMNS.map((col) => {
             const colItems = (statusFilter === 'active' && col.id === 'done'
               ? tasks.filter((t) => t.status === 'done' && (waveFilter === 'All' || t.wave === waveFilter)).slice(0, 10)
@@ -582,7 +580,7 @@ export function HubWorkManager({
             return (
               <div
                 key={col.id}
-                className="hub-card flex w-[85vw] max-w-[340px] shrink-0 snap-start flex-col overflow-hidden md:w-auto md:max-w-none"
+                className="hub-card work-board-col flex flex-col overflow-hidden"
               >
                 <div className="hub-card-head">
                   <span className="hub-card-title text-xs">
@@ -686,7 +684,7 @@ export function HubWorkManager({
 
       {/* ROADMAP / WAVES VIEW */}
       {view === 'roadmap' && (
-        <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="work-roadmap-grid">
           {roadmapStats.map((w) => {
             const pct = w.total ? Math.round((w.done / w.total) * 100) : 0
             return (

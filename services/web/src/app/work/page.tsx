@@ -31,6 +31,7 @@ function fromWorkTask(t: WorkTask): ManagedTask {
     hasProof: t.status === 'done',
     source: 'api',
     version: t.version,
+    updatedAt: t.updated_at,
   }
 }
 

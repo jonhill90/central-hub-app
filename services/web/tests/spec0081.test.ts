@@ -203,6 +203,8 @@ describe('TinkerChat split stage and action header (spec 0081)', () => {
     expect(code).toContain("'X-Central-Hub-Action': '1'")
     expect(h).toContain('data-mobile-pane="chat"')
     expect(h).toContain('tkr-chat-mobile-bar')
+    expect(h).toContain('role="group" aria-label="Chat view"')
+    expect(h).toContain('aria-pressed="true"')
     expect(h).toContain('Stage')
     expect(h).toContain('Channels')
   })

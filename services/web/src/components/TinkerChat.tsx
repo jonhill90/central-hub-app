@@ -377,12 +377,11 @@ export function TinkerChat({
       </div>
 
       {/* Sticky mobile segmented view bar (<1024px): only one full-width pane renders at a time */}
-      <div className="tkr-chat-mobile-bar" role="tablist" aria-label="Mobile chat workspace view">
-        <div className="tkr-segmented tkr-chat-mobile-seg">
+      <div className="tkr-chat-mobile-bar">
+        <div className="tkr-segmented tkr-chat-mobile-seg" role="group" aria-label="Chat view">
           <button
             type="button"
-            role="tab"
-            aria-selected={mobilePane === 'chat'}
+            aria-pressed={mobilePane === 'chat'}
             className={`tkr-seg-btn${mobilePane === 'chat' ? ' active' : ''}`}
             onClick={() => setMobilePane('chat')}
           >
@@ -390,8 +389,7 @@ export function TinkerChat({
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={mobilePane === 'stage'}
+            aria-pressed={mobilePane === 'stage'}
             className={`tkr-seg-btn${mobilePane === 'stage' ? ' active' : ''}`}
             onClick={() => setMobilePane('stage')}
           >
@@ -399,8 +397,7 @@ export function TinkerChat({
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={mobilePane === 'channels'}
+            aria-pressed={mobilePane === 'channels'}
             className={`tkr-seg-btn${mobilePane === 'channels' ? ' active' : ''}`}
             onClick={() => setMobilePane('channels')}
           >

@@ -1,10 +1,13 @@
 'use client'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CheckCircle2,
-  Circle,
-  Clock,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
   Filter,
+  GripVertical,
   Kanban,
   Layers,
   List,
@@ -12,7 +15,6 @@ import {
   Plus,
   Search,
   Sparkles,
-  UserCheck,
   X,
 } from 'lucide-react'
 import {
@@ -25,40 +27,51 @@ import {
   type WorkTaskList,
   type WorkTaskWrite,
 } from '@/lib/work-board-catalog'
+import {
+  DEFAULT_WORK_FILTERS,
+  DEFAULT_WORK_SORT,
+  WORK_COLUMNS,
+  WORK_PRIORITIES,
+  collectAssigneeEditOptions,
+  collectAssigneeFilterOptions,
+  filterManagedTasks,
+  formatTaskUpdated,
+  getAdjacentStatus,
+  getAriaSort,
+  getBoardColumnTasks,
+  hasActiveWorkFilters,
+  resolveAssigneeOptionValue,
+  resolveTaskMoveTransition,
+  sortManagedTasks,
+  toggleSortState,
+  type ManagedTask,
+  type WorkAssigneeFilter,
+  type WorkFilterState,
+  type WorkPriorityFilter,
+  type WorkSortField,
+  type WorkSortState,
+  type WorkStatusFilter,
+  type WorkTaskPriority,
+  type WorkTaskStatus,
+} from '@/lib/work-board-helpers'
 import { send, sentence } from '@/components/workbench-api'
 
-export interface ManagedTask {
-  id: string
-  title: string
-  status: 'open' | 'in_progress' | 'merged' | 'blocked_owner' | 'done'
-  wave: string
-  labels?: string[]
-  priority: 'P0' | 'P1' | 'P2' | 'P3'
-  assignee: string
-  pr?: string | null
-  doneWhen?: string
-  notes?: string
-  hasProof?: boolean
-  source?: 'api' | 'backlog' | 'local'
-  version?: number
-}
+export type { ManagedTask }
 
 const API = '/api/v1/workbench/tasks'
 const STORAGE_KEY = 'central_hub_work_tasks_overrides_v1'
+const DRAG_MIME = 'application/x-central-hub-task-id'
 
-const COLUMNS: Array<{
-  id: ManagedTask['status']
-  label: string
-  dot: string
-}> = [
-  { id: 'open', label: 'Backlog / Open', dot: 'var(--muted)' },
-  { id: 'in_progress', label: 'In Progress', dot: 'var(--info)' },
-  { id: 'merged', label: 'Merged · Awaiting Proof', dot: 'var(--warn)' },
-  { id: 'blocked_owner', label: 'Waiting on Owner', dot: 'var(--owner-accent)' },
-  { id: 'done', label: 'Verified Done', dot: 'var(--accent)' },
-]
+const COLUMNS = WORK_COLUMNS
 
 const DEFAULT_AGENTS = ['builder', 'researcher', 'reviewer', 'operator', 'planner', 'owner']
+
+const PRIORITY_LABELS: Record<WorkTaskPriority, string> = {
+  P0: 'P0 · Critical',
+  P1: 'P1 · High',
+  P2: 'P2 · Normal',
+  P3: 'P3 · Later',
+}
 
 type Notice = { kind: 'ok' | 'info' | 'error'; text: string } | null
 
@@ -121,6 +134,7 @@ function mapServerTask(t: WorkTask): ManagedTask {
     hasProof: t.status === 'done',
     source: 'api',
     version: t.version,
+    updatedAt: t.updated_at,
   }
 }
 
@@ -129,6 +143,15 @@ function isOfflineResponse(status: number, reason: string | null): boolean {
     status === 0 ||
     (status === 503 && reason === 'loop_control_not_configured') ||
     reason === 'loop_api_unreachable'
+  )
+}
+
+function SortIcon({ sort, field }: { sort: WorkSortState; field: WorkSortField }) {
+  if (sort.field !== field) return <ArrowUpDown size={11} className="shrink-0 opacity-45" />
+  return sort.direction === 'asc' ? (
+    <ArrowUp size={11} className="shrink-0 text-[var(--accent)]" />
+  ) : (
+    <ArrowDown size={11} className="shrink-0 text-[var(--accent)]" />
   )
 }
 
@@ -145,9 +168,12 @@ export function HubWorkManager({
 }) {
   const [view, setView] = useState<'board' | 'list' | 'roadmap'>('board')
   const [tasks, setTasks] = useState<ManagedTask[]>(initialTasks)
-  const [query, setQuery] = useState('')
-  const [waveFilter, setWaveFilter] = useState('All')
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | ManagedTask['status']>('active')
+  const [query, setQuery] = useState(DEFAULT_WORK_FILTERS.query)
+  const [waveFilter, setWaveFilter] = useState(DEFAULT_WORK_FILTERS.waveFilter)
+  const [statusFilter, setStatusFilter] = useState<WorkStatusFilter>(DEFAULT_WORK_FILTERS.statusFilter)
+  const [priorityFilter, setPriorityFilter] = useState<WorkPriorityFilter>(DEFAULT_WORK_FILTERS.priorityFilter)
+  const [assigneeFilter, setAssigneeFilter] = useState<WorkAssigneeFilter>(DEFAULT_WORK_FILTERS.assigneeFilter)
+  const [sort, setSort] = useState<WorkSortState>(DEFAULT_WORK_SORT)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [inspectorDraft, setInspectorDraft] = useState<{
     id: string
@@ -156,6 +182,12 @@ export function HubWorkManager({
     notes: string
   } | null>(null)
   const [creating, setCreating] = useState(false)
+  const [creatingInFlight, setCreatingInFlight] = useState(false)
+  const [quickCreateCol, setQuickCreateCol] = useState<WorkTaskStatus | null>(null)
+  const [quickCreateTitle, setQuickCreateTitle] = useState('')
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null)
+  const [dragOverCol, setDragOverCol] = useState<WorkTaskStatus | null>(null)
+  const [inFlightTaskIds, setInFlightTaskIds] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice>(null)
   const [draft, setDraft] = useState({
@@ -167,12 +199,37 @@ export function HubWorkManager({
     doneWhen: '',
   })
 
-  const agentOptions = useMemo(() => {
-    const names = new Set<string>(agents.map((a) => a.agent_id))
-    for (const d of DEFAULT_AGENTS) names.add(d)
-    for (const t of tasks) if (t.assignee) names.add(t.assignee)
-    return Array.from(names)
-  }, [agents, tasks])
+  // Synchronous guards prevent double-drop / double-submit races before React commits state.
+  const inFlightTasksRef = useRef<Set<string>>(new Set())
+  const inFlightCreateRef = useRef(false)
+
+  const syncBusyFlag = () => {
+    setBusy(inFlightTasksRef.current.size > 0 || inFlightCreateRef.current)
+  }
+
+  const markTaskInFlight = (id: string) => {
+    inFlightTasksRef.current.add(id)
+    setInFlightTaskIds(Array.from(inFlightTasksRef.current))
+    syncBusyFlag()
+  }
+
+  const unmarkTaskInFlight = (id: string) => {
+    inFlightTasksRef.current.delete(id)
+    setInFlightTaskIds(Array.from(inFlightTasksRef.current))
+    syncBusyFlag()
+  }
+
+  const inFlightSet = useMemo(() => new Set(inFlightTaskIds), [inFlightTaskIds])
+
+  const agentOptions = useMemo(
+    () => collectAssigneeEditOptions(tasks, agents, DEFAULT_AGENTS),
+    [agents, tasks],
+  )
+
+  const assigneeFilterOptions = useMemo(
+    () => collectAssigneeFilterOptions(tasks, agents),
+    [agents, tasks],
+  )
 
   useEffect(() => {
     try {
@@ -192,8 +249,7 @@ export function HubWorkManager({
     }
   }, [initialTasks])
 
-  const saveOverlay = (nextTasks: ManagedTask[], patchId?: string, patch?: Partial<ManagedTask>, added?: ManagedTask) => {
-    setTasks(nextTasks)
+  const persistLocalOverlay = (patchId?: string, patch?: Partial<ManagedTask>, added?: ManagedTask) => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
       const prev = raw ? (JSON.parse(raw) as { custom?: ManagedTask[]; patches?: Record<string, Partial<ManagedTask>> }) : {}
@@ -211,6 +267,11 @@ export function HubWorkManager({
     }
   }
 
+  const saveOverlay = (nextTasks: ManagedTask[], patchId?: string, patch?: Partial<ManagedTask>, added?: ManagedTask) => {
+    setTasks(nextTasks)
+    persistLocalOverlay(patchId, patch, added)
+  }
+
   const reloadApiTasks = async (): Promise<boolean> => {
     const res = await send<WorkTaskList>('GET', `${API}?limit=200`)
     if (!res.ok) return false
@@ -221,6 +282,7 @@ export function HubWorkManager({
   }
 
   const updateTask = async (id: string, patch: Partial<ManagedTask>) => {
+    if (inFlightTasksRef.current.has(id)) return
     const current = tasks.find((t) => t.id === id)
     if (!current) return
 
@@ -255,7 +317,10 @@ export function HubWorkManager({
       ...(patch.wave !== undefined ? { wave: patch.wave.trim() || 'Board' } : {}),
     }
 
-    const optimistic = tasks.map((t) => (t.id === id ? { ...previousSnapshot, ...normalizedPatch } : t))
+    const optimisticPatch: Partial<ManagedTask> = {
+      ...normalizedPatch,
+      updatedAt: new Date().toISOString(),
+    }
 
     if (current.source === 'api' && typeof current.version === 'number') {
       const apiBody: Record<string, unknown> = { expected_version: current.version }
@@ -281,39 +346,46 @@ export function HubWorkManager({
         return
       }
 
-      setTasks(optimistic)
-      setBusy(true)
-      const res = await send<WorkTaskWrite>('PATCH', `${API}/${encodeURIComponent(id)}`, apiBody)
-      setBusy(false)
+      markTaskInFlight(id)
+      setTasks((prev) => prev.map((t) => (t.id === id ? { ...previousSnapshot, ...optimisticPatch } : t)))
+      try {
+        const res = await send<WorkTaskWrite>('PATCH', `${API}/${encodeURIComponent(id)}`, apiBody)
 
-      if (res.ok) {
-        const updated = mapServerTask(res.result.task)
-        setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)))
-        setNotice({ kind: 'ok', text: `Saved ${id} to loop-engine (v${res.result.task.version}).` })
-        return
-      }
-      if (res.status === 409) {
-        restoreSnapshot()
-        const reloaded = await reloadApiTasks()
-        if (reloaded) {
-          setNotice({ kind: 'error', text: `${id} changed on loop-engine — reloaded latest state.` })
-        } else {
-          setNotice({ kind: 'error', text: `Could not reload latest task state after conflict (${id}).` })
+        if (res.ok) {
+          const updated = mapServerTask(res.result.task)
+          setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)))
+          setNotice({ kind: 'ok', text: `Saved ${id} to loop-engine (v${res.result.task.version}).` })
+          return
         }
-        return
+        if (res.status === 409) {
+          restoreSnapshot()
+          const reloaded = await reloadApiTasks()
+          if (reloaded) {
+            setNotice({ kind: 'error', text: `${id} changed on loop-engine — reloaded latest state.` })
+          } else {
+            setNotice({ kind: 'error', text: `Could not reload latest task state after conflict (${id}).` })
+          }
+          return
+        }
+        if (isOfflineResponse(res.status, res.reason)) {
+          persistLocalOverlay(id, optimisticPatch)
+          setNotice({ kind: 'info', text: 'loop-engine is offline — saved locally in browser preview only.' })
+          return
+        }
+        restoreSnapshot()
+        setNotice({ kind: 'error', text: sentence(res.error) })
+      } catch {
+        restoreSnapshot()
+        setNotice({ kind: 'error', text: `Failed to save ${id} — rolled back local change.` })
+      } finally {
+        unmarkTaskInFlight(id)
       }
-      if (isOfflineResponse(res.status, res.reason)) {
-        saveOverlay(optimistic, id, normalizedPatch)
-        setNotice({ kind: 'info', text: 'loop-engine is offline — saved locally in browser preview only.' })
-        return
-      }
-      restoreSnapshot()
-      setNotice({ kind: 'error', text: sentence(res.error) })
       return
     }
 
     // Backlog or local preview items: persist locally and explain sync state clearly
-    saveOverlay(optimistic, id, normalizedPatch)
+    const optimistic = tasks.map((t) => (t.id === id ? { ...previousSnapshot, ...optimisticPatch } : t))
+    saveOverlay(optimistic, id, optimisticPatch)
     if (current.source === 'backlog') {
       setNotice({ kind: 'info', text: `Updated ${id} locally (program backlog snapshot; use + New Task to persist on loop-engine).` })
     } else {
@@ -321,55 +393,166 @@ export function HubWorkManager({
     }
   }
 
-  const createTask = async () => {
-    const title = draft.title.trim()
-    if (!title || busy) return
+  const createTaskWithInput = async (input: {
+    title: string
+    status: ManagedTask['status']
+    priority: ManagedTask['priority']
+    assignee: string
+    wave: string
+    doneWhen?: string
+    selectAfterCreate?: boolean
+  }): Promise<boolean> => {
+    const title = input.title.trim()
+    if (!title || inFlightCreateRef.current) return false
 
     const apiPayload: Record<string, unknown> = {
       title,
-      status: toApiStatus(draft.status, true),
-      priority: toApiPriority(draft.priority),
-      assignee_agent_id: toApiActor(draft.assignee),
-      labels: toWaveLabel(draft.wave),
-      ...(draft.doneWhen.trim() ? { acceptance: [{ text: draft.doneWhen.trim().slice(0, 500), done: false }] } : {}),
+      status: toApiStatus(input.status, true),
+      priority: toApiPriority(input.priority),
+      assignee_agent_id: toApiActor(input.assignee),
+      labels: toWaveLabel(input.wave),
+      ...(input.doneWhen?.trim() ? { acceptance: [{ text: input.doneWhen.trim().slice(0, 500), done: false }] } : {}),
     }
 
-    setBusy(true)
-    const res = await send<WorkTaskWrite>('POST', API, apiPayload)
-    setBusy(false)
+    inFlightCreateRef.current = true
+    setCreatingInFlight(true)
+    syncBusyFlag()
+    try {
+      const res = await send<WorkTaskWrite>('POST', API, apiPayload)
 
-    if (res.ok) {
-      const created = mapServerTask(res.result.task)
-      setTasks((prev) => [created, ...prev])
-      setDraft({ title: '', wave: draft.wave, priority: 'P1', assignee: draft.assignee, status: 'open', doneWhen: '' })
-      setCreating(false)
-      setSelectedId(created.id)
-      setNotice({ kind: 'ok', text: `Created task ${created.id} in loop-engine.` })
-      return
-    }
-
-    if (isOfflineResponse(res.status, res.reason)) {
-      const item: ManagedTask = {
-        id: `local-${Date.now().toString(36)}`,
-        title,
-        status: draft.status,
-        wave: draft.wave,
-        priority: draft.priority,
-        assignee: draft.assignee,
-        doneWhen: draft.doneWhen.trim() || 'Verified with external check receipt',
-        hasProof: false,
-        source: 'local',
+      if (res.ok) {
+        let created = mapServerTask(res.result.task)
+        let followUpKind: 'ok' | 'error' = 'ok'
+        let followUpNotice = `Created task ${created.id} in loop-engine.`
+        if (input.status === 'done' && created.status !== 'done') {
+          try {
+            const closeRes = await send<WorkTaskWrite>('PATCH', `${API}/${encodeURIComponent(created.id)}`, {
+              expected_version: res.result.task.version,
+              status: 'done',
+            })
+            if (closeRes.ok) {
+              created = mapServerTask(closeRes.result.task)
+              followUpNotice = `Created task ${created.id} in Verified Done (v${closeRes.result.task.version}).`
+            } else if (closeRes.status === 409) {
+              const reloaded = await reloadApiTasks()
+              if (!reloaded) setTasks((prev) => [created, ...prev])
+              if (input.selectAfterCreate) setSelectedId(created.id)
+              setNotice({
+                kind: 'error',
+                text: reloaded
+                  ? `Created task ${created.id}, but marking Done conflicted on loop-engine — reloaded latest state.`
+                  : `Created task ${created.id}, but marking Done conflicted and reload failed.`,
+              })
+              return false
+            } else {
+              followUpKind = 'error'
+              followUpNotice = `Created task ${created.id} in Backlog (could not auto-mark Done: ${sentence(closeRes.error)}).`
+            }
+          } catch {
+            followUpKind = 'error'
+            followUpNotice = `Created task ${created.id} in Backlog (network error while marking Done).`
+          }
+        }
+        setTasks((prev) => [created, ...prev])
+        if (input.selectAfterCreate) setSelectedId(created.id)
+        setNotice({ kind: followUpKind, text: followUpNotice })
+        return followUpKind === 'ok'
       }
-      saveOverlay([item, ...tasks], undefined, undefined, item)
+
+      if (isOfflineResponse(res.status, res.reason)) {
+        const item: ManagedTask = {
+          id: `local-${Date.now().toString(36)}`,
+          title,
+          status: input.status,
+          wave: input.wave,
+          priority: input.priority,
+          assignee: input.assignee,
+          doneWhen: input.doneWhen?.trim() || 'Verified with external check receipt',
+          hasProof: input.status === 'done',
+          source: 'local',
+          updatedAt: new Date().toISOString(),
+        }
+        setTasks((prev) => [item, ...prev])
+        persistLocalOverlay(undefined, undefined, item)
+        if (input.selectAfterCreate) setSelectedId(item.id)
+        setNotice({ kind: 'info', text: 'loop-engine is offline — task saved locally in browser preview only.' })
+        return true
+      }
+
+      setNotice({ kind: 'error', text: sentence(res.error) })
+      return false
+    } catch {
+      setNotice({ kind: 'error', text: 'Failed to create task — check loop-engine connectivity.' })
+      return false
+    } finally {
+      inFlightCreateRef.current = false
+      setCreatingInFlight(false)
+      syncBusyFlag()
+    }
+  }
+
+  const createTask = async () => {
+    const ok = await createTaskWithInput({
+      title: draft.title,
+      status: draft.status,
+      priority: draft.priority,
+      assignee: draft.assignee,
+      wave: draft.wave,
+      doneWhen: draft.doneWhen,
+      selectAfterCreate: true,
+    })
+    if (ok) {
       setDraft({ title: '', wave: draft.wave, priority: 'P1', assignee: draft.assignee, status: 'open', doneWhen: '' })
       setCreating(false)
-      setSelectedId(item.id)
-      setNotice({ kind: 'info', text: 'loop-engine is offline — task saved locally in browser preview only.' })
-      return
     }
-
-    setNotice({ kind: 'error', text: sentence(res.error) })
   }
+
+  const openQuickCreate = (colId: WorkTaskStatus) => {
+    setQuickCreateCol(colId)
+    setQuickCreateTitle('')
+  }
+
+  const cancelQuickCreate = () => {
+    setQuickCreateCol(null)
+    setQuickCreateTitle('')
+  }
+
+  const submitQuickCreate = async (colId: WorkTaskStatus) => {
+    const ok = await createTaskWithInput({
+      title: quickCreateTitle,
+      status: colId,
+      priority: priorityFilter !== 'All' ? priorityFilter : 'P1',
+      assignee: assigneeFilter !== 'All' ? assigneeFilter : draft.assignee,
+      wave: waveFilter !== 'All' ? waveFilter : draft.wave,
+      selectAfterCreate: false,
+    })
+    if (ok) {
+      setQuickCreateTitle('')
+      setQuickCreateCol(null)
+    }
+  }
+
+  const moveTaskToColumn = async (taskId: string, targetStatus: WorkTaskStatus) => {
+    const task = tasks.find((t) => t.id === taskId)
+    const transition = resolveTaskMoveTransition(task, targetStatus, inFlightTasksRef.current)
+    if (!transition.allowed) return
+    await updateTask(transition.taskId, { status: transition.toStatus })
+  }
+
+  const clearFilters = () => {
+    setQuery(DEFAULT_WORK_FILTERS.query)
+    setWaveFilter(DEFAULT_WORK_FILTERS.waveFilter)
+    setStatusFilter(DEFAULT_WORK_FILTERS.statusFilter)
+    setPriorityFilter(DEFAULT_WORK_FILTERS.priorityFilter)
+    setAssigneeFilter(DEFAULT_WORK_FILTERS.assigneeFilter)
+  }
+
+  const filterState: WorkFilterState = useMemo(
+    () => ({ query, waveFilter, statusFilter, priorityFilter, assigneeFilter }),
+    [query, waveFilter, statusFilter, priorityFilter, assigneeFilter],
+  )
+
+  const filtersActive = hasActiveWorkFilters(filterState)
 
   const waves = useMemo(() => {
     const set = new Set(tasks.map((t) => t.wave))
@@ -383,16 +566,9 @@ export function HubWorkManager({
     return { total: tasks.length, done, active, owner, pct: tasks.length ? Math.round((done / tasks.length) * 100) : 0 }
   }, [tasks])
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return tasks.filter((t) => {
-      if (waveFilter !== 'All' && t.wave !== waveFilter) return false
-      if (statusFilter === 'active' && t.status === 'done') return false
-      if (statusFilter !== 'all' && statusFilter !== 'active' && t.status !== statusFilter) return false
-      if (q && !`${t.id} ${t.title} ${t.wave} ${t.assignee}`.toLowerCase().includes(q)) return false
-      return true
-    })
-  }, [tasks, query, waveFilter, statusFilter])
+  const filtered = useMemo(() => filterManagedTasks(tasks, filterState), [tasks, filterState])
+
+  const sortedFiltered = useMemo(() => sortManagedTasks(filtered, sort), [filtered, sort])
 
   const roadmapStats = useMemo(() => {
     const map = new Map<string, { wave: string; total: number; done: number; owner: number; open: number }>()
@@ -408,6 +584,7 @@ export function HubWorkManager({
   }, [tasks])
 
   const selected = selectedId ? tasks.find((t) => t.id === selectedId) || null : null
+  const selectedInFlight = selected ? inFlightSet.has(selected.id) : false
 
   useEffect(() => {
     if (!selected) {
@@ -524,6 +701,7 @@ export function HubWorkManager({
           <div className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1">
             <Search size={13} className="shrink-0 text-[var(--muted)]" />
             <input
+              aria-label="Search tasks"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search tasks, IDs, assignees…"
@@ -553,68 +731,216 @@ export function HubWorkManager({
           </div>
         </div>
 
-        <select
-          aria-label="Filter by Wave"
-          value={waveFilter}
-          onChange={(e) => setWaveFilter(e.target.value)}
-          className="hub-studio-select w-full sm:w-auto"
-        >
-          {waves.map((w) => (
-            <option key={w} value={w}>
-              {w === 'All' ? 'All Waves' : w}
-            </option>
-          ))}
-        </select>
+        <div className="work-filter-controls">
+          <select
+            aria-label="Filter by Priority"
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value as WorkPriorityFilter)}
+            className="hub-studio-select"
+          >
+            <option value="All">All Priorities</option>
+            {WORK_PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {PRIORITY_LABELS[p]}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by Assignee"
+            value={assigneeFilter}
+            onChange={(e) => setAssigneeFilter(e.target.value)}
+            className="hub-studio-select"
+          >
+            <option value="All">All Assignees</option>
+            <option value="Unassigned">Unassigned</option>
+            {assigneeFilterOptions.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by Wave"
+            value={waveFilter}
+            onChange={(e) => setWaveFilter(e.target.value)}
+            className="hub-studio-select"
+          >
+            {waves.map((w) => (
+              <option key={w} value={w}>
+                {w === 'All' ? 'All Waves' : w}
+              </option>
+            ))}
+          </select>
+
+          {filtersActive && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              data-testid="work-clear-filters"
+              className="hub-chip-btn shrink-0 whitespace-nowrap"
+            >
+              <X size={12} /> Clear filters
+            </button>
+          )}
+        </div>
       </div>
 
       {/* BOARD VIEW */}
       {view === 'board' && (
         <div className="work-board-grid">
           {COLUMNS.map((col) => {
-            const colItems = (statusFilter === 'active' && col.id === 'done'
-              ? tasks.filter((t) => t.status === 'done' && (waveFilter === 'All' || t.wave === waveFilter)).slice(0, 10)
-              : filtered.filter((t) => t.status === col.id)
-            )
-            const totalInCol = tasks.filter((t) => t.status === col.id && (waveFilter === 'All' || t.wave === waveFilter)).length
+            const { items: colItems, totalMatching } = getBoardColumnTasks(tasks, col.id, filterState, 10)
+            const isDropTarget = dragOverCol === col.id && draggedTaskId !== null
+            const prevColId = getAdjacentStatus(col.id, -1)
+            const nextColId = getAdjacentStatus(col.id, 1)
+            const prevCol = prevColId ? COLUMNS.find((c) => c.id === prevColId) : null
+            const nextCol = nextColId ? COLUMNS.find((c) => c.id === nextColId) : null
 
             return (
               <div
                 key={col.id}
-                className="hub-card work-board-col flex flex-col overflow-hidden"
+                data-column-status={col.id}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  if (dragOverCol !== col.id) setDragOverCol(col.id)
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDragOverCol((prev) => (prev === col.id ? null : prev))
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  const taskId =
+                    e.dataTransfer.getData(DRAG_MIME) ||
+                    e.dataTransfer.getData('text/plain') ||
+                    draggedTaskId
+                  setDragOverCol(null)
+                  setDraggedTaskId(null)
+                  if (!taskId) return
+                  void moveTaskToColumn(taskId, col.id)
+                }}
+                className={`hub-card work-board-col flex flex-col overflow-hidden ${isDropTarget ? 'work-board-col-drop-active' : ''}`}
               >
-                <div className="hub-card-head">
+                <div className="hub-card-head work-board-col-head">
                   <span className="hub-card-title text-xs">
-                    <span className="h-2 w-2 rounded-full" style={{ background: col.dot }} />
-                    {col.label}
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: col.dot }} />
+                    <span className="work-board-col-label" title={col.label}>
+                      {col.label}
+                    </span>
                   </span>
-                  <span className="hub-count-badge">{totalInCol}</span>
+                  <span className="hub-count-badge">{totalMatching}</span>
                 </div>
+
                 <div className="flex max-h-[62vh] flex-col gap-2 overflow-y-auto p-2.5">
-                  {colItems.map((t) => (
-                    <div
-                      key={t.id}
-                      onClick={() => setSelectedId(t.id)}
-                      className={`cursor-pointer rounded-lg border p-3 transition-colors ${
-                        selectedId === t.id
-                          ? 'border-[var(--accent)] bg-[var(--raised)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono text-[var(--muted)]">
-                        <span className="truncate">{t.id}</span>
-                        <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px]">{t.priority}</span>
+                  {colItems.map((t) => {
+                    const isInFlight = inFlightSet.has(t.id)
+                    const isDragging = draggedTaskId === t.id
+
+                    return (
+                      <div
+                        key={t.id}
+                        data-task-id={t.id}
+                        draggable={!isInFlight}
+                        aria-busy={isInFlight || undefined}
+                        onDragStart={(e) => {
+                          if (isInFlight) {
+                            e.preventDefault()
+                            return
+                          }
+                          e.dataTransfer.setData(DRAG_MIME, t.id)
+                          e.dataTransfer.setData('text/plain', t.id)
+                          e.dataTransfer.effectAllowed = 'move'
+                          setDraggedTaskId(t.id)
+                        }}
+                        onDragEnd={() => {
+                          setDraggedTaskId(null)
+                          setDragOverCol(null)
+                        }}
+                        onClick={() => setSelectedId(t.id)}
+                        className={`work-board-card cursor-pointer rounded-lg border p-3 transition-colors ${
+                          selectedId === t.id
+                            ? 'border-[var(--accent)] bg-[var(--raised)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]'
+                        } ${isDragging ? 'work-board-card-dragging' : ''} ${isInFlight ? 'work-board-card-saving' : ''}`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5 text-[10.5px] font-mono text-[var(--muted)]">
+                          <span className="flex min-w-0 items-center gap-1">
+                            <GripVertical size={11} className="shrink-0 opacity-50" aria-hidden="true" />
+                            <span className="truncate">{t.id}</span>
+                          </span>
+                          <span className="shrink-0 rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px]">
+                            {t.priority}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setSelectedId(t.id)
+                          }}
+                          className="mt-1.5 block w-full border-0 bg-transparent p-0 text-left text-xs font-medium leading-snug text-[var(--text)]"
+                        >
+                          {t.title}
+                        </button>
+
+                        <div className="mt-2.5 flex items-center justify-between gap-1 text-[10.5px] text-[var(--muted)]">
+                          <span className="truncate rounded bg-[var(--raised)] px-1.5 py-0.5">{t.wave}</span>
+                          <span className="truncate">{t.assignee}</span>
+                        </div>
+
+                        <div
+                          className="work-card-quick-move"
+                          onClick={(e) => e.stopPropagation()}
+                          onDragStart={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            className="work-card-step-btn"
+                            disabled={!prevCol || isInFlight}
+                            aria-label={prevCol ? `Move ${t.title} to ${prevCol.label}` : 'At first column'}
+                            title={prevCol ? `Move to ${prevCol.label}` : undefined}
+                            onClick={() => prevCol && void moveTaskToColumn(t.id, prevCol.id)}
+                          >
+                            <ChevronLeft size={12} />
+                          </button>
+
+                          <select
+                            aria-label={`Move ${t.title} to column`}
+                            className="work-card-move-select"
+                            disabled={isInFlight}
+                            value={t.status}
+                            onChange={(e) => void moveTaskToColumn(t.id, e.target.value as WorkTaskStatus)}
+                          >
+                            {COLUMNS.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            className="work-card-step-btn"
+                            disabled={!nextCol || isInFlight}
+                            aria-label={nextCol ? `Move ${t.title} to ${nextCol.label}` : 'At last column'}
+                            title={nextCol ? `Move to ${nextCol.label}` : undefined}
+                            onClick={() => nextCol && void moveTaskToColumn(t.id, nextCol.id)}
+                          >
+                            <ChevronRight size={12} />
+                          </button>
+                        </div>
                       </div>
-                      <div className="mt-1.5 text-xs font-medium leading-snug text-[var(--text)]">{t.title}</div>
-                      <div className="mt-2.5 flex items-center justify-between gap-1 text-[10.5px] text-[var(--muted)]">
-                        <span className="truncate rounded bg-[var(--raised)] px-1.5 py-0.5">{t.wave}</span>
-                        <span className="truncate">{t.assignee}</span>
-                      </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                   {colItems.length === 0 && (
                     <div className="py-6 text-center text-[11px] text-[var(--muted)] opacity-70">No items</div>
                   )}
-                  {col.id === 'done' && totalInCol > colItems.length && (
+                  {col.id === 'done' && totalMatching > colItems.length && (
                     <button
                       type="button"
                       onClick={() => {
@@ -623,7 +949,62 @@ export function HubWorkManager({
                       }}
                       className="hub-chip-btn justify-center text-[11px]"
                     >
-                      View all {totalInCol} verified items →
+                      View all {totalMatching} verified items →
+                    </button>
+                  )}
+                </div>
+
+                {/* Inline Per-Column Quick-Create */}
+                <div className="work-col-quick-create">
+                  {quickCreateCol === col.id ? (
+                    <div className="flex flex-col gap-1.5">
+                      <input
+                        autoFocus
+                        type="text"
+                        className="hub-studio-input w-full text-xs"
+                        disabled={creatingInFlight}
+                        value={quickCreateTitle}
+                        onChange={(e) => setQuickCreateTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            void submitQuickCreate(col.id)
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            cancelQuickCreate()
+                          }
+                        }}
+                        placeholder={`Add to ${col.label}…`}
+                        aria-label={`New task title for ${col.label}`}
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={cancelQuickCreate}
+                          className="hub-chip-btn text-[11px]"
+                          aria-label="Cancel quick create"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={creatingInFlight || !quickCreateTitle.trim()}
+                          onClick={() => void submitQuickCreate(col.id)}
+                          className="hub-btn-primary text-[11px]"
+                        >
+                          {creatingInFlight ? 'Adding…' : 'Add'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`work-col-add-${col.id}`}
+                      onClick={() => openQuickCreate(col.id)}
+                      className="work-col-add-btn"
+                      aria-label={`Add task to ${col.label}`}
+                    >
+                      <Plus size={12} /> Add
                     </button>
                   )}
                 </div>
@@ -641,41 +1022,145 @@ export function HubWorkManager({
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[10.5px] uppercase tracking-wider text-[var(--muted)]">
                   <th className="px-4 py-2.5 font-medium">ID</th>
-                  <th className="px-4 py-2.5 font-medium">Task</th>
+                  <th className="px-4 py-2.5 font-medium" aria-sort={getAriaSort(sort, 'title')}>
+                    <button
+                      type="button"
+                      onClick={() => setSort((prev) => toggleSortState(prev, 'title'))}
+                      className="work-sort-btn"
+                    >
+                      <span>Title</span>
+                      <SortIcon sort={sort} field="title" />
+                    </button>
+                  </th>
                   <th className="px-4 py-2.5 font-medium">Wave</th>
-                  <th className="px-4 py-2.5 font-medium">Status</th>
-                  <th className="px-4 py-2.5 font-medium">Assignee</th>
-                  <th className="px-4 py-2.5 font-medium">Priority</th>
+                  <th className="px-4 py-2.5 font-medium" aria-sort={getAriaSort(sort, 'status')}>
+                    <button
+                      type="button"
+                      onClick={() => setSort((prev) => toggleSortState(prev, 'status'))}
+                      className="work-sort-btn"
+                    >
+                      <span>Status</span>
+                      <SortIcon sort={sort} field="status" />
+                    </button>
+                  </th>
+                  <th className="px-4 py-2.5 font-medium" aria-sort={getAriaSort(sort, 'priority')}>
+                    <button
+                      type="button"
+                      onClick={() => setSort((prev) => toggleSortState(prev, 'priority'))}
+                      className="work-sort-btn"
+                    >
+                      <span>Priority</span>
+                      <SortIcon sort={sort} field="priority" />
+                    </button>
+                  </th>
+                  <th className="px-4 py-2.5 font-medium" aria-sort={getAriaSort(sort, 'assignee')}>
+                    <button
+                      type="button"
+                      onClick={() => setSort((prev) => toggleSortState(prev, 'assignee'))}
+                      className="work-sort-btn"
+                    >
+                      <span>Assignee</span>
+                      <SortIcon sort={sort} field="assignee" />
+                    </button>
+                  </th>
+                  <th className="px-4 py-2.5 font-medium" aria-sort={getAriaSort(sort, 'updated')}>
+                    <button
+                      type="button"
+                      onClick={() => setSort((prev) => toggleSortState(prev, 'updated'))}
+                      className="work-sort-btn"
+                    >
+                      <span>Updated</span>
+                      <SortIcon sort={sort} field="updated" />
+                    </button>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {filtered.slice(0, 120).map((t) => (
-                  <tr
-                    key={t.id}
-                    onClick={() => setSelectedId(t.id)}
-                    className="cursor-pointer transition-colors hover:bg-[var(--surface-subtle)]"
-                  >
-                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-[var(--muted)]">{t.id}</td>
-                    <td className="px-4 py-2.5 font-medium text-[var(--text)]">{t.title}</td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-[var(--muted)]">{t.wave}</td>
-                    <td className="whitespace-nowrap px-4 py-2.5">
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px]">
-                        {t.status === 'done' ? (
-                          <CheckCircle2 size={11} className="text-[var(--accent)]" />
-                        ) : t.status === 'blocked_owner' ? (
-                          <UserCheck size={11} className="text-[var(--owner-accent)]" />
-                        ) : t.status === 'merged' ? (
-                          <Clock size={11} className="text-[var(--warn)]" />
-                        ) : (
-                          <Circle size={11} className="text-[var(--info)]" />
-                        )}
-                        {t.status.replace('_', ' ')}
-                      </span>
+                {sortedFiltered.slice(0, 120).map((t) => {
+                  const isInFlight = inFlightSet.has(t.id)
+                  const assigneeSelectVal = resolveAssigneeOptionValue(t.assignee, agentOptions)
+
+                  return (
+                    <tr
+                      key={t.id}
+                      onClick={() => setSelectedId(t.id)}
+                      className={`cursor-pointer transition-colors hover:bg-[var(--surface-subtle)] ${isInFlight ? 'opacity-70' : ''}`}
+                    >
+                      <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-[var(--muted)]">{t.id}</td>
+                      <td className="px-4 py-2.5 font-medium text-[var(--text)]">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setSelectedId(t.id)
+                          }}
+                          className="border-0 bg-transparent p-0 text-left font-medium text-[var(--text)] hover:text-[var(--accent)]"
+                        >
+                          {t.title}
+                        </button>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-[var(--muted)]">{t.wave}</td>
+                      <td className="whitespace-nowrap px-4 py-2" onClick={(e) => e.stopPropagation()}>
+                        <select
+                          aria-label={`Status for ${t.title}`}
+                          className="hub-studio-select work-list-select"
+                          disabled={isInFlight}
+                          value={t.status}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => void updateTask(t.id, { status: e.target.value as WorkTaskStatus })}
+                        >
+                          {COLUMNS.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2" onClick={(e) => e.stopPropagation()}>
+                        <select
+                          aria-label={`Priority for ${t.title}`}
+                          className="hub-studio-select work-list-select"
+                          disabled={isInFlight}
+                          value={t.priority}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => void updateTask(t.id, { priority: e.target.value as WorkTaskPriority })}
+                        >
+                          {WORK_PRIORITIES.map((p) => (
+                            <option key={p} value={p}>
+                              {p}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2" onClick={(e) => e.stopPropagation()}>
+                        <select
+                          aria-label={`Assignee for ${t.title}`}
+                          className="hub-studio-select work-list-select"
+                          disabled={isInFlight}
+                          value={assigneeSelectVal}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => void updateTask(t.id, { assignee: e.target.value })}
+                        >
+                          {agentOptions.map((a) => (
+                            <option key={a} value={a}>
+                              {a}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-[var(--muted)]">
+                        {formatTaskUpdated(t.updatedAt)}
+                      </td>
+                    </tr>
+                  )
+                })}
+                {sortedFiltered.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-xs text-[var(--muted)]">
+                      No tasks match the current filters.
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-[var(--muted)]">{t.assignee}</td>
-                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-[var(--muted)]">{t.priority}</td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
@@ -739,7 +1224,7 @@ export function HubWorkManager({
                 <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">Title</label>
                 <input
                   className="hub-studio-input w-full text-sm font-medium"
-                  disabled={busy}
+                  disabled={selectedInFlight || busy}
                   value={activeDraft?.title ?? selected.title}
                   onChange={(e) =>
                     setInspectorDraft((prev) =>
@@ -769,7 +1254,7 @@ export function HubWorkManager({
                   <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">Status</label>
                   <select
                     className="hub-studio-select w-full"
-                    disabled={busy}
+                    disabled={selectedInFlight || busy}
                     value={selected.status}
                     onChange={(e) => void updateTask(selected.id, { status: e.target.value as ManagedTask['status'] })}
                   >
@@ -784,14 +1269,15 @@ export function HubWorkManager({
                   <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">Priority</label>
                   <select
                     className="hub-studio-select w-full"
-                    disabled={busy}
+                    disabled={selectedInFlight || busy}
                     value={selected.priority}
                     onChange={(e) => void updateTask(selected.id, { priority: e.target.value as ManagedTask['priority'] })}
                   >
-                    <option value="P0">P0 · Critical</option>
-                    <option value="P1">P1 · High</option>
-                    <option value="P2">P2 · Normal</option>
-                    <option value="P3">P3 · Later</option>
+                    {WORK_PRIORITIES.map((p) => (
+                      <option key={p} value={p}>
+                        {PRIORITY_LABELS[p]}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -801,8 +1287,8 @@ export function HubWorkManager({
                   <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">Assignee / Agent</label>
                   <select
                     className="hub-studio-select w-full"
-                    disabled={busy}
-                    value={selected.assignee}
+                    disabled={selectedInFlight || busy}
+                    value={resolveAssigneeOptionValue(selected.assignee, agentOptions)}
                     onChange={(e) => void updateTask(selected.id, { assignee: e.target.value })}
                   >
                     {agentOptions.map((a) => (
@@ -816,7 +1302,7 @@ export function HubWorkManager({
                   <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">Wave / Milestone</label>
                   <input
                     className="hub-studio-input w-full"
-                    disabled={busy}
+                    disabled={selectedInFlight || busy}
                     value={activeDraft?.wave ?? selected.wave}
                     onChange={(e) =>
                       setInspectorDraft((prev) =>
@@ -855,7 +1341,7 @@ export function HubWorkManager({
                 <textarea
                   rows={4}
                   className="hub-studio-input w-full resize-y"
-                  disabled={busy}
+                  disabled={selectedInFlight || busy}
                   value={activeDraft?.notes ?? (selected.notes || '')}
                   onChange={(e) =>
                     setInspectorDraft((prev) =>
@@ -921,10 +1407,11 @@ export function HubWorkManager({
                   value={draft.priority}
                   onChange={(e) => setDraft({ ...draft, priority: e.target.value as ManagedTask['priority'] })}
                 >
-                  <option value="P0">P0 · Critical</option>
-                  <option value="P1">P1 · High</option>
-                  <option value="P2">P2 · Normal</option>
-                  <option value="P3">P3 · Later</option>
+                  {WORK_PRIORITIES.map((p) => (
+                    <option key={p} value={p}>
+                      {PRIORITY_LABELS[p]}
+                    </option>
+                  ))}
                 </select>
               </div>
               <input
@@ -944,8 +1431,8 @@ export function HubWorkManager({
                 <button type="button" onClick={() => setCreating(false)} className="hub-chip-btn">
                   Cancel
                 </button>
-                <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void createTask()} className="hub-btn-primary">
-                  {busy ? 'Saving…' : 'Create Task'}
+                <button type="button" disabled={creatingInFlight || !draft.title.trim()} onClick={() => void createTask()} className="hub-btn-primary">
+                  {creatingInFlight ? 'Saving…' : 'Create Task'}
                 </button>
               </div>
             </div>

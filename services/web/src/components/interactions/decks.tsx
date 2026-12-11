@@ -227,8 +227,18 @@ export function AgentsActivityDeck({ initial, poll, now, agents, roster = null }
     const sessions = Object.fromEntries(ids.map((id) => [id.toLowerCase(), runsOfAgent(events, id, roster.map).size]))
     return { scenes: rs, sessions, cursor: cursorTarget(rs, ids)?.agent ?? null, working: rs.filter((s) => s.active && ids.some((i) => i.toLowerCase() === s.agent.toLowerCase())).length }
   }, [events, roster, now])
+  const idle = events.length === 0 && scenes.every((s) => !s.active)
+  const sleeping = scenes.length
+  const sleepingLabel = sleeping === 1 ? '1 agent sleeping' : `${sleeping} agents sleeping`
+  const sceneViews = (
+    <>
+      <DeckHead title="Agents at work" status={status} count={events.length} />
+      <AgentsAtWorkStrip scenes={scenes} />
+      <OneScenePerAgent scenes={scenes} now={now} />
+    </>
+  )
   return (
-    <section className="xr-deck" aria-label="Agents at work" data-deck="agents" data-events={events.length}>
+    <section className="xr-deck" aria-label="Agents at work" data-deck="agents" data-events={events.length} data-idle={idle || undefined}>
       {roster && team && (
         <section className="ar-roster" data-testid="agents-roster" aria-labelledby="ar-title" data-cards={roster.cards.length} data-working={team.working} data-cursor={team.cursor ?? 'parked'}>
           <div className="xr-head xr-deck-head"><h2 id="ar-title">Agent roster</h2><span className="xr-agents-bar" style={{ margin: 0 }}>
@@ -238,9 +248,12 @@ export function AgentsActivityDeck({ initial, poll, now, agents, roster = null }
           {team.cursor === null && <p className="ar-parked"><AgentCursorMark agent={null} parked /></p>}
         </section>
       )}
-      <DeckHead title="Agents at work" status={status} count={events.length} />
-      <AgentsAtWorkStrip scenes={scenes} />
-      <OneScenePerAgent scenes={scenes} now={now} />
+      {idle ? (
+        <details className="runs-deck-more" data-testid="agents-deck-idle">
+          <summary>Live agent scenes <span className="muted small">· all idle ({sleepingLabel})</span></summary>
+          {sceneViews}
+        </details>
+      ) : sceneViews}
     </section>
   )
 }

@@ -3,6 +3,9 @@ import { graphsOrBundled } from '@/lib/bundled-graphs'
 import { workbenchView } from '@/app/workbench-view'
 import { viewGraphs } from '@/app/runs/control'
 
+export type InfraNodeStatus = 'live' | 'standby' | 'unverified'
+export type SystemHealthStatus = 'Healthy' | 'Degraded' | 'Unverified'
+
 export interface TinkerLiveData {
   runningAgents: number
   configuredAgents: number
@@ -15,9 +18,96 @@ export interface TinkerLiveData {
   entityCount: number | null
   noteCount: number | null
   loopCount: number
+  loopSource?: 'live' | 'bundled'
   agents: Array<{ id: string; name: string; role: string; status: string }>
   recentRuns: Array<{ id: string; graph: string; status: string; updatedAt: string }>
-  infraNodes: Array<{ name: string; kind: string; status: 'live' | 'standby'; detail: string; href: string }>
+  infraNodes: Array<{ name: string; kind: string; status: InfraNodeStatus; detail: string; href: string }>
+}
+
+export interface SystemHonestyInput {
+  runsAvailable: boolean
+  factsAvailable: boolean
+  notebookConnected: boolean
+  workbenchAvailable: boolean
+  configuredAgentCount: number
+}
+
+export interface SystemHonestySummary {
+  configuredAgents: number
+  systemStatus: SystemHealthStatus
+  systemDetail: string
+  infraNodes: TinkerLiveData['infraNodes']
+}
+
+export function summarizeSystemHonesty(input: SystemHonestyInput): SystemHonestySummary {
+  const coreReads = [
+    { label: 'loop-engine', ok: input.runsAvailable },
+    { label: 'facts-db', ok: input.factsAvailable },
+    { label: 'notebook', ok: input.notebookConnected },
+  ]
+  const liveCore = coreReads.filter((r) => r.ok)
+  const anyLive = liveCore.length > 0 || input.workbenchAvailable
+
+  const systemStatus: SystemHealthStatus =
+    liveCore.length === coreReads.length
+      ? 'Healthy'
+      : anyLive
+        ? 'Degraded'
+        : 'Unverified'
+
+  const liveLabels = [
+    ...liveCore.map((r) => r.label),
+    ...(input.workbenchAvailable ? ['workbench'] : []),
+  ]
+  const systemDetail =
+    liveCore.length === coreReads.length
+      ? `${liveCore.length}/${coreReads.length} core reads live${input.workbenchAvailable ? ' · workbench' : ''}`
+      : anyLive
+        ? `${liveCore.length}/${coreReads.length} core reads live (${liveLabels.join(' · ')})`
+        : '0/3 core reads verified'
+
+  const c1Parts = [
+    input.runsAvailable ? 'loop-engine live' : 'loop-engine unverified',
+    input.factsAvailable ? 'facts-db live' : 'facts-db unverified',
+  ]
+
+  const infraNodes: TinkerLiveData['infraNodes'] = [
+    {
+      name: 'c1 Kubernetes',
+      kind: 'Cluster',
+      status: 'unverified',
+      detail: `${c1Parts.join(' · ')} · inspect cluster probes on /systems`,
+      href: '/systems',
+    },
+    {
+      name: 'Proxmox (pve)',
+      kind: 'Hypervisor',
+      status: 'unverified',
+      detail: 'Inspect live probes on /systems',
+      href: '/systems',
+    },
+    {
+      name: 'VPS App Host',
+      kind: 'Docker',
+      status: 'unverified',
+      detail: 'Inspect live probes on /systems',
+      href: '/systems',
+    },
+    {
+      name: 'Edge DNS & Auth',
+      kind: 'Platform',
+      status: 'standby',
+      detail: 'Inspect connectors on /connect',
+      href: '/connect/systems',
+    },
+  ]
+
+  return {
+    configuredAgents: Math.max(0, input.configuredAgentCount),
+    systemStatus,
+    systemDetail,
+    infraNodes,
+  }
 }
 
 const settle = async <T,>(p: Promise<T>): Promise<T | null> => {
@@ -52,7 +142,7 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
           id: a.agent_id,
           name: a.display_name || a.handle || a.agent_id,
           role: a.role || 'Workbench agent',
-          status: runningRuns > 0 ? 'running' : a.status,
+          status: a.status || 'idle',
         }))
       : (agents ?? []).map((a) => ({
           id: a.id,
@@ -61,18 +151,27 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
           status: 'idle',
         }))
 
+  const honesty = summarizeSystemHonesty({
+    runsAvailable: Boolean(list && list.available),
+    factsAvailable: Boolean(stats && stats.available),
+    notebookConnected: Boolean(notebook && notebook.connected),
+    workbenchAvailable: Boolean(view && view.state === 'on' && Array.isArray(view.agents)),
+    configuredAgentCount: mappedAgents.length,
+  })
+
   return {
     runningAgents: runningRuns,
-    configuredAgents: mappedAgents.length || 6,
+    configuredAgents: honesty.configuredAgents,
     openTasks: runs.filter((r) => r.status === 'RUNNING' || r.status === 'PAUSED_ASK').length,
     chatThreads: 0,
     pendingApprovals,
-    systemStatus: 'All Go',
-    systemDetail: 'c1 · VPS · Tailnet',
+    systemStatus: honesty.systemStatus,
+    systemDetail: honesty.systemDetail,
     factCount: stats && stats.available ? stats.facts : null,
     entityCount: stats && stats.available ? stats.entities : null,
     noteCount: notebook && notebook.connected ? notebook.notes : null,
     loopCount: loops.graphs.filter((g) => g.valid).length,
+    loopSource: loops.source,
     agents: mappedAgents,
     recentRuns: runs.slice(0, 6).map((r) => ({
       id: r.run_id,
@@ -80,11 +179,6 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
       status: r.status,
       updatedAt: r.updated_at,
     })),
-    infraNodes: [
-      { name: 'c1 Kubernetes', kind: 'Cluster', status: 'live', detail: 'Argo CD · OpenBao · facts-db · loop-engine · hub-mcp', href: '/systems' },
-      { name: 'Proxmox (pve)', kind: 'Hypervisor', status: 'live', detail: 'Lab nodes & VMs', href: '/systems' },
-      { name: 'VPS App Host', kind: 'Docker', status: 'live', detail: 'Caddy · Valkey · OmniRoute · OpenClaw · Hermes · Paperclip', href: '/systems' },
-      { name: 'Edge DNS & Auth', kind: 'Platform', status: 'live', detail: 'Cloudflare DNS-01 · Keycloak OIDC · Tailscale', href: '/connect/systems' },
-    ],
+    infraNodes: honesty.infraNodes,
   }
 }

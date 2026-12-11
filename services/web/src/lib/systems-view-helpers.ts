@@ -239,7 +239,7 @@ export function serviceFilterSelection(serviceId: string, rows: readonly FleetRo
       pillar: 'vps_edge',
       host: hasVpsHost ? 'vps' : 'all',
       focusTile: 'vps',
-      q: matched ? '' : normName,
+      q: matched ? matched.name : normName,
     },
     openRowId: matched?.id ?? null,
     label: matched?.name ?? (normName || 'VPS service'),

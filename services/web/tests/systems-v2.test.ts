@@ -248,7 +248,8 @@ describe('systems-view-helpers: status counts, tile/service filter mapping & qui
       expect(sel.filter.pillar).toBe('vps_edge')
       expect(sel.filter.focusTile).toBe('vps')
       expect(sel.openRowId).toBe(`vps:${id}`)
-      expect(sel.filter.q).toBe('')
+      expect(sel.filter.q).toBe(name)
+      expect(filterFleetView(rows, sel.filter).map((r) => r.id)).toEqual([`vps:${id}`])
     }
 
     const unknownSel = serviceFilterSelection('mystery-app', rows, 'Mystery App')

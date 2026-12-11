@@ -155,7 +155,7 @@ export function SystemsCommandView({ tiles, rows, live = null }: { tiles: Health
   const facets = fleetFacets(pillarRows)
   const statusCounts = countFleetStatuses(pillarRows)
   const shown = sortFleetNodes(filterFleetView(rows, f), sort)
-  const row = rows.find((r) => r.id === open) ?? null
+  const row = shown.find((r) => r.id === open) ?? null
   const active = isFilterActive(f)
 
   const set = (patch: Partial<FleetViewFilter>) => setF((x) => ({ ...x, ...patch }))
@@ -218,8 +218,9 @@ export function SystemsCommandView({ tiles, rows, live = null }: { tiles: Health
         <div className="scc-toolbar-right">
           <div className="scc-rollup" data-testid="systems-rollup" aria-label="Tile status rollup">
             <span className="scc-rollup-item s-live"><i aria-hidden="true" />{rollup.live} live</span>
-            <span className="scc-rollup-item s-configured"><i aria-hidden="true" />{rollup.configured + rollup.design} configured</span>
+            <span className="scc-rollup-item s-configured"><i aria-hidden="true" />{rollup.configured} configured</span>
             <span className="scc-rollup-item s-degraded"><i aria-hidden="true" />{rollup.degraded} degraded</span>
+            {rollup.design > 0 && <span className="scc-rollup-item s-design"><i aria-hidden="true" />{rollup.design} design</span>}
           </div>
           <Link href="/connect" className="scc-connect-link" data-testid="systems-connect-link">
             Connect Pillars <ArrowUpRight size={13} aria-hidden="true" />

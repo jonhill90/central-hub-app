@@ -189,6 +189,7 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
 .scc-rollup-item.s-live i { background: var(--cat-3); }
 .scc-rollup-item.s-configured i { background: var(--info); }
 .scc-rollup-item.s-degraded i { background: var(--warn); }
+.scc-rollup-item.s-design i { background: var(--accent); }
 .scc-connect-link { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; font-size: 12px; font-weight: 650; color: var(--text); text-decoration: none; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
 .scc-connect-link:hover { background: var(--accent-soft); border-color: var(--accent); }
 .scc-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }

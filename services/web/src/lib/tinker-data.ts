@@ -18,6 +18,7 @@ export interface TinkerLiveData {
   entityCount: number | null
   noteCount: number | null
   loopCount: number
+  loopSource?: 'live' | 'bundled'
   agents: Array<{ id: string; name: string; role: string; status: string }>
   recentRuns: Array<{ id: string; graph: string; status: string; updatedAt: string }>
   infraNodes: Array<{ name: string; kind: string; status: InfraNodeStatus; detail: string; href: string }>
@@ -65,7 +66,6 @@ export function summarizeSystemHonesty(input: SystemHonestyInput): SystemHonesty
         ? `${liveCore.length}/${coreReads.length} core reads live (${liveLabels.join(' · ')})`
         : '0/3 core reads verified'
 
-  const c1Live = input.runsAvailable || input.factsAvailable
   const c1Parts = [
     input.runsAvailable ? 'loop-engine live' : 'loop-engine unverified',
     input.factsAvailable ? 'facts-db live' : 'facts-db unverified',
@@ -75,10 +75,8 @@ export function summarizeSystemHonesty(input: SystemHonestyInput): SystemHonesty
     {
       name: 'c1 Kubernetes',
       kind: 'Cluster',
-      status: c1Live ? 'live' : 'unverified',
-      detail: c1Live
-        ? `${c1Parts.join(' · ')} · inspect live probes on /systems`
-        : 'Core cluster reads unavailable · inspect live probes on /systems',
+      status: 'unverified',
+      detail: `${c1Parts.join(' · ')} · inspect cluster probes on /systems`,
       href: '/systems',
     },
     {
@@ -144,7 +142,7 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
           id: a.agent_id,
           name: a.display_name || a.handle || a.agent_id,
           role: a.role || 'Workbench agent',
-          status: runningRuns > 0 ? 'running' : a.status,
+          status: a.status || 'idle',
         }))
       : (agents ?? []).map((a) => ({
           id: a.id,
@@ -173,6 +171,7 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
     entityCount: stats && stats.available ? stats.entities : null,
     noteCount: notebook && notebook.connected ? notebook.notes : null,
     loopCount: loops.graphs.filter((g) => g.valid).length,
+    loopSource: loops.source,
     agents: mappedAgents,
     recentRuns: runs.slice(0, 6).map((r) => ({
       id: r.run_id,

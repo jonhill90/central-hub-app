@@ -85,7 +85,8 @@ describe('tinker-data system honesty helper (WJ04)', () => {
     expect(partial.configuredAgents).toBe(2)
     expect(partial.systemStatus).toBe('Degraded')
     expect(partial.systemDetail).toContain('1/3')
-    expect(partial.infraNodes.find((n) => n.name === 'c1 Kubernetes')?.status).toBe('live')
+    expect(partial.infraNodes.find((n) => n.name === 'c1 Kubernetes')?.status).toBe('unverified')
+    expect(partial.infraNodes.find((n) => n.name === 'c1 Kubernetes')?.detail).toContain('loop-engine live')
     expect(partial.infraNodes.find((n) => n.name === 'Proxmox (pve)')?.status).toBe('unverified')
     expect(partial.infraNodes.find((n) => n.name === 'VPS App Host')?.status).toBe('unverified')
     expect(partial.infraNodes.find((n) => n.name === 'Edge DNS & Auth')?.status).toBe('standby')
@@ -101,15 +102,18 @@ describe('tinker-data system honesty helper (WJ04)', () => {
     expect(all.systemStatus).toBe('Healthy')
     expect(all.systemStatus).not.toBe('All Go')
     expect(all.systemDetail).toContain('3/3 core reads live')
-    expect(all.infraNodes.find((n) => n.name === 'c1 Kubernetes')?.status).toBe('live')
+    expect(all.infraNodes.find((n) => n.name === 'c1 Kubernetes')?.status).toBe('unverified')
+    expect(all.infraNodes.find((n) => n.name === 'c1 Kubernetes')?.detail).toContain('facts-db live')
     expect(all.infraNodes.find((n) => n.name === 'VPS App Host')?.detail).toContain('/systems')
     expect(all.infraNodes.find((n) => n.name === 'Edge DNS & Auth')?.detail).toContain('/connect')
   })
 
-  it('never falls back to || 6 or hardcodes All Go in tinker-data.ts', () => {
+  it('never falls back to || 6, hardcodes All Go, or marks all agents running in tinker-data.ts', () => {
     const code = src('src/lib/tinker-data.ts')
     expect(code).not.toContain('|| 6')
     expect(code).not.toContain("'All Go'")
+    expect(code).not.toContain("runningRuns > 0 ? 'running'")
+    expect(code).toContain('loopSource: loops.source')
   })
 })
 
@@ -196,11 +200,21 @@ describe('Home & Studio widgets honesty (NightShiftGrid, AgentTeamTree, Verified
     const liveStamp = html(
       createElement(HubBlockRenderer, {
         block: { id: 'stamp-2', type: 'VerifiedStamp', props: { title: 'Done Gate & Proof Checks' } },
-        liveData: ACTIVE_LIVE_DATA,
+        liveData: { ...ACTIVE_LIVE_DATA, loopSource: 'live' },
       }),
     )
     expect(liveStamp).toContain('>VERIFIED<')
     expect(liveStamp.match(/>pass</g)).toHaveLength(4)
+
+    const bundledStamp = html(
+      createElement(HubBlockRenderer, {
+        block: { id: 'stamp-3', type: 'VerifiedStamp', props: { title: 'Done Gate & Proof Checks' } },
+        liveData: { ...ACTIVE_LIVE_DATA, loopSource: 'bundled' },
+      }),
+    )
+    expect(bundledStamp).not.toContain('>VERIFIED<')
+    expect(bundledStamp).toContain('3/4 LIVE')
+    expect(bundledStamp).toContain('19 bundled (live read unavailable)')
   })
 
   it('targets specific agents on AgentRoster Watch links and shows an honest empty state', () => {
@@ -297,7 +311,7 @@ describe('/agents density: AgentsActivityDeck idle collapse & page layout', () =
 
 describe('Guardrails: zero hex literals, zero private leaks, zero RPG terminology in changed files', () => {
   const LEAK = new RegExp(
-    ['/' + 'Users/', 'agent-' + 'notebook', '~/\\.hermes', 'hill90\\.com', 'ts\\.net', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+', '\\b192\\.168\\.\\d+\\.\\d+', '\\bJon\\b'].join('|'),
+    ['/' + 'Users/', 'agent-' + 'notebook', '~/\\.her' + 'mes', 'hill' + '90\\.com', 'ts\\.n' + 'et', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+', '\\b192\\.168\\.\\d+\\.\\d+', '\\bJ' + 'on\\b'].join('|'),
   )
   const CHANGED_FILES = [
     'src/lib/tinker-data.ts',

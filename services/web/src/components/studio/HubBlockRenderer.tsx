@@ -660,12 +660,14 @@ function NightShiftGridWidget({
 /* Terminal Agent Tree — live hub telemetry with zero fabricated harness claims */
 function AgentTeamTreeWidget({ title, liveData }: { title: string; liveData: TinkerLiveData }) {
   const isRunning = liveData.runningAgents > 0
+  const loopsBundled = liveData.loopSource === 'bundled'
+  const loopsLive = !loopsBundled && liveData.loopCount > 0
   const nodes = [
     {
       name: 'loop-engine',
-      role: `${liveData.loopCount} graphs · ${liveData.recentRuns.length} recent runs`,
-      state: isRunning ? `${liveData.runningAgents} running` : 'idle',
-      live: liveData.loopCount > 0,
+      role: `${liveData.loopCount} ${loopsBundled ? 'bundled ' : ''}graphs · ${liveData.recentRuns.length} recent runs`,
+      state: isRunning ? `${liveData.runningAgents} running` : loopsBundled ? 'bundled' : loopsLive ? 'idle' : 'unverified',
+      live: loopsLive,
       pulsing: isRunning,
       href: '/loops',
     },
@@ -774,11 +776,17 @@ function AgentTeamTreeWidget({ title, liveData }: { title: string; liveData: Tin
 
 /* Verified Stamp — derived strictly from measured liveData telemetry */
 function VerifiedStampWidget({ title, liveData }: { title: string; liveData: TinkerLiveData }) {
+  const loopsBundled = liveData.loopSource === 'bundled'
+  const loopsLive = !loopsBundled && liveData.loopCount > 0
   const checks = [
     {
       name: 'loop-engine graphs',
-      detail: liveData.loopCount > 0 ? `${liveData.loopCount} graphs` : '0 graphs',
-      ok: liveData.loopCount > 0,
+      detail: loopsBundled
+        ? `${liveData.loopCount} bundled (live read unavailable)`
+        : liveData.loopCount > 0
+          ? `${liveData.loopCount} live graphs`
+          : '0 graphs',
+      ok: loopsLive,
     },
     {
       name: 'facts-db telemetry',

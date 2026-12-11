@@ -492,7 +492,7 @@ function DrawingPadWidget({ title, height, padId }: { title: string; height: num
   )
 }
 
-/* Night-Shift Grid with live hopping agent indicator */
+/* Night-Shift Grid with honest run slots and live running-only indicator */
 function NightShiftGridWidget({
   title,
   subtitle,
@@ -503,28 +503,35 @@ function NightShiftGridWidget({
   liveData: TinkerLiveData
 }) {
   const slots = useMemo(() => {
-    const activeJobs =
-      liveData.recentRuns.length > 0
-        ? liveData.recentRuns.slice(0, 6).map((r) => ({
-            name: r.graph,
-            status: r.status,
-            done: r.status === 'delivered' || r.status === 'done',
-            running: r.status === 'running',
-          }))
-        : [
-            { name: 'vps-egress-verify/v1', status: 'done', done: true, running: false },
-            { name: 'pr-review-loop/v1', status: 'done', done: true, running: false },
-            { name: 'openclaw-proxy-check', status: 'done', done: true, running: false },
-          ]
+    const activeJobs = liveData.recentRuns.slice(0, 9).map((r) => {
+      const norm = r.status.trim().toLowerCase()
+      const done = norm === 'delivered' || norm === 'done' || norm === 'succeeded' || norm === 'completed'
+      const running = norm === 'running' || norm === 'in_progress'
+      const failed = norm === 'failed' || norm === 'error'
+      return {
+        name: r.graph,
+        status: r.status,
+        done,
+        running,
+        failed,
+      }
+    })
     const padded = [...activeJobs]
     while (padded.length < 9) {
-      padded.push({ name: 'free slot', status: 'free', done: false, running: false })
+      padded.push({ name: 'free slot', status: 'free', done: false, running: false, failed: false })
     }
     return padded.slice(0, 9)
   }, [liveData.recentRuns])
 
   const occupiedCount = slots.filter((s) => s.status !== 'free').length
-  const [hopIdx, setHopIdx] = useState(0)
+  const doneCount = slots.filter((s) => s.done).length
+  const runningIndices = useMemo(
+    () => slots.reduce<number[]>((acc, slot, idx) => (slot.running ? [...acc, idx] : acc), []),
+    [slots],
+  )
+  const hasRunning = runningIndices.length > 0
+
+  const [hopStep, setHopStep] = useState(0)
   const [clock, setClock] = useState('')
 
   useEffect(() => {
@@ -533,21 +540,32 @@ function NightShiftGridWidget({
       setClock(`${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`)
     }
     tickClock()
+    if (!hasRunning) {
+      setHopStep(0)
+      const clockId = setInterval(tickClock, 30_000)
+      return () => clearInterval(clockId)
+    }
     const id = setInterval(() => {
       tickClock()
-      setHopIdx((prev) => (occupiedCount > 0 ? (prev + 1) % occupiedCount : 0))
+      setHopStep((prev) => (prev + 1) % runningIndices.length)
     }, 2400)
     return () => clearInterval(id)
-  }, [occupiedCount])
+  }, [hasRunning, runningIndices.length])
 
-  const activeJob = slots[hopIdx] || slots[0]
+  const activeRunningIdx = hasRunning ? runningIndices[hopStep % runningIndices.length] : -1
+  const activeRunningJob = activeRunningIdx >= 0 ? slots[activeRunningIdx] : null
+  const shiftState = hasRunning ? 'running' : occupiedCount > 0 ? 'settled' : 'idle'
 
   return (
-    <div className="hub-card">
+    <div className="hub-card" data-night-shift={shiftState}>
       <div className="hub-card-head">
         <div>
           <div className="hub-card-title">
-            <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+            <span
+              className={`h-2 w-2 rounded-full ${
+                hasRunning ? 'bg-[var(--info)]' : occupiedCount > 0 ? 'bg-[var(--accent)]' : 'bg-[var(--muted)]'
+              }`}
+            />
             {title}
           </div>
           {subtitle && <div className="mt-0.5 text-[11px] text-[var(--muted)]">{subtitle}</div>}
@@ -563,7 +581,7 @@ function NightShiftGridWidget({
       <div className="p-3 sm:p-3.5">
         <div className="hub-night-grid">
           {slots.map((slot, idx) => {
-            const isMascotHere = idx === hopIdx && slot.status !== 'free'
+            const isMascotHere = hasRunning && idx === activeRunningIdx
             return (
               <div
                 key={`${slot.name}-${idx}`}
@@ -572,13 +590,15 @@ function NightShiftGridWidget({
                     ? 'border-[color:color-mix(in_srgb,var(--accent)_42%,transparent)] bg-[color:color-mix(in_srgb,var(--accent)_8%,var(--surface-subtle))]'
                     : slot.running
                       ? 'border-[var(--info)] bg-[var(--info-bg)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] opacity-60'
+                      : slot.failed
+                        ? 'border-[var(--danger)] bg-[var(--bg-subtle)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] opacity-60'
                 }`}
               >
                 {isMascotHere && (
                   <span
                     className="hub-mascot-hop"
-                    title="Active agent worker inspecting slot"
+                    title="Active agent worker running in slot"
                     aria-hidden="true"
                   >
                     <svg width="18" height="14" viewBox="0 0 18 14" fill="none">
@@ -597,8 +617,8 @@ function NightShiftGridWidget({
                   <div
                     className="h-full rounded-full transition-all duration-500"
                     style={{
-                      width: slot.done ? '100%' : slot.running ? '62%' : '0%',
-                      background: slot.running ? 'var(--info)' : 'var(--accent)',
+                      width: slot.done || slot.failed ? '100%' : slot.running ? '62%' : '0%',
+                      background: slot.failed ? 'var(--danger)' : slot.running ? 'var(--info)' : 'var(--accent)',
                     }}
                   />
                 </div>
@@ -609,30 +629,74 @@ function NightShiftGridWidget({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 font-mono text-[11px] text-[var(--muted)]">
-          <span className="truncate">
-            SLOT {hopIdx + 1} · <strong className="text-[var(--text)]">{activeJob.name}</strong>
-          </span>
-          <span className="text-[var(--accent)]">READY · {occupiedCount} settled</span>
+          {occupiedCount === 0 ? (
+            <>
+              <span className="truncate">Idle — 0 recent runs recorded</span>
+              <span>READY · 0 settled</span>
+            </>
+          ) : activeRunningJob ? (
+            <>
+              <span className="truncate">
+                SLOT {activeRunningIdx + 1} · <strong className="text-[var(--text)]">{activeRunningJob.name}</strong>
+              </span>
+              <span className="text-[var(--info)]">
+                RUNNING · {runningIndices.length} active · {doneCount} settled
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="truncate">
+                Latest · <strong className="text-[var(--text)]">{slots[0].name}</strong>
+              </span>
+              <span className="text-[var(--accent)]">READY · {doneCount} settled</span>
+            </>
+          )}
         </div>
       </div>
     </div>
   )
 }
 
-/* Terminal Agent Tree */
-function AgentTeamTreeWidget({ title }: { title: string }) {
-  const [pulseNode, setPulseNode] = useState(0)
+/* Terminal Agent Tree — live hub telemetry with zero fabricated harness claims */
+function AgentTeamTreeWidget({ title, liveData }: { title: string; liveData: TinkerLiveData }) {
+  const isRunning = liveData.runningAgents > 0
   const nodes = [
-    { name: 'Paperclip', role: 'Orchestrator · Claude', state: 'connected' },
-    { name: 'Hermes', role: 'Skills & Memory · v0.23', state: 'active' },
-    { name: 'OpenClaw', role: 'Channels & Gateway', state: 'live 200' },
-    { name: 'loop-engine', role: '19 Graphs · c1', state: 'healthy' },
+    {
+      name: 'loop-engine',
+      role: `${liveData.loopCount} graphs · ${liveData.recentRuns.length} recent runs`,
+      state: isRunning ? `${liveData.runningAgents} running` : 'idle',
+      live: liveData.loopCount > 0,
+      pulsing: isRunning,
+      href: '/loops',
+    },
+    {
+      name: 'facts-db',
+      role:
+        liveData.factCount !== null
+          ? `${liveData.factCount.toLocaleString()} facts · ${(liveData.entityCount ?? 0).toLocaleString()} entities`
+          : 'Fact stats unavailable',
+      state: liveData.factCount !== null ? 'live' : 'unverified',
+      live: liveData.factCount !== null,
+      pulsing: false,
+      href: '/facts',
+    },
+    {
+      name: 'notebook',
+      role: liveData.noteCount !== null ? `${liveData.noteCount.toLocaleString()} notes indexed` : 'Vault state unavailable',
+      state: liveData.noteCount !== null ? 'connected' : 'unverified',
+      live: liveData.noteCount !== null,
+      pulsing: false,
+      href: '/notebook',
+    },
+    {
+      name: 'agents',
+      role: `${liveData.configuredAgents} configured · ${liveData.runningAgents} running`,
+      state: isRunning ? 'active' : liveData.configuredAgents > 0 ? 'standby' : '0 configured',
+      live: liveData.configuredAgents > 0,
+      pulsing: isRunning,
+      href: '/agents',
+    },
   ]
-
-  useEffect(() => {
-    const id = setInterval(() => setPulseNode((n) => (n + 1) % nodes.length), 2000)
-    return () => clearInterval(id)
-  }, [nodes.length])
 
   return (
     <div className="hub-card">
@@ -641,13 +705,15 @@ function AgentTeamTreeWidget({ title }: { title: string }) {
           <Terminal size={14} className="text-[var(--accent)]" />
           {title}
         </span>
-        <span className="font-mono text-[11px] text-[var(--muted)]">Graph Coordination</span>
+        <span className="font-mono text-[11px] text-[var(--muted)]">
+          {isRunning ? `${liveData.runningAgents} active` : 'Idle · Measured reads'}
+        </span>
       </div>
       <div className="p-4 font-mono text-xs">
         <div className="flex justify-center">
           <div className="rounded-lg border border-[color:color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent-soft)] px-4 py-2 text-center">
-            <div className="font-semibold text-[var(--text)]">Central Hub · hub-mcp (37 tools)</div>
-            <div className="text-[10px] text-[var(--accent)]">facts-db · Keycloak OIDC · OmniRoute</div>
+            <div className="font-semibold text-[var(--text)]">Central Hub · {liveData.systemStatus}</div>
+            <div className="text-[10px] text-[var(--accent)]">{liveData.systemDetail}</div>
           </div>
         </div>
 
@@ -656,42 +722,89 @@ function AgentTeamTreeWidget({ title }: { title: string }) {
         </div>
 
         <div className="hub-team-grid">
-          {nodes.map((node, i) => {
-            const active = i === pulseNode
-            return (
+          {nodes.map((node) => (
+            <Link
+              key={node.name}
+              href={node.href}
+              className={`block rounded-lg border p-2.5 no-underline transition-all duration-300 ${
+                node.pulsing
+                  ? 'border-[var(--accent)] bg-[var(--raised)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="truncate font-semibold text-[var(--text)]">{node.name}</span>
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    node.pulsing
+                      ? 'bg-[var(--accent)] animate-pulse'
+                      : node.live
+                        ? 'bg-[var(--accent)]'
+                        : 'bg-[var(--muted)]'
+                  }`}
+                />
+              </div>
+              <div className="mt-1 truncate text-[10px] text-[var(--muted)]">{node.role}</div>
               <div
-                key={node.name}
-                className={`rounded-lg border p-2.5 transition-all duration-300 ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--raised)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
+                className={`mt-1.5 inline-block rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] ${
+                  node.live ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="truncate font-semibold text-[var(--text)]">{node.name}</span>
-                  <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-[var(--accent)] animate-pulse' : 'bg-[var(--muted)]'}`} />
-                </div>
-                <div className="mt-1 truncate text-[10px] text-[var(--muted)]">{node.role}</div>
-                <div className="mt-1.5 inline-block rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--accent)]">
-                  {node.state}
-                </div>
+                {node.state}
               </div>
-            )
-          })}
+            </Link>
+          ))}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-[10.5px] text-[var(--muted)]">
+          <span>External harnesses &amp; host probes:</span>
+          <div className="flex items-center gap-3">
+            <Link href="/systems" className="text-[var(--accent)] no-underline hover:underline">
+              Host probes (/systems)
+            </Link>
+            <Link href="/connect" className="text-[var(--accent)] no-underline hover:underline">
+              Harnesses (/connect)
+            </Link>
+          </div>
         </div>
       </div>
     </div>
   )
 }
 
-/* Verified Stamp */
-function VerifiedStampWidget({ title }: { title: string }) {
+/* Verified Stamp — derived strictly from measured liveData telemetry */
+function VerifiedStampWidget({ title, liveData }: { title: string; liveData: TinkerLiveData }) {
   const checks = [
-    { name: 'c1 Argo CD & facts-db', status: 'pass', pct: 100 },
-    { name: 'VPS 7/7 Services + HTTPS', status: 'pass', pct: 100 },
-    { name: 'STD-0006 Strict FOSS', status: 'pass', pct: 100 },
-    { name: 'Notebook org-check CI', status: 'pass', pct: 100 },
+    {
+      name: 'loop-engine graphs',
+      detail: liveData.loopCount > 0 ? `${liveData.loopCount} graphs` : '0 graphs',
+      ok: liveData.loopCount > 0,
+    },
+    {
+      name: 'facts-db telemetry',
+      detail: liveData.factCount !== null ? `${liveData.factCount.toLocaleString()} facts` : 'unavailable',
+      ok: liveData.factCount !== null,
+    },
+    {
+      name: 'notebook vault',
+      detail: liveData.noteCount !== null ? `${liveData.noteCount.toLocaleString()} notes` : 'unavailable',
+      ok: liveData.noteCount !== null,
+    },
+    {
+      name: 'agents configured',
+      detail: liveData.configuredAgents > 0 ? `${liveData.configuredAgents} configured` : '0 configured',
+      ok: liveData.configuredAgents > 0,
+    },
   ]
+  const passed = checks.filter((c) => c.ok).length
+  const badgeLabel = passed === checks.length ? 'VERIFIED' : passed > 0 ? `${passed}/${checks.length} LIVE` : 'UNVERIFIED'
+  const badgeTone =
+    passed === checks.length
+      ? 'border-[color:color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+      : passed > 0
+        ? 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--warn)]'
+        : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--muted)]'
+
   return (
     <div className="hub-card">
       <div className="hub-card-head">
@@ -699,21 +812,36 @@ function VerifiedStampWidget({ title }: { title: string }) {
           <ShieldCheck size={14} className="text-[var(--accent)]" />
           {title}
         </span>
-        <span className="rounded border border-[color:color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[var(--accent)]">
-          VERIFIED
+        <span className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider ${badgeTone}`}>
+          {badgeLabel}
         </span>
       </div>
       <div className="flex flex-col gap-2.5 p-4">
-        {checks.map((c) => (
-          <div key={c.name} className="flex items-center gap-3 text-xs">
-            <CheckCircle2 size={13} className="shrink-0 text-[var(--accent)]" />
-            <span className="w-36 shrink-0 truncate text-[var(--text)] sm:w-44">{c.name}</span>
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-              <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${c.pct}%` }} />
+        {checks.map((c) => {
+          const pct = c.ok ? 100 : 0
+          const status = c.ok ? 'pass' : 'unverified'
+          return (
+            <div key={c.name} className="flex items-center gap-3 text-xs">
+              {c.ok ? (
+                <CheckCircle2 size={13} className="shrink-0 text-[var(--accent)]" />
+              ) : (
+                <Minus size={13} className="shrink-0 text-[var(--muted)]" />
+              )}
+              <span className="w-36 shrink-0 truncate text-[var(--text)] sm:w-44" title={c.detail}>
+                {c.name}
+              </span>
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                <div
+                  className={`h-full rounded-full ${c.ok ? 'bg-[var(--accent)]' : 'bg-[var(--muted)]'}`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <span className={`font-mono text-[10px] uppercase ${c.ok ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`}>
+                {status}
+              </span>
             </div>
-            <span className="font-mono text-[10px] uppercase text-[var(--accent)]">{c.status}</span>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )
@@ -1420,10 +1548,10 @@ export function HubBlockRenderer({
       )
 
     case 'AgentTeamTree':
-      return wrap(<AgentTeamTreeWidget title={String(p.title || 'Agent Team Topology')} />)
+      return wrap(<AgentTeamTreeWidget title={String(p.title || 'Agent Team Topology')} liveData={liveData} />)
 
     case 'VerifiedStamp':
-      return wrap(<VerifiedStampWidget title={String(p.title || 'Done Gate & Proof Checks')} />)
+      return wrap(<VerifiedStampWidget title={String(p.title || 'Done Gate & Proof Checks')} liveData={liveData} />)
 
     case 'EscalationMeter':
       return wrap(<EscalationMeterWidget title={String(p.title || 'Model Routing & Escalation')} />)
@@ -1445,25 +1573,35 @@ export function HubBlockRenderer({
             </Link>
           </div>
           <div className="divide-y divide-[var(--border-subtle)]">
-            {liveData.agents.map((a) => (
-              <div key={a.id} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--surface-subtle)]">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${a.status === 'running' ? 'bg-[var(--accent)]' : 'bg-[var(--muted)] opacity-60'}`} />
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-medium text-[var(--text)]">{a.name}</div>
-                    <div className="truncate text-xs text-[var(--muted)]">{a.role}</div>
+            {liveData.agents.length === 0 ? (
+              <div className="px-4 py-5 text-xs text-[var(--muted)]" data-testid="agent-roster-empty">
+                No configured agents reported yet. Inspect or create agent profiles on{' '}
+                <Link href="/agents" className="text-[var(--accent)] no-underline hover:underline">
+                  /agents
+                </Link>
+                .
+              </div>
+            ) : (
+              liveData.agents.map((a) => (
+                <div key={a.id} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--surface-subtle)]">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${a.status === 'running' ? 'bg-[var(--accent)]' : 'bg-[var(--muted)] opacity-60'}`} />
+                    <div className="min-w-0">
+                      <div className="truncate text-[13px] font-medium text-[var(--text)]">{a.name}</div>
+                      <div className="truncate text-xs text-[var(--muted)]">{a.role}</div>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+                      {a.status}
+                    </span>
+                    <Link href={`/chat?agent=${encodeURIComponent(a.id)}`} className="hub-chip-btn no-underline">
+                      Watch <ArrowUpRight size={11} />
+                    </Link>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
-                    {a.status}
-                  </span>
-                  <Link href="/chat" className="hub-chip-btn no-underline">
-                    Watch <ArrowUpRight size={11} />
-                  </Link>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>,
       )
@@ -1484,24 +1622,52 @@ export function HubBlockRenderer({
             </Link>
           </div>
           <div className="divide-y divide-[var(--border-subtle)]">
-            {nodes.map((node) => (
-              <Link
-                key={node.name}
-                href={node.href}
-                className="flex items-center justify-between gap-3 px-4 py-3 no-underline hover:bg-[var(--surface-subtle)]"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${node.status === 'live' ? 'bg-[var(--accent)]' : 'bg-[var(--warn)]'}`} />
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-medium text-[var(--text)]">{node.name}</div>
-                    <div className="truncate text-xs text-[var(--muted)]">{node.detail}</div>
-                  </div>
-                </div>
-                <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-                  {node.kind}
-                </span>
-              </Link>
-            ))}
+            {nodes.length === 0 ? (
+              <div className="px-4 py-5 text-xs text-[var(--muted)]">
+                No infrastructure nodes match the active filter.
+              </div>
+            ) : (
+              nodes.map((node) => {
+                const dotClass =
+                  node.status === 'live'
+                    ? 'bg-[var(--accent)]'
+                    : node.status === 'standby'
+                      ? 'bg-[var(--warn)]'
+                      : 'bg-[var(--muted)]'
+                const statusBadgeClass =
+                  node.status === 'live'
+                    ? 'border-[color:color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : node.status === 'standby'
+                      ? 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--warn)]'
+                      : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--muted)]'
+                return (
+                  <Link
+                    key={node.name}
+                    href={node.href}
+                    className="flex items-center justify-between gap-3 px-4 py-3 no-underline hover:bg-[var(--surface-subtle)]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
+                      <div className="min-w-0">
+                        <div className="truncate text-[13px] font-medium text-[var(--text)]">{node.name}</div>
+                        <div className="truncate text-xs text-[var(--muted)]">{node.detail}</div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        data-infra-status={node.status}
+                        className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${statusBadgeClass}`}
+                      >
+                        {node.status}
+                      </span>
+                      <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+                        {node.kind}
+                      </span>
+                    </div>
+                  </Link>
+                )
+              })
+            )}
           </div>
         </div>,
       )

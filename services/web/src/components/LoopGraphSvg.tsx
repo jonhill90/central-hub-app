@@ -162,11 +162,10 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
   const onStageKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (isEditableTarget(e.target)) return
     const targetEl = e.target as Element | null
-    const onNativeControl = Boolean(targetEl && typeof targetEl.closest === 'function' && targetEl.closest('button, a, summary'))
+    if (targetEl && typeof targetEl.closest === 'function' && targetEl.closest('button, a, summary')) return
     const action = resolveGraphShortcut(e.key, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey })
     if (!action) return
     if (action === 'clear') { setSel(null); return }
-    if (onNativeControl) return
     if (action === 'zoom-in') { e.preventDefault(); zoomAt(1.25) }
     else if (action === 'zoom-out') { e.preventDefault(); zoomAt(1 / 1.25) }
     else if (action === 'reset-fit') { e.preventDefault(); fitScreen() }

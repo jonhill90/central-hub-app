@@ -801,6 +801,29 @@ class PgRagStore(RagStore):
         )
         return [_retrieval(*r) for r in rows]
 
+    def _missing_embedding_chunks(self) -> list[tuple[int, str]]:
+        rows = self._run(
+            lambda: self._db.execute(
+                "SELECT chunk_id, content FROM loop.rag_chunks WHERE embedding_json IS NULL ORDER BY chunk_id"
+            ).fetchall()
+        )
+        return [(int(r[0]), str(r[1])) for r in rows]
+
+    def _update_chunk_embeddings(self, updates: list[tuple[int, str]]) -> int:
+        def update() -> int:
+            total = 0
+            with self._db.transaction():
+                for chunk_id, emb_json in updates:
+                    cur = self._db.execute(
+                        "UPDATE loop.rag_chunks SET embedding_json = %s"
+                        " WHERE chunk_id = %s AND embedding_json IS NULL",
+                        (emb_json, chunk_id),
+                    )
+                    total += cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+            return total
+
+        return self._run(update)
+
     def _run(self, work: Callable[[], Any]) -> Any:
         try:
             with self._lock:

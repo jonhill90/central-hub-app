@@ -131,7 +131,7 @@ CHAT_PATHS = {"openai": "/chat/completions", "openai_compatible": "/chat/complet
 GATE_STATUS = {
     "rpm_exceeded": 429, "daily_tokens_exceeded": 429, "daily_cost_exceeded": 429, "budget_probe_error": 503,
     "model_not_allowed": 403, "rpm_denied": 403, "tokens_denied": 403, "policy_invalid": 403, "cost_unpriced": 403,
-    "request_tokens_exceeded": 403, "secret_egress_blocked": 403,
+    "request_tokens_exceeded": 403, "secret_egress_blocked": 403, "system1_probe_error": 503,
 }
 GATE_DETAIL = {
     "rpm_exceeded": "the agent is at its requests-a-minute ceiling; try again in a minute",
@@ -145,6 +145,7 @@ GATE_DETAIL = {
     "cost_unpriced": "the model has no price and the agent has a daily US dollar cap; price the model first",
     "request_tokens_exceeded": "the prompt exceeds the agent's per-request token cap",
     "secret_egress_blocked": "the outbound prompt matched a secret pattern and was blocked before egress",
+    "system1_probe_error": "the system-1 pre-triage probe failed, so the call is refused",
 }
 
 

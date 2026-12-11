@@ -108,8 +108,19 @@ export default async function Systems() {
         <h1><Server size={24} aria-hidden="true" /> Systems</h1>
         <p className="muted">What each system reported, with the time it reported it, and the agents&apos; container boxes. The command center, status cards and racks show and never change anything.</p>
       </div>
+      <nav className="sys-jump" aria-label="Systems sections" data-testid="systems-jump-bar">
+        <a href="#command-center">Command</a>
+        <span className="sys-jump-sep" aria-hidden="true">·</span>
+        <a href="#connected-systems">Connected</a>
+        <span className="sys-jump-sep" aria-hidden="true">·</span>
+        <a href="#proxmox">Proxmox</a>
+        <span className="sys-jump-sep" aria-hidden="true">·</span>
+        <a href="#sys-boxes-title">Box Builder</a>
+        <span className="sys-jump-sep" aria-hidden="true">·</span>
+        <Link href="/connect" className="sys-jump-ext">Connect Pillars →</Link>
+      </nav>
       <SystemsCommandView tiles={healthTiles(command)} rows={fleetRows(command)} live={fleetLive(agents)} />
-      <section className="so" data-testid="systems-overview" aria-labelledby="so-title">
+      <section className="so" id="connected-systems" data-testid="systems-overview" aria-labelledby="so-title">
         <div className="so-head">
           <h2 id="so-title">Connected Systems</h2>
           <span className="muted small">{counts.live} live · {counts.configured} configured · {counts.degraded} degraded · {counts.off} off or not read, from this request</span>

@@ -132,20 +132,24 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
     panToNode(id)
   }
 
+  const lRef = useRef(l); lRef.current = l
+
   // A graph too wide to read whole on this screen (a phone, or a long flat graph) opens at a readable scale on its entry
-  // end; Fit to screen shows it whole.
+  // end; Fit to screen shows it whole. Keyed only on `topology` so folding/expanding nested loops preserves user pan/zoom.
   useEffect(() => {
+    const cur = lRef.current
     const r = svgRef.current?.getBoundingClientRect()
     if (!r || r.width <= 0 || r.height <= 0) return
-    const fitScale = Math.min(r.width / l.width, r.height / l.height)
+    const fitScale = Math.min(r.width / cur.width, r.height / cur.height)
     if (fitScale >= READABLE) {
+      setView(null)
       setAutoZoomed(false)
       return
     }
     const w = r.width / READABLE, h = r.height / READABLE
-    setView({ x: l.x, y: l.y + Math.min(0, (l.height - h) / 2), w, h })
+    setView({ x: cur.x, y: cur.y + Math.min(0, (cur.height - h) / 2), w, h })
     setAutoZoomed(true)
-  }, [l])
+  }, [topology])
   useEffect(() => {
     const el = svgRef.current
     if (!el) return
@@ -153,22 +157,20 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   })
-  // Keyboard shortcuts: +/= zoom in, - zoom out, 0 reset/fit, Escape clear selection (ignoring form inputs).
-  const shortcutRef = useRef({ zoomAt, fitScreen })
-  shortcutRef.current = { zoomAt, fitScreen }
-  useEffect(() => {
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (isEditableTarget(e.target)) return
-      const action = resolveGraphShortcut(e.key, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey })
-      if (!action) return
-      if (action === 'zoom-in') { e.preventDefault(); shortcutRef.current.zoomAt(1.25) }
-      else if (action === 'zoom-out') { e.preventDefault(); shortcutRef.current.zoomAt(1 / 1.25) }
-      else if (action === 'reset-fit') { e.preventDefault(); shortcutRef.current.fitScreen() }
-      else if (action === 'clear') setSel(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  // Scoped keyboard shortcuts on the graph stage: +/= zoom in, - zoom out, 0 fit, Esc clear selection.
+  // Ignores editable inputs and native interactive controls (buttons/links) so outside/toolbar controls are never hijacked.
+  const onStageKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isEditableTarget(e.target)) return
+    const targetEl = e.target as Element | null
+    const onNativeControl = Boolean(targetEl && typeof targetEl.closest === 'function' && targetEl.closest('button, a, summary'))
+    const action = resolveGraphShortcut(e.key, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey })
+    if (!action) return
+    if (action === 'clear') { setSel(null); return }
+    if (onNativeControl) return
+    if (action === 'zoom-in') { e.preventDefault(); zoomAt(1.25) }
+    else if (action === 'zoom-out') { e.preventDefault(); zoomAt(1 / 1.25) }
+    else if (action === 'reset-fit') { e.preventDefault(); fitScreen() }
+  }
 
   const onDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     if ((e.target as Element).closest('.lg-hit')) return
@@ -229,7 +231,7 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
 
   return (
     <div className="lg" data-testid="loop-graph" data-graph={label}>
-      <div className="lg-stage-wrap">
+      <div className="lg-stage-wrap" onKeyDown={onStageKeyDown}>
         <div className="lg-toolbar" role="toolbar" aria-label="Zoom and fit">
           <button type="button" className="tool" aria-label="Zoom in" onClick={() => zoomAt(1.25)}><Plus size={15} aria-hidden="true" /></button>
           <button type="button" className="tool" aria-label="Zoom out" onClick={() => zoomAt(1 / 1.25)}><Minus size={15} aria-hidden="true" /></button>
@@ -312,7 +314,7 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
         )}
         <div className="lg-stage" style={{ ['--lg-ratio' as string]: (l.height / l.width).toFixed(4) }}>
           <svg ref={svgRef} className={`lg-svg${focus ? ' lg-focus' : ''}`} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMidYMid meet"
-            role="group" aria-labelledby={`${idPrefix}-title`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null }}>
+            role="group" tabIndex={0} aria-labelledby={`${idPrefix}-title`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null }}>
             <title id={`${idPrefix}-title`}>{label}</title>
             <defs>
               <marker id={arrow} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">

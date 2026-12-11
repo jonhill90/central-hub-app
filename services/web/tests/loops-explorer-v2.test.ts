@@ -316,5 +316,10 @@ describe('/loops v2 UI: HUD, quick-switcher, nested-loop bulk controls & static 
     expect(css).toMatch(/@media \(max-width: 1600px\) \{\s*\.lx-body \{ grid-template-columns: minmax\(0, 1fr\); \}/)
     expect(css).toContain('@media (max-width: 720px)')
     expect(css).toContain('.lg-edge.r-return .lg-line')
+
+    const svgSrc = readFileSync('src/components/LoopGraphSvg.tsx', 'utf8')
+    expect(svgSrc).not.toContain("window.addEventListener('keydown'")
+    expect(svgSrc).toContain('onKeyDown={onStageKeyDown}')
+    expect(svgSrc).toContain('}, [topology])')
   })
 })

@@ -5,42 +5,68 @@
 // folds into one sub-loop card and back. Edges are curves in the gutters and channels between cards, retries arcs over
 // them, each with its verdict's pill. The toolbar zooms in and out, fits the drawing and resets it; Ctrl or Cmd with the
 // wheel zooms at the pointer, a drag on the background pans. A step or an edge is picked by a click, or by Enter or Space
-// on it: its edges light, the rest dim, and the Node & Edge Inspector beside the drawing says what the graph file holds.
-// Colours are the theme's tokens; nothing is fetched. Spec 0079: edges run one gutter at a time through placeholders (no
-// two edges that share no step cross where a drawing without crossings exists); a graph's live run perches the live
-// agent sprite on its step's card, and the inspector names the run.
+// on it: its edges light, the rest dim, the above-the-fold HUD summarizes the pick, and the Node & Edge Inspector beside
+// or under the drawing says what the graph file holds. Colours are the theme's tokens; nothing is fetched.
+// Spec 0079: edges run one gutter at a time through placeholders; a graph's live run perches the live agent sprite on
+// its step's card, and the inspector names the run. Read-only Run Overlay highlights historical runs statically without
+// ever invoking the live-only sprite.
 import Link from 'next/link'
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Maximize2, Minus, Plus, RotateCcw, X } from 'lucide-react'
+import { Crosshair, Maximize2, Minus, Plus, RotateCcw, X } from 'lucide-react'
 import { KIND_LABEL, inspectNode, type Topology } from '@/lib/graph-layout'
 import { SPRITE_LABEL, type GraphLive } from '@/lib/live-agents'
 import { LiveAgentBadge, LiveAgentSprite } from './LiveAgentSprite'
 import { layoutLoopGraph, loopBodies, type LoopEdge, type LoopLayout, type LoopNode, type Rect } from '@/lib/loop-graph-layout'
+import {
+  formatRunTimestamp, isEditableTarget, overlayNodeState, panViewToNode, resolveGraphShortcut,
+  type RunOverlayState,
+} from '@/lib/loop-explorer-helpers'
 
 /** The smallest scale a card's id still reads at: below it the drawing opens at this scale on its entry end, else whole. */
 const READABLE = 0.5
+const PAN_MS = 180
 type Pick = { type: 'node' | 'edge'; id: string } | null
 const ROUTE_TEXT: Record<LoopEdge['route'], string> = {
   adjacent: 'to the next column', straight: 'along its row', channel: 'through a channel between rows', back: 'a retry, arcing back over the graph', return: 'a retry, running back through the columns', self: 'back to the same step',
 }
 
-export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = null }: {
+function reducedMotion(): boolean {
+  if (typeof document !== 'undefined' && document.documentElement.dataset.motion === 'reduced') return true
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  }
+  return false
+}
+
+export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = null, overlay = null, initialSelection = null }: {
   topology: Topology; idPrefix: string; label: string
   /** Spec 0079: this graph's newest live run (live-agents.ts's graphLive), whose agent perches on its step's card. */
   live?: GraphLive | null
   /** When the runs were read (the server's clock), for the live run's elapsed time. */
   asOf?: string | null
+  /** Read-only historical run overlay (static highlight only; never triggers LiveAgentSprite). */
+  overlay?: RunOverlayState | null
+  /** Optional initial node/edge pick. */
+  initialSelection?: Pick
 }) {
   const [collapsed, setCollapsed] = useState<string[]>([])
   const l: LoopLayout = useMemo(() => layoutLoopGraph(topology, { collapsed }), [topology, collapsed])
   const bodies = useMemo(() => loopBodies(topology), [topology])
-  const fit: Rect = { x: l.x, y: l.y, w: l.width, h: l.height }
+  const fit: Rect = useMemo(() => ({ x: l.x, y: l.y, w: l.width, h: l.height }), [l.x, l.y, l.width, l.height])
   const [view, setView] = useState<Rect | null>(null)
+  const [autoZoomed, setAutoZoomed] = useState(false)
   const vb = view ?? fit
   const vbRef = useRef(vb); vbRef.current = vb
   const svgRef = useRef<SVGSVGElement>(null)
   const drag = useRef<{ x: number; y: number; vb: Rect; id: number } | null>(null)
-  const [sel, setSel] = useState<Pick>(null)
+  const panRaf = useRef<number | null>(null)
+  const [sel, setSel] = useState<Pick>(initialSelection)
+
+  const cancelPan = () => {
+    if (panRaf.current !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(panRaf.current)
+    panRaf.current = null
+  }
+  useEffect(() => () => cancelPan(), [])
 
   // Pixels per drawing unit, and where a client point falls in the drawing (the SVG keeps its aspect, centred).
   const scaleOf = (r: DOMRect, v: Rect) => Math.max(v.w / Math.max(1, r.width), v.h / Math.max(1, r.height))
@@ -49,21 +75,81 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
     return [v.x + (cx - r.left - (r.width - v.w / s) / 2) * s, v.y + (cy - r.top - (r.height - v.h / s) / 2) * s]
   }
   const zoomAt = (f: number, cx?: number, cy?: number) => {
+    cancelPan()
+    setAutoZoomed(false)
     const v = vbRef.current
     const w = Math.min(fit.w * 4, Math.max(fit.w / 8, v.w / f)), h = v.h * (w / v.w)
     const [px, py] = cx !== undefined && cy !== undefined && svgRef.current ? toSvg(cx, cy, v) : [v.x + v.w / 2, v.y + v.h / 2]
     setView({ x: px - (px - v.x) * (w / v.w), y: py - (py - v.y) * (h / v.h), w, h })
   }
+  const fitScreen = () => {
+    cancelPan()
+    setAutoZoomed(false)
+    setView(null)
+  }
+  const resetAll = () => {
+    cancelPan()
+    setAutoZoomed(false)
+    setView(null)
+    setCollapsed([])
+    setSel(null)
+  }
+
+  const panToNode = (id: string) => {
+    const targetCard =
+      l.nodes.find((n) => n.id === id)
+      ?? l.nodes.find((n) => n.judges.some((j) => j.id === id))
+      ?? l.nodes.find((n) => n.sub?.members.includes(id))
+      ?? null
+    if (!targetCard) return
+    const start = vbRef.current
+    const target = panViewToNode(targetCard, start, fit)
+    if (Math.abs(target.x - start.x) < 0.5 && Math.abs(target.y - start.y) < 0.5) return
+    cancelPan()
+    setAutoZoomed(false)
+    if (reducedMotion() || typeof requestAnimationFrame !== 'function' || typeof performance === 'undefined') {
+      setView(target)
+      return
+    }
+    const t0 = performance.now()
+    const step = (now: number) => {
+      const p = Math.min(1, (now - t0) / PAN_MS)
+      const ease = 1 - Math.pow(1 - p, 3)
+      setView({
+        x: start.x + (target.x - start.x) * ease,
+        y: start.y + (target.y - start.y) * ease,
+        w: target.w,
+        h: target.h,
+      })
+      if (p < 1) panRaf.current = requestAnimationFrame(step)
+      else panRaf.current = null
+    }
+    panRaf.current = requestAnimationFrame(step)
+  }
+
+  const jump = (id: string) => {
+    setSel({ type: 'node', id })
+    panToNode(id)
+  }
+
+  const lRef = useRef(l); lRef.current = l
+
   // A graph too wide to read whole on this screen (a phone, or a long flat graph) opens at a readable scale on its entry
-  // end; Fit to screen shows it whole.
+  // end; Fit to screen shows it whole. Keyed only on `topology` so folding/expanding nested loops preserves user pan/zoom.
   useEffect(() => {
+    const cur = lRef.current
     const r = svgRef.current?.getBoundingClientRect()
     if (!r || r.width <= 0 || r.height <= 0) return
-    const fitScale = Math.min(r.width / l.width, r.height / l.height)
-    if (fitScale >= READABLE) return
+    const fitScale = Math.min(r.width / cur.width, r.height / cur.height)
+    if (fitScale >= READABLE) {
+      setView(null)
+      setAutoZoomed(false)
+      return
+    }
     const w = r.width / READABLE, h = r.height / READABLE
-    setView({ x: l.x, y: l.y + Math.min(0, (l.height - h) / 2), w, h })
-  }, [l])
+    setView({ x: cur.x, y: cur.y + Math.min(0, (cur.height - h) / 2), w, h })
+    setAutoZoomed(true)
+  }, [topology])
   useEffect(() => {
     const el = svgRef.current
     if (!el) return
@@ -71,14 +157,30 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   })
+  // Scoped keyboard shortcuts on the graph stage: +/= zoom in, - zoom out, 0 fit, Esc clear selection.
+  // Ignores editable inputs and native interactive controls (buttons/links) so outside/toolbar controls are never hijacked.
+  const onStageKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isEditableTarget(e.target)) return
+    const targetEl = e.target as Element | null
+    if (targetEl && typeof targetEl.closest === 'function' && targetEl.closest('button, a, summary')) return
+    const action = resolveGraphShortcut(e.key, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey })
+    if (!action) return
+    if (action === 'clear') { setSel(null); return }
+    if (action === 'zoom-in') { e.preventDefault(); zoomAt(1.25) }
+    else if (action === 'zoom-out') { e.preventDefault(); zoomAt(1 / 1.25) }
+    else if (action === 'reset-fit') { e.preventDefault(); fitScreen() }
+  }
+
   const onDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     if ((e.target as Element).closest('.lg-hit')) return
+    cancelPan()
     drag.current = { x: e.clientX, y: e.clientY, vb, id: e.pointerId }
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
   const onMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
+    setAutoZoomed(false)
     const s = scaleOf(e.currentTarget.getBoundingClientRect(), d.vb)
     setView({ ...d.vb, x: d.vb.x - (e.clientX - d.x) * s, y: d.vb.y - (e.clientY - d.y) * s })
   }
@@ -90,6 +192,8 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
   }
 
   const toggle = (id: string) => { setCollapsed((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id])); setSel(null) }
+  const foldAll = () => { setCollapsed(bodies.map((b) => b.id)); setSel(null) }
+  const expandAll = () => { setCollapsed([]); setSel(null) }
   const pick = (p: NonNullable<Pick>) => setSel((cur) => (cur && cur.type === p.type && cur.id === p.id ? null : p))
   const keys = (p: NonNullable<Pick>, act?: () => void) => (ev: KeyboardEvent) => {
     if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); (act ?? (() => pick(p)))() }
@@ -97,28 +201,51 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
   }
 
   const node = sel?.type === 'node' ? l.nodes.find((n) => n.id === sel.id) ?? null : null
+  const pickedJudge = sel?.type === 'node' && !node ? inspectNode(topology, sel.id) : null
+  const pickedPanelId = pickedJudge?.panel ?? null
   const edge = sel?.type === 'edge' ? l.edges.find((e) => e.key === sel.id) ?? null : null
-  const lit = new Set<string>(node ? l.edges.filter((e) => e.from === node.id || e.to === node.id).map((e) => e.key) : edge ? [edge.key] : [])
-  const near = new Set<string>(node ? [node.id, ...l.edges.filter((e) => lit.has(e.key)).flatMap((e) => [e.from, e.to])] : edge ? [edge.from, edge.to] : [])
-  const focus = Boolean(node || edge)
-  const edgeCls = (key: string) => (focus ? (lit.has(key) ? ' lg-lit' : ' lg-dim') : '')
+  const activeCardId = node?.id ?? pickedPanelId
+  const lit = new Set<string>(activeCardId ? l.edges.filter((e) => e.from === activeCardId || e.to === activeCardId).map((e) => e.key) : edge ? [edge.key] : [])
+  const near = new Set<string>(activeCardId ? [activeCardId, ...l.edges.filter((e) => lit.has(e.key)).flatMap((e) => [e.from, e.to])] : edge ? [edge.from, edge.to] : [])
+  const focus = Boolean(node || pickedJudge || edge)
+  const overlayPairs = useMemo(() => new Set(overlay?.highlightedEdgePairs ?? []), [overlay])
+  const edgeCls = (e: LoopEdge) => {
+    const ov = overlay && overlayPairs.has(`${e.from}->${e.to}`) ? ` lg-ov-edge lg-ov-${overlay.tone}` : ''
+    const f = focus ? (lit.has(e.key) ? ' lg-lit' : ' lg-dim') : ''
+    return `${ov}${f}`
+  }
   const arrow = `${idPrefix}-arrow`
   const zoomPct = Math.round((fit.w / vb.w) * 100)
   const counts = { loops: bodies.length, panels: topology.panels.length }
-  // The card the live agent perches on: its step's, or the folded sub-loop holding it.
+  const allFolded = bodies.length > 0 && bodies.every((b) => collapsed.includes(b.id))
+  const anyFolded = collapsed.length > 0
+  // Spec 0079: the card the live agent perches on (live runs only).
   const perch = live ? l.nodes.find((n) => n.id === live.perch) ?? l.nodes.find((n) => n.sub?.members.includes(live.perch)) ?? null : null
+  // Read-only run overlay focus card (static styling only; never triggers live sprite).
+  const overlayFocusCard = overlay ? l.nodes.find((n) => overlayNodeState(n, overlay) === 'focus') ?? null : null
+  const overlayBadgeW = overlay ? Math.max(88, Math.ceil(overlay.badgeText.length * 6.5 + 18)) : 0
+  const overlayOnLiveCard = Boolean(live && perch && overlayFocusCard && perch.id === overlayFocusCard.id)
+
+  const selectedInspection = node && !node.sub ? inspectNode(topology, node.id) : pickedJudge
 
   return (
     <div className="lg" data-testid="loop-graph" data-graph={label}>
-      <div className="lg-stage-wrap">
+      <div className="lg-stage-wrap" onKeyDown={onStageKeyDown}>
         <div className="lg-toolbar" role="toolbar" aria-label="Zoom and fit">
           <button type="button" className="tool" aria-label="Zoom in" onClick={() => zoomAt(1.25)}><Plus size={15} aria-hidden="true" /></button>
           <button type="button" className="tool" aria-label="Zoom out" onClick={() => zoomAt(1 / 1.25)}><Minus size={15} aria-hidden="true" /></button>
           <span className="lg-zoom" aria-live="polite">{zoomPct}%</span>
-          <button type="button" className="btn sm" onClick={() => setView(null)}><Maximize2 size={14} aria-hidden="true" />Fit to screen</button>
-          <button type="button" className="btn sm" onClick={() => { setView(null); setCollapsed([]); setSel(null) }}><RotateCcw size={14} aria-hidden="true" />Reset</button>
+          <button type="button" className="btn sm" onClick={fitScreen}><Maximize2 size={14} aria-hidden="true" />Fit to screen</button>
+          <button type="button" className="btn sm" onClick={resetAll}><RotateCcw size={14} aria-hidden="true" />Reset</button>
+          {autoZoomed && (
+            <button type="button" className="lg-autozoom" data-testid="loop-autozoom-cue" onClick={fitScreen}>
+              Zoomed to entry · Fit
+            </button>
+          )}
           {bodies.length > 0 && (
             <span className="lg-folds" role="group" aria-label="Nested loops">
+              <button type="button" className="lg-fold lg-fold-bulk" data-testid="loop-fold-all" disabled={allFolded} onClick={foldAll}>Fold all</button>
+              <button type="button" className="lg-fold lg-fold-bulk" data-testid="loop-expand-all" disabled={!anyFolded} onClick={expandAll}>Expand all</button>
               {bodies.map((b) => (
                 <button key={b.id} type="button" className="lg-fold" aria-pressed={collapsed.includes(b.id)} onClick={() => toggle(b.id)} title={b.members.join(' → ')}>
                   ↻ {b.members[0]}{b.maxRounds ? ` ≤${b.maxRounds}` : ''} · {collapsed.includes(b.id) ? 'folded' : 'open'}
@@ -126,11 +253,67 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
               ))}
             </span>
           )}
-          <span className="lg-hint muted small">Ctrl/⌘ + wheel zooms · drag pans</span>
+          <span className="lg-hint muted small">Ctrl/⌘ + wheel · drag · + / - / 0 · Esc</span>
         </div>
+        {(node || pickedJudge || edge) && (
+          <div className="lg-hud" data-testid="loop-selection-hud" role="region" aria-label="Selected step or edge">
+            {node?.sub ? (
+              <>
+                <span className="lg-kind k-subloop">sub-loop</span>
+                <code className="lg-hud-id">{node.id}</code>
+                <span className="muted small">{node.sub.members.length} folded steps{node.sub.maxRounds ? ` · ≤${node.sub.maxRounds} rounds` : ''}</span>
+                <span className="lg-hud-actions">
+                  <button type="button" className="btn sm" onClick={() => toggle(node.id)}>Expand</button>
+                  <button type="button" className="btn sm" onClick={() => panToNode(node.id)}><Crosshair size={13} aria-hidden="true" />Center</button>
+                  <button type="button" className="tool" aria-label="Close selection HUD" onClick={() => setSel(null)}><X size={14} aria-hidden="true" /></button>
+                </span>
+              </>
+            ) : selectedInspection ? (
+              <>
+                <span className={`lg-kind k-${selectedInspection.kind}`}>{KIND_LABEL[selectedInspection.kind]}</span>
+                <code className="lg-hud-id">{selectedInspection.id}</code>
+                {selectedInspection.entry && <span className="chip">entry</span>}
+                <span className="lg-hud-meta small">
+                  {selectedInspection.outgoing.length > 0 ? (
+                    <>
+                      {selectedInspection.outgoing.slice(0, 3).map((t, i) => (
+                        <span key={`${t.other}-${i}`} className={`lg-hud-hop${t.on ? ` on-${t.on}` : ''}`}>
+                          <span className="muted">{t.text}</span> → <button type="button" className="g-jump" onClick={() => jump(t.other)}>{t.other}</button>
+                        </span>
+                      ))}
+                      {selectedInspection.outgoing.length > 3 && <span className="muted">+{selectedInspection.outgoing.length - 3} more</span>}
+                    </>
+                  ) : selectedInspection.panel ? (
+                    <>in <button type="button" className="g-jump" onClick={() => jump(selectedInspection.panel!)}>{selectedInspection.panel}</button></>
+                  ) : (
+                    <span className="muted">{selectedInspection.kind === 'deliver' || selectedInspection.kind === 'abort' ? 'run ends here' : 'no outgoing edge'}</span>
+                  )}
+                </span>
+                <span className="lg-hud-actions">
+                  <button type="button" className="btn sm" onClick={() => panToNode(selectedInspection.id)}><Crosshair size={13} aria-hidden="true" />Center</button>
+                  <button type="button" className="tool" aria-label="Close selection HUD" onClick={() => setSel(null)}><X size={14} aria-hidden="true" /></button>
+                </span>
+              </>
+            ) : edge ? (
+              <>
+                <span className={`lg-kind lg-edge-kind${edge.on ? ` on-${edge.on}` : ''}`}>edge</span>
+                <strong className="lg-hud-verdict">{edge.label || 'then'}</strong>
+                <span className="lg-hud-meta small">
+                  <button type="button" className="g-jump" onClick={() => jump(edge.from)}>{edge.from}</button>
+                  <span className="muted" aria-hidden="true">→</span>
+                  <button type="button" className="g-jump" onClick={() => jump(edge.to)}>{edge.to}</button>
+                  {edge.exhausted && <span className="chip">retries exhausted</span>}
+                </span>
+                <span className="lg-hud-actions">
+                  <button type="button" className="tool" aria-label="Close selection HUD" onClick={() => setSel(null)}><X size={14} aria-hidden="true" /></button>
+                </span>
+              </>
+            ) : null}
+          </div>
+        )}
         <div className="lg-stage" style={{ ['--lg-ratio' as string]: (l.height / l.width).toFixed(4) }}>
           <svg ref={svgRef} className={`lg-svg${focus ? ' lg-focus' : ''}`} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMidYMid meet"
-            role="group" aria-labelledby={`${idPrefix}-title`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null }}>
+            role="group" tabIndex={0} aria-labelledby={`${idPrefix}-title`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null }}>
             <title id={`${idPrefix}-title`}>{label}</title>
             <defs>
               <marker id={arrow} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -151,15 +334,28 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
             </g>
             <g className="lg-edges">
               {l.edges.map((e) => (
-                <g key={e.key} className={`lg-edge r-${e.route}${e.exhausted ? ' lg-exhausted' : ''}${e.on ? ` on-${e.on}` : ''}${edgeCls(e.key)}`}>
+                <g key={e.key} className={`lg-edge r-${e.route}${e.exhausted ? ' lg-exhausted' : ''}${e.on ? ` on-${e.on}` : ''}${edgeCls(e)}`}>
                   <path d={e.path} className="lg-line" markerEnd={`url(#${arrow})`} />
                   <path d={e.path} className="lg-hit lg-edge-hit" onClick={(ev) => { ev.stopPropagation(); pick({ type: 'edge', id: e.key }) }} />
                 </g>
               ))}
             </g>
             <g className="lg-nodes">
-              {l.nodes.map((n) => <Card key={n.id} n={n} sel={node?.id === n.id} dim={focus && !near.has(n.id)} sub={n.sub ? () => toggle(n.id) : null} live={perch?.id === n.id}
-                onPick={() => pick({ type: 'node', id: n.id })} onKeys={keys({ type: 'node', id: n.id })} pickJudge={(j) => pick({ type: 'node', id: j })} />)}
+              {l.nodes.map((n) => (
+                <Card
+                  key={n.id}
+                  n={n}
+                  sel={activeCardId === n.id}
+                  dim={focus && !near.has(n.id)}
+                  sub={n.sub ? () => toggle(n.id) : null}
+                  live={perch?.id === n.id}
+                  overlayState={overlayNodeState(n, overlay)}
+                  overlayTone={overlay?.tone ?? null}
+                  onPick={() => pick({ type: 'node', id: n.id })}
+                  onKeys={keys({ type: 'node', id: n.id })}
+                  pickJudge={(j) => pick({ type: 'node', id: j })}
+                />
+              ))}
             </g>
             {live && perch && (
               <g className="lg-live-perch" data-testid="loop-live-perch" data-perch={perch.id} data-run={live.run_id} transform={`translate(${perch.x + perch.w - 150},${perch.y - 30})`}>
@@ -168,9 +364,21 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
                 <LiveAgentSprite state={live.state} label={`${live.run_id} ${SPRITE_LABEL[live.state]} at ${live.node ?? perch.id}`} size={32} inline={{ x: 116, y: 0 }} />
               </g>
             )}
+            {overlay && overlayFocusCard && (
+              <g
+                className={`lg-overlay-badge t-${overlay.tone}`}
+                data-testid="loop-overlay-badge"
+                data-overlay-run={overlay.runId}
+                data-overlay-node={overlayFocusCard.id}
+                transform={`translate(${overlayOnLiveCard ? overlayFocusCard.x + 12 : overlayFocusCard.x + overlayFocusCard.w - overlayBadgeW},${overlayFocusCard.y - 22})`}
+              >
+                <rect x={0} y={0} width={overlayBadgeW} height={18} rx={9} className="lg-overlay-pill" />
+                <text x={overlayBadgeW / 2} y={12.5} textAnchor="middle" className="lg-overlay-text">{overlay.badgeText}</text>
+              </g>
+            )}
             <g className="lg-labels">
               {l.edges.filter((e) => e.labelRect).map((e) => (
-                <g key={e.key} className={`lg-hit lg-pill-g${e.on ? ` on-${e.on}` : ''}${e.exhausted ? ' lg-exhausted' : ''}${edgeCls(e.key)}`} role="button" tabIndex={0}
+                <g key={e.key} className={`lg-hit lg-pill-g${e.on ? ` on-${e.on}` : ''}${e.exhausted ? ' lg-exhausted' : ''}${edgeCls(e)}`} role="button" tabIndex={0}
                   aria-pressed={edge?.key === e.key} aria-label={`Edge ${e.from} to ${e.to}, ${e.label}`}
                   onClick={(ev) => { ev.stopPropagation(); pick({ type: 'edge', id: e.key }) }} onKeyDown={keys({ type: 'edge', id: e.key })}>
                   <rect x={e.labelRect!.x} y={e.labelRect!.y} width={e.labelRect!.w} height={e.labelRect!.h} rx={9} className="lg-pill" />
@@ -186,14 +394,21 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
           <h3>Node &amp; Edge Inspector</h3>
           {sel && <button type="button" className="tool" aria-label="Clear the pick" onClick={() => setSel(null)}><X size={15} aria-hidden="true" /></button>}
         </div>
-        {node ? <NodeInfo n={node} topology={topology} jump={(id) => setSel({ type: 'node', id })} unfold={() => toggle(node.id)} />
-          : edge ? <EdgeInfo e={edge} jump={(id) => setSel({ type: 'node', id })} />
+        {node ? <NodeInfo n={node} topology={topology} jump={jump} unfold={() => toggle(node.id)} />
+          : pickedJudge ? <NodeInfo n={{ id: pickedJudge.id, sub: null }} topology={topology} jump={jump} unfold={() => undefined} />
+          : edge ? <EdgeInfo e={edge} jump={jump} />
           : (
             <>
               {live && (
                 <p className="small lg-live-note" data-testid="loop-live-note">
                   <LiveAgentBadge state={live.state} label={`${live.run_id} ${SPRITE_LABEL[live.state]}`} node={live.node} steps={live.steps} since={live.created_at} asOf={asOf ?? live.updated_at} />{' '}
                   <Link href={`/runs/${encodeURIComponent(live.run_id)}`}>{live.run_id}</Link>{live.count > 1 && <span className="muted"> and {live.count - 1} more live</span>}
+                </p>
+              )}
+              {overlay && (
+                <p className={`small lg-overlay-note t-${overlay.tone}`} data-testid="loop-overlay-note">
+                  <strong>Run overlay:</strong> <Link href={`/runs/${encodeURIComponent(overlay.runId)}`}>{overlay.runId}</Link> · {overlay.status} · {formatRunTimestamp(overlay.timestamp)} · at <code>{overlay.reportedNodeId ?? overlay.focusNodeId}</code>
+                  {overlay.stepCount != null && ` · ${overlay.stepCount} ${overlay.stepCount === 1 ? 'step' : 'steps'}`}
                 </p>
               )}
               <p className="muted small">Pick a step, a judge or an edge&apos;s pill (click it, or focus it and press Enter) for what the graph file says about it.</p>
@@ -205,6 +420,7 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
               </dl>
               <ul className="lg-legend small">
                 {(['worker', 'judge', 'script', 'diamond', 'ask', 'deliver', 'abort', 'panel'] as const).map((k) => <li key={k} className={`k-${k}`}><span className="lg-sw" aria-hidden="true" />{KIND_LABEL[k]}</li>)}
+                <li className="k-subloop"><span className="lg-sw" aria-hidden="true" />sub-loop</li>
               </ul>
             </>
           )}
@@ -213,12 +429,15 @@ export function LoopGraphSvg({ topology, idPrefix, label, live = null, asOf = nu
   )
 }
 
-function Card({ n, sel, dim, sub, live = false, onPick, onKeys, pickJudge }: {
-  n: LoopNode; sel: boolean; dim: boolean; sub: (() => void) | null; live?: boolean; onPick: () => void; onKeys: (e: KeyboardEvent) => void; pickJudge: (id: string) => void
+function Card({ n, sel, dim, sub, live = false, overlayState = null, overlayTone = null, onPick, onKeys, pickJudge }: {
+  n: LoopNode; sel: boolean; dim: boolean; sub: (() => void) | null; live?: boolean
+  overlayState?: 'focus' | 'path' | null; overlayTone?: RunOverlayState['tone'] | null
+  onPick: () => void; onKeys: (e: KeyboardEvent) => void; pickJudge: (id: string) => void
 }) {
   const badgeW = Math.ceil(n.badge.length * 6.3 + 14), pillW = n.pill ? Math.ceil(n.pill.length * 6.3 + 14) : 0
+  const ovCls = overlayState && overlayTone ? ` lg-ov-${overlayState} lg-ov-${overlayTone}` : ''
   return (
-    <g className={`lg-hit lg-node k-${n.kind}${n.entry ? ' lg-entry' : ''}${n.lane ? ' lg-lane' : ''}${sel ? ' lg-sel' : ''}${dim ? ' lg-dim' : ''}${live ? ' lg-live' : ''}`} transform={`translate(${n.x},${n.y})`}
+    <g className={`lg-hit lg-node k-${n.kind}${n.entry ? ' lg-entry' : ''}${n.lane ? ' lg-lane' : ''}${sel ? ' lg-sel' : ''}${dim ? ' lg-dim' : ''}${live ? ' lg-live' : ''}${ovCls}`} transform={`translate(${n.x},${n.y})`}
       role="button" tabIndex={0} aria-pressed={sel} aria-label={`${n.text}, ${n.kind === 'subloop' ? 'folded sub-loop' : KIND_LABEL[n.kind]}${n.pill ? `, ${n.pill}` : ''}`} data-node={n.id}
       onClick={(ev) => { ev.stopPropagation(); onPick() }} onDoubleClick={sub ? (ev) => { ev.stopPropagation(); sub() } : undefined} onKeyDown={onKeys}>
       <title>{n.text}</title>
@@ -245,7 +464,7 @@ function Card({ n, sel, dim, sub, live = false, onPick, onKeys, pickJudge }: {
   )
 }
 
-function NodeInfo({ n, topology, jump, unfold }: { n: LoopNode; topology: Topology; jump: (id: string) => void; unfold: () => void }) {
+function NodeInfo({ n, topology, jump, unfold }: { n: { id: string; sub: LoopNode['sub'] }; topology: Topology; jump: (id: string) => void; unfold: () => void }) {
   if (n.sub) return (
     <div className="lg-insp-body">
       <p className="lg-insp-title"><span className="lg-kind k-subloop">sub-loop</span> <code>{n.id}</code></p>

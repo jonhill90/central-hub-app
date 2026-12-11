@@ -935,3 +935,77 @@ def test_policy_gate_fail_closed_denies_without_client_and_workbench_chat_wires_
     assert chat_off.gate._system1_client is None
     assert chat_off.gate._system1_mode == "off"
     assert chat_off.gate.admit_egress_text(["Outbound chat prompt"]).allowed is True
+
+
+def test_system1_v1_wire_contract_ranked_scores_list_and_top_label_validation():
+    seen_urls: list[str] = []
+
+    def v1_transport(req: Any) -> System1Response:
+        seen_urls.append(req.url)
+        if req.url.endswith("/v1/classify"):
+            return System1Response(
+                200,
+                json.dumps(
+                    {
+                        "scores": [
+                            {"label": "safe_text", "score": 0.94},
+                            {"label": "prompt_injection", "score": 0.06},
+                        ],
+                        "top_label": "safe_text",
+                        "latency_ms": 4.2,
+                        "device": "cuda",
+                    }
+                ).encode("utf-8"),
+            )
+        if req.url.endswith("/v1/extract"):
+            return System1Response(
+                200,
+                json.dumps({"entities": [{"text": "Kubernetes", "label": "platform", "score": 0.91, "start": 0, "end": 10}]}).encode("utf-8"),
+            )
+        if req.url.endswith("/health"):
+            return System1Response(200, json.dumps({"status": "ok"}).encode("utf-8"))
+        return System1Response(404, b"{}")
+
+    # Both base URL forms (without /v1 and with /v1) hit /v1/classify, /v1/extract, and /health cleanly.
+    c_root = System1Client(System1Config(base_url="https://system1.example"), transport=v1_transport)
+    cls = c_root.classify("hello", ["safe_text", "prompt_injection"])
+    assert cls.label == "safe_text" and cls.score == pytest.approx(0.94)
+    ents = c_root.extract("Kubernetes", ["platform"])
+    assert len(ents) == 1 and ents[0].text == "Kubernetes"
+    assert c_root.health()["ok"] is True
+    assert seen_urls == [
+        "https://system1.example/v1/classify",
+        "https://system1.example/v1/extract",
+        "https://system1.example/health",
+    ]
+
+    seen_urls.clear()
+    c_v1 = System1Client(System1Config(base_url="https://system1.example/v1"), transport=v1_transport)
+    assert c_v1.classify("hello", ["safe_text", "prompt_injection"]).label == "safe_text"
+    assert c_v1.extract("Kubernetes", ["platform"])[0].text == "Kubernetes"
+    assert c_v1.health()["ok"] is True
+    assert seen_urls == [
+        "https://system1.example/v1/classify",
+        "https://system1.example/v1/extract",
+        "https://system1.example/health",
+    ]
+
+    # Inconsistent top_label claiming safe_text when prompt_injection scored higher -> rejected.
+    bad_top_label = System1Client(
+        System1Config(base_url="https://system1.example"),
+        transport=lambda req: System1Response(
+            200,
+            json.dumps(
+                {
+                    "scores": [
+                        {"label": "prompt_injection", "score": 0.92},
+                        {"label": "safe_text", "score": 0.08},
+                    ],
+                    "top_label": "safe_text",
+                }
+            ).encode("utf-8"),
+        ),
+    )
+    with pytest.raises(System1Error) as err:
+        bad_top_label.classify("hello", ["safe_text", "prompt_injection"])
+    assert err.value.code == "malformed_payload"

@@ -292,8 +292,14 @@ def _parse_classification(
             if not isinstance(k, str) or not k.strip() or len(k) > MAX_LABEL_LEN:
                 raise System1Error("system1 classify returned malformed label", code="malformed_payload")
             scores[k.strip()] = _check_score(v, "score")
-    elif isinstance(data.get("results"), list) or isinstance(data.get("labels"), list):
-        items = data.get("results") if isinstance(data.get("results"), list) else data.get("labels")
+    elif isinstance(data.get("scores"), list) or isinstance(data.get("results"), list) or isinstance(data.get("labels"), list):
+        items = (
+            data.get("scores")
+            if isinstance(data.get("scores"), list)
+            else data.get("results")
+            if isinstance(data.get("results"), list)
+            else data.get("labels")
+        )
         for item in items:  # type: ignore[union-attr]
             if not isinstance(item, dict):
                 raise System1Error("system1 classify returned malformed item", code="malformed_payload")
@@ -331,6 +337,19 @@ def _parse_classification(
         max_score = max(scores.values())
         if max_score > top_score + 1e-6:
             raise System1Error("system1 classify top label disagrees with highest score", code="malformed_payload")
+    elif "top_label" in data:
+        top_label = data["top_label"]
+        if not isinstance(top_label, str) or not top_label.strip():
+            raise System1Error("system1 classify returned malformed top_label", code="malformed_payload")
+        top_label = top_label.strip()
+        if allowed_set is not None and top_label not in allowed_set:
+            raise System1Error("system1 classify returned unexpected top_label", code="malformed_payload")
+        if top_label not in scores:
+            raise System1Error("system1 classify top_label missing from scores", code="malformed_payload")
+        top_score = scores[top_label]
+        max_score = max(scores.values())
+        if max_score > top_score + 1e-6:
+            raise System1Error("system1 classify top_label disagrees with highest score", code="malformed_payload")
     else:
         top_label, top_score = max(scores.items(), key=lambda kv: (kv[1], kv[0]))
 
@@ -413,6 +432,9 @@ class System1Client:
             timeout=self._config.timeout,
             max_response_bytes=self._config.max_response_bytes,
         )
+        return self._send_request(req)
+
+    def _send_request(self, req: System1Request) -> System1Response:
         try:
             resp = self._transport(req)
         except System1Error:
@@ -446,9 +468,10 @@ class System1Client:
         checked_labels = _check_labels(labels)
         if not isinstance(multi_label, bool):
             raise ValueError("multi_label must be a bool")
+        classify_path = "/classify" if self._config.base_url.endswith("/v1") else "/v1/classify"
         resp = self._send(
             "POST",
-            "/classify",
+            classify_path,
             {"text": checked_text, "labels": checked_labels, "multi_label": multi_label},
         )
         if resp.status != 200:
@@ -477,9 +500,10 @@ class System1Client:
             or not 0.0 <= float(threshold) <= 1.0
         ):
             raise ValueError("threshold must be a finite number between 0.0 and 1.0")
+        extract_path = "/extract" if self._config.base_url.endswith("/v1") else "/v1/extract"
         resp = self._send(
             "POST",
-            "/extract",
+            extract_path,
             {"text": checked_text, "labels": checked_labels, "threshold": float(threshold)},
         )
         if resp.status != 200:
@@ -493,7 +517,20 @@ class System1Client:
 
     def health(self) -> dict[str, Any]:
         """Probe System-1 service health (`GET /health`)."""
-        resp = self._send("GET", "/health")
+        base = self._config.base_url
+        if base.endswith("/v1"):
+            health_url = f"{base[:-3]}/health"
+            req = System1Request(
+                method="GET",
+                url=health_url,
+                body=None,
+                headers=self._headers(json_body=False),
+                timeout=self._config.timeout,
+                max_response_bytes=self._config.max_response_bytes,
+            )
+            resp = self._send_request(req)
+        else:
+            resp = self._send("GET", "/health")
         if resp.status != 200:
             raise System1Error(
                 f"system1 health returned HTTP {resp.status}",

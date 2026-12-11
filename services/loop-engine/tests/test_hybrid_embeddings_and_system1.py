@@ -833,3 +833,105 @@ def test_direct_system1_transport_loopback_ok_redirect_and_size_cap():
         assert err_b.value.code == "response_too_large"
     finally:
         big_srv.close()
+
+
+def test_system1_classify_rejects_inconsistent_or_unexpected_labels():
+    # Top label claims safe_text while blocking label has higher score -> must raise malformed_payload.
+    inconsistent_top = System1Client(
+        System1Config(base_url="https://system1.example"),
+        transport=lambda req: System1Response(
+            200,
+            json.dumps(
+                {
+                    "label": "safe_text",
+                    "score": 0.15,
+                    "scores": {"safe_text": 0.15, "secret_or_credential_leak": 0.96},
+                }
+            ).encode("utf-8"),
+        ),
+    )
+    with pytest.raises(System1Error) as err1:
+        inconsistent_top.classify("hello", ["safe_text", "secret_or_credential_leak"])
+    assert err1.value.code == "malformed_payload"
+
+    # Top score contradicts scores[top_label] -> must raise malformed_payload.
+    score_mismatch = System1Client(
+        System1Config(base_url="https://system1.example"),
+        transport=lambda req: System1Response(
+            200,
+            json.dumps(
+                {
+                    "label": "safe_text",
+                    "score": 0.99,
+                    "scores": {"safe_text": 0.10, "secret_or_credential_leak": 0.90},
+                }
+            ).encode("utf-8"),
+        ),
+    )
+    with pytest.raises(System1Error) as err2:
+        score_mismatch.classify("hello", ["safe_text", "secret_or_credential_leak"])
+    assert err2.value.code == "malformed_payload"
+
+    # Unexpected label outside requested labels -> must raise malformed_payload.
+    unexpected_lbl = System1Client(
+        System1Config(base_url="https://system1.example"),
+        transport=lambda req: System1Response(
+            200,
+            json.dumps({"label": "unrequested_label", "score": 0.99}).encode("utf-8"),
+        ),
+    )
+    with pytest.raises(System1Error) as err3:
+        unexpected_lbl.classify("hello", ["safe_text", "secret_or_credential_leak"])
+    assert err3.value.code == "malformed_payload"
+
+    # PolicyGate fail_closed rejects inconsistent payload as system1_probe_error (never allows).
+    gate = PolicyGate(SqliteUsageLedger(), system1_client=inconsistent_top, system1_mode="fail_closed")
+    dec = gate.admit_egress_text(["Clean looking prompt"])
+    assert dec.allowed is False
+    assert dec.reason == "system1_probe_error"
+
+
+def test_policy_gate_fail_closed_denies_without_client_and_workbench_chat_wires_env():
+    from loop_engine.workbench_chat import WorkbenchChat
+
+    # Explicit fail_closed with no client must deny admission, never silently allow.
+    no_client_fc = PolicyGate(SqliteUsageLedger(), system1_client=None, system1_mode="fail_closed")
+    dec = no_client_fc.admit_egress_text(["Outbound text"])
+    assert dec.allowed is False
+    assert dec.reason == "system1_probe_error"
+    assert dec.snapshot["system1_error"] == "client_unconfigured"
+
+    # Explicit advisory with no client degrades cleanly with advisory metadata.
+    no_client_adv = PolicyGate(SqliteUsageLedger(), system1_client=None, system1_mode="advisory")
+    dec_adv = no_client_adv.admit_egress_text(["Outbound text"])
+    assert dec_adv.allowed is True
+    assert dec_adv.snapshot["system1_advisory"]["error"] == "client_unconfigured"
+
+    # system1_policy_mode_from_env honors explicit fail_closed even when HUB_SYSTEM1_URL is unset.
+    assert system1_policy_mode_from_env({"HUB_SYSTEM1_POLICY_MODE": "fail_closed"}) == "fail_closed"
+
+    # WorkbenchChat wires HUB_SYSTEM1_POLICY_MODE=fail_closed into its PolicyGate even without URL.
+    chat_fc_missing = WorkbenchChat(
+        SqliteUsageLedger,
+        environ={"HUB_SYSTEM1_POLICY_MODE": "fail_closed"},
+    )
+    gate_dec = chat_fc_missing.gate.admit_egress_text(["Outbound chat prompt"])
+    assert gate_dec.allowed is False
+    assert gate_dec.reason == "system1_probe_error"
+
+    # WorkbenchChat wires HUB_SYSTEM1_URL + HUB_SYSTEM1_POLICY_MODE into PolicyGate.
+    chat_wired = WorkbenchChat(
+        SqliteUsageLedger,
+        environ={
+            "HUB_SYSTEM1_URL": "https://system1.example",
+            "HUB_SYSTEM1_POLICY_MODE": "fail_closed",
+        },
+    )
+    assert chat_wired.gate._system1_client is not None
+    assert chat_wired.gate._system1_mode == "fail_closed"
+
+    # Default WorkbenchChat with no System-1 env stays off and allows clean text with zero HTTP calls.
+    chat_off = WorkbenchChat(SqliteUsageLedger, environ={})
+    assert chat_off.gate._system1_client is None
+    assert chat_off.gate._system1_mode == "off"
+    assert chat_off.gate.admit_egress_text(["Outbound chat prompt"]).allowed is True

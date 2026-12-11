@@ -279,7 +279,13 @@ def _parse_json_object(raw: Any, endpoint: str) -> dict[str, Any]:
     return data
 
 
-def _parse_classification(data: dict[str, Any], *, multi_label: bool) -> System1Classification:
+def _parse_classification(
+    data: dict[str, Any],
+    *,
+    multi_label: bool,
+    allowed_labels: Sequence[str] | None = None,
+) -> System1Classification:
+    allowed_set = set(allowed_labels) if allowed_labels is not None else None
     scores: dict[str, float] = {}
     if isinstance(data.get("scores"), dict):
         for k, v in data["scores"].items():
@@ -304,13 +310,27 @@ def _parse_classification(data: dict[str, Any], *, multi_label: bool) -> System1
     if not scores:
         raise System1Error("system1 classify returned no scores", code="malformed_payload")
 
-    if "label" in data and "score" in data:
+    if allowed_set is not None:
+        for lbl in scores:
+            if lbl not in allowed_set:
+                raise System1Error("system1 classify returned unexpected label", code="malformed_payload")
+
+    if "label" in data or "score" in data:
+        if "label" not in data or "score" not in data:
+            raise System1Error("system1 classify returned partial top label/score", code="malformed_payload")
         top_label = data["label"]
         if not isinstance(top_label, str) or not top_label.strip():
             raise System1Error("system1 classify returned malformed top label", code="malformed_payload")
         top_label = top_label.strip()
+        if allowed_set is not None and top_label not in allowed_set:
+            raise System1Error("system1 classify returned unexpected top label", code="malformed_payload")
         top_score = _check_score(data["score"], "top score")
+        if top_label in scores and abs(scores[top_label] - top_score) > 1e-6:
+            raise System1Error("system1 classify top score disagrees with scores map", code="malformed_payload")
         scores.setdefault(top_label, top_score)
+        max_score = max(scores.values())
+        if max_score > top_score + 1e-6:
+            raise System1Error("system1 classify top label disagrees with highest score", code="malformed_payload")
     else:
         top_label, top_score = max(scores.items(), key=lambda kv: (kv[1], kv[0]))
 
@@ -438,7 +458,7 @@ class System1Client:
                 status=resp.status,
             )
         data = _parse_json_object(resp.body, "classify")
-        return _parse_classification(data, multi_label=multi_label)
+        return _parse_classification(data, multi_label=multi_label, allowed_labels=checked_labels)
 
     def extract(
         self,
@@ -497,17 +517,16 @@ class System1Client:
 
 
 def system1_policy_mode_from_env(env: Mapping[str, str] | None = None) -> str:
-    """Resolve `HUB_SYSTEM1_POLICY_MODE`. Defaults to `'off'` when `HUB_SYSTEM1_URL` is unset."""
+    """Resolve `HUB_SYSTEM1_POLICY_MODE`. Explicit modes are honored even if `HUB_SYSTEM1_URL` is unset
+    so `fail_closed` cannot silently degrade to `'off'`. Defaults to `'advisory'` when URL is set, else `'off'`."""
     env = os.environ if env is None else env
     url = env.get(SYSTEM1_URL_ENV, "").strip()
     raw_mode = env.get(SYSTEM1_POLICY_MODE_ENV, "").strip().lower()
-    if not url:
-        return "off"
-    if not raw_mode:
-        return "advisory"
-    if raw_mode not in SYSTEM1_POLICY_MODES:
-        raise ValueError(f"{SYSTEM1_POLICY_MODE_ENV} must be one of {SYSTEM1_POLICY_MODES}")
-    return raw_mode
+    if raw_mode:
+        if raw_mode not in SYSTEM1_POLICY_MODES:
+            raise ValueError(f"{SYSTEM1_POLICY_MODE_ENV} must be one of {SYSTEM1_POLICY_MODES}")
+        return raw_mode
+    return "advisory" if url else "off"
 
 
 def system1_from_env(

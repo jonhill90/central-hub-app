@@ -661,16 +661,28 @@ class PolicyGate:
 
     def _admit_egress_text_instance(self, texts: Iterable[str | None]) -> GateDecision:
         """Pre-egress secret-pattern gate: deterministic regex ALWAYS runs first and is never bypassed.
-        When `system1_client` is configured and `system1_mode` is `'advisory'` or `'fail_closed'`, runs optional
-        System-1 pre-triage on clean text."""
+        When `system1_mode` is `'advisory'` or `'fail_closed'`, runs optional System-1 pre-triage on clean text.
+        In `'fail_closed'` mode, a missing/unconfigured client denies admission with `system1_probe_error`."""
         decision, collected = _scan_egress_text_deterministic(texts)
         if not decision.allowed:
             return decision
-        if self._system1_client is None or self._system1_mode == "off" or not collected:
+        if self._system1_mode == "off" or not collected:
             return decision
         sample = "\n".join(collected).replace("\x00", " ")[:_SYSTEM1_MAX_TEXT_LEN]
         if not sample.strip():
             return decision
+        if self._system1_client is None:
+            if self._system1_mode == "fail_closed":
+                return GateDecision(
+                    False,
+                    "system1_probe_error",
+                    {"system1_mode": "fail_closed", "system1_error": "client_unconfigured"},
+                )
+            return GateDecision(
+                True,
+                ALLOWED,
+                {"system1_advisory": {"status": "error", "error": "client_unconfigured"}},
+            )
         try:
             classified = self._system1_client.classify(sample, SYSTEM1_EGRESS_LABELS, multi_label=False)
             if not isinstance(classified, System1Classification):
@@ -688,20 +700,27 @@ class PolicyGate:
                 ALLOWED,
                 {"system1_advisory": {"status": "error", "error": err_code}},
             )
-        flagged = (
-            classified.label in SYSTEM1_EGRESS_BLOCK_LABELS
-            and classified.score >= SYSTEM1_EGRESS_BLOCK_THRESHOLD
-        )
-        if flagged:
+        blocking_scores = [
+            (lbl, sc)
+            for lbl, sc in classified.scores.items()
+            if lbl in SYSTEM1_EGRESS_BLOCK_LABELS and sc >= SYSTEM1_EGRESS_BLOCK_THRESHOLD
+        ]
+        if classified.label in SYSTEM1_EGRESS_BLOCK_LABELS and classified.score >= SYSTEM1_EGRESS_BLOCK_THRESHOLD:
+            flagged_label, flagged_score = classified.label, classified.score
+        elif blocking_scores:
+            flagged_label, flagged_score = max(blocking_scores, key=lambda kv: (kv[1], kv[0]))
+        else:
+            flagged_label, flagged_score = None, 0.0
+        if flagged_label is not None:
             if self._system1_mode == "fail_closed":
                 return GateDecision(
                     False,
                     "secret_egress_blocked",
                     {
-                        "rule": f"system1:{classified.label}",
+                        "rule": f"system1:{flagged_label}",
                         "system1_mode": "fail_closed",
-                        "system1_label": classified.label,
-                        "system1_score": round(classified.score, 6),
+                        "system1_label": flagged_label,
+                        "system1_score": round(flagged_score, 6),
                     },
                 )
             return GateDecision(
@@ -710,8 +729,8 @@ class PolicyGate:
                 {
                     "system1_advisory": {
                         "status": "flagged",
-                        "label": classified.label,
-                        "score": round(classified.score, 6),
+                        "label": flagged_label,
+                        "score": round(flagged_score, 6),
                     }
                 },
             )

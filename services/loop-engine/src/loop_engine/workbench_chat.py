@@ -73,6 +73,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
 from . import egress_proxy
+from .system1 import System1Client, system1_from_env, system1_policy_mode_from_env
 from .policy_gate import (
     COST_STEP,
     PolicyDeniedError,
@@ -963,8 +964,19 @@ class WorkbenchChat:
         usage_in_store: bool = False,
         facts_factory: Callable[[], Any] | None = None,
         harness_wait: float = HARNESS_WAIT,
+        system1_client: System1Client | None = None,
+        system1_mode: str | None = None,
     ) -> None:
-        self.gate = PolicyGate(OpeningLedger(ledger_factory), clock)
+        resolved_mode = system1_policy_mode_from_env(environ) if system1_mode is None else system1_mode
+        resolved_client = system1_client
+        if resolved_client is None and resolved_mode != "off":
+            resolved_client = system1_from_env(environ)
+        self.gate = PolicyGate(
+            OpeningLedger(ledger_factory),
+            clock,
+            system1_client=resolved_client,
+            system1_mode=resolved_mode,
+        )
         # Spec 0044: where the context's facts are read, and how long a harness turn is waited for.
         self.facts_factory = facts_factory
         self.harness_wait = harness_wait

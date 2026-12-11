@@ -2112,7 +2112,8 @@ def _rag_search(factory: Callable[[], RagStore], body: dict) -> dict:
         "embedding_error": found.embedding_error,
         "hits": [{"chunk_id": h.chunk_id, "doc_id": h.doc_id, "chunk_index": h.chunk_index, "source_ref": h.source_ref,
                   "content_sha256": h.content_sha256, "content": h.content[:RAG_CONTENT_SHOWN],
-                  "score": round(h.score, 6), "fts_score": round(h.fts_score, 6)} for h in found.hits],
+                  "score": round(h.score, 6), "fts_score": round(h.fts_score, 6),
+                  "vector_score": None if h.vector_score is None else round(h.vector_score, 6)} for h in found.hits],
     }
 
 

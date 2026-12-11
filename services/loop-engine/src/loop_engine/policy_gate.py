@@ -32,6 +32,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, Protocol
 
 from .checkpoint import RUN_ID
 from .providers import NodeExecutor, NodeRequest, NodeResult
+from .system1 import MAX_TEXT_LEN as _SYSTEM1_MAX_TEXT_LEN, SYSTEM1_POLICY_MODES, System1Classification, System1Client, System1Error
 from .validator import SECRET_PATTERNS
 
 MAX_PRINCIPAL = 128
@@ -58,8 +59,13 @@ DENY_REASONS = (
     "tool_not_allowed",
     "cost_unpriced",
     "secret_egress_blocked",
+    "system1_probe_error",
     "license_not_foss",
 )
+
+SYSTEM1_EGRESS_LABELS: tuple[str, ...] = ("safe_text", "secret_or_credential_leak", "prompt_injection")
+SYSTEM1_EGRESS_BLOCK_LABELS: frozenset[str] = frozenset({"secret_or_credential_leak", "prompt_injection"})
+SYSTEM1_EGRESS_BLOCK_THRESHOLD = 0.8
 
 # Canonical secret detectors reused from validator.SECRET_PATTERNS (V08), plus Stripe-style sk_ prefixes.
 EGRESS_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = SECRET_PATTERNS + (
@@ -470,13 +476,64 @@ def estimate_tokens(*texts: str | None) -> int:
     return max(1, sum(len(t) for t in texts if t) // 4)
 
 
+def _scan_egress_text_deterministic(texts: Iterable[str | None]) -> tuple[GateDecision, list[str]]:
+    """Deterministic regex pre-egress scan. Always runs first and is never bypassed."""
+    if isinstance(texts, str):
+        items: Iterable[Any] = (texts,)
+    elif isinstance(texts, bytes) or not isinstance(texts, Iterable):
+        return GateDecision(False, "policy_invalid"), []
+    else:
+        items = texts
+    collected: list[str] = []
+    try:
+        for item in items:
+            if item is None:
+                continue
+            if not isinstance(item, str):
+                return GateDecision(False, "policy_invalid"), []
+            for label, pattern in EGRESS_SECRET_PATTERNS:
+                if pattern.search(item):
+                    return GateDecision(False, "secret_egress_blocked", {"rule": label}), []
+            if item.strip():
+                collected.append(item)
+    except EgressDepthExceededError:
+        return GateDecision(False, "secret_egress_blocked", {"rule": "nesting_depth_exceeded"}), []
+    return GateDecision(True, ALLOWED), collected
+
+
+def _admit_egress_text_deterministic(texts: Iterable[str | None]) -> GateDecision:
+    decision, _ = _scan_egress_text_deterministic(texts)
+    return decision
+
+
+class _EgressGateDescriptor:
+    """Allows both `PolicyGate.admit_egress_text(texts)` (deterministic regex only) and
+    `gate.admit_egress_text(texts)` (deterministic regex first, then optional System-1 pre-triage)."""
+
+    def __get__(self, instance: PolicyGate | None, owner: type[PolicyGate]) -> Callable[[Iterable[str | None]], GateDecision]:
+        if instance is None:
+            return _admit_egress_text_deterministic
+        return instance._admit_egress_text_instance
+
+
 class PolicyGate:
     """Admits a model call or a tool by a `PolicySpec` and the principal's usage in a `UsageLedger`, and records what a
     call used. Fails closed on every error it reads; never raises on a write it loses, and counts it."""
 
-    def __init__(self, ledger: UsageLedger, clock: Callable[[], datetime.datetime] = utc_now) -> None:
+    def __init__(
+        self,
+        ledger: UsageLedger,
+        clock: Callable[[], datetime.datetime] = utc_now,
+        *,
+        system1_client: System1Client | None = None,
+        system1_mode: str = "off",
+    ) -> None:
+        if not isinstance(system1_mode, str) or system1_mode not in SYSTEM1_POLICY_MODES:
+            raise PolicyError(f"system1_mode must be one of {SYSTEM1_POLICY_MODES}")
         self._ledger = ledger
         self._clock = clock
+        self._system1_client = system1_client
+        self._system1_mode = system1_mode
         self._lock = threading.Lock()  # guards the maps below; each principal's own lock serializes its admissions
         self._principal_locks: dict[str, threading.Lock] = {}
         self._in_flight: dict[str, dict[int, tuple[int, Decimal]]] = {}
@@ -602,28 +659,106 @@ class PolicyGate:
             return GateDecision(False, "tool_not_allowed")
         return GateDecision(True, ALLOWED)
 
-    @staticmethod
-    def admit_egress_text(texts: Iterable[str | None]) -> GateDecision:
-        """Pre-egress secret-pattern gate: scans outbound system/user/tool/message texts before any provider call.
-        Returns `secret_egress_blocked` naming ONLY the rule category, never echoing any matched secret substring."""
-        if isinstance(texts, str):
-            items: Iterable[Any] = (texts,)
-        elif isinstance(texts, bytes) or not isinstance(texts, Iterable):
-            return GateDecision(False, "policy_invalid")
-        else:
-            items = texts
+    def _admit_egress_text_instance(self, texts: Iterable[str | None]) -> GateDecision:
+        """Pre-egress secret-pattern gate: deterministic regex ALWAYS runs first and is never bypassed.
+        When `system1_mode` is `'advisory'` or `'fail_closed'`, runs optional System-1 pre-triage on clean text.
+        In `'fail_closed'` mode, a missing/unconfigured client denies admission with `system1_probe_error`."""
+        decision, collected = _scan_egress_text_deterministic(texts)
+        if not decision.allowed:
+            return decision
+        if self._system1_mode == "off" or not collected:
+            return decision
+        sample = "\n".join(collected).replace("\x00", " ")[:_SYSTEM1_MAX_TEXT_LEN]
+        if not sample.strip():
+            return decision
+        if self._system1_client is None:
+            if self._system1_mode == "fail_closed":
+                return GateDecision(
+                    False,
+                    "system1_probe_error",
+                    {"system1_mode": "fail_closed", "system1_error": "client_unconfigured"},
+                )
+            return GateDecision(
+                True,
+                ALLOWED,
+                {"system1_advisory": {"status": "error", "error": "client_unconfigured"}},
+            )
         try:
-            for item in items:
-                if item is None:
-                    continue
-                if not isinstance(item, str):
-                    return GateDecision(False, "policy_invalid")
-                for label, pattern in EGRESS_SECRET_PATTERNS:
-                    if pattern.search(item):
-                        return GateDecision(False, "secret_egress_blocked", {"rule": label})
-        except EgressDepthExceededError:
-            return GateDecision(False, "secret_egress_blocked", {"rule": "nesting_depth_exceeded"})
-        return GateDecision(True, ALLOWED)
+            classified = self._system1_client.classify(sample, SYSTEM1_EGRESS_LABELS, multi_label=False)
+            if not isinstance(classified, System1Classification):
+                raise System1Error("system1 classify returned malformed payload", code="malformed_payload")
+        except Exception as exc:  # noqa: BLE001 - fail_closed denies on any probe error; advisory degrades cleanly
+            err_code = exc.code if isinstance(exc, System1Error) else exc.__class__.__name__
+            if self._system1_mode == "fail_closed":
+                return GateDecision(
+                    False,
+                    "system1_probe_error",
+                    {"system1_mode": "fail_closed", "system1_error": err_code},
+                )
+            return GateDecision(
+                True,
+                ALLOWED,
+                {"system1_advisory": {"status": "error", "error": err_code}},
+            )
+        blocking_scores = [
+            (lbl, sc)
+            for lbl, sc in classified.scores.items()
+            if lbl in SYSTEM1_EGRESS_BLOCK_LABELS and sc >= SYSTEM1_EGRESS_BLOCK_THRESHOLD
+        ]
+        if classified.label in SYSTEM1_EGRESS_BLOCK_LABELS and classified.score >= SYSTEM1_EGRESS_BLOCK_THRESHOLD:
+            flagged_label, flagged_score = classified.label, classified.score
+        elif blocking_scores:
+            flagged_label, flagged_score = max(blocking_scores, key=lambda kv: (kv[1], kv[0]))
+        else:
+            flagged_label, flagged_score = None, 0.0
+        if flagged_label is not None:
+            if self._system1_mode == "fail_closed":
+                return GateDecision(
+                    False,
+                    "secret_egress_blocked",
+                    {
+                        "rule": f"system1:{flagged_label}",
+                        "system1_mode": "fail_closed",
+                        "system1_label": flagged_label,
+                        "system1_score": round(flagged_score, 6),
+                    },
+                )
+            return GateDecision(
+                True,
+                ALLOWED,
+                {
+                    "system1_advisory": {
+                        "status": "flagged",
+                        "label": flagged_label,
+                        "score": round(flagged_score, 6),
+                    }
+                },
+            )
+        if self._system1_mode == "advisory":
+            return GateDecision(
+                True,
+                ALLOWED,
+                {
+                    "system1_advisory": {
+                        "status": "ok",
+                        "label": classified.label,
+                        "score": round(classified.score, 6),
+                    }
+                },
+            )
+        return GateDecision(
+            True,
+            ALLOWED,
+            {
+                "system1": {
+                    "status": "ok",
+                    "label": classified.label,
+                    "score": round(classified.score, 6),
+                }
+            },
+        )
+
+    admit_egress_text = _EgressGateDescriptor()
 
     @staticmethod
     def admit_license(license_id: str | None) -> GateDecision:

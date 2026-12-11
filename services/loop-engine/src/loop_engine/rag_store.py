@@ -70,6 +70,7 @@ _BM25_K1, _BM25_B = 1.2, 0.75
 MIN_IDF_COVERAGE = 0.5
 MIN_BEST_CHUNK_IDF_COVERAGE = 0.60
 MIN_SCATTERED_BEST_CHUNK_IDF = 0.43
+MIN_VECTOR_RESCUE_COSINE = 0.45
 CANONICAL_ID_FILENAME_BOOST = 2.0
 CANONICAL_ID_TOKEN_BOOST = 1.35
 INDEX_ROLLUP_FACTOR = 0.70
@@ -457,7 +458,7 @@ def _kebab_phrase_pattern(token: str) -> re.Pattern[str] | None:
     return re.compile(rf"(?<![a-z0-9]){sep.join(parts)}(?![a-z0-9])")
 
 
-def _passes_oov_gate(
+def _passes_hard_anchor_gate(
     content_stems: Sequence[str],
     df: dict[str, int],
     n_docs: int,
@@ -467,17 +468,14 @@ def _passes_oov_gate(
     candidates: Sequence[Candidate] = (),
     tok_counts: dict[int, dict[str, int]] | None = None,
 ) -> bool:
-    """IDF-weighted + anchor-aware out-of-vocabulary abstention gate.
+    """Hard-anchor out-of-vocabulary abstention gate.
 
-    Abstains when:
+    Abstains unconditionally (even when dense embeddings are present) when:
       1. Any explicit canonical ID (`D-9999`, `Spec 9999`, `STD-9999`, etc.) has zero matching candidates;
       2. Any high-specificity anchor term (explicit ID, `snake_case`, technical `kebab-case`, `CamelCase`,
          all-caps acronym, digit-alpha code, or mid-sentence proper noun) has zero matches (non-ID `kebab-case`
          anchors accept hyphen-, underscore-, or whitespace-separated equivalence such as `fact-graph` ~ `fact graph`);
-      3. Any hyphenated content term has zero literal/space-equivalent matches and an unseen segment (`len >= 5`);
-      4. Candidate-pool IDF coverage falls below `MIN_IDF_COVERAGE`;
-      5. On mixed-token queries with an unmatched non-stopword content token (`len >= 4`), either no single
-         candidate chunk reaches `MIN_BEST_CHUNK_IDF_COVERAGE`, or all matched tokens are high-DF generic words.
+      3. Any hyphenated content term has zero literal/space-equivalent matches and an unseen segment (`len >= 5`).
     """
     if not content_stems or n_docs <= 0:
         return False
@@ -509,6 +507,30 @@ def _passes_oov_gate(
                     if len(seg) >= 5 and seg not in _STOPWORDS:
                         if not any(counts.get(sseg, 0) > 0 for counts in tok_counts.values()):
                             return False
+    return True
+
+
+def _passes_soft_idf_gate(
+    content_stems: Sequence[str],
+    df: dict[str, int],
+    n_docs: int,
+    *,
+    candidates: Sequence[Candidate] = (),
+    tok_counts: dict[int, dict[str, int]] | None = None,
+) -> bool:
+    """Soft IDF-weighted lexical coverage gate.
+
+    Abstains in lexical-only mode when:
+      1. Candidate-pool IDF coverage falls below `MIN_IDF_COVERAGE`;
+      2. On mixed-token queries with an unmatched non-stopword content token (`len >= 4`), either no single
+         candidate chunk reaches `MIN_BEST_CHUNK_IDF_COVERAGE`, or all matched tokens are high-DF generic words;
+      3. On long queries (`len >= 8`), no single candidate chunk reaches `MIN_SCATTERED_BEST_CHUNK_IDF`.
+
+    When `_passes_hard_anchor_gate` passed (zero unseen hard anchors) and dense embeddings are available,
+    candidates reaching `MIN_VECTOR_RESCUE_COSINE` may still be rescued by dense similarity.
+    """
+    if not content_stems or n_docs <= 0:
+        return False
     idf: dict[str, float] = {}
     total_idf = 0.0
     covered_idf = 0.0
@@ -552,6 +574,34 @@ def _passes_oov_gate(
     return True
 
 
+def _passes_oov_gate(
+    content_stems: Sequence[str],
+    df: dict[str, int],
+    n_docs: int,
+    *,
+    anchor_stems: set[str] | None = None,
+    canonical_ids: Sequence[tuple[str, str, str]] = (),
+    candidates: Sequence[Candidate] = (),
+    tok_counts: dict[int, dict[str, int]] | None = None,
+) -> bool:
+    """Combined hard-anchor + soft-IDF out-of-vocabulary abstention gate."""
+    return _passes_hard_anchor_gate(
+        content_stems,
+        df,
+        n_docs,
+        anchor_stems=anchor_stems,
+        canonical_ids=canonical_ids,
+        candidates=candidates,
+        tok_counts=tok_counts,
+    ) and _passes_soft_idf_gate(
+        content_stems,
+        df,
+        n_docs,
+        candidates=candidates,
+        tok_counts=tok_counts,
+    )
+
+
 def check_embedding(vector: object, what: str = "an embedding") -> tuple[float, ...]:
     """A list or tuple of 1 to 8192 finite numbers with a norm above 0; RagError otherwise."""
     if not isinstance(vector, (list, tuple)) or not 1 <= len(vector) <= MAX_DIMENSIONS:
@@ -585,15 +635,22 @@ def rank(
     terms: Sequence[str] | None = None,
     query: str | None = None,
     max_chunks_per_doc: int | None = None,
+    min_vector_rescue_cosine: float = MIN_VECTOR_RESCUE_COSINE,
 ) -> tuple[list[SearchHit], str | None, int]:
     """The hits, best first (ties by chunk id), the fallback reason (None when the vector half ran) and how many
     candidates the vector half scored. A negative cosine counts as 0, so a vector never lowers a text match.
 
-    When `terms` is provided, applies the anchor-aware IDF-weighted OOV abstention gate, canonical `source_ref`
-    authority prior (with index/roll-up de-boost), canonical ID filename/title boost, and per-document deduplication
-    (`max_chunks_per_doc=1` by default) before slicing to `limit`.
+    When `terms` is provided, applies the two-stage OOV abstention gate:
+      - `_passes_hard_anchor_gate`: missing canonical IDs or unseen high-specificity anchors hard-abstain (`[]`)
+        even when dense embeddings are present;
+      - `_passes_soft_idf_gate`: natural-language paraphrases with zero unseen hard anchors abstain in lexical-only
+        mode, but allow dense vector rescue for candidates with `vector_score >= min_vector_rescue_cosine`.
+    Also applies canonical `source_ref` authority prior (with index/roll-up de-boost), canonical ID filename/title
+    boost, and per-document deduplication (`max_chunks_per_doc=1` by default) before slicing to `limit`.
     """
     raw_fts: dict[int, float]
+    hard_ok = True
+    soft_ok = True
     if terms is not None:
         q_stems = _content_stems(terms)
         canonical_ids = extract_canonical_ids(terms)
@@ -620,7 +677,7 @@ def rank(
         n_docs = max((c.corpus_size or 0 for c in candidates), default=0)
         n_docs = max(n_docs, len(candidates))
         df = {t: sum(1 for counts in tok_counts.values() if counts.get(t, 0) > 0) for t in q_stems}
-        if not _passes_oov_gate(
+        hard_ok = _passes_hard_anchor_gate(
             q_stems,
             df,
             n_docs,
@@ -628,7 +685,15 @@ def rank(
             canonical_ids=canonical_ids,
             candidates=candidates,
             tok_counts=tok_counts,
-        ):
+        )
+        soft_ok = hard_ok and _passes_soft_idf_gate(
+            q_stems,
+            df,
+            n_docs,
+            candidates=candidates,
+            tok_counts=tok_counts,
+        )
+        if not soft_ok:
             raw_fts = {c.chunk_id: 0.0 for c in candidates}
         else:
             top_text_fts = max((c.fts for c in candidates if c.fts > 0), default=0.0)
@@ -671,11 +736,20 @@ def rank(
                 vectors[c.chunk_id] = max(0.0, min(1.0, score))
         except Exception:  # noqa: BLE001 - any failure of the vector half degrades to text, and says so
             reason, vectors = "vector_probe_error", {}
+    if terms is not None and not hard_ok:
+        return [], reason, len(vectors)
     hits = []
     for c in candidates:
         if reason is None:
-            score = blend(vectors.get(c.chunk_id, 0.0), fts[c.chunk_id])
-            vector_score = vectors.get(c.chunk_id)
+            v_score = vectors.get(c.chunk_id)
+            if terms is not None and not soft_ok:
+                if v_score is None or v_score < min_vector_rescue_cosine:
+                    continue
+                score = blend(v_score, 0.0)
+                vector_score = v_score
+            else:
+                score = blend(v_score or 0.0, fts[c.chunk_id])
+                vector_score = v_score
         else:
             score, vector_score = fts[c.chunk_id], None
         if score > 0:
@@ -762,9 +836,14 @@ class RagStore:
         return replace(done, embedded=produced, embedding_model=model if produced else None, embedding_error=error)
 
     def _embed(self, texts: list[str]) -> tuple[list | None, str | None]:
-        """The producer's vectors for `texts`, or (None, why): a failing producer never fails the caller."""
+        """The store's producer vectors for `texts`, or (None, why): a failing producer never fails the caller."""
+        return self._embed_with(self._embedder, texts)
+
+    @staticmethod
+    def _embed_with(producer: Any, texts: list[str]) -> tuple[list | None, str | None]:
+        """`producer`'s vectors for `texts`, or (None, why): a failing producer never fails the caller."""
         try:
-            vectors = self._embedder.embed(texts)
+            vectors = producer.embed(texts)
             if len(vectors) != len(texts):
                 raise ValueError("one vector per text")
             return [None if v is None else check_embedding(v) for v in vectors], None
@@ -772,6 +851,53 @@ class RagStore:
             if exc.__class__.__name__ == "EmbeddingError":
                 return None, str(exc)[:200]
             return None, f"the embedding producer failed ({exc.__class__.__name__})"
+
+    def reembed_missing(self, producer: Any = None, batch_size: int = 32) -> dict[str, Any]:
+        """Backfill embeddings for pre-existing chunks with `embedding_json IS NULL`, in batches, idempotently
+        without duplicating any document or chunk rows. Never raises on producer failure."""
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+            raise RagError("batch_size is a positive integer")
+        active = self._embedder if producer is None else producer
+        if active is None:
+            raise RagError("an embedding producer is required")
+        missing = self._missing_embedding_chunks()
+        model = getattr(active, "name", None)
+        if not missing:
+            return {
+                "scanned": 0,
+                "updated": 0,
+                "skipped": 0,
+                "failed": 0,
+                "embedding_model": model,
+                "embedding_error": None,
+            }
+        updated = 0
+        skipped = 0
+        failed = 0
+        error: str | None = None
+        for start in range(0, len(missing), batch_size):
+            batch = missing[start : start + batch_size]
+            vectors, err = self._embed_with(active, [content for _, content in batch])
+            if err is not None or vectors is None:
+                error = err or "the embedding producer failed"
+                failed += len(missing) - start
+                break
+            updates: list[tuple[int, str]] = []
+            for (chunk_id, _), vec in zip(batch, vectors):
+                if vec is None:
+                    skipped += 1
+                else:
+                    updates.append((chunk_id, json.dumps(list(vec), separators=(",", ":"))))
+            if updates:
+                updated += self._update_chunk_embeddings(updates)
+        return {
+            "scanned": len(missing),
+            "updated": updated,
+            "skipped": skipped,
+            "failed": failed,
+            "embedding_model": model,
+            "embedding_error": error,
+        }
 
     def search(
         self,
@@ -814,6 +940,12 @@ class RagStore:
         raise NotImplementedError
 
     def retrievals(self, run_id: str | None = None) -> list[dict]:
+        raise NotImplementedError
+
+    def _missing_embedding_chunks(self) -> list[tuple[int, str]]:
+        raise NotImplementedError
+
+    def _update_chunk_embeddings(self, updates: list[tuple[int, str]]) -> int:
         raise NotImplementedError
 
 
@@ -952,6 +1084,37 @@ class SqliteRagStore(RagStore):
         except sqlite3.Error as exc:
             raise RagError(f"the retrieval log cannot be read ({exc.__class__.__name__})") from None
         return [_retrieval(*r) for r in rows]
+
+    def _missing_embedding_chunks(self) -> list[tuple[int, str]]:
+        try:
+            with self._lock:
+                rows = self._db.execute(
+                    "SELECT chunk_id, content FROM rag_chunks WHERE embedding_json IS NULL ORDER BY chunk_id"
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise RagError(f"the store cannot be read ({exc.__class__.__name__})") from None
+        return [(int(r[0]), str(r[1])) for r in rows]
+
+    def _update_chunk_embeddings(self, updates: list[tuple[int, str]]) -> int:
+        try:
+            with self._lock:
+                self._db.execute("BEGIN IMMEDIATE")
+                try:
+                    total = 0
+                    for chunk_id, emb_json in updates:
+                        cur = self._db.execute(
+                            "UPDATE rag_chunks SET embedding_json = ?"
+                            " WHERE chunk_id = ? AND embedding_json IS NULL",
+                            (emb_json, chunk_id),
+                        )
+                        total += cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+                    self._db.execute("COMMIT")
+                    return total
+                except BaseException:
+                    self._db.execute("ROLLBACK")
+                    raise
+        except sqlite3.Error as exc:
+            raise RagError(f"the store refused the embedding update ({exc.__class__.__name__})") from None
 
 
 def _retrieval(retrieval_id: Any, run_id: Any, query: Any, ids: Any, ok: Any, reason: Any) -> dict:

@@ -1,10 +1,15 @@
 'use client'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { ChevronRight, Compass, Folder, Home } from 'lucide-react'
+import { ChevronRight, Compass, Folder, Home, Radar, type LucideIcon } from 'lucide-react'
 import { findMostSpecificNavItem } from '@/lib/hub-workspace-doc'
 import { HUB_ICONS } from './studio/HubSelfEditor'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
+
+export const SIDEBAR_ICONS: Record<string, LucideIcon> = {
+  ...HUB_ICONS,
+  radar: Radar,
+}
 
 export function CleanSidebarNav({
   collapsed,
@@ -32,7 +37,7 @@ export function CleanSidebarNav({
               </div>
             )
           }
-          const Icon = HUB_ICONS[item.icon] || Home
+          const Icon = SIDEBAR_ICONS[item.icon] || Home
           const active = item.id === activeNavId
           return (
             <Link
@@ -66,7 +71,7 @@ export function CleanSidebarNav({
         {doc.navGroups.map((group) => {
           const items = doc.navItems.filter((x) => x.group === group.id && !x.hidden)
           if (items.length === 0) return null
-          const GroupIcon = HUB_ICONS[group.icon] || Folder
+          const GroupIcon = SIDEBAR_ICONS[group.icon] || Folder
           const hasActive = items.some((x) => x.kind !== 'divider' && x.id === activeNavId)
           const isOpen = openGroups[group.id] ?? (Boolean(group.defaultOpen) || hasActive)
 
@@ -100,7 +105,7 @@ export function CleanSidebarNav({
                     if (item.kind === 'divider') {
                       return <div key={item.id} className="my-1.5 h-px bg-[var(--border)]" />
                     }
-                    const Icon = HUB_ICONS[item.icon] || Compass
+                    const Icon = SIDEBAR_ICONS[item.icon] || Compass
                     const active = item.id === activeNavId
                     return (
                       <Link

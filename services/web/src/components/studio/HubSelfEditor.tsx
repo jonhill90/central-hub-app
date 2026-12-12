@@ -38,6 +38,7 @@ import {
   Palette,
   Plug,
   Plus,
+  Radar,
   Redo2,
   RotateCcw,
   Server,
@@ -112,6 +113,7 @@ export const HUB_ICONS: Record<string, LucideIcon> = {
   lock: Lock,
   bell: Bell,
   compass: Compass,
+  radar: Radar,
   star: Star,
   heart: Heart,
 }

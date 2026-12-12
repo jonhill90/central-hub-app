@@ -124,7 +124,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
       // Untouched route pages (no blocks, not replacing) are scaffolding and never leave the browser.
       pages: next.pages
         .filter((pg) => !(pg.kind === 'route' && pg.blocks.length === 0 && pg.routeSlotMode !== 'replace'))
-        .slice(0, 12)
+        .slice(0, 40)
         .map((pg) => ({
           id: pg.id,
           slug: pg.slug,

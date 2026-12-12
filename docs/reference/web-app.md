@@ -734,7 +734,7 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 - **`/api/v1/studio/dashboards*`** (`src/app/api/v1/studio/dashboards/route.ts`, `[dashboardId]/route.ts`):
   - `GET` the list (metadata only) and `GET` one, for any signed-in caller; with loop control off, 200 `{available: false, dashboards: []}` or `dashboard: null`, and no call.
   - `PUT` and `DELETE` for an admin, from this site, with `X-Central-Hub-Actor` (loop-engine keeps it as `updated_by`); with loop control off, 503.
-  - A body is `{name, payload}`: 1 to 12 pages of at most 40 cards, at most 256 KiB as UTF-8 JSON, nothing shaped like a key. A refusal names the rule, never the value.
+  - A body is `{name, payload}`: 1 to 40 pages of at most 40 cards, at most 256 KiB as UTF-8 JSON, nothing shaped like a key. A refusal names the rule, never the value.
   - `call` takes an optional read cap for this route's answer (`MAX_ANSWER`, 1 MiB), because loop-engine escapes non-ASCII text.
 - **Cloudflare's endpoint in the browser:** `PINNED_CONNECTOR_ENDPOINTS` and `pinnedEndpoint`/`pinnedEndpointProblem` in `workbench-catalog.ts` restate loop-engine's pin.
   - `/connect`'s connector form refuses a `cloudflare` endpoint other than `https://api.cloudflare.com/client/v4` (a trailing `/` or `:443` is fine) before it saves a key to the vault or sends anything.

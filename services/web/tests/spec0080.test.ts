@@ -184,7 +184,7 @@ describe('/api/v1/studio/dashboards* (spec 0080)', () => {
       [{ name: 'x', payload: { ...withPrompt('ok'), [key]: 1 } }, 'no key'],
       [{ name: key, payload: WS }, 'looks like a key'],
       [{ name: 'x', payload: withPrompt('é '.repeat(140_000)) }, 'at most'],
-      [{ name: 'x', payload: { pages: [] } }, '1 to 12 pages'],
+      [{ name: 'x', payload: { pages: [] } }, '1 to 40 pages'],
       [{ name: 'x', payload: { pages: [{ cards: Array(41).fill({}) }] } }, 'at most 40 cards'],
       [{ name: 'x', payload: WS, extra: 1 }, 'only name and payload'],
       [{ name: '  ', payload: WS }, 'not only spaces'],

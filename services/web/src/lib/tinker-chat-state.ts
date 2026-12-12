@@ -2,6 +2,7 @@
 // Keeps exact compatibility with /api/v1/workbench/chat (specs 0038, 0043, 0044) and
 // /api/v1/workbench/chat/threads, while supporting offline multi-thread persistence per workspace.
 import { provenanceText, type WbHarnessJob } from './acpx'
+import { detectMessageSurface, isChatSurface, type ChatSurface } from './chat-surface-helpers'
 import type { WbChatThreadMessage } from './chat-threads'
 import { titleFromPrompt } from './chat-workspace'
 import {
@@ -30,6 +31,8 @@ export interface TinkerChatMsg {
   code?: string
   receiptText?: string
   provenance?: string
+  actor?: string
+  surface?: ChatSurface
   /** Synthetic UI-only greeting; never sent to /api/v1/workbench/chat as model history. */
   synthetic?: boolean
 }
@@ -186,6 +189,7 @@ export function messageFromChatResult(res: WbChatResult, fallbackAgentName: stri
     status: 'ok',
     receiptText: receiptParts.join(' · '),
     provenance,
+    surface: 'agent',
   }
 }
 
@@ -194,6 +198,8 @@ export function messageFromThreadRow(row: WbChatThreadMessage, agentName: string
   const who: TinkerChatMsg['who'] = row.role === 'user' ? 'user' : row.role === 'assistant' ? 'agent' : 'system'
   const sender = who === 'user' ? 'You' : who === 'agent' ? agentName : row.status === 'error' ? 'Failed' : 'Refused'
   const code = typeof row.metadata.code === 'string' ? row.metadata.code : undefined
+  const actor = typeof row.metadata.actor === 'string' ? row.metadata.actor : undefined
+  const surface = detectMessageSurface(row) ?? undefined
   const receiptText =
     who === 'agent' && row.model_id
       ? receipt({
@@ -223,6 +229,8 @@ export function messageFromThreadRow(row: WbChatThreadMessage, agentName: string
     code,
     receiptText,
     provenance,
+    ...(actor ? { actor } : {}),
+    ...(surface ? { surface } : {}),
   }
 }
 
@@ -237,6 +245,7 @@ export function messageFromHarnessJob(job: WbHarnessJob, agentName: string, ts: 
       ts,
       status: 'ok',
       provenance: provenanceText(job.context, job.harness),
+      surface: 'agent',
     }
   }
   return {
@@ -247,6 +256,7 @@ export function messageFromHarnessJob(job: WbHarnessJob, agentName: string, ts: 
     ts,
     status: 'error',
     code: 'harness_failed',
+    surface: 'system',
   }
 }
 
@@ -330,6 +340,8 @@ export function readLocalThreads(raw: string | null | undefined): LocalChatThrea
         ...(typeof m.code === 'string' ? { code: m.code } : {}),
         ...(typeof m.receiptText === 'string' ? { receiptText: m.receiptText } : {}),
         ...(typeof m.provenance === 'string' ? { provenance: m.provenance } : {}),
+        ...(typeof m.actor === 'string' && m.actor.trim() ? { actor: m.actor.trim() } : {}),
+        ...(isChatSurface(m.surface) ? { surface: m.surface } : {}),
         ...(m.synthetic === true ? { synthetic: true } : {}),
       })
     }

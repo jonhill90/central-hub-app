@@ -12,7 +12,11 @@ import {
 } from 'lucide-react'
 import { breadcrumb, type Nav } from '@/lib/nav'
 import type { PendingAsks, Viewer } from '@/lib/viewer'
-import type { HubThemePreset } from '@/lib/hub-workspace-doc'
+import {
+  findMostSpecificNavItem,
+  resolveStudioPageIdForPath,
+  type HubThemePreset,
+} from '@/lib/hub-workspace-doc'
 import { filterLinks, flattenNav } from '@/lib/palette'
 import { HillLogo } from './HillLogo'
 import { Avatar, Bell_ } from './TopBarTools'
@@ -112,7 +116,7 @@ export function Shell({
 }) {
   const path = usePathname()
   const router = useRouter()
-  const { doc, setDoc, studioOpen, openStudio } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, studioPageId, openStudio } = useHubWorkspace()
 
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -139,7 +143,7 @@ export function Shell({
   }, [])
 
   useEffect(() => {
-    const active = doc.navItems.find((item) => item.href !== '/' && (path === item.href || path.startsWith(`${item.href}/`)))
+    const active = findMostSpecificNavItem(doc.navItems, path)
     if (active && active.group !== 'core') {
       setOpenGroups((prev) => ({ ...prev, [active.group]: true }))
     }
@@ -185,7 +189,7 @@ export function Shell({
   const hits = filterLinks(paletteItems, sq)
   const showHits = sOpen && sq.trim().length > 0
 
-  const activeItem = doc.navItems.find((x) => (x.href === '/' ? path === '/' : path === x.href || path.startsWith(`${x.href}/`)))
+  const activeItem = findMostSpecificNavItem(doc.navItems, path)
   const trail = activeItem ? [{ label: 'Central Hub', href: '/' }, { label: activeItem.label }] : breadcrumb(nav, path)
 
   const cycleTheme = () => {
@@ -195,10 +199,7 @@ export function Shell({
   }
 
   const launchStudioForCurrentRoute = () => {
-    if (path === '/') openStudio('home')
-    else if (path === '/studio') openStudio('studio-overview')
-    else if (path.startsWith('/p/')) openStudio(path.slice(3))
-    else openStudio('home')
+    openStudio(resolveStudioPageIdForPath(path, doc, studioPageId))
   }
 
   const isChatFlush = path === '/chat' || path.startsWith('/chat/')

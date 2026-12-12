@@ -1,4 +1,5 @@
 'use client'
+import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   AlertTriangle,
@@ -6,6 +7,9 @@ import {
   ArchiveRestore,
   Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCheck,
   Copy,
   FileCode2,
   Hand,
@@ -25,6 +29,22 @@ import {
   Workflow,
   X,
 } from 'lucide-react'
+import {
+  APPROVALS_API,
+  APPROVAL_STATUS_LABELS,
+  approvalPath,
+  type Approval,
+  type ApprovalStatus,
+} from '@/lib/approvals'
+import {
+  buildChatApprovalDecisionBody,
+  detectMessageSurface,
+  formatApprovalDecisionError,
+  formatSurfaceLabel,
+  normalizePendingApprovals,
+  summarizeThreadSurfaces,
+  type PendingApprovalItem,
+} from '@/lib/chat-surface-helpers'
 import {
   JOB_DONE,
   JOB_POLL_MAX,
@@ -135,6 +155,7 @@ export function TinkerChat({
   initialThread,
   availableModels = [],
   initialMessages,
+  initialPendingApprovals,
   workspaceId,
   liveControl,
 }: {
@@ -143,6 +164,7 @@ export function TinkerChat({
   initialThread?: string
   availableModels?: string[]
   initialMessages?: TinkerChatMsg[]
+  initialPendingApprovals?: readonly (PendingApprovalItem | Approval)[]
   workspaceId?: string
   liveControl: boolean
 }) {
@@ -211,6 +233,14 @@ export function TinkerChat({
   const [loadingThreadId, setLoadingThreadId] = useState<string | null>(null)
   const [serverPins, setServerPins] = useState<string[]>([])
   const [pendingJob, setPendingJob] = useState<PendingHarnessJob | null>(null)
+  const [pendingApprovals, setPendingApprovals] = useState<PendingApprovalItem[]>(() =>
+    normalizePendingApprovals(initialPendingApprovals),
+  )
+  const [approvalsOpen, setApprovalsOpen] = useState<boolean>(
+    () => normalizePendingApprovals(initialPendingApprovals).length > 0,
+  )
+  const [approvalBusy, setApprovalBusy] = useState<string | null>(null)
+  const [approvalNotice, setApprovalNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   const mountedRef = useRef(true)
   const sendInFlightRef = useRef(false)
@@ -434,6 +464,90 @@ export function TinkerChat({
     void fetchServerThreads(agent.id, showArchived, ac.signal)
     return () => ac.abort()
   }, [useLiveThreads, agent.id, showArchived, fetchServerThreads])
+
+  // Load pending connector approvals when liveControl is enabled and no explicit SSR snapshot was passed
+  useEffect(() => {
+    if (!liveControl || initialPendingApprovals !== undefined) return
+    const ac = new AbortController()
+    ;(async () => {
+      try {
+        const res = await fetch(`${APPROVALS_API}?status=pending&limit=20`, {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+          signal: ac.signal,
+        })
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+        if (!mountedRef.current || ac.signal.aborted) return
+        if (res.ok && data.ok === true && data.result) {
+          const items = normalizePendingApprovals(data.result)
+          setPendingApprovals(items)
+          if (items.length > 0) setApprovalsOpen(true)
+        }
+      } catch {
+        /* leave pending approvals empty when unreachable or unauthorized */
+      }
+    })()
+    return () => ac.abort()
+  }, [liveControl, initialPendingApprovals])
+
+  const decidePendingApproval = async (item: PendingApprovalItem, decision: 'approve' | 'reject') => {
+    if (!liveControl || approvalBusy !== null) return
+    setApprovalBusy(`${decision}:${item.id}`)
+    setApprovalNotice(null)
+    try {
+      const res = await fetch(approvalPath(item.id, decision), {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: WRITE_HEADERS,
+        body: JSON.stringify(buildChatApprovalDecisionBody(item, decision)),
+      })
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+      if (!mountedRef.current) return
+      if (!res.ok || data.ok !== true) {
+        const code = typeof data.code === 'string' ? data.code : null
+        const reason = typeof data.reason === 'string' ? data.reason : null
+        if (res.status === 409 && (code === 'approval_not_pending' || reason === 'conflict')) {
+          setPendingApprovals((prev) => prev.filter((x) => x.id !== item.id))
+        }
+        setApprovalNotice({
+          kind: 'error',
+          text: formatApprovalDecisionError({
+            status: res.status,
+            error: typeof data.error === 'string' ? data.error : null,
+            reason,
+            code,
+          }),
+        })
+        return
+      }
+      setPendingApprovals((prev) => prev.filter((x) => x.id !== item.id))
+      if (decision === 'reject') {
+        setApprovalNotice({
+          kind: 'ok',
+          text: `${item.connectorId}.${item.action} rejected — queued write will not run.`,
+        })
+        return
+      }
+      const resObj = data.result && typeof data.result === 'object' ? (data.result as { approval?: { status?: ApprovalStatus } }) : null
+      const doneStatus = resObj?.approval?.status
+      const statusLabel = doneStatus ? APPROVAL_STATUS_LABELS[doneStatus] ?? doneStatus : 'approved'
+      setApprovalNotice({
+        kind: doneStatus === 'failed' ? 'error' : 'ok',
+        text: `${item.connectorId}.${item.action} ${statusLabel}.`,
+      })
+    } catch {
+      if (!mountedRef.current) return
+      setApprovalNotice({
+        kind: 'error',
+        text: 'Could not reach /api/v1/workbench/approvals — check loop-engine connectivity.',
+      })
+    } finally {
+      if (mountedRef.current) setApprovalBusy(null)
+    }
+  }
 
   // Load messages when an active server thread is opened and not yet cached
   useEffect(() => {
@@ -785,6 +899,7 @@ export function TinkerChat({
       text,
       ts: nowLabel,
       status: 'ok',
+      surface: 'web',
     }
 
     setInput('')
@@ -917,6 +1032,7 @@ export function TinkerChat({
           ts: formatMsgTime(),
           status: err.status === 502 ? 'error' : 'blocked',
           code: err.code,
+          surface: 'system',
         }
         if (!useLiveThreads) {
           if (localTargetId) {
@@ -951,6 +1067,7 @@ export function TinkerChat({
           text: 'Could not reach /api/v1/workbench/chat — check loop-engine connectivity.',
           ts: formatMsgTime(),
           status: 'error',
+          surface: 'system',
         }
         if (useLiveThreads) {
           invalidateThreadFetch(targetKey)
@@ -976,6 +1093,7 @@ export function TinkerChat({
       text: makeOfflineSandboxReply(originAgentName, modelChoice, text),
       ts: nowLabel,
       status: 'ok',
+      surface: 'agent',
     }
     const targetId = activeLocalThread?.id ?? localThreads[0]?.id
     if (targetId) {
@@ -1000,6 +1118,12 @@ export function TinkerChat({
   const threadCount = useLiveThreads
     ? serverThreadsByAgent[agent.id]?.length ?? 0
     : localThreads.filter((t) => showArchived || !t.archived).length
+
+  const observedSurfaces = useMemo(() => summarizeThreadSurfaces(activeMessages), [activeMessages])
+  const threadSurfaceText =
+    observedSurfaces.length > 0
+      ? `Surfaces: ${observedSurfaces.map(formatSurfaceLabel).join(' · ')}`
+      : 'Surface: Web'
 
   const renderStage = () => (
     <div className="tkr-stage">
@@ -1106,7 +1230,9 @@ export function TinkerChat({
         {stageTab === 'diff' && (
           <div className="tkr-vnc-frame">
             <div className="tkr-vnc-chrome">
-              <span>Working tree diff · 0 pending approvals</span>
+              <span>
+                Working tree diff · {pendingApprovals.length} pending approval{pendingApprovals.length === 1 ? '' : 's'}
+              </span>
               <span>Workspace config view</span>
             </div>
             <div style={{ padding: 16, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12.5, lineHeight: 1.65 }}>
@@ -1159,6 +1285,123 @@ export function TinkerChat({
         </div>
       )}
 
+      <section
+        className={`tkr-approvals-bar${pendingApprovals.length > 0 ? ' has-pending' : ''}`}
+        data-testid="chat-pending-approvals"
+        data-pending-count={pendingApprovals.length}
+        aria-label="Pending approvals"
+      >
+        <div className="tkr-approvals-head">
+          <div className="tkr-approvals-title">
+            <ClipboardCheck size={13} aria-hidden="true" />
+            <span>
+              {pendingApprovals.length === 0
+                ? '0 pending approvals'
+                : `${pendingApprovals.length} pending approval${pendingApprovals.length === 1 ? '' : 's'}`}
+            </span>
+          </div>
+          <div className="tkr-approvals-links">
+            {pendingApprovals.length > 0 && (
+              <button
+                type="button"
+                className="tkr-approvals-toggle"
+                aria-expanded={approvalsOpen}
+                onClick={() => setApprovalsOpen((prev) => !prev)}
+              >
+                {approvalsOpen ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+                {approvalsOpen ? 'Hide' : 'Review'}
+              </button>
+            )}
+            <Link href="/connect/systems" className="tkr-approvals-link">
+              Queue
+            </Link>
+            <Link href="/connect/guardrails" className="tkr-approvals-link">
+              Guardrails
+            </Link>
+          </div>
+        </div>
+
+        {approvalNotice && (
+          <p
+            className={`tkr-approvals-notice ${approvalNotice.kind}`}
+            role={approvalNotice.kind === 'error' ? 'alert' : 'status'}
+          >
+            {approvalNotice.text}
+          </p>
+        )}
+
+        {approvalsOpen && pendingApprovals.length > 0 && (
+          <ul className="tkr-approvals-list" aria-label="Queued connector approvals">
+            {pendingApprovals.map((item) => {
+              const approving = approvalBusy === `approve:${item.id}`
+              const rejecting = approvalBusy === `reject:${item.id}`
+              return (
+                <li key={item.id} className="tkr-approval-card" data-approval-id={item.id}>
+                  <div className="tkr-approval-main">
+                    <div className="tkr-approval-top">
+                      <code className="tkr-approval-action">
+                        {item.connectorId}.{item.action}
+                      </code>
+                      {item.requestedSurface && (
+                        <span
+                          className="tkr-surface-badge"
+                          title={`Requested by ${item.requestedBy}`}
+                          data-surface={item.requestedSurface}
+                        >
+                          {formatSurfaceLabel(item.requestedSurface)}
+                        </span>
+                      )}
+                      {item.payloadSha256 && (
+                        <code className="tkr-approval-digest" title={item.payloadSha256}>
+                          sha256:{item.payloadSha256.slice(0, 10)}
+                        </code>
+                      )}
+                    </div>
+                    <div className="tkr-approval-summary" title={item.summary}>
+                      {item.summary}
+                    </div>
+                    <div className="tkr-approval-meta">
+                      Requested by {item.requestedBy}
+                      {item.runId ? ` · run ${item.runId}` : ''}
+                    </div>
+                  </div>
+                  <div className="tkr-approval-btns">
+                    <button
+                      type="button"
+                      className="tkr-btn tkr-btn-primary tkr-approval-btn"
+                      disabled={!liveControl || approvalBusy !== null}
+                      title={
+                        !liveControl
+                          ? 'Enable live loop-engine control to approve queued writes'
+                          : 'Approve and execute once'
+                      }
+                      onClick={() => void decidePendingApproval(item, 'approve')}
+                    >
+                      <Check size={12} aria-hidden="true" />
+                      {approving ? 'Approving…' : 'Approve'}
+                    </button>
+                    <button
+                      type="button"
+                      className="tkr-btn tkr-approval-btn tkr-approval-reject"
+                      disabled={!liveControl || approvalBusy !== null}
+                      title={
+                        !liveControl
+                          ? 'Enable live loop-engine control to reject queued writes'
+                          : 'Reject queued write'
+                      }
+                      onClick={() => void decidePendingApproval(item, 'reject')}
+                    >
+                      <X size={12} aria-hidden="true" />
+                      {rejecting ? 'Rejecting…' : 'Reject'}
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+
       <div
         ref={streamRef}
         className={`tkr-chat-stream${focused ? ' focused' : ''}`}
@@ -1168,40 +1411,52 @@ export function TinkerChat({
         {loadingThreadId && loadingThreadId === activeServerThreadId ? (
           <div className="tkr-empty">Loading thread messages…</div>
         ) : (
-          activeMessages.map((m) => (
-            <div
-              key={m.id}
-              className={`tkr-msg${m.who === 'user' ? ' user' : m.who === 'system' ? ' tkr-msg-sys' : ''}`}
-            >
-              <div className="tkr-msg-meta">
-                {m.who === 'system' && <AlertTriangle size={12} aria-hidden="true" />}
-                <strong style={{ color: 'var(--text)' }}>{m.sender}</strong>
-                {m.code && <code className="tkr-msg-code">{m.code}</code>}
-                <span>{m.ts}</span>
-                <button
-                  type="button"
-                  className="tkr-msg-copy"
-                  aria-label={copiedMsgId === m.id ? 'Copied message' : 'Copy message'}
-                  title={copiedMsgId === m.id ? 'Copied' : 'Copy message'}
-                  onClick={() => void copyMessage(m)}
-                >
-                  {copiedMsgId === m.id ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                  {copiedMsgId === m.id ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-              {m.who === 'agent' ? (
-                <RichMessage text={m.text} />
-              ) : (
-                <div className="tkr-msg-user-body">{m.text}</div>
-              )}
-              {(m.receiptText || m.provenance) && (
-                <div className="tkr-msg-receipt">
-                  {m.receiptText && <code>{m.receiptText}</code>}
-                  {m.provenance && <span>{m.provenance}</span>}
+          activeMessages.map((m) => {
+            const surface = !m.synthetic ? detectMessageSurface(m) : null
+            return (
+              <div
+                key={m.id}
+                className={`tkr-msg${m.who === 'user' ? ' user' : m.who === 'system' ? ' tkr-msg-sys' : ''}`}
+              >
+                <div className="tkr-msg-meta">
+                  {m.who === 'system' && <AlertTriangle size={12} aria-hidden="true" />}
+                  <strong style={{ color: 'var(--text)' }}>{m.sender}</strong>
+                  {surface && (
+                    <span
+                      className="tkr-surface-badge"
+                      title={m.actor ? `Actor: ${m.actor}` : `Surface: ${formatSurfaceLabel(surface)}`}
+                      data-surface={surface}
+                    >
+                      {formatSurfaceLabel(surface)}
+                    </span>
+                  )}
+                  {m.code && <code className="tkr-msg-code">{m.code}</code>}
+                  <span>{m.ts}</span>
+                  <button
+                    type="button"
+                    className="tkr-msg-copy"
+                    aria-label={copiedMsgId === m.id ? 'Copied message' : 'Copy message'}
+                    title={copiedMsgId === m.id ? 'Copied' : 'Copy message'}
+                    onClick={() => void copyMessage(m)}
+                  >
+                    {copiedMsgId === m.id ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                    {copiedMsgId === m.id ? 'Copied' : 'Copy'}
+                  </button>
                 </div>
-              )}
-            </div>
-          ))
+                {m.who === 'agent' ? (
+                  <RichMessage text={m.text} />
+                ) : (
+                  <div className="tkr-msg-user-body">{m.text}</div>
+                )}
+                {(m.receiptText || m.provenance) && (
+                  <div className="tkr-msg-receipt">
+                    {m.receiptText && <code>{m.receiptText}</code>}
+                    {m.provenance && <span>{m.provenance}</span>}
+                  </div>
+                )}
+              </div>
+            )
+          })
         )}
 
         {sending && (
@@ -1430,7 +1685,9 @@ export function TinkerChat({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <span className="tkr-badge tkr-chat-md-only">Web · Phone · Rex</span>
+          <span className="tkr-badge tkr-chat-md-only" data-testid="chat-thread-surfaces">
+            {threadSurfaceText}
+          </span>
           <div className="tkr-segmented tkr-chat-desktop-only" role="group" aria-label="Chat layout mode">
             <button type="button" className={`tkr-seg-btn${mode === 'stage' ? ' active' : ''}`} onClick={() => setMode('stage')}>
               <Monitor size={13} /> Live Stage

@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { LayoutDashboard, Pencil, Plus, Trash2 } from 'lucide-react'
 import { LOCAL_ONLY, SYNC_LABELS, initialSync, type StudioSync } from '@/lib/studio-dashboards'
 import type { TinkerLiveData } from '@/lib/tinker-data'
@@ -17,7 +17,7 @@ export function HubPageView({
   showDashboardTabs?: boolean
   sync?: StudioSync
 }) {
-  const { doc, setDoc, openStudio } = useHubWorkspace()
+  const { doc, setDoc, openStudio, setStudioPageId } = useHubWorkspace()
   const syncState = initialSync(sync)
   const [activeDashId, setActiveDashId] = useState(pageId)
   const [creating, setCreating] = useState(false)
@@ -28,6 +28,10 @@ export function HubPageView({
   const page =
     doc.pages.find((p) => p.id === targetId || p.slug === targetId) ||
     (showDashboardTabs ? dashPages[0] : doc.pages[0])
+
+  useEffect(() => {
+    if (page?.id) setStudioPageId(page.id)
+  }, [page?.id, setStudioPageId])
 
   const createDash = () => {
     const trimmed = newName.trim()
@@ -102,7 +106,10 @@ export function HubPageView({
                   >
                     <button
                       type="button"
-                      onClick={() => setActiveDashId(p.id)}
+                      onClick={() => {
+                        setActiveDashId(p.id)
+                        setStudioPageId(p.id)
+                      }}
                       className="cursor-pointer whitespace-nowrap border-0 bg-transparent px-3 py-1.5 text-inherit"
                     >
                       {p.name}

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { Metadata, Viewport } from 'next'
 import '@/styles/app.css'
 import '@/styles/motion.css'
 import '@/styles/loops.css'
@@ -14,7 +15,23 @@ import { HubWorkspaceProvider } from '@/components/studio/HubWorkspaceProvider'
 import { Shell } from '@/components/Shell'
 import { controlAllowed } from './runs/control'
 
-export const metadata = { title: 'Central Hub', description: 'Central Hub command plane and agent workbench' }
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  interactiveWidget: 'resizes-content',
+  themeColor: 'rgb(17, 23, 26)',
+}
+
+export const metadata: Metadata = {
+  title: 'Central Hub',
+  description: 'Central Hub command plane and agent workbench',
+  appleWebApp: {
+    capable: true,
+    title: 'Central Hub',
+    statusBarStyle: 'black-translucent',
+  },
+}
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const [catalog, viewer, asks, canSendTasks, liveData] = await Promise.all([

@@ -2,13 +2,9 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ChevronRight, Compass, Folder, Home } from 'lucide-react'
+import { findMostSpecificNavItem } from '@/lib/hub-workspace-doc'
 import { HUB_ICONS } from './studio/HubSelfEditor'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
-
-function isRouteActive(path: string, href: string) {
-  if (href === '/') return path === '/'
-  return path === href || path.startsWith(`${href}/`)
-}
 
 export function CleanSidebarNav({
   collapsed,
@@ -22,6 +18,7 @@ export function CleanSidebarNav({
   const path = usePathname()
   const { doc } = useHubWorkspace()
 
+  const activeNavId = findMostSpecificNavItem(doc.navItems, path)?.id
   const coreItems = doc.navItems.filter((x) => x.group === 'core' && !x.hidden)
 
   return (
@@ -36,7 +33,7 @@ export function CleanSidebarNav({
             )
           }
           const Icon = HUB_ICONS[item.icon] || Home
-          const active = isRouteActive(path, item.href)
+          const active = item.id === activeNavId
           return (
             <Link
               key={item.id}
@@ -70,7 +67,7 @@ export function CleanSidebarNav({
           const items = doc.navItems.filter((x) => x.group === group.id && !x.hidden)
           if (items.length === 0) return null
           const GroupIcon = HUB_ICONS[group.icon] || Folder
-          const hasActive = items.some((x) => x.kind !== 'divider' && isRouteActive(path, x.href))
+          const hasActive = items.some((x) => x.kind !== 'divider' && x.id === activeNavId)
           const isOpen = openGroups[group.id] ?? (Boolean(group.defaultOpen) || hasActive)
 
           return (
@@ -104,7 +101,7 @@ export function CleanSidebarNav({
                       return <div key={item.id} className="my-1.5 h-px bg-[var(--border)]" />
                     }
                     const Icon = HUB_ICONS[item.icon] || Compass
-                    const active = isRouteActive(path, item.href)
+                    const active = item.id === activeNavId
                     return (
                       <Link
                         key={item.id}

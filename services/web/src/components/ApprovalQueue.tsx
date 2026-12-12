@@ -12,6 +12,7 @@ import { send, sentence } from './workbench-api'
 const OFF: ApprovalsView = { state: 'off', list: null, note: null, canWrite: false }
 const when = (iso: string) => iso.slice(0, 16).replace('T', ' ') + ' UTC'
 export const STALE_APPROVAL_MESSAGE = 'The approval payload digest no longer matches what you reviewed: reload and verify before approving.'
+export const SELF_APPROVAL_MESSAGE = 'Self-approval blocked (403): the requester cannot approve their own queued write. Ask another admin to approve, or reject to withdraw.'
 
 export function approvalDecisionBody(a: Pick<Approval, 'payload_sha256'>, act: 'approve' | 'reject', note: string): Record<string, string> {
   const body: Record<string, string> = {}
@@ -23,6 +24,7 @@ export function approvalDecisionBody(a: Pick<Approval, 'payload_sha256'>, act: '
 
 export function approvalErrorText(err: { status: number; error: string; code?: string | null }): string {
   if (err.status === 409 && err.code === 'stale_approval') return STALE_APPROVAL_MESSAGE
+  if (err.status === 403 && err.code === 'self_approval_forbidden') return SELF_APPROVAL_MESSAGE
   return sentence(err.error)
 }
 

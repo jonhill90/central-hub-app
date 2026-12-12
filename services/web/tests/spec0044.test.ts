@@ -246,8 +246,8 @@ describe('the pages show the harnesses (spec 0044)', () => {
   const VIEW: WorkbenchView = { state: 'on', canWrite: true, agents: [], providers: [], models: [], usage: null, connectors: [], marketplace: null, notes: {} }
   const ON: HarnessView = { state: 'on', workers: WORKERS as WbHarnessWorkers, note: null }
   it('/connect\'s card lists each worker with its host label, harnesses, state and heartbeat, the queue, and Quick Connect for each subscription', () => {
-    const html = renderToStaticMarkup(createElement(ConnectClient, { view: VIEW, harness: ON, initialTab: 'models' }))
-    // Spec 0049: the workers' panel is the fleet; each subscription's Quick Connect is a card of the one providers grid.
+    const html = renderToStaticMarkup(createElement(ConnectClient, { view: VIEW, harness: ON, initialTab: 'models', initialModelsView: 'harnesses' }))
+    // Spec 0049 + single-screen Harnesses view: the workers' panel sits beside subscription Quick Connect cards.
     expect(html).toContain('Harness workers <small class="muted">acpx</small>')
     expect(html).toContain('<b>Agent box 1</b><small><code>agent-box</code> · agent-box-1</small>')
     expect(html).toContain('<span class="hx-chip">claude-acpx</span><span class="hx-chip">codex-acpx</span>')
@@ -265,14 +265,14 @@ describe('the pages show the harnesses (spec 0044)', () => {
     const saved = { provider_id: 'claude-max-acpx', display_name: 'Claude Max (acpx)', kind: 'acpx_harness', base_url: 'acpx://claude-acpx', secret_ref: null, key_hint: null, enabled: true, status: 'connected', latency_ms: null, last_checked_at: null, has_secret_ref: false, created_at: T, updated_at: T, secret_status: 'subscription_harness', harness: 'claude-acpx' }
     const html = renderToStaticMarkup(createElement(ConnectClient, {
       view: { ...VIEW, providers: [saved] as never, models: [{ model_id: 'claude-max-acpx/default', provider_id: 'claude-max-acpx', display_name: 'd', context_window: null, capabilities: [], enabled: true, updated_at: T }] },
-      harness: { state: 'on', workers: { ...WORKERS, workers: [], count: 0, online: 0 } as WbHarnessWorkers, note: null }, initialTab: 'models',
+      harness: { state: 'on', workers: { ...WORKERS, workers: [], count: 0, online: 0 } as WbHarnessWorkers, note: null }, initialTab: 'models', initialModelsView: 'harnesses',
     }))
     expect(html.match(/Quick Connect<\/button>/g)).toHaveLength(1)
     expect(html).toContain('<span class="wb-pill ps-connected"><span class="wb-dot" aria-hidden="true"></span>connected</span>')
     expect(html).toContain('<strong>No acpx worker has registered.</strong>')
     expect(html).toContain('python -m loop_engine worker --hub-url … --token-file … --worker-id agent-box-1 --harnesses claude-acpx,codex-acpx')
     expect(html).toMatch(/<code>acpx:\/\/claude-acpx<\/code><span class="wb-tag wb-secret ok"[^>]*>Subscription · no key<\/span>/)
-    const ro = renderToStaticMarkup(createElement(ConnectClient, { view: { ...VIEW, canWrite: false }, harness: { state: 'viewer', workers: null, note: null }, initialTab: 'models' }))
+    const ro = renderToStaticMarkup(createElement(ConnectClient, { view: { ...VIEW, canWrite: false }, harness: { state: 'viewer', workers: null, note: null }, initialTab: 'models', initialModelsView: 'harnesses' }))
     expect(ro).toContain('The acpx workers and their jobs are shown to admins (lab-admins) only.')
     expect(ro).not.toContain('hx-workers')
     expect(ro).toMatch(/<button type="button" class="btn sm primary" disabled=""[^>]*title="Quick Connect needs loop control on and an admin/)

@@ -31,9 +31,9 @@ const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticM
 const src = (f: string) => readFileSync(f, 'utf8')
 const ids = (items: readonly HubNavItem[], group: string) => items.filter((i) => i.group === group).map((i) => i.id)
 
-describe('IA v3 Knowledge drawer (schemaVersion 2)', () => {
+describe('IA v3 Knowledge drawer & v3 drawer split (schemaVersion 3)', () => {
   it('holds Notebook, Library, Memories, Dictionary, Fact Graph, Signals and Loop Definitions; core stays five links', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(2)
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(3)
     expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['knowledge', 'infra', 'connect', 'admin'])
     expect(DEFAULT_NAV_GROUPS[0]).toMatchObject({ id: 'knowledge', label: 'Knowledge', icon: 'book' })
     const know = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'knowledge')
@@ -42,9 +42,11 @@ describe('IA v3 Knowledge drawer (schemaVersion 2)', () => {
       ['Fact Graph', '/facts'], ['Signals', '/signals'], ['Loop Definitions', '/loops'],
     ])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.label)).toEqual(['Home', 'Chat', 'Work', 'Agents', 'Studio'])
-    expect(ids(DEFAULT_NAV_ITEMS, 'infra')).toEqual(['systems', 'runs', 'architecture'])
+    expect(ids(DEFAULT_NAV_ITEMS, 'infra')).toEqual(['systems', 'runs', 'architecture', 'connect-sys'])
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'architecture')?.label).toBe('Harness')
-    expect(ids(DEFAULT_NAV_ITEMS, 'admin')).toEqual(['profile'])
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'connect-sys')?.label).toBe('Platform Connectors')
+    expect(ids(DEFAULT_NAV_ITEMS, 'admin')).toEqual(['connect-id', 'profile'])
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'connect-id')?.label).toBe('Identity & SSO')
     expect(DEFAULT_NAV_ITEMS.some((i) => i.group === 'build')).toBe(false)
     expect(new Set(DEFAULT_NAV_ITEMS.map((i) => i.id)).size).toBe(DEFAULT_NAV_ITEMS.length)
   })
@@ -59,9 +61,9 @@ describe('IA v3 Knowledge drawer (schemaVersion 2)', () => {
     schemaVersion: 1, theme: 'github', density: 'compact', navGroups: LEGACY_V1_NAV_GROUPS, navItems: LEGACY_V1_NAV_ITEMS, pages: DEFAULT_WORKSPACE_DOC.pages, ...over,
   })
 
-  it('upgrades an untouched v1 doc to the v2 defaults and keeps theme, density and pages', () => {
+  it('upgrades an untouched v1 doc to the v3 defaults and keeps theme, density and pages', () => {
     const out = migrateWorkspaceDoc(v1())!
-    expect(out.schemaVersion).toBe(2)
+    expect(out.schemaVersion).toBe(3)
     expect(out.navGroups).toEqual(DEFAULT_NAV_GROUPS)
     expect(out.navItems).toEqual(DEFAULT_NAV_ITEMS)
     expect(out.theme).toBe('github')
@@ -78,17 +80,19 @@ describe('IA v3 Knowledge drawer (schemaVersion 2)', () => {
     const pages = [...DEFAULT_WORKSPACE_DOC.pages, { id: 'page-ops', slug: 'ops-wall', name: 'Ops Wall', kind: 'custom' as const, blocks: [] }]
     const items = LEGACY_V1_NAV_ITEMS.map((i) => (i.id === 'chat' ? renamedChat : i.id === 'signals' ? hiddenSignals : i)).concat([custom, myItem])
     const out = migrateWorkspaceDoc(v1({ pages, navItems: items, navGroups: [...LEGACY_V1_NAV_GROUPS, myGroup] }))!
-    expect(out.schemaVersion).toBe(2)
+    expect(out.schemaVersion).toBe(3)
     expect(out.pages.map((p) => p.slug)).toContain('ops-wall')
     const byId = new Map(out.navItems.map((i) => [i.id, i]))
     expect(byId.get('nav-ops-wall')).toEqual(custom)
     expect(byId.get('nav-mine')).toEqual(myItem)
     expect(byId.get('chat')).toEqual(renamedChat)
     expect(byId.get('signals')).toEqual(hiddenSignals)
-    // untouched defaults move to the v2 definition
+    // untouched defaults move to the v3 definition
     expect(byId.get('loops')).toMatchObject({ label: 'Loop Definitions', group: 'knowledge' })
     expect(byId.get('facts')).toMatchObject({ label: 'Fact Graph', group: 'knowledge' })
     expect(byId.get('notebook')).toMatchObject({ href: '/notebook', group: 'knowledge' })
+    expect(byId.get('connect-sys')).toMatchObject({ label: 'Platform Connectors', group: 'infra' })
+    expect(byId.get('connect-id')).toMatchObject({ label: 'Identity & SSO', group: 'admin' })
     expect(byId.has('knowledge')).toBe(false)
     expect(byId.get('library')?.href).toBe('/knowledge/library')
     expect(byId.get('memories')?.href).toBe('/knowledge/memories')
@@ -108,12 +112,12 @@ describe('IA v3 Knowledge drawer (schemaVersion 2)', () => {
     expect(out.navItems.find((i) => i.id === 'signals')).toEqual(hiddenSignals)
   })
 
-  it('passes a v2 doc through, and refuses anything that is not a v1 or v2 doc with pages', () => {
+  it('passes a v3 doc through, and refuses anything that is not a v1, v2 or v3 doc with pages', () => {
     const doc = { ...DEFAULT_WORKSPACE_DOC, theme: 'light' as const }
     expect(migrateWorkspaceDoc(doc)).toBe(doc)
     expect(migrateWorkspaceDoc(null)).toBeNull()
     expect(migrateWorkspaceDoc('x')).toBeNull()
-    expect(migrateWorkspaceDoc({ schemaVersion: 3, pages: DEFAULT_WORKSPACE_DOC.pages })).toBeNull()
+    expect(migrateWorkspaceDoc({ schemaVersion: 4, pages: DEFAULT_WORKSPACE_DOC.pages })).toBeNull()
     expect(migrateWorkspaceDoc({ schemaVersion: 1, pages: [] })).toBeNull()
   })
 

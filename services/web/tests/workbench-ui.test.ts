@@ -242,10 +242,13 @@ describe('C1 Connect & Guardrails (spec 0036)', () => {
     expect(html).toMatch(/>Configure<\/button>/)
     expect(html).toContain('aria-label="Remove anthropic"')
   })
-  it('lists the models with real switches and the five sections\' tab strip, each section its own route', () => {
+  it('lists the models with real switches and contextual drawer section strips per route', () => {
     const html = connect(view())
-    for (const t of ['AI Models &amp; Harnesses', 'Identity &amp; Access', 'Systems &amp; Infrastructure', 'Marketplaces, Plugins &amp; Skills', 'Guardrails &amp; Vault']) expect(html).toContain(t)
-    for (const h of ['/connect/identity', '/connect/systems', '/connect/extensions', '/connect/guardrails']) expect(html).toContain(`href="${h}"`)
+    for (const t of ['AI Models &amp; Harnesses', 'Marketplaces, Plugins &amp; Skills', 'Guardrails &amp; Vault']) expect(html).toContain(t)
+    for (const h of ['/connect/extensions', '/connect/guardrails']) expect(html).toContain(`href="${h}"`)
+    expect(html).not.toContain('href="/connect/identity"')
+    expect(connect(view(), 'connectors')).toContain('href="/connect/systems"')
+    expect(connect(view(), 'identity')).toContain('href="/connect/identity"')
     expect(html).toContain('Available Models')
     expect(html).toContain('role="switch" aria-checked="true" aria-label="Disable claude-sonnet-5-5"')
     expect(html).toContain('role="switch" aria-checked="false" aria-label="Enable claude-haiku-5-5"')

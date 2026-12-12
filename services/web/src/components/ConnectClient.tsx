@@ -1,38 +1,58 @@
 'use client'
-// /connect, the Connect workspace. Spec 0036 made it one page, C1 Connect & Guardrails: every saved model provider and a
-// slot for each common one, then four tabs. Spec 0049 splits it into five sections, each its own route under one tab strip
-// (CONNECT_TABS): AI Models & Harnesses (/connect), Identity & Access (/connect/identity), Systems & Infrastructure
-// (/connect/systems), Marketplaces, Plugins & Skills (/connect/extensions) and Guardrails & Vault (/connect/guardrails);
-// spec 0036's ?tab= links are sent on to them. Read on the server through /api/v1/workbench/*, changed through it by an
-// admin with loop control on; anyone else sees it read-only. A key is never typed into a row, sent or shown.
-//
-// AI Models & Harnesses is one Providers & Harnesses grid (connect-catalog.ts): each saved provider, then each one that can
-// be connected and is not, each once (a subscription harness's Quick Connect, a direct API's slot, an open-weight
-// preset), every card with its brand mark (BrandIcon.tsx) and its Speed / Lane badge, narrowed by lane (All,
-// Subscriptions, Open-Weight, API, Local). Spec 0047's separate Fast Open-Weight section is gone: open-weight is a lane,
-// not a place. Then the models table and the acpx workers (HarnessWorkers.tsx). Spec 0045: a provider form takes its key
-// in a password field and Save & Test stores it in the vault (VaultKeyField.tsx). Spec 0044: an acpx_harness provider's
-// base_url is one of the acpx:// harnesses, and it has no secret_ref or key hint at all.
-// Spec 0075: each card wears its c1 egress badge (C1EgressBadge.tsx): an OmniRoute on the VPS says `Reachable from c1`
-// through the vps-egress proxy or `Needs egress switch` until the deployment allowlists its host.
+// /connect workspace client. De-crowds AI Models & Harnesses (/connect), Platform Connectors (/connect/systems),
+// Identity & SSO (/connect/identity), and Extensions & MCP (/connect/extensions) into focused single-screen views
+// controlled by top-bar URL-synced View Switchers (?view=...), with contextual drawer section links.
 import { PolicyGatePictogram, SpendGauge } from './GuardrailVisuals'
 import Link from 'next/link'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, Cpu, Fingerprint, KeyRound, Lock, Plug, Plus, RefreshCw, Search, Server, ShieldCheck, Store, Trash2, X, Zap } from 'lucide-react'
 import {
-  ACPX_HARNESS_CHOICES, CONNECT_TABS, COST_RE, KIND_LABELS, PROVIDER_KIND_CHOICES, isHarnessKind, SECRET_STATUS_LABELS, STATUS_LABELS,
+  Activity,
+  Cpu,
+  Fingerprint,
+  KeyRound,
+  Layers,
+  Lock,
+  Plug,
+  Plus,
+  RefreshCw,
+  Search,
+  Server,
+  ShieldCheck,
+  Store,
+  Trash2,
+  UserRound,
+  X,
+  Zap,
+} from 'lucide-react'
+import {
+  ACPX_HARNESS_CHOICES, COST_RE, KIND_LABELS, PROVIDER_KIND_CHOICES, isHarnessKind, SECRET_STATUS_LABELS, STATUS_LABELS,
   costText, ctx, filterModels, looksLikeKey, money, num, priceText,
   type ConnectTab, type ProviderKind, type ProviderSlot, type WbAgent, type WbModel, type WbProvider, type WorkbenchView,
 } from '@/lib/workbench-catalog'
-import { QUICK_HARNESSES, quickModelBody, quickProviderBody, type HarnessView, type QuickHarness } from '@/lib/acpx'
+import {
+  CONNECT_EXTENSIONS_VIEWS,
+  CONNECT_MODELS_VIEWS,
+  parseConnectExtensionsView,
+  parseConnectModelsView,
+  sectionLinksForConnectTab,
+  type ConnectExtensionsView,
+  type ConnectIdentityView,
+  type ConnectModelsView,
+  type ConnectSystemsView,
+  type SectionNavIcon,
+} from '@/lib/connect-views'
+import { aiPillar } from '@/lib/connector-pillars'
+import { quickModelBody, quickProviderBody, type HarnessView, type QuickHarness } from '@/lib/acpx'
 import { LANE_FILTERS, catalogEntry, matchesLane, savedLane, unsavedCatalog, type CatalogEntry, type LaneFilter } from '@/lib/connect-catalog'
 import { providerSlug } from '@/lib/brand-icons'
 import type { IdentityView } from '@/lib/identity'
 import type { SkillSourcesView } from '@/lib/skill-sources'
 import type { ApprovalsView } from '@/lib/approvals'
 import type { PaperclipView } from '@/lib/paperclip'
-import { ConnectorsTab, MarketplaceTab } from './ConnectCapabilities'
+import { ConnectorsTab, MarketplaceTab, McpExtensionsPanel } from './ConnectCapabilities'
 import { ConnectIdentity } from './ConnectIdentity'
+import { ConnectRuntimePanel } from './ConnectPillars'
+import { ConnectViewSwitcher, useUrlSyncedView } from './ConnectViewSwitcher'
 import { SkillSourcesPanel } from './SkillSourcesPanel'
 import { HarnessWorkersCard } from './HarnessWorkers'
 import { BrandTile } from './BrandIcon'
@@ -46,7 +66,17 @@ import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type Vaul
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
 const ADMIN_ONLY = 'Quick Connect needs loop control on and an admin (lab-admins)'
-const TAB_ICONS: Record<ConnectTab, typeof Cpu> = { models: Cpu, identity: Fingerprint, connectors: Server, marketplace: Store, policies: ShieldCheck }
+const NAV_ICONS: Record<SectionNavIcon, typeof Cpu> = {
+  cpu: Cpu,
+  store: Store,
+  shield: ShieldCheck,
+  server: Server,
+  plug: Plug,
+  activity: Activity,
+  layers: Layers,
+  fingerprint: Fingerprint,
+  user: UserRound,
+}
 
 type Feedback = { kind: 'ok' | 'error'; text: string } | null
 interface ProviderForm { mode: 'create' | 'edit'; provider_id: string; display_name: string; kind: ProviderKind; base_url: string; secret_ref: string; key_hint: string; lane: Exclude<Lane, 'subscription'> }
@@ -86,20 +116,46 @@ const probeText = (id: string, r: Probe) => {
 }
 const byProvider = (a: WbModel, b: WbModel) => a.provider_id.localeCompare(b.provider_id) || a.model_id.localeCompare(b.model_id)
 
-/** Spec 0049: the Connect workspace's tab strip, one link a section, the current one marked. */
+/** Contextual section strip aligned with the sidebar drawer split: Connect shows only AI & agent sections, while
+ *  Platform Connectors shows Infra sections and Identity & SSO shows Admin sections. */
 export function ConnectNav({ current }: { current: ConnectTab }) {
+  const { ariaLabel, links } = sectionLinksForConnectTab(current)
   return (
-    <nav className="cx-nav" aria-label="Connect sections">
-      {CONNECT_TABS.map((t) => {
-        const Icon = TAB_ICONS[t.id]
+    <nav className="cx-nav" aria-label={ariaLabel}>
+      {links.map((t) => {
+        const Icon = NAV_ICONS[t.icon]
         return <Link key={t.id} href={t.href} aria-current={t.id === current ? 'page' : undefined}><Icon size={15} aria-hidden="true" />{t.label}</Link>
       })}
     </nav>
   )
 }
 
-export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault = VAULT_OFF, initialTab, initialModal, identity, sources, approvals, paperclip, lead, tail }: {
-  view: WorkbenchView; harness?: HarnessView; vault?: VaultView; initialTab: ConnectTab; initialModal?: boolean
+export function ConnectClient({
+  view,
+  harness = HARNESS_OFF,
+  vault: initialVault = VAULT_OFF,
+  initialTab,
+  initialModal,
+  initialModelsView = 'models',
+  initialSystemsView = 'connectors',
+  initialIdentityView = 'sso',
+  initialExtensionsView = 'skills',
+  identity,
+  sources,
+  approvals,
+  paperclip,
+  lead,
+  tail,
+}: {
+  view: WorkbenchView
+  harness?: HarnessView
+  vault?: VaultView
+  initialTab: ConnectTab
+  initialModal?: boolean
+  initialModelsView?: ConnectModelsView
+  initialSystemsView?: ConnectSystemsView
+  initialIdentityView?: ConnectIdentityView
+  initialExtensionsView?: ConnectExtensionsView
   /** Spec 0049: the sign-in settings and viewer, for Identity & Access. */
   identity?: IdentityView
   /** Spec 0049: the skill source registry's first read, for the extensions section. */
@@ -107,7 +163,7 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
   /** Spec 0059: the approval queue's first read, and Paperclip's status, for Systems & Infrastructure. */
   approvals?: ApprovalsView
   paperclip?: PaperclipView
-  /** Spec 0077: a section's own panel under the tabs (the two pillars on /connect), and one after it (the auth matrix). */
+  /** Compact section summary strip under the tabs, and optional trailing slot. */
   lead?: ReactNode
   tail?: ReactNode
 }) {
@@ -117,10 +173,41 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
   const [models, setModels] = useState<WbModel[]>(view.models ?? [])
   const [form, setForm] = useState<ProviderForm | null>(initialModal && view.canWrite && initialTab === 'models' ? BLANK : null)
   const [fb, setFb] = useState<Feedback>(null)
+  const [modelsView, setModelsView] = useUrlSyncedView<ConnectModelsView>(
+    initialModelsView,
+    parseConnectModelsView,
+    'models',
+  )
+  const [extensionsView, setExtensionsView] = useUrlSyncedView<ConnectExtensionsView>(
+    initialExtensionsView,
+    parseConnectExtensionsView,
+    'skills',
+  )
   const tab = initialTab
   const onVault = (ref: string, present: boolean) => setVault((v) => withRef(v, ref, present))
   const putProvider = (p: WbProvider) => setProviders((ps) => (ps.some((x) => x.provider_id === p.provider_id) ? ps.map((x) => (x.provider_id === p.provider_id ? p : x)) : [...ps, p].sort((a, b) => a.provider_id.localeCompare(b.provider_id))))
   const putModel = (m: WbModel) => setModels((ms) => [...ms.filter((x) => x.model_id !== m.model_id), m].sort(byProvider))
+
+  const modelsTabs = CONNECT_MODELS_VIEWS.map((v) => ({
+    id: v.id,
+    label: v.label,
+    badge:
+      v.id === 'models'
+        ? live && view.providers ? providers.length : undefined
+        : v.id === 'harnesses'
+          ? harness.state === 'on' && harness.workers ? `${harness.workers.online}/${harness.workers.count}` : undefined
+          : undefined,
+  }))
+
+  const market = view.marketplace
+  const extensionsTabs = CONNECT_EXTENSIONS_VIEWS.map((v) => ({
+    id: v.id,
+    label: v.label,
+    badge:
+      v.id === 'skills'
+        ? market ? market.skills : undefined
+        : market ? market.items.length - market.skills : undefined,
+  }))
 
   return (
     <>
@@ -136,24 +223,114 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
 
       {tab === 'models' && (
         <>
-          <ProvidersGrid view={view} harness={harness} vault={vault} providers={providers} models={models} setProviders={setProviders} setModels={setModels}
-            putProvider={putProvider} putModel={putModel} onForm={setForm} setFb={setFb} />
-          <section className="wb-cpanel cx-models" aria-labelledby="cx-models-title">
-            <div className="cx-panel-h"><h2 id="cx-models-title"><Cpu size={17} aria-hidden="true" />Available Models <span className="wb-count">{live ? models.length : '—'}</span></h2></div>
-            <div className="wb-cbody"><ModelsTab live={live} note={view.notes.models ?? null} providers={providers} models={models} setModels={setModels} canWrite={view.canWrite} /></div>
-          </section>
-          <HarnessWorkersCard harness={harness} />
+          <ConnectViewSwitcher
+            tabs={modelsTabs}
+            active={modelsView}
+            onSelect={setModelsView}
+            ariaLabel="AI and harnesses views"
+            idPrefix="cx-ai"
+            testId="connect-view-switcher"
+          />
+          <div
+            role="tabpanel"
+            id={`cx-ai-panel-${modelsView}`}
+            aria-labelledby={`cx-ai-tab-${modelsView}`}
+            className="cx-view-panel"
+            data-view-panel={modelsView}
+          >
+            {modelsView === 'models' && (
+              <>
+                <ProvidersGrid
+                  view={view}
+                  harness={harness}
+                  vault={vault}
+                  providers={providers}
+                  models={models}
+                  setProviders={setProviders}
+                  setModels={setModels}
+                  putProvider={putProvider}
+                  putModel={putModel}
+                  onForm={setForm}
+                  setFb={setFb}
+                  foldUnsavedWhenSaved
+                />
+                <section className="wb-cpanel cx-models" aria-labelledby="cx-models-title">
+                  <div className="cx-panel-h"><h2 id="cx-models-title"><Cpu size={17} aria-hidden="true" />Available Models <span className="wb-count">{live ? models.length : '—'}</span></h2></div>
+                  <div className="wb-cbody"><ModelsTab live={live} note={view.notes.models ?? null} providers={providers} models={models} setModels={setModels} canWrite={view.canWrite} /></div>
+                </section>
+              </>
+            )}
+
+            {modelsView === 'harnesses' && (
+              <div data-testid="connect-harnesses-view">
+                <HarnessWorkersCard harness={harness} />
+                <ProvidersGrid
+                  view={view}
+                  harness={harness}
+                  vault={vault}
+                  providers={providers}
+                  models={models}
+                  setProviders={setProviders}
+                  setModels={setModels}
+                  putProvider={putProvider}
+                  putModel={putModel}
+                  onForm={setForm}
+                  setFb={setFb}
+                  fixedLane="subscription"
+                  heading="Subscription Harnesses"
+                />
+              </div>
+            )}
+
+            {modelsView === 'runtime' && (
+              <ConnectRuntimePanel
+                ai={aiPillar({ ...view, providers }, harness)}
+                providers={providers}
+                canTest={live && view.canWrite}
+              />
+            )}
+          </div>
         </>
       )}
-      {tab === 'identity' && <ConnectIdentity view={view} identity={identity} />}
-      {tab === 'connectors' && <ConnectorsTab view={view} vault={vault} onVault={onVault} approvals={approvals} paperclip={paperclip} />}
+      {tab === 'identity' && <ConnectIdentity view={view} identity={identity} initialView={initialIdentityView} />}
+      {tab === 'connectors' && (
+        <ConnectorsTab
+          view={view}
+          vault={vault}
+          onVault={onVault}
+          approvals={approvals}
+          paperclip={paperclip}
+          initialView={initialSystemsView}
+        />
+      )}
       {tab === 'marketplace' && (
         <>
-          <SkillSourcesPanel view={sources} />
-          <section className="wb-cpanel cx-market" aria-labelledby="cx-market-title">
-            <div className="cx-panel-h"><h2 id="cx-market-title"><Store size={17} aria-hidden="true" />Bundled marketplace</h2></div>
-            <div className="wb-cbody"><MarketplaceTab view={view} /></div>
-          </section>
+          <ConnectViewSwitcher
+            tabs={extensionsTabs}
+            active={extensionsView}
+            onSelect={setExtensionsView}
+            ariaLabel="Extensions and MCP views"
+            idPrefix="cx-ext"
+            testId="extensions-view-switcher"
+          />
+          <div
+            role="tabpanel"
+            id={`cx-ext-panel-${extensionsView}`}
+            aria-labelledby={`cx-ext-tab-${extensionsView}`}
+            className="cx-view-panel"
+            data-view-panel={extensionsView}
+          >
+            {extensionsView === 'skills' && (
+              <>
+                <SkillSourcesPanel view={sources} />
+                <section className="wb-cpanel cx-market" aria-labelledby="cx-market-title">
+                  <div className="cx-panel-h"><h2 id="cx-market-title"><Store size={17} aria-hidden="true" />Bundled marketplace</h2></div>
+                  <div className="wb-cbody"><MarketplaceTab view={view} /></div>
+                </section>
+              </>
+            )}
+            {extensionsView === 'mcp' && <McpExtensionsPanel view={view} />}
+          </div>
         </>
       )}
       {tab === 'policies' && <GuardrailsSection view={view} vault={vault} />}
@@ -166,16 +343,43 @@ export function ConnectClient({ view, harness = HARNESS_OFF, vault: initialVault
   )
 }
 
-/** Spec 0049: the one Providers & Harnesses grid: the saved providers, then what can be connected and is not, each once,
- *  narrowed by the lane filter. */
-function ProvidersGrid({ view, harness, vault, providers, models, setProviders, setModels, putProvider, putModel, onForm, setFb }: {
-  view: WorkbenchView; harness: HarnessView; vault: VaultView; providers: WbProvider[]; models: WbModel[]
-  setProviders: (f: (p: WbProvider[]) => WbProvider[]) => void; setModels: (f: (m: WbModel[]) => WbModel[]) => void
-  putProvider: (p: WbProvider) => void; putModel: (m: WbModel) => void; onForm: (f: ProviderForm) => void; setFb: (f: Feedback) => void
+/** Spec 0049: the Providers & Harnesses grid: the saved providers, then what can be connected and is not, each once,
+ *  narrowed by the lane filter (or locked to a specific lane such as subscription harnesses). */
+function ProvidersGrid({
+  view,
+  harness,
+  vault,
+  providers,
+  models,
+  setProviders,
+  setModels,
+  putProvider,
+  putModel,
+  onForm,
+  setFb,
+  fixedLane,
+  heading,
+  foldUnsavedWhenSaved = false,
+}: {
+  view: WorkbenchView
+  harness: HarnessView
+  vault: VaultView
+  providers: WbProvider[]
+  models: WbModel[]
+  setProviders: (f: (p: WbProvider[]) => WbProvider[]) => void
+  setModels: (f: (m: WbModel[]) => WbModel[]) => void
+  putProvider: (p: WbProvider) => void
+  putModel: (m: WbModel) => void
+  onForm: (f: ProviderForm) => void
+  setFb: (f: Feedback) => void
+  fixedLane?: LaneFilter
+  heading?: string
+  foldUnsavedWhenSaved?: boolean
 }) {
   const live = view.state === 'on'
   const canWrite = view.canWrite
-  const [lane, setLane] = useState<LaneFilter>('all')
+  const [laneState, setLane] = useState<LaneFilter>(fixedLane ?? 'all')
+  const lane = fixedLane ?? laneState
   const [busy, setBusy] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
   const admin = harness.state === 'on'
@@ -183,6 +387,8 @@ function ProvidersGrid({ view, harness, vault, providers, models, setProviders, 
   const unsaved = unsavedCatalog(providers)
   const saved = providers.map((p) => ({ p, ...savedLane(p) }))
   const count = (f: LaneFilter) => saved.filter((x) => matchesLane(x, f)).length + unsaved.filter((e) => matchesLane(e, f)).length
+  const shownSaved = saved.filter((x) => matchesLane(x, lane))
+  const shownUnsaved = unsaved.filter((e) => matchesLane(e, lane))
 
   async function test(id: string) {
     setBusy(`test:${id}`); setFb(null)
@@ -230,57 +436,91 @@ function ProvidersGrid({ view, harness, vault, providers, models, setProviders, 
     setFb({ kind: 'ok', text: `Connected ${q.display_name}: give an agent ${q.model_id} in Studio to chat through ${q.harness}.` })
   }
 
+  const renderSavedCard = ({ p, lane: l }: (typeof shownSaved)[number]) => {
+    const entry = catalogEntry(p.provider_id)
+    const preset = entry?.origin === 'preset' ? entry.preset : null
+    const missing = preset ? missingModels(preset, models) : []
+    const quick = entry?.origin === 'harness' ? entry.harness : null
+    return (
+      <article key={p.provider_id} className="wb-pv" data-lane={l}>
+        <div className="wb-pv-top">
+          <BrandTile slug={providerSlug(p)} />
+          <span className="wb-pv-t"><b>{p.display_name}</b><small>{KIND_LABELS[p.kind]} · {p.provider_id}</small></span>
+          <ProviderStatusPill status={p.status} />
+        </div>
+        <p className="wb-pv-lane"><LaneBadge lane={l} tokens_per_sec={p.tokens_per_sec} /></p>
+        <C1EgressBadge egress={p.c1_egress ?? providerC1Egress(p.kind, p.base_url, {})} showReachable={p.kind === 'openai_compatible'} />
+        <dl className="wb-pv-meta">
+          <div><dt>Latency</dt><dd>{p.latency_ms !== null ? `${num(p.latency_ms)} ms` : p.last_checked_at ? 'No answer' : 'Not tested'}</dd></div>
+          <div><dt>Speed</dt><dd>{typeof p.tokens_per_sec === 'number' ? `${p.tokens_per_sec >= 100 ? Math.round(p.tokens_per_sec) : p.tokens_per_sec.toFixed(1)} tok/s` : 'Not measured'}</dd></div>
+          <div><dt>Models</dt><dd>{models.filter((m) => m.provider_id === p.provider_id).length}</dd></div>
+          <div><dt>Enabled</dt><dd>{p.enabled ? 'yes' : 'no'}</dd></div>
+        </dl>
+        <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" />{storedInVault(p.secret_ref, vault.status) && <span className="vault-pill">In vault</span>}<code>{isHarnessKind(p.kind) ? p.base_url : p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}
+          {p.secret_status && <span className={`wb-tag wb-secret ${['ready', 'not_required', 'subscription_harness'].includes(p.secret_status) ? 'ok' : 'warn'}`} title="Whether loop-engine can find this provider's key now (spec 0038)">{SECRET_STATUS_LABELS[p.secret_status]}</span>}</p>
+        <div className="wb-pv-foot">
+          <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? 'Probe the provider\'s model list once, with no key' : READ_ONLY} onClick={() => test(p.provider_id)}><RefreshCw size={14} aria-hidden="true" />{busy === `test:${p.provider_id}` ? 'Testing…' : 'Test'}</button>
+          <button type="button" className="btn sm" disabled={!canWrite} title={canWrite ? undefined : READ_ONLY} onClick={() => onForm(formFor(p, 'edit'))}>Configure</button>
+          {preset && missing.length > 0 && <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? missing.map((m) => m.model_id).join(', ') : READ_ONLY} onClick={() => addModels(preset)}><Plus size={14} aria-hidden="true" />{busy === `models:${p.provider_id}` ? 'Adding…' : `Add ${missing.length} suggested model${missing.length === 1 ? '' : 's'}`}</button>}
+          {quick && !models.some((m) => m.model_id === quick.model_id) && <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? `Add ${quick.model_id}` : ADMIN_ONLY} onClick={() => quickConnect(quick)}><Zap size={14} aria-hidden="true" />Add model</button>}
+          {confirm === p.provider_id ? (
+            <>
+              <button type="button" className="btn sm danger" disabled={busy !== null} onClick={() => removeProvider(p.provider_id)}>Remove with models</button>
+              <button type="button" className="btn sm" onClick={() => setConfirm(null)}>Keep</button>
+            </>
+          ) : <button type="button" className="wb-ibtn x" disabled={!canWrite} aria-label={`Remove ${p.provider_id}`} title={canWrite ? 'Remove' : READ_ONLY} onClick={() => setConfirm(p.provider_id)}><Trash2 size={15} aria-hidden="true" /></button>}
+        </div>
+      </article>
+    )
+  }
+
+  const renderUnsavedCards = () =>
+    shownUnsaved.map((e) => (
+      <OfferCard
+        key={e.provider_id}
+        e={e}
+        canWrite={canWrite}
+        busy={busy}
+        admin={admin}
+        serving={serving}
+        onConnect={() => (e.origin === 'slot' ? onForm(formFor(e.slot, 'create')) : e.origin === 'preset' ? onForm(presetForm(e.preset)) : quickConnect(e.harness))}
+      />
+    ))
+
+  const shouldFoldUnsaved = foldUnsavedWhenSaved && shownSaved.length > 0 && shownUnsaved.length > 0
+
   return (
     <section className="cx-providers" aria-labelledby="cx-pv-title">
       <div className="wb-cx-head">
-        <h2 id="cx-pv-title">Providers &amp; Harnesses <span className="wb-count">{live && view.providers ? `${providers.length} saved` : '—'}</span></h2>
+        {heading ? (
+          <h2 id="cx-pv-title">{heading} <span className="wb-count">{live && view.providers ? `${shownSaved.length} saved` : '—'}</span></h2>
+        ) : (
+          <h2 id="cx-pv-title">Providers &amp; Harnesses <span className="wb-count">{live && view.providers ? `${providers.length} saved` : '—'}</span></h2>
+        )}
         <button type="button" className="btn primary sm" disabled={!canWrite} title={canWrite ? 'Connect or configure a provider' : READ_ONLY} onClick={() => onForm(BLANK)}><Plus size={15} aria-hidden="true" />Connect / Configure Provider</button>
       </div>
-      <div className="wb-chips cx-lanes" role="group" aria-label="Lane">
-        {LANE_FILTERS.map((f) => <button key={f.id} type="button" className="wb-chip" aria-pressed={lane === f.id} data-lane-filter={f.id} onClick={() => setLane(f.id)}>{f.label}<span className="wb-n">{count(f.id)}</span></button>)}
-      </div>
+      {!fixedLane && (
+        <div className="wb-chips cx-lanes" role="group" aria-label="Lane">
+          {LANE_FILTERS.map((f) => <button key={f.id} type="button" className="wb-chip" aria-pressed={lane === f.id} data-lane-filter={f.id} onClick={() => setLane(f.id)}>{f.label}<span className="wb-n">{count(f.id)}</span></button>)}
+        </div>
+      )}
       {view.notes.providers && <p className="needs">The providers cannot be read: {view.notes.providers}.</p>}
-      <div className="wb-pvgrid">
-        {saved.filter((x) => matchesLane(x, lane)).map(({ p, lane: l }) => {
-          const entry = catalogEntry(p.provider_id)
-          const preset = entry?.origin === 'preset' ? entry.preset : null
-          const missing = preset ? missingModels(preset, models) : []
-          const quick = entry?.origin === 'harness' ? entry.harness : null
-          return (
-            <article key={p.provider_id} className="wb-pv" data-lane={l}>
-              <div className="wb-pv-top">
-                <BrandTile slug={providerSlug(p)} />
-                <span className="wb-pv-t"><b>{p.display_name}</b><small>{KIND_LABELS[p.kind]} · {p.provider_id}</small></span>
-                <ProviderStatusPill status={p.status} />
-              </div>
-              <p className="wb-pv-lane"><LaneBadge lane={l} tokens_per_sec={p.tokens_per_sec} /></p>
-              <C1EgressBadge egress={p.c1_egress ?? providerC1Egress(p.kind, p.base_url, {})} showReachable={p.kind === 'openai_compatible'} />
-              <dl className="wb-pv-meta">
-                <div><dt>Latency</dt><dd>{p.latency_ms !== null ? `${num(p.latency_ms)} ms` : p.last_checked_at ? 'No answer' : 'Not tested'}</dd></div>
-                <div><dt>Speed</dt><dd>{typeof p.tokens_per_sec === 'number' ? `${p.tokens_per_sec >= 100 ? Math.round(p.tokens_per_sec) : p.tokens_per_sec.toFixed(1)} tok/s` : 'Not measured'}</dd></div>
-                <div><dt>Models</dt><dd>{models.filter((m) => m.provider_id === p.provider_id).length}</dd></div>
-                <div><dt>Enabled</dt><dd>{p.enabled ? 'yes' : 'no'}</dd></div>
-              </dl>
-              <p className="wb-pv-key" title={p.secret_ref ?? undefined}><KeyRound size={13} aria-hidden="true" />{storedInVault(p.secret_ref, vault.status) && <span className="vault-pill">In vault</span>}<code>{isHarnessKind(p.kind) ? p.base_url : p.secret_ref ?? 'no secret_ref'}</code>{p.key_hint && <span className="wb-hintkey">{p.key_hint}</span>}
-                {p.secret_status && <span className={`wb-tag wb-secret ${['ready', 'not_required', 'subscription_harness'].includes(p.secret_status) ? 'ok' : 'warn'}`} title="Whether loop-engine can find this provider's key now (spec 0038)">{SECRET_STATUS_LABELS[p.secret_status]}</span>}</p>
-              <div className="wb-pv-foot">
-                <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? 'Probe the provider\'s model list once, with no key' : READ_ONLY} onClick={() => test(p.provider_id)}><RefreshCw size={14} aria-hidden="true" />{busy === `test:${p.provider_id}` ? 'Testing…' : 'Test'}</button>
-                <button type="button" className="btn sm" disabled={!canWrite} title={canWrite ? undefined : READ_ONLY} onClick={() => onForm(formFor(p, 'edit'))}>Configure</button>
-                {preset && missing.length > 0 && <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? missing.map((m) => m.model_id).join(', ') : READ_ONLY} onClick={() => addModels(preset)}><Plus size={14} aria-hidden="true" />{busy === `models:${p.provider_id}` ? 'Adding…' : `Add ${missing.length} suggested model${missing.length === 1 ? '' : 's'}`}</button>}
-                {quick && !models.some((m) => m.model_id === quick.model_id) && <button type="button" className="btn sm" disabled={!canWrite || busy !== null} title={canWrite ? `Add ${quick.model_id}` : ADMIN_ONLY} onClick={() => quickConnect(quick)}><Zap size={14} aria-hidden="true" />Add model</button>}
-                {confirm === p.provider_id ? (
-                  <>
-                    <button type="button" className="btn sm danger" disabled={busy !== null} onClick={() => removeProvider(p.provider_id)}>Remove with models</button>
-                    <button type="button" className="btn sm" onClick={() => setConfirm(null)}>Keep</button>
-                  </>
-                ) : <button type="button" className="wb-ibtn x" disabled={!canWrite} aria-label={`Remove ${p.provider_id}`} title={canWrite ? 'Remove' : READ_ONLY} onClick={() => setConfirm(p.provider_id)}><Trash2 size={15} aria-hidden="true" /></button>}
-              </div>
-            </article>
-          )
-        })}
-        {unsaved.filter((e) => matchesLane(e, lane)).map((e) => <OfferCard key={e.provider_id} e={e} canWrite={canWrite} busy={busy} admin={admin} serving={serving}
-          onConnect={() => (e.origin === 'slot' ? onForm(formFor(e.slot, 'create')) : e.origin === 'preset' ? onForm(presetForm(e.preset)) : quickConnect(e.harness))} />)}
-      </div>
+
+      {shouldFoldUnsaved ? (
+        <>
+          <div className="wb-pvgrid">{shownSaved.map(renderSavedCard)}</div>
+          <details className="cx-catalog-fold">
+            <summary className="cx-catalog-sum">Connect from provider &amp; harness catalog ({shownUnsaved.length} available)</summary>
+            <div className="wb-pvgrid cx-catalog-grid">{renderUnsavedCards()}</div>
+          </details>
+        </>
+      ) : (
+        <div className="wb-pvgrid">
+          {shownSaved.map(renderSavedCard)}
+          {renderUnsavedCards()}
+        </div>
+      )}
+
       {count(lane) === 0 && <p className="wb-empty-s">No provider in this lane.</p>}
     </section>
   )
@@ -549,7 +789,7 @@ export function ModelsTab({ live, note, providers, models, setModels, canWrite }
         </form>
       )}
       {err && <p className="wb-note error" role="alert">{err}</p>}
-      <div className="wb-table-scroll">
+      <div className="wb-table-scroll cx-single-table">
         <table className="wb-mt">
           <thead><tr><th>Model</th><th>Provider</th><th>Lane / speed</th><th className="num">Context</th><th className="num">$ / Mtok in / out</th><th>Capabilities</th><th>Enabled</th><th><span className="sr-only">Delete</span></th></tr></thead>
           <tbody>
@@ -629,4 +869,3 @@ export function PoliciesTab({ view }: { view: WorkbenchView }) {
     </div>
   )
 }
-

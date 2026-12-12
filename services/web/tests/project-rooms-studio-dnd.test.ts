@@ -209,6 +209,7 @@ describe('Studio DnD pure tree & nav mutations (hub-workspace-doc.ts)', () => {
       'signals',
       'runs',
       'architecture',
+      'connect-sys',
     ])
     expect(crossMoved.filter((i) => i.group === 'knowledge').some((i) => i.id === 'signals')).toBe(false)
     expect(crossMoved.find((i) => i.id === 'signals')?.group).toBe('infra')

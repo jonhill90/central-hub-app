@@ -1,16 +1,17 @@
 'use client'
-// Spec 0077: /connect's two pillars, side by side above the providers grid. Pillar 1, AI Connectors & Agent Gateways:
-// model providers and routers, agent runtimes and workbenches, and the MCP Gateway. Pillar 2, Platform & Infrastructure
-// Connectors: each card with its capability mode (read_only or approval_gated writes), its secret boundary (where the key
-// is kept, never the key) and Configure / Test. Test probes a saved connector through the app's own route, an admin's
-// with loop control on, as /connect/systems does; nothing else is sent. The entries are connector-pillars.ts's.
+// Spec 0077 + IA single-screen refinement: ConnectPillars renders the two-pillar capability matrix when both pillars are
+// requested, while /connect uses ConnectAiSummaryStrip (4 compact KPI tiles in one row, zero platform connector clutter)
+// and ConnectRuntimePanel (?view=runtime) for agent runtimes, MCP gateway and c1 egress reachability.
 import Link from 'next/link'
 import { useState } from 'react'
-import { Bot, Cpu, KeyRound, Network, Plug, PlugZap, Server, ShieldCheck } from 'lucide-react'
+import { ArrowUpRight, Bot, Cpu, KeyRound, Network, Plug, PlugZap, Server, ShieldCheck } from 'lucide-react'
 import { MODE_TEXT, type PillarEntry, type PillarGroup } from '@/lib/connector-pillars'
-import { CONNECTOR_STATUS_LABELS, type ConnectorStatus } from '@/lib/workbench-catalog'
+import type { HarnessView } from '@/lib/acpx'
+import { providerC1Egress } from '@/lib/c1-egress'
+import { CONNECTOR_STATUS_LABELS, KIND_LABELS, type ConnectorStatus, type WbModel, type WbProvider, type WorkbenchView } from '@/lib/workbench-catalog'
 import { connectorPath, send, sentence } from './workbench-api'
 import { BrandTile } from './BrandIcon'
+import { C1EgressBadge } from './C1EgressBadge'
 
 const GROUP_ICON: Record<string, typeof Cpu> = { models: Cpu, runtimes: Bot, 'mcp-gateway': Network }
 type Probe = { status: ConnectorStatus; latency_ms: number | null; reason: string | null }
@@ -81,5 +82,126 @@ export function ConnectPillars({ ai, platform, canTest }: { ai: PillarGroup[]; p
         <div className="cp-grid">{platform.map((e) => <Entry key={e.id} e={e} canTest={canTest} platform />)}</div>
       </div>
     </section>
+  )
+}
+
+/** Compact single-row AI & Harnesses KPI strip (4 tiles, subtitle <= 16 words) keeping /connect focused on AI tooling. */
+export function ConnectAiSummaryStrip({
+  view,
+  harness,
+  ai,
+  providersOverride,
+  modelsOverride,
+}: {
+  view: WorkbenchView
+  harness: HarnessView
+  ai: PillarGroup[]
+  providersOverride?: readonly WbProvider[]
+  modelsOverride?: readonly WbModel[]
+}) {
+  const live = view.state === 'on'
+  const providers = providersOverride ?? view.providers ?? []
+  const models = modelsOverride ?? view.models ?? []
+  const connectedProviders = providers.filter((p) => p.enabled && p.status === 'connected').length
+  const enabledModels = models.filter((m) => m.enabled).length
+  const workers = harness.state === 'on' && harness.workers ? `${harness.workers.online} / ${harness.workers.count} online` : '—'
+  const runtimeEntries = ai.filter((g) => g.id !== 'models').flatMap((g) => g.entries).filter((e) => e.id !== 'mcp-slot')
+  const liveRuntimes = runtimeEntries.filter((e) => e.state === 'live').length
+
+  return (
+    <section className="cp-compact" data-testid="connect-pillars" aria-label="AI and harnesses summary">
+      <div className="cp-kpi-row">
+        <div className="cp-kpi" data-kpi="tile">
+          <span className="cp-kpi-lbl"><Cpu size={14} aria-hidden="true" />Model Providers</span>
+          <strong className="cp-kpi-val">{live && view.providers ? `${connectedProviders} / ${providers.length} live` : '—'}</strong>
+          <small className="muted" data-kpi-subtitle="">API, open-weight, and local model endpoints</small>
+        </div>
+        <div className="cp-kpi" data-kpi="tile">
+          <span className="cp-kpi-lbl"><Plug size={14} aria-hidden="true" />Available Models</span>
+          <strong className="cp-kpi-val">{live && view.models ? `${enabledModels} / ${models.length} on` : '—'}</strong>
+          <small className="muted" data-kpi-subtitle="">Enabled models ready for workbench agents</small>
+        </div>
+        <div className="cp-kpi" data-kpi="tile">
+          <span className="cp-kpi-lbl"><Bot size={14} aria-hidden="true" />Subscription Harnesses</span>
+          <strong className="cp-kpi-val">{workers}</strong>
+          <small className="muted" data-kpi-subtitle="">Off-cluster acpx CLI workers and queues</small>
+        </div>
+        <div className="cp-kpi" data-kpi="tile">
+          <span className="cp-kpi-lbl"><Network size={14} aria-hidden="true" />Runtimes &amp; MCP</span>
+          <strong className="cp-kpi-val">{live ? `${liveRuntimes} / ${runtimeEntries.length} live` : '—'}</strong>
+          <small className="muted" data-kpi-subtitle="">Agent runtimes, c1 egress, and MCP gateway</small>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** Dedicated single-screen Runtime & Egress view on /connect (?view=runtime). */
+export function ConnectRuntimePanel({
+  ai,
+  providers,
+  canTest,
+}: {
+  ai: PillarGroup[]
+  providers: readonly WbProvider[]
+  canTest: boolean
+}) {
+  const runtimeGroups = ai.filter((g) => g.id === 'runtimes' || g.id === 'mcp-gateway')
+  return (
+    <div className="cx-runtime-grid" data-testid="connect-runtime-view">
+      <section className="wb-cpanel" aria-labelledby="cx-rt-gateways-title">
+        <div className="cx-panel-h">
+          <h2 id="cx-rt-gateways-title"><Bot size={17} aria-hidden="true" />Agent Runtimes &amp; MCP Gateway</h2>
+          <Link className="btn sm" href="/connect/systems">Platform Connectors <ArrowUpRight size={13} aria-hidden="true" /></Link>
+        </div>
+        <div className="wb-cbody cx-rt-body">
+          {runtimeGroups.map((g) => {
+            const Icon = GROUP_ICON[g.id] ?? Plug
+            return (
+              <div key={g.id} className={`cp-group g-${g.id}`} data-group={g.id}>
+                <h3><Icon size={15} aria-hidden="true" />{g.title}</h3>
+                <div className="cp-grid">{g.entries.map((e) => <Entry key={e.id} e={e} canTest={canTest} platform={false} />)}</div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
+      <section className="wb-cpanel" aria-labelledby="cx-rt-egress-title">
+        <div className="cx-panel-h">
+          <h2 id="cx-rt-egress-title"><Network size={17} aria-hidden="true" />Provider c1 Egress &amp; Proxy Posture</h2>
+        </div>
+        <div className="wb-cbody">
+          <p className="muted small">Tracks whether c1 loop-engine pods can reach each saved model endpoint directly or via the allowlisted vps-egress proxy.</p>
+          {providers.length === 0 ? (
+            <p className="wb-empty-s">No saved model providers yet. Connect a provider in Models &amp; Providers to inspect c1 egress reachability.</p>
+          ) : (
+            <div className="cx-egress-list">
+              {providers.map((p) => {
+                const egress = p.c1_egress ?? providerC1Egress(p.kind, p.base_url, {})
+                return (
+                  <article key={p.provider_id} className="cx-egress-row" data-provider-egress={p.provider_id}>
+                    <div className="cx-egress-main">
+                      <b>{p.display_name}</b>
+                      <small className="muted">{KIND_LABELS[p.kind]} · <code>{p.base_url}</code></small>
+                    </div>
+                    <C1EgressBadge egress={egress} showReachable />
+                  </article>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+/** Platform connector secret-boundary and capability-mode cards for /connect/systems?view=vault. */
+export function PlatformBoundariesGrid({ platform, canTest }: { platform: PillarEntry[]; canTest: boolean }) {
+  return (
+    <div className="cp-grid" data-testid="platform-boundaries-grid">
+      {platform.map((e) => <Entry key={e.id} e={e} canTest={canTest} platform />)}
+    </div>
   )
 }

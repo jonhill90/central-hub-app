@@ -215,13 +215,13 @@ describe('/connect: two pillars, AI connectors and the MCP Gateway beside platfo
     expect(ro).not.toMatch(/<button type="button" class="btn sm">Test<\/button>/)
     expect(h).not.toContain('192.0.2.7')
   })
-  it('/connect renders the pillars under the tabs, before the providers grid', async () => {
+  it('/connect renders the compact AI summary strip and view switcher under the tabs, before the providers grid', async () => {
     const h = html(await ConnectPage({ searchParams: Promise.resolve({}) }))
     expect(h).toContain('<a aria-current="page" href="/connect">')
     expect(h.indexOf('<a aria-current="page" href="/connect">')).toBeLessThan(h.indexOf('data-testid="connect-pillars"'))
-    expect(h.indexOf('data-pillar="ai"')).toBeLessThan(h.indexOf('data-pillar="platform"'))
-    expect(h.indexOf('data-testid="connect-pillars"')).toBeLessThan(h.indexOf('id="cx-models-title"'))
-    expect(h).toContain('data-connector="cloudflare" data-state="off"')  // spec 0078: was catalog
+    expect(h.indexOf('data-testid="connect-pillars"')).toBeLessThan(h.indexOf('data-testid="connect-view-switcher"'))
+    expect(h.indexOf('data-testid="connect-view-switcher"')).toBeLessThan(h.indexOf('id="cx-models-title"'))
+    expect(h).not.toContain('data-pillar="platform"')
   })
 })
 
@@ -274,9 +274,12 @@ describe('/connect/identity: the auth replaceability matrix (spec 0077)', () => 
     for (const f of ['issuer', 'client-secret', 'public-urls']) expect(h).toContain(`<code>${f}</code>`)
     expect(h).not.toMatch(/client secret: s\b/)
   })
-  it('/connect/identity puts the matrix after the sign-in card', async () => {
-    const h = html(await IdentityPage())
-    expect(h.indexOf('id="cx-signin-title"')).toBeLessThan(h.indexOf('data-testid="auth-replaceability"'))
+  it('/connect/identity renders the replaceability matrix cleanly inside the Clients view', async () => {
+    const sso = html(await IdentityPage({}))
+    expect(sso).toContain('id="cx-signin-title"')
+    expect(sso).not.toContain('data-testid="auth-replaceability"')
+    const h = html(await IdentityPage({ searchParams: Promise.resolve({ view: 'clients' }) }))
+    expect(h).toContain('data-testid="auth-replaceability"')
     expect(h).toContain('Sign-in off (local mode)')
   })
 })

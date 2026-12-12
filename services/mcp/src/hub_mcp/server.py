@@ -20,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from hub_mcp import (auth, c1, chat, gateway_policy, gateway_proxy, graph, knowledge, loop_control, loops, notebook,
-                     orient, paperclip, remote, signals, work)
+                     orient, paperclip, remote, signals, synergy, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -558,6 +558,108 @@ if signals.enabled():
     mcp.tool()(signals_sources)
     mcp.tool()(signals_triage)
     mcp.tool()(signals_ingest)
+
+
+# Spec 0082: opt-in zero-collision synergy tools, registered only with HUB_MCP_SYNERGY_ENABLED=1 (synergy.py),
+# preserving the default 37-tool contract (spec 0080).
+def lease_list(repo: str | None = None) -> dict:
+    """Active workspace leases (GET /workbench/leases), expired ones reclaimed first: lease_id, fencing_token,
+    holder_actor, host_label, repo, branch, paths (normalized POSIX globs), mode (exclusive_write | read_verify),
+    task_id and expires_at. Check it before editing a shared repo. Read-only: any signed-in caller. Off unless
+    HUB_MCP_LOOP_API_URL is set.
+    """
+    return synergy.list_leases(repo)
+
+
+def lease_acquire(
+    repo: str,
+    branch: str,
+    paths: list[str],
+    task_id: str | None = None,
+    ttl_seconds: int = 1800,
+    mode: str = "exclusive_write",
+    host_label: str = "mcp",
+    force_reason: str | None = None,
+) -> dict:
+    """Take a TTL-fenced workspace lease before writing (POST /workbench/leases): repo, branch, paths (1..200
+    repo-relative paths or globs; a plain path covers everything below it), ttl_seconds 300..7200. Refusals carry
+    a code: protected_branch_write_refused (exclusive_write on main/master), branch_lease_conflict (the branch is
+    held) or path_overlap_conflict (another branch in the repo holds an overlapping path; force_reason overrides
+    and is recorded), with the lease in the way. Admin only and off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return synergy.acquire(repo, branch, paths, task_id, ttl_seconds, mode, host_label, force_reason)
+
+
+def lease_release(lease_id: str) -> dict:
+    """Release your own workspace lease (DELETE /workbench/leases/<lease_id>, an 'ls-' id). Another holder's lease
+    is refused (lease_holder_mismatch); an expired one is not_found. Admin only and off unless HUB_MCP_LOOP_API_URL
+    is set.
+    """
+    return synergy.release(lease_id)
+
+
+def handoff_create(
+    task_id: str,
+    to_agent: str,
+    repo: str,
+    branch: str,
+    base_sha: str,
+    head_sha: str,
+    changed_files: list[str],
+    diff_sha256: str,
+    check_command: str,
+    next_action: str = "verify",
+    summary_md: str = "",
+    task_version: int | None = None,
+    thread_id: str | None = None,
+    check_receipt_sha256: str | None = None,
+    lease_id: str | None = None,
+) -> dict:
+    """Hand a task to another client with exact git state (POST /workbench/handoffs): base_sha and head_sha (40 hex),
+    changed_files, diff_sha256 and the check command's receipt (64 hex), next_action build | verify | approve | merge
+    and summary_md (at most 4,000 characters; a credential is refused). With lease_id, your exclusive_write lease
+    becomes read_verify in the same transaction. Returns the 'hp-' handoff_id. Admin only and off unless
+    HUB_MCP_LOOP_API_URL is set.
+    """
+    return synergy.create_handoff(task_id, to_agent, repo, branch, base_sha, head_sha, changed_files, diff_sha256,
+                                  check_command, next_action, summary_md, task_version, thread_id,
+                                  check_receipt_sha256, lease_id)
+
+
+def session_resume(handoff_id: str) -> dict:
+    """Resume a handoff packet (GET /workbench/handoffs/<handoff_id>): a deterministic payload of at most 4,000 bytes
+    with repo, branch, base_sha, head_sha, changed files, check command and next action. If your git rev-parse HEAD
+    is not head_sha, fetch or stop before editing. Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL
+    is set.
+    """
+    return synergy.resume(handoff_id)
+
+
+def id_mint(namespace: str = "note_id", repo_slug: str | None = None, task_id: str | None = None,
+            after: int | None = None) -> dict:
+    """Mint a collision-free id centrally (POST /workbench/ids/mint): note_id (YYYYMMDDhhmmss##, Eastern time, unique
+    across every host in the same second) or the next 4-digit spec_id / decision_id for repo_slug, at least after+1
+    (after: the highest number you already see). Admin only and off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return synergy.mint(namespace, repo_slug, task_id, after)
+
+
+def glossary_check(text: str, mode: str = "advisory") -> dict:
+    """Lint text against the canonical glossary (POST /workbench/glossary/lint): each deprecated term (docs/glossary.md)
+    or banned role-playing-game word, with its exact use_instead, line and column; mode strict marks findings
+    blocking. Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return synergy.glossary_check(text, mode)
+
+
+if synergy.enabled():
+    mcp.tool()(lease_list)
+    mcp.tool()(lease_acquire)
+    mcp.tool()(lease_release)
+    mcp.tool()(handoff_create)
+    mcp.tool()(session_resume)
+    mcp.tool()(id_mint)
+    mcp.tool()(glossary_check)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

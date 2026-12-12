@@ -95,7 +95,14 @@ LOOP_API_ERROR = "loop_api_error"
 # loop-engine's refusal codes passed on as `code` (spec 0059: Paperclip's adapter switched off there; spec 0078: an
 # approval decided already or by its own requester, and a chat thread's refusals); any other is dropped.
 PASSED_CODES = frozenset({"paperclip_disabled", "approval_not_pending", "self_approval_forbidden", "thread_not_found",
-                          "thread_archived", "thread_agent_mismatch", "agent_not_found", "harness_unavailable"})
+                          "thread_archived", "thread_agent_mismatch", "agent_not_found", "harness_unavailable",
+                          # spec 0082: the lease registry's refusals
+                          "protected_branch_write_refused", "branch_lease_conflict", "path_overlap_conflict",
+                          "lease_holder_mismatch", "stale_fencing_token", "lease_upgrade_refused", "lease_mismatch"})
+# Spec 0082: a lease refusal also names the lease in the way (each a short id, label, path or time, scrubbed).
+LEASE_CODES = frozenset({"branch_lease_conflict", "path_overlap_conflict", "lease_holder_mismatch",
+                         "stale_fencing_token", "lease_upgrade_refused", "lease_mismatch"})
+LEASE_FIELDS = ("lease_id", "holder_actor", "task_id", "expires_at", "branch", "path", "held_path")
 REASONS = frozenset({NOT_CONFIGURED, MISCONFIGURED, FORBIDDEN, FORBIDDEN_READER, UNREACHABLE, TIMEOUT, REDIRECT, BAD_RESPONSE,
                      LOOP_API_ERROR, *STATUS_REASONS.values()})
 
@@ -268,6 +275,8 @@ def _call(path: str, body: dict | None, method: str | None = None, timeout: floa
         code = answer.get("code") if answer.get("code") in PASSED_CODES else refusal.get("code")
         if code in PASSED_CODES:
             out["code"] = code
+        if code in LEASE_CODES:
+            out["lease"] = {k: _scrub(answer[k], secrets) for k in LEASE_FIELDS if isinstance(answer.get(k), str)}
     if isinstance(answer, dict) and isinstance(answer.get("errors"), list):
         out["errors"] = [_scrub(str(e), secrets) for e in answer["errors"][:ERRORS_MAX]]
     return out

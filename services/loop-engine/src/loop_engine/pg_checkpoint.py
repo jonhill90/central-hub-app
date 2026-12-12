@@ -79,6 +79,7 @@ from .rag_store import (
 from .runtime_facts import COLUMNS as FACT_COLUMNS
 from .runtime_facts import RuntimeFactsStore
 from .signals import SignalStore
+from .synergy import SynergyStore
 from .work_store import WorkStore
 from .workbench import WorkbenchConflict, WorkbenchError, WorkbenchInvalid, WorkbenchStore
 
@@ -1389,4 +1390,227 @@ class PgSignalStore(SignalStore):
                 raise WorkbenchError(UNREACHABLE) from None
             raise WorkbenchError(
                 f"the signal store refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
+            ) from None
+
+
+_SYNERGY_TABLES = re.compile(
+    r"(?<!\.)\b(workspace_leases|workspace_lease_events|handoff_packets|minted_ids|synergy_sequences)\b"
+)
+
+PG_SYNERGY_DDL = """
+SELECT pg_advisory_xact_lock(hashtext('loop.synergy.ddl'));
+CREATE SCHEMA IF NOT EXISTS loop;
+
+CREATE TABLE IF NOT EXISTS loop.workspace_leases (
+  lease_id        TEXT PRIMARY KEY CHECK (lease_id ~ '^ls-[0-9a-f]{16}$'),
+  fencing_token   BIGINT NOT NULL UNIQUE CHECK (fencing_token >= 1),
+  task_id         TEXT,
+  run_id          TEXT,
+  holder_actor    TEXT NOT NULL CHECK (length(holder_actor) BETWEEN 1 AND 128),
+  host_label      TEXT NOT NULL CHECK (length(host_label) BETWEEN 1 AND 64),
+  repo            TEXT NOT NULL CHECK (length(repo) BETWEEN 1 AND 201),
+  branch          TEXT NOT NULL CHECK (length(branch) BETWEEN 1 AND 200),
+  worktree_id     TEXT,
+  path_globs_json TEXT NOT NULL,
+  mode            TEXT NOT NULL CHECK (mode IN ('exclusive_write', 'read_verify')),
+  ttl_seconds     INTEGER NOT NULL CHECK (ttl_seconds BETWEEN 300 AND 7200),
+  force_reason    TEXT,
+  expires_at      TIMESTAMPTZ NOT NULL,
+  heartbeat_at    TIMESTAMPTZ NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (NOT (mode = 'exclusive_write' AND branch IN ('main', 'master')))
+);
+CREATE INDEX IF NOT EXISTS workspace_leases_repo_branch_idx ON loop.workspace_leases (repo, branch);
+CREATE INDEX IF NOT EXISTS workspace_leases_expires_idx ON loop.workspace_leases (expires_at);
+
+CREATE TABLE IF NOT EXISTS loop.workspace_lease_events (
+  event_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind        TEXT NOT NULL CHECK (kind IN ('acquired', 'heartbeat', 'downgraded', 'released', 'reclaimed',
+                                            'collision_override')),
+  lease_id    TEXT NOT NULL,
+  actor       TEXT NOT NULL,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS workspace_lease_events_lease_idx ON loop.workspace_lease_events (lease_id, event_id);
+
+CREATE TABLE IF NOT EXISTS loop.handoff_packets (
+  handoff_id           TEXT PRIMARY KEY CHECK (handoff_id ~ '^hp-[0-9a-f]{16}$'),
+  task_id              TEXT NOT NULL,
+  task_version         BIGINT,
+  thread_id            TEXT,
+  from_actor           TEXT NOT NULL,
+  to_agent             TEXT NOT NULL,
+  repo                 TEXT NOT NULL,
+  branch               TEXT NOT NULL,
+  base_sha             TEXT NOT NULL CHECK (base_sha ~ '^[0-9a-f]{40}$'),
+  head_sha             TEXT NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}$'),
+  changed_files_json   TEXT NOT NULL DEFAULT '[]',
+  diff_sha256          TEXT NOT NULL CHECK (diff_sha256 ~ '^[0-9a-f]{64}$'),
+  check_command        TEXT NOT NULL,
+  check_receipt_sha256 TEXT CHECK (check_receipt_sha256 IS NULL OR check_receipt_sha256 ~ '^[0-9a-f]{64}$'),
+  next_action          TEXT NOT NULL CHECK (next_action IN ('build', 'verify', 'approve', 'merge')),
+  summary_md           TEXT NOT NULL DEFAULT '' CHECK (length(summary_md) <= 4000),
+  lease_id             TEXT,
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS handoff_packets_task_idx ON loop.handoff_packets (task_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS handoff_packets_agent_idx ON loop.handoff_packets (to_agent, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.minted_ids (
+  namespace  TEXT NOT NULL CHECK (namespace IN ('note_id', 'spec_id', 'decision_id')),
+  scope      TEXT NOT NULL DEFAULT '',
+  minted_id  TEXT NOT NULL,
+  actor      TEXT NOT NULL,
+  task_id    TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (namespace, scope, minted_id)
+);
+
+CREATE TABLE IF NOT EXISTS loop.synergy_sequences (
+  name  TEXT PRIMARY KEY,
+  value BIGINT NOT NULL
+);
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
+    GRANT SELECT ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets, loop.minted_ids,
+      loop.synergy_sequences TO facts_reader;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets,
+      loop.minted_ids, loop.synergy_sequences TO facts_loader;
+  END IF;
+END
+$$;
+"""
+
+
+class PgSynergyStore(SynergyStore):
+    """Spec 0082's synergy store on PostgreSQL 16 (`loop.workspace_leases`, `loop.workspace_lease_events`,
+    `loop.handoff_packets`, `loop.minted_ids`, `loop.synergy_sequences`).
+
+    Each check-then-write takes `pg_advisory_xact_lock(hashtext('loop.synergy.<name>'))` inside its transaction, so
+    concurrent loop-engine replicas serialize lease conflicts and id mints. Parameterized SQL only; never echoes the
+    DSN or driver text.
+    """
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        env_name: str = DSN_ENV,
+        clock: Callable[[], datetime.datetime] | None = None,
+        create_tables: bool = True,
+    ) -> None:
+        super().__init__(clock or utc_now)
+        try:
+            check_dsn(dsn, env_name)
+        except CheckpointError as exc:
+            raise WorkbenchError(str(exc)) from None
+        self._env_name = env_name
+        self._lock = threading.RLock()
+        self._depth = 0
+        try:
+            self._db = psycopg.connect(
+                dsn,
+                autocommit=True,
+                connect_timeout=CONNECT_TIMEOUT,
+                application_name="loop-engine",
+                row_factory=dict_row,
+            )
+        except psycopg.Error:
+            raise WorkbenchError(UNREACHABLE) from None
+        try:
+            found = self._run(
+                lambda: self._db.execute(
+                    "SELECT to_regclass('loop.workspace_leases') IS NOT NULL"
+                    " AND to_regclass('loop.workspace_lease_events') IS NOT NULL"
+                    " AND to_regclass('loop.handoff_packets') IS NOT NULL"
+                    " AND to_regclass('loop.minted_ids') IS NOT NULL"
+                    " AND to_regclass('loop.synergy_sequences') IS NOT NULL AS ok"
+                ).fetchone()
+            )
+            if not found or not found["ok"]:
+                if not create_tables:
+                    raise WorkbenchError("the database has no loop.workspace_leases / handoff_packets / minted_ids")
+                self.ensure_schema()
+        except BaseException:
+            self.close()
+            raise
+
+    @classmethod
+    def from_env(cls, env_name: str = DSN_ENV, environ: Mapping[str, str] | None = None) -> PgSynergyStore:
+        env = os.environ if environ is None else environ
+        dsn = env.get(env_name, "")
+        if not dsn:
+            raise WorkbenchError(f"{env_name} is not set")
+        return cls(dsn, env_name=env_name)
+
+    def ensure_schema(self) -> None:
+        """Idempotently ensure the five synergy tables exist in one advisory-locked transaction."""
+        def apply_ddl() -> None:
+            with self._db.transaction():
+                self._db.execute(PG_SYNERGY_DDL)
+
+        self._run(apply_ddl)
+
+    def __repr__(self) -> str:
+        return f"PgSynergyStore(dsn=<from {self._env_name}>)"
+
+    def close(self) -> None:
+        with contextlib.suppress(psycopg.Error):
+            self._db.close()
+
+    def _lock_synergy(self, name: str) -> None:
+        self._run(lambda: self._db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"loop.synergy.{name}",)))
+
+    @staticmethod
+    def _sql(sql: str) -> str:
+        return _SYNERGY_TABLES.sub(r"loop.\1", sql).replace("?", "%s")
+
+    @contextlib.contextmanager
+    def _tx(self) -> Iterator[None]:
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            tx = self._run(lambda: self._db.transaction())
+            self._run(tx.__enter__)
+            self._depth = 1
+            try:
+                yield
+            except BaseException as exc:
+                self._depth = 0
+                with contextlib.suppress(psycopg.Error, psycopg.Rollback):
+                    tx.__exit__(type(exc), exc, exc.__traceback__)
+                raise
+            self._depth = 0
+            self._run(lambda: tx.__exit__(None, None, None))
+
+    def _rows(self, sql: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        return self._run(lambda: self._db.execute(self._sql(sql), params).fetchall())
+
+    def _write(self, sql: str, params: tuple[Any, ...]) -> int:
+        cur = self._run(lambda: self._db.execute(self._sql(sql), params))
+        return int(cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0)
+
+    def _run(self, work: Callable[[], Any]) -> Any:
+        try:
+            with self._lock:
+                return work()
+        except psycopg.errors.UniqueViolation:
+            raise WorkbenchConflict("the id is already present") from None
+        except (psycopg.errors.CheckViolation, psycopg.errors.ForeignKeyViolation):
+            raise WorkbenchInvalid("the synergy store refused a value (a CHECK or a reference)") from None
+        except psycopg.Error as exc:
+            if self._db.closed or (isinstance(exc, psycopg.OperationalError) and exc.sqlstate is None):
+                raise WorkbenchError(UNREACHABLE) from None
+            raise WorkbenchError(
+                f"the synergy store refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
             ) from None

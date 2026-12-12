@@ -3,6 +3,8 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import {
   DEFAULT_WORKSPACE_DOC,
   migrateWorkspaceDoc,
+  type HubPageDoc,
+  type HubRouteSlotMode,
   type HubWorkspaceDoc,
 } from '@/lib/hub-workspace-doc'
 import {
@@ -16,7 +18,8 @@ const STORAGE_KEY = 'central_hub_workspace_doc_v1'
 
 interface HubWorkspaceContextValue {
   doc: HubWorkspaceDoc
-  setDoc: (updater: (prev: HubWorkspaceDoc) => HubWorkspaceDoc) => void
+  /** `{ history: false }` applies the change without an undo step (scaffolding such as opening a route page in Studio). */
+  setDoc: (updater: (prev: HubWorkspaceDoc) => HubWorkspaceDoc, opts?: { history?: boolean }) => void
   undo: () => void
   redo: () => void
   canUndo: boolean
@@ -68,7 +71,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
       .then((res) => {
         if (!active || !res?.available || !res?.dashboard?.payload) return
         const p = res.dashboard.payload as Omit<Partial<HubWorkspaceDoc>, 'pages'> & {
-          pages?: Array<{ id: string; slug?: string; name?: string; kind?: 'home' | 'dashboard' | 'custom'; blocks?: unknown[]; cards?: unknown[] }>
+          pages?: Array<{ id: string; slug?: string; name?: string; kind?: HubPageDoc['kind']; blocks?: unknown[]; cards?: unknown[]; routePath?: string; routeSlotMode?: HubRouteSlotMode }>
         }
         const pages = Array.isArray(p.pages)
           ? p.pages.map((pg) => ({
@@ -77,6 +80,12 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
               name: pg.name || pg.id,
               kind: pg.kind || ('dashboard' as const),
               blocks: (Array.isArray(pg.blocks) ? pg.blocks : Array.isArray(pg.cards) ? pg.cards : []) as HubWorkspaceDoc['pages'][number]['blocks'],
+              ...(typeof pg.routePath === 'string' && pg.routePath
+                ? {
+                    routePath: pg.routePath,
+                    routeSlotMode: (pg.routeSlotMode === 'below' || pg.routeSlotMode === 'replace' ? pg.routeSlotMode : 'above') as HubRouteSlotMode,
+                  }
+                : {}),
             }))
           : []
         // schemaVersion 1 (pre IA v3) payloads are upgraded to 2; pages and custom nav survive.
@@ -112,13 +121,18 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
       density: next.density,
       navGroups: next.navGroups,
       navItems: next.navItems,
-      pages: next.pages.slice(0, 12).map((pg) => ({
-        id: pg.id,
-        slug: pg.slug,
-        name: pg.name,
-        kind: pg.kind,
-        cards: pg.blocks.slice(0, 40),
-      })),
+      // Untouched route pages (no blocks, not replacing) are scaffolding and never leave the browser.
+      pages: next.pages
+        .filter((pg) => !(pg.kind === 'route' && pg.blocks.length === 0 && pg.routeSlotMode !== 'replace'))
+        .slice(0, 12)
+        .map((pg) => ({
+          id: pg.id,
+          slug: pg.slug,
+          name: pg.name,
+          kind: pg.kind,
+          cards: pg.blocks.slice(0, 40),
+          ...(pg.routePath ? { routePath: pg.routePath, routeSlotMode: pg.routeSlotMode ?? 'above' } : {}),
+        })),
     }
     fetch('/api/v1/studio/dashboards/hub-workspace', {
       method: 'PUT',
@@ -130,12 +144,14 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const setDoc = useCallback(
-    (updater: (prev: HubWorkspaceDoc) => HubWorkspaceDoc) => {
+    (updater: (prev: HubWorkspaceDoc) => HubWorkspaceDoc, opts?: { history?: boolean }) => {
       setDocState((prev) => {
         const next = updater(prev)
         if (next === prev) return prev
-        setPast((p) => [...p.slice(-39), prev])
-        setFuture([])
+        if (opts?.history !== false) {
+          setPast((p) => [...p.slice(-39), prev])
+          setFuture([])
+        }
         persist(next)
         return next
       })

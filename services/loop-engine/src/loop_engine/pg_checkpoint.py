@@ -78,6 +78,7 @@ from .rag_store import (
 )
 from .runtime_facts import COLUMNS as FACT_COLUMNS
 from .runtime_facts import RuntimeFactsStore
+from .signals import SignalStore
 from .work_store import WorkStore
 from .workbench import WorkbenchConflict, WorkbenchError, WorkbenchInvalid, WorkbenchStore
 
@@ -1199,4 +1200,193 @@ class PgRuntimeFactsStore(RuntimeFactsStore):
                 raise WorkbenchError(UNREACHABLE) from None
             raise WorkbenchError(
                 f"the runtime facts refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
+            ) from None
+
+
+_SIGNAL_TABLES = re.compile(r"(?<!\.)\b(signal_sources|signals)\b")
+
+PG_SIGNALS_DDL = """
+SELECT pg_advisory_xact_lock(1936287598);
+CREATE SCHEMA IF NOT EXISTS loop;
+
+CREATE TABLE IF NOT EXISTS loop.signal_sources (
+  source_id       TEXT PRIMARY KEY CHECK (source_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  kind            TEXT NOT NULL CHECK (kind IN ('rss', 'atom', 'arxiv', 'hf_papers', 'github_releases')),
+  url             TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 1024),
+  category        TEXT NOT NULL CHECK (category ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+  etag            TEXT,
+  last_fetched_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS loop.signals (
+  signal_id       TEXT PRIMARY KEY CHECK (signal_id ~ '^[a-z0-9][a-z0-9._-]{1,63}$'),
+  source_id       TEXT NOT NULL CHECK (source_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  canonical_url   TEXT NOT NULL CHECK (length(canonical_url) BETWEEN 1 AND 1024),
+  title           TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 512),
+  url             TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 1024),
+  published_at    TEXT CHECK (published_at IS NULL OR length(published_at) <= 64),
+  summary         TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 4000),
+  authors_json    TEXT NOT NULL DEFAULT '[]',
+  category        TEXT NOT NULL CHECK (category ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  topics_json     TEXT NOT NULL DEFAULT '[]',
+  entities_json   TEXT NOT NULL DEFAULT '[]',
+  relevance_score DOUBLE PRECISION CHECK (relevance_score IS NULL OR (relevance_score >= 0.0 AND relevance_score <= 1.0)),
+  status          TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'saved', 'dismissed', 'promoted')),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (source_id, canonical_url)
+);
+
+CREATE INDEX IF NOT EXISTS signals_status_created_idx ON loop.signals (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS signals_category_created_idx ON loop.signals (category, created_at DESC);
+CREATE INDEX IF NOT EXISTS signals_source_created_idx ON loop.signals (source_id, created_at DESC);
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
+    GRANT SELECT ON loop.signal_sources, loop.signals TO facts_reader;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.signal_sources, loop.signals TO facts_loader;
+  END IF;
+END
+$$;
+"""
+
+
+class PgSignalStore(SignalStore):
+    """Research & Signal Radar store on PostgreSQL 16 (`loop.signal_sources` and `loop.signals`).
+
+    Uses parameterized SQL exclusively (`%s` bound parameters) and never echoes the DSN or driver error text.
+    """
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        env_name: str = DSN_ENV,
+        clock: Callable[[], datetime.datetime] | None = None,
+        seed_defaults: bool = True,
+        create_tables: bool = True,
+    ) -> None:
+        super().__init__(clock or utc_now)
+        try:
+            check_dsn(dsn, env_name)
+        except CheckpointError as exc:
+            raise WorkbenchError(str(exc)) from None
+        self._env_name = env_name
+        self._lock = threading.RLock()
+        self._depth = 0
+        try:
+            self._db = psycopg.connect(
+                dsn,
+                autocommit=True,
+                connect_timeout=CONNECT_TIMEOUT,
+                application_name="loop-engine",
+                row_factory=dict_row,
+            )
+        except psycopg.Error:
+            raise WorkbenchError(UNREACHABLE) from None
+        try:
+            found = self._run(
+                lambda: self._db.execute(
+                    "SELECT to_regclass('loop.signal_sources') IS NOT NULL"
+                    " AND to_regclass('loop.signals') IS NOT NULL AS ok"
+                ).fetchone()
+            )
+            if not found or not found["ok"]:
+                if not create_tables:
+                    raise WorkbenchError("the database has no loop.signal_* tables")
+                self.ensure_schema()
+            if seed_defaults:
+                self.seed_default_sources()
+        except BaseException:
+            self.close()
+            raise
+
+    @classmethod
+    def from_env(
+        cls,
+        env_name: str = DSN_ENV,
+        environ: Mapping[str, str] | None = None,
+        *,
+        seed_defaults: bool = True,
+        create_tables: bool = True,
+    ) -> PgSignalStore:
+        env = os.environ if environ is None else environ
+        dsn = env.get(env_name, "")
+        if not dsn:
+            raise WorkbenchError(f"{env_name} is not set")
+        return cls(dsn, env_name=env_name, seed_defaults=seed_defaults, create_tables=create_tables)
+
+    def ensure_schema(self) -> None:
+        """Idempotently ensure `loop.signal_sources` and `loop.signals` exist in one advisory-locked transaction."""
+        def apply_ddl() -> None:
+            with self._db.transaction():
+                self._db.execute(PG_SIGNALS_DDL)
+
+        self._run(apply_ddl)
+
+    def __repr__(self) -> str:
+        return f"PgSignalStore(dsn=<from {self._env_name}>)"
+
+    def close(self) -> None:
+        with contextlib.suppress(psycopg.Error):
+            self._db.close()
+
+    def _param(self, value: Any) -> Any:
+        return value
+
+    def _lock_sources_cap(self) -> None:
+        """Serialize `SOURCES_MAX` count+insert across concurrent PostgreSQL connections."""
+        self._run(lambda: self._db.execute("SELECT pg_advisory_xact_lock(hashtext('loop.signal_sources.cap'))"))
+
+    @staticmethod
+    def _sql(sql: str) -> str:
+        return _SIGNAL_TABLES.sub(r"loop.\1", sql).replace("?", "%s")
+
+    @contextlib.contextmanager
+    def _tx(self) -> Iterator[None]:
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            tx = self._run(lambda: self._db.transaction())
+            self._run(tx.__enter__)
+            self._depth = 1
+            try:
+                yield
+            except BaseException as exc:
+                self._depth = 0
+                with contextlib.suppress(psycopg.Error, psycopg.Rollback):
+                    tx.__exit__(type(exc), exc, exc.__traceback__)
+                raise
+            self._depth = 0
+            self._run(lambda: tx.__exit__(None, None, None))
+
+    def _rows(self, sql: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        return self._run(lambda: self._db.execute(self._sql(sql), params).fetchall())
+
+    def _write(self, sql: str, params: tuple[Any, ...]) -> int:
+        cur = self._run(lambda: self._db.execute(self._sql(sql), params))
+        return int(cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0)
+
+    def _run(self, work: Callable[[], Any]) -> Any:
+        try:
+            with self._lock:
+                return work()
+        except psycopg.errors.UniqueViolation:
+            raise WorkbenchConflict("the id or URL is already present") from None
+        except (psycopg.errors.CheckViolation, psycopg.errors.ForeignKeyViolation):
+            raise WorkbenchInvalid("the signal store refused a value (a CHECK or a reference)") from None
+        except psycopg.Error as exc:
+            if self._db.closed or (isinstance(exc, psycopg.OperationalError) and exc.sqlstate is None):
+                raise WorkbenchError(UNREACHABLE) from None
+            raise WorkbenchError(
+                f"the signal store refused the request (SQLSTATE {exc.sqlstate or 'unknown'})"
             ) from None

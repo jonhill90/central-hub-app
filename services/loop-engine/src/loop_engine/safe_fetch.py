@@ -112,6 +112,7 @@ class FetchedPage:
     body: bytes
     content_sha256: str
     truncated: bool = False
+    etag: str | None = None
 
 
 Resolver = Callable[[str, int], Iterable[str]]
@@ -151,12 +152,13 @@ def safe_fetch(
     resolver: Resolver | None = None,
     connector: Connector | None = None,
     ssl_context: ssl.SSLContext | None = None,
+    allow_not_modified: bool = False,
 ) -> FetchedPage:
     """GET `url` from a public address pinned at resolution; FetchError (one of its kinds) otherwise. `timeout` bounds
     the whole fetch, connection and body together."""
     return safe_request(
         url, timeout=timeout, max_bytes=max_bytes, allow_http=allow_http, allow_truncated=allow_truncated,
-        resolver=resolver, connector=connector, ssl_context=ssl_context,
+        resolver=resolver, connector=connector, ssl_context=ssl_context, allow_not_modified=allow_not_modified,
     )
 
 
@@ -173,6 +175,7 @@ def safe_request(
     resolver: Resolver | None = None,
     connector: Connector | None = None,
     ssl_context: ssl.SSLContext | None = None,
+    allow_not_modified: bool = False,
 ) -> FetchedPage:
     """`safe_fetch` with `method` (GET or POST), a `body` and the caller's `headers`, which may not set Host,
     Content-Length, Connection or Transfer-Encoding, nor hold a line break. The same pinning, no redirect and size
@@ -213,7 +216,8 @@ def safe_request(
             context = ssl_context if ssl_context is not None else ssl.create_default_context()
             sock = context.wrap_socket(sock, server_hostname=host)
         return _exchange(
-            sock, url, scheme, host, port, target, str(pinned), deadline, max_bytes, allow_truncated, method, body, extra
+            sock, url, scheme, host, port, target, str(pinned), deadline, max_bytes, allow_truncated, method, body, extra,
+            allow_not_modified=allow_not_modified,
         )
     except FetchError:
         raise
@@ -326,6 +330,7 @@ def _exchange(
     method: str = "GET",
     body: bytes | None = None,
     headers: Mapping[str, str] | None = None,
+    allow_not_modified: bool = False,
 ) -> FetchedPage:
     sock.settimeout(_left(deadline))
     conn = _PinnedConnection(sock, host, port, 443 if scheme == "https" else 80, _left(deadline))
@@ -333,7 +338,7 @@ def _exchange(
     conn.request(method, target, body=body, headers=sent)
     resp = conn.getresponse()
     try:
-        return _read(resp, sock, url, pinned, deadline, max_bytes, allow_truncated)
+        return _read(resp, sock, url, pinned, deadline, max_bytes, allow_truncated, allow_not_modified=allow_not_modified)
     finally:
         resp.close()
 
@@ -346,8 +351,10 @@ def _read(
     deadline: float,
     max_bytes: int,
     allow_truncated: bool,
+    *,
+    allow_not_modified: bool = False,
 ) -> FetchedPage:
-    if 300 <= resp.status < 400:
+    if 300 <= resp.status < 400 and not (allow_not_modified and resp.status == 304):
         raise RedirectRefusedError(resp.status, resp.getheader("Location"))
     declared = resp.length  # http.client's parse of Content-Length: None when absent, chunked or not a number
     if not allow_truncated and declared is not None and declared > max_bytes:
@@ -371,5 +378,6 @@ def _read(
         body=data,
         content_sha256=hashlib.sha256(data).hexdigest(),
         truncated=truncated,
+        etag=resp.getheader("ETag"),
     )
 

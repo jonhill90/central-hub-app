@@ -415,3 +415,68 @@ def test_http_routes_filter_by_project_and_mode_and_validate_inputs(serve, room_
     assert bad_status == 400 and RAW_KEY[:12] not in str(bad_body)
     with pytest.raises(WorkbenchInvalid):
         chat_threads.check_idempotency_key(RAW_KEY[:40])
+
+
+def test_concurrent_idempotent_chat_turns_never_double_call_provider(room_env):
+    """Two simultaneous requests with the same (thread_id, idempotency_key) must call the provider once."""
+    import time
+
+    store, gate, _ledger, store_factory, _ledger_factory = room_env
+    room = chat_threads.create_thread(
+        store,
+        {"agent_id": BUILDER, "title": "Concurrent Room", "project_id": "central-hub-app", "mode": "room"},
+    )
+    entered = threading.Event()
+    release = threading.Event()
+    calls = 0
+    calls_lock = threading.Lock()
+
+    def slow_transport(call_req):
+        import json
+        from loop_engine.workbench_chat import ProviderAnswer
+
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+        entered.set()
+        release.wait(timeout=5.0)
+        return ProviderAnswer(200, json.dumps(REPLIES["openai"]).encode())
+
+    payload = {
+        "agent_id": BUILDER,
+        "thread_id": room["thread_id"],
+        "idempotency_key": "turn-conc-1",
+        "messages": [{"role": "user", "content": "Ship PR 112"}],
+    }
+    results: list[dict] = []
+    errors: list[BaseException] = []
+
+    def worker():
+        s = store_factory()
+        try:
+            results.append(
+                run_workbench_chat(
+                    payload, s, gate, transport=slow_transport, environ=ENV, usage_in_store=True, actor="web:operator",
+                )
+            )
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            s.close()
+
+    t1 = threading.Thread(target=worker)
+    t2 = threading.Thread(target=worker)
+    t1.start()
+    assert entered.wait(timeout=5.0)
+    t2.start()
+    time.sleep(0.05)
+    release.set()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    assert not errors, errors
+    assert calls == 1, f"expected 1 provider call, got {calls}"
+    assert len(results) == 2
+    assert results[0]["user_message_id"] == results[1]["user_message_id"]
+    assert results[0]["assistant_message_id"] == results[1]["assistant_message_id"]
+    assert sum(1 for r in results if r.get("idempotent_replay") is True) == 1

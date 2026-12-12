@@ -65,6 +65,7 @@ import http.client
 import json
 import re
 import ssl
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
@@ -579,6 +580,52 @@ def price(model: Mapping[str, Any], tokens_in: int | None, tokens_out: int | Non
     return cost.quantize(COST_STEP, rounding=ROUND_CEILING)
 
 
+_IDEM_LOCK = threading.Lock()
+_IN_FLIGHT_IDEMPOTENCY: dict[tuple[str, str], threading.Event] = {}
+
+
+def _run_workbench_chat_once(
+    store: WorkbenchStore,
+    thread: dict | None,
+    agent: Mapping[str, Any],
+    agent_id: str,
+    messages: list[dict],
+    asked: str | None,
+    room_opts: dict[str, Any],
+    gate: PolicyGate,
+    transport: Transport,
+    environ: Mapping[str, str] | None,
+    secrets_dir: str | None,
+    timer: Callable[[], float],
+    usage_in_store: bool,
+    facts_factory: Callable[[], Any] | None,
+    harness_wait: float,
+    sleep: Callable[[float], None],
+    actor: str | None,
+    policy: PolicySpec | None,
+) -> dict:
+    prompt = messages[-1]["content"]
+    try:
+        answer, usage, reservation = _admitted(agent, agent_id, asked, messages, store, gate, transport, environ,
+                                               secrets_dir, timer, facts_factory, policy_override=policy)
+    except _ViaHarness as via:
+        return _harness_turn(store, via, thread, agent, messages, harness_wait, sleep, actor, room_opts)
+    except ChatRefused as exc:
+        exc.extra.update(_keep_refusal(store, thread, agent, prompt, exc, actor, room_opts))
+        raise
+    try:
+        kept = _keep_turn(store, gate, thread, agent, prompt, answer, usage, usage_in_store, actor, room_opts)
+    finally:
+        gate.release(reservation)
+    _record_speed(store, answer)
+    out = {**answer, **kept}
+    if room_opts["idempotency_key"] is not None:
+        out["idempotency_key"] = room_opts["idempotency_key"]
+    if room_opts["sender_agent_id"] is not None:
+        out["sender_agent_id"] = room_opts["sender_agent_id"]
+    return out
+
+
 def run_workbench_chat(
     body: Any,
     store: WorkbenchStore,
@@ -607,30 +654,41 @@ def run_workbench_chat(
         thread = resolve_thread(store, thread_id, agent_id)
     except ChatThreadRefused as exc:
         raise ChatRefused(exc.status, exc.code, exc.detail, agent_id=agent_id) from None
-    if thread is not None and room_opts["idempotency_key"] is not None:
-        existing = find_idempotent_turn(store, thread["thread_id"], room_opts["idempotency_key"])
+    idem_key = room_opts["idempotency_key"]
+    if thread is None or idem_key is None:
+        return _run_workbench_chat_once(
+            store, thread, agent, agent_id, messages, asked, room_opts, gate, transport,
+            environ, secrets_dir, timer, usage_in_store, facts_factory, harness_wait, sleep, actor, policy,
+        )
+
+    slot_key = (thread["thread_id"], idem_key)
+    wait_timeout = max(float(harness_wait), 30.0)
+    while True:
+        with _IDEM_LOCK:
+            in_flight = _IN_FLIGHT_IDEMPOTENCY.get(slot_key)
+            if in_flight is None:
+                my_event = threading.Event()
+                _IN_FLIGHT_IDEMPOTENCY[slot_key] = my_event
+                break
+        if not in_flight.wait(timeout=wait_timeout):
+            raise ChatRefused(409, "bad_request", "concurrent idempotent turn is still in progress")
+        existing = find_idempotent_turn(store, thread["thread_id"], idem_key)
         if existing is not None:
-            return _replay_idempotent_turn(store, agent, thread, existing, room_opts["idempotency_key"])
-    prompt = messages[-1]["content"]
+            return _replay_idempotent_turn(store, agent, thread, existing, idem_key)
+
     try:
-        answer, usage, reservation = _admitted(agent, agent_id, asked, messages, store, gate, transport, environ,
-                                               secrets_dir, timer, facts_factory, policy_override=policy)
-    except _ViaHarness as via:
-        return _harness_turn(store, via, thread, agent, messages, harness_wait, sleep, actor, room_opts)
-    except ChatRefused as exc:
-        exc.extra.update(_keep_refusal(store, thread, agent, prompt, exc, actor, room_opts))
-        raise
-    try:
-        kept = _keep_turn(store, gate, thread, agent, prompt, answer, usage, usage_in_store, actor, room_opts)
+        existing = find_idempotent_turn(store, thread["thread_id"], idem_key)
+        if existing is not None:
+            return _replay_idempotent_turn(store, agent, thread, existing, idem_key)
+        return _run_workbench_chat_once(
+            store, thread, agent, agent_id, messages, asked, room_opts, gate, transport,
+            environ, secrets_dir, timer, usage_in_store, facts_factory, harness_wait, sleep, actor, policy,
+        )
     finally:
-        gate.release(reservation)
-    _record_speed(store, answer)
-    out = {**answer, **kept}
-    if room_opts["idempotency_key"] is not None:
-        out["idempotency_key"] = room_opts["idempotency_key"]
-    if room_opts["sender_agent_id"] is not None:
-        out["sender_agent_id"] = room_opts["sender_agent_id"]
-    return out
+        with _IDEM_LOCK:
+            if _IN_FLIGHT_IDEMPOTENCY.get(slot_key) is my_event:
+                del _IN_FLIGHT_IDEMPOTENCY[slot_key]
+        my_event.set()
 
 
 def _replay_idempotent_turn(store: WorkbenchStore, agent: Mapping[str, Any], thread: dict, existing: dict,

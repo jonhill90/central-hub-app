@@ -150,7 +150,7 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
   const [newPageName, setNewPageName] = useState('')
   const [newDrawerName, setNewDrawerName] = useState('')
 
-  const activePage = doc.pages.find((p) => p.id === studioPageId) || doc.pages[0]
+  const activePage = doc.pages.find((p) => p.id === studioPageId || p.slug === studioPageId) || doc.pages[0]
   const selectedBlock = selectedBlockId ? findBlockById(activePage.blocks, selectedBlockId) : null
   const selectedNavItem = selectedNavItemId ? doc.navItems.find((n) => n.id === selectedNavItemId) || null : null
   const selectedGroup = selectedGroupId ? doc.navGroups.find((g) => g.id === selectedGroupId) || null : null

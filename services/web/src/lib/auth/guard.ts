@@ -10,9 +10,17 @@ export type Decision =
 export const SESSION_COOKIE = 'hub_session'
 export const LOGIN_COOKIE = 'hub_login'
 
-/** Reachable without a session: the sign-in routes, the probe path and Next's own static files. */
+/** Reachable without a session: the sign-in routes, the probe path, PWA manifest/icon and Next's own static files. */
 export function isPublic(pathname: string): boolean {
-  return pathname === '/api/v1/health' || pathname === '/auth' || pathname.startsWith('/auth/') || pathname.startsWith('/_next/') || pathname === '/favicon.ico'
+  return (
+    pathname === '/api/v1/health' ||
+    pathname === '/auth' ||
+    pathname.startsWith('/auth/') ||
+    pathname.startsWith('/_next/') ||
+    pathname === '/favicon.ico' ||
+    pathname === '/manifest.webmanifest' ||
+    pathname === '/icon.svg'
+  )
 }
 
 /** A return address stays on this site: one slash, then anything but another slash or a backslash. */

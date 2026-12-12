@@ -237,7 +237,7 @@ export async function workbenchChat(req: Request, deps: Deps = {}): Promise<Answ
     if (!isAdmin(session, env)) throw new Refused(403, 'forbidden_admin_required' as Reason, 'only an admin may chat with a workbench agent')
     if (new URL(req.url).search) bad('the chat path takes no query')
     const body = checkChat(await readChatBody(req))
-    const a = await call(CHAT_PATH, body, { ...callDeps(env, deps), timeoutMs: deps.timeoutMs ?? CHAT_TIMEOUT_MS }, 'POST')
+    const a = await call(CHAT_PATH, body, { ...callDeps(env, deps), timeoutMs: deps.timeoutMs ?? CHAT_TIMEOUT_MS }, 'POST', { [ACTOR_HEADER]: changeActor(session) })
     if (a.body.ok !== true) {
       const shaped = chatRefusal(a)
       if (shaped) return shaped
@@ -271,9 +271,15 @@ const THREAD_LIST_MAX = 200
 const MESSAGES_MAX = 1000
 export const THREAD_ROLES = ['user', 'assistant', 'system'] as const
 export const THREAD_STATUSES = ['ok', 'blocked', 'error'] as const
-const META_KEYS = ['provider_name', 'provider_kind', 'finish_reason', 'latency_ms', 'tokens_per_sec', 'tokens_estimated', 'reply_truncated', 'truncated', 'code', 'http_status', 'provider_id', 'model_id', 'redacted', 'harness', 'harness_job_id', 'worker_id'] as const
-// Spec 0044: the harness keys' own rules, so no other text passes under their names.
-const META_RULES: Partial<Record<(typeof META_KEYS)[number], RegExp>> = { harness: /^(claude|codex|gemini)-acpx$/, harness_job_id: /^hj-[0-9a-f]{8,64}$/, worker_id: /^[a-z0-9][a-z0-9._-]{0,63}$/ }
+const META_KEYS = ['provider_name', 'provider_kind', 'finish_reason', 'latency_ms', 'tokens_per_sec', 'tokens_estimated', 'reply_truncated', 'truncated', 'code', 'http_status', 'provider_id', 'model_id', 'redacted', 'harness', 'harness_job_id', 'worker_id', 'actor', 'surface'] as const
+// Spec 0044 & 0078: the harness and actor/surface keys' own rules, so no other text passes under their names.
+const META_RULES: Partial<Record<(typeof META_KEYS)[number], RegExp>> = {
+  harness: /^(claude|codex|gemini)-acpx$/,
+  harness_job_id: /^hj-[0-9a-f]{8,64}$/,
+  worker_id: /^[a-z0-9][a-z0-9._-]{0,63}$/,
+  actor: /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/,
+  surface: /^[a-z][a-z0-9_-]{0,31}$/,
+}
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/
 const time = (v: unknown) => typeof v === 'string' && TIME.test(v)
 const KEY_LIKE = /(?:^|[\s:/=])(?:sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer\s)/i

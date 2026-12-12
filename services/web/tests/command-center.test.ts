@@ -91,7 +91,8 @@ describe('the Command Center page (spec 0029; native Home workspace since spec 0
     const closed = await render()
     expect(closed).toContain('aria-label="Home"')
     expect(closed).toContain('Platform Health')
-    expect(closed).toContain('All Go')
+    expect(closed).toContain('Unverified')
+    expect(closed).not.toContain('All Go')
   })
 })
 

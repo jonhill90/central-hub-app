@@ -120,7 +120,7 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     defaultProps: {
       title: 'Workspace Overview',
       subtitle: 'Live platform status and agent coordination',
-      badge: 'All Go',
+      badge: 'Command',
       ctaLabel: 'Open Live Stage',
       ctaHref: '/chat',
     },
@@ -317,6 +317,8 @@ export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
   { id: 'connect-ai', label: 'AI & Harnesses', href: '/connect', icon: 'cpu', group: 'connect' },
   { id: 'connect-id', label: 'Identity & Auth', href: '/connect/identity', icon: 'shield', group: 'connect' },
   { id: 'connect-sys', label: 'Platform & MCP', href: '/connect/systems', icon: 'plug', group: 'connect' },
+  { id: 'connect-ext', label: 'Extensions & Skills', href: '/connect/extensions', icon: 'sparkles', group: 'connect' },
+  { id: 'connect-grd', label: 'Approvals & Guardrails', href: '/connect/guardrails', icon: 'lock', group: 'connect' },
 
   { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'build' },
   { id: 'dictionary', label: 'Visual Dictionary', href: '/dictionary', icon: 'booka', group: 'build' },
@@ -338,7 +340,7 @@ export const DEFAULT_PAGES: HubPageDoc[] = [
         props: {
           title: 'Home',
           subtitle: 'Central Hub Control Plane · c1 · VPS · Lab',
-          badge: 'All Go',
+          badge: 'Command',
           ctaLabel: 'Open Live Stage',
           ctaHref: '/chat',
         },
@@ -453,6 +455,92 @@ export const DEFAULT_WORKSPACE_DOC: HubWorkspaceDoc = {
   navGroups: DEFAULT_NAV_GROUPS,
   navItems: DEFAULT_NAV_ITEMS,
   pages: DEFAULT_PAGES,
+}
+
+function normalizePathname(path: string): string {
+  const base = (path || '/').split(/[?#]/)[0] || '/'
+  return base.length > 1 && base.endsWith('/') ? base.slice(0, -1) : base
+}
+
+/** Finds the most specific (longest matching href) visible nav item for a pathname. */
+export function findMostSpecificNavItem(
+  navItems: readonly HubNavItem[],
+  path: string,
+): HubNavItem | undefined {
+  const clean = normalizePathname(path)
+  let best: HubNavItem | undefined
+  let bestLen = -1
+  for (const item of navItems) {
+    if (item.hidden || item.kind === 'divider') continue
+    const href = normalizePathname(item.href)
+    const matches = href === '/' ? clean === '/' : clean === href || clean.startsWith(`${href}/`)
+    if (matches && href.length > bestLen) {
+      best = item
+      bestLen = href.length
+    }
+  }
+  return best
+}
+
+/** Resolves the editable HubPageDoc id that the topbar Studio launcher should open for the current pathname. */
+export function resolveStudioPageIdForPath(
+  path: string,
+  doc: Pick<HubWorkspaceDoc, 'pages' | 'navItems'>,
+  currentStudioPageId?: string,
+): string {
+  const pages = doc.pages
+  const fallbackId = pages[0]?.id ?? 'home'
+  if (pages.length === 0) return 'home'
+
+  const findPage = (key: string | undefined | null) => {
+    if (!key) return undefined
+    return pages.find((p) => p.id === key || p.slug === key)
+  }
+
+  const clean = normalizePathname(path)
+
+  if (clean === '/') {
+    return pages.find((p) => p.id === 'home' || p.kind === 'home')?.id ?? fallbackId
+  }
+
+  if (clean.startsWith('/p/')) {
+    let rawSlug = clean.slice(3).split('/')[0] ?? ''
+    try {
+      rawSlug = decodeURIComponent(rawSlug)
+    } catch {
+      /* keep raw segment on malformed percent-encoding */
+    }
+    const bySlugOrId = findPage(rawSlug)
+    if (bySlugOrId) return bySlugOrId.id
+  }
+
+  if (clean === '/studio' || clean.startsWith('/studio/')) {
+    if (currentStudioPageId) {
+      const cur = findPage(currentStudioPageId)
+      if (cur && cur.kind !== 'home') return cur.id
+    }
+    return (
+      pages.find((p) => p.id === 'studio-overview' || p.kind === 'dashboard')?.id ??
+      fallbackId
+    )
+  }
+
+  const matchedNav = findMostSpecificNavItem(doc.navItems, clean)
+  if (matchedNav?.pageId) {
+    const bound = findPage(matchedNav.pageId)
+    if (bound) return bound.id
+  }
+
+  const directSegment = clean.startsWith('/') ? clean.slice(1) : clean
+  const bySegment = findPage(directSegment)
+  if (bySegment) return bySegment.id
+
+  if (currentStudioPageId) {
+    const cur = findPage(currentStudioPageId)
+    if (cur) return cur.id
+  }
+
+  return pages.find((p) => p.id === 'home' || p.kind === 'home')?.id ?? fallbackId
 }
 
 /* Recursive block tree helpers */

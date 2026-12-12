@@ -1,22 +1,32 @@
 'use client'
-// /profile's four cards (spec 0029): identity and access, security and session, the avatar studio and the display
-// defaults. The page passes who is signed in; the choices are saved in this browser only (src/lib/profile-prefs.ts).
+// /profile's three crisp cards: session & identity (with deep link to /connect/identity), avatar studio, and display
+// & cockpit defaults (synced with HubWorkspaceDoc's 5 theme presets + density without touching hub-workspace-doc.ts).
 // An uploaded image is cut to a centred square and redrawn at 128 by 128 pixels on a canvas here, then kept only as a
 // PNG, WebP or JPEG data URL of at most 64 KB; SVG is never taken.
 import Link from 'next/link'
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { ExternalLink, ImageUp, KeyRound, LogIn, LogOut, RotateCcw, ShieldCheck, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
+import { useRef, useState, type ChangeEvent } from 'react'
+import { ExternalLink, ImageUp, KeyRound, LogIn, LogOut, RotateCcw, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
 import type { Viewer } from '@/lib/viewer'
+import type { HubDensity, HubThemePreset } from '@/lib/hub-workspace-doc'
 import {
-  IMAGE_MAX, IMAGE_SIDE, PRESET_IDS, THEME_EVENT, currentTheme, savePrefs, setTheme, validImage,
-  type FactsView, type Motion, type Prefs, type RunsView, type Theme,
+  IMAGE_MAX, IMAGE_SIDE, PRESET_IDS, savePrefs, setTheme, validImage,
+  type FactsView, type Motion, type Prefs, type RunsView,
 } from '@/lib/profile-prefs'
 import { AvatarFace, PRESETS, PresetMark } from './AvatarFace'
+import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 import { usePrefs } from './TopBarTools'
 import { when } from './RunParts'
 
 const UPLOAD_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 const UPLOAD_MAX = 8 * 1024 * 1024
+
+export const PROFILE_THEME_PRESETS: readonly [HubThemePreset, string][] = [
+  ['paperclip', 'Paperclip'],
+  ['hill90', 'Hill90'],
+  ['github', 'GitHub'],
+  ['azure', 'Azure'],
+  ['light', 'Light'],
+]
 
 /** A picked file as a checked, square, 128-pixel data URL, or a sentence saying why not. */
 async function toAvatar(file: File): Promise<string> {
@@ -45,7 +55,7 @@ async function toAvatar(file: File): Promise<string> {
   }
 }
 
-function Choice<T extends string>({ name, legend, value, options, onChange, note }: { name: string; legend: string; value: T; options: [T, string][]; onChange: (v: T) => void; note?: string }) {
+function Choice<T extends string>({ name, legend, value, options, onChange, note }: { name: string; legend: string; value: T; options: readonly [T, string][]; onChange: (v: T) => void; note?: string }) {
   return (
     <fieldset className="choice">
       <legend>{legend}</legend>
@@ -63,15 +73,18 @@ function Choice<T extends string>({ name, legend, value, options, onChange, note
 
 export function ProfileClient({ viewer }: { viewer: Viewer }) {
   const prefs = usePrefs()
-  const [theme, setThemeState] = useState<Theme>('dark')
+  const { doc, setDoc } = useHubWorkspace()
   const [note, setNote] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const file = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    setThemeState(currentTheme())
-    const follow = () => setThemeState(currentTheme())
-    document.addEventListener(THEME_EVENT, follow)
-    return () => document.removeEventListener(THEME_EVENT, follow)
-  }, [])
+
+  const selectThemePreset = (preset: HubThemePreset) => {
+    setDoc((prev) => ({ ...prev, theme: preset }))
+    setTheme(preset === 'light' ? 'light' : 'dark')
+  }
+
+  const selectDensity = (density: HubDensity) => {
+    setDoc((prev) => ({ ...prev, density }))
+  }
 
   const save = (next: Prefs, done: string) => {
     if (savePrefs(next)) setNote({ kind: 'ok', text: done })
@@ -91,7 +104,7 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
   return (
     <div className="profile-grid">
       <section className="card" aria-labelledby="p-identity">
-        <div className="head"><span className="icon-box"><UserRound size={20} aria-hidden="true" /></span><h2 id="p-identity">Identity &amp; access</h2></div>
+        <div className="head"><span className="icon-box"><UserRound size={20} aria-hidden="true" /></span><h2 id="p-identity">Identity &amp; session</h2></div>
         <div className="identity">
           <span className="avatar xl"><AvatarFace choice={prefs.avatar} name={viewer.name} signedIn={viewer.signedIn} /></span>
           <div>
@@ -103,14 +116,9 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
         </div>
         <dl className="kv">
           <dt>Auth mode</dt><dd>{mode}</dd>
-          <dt>Subject</dt><dd>{viewer.sub ? <code>{viewer.sub}</code> : <span className="muted">none</span>}</dd>
           <dt>Session ends</dt><dd>{expires ?? <span className="muted">{viewer.authMode === 'off' ? 'no session: sign-in is off' : 'not signed in'}</span>}</dd>
         </dl>
-      </section>
-
-      <section className="card" aria-labelledby="p-security">
-        <div className="head"><span className="icon-box"><ShieldCheck size={20} aria-hidden="true" /></span><h2 id="p-security">Security &amp; session</h2></div>
-        <p>Passwords, two-factor sign-in and active sessions live in Keycloak, the identity provider. Central Hub never sees or stores a password.</p>
+        <p className="muted small">Passwords, 2FA, and active sessions live in Keycloak. Central Hub never sees or stores a password.</p>
         <div className="actions tight">
           {viewer.authMode === 'oidc' && viewer.accountUrl
             ? <a className="btn" href={viewer.accountUrl} target="_blank" rel="noopener noreferrer"><KeyRound size={16} aria-hidden="true" />Change password, 2FA &amp; active sessions<ExternalLink size={14} aria-hidden="true" /></a>
@@ -118,6 +126,9 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
           {viewer.authMode === 'oidc' && viewer.signedIn && <a className="btn" href="/auth/logout"><LogOut size={16} aria-hidden="true" />Sign out</a>}
           {viewer.authMode === 'oidc' && !viewer.signedIn && <a className="btn primary" href="/auth/login"><LogIn size={16} aria-hidden="true" />Sign in</a>}
         </div>
+        <p className="muted small">
+          <Link href="/connect/identity">Manage SSO &amp; groups → /connect/identity</Link>
+        </p>
       </section>
 
       <section className="card" aria-labelledby="p-avatar">
@@ -147,7 +158,21 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
 
       <section className="card" aria-labelledby="p-display">
         <div className="head"><span className="icon-box"><SlidersHorizontal size={20} aria-hidden="true" /></span><h2 id="p-display">Display &amp; cockpit defaults</h2></div>
-        <Choice<Theme> name="theme" legend="Theme" value={theme} options={[['dark', 'Dark'], ['light', 'Light']]} onChange={(t) => { setTheme(t); setThemeState(t) }} note="The same as the sun and moon button in the top bar." />
+        <Choice<HubThemePreset>
+          name="theme-preset"
+          legend="Theme preset"
+          value={doc.theme}
+          options={PROFILE_THEME_PRESETS}
+          onChange={selectThemePreset}
+          note="Synced with the top-bar palette switcher and workspace preferences."
+        />
+        <Choice<HubDensity>
+          name="density"
+          legend="Layout density"
+          value={doc.density}
+          options={[['comfortable', 'Comfortable'], ['compact', 'Compact']]}
+          onChange={selectDensity}
+        />
         <Choice<Motion> name="motion" legend="Motion" value={prefs.motion} options={[['system', 'Follow system'], ['reduced', 'Reduce motion']]} onChange={(m) => save({ ...prefs, motion: m }, 'Motion saved.')} />
         <Choice<RunsView> name="runs-view" legend={'Default /runs view'} value={prefs.defaultRunsView}
           options={[['graph', 'Graph'], ['tree', 'Terminal tree'], ['grid', 'Night-shift grid'], ['table', 'Verdict & table']]}

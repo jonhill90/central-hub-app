@@ -501,7 +501,7 @@ describe('/signals UI, honest degraded states, safe links, and sidebar nav wirin
     const offView = await loadSignalsView(() => undefined)
     expect(offView.state).toBe('off')
 
-    const pageHtml = renderToStaticMarkup(await SignalsPage())
+    const pageHtml = renderToStaticMarkup(await SignalsPage({ searchParams: Promise.resolve({}) }))
     expect(pageHtml).toContain('Signals</h1>')
     expect(pageHtml).toContain('data-testid="signals-degraded-banner"')
     expect(pageHtml).toContain('LOOP_ENGINE_API_URL unset')
@@ -526,6 +526,7 @@ describe('/signals UI, honest degraded states, safe links, and sidebar nav wirin
     }
     const html = renderToStaticMarkup(createElement(SignalsRadar, { initialView: liveView }))
     expect(html).not.toContain('data-testid="signals-degraded-banner"')
+    expect(html).toContain('data-testid="signals-view-switcher"')
     expect(html).toContain('Live loop-engine store')
     expect(html).toContain('Efficient Dense Retrieval with Small Encoders')
     expect(html).toContain('href="https://arxiv.org/abs/2612.01234"')
@@ -536,14 +537,18 @@ describe('/signals UI, honest degraded states, safe links, and sidebar nav wirin
     expect(html).toContain('triage-btn-triaged-sig-0123456789abcdef01234567')
     expect(html).toContain('triage-btn-promote-sig-0123456789abcdef01234567')
     expect(html).toContain('triage-btn-dismiss-sig-0123456789abcdef01234567')
-    expect(html).toContain('data-testid="signals-sources-panel"')
-    expect(html).toContain('data-testid="ingest-index-rag-checkbox"')
-    expect(html).toContain('Ingest Now')
-    expect(html).toContain('data-testid="add-source-form"')
+    expect(html).not.toContain('data-testid="signals-sources-panel"')
 
     // Unsafe javascript: URL is rendered as plain unlinked text, never an <a href="javascript:...">
     expect(html).toContain('data-testid="signal-unlinked-title">Unsafe Javascript Link Signal</span>')
     expect(html).not.toContain('href="javascript:')
+
+    // ?view=sources mounts Feed Sources + Add Source CRUD cleanly
+    const sourcesHtml = renderToStaticMarkup(createElement(SignalsRadar, { initialView: liveView, initialTab: 'sources' }))
+    expect(sourcesHtml).toContain('data-testid="signals-sources-panel"')
+    expect(sourcesHtml).toContain('data-testid="ingest-index-rag-checkbox"')
+    expect(sourcesHtml).toContain('Ingest Now')
+    expect(sourcesHtml).toContain('data-testid="add-source-form"')
 
     // Verify synchronous in-flight guard and X-Central-Hub-Action header in SignalsRadar.tsx
     const componentCode = readFileSync('src/components/SignalsRadar.tsx', 'utf8')

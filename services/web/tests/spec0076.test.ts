@@ -96,8 +96,8 @@ describe('Loops is a workspace of its own (spec 0076)', () => {
   it('CI counts the six core links rendered open on SSR (spec 0081)', () => {
     expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 5')
   })
-  it('/harness\' gallery cards open the drawing on /loops', () => {
-    expect(src('src/components/LoopGraphGallery.tsx')).toContain('href={`/loops?graph=${encodeURIComponent(g.name)}`}')
+  it('/harness cross-links playbooks directly to /loops', () => {
+    expect(src('src/app/harness/page.tsx')).toContain('href="/loops"')
   })
 })
 
@@ -198,11 +198,11 @@ describe('the control-plane map in place of the flow atlas (spec 0076)', () => {
     for (const s of ['loop-engine /api/v1', 'Hub API (OpenAPI 3)', 'OIDC code flow', 'vps-egress lane open']) expect(h).toContain(s)
     expect(h).toContain('>not read</span>')
   })
-  it('/harness draws it at the top and the flow atlas is gone, file, export and styles', async () => {
+  it('/harness draws it at the top and the flow atlas and loop lab are gone', async () => {
     delete process.env.LOOP_ENGINE_API_URL
-    const h = html(await Harness())
+    const h = html(await Harness({ searchParams: Promise.resolve({}) }))
     expect(h).toContain('data-testid="harness-control-plane"')
-    expect(h.indexOf('data-testid="harness-control-plane"')).toBeLessThan(h.indexOf('data-testid="harness-loop-lab"'))
+    expect(h).not.toContain('data-testid="harness-loop-lab"')
     expect(h).not.toMatch(/Harness flow atlas|xr-atlas|data-spoke=/)
     expect(h).toContain('href="/loops"')
     expect(existsSync('src/components/interactions/HarnessFlowAtlas.tsx')).toBe(false)

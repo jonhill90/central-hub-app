@@ -15,12 +15,9 @@ import { graphTopology } from '@/lib/loop-control'
 import raw from '@/lib/bundled-graphs.json'
 import { STARTER_BLUEPRINTS, STARTER_STATUS } from '@/lib/starter-blueprints'
 import type { Fact } from '@/lib/hub'
-import type { WorkBoardView } from '@/lib/work-board-catalog'
 import { EmptyStateVisual } from '@/components/EmptyStateVisual'
-import { LoopGraphGallery } from '@/components/LoopGraphGallery'
 import { SystemsAgentsMap } from '@/components/SystemsAgentsMap'
 import { systemsMapModel } from '@/lib/systems-map'
-import { WorkBoardClient } from '@/components/WorkBoardClient'
 import { StarterBlueprints } from '@/components/StarterBlueprints'
 import { roleOf } from '@/components/RolePictogram'
 import { SpendGauge, spendShare } from '@/components/GuardrailVisuals'
@@ -67,7 +64,7 @@ describe('one head, one breadcrumb, the wide column and /loops in the menu (spec
     for (const f of ['src/app/systems/page.tsx', 'src/app/areas/[area]/page.tsx', 'src/app/rooms/[room]/page.tsx', 'src/app/agents/[agent]/page.tsx', 'src/app/notebook/page.tsx', 'src/app/notebook/search/page.tsx', 'src/app/runs/[runId]/page.tsx']) {
       expect(readFileSync(f, 'utf8'), f).not.toMatch(/<p><Link href="\/">Hub<\/Link>/)
     }
-    for (const f of ['src/app/runs/page.tsx', 'src/app/harness/page.tsx', 'src/app/systems/page.tsx', 'src/app/notebook/page.tsx', 'src/app/profile/page.tsx', 'src/app/areas/[area]/page.tsx', 'src/app/rooms/[room]/page.tsx', 'src/components/CommandCenter.tsx']) {
+    for (const f of ['src/app/runs/page.tsx', 'src/app/harness/page.tsx', 'src/app/systems/page.tsx', 'src/app/notebook/page.tsx', 'src/app/profile/page.tsx', 'src/app/areas/[area]/page.tsx', 'src/app/rooms/[room]/page.tsx']) {
       const s = readFileSync(f, 'utf8')
       expect(s, f).toContain('wb-page-head')
       expect(s, f).toMatch(/<h1><[A-Z][A-Za-z]+ size=\{24\} aria-hidden="true" \/>/)
@@ -91,14 +88,6 @@ describe('the bundled loop graphs (spec 0053)', () => {
     const live = [{ name: 'x.json', valid: true, id: 'x/v1' }]
     expect(graphsOrBundled(live)).toEqual({ graphs: live, source: 'live' })
   })
-  it('the gallery draws every graph as a thumbnail with its counts, never "None to show."', () => {
-    const h = html(createElement(LoopGraphGallery, { graphs: [...BUNDLED_ENTRIES], source: 'bundled', note: 'Loop control is off.' }))
-    expect(h.match(/class="gthumb"/g)).toHaveLength(19)
-    expect(h).toContain('bundled with this build')
-    expect(h).toMatch(/pr-review-loop\/v1<\/strong>/)
-    expect(h).toMatch(/\d+ nodes · \d+ edges/)
-    expect(h).toContain('href="/loops?graph=task-dag-execute.json"')  // spec 0076: the full drawing is on /loops
-  })
 })
 
 describe('the home hero (spec 0053, spec 0066)', () => {
@@ -110,21 +99,6 @@ describe('the home hero (spec 0053, spec 0066)', () => {
     expect(h).toContain('<tspan class="sam-n">29</tspan> tools')
     expect(h).toMatch(/aria-label="Notebook: Unavailable notes/)
     expect(h).toContain('href="/facts"')
-  })
-})
-
-const EMPTY_BOARD: WorkBoardView = { state: 'on', canWrite: true, actor: 'rex', notes: {}, agents: [], board: { tasks: [], count: 0, total: 0, limit: 200, counts_by_status: { backlog: 0, ready: 0, in_progress: 0, review: 0, blocked: 0, done: 0, cancelled: 0 } } }
-
-describe('the empty /work board (spec 0053)', () => {
-  it('is one illustrated panel with ghost lanes, the night-shift strip and New Task, not six "Nothing here." columns', () => {
-    const h = html(createElement(WorkBoardClient, { view: EMPTY_BOARD }))
-    expect(h).toContain('data-empty-state="board"')
-    expect(h).toContain('No task yet')
-    expect(h.match(/class="wk-ghost-lane/g)).toHaveLength(6)
-    expect(h).toContain('data-night-shift="idle"')
-    expect(h.match(/New Task<\/button>/g)?.length).toBeGreaterThanOrEqual(2)
-    expect(h).not.toContain('Nothing here.')
-    expect(h).not.toContain('class="wk-col')
   })
 })
 

@@ -9,7 +9,6 @@ import { readFileSync } from 'node:fs'
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import { HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
 import { C4_LEVELS, C4ArchitectureDiagram, c4Model, c4Routes, exitPoint, type C4Facts, type C4Node } from '@/components/harness/C4ArchitectureDiagram'
-import { LoopTopologyGraph } from '@/components/harness/LoopTopologyGraph'
 import { TOPO_H, TOPO_W, neighbours, topologyLayout, topologyModel } from '@/lib/loop-topology'
 import Harness from '@/app/harness/page'
 
@@ -141,34 +140,23 @@ describe('loop, agent and tool topology (XR-M42)', () => {
     expect(builder.has('loop:bugfix-reproduce-loop.json')).toBe(true)
     expect(builder.has('loop:contradiction-resolve.json')).toBe(G.find((g) => g.name === 'contradiction-resolve.json')!.nodes.some((n) => n.agent === 'builder'))
   })
-  it('server-renders every node, settled, with its counts', () => {
-    const h = renderToStaticMarkup(createElement(LoopTopologyGraph, { graphs: G }))
-    expect(h).toContain('data-testid="harness-topology"')
-    expect(h).toContain(`data-loops="19" data-agents="${t.agents}" data-tools="${t.tools}"`)
-    expect(h.match(/data-topo-node="/g)).toHaveLength(t.nodes.length)
-    expect(h).not.toMatch(/NaN/)
-    const idle = renderToStaticMarkup(createElement(LoopTopologyGraph, { graphs: [] }))
-    expect(idle).toContain('data-loops="0"')
-  })
 })
 
-describe('the page and the files (spec 0064)', () => {
-  it('/harness mounts both, under its one h1, with loop control off', async () => {
+describe('the page and the files (spec 0064 / IA v4)', () => {
+  it('/harness serves System Architecture overview by default and C4 on ?view=c4 under one h1', async () => {
     delete process.env.LOOP_ENGINE_API_URL
-    const h = renderToStaticMarkup(await Harness())
+    const h = renderToStaticMarkup(await Harness({ searchParams: Promise.resolve({}) }))
     expect(h.match(/<h1/g)).toHaveLength(1)
-    expect(h).toContain('data-testid="harness-c4"')
-    expect(h).toMatch(/data-testid="harness-topology" data-loops="19" data-agents="\d+" data-tools="\d+"/)
-    expect(h).toContain('data-testid="harness-loop-lab"')
+    expect(h).toContain('data-testid="harness-control-plane"')
+    const c4 = renderToStaticMarkup(await Harness({ searchParams: Promise.resolve({ view: 'c4' }) }))
+    expect(c4.match(/<h1/g)).toHaveLength(1)
+    expect(c4).toContain('data-testid="harness-c4"')
   })
-  it('the new files hold no hex colour, no random number and no timer', () => {
-    for (const f of ['src/components/harness/C4ArchitectureDiagram.tsx', 'src/components/harness/LoopTopologyGraph.tsx', 'src/lib/loop-topology.ts']) {
+  it('the architecture files hold no hex colour, no random number and no timer', () => {
+    for (const f of ['src/components/harness/C4ArchitectureDiagram.tsx', 'src/components/harness/SystemArchitectureClient.tsx', 'src/lib/loop-topology.ts']) {
       const s = readFileSync(f, 'utf8')
       expect(s, f).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-      // Spec 0068: the topology's hopping tag steps on one interval (HOP_MS), cleared when it unmounts, motion is
-      // reduced or a node is pointed at; nothing else times or draws at random.
-      const timers = f.endsWith('LoopTopologyGraph.tsx') ? s.replace('const id = setInterval(() => setHop((h) => (h + 1) % hops.length), HOP_MS)', '') : s
-      expect(timers, f).not.toMatch(/Math\.random|setInterval|setTimeout|Date\.now\(\)/)
+      expect(s, f).not.toMatch(/Math\.random|setInterval|setTimeout|Date\.now\(\)/)
     }
     const css = readFileSync('src/styles/app.css', 'utf8')
     const block = css.slice(css.indexOf('/* spec 0064: /harness\' C4'), css.indexOf('/* end spec 0064: harness C4 and topology */'))

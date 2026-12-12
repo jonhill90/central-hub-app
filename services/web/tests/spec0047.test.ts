@@ -19,14 +19,13 @@ import { checkProvider, modelOut, providerOut } from '@/lib/workbench-control'
 import { chatOut } from '@/lib/workbench-chat'
 import { receipt, type WbModel, type WbProvider, type WorkbenchView } from '@/lib/workbench-catalog'
 import { TASK_DAG_GRAPH, isDagParent, subTasks, taskDagRunBody } from '@/lib/task-dag-run'
-import type { WorkBoardView, WorkTask } from '@/lib/work-board-catalog'
+import type { WorkTask } from '@/lib/work-board-catalog'
 import { graphTopology, type GraphEntry, type GraphTopology } from '@/lib/loop-control'
 import { ScheduledLoops } from '@/components/ScheduledLoops'
 import { ConnectClient, presetForm } from '@/components/ConnectClient'
 import { LaneBadge } from '@/components/LaneBadge'
 import { GraphCatalog } from '@/components/GraphCatalog'
 import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
-import { WorkBoardClient } from '@/components/WorkBoardClient'
 import { RunTaskDag } from '@/components/RunTaskDag'
 
 // Spec 0047: the Scheduled Loops panel and /api/v1/workbench/schedules* against a loopback mock of `loop-engine serve`
@@ -337,10 +336,6 @@ describe('Run Task DAG on /work (spec 0047)', () => {
     depends_on: [], blocked_by: [], dag_ready: true, ...over,
   })
   const tasks = [task(), task({ id: 'schema', title: 'Schema', parent_task_id: 'epic' }), task({ id: 'api', title: 'API', parent_task_id: 'epic', depends_on: ['schema'], blocked_by: ['schema'], dag_ready: false }), task({ id: 'lone', title: 'Lone' })]
-  const board = (over: Partial<WorkBoardView> = {}): WorkBoardView => ({
-    state: 'on', canWrite: true, actor: 'person', notes: {}, agents: [],
-    board: { tasks, count: tasks.length, total: tasks.length, limit: 200, counts_by_status: { backlog: 0, ready: 4, in_progress: 0, review: 0, blocked: 0, done: 0, cancelled: 0 } }, ...over,
-  })
   it('the body starts task-dag-execute for the parent, dry unless loop-engine runs live', () => {
     expect(taskDagRunBody('epic', false)).toEqual({ graph: TASK_DAG_GRAPH, inputs: { parent_task_id: 'epic', max_parallel: '3' }, dry_run: true })
     expect(taskDagRunBody('epic', true, 40)).toEqual({ graph: 'task-dag-execute.json', inputs: { parent_task_id: 'epic', max_parallel: '16' }, dry_run: false })
@@ -349,14 +344,9 @@ describe('Run Task DAG on /work (spec 0047)', () => {
     expect(isDagParent(tasks[3], tasks)).toBe(false)
     expect(isDagParent(task({ status: 'done' }), tasks)).toBe(false)
   })
-  it('an admin gets Run Task DAG on a parent task only; a viewer and a board without live control get none', () => {
-    const html = renderToStaticMarkup(createElement(WorkBoardClient, { view: board(), dagRun: { liveEnabled: false } }))
-    expect(html.match(/Run Task DAG/g)).toHaveLength(1)
-    expect(html).toContain('2 sub-tasks')
-    expect(html).toContain('title="Run task-dag-execute over this task&#x27;s 2 sub-tasks (dry run, child runs of pr-review-loop.json)"')
-    expect(renderToStaticMarkup(createElement(WorkBoardClient, { view: board({ canWrite: false }), dagRun: { liveEnabled: true } }))).not.toContain('Run Task DAG')
-    expect(renderToStaticMarkup(createElement(WorkBoardClient, { view: board() }))).not.toContain('Run Task DAG')
+  it('renders RunTaskDag with live badge and Max parallel picker', () => {
     const live = renderToStaticMarkup(createElement(RunTaskDag, { parentId: 'epic', subTaskCount: 2, liveEnabled: true, withParallel: true }))
+    expect(live).toContain('Run Task DAG')
     expect(live).toContain('<span class="dag-mode">live</span>')
     expect(live).toContain('Max parallel')
   })

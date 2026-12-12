@@ -192,26 +192,16 @@ ROUTES = ("/", "/facts", "/agents", "/runs", "/work", "/loops", "/connect", "/di
           "/studio")
 # Spec 0062: the elements (data-testid) each page must show on the first screen, and in which viewports.
 FIRST_SCREEN = {"/facts": (("facts-activity-chip",), ("desktop-dark", "desktop-light", "mobile-dark")),
-                # Spec 0064 (XR-MILESTONE-OVERNIGHT): and the one-row overnight strip under the milestone track.
-                # Spec 0066: and the Systems × Agents map in the hero's place.
-                # Spec 0073 (ROUTE-HOME): and the hero with its Start a run.
-                "/": (("home-systems-map", "home-night-shift", "home-milestones", "home-default-if-no-reply", "home-changed-overnight",
-                       "home-hero", "home-start-run"), ("desktop-dark", "desktop-light")),
-                # Spec 0066: the studio's palette and grid, and /notebook's graph card (its 3D stage or its empty state).
-                "/studio": (("studio-palette", "studio-grid"), ("desktop-dark", "desktop-light")),
+                "/": (("home-workspace",), ("desktop-dark", "desktop-light", "mobile-dark")),
+                "/studio": (("studio-sync", "studio-canvas"), ("desktop-dark", "desktop-light")),
                 "/notebook": (("notebook-graph",), ("desktop-dark", "desktop-light")),
-                # Spec 0076: /harness opens on the control-plane map (in place of the flow atlas).
+                # Spec 0076 / IA v4: /harness opens on the System Architecture control-plane map.
                 "/harness": (("harness-control-plane",), ("desktop-dark", "desktop-light"))}
-# Spec 0068 (XR-MILESTONE-OVERNIGHT): a phone's first screen on / shows the overnight strip and the milestone track (the
-# map, night shift and asks follow them); a desktop's needs all five (FIRST_SCREEN).
-# Spec 0073 (ROUTE-HOME, XR-T09): and the hero, its Start a run, the ask card and the night shift (the map follows them).
-FIRST_SCREEN_PHONE = {"/": (("home-hero", "home-start-run", "home-default-if-no-reply", "home-changed-overnight", "home-milestones",
-                             "home-night-shift"), ("mobile-dark",))}
-# Scrollable containers on /studio start above the fold and extend past 900px as cards stack vertically.
-# Spec 0076: and /harness' control-plane map, whose seam matrix runs on below the fold.
-FIRST_SCREEN_START_ONLY = frozenset({"studio-palette", "studio-grid", "harness-control-plane"})
+FIRST_SCREEN_PHONE = {"/": (("home-workspace",), ("mobile-dark",))}
+# Scrollable containers on /, /studio and /harness start above the fold and extend past 900px as blocks stack vertically.
+FIRST_SCREEN_START_ONLY = frozenset({"home-workspace", "studio-canvas", "harness-control-plane"})
 TESTIDS = {route: list(ids) for route, (ids, _) in FIRST_SCREEN.items()}
-LOOP_DEFINITIONS = 19  # the bundled loop graphs (services/loop-engine/graphs), each a card on /runs
+LOOP_DEFINITIONS = 19  # the bundled loop graphs (services/loop-engine/graphs), each a card on /loops
 TOP_HUBS = 12
 LAB_HOSTS = ("proxmox", "opnsense", "grafana", "keycloak")
 # Spec 0063: the 3D views, and the least share of the stage their own WebGL pixels must light (drawn alone on black).
@@ -494,7 +484,7 @@ def evaluate_spec0062(r: dict) -> list[str]:
             fails.append(f"top_hub_labels names {len(hubs) if isinstance(hubs, list) else 'no'} hubs, not {want}")
         elif g.get("top_hubs_labelled", 0) < want:
             fails.append(f"top_hubs_labelled {g.get('top_hubs_labelled', 0)} < {want}")
-    if route == "/runs" and r.get("loop_definition_cards") != LOOP_DEFINITIONS:
+    if route == "/loops" and r.get("loop_definition_cards") != LOOP_DEFINITIONS:
         fails.append(f"loop_definition_cards {r.get('loop_definition_cards')} != {LOOP_DEFINITIONS}")
     if route == "/connect/systems":
         badges = r.get("egress_badges") or []
@@ -678,12 +668,6 @@ def evaluate_spec0070(r: dict, notebook: bool = False) -> list[str]:
             fails.append(f"the idle runs deck ends at {(x.get('deck') or {}).get('bottom')}, below the first screen")
     if route in ("/agents", AGENTS_RUN["key"]) and (r.get("agents_at_work") or {}).get("standing_by_dupes"):
         fails.append(f"{r['agents_at_work']['standing_by_dupes']} scenes say standing by twice")
-    if route == "/harness":
-        hop = r.get("topo_hop")
-        if not hop or not hop.get("hop"):
-            fails.append("no hopping tag on the topology")
-        elif hop.get("overlaps") != 0:
-            fails.append(f"the hopping tag on {hop.get('hop')} covers {hop.get('overlaps')} labels")
     if route == "/dictionary":
         d = r.get("dictionary_cards")
         if not d or not d.get("cards"):
@@ -893,14 +877,6 @@ def evaluate_spec0073(r: dict, expect: dict | None = None) -> list[str]:
         need(isinstance(st.get("top"), (int, float)) and 0 <= st["top"] < vh, f"the stage starts at {st.get('top')}, not on the first screen")
         if phone:
             need((st.get("height") or 0) <= PHONE_STAGE_MAX, f"a phone's stage is {st.get('height')}px tall, over {PHONE_STAGE_MAX}")
-    if route == "/harness":
-        t = x.get("hop_tip")
-        if not t:
-            fails.append("no hopping tag pointer on /harness")
-        else:
-            need(bool(t.get("stem")), "the hopping tag has no stem to its node")
-            need(bool(t.get("tip_on_named")) and isinstance(t.get("tip_gap"), (int, float)) and t["tip_gap"] <= 0.5,
-                 f"the hopping tag's tip is not on the node it names (on it {t.get('tip_on_named')}, {t.get('tip_gap')} from the dot)")
     if route == "/dictionary" and viewport in DICT_AUDIT["viewports"]:
         a = r.get("dictionary_audit")
         if not a:
@@ -1110,7 +1086,7 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
     s74: dict = {}
     expect = dict_expect if dict_expect is not None else dictionary_expected()
     for r in results:
-        if r["route"] in ("/", "/facts", "/harness", "/dictionary"):
+        if r["route"] in ("/", "/facts", "/dictionary"):
             f = evaluate_spec0073(r, expect)
             s73.setdefault(r["route"], {})[r["viewport"]] = {"pass": not f, "failures": f}
     for r in run_results or []:
@@ -1222,7 +1198,7 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             "spec0072_pass": all(k in s72 for k in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"], BRAIN["key"]))
             and all(c["pass"] for by in s72.values() for c in by.values()) and not evaluate_seeds(seeds),
             "spec0073_checks": s73, "dictionary_reconcile": dictionary_reconcile(results, expect),
-            "spec0073_pass": all(k in s73 for k in ("/", HOME_RUN["key"], "/facts", FACTS_RUN["key"], "/harness", "/dictionary", RUNS_RUN["key"]))
+            "spec0073_pass": all(k in s73 for k in ("/", HOME_RUN["key"], "/facts", FACTS_RUN["key"], "/dictionary", RUNS_RUN["key"]))
             and all(c["pass"] for by in s73.values() for c in by.values())
             and any(r["route"] == "/dictionary" and r.get("dictionary_audit") for r in results),
             "spec0074_checks": s74, "spec0074_seeds": seeds74, "spec0074_seed_failures": evaluate_seeds74(seeds74),
@@ -1993,12 +1969,12 @@ def harness(args: argparse.Namespace) -> int:
                       "spec0074": {f"{r['route']} {r['viewport']}": r.get("spec0074") for r in results + run_results
                                    if r["route"] in ("/facts", FACTS_RUN["key"], RUNS_RUN["key"], RUN_DETAIL_ROUTE, RUNS_SETTLED["key"])},
                       "spec0073": {f"{r['route']} {r['viewport']}": r.get("spec0073") for r in results + run_results
-                                   if r["route"] in ("/", "/facts", "/harness", HOME_RUN["key"], FACTS_RUN["key"], RUNS_RUN["key"])},
+                                   if r["route"] in ("/", "/facts", HOME_RUN["key"], FACTS_RUN["key"], RUNS_RUN["key"])},
                       "spec0072": {f"{r['route']} {r['viewport']}": {k: r.get(k) for k in ("runs_beats", "facts_dock_beats", "wiki") if r.get(k) is not None}
                                    | ({"gl_xr": (r.get("gl_state") or {}).get("xr")} if r["route"] == FACTS_RUN["key"] else {})
                                    | ({"brain_clusters": (r.get("brain") or {}).get("clusters")} if r["route"] == BRAIN["key"] else {})
                                    for r in results + run_results if r["route"] in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"], BRAIN["key"])},
-                      "loop_definition_cards_source": sorted({r.get("loop_definition_cards_source") for r in results if r["route"] == "/runs"} - {None}),
+                      "loop_definition_cards_source": sorted({r.get("loop_definition_cards_source") for r in results if r["route"] == "/loops"} - {None}),
                       "loop_rows_after_seed": db_counts["loop_rows_after_seed"],
                       "assert_ux_pass": manifest["assert_ux_pass"], "ux_failures": manifest["ux_failures"],
                       "gate_pass": manifest["gate_pass"], "db_counts": {k: db_counts[k] for k in ("entities", "evidence", "facts", "entity_to_entity_edges", "loop_rows")},

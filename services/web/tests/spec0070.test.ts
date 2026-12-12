@@ -22,7 +22,6 @@ import { hopOrder, hopOverlaps, placeHop, placeLabels, topologyLayout } from '@/
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import { systemsMapModel } from '@/lib/systems-map'
 import { HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
-import { WorkBacklog } from '@/components/WorkBacklog'
 import { BacklogSummaryCard } from '@/components/BacklogSummaryCard'
 import { FactsXrDock } from '@/components/FactsXrDock'
 import { LivingKnowledgeGraph } from '@/components/LivingKnowledgeGraph'
@@ -30,7 +29,6 @@ import { SystemsAgentsMap } from '@/components/SystemsAgentsMap'
 import { OneScenePerAgent } from '@/components/interactions/AgentInteractions'
 import { RunsActivityDeck, WorkActivityDeck } from '@/components/interactions/decks'
 import { C4ArchitectureDiagram } from '@/components/harness/C4ArchitectureDiagram'
-import { LoopTopologyGraph } from '@/components/harness/LoopTopologyGraph'
 
 interface RawEvent { kind: string; node_id: string | null; step_index: number | null; created_at: string; body?: unknown }
 interface Recording { runs: RunSummary[]; details: Record<string, { steps: RunStep[]; events: RawEvent[] }>; runtime_facts: Fact[] }
@@ -85,17 +83,6 @@ describe('/work: the Program Backlog told honestly and first on the page', () =>
     expect(filterBacklog(READ.items, NO_FILTER)).toHaveLength(8)
     expect(BACKLOG_VIEWS.map((v) => v.label)).toEqual(['Active / Open', 'Waiting on owner', 'Merged (awaiting proof)', 'Verified done', 'All'])
   })
-  it('draws the six counts, the one-click views with their counts and no verified-done row first', () => {
-    const h = html(createElement(WorkBacklog, { read: READ }))
-    expect(h).toContain('data-view="active"')
-    for (const [k, v] of [['Total items', 8], ['Verified done', 2], ['Merged (awaiting proof)', 2], ['Open', 3], ['Waiting on owner', 1], ['Verified complete', '25%']]) expect(h).toContain(`<dt>${k}</dt><dd>${v}</dd>`)
-    expect(h).not.toContain('Verified / Done')
-    for (const [l, n] of [['Active / Open', 6], ['Waiting on owner', 1], ['Merged (awaiting proof)', 2], ['Verified done', 2], ['All', 8]]) expect(h).toContain(`>${l} <small>${n}</small></button>`)
-    expect(h).toMatch(/role="radio" aria-checked="true" data-view="active"/)
-    const rows = [...h.matchAll(/<tr class="b-(\w+)"/g)].map((m) => m[1])
-    expect(rows).toEqual(['open', 'open', 'owner', 'open', 'merged', 'merged'])
-    expect(h).toContain('class="pill bl-st b-merged" title="Merged (awaiting proof)">merged</span>')
-  })
   it('reads both the live task board and program backlog into HubWorkManager (spec 0081)', () => {
     const page = src('src/app/work/page.tsx')
     expect(page).toContain('workBoardView()')
@@ -141,11 +128,8 @@ describe('/: the Program Backlog card, an uncut map line and a phone\'s wrapping
     expect(h).not.toContain('verified done')
     expect(html(createElement(BacklogSummaryCard, { read: null }))).toContain('Not connected: the program backlog cannot be read.')
   })
-  it('the home page renders the native HubPageView while CommandCenter keeps BacklogSummaryCard wired (spec 0081)', () => {
+  it('the home page renders the native HubPageView (spec 0081)', () => {
     expect(src('src/app/page.tsx')).toContain('<HubPageView pageId="home"')
-    const cc = src('src/components/CommandCenter.tsx')
-    expect(cc.indexOf('<BacklogSummaryCard read={backlog} />')).toBeGreaterThan(cc.indexOf('map={{ model: map, stats: mapStats }} />'))
-    expect(cc.indexOf('<BacklogSummaryCard read={backlog} />')).toBeLessThan(cc.indexOf('aria-label="Key numbers"'))
   })
   it('the Systems × Agents line wraps rather than cutting a word, and a phone gets a touch list of the systems', () => {
     const b = block0070()
@@ -351,14 +335,6 @@ describe('XR-M42: the hopping tag never covers a label', () => {
       expect(hopOverlaps(p, t.nodes, labels), `${id} at ${s}`).not.toContain(researcher!.id)
     }
   })
-  it('the server draws the default stop where placeHop puts it, with its side and caret', () => {
-    const h = html(createElement(LoopTopologyGraph, { graphs: [...BUNDLED_GRAPHS] }))
-    const first = hopOrder(t)[0]
-    const nd = t.nodes.find((x) => x.id === first)!
-    const p = placeHop(nd, `${nd.kind} · ${nd.label} · ${nd.degree} links`, labels, t.nodes)
-    expect(h).toContain(`data-topo-hop="${first}" data-hop-side="${p.below ? 'below' : 'above'}"`)
-    expect(h).toContain(`transform="translate(${p.x} ${p.y}) scale(1)"`)
-  })
 })
 
 // --- the real-data gate ------------------------------------------------------------------------------------------------------
@@ -377,21 +353,20 @@ describe('the real-data gate checks spec 0070 in Chromium', () => {
     expect(mjs).toContain('min_card_font_px')
     expect(mjs).toContain('static_fallback_cards')
   })
-  it('hovers /facts\' probe hub, checks the drift, the hopping tag\'s overlaps and the first screens, and gates on them', () => {
+  it('hovers /facts\' probe hub, checks the drift and the first screens, and gates on them', () => {
     expect(mjs).toContain('async function hoverProbe(page)')
     expect(mjs).toContain("r.screenshot_hover = r.screenshot.replace(/\\.png$/, '-hover.png')")
     expect(py).toContain('the 3D nodes do not drift')
-    expect(py).toContain('covers {hop.get(\'overlaps\')} labels')
     expect(py).toContain('and metrics["spec0070_pass"]')
   })
 })
 
 describe('public-repo hygiene of every file spec 0070 touched', () => {
   it('names no private path, host, address or person', () => {
-    for (const f of ['src/lib/backlog.ts', 'src/components/WorkBacklog.tsx', 'src/components/BacklogSummaryCard.tsx', 'src/app/work/page.tsx', 'src/app/page.tsx',
-      'src/components/CommandCenter.tsx', 'src/components/SystemsAgentsMap.tsx', 'src/components/LivingKnowledgeGraph.tsx', 'src/components/FactsXrDock.tsx',
+    for (const f of ['src/lib/backlog.ts', 'src/components/BacklogSummaryCard.tsx', 'src/app/work/page.tsx', 'src/app/page.tsx',
+      'src/components/SystemsAgentsMap.tsx', 'src/components/LivingKnowledgeGraph.tsx', 'src/components/FactsXrDock.tsx',
       'src/lib/facts-xr-dock.ts', 'src/lib/facts-graph-3d.ts', 'src/components/Graph3DStage.tsx', 'src/components/interactions/decks.tsx',
-      'src/components/interactions/AgentInteractions.tsx', 'src/components/harness/C4ArchitectureDiagram.tsx', 'src/components/harness/LoopTopologyGraph.tsx',
+      'src/components/interactions/AgentInteractions.tsx', 'src/components/harness/C4ArchitectureDiagram.tsx',
       'src/lib/loop-topology.ts', 'src/styles/app.css', 'tests/spec0070.test.ts', '../../scripts/realdata_visual_harness.py', '../../scripts/realdata_playwright.mjs',
       '../../scripts/test_realdata_visual_harness.py', '../../docs/specs/0070-ux-overhaul-first-screen-backlog-mobile-polish-and-xr-closure.md']) {
       expect(LEAK.test(src(f)), f).toBe(false)

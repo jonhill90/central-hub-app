@@ -91,19 +91,18 @@ PAGE_OK = {
     "/facts": {"testids_first_screen": {"facts-activity-chip": ON}, "renderers": ["webgl-3d"], "gl_state": {**GL_FACTS, "drift": 2.4},
                "facts_first_screen": FACTS_FS_OK, "hover_probe": HOVER_OK, "spec0073": {"dock": DOCK_X_OK},
                "spec0074": {"dock": DOCK74_OK, "facts_beats": FB74_OK}, "beats79": B79_OK, "spin79": SPIN79_OK},
-    "/": {"testids_first_screen": {i: ON for i in ("home-systems-map", "home-night-shift", "home-milestones",
-                                                         "home-default-if-no-reply", "home-changed-overnight", "home-hero", "home-start-run")},
+    "/": {"testids_first_screen": {"home-workspace": {**ON, "first_screen": False, "bottom": 1400}},
           "renderers": ["svg"], "systems_map": MAP_OK, "home_backlog": {"top": 700, "connected": True, "total": 268, "done": 120},
           "home_clipped": {"overnight": 0, "milestones": 0}, "sam_why_truncated": False, "home_ask": ASK_OK, "spec0073": {"home": HOME_X_OK}},
     "/work": WORK_OK,
-    "/harness": {"topo_hop": {"hop": "agent:builder", "side": "above", "overlaps": 0, "labels": 30}, "spec0073": {"hop_tip": HOP_X_OK},
-                 "testids_first_screen": {"harness-control-plane": {**ON, "first_screen": False, "bottom": 1400}}},
+    "/harness": {"testids_first_screen": {"harness-control-plane": {**ON, "first_screen": False, "bottom": 1400}}},
     "/dictionary": {"dictionary_cards": {"cards": 120, "min_card_font_px": 11.5, "static_fallback_cards": 0}, "dictionary_audit": DICT_AUDIT_OK},
     "/agents": {"agents_at_work": {"working": 0, "lanes": 0, "walking": 0, "bots": 6, "standing_by_dupes": 0}, "agents_roster": ROSTER_OK},
     "/agents/builder": {"agent_sheet": SHEET_OK, "agent_sessions": SESSIONS_IDLE, "agent_fleet": FLEET_IDLE, "agent_turn": False},
-    "/studio": {"testids_first_screen": {"studio-palette": ON, "studio-grid": ON}, "studio": {"cards": 11, "preset": "command-overview"}},
+    "/studio": {"testids_first_screen": {"studio-sync": ON, "studio-canvas": {**ON, "first_screen": False, "bottom": 1400}}, "studio": {"cards": 11, "preset": "command-overview"}},
     "/notebook": {"testids_first_screen": {"notebook-graph": ON}, "notebook_graph": {"state": "empty", "nodes": 0, "edges": 0}},
-    "/runs": {"loop_definition_cards": 19, "runs_first_screen": {"deck": {"top": 160, "bottom": 640}, "idle": True, "sorter": {"top": 220, "bottom": 500}}},
+    "/loops": {"loop_definition_cards": 19},
+    "/runs": {"runs_first_screen": {"deck": {"top": 160, "bottom": 640}, "idle": True, "sorter": {"top": 220, "bottom": 500}}},
     "/connect/systems": {"egress_badges": [{"status": "unreachable_from_c1", "kind": "obsidian"},
                                            {"status": "unreachable_from_c1", "kind": "proxmox"},
                                            {"status": "needs_egress_switch", "kind": "paperclip"}]},
@@ -289,7 +288,6 @@ class Spec0070(unittest.TestCase):
         self.assertIn("the idle runs deck ends at 1300, below the first screen",
                       self.check("/runs", runs_first_screen={"deck": {"bottom": 1300}, "idle": True, "sorter": {"top": 1}}))
         self.assertEqual(self.check("/runs", "mobile-dark", runs_first_screen={"deck": {"bottom": 1300}, "idle": True, "sorter": {"top": 1}}), [])
-        self.assertEqual(self.check("/harness", topo_hop={"hop": "agent:researcher", "overlaps": 1}), ["the hopping tag on agent:researcher covers 1 labels"])
         self.assertIn("min_card_font_px 9 < 11", self.check("/dictionary", dictionary_cards={"cards": 3, "min_card_font_px": 9, "static_fallback_cards": 0}))
         self.assertIn("1 cards fell back to a static picture", self.check("/dictionary", dictionary_cards={"cards": 3, "min_card_font_px": 12, "static_fallback_cards": 1}))
         self.assertIn("2 scenes say standing by twice", self.check("/agents", agents_at_work={"standing_by_dupes": 2}))
@@ -502,7 +500,7 @@ class Spec0073(unittest.TestCase):
         tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
         with tmp:
             self.assertTrue(metrics["spec0073_pass"] and m["assert_spec0073_pass"] and m["gate_pass"], m["spec0073_failures"])
-            self.assertEqual(set(metrics["spec0073_checks"]), {"/", H.HOME_RUN["key"], "/facts", H.FACTS_RUN["key"], "/harness", "/dictionary", H.RUNS_RUN["key"]})
+            self.assertEqual(set(metrics["spec0073_checks"]), {"/", H.HOME_RUN["key"], "/facts", H.FACTS_RUN["key"], "/dictionary", H.RUNS_RUN["key"]})
             self.assertIn(H.HOME_RUN["key"], m["extra_captures"])
             self.assertIn("desktop-dark-home-recorded-run.png", {s["file"] for s in m["screenshots"]})
             self.assertNotIn(H.HOME_RUN["key"], metrics["run_detail_checks"])
@@ -513,7 +511,7 @@ class Spec0073(unittest.TestCase):
             self.assertGreaterEqual(r["min_card_text_px"], H.DICT_MIN_FONT_PX)
 
     def test_every_page_passes_in_every_viewport(self):
-        for route in ("/", "/facts", "/harness", "/dictionary", H.HOME_RUN["key"], H.FACTS_RUN["key"], H.RUNS_RUN["key"]):
+        for route in ("/", "/facts", "/dictionary", H.HOME_RUN["key"], H.FACTS_RUN["key"], H.RUNS_RUN["key"]):
             for v in H.VIEWPORTS:
                 self.assertEqual(self.check(route, v["name"]), [], f"{route} {v['name']}")
 
@@ -550,12 +548,6 @@ class Spec0073(unittest.TestCase):
         f = self.check("/facts", "mobile-dark", spec0073={"dock": {**DOCK_X_OK, "stage": {"top": 300, "bottom": 556, "height": 256}}})
         self.assertEqual(f, [f"a phone's stage is 256px tall, over {H.PHONE_STAGE_MAX}"])
         self.assertEqual(self.check("/facts", "desktop-dark", spec0073={"dock": {**DOCK_X_OK, "stage": {"top": 300, "bottom": 900, "height": 600}}}), [])
-
-    def test_harness_needs_the_tag_to_point_at_its_own_node(self):
-        self.assertTrue(any(x.startswith("the hopping tag's tip is not on the node it names") for x in self.check("/harness", spec0073={"hop_tip": {**HOP_X_OK, "tip_on_named": False}})))
-        self.assertTrue(any(x.startswith("the hopping tag's tip is not on the node it names") for x in self.check("/harness", spec0073={"hop_tip": {**HOP_X_OK, "tip_gap": 9}})))
-        self.assertEqual(self.check("/harness", spec0073={"hop_tip": {**HOP_X_OK, "stem": False}}), ["the hopping tag has no stem to its node"])
-        self.assertEqual(self.check("/harness", spec0073={}), ["no hopping tag pointer on /harness"])
 
     def test_dictionary_needs_a_seeded_sample_every_card_animated_and_the_1_to_1_counts(self):
         for change, want in (({"sampled_cards": 24, "animated_cards": 24, "categories_sampled": 24}, "24 cards sampled from 24 categories"),
@@ -1005,8 +997,8 @@ class Spec0066(unittest.TestCase):
     def test_covers_the_studio_and_drops_home_from_the_webgl_routes(self):
         self.assertIn("/studio", H.ROUTES)
         self.assertEqual(H.WEBGL_ROUTES, {"/facts": 0.005})
-        self.assertIn("home-systems-map", H.FIRST_SCREEN["/"][0])
-        self.assertEqual(H.FIRST_SCREEN["/studio"][0], ("studio-palette", "studio-grid"))
+        self.assertIn("home-workspace", H.FIRST_SCREEN["/"][0])
+        self.assertEqual(H.FIRST_SCREEN["/studio"][0], ("studio-sync", "studio-canvas"))
 
     def test_a_passing_run_records_spec0066_and_whether_a_notebook_was_connected(self):
         tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate")
@@ -1056,11 +1048,11 @@ class Spec0066(unittest.TestCase):
                     self.assertIn(want, " | ".join(f for fs in m["spec0066_failures"].values() for f in fs))
 
     def test_the_studio_must_be_on_the_desktop_first_screen(self):
-        res = changed(WAVE1_GOOD, "/studio", "desktop-dark", testids_first_screen={"studio-palette": ON})
+        res = changed(WAVE1_GOOD, "/studio", "desktop-dark", testids_first_screen={"studio-sync": ON})
         tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
         with tmp:
             self.assertFalse(m["gate_pass"])
-            self.assertIn("studio-grid is not on the page", " | ".join(f for fs in m["spec0062_failures"].values() for f in fs))
+            self.assertIn("studio-canvas is not on the page", " | ".join(f for fs in m["spec0062_failures"].values() for f in fs))
 
     def test_the_notebook_dir_is_passed_to_the_web_app_and_never_written_out(self):
         src = (HERE / "realdata_visual_harness.py").read_text()
@@ -1090,9 +1082,9 @@ class Spec0062(unittest.TestCase):
             ("/notebook", None, {"h1_display": ["block"]}, "ui_layout_failures", "h1 display block is not flex"),
             ("/facts", "mobile-dark", {"testids_first_screen": {"facts-activity-chip": {**ON, "first_screen": False, "top": 900}}},
              "spec0062_failures", "facts-activity-chip is not on the first screen"),
-            ("/", "desktop-dark", {"testids_first_screen": {"home-night-shift": ON}}, "spec0062_failures",
-             "home-milestones is not on the page"),
-            ("/runs", None, {"loop_definition_cards": 0}, "spec0062_failures", "loop_definition_cards 0 != 19"),
+            ("/", "desktop-dark", {"testids_first_screen": {}}, "spec0062_failures",
+             "home-workspace is not on the page"),
+            ("/loops", None, {"loop_definition_cards": 0}, "spec0062_failures", "loop_definition_cards 0 != 19"),
             ("/connect/systems", None, {"egress_badges": []}, "spec0062_failures", "no Unreachable from c1 badge on Obsidian"),
             ("/facts", None, {"graph": {**WAVE1_GOOD, "top_hubs_labelled": 10}}, "spec0062_failures", "top_hubs_labelled 10 < 12"),
         )
@@ -1103,19 +1095,17 @@ class Spec0062(unittest.TestCase):
                     self.assertFalse(m["gate_pass"])
                     self.assertIn(want, " | ".join(f for fs in m[key].values() for f in fs))
 
-    def test_a_phone_need_not_show_the_home_cards_on_its_first_screen(self):
-        # Spec 0068: but it must show the overnight strip and the milestone track; spec 0073: and the hero, its Start a
-        # run, the ask card and the night shift (the map may follow them).
-        ids = {i: ON for i in ("home-changed-overnight", "home-milestones", "home-hero", "home-start-run", "home-default-if-no-reply", "home-night-shift")}
+    def test_a_phone_shows_the_home_workspace_starting_on_its_first_screen(self):
+        ids = {"home-workspace": {**ON, "first_screen": False, "bottom": 1600}}
         res = changed(WAVE1_GOOD, "/", "mobile-dark", testids_first_screen=ids)
         tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
         with tmp:
             self.assertTrue(m["gate_pass"])
-        res = changed(WAVE1_GOOD, "/", "mobile-dark", testids_first_screen={**ids, "home-milestones": {**ON, "first_screen": False, "top": 900}})
+        res = changed(WAVE1_GOOD, "/", "mobile-dark", testids_first_screen={"home-workspace": {**ON, "first_screen": False, "top": 900, "bottom": 1600}})
         tmp, _, _, m = run_manifest(WAVE1_GOOD, "gate", res=res)
         with tmp:
             self.assertFalse(m["gate_pass"])
-            self.assertIn("home-milestones is not on the first screen", " | ".join(f for fs in m["spec0062_failures"].values() for f in fs))
+            self.assertIn("home-workspace does not start on the first screen", " | ".join(f for fs in m["spec0062_failures"].values() for f in fs))
 
     def test_first_screen_delta_is_reported_against_the_baseline(self):
         res = results(WAVE1_GOOD)

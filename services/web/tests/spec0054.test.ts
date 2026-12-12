@@ -422,9 +422,8 @@ describe('the decks each route mounts (spec 0054)', () => {
     expect(idle).not.toContain('data-verb-tag='); expect(idle).not.toContain('data-orb='); expect(idle).not.toContain('data-agents-on-graph')
     expect(idle).toContain('No agent touched this graph in the last 24h')
   })
-  it('every route is wired: the decks are mounted by the pages, and /harness draws the control plane (spec 0076)', () => {
+  it('every route is wired: the decks are mounted by the pages, and /harness draws the control plane (spec 0076 / IA v4)', () => {
     const src = (f: string) => readFileSync(f, 'utf8')
-    expect(src('src/components/CommandCenter.tsx')).toMatch(/<HomeActivityDeck[\s\S]*<NightShiftDeck|<NightShiftDeck[\s\S]*<HomeActivityDeck/)
     expect(src('src/app/runs/page.tsx')).toContain('<RunsActivityDeck')
     expect(src('src/app/runs/[runId]/page.tsx')).toContain('<RunDetailActivityDeck')
     expect(src('src/app/agents/page.tsx')).toContain('<AgentsActivityDeck')
@@ -432,8 +431,7 @@ describe('the decks each route mounts (spec 0054)', () => {
     // Spec 0081: /work mounts the unified HubWorkManager.
     expect(src('src/app/work/page.tsx')).toContain('<HubWorkManager')
     expect(src('src/app/notebook/page.tsx')).toContain('<NotebookActivityDeck')
-    expect(src('src/app/harness/page.tsx')).toContain('<PlatformControlPlane')
-    expect(src('src/components/HarnessCatalogClient.tsx')).not.toContain('HarnessFlowAtlas')
+    expect(src('src/components/harness/SystemArchitectureClient.tsx')).toContain('<PlatformControlPlane')
     expect(src('src/components/FactsCockpit.tsx')).toContain('<EvidenceWaffle')
     expect(src('src/components/LivingKnowledgeGraph.tsx')).toMatch(/paintVerbTags[\s\S]*paintAgentOrbs|paintAgentOrbs[\s\S]*paintVerbTags/)
     expect(src('src/components/LivingKnowledgeGraph.tsx')).toContain('paintPedestal(')

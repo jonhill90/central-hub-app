@@ -14,14 +14,13 @@ import { filterLinks, flattenNav } from '@/lib/palette'
 import { localHub, type FactStats, type ProxmoxSnapshot, type RunList, type SnapshotState } from '@/lib/hub'
 import { readNotebookBacklog, resetIndex } from '@/lib/notebook'
 import {
-  BACKLOG_MAX_BYTES, BACKLOG_PAGE, BACKLOG_PATH, NO_FILTER, backlogSummary, bucketOf, filterBacklog, parseBacklog, waveOrder, type BacklogRead,
+  BACKLOG_MAX_BYTES, BACKLOG_PATH, NO_FILTER, backlogSummary, bucketOf, filterBacklog, parseBacklog, waveOrder, type BacklogRead,
 } from '@/lib/backlog'
 import { VPS_APPS, buildSystemsOverview, overviewCounts, scrub, type SystemsInput } from '@/lib/systems-overview'
 import { PIN_TASK_API, addPin, formatGeometry, parseGeometry, parsePins, pinTaskBody, pinsBrief, pinsJson, type Pin } from '@/lib/feedback-pins'
 import { checkNewTask } from '@/lib/work-board'
 import { LABEL_RE, TITLE_MAX } from '@/lib/work-board-catalog'
 import type { WbConnector, WorkbenchView } from '@/lib/workbench-catalog'
-import { WorkBacklog } from '@/components/WorkBacklog'
 import { AgentsStudioClient } from '@/components/AgentsStudioClient'
 import { PinFeedbackOverlay } from '@/components/PinFeedbackOverlay'
 import Systems from '@/app/systems/page'
@@ -183,35 +182,12 @@ describe('parseBacklog, its summary and filters (spec 0067)', () => {
   })
 })
 
-describe('/work\'s Program Backlog panel (spec 0067)', () => {
-  // Spec 0070: the KPIs count verified done and merged apart, the table opens on the active view (6 of 7 here: all but
-  // the one verified done) with its view pills, and the panel moved above the live board.
-  it('draws the KPI bar, the wave pills, the filters and the table, above the live board', () => {
-    const h = html(createElement(WorkBacklog, { read: parseBacklog(JSON.stringify(BACKLOG)) }))
-    expect(h).toContain('data-testid="work-backlog"')
-    expect(h).toContain('Program Backlog')
-    for (const [k, v] of [['Total items', 7], ['Verified done', 1], ['Merged (awaiting proof)', 1], ['Open', 3], ['Waiting on owner', 2], ['Verified complete', '14%']]) expect(h).toContain(`<dt>${k}</dt><dd>${v}</dd>`)
-    expect(h.match(/class="bl-wave"/g)).toHaveLength(4)
-    for (const l of ['All', 'Active / Open', 'Waiting on owner', 'Verified done']) expect(h).toContain(`>${l} <small>`)
-    expect(h).toContain('aria-label="Search the backlog"')
-    expect(h.match(/<tr class="b-/g)).toHaveLength(6)
+describe('/work\'s Program Backlog integration (spec 0067 / spec 0081)', () => {
+  it('unifies live workBoardView() tasks and hub().notebook.backlog() inside HubWorkManager', () => {
     const page = src('src/app/work/page.tsx')
-    // Spec 0081: /work unifies live workBoardView() tasks and hub().notebook.backlog() inside HubWorkManager.
     expect(page).toContain('workBoardView()')
     expect(page).toContain('hub().notebook.backlog()')
     expect(page).toContain('<HubWorkManager')
-  })
-  it('draws at most one page of rows, with Show more', () => {
-    const many = { items: Array.from({ length: BACKLOG_PAGE + 7 }, (_, i) => item(`N-${i}`, '1', 'todo')) }
-    const h = html(createElement(WorkBacklog, { read: parseBacklog(JSON.stringify(many)) }))
-    expect(h.match(/<tr class="b-/g)).toHaveLength(BACKLOG_PAGE)
-    expect(h).toContain('Show more (7 left)')
-  })
-  it('says honestly when no backlog file is mounted', () => {
-    const h = html(createElement(WorkBacklog, { read: { connected: false, reason: 'the notebook has no program backlog file' } }))
-    expect(h).toContain('data-testid="work-backlog"')
-    expect(h).toContain('<strong>No program backlog.</strong> the notebook has no program backlog file.')
-    expect(h).not.toContain('bl-kpis')
   })
 })
 
@@ -412,7 +388,7 @@ describe('spec 0067\'s rules', () => {
   it('adds no package and names no hex colour, private host, path or person in its files', () => {
     const pkg = JSON.parse(src('package.json'))
     expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
-    const files = ['src/lib/backlog.ts', 'src/lib/systems-overview.ts', 'src/lib/nav.ts', 'src/lib/feedback-pins.ts', 'src/components/WorkBacklog.tsx', 'src/components/PinFeedbackOverlay.tsx',
+    const files = ['src/lib/backlog.ts', 'src/lib/systems-overview.ts', 'src/lib/nav.ts', 'src/lib/feedback-pins.ts', 'src/components/PinFeedbackOverlay.tsx',
       'src/app/systems/page.tsx', 'src/app/work/page.tsx', 'tests/spec0067.test.ts']
     for (const f of files) {
       if (f.startsWith('src/')) expect(src(f), f).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)

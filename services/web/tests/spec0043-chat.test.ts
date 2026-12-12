@@ -15,7 +15,6 @@ import { WB_REASONS, isWorkbenchPath } from '@/lib/workbench-control'
 import { factDraftFrom, factReady, firstLine, taskBody, taskDraftFrom, threadHistory, threadsQuery, type WbChatThreadMessage } from '@/lib/chat-threads'
 import { BUNDLED_ONTOLOGY } from '@/lib/ontology'
 import type { WbAgent, WorkbenchView } from '@/lib/workbench-catalog'
-import { ChatWorkspaceClient } from '@/components/ChatWorkspaceClient'
 import { AssertFactDrawer, CreateTaskDrawer } from '@/components/ChatActionDrawers'
 
 // Spec 0043: /chat's threads. /api/v1/workbench/chat/threads and the thread a turn names, against a loopback mock of
@@ -233,18 +232,7 @@ const VIEW: WorkbenchView = {
   usage: null, notes: {},
 }
 
-describe('the /chat page keeps threads (spec 0043)', () => {
-  it('an admin gets the Threads column with + New thread and Show archived; a viewer is told threads are an admin\'s', () => {
-    const html = renderToStaticMarkup(createElement(ChatWorkspaceClient, { view: VIEW, initialAgent: 'builder-core', initialThread: TID }))
-    expect(html).toContain('class="ch-ws with-threads"')
-    expect(html).toContain('aria-label="Builder Core&#x27;s threads"')
-    expect(html).toMatch(/class="btn sm primary ch-th-new"[^>]*>.*New thread<\/button>/)
-    expect(html).toContain('Show archived')
-    expect(html).toContain('Reading threads…')
-    const ro = renderToStaticMarkup(createElement(ChatWorkspaceClient, { view: { ...VIEW, canWrite: false } }))
-    expect(ro).not.toContain('ch-threads')
-    expect(ro).toContain('Threads are kept for admins only.')
-  })
+describe('the /chat action drawers (spec 0043)', () => {
   it('the drawers open prefilled from a reply: Create Task with the agent as assignee, Assert Fact reading the ontology', () => {
     const ref = { content: MESSAGES[1].content, message_id: A1, agent: VIEW.agents![0], thread: THREAD }
     const task = renderToStaticMarkup(createElement(CreateTaskDrawer, { reply: ref, agents: VIEW.agents!, onClose: () => {}, onLinked: () => {} }))
@@ -256,16 +244,10 @@ describe('the /chat page keeps threads (spec 0043)', () => {
     expect(fact).toContain('Assert a fact from this reply')
     expect(fact).toContain('Reading the ontology…')
   })
-  it('the page sends only through the app\'s routes, and the styles stack the threads on a narrow screen', () => {
-    for (const f of ['src/components/ChatWorkspaceClient.tsx', 'src/components/ChatActionDrawers.tsx']) {
-      const src = readFileSync(f, 'utf8')
-      expect(src.startsWith("'use client'")).toBe(true)
-      expect(src).not.toMatch(/fetch\(/)
-    }
+  it('the drawers send only through the app\'s routes', () => {
     const drawers = readFileSync('src/components/ChatActionDrawers.tsx', 'utf8')
+    expect(drawers.startsWith("'use client'")).toBe(true)
+    expect(drawers).not.toMatch(/fetch\(/)
     for (const route of ["'/api/v1/workbench/tasks'", "'/api/v1/workbench/facts'", "'/api/v1/workbench/ontology'", 'threadPath(']) expect(drawers).toContain(route)
-    const css = readFileSync('src/styles/app.css', 'utf8')
-    expect(css).toContain('/* Spec 0043: /chat\'s threads, the reply actions and their drawers */')
-    expect(css).toMatch(/@media \(max-width: 900px\) \{\s*\.ch-ws\.with-threads \{ grid-template-columns: minmax\(0, 1fr\); \}/)
   })
 })

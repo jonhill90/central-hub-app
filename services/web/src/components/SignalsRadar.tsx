@@ -6,8 +6,6 @@ import {
   CheckCircle2,
   ExternalLink,
   Filter,
-  PanelRightClose,
-  PanelRightOpen,
   Plus,
   Radar,
   RefreshCw,
@@ -17,6 +15,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 import { sentence } from './workbench-api'
 import {
   DEFAULT_SIGNAL_CATALOG,
@@ -41,6 +40,14 @@ import {
   type SignalsListResult,
   type SignalsView,
 } from '@/lib/signals'
+
+export type SignalsTab = 'feed' | 'sources'
+
+export function parseSignalsTab(raw?: string | null): SignalsTab {
+  const k = (raw ?? '').trim().toLowerCase()
+  if (k === 'sources' || k === 'source' || k === 'feeds' || k === 'catalog') return 'sources'
+  return 'feed'
+}
 
 interface ActionResult<T> {
   ok: boolean
@@ -100,11 +107,12 @@ function formatTimestamp(iso: string | null): string {
 
 export function SignalsRadar({
   initialView,
-  defaultSourcesOpen = true,
+  initialTab = 'feed',
 }: {
   initialView: SignalsView
-  defaultSourcesOpen?: boolean
+  initialTab?: SignalsTab
 }) {
+  const [activeTab, selectTab] = usePageView<SignalsTab>(initialTab, parseSignalsTab, 'feed')
   const viewState = initialView.state
   const [signals, setSignals] = useState<SignalItem[]>(() => initialView.list?.signals ?? [])
   const [countsByStatus, setCountsByStatus] = useState<Record<SignalStatus, number>>(
@@ -119,7 +127,6 @@ export function SignalsRadar({
   const [sourceFilter, setSourceFilter] = useState<string>('all')
   const [queryInput, setQueryInput] = useState<string>('')
 
-  const [sourcesOpen, setSourcesOpen] = useState<boolean>(defaultSourcesOpen)
   const [indexRagOnIngest, setIndexRagOnIngest] = useState<boolean>(false)
   const [busyKeys, setBusyKeys] = useState<Record<string, boolean>>({})
 
@@ -151,6 +158,14 @@ export function SignalsRadar({
 
   const isLive = viewState === 'on'
   const canMutate = isLive && initialView.canWrite
+
+  const tabs: readonly PageViewTab<SignalsTab>[] = useMemo(
+    () => [
+      { id: 'feed', label: 'Signal Feed & Triage', badge: isLive ? signals.length : 0 },
+      { id: 'sources', label: 'Feed Sources', badge: isLive ? sources.length : DEFAULT_SIGNAL_CATALOG.length },
+    ],
+    [isLive, signals.length, sources.length],
+  )
 
   const categoryOptions = useMemo(() => {
     const ordered: string[] = [...SIGNAL_FILTER_CATEGORIES]
@@ -199,6 +214,18 @@ export function SignalsRadar({
       return true
     })
   }, [signals, categoryFilter, statusFilter, sourceFilter, queryInput])
+
+  const filteredDefaultCatalog = useMemo(
+    () =>
+      DEFAULT_SIGNAL_CATALOG.filter(
+        (f) =>
+          (categoryFilter === 'all' || f.category === categoryFilter) &&
+          (sourceFilter === 'all' || f.source_id === sourceFilter) &&
+          (!queryInput.trim() ||
+            `${f.name} ${f.source_id} ${f.category} ${f.kind}`.toLowerCase().includes(queryInput.trim().toLowerCase())),
+      ),
+    [categoryFilter, sourceFilter, queryInput],
+  )
 
   const refreshSignals = useCallback(
     async (overrides?: { category?: string; status?: SignalFilterStatus; sourceId?: string; q?: string }) => {
@@ -397,7 +424,7 @@ export function SignalsRadar({
       return {
         badge: 'Offline · Unconfigured',
         title: 'Signals Radar backend is not configured (LOOP_ENGINE_API_URL unset)',
-        body: 'No live signal store is connected, so zero live signals are shown. Once LOOP_ENGINE_API_URL points to loop-engine with a signal store enabled, loop-engine seeds the 17 strict-FOSS public feeds summarized below.',
+        body: 'No live signal store is connected, so zero live signals are shown. Once LOOP_ENGINE_API_URL points to loop-engine with a signal store enabled, loop-engine seeds the 17 strict-FOSS public feeds.',
       }
     }
     if (viewState === 'signed_out') {
@@ -418,16 +445,39 @@ export function SignalsRadar({
       return {
         badge: 'Store Unavailable',
         title: 'loop-engine signals store could not be read',
-        body: `${sentence(bannerNote ?? 'loop-engine signals radar is unavailable')}. Showing zero live signals and the 17-feed default catalog reference below.`,
+        body: `${sentence(bannerNote ?? 'loop-engine signals radar is unavailable')}. Showing zero live signals and the 17-feed default catalog reference.`,
       }
     }
     return null
   }, [viewState, bannerNote])
 
   return (
-    <div className="flex flex-col gap-4" data-testid="signals-radar-console">
+    <div className="flex flex-col gap-3.5" data-testid="signals-radar-console">
+      <PageViewSwitcher
+        tabs={tabs}
+        active={activeTab}
+        onSelect={selectTab}
+        ariaLabel="Signals Radar views"
+        idPrefix="signals"
+        testId="signals-view-switcher"
+        trailing={
+          isLive ? (
+            <button
+              type="button"
+              onClick={() => void (activeTab === 'sources' ? refreshSources() : refreshSignals())}
+              disabled={Boolean(busyKeys['refresh:signals'] || busyKeys['refresh:sources'])}
+              className="tkr-edit-btn"
+              data-testid="signals-refresh-btn"
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              {busyKeys['refresh:signals'] || busyKeys['refresh:sources'] ? 'Refreshing…' : 'Refresh'}
+            </button>
+          ) : null
+        }
+      />
+
       {/* Top KPI & controls summary strip */}
-      <div className="card flex flex-wrap items-center justify-between gap-3 p-4">
+      <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3 text-[13px]">
           <span
             data-testid="signals-status-pill"
@@ -465,30 +515,17 @@ export function SignalsRadar({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          {isLive && (
-            <button
-              type="button"
-              onClick={() => void refreshSignals()}
-              disabled={Boolean(busyKeys['refresh:signals'])}
-              className="tkr-edit-btn"
-              data-testid="signals-refresh-btn"
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-              {busyKeys['refresh:signals'] ? 'Refreshing…' : 'Refresh'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setSourcesOpen((v) => !v)}
-            aria-expanded={sourcesOpen}
-            className={`tkr-edit-btn ${sourcesOpen ? 'active' : ''}`}
-            data-testid="signals-sources-toggle"
-          >
-            {sourcesOpen ? <PanelRightClose size={14} aria-hidden="true" /> : <PanelRightOpen size={14} aria-hidden="true" />}
-            Sources ({isLive ? sources.length : DEFAULT_SIGNAL_CATALOG.length})
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => selectTab(activeTab === 'sources' ? 'feed' : 'sources')}
+          className={`tkr-edit-btn ${activeTab === 'sources' ? 'active' : ''}`}
+          data-testid="signals-sources-toggle"
+        >
+          <Rss size={13} aria-hidden="true" />
+          {activeTab === 'sources'
+            ? 'Back to Signal Feed'
+            : `Manage Sources (${isLive ? sources.length : DEFAULT_SIGNAL_CATALOG.length})`}
+        </button>
       </div>
 
       {/* Honest degraded banner when loop-engine is unconfigured, offline, or auth-blocked */}
@@ -496,7 +533,7 @@ export function SignalsRadar({
         <section
           role="status"
           data-testid="signals-degraded-banner"
-          className="rounded-[var(--radius)] border border-[var(--warn)] bg-[var(--warn-bg)] p-4 text-[var(--text)]"
+          className="rounded-[var(--radius)] border border-[var(--warn)] bg-[var(--warn-bg)] p-3.5 text-[var(--text)]"
         >
           <div className="flex items-start gap-3">
             <AlertTriangle size={18} className="mt-0.5 shrink-0 text-[var(--warn)]" aria-hidden="true" />
@@ -540,365 +577,360 @@ export function SignalsRadar({
         </div>
       )}
 
-      {/* Filter Bar */}
-      <section className="card flex flex-col gap-3 p-4" aria-label="Signal filters" data-testid="signals-filter-bar">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[12px] font-medium uppercase tracking-wider text-[var(--muted)]">
-            <Filter size={13} aria-hidden="true" /> Status
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
-            {SIGNAL_FILTER_STATUSES.map((st) => {
-              const active = statusFilter === st
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`filter-status-${st}`}
-                  onClick={() => {
-                    setStatusFilter(st)
-                    if (isLive) void refreshSignals({ status: st })
-                  }}
-                  className={`cursor-pointer rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                    active
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  {statusDisplayLabel(st)}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-          <label className="flex flex-col gap-1 text-[12px] text-[var(--muted)]">
-            <span>Category</span>
-            <select
-              aria-label="Filter by category"
-              data-testid="filter-category-select"
-              value={categoryFilter}
-              onChange={(e) => {
-                const next = e.target.value
-                setCategoryFilter(next)
-                if (isLive) void refreshSignals({ category: next })
-              }}
-              className="h-9 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[13px] text-[var(--text)]"
-            >
-              {categoryOptions.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat === 'all' ? 'All categories' : cat}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-[12px] text-[var(--muted)]">
-            <span>Feed Source</span>
-            <select
-              aria-label="Filter by source"
-              data-testid="filter-source-select"
-              value={sourceFilter}
-              onChange={(e) => {
-                const next = e.target.value
-                setSourceFilter(next)
-                if (isLive) void refreshSignals({ sourceId: next })
-              }}
-              className="h-9 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[13px] text-[var(--text)]"
-            >
-              <option value="all">All feed sources</option>
-              {(isLive ? sources : DEFAULT_SIGNAL_CATALOG).map((src) => (
-                <option key={src.source_id} value={src.source_id}>
-                  {src.name} ({src.source_id})
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <form
-            className="flex flex-col gap-1 text-[12px] text-[var(--muted)]"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (isLive) void refreshSignals({ q: queryInput })
-            }}
-          >
-            <span>Keyword Search</span>
-            <div className="flex items-center gap-1.5">
-              <div className="relative flex flex-1 items-center">
-                <Search size={14} className="pointer-events-none absolute left-2.5 text-[var(--muted)]" aria-hidden="true" />
-                <input
-                  type="search"
-                  aria-label="Keyword search signals"
-                  data-testid="filter-query-input"
-                  value={queryInput}
-                  onChange={(e) => setQueryInput(e.target.value)}
-                  placeholder="Search title, topic, entity, author…"
-                  maxLength={200}
-                  className="h-9 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] pl-8 pr-2.5 text-[13px] text-[var(--text)]"
-                />
-              </div>
-              {isLive && (
-                <button type="submit" className="tkr-edit-btn h-9">
-                  Search
-                </button>
-              )}
-            </div>
-          </form>
-        </div>
-      </section>
-
-      {/* Main Workspace Grid: Signal Cards Stream + Collapsible Sources Drawer/Panel */}
-      <div className={`grid grid-cols-1 items-start gap-4 ${sourcesOpen ? 'xl:grid-cols-12' : ''}`}>
-        {/* Left/Main Column: Signal Cards or Honest Degraded / Empty State */}
-        <div className={`flex flex-col gap-3 ${sourcesOpen ? 'xl:col-span-7' : ''}`} data-testid="signals-stream">
-          {!isLive ? (
-            <section className="card flex flex-col gap-3 p-4" data-testid="signals-default-catalog">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="m-0 text-[15px] font-semibold text-[var(--text)]">
-                    Default Curated FOSS Signal Catalog ({DEFAULT_SIGNAL_CATALOG.length} Feeds)
-                  </h2>
-                  <p className="m-0 mt-0.5 text-[12.5px] text-[var(--muted)]">
-                    Read-only reference catalog seeded by loop-engine when Signals Radar is active. No signal items are fabricated while offline.
-                  </p>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {DEFAULT_SIGNAL_CATALOG.filter(
-                  (f) =>
-                    (categoryFilter === 'all' || f.category === categoryFilter) &&
-                    (sourceFilter === 'all' || f.source_id === sourceFilter) &&
-                    (!queryInput.trim() ||
-                      `${f.name} ${f.source_id} ${f.category} ${f.kind}`.toLowerCase().includes(queryInput.trim().toLowerCase())),
-                ).map((feed) => {
-                  const href = safeSignalHref(feed.url)
+      {activeTab === 'feed' ? (
+        <div role="tabpanel" id="signals-panel-feed" aria-labelledby="signals-tab-feed" className="flex flex-col gap-3.5">
+          {/* Filter Bar */}
+          <section className="card flex flex-col gap-3 p-4" aria-label="Signal filters" data-testid="signals-filter-bar">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium uppercase tracking-wider text-[var(--muted)]">
+                <Filter size={13} aria-hidden="true" /> Status
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
+                {SIGNAL_FILTER_STATUSES.map((st) => {
+                  const active = statusFilter === st
                   return (
-                    <div
-                      key={feed.source_id}
-                      className="flex flex-col justify-between gap-1.5 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3"
+                    <button
+                      key={st}
+                      type="button"
+                      aria-pressed={active}
+                      data-testid={`filter-status-${st}`}
+                      onClick={() => {
+                        setStatusFilter(st)
+                        if (isLive) void refreshSignals({ status: st })
+                      }}
+                      className={`cursor-pointer rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                          : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)]'
+                      }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-[13px] font-medium text-[var(--text)]">{feed.name}</span>
-                        <span className="shrink-0 rounded border border-[var(--border)] bg-[var(--raised)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]">
-                          {feed.kind}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--muted)]">
-                        <code>{feed.source_id}</code>
-                        <span className="rounded-full bg-[var(--raised)] px-2 py-0.5">{feed.category}</span>
-                      </div>
-                      {href && (
-                        <a
-                          href={href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 truncate text-[11.5px] text-[var(--info)] no-underline hover:underline"
-                        >
-                          <ExternalLink size={11} aria-hidden="true" />
-                          <span className="truncate">{feed.url}</span>
-                        </a>
-                      )}
-                    </div>
+                      {statusDisplayLabel(st)}
+                    </button>
                   )
                 })}
               </div>
-            </section>
-          ) : visibleSignals.length === 0 ? (
-            <section className="card flex flex-col items-start gap-2 p-6" data-testid="signals-empty-state">
-              <strong className="text-[14px] font-semibold text-[var(--text)]">
-                {signals.length === 0 ? 'No signals ingested yet' : 'No signals match the active filters'}
-              </strong>
-              <p className="m-0 text-[13px] text-[var(--muted)]">
-                {signals.length === 0
-                  ? 'Select "Ingest Now" on any enabled source in the Feed Sources panel to fetch, deduplicate, and triage items.'
-                  : 'Clear or broaden your category, status, source, or keyword filter to see ingested items.'}
-              </p>
-            </section>
-          ) : (
-            visibleSignals.map((item) => {
-              const safeHref = safeSignalHref(item.url)
-              const srcMeta = sourceMap.get(item.source_id)
-              const triageBusy = Boolean(busyKeys[`triage:${item.signal_id}`])
-              const scorePct =
-                item.relevance_score !== null ? Math.max(0, Math.min(100, Math.round(item.relevance_score * 100))) : null
+            </div>
 
-              return (
-                <article
-                  key={item.signal_id}
-                  data-testid="signal-card"
-                  data-signal-id={item.signal_id}
-                  data-signal-status={item.status}
-                  className="card flex flex-col gap-3 p-4"
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+              <label className="flex flex-col gap-1 text-[12px] text-[var(--muted)]">
+                <span>Category</span>
+                <select
+                  aria-label="Filter by category"
+                  data-testid="filter-category-select"
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    setCategoryFilter(next)
+                    if (isLive) void refreshSignals({ category: next })
+                  }}
+                  className="h-9 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[13px] text-[var(--text)]"
                 >
-                  {/* Top metadata row: source badge, category chip, status badge, published timestamp */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        data-testid="signal-source-badge"
-                        className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--raised)] px-2 py-0.5 font-medium text-[var(--text)]"
+                  {categoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat === 'all' ? 'All categories' : cat}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 text-[12px] text-[var(--muted)]">
+                <span>Feed Source</span>
+                <select
+                  aria-label="Filter by source"
+                  data-testid="filter-source-select"
+                  value={sourceFilter}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    setSourceFilter(next)
+                    if (isLive) void refreshSignals({ sourceId: next })
+                  }}
+                  className="h-9 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[13px] text-[var(--text)]"
+                >
+                  <option value="all">All feed sources</option>
+                  {(isLive ? sources : DEFAULT_SIGNAL_CATALOG).map((src) => (
+                    <option key={src.source_id} value={src.source_id}>
+                      {src.name} ({src.source_id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <form
+                className="flex flex-col gap-1 text-[12px] text-[var(--muted)]"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (isLive) void refreshSignals({ q: queryInput })
+                }}
+              >
+                <span>Keyword Search</span>
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex flex-1 items-center">
+                    <Search size={14} className="pointer-events-none absolute left-2.5 text-[var(--muted)]" aria-hidden="true" />
+                    <input
+                      type="search"
+                      aria-label="Keyword search signals"
+                      data-testid="filter-query-input"
+                      value={queryInput}
+                      onChange={(e) => setQueryInput(e.target.value)}
+                      placeholder="Search title, topic, entity, author…"
+                      maxLength={200}
+                      className="h-9 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] pl-8 pr-2.5 text-[13px] text-[var(--text)]"
+                    />
+                  </div>
+                  {isLive && (
+                    <button type="submit" className="tkr-edit-btn h-9">
+                      Search
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+          </section>
+
+          {/* Signal Cards Stream or Compact Offline Catalog Fold */}
+          <div className="flex flex-col gap-3" data-testid="signals-stream">
+            {!isLive ? (
+              <details className="card p-4" data-testid="signals-default-catalog">
+                <summary className="cursor-pointer select-none text-[14px] font-semibold text-[var(--text)]">
+                  Default Curated FOSS Signal Catalog ({DEFAULT_SIGNAL_CATALOG.length} Feeds) — expand reference list
+                </summary>
+                <p className="m-0 mt-1.5 text-[12.5px] text-[var(--muted)]">
+                  Read-only reference catalog seeded by loop-engine when Signals Radar is active. No signal items are fabricated while offline.
+                </p>
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {filteredDefaultCatalog.map((feed) => {
+                    const href = safeSignalHref(feed.url)
+                    return (
+                      <div
+                        key={feed.source_id}
+                        className="flex flex-col justify-between gap-1.5 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3"
                       >
-                        <Rss size={11} className="text-[var(--accent)]" aria-hidden="true" />
-                        {srcMeta?.name ?? item.source_id}
-                      </span>
-                      <span
-                        data-testid="signal-category-chip"
-                        className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[var(--muted)]"
-                      >
-                        {item.category}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 font-medium ${
-                          item.status === 'promoted'
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : item.status === 'saved'
-                              ? 'bg-[var(--info-bg)] text-[var(--info)]'
-                              : item.status === 'dismissed'
-                                ? 'bg-[var(--raised)] text-[var(--muted)]'
-                                : 'bg-[var(--warn-bg)] text-[var(--warn)]'
-                        }`}
-                      >
-                        {statusDisplayLabel(item.status)}
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-[13px] font-medium text-[var(--text)]">{feed.name}</span>
+                          <span className="shrink-0 rounded border border-[var(--border)] bg-[var(--raised)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]">
+                            {feed.kind}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--muted)]">
+                          <code>{feed.source_id}</code>
+                          <span className="rounded-full bg-[var(--raised)] px-2 py-0.5">{feed.category}</span>
+                        </div>
+                        {href && (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 truncate text-[11.5px] text-[var(--info)] no-underline hover:underline"
+                          >
+                            <ExternalLink size={11} aria-hidden="true" />
+                            <span className="truncate">{feed.url}</span>
+                          </a>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </details>
+            ) : visibleSignals.length === 0 ? (
+              <section className="card flex flex-col items-start gap-2 p-5" data-testid="signals-empty-state">
+                <strong className="text-[14px] font-semibold text-[var(--text)]">
+                  {signals.length === 0 ? 'No signals ingested yet' : 'No signals match the active filters'}
+                </strong>
+                <p className="m-0 text-[13px] text-[var(--muted)]">
+                  {signals.length === 0
+                    ? 'Open the Feed Sources tab and select "Ingest Now" on any enabled source to fetch, deduplicate, and triage items.'
+                    : 'Clear or broaden your category, status, source, or keyword filter to see ingested items.'}
+                </p>
+              </section>
+            ) : (
+              visibleSignals.map((item) => {
+                const safeHref = safeSignalHref(item.url)
+                const srcMeta = sourceMap.get(item.source_id)
+                const triageBusy = Boolean(busyKeys[`triage:${item.signal_id}`])
+                const scorePct =
+                  item.relevance_score !== null ? Math.max(0, Math.min(100, Math.round(item.relevance_score * 100))) : null
+
+                return (
+                  <article
+                    key={item.signal_id}
+                    data-testid="signal-card"
+                    data-signal-id={item.signal_id}
+                    data-signal-status={item.status}
+                    className="card flex flex-col gap-3 p-4"
+                  >
+                    {/* Top metadata row: source badge, category chip, status badge, published timestamp */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          data-testid="signal-source-badge"
+                          className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--raised)] px-2 py-0.5 font-medium text-[var(--text)]"
+                        >
+                          <Rss size={11} className="text-[var(--accent)]" aria-hidden="true" />
+                          {srcMeta?.name ?? item.source_id}
+                        </span>
+                        <span
+                          data-testid="signal-category-chip"
+                          className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[var(--muted)]"
+                        >
+                          {item.category}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 font-medium ${
+                            item.status === 'promoted'
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : item.status === 'saved'
+                                ? 'bg-[var(--info-bg)] text-[var(--info)]'
+                                : item.status === 'dismissed'
+                                  ? 'bg-[var(--raised)] text-[var(--muted)]'
+                                  : 'bg-[var(--warn-bg)] text-[var(--warn)]'
+                          }`}
+                        >
+                          {statusDisplayLabel(item.status)}
+                        </span>
+                      </div>
+                      <span className="text-[11.5px] text-[var(--muted)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {formatTimestamp(item.published_at ?? item.created_at)}
                       </span>
                     </div>
-                    <span className="text-[11.5px] text-[var(--muted)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {formatTimestamp(item.published_at ?? item.created_at)}
-                    </span>
-                  </div>
 
-                  {/* Title (strictly safe-linked only for http:// or https://) */}
-                  <h3 className="m-0 text-[15px] font-semibold leading-snug text-[var(--text)]">
-                    {safeHref ? (
-                      <a
-                        href={safeHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        data-testid="signal-safe-link"
-                        className="inline-flex items-baseline gap-1.5 text-[var(--text)] no-underline hover:text-[var(--accent)] hover:underline"
-                      >
-                        <span>{item.title}</span>
-                        <ExternalLink size={13} className="shrink-0 opacity-75" aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <span data-testid="signal-unlinked-title">{item.title}</span>
-                    )}
-                  </h3>
-
-                  {/* Relevance Score Bar */}
-                  <div className="flex items-center gap-2.5 text-[12px]" data-testid="signal-relevance">
-                    <span className="shrink-0 text-[var(--muted)]">Relevance</span>
-                    {scorePct !== null ? (
-                      <>
-                        <div
-                          className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--raised)]"
-                          role="progressbar"
-                          aria-valuenow={scorePct}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-label={`Relevance score ${scorePct}%`}
+                    {/* Title (strictly safe-linked only for http:// or https://) */}
+                    <h3 className="m-0 text-[15px] font-semibold leading-snug text-[var(--text)]">
+                      {safeHref ? (
+                        <a
+                          href={safeHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="signal-safe-link"
+                          className="inline-flex items-baseline gap-1.5 text-[var(--text)] no-underline hover:text-[var(--accent)] hover:underline"
                         >
+                          <span>{item.title}</span>
+                          <ExternalLink size={13} className="shrink-0 opacity-75" aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <span data-testid="signal-unlinked-title">{item.title}</span>
+                      )}
+                    </h3>
+
+                    {/* Relevance Score Bar */}
+                    <div className="flex items-center gap-2.5 text-[12px]" data-testid="signal-relevance">
+                      <span className="shrink-0 text-[var(--muted)]">Relevance</span>
+                      {scorePct !== null ? (
+                        <>
                           <div
-                            className="h-full rounded-full bg-[var(--accent)] transition-all"
-                            style={{ width: `${scorePct}%` }}
-                          />
-                        </div>
-                        <span
-                          className="w-10 text-right font-medium text-[var(--text)]"
-                          style={{ fontVariantNumeric: 'tabular-nums' }}
-                        >
-                          {scorePct}%
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-[var(--muted)]">Not scored (System-1 inactive)</span>
-                    )}
-                  </div>
-
-                  {/* Summary */}
-                  {item.summary && (
-                    <p className="m-0 text-[13px] leading-relaxed text-[var(--muted)]">{item.summary}</p>
-                  )}
-
-                  {/* System-1 Topics & Typed Entities Tags */}
-                  {(item.topics.length > 0 || item.entities.length > 0 || item.authors.length > 0) && (
-                    <div className="flex flex-wrap items-center gap-1.5" data-testid="signal-tags">
-                      {item.topics.map((topic) => (
-                        <span
-                          key={`topic-${topic}`}
-                          className="rounded border border-[var(--border-subtle)] bg-[var(--info-bg)] px-2 py-0.5 text-[11.5px] text-[var(--info)]"
-                        >
-                          {topic}
-                        </span>
-                      ))}
-                      {item.entities.map((ent) => (
-                        <span
-                          key={`ent-${ent.label}-${ent.text}`}
-                          className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--raised)] px-2 py-0.5 text-[11.5px] text-[var(--text)]"
-                        >
-                          <span className="text-[var(--muted)]">{ent.label}:</span>
-                          <span>{ent.text}</span>
-                        </span>
-                      ))}
-                      {item.authors.length > 0 && (
-                        <span className="text-[11.5px] text-[var(--muted)]">
-                          by {item.authors.slice(0, 3).join(', ')}
-                          {item.authors.length > 3 ? ` +${item.authors.length - 3}` : ''}
-                        </span>
+                            className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--raised)]"
+                            role="progressbar"
+                            aria-valuenow={scorePct}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-label={`Relevance score ${scorePct}%`}
+                          >
+                            <div
+                              className="h-full rounded-full bg-[var(--accent)] transition-all"
+                              style={{ width: `${scorePct}%` }}
+                            />
+                          </div>
+                          <span
+                            className="w-10 text-right font-medium text-[var(--text)]"
+                            style={{ fontVariantNumeric: 'tabular-nums' }}
+                          >
+                            {scorePct}%
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-[var(--muted)]">Not scored (System-1 inactive)</span>
                       )}
                     </div>
-                  )}
 
-                  {/* 1-Click Triage Action Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
-                    <code className="text-[11px] text-[var(--muted)]">{item.signal_id}</code>
-                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Triage ${item.title}`}>
-                      <button
-                        type="button"
-                        disabled={!canMutate || triageBusy}
-                        aria-pressed={item.status === 'saved'}
-                        data-testid={`triage-btn-triaged-${item.signal_id}`}
-                        onClick={() => void handleTriage(item.signal_id, 'saved')}
-                        className={`tkr-edit-btn h-7 text-[12px] ${item.status === 'saved' ? 'active' : ''}`}
-                      >
-                        <BookmarkCheck size={13} aria-hidden="true" />
-                        Triaged
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!canMutate || triageBusy}
-                        aria-pressed={item.status === 'promoted'}
-                        data-testid={`triage-btn-promote-${item.signal_id}`}
-                        onClick={() => void handleTriage(item.signal_id, 'promoted')}
-                        className={`tkr-edit-btn h-7 text-[12px] ${item.status === 'promoted' ? 'active' : ''}`}
-                      >
-                        <Sparkles size={13} aria-hidden="true" />
-                        Promote
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!canMutate || triageBusy}
-                        aria-pressed={item.status === 'dismissed'}
-                        data-testid={`triage-btn-dismiss-${item.signal_id}`}
-                        onClick={() => void handleTriage(item.signal_id, 'dismissed')}
-                        className={`tkr-edit-btn h-7 text-[12px] ${item.status === 'dismissed' ? 'active' : ''}`}
-                      >
-                        <XCircle size={13} aria-hidden="true" />
-                        Dismiss
-                      </button>
+                    {/* Summary */}
+                    {item.summary && (
+                      <p className="m-0 text-[13px] leading-relaxed text-[var(--muted)]">{item.summary}</p>
+                    )}
+
+                    {/* System-1 Topics & Typed Entities Tags */}
+                    {(item.topics.length > 0 || item.entities.length > 0 || item.authors.length > 0) && (
+                      <div className="flex flex-wrap items-center gap-1.5" data-testid="signal-tags">
+                        {item.topics.map((topic) => (
+                          <span
+                            key={`topic-${topic}`}
+                            className="rounded border border-[var(--border-subtle)] bg-[var(--info-bg)] px-2 py-0.5 text-[11.5px] text-[var(--info)]"
+                          >
+                            {topic}
+                          </span>
+                        ))}
+                        {item.entities.map((ent) => (
+                          <span
+                            key={`ent-${ent.label}-${ent.text}`}
+                            className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--raised)] px-2 py-0.5 text-[11.5px] text-[var(--text)]"
+                          >
+                            <span className="text-[var(--muted)]">{ent.label}:</span>
+                            <span>{ent.text}</span>
+                          </span>
+                        ))}
+                        {item.authors.length > 0 && (
+                          <span className="text-[11.5px] text-[var(--muted)]">
+                            by {item.authors.slice(0, 3).join(', ')}
+                            {item.authors.length > 3 ? ` +${item.authors.length - 3}` : ''}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 1-Click Triage Action Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+                      <code className="text-[11px] text-[var(--muted)]">{item.signal_id}</code>
+                      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Triage ${item.title}`}>
+                        <button
+                          type="button"
+                          disabled={!canMutate || triageBusy}
+                          aria-pressed={item.status === 'saved'}
+                          data-testid={`triage-btn-triaged-${item.signal_id}`}
+                          onClick={() => void handleTriage(item.signal_id, 'saved')}
+                          className={`tkr-edit-btn h-7 text-[12px] ${item.status === 'saved' ? 'active' : ''}`}
+                        >
+                          <BookmarkCheck size={13} aria-hidden="true" />
+                          Triaged
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canMutate || triageBusy}
+                          aria-pressed={item.status === 'promoted'}
+                          data-testid={`triage-btn-promote-${item.signal_id}`}
+                          onClick={() => void handleTriage(item.signal_id, 'promoted')}
+                          className={`tkr-edit-btn h-7 text-[12px] ${item.status === 'promoted' ? 'active' : ''}`}
+                        >
+                          <Sparkles size={13} aria-hidden="true" />
+                          Promote
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canMutate || triageBusy}
+                          aria-pressed={item.status === 'dismissed'}
+                          data-testid={`triage-btn-dismiss-${item.signal_id}`}
+                          onClick={() => void handleTriage(item.signal_id, 'dismissed')}
+                          className={`tkr-edit-btn h-7 text-[12px] ${item.status === 'dismissed' ? 'active' : ''}`}
+                        >
+                          <XCircle size={13} aria-hidden="true" />
+                          Dismiss
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              )
-            })
-          )}
+                  </article>
+                )
+              })
+            )}
+          </div>
         </div>
-
-        {/* Right Column / Drawer: Feed Sources Management & Ingestion */}
-        {sourcesOpen && (
-          <aside
+      ) : (
+        <div
+          role="tabpanel"
+          id="signals-panel-sources"
+          aria-labelledby="signals-tab-sources"
+          className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12"
+        >
+          <section
             aria-label="Feed Sources Drawer"
             data-testid="signals-sources-panel"
-            className="card flex flex-col gap-4 p-4 xl:col-span-5"
+            className="card flex flex-col gap-4 p-4 lg:col-span-7"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
               <div>
@@ -939,13 +971,42 @@ export function SignalsRadar({
             </label>
 
             {/* Configured Sources List */}
-            <div className="flex max-h-[420px] flex-col gap-2 overflow-y-auto pr-1" data-testid="signals-sources-list">
+            <div className="flex max-h-[50vh] flex-col gap-2 overflow-y-auto pr-1" data-testid="signals-sources-list">
               {!isLive ? (
-                <p className="m-0 text-[12.5px] text-[var(--muted)]">
-                  Connect <code>LOOP_ENGINE_API_URL</code> with an active signal store to toggle feeds, trigger live ingestion, or register custom sources.
-                </p>
+                <div className="flex flex-col gap-2.5">
+                  <p className="m-0 text-[12.5px] text-[var(--muted)]">
+                    Connect <code>LOOP_ENGINE_API_URL</code> with an active signal store to toggle feeds or trigger live ingestion. Default seeded catalog ({DEFAULT_SIGNAL_CATALOG.length} feeds):
+                  </p>
+                  {DEFAULT_SIGNAL_CATALOG.map((feed) => {
+                    const href = safeSignalHref(feed.url)
+                    return (
+                      <div
+                        key={feed.source_id}
+                        className="flex flex-col gap-1 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="text-[12.5px] text-[var(--text)]">{feed.name}</strong>
+                          <span className="rounded border border-[var(--border)] bg-[var(--raised)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]">
+                            {feed.kind} · {feed.category}
+                          </span>
+                        </div>
+                        {href && (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 truncate text-[11px] text-[var(--info)] no-underline hover:underline"
+                          >
+                            <ExternalLink size={10} aria-hidden="true" />
+                            <span className="truncate">{feed.url}</span>
+                          </a>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
               ) : sources.length === 0 ? (
-                <p className="m-0 text-[12.5px] text-[var(--muted)]">No feed sources registered yet. Add one below.</p>
+                <p className="m-0 text-[12.5px] text-[var(--muted)]">No feed sources registered yet. Add one on the right.</p>
               ) : (
                 sources.map((src) => {
                   const toggleBusy = Boolean(busyKeys[`source:${src.source_id}`])
@@ -1031,14 +1092,21 @@ export function SignalsRadar({
                 })
               )}
             </div>
+          </section>
 
-            {/* Add Source Form */}
+          {/* Add Source Form */}
+          <aside className="card flex flex-col gap-3 p-4 lg:col-span-5">
             <form
               onSubmit={(e) => void handleCreateSource(e)}
               data-testid="add-source-form"
-              className="flex flex-col gap-2.5 border-t border-[var(--border-subtle)] pt-3"
+              className="flex flex-col gap-2.5"
             >
-              <strong className="text-[13px] font-semibold text-[var(--text)]">Add Source</strong>
+              <div>
+                <h2 className="m-0 text-[15px] font-semibold text-[var(--text)]">Add Source</h2>
+                <p className="m-0 mt-0.5 text-[12px] text-[var(--muted)]">
+                  Register a strict-FOSS public HTTPS RSS, Atom, arXiv, or GitHub feed.
+                </p>
+              </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className="flex flex-col gap-1 text-[11.5px] text-[var(--muted)]">
                   <span>Source ID (slug)</span>
@@ -1129,8 +1197,8 @@ export function SignalsRadar({
               </button>
             </form>
           </aside>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { createElement } from 'react'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { mkdtempSync, writeFileSync } from 'node:fs'
@@ -21,7 +20,6 @@ import {
   ACTOR_RE, LABEL_RE, PRIORITIES, REPO_RE, TASK_STATUSES, RUN_ID_RE, SPEC_REF_RE, TASK_ID_RE, columns, countsLine, eventLine, filterTasks, looksLikeCredential, progress, taskListOut,
   type WorkBoardView, type WorkEvent, type WorkTask,
 } from '@/lib/work-board-catalog'
-import { WorkBoardClient } from '@/components/WorkBoardClient'
 
 // Spec 0039: the task board's routes (/api/v1/workbench/tasks/*), their checks restated from loop-engine's
 // work_store.py, and the /work board. A live loopback mock stands in for `loop-engine serve`.
@@ -254,81 +252,7 @@ const VIEW = (over: Partial<WorkBoardView> = {}): WorkBoardView => ({
   },
   ...over,
 })
-const render = (v: WorkBoardView, extra: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(WorkBoardClient, { view: v, ...extra }))
-
-describe('the /work coordination board (spec 0039)', () => {
-  it('shows the live counts, the view toggle, New Task, the filter strip and the six columns', () => {
-    const html = render(VIEW())
-    expect(html).toContain('3 ready · 2 in progress · 1 in review · 1 blocked')
-    expect(html).toContain('4 tasks on the board · 2 cancelled')
-    expect(html).toContain('Kanban Board')
-    expect(html).toContain('Table / Queue')
-    expect(html).toMatch(/<button type="button" class="btn primary sm" title="Add a task to the board">.*New Task<\/button>/)
-    for (const label of ['Backlog', 'Ready', 'In Progress', 'Review', 'Blocked', 'Done']) expect(html).toContain(`aria-label="${label}"`)
-    expect(html).toContain('+2 cancelled')
-    for (const p of ['All', 'P0', 'P1', 'P2', 'P3']) expect(html).toContain(`>${p}</button>`)
-    expect(html).toContain('<option value="-">Unassigned</option>')
-    expect(html).toContain('<option value="central-hub-app">central-hub-app</option>')
-  })
-  it('each card carries its priority badge, repo and spec, assignee with its claim lock, acceptance progress, run link and Inspect', () => {
-    const html = render(VIEW())
-    expect(html).toContain('<span class="wk-pri p0" title="Priority P0">P0</span>')
-    expect(html).toContain('<span class="wk-pri p1" title="Priority P1">P1</span>')
-    expect(html).toContain('<span class="wk-pri p2" title="Priority P2">P2</span>')
-    expect(html).toContain('<span class="wk-pri p3" title="Priority P3">P3</span>')
-    expect(html).toContain('<span class="wk-ref">central-hub-app</span><span class="wk-ref">SPEC-0039</span>')
-    expect(html).toMatch(/class="wk-card held" data-task="spec-0039-board"/)
-    expect(html).toContain('aria-label="claimed"')
-    expect(html).toContain('<span class="wk-acc" title="Acceptance criteria done">1/2</span>')
-    expect(html).toContain('href="/runs/run-42"')
-    expect(html).toContain('aria-label="Inspect Build the /work board"')
-    expect(html).toContain('unassigned')
-  })
-  it('the table view lists the same tasks with status, claim, acceptance and run', () => {
-    const html = render(VIEW(), { initialView: 'table' })
-    expect(html).toContain('<table class="sys-table wk-table">')
-    expect(html).toContain('<span class="wk-st s-review">Review</span>')
-    expect(html).toContain('<a href="/runs/run-42">run-42</a>')
-  })
-  it('the inspector shows the fields, the checklist, claim, the handoff form and the append-only history with a handoff A → B', () => {
-    const detail = {
-      task: task(), events_total: 4, events: [
-        event(1, { actor: 'owner', to_agent: 'rex' }),
-        event(2, { kind: 'claimed', actor: 'rex', to_agent: 'rex', meta: { forced: false } }),
-        event(3, { kind: 'handoff', actor: 'rex', from_agent: 'rex', to_agent: 'neon', body: 'Schema done; please review the grants.', meta: { status_from: 'in_progress', status_to: 'review' } }),
-        event(4, { kind: 'comment', actor: 'neon', body: 'On it.' }),
-      ],
-    }
-    const html = render(VIEW({ actor: 'owner' }), { initialTask: 'spec-0039-board', initialDetail: detail })
-    expect(html).toContain('role="dialog"')
-    expect(html).toContain('spec-0039-board · v3 · by owner')
-    expect(html).toContain('<input type="checkbox" checked=""/> <span class="done">Kanban</span>')
-    expect(html).toContain('Take over')
-    expect(html).toContain('Reason to take it from rex (kept in the history)')
-    expect(html).toContain('Hand off')
-    expect(html).toContain('<option value="neon">Neon (neon)</option>')
-    expect(html).toContain('append-only · 4 events')
-    expect(html).toContain('rex → neon')
-    expect(html).toContain('Schema done; please review the grants.')
-    expect(html).toContain('neon commented')
-    expect(html.indexOf('neon commented')).toBeLessThan(html.indexOf('owner created the task'))
-  })
-  it('the holder sees Release; a viewer reads the same board but cannot change it', () => {
-    expect(render(VIEW(), { initialTask: 'spec-0039-board' })).toContain('>Release</button>')
-    const html = render(VIEW({ canWrite: false }), { initialTask: 'spec-0039-board' })
-    expect(html).toContain('Read-only: changes need loop control on and an admin (lab-admins)')
-    expect(html).toMatch(/<button type="button" class="btn primary sm" disabled="" title="Read-only/)
-    expect(html).toContain('<input maxLength="200" disabled="" value="Build the /work board"/>')
-  })
-  it('with loop control off it says Not connected, or shows the read-only copy from the facts database', () => {
-    const off = render({ state: 'off', canWrite: false, actor: null, board: null, agents: null, notes: {} })
-    expect(off).toContain('<strong>Not connected.</strong>')
-    expect(off).not.toContain('wk-board')
-    const copy = render({ state: 'off', canWrite: false, actor: null, board: null, agents: null, notes: {}, fallback: { board: VIEW().board, note: null } })
-    expect(copy).toContain('<strong>Read-only copy.</strong>')
-    expect(copy).toContain('Build the /work board')
-    expect(render({ state: 'signed_out', canWrite: false, actor: null, board: null, agents: null, notes: {} })).toContain('to read the task board')
-  })
+describe('the /work coordination board (spec 0039 / spec 0081)', () => {
   it('/work reads the board and the agents on the server for a signed-in admin and degrades cleanly when off (spec 0081)', async () => {
     jar.value = ADMIN
     reply = (s) => s.url.startsWith('/workbench/agents') ? { status: 200, body: { agents: [], count: 0 } }

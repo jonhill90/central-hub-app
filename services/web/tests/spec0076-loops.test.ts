@@ -152,15 +152,19 @@ describe('the /loops page (spec 0076)', () => {
     expect(h).toContain('↻ Retry loop · ≤1 rounds ▾')
     expect(h).toContain('href="/runs?view=graph&amp;graph=saga-compensate.json"')
   })
-  it('is its own page, not the Runs page: the explorer, the bundled graphs and the Scheduled Loops panel', async () => {
+  it('is its own page with single-screen ?view=graphs | schedules tabs, not the Runs page', async () => {
     delete process.env.LOOP_ENGINE_API_URL
     const h = html(await LoopsPage({ searchParams: Promise.resolve({ graph: 'graph-evolve.json' }) }))
     expect(h).toMatch(/<div class="wb-page-head"><h1><svg[^>]*lucide-workflow[^>]*>.*<\/svg> Loops<\/h1>/)
     expect(h).toContain('Graphs &amp; nested loops')
+    expect(h).toContain('data-testid="loops-view-switcher"')
     expect(h).toContain('data-testid="loops-explorer" data-graph-source="bundled"')
     expect(h).toMatch(/aria-current="true"[^>]*data-loop-graph="graph-evolve\/v1"/)
-    expect(h).toContain('Scheduled Loops')
+    expect(h).not.toContain('id="sch-title"')
     expect(h).not.toMatch(/runs-cockpit|RunsCockpit|Loop Definitions \(/)
+    const sch = html(await LoopsPage({ searchParams: Promise.resolve({ view: 'schedules' }) }))
+    expect(sch).toContain('Scheduled Loops')
+    expect(sch).not.toContain('data-testid="loops-explorer"')
     expect(readFileSync('src/app/loops/page.tsx', 'utf8')).not.toContain("from '../runs/page'")
   })
   it('names no hex colour and keeps the page from scrolling sideways', () => {

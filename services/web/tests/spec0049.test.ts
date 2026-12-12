@@ -25,13 +25,11 @@ import { DELETE as deleteRoute, PATCH as patchRoute } from '@/app/api/v1/workben
 import { ConnectClient } from '@/components/ConnectClient'
 import { ConnectIdentity } from '@/components/ConnectIdentity'
 import { SkillSourcesPanel, draftProblem } from '@/components/SkillSourcesPanel'
-import { CommandCenter } from '@/components/CommandCenter'
-import { WorkBoardClient, NewTask } from '@/components/WorkBoardClient'
 import { GraphCatalog } from '@/components/GraphCatalog'
 import { AUTO_REFRESH_MS, descendants, parentChoices } from '@/lib/task-dag-run'
 import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
 import { graphTopology, type GraphEntry, type GraphTopology } from '@/lib/loop-control'
-import type { WorkBoardView, WorkTask } from '@/lib/work-board-catalog'
+import type { WorkTask } from '@/lib/work-board-catalog'
 
 // Spec 0049: real brand marks in place of two-letter monograms, the Lab Map gone, /connect split into five sections (the
 // open-weight lane a filter, not a section; identity, systems, extensions and guardrails each their own route), the
@@ -156,12 +154,9 @@ describe('brand marks in place of monograms (spec 0049)', () => {
 
 describe('no Lab Map (spec 0049)', () => {
   it('the menu, the home page and the palette name no Lab Map', () => {
-    for (const f of ['src/components/Shell.tsx', 'src/components/CommandCenter.tsx', 'src/lib/palette.ts', 'src/styles/app.css']) {
+    for (const f of ['src/components/Shell.tsx', 'src/app/page.tsx', 'src/lib/palette.ts', 'src/styles/app.css']) {
       expect(readFileSync(f, 'utf8'), f).not.toMatch(/lab-map|labMapOpen|<strong>Lab Map/)
     }
-    const html = renderToStaticMarkup(createElement(CommandCenter, { sheets: 1, list: null, asked: null, stats: null, view: { state: 'off', notes: {}, agents: null, providers: null, models: null, usage: null }, now: Date.parse(T) }))
-    expect(html).toContain('<h2>Workspaces</h2>')
-    expect(html).not.toMatch(/Lab Map|\/areas\/|\/rooms\//)
   })
 })
 
@@ -460,27 +455,6 @@ describe('/work epics and sub-tasks (spec 0049)', () => {
     // A hand-made loop on the board (a -> b -> a) is walked once.
     expect([...descendants([task('a', { parent_task_id: 'b' }), task('b', { parent_task_id: 'a' })], 'a')]).toEqual(['b'])
     expect(AUTO_REFRESH_MS).toBe(5000)
-  })
-  it('the New Task drawer sets Parent Task / Epic and Depends On; Add sub-task opens it under the epic', () => {
-    const blank = renderToStaticMarkup(createElement(NewTask, { agents: [], tasks: TASKS, onClose: () => undefined, act: async () => true }))
-    expect(blank).toContain('<h2 id="wk-new-title">New Task</h2>')
-    expect(blank).toMatch(/<span>Parent Task \/ Epic<\/span><select aria-describedby="wk-parent-hint"><option value="" selected="">None: a top-level task or epic<\/option><option value="epic">◆ Epic · Ship spec 0049 \(epic\)<\/option>/)
-    expect(blank).toContain('role="group" aria-label="Depends On"')
-    expect(blank).toMatch(/<option value=""( selected="")?>Add a task it depends on…<\/option>/)
-    const sub = renderToStaticMarkup(createElement(NewTask, { agents: [], tasks: TASKS, parent: 'epic', onClose: () => undefined, act: async () => true }))
-    expect(sub).toContain('<h2 id="wk-new-title">New Sub-task</h2>')
-    expect(sub).toContain('Under Ship spec 0049; it goes on the shared board')
-    expect(sub).toContain('<option value="epic" selected="">◆ Epic · Ship spec 0049 (epic)</option>')
-  })
-  it('the board offers Auto-refresh (5s) on the live board, and the inspector its parent picker, Add sub-task and Run Task DAG', () => {
-    const board = (over: Partial<WorkBoardView> = {}): WorkBoardView => ({ state: 'on', canWrite: true, actor: 'web:person', board: { tasks: TASKS, total: TASKS.length, counts_by_status: { backlog: 0, ready: 5, in_progress: 0, review: 0, blocked: 0, done: 1, cancelled: 0 } } as never, agents: [], notes: {}, ...over } as WorkBoardView)
-    const live = renderToStaticMarkup(createElement(WorkBoardClient, { view: board(), dagRun: { liveEnabled: false }, initialTask: 'epic' }))
-    expect(live).toMatch(/<button type="button" class="wb-chip wk-auto" aria-pressed="false" title="Read the board again every 5 seconds[^"]*">.*?Auto-refresh \(5s\)<\/button>/)
-    expect(live).toContain('<span>Parent Task / Epic</span>')
-    expect(live).toMatch(/Epic: 2 sub-tasks<\/span><button type="button" class="btn sm" title="A new task with this one as its parent">.*?Add sub-task<\/button>/)
-    expect(live).toContain('Run Task DAG')
-    const off = renderToStaticMarkup(createElement(WorkBoardClient, { view: board({ state: 'off', canWrite: false, board: null, actor: null }) }))
-    expect(off).toMatch(/class="wb-chip wk-auto" aria-pressed="false" disabled=""/)
   })
 })
 

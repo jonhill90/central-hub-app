@@ -11,12 +11,7 @@ import { fromRunDetail, fromRuns } from '@/lib/hub-activity-stream'
 import {
   agentNodes, agentTurn, arcPath, changedFilesOf, cooldown, edgeKey, executedEdges, hopPath, leftText, pipelinePath, runIsOf, runStepsOf, sharedArcs, sharedTools, toolLoopGraph, turnRun, turnView, walkOrder, walkthrough,
 } from '@/lib/harness-visuals'
-import type { SchedulesView, Schedule } from '@/lib/schedules'
-import { HarnessLoopLab } from '@/components/harness/HarnessLoopLab'
-import { AmberPipeline } from '@/components/harness/AmberPipeline'
-import { LoopExplorable } from '@/components/harness/LoopExplorable'
-import { ToolLoopGraph } from '@/components/harness/ToolLoopGraph'
-import { CooldownRings } from '@/components/harness/CooldownRings'
+import type { Schedule } from '@/lib/schedules'
 import { AgentTurnCard } from '@/components/interactions/AgentInteractions'
 import { AgentDetailDeck } from '@/components/interactions/decks'
 import Harness from '@/app/harness/page'
@@ -40,7 +35,6 @@ const sched = (over: Partial<Schedule> = {}): Schedule => ({
   schedule_id: 'sch-0123abcd', name: 'nightly eval', graph_id: 'scheduled-eval-loop/v1', agent_id: null, interval_seconds: 3600, payload: { inputs: {}, dry_run: true },
   enabled: true, last_run_id: null, last_run_at: '2026-12-06T11:30:00Z', next_run_at: '2026-12-06T12:30:00Z', last_error: null, created_by: 'owner', created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-06T11:30:00Z', ...over,
 })
-const OFF: SchedulesView = { state: 'off', list: null, note: null, canWrite: false }
 
 describe('the walk through a loop (XR-M37; spec 0066 took out XR-M10\'s orrery and its dither)', () => {
   it('walks from the entry, a panel standing for its judges, and reaches every node', () => {
@@ -163,47 +157,6 @@ describe('the agent\'s turn (XR-M24)', () => {
 })
 
 describe('the components, server-rendered with the bundled graphs', () => {
-  it('the loop lab, idle: every part present, still, and honest that no run is read', () => {
-    const h = html(createElement(HarnessLoopLab, { data: { graphs: G, schedules: OFF, now: NOW }, events: [] }))
-    for (const id of ['harness-loop-lab', 'harness-pipeline', 'harness-explorable', 'harness-tool-graph', 'harness-cooldown']) expect(h).toContain(`data-testid="${id}"`)
-    // Spec 0066: the orrery is gone.
-    expect(h).not.toContain('data-testid="harness-orrery"')
-    expect(h).not.toContain('data-rings=')
-    expect(h).toContain('No run yet')
-    expect(h).toContain('Loop control is off')
-    expect(h).not.toMatch(/hub-sweep|hub-orb-glide/)
-  })
-  it('the loop lab with a running run and its steps: the pulse rides only the edges it took', () => {
-    const events = [...fromRuns([run({ status: 'RUNNING', finished_at: null })]), ...fromRunDetail({ run: run(), steps: STEPS, events: [] })]
-    const h = html(createElement(HarnessLoopLab, { data: { graphs: G, schedules: OFF, now: NOW }, events }))
-    expect(h).toContain('data-selected="bugfix-reproduce-loop.json"')
-    expect(h).toContain('data-took="4"')
-    expect(h.match(/hub-orb-glide/g)).toHaveLength(4)
-    expect(h).toContain('data-stepped="true"')
-    expect(h).not.toContain('No run yet')
-  })
-  it('each part alone; reduced motion holds the pulse still', () => {
-    const events = fromRunDetail({ run: run(), steps: STEPS, events: [] })
-    const still = html(createElement(AmberPipeline, { graph: bugfix, events, brushed: null, onBrush: () => {}, still: true }))
-    expect(still).not.toContain('hub-orb-glide')
-    expect(still.match(/class="hv-pulse"/g)).toHaveLength(4)
-    const ex = html(createElement(LoopExplorable, { graph: bugfix, brushed: null, onBrush: () => {} }))
-    expect(ex).toContain('data-at="reproduce"')
-    expect(ex).toContain('Check: reproduce_report.')
-    const tg = html(createElement(ToolLoopGraph, { graphs: G, selected: null, onSelect: () => {}, still: false }))
-    expect(tg).toContain(`data-shared="${sharedTools(toolLoopGraph(G)).length}"`)
-    expect(tg).toContain('data-tool-node="action:ready_pull_request"')
-  })
-  it('the cooldown rings: a ring per schedule, or why there is none', () => {
-    const list = { scheduler_enabled: true, tick_seconds: 30, dispatch_enabled: true, count: 2, schedules: [sched(), sched({ schedule_id: 'sch-0123abce', enabled: false })] }
-    const h = html(createElement(CooldownRings, { view: { state: 'on', list, note: null, canWrite: true }, now: NOW }))
-    expect(h).toContain('data-schedules="2"')
-    expect(h).toContain('data-cooldown="waiting" data-fraction="0.500"')
-    expect(h).toContain('next tick in 30 min')
-    expect(h).toContain('data-cooldown="paused"')
-    expect(html(createElement(CooldownRings, { view: { state: 'on', list: { ...list, schedules: [], count: 0 }, note: null, canWrite: true }, now: NOW }))).toContain('No scheduled loop yet')
-    expect(html(createElement(CooldownRings, { view: { state: 'admin_only', list: null, note: null, canWrite: false }, now: NOW }))).toContain('read with loop control on by an admin')
-  })
   it('the turn card and its diff preview, in the agent deck beside the holo card', () => {
     const view = turnView('builder', [run()], run(), STEPS, G)
     const h = html(createElement(AgentTurnCard, { view, now: NOW }))
@@ -222,15 +175,13 @@ describe('the components, server-rendered with the bundled graphs', () => {
   })
 })
 
-describe('the pages (spec 0062)', () => {
-  it('/harness draws the loop lab from the 19 bundled graphs with loop control off', async () => {
+describe('the pages (spec 0062 / IA v4)', () => {
+  it('/harness renders System Architecture overview cleanly with loop control off', async () => {
     delete process.env.LOOP_ENGINE_API_URL
-    const h = renderToStaticMarkup(await Harness())
-    expect(h).toContain('data-testid="harness-loop-lab"')
-    // Spec 0066: no orrery; the lab's graph picker lists all 19.
+    const h = renderToStaticMarkup(await Harness({ searchParams: Promise.resolve({}) }))
+    expect(h).toContain('data-testid="harness-control-plane"')
     expect(h).not.toContain('data-testid="harness-orrery"')
-    expect(h.match(/<option value="[^"]+\.json"/g)).toHaveLength(19)
-    expect(h).toMatch(/data-testid="harness-cooldown" data-state="off"/)
+    expect(h).not.toContain('data-testid="harness-loop-lab"')
   })
   it('/agents/builder and /agents/reviewer show the turn card and the holo card with no database', async () => {
     for (const agent of ['builder', 'reviewer']) {
@@ -242,13 +193,11 @@ describe('the pages (spec 0062)', () => {
 })
 
 describe('makes nothing up (spec 0062)', () => {
-  it('no random number, timer, SMIL or hex colour in the lab, the turn card or their maths', () => {
+  it('no random number, timer, SMIL or hex colour in the architecture views, the turn card or their maths', () => {
     const files = [...readdirSync('src/components/harness').map((f) => `src/components/harness/${f}`), 'src/lib/harness-visuals.ts', 'src/components/interactions/AgentInteractions.tsx']
     for (const f of files) {
       const s = readFileSync(f, 'utf8')
-      // Spec 0068: but the topology's hopping tag, which steps on one interval (spec0068.test.ts checks its guards).
-      const timed = f.endsWith('LoopTopologyGraph.tsx') ? s.replace('const id = setInterval(() => setHop((h) => (h + 1) % hops.length), HOP_MS)', '') : s
-      expect(timed, f).not.toMatch(/Math\.random|setInterval|setTimeout|<animate|Date\.now\(\)/)
+      expect(s, f).not.toMatch(/Math\.random|setInterval|setTimeout|<animate|Date\.now\(\)/)
       expect(s, f).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     }
     const css = readFileSync('src/styles/app.css', 'utf8')

@@ -25,7 +25,6 @@ import {
 } from '@/lib/chat-workspace'
 import type { WbChatThread } from '@/lib/chat-threads'
 import { ChannelsStrip, RichMessage, SlashChips, ThreadRow, TurnCards } from '@/components/ChatWorkspace'
-import { ChatWorkspaceClient } from '@/components/ChatWorkspaceClient'
 import { HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, type WbAgent, type WbConnector, type WbProvider, type WorkbenchView } from '@/lib/workbench-catalog'
 import type { HarnessView } from '@/lib/acpx'
 
@@ -387,27 +386,6 @@ describe('/chat: slash commands, rich replies and action cards (spec 0077)', () 
 })
 
 describe('/chat: the workspace, phone-first, and the channels strip (spec 0077)', () => {
-  it('renders the channels strip, the phone bar, the threads rail with search, the agent and mode selector, and the slash chips', () => {
-    const h = html(createElement(ChatWorkspaceClient, { view: CHAT_VIEW, initialAgent: 'builder-core', runs: { known: true, asks: ['r-1', 'r-2'], running: [] } }))
-    expect(h).toContain('data-chat-workspace="v2"')
-    expect(h).toContain('class="ch-ws with-threads"')
-    expect(h).toContain('data-testid="chat-channels"')
-    expect(h).toContain('data-testid="chat-mobile-bar"')
-    expect(h).toMatch(/aria-expanded="false" aria-controls="chw-threads"[^>]*>.*Threads/)
-    expect(h).toContain('id="chw-threads" class="ch-threads"')
-    expect(h).toContain('aria-label="Search threads"')
-    expect(h).toMatch(/class="btn sm primary ch-th-new"[^>]*>.*New thread<\/button>/)
-    expect(h).toContain('aria-label="Agent and mode"')
-    expect(h).toContain('<option value="graph" disabled="">Direct Graph Chat · not wired yet</option>')
-    expect(h).toContain('class="btn sm chw-ctx-btn" aria-pressed="true"')
-    expect(h.match(/data-slash="/g)).toHaveLength(5)
-    expect(h).toContain('<span class="chw-chip-n">2</span>')
-    expect(h).toContain('Enter sends · Shift+Enter for a new line · / for commands')
-    expect(h).toContain('enterKeyHint="send"')
-    const ro = html(createElement(ChatWorkspaceClient, { view: { ...CHAT_VIEW, canWrite: false } }))
-    expect(ro).not.toContain('chat-mobile-bar')
-    expect(ro).toContain('data-testid="chat-channels"')
-  })
   it('the channels strip says Web active · Phone responsive · Rex bridge ready for token/channel', () => {
     expect(CHAT_CHANNELS.map((c) => c.id)).toEqual(['web', 'phone', 'rex'])
     expect(channelsLine()).toBe('Web active · Phone responsive · Rex bridge ready for token/channel')

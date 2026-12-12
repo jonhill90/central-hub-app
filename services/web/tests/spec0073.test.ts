@@ -27,7 +27,6 @@ import { compileWiki, tangleTree } from '@/lib/facts-wiki'
 import { CARDS, DICT_META, dictionaryFacets } from '@/lib/dictionary'
 import { DEFAULT_TONE, MIN_FONT_PX, VW } from '@/lib/dictionary-visual-engine'
 import { SWEEP_S, isStill, paintSweep } from '@/lib/dictionary-visuals/kit'
-import { CommandCenter, START_RUN_HREF } from '@/components/CommandCenter'
 import { DefaultIfNoReplyCard, NightShiftGrid, nightFooter } from '@/components/interactions/HomeInteractions'
 import { HomeActivityDeck } from '@/components/interactions/decks'
 import { ProofTrailPanel, TRAIL_LEGEND } from '@/components/interactions/Evidence'
@@ -35,7 +34,6 @@ import { VerdictSorter } from '@/components/interactions/RunInteractions'
 import { BotHead } from '@/components/interactions/parts'
 import { ContradictionArc } from '@/components/interactions/GraphOverlays'
 import { FactsXrDock, LocalGraph, TangleTreeChip } from '@/components/FactsXrDock'
-import { LoopTopologyGraph } from '@/components/harness/LoopTopologyGraph'
 import { StartRun } from '@/components/RunControls'
 
 interface RawEvent { kind: string; node_id: string | null; step_index: number | null; created_at: string; body?: unknown }
@@ -59,12 +57,8 @@ const PAUSED = REC.runs.find((r) => r.status === 'PAUSED_ASK')!
 // The workbench off: the hero still draws its actions.
 const VIEW = { state: 'off', notes: {}, agents: null, providers: null, models: null, usage: null } as never
 
-describe('ROUTE-HOME: Start a run on the hero, and a phone first screen that holds the whole deck', () => {
-  it('leads the hero\'s quick actions with Start a run, to /runs\' own start form', () => {
-    const h = html(createElement(CommandCenter, { sheets: 0, list: null, stats: null, view: VIEW, now: NOW }))
-    expect(START_RUN_HREF).toBe('/runs#start')
-    expect(h).toMatch(/<div class="cc-head wb-page-head" data-testid="home-hero">[\s\S]*<nav class="cc-actions" aria-label="Quick actions"><a class="btn primary sm cc-start-run" data-testid="home-start-run" href="\/runs#start">/)
-    // The start form is that address's target.
+describe('ROUTE-HOME: Start a run form anchor, and phone layout ordering', () => {
+  it('exposes #start on /runs\' own start form', () => {
     expect(html(createElement(StartRun, { graphs: [], liveEnabled: false }))).toMatch(/<section class="run-control" id="start" aria-label="Start a run">/)
   })
   it('puts a phone\'s night shift before the map, and keeps the other actions one row by their icons', () => {
@@ -150,14 +144,6 @@ describe('XR-M42: the hopping tag points at the node it names, and at no other',
   it('the stem starts at the caret\'s tip and ends on the rim facing it', () => {
     const s = hopStem({ x: 100, y: 100, r: 5 }, 100, 60)
     expect(s).toEqual({ x1: 100, y1: 60, x2: 100, y2: 95 })
-  })
-  it('the server draws the default stop\'s stem and its tip, where placeHop puts them', () => {
-    const h = html(createElement(LoopTopologyGraph, { graphs: [...BUNDLED_GRAPHS] }))
-    const first = hopOrder(t)[0]
-    const p = placeHop(t.nodes.find((x) => x.id === first)!, text(first), labels, t.nodes)
-    expect(h).toContain(`data-hop-tip="${p.tip.x.toFixed(2)} ${p.tip.y.toFixed(2)}"`)
-    expect(h).toMatch(/<line x1="[-\d.]+" y1="[-\d.]+" x2="[-\d.]+" y2="[-\d.]+" class="topo-hop-stem"/)
-    expect(h).toContain('class="topo-hop-tipdot"')
   })
 })
 
@@ -317,9 +303,9 @@ describe('the gate: spec 0073\'s checks, its /#recorded-run capture and its hygi
     expect(py).toContain('LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")')
   })
   it('names no private path, host, address or person in any file spec 0073 touched', () => {
-    for (const f of ['src/components/CommandCenter.tsx', 'src/components/interactions/HomeInteractions.tsx', 'src/components/interactions/decks.tsx',
+    for (const f of ['src/components/interactions/HomeInteractions.tsx', 'src/components/interactions/decks.tsx',
       'src/components/FactsXrDock.tsx', 'src/components/interactions/Evidence.tsx', 'src/components/LivingKnowledgeGraph.tsx', 'src/lib/loop-topology.ts',
-      'src/components/harness/LoopTopologyGraph.tsx', 'src/lib/hub-activity-stream.ts', 'src/components/interactions/parts.tsx', 'src/components/interactions/RunInteractions.tsx',
+      'src/lib/hub-activity-stream.ts', 'src/components/interactions/parts.tsx', 'src/components/interactions/RunInteractions.tsx',
       'src/components/interactions/canvas.ts', 'src/components/interactions/GraphOverlays.tsx', 'src/components/RunControls.tsx', 'src/styles/app.css', 'src/styles/motion.css',
       'tests/spec0073.test.ts', '../../scripts/realdata_visual_harness.py', '../../scripts/realdata_playwright.mjs', '../../scripts/test_realdata_visual_harness.py']) {
       expect(LEAK.test(read(f)), f).toBe(false)

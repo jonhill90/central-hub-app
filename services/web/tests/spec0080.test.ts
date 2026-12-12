@@ -4,7 +4,6 @@
 // deletes for an admin from this site with X-Central-Hub-Actor, a 256 KiB cap and nothing shaped like a key. (3) The
 // studio's sync chip: "Saved to c1" or "Local browser only".
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -17,9 +16,6 @@ import { checkConnector, checkEndpointUrl } from '@/lib/workbench-control'
 import { LOCAL_ONLY, STUDIO_DASHBOARD_ID, SYNC_LABELS, afterLoad, dashboardPath, initialSync } from '@/lib/studio-dashboards'
 import { checkPut, dashboardOut, studioSync } from '@/lib/studio-dashboards-control'
 import { defaultWorkspace } from '@/lib/studio'
-import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
-import { systemsMapModel } from '@/lib/systems-map'
-import { DashboardStudio, type StudioData } from '@/components/DashboardStudio'
 import { GET as listRoute } from '@/app/api/v1/studio/dashboards/route'
 import { DELETE as deleteRoute, GET as getRoute, PUT as putRoute } from '@/app/api/v1/studio/dashboards/[dashboardId]/route'
 
@@ -216,15 +212,9 @@ describe('/api/v1/studio/dashboards* (spec 0080)', () => {
 
 // --- 3. the studio's sync chip ------------------------------------------------------------------------------------------------
 
-const DATA: StudioData = {
-  now: Date.parse(T), poll: false, events: [], asksKnown: false,
-  map: systemsMapModel(BUNDLED_GRAPHS, { graphs: 19, source: 'bundled', tools: 37, facts: null, notes: null }),
-  kpis: [], graphs: 19, facts: null, notebook: { connected: false, reason: 'the notebook is not connected' },
-  c4: { mcpTools: 37, mcpAdminTools: 14, loopGraphs: 19 }, topologies: [...BUNDLED_GRAPHS], spend: { spent: null, cap: null, known: false },
-}
 const chip = (h: string) => h.match(/data-testid="studio-sync"[^>]*>([^<]*)</)?.[1]
 
-describe('/studio says where its pages are kept (spec 0080)', () => {
+describe('/studio says where its pages are kept (spec 0080 / spec 0081)', () => {
   it('names the indicator\'s words, and the one dashboard the studio keeps', () => {
     expect(SYNC_LABELS.saved).toBe('Saved to c1')
     expect(SYNC_LABELS.local).toBe('Local browser only')
@@ -232,15 +222,16 @@ describe('/studio says where its pages are kept (spec 0080)', () => {
     expect([initialSync(LOCAL_ONLY), initialSync({ server: true, canWrite: true })]).toEqual(['local', 'loading'])
   })
 
-  it('opens local-only with loop control off, and loading from c1 with it on and a sign-in', () => {
-    const local = renderToStaticMarkup(createElement(DashboardStudio, { data: DATA }))
+  it('opens local-only with loop control off, and loading from c1 with it on and a sign-in', async () => {
+    delete process.env.LOOP_ENGINE_API_URL
+    jar.value = undefined
+    const local = renderToStaticMarkup(await StudioPage())
     expect(chip(local)).toBe('Local browser only')
     expect(local).toContain('data-sync="local"')
-    const server = renderToStaticMarkup(createElement(DashboardStudio, { data: DATA, sync: { server: true, canWrite: true } }))
+    setEnv()
+    jar.value = ADMIN
+    const server = renderToStaticMarkup(await StudioPage())
     expect(chip(server)).toBe('Loading from c1…')
-    // A test's own workspace is never read from or saved to the server.
-    const pinned = renderToStaticMarkup(createElement(DashboardStudio, { data: DATA, sync: { server: true, canWrite: true }, initialWorkspace: defaultWorkspace() }))
-    expect(chip(pinned)).toBe('Local browser only')
   })
 
   it('settles on saved, read-only, local or error by what the first read answered', () => {

@@ -3,11 +3,17 @@ import { Radar } from 'lucide-react'
 import { SESSION_COOKIE } from '@/lib/auth/guard'
 import { configured } from '@/lib/loop-control'
 import { loadSignalsView } from '@/lib/signals-control'
-import { SignalsRadar } from '@/components/SignalsRadar'
+import { SignalsRadar, parseSignalsTab } from '@/components/SignalsRadar'
 
 export const dynamic = 'force-dynamic'
 
-export default async function SignalsPage() {
+type Search = Record<string, string | string[] | undefined>
+
+export default async function SignalsPage({ searchParams }: { searchParams: Promise<Search> }) {
+  const sp = (await searchParams) ?? {}
+  const rawView = Array.isArray(sp.view) ? sp.view[0] : sp.view
+  const initialTab = parseSignalsTab(rawView)
+
   const view = !configured()
     ? await loadSignalsView(() => undefined)
     : await (async () => {
@@ -26,7 +32,7 @@ export default async function SignalsPage() {
           and GitHub releases), System-1 topic &amp; entity triage, and opt-in Hybrid Dense RAG indexing.
         </p>
       </div>
-      <SignalsRadar initialView={view} />
+      <SignalsRadar initialView={view} initialTab={initialTab} />
     </>
   )
 }

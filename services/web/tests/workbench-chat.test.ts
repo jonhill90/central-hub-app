@@ -11,13 +11,11 @@ import { POST as chat } from '@/app/api/v1/workbench/chat/route'
 import { CHAT_CODES, CHAT_TIMEOUT_MS, checkChat, chatOut, workbenchChat } from '@/lib/workbench-chat'
 import { LOCAL_KINDS, PROVIDER_SECRET_STATUSES, SECRET_STATUSES, WB_REASONS, checkBaseUrl, checkModel, isWorkbenchPath, loadWorkbench, modelOut, providerOut } from '@/lib/workbench-control'
 import {
-  CHAT_STARTERS, PROVIDER_SLOTS, SECRET_STATUS_LABELS, ceiling, chatHistory, chatModels, priceText, readiness, receipt,
+  PROVIDER_SLOTS, SECRET_STATUS_LABELS, ceiling, chatHistory, chatModels, priceText, readiness, receipt,
   type ChatMessage, type WbAgent, type WbModel, type WbProvider, type WorkbenchView,
 } from '@/lib/workbench-catalog'
-import { ChatWorkspaceClient } from '@/components/ChatWorkspaceClient'
 import { AgentsStudioClient } from '@/components/AgentsStudioClient'
 import { ConnectClient } from '@/components/ConnectClient'
-import { WORKSPACES } from '@/components/CommandCenter'
 
 // Spec 0038: /api/v1/workbench/chat and the /chat workspace. A live loopback mock of `loop-engine serve` stands in for
 // loop-engine; the pages render on the server.
@@ -227,9 +225,7 @@ const VIEW: WorkbenchView = {
   usage: { day_start: T, as_of: T, calls: 1, tokens_in: 120, tokens_out: 30, tokens_total: 150, priced_calls: 0, unpriced_calls: 1, cost_usd: null, principals: 1, by_principal: [] },
   notes: {},
 }
-const render = (v: WorkbenchView, initialAgent?: string) => renderToStaticMarkup(createElement(ChatWorkspaceClient, { view: v, initialAgent }))
-
-describe('the /chat workspace (spec 0038)', () => {
+describe('the /chat workspace (spec 0038 / spec 0081)', () => {
   it('says whether each agent can chat, from its model, provider and key status: never a guess', () => {
     const [b, a, v, d] = VIEW.agents!
     expect(readiness(b, VIEW.models, VIEW.providers)).toMatchObject({ state: 'ready', label: 'Ready' })
@@ -262,47 +258,6 @@ describe('the /chat workspace (spec 0038)', () => {
     expect(priceText(VIEW.models![2])).toBe('$2.50 / $10.00')
     expect(priceText(VIEW.models![0])).toBe('Unpriced')
   })
-  it('shows the agents rail with readiness, the selected agent\'s header strip, starters and an enabled composer', () => {
-    const html = render(VIEW)
-    expect(html).toMatch(/class="ch-ag on" aria-pressed="true">.*?<b>Builder Core<\/b>/)
-    expect(html).toContain('class="ch-ready r-ready"')
-    expect(html).toContain('class="ch-ready r-key_needed"')
-    expect(html).toContain('class="ch-ready r-no_model"')
-    expect(html).toContain('<h2>Builder Core</h2>')
-    expect(html).toContain('href="/agents?agent=builder-core">Edit in Studio</a>')
-    expect(html).toContain('2 skills')
-    expect(html).toContain('3 tools &amp; MCP')
-    expect(html).toContain('k8s-job on c1')
-    expect(html).toContain('30 rpm · 1,000,000 tokens/day · no $ cap')
-    for (const s of CHAT_STARTERS) expect(html).toContain(`>${s}</button>`)
-    expect(html).toMatch(/<textarea[^>]*aria-label="Message Builder Core"/)
-    expect(html).not.toMatch(/<textarea[^>]*disabled/)
-    expect(html).not.toContain('class="ch-setup"')
-    expect(html).toContain('<option value="builder-core" selected="">Builder Core · Ready</option>')
-  })
-  it('an agent whose key is not mounted gets an amber notice naming the provider and secret_ref, and a link to /connect', () => {
-    const html = render(VIEW, 'architect-opus')
-    expect(html).toContain('class="ch-setup" role="status"')
-    expect(html).toContain('<strong>Key needed.</strong> Anthropic needs its key: loop-engine cannot find <code>openbao:c1/providers/anthropic</code>')
-    expect(html).toContain('href="/connect">Open Connect</a>')
-    expect(html).toContain('No call is made until it is there.')
-  })
-  it('offers both models of an agent with a fallback, and an agent with no model sends nothing', () => {
-    expect(render(VIEW, 'verifier-sol')).toContain('<option value="gpt-6-sol" selected="">gpt-6-sol (primary)</option><option value="gpt-6-mini">gpt-6-mini (fallback)</option>')
-    const none = render(VIEW, 'drafter')
-    expect(none).toContain('No primary model: set one in Studio')
-    expect(none).toMatch(/<textarea[^>]*disabled/)
-  })
-  it('a viewer reads the workspace but cannot send; with loop control off it says Not connected and sends nothing', () => {
-    const ro = render({ ...VIEW, canWrite: false })
-    expect(ro).toContain('Read-only: sending needs loop control on and an admin (lab-admins).')
-    expect(ro).toMatch(/<textarea[^>]*disabled/)
-    expect(ro).toMatch(/class="ch-starter" disabled=""/)
-    const off = render({ state: 'off', canWrite: false, agents: null, providers: null, models: null, usage: null, notes: {} })
-    expect(off).toContain('<h2>Not connected</h2>')
-    expect(off).toContain('LOOP_ENGINE_API_URL is not set')
-    expect(off).not.toContain('<textarea')
-  })
   it('/chat reads the workbench on the server for a signed-in admin and honours ?agent= (spec 0081)', async () => {
     process.env.LOOP_ENGINE_API_URL = BASE
     jar.value = ADMIN
@@ -314,10 +269,9 @@ describe('the /chat workspace (spec 0038)', () => {
     expect(seen.map((s) => s.url).sort()).toEqual(['/workbench/agents', '/workbench/models', '/workbench/providers', '/workbench/usage'])
     expect((await loadWorkbench(() => ADMIN)).providers?.map((p) => p.secret_status)).toEqual(['not_required', 'not_mounted', 'ready'])
   })
-  it('the entry points: Chat in the menu, a Workspaces card, Open in Chat in Studio, key status and prices on /connect', () => {
+  it('the entry points: Chat in the menu, Open in Chat in Studio, key status and prices on /connect', () => {
     // Spec 0081: Chat icon is bound in HUB_ICONS (HubSelfEditor.tsx) and /chat in DEFAULT_NAV_ITEMS.
     expect(readFileSync('src/components/studio/HubSelfEditor.tsx', 'utf8')).toMatch(/chat: MessageSquare,/)
-    expect(WORKSPACES.map((w) => w.href).slice(0, 2)).toEqual(['/runs', '/chat'])
     const studio = renderToStaticMarkup(createElement(AgentsStudioClient, { view: VIEW, sheets: [], sheetsNote: null, initialAgent: 'architect-opus' }))
     expect(studio).toContain('href="/chat?agent=architect-opus"')
     expect(studio).toContain('Open in Chat</a>')
@@ -330,17 +284,11 @@ describe('the /chat workspace (spec 0038)', () => {
     expect(connect).toContain('>Unpriced</td>')
   })
   it('the client sends only through /api/v1/workbench with the action header, and the page imports only TinkerChat (spec 0081)', () => {
-    const src = readFileSync('src/components/ChatWorkspaceClient.tsx', 'utf8')
-    expect(src.startsWith("'use client'")).toBe(true)
-    expect(src).not.toMatch(/fetch\(/)
     expect(readFileSync('src/components/workbench-api.ts', 'utf8')).toContain("const CHAT_API = '/api/v1/workbench/chat'")
     const chatPageSrc = readFileSync('src/app/chat/page.tsx', 'utf8')
     expect(chatPageSrc).toContain("from '@/components/TinkerChat'")
     const tinkerChatSrc = readFileSync('src/components/TinkerChat.tsx', 'utf8')
     expect(tinkerChatSrc).toContain("'/api/v1/workbench/chat'")
     expect(tinkerChatSrc).toContain("'X-Central-Hub-Action': '1'")
-    const css = readFileSync('src/styles/app.css', 'utf8')
-    expect(css).toMatch(/@media \(max-width: 900px\) \{\s*\.ch-ws \{ grid-template-columns: minmax\(0, 1fr\);/)
-    expect(css).toMatch(/\.ch-rail \{ display: none; \}/)
   })
 })

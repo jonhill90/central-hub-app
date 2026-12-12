@@ -1,0 +1,113 @@
+'use client'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { buildViewSearch } from '@/lib/connect-views'
+
+export interface ViewSwitcherTab<T extends string> {
+  id: T
+  label: string
+  badge?: string | number
+}
+
+export function useUrlSyncedView<T extends string>(
+  initial: T,
+  parse: (v: string | null) => T,
+  defaultView: T,
+): [T, (next: T) => void] {
+  const [active, setActive] = useState<T>(initial)
+
+  useEffect(() => {
+    setActive(initial)
+  }, [initial])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncFromUrl = () => {
+      const sp = new URLSearchParams(window.location.search)
+      setActive(parse(sp.get('view')))
+    }
+    window.addEventListener('popstate', syncFromUrl)
+    return () => window.removeEventListener('popstate', syncFromUrl)
+  }, [parse])
+
+  const select = useCallback(
+    (next: T) => {
+      setActive(next)
+      if (typeof window !== 'undefined') {
+        const nextSearch = buildViewSearch(window.location.search, next, defaultView)
+        const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`
+        window.history.replaceState(null, '', nextUrl)
+      }
+    },
+    [defaultView],
+  )
+
+  return [active, select]
+}
+
+export function ConnectViewSwitcher<T extends string>({
+  tabs,
+  active,
+  onSelect,
+  ariaLabel,
+  idPrefix,
+  testId,
+  trailing,
+}: {
+  tabs: readonly ViewSwitcherTab<T>[]
+  active: T
+  onSelect: (next: T) => void
+  ariaLabel: string
+  idPrefix: string
+  testId: string
+  trailing?: ReactNode
+}) {
+  const btnRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx: number | null = null
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length
+    else if (e.key === 'Home') nextIdx = 0
+    else if (e.key === 'End') nextIdx = tabs.length - 1
+    if (nextIdx !== null) {
+      e.preventDefault()
+      const target = tabs[nextIdx]
+      if (target) {
+        onSelect(target.id)
+        btnRefs.current[nextIdx]?.focus()
+      }
+    }
+  }
+
+  return (
+    <div className="cx-view-bar" data-testid={testId} data-active-view={active}>
+      <div className="cx-views" role="tablist" aria-label={ariaLabel}>
+        {tabs.map((t, idx) => {
+          const selected = t.id === active
+          return (
+            <button
+              key={t.id}
+              ref={(el) => {
+                btnRefs.current[idx] = el
+              }}
+              type="button"
+              role="tab"
+              id={`${idPrefix}-tab-${t.id}`}
+              aria-selected={selected}
+              aria-controls={`${idPrefix}-panel-${t.id}`}
+              tabIndex={selected ? 0 : -1}
+              data-view-tab={t.id}
+              className={`cx-view-tab${selected ? ' on' : ''}`}
+              onClick={() => onSelect(t.id)}
+              onKeyDown={(e) => onKeyDown(e, idx)}
+            >
+              <span>{t.label}</span>
+              {t.badge !== undefined && <span className="cx-view-badge">{t.badge}</span>}
+            </button>
+          )
+        })}
+      </div>
+      {trailing && <div className="cx-view-extra">{trailing}</div>}
+    </div>
+  )
+}

@@ -1,14 +1,29 @@
 import { ConnectClient } from '@/components/ConnectClient'
+import { parseConnectSystemsView } from '@/lib/connect-views'
 import { connectView, systemsExtras } from '../../workbench-view'
 import { ConnectFrame } from '../frame'
 
 export const dynamic = 'force-dynamic'
 
-// Spec 0049: Systems & Infrastructure: hub-mcp's tools, the saved connectors and the quick-connect templates (spec 0042),
-// read on this request as /connect reads them. Spec 0059: and the approval queue of write actions (an admin's) and
-// Paperclip's status, read after them.
-export default async function ConnectSystems() {
+type Search = Promise<Record<string, string | string[] | undefined>>
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
+
+// Spec 0049 + Spec 0059 + Infra -> Platform Connectors single-screen split (?view=connectors|approvals|vault).
+export default async function ConnectSystems(props: { searchParams?: Search }) {
+  const sp = props?.searchParams ? await props.searchParams : {}
   const { view, harness, vault } = await connectView()
   const { approvals, paperclip } = await systemsExtras(view.canWrite)
-  return <ConnectFrame tab="connectors"><ConnectClient view={view} harness={harness} vault={vault} initialTab="connectors" approvals={approvals} paperclip={paperclip} /></ConnectFrame>
+  return (
+    <ConnectFrame tab="connectors">
+      <ConnectClient
+        view={view}
+        harness={harness}
+        vault={vault}
+        initialTab="connectors"
+        approvals={approvals}
+        paperclip={paperclip}
+        initialSystemsView={parseConnectSystemsView(one(sp.view))}
+      />
+    </ConnectFrame>
+  )
 }

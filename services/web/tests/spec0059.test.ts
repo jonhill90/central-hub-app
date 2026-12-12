@@ -400,10 +400,12 @@ describe('/connect/systems (spec 0059)', () => {
       : s.url === '/workbench/paperclip/status' ? { status: 200, body: { enabled: false, proxy: { configured: false, hosts: 0 }, c1_egress: { status: 'needs_egress_switch', reason: 'vps-egress' }, actions: [], connectors: [] } }
         : s.url === '/workbench/connectors' ? { status: 200, body: { connectors: [], count: 0 } }
           : { status: 503, body: { error: 'off' } }
-    const html = renderToStaticMarkup(await SystemsPage())
-    expect(html).toContain('Approval queue')
-    expect(html).toContain('No write actions are waiting for approval')
+    const html = renderToStaticMarkup(await SystemsPage({}))
+    expect(html).toContain('Approvals &amp; Queue')
     expect(html).toContain('Paperclip: off (disabled switch)')
     expect(html).toContain('Unreachable from c1')
+    const approvalsHtml = renderToStaticMarkup(await SystemsPage({ searchParams: Promise.resolve({ view: 'approvals' }) }))
+    expect(approvalsHtml).toContain('Approval queue')
+    expect(approvalsHtml).toContain('No write actions are waiting for approval')
   })
 })

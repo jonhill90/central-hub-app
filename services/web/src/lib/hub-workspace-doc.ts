@@ -55,7 +55,7 @@ export interface HubPageDoc {
 }
 
 export interface HubWorkspaceDoc {
-  schemaVersion: 2
+  schemaVersion: 3
   theme: HubThemePreset
   density: HubDensity
   navGroups: HubNavGroup[]
@@ -296,7 +296,7 @@ export function makeBlock(type: HubBlockType): HubBlock {
   }
 }
 
-/** IA v3 (schemaVersion 2): the Knowledge drawer holds every "what the hub knows" surface; core stays a short rail. */
+/** IA v3 + drawer split (schemaVersion 3): Knowledge holds vault/facts/signals/loops; Infra holds Systems, Runs, Harness & Platform Connectors; Connect stays focused on AI & agent tooling; Admin holds Identity & SSO + Preferences. */
 export const DEFAULT_NAV_GROUPS: HubNavGroup[] = [
   { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
   { id: 'infra', label: 'Infra', icon: 'server', defaultOpen: false },
@@ -305,6 +305,43 @@ export const DEFAULT_NAV_GROUPS: HubNavGroup[] = [
 ]
 
 export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
+  { id: 'home', label: 'Home', href: '/', icon: 'home', group: 'core', pageId: 'home' },
+  { id: 'chat', label: 'Chat', href: '/chat', icon: 'chat', group: 'core' },
+  { id: 'tasks', label: 'Work', href: '/work', icon: 'tasks', group: 'core' },
+  { id: 'agents', label: 'Agents', href: '/agents', icon: 'bot', group: 'core' },
+  { id: 'dashboards', label: 'Studio', href: '/studio', icon: 'dashboard', group: 'core', pageId: 'studio-overview' },
+
+  { id: 'notebook', label: 'Notebook', href: '/notebook', icon: 'book', group: 'knowledge' },
+  { id: 'library', label: 'Library & Context', href: '/knowledge/library', icon: 'database', group: 'knowledge' },
+  { id: 'memories', label: 'Memories', href: '/knowledge/memories', icon: 'sparkles', group: 'knowledge' },
+  { id: 'dictionary', label: 'Dictionary', href: '/dictionary', icon: 'booka', group: 'knowledge' },
+  { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'knowledge' },
+  { id: 'signals', label: 'Signals', href: '/signals', icon: 'radar', group: 'knowledge' },
+  { id: 'loops', label: 'Loop Definitions', href: '/loops', icon: 'workflow', group: 'knowledge' },
+
+  { id: 'systems', label: 'Systems', href: '/systems', icon: 'server', group: 'infra' },
+  { id: 'runs', label: 'Runs', href: '/runs', icon: 'activity', group: 'infra' },
+  { id: 'architecture', label: 'Harness', href: '/harness', icon: 'layers', group: 'infra' },
+  { id: 'connect-sys', label: 'Platform Connectors', href: '/connect/systems', icon: 'plug', group: 'infra' },
+
+  { id: 'connect-ai', label: 'AI & Harnesses', href: '/connect', icon: 'cpu', group: 'connect' },
+  { id: 'connect-ext', label: 'Extensions & MCP', href: '/connect/extensions', icon: 'sparkles', group: 'connect' },
+  { id: 'connect-grd', label: 'Guardrails', href: '/connect/guardrails', icon: 'lock', group: 'connect' },
+  { id: 'connect-apr', label: 'Approvals', href: '/connect/systems?view=approvals', icon: 'bell', group: 'connect' },
+
+  { id: 'connect-id', label: 'Identity & SSO', href: '/connect/identity', icon: 'shield', group: 'admin' },
+  { id: 'profile', label: 'Preferences', href: '/profile', icon: 'user', group: 'admin' },
+]
+
+/** The schemaVersion 2 defaults, frozen: used only to tell an untouched v2 doc from a customized one. */
+export const LEGACY_V2_NAV_GROUPS: HubNavGroup[] = [
+  { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
+  { id: 'infra', label: 'Infra', icon: 'server', defaultOpen: false },
+  { id: 'connect', label: 'Connect', icon: 'plug', defaultOpen: false },
+  { id: 'admin', label: 'Admin', icon: 'settings', defaultOpen: false },
+]
+
+export const LEGACY_V2_NAV_ITEMS: HubNavItem[] = [
   { id: 'home', label: 'Home', href: '/', icon: 'home', group: 'core', pageId: 'home' },
   { id: 'chat', label: 'Chat', href: '/chat', icon: 'chat', group: 'core' },
   { id: 'tasks', label: 'Work', href: '/work', icon: 'tasks', group: 'core' },
@@ -488,7 +525,7 @@ export const DEFAULT_PAGES: HubPageDoc[] = [
 ]
 
 export const DEFAULT_WORKSPACE_DOC: HubWorkspaceDoc = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   theme: 'paperclip',
   density: 'comfortable',
   navGroups: DEFAULT_NAV_GROUPS,
@@ -501,21 +538,48 @@ function normalizePathname(path: string): string {
   return base.length > 1 && base.endsWith('/') ? base.slice(0, -1) : base
 }
 
-/** Finds the most specific (longest matching href) visible nav item for a pathname. */
+function extractQueryString(path: string): string {
+  const withoutHash = (path || '').split('#')[0] || ''
+  const qIdx = withoutHash.indexOf('?')
+  return qIdx === -1 ? '' : withoutHash.slice(qIdx + 1)
+}
+
+/** Finds the most specific (longest matching href, including matching query parameters when present on item.href) visible nav item for a path. */
 export function findMostSpecificNavItem(
   navItems: readonly HubNavItem[],
   path: string,
 ): HubNavItem | undefined {
   const clean = normalizePathname(path)
+  const pathQuery = new URLSearchParams(extractQueryString(path))
   let best: HubNavItem | undefined
-  let bestLen = -1
+  let bestScore = -1
   for (const item of navItems) {
     if (item.hidden || item.kind === 'divider') continue
     const href = normalizePathname(item.href)
-    const matches = href === '/' ? clean === '/' : clean === href || clean.startsWith(`${href}/`)
-    if (matches && href.length > bestLen) {
-      best = item
-      bestLen = href.length
+    const pathMatches = href === '/' ? clean === '/' : clean === href || clean.startsWith(`${href}/`)
+    if (!pathMatches) continue
+    const itemQueryRaw = extractQueryString(item.href)
+    if (itemQueryRaw) {
+      const itemParams = new URLSearchParams(itemQueryRaw)
+      let allMatch = true
+      for (const [k, v] of itemParams.entries()) {
+        if (pathQuery.get(k) !== v) {
+          allMatch = false
+          break
+        }
+      }
+      if (!allMatch) continue
+      const score = href.length * 1000 + itemQueryRaw.length + 1
+      if (score > bestScore) {
+        best = item
+        bestScore = score
+      }
+    } else {
+      const score = href.length * 1000
+      if (score > bestScore) {
+        best = item
+        bestScore = score
+      }
     }
   }
   return best
@@ -825,32 +889,21 @@ function sameJson(a: unknown, b: unknown): boolean {
 /** schemaVersion 1 default item id -> schemaVersion 2 item id it became (null: dropped, replaced by `notebook`). */
 const V1_ITEM_REMAP: Record<string, string> = { knowledge: 'notebook' }
 const V2_NEW_ITEM_IDS = ['library', 'memories'] as const
+const V3_NEW_ITEM_IDS = ['connect-apr'] as const
 
-/**
- * Upgrades a stored schemaVersion 1 workspace doc to schemaVersion 2 (IA v3 Knowledge drawer).
- * - Untouched v1 nav (exactly the old defaults) is replaced wholesale by the v2 defaults.
- * - A customized nav keeps every user-edited default item, custom item and custom group in place; only items still
- *   equal to their v1 default are moved to the v2 definition. Missing v2 defaults are appended; the empty legacy
- *   `build` drawer is dropped.
- * - Pages, theme and density are never touched. Returns null when the input is not a v1/v2 doc with pages.
- */
-export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
-  if (!input || typeof input !== 'object') return null
-  const raw = input as Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { schemaVersion?: number }
-  if (raw.schemaVersion !== 1 && raw.schemaVersion !== 2) return null
-  if (!Array.isArray(raw.pages) || raw.pages.length === 0) return null
-  if (raw.schemaVersion === 2) return raw as HubWorkspaceDoc
+type AnyVersionDoc = Omit<HubWorkspaceDoc, 'schemaVersion'> & { schemaVersion: 1 | 2 | 3 }
 
+function upgradeV1ToV2(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }): AnyVersionDoc {
   const groups = Array.isArray(raw.navGroups) ? raw.navGroups : LEGACY_V1_NAV_GROUPS
   const items = Array.isArray(raw.navItems) ? raw.navItems : LEGACY_V1_NAV_ITEMS
-  const base = { ...raw, schemaVersion: 2 as const } as HubWorkspaceDoc
+  const base = { ...raw, schemaVersion: 2 as const } as AnyVersionDoc
 
   if (sameJson(groups, LEGACY_V1_NAV_GROUPS) && sameJson(items, LEGACY_V1_NAV_ITEMS)) {
-    return { ...base, navGroups: DEFAULT_NAV_GROUPS, navItems: DEFAULT_NAV_ITEMS }
+    return { ...base, navGroups: LEGACY_V2_NAV_GROUPS, navItems: LEGACY_V2_NAV_ITEMS }
   }
 
   const legacyById = new Map(LEGACY_V1_NAV_ITEMS.map((i) => [i.id, i]))
-  const v2ById = new Map(DEFAULT_NAV_ITEMS.map((i) => [i.id, i]))
+  const v2ById = new Map(LEGACY_V2_NAV_ITEMS.map((i) => [i.id, i]))
   const kept: HubNavItem[] = []
   const seen = new Set<string>()
   for (const item of items) {
@@ -879,7 +932,73 @@ export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
     const legacy = legacyGroup.get(g.id)
     return !(legacy && g.id === 'build' && sameJson(g, legacy) && !usedGroups.has(g.id))
   })
-  const knowledgeGroup = DEFAULT_NAV_GROUPS.find((g) => g.id === 'knowledge')!
+  const knowledgeGroup = LEGACY_V2_NAV_GROUPS.find((g) => g.id === 'knowledge')!
   const navGroups = nextGroups.some((g) => g.id === 'knowledge') ? nextGroups : [knowledgeGroup, ...nextGroups]
   return { ...base, navGroups, navItems: kept }
+}
+
+function upgradeV2ToV3(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }): HubWorkspaceDoc {
+  const groups = Array.isArray(raw.navGroups) ? raw.navGroups : LEGACY_V2_NAV_GROUPS
+  const items = Array.isArray(raw.navItems) ? raw.navItems : LEGACY_V2_NAV_ITEMS
+  const base = { ...raw, schemaVersion: 3 as const } as HubWorkspaceDoc
+
+  if (sameJson(groups, LEGACY_V2_NAV_GROUPS) && sameJson(items, LEGACY_V2_NAV_ITEMS)) {
+    return { ...base, navGroups: DEFAULT_NAV_GROUPS, navItems: DEFAULT_NAV_ITEMS }
+  }
+
+  const legacyById = new Map(LEGACY_V2_NAV_ITEMS.map((i) => [i.id, i]))
+  const v3ById = new Map(DEFAULT_NAV_ITEMS.map((i) => [i.id, i]))
+  const kept: HubNavItem[] = []
+  const seen = new Set<string>()
+  for (const item of items) {
+    const legacy = legacyById.get(item.id)
+    if (legacy && sameJson(item, legacy)) {
+      const next = v3ById.get(item.id)
+      if (next && !seen.has(next.id)) {
+        kept.push(next)
+        seen.add(next.id)
+      }
+      continue
+    }
+    kept.push(item)
+    seen.add(item.id)
+  }
+
+  const known = new Set(kept.map((i) => i.id))
+  for (const id of V3_NEW_ITEM_IDS) {
+    const def = v3ById.get(id)
+    if (def && !known.has(id)) kept.push(def)
+  }
+
+  const usedGroups = new Set(kept.map((i) => i.group))
+  const navGroups = [...groups]
+  for (const defGroup of DEFAULT_NAV_GROUPS) {
+    if (usedGroups.has(defGroup.id) && !navGroups.some((g) => g.id === defGroup.id)) {
+      navGroups.push(defGroup)
+    }
+  }
+  return { ...base, navGroups, navItems: kept }
+}
+
+/**
+ * Upgrades a stored schemaVersion 1 or 2 workspace doc to schemaVersion 3 (Infra & Admin drawer split).
+ * - Untouched v1 or v2 nav is replaced wholesale by the v3 defaults.
+ * - A customized nav keeps every user-edited default item, custom item and custom group in place; only items still
+ *   equal to their legacy default are promoted to the v3 drawer placement (`connect-sys` -> `infra` as `Platform Connectors`,
+ *   `connect-id` -> `admin` as `Identity & SSO`). Deleted defaults stay deleted; only genuinely new v2/v3 items are appended.
+ * - Pages, theme and density are never touched. Returns null when the input is not a v1/v2/v3 doc with pages.
+ */
+export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
+  if (!input || typeof input !== 'object') return null
+  const raw = input as Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { schemaVersion?: number }
+  if (raw.schemaVersion !== 1 && raw.schemaVersion !== 2 && raw.schemaVersion !== 3) return null
+  if (!Array.isArray(raw.pages) || raw.pages.length === 0) return null
+  if (raw.schemaVersion === 3) return raw as HubWorkspaceDoc
+
+  const withPages = raw as Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }
+  if (raw.schemaVersion === 1) {
+    const asV2 = upgradeV1ToV2(withPages)
+    return upgradeV2ToV3(asV2)
+  }
+  return upgradeV2ToV3(withPages)
 }

@@ -376,3 +376,48 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
 .arp-files { display: grid; gap: 6px; margin: 0 0 8px; padding-left: 1.4em; }
 .arp-files li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; }
 .arp-files li > code { font-weight: 650; }
+
+/* --- Single-screen top-bar view switchers & compact AI summary strip -------------------------------------------------- */
+.cp-compact { margin: 0 0 12px; }
+.cp-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.cp-kpi { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 9px 12px; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+.cp-kpi-lbl { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
+.cp-kpi-val { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
+
+.cx-view-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0 0 14px; }
+.cx-views { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px; overflow-x: auto; scrollbar-width: none; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.cx-views::-webkit-scrollbar { display: none; }
+.cx-view-tab { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; padding: 6px 12px; font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: calc(var(--radius) - 2px); cursor: pointer; transition: color .14s, background .14s, border-color .14s; }
+.cx-view-tab:hover { color: var(--text); background: var(--surface); }
+.cx-view-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cx-view-tab.on { color: var(--text); background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-sm); }
+.cx-view-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; padding: 0 6px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); border-radius: 999px; }
+.cx-view-tab.on .cx-view-badge { color: var(--text); background: var(--accent-soft); }
+.cx-view-extra { display: flex; align-items: center; gap: 8px; }
+.cx-view-panel { min-width: 0; }
+
+.cx-catalog-fold, .wb-hubmcp-fold { margin: 10px 0 0; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-subtle); }
+.cx-catalog-sum, .wb-hubmcp-sum { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; user-select: none; }
+.cx-catalog-sum:hover, .wb-hubmcp-sum:hover { color: var(--text); }
+.cx-catalog-grid { padding: 10px 12px 12px; }
+.wb-hubmcp-fold[open] { padding: 0 12px 10px; }
+.wb-hubmcp-fold[open] .wb-hubmcp-sum { padding: 8px 0; margin-bottom: 4px; border-bottom: 1px solid var(--border-subtle); }
+
+.cx-single-table { max-height: clamp(240px, 38vh, 380px); overflow-y: auto; }
+.cx-market-scroll { max-height: clamp(300px, 48vh, 480px); overflow-y: auto; padding-right: 2px; }
+
+.cx-runtime-grid, .cx-id-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.cx-rt-body { display: flex; flex-direction: column; gap: 12px; }
+.cx-egress-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.cx-egress-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 10px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.cx-egress-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cx-egress-main small { overflow-wrap: anywhere; }
+.cx-client-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+
+@media (max-width: 1100px) {
+  .cp-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cx-runtime-grid, .cx-id-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .cp-kpi-row { grid-template-columns: minmax(0, 1fr); }
+}

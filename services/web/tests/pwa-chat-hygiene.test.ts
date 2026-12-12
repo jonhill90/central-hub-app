@@ -329,17 +329,19 @@ describe('TinkerChat SSR surface badges and honest inline pending approvals', ()
 })
 
 describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio route target & guardrails', () => {
-  it('includes /connect/extensions and /connect/guardrails in DEFAULT_NAV_ITEMS with valid icons and most-specific active matching', () => {
+  it('includes AI tooling in connect drawer, Platform Connectors in infra, and Identity & SSO in admin with most-specific matching', () => {
     const connectItems = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'connect')
     expect(connectItems.map((i) => i.href)).toEqual([
       '/connect',
-      '/connect/identity',
-      '/connect/systems',
       '/connect/extensions',
       '/connect/guardrails',
+      '/connect/systems?view=approvals',
     ])
-    expect(connectItems.find((i) => i.href === '/connect/extensions')?.label).toBe('Extensions & Skills')
-    expect(connectItems.find((i) => i.href === '/connect/guardrails')?.label).toBe('Approvals & Guardrails')
+    expect(connectItems.find((i) => i.href === '/connect/extensions')?.label).toBe('Extensions & MCP')
+    expect(connectItems.find((i) => i.href === '/connect/guardrails')?.label).toBe('Guardrails')
+    expect(connectItems.find((i) => i.href === '/connect/systems?view=approvals')?.label).toBe('Approvals')
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/connect/systems' && i.group === 'infra')?.label).toBe('Platform Connectors')
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/connect/identity' && i.group === 'admin')?.label).toBe('Identity & SSO')
 
     for (const item of DEFAULT_NAV_ITEMS) {
       expect(HUB_ICON_NAMES).toContain(item.icon)
@@ -347,6 +349,9 @@ describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio 
     }
 
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect')?.href).toBe('/connect')
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/systems')?.id).toBe('connect-sys')
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/systems?view=approvals')?.id).toBe('connect-apr')
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/identity')?.id).toBe('connect-id')
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/extensions')?.href).toBe('/connect/extensions')
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/guardrails')?.href).toBe('/connect/guardrails')
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/runs/run-99')?.href).toBe('/runs')

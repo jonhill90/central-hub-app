@@ -364,9 +364,25 @@ from .harness_dispatch import (
     register_worker,
 )
 from .scheduler import Scheduler, SchedulerOff, check_schedule_id
+from .signals import (
+    DEFAULT_ITEMS_PER_FETCH as SIGNALS_FETCH_DEFAULT,
+    LIST_SIGNALS_DEFAULT,
+    LIST_SIGNALS_MAX,
+    MAX_ITEMS_PER_FETCH as SIGNALS_FETCH_MAX,
+    SignalFetchError,
+    SignalParseError,
+    SignalStore,
+    SignalTransport,
+    check_signal_id,
+    check_signal_source_id,
+    check_signal_status,
+    index_signal_into_rag,
+    index_signals_into_rag,
+)
 from .skill_sources import SkillSources, check_source_id
 from .studio_dashboards import PAYLOAD_MAX as STUDIO_PAYLOAD_MAX
 from .studio_dashboards import StudioDashboards
+from .system1 import System1Client
 from .work_store import LIST_DEFAULT as TASKS_DEFAULT
 from .work_store import LIST_MAX as TASKS_MAX
 from .work_store import WorkStore, check_task_id
@@ -474,6 +490,9 @@ RAG_TEXT_MAX = 200_000
 RAG_QUERY_MAX = 1000
 RAG_TOP_K = 20
 RAG_CONTENT_SHOWN = 4000
+SIGNALS_OFF = "signals radar is off: serve was started without a signal store"
+SIGNALS_MAX_BODY = 256 * 1024
+SIGNAL_FILTERS = ("category", "status", "q", "source_id", "limit")
 VAULT_STATUS = {"vault_invalid": 400, "vault_disabled": 503, "vault_unavailable": 503}
 
 
@@ -565,6 +584,9 @@ def make_handler(
     tty_sessions: TtySessions | None = None,
     watch_relay: WatchRelay | None = None,
     marketplace_import: MarketplaceImport | None = None,
+    signals_factory: Callable[[], SignalStore] | None = None,
+    signal_transport: SignalTransport | None = None,
+    signal_system1: System1Client | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -716,6 +738,8 @@ def make_handler(
                 return self._skill_sources(method, parts[2:], url.query)
             if parts[:3] == ["workbench", "studio", "dashboards"]:  # spec 0080
                 return self._studio_dashboards(method, parts[3:], url.query)
+            if parts[:2] == ["workbench", "signals"]:
+                return self._signals(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
                 return self._box_templates(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "schedules"]:
@@ -1456,6 +1480,192 @@ def make_handler(
                     return self._send(201 if created else 200, {"dashboard": saved})
                 return self._send(200, dashboards.delete(store, dashboard_id))
 
+        # --- research & signal radar -----------------------------------------------------------------------------------
+
+        def _signals(self, method: str, rest: list[str], query: str) -> None:
+            if method not in ("POST", "PATCH") and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if rest == []:
+                allowed: tuple[str, ...] = ("GET",)
+            elif rest == ["sources"]:
+                allowed = ("GET", "POST")
+            elif len(rest) == 2 and rest[0] == "sources" and rest[1]:
+                allowed = ("PATCH", "DELETE")
+            elif rest == ["ingest"]:
+                allowed = ("POST",)
+            elif len(rest) == 1 and rest[0]:
+                allowed = ("GET", "PATCH")
+            else:
+                raise _Refused(404, "not found")
+            if method not in allowed:
+                raise _Refused(405, "method not allowed")
+            if signals_factory is None:
+                raise _Refused(503, SIGNALS_OFF)
+            if query and not (method == "GET" and rest == []):
+                raise _Refused(400, "only GET /workbench/signals takes query parameters")
+            if method in ("POST", "PATCH", "DELETE"):
+                self._workbench_actor()
+
+            if rest == []:
+                filters = _signal_filters(query)
+                with contextlib.closing(signals_factory()) as store:
+                    return self._send(200, store.list_signals(**filters))
+
+            if rest == ["sources"]:
+                if method == "GET":
+                    with contextlib.closing(signals_factory()) as store:
+                        src_list = [s.to_dict() for s in store.list_sources()]
+                    return self._send(
+                        200,
+                        {
+                            "sources": src_list,
+                            "count": len(src_list),
+                            "enabled_count": sum(1 for s in src_list if s["enabled"]),
+                        },
+                    )
+                body = self._body()
+                with contextlib.closing(signals_factory()) as store:
+                    made = store.create_source(body)
+                return self._send(
+                    201,
+                    {"source": made.to_dict()},
+                    {"Location": f"/workbench/signals/sources/{made.source_id}"},
+                )
+
+            if len(rest) == 2 and rest[0] == "sources":
+                src_id = check_signal_source_id(urllib.parse.unquote(rest[1]))
+                if method == "PATCH":
+                    body = self._body()
+                    with contextlib.closing(signals_factory()) as store:
+                        updated_src = store.update_source(src_id, body)
+                    return self._send(200, {"source": updated_src.to_dict()})
+                with contextlib.closing(signals_factory()) as store:
+                    store.delete_source(src_id)
+                return self._send(200, {"deleted": True, "source_id": src_id})
+
+            if rest == ["ingest"]:
+                body = self._body(SIGNALS_MAX_BODY)
+                allowed_keys = {"source_id", "items", "max_items", "index_rag", "category"}
+                if set(body) - allowed_keys:
+                    raise _Refused(
+                        400,
+                        'the body takes "source_id" or "items", with optional "max_items", "index_rag", "category"',
+                    )
+                has_items = "items" in body
+                has_source = "source_id" in body
+                if not has_items and not has_source:
+                    raise _Refused(400, 'the body requires "source_id" or "items"')
+                if not has_items and "category" in body:
+                    raise _Refused(400, '"category" applies only when ingesting explicit "items"')
+                index_rag_flag = body.get("index_rag", False)
+                if not isinstance(index_rag_flag, bool):
+                    raise _Refused(400, "index_rag is true or false")
+                max_items = body.get("max_items", SIGNALS_FETCH_DEFAULT)
+                if type(max_items) is not int or not 1 <= max_items <= SIGNALS_FETCH_MAX:
+                    raise _Refused(400, f"max_items is an integer from 1 to {SIGNALS_FETCH_MAX}")
+
+                with contextlib.closing(signals_factory()) as store:
+                    if has_items:
+                        raw_items = body["items"]
+                        if not isinstance(raw_items, list) or not 1 <= len(raw_items) <= SIGNALS_FETCH_MAX:
+                            raise _Refused(400, f"items is a list of 1 to {SIGNALS_FETCH_MAX} signal objects")
+                        default_src = (
+                            check_signal_source_id(body["source_id"])
+                            if body.get("source_id") is not None
+                            else None
+                        )
+                        default_cat = body.get("category")
+                        built = [
+                            store.build_explicit_item(
+                                item,
+                                default_source_id=default_src,
+                                default_category=default_cat,
+                            )
+                            for item in raw_items
+                        ]
+                        result = store.store_items(built, system1=signal_system1)
+                        summary_fields: dict[str, Any] = {
+                            "mode": "items",
+                            "ingested": result["ingested"],
+                            "duplicates": result["duplicates"],
+                            "total_processed": result["total_processed"],
+                        }
+                    else:
+                        src_id = check_signal_source_id(body["source_id"])
+                        try:
+                            result = store.ingest_source(
+                                src_id,
+                                transport=signal_transport,
+                                system1=signal_system1,
+                                max_items=max_items,
+                            )
+                        except SignalFetchError as exc:
+                            code_status = {
+                                "ssrf_blocked": 403,
+                                "url_refused": 400,
+                                "response_too_large": 413,
+                            }.get(exc.code, 502)
+                            return self._send(code_status, {"error": str(exc), "code": exc.code})
+                        except SignalParseError as exc:
+                            parse_status = 413 if exc.code == "payload_too_large" else 422
+                            return self._send(parse_status, {"error": str(exc), "code": exc.code})
+                        summary_fields = {
+                            "mode": "source",
+                            "source_id": result["source_id"],
+                            "not_modified": result["not_modified"],
+                            "fetched": result["fetched"],
+                            "ingested": result["ingested"],
+                            "duplicates": result["duplicates"],
+                            "total_processed": result["total_processed"],
+                        }
+
+                rag_indexed = 0
+                if index_rag_flag and rag_factory is not None and result["signals"]:
+                    with contextlib.suppress(RagError, ChunkError):
+                        with contextlib.closing(rag_factory()) as rag_store:
+                            rag_indexed = len(index_signals_into_rag(result["signals"], rag_store))
+
+                http_code = 201 if result["ingested"] > 0 else 200
+                return self._send(
+                    http_code,
+                    {
+                        **summary_fields,
+                        "rag_indexed": rag_indexed,
+                        "triage_enabled": signal_system1 is not None,
+                        "signals": [s.to_dict() for s in result["signals"]],
+                    },
+                )
+
+            sig_id = check_signal_id(urllib.parse.unquote(rest[0]))
+            if method == "GET":
+                with contextlib.closing(signals_factory()) as store:
+                    found = store.get_signal(sig_id)
+                if found is None:
+                    raise WorkbenchNotFound("no such signal")
+                return self._send(200, {"signal": found.to_dict()})
+
+            body = self._body()
+            if set(body) - {"status", "index_rag"} or "status" not in body:
+                raise _Refused(400, 'the body is {"status": "new" | "saved" | "dismissed" | "promoted", "index_rag"?}')
+            new_status = check_signal_status(body["status"])
+            index_rag_opt = body.get("index_rag")
+            if index_rag_opt is not None and not isinstance(index_rag_opt, bool):
+                raise _Refused(400, "index_rag is true or false")
+            with contextlib.closing(signals_factory()) as store:
+                updated_sig = store.update_signal_status(sig_id, new_status)
+
+            rag_indexed_one = False
+            should_index = (
+                rag_factory is not None
+                and (index_rag_opt is True or (index_rag_opt is None and new_status in ("saved", "promoted")))
+            )
+            if should_index:
+                with contextlib.suppress(RagError, ChunkError):
+                    with contextlib.closing(rag_factory()) as rag_store:  # type: ignore[misc]
+                        rag_indexed_one = index_signal_into_rag(updated_sig, rag_store) is not None
+
+            return self._send(200, {"signal": updated_sig.to_dict(), "rag_indexed": rag_indexed_one})
+
         # --- spec 0059: the approval queue, marketplace import and Paperclip ------------------------------------------------
 
         def _workbench_actor(self) -> str:
@@ -1953,13 +2163,14 @@ def make_handler(
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
 _LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness",
                               "secrets", "boxes", "schedules", "skill-sources", "box-templates", "approvals",
-                              "paperclip", "studio"})
+                              "paperclip", "studio", "signals"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
                           "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"}),
                           "secrets": frozenset({"status"}), "boxes": frozenset({"status"}),
                           "box-templates": frozenset({"preview"}), "marketplace": frozenset({"import"}),
-                          "paperclip": frozenset({"status", "tasks"}), "studio": frozenset({"dashboards"})}
+                          "paperclip": frozenset({"status", "tasks"}), "studio": frozenset({"dashboards"}),
+                          "signals": frozenset({"sources", "ingest"})}
 _LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat", "messages", "lessons"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
@@ -2058,6 +2269,23 @@ def _fact_filters(query: str) -> dict:
     return out
 
 
+def _signal_filters(query: str) -> dict[str, Any]:
+    """GET /workbench/signals's query: category, status, q, source_id and limit, each at most once."""
+    parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(parsed) - set(SIGNAL_FILTERS) or any(len(v) != 1 for v in parsed.values()):
+        raise _Refused(400, f"the query takes {', '.join(SIGNAL_FILTERS)}, once each")
+    out: dict[str, Any] = {}
+    for key in ("category", "status", "source_id"):
+        if key in parsed:
+            val = parsed[key][0]
+            if val not in ("", "all"):
+                out[key] = val
+    if "q" in parsed:
+        out["q"] = parsed["q"][0]
+    out["limit"] = _int(parsed["limit"][0], "limit", 1, LIST_SIGNALS_MAX) if "limit" in parsed else LIST_SIGNALS_DEFAULT
+    return out
+
+
 def _rag_ingest(factory: Callable[[], RagStore], body: dict) -> tuple[int, dict]:
     """POST /workbench/rag/ingest: the text chunked and stored once; 201 when new, 200 when it was there."""
     if set(body) - {"source_ref", "text", "title", "target_tokens", "overlap_tokens"} or "text" not in body:
@@ -2153,6 +2381,9 @@ def make_server(
     tty_sessions: TtySessions | None = None,
     watch_relay: WatchRelay | None = None,
     marketplace_import: MarketplaceImport | None = None,
+    signals_factory: Callable[[], SignalStore] | None = None,
+    signal_transport: SignalTransport | None = None,
+    signal_system1: System1Client | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -2174,7 +2405,8 @@ def make_server(
         (host, port),
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
-                     connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import),
+                     connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
+                     signals_factory, signal_transport, signal_system1),
     )
     server.daemon_threads = True
     return server

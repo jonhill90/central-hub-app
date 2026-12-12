@@ -374,6 +374,29 @@ def _rag_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: PgRagStore(dsn, env_name=args.pg_dsn_env, embedder=embedder)
 
 
+def _signals_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's research & signal radar store, on the same database as its checkpoints, opened per request."""
+    if not args.pg_dsn_env:
+        from .signals import SqliteSignalStore
+
+        path = args.db
+        return lambda: SqliteSignalStore(path)
+    dsn = _pg_dsn(args.pg_dsn_env)
+    from .pg_checkpoint import PgSignalStore
+
+    return lambda: PgSignalStore(dsn, env_name=args.pg_dsn_env)
+
+
+def _signal_system1() -> Any:
+    """Optional System-1 client from HUB_SYSTEM1_* environment variables for signal radar triage, or None."""
+    from .system1 import system1_from_env
+
+    try:
+        return system1_from_env()
+    except ValueError as exc:
+        raise _Usage(str(exc)) from None
+
+
 def _chat(args: argparse.Namespace, facts: Callable[[], Any] | None = None) -> Any:
     """serve's chat (spec 0038): one policy gate over the usage ledger on the same database as the workbench, opened
     per read or write; a turn's usage row is written in its messages' transaction (spec 0043); its context's facts read
@@ -701,6 +724,7 @@ def _serve(args: argparse.Namespace) -> int:
             chat=chat, work_factory=work, facts_factory=facts, rag_factory=_rag_factory(args),
             worker_token=worker_token, vault=vault, box_controller=boxes, scheduler=scheduler,
             tty_sessions=ttys, watch_relay=watch,
+            signals_factory=_signals_factory(args), signal_system1=_signal_system1(),
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)

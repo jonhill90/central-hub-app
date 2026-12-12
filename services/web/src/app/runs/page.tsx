@@ -1,15 +1,14 @@
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { Activity } from 'lucide-react'
+import { Activity, Workflow } from 'lucide-react'
 import { RUN_STATUSES, RunsError, hub, parseRunQuery } from '@/lib/hub'
 import { RUNS_VIEWS, type RunsView } from '@/lib/profile-prefs'
 import { graphFileFor } from '@/lib/graph-layout'
 import { GRAPH_FILE } from '@/lib/loop-control'
 import { RunsCockpit } from '@/components/RunsCockpit'
 import { StartRun } from '@/components/RunControls'
-import { ScheduledLoops } from '@/components/ScheduledLoops'
-import { GraphCatalog } from '@/components/GraphCatalog'
 import { bundledTopology, graphsOrBundled } from '@/lib/bundled-graphs'
-import { controlAllowed, startGraphs, viewGraphs, viewSchedules, viewTopology } from './control'
+import { controlAllowed, startGraphs, viewGraphs, viewTopology } from './control'
 import { activityView } from '../activity-view'
 import { RunsActivityDeck } from '@/components/interactions/decks'
 
@@ -41,15 +40,13 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
   }
   const control = await controlAllowed()
   const start = control ? await startGraphs() : null
-  // Spec 0047: the Scheduled Loops panel, on /runs and /loops alike.
-  const schedules = await viewSchedules(control)
   // The graph view's list and first drawing are read only when the address asks for it, so the other views call nothing.
-  // Spec 0053: when loop-engine's list cannot be read, the graph view and the catalog show the bundled graphs, to any
-  // visitor, so the catalog is never gated out by having no run or no admin.
+  // Spec 0053: when loop-engine's list cannot be read, the graph view shows the bundled graphs to any visitor.
   const live = view === 'graph' && asked === 'graph' ? await viewGraphs() : null
   const fallback = graphsOrBundled(live?.graphs)
   const cockpit = live ? (fallback.source === 'live' ? live : { graphs: fallback.graphs, note: live.note }) : null
   const catalog = graphsOrBundled(start?.graphs ?? cockpit?.graphs)
+  const playbookCount = catalog.graphs.filter((g) => g.valid).length
   const listed = cockpit?.graphs?.filter((g) => g.valid) ?? []
   const runs = !failed(answer) && answer.available ? answer.runs : []
   const wanted = value('graph')
@@ -65,12 +62,19 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
     <>
       <div className="wb-page-head">
         <h1><Activity size={24} aria-hidden="true" /> Runs</h1>
-        <p className="muted">loop-engine&apos;s runs: each run&apos;s status, the node it ended on, its tokens and its receipt&apos;s sha256, newest change first. Show them as a graph, a terminal tree, a night-shift grid or a verdict-sorted table; open a run for its steps, verdicts and events.{control ? ' As an admin you can also start a run here, and steer, answer or resume one from its page.' : ' It shows and never changes anything.'}</p>
+        <p className="muted">Live and historical loop-engine executions with status, terminal node, token usage, and sha256 receipts.{control ? ' As an admin you can start a run here, or steer, answer, or resume one from its page.' : ' It shows and never changes anything.'}</p>
+      </div>
+      <div className="card my-2.5 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[13px]" data-testid="runs-loops-banner">
+        <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
+          <Workflow size={14} className="text-[var(--accent)]" aria-hidden="true" />
+          <span>Playbook topologies and interval schedules live in Loops.</span>
+        </span>
+        <Link href="/loops" className="font-medium text-[var(--accent)] no-underline hover:underline">
+          {playbookCount} playbooks &amp; scheduled triggers live on /loops →
+        </Link>
       </div>
       <RunsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} runs={runs} agent={agent} query={{ ...query, ...(asked ? { view } : {}) }} />
       {control && <StartRun graphs={start?.graphs ?? null} liveEnabled={start?.liveEnabled ?? false} />}
-      <GraphCatalog graphs={catalog.graphs} source={catalog.source} />
-      <ScheduledLoops view={schedules} graphs={(start?.graphs ?? []).map((g) => ({ name: g.name, id: g.id }))} />
       <form method="get" action="/runs" className="facts-filter">
         {asked && view === asked && <input type="hidden" name="view" value={view} />}
         <label>Status <select name="status" defaultValue={value('status')}><option value="">any</option>{RUN_STATUSES.map((s) => (<option key={s} value={s}>{s}</option>))}</select></label>

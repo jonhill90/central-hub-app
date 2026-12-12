@@ -13,14 +13,13 @@ import { POST as chat } from '@/app/api/v1/workbench/chat/route'
 import { CHAT_CODES, chatOut, messageOut, queuedOut } from '@/lib/workbench-chat'
 import { contextOut, jobOut, loadHarness, workersOut } from '@/lib/harness-workers'
 import { ACPX_HARNESSES, PROVIDER_KINDS, PROVIDER_SECRET_STATUSES, checkBaseUrl, checkProvider, isWorkbenchPath, providerOut } from '@/lib/workbench-control'
-import { ACPX_HARNESS_CHOICES, KIND_LABELS, PROVIDER_KIND_CHOICES, SECRET_STATUS_LABELS, readiness, type WbAgent, type WbChatResult, type WorkbenchView } from '@/lib/workbench-catalog'
+import { ACPX_HARNESS_CHOICES, KIND_LABELS, PROVIDER_KIND_CHOICES, SECRET_STATUS_LABELS, readiness, type WbAgent, type WorkbenchView } from '@/lib/workbench-catalog'
 import { QUICK_HARNESSES, heartbeatAge, originOf, pendingText, provenanceText, provenanceTitle, quickModelBody, quickProviderBody, type HarnessView, type WbHarnessWorkers } from '@/lib/acpx'
 import { leaseOut, originsOut, diagnosticsOut } from '@/lib/run-diagnostics'
 import { graphTopology } from '@/lib/loop-control'
 import { inspectNode } from '@/lib/graph-layout'
 import { RUN_SQL } from '@/lib/runs-pg'
 import { ConnectClient } from '@/components/ConnectClient'
-import { ProvenancePill } from '@/components/ChatWorkspaceClient'
 import { LeasePanel, OriginBadge, RunDetailCockpit } from '@/components/RunDetailCockpit'
 
 // Spec 0044: the acpx subscription harnesses. /api/v1/workbench/harness/* and the chat turn's 202 against a loopback
@@ -277,20 +276,13 @@ describe('the pages show the harnesses (spec 0044)', () => {
     expect(ro).not.toContain('hx-workers')
     expect(ro).toMatch(/<button type="button" class="btn sm primary" disabled=""[^>]*title="Quick Connect needs loop control on and an admin/)
   })
-  it('/chat\'s provenance pill names the injected skills and facts, the ontology and the harness; a pending job says where it runs', () => {
+  it('/chat\'s provenance helpers name the injected skills and facts, the ontology and the harness; a pending job says where it runs', () => {
     expect(provenanceText(CONTEXT, 'claude-acpx')).toBe('3 skills · 4 facts · ontology v2.0 · via claude-acpx')
     expect(provenanceText({ ...CONTEXT, skills_injected: 1, facts_injected: 1, skills: ['tdd'] })).toBe('1 skill · 1 fact · ontology v2.0')
     expect(provenanceTitle(CONTEXT, null)).toBe('Skills injected: tdd, code-review, release-notes. 4 facts injected. Ontology 2.0.')
-    const pill = renderToStaticMarkup(createElement(ProvenancePill, { turn: { result: HARNESS_TURN as unknown as WbChatResult } }))
-    expect(pill).toContain('aria-label="Skills injected: tdd, code-review, release-notes. 4 facts injected. Ontology 2.0. Run via claude-acpx."')
-    expect(pill).toContain('3 skills · 4 facts · ontology v2.0 · via claude-acpx')
-    expect(renderToStaticMarkup(createElement(ProvenancePill, { turn: {} }))).toBe('')
     expect(pendingText('claude-acpx', 'running', 'agent-box-1')).toBe('Running via claude-acpx on agent-box-1…')
     expect(pendingText('codex-acpx', 'queued', null)).toBe('Queued for codex-acpx: waiting for a worker…')
     expect([heartbeatAge(12), heartbeatAge(240), heartbeatAge(7200), heartbeatAge(null)]).toEqual(['12s ago', '4m ago', '2h ago', 'never'])
-    const src = readFileSync('src/components/ChatWorkspaceClient.tsx', 'utf8')
-    expect(src).toContain('harnessJobPath(id)')
-    expect(src).toMatch(/return \(\) => \{ stop = true; if \(timer\) clearTimeout\(timer\) \}/)
   })
 })
 

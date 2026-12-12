@@ -27,7 +27,6 @@ import { PINS_KEY, SEVERITIES, addPin, cssIdent, describe as describePin, parseP
 import { buildNav, widePage } from '@/lib/nav'
 import { SystemsAgentsMap } from '@/components/SystemsAgentsMap'
 import { NotebookGraph3D } from '@/components/NotebookGraph3D'
-import { DashboardStudio, type StudioData } from '@/components/DashboardStudio'
 import { PinFeedbackOverlay } from '@/components/PinFeedbackOverlay'
 import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
 import Notebook from '@/app/notebook/page'
@@ -303,31 +302,12 @@ describe('the dashboard studio\'s layouts (spec 0066)', () => {
   })
 })
 
-const STUDIO_DATA: StudioData = {
-  now: REC_NOW, poll: false, events: EVENTS, asksKnown: true, map: MODEL,
-  kpis: [{ label: 'Agents', known: true, shown: '2', detail: 'sheets', href: '/agents' }, { label: 'Spend Today', known: false, shown: 'Unavailable', detail: 'off', href: '/connect' }],
-  graphs: 19, facts: { facts: 858, entities: 224, evidence: 300, active: 800, byTrust: { measured_live: 1, sourced: 2, inferred: 3, not_tested: 4 } },
-  notebook: { connected: false, reason: 'the notebook is not connected' },
-  c4: { mcpTools: 29, mcpAdminTools: 11, loopGraphs: 19 }, topologies: [...BUNDLED_GRAPHS], spend: { spent: null, cap: null, known: false },
-}
-
-describe('the /studio page (spec 0066)', () => {
-  it('draws the Command Ops preset by default, the palette and the export button, every live widget from real data', () => {
-    const h = html(createElement(DashboardStudio, { data: STUDIO_DATA }))
-    // Spec 0076: the first starter page, Command Overview, opens by default.
-    expect(h).toContain('data-testid="studio" data-cards="11" data-preset="command-overview"')
-    for (const id of ['studio-presets', 'studio-palette', 'studio-grid', 'studio-export']) expect(h).toContain(`data-testid="${id}"`)
-    for (const id of WIDGET_IDS) expect(h).toContain(`aria-label="Add ${WIDGETS[id].title.replace(/&/g, '&amp;')}"`)
-    expect(h).toMatch(/data-card="systems_map-1" data-widget="systems_map" data-w="8" data-h="lg"/)
-    expect(h).toContain('style="grid-column:span 8"')
-    expect(h).toContain('data-testid="home-systems-map"')
-    expect(h).toMatch(/role="tab" class="studio-tab" aria-selected="true"[^>]*>.*Command Overview/)
-    expect(h).toContain('Export layout brief')
-  })
+describe('the /studio page (spec 0066 / spec 0081)', () => {
   it('the page reads the hub on the server and is in the side menu under Tools (spec 0067; native Studio since spec 0081)', async () => {
     const h = html(await Studio())
     expect(h).toContain('>Dashboards</h1>')
     expect(h).toContain('data-testid="studio-sync"')
+    expect(h).toContain('data-testid="studio-canvas"')
     expect(h).toContain('Edit in Studio')
     const build = buildNav({ areas: [], rooms: [] }).sections.find((s) => s.id === 'tools')!
     expect(build.links.map((l) => l.href)).toContain('/studio')
@@ -383,22 +363,20 @@ describe('the top bar\'s feedback pins (spec 0066)', () => {
 // --- what spec 0066 took out, and its rules ---------------------------------------------------------------------------------
 
 describe('what spec 0066 took out, and its rules', () => {
-  it('the orbital hologram, the orrery and the notebook\'s dot-globe are gone; the harness keeps its pipeline, C4 and topology', async () => {
+  it('the orbital hologram, the orrery and the notebook\'s dot-globe are gone; /harness serves System Architecture', async () => {
     for (const f of ['src/components/HomeHero.tsx', 'src/components/HomeBrain3D.tsx', 'src/components/harness/LoopOrrery.tsx', 'src/components/NotebookOrbitCard.tsx', 'src/lib/notebook-orbit.ts']) expect(existsSync(f), f).toBe(false)
     delete process.env.LOOP_ENGINE_API_URL
-    const h = html(await Harness())
+    const h = html(await Harness({ searchParams: Promise.resolve({}) }))
     expect(h).not.toMatch(/harness-orrery|Loop orrery/)
-    for (const id of ['harness-loop-lab', 'harness-pipeline']) expect(h).toContain(`data-testid="${id}"`)
-    // Spec 0076: the flow atlas gave way to the control-plane map.
-    expect(h).not.toContain('Harness flow atlas'); expect(h).toContain('data-testid="harness-control-plane"')
-    expect(h).toContain('aria-label="Architecture and loop topology"')
+    expect(h).not.toContain('Harness flow atlas')
+    expect(h).toContain('data-testid="harness-control-plane"')
     expect(src('src/styles/app.css')).not.toMatch(/\.hh-|\.nbo|hv-orbit|home-hero/)
   })
   it('adds no package and names no hex colour, private host or person in its files', () => {
     const pkg = JSON.parse(src('package.json'))
     expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
     const files = ['src/lib/notebook-graph.ts', 'src/lib/notebook-graph-3d.ts', 'src/lib/systems-map.ts', 'src/lib/studio.ts', 'src/lib/feedback-pins.ts', 'src/components/SystemsAgentsMap.tsx',
-      'src/components/NotebookGraph3D.tsx', 'src/components/DashboardStudio.tsx', 'src/components/PinFeedbackOverlay.tsx', 'src/app/studio/page.tsx', 'src/app/api/v1/notebook/graph/route.ts']
+      'src/components/NotebookGraph3D.tsx', 'src/components/PinFeedbackOverlay.tsx', 'src/app/studio/page.tsx', 'src/app/api/v1/notebook/graph/route.ts']
     const bad = new RegExp(['#[0-9a-fA-F]{3,8}\\b', '/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini', 'ts' + '\\.net', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+'].join('|'))
     for (const f of files) expect(src(f), f).not.toMatch(bad)
   })

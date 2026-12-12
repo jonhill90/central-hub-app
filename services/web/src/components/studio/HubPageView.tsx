@@ -167,7 +167,10 @@ export function HubPageView({
           </header>
         )}
 
-        <div className="hub-puck-render flex flex-col gap-4">
+        <div
+          className="hub-puck-render flex flex-col gap-4"
+          data-testid={showDashboardTabs ? 'studio-canvas' : 'home-workspace'}
+        >
           {page.blocks.map((block) => (
             <HubBlockRenderer key={block.id} block={block} liveData={liveData} />
           ))}

@@ -16,7 +16,6 @@ import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import { BRAND_LICENCES, BRAND_MARKS } from '@/lib/brand-icons'
 import { HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
 import { C4_LEVELS, C4_PARTS, C4ArchitectureDiagram, ICON, c4Model } from '@/components/harness/C4ArchitectureDiagram'
-import { LoopTopologyGraph } from '@/components/harness/LoopTopologyGraph'
 import { HOP_MS, hopOrder, labelRect, placeLabels, topologyLayout } from '@/lib/loop-topology'
 import { agentScenes, atWork, fromFacts, fromRunDetail, fromRuns, mergeActivity } from '@/lib/hub-activity-stream'
 import type { Fact, RunStep, RunSummary } from '@/lib/hub'
@@ -155,27 +154,13 @@ describe('XR-M42: the topology\'s labels clear of each other, the centre spread,
       expect(Math.hypot(L[i].x - L[j].x, L[i].y - L[j].y) - L[i].r - L[j].r, `${L[i].id} ${L[j].id}`).toBeGreaterThanOrEqual(20)
     }
   })
-  it('hops across the busiest agents and loops, starting on the busiest, every HOP_MS', () => {
+  it('orders hop stops across the busiest agents and loops, starting on the busiest', () => {
     const stops = hopOrder(t)
     expect(stops).toHaveLength(8)
     expect(stops.every((id) => !id.startsWith('check:') && t.nodes.find((n) => n.id === id)!.kind !== 'tool')).toBe(true)
     const deg = stops.map((id) => t.nodes.find((n) => n.id === id)!.degree)
     expect([...deg].sort((a, b) => b - a)).toEqual(deg)
     expect(HOP_MS).toBeGreaterThanOrEqual(1500)
-    const h = html(createElement(LoopTopologyGraph, { graphs: [...BUNDLED_GRAPHS] }))
-    expect(h).toContain(`data-hop="${stops[0]}" data-hop-stops="8"`)
-    expect(h).toMatch(new RegExp(`class="topo-hop" data-topo-hop="${stops[0]}"`))
-    expect(h).toContain(`${t.nodes.find((n) => n.id === stops[0])!.label} · `)
-  })
-  it('steps on an interval only with motion allowed and nothing pointed at, and holds still under reduced motion', () => {
-    const s = src('src/components/harness/LoopTopologyGraph.tsx')
-    expect(s).toContain('if (reduced || resting || hops.length < 2) return')
-    expect(s).toContain('return () => clearInterval(id)')
-    expect(s).toContain("const hopId = active ?? (reduced ? hops[0] : hops[hop % Math.max(1, hops.length)]) ?? null")
-    const app = css('app.css')
-    expect(app).toContain('.topo-hop.still .topo-hop-in { animation: none; }')
-    expect(app).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[^\n]*\.topo-hop-in \{ animation: none; \}/)
-    expect(app).toContain('html[data-motion="reduced"] .topo-hop-in { animation: none; }')
   })
 })
 
@@ -289,9 +274,8 @@ describe('XR-MILESTONE-OVERNIGHT: a phone\'s Command Center', () => {
     // The strip's counts shrink with it below 1180px, so they never push the page sideways.
     expect(app).toMatch(/@media \(max-width: 1180px\) \{[^\n]*\.xr-ons-counts \{ flex: 1 1 auto; min-width: 0; \}/)
   })
-  it('the real-data gate needs both on a phone\'s first screen', () => {
+  it('the real-data gate checks home-workspace on a phone\'s first screen', () => {
     const py = src('../../scripts/realdata_visual_harness.py')
-    // Spec 0073 widened the phone's list (the hero, Start a run, the ask card and the night shift too); both stay in it.
-    expect(py).toMatch(/FIRST_SCREEN_PHONE = \{"\/": \(\([^)]*"home-changed-overnight", "home-milestones",[^)]*\), \("mobile-dark",\)\)\}/)
+    expect(py).toContain('FIRST_SCREEN_PHONE = {"/": (("home-workspace",), ("mobile-dark",))}')
   })
 })

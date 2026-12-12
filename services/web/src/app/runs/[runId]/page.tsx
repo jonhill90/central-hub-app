@@ -54,10 +54,10 @@ export default async function Run({ params }: { params: Promise<{ runId: string 
                 <tr><th>Receipt</th><td>{answer.run.receipt_sha256 ? <code className="wrap">sha256 {answer.run.receipt_sha256}</code> : <span className="muted">none yet</span>}</td></tr>
               </tbody>
             </table>
+            {control && <RunActions runId={answer.run.run_id} dryRun={dx?.diagnostics?.dry_run ?? null} {...offers(answer.run.status, answer.events)} />}
             {/* Spec 0054: this run's escalation, checks and stamp, tree, judges and search, from its own steps and events. */}
             <RunDetailActivityDeck initial={normalizeActivity({ runs: [answer.run], details: [{ run: answer.run, steps: answer.steps, events: answer.events }], boxes: boxes?.boxes, boxEvents: boxes?.boxEvents })}
               poll={answer.run.status === 'RUNNING' || answer.run.status === 'PAUSED_ASK'} now={Date.now()} run={answer.run} family={family} />
-            {control && <RunActions runId={answer.run.run_id} dryRun={dx?.diagnostics?.dry_run ?? null} {...offers(answer.run.status, answer.events)} />}
             <RunDetailCockpit run={answer.run} steps={answer.steps} events={answer.events} topology={drawn?.topology ?? null} topologyNote={drawn?.note ?? ''}
               diagnostics={dx?.diagnostics ?? null} diagnosticsNote={dx?.note ?? ''} now={Date.now()} tables={<>
               <h2>Steps</h2>

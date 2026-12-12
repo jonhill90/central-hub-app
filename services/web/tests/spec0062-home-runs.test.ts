@@ -17,7 +17,6 @@ import type { WbBox } from '@/lib/boxes'
 import { LIST_SQL, RUN_SQL } from '@/lib/runs-pg'
 import { ORG_PULSE_MS, agentTree, fromRunDetail, fromRuns, nameHash, normalizeActivity, orgChart, radarBlips, type HubActivityEvent } from '@/lib/hub-activity-stream'
 import { NO_BOXES, readBoxActivity } from '@/lib/box-activity'
-import { CommandCenter } from '@/components/CommandCenter'
 import { SystemsAgentsMap } from '@/components/SystemsAgentsMap'
 import { systemsMapModel } from '@/lib/systems-map'
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
@@ -134,41 +133,10 @@ describe('the run reader names a run\'s parent (spec 0056 parent_run_id)', () =>
   })
 })
 
-describe('the Command Center first screen (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T09, XR-M03)', () => {
-  const list = { available: true as const, filters: { status: null }, limit: 50, count: 2, truncated: false, runs: [run('a', 'pr-review-loop', 'PAUSED_ASK', 30), run('b', 'research-loop', 'RUNNING', 1)] }
-  const view = { state: 'off' as const, notes: {}, agents: null, providers: null, models: null, usage: null }
-  const stats = { available: true as const, entities: 9, evidence: 20, facts: 1858, active_facts: 15, superseded_facts: 3, by_trust: { measured_live: 6, sourced: 5, inferred: 4, not_tested: 3 } }
-  const page = html(createElement(CommandCenter, { sheets: 4, list, asked: list, stats, view, now: NOW, loops: { count: 16, source: 'bundled' }, activity: { events: fromRuns(list.runs), poll: false } }))
-  it('opens on one grid: the hero (spec 0066: the Systems × Agents map), the night shift and the asks side by side, the milestone track under them', () => {
-    const top = page.slice(page.indexOf('class="xr-deck cc-top"'), page.indexOf('aria-label="Key numbers"'))
-    const at = (id: string) => top.indexOf(`data-testid="${id}"`)
-    expect(at('home-systems-map')).toBeGreaterThan(-1)
-    expect(at('home-night-shift')).toBeGreaterThan(at('home-systems-map'))
-    expect(at('home-default-if-no-reply')).toBeGreaterThan(at('home-night-shift'))
-    expect(at('home-milestones')).toBeGreaterThan(at('home-default-if-no-reply'))
-    expect(top).toContain('data-night-shift="live"'); expect(top).toContain('data-asks="1"'); expect(top).toContain('data-milestone="verified"')
-    // Before the key numbers and the run board, and the overnight digest further down on its own.
-    expect(page.indexOf('data-testid="home-milestones"')).toBeLessThan(page.indexOf('id="cc-board"'))
-    // Spec 0064: the overnight digest's one-row strip joins the first grid, under the milestone track; the full digest
-    // stays further down on its own.
-    expect(page.indexOf('xr-card xr-overnight"')).toBeGreaterThan(page.indexOf('id="cc-board"'))
-    expect(at('home-changed-overnight')).toBeGreaterThan(at('home-milestones'))
-    expect(css).toMatch(/\.cc-top \{ display: grid; grid-template-columns: minmax\(0, 1\.3fr\) minmax\(0, 1fr\) minmax\(0, \.9fr\); grid-template-areas: "hero ns ask" "ms ms ms" "ov ov ov";/)
-    expect(css).toMatch(/\.sam-svg \{ display: block; width: 100%; height: auto; max-height: 300px;/)
-    expect(css).toMatch(/@media \(max-width: 760px\) \{\s*\.cc-top \{ grid-template-columns: minmax\(0, 1fr\); grid-template-areas: "hero" "ns" "ask" "ms" "ov"; \}/)
-  })
-  it('brushes: each stat names its kind, each item its kinds, and the CSS spotlights every key', () => {
-    for (const k of ['facts', 'graphs', 'tools', 'runs', 'asks']) expect(page, k).toContain(`data-brush-for="${k}"`)
-    expect(page).toMatch(/class="xr-ns-tile s-waiting"[^>]*data-brush-key="runs asks"/)
-    expect(page).toMatch(/data-milestone="run"[^>]*data-brush-key="runs"/)
-    expect(page).toContain('data-ask="a" data-brush-key="asks runs"')
+describe('home brush, count-up and activity deck parts (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T09, XR-M03)', () => {
+  it('brushes and counts up cleanly, while the server shows the final numbers', () => {
     for (const k of BRUSH_KEYS) expect(css, k).toContain(`.home-brush[data-brush="${k}"] [data-brush-key~="${k}"]`)
-    expect(page.startsWith('<div class="home-brush" data-hub-live="true">')).toBe(true)
     expect(html(createElement(HomeBrush, { children: 'x' }))).toBe('<div class="home-brush">x</div>')
-  })
-  it('counts up, but the server (and a page with no script) shows the final numbers', () => {
-    expect(page).toContain('<tspan class="sam-n">1,858</tspan> facts')
-    expect(page).toContain('<strong>2</strong> runs read'); expect(page).toContain('<strong>1</strong> asks waiting')
     expect(html(createElement(CountUp, { value: 12345 }))).toBe('12,345')
     expect([countUpAt(0, 100, 0, 900), countUpAt(0, 100, 450, 900), countUpAt(0, 100, 900, 900)]).toEqual([0, 88, 100])
     const absent = html(createElement(SystemsAgentsMap, { model: systemsMapModel(BUNDLED_GRAPHS, { graphs: 19, source: 'bundled', tools: 29, facts: null, notes: null }), events: [], now: NOW,
@@ -267,7 +235,7 @@ describe('box_events in the live activity stream (XR-STREAM)', () => {
     expect((await activityView({ runs: [], boxRead: {} })).events).toEqual([])
     fail = true; jar.value = ADMIN
     expect((await activityView({ runs: [], boxRead: {} })).events).toEqual([])
-    expect(readFileSync('src/app/harness/page.tsx', 'utf8')).toContain('activityView({ work: true, boxRead:')
+    expect(readFileSync('src/app/runs/page.tsx', 'utf8')).toContain('activityView({ runs:')
     expect(readFileSync('src/app/runs/[runId]/page.tsx', 'utf8')).toContain('boxActivity({ runId: live.run.run_id')
   })
   it('a run\'s page shows its boxes, and a box never overwrites the run\'s own status on its branch', () => {

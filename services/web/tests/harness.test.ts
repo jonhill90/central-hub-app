@@ -98,31 +98,39 @@ describe('the harness catalog (spec 0030)', () => {
     expect(filterHarness(items, 'all', 'SUPERVISED lane').map((x) => x.id)).toEqual(['supervised-lane-loop.json'])
     expect(filterHarness(items, 'agents', 'zzzz')).toEqual([])
   })
-  it('the page says loop control is off with no call, and still lists the API, agents and rooms', async () => {
+  it('renders System Architecture with overview, c4 and api views without legacy loop or room cards', async () => {
     delete process.env.LOOP_ENGINE_API_URL
-    const html = renderToStaticMarkup(await Harness())
-    // Spec 0053: with loop control off the bundled graphs are drawn, each a thumbnail, and the page says why.
-    expect(html).not.toContain('None to show.')
-    expect(html).toContain('data-graph-source="bundled"')
-    expect(html).toContain('bundled with this build')
-    expect(html).toContain('LOOP_ENGINE_API_URL is not set')
-    expect(html.match(/class="gthumb"/g)).toHaveLength(19)
-    expect(html).toContain('<code class="h-title">GET /api/v1/runs/graphs/{name}</code>')
-    expect(html).toContain('href="/agents/builder"')
-    expect(html).toMatch(/API operations<\/div><div class="n">103<\/div>/) // 18 and the notebook graph (spec 0066), the workbench's 15 (spec 0035), its chat (spec 0038), the task board's 8 (spec 0039), the knowledge graph's 3 (spec 0041), the capabilities' 11 (spec 0042), the chat threads' 4 (spec 0043), the harness workers and jobs' 2 (spec 0044), the secret vault's 3 (spec 0045) and the boxes' 6 and a connector's execute (spec 0046) and the schedules' 5 (spec 0047) and the skill sources' 4 (spec 0049) and the box templates' 5 (spec 0050) and the dictionary (spec 0055) and the fork (spec 0056) and the box terminal's 5 (spec 0058) and the approval queue's 3, a marketplace import and Paperclip's status (spec 0059) and the studio dashboards' 4 (spec 0080)
-    expect(html).toMatch(/Loop graphs<\/div><div class="n">19<\/div><small class="muted">19 bundled; loop control off/)
+    const overview = renderToStaticMarkup(await Harness({ searchParams: Promise.resolve({}) }))
+    expect(overview).toContain('System Architecture</h1>')
+    expect(overview).toContain('data-testid="harness-view-switcher"')
+    expect(overview).toContain('data-testid="harness-control-plane"')
+    expect(overview).toContain('data-testid="harness-seam-matrix"')
+    expect(overview).toContain('href="/connect/harnesses"')
+    expect(overview).toContain('href="/loops"')
+    expect(overview).not.toContain('class="gthumb"')
+    expect(overview).not.toContain('data-testid="harness-loop-lab"')
+    expect(overview).not.toContain('data-testid="harness-topology"')
+    expect(overview).not.toContain('Areas and rooms')
+
+    const c4 = renderToStaticMarkup(await Harness({ searchParams: Promise.resolve({ view: 'c4' }) }))
+    expect(c4).toContain('data-testid="harness-c4"')
+    expect(c4).not.toContain('data-testid="harness-control-plane"')
+
+    const apiView = renderToStaticMarkup(await Harness({ searchParams: Promise.resolve({ view: 'api' }) }))
+    expect(apiView).toContain('data-testid="harness-api-contract"')
+    expect(apiView).toContain('GET /api/v1/runs/graphs/{name}')
+    expect(apiView.match(/data-api-op="/g)).toHaveLength(API_SURFACE.length)
   })
-  it('is in the menu, the palette and the Command Center\'s workspaces', () => {
+  it('is in the menu and the palette', () => {
     const nav = buildNav(catalog)
     expect(nav.top.map((l) => l.href)).toContain('/harness')
     expect(flattenNav(nav).find((l) => l.href === '/harness')?.label).toBe('Architecture')
-    expect(readFileSync('src/components/CommandCenter.tsx', 'utf8')).toContain("href: '/harness'")
   })
 })
 
 describe('rule 9 for /harness (spec 0030)', () => {
   it('no file under src/ reads loop-engine\'s or hub-mcp\'s files', () => {
-    const files = ['src/lib/harness-catalog.ts', 'src/lib/api-surface.ts', 'src/app/harness/page.tsx', 'src/components/HarnessCatalogClient.tsx']
+    const files = ['src/lib/harness-catalog.ts', 'src/lib/api-surface.ts', 'src/app/harness/page.tsx', 'src/components/harness/SystemArchitectureClient.tsx']
     for (const f of files) expect(readFileSync(f, 'utf8'), f).not.toMatch(/services\/(mcp|loop-engine)|\.\.\/\.\.\/|graphs-dir\b.*readFile/)
   })
 })

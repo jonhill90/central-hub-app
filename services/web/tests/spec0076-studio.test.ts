@@ -3,25 +3,18 @@
 // runtime facts, the slicer that cuts them, the span control, Edit and Preview, the diagram parser and the Markdown
 // callout's escaping.
 import { describe, expect, it } from 'vitest'
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Fact, RunStep, RunSummary } from '@/lib/hub'
 import { runMessage } from '@/lib/runs'
 import { fromFacts, fromRunDetail, fromRuns, mergeActivity, type HubActivityEvent } from '@/lib/hub-activity-stream'
-import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
-import { systemsMapModel } from '@/lib/systems-map'
-import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
 import {
   CATEGORIES, MAX_PAGES, NO_SLICE, PAGE_TEMPLATES, PRESETS, SPANS, STUDIO_KEY, WIDGETS, WIDGET_IDS, WORKSPACE_KEY, activePage, addCard, addPage, applySlicer,
   barModel, defaultWorkspace, duplicateCard, exportWorkspace, importStudio, kpiModel, layoutDiagram, moveCard, nudgeCard, openPage, parseDiagram,
   parseWorkspace, presetLayout, removeCard, removePage, renamePage, renderMarkdown, slicerOptions, sortSearch, sparkSeries, tableModel, updateCard,
   type StudioAgent, type StudioFact, type StudioRun, type StudioSet, type StudioTask,
 } from '@/lib/studio'
-import { DashboardStudio, type StudioData } from '@/components/DashboardStudio'
 
-const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
 const src = (f: string) => readFileSync(f, 'utf8')
 
 // --- the recording (as spec 0066 reads it) --------------------------------------------------------------------------------
@@ -51,14 +44,6 @@ const AGENTS: StudioAgent[] = [
   { id: 'reviewer', name: 'Reviewer', status: 'paused', model: null, box: null, from: 'workbench' },
 ]
 const SET: StudioSet = { runs: RUNS, facts: FACTS, tasks: TASKS, agents: AGENTS, events: EVENTS.map((e) => ({ id: e.id, at: e.at, agent: e.agent, verb: e.verb, target: e.target, status: e.status, verdict: e.verdict, runId: e.runId })) }
-const DATA: StudioData = {
-  now: NOW, poll: false, events: EVENTS, asksKnown: true,
-  map: systemsMapModel(BUNDLED_GRAPHS, { graphs: 19, source: 'bundled', tools: HUB_MCP_TOOL_COUNT, facts: FACTS.length, notes: null }),
-  kpis: [{ label: 'Agents', known: true, shown: '2', detail: 'workbench', href: '/agents' }],
-  graphs: 19, facts: null, notebook: { connected: false, reason: 'the notebook is not connected' },
-  c4: { mcpTools: 29, mcpAdminTools: 11, loopGraphs: 19 }, topologies: [...BUNDLED_GRAPHS], spend: { spent: null, cap: null, known: false },
-  runs: RUNS, factRows: FACTS, tasks: TASKS, agents: AGENTS,
-}
 const NEW = ['slicer', 'diagram', 'data_table', 'kpi_spark', 'bar_chart', 'fleet_strip', 'mini_graph', 'activity_feed', 'markdown'] as const
 
 describe('the widget catalog (spec 0076)', () => {
@@ -69,26 +54,7 @@ describe('the widget catalog (spec 0076)', () => {
     for (const id of WIDGET_IDS) expect(CATEGORIES).toContain(WIDGETS[id].category)
     expect(SPANS.map((s) => `${s.label}=${s.w}`)).toEqual(['1 col=3', '2 col=6', '3 col=9', 'Full=12'])
   })
-  it('draws every new widget on a page from the recorded data, with its own test hooks', () => {
-    let l = presetLayout('blank')
-    for (const id of NEW) l = addCard(l, id)
-    const ws = { ...defaultWorkspace(), pages: [{ ...l, id: 'page-1', slicer: { ...NO_SLICE } }], active: 'page-1' }
-    const h = html(createElement(DashboardStudio, { data: DATA, initialWorkspace: ws }))
-    for (const id of NEW) expect(h, id).toContain(`data-widget="${id}"`)
-    for (const id of ['studio-tabs', 'studio-mode', 'studio-picker', 'studio-slicer', 'studio-import']) expect(h, id).toContain(`data-testid="${id}"`)
-    expect(h).toContain(`>${RUNS.length.toLocaleString('en-US')}</strong>`)  // the KPI's runs count
-    expect(h).toContain(RUNS[0].id)  // the table's first run
-    expect(h).toContain('>Builder</a>')  // the fleet strip
-    expect(h).toContain('class="st-mini-graph"')
-    expect(h).toMatch(/data-nodes="\d+" data-edges="\d+"/)  // the diagram's preset drawn
-    expect(h).toContain('class="st-callout tone-note"')
-  })
   it('says so when a list cannot be read, never drawing it as zero', () => {
-    let l = presetLayout('blank')
-    for (const id of ['data_table', 'fleet_strip', 'mini_graph'] as const) l = addCard(l, id)
-    const ws = { version: 2 as const, pages: [{ ...l, id: 'page-1', slicer: { ...NO_SLICE } }], active: 'page-1' }
-    const h = html(createElement(DashboardStudio, { data: { ...DATA, runs: null, agents: null, factRows: null }, initialWorkspace: ws }))
-    for (const what of ['The runs list', 'The agent list', 'The fact graph']) expect(h).toContain(`<strong>${what} cannot be read.</strong>`)
     expect(kpiModel('runs', { ...SET, runs: null }, NOW)).toMatchObject({ value: null, detail: 'the runs cannot be read' })
     expect(tableModel('facts', { ...SET, facts: null })).toBeNull()
     expect(barModel('grades', { ...SET, facts: null })).toBeNull()
@@ -114,15 +80,6 @@ describe('the slicer (spec 0076)', () => {
     expect(applySlicer(SET, { ...NO_SLICE, window: '7d' }, NOW).tasks!.map((t) => t.id)).toEqual(['t-1'])
     expect(applySlicer(SET, { ...NO_SLICE, window: '24h' }, NOW + 3 * 86_400_000).runs).toEqual([])
     expect(applySlicer({ ...SET, runs: null }, NO_SLICE, NOW).runs).toBeNull()
-  })
-  it('a page\'s slicer redraws its data widgets with the cut', () => {
-    const l = addCard(addCard(presetLayout('blank'), 'slicer'), 'data_table')
-    const page = (status: string) => ({ version: 2 as const, active: 'page-1', pages: [{ ...l, id: 'page-1', slicer: { ...NO_SLICE, status } }] })
-    const all = html(createElement(DashboardStudio, { data: DATA, initialWorkspace: page('all') }))
-    const cut = html(createElement(DashboardStudio, { data: DATA, initialWorkspace: page('PAUSED_ASK') }))
-    const delivered = RUNS.find((r) => r.status === 'DELIVERED')!.id
-    expect(all).toContain(`>${delivered}</a>`); expect(cut).not.toContain(`>${delivered}</a>`)
-    expect(cut).toContain('data-testid="studio-slicer" data-active="1"')
   })
   it('counts a sparkline per day and models KPIs, bars and tables from the data', () => {
     expect(sparkSeries([day(0), day(0.5), day(1.5), day(6.5), day(9)], NOW)).toEqual([1, 0, 0, 0, 0, 1, 2])
@@ -152,20 +109,6 @@ describe('the builder\'s controls (spec 0076)', () => {
     expect(removeCard(d, 'bar_chart-1').cards).toHaveLength(2)
     expect(updateCard(l, 'bar_chart-1', { config: { source: 'evil' } }).cards[1].config).toEqual({ source: 'run_status' })
   })
-  it('Edit shows every tool and the picker; Preview hides them and lets the grid fill the width', () => {
-    const edit = html(createElement(DashboardStudio, { data: DATA }))
-    expect(edit).toContain('data-mode="edit"')
-    expect(edit).toMatch(/role="group" aria-label="Span"/)
-    for (const s of SPANS) expect(edit).toContain(`>${s.label}</button>`)
-    expect(edit).toContain('aria-label="Move Runs left"')
-    expect(edit).toContain('data-testid="studio-picker"')
-    expect(edit).toContain('class="studio-main"')
-    const preview = html(createElement(DashboardStudio, { data: DATA, initialMode: 'preview' }))
-    expect(preview).toContain('data-mode="preview"')
-    for (const gone of ['aria-label="Span"', 'studio-grip', 'data-testid="studio-picker"', 'Duplicate ', 'studio-drop']) expect(preview).not.toContain(gone)
-    expect(preview).toContain('class="studio-main no-palette"')
-    expect(src('src/styles/studio.css')).toContain('.studio-main.no-palette { grid-template-columns: minmax(0, 1fr); }')
-  })
 })
 
 describe('the workspace of pages (spec 0076)', () => {
@@ -176,8 +119,6 @@ describe('the workspace of pages (spec 0076)', () => {
     expect(activePage(ws).id).toBe('page-1')
     for (const p of ws.pages) expect(p.cards.filter((c) => c.widget === 'slicer')).toHaveLength(1)
     expect(PRESETS.slice(0, 3).map((p) => p.id)).toEqual([...PAGE_TEMPLATES])
-    const h = html(createElement(DashboardStudio, { data: DATA }))
-    expect(h.match(/role="tab"/g)).toHaveLength(3)
     expect(WORKSPACE_KEY).toBe('central-hub-studio-v2')
   })
   it('adds, renames, opens and removes pages, never the last, never changing the one passed in', () => {
@@ -253,13 +194,10 @@ describe('the diagram and the callout (spec 0076)', () => {
     expect(out).toContain('[bad](javascript:alert(1))')
     // A protocol-relative link would leave the hub for another host: it stays text.
     expect(renderMarkdown('[x](//evil.example/a) [y](/\\evil.example)')).not.toContain('<a ')
-    const h = html(createElement(DashboardStudio, { data: DATA, initialWorkspace: { version: 2, active: 'page-1', pages: [{ ...updateCard(addCard(presetLayout('blank'), 'markdown'), 'markdown-1', { config: { text: '<script>x()</script>', tone: 'alert' } }), id: 'page-1', slicer: { ...NO_SLICE } }] } }))
-    expect(h).not.toContain('<script>x()')
-    expect(h).toContain('class="st-callout tone-alert"')
   })
   it('names no hex colour, private host or person in its files, and adds no package', () => {
     const bad = new RegExp(['#[0-9a-fA-F]{3,8}\\b', '/' + 'Users/', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+'].join('|'))
-    for (const f of ['src/lib/studio.ts', 'src/components/DashboardStudio.tsx', 'src/components/studio/StudioWidgets.tsx', 'src/app/studio/page.tsx', 'src/styles/studio.css']) expect(src(f), f).not.toMatch(bad)
+    for (const f of ['src/lib/studio.ts', 'src/components/studio/StudioWidgets.tsx', 'src/app/studio/page.tsx', 'src/styles/studio.css']) expect(src(f), f).not.toMatch(bad)
     expect(Object.keys(JSON.parse(src('package.json')).dependencies)).toHaveLength(9)
   })
 })

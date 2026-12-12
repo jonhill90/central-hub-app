@@ -2,11 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import pg from 'pg'
 import { readFileSync } from 'node:fs'
-import { createElement } from 'react'
 import Hub from '@/app/page'
 import { BOARD, agentPulse, askMetric, deriveRunBoard, deriveVerdicts, factMetric, providerPulse, pulseLine, runMetrics, spendPulse, verdictOf, waited, waitingAsks, type WorkbenchPulseView } from '@/lib/command-center'
 import { RUN_STATUSES, type RunList, type RunSummary } from '@/lib/hub'
-import { CommandCenter } from '@/components/CommandCenter'
 import type { WbAgent, WbModel, WbProvider, WbUsage } from '@/lib/workbench-catalog'
 import { DSN, mockLoop } from './runs-fixture'
 
@@ -15,8 +13,6 @@ const run = (run_id: string, status: RunSummary['status'], updated_at = '2026-12
   run_id, graph_id: 'g/v1', status, final_node: null, total_tokens_in: 0, total_tokens_out: 0, created_at: updated_at, updated_at, finished_at: null, receipt_sha256: null,
 })
 const render = async () => renderToStaticMarkup(await Hub())
-// Spec 0062: the Needs input tile, alert, known, and a linked-brushing source and target for the asks.
-const ASK_TILE = /class="tile kpi alert" data-known="true" data-brush-for="asks" data-brush-key="asks" href="\/runs\?status=PAUSED_ASK"/
 
 describe('deriveRunBoard and the verdict sorter (spec 0029)', () => {
   it('puts every status in one bucket, the shares adding up to 100', () => {
@@ -118,9 +114,6 @@ const ON: WorkbenchPulseView = {
 }
 const OFF: WorkbenchPulseView = { state: 'off', notes: {}, agents: null, providers: null, models: null, usage: null }
 const LIST: RunList = { available: true, filters: { status: null }, limit: 50, count: 2, truncated: false, runs: [run('a', 'PAUSED_ASK'), run('b', 'RUNNING')] }
-const center = (view: WorkbenchPulseView, list: RunList | null = LIST, asked: RunList | null = list) => renderToStaticMarkup(createElement(CommandCenter, {
-  sheets: 4, list, asked, stats: { available: true, entities: 9, evidence: 20, facts: 18, active_facts: 15, superseded_facts: 3, by_trust: { measured_live: 6, sourced: 5, inferred: 4, not_tested: 3 } }, view, now: Date.parse(T),
-}))
 
 describe('the workbench pulse (spec 0037)', () => {
   it('counts live agents, connected providers, enabled models and today\'s spend when the workbench is on', () => {
@@ -141,45 +134,14 @@ describe('the workbench pulse (spec 0037)', () => {
     expect(agentPulse(OFF, null).known).toBe(false)
     expect(pulseLine(null, OFF)).toBe('runs not connected · workbench off')
   })
-  it('renders five tiles, each with its known bit, the quick actions and no Lab Map', () => {
-    const h = center(ON)
-    expect(h.match(/class="tile kpi[^"]*" data-known="true"/g)).toHaveLength(5)
-    expect(h).toMatch(/Agents<\/div><div class="n">3<\/div><small class="muted">1 running · 2 boxes configured<\/small>/)
-    expect(h).toMatch(/Providers &amp; Models<\/div><div class="n">2<\/div>/)
-    expect(h).toMatch(/Verified Facts<\/div><div class="n">18<\/div><small class="muted">9 entities, 15 active<\/small>/)
-    expect(h).toMatch(/Spend Today<\/div><div class="n">\$0\.42<\/div>/)
-    expect(h).toMatch(ASK_TILE)
-    // Spec 0073 (ROUTE-HOME): Start a run leads the quick actions; the others keep their words for a desktop.
-    expect(h).toMatch(/<nav class="cc-actions" aria-label="Quick actions"><a class="btn primary sm cc-start-run" data-testid="home-start-run" href="\/runs#start">.*Start a run<\/a><a class="btn sm" aria-label="New Agent" href="\/agents\?new=1">.*New Agent<\/span><\/a><a class="btn sm" aria-label="Connect Provider" href="\/connect\?connect=1">.*Connect Provider<\/span><\/a><a class="btn sm" aria-label="Loops" href="\/runs">.*Loops<\/span><\/a><\/nav>/)
-    // Spec 0049: the static Lab Map (whose rooms said "not connected" whatever was live) is gone from the home page.
-    expect(h).not.toContain('Lab Map')
-    expect(h).not.toContain('lab-map')
-    expect(h).not.toContain('href="/areas/')
-    expect(h.indexOf('id="cc-asks"')).toBeLessThan(h.indexOf('<h2>Workspaces</h2>'))
-  })
-  it('with the workbench off, three tiles say Not connected and why, and none shows a number it did not read', () => {
-    const h = center(OFF, null)
-    expect(h).toMatch(/Providers &amp; Models<\/div><div class="n">Unavailable<\/div><small class="muted">Not connected: loop control is off<\/small>/)
-    expect(h).toMatch(/Spend Today<\/div><div class="n">Unavailable<\/div><small class="muted">Not connected: loop control is off<\/small>/)
-    expect(h).toMatch(/Needs input<\/div><div class="n">Unavailable/)
-    expect(h).toMatch(/Agents<\/div><div class="n">4<\/div><small class="muted">agent sheets in the catalog/)
-    expect(h.match(/data-known="false"/g)).toHaveLength(3)
-    expect(h).not.toContain('$0')
-  })
   it('reads the asks on their own, so a paused run older than the newest runs still counts, and a cut answer says so', () => {
-    // The newest runs hold no ask, but the PAUSED_ASK read finds one: the tile, the pulse and the list all show it.
     const newest: RunList = { ...LIST, truncated: true, runs: [run('b', 'RUNNING')] }
     const old: RunList = { available: true, filters: { status: 'PAUSED_ASK' }, limit: 50, count: 1, truncated: false, runs: [run('old-ask', 'PAUSED_ASK', '2026-11-01T00:00:00Z')] }
-    const h = center(ON, newest, old)
-    expect(h).toMatch(ASK_TILE)
-    expect(h).toContain('<code>old-ask</code>')
-    expect(h).not.toContain('All clear')
     expect(pulseLine(newest, ON, old)).toBe('1 running of the newest 50 · 1 waiting on you · 0 delivered of the newest 50 · workbench live')
     expect(askMetric(old)).toEqual({ known: true, value: 1, detail: 'paused on a question' })
     const cut: RunList = { ...old, truncated: true }
     expect(askMetric(cut)).toEqual({ known: true, value: 1, detail: 'paused on a question; more than 50 wait' })
     expect(pulseLine(newest, ON, cut)).toContain('1+ waiting on you')
-    expect(center(ON, newest, cut)).toContain('50 shown of more, the most recently paused; <a href="/runs?status=PAUSED_ASK&amp;limit=200">see up to 200 on Loops</a>')
     expect(askMetric(null).known).toBe(false)
     expect(askMetric({ available: false, reason: 'sign_in_off', detail: 'closed' })).toEqual({ known: false, value: null, detail: 'closed' })
     // Spec 0081: Home reads pending asks via loadTinkerLiveData() in src/lib/tinker-data.ts.

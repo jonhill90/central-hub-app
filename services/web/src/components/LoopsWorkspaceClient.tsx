@@ -7,13 +7,8 @@ import { LoopsExplorer } from './LoopsExplorer'
 import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 import { ScheduledLoops, type GraphOption } from './ScheduledLoops'
 
-export type LoopsView = 'graphs' | 'schedules'
-
-export function parseLoopsView(raw?: string | null): LoopsView {
-  const k = (raw ?? '').trim().toLowerCase()
-  if (k === 'schedules' || k === 'schedule' || k === 'triggers' || k === 'cron') return 'schedules'
-  return 'graphs'
-}
+import { parseLoopsView, type LoopsView } from '@/lib/page-views'
+export { parseLoopsView, type LoopsView }
 
 export function LoopsWorkspaceClient({
   initialView = 'graphs',

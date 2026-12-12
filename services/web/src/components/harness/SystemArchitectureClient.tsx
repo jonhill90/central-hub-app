@@ -7,18 +7,12 @@ import { PageViewSwitcher, usePageView, type PageViewTab } from '../PageViewSwit
 import { C4ArchitectureDiagram, type C4Facts } from './C4ArchitectureDiagram'
 import { PlatformControlPlane } from './PlatformControlPlane'
 
-export type ArchitectureView = 'overview' | 'c4' | 'api'
+import { parseArchitectureView, type ArchitectureView } from '@/lib/page-views'
+export { parseArchitectureView, type ArchitectureView }
 export type ApiMethodFilter = 'ALL' | 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 export type ApiTierFilter = 'all' | 'signed-in' | 'admin'
 
 const API_METHODS: readonly ApiMethodFilter[] = ['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE']
-
-export function parseArchitectureView(raw?: string | null): ArchitectureView {
-  const k = (raw ?? '').trim().toLowerCase()
-  if (k === 'c4' || k === 'diagram' || k === 'model') return 'c4'
-  if (k === 'api' || k === 'openapi' || k === 'endpoints' || k === 'contract') return 'api'
-  return 'overview'
-}
 
 export function SystemArchitectureClient({
   initialView = 'overview',

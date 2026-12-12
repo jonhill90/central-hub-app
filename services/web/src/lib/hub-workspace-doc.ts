@@ -46,12 +46,19 @@ export interface HubBlock {
   slots?: HubBlock[][]
 }
 
+/** Where a route-bound Studio page renders relative to the built-in page: above it, below it, or instead of it. */
+export type HubRouteSlotMode = 'above' | 'below' | 'replace'
+
 export interface HubPageDoc {
   id: string
   slug: string
   name: string
-  kind: 'home' | 'dashboard' | 'custom'
+  kind: 'home' | 'dashboard' | 'custom' | 'route'
   blocks: HubBlock[]
+  /** Only for `kind: 'route'` pages: the normalized built-in pathname this page customizes (e.g. `/systems`). */
+  routePath?: string
+  /** Only for route pages: where the Studio blocks render relative to the built-in view. Defaults to `above`. */
+  routeSlotMode?: HubRouteSlotMode
 }
 
 export interface HubWorkspaceDoc {
@@ -574,7 +581,7 @@ export const DEFAULT_WORKSPACE_DOC: HubWorkspaceDoc = {
   pages: DEFAULT_PAGES,
 }
 
-function normalizePathname(path: string): string {
+export function normalizePathname(path: string): string {
   const base = (path || '/').split(/[?#]/)[0] || '/'
   return base.length > 1 && base.endsWith('/') ? base.slice(0, -1) : base
 }
@@ -669,6 +676,9 @@ export function resolveStudioPageIdForPath(
     )
   }
 
+  const routeBound = pages.find((p) => p.routePath === clean)
+  if (routeBound) return routeBound.id
+
   const matchedNav = findMostSpecificNavItem(doc.navItems, clean)
   if (matchedNav?.pageId) {
     const bound = findPage(matchedNav.pageId)
@@ -685,6 +695,76 @@ export function resolveStudioPageIdForPath(
   }
 
   return pages.find((p) => p.id === 'home' || p.kind === 'home')?.id ?? fallbackId
+}
+
+/** True for the pathnames that already render a native HubPageDoc (`/`, `/studio`, `/p/[slug]`). */
+export function isNativeStudioPath(path: string): boolean {
+  const clean = normalizePathname(path)
+  return clean === '/' || clean === '/studio' || clean.startsWith('/studio/') || clean.startsWith('/p/')
+}
+
+function routeSlug(clean: string): string {
+  return clean.replace(/^\/+/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'root'
+}
+
+function humanizeRoute(clean: string): string {
+  const last = clean.split('/').filter(Boolean).pop() ?? 'Home'
+  return last.charAt(0).toUpperCase() + last.slice(1).replace(/[-_]+/g, ' ')
+}
+
+/**
+ * Pure: the Studio page for a pathname, creating a clean `kind: 'route'` page in the returned doc when a built-in route has none yet.
+ * Native pages (`/`, `/studio`, `/p/[slug]`) and already route-bound pages are returned untouched (the same `doc` reference).
+ */
+export function ensureRoutePageDoc(
+  doc: HubWorkspaceDoc,
+  pathname: string,
+  title?: string,
+): { doc: HubWorkspaceDoc; page: HubPageDoc } {
+  const clean = normalizePathname(pathname)
+  if (isNativeStudioPath(clean)) {
+    const id = resolveStudioPageIdForPath(clean, doc)
+    const native = doc.pages.find((p) => p.id === id) ?? doc.pages[0]
+    if (native) return { doc, page: native }
+  }
+  const existing = doc.pages.find((p) => p.routePath === clean)
+  if (existing) return { doc, page: existing }
+
+  const exactNav = doc.navItems.find((n) => n.kind !== 'divider' && normalizePathname(n.href) === clean)
+  const slug = `route-${routeSlug(clean)}`
+  const page: HubPageDoc = {
+    id: slug,
+    slug,
+    name: title?.trim() || exactNav?.label || humanizeRoute(clean),
+    kind: 'route',
+    blocks: [],
+    routePath: clean,
+    routeSlotMode: 'above',
+  }
+  return { doc: { ...doc, pages: [...doc.pages, page] }, page }
+}
+
+/** The route-bound page that customizes a built-in pathname, only when it has blocks or replaces the built-in view. */
+export function findRoutePageDoc(doc: Pick<HubWorkspaceDoc, 'pages'>, pathname: string): HubPageDoc | undefined {
+  const clean = normalizePathname(pathname)
+  if (isNativeStudioPath(clean)) return undefined
+  const page = doc.pages.find((p) => p.routePath === clean)
+  if (!page) return undefined
+  return page.blocks.length > 0 || page.routeSlotMode === 'replace' ? page : undefined
+}
+
+/** Pure: drops route pages that carry no customization (no blocks, not replacing), keeping the same reference when none are dropped. */
+export function pruneEmptyRoutePages(doc: HubWorkspaceDoc): HubWorkspaceDoc {
+  const pages = doc.pages.filter((p) => !(p.kind === 'route' && p.blocks.length === 0 && p.routeSlotMode !== 'replace'))
+  return pages.length === doc.pages.length ? doc : { ...doc, pages }
+}
+
+/** Pure: resets a route page back to the built-in view (no blocks, `above`). */
+export function restoreBuiltInRoute(doc: HubWorkspaceDoc, pageId: string): HubWorkspaceDoc {
+  return {
+    ...doc,
+    pages: doc.pages.map((p) => (p.id === pageId && p.routePath ? { ...p, blocks: [], routeSlotMode: 'above' as const } : p)),
+  }
 }
 
 /* Recursive block tree helpers */

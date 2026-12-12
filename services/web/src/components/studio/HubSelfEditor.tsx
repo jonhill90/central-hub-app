@@ -71,7 +71,9 @@ import {
   moveBlockById,
   moveBlockToTarget,
   moveNavItem,
+  restoreBuiltInRoute,
   updateBlockById,
+  type HubRouteSlotMode,
   type HubBlock,
   type HubBlockType,
   type HubNavGroup,
@@ -393,6 +395,21 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
       window.removeEventListener('pointercancel', clearBlockDrag)
     }
   }, [activeDrag, activePage.blocks.length, clearBlockDrag, handleDropAtTarget, touchDragActive])
+
+  const isRoutePage = activePage.kind === 'route' && !!activePage.routePath
+  const routeSlotMode: HubRouteSlotMode = activePage.routeSlotMode ?? 'above'
+
+  const setRouteSlotMode = (mode: HubRouteSlotMode) => {
+    setDoc((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) => (p.id === activePage.id && p.routePath ? { ...p, routeSlotMode: mode } : p)),
+    }))
+  }
+
+  const restoreBuiltInView = () => {
+    setSelectedBlockId(null)
+    setDoc((prev) => restoreBuiltInRoute(prev, activePage.id))
+  }
 
   const addBlock = (type: HubBlockType) => {
     const blk = makeBlock(type)
@@ -1231,6 +1248,40 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
               background: canvasWidth ? 'var(--bg)' : undefined,
             }}
           >
+            {isRoutePage && (
+              <div
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+                data-testid="route-editor-controls"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <span className="hub-chip-btn active" data-testid="route-editor-pill">
+                  Editing route: {activePage.routePath}
+                </span>
+                <div className="flex items-center gap-1" role="group" aria-label="Where custom blocks render relative to the built-in view">
+                  {(
+                    [
+                      { id: 'above', label: 'Above built-in' },
+                      { id: 'below', label: 'Below built-in' },
+                      { id: 'replace', label: 'Replace built-in' },
+                    ] as const
+                  ).map(({ id, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={routeSlotMode === id}
+                      data-slot-mode={id}
+                      onClick={() => setRouteSlotMode(id)}
+                      className={`hub-chip-btn ${routeSlotMode === id ? 'active' : ''}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" onClick={restoreBuiltInView} className="hub-chip-btn" data-testid="route-restore-builtin">
+                  Restore built-in view
+                </button>
+              </div>
+            )}
             {activePage.blocks.map((block, blockIndex) => (
               <HubBlockRenderer
                 key={block.id}
@@ -1283,7 +1334,9 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
                     : 'border-[var(--border-strong)] text-[var(--muted)]'
                 }`}
               >
-                Empty page — drag or click any block in the left drawer to start building.
+                {isRoutePage
+                  ? `Drag or click any block from the left palette to customize ${activePage.name} (${activePage.routePath}). Choose Above, Below, or Replace built-in view.`
+                  : 'Empty page — drag or click any block in the left drawer to start building.'}
               </div>
             )}
           </div>

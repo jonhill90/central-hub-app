@@ -23,7 +23,7 @@ export type DashboardOp = 'list' | 'get' | 'put' | 'delete'
 const MAX_REQUEST = DASHBOARD_PAYLOAD_MAX + 4096
 /** loop-engine writes JSON with \u escapes and spaces, so one dashboard's answer may be a few times its payload. */
 const MAX_ANSWER = 4 * DASHBOARD_PAYLOAD_MAX
-const PAGES_MAX = 12
+const PAGES_MAX = 40
 const CARDS_MAX = 40
 const DEPTH_MAX = 8
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/

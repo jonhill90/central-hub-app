@@ -189,7 +189,7 @@ describe('an acpx_harness provider (spec 0044)', () => {
     const providers = [{ provider_id: 'claude-max-acpx', display_name: 'Claude Max (acpx)', kind: 'acpx_harness', enabled: true, secret_status: 'subscription_harness' }] as never
     const models = [{ model_id: 'claude-max-acpx/default', provider_id: 'claude-max-acpx', enabled: true }] as never
     expect(readiness(a, models, providers)).toMatchObject({ state: 'ready', label: 'Ready' })
-    expect(quickModelBody(QUICK_HARNESSES[1])).toEqual({ model_id: 'codex-plus-acpx/default', provider_id: 'codex-plus-acpx', display_name: 'Codex Plus (acpx) default', capabilities: [], input_cost_per_mtok: null, output_cost_per_mtok: null })
+    expect(quickModelBody(QUICK_HARNESSES[1])).toEqual({ model_id: 'codex-plus-acpx/default', provider_id: 'codex-plus-acpx', display_name: 'Codex Pro (acpx) default', capabilities: [], input_cost_per_mtok: null, output_cost_per_mtok: null })
   })
 })
 

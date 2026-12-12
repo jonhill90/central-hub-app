@@ -13,8 +13,13 @@ import {
 import { breadcrumb, type Nav } from '@/lib/nav'
 import type { PendingAsks, Viewer } from '@/lib/viewer'
 import {
+  ensureRoutePageDoc,
   findMostSpecificNavItem,
+  findRoutePageDoc,
+  isNativeStudioPath,
+  pruneEmptyRoutePages,
   resolveStudioPageIdForPath,
+  restoreBuiltInRoute,
   type HubThemePreset,
 } from '@/lib/hub-workspace-doc'
 import { filterLinks, flattenNav } from '@/lib/palette'
@@ -23,6 +28,7 @@ import { Avatar, Bell_ } from './TopBarTools'
 import { CleanSidebarNav } from './CleanSidebarNav'
 import type { TinkerLiveData } from '@/lib/tinker-data'
 import { HubSelfEditor } from './studio/HubSelfEditor'
+import { HubBlockRenderer } from './studio/HubBlockRenderer'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 
 const COLLAPSED_KEY = 'hub_sidebar_collapsed'
@@ -199,8 +205,41 @@ export function Shell({
   }
 
   const launchStudioForCurrentRoute = () => {
-    openStudio(resolveStudioPageIdForPath(path, doc, studioPageId))
+    if (isNativeStudioPath(path)) {
+      // `/`, `/studio` and `/p/[slug]` already render a native HubPageDoc.
+      openStudio(resolveStudioPageIdForPath(path, doc, studioPageId))
+      return
+    }
+    // Every other built-in route gets its own route-bound page: never a silent fallback to Home.
+    const { doc: withRoute, page } = ensureRoutePageDoc(doc, path)
+    if (withRoute !== doc) setDoc((prev) => ensureRoutePageDoc(prev, path).doc, { history: false })
+    openStudio(page.id)
   }
+
+  // Closing Studio drops route pages that were opened but never customized, so the doc only keeps real edits.
+  const wasStudioOpen = useRef(false)
+  useEffect(() => {
+    if (wasStudioOpen.current && !studioOpen) setDoc(pruneEmptyRoutePages, { history: false })
+    wasStudioOpen.current = studioOpen
+  }, [studioOpen, setDoc])
+
+  const routePage = findRoutePageDoc(doc, path)
+  const routeMode = routePage && liveData ? (routePage.routeSlotMode ?? 'above') : null
+  const routeBlocks = routePage && liveData ? (
+    <div className="hub-puck-render flex flex-col gap-4" data-testid="route-studio-slot" data-route-path={routePage.routePath} data-slot-mode={routeMode ?? undefined}>
+      {routePage.blocks.map((block) => (
+        <HubBlockRenderer key={block.id} block={block} liveData={liveData} />
+      ))}
+    </div>
+  ) : null
+  const routeBar =
+    routePage && routeMode === 'replace' && routePage.blocks.length === 0 ? (
+      <div className="hub-route-bar muted" data-testid="route-studio-bar" role="status">
+        Custom Studio layout ·{' '}
+        <button type="button" className="hub-chip-btn" onClick={() => openStudio(routePage.id)}>Edit</button> /{' '}
+        <button type="button" className="hub-chip-btn" onClick={() => setDoc((prev) => restoreBuiltInRoute(prev, routePage.id))}>Restore built-in</button>
+      </div>
+    ) : null
 
   const isChatFlush = path === '/chat' || path.startsWith('/chat/')
 
@@ -354,7 +393,26 @@ export function Shell({
         </button>
       </nav>
 
-      <main className={isChatFlush ? 'wide tkr-flush' : 'wide'}>{children}</main>
+      <main className={isChatFlush ? 'wide tkr-flush' : 'wide'}>
+        {routeMode === 'replace' ? (
+          <>
+            {routeBar}
+            {routeBlocks}
+          </>
+        ) : routeMode === 'below' ? (
+          <>
+            {children}
+            {routeBlocks}
+          </>
+        ) : routeMode === 'above' ? (
+          <>
+            {routeBlocks}
+            {children}
+          </>
+        ) : (
+          children
+        )}
+      </main>
       {studioOpen && liveData && <HubSelfEditor liveData={liveData} />}
       {palette && <CommandPalette items={paletteItems} onClose={() => setPalette(false)} />}
     </div>

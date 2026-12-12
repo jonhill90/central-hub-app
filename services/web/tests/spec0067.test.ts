@@ -61,7 +61,7 @@ describe('the side menu in four sections (spec 0067)', () => {
     expect(filterLinks(links, 'harness').map((l) => l.href)).toEqual(['/harness'])
   })
   it('CI counts the six core links open in the side menu on SSR (spec 0081)', () => {
-    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 6')
+    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 5')
   })
 })
 

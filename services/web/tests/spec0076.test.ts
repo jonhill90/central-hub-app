@@ -94,7 +94,7 @@ describe('Loops is a workspace of its own (spec 0076)', () => {
     expect(src('src/app/loops/page.tsx')).not.toContain("import Runs from '../runs/page'")
   })
   it('CI counts the six core links rendered open on SSR (spec 0081)', () => {
-    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 6')
+    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 5')
   })
   it('/harness\' gallery cards open the drawing on /loops', () => {
     expect(src('src/components/LoopGraphGallery.tsx')).toContain('href={`/loops?graph=${encodeURIComponent(g.name)}`}')

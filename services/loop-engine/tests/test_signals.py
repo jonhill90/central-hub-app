@@ -1066,7 +1066,7 @@ def test_default_signal_transport_preserves_etag_and_allows_304_without_redirect
     assert resp.status == 304 and resp.etag == '"etag-304"'
 
 
-def test_update_source_partial_fields_and_atomic_etag_clear_and_pg_cap_lock():
+def test_update_source_partial_fields_and_atomic_etag_clear_and_cap_lock():
     with SqliteSignalStore(seed_defaults=False) as store:
         store.create_source(
             {
@@ -1078,7 +1078,16 @@ def test_update_source_partial_fields_and_atomic_etag_clear_and_pg_cap_lock():
                 "enabled": True,
             }
         )
-        store.mark_source_fetched("atomic-src", etag='"e-1"')
+        store.ingest_source(
+            "atomic-src",
+            transport=lambda url, headers: SignalFetchResponse(
+                status=200,
+                body=b"<rss><channel><title>Feed</title></channel></rss>",
+                content_type="application/xml",
+                etag='"e-1"',
+            ),
+        )
+        assert store.get_source("atomic-src").etag == '"e-1"'  # type: ignore[union-attr]
         # Partial update touching only enabled preserves name & etag
         s1 = store.update_source("atomic-src", {"enabled": False})
         assert s1.enabled is False and s1.name == "Initial Name" and s1.etag == '"e-1"'

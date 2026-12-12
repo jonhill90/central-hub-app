@@ -491,7 +491,8 @@ def _finalize_chat(store: WorkbenchStore, job_id: str, now: datetime.datetime) -
         }
         usage = (chat.get("principal") or f"agent:{row['agent_id']}", chat.get("model_id") or row["harness"],  # type: ignore[index]
                  int(row["tokens_in"]), int(row["tokens_out"]), Decimal("0"), now)  # type: ignore[index]
-        kept = append_reply(store, thread_id=row["thread_id"], reply=reply, usage=usage)  # type: ignore[index]
+        kept = append_reply(store, thread_id=row["thread_id"], reply=reply, usage=usage,
+                            sender_agent_id=row["agent_id"])  # type: ignore[index]
     else:
         from .workbench_chat import _detail  # lazily: workbench_chat imports this module
 

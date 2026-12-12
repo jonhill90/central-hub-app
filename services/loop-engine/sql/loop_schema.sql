@@ -596,7 +596,13 @@ CREATE TABLE IF NOT EXISTS loop.chat_threads (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE loop.chat_threads
+  ADD COLUMN IF NOT EXISTS project_id        TEXT NOT NULL DEFAULT 'general' CHECK (project_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  ADD COLUMN IF NOT EXISTS mode              TEXT NOT NULL DEFAULT 'direct' CHECK (mode IN ('direct', 'room')),
+  ADD COLUMN IF NOT EXISTS parent_thread_id  TEXT CHECK (parent_thread_id IS NULL OR parent_thread_id ~ '^ct-[0-9a-f]{8,64}$'),
+  ADD COLUMN IF NOT EXISTS participants_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(participants_json::jsonb) = 'array');
 CREATE INDEX IF NOT EXISTS chat_threads_agent ON loop.chat_threads (agent_id, archived, updated_at);
+CREATE INDEX IF NOT EXISTS chat_threads_project_mode ON loop.chat_threads (project_id, mode, archived, updated_at);
 
 CREATE TABLE IF NOT EXISTS loop.chat_messages (
   message_id    TEXT PRIMARY KEY CHECK (message_id ~ '^cm-[0-9a-f]{8,64}$'),
@@ -616,6 +622,11 @@ CREATE TABLE IF NOT EXISTS loop.chat_messages (
   UNIQUE (thread_id, seq),
   CHECK (status = 'ok' OR role = 'system')
 );
+ALTER TABLE loop.chat_messages
+  ADD COLUMN IF NOT EXISTS sender_agent_id TEXT CHECK (sender_agent_id IS NULL OR sender_agent_id ~ '^[A-Za-z0-9@][A-Za-z0-9._:@-]{0,63}$'),
+  ADD COLUMN IF NOT EXISTS idempotency_key TEXT CHECK (idempotency_key IS NULL OR idempotency_key ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$');
+CREATE UNIQUE INDEX IF NOT EXISTS chat_messages_idempotency ON loop.chat_messages (thread_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
 
 -- Spec 0044: the subscription meta-harness's pull queue. A worker off the cluster (an agent box) registers the harnesses
 -- it can run through acpx (claude-acpx, codex-acpx, gemini-acpx) and heartbeats; it polls for a job, which is claimed in

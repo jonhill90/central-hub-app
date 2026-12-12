@@ -846,6 +846,27 @@ _SKILL_SOURCE_TABLE = re.compile(r"(?<!\.)\bskill_sources\b")  # spec 0049
 _APPROVAL_TABLE = re.compile(r"(?<!\.)\bconnector_approvals\b")  # spec 0059
 _STUDIO_TABLE = re.compile(r"(?<!\.)\bstudio_dashboards\b")  # spec 0080
 
+PG_CHAT_ROOMS_DDL = """
+SELECT pg_advisory_xact_lock(hashtext('loop.chat_rooms.ddl'));
+ALTER TABLE loop.chat_threads
+  ADD COLUMN IF NOT EXISTS project_id        TEXT NOT NULL DEFAULT 'general'
+    CHECK (project_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  ADD COLUMN IF NOT EXISTS mode              TEXT NOT NULL DEFAULT 'direct'
+    CHECK (mode IN ('direct', 'room')),
+  ADD COLUMN IF NOT EXISTS parent_thread_id  TEXT
+    CHECK (parent_thread_id IS NULL OR parent_thread_id ~ '^ct-[0-9a-f]{8,64}$'),
+  ADD COLUMN IF NOT EXISTS participants_json TEXT NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(participants_json::jsonb) = 'array');
+CREATE INDEX IF NOT EXISTS chat_threads_project_mode ON loop.chat_threads (project_id, mode, archived, updated_at);
+ALTER TABLE loop.chat_messages
+  ADD COLUMN IF NOT EXISTS sender_agent_id TEXT
+    CHECK (sender_agent_id IS NULL OR sender_agent_id ~ '^[A-Za-z0-9@][A-Za-z0-9._:@-]{0,63}$'),
+  ADD COLUMN IF NOT EXISTS idempotency_key TEXT
+    CHECK (idempotency_key IS NULL OR idempotency_key ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$');
+CREATE UNIQUE INDEX IF NOT EXISTS chat_messages_idempotency ON loop.chat_messages (thread_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
+"""
+
 
 class PgWorkbenchStore(WorkbenchStore):
     """The workbench store on `loop.workbench_agents`, `loop.workbench_providers` and `loop.workbench_models` (spec
@@ -870,9 +891,26 @@ class PgWorkbenchStore(WorkbenchStore):
             raise WorkbenchError(UNREACHABLE) from None
         try:
             found = self._run(lambda: self._db.execute(
-                "SELECT to_regclass('loop.workbench_models') IS NOT NULL AS ok").fetchone())
+                "SELECT to_regclass('loop.workbench_models') IS NOT NULL AS ok,"
+                " to_regclass('loop.chat_threads') IS NOT NULL AS has_chat").fetchone())
             if not found or not found["ok"]:
                 raise WorkbenchError("the database has no loop.workbench_* tables: apply sql/loop_schema.sql first")
+            if found["has_chat"]:
+                cols = self._run(lambda: self._db.execute(
+                    "SELECT table_name, column_name FROM information_schema.columns"
+                    " WHERE table_schema = 'loop' AND table_name IN ('chat_threads', 'chat_messages')"
+                ).fetchall())
+                have = {(r["table_name"], r["column_name"]) for r in cols}
+                need = {
+                    ("chat_threads", "project_id"), ("chat_threads", "mode"),
+                    ("chat_threads", "parent_thread_id"), ("chat_threads", "participants_json"),
+                    ("chat_messages", "sender_agent_id"), ("chat_messages", "idempotency_key"),
+                }
+                if not need.issubset(have):
+                    def _upgrade_chat() -> None:
+                        with self._db.transaction():
+                            self._db.execute(PG_CHAT_ROOMS_DDL)
+                    self._run(_upgrade_chat)
         except BaseException:
             self.close()
             raise

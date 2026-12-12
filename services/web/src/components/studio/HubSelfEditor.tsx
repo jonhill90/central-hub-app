@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Activity,
   ArrowDown,
@@ -23,6 +23,7 @@ import {
   FolderPlus,
   GitBranch,
   Globe,
+  GripVertical,
   Hammer,
   Heart,
   Home,
@@ -64,9 +65,12 @@ import {
   deleteBlockById,
   duplicateBlockById,
   findBlockById,
+  insertBlockAtTarget,
   insertBlockInColumn,
   makeBlock,
   moveBlockById,
+  moveBlockToTarget,
+  moveNavItem,
   updateBlockById,
   type HubBlock,
   type HubBlockType,
@@ -75,8 +79,26 @@ import {
   type HubThemePreset,
 } from '@/lib/hub-workspace-doc'
 import type { TinkerLiveData } from '@/lib/tinker-data'
-import { HubBlockRenderer } from './HubBlockRenderer'
+import { TUTORIAL_STEPS, emitTutorialEvent, readTutorialProgress } from '@/lib/tutorial-progress'
+import {
+  HubBlockRenderer,
+  STUDIO_BLOCK_DRAG_MIME,
+  hasStudioDragType,
+  parseStudioDragPayload,
+  type StudioDragPayload,
+  type StudioDropIndicator,
+} from './HubBlockRenderer'
 import { useHubWorkspace } from './HubWorkspaceProvider'
+import { TutorialHud } from './TutorialHud'
+
+export const STUDIO_NAV_DRAG_MIME = 'application/x-central-hub-studio-nav'
+
+interface NavDropIndicator {
+  group: string
+  targetIndex: number
+  itemId?: string
+  place?: 'before' | 'after'
+}
 
 export const HUB_ICONS: Record<string, LucideIcon> = {
   home: Home,
@@ -151,18 +173,226 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
   const [creatingPage, setCreatingPage] = useState(false)
   const [newPageName, setNewPageName] = useState('')
   const [newDrawerName, setNewDrawerName] = useState('')
+  const [activeDrag, setActiveDrag] = useState<StudioDragPayload | null>(null)
+  const [dropIndicator, setDropIndicator] = useState<StudioDropIndicator>(null)
+  const [canvasDropEndActive, setCanvasDropEndActive] = useState(false)
+  const [touchDragActive, setTouchDragActive] = useState(false)
+  const [activeNavDragId, setActiveNavDragId] = useState<string | null>(null)
+  const [navDropIndicator, setNavDropIndicator] = useState<NavDropIndicator | null>(null)
 
   const activePage = doc.pages.find((p) => p.id === studioPageId || p.slug === studioPageId) || doc.pages[0]
   const selectedBlock = selectedBlockId ? findBlockById(activePage.blocks, selectedBlockId) : null
   const selectedNavItem = selectedNavItemId ? doc.navItems.find((n) => n.id === selectedNavItemId) || null : null
   const selectedGroup = selectedGroupId ? doc.navGroups.find((g) => g.id === selectedGroupId) || null : null
 
-  const updateActiveBlocks = (fn: (blocks: HubBlock[]) => HubBlock[]) => {
-    setDoc((prev) => ({
-      ...prev,
-      pages: prev.pages.map((p) => (p.id === activePage.id ? { ...p, blocks: fn(p.blocks) } : p)),
-    }))
-  }
+  const clearBlockDrag = useCallback(() => {
+    setActiveDrag(null)
+    setDropIndicator(null)
+    setCanvasDropEndActive(false)
+    setTouchDragActive(false)
+  }, [])
+
+  const clearNavDrag = useCallback(() => {
+    setActiveNavDragId(null)
+    setNavDropIndicator(null)
+  }, [])
+
+  const updateActiveBlocks = useCallback(
+    (fn: (blocks: HubBlock[]) => HubBlock[]) => {
+      setDoc((prev) => {
+        const page = prev.pages.find((p) => p.id === activePage.id)
+        if (!page) return prev
+        const nextBlocks = fn(page.blocks)
+        if (nextBlocks === page.blocks) return prev
+        return {
+          ...prev,
+          pages: prev.pages.map((p) => (p.id === activePage.id ? { ...p, blocks: nextBlocks } : p)),
+        }
+      })
+    },
+    [activePage.id, setDoc],
+  )
+
+  const handleDropAtTarget = useCallback(
+    (
+      payload: StudioDragPayload,
+      targetParentId: string | null,
+      targetColIndex: number | null,
+      targetIndex: number,
+    ) => {
+      if (payload.kind === 'palette') {
+        const newBlk = makeBlock(payload.blockType)
+        const preview = insertBlockAtTarget(
+          activePage.blocks,
+          newBlk,
+          targetParentId,
+          targetColIndex,
+          targetIndex,
+        )
+        clearBlockDrag()
+        if (preview === activePage.blocks) return
+        setDoc((prev) => {
+          const page = prev.pages.find((p) => p.id === activePage.id)
+          if (!page) return prev
+          const nextBlocks = insertBlockAtTarget(
+            page.blocks,
+            newBlk,
+            targetParentId,
+            targetColIndex,
+            targetIndex,
+          )
+          if (nextBlocks === page.blocks) return prev
+          return {
+            ...prev,
+            pages: prev.pages.map((p) => (p.id === activePage.id ? { ...p, blocks: nextBlocks } : p)),
+          }
+        })
+        setSelectedBlockId(newBlk.id)
+        setSelectedNavItemId(null)
+        setSelectedGroupId(null)
+        emitTutorialEvent('studio.palette-dropped')
+        if (targetParentId !== null) {
+          emitTutorialEvent('studio.columns-dropped')
+        }
+        return
+      }
+
+      const preview = moveBlockToTarget(
+        activePage.blocks,
+        payload.blockId,
+        targetParentId,
+        targetColIndex,
+        targetIndex,
+      )
+      clearBlockDrag()
+      if (preview === activePage.blocks) return
+
+      setDoc((prev) => {
+        const page = prev.pages.find((p) => p.id === activePage.id)
+        if (!page) return prev
+        const nextBlocks = moveBlockToTarget(
+          page.blocks,
+          payload.blockId,
+          targetParentId,
+          targetColIndex,
+          targetIndex,
+        )
+        if (nextBlocks === page.blocks) return prev
+        return {
+          ...prev,
+          pages: prev.pages.map((p) => (p.id === activePage.id ? { ...p, blocks: nextBlocks } : p)),
+        }
+      })
+      setSelectedBlockId(payload.blockId)
+      setSelectedNavItemId(null)
+      setSelectedGroupId(null)
+
+      if (targetParentId !== null) {
+        const done = new Set(readTutorialProgress().studio)
+        const currentStep = TUTORIAL_STEPS.studio.find((s) => !done.has(s.id))
+        if (currentStep?.event === 'studio.block-moved') {
+          emitTutorialEvent('studio.block-moved')
+        } else {
+          emitTutorialEvent('studio.columns-dropped')
+        }
+      } else {
+        emitTutorialEvent('studio.block-moved')
+      }
+    },
+    [activePage.blocks, activePage.id, clearBlockDrag, setDoc],
+  )
+
+  const handleHoverTarget = useCallback((next: StudioDropIndicator) => {
+    setCanvasDropEndActive(false)
+    setDropIndicator((prev) => {
+      if (prev === next) return prev
+      if (!prev || !next) return next
+      if (prev.kind === 'slot' && next.kind === 'slot') {
+        return prev.parentId === next.parentId &&
+          prev.colIndex === next.colIndex &&
+          prev.targetIndex === next.targetIndex
+          ? prev
+          : next
+      }
+      if (prev.kind === 'edge' && next.kind === 'edge') {
+        return prev.blockId === next.blockId && prev.place === next.place ? prev : next
+      }
+      return next
+    })
+  }, [])
+
+  const startTouchBlockDrag = useCallback((payload: StudioDragPayload, e: React.PointerEvent) => {
+    if (e.pointerType !== 'touch') return
+    setActiveDrag(payload)
+    setTouchDragActive(true)
+  }, [])
+
+  useEffect(() => {
+    if (!touchDragActive || !activeDrag) return
+    const resolveTouchTarget = (clientX: number, clientY: number): StudioDropIndicator | 'canvas-end' | null => {
+      const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null
+      if (!el) return null
+      const blockEl = el.closest('[data-studio-block-id]') as HTMLElement | null
+      if (blockEl) {
+        const blockId = blockEl.getAttribute('data-studio-block-id') || ''
+        const rawParent = blockEl.getAttribute('data-studio-parent-id') || ''
+        const rawCol = blockEl.getAttribute('data-studio-col-index') || ''
+        const blockIndex = Number(blockEl.getAttribute('data-studio-block-index') || '0')
+        const rect = blockEl.getBoundingClientRect()
+        const place: 'before' | 'after' = clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+        return {
+          kind: 'edge',
+          blockId,
+          place,
+          parentId: rawParent || null,
+          colIndex: rawCol !== '' ? Number(rawCol) : null,
+          targetIndex: place === 'before' ? blockIndex : blockIndex + 1,
+        }
+      }
+      const slotEl = el.closest('[data-studio-column-slot]') as HTMLElement | null
+      if (slotEl) {
+        const parentId = slotEl.getAttribute('data-studio-column-parent') || ''
+        const colIdx = Number(slotEl.getAttribute('data-studio-column-idx') || '0')
+        const colLen = Number(slotEl.getAttribute('data-studio-column-len') || '0')
+        if (parentId) {
+          return { kind: 'slot', parentId, colIndex: colIdx, targetIndex: colLen }
+        }
+      }
+      if (el.closest('[data-studio-canvas-root]')) return 'canvas-end'
+      return null
+    }
+
+    const onPointerMove = (ev: PointerEvent) => {
+      const hit = resolveTouchTarget(ev.clientX, ev.clientY)
+      if (hit === 'canvas-end') {
+        setDropIndicator(null)
+        setCanvasDropEndActive(true)
+      } else {
+        setCanvasDropEndActive(false)
+        setDropIndicator(hit)
+      }
+    }
+
+    const onPointerUp = (ev: PointerEvent) => {
+      const hit = resolveTouchTarget(ev.clientX, ev.clientY)
+      if (hit === 'canvas-end') {
+        handleDropAtTarget(activeDrag, null, null, activePage.blocks.length)
+      } else if (hit) {
+        handleDropAtTarget(activeDrag, hit.parentId, hit.colIndex, hit.targetIndex)
+      } else {
+        clearBlockDrag()
+      }
+    }
+
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', clearBlockDrag)
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', clearBlockDrag)
+    }
+  }, [activeDrag, activePage.blocks.length, clearBlockDrag, handleDropAtTarget, touchDragActive])
 
   const addBlock = (type: HubBlockType) => {
     const blk = makeBlock(type)
@@ -245,21 +475,48 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
     }))
   }
 
-  const moveNavItem = (id: string, delta: -1 | 1) => {
+  const nudgeNavItem = (id: string, delta: -1 | 1) => {
+    const target = doc.navItems.find((i) => i.id === id)
+    if (!target) return
+    const groupItems = doc.navItems.filter((i) => i.group === target.group)
+    const idx = groupItems.findIndex((i) => i.id === id)
+    if (idx === -1) return
+    if (delta === -1 && idx === 0) return
+    if (delta === 1 && idx >= groupItems.length - 1) return
+    const slotIndex = delta === -1 ? idx - 1 : idx + 2
     setDoc((prev) => {
-      const target = prev.navItems.find((i) => i.id === id)
-      if (!target) return prev
-      const groupItems = prev.navItems.filter((i) => i.group === target.group)
-      const idx = groupItems.findIndex((i) => i.id === id)
-      const nextIdx = idx + delta
-      if (nextIdx < 0 || nextIdx >= groupItems.length) return prev
-      const swapWith = groupItems[nextIdx]
-      const iA = prev.navItems.findIndex((i) => i.id === id)
-      const iB = prev.navItems.findIndex((i) => i.id === swapWith.id)
-      const copy = [...prev.navItems]
-      ;[copy[iA], copy[iB]] = [copy[iB], copy[iA]]
-      return { ...prev, navItems: copy }
+      const next = moveNavItem(prev.navItems, id, target.group, slotIndex)
+      return next === prev.navItems ? prev : { ...prev, navItems: next }
     })
+  }
+
+  const handleNavDrop = (draggedId: string | null | undefined, targetGroup: string, targetIndex: number) => {
+    clearNavDrag()
+    if (!draggedId) return
+    const preview = moveNavItem(doc.navItems, draggedId, targetGroup, targetIndex)
+    if (preview === doc.navItems) return
+    setDoc((prev) => {
+      const next = moveNavItem(prev.navItems, draggedId, targetGroup, targetIndex)
+      return next === prev.navItems ? prev : { ...prev, navItems: next }
+    })
+    setSelectedNavItemId(draggedId)
+    setSelectedBlockId(null)
+    setSelectedGroupId(null)
+    emitTutorialEvent('studio.nav-moved')
+  }
+
+  const hasNavDragType = (dt: DataTransfer | null | undefined): boolean => {
+    if (activeNavDragId) return true
+    if (!dt || !dt.types) return false
+    return Array.from(dt.types).includes(STUDIO_NAV_DRAG_MIME)
+  }
+
+  const readNavDragId = (dt: DataTransfer | null | undefined): string | null => {
+    if (dt && typeof dt.getData === 'function') {
+      const raw = dt.getData(STUDIO_NAV_DRAG_MIME) || dt.getData('text/plain')
+      if (raw && doc.navItems.some((i) => i.id === raw)) return raw
+    }
+    return activeNavDragId
   }
 
   const deleteNavItem = (id: string) => {
@@ -329,15 +586,26 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
             {b.props.title ? ` · ${String(b.props.title)}` : b.props.label ? ` · ${String(b.props.label)}` : ''}
           </span>
           <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="hub-icon-btn" onClick={() => updateActiveBlocks((bs) => moveBlockById(bs, b.id, -1))}>
+            <button
+              type="button"
+              aria-label={`Move ${b.type} block up`}
+              className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              onClick={() => updateActiveBlocks((bs) => moveBlockById(bs, b.id, -1))}
+            >
               <ArrowUp size={11} />
             </button>
-            <button type="button" className="hub-icon-btn" onClick={() => updateActiveBlocks((bs) => moveBlockById(bs, b.id, 1))}>
+            <button
+              type="button"
+              aria-label={`Move ${b.type} block down`}
+              className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              onClick={() => updateActiveBlocks((bs) => moveBlockById(bs, b.id, 1))}
+            >
               <ArrowDown size={11} />
             </button>
             <button
               type="button"
-              className="hub-icon-btn hover:text-[var(--danger)]"
+              aria-label={`Delete ${b.type} block`}
+              className="hub-icon-btn hover:text-[var(--danger)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
               onClick={() => {
                 updateActiveBlocks((bs) => deleteBlockById(bs, b.id))
                 if (selectedBlockId === b.id) setSelectedBlockId(null)
@@ -404,7 +672,12 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
               <button type="button" onClick={() => createNewPage(true)} className="hub-btn-primary text-[11px]">
                 Add to Nav
               </button>
-              <button type="button" onClick={() => setCreatingPage(false)} className="hub-icon-btn">
+              <button
+                type="button"
+                aria-label="Cancel new page"
+                onClick={() => setCreatingPage(false)}
+                className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              >
                 <X size={13} />
               </button>
             </div>
@@ -437,10 +710,26 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
 
         {/* Right Actions */}
         <div className="flex items-center gap-1.5">
-          <button type="button" disabled={!canUndo} onClick={undo} title="Undo (⌘Z)" className="hub-icon-btn disabled:opacity-30">
+          <TutorialHud surface="studio" />
+          <span className="hub-vsep" />
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={undo}
+            title="Undo (⌘Z)"
+            aria-label="Undo studio edit"
+            className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-30"
+          >
             <Undo2 size={14} />
           </button>
-          <button type="button" disabled={!canRedo} onClick={redo} title="Redo (⌘⇧Z)" className="hub-icon-btn disabled:opacity-30">
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={redo}
+            title="Redo (⌘⇧Z)"
+            aria-label="Redo studio edit"
+            className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-30"
+          >
             <Redo2 size={14} />
           </button>
           <span className="hub-vsep" />
@@ -495,11 +784,31 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
                         <button
                           key={entry.type}
                           type="button"
+                          draggable
+                          data-studio-palette-card={entry.type}
+                          aria-label={`Add or drag ${entry.label} block`}
                           onClick={() => addBlock(entry.type)}
-                          className="group flex w-full cursor-pointer flex-col items-start gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--raised)]"
+                          onPointerDown={(e) => startTouchBlockDrag({ kind: 'palette', blockType: entry.type }, e)}
+                          onDragStart={(e) => {
+                            const payload: StudioDragPayload = { kind: 'palette', blockType: entry.type }
+                            const serialized = JSON.stringify(payload)
+                            e.dataTransfer.effectAllowed = 'copy'
+                            e.dataTransfer.setData(STUDIO_BLOCK_DRAG_MIME, serialized)
+                            e.dataTransfer.setData('text/plain', serialized)
+                            setActiveDrag(payload)
+                          }}
+                          onDragEnd={clearBlockDrag}
+                          className="group flex w-full cursor-grab flex-col items-start gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--raised)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] active:cursor-grabbing"
                         >
                           <div className="flex w-full items-center justify-between text-xs font-medium text-[var(--text)]">
-                            <span>{entry.label}</span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <GripVertical
+                                size={13}
+                                aria-hidden="true"
+                                className="shrink-0 text-[var(--muted)] group-hover:text-[var(--accent)]"
+                              />
+                              <span>{entry.label}</span>
+                            </span>
                             <Plus size={12} className="text-[var(--muted)] group-hover:text-[var(--accent)]" />
                           </div>
                           <span className="text-[11px] leading-snug text-[var(--muted)]">{entry.desc}</span>
@@ -523,7 +832,23 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
             {leftTab === 'nav' && (
               <div className="flex flex-col gap-4">
                 {/* Core Top Items */}
-                <div>
+                <div
+                  data-studio-nav-drop-group="core"
+                  onDragOver={(e) => {
+                    if (!hasNavDragType(e.dataTransfer)) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                    const coreCount = doc.navItems.filter((i) => i.group === 'core').length
+                    setNavDropIndicator({ group: 'core', targetIndex: coreCount })
+                  }}
+                  onDrop={(e) => {
+                    const draggedId = readNavDragId(e.dataTransfer)
+                    if (!draggedId) return
+                    e.preventDefault()
+                    const coreCount = doc.navItems.filter((i) => i.group === 'core').length
+                    handleNavDrop(draggedId, 'core', coreCount)
+                  }}
+                >
                   <div className="mb-1.5 flex items-center justify-between">
                     <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">Top Core Rail</span>
                     <button type="button" onClick={() => addDividerToGroup('core')} className="hub-chip-btn text-[10.5px]">
@@ -533,46 +858,133 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
                   <div className="flex flex-col gap-1">
                     {doc.navItems
                       .filter((i) => i.group === 'core')
-                      .map((item) => {
+                      .map((item, groupIdx) => {
                         const Icon = HUB_ICONS[item.icon] || Home
                         const selected = selectedNavItemId === item.id
+                        const isBefore =
+                          navDropIndicator?.itemId === item.id && navDropIndicator.place === 'before'
+                        const isAfter =
+                          navDropIndicator?.itemId === item.id && navDropIndicator.place === 'after'
                         return (
-                          <div
-                            key={item.id}
-                            onClick={() => {
-                              setSelectedNavItemId(item.id)
-                              setSelectedBlockId(null)
-                              setSelectedGroupId(null)
-                            }}
-                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
-                              selected
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                                : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)]'
-                            } ${item.hidden ? 'opacity-45' : ''}`}
-                          >
-                            <span className="flex min-w-0 items-center gap-2">
-                              {item.kind === 'divider' ? (
-                                <Minus size={14} className="text-[var(--muted)]" />
-                              ) : (
-                                <Icon size={15} className="shrink-0 text-[var(--accent)]" />
-                              )}
-                              <span className="truncate">{item.kind === 'divider' ? '— Divider —' : item.label}</span>
-                            </span>
-                            <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-                              <button type="button" className="hub-icon-btn" onClick={() => moveNavItem(item.id, -1)}>
-                                <ArrowUp size={11} />
-                              </button>
-                              <button type="button" className="hub-icon-btn" onClick={() => moveNavItem(item.id, 1)}>
-                                <ArrowDown size={11} />
-                              </button>
-                              <button
-                                type="button"
-                                className="hub-icon-btn"
-                                onClick={() => updateNavItem(item.id, { hidden: !item.hidden })}
-                              >
-                                {item.hidden ? <EyeOff size={11} /> : <Eye size={11} />}
-                              </button>
+                          <div key={item.id}>
+                            {isBefore && (
+                              <div
+                                data-testid={`nav-drop-before-${item.id}`}
+                                aria-hidden="true"
+                                style={{ height: '2.5px', background: 'var(--accent)', borderRadius: '999px' }}
+                                className="pointer-events-none mb-1 w-full"
+                              />
+                            )}
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              draggable
+                              data-studio-nav-item={item.id}
+                              data-studio-nav-group="core"
+                              data-studio-nav-index={String(groupIdx)}
+                              aria-label={`Nav item ${item.kind === 'divider' ? 'Divider' : item.label} in Top Core Rail`}
+                              onClick={() => {
+                                setSelectedNavItemId(item.id)
+                                setSelectedBlockId(null)
+                                setSelectedGroupId(null)
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'ArrowUp') {
+                                  e.preventDefault()
+                                  nudgeNavItem(item.id, -1)
+                                } else if (e.key === 'ArrowDown') {
+                                  e.preventDefault()
+                                  nudgeNavItem(item.id, 1)
+                                } else if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault()
+                                  setSelectedNavItemId(item.id)
+                                  setSelectedBlockId(null)
+                                  setSelectedGroupId(null)
+                                }
+                              }}
+                              onDragStart={(e) => {
+                                e.stopPropagation()
+                                e.dataTransfer.effectAllowed = 'move'
+                                e.dataTransfer.setData(STUDIO_NAV_DRAG_MIME, item.id)
+                                e.dataTransfer.setData('text/plain', item.id)
+                                setActiveNavDragId(item.id)
+                              }}
+                              onDragEnd={clearNavDrag}
+                              onDragOver={(e) => {
+                                if (!hasNavDragType(e.dataTransfer)) return
+                                e.preventDefault()
+                                e.stopPropagation()
+                                e.dataTransfer.dropEffect = 'move'
+                                const rect = e.currentTarget.getBoundingClientRect()
+                                const place: 'before' | 'after' =
+                                  e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+                                setNavDropIndicator({
+                                  group: 'core',
+                                  targetIndex: place === 'before' ? groupIdx : groupIdx + 1,
+                                  itemId: item.id,
+                                  place,
+                                })
+                              }}
+                              onDrop={(e) => {
+                                const draggedId = readNavDragId(e.dataTransfer)
+                                if (!draggedId) return
+                                e.preventDefault()
+                                e.stopPropagation()
+                                const rect = e.currentTarget.getBoundingClientRect()
+                                const place: 'before' | 'after' =
+                                  e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+                                handleNavDrop(draggedId, 'core', place === 'before' ? groupIdx : groupIdx + 1)
+                              }}
+                              className={`flex cursor-grab items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] active:cursor-grabbing ${
+                                selected
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                                  : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)]'
+                              } ${item.hidden ? 'opacity-45' : ''} ${activeNavDragId === item.id ? 'opacity-50' : ''}`}
+                            >
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <GripVertical size={13} aria-hidden="true" className="shrink-0 text-[var(--muted)]" />
+                                {item.kind === 'divider' ? (
+                                  <Minus size={14} className="text-[var(--muted)]" />
+                                ) : (
+                                  <Icon size={15} className="shrink-0 text-[var(--accent)]" />
+                                )}
+                                <span className="truncate">{item.kind === 'divider' ? '— Divider —' : item.label}</span>
+                              </span>
+                              <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  aria-label={`Move ${item.label} up`}
+                                  className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                  onClick={() => nudgeNavItem(item.id, -1)}
+                                >
+                                  <ArrowUp size={11} />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Move ${item.label} down`}
+                                  className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                  onClick={() => nudgeNavItem(item.id, 1)}
+                                >
+                                  <ArrowDown size={11} />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={item.hidden ? `Show ${item.label}` : `Hide ${item.label}`}
+                                  className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                  onClick={() => updateNavItem(item.id, { hidden: !item.hidden })}
+                                >
+                                  {item.hidden ? <EyeOff size={11} /> : <Eye size={11} />}
+                                </button>
+                              </div>
                             </div>
+                            {isAfter && (
+                              <div
+                                data-testid={`nav-drop-after-${item.id}`}
+                                aria-hidden="true"
+                                style={{ height: '2.5px', background: 'var(--accent)', borderRadius: '999px' }}
+                                className="pointer-events-none mt-1 w-full"
+                              />
+                            )}
                           </div>
                         )
                       })}
@@ -583,16 +995,33 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
                 {doc.navGroups.map((group) => {
                   const GIcon = HUB_ICONS[group.icon] || Folder
                   const gItems = doc.navItems.filter((i) => i.group === group.id)
+                  const isGroupDropHighlight =
+                    navDropIndicator?.group === group.id && !navDropIndicator.itemId
                   return (
-                    <div key={group.id}>
+                    <div
+                      key={group.id}
+                      data-studio-nav-drop-group={group.id}
+                      onDragOver={(e) => {
+                        if (!hasNavDragType(e.dataTransfer)) return
+                        e.preventDefault()
+                        e.dataTransfer.dropEffect = 'move'
+                        setNavDropIndicator({ group: group.id, targetIndex: gItems.length })
+                      }}
+                      onDrop={(e) => {
+                        const draggedId = readNavDragId(e.dataTransfer)
+                        if (!draggedId) return
+                        e.preventDefault()
+                        handleNavDrop(draggedId, group.id, gItems.length)
+                      }}
+                    >
                       <div
                         onClick={() => {
                           setSelectedGroupId(group.id)
                           setSelectedNavItemId(null)
                           setSelectedBlockId(null)
                         }}
-                        className={`mb-1.5 flex cursor-pointer items-center justify-between rounded-md px-2 py-1 text-xs font-semibold ${
-                          selectedGroupId === group.id
+                        className={`mb-1.5 flex cursor-pointer items-center justify-between rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+                          selectedGroupId === group.id || isGroupDropHighlight
                             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                             : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]'
                         }`}
@@ -611,43 +1040,138 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
                           <Minus size={10} /> Div
                         </button>
                       </div>
-                      <div className="ml-2 flex flex-col gap-1 border-l border-[var(--border)] pl-2">
-                        {gItems.map((item) => {
+                      <div
+                        className={`ml-2 flex flex-col gap-1 border-l pl-2 transition-colors ${
+                          isGroupDropHighlight ? 'border-[var(--accent)]' : 'border-[var(--border)]'
+                        }`}
+                      >
+                        {gItems.map((item, groupIdx) => {
                           const Icon = HUB_ICONS[item.icon] || Compass
                           const selected = selectedNavItemId === item.id
+                          const isBefore =
+                            navDropIndicator?.itemId === item.id && navDropIndicator.place === 'before'
+                          const isAfter =
+                            navDropIndicator?.itemId === item.id && navDropIndicator.place === 'after'
                           return (
-                            <div
-                              key={item.id}
-                              onClick={() => {
-                                setSelectedNavItemId(item.id)
-                                setSelectedBlockId(null)
-                                setSelectedGroupId(null)
-                              }}
-                              className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
-                                selected
-                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                                  : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)]'
-                              } ${item.hidden ? 'opacity-45' : ''}`}
-                            >
-                              <span className="flex min-w-0 items-center gap-2">
-                                {item.kind === 'divider' ? (
-                                  <Minus size={13} className="text-[var(--muted)]" />
-                                ) : (
-                                  <Icon size={14} className="shrink-0 text-[var(--muted)]" />
-                                )}
-                                <span className="truncate">{item.kind === 'divider' ? '— Divider —' : item.label}</span>
-                              </span>
-                              <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-                                <button type="button" className="hub-icon-btn" onClick={() => moveNavItem(item.id, -1)}>
-                                  <ArrowUp size={11} />
-                                </button>
-                                <button type="button" className="hub-icon-btn" onClick={() => moveNavItem(item.id, 1)}>
-                                  <ArrowDown size={11} />
-                                </button>
+                            <div key={item.id}>
+                              {isBefore && (
+                                <div
+                                  data-testid={`nav-drop-before-${item.id}`}
+                                  aria-hidden="true"
+                                  style={{ height: '2.5px', background: 'var(--accent)', borderRadius: '999px' }}
+                                  className="pointer-events-none mb-1 w-full"
+                                />
+                              )}
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                draggable
+                                data-studio-nav-item={item.id}
+                                data-studio-nav-group={group.id}
+                                data-studio-nav-index={String(groupIdx)}
+                                aria-label={`Nav item ${item.kind === 'divider' ? 'Divider' : item.label} in ${group.label} drawer`}
+                                onClick={() => {
+                                  setSelectedNavItemId(item.id)
+                                  setSelectedBlockId(null)
+                                  setSelectedGroupId(null)
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'ArrowUp') {
+                                    e.preventDefault()
+                                    nudgeNavItem(item.id, -1)
+                                  } else if (e.key === 'ArrowDown') {
+                                    e.preventDefault()
+                                    nudgeNavItem(item.id, 1)
+                                  } else if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault()
+                                    setSelectedNavItemId(item.id)
+                                    setSelectedBlockId(null)
+                                    setSelectedGroupId(null)
+                                  }
+                                }}
+                                onDragStart={(e) => {
+                                  e.stopPropagation()
+                                  e.dataTransfer.effectAllowed = 'move'
+                                  e.dataTransfer.setData(STUDIO_NAV_DRAG_MIME, item.id)
+                                  e.dataTransfer.setData('text/plain', item.id)
+                                  setActiveNavDragId(item.id)
+                                }}
+                                onDragEnd={clearNavDrag}
+                                onDragOver={(e) => {
+                                  if (!hasNavDragType(e.dataTransfer)) return
+                                  e.preventDefault()
+                                  e.stopPropagation()
+                                  e.dataTransfer.dropEffect = 'move'
+                                  const rect = e.currentTarget.getBoundingClientRect()
+                                  const place: 'before' | 'after' =
+                                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+                                  setNavDropIndicator({
+                                    group: group.id,
+                                    targetIndex: place === 'before' ? groupIdx : groupIdx + 1,
+                                    itemId: item.id,
+                                    place,
+                                  })
+                                }}
+                                onDrop={(e) => {
+                                  const draggedId = readNavDragId(e.dataTransfer)
+                                  if (!draggedId) return
+                                  e.preventDefault()
+                                  e.stopPropagation()
+                                  const rect = e.currentTarget.getBoundingClientRect()
+                                  const place: 'before' | 'after' =
+                                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+                                  handleNavDrop(draggedId, group.id, place === 'before' ? groupIdx : groupIdx + 1)
+                                }}
+                                className={`flex cursor-grab items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] active:cursor-grabbing ${
+                                  selected
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)]'
+                                } ${item.hidden ? 'opacity-45' : ''} ${activeNavDragId === item.id ? 'opacity-50' : ''}`}
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <GripVertical size={13} aria-hidden="true" className="shrink-0 text-[var(--muted)]" />
+                                  {item.kind === 'divider' ? (
+                                    <Minus size={13} className="text-[var(--muted)]" />
+                                  ) : (
+                                    <Icon size={14} className="shrink-0 text-[var(--muted)]" />
+                                  )}
+                                  <span className="truncate">{item.kind === 'divider' ? '— Divider —' : item.label}</span>
+                                </span>
+                                <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    aria-label={`Move ${item.label} up`}
+                                    className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                    onClick={() => nudgeNavItem(item.id, -1)}
+                                  >
+                                    <ArrowUp size={11} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Move ${item.label} down`}
+                                    className="hub-icon-btn focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                    onClick={() => nudgeNavItem(item.id, 1)}
+                                  >
+                                    <ArrowDown size={11} />
+                                  </button>
+                                </div>
                               </div>
+                              {isAfter && (
+                                <div
+                                  data-testid={`nav-drop-after-${item.id}`}
+                                  aria-hidden="true"
+                                  style={{ height: '2.5px', background: 'var(--accent)', borderRadius: '999px' }}
+                                  className="pointer-events-none mt-1 w-full"
+                                />
+                              )}
                             </div>
                           )
                         })}
+                        {gItems.length === 0 && (
+                          <div className="rounded-md border border-dashed border-[var(--border-subtle)] px-2.5 py-2 text-[11px] text-[var(--muted)]">
+                            Drop nav items here
+                          </div>
+                        )}
                       </div>
                     </div>
                   )
@@ -677,10 +1201,24 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
         {/* CENTER CANVAS */}
         <div
           className="hub-studio-canvas"
+          data-studio-canvas-root=""
           onClick={() => {
             setSelectedBlockId(null)
             setSelectedNavItemId(null)
             setSelectedGroupId(null)
+          }}
+          onDragOver={(e) => {
+            if (!hasStudioDragType(e.dataTransfer, activeDrag)) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = activeDrag?.kind === 'palette' ? 'copy' : 'move'
+            setDropIndicator(null)
+            setCanvasDropEndActive(true)
+          }}
+          onDrop={(e) => {
+            const payload = parseStudioDragPayload(e.dataTransfer, activeDrag)
+            if (!payload) return
+            e.preventDefault()
+            handleDropAtTarget(payload, null, null, activePage.blocks.length)
           }}
         >
           <div
@@ -693,11 +1231,14 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
               background: canvasWidth ? 'var(--bg)' : undefined,
             }}
           >
-            {activePage.blocks.map((block) => (
+            {activePage.blocks.map((block, blockIndex) => (
               <HubBlockRenderer
                 key={block.id}
                 block={block}
                 liveData={liveData}
+                parentId={null}
+                colIndex={null}
+                blockIndex={blockIndex}
                 edit={{
                   selectedId: selectedBlockId,
                   onSelect: (id) => {
@@ -716,12 +1257,33 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
                     updateActiveBlocks((bs) => insertBlockInColumn(bs, parentId, colIdx, nb))
                     setSelectedBlockId(nb.id)
                   },
+                  activeDrag,
+                  dropIndicator,
+                  onDragStartBlock: (id) => setActiveDrag({ kind: 'block', blockId: id }),
+                  onDragEnd: clearBlockDrag,
+                  onHoverTarget: handleHoverTarget,
+                  onDropAtTarget: handleDropAtTarget,
+                  onTouchDragStart: startTouchBlockDrag,
                 }}
               />
             ))}
+            {canvasDropEndActive && activePage.blocks.length > 0 && (
+              <div
+                data-testid="drop-indicator-canvas-end"
+                aria-hidden="true"
+                style={{ height: '3px', background: 'var(--accent)', borderRadius: '999px' }}
+                className="pointer-events-none w-full"
+              />
+            )}
             {activePage.blocks.length === 0 && (
-              <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-10 text-center text-xs text-[var(--muted)]">
-                Empty page — click any block in the left drawer to start building.
+              <div
+                className={`rounded-xl border border-dashed p-10 text-center text-xs transition-colors ${
+                  canvasDropEndActive
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                    : 'border-[var(--border-strong)] text-[var(--muted)]'
+                }`}
+              >
+                Empty page — drag or click any block in the left drawer to start building.
               </div>
             )}
           </div>

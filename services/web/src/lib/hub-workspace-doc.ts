@@ -656,6 +656,167 @@ export function insertBlockInColumn(blocks: HubBlock[], parentId: string, colInd
   })
 }
 
+interface LocatedBlock {
+  block: HubBlock
+  parentId: string | null
+  colIndex: number | null
+  index: number
+}
+
+function locateBlockInTree(
+  blocks: HubBlock[],
+  blockId: string,
+  parentId: string | null = null,
+  colIndex: number | null = null,
+): LocatedBlock | null {
+  for (let i = 0; i < blocks.length; i += 1) {
+    const b = blocks[i]
+    if (b.id === blockId) {
+      return { block: b, parentId, colIndex, index: i }
+    }
+    if (b.slots) {
+      for (let ci = 0; ci < b.slots.length; ci += 1) {
+        const hit = locateBlockInTree(b.slots[ci], blockId, b.id, ci)
+        if (hit) return hit
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Pure insertion of a new block at top level (`targetParentId === null`) or inside a `Columns` slot.
+ * Returns `blocks` unchanged if the target parent does not exist or is not a `Columns` block.
+ */
+export function insertBlockAtTarget(
+  blocks: HubBlock[],
+  newBlock: HubBlock,
+  targetParentId: string | null,
+  targetColIndex: number | null,
+  targetIndex: number,
+): HubBlock[] {
+  if (!Number.isFinite(targetIndex)) return blocks
+  if (targetParentId === null) {
+    const idx = Math.max(0, Math.min(blocks.length, Math.trunc(targetIndex)))
+    const copy = [...blocks]
+    copy.splice(idx, 0, newBlock)
+    return copy
+  }
+  if (targetColIndex === null || !Number.isInteger(targetColIndex) || targetColIndex < 0 || targetColIndex > 11) {
+    return blocks
+  }
+  const parentBlk = findBlockById(blocks, targetParentId)
+  if (!parentBlk || parentBlk.type !== 'Columns') return blocks
+
+  return updateBlockById(blocks, targetParentId, (b) => {
+    const minCols = Math.max(2, Number(b.props.columns) || 2, targetColIndex + 1)
+    const cols = b.slots ? b.slots.map((c) => [...c]) : []
+    while (cols.length < minCols) cols.push([])
+    const targetCol = [...cols[targetColIndex]]
+    const idx = Math.max(0, Math.min(targetCol.length, Math.trunc(targetIndex)))
+    targetCol.splice(idx, 0, newBlock)
+    cols[targetColIndex] = targetCol
+    return { ...b, slots: cols }
+  })
+}
+
+/**
+ * Pure tree move of an existing block to top level (`targetParentId === null`) or into a `Columns` slot.
+ * - Refuses moving a block into itself or any of its own descendants (returns `blocks` unchanged).
+ * - Handles same-list index shift when `sourceIndex < targetIndex` so pre-removal drop-slot indices land accurately.
+ * - Returns `blocks` unchanged when the resolved move is a no-op.
+ */
+export function moveBlockToTarget(
+  blocks: HubBlock[],
+  blockId: string,
+  targetParentId: string | null,
+  targetColIndex: number | null,
+  targetIndex: number,
+): HubBlock[] {
+  if (!Number.isFinite(targetIndex)) return blocks
+  const found = locateBlockInTree(blocks, blockId)
+  if (!found) return blocks
+
+  if (targetParentId !== null) {
+    if (findBlockById([found.block], targetParentId) !== null) {
+      return blocks
+    }
+    if (targetColIndex === null || !Number.isInteger(targetColIndex) || targetColIndex < 0 || targetColIndex > 11) {
+      return blocks
+    }
+    const parentBlk = findBlockById(blocks, targetParentId)
+    if (!parentBlk || parentBlk.type !== 'Columns') return blocks
+  }
+
+  const sameList =
+    found.parentId === targetParentId &&
+    (targetParentId === null ? true : found.colIndex === targetColIndex)
+
+  const withoutBlock = deleteBlockById(blocks, blockId)
+  let targetLen = withoutBlock.length
+  if (targetParentId !== null) {
+    const parentAfter = findBlockById(withoutBlock, targetParentId)
+    if (!parentAfter || parentAfter.type !== 'Columns') return blocks
+    targetLen = parentAfter.slots?.[targetColIndex!]?.length ?? 0
+  }
+
+  const shiftedIndex = sameList && found.index < targetIndex ? targetIndex - 1 : targetIndex
+  const clampedIndex = Math.max(0, Math.min(targetLen, Math.trunc(shiftedIndex)))
+
+  if (sameList && clampedIndex === found.index) {
+    return blocks
+  }
+
+  return insertBlockAtTarget(withoutBlock, found.block, targetParentId, targetColIndex, clampedIndex)
+}
+
+/**
+ * Pure reorder or cross-group move of a sidebar navigation item.
+ * Handles same-group index shift and returns `items` unchanged on a no-op or missing `itemId`.
+ */
+export function moveNavItem(
+  items: HubNavItem[],
+  itemId: string,
+  targetGroup: string,
+  targetIndex: number,
+): HubNavItem[] {
+  if (!targetGroup || !Number.isFinite(targetIndex)) return items
+  const item = items.find((i) => i.id === itemId)
+  if (!item) return items
+
+  const sameGroup = item.group === targetGroup
+  const sourceGroupItems = items.filter((i) => i.group === item.group)
+  const sourceGroupIndex = sourceGroupItems.findIndex((i) => i.id === itemId)
+
+  const without = items.filter((i) => i.id !== itemId)
+  const targetGroupWithout = without.filter((i) => i.group === targetGroup)
+
+  const rawIndex = sameGroup && sourceGroupIndex < targetIndex ? targetIndex - 1 : targetIndex
+  const clampedIndex = Math.max(0, Math.min(targetGroupWithout.length, Math.trunc(rawIndex)))
+
+  if (sameGroup && clampedIndex === sourceGroupIndex) {
+    return items
+  }
+
+  const movedItem: HubNavItem = sameGroup ? item : { ...item, group: targetGroup }
+
+  if (targetGroupWithout.length === 0) {
+    return [...without, movedItem]
+  }
+
+  const result = [...without]
+  if (clampedIndex < targetGroupWithout.length) {
+    const anchorId = targetGroupWithout[clampedIndex].id
+    const flatIdx = result.findIndex((i) => i.id === anchorId)
+    result.splice(flatIdx, 0, movedItem)
+  } else {
+    const lastAnchorId = targetGroupWithout[targetGroupWithout.length - 1].id
+    const lastFlatIdx = result.findIndex((i) => i.id === lastAnchorId)
+    result.splice(lastFlatIdx + 1, 0, movedItem)
+  }
+  return result
+}
+
 
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b)

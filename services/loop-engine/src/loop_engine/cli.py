@@ -387,6 +387,19 @@ def _signals_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: PgSignalStore(dsn, env_name=args.pg_dsn_env)
 
 
+def _synergy_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's spec 0082 synergy store (leases, handoff packets, minted ids), on the checkpoints' database."""
+    if not args.pg_dsn_env:
+        from .synergy import SqliteSynergyStore
+
+        path = args.db
+        return lambda: SqliteSynergyStore(path)
+    dsn = _pg_dsn(args.pg_dsn_env)
+    from .pg_checkpoint import PgSynergyStore
+
+    return lambda: PgSynergyStore(dsn, env_name=args.pg_dsn_env)
+
+
 def _signal_system1() -> Any:
     """Optional System-1 client from HUB_SYSTEM1_* environment variables for signal radar triage, or None."""
     from .system1 import system1_from_env
@@ -725,6 +738,7 @@ def _serve(args: argparse.Namespace) -> int:
             worker_token=worker_token, vault=vault, box_controller=boxes, scheduler=scheduler,
             tty_sessions=ttys, watch_relay=watch,
             signals_factory=_signals_factory(args), signal_system1=_signal_system1(),
+            synergy_factory=_synergy_factory(args),
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)

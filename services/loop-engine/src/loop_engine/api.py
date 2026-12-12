@@ -380,6 +380,13 @@ from .signals import (
     index_signals_into_rag,
 )
 from .skill_sources import SkillSources, check_source_id
+from . import glossary as synergy_glossary
+from .handoffs import LIST_DEFAULT as HANDOFFS_DEFAULT
+from .handoffs import LIST_MAX as HANDOFFS_MAX
+from .handoffs import resume_payload
+from .leases import LIST_MAX as LEASES_MAX
+from .leases import SynergyRefused
+from .synergy import SynergyStore
 from .studio_dashboards import PAYLOAD_MAX as STUDIO_PAYLOAD_MAX
 from .studio_dashboards import StudioDashboards
 from .system1 import System1Client
@@ -493,6 +500,9 @@ RAG_CONTENT_SHOWN = 4000
 SIGNALS_OFF = "signals radar is off: serve was started without a signal store"
 SIGNALS_MAX_BODY = 256 * 1024
 SIGNAL_FILTERS = ("category", "status", "q", "source_id", "limit")
+SYNERGY_OFF = "leases, handoffs and the id mint are off: serve was started without a synergy store"
+SYNERGY_MAX_BODY = 128 * 1024
+SYNERGY_COLLECTIONS = ("leases", "handoffs", "ids", "glossary")
 VAULT_STATUS = {"vault_invalid": 400, "vault_disabled": 503, "vault_unavailable": 503}
 
 
@@ -587,6 +597,7 @@ def make_handler(
     signals_factory: Callable[[], SignalStore] | None = None,
     signal_transport: SignalTransport | None = None,
     signal_system1: System1Client | None = None,
+    synergy_factory: Callable[[], SynergyStore] | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -740,6 +751,8 @@ def make_handler(
                 return self._studio_dashboards(method, parts[3:], url.query)
             if parts[:2] == ["workbench", "signals"]:
                 return self._signals(method, parts[2:], url.query)
+            if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
+                return self._synergy(method, parts[1], parts[2:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
                 return self._box_templates(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "schedules"]:
@@ -807,6 +820,8 @@ def make_handler(
             except ChatRefused as exc:
                 self._send(exc.status, exc.body())
             except HarnessRefused as exc:
+                self._send(exc.status, exc.body())
+            except SynergyRefused as exc:  # spec 0082: a stable code and the conflicting lease, never a secret
                 self._send(exc.status, exc.body())
             except _BoxTokenEnded:  # spec 0058: the token's box has ended, so its tokens are revoked
                 self._send(401, {"error": "unauthorized", "code": "box_token_revoked"},
@@ -1668,6 +1683,77 @@ def make_handler(
 
         # --- spec 0059: the approval queue, marketplace import and Paperclip ------------------------------------------------
 
+        # --- spec 0082: zero-collision synergy (leases, handoff packets, id mint, glossary guard) ------------------
+
+        def _synergy(self, method: str, kind: str, rest: list[str], query: str) -> None:
+            if method not in ("POST", "PATCH", "DELETE") and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            routes: dict[tuple[str, int], tuple[str, ...]] = {
+                ("leases", 0): ("GET", "POST"), ("leases", 1): ("PATCH", "DELETE"),
+                ("handoffs", 0): ("GET", "POST"), ("handoffs", 1): ("GET",),
+                ("glossary", 0): ("GET",),
+            }
+            if kind == "ids" and rest == ["mint"]:
+                allowed: tuple[str, ...] = ("POST",)
+            elif kind == "glossary" and rest == ["lint"]:
+                allowed = ("POST",)
+            elif (kind, len(rest)) in routes and all(rest):
+                allowed = routes[(kind, len(rest))]
+            else:
+                raise _Refused(404, "not found")
+            if method not in allowed:
+                raise _Refused(405, "method not allowed")
+            if query and not (method == "GET" and rest == [] and kind in ("leases", "handoffs")):
+                raise _Refused(400, "only GET /workbench/leases and GET /workbench/handoffs take query parameters")
+            actor = self._workbench_actor()
+            if kind == "glossary":
+                if method == "GET":
+                    return self._send(200, synergy_glossary.catalog())
+                body = self._body(SYNERGY_MAX_BODY)
+                if set(body) - {"text", "mode"} or "text" not in body:
+                    raise _Refused(400, 'the body is {"text", "mode"?}')
+                try:
+                    return self._send(200, synergy_glossary.lint(body["text"], body.get("mode", "advisory")))
+                except ValueError as exc:
+                    raise _Refused(400, str(exc)) from None
+            if synergy_factory is None:
+                raise _Refused(503, SYNERGY_OFF)
+            if kind == "ids":
+                body = self._body()
+                with contextlib.closing(synergy_factory()) as store:
+                    return self._send(201, store.mint_id(body, actor=actor))
+            if kind == "leases":
+                if rest == [] and method == "GET":
+                    filters = _synergy_filters(query, ("repo", "task_id", "limit"), LEASES_MAX, 100)
+                    with contextlib.closing(synergy_factory()) as store:
+                        return self._send(200, store.list_leases(**filters))
+                if rest == []:
+                    body = self._body()
+                    with contextlib.closing(synergy_factory()) as store:
+                        made = store.acquire_lease(body, actor=actor)
+                    return self._send(201, made, {"Location": f"/workbench/leases/{made['lease']['lease_id']}"})
+                lease_id = urllib.parse.unquote(rest[0])
+                if method == "PATCH":
+                    body = self._body()
+                    with contextlib.closing(synergy_factory()) as store:
+                        return self._send(200, store.update_lease(lease_id, body, actor=actor))
+                body = self._body() if self.headers.get("Content-Length", "0") not in ("", "0") else {}
+                with contextlib.closing(synergy_factory()) as store:
+                    return self._send(200, store.release_lease(lease_id, body, actor=actor))
+            # handoffs
+            if rest == [] and method == "GET":
+                filters = _synergy_filters(query, ("task_id", "to_agent", "limit"), HANDOFFS_MAX, HANDOFFS_DEFAULT)
+                with contextlib.closing(synergy_factory()) as store:
+                    return self._send(200, store.list_handoffs(**filters))
+            if rest == []:
+                body = self._body(SYNERGY_MAX_BODY)
+                with contextlib.closing(synergy_factory()) as store:
+                    made = store.create_handoff(body, actor=actor)
+                return self._send(201, made, {"Location": f"/workbench/handoffs/{made['handoff']['handoff_id']}"})
+            with contextlib.closing(synergy_factory()) as store:
+                packet = store.get_handoff(urllib.parse.unquote(rest[0]))
+            return self._send(200, resume_payload(packet))
+
         def _workbench_actor(self) -> str:
             try:
                 return check_change_actor(self.headers.get(ACTOR_HEADER))
@@ -2163,14 +2249,15 @@ def make_handler(
 _LOG_ROOTS = frozenset({"healthz", "graphs", "runs", "pressure", "workbench"})
 _LOG_COLLECTIONS = frozenset({*(c for c, _, _ in WORKBENCH_ROUTES), "tasks", "ontology", "facts", "rag", "harness",
                               "secrets", "boxes", "schedules", "skill-sources", "box-templates", "approvals",
-                              "paperclip", "studio", "signals"})
+                              "paperclip", "studio", "signals", "leases", "handoffs", "ids", "glossary"})
 _LOG_TASK_ACTIONS = frozenset(a for _, a in TASK_ROUTES if a)
 _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"ingest", "search"}),
                           "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"}),
                           "secrets": frozenset({"status"}), "boxes": frozenset({"status"}),
                           "box-templates": frozenset({"preview"}), "marketplace": frozenset({"import"}),
                           "paperclip": frozenset({"status", "tasks"}), "studio": frozenset({"dashboards"}),
-                          "signals": frozenset({"sources", "ingest"})}
+                          "signals": frozenset({"sources", "ingest"}), "ids": frozenset({"mint"}),
+                          "glossary": frozenset({"lint"})}
 _LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat", "messages", "lessons"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
@@ -2286,6 +2373,16 @@ def _signal_filters(query: str) -> dict[str, Any]:
     return out
 
 
+def _synergy_filters(query: str, keys: tuple[str, ...], limit_max: int, limit_default: int) -> dict[str, Any]:
+    """Spec 0082's list queries: the named filters and limit, each at most once."""
+    parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(parsed) - set(keys) or any(len(v) != 1 for v in parsed.values()):
+        raise _Refused(400, f"the query takes {', '.join(keys)}, once each")
+    out: dict[str, Any] = {k: parsed[k][0] for k in keys if k != "limit" and k in parsed}
+    out["limit"] = _int(parsed["limit"][0], "limit", 1, limit_max) if "limit" in parsed else limit_default
+    return out
+
+
 def _rag_ingest(factory: Callable[[], RagStore], body: dict) -> tuple[int, dict]:
     """POST /workbench/rag/ingest: the text chunked and stored once; 201 when new, 200 when it was there."""
     if set(body) - {"source_ref", "text", "title", "target_tokens", "overlap_tokens"} or "text" not in body:
@@ -2384,6 +2481,7 @@ def make_server(
     signals_factory: Callable[[], SignalStore] | None = None,
     signal_transport: SignalTransport | None = None,
     signal_system1: System1Client | None = None,
+    synergy_factory: Callable[[], SynergyStore] | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -2406,7 +2504,7 @@ def make_server(
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
-                     signals_factory, signal_transport, signal_system1),
+                     signals_factory, signal_transport, signal_system1, synergy_factory),
     )
     server.daemon_threads = True
     return server

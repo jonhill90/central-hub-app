@@ -3,7 +3,8 @@ import { Radar } from 'lucide-react'
 import { SESSION_COOKIE } from '@/lib/auth/guard'
 import { configured } from '@/lib/loop-control'
 import { loadSignalsView } from '@/lib/signals-control'
-import { SignalsRadar, parseSignalsTab } from '@/components/SignalsRadar'
+import { SignalsRadar } from '@/components/SignalsRadar'
+import { parseSignalsTab } from '@/lib/page-views'
 
 export const dynamic = 'force-dynamic'
 

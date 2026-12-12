@@ -41,13 +41,8 @@ import {
   type SignalsView,
 } from '@/lib/signals'
 
-export type SignalsTab = 'feed' | 'sources'
-
-export function parseSignalsTab(raw?: string | null): SignalsTab {
-  const k = (raw ?? '').trim().toLowerCase()
-  if (k === 'sources' || k === 'source' || k === 'feeds' || k === 'catalog') return 'sources'
-  return 'feed'
-}
+import { parseSignalsTab, type SignalsTab } from '@/lib/page-views'
+export { parseSignalsTab, type SignalsTab }
 
 interface ActionResult<T> {
   ok: boolean

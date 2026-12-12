@@ -1035,15 +1035,20 @@ function upgradeV3ToV4(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { 
 
   const legacyById = new Map(LEGACY_V3_NAV_ITEMS.map((i) => [i.id, i]))
   const v4ById = new Map(DEFAULT_NAV_ITEMS.map((i) => [i.id, i]))
+  const existingIds = new Set(items.map((i) => i.id))
   const kept: HubNavItem[] = []
   const seen = new Set<string>()
   for (const item of items) {
     const legacy = legacyById.get(item.id)
     if (legacy && sameJson(item, legacy)) {
       const next = v4ById.get(V3_ITEM_REMAP[item.id] ?? item.id)
-      if (next && !seen.has(next.id)) {
-        kept.push(next)
-        seen.add(next.id)
+      if (next) {
+        const collidesWithOther = next.id !== item.id && (seen.has(next.id) || existingIds.has(next.id))
+        const resolved = collidesWithOther ? { ...next, id: item.id } : next
+        if (!seen.has(resolved.id)) {
+          kept.push(resolved)
+          seen.add(resolved.id)
+        }
       }
       continue
     }

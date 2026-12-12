@@ -304,6 +304,28 @@ describe('lossless migrateWorkspaceDoc v1 -> v2 -> v3 -> v4 chain', () => {
       href: '/operations/approvals',
       group: 'operations',
     })
+
+    // Case C: user already had a custom nav item with id 'approvals' -> BOTH survive without collision or data loss
+    const customApprovals: HubNavItem = {
+      id: 'approvals',
+      label: 'My Custom Approvals',
+      href: '/p/custom-approvals',
+      icon: 'star',
+      group: 'team-links',
+    }
+    const collidingV3 = {
+      ...deletedAprV3,
+      navItems: [customApprovals, ...LEGACY_V3_NAV_ITEMS],
+    }
+    const outCollide = migrateWorkspaceDoc(collidingV3)!
+    const byIdCollide = new Map(outCollide.navItems.map((i) => [i.id, i]))
+    expect(byIdCollide.get('approvals')).toEqual(customApprovals)
+    expect(byIdCollide.get('connect-apr')).toMatchObject({
+      id: 'connect-apr',
+      label: 'Approvals',
+      href: '/operations/approvals',
+      group: 'operations',
+    })
   })
 })
 

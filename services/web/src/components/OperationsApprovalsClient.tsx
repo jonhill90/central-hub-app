@@ -75,7 +75,7 @@ export function OperationsApprovalsClient({
         role="tabpanel"
         id={`op-apr-panel-${activeView}`}
         aria-labelledby={`op-apr-tab-${activeView}`}
-        className="cx-view-panel"
+        className="cx-view-panel hub-sf-scroll"
         data-view-panel={activeView}
       >
         {activeView === 'writes' && (

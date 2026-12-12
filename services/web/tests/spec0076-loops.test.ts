@@ -155,7 +155,7 @@ describe('the /loops page (spec 0076)', () => {
   it('is its own page with single-screen ?view=graphs | schedules tabs, not the Runs page', async () => {
     delete process.env.LOOP_ENGINE_API_URL
     const h = html(await LoopsPage({ searchParams: Promise.resolve({ graph: 'graph-evolve.json' }) }))
-    expect(h).toMatch(/<div class="wb-page-head"><h1><svg[^>]*lucide-workflow[^>]*>.*<\/svg> Loops<\/h1>/)
+    expect(h).toMatch(/<div class="wb-page-head(?: hub-sf-head)?"><h1><svg[^>]*lucide-workflow[^>]*>.*<\/svg> Loops<\/h1>/)
     expect(h).toContain('Graphs &amp; nested loops')
     expect(h).toContain('data-testid="loops-view-switcher"')
     expect(h).toContain('data-testid="loops-explorer" data-graph-source="bundled"')

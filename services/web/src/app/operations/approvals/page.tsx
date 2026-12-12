@@ -14,8 +14,8 @@ export default async function OperationsApprovalsPage(props: { searchParams?: Se
   const sp = props?.searchParams ? await props.searchParams : {}
   const { loopConfigured, view, approvals, vault, asks } = await operationsApprovalsView()
   return (
-    <>
-      <div className="wb-page-head">
+    <div className="hub-sf-page" data-testid="screenfit-page">
+      <div className="wb-page-head hub-sf-head">
         <h1><ClipboardCheck size={24} aria-hidden="true" /> Approvals &amp; Human Gates</h1>
         <p className="muted">Review queued write actions on approval-gated service integrations and unblock loop runs paused on an operator question.</p>
       </div>
@@ -27,6 +27,6 @@ export default async function OperationsApprovalsPage(props: { searchParams?: Se
         vault={vault}
         asks={asks}
       />
-    </>
+    </div>
   )
 }

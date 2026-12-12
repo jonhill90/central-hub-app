@@ -46,8 +46,8 @@ export default async function Systems(props: { searchParams?: Search }) {
   })
   const command = { cards, proxmox: px, ...connectorsRead(sys.view), paperclip: sys.paperclip, inCluster, ...agents }
   return (
-    <>
-      <div className="wb-page-head">
+    <div className="hub-sf-page" data-testid="screenfit-page">
+      <div className="wb-page-head hub-sf-head">
         <h1><Server size={24} aria-hidden="true" /> Fleet &amp; Hosts</h1>
         <p className="muted">Live read-only health strip, filterable fleet inventory, and Proxmox hypervisor racks across Home Lab and VPS &amp; Edge.</p>
       </div>
@@ -58,6 +58,6 @@ export default async function Systems(props: { searchParams?: Search }) {
         live={fleetLive(agents)}
         proxmox={px}
       />
-    </>
+    </div>
   )
 }

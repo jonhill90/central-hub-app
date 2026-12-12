@@ -14,8 +14,8 @@ export default async function SystemsSandboxesPage(props: { searchParams?: Searc
   const sp = props?.searchParams ? await props.searchParams : {}
   const data = await sandboxesPageView()
   return (
-    <>
-      <div className="wb-page-head">
+    <div className="hub-sf-page" data-testid="screenfit-page">
+      <div className="wb-page-head hub-sf-head">
         <h1><Boxes size={24} aria-hidden="true" /> Sandboxes &amp; Boxes</h1>
         <p className="muted">Author digest-pinned container templates, preview hardened Kubernetes Job and NetworkPolicy manifests, and inspect active agent boxes.</p>
       </div>
@@ -31,6 +31,6 @@ export default async function SystemsSandboxesPage(props: { searchParams?: Searc
         boxList={data.boxList}
         boxNote={data.boxNote}
       />
-    </>
+    </div>
   )
 }

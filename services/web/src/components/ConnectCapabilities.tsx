@@ -127,7 +127,7 @@ export function ConnectorsTab({
         role="tabpanel"
         id={`cx-sys-panel-${activeView}`}
         aria-labelledby={`cx-sys-tab-${activeView}`}
-        className="cx-view-panel"
+        className="cx-view-panel hub-sf-scroll"
         data-view-panel={activeView}
       >
         {activeView === 'integrations' && (

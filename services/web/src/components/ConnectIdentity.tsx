@@ -76,7 +76,7 @@ export function ConnectIdentity({
         role="tabpanel"
         id={`cx-id-panel-${activeView}`}
         aria-labelledby={`cx-id-tab-${activeView}`}
-        className="cx-view-panel"
+        className="cx-view-panel hub-sf-scroll"
         data-view-panel={activeView}
       >
         {activeView === 'sso' && (

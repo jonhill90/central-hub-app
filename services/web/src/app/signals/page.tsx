@@ -23,8 +23,8 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
       })()
 
   return (
-    <>
-      <div className="wb-page-head">
+    <div className="hub-sf-page" data-testid="screenfit-page">
+      <div className="wb-page-head hub-sf-head">
         <h1>
           <Radar size={24} aria-hidden="true" /> Signals
         </h1>
@@ -33,7 +33,9 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
           and GitHub releases), System-1 topic &amp; entity triage, and opt-in Hybrid Dense RAG indexing.
         </p>
       </div>
-      <SignalsRadar initialView={view} initialTab={initialTab} />
-    </>
+      <div className="hub-sf-scroll" data-testid="signals-screenfit-body">
+        <SignalsRadar initialView={view} initialTab={initialTab} />
+      </div>
+    </div>
   )
 }

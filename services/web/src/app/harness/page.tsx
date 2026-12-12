@@ -53,8 +53,8 @@ export default async function Harness({ searchParams }: { searchParams: Promise<
   }
 
   return (
-    <>
-      <div className="wb-page-head">
+    <div className="hub-sf-page" data-testid="screenfit-page">
+      <div className="wb-page-head hub-sf-head">
         <h1><Layers size={24} aria-hidden="true" /> System Architecture</h1>
         <p className="muted">
           Control-plane topology, C4 model, and Hub API reference. Agent harnesses live on{' '}
@@ -72,6 +72,6 @@ export default async function Harness({ searchParams }: { searchParams: Promise<
         }}
         apiSurface={API_SURFACE}
       />
-    </>
+    </div>
   )
 }

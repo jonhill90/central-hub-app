@@ -1192,9 +1192,19 @@ def build_metrics(results: list[dict], db_counts: dict, mode: str = MODE, baseli
             f = evaluate_facts(r.get("graph"), widths[r["viewport"]])
             assertions[r["viewport"]] = {"pass": not f, "failures": f}
     ui_layout_pass = bool(layout) and all(c["pass"] for by in layout.values() for c in by.values())
+    ux_checks: dict = {}
+    for r in [*results, *(run_results or [])]:
+        ux = r.get("ux")
+        if isinstance(ux, dict):
+            ux_checks.setdefault(r["route"], {})[r["viewport"]] = {
+                "pass": bool(ux.get("ok")),
+                "failures": list(ux.get("failures") or []),
+            }
+    ux_pass = all(c["pass"] for by in ux_checks.values() for c in by.values())
     return {"schema": "hub-realdata-metrics/1", "mode": mode, "wave1_thresholds": WAVE1, "db_counts": db_counts,
             "facts": facts, "facts_assertions": assertions, "route_checks": route_checks, "routes": routes,
-            "ui_layout": layout, "ui_layout_pass": ui_layout_pass, "spec0062_checks": checks,
+            "ui_layout": layout, "ui_layout_pass": ui_layout_pass, "ux_checks": ux_checks, "ux_pass": ux_pass,
+            "spec0062_checks": checks,
             "spec0062_pass": bool(checks) and all(c["pass"] for by in checks.values() for c in by.values()),
             "spec0063_checks": webgl,
             "spec0063_pass": bool(webgl) and all(c["pass"] for by in webgl.values() for c in by.values()),
@@ -1266,6 +1276,9 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
                 for v, c in by.items() if not c["pass"]}
     if metrics["beats79_seed_failures"]:
         b79_fail["seeds"] = metrics["beats79_seed_failures"]
+    ux_fail = {f"{route} {v}": c["failures"] for route, by in (metrics.get("ux_checks") or {}).items()
+               for v, c in by.items() if not c["pass"]}
+    ux_pass = metrics.get("ux_pass", True)
     assert_facts = bool(metrics["facts_assertions"]) and not facts_fail
     match = counts_match(header, db_counts)
     return {
@@ -1335,9 +1348,12 @@ def build_manifest(*, out: Path, metrics: dict, facts_sql: Path, facts_sha256: s
         "assert_beats79_pass": metrics["beats79_pass"],
         "beats79_failures": b79_fail,
         "beats79_seeds": {k: v for k, v in (metrics.get("beats79_seeds") or {}).items() if isinstance(v, bool)},
+        # IA v3: visual density gate (UX-01..UX-05).
+        "assert_ux_pass": ux_pass,
+        "ux_failures": ux_fail,
         # Only a real export whose header the database matches can pass: a fixture self-test never does.
         "gate_pass": (mode == MODE and match and assert_facts and not route_fail and db_counts.get("loop_rows") == 0
-                      and metrics["ui_layout_pass"] and metrics["spec0062_pass"] and metrics["spec0063_pass"]
+                      and metrics["ui_layout_pass"] and ux_pass and metrics["spec0062_pass"] and metrics["spec0063_pass"]
                       and metrics["spec0066_pass"] and metrics["brain_pass"] and metrics["run_detail_pass"]
                       and metrics["spec0070_pass"] and metrics["spec0071_pass"] and metrics["spec0072_pass"]
                       and metrics["spec0074_pass"] and metrics["beats79_pass"] and metrics["spec0073_pass"]),
@@ -1984,6 +2000,7 @@ def harness(args: argparse.Namespace) -> int:
                                    for r in results + run_results if r["route"] in (RUNS_RUN["key"], FACTS_RUN["key"], WIKI_RUN["key"], BRAIN["key"])},
                       "loop_definition_cards_source": sorted({r.get("loop_definition_cards_source") for r in results if r["route"] == "/runs"} - {None}),
                       "loop_rows_after_seed": db_counts["loop_rows_after_seed"],
+                      "assert_ux_pass": manifest["assert_ux_pass"], "ux_failures": manifest["ux_failures"],
                       "gate_pass": manifest["gate_pass"], "db_counts": {k: db_counts[k] for k in ("entities", "evidence", "facts", "entity_to_entity_edges", "loop_rows")},
                       "facts": metrics["facts"], "facts_failures": manifest["facts_failures"],
                       "route_failures": manifest["route_failures"]}, indent=2, sort_keys=True))

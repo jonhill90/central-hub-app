@@ -16,6 +16,8 @@ export interface ManagedTask {
   doneWhen?: string
   notes?: string
   hasProof?: boolean
+  /** The loop run this task is linked to (work board `run_id`), when it has one. */
+  runId?: string | null
   source?: 'api' | 'backlog' | 'local'
   version?: number
   updatedAt?: string

@@ -79,11 +79,13 @@ describe('the H1 Twin Rolling Hills mark (spec 0034)', () => {
 })
 
 describe('the grouped side menu (spec 0034; collapsible core + drawers since spec 0081)', () => {
-  it('shows the six core links and four collapsible drawers (Infra, Connect, Build, Admin), Profile collapsed, and no Lab Map', () => {
+  it('shows the five core links and four collapsible drawers (Knowledge, Infra, Connect, Admin), Profile collapsed, and no Lab Map', () => {
     const html = side(render('/'))
-    for (const href of ['/', '/studio', '/chat', '/work', '/agents', '/notebook']) expect(html).toContain(`href="${href}"`)
-    for (const group of ['Infra', 'Connect', 'Build', 'Admin']) expect(html).toContain(`>${group}</span>`)
-    expect(html.match(/<a /g)).toHaveLength(6)
+    for (const href of ['/', '/studio', '/chat', '/work', '/agents']) expect(html).toContain(`href="${href}"`)
+    expect(html).not.toContain('href="/notebook"')
+    for (const group of ['Knowledge', 'Infra', 'Connect', 'Admin']) expect(html).toContain(`>${group}</span>`)
+    expect(html).not.toContain('>Build</span>')
+    expect(html.match(/<a /g)).toHaveLength(5)
     expect(html).not.toContain('href="/profile"')
     // Spec 0049: the stale Lab Map is gone from the menu: no disclosure, and no area or room link.
     expect(html).not.toContain('lab-map')

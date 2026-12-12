@@ -97,6 +97,7 @@ import {
 } from '@/lib/tinker-chat-state'
 import { RichMessage } from './ChatWorkspace'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
+import { LiveLoopOverlay } from './LiveLoopOverlay'
 
 export interface ChatAgentItem {
   id: string
@@ -1279,17 +1280,10 @@ export function TinkerChat({
           <div className="tkr-vnc-frame">
             <div className="tkr-vnc-chrome">
               <span>Active Loop State Machine</span>
-              <span>19 bundled graphs</span>
+              <span>{activeServerThread?.run_id ? `run ${activeServerThread.run_id}` : 'no run attached'}</span>
             </div>
-            <div style={{ padding: 20, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              {['Plan', 'Execute', 'Verify', 'Deliver'].map((step, idx) => (
-                <div key={step} style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
-                  <span className={`tkr-badge${idx === 1 ? ' ok' : ''}`} style={{ padding: '8px 14px', fontSize: 13 }}>
-                    {step}
-                  </span>
-                  {idx < 3 && <span style={{ color: 'var(--muted)' }}>→</span>}
-                </div>
-              ))}
+            <div style={{ padding: 12 }}>
+              <LiveLoopOverlay runId={activeServerThread?.run_id ?? null} idPrefix="chat-llo" />
             </div>
           </div>
         )}

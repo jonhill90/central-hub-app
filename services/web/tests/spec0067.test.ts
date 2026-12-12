@@ -36,11 +36,11 @@ const LEAK = new RegExp(['/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini'
 
 describe('the side menu in four sections (spec 0067)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('has Command, Fleet & Infra, Knowledge and Tools with thirteen links (spec 0076: Loops), /harness named Architecture', () => {
+  it('has Command, Fleet & Infra, Knowledge and Tools with sixteen links (spec 0076: Loops; IA v3: Library, Memories, Signals), /harness named Architecture', () => {
     expect(nav.sections.map((s) => s.label)).toEqual(['Command', 'Fleet & Infra', 'Knowledge', 'Tools'])
     const links = nav.sections.flatMap((s) => s.links)
-    expect(links).toHaveLength(13)
-    expect(links.map((l) => l.href)).toEqual(['/', '/work', '/runs', '/loops', '/chat', '/agents', '/systems', '/connect', '/notebook', '/facts', '/studio', '/harness', '/dictionary'])
+    expect(links).toHaveLength(16)
+    expect(links.map((l) => l.href)).toEqual(['/', '/work', '/runs', '/loops', '/chat', '/agents', '/systems', '/connect', '/notebook', '/knowledge/library', '/knowledge/memories', '/facts', '/signals', '/studio', '/harness', '/dictionary'])
     const harness = links.find((l) => l.href === '/harness')!
     expect(harness.label).toBe('Architecture')
     expect(harness.hint).toMatch(/harness/i)
@@ -61,7 +61,7 @@ describe('the side menu in four sections (spec 0067)', () => {
     expect(filterLinks(links, 'harness').map((l) => l.href)).toEqual(['/harness'])
   })
   it('CI counts the six core links open in the side menu on SSR (spec 0081)', () => {
-    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 6')
+    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 5')
   })
 })
 

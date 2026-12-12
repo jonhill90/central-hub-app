@@ -1500,6 +1500,7 @@ export function HubBlockRenderer({
       return wrap(
         <Link
           href={String(p.href || '/')}
+          data-kpi="tile"
           className={`group flex min-w-0 flex-col justify-between gap-1.5 no-underline transition-colors sm:gap-2 ${
             isMinimal
               ? 'rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2.5 hover:bg-[var(--surface)] sm:border-0 sm:bg-transparent sm:px-2 sm:py-2.5'
@@ -1512,7 +1513,7 @@ export function HubBlockRenderer({
           </div>
           <div className="hub-kpi-valrow">
             <span className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">{val}</span>
-            {sub && <span className="truncate text-[11px] text-[var(--muted)] sm:text-[11.5px]">{sub}</span>}
+            {sub && <span data-kpi-subtitle="" className="truncate text-[11px] text-[var(--muted)] sm:text-[11.5px]">{sub}</span>}
           </div>
         </Link>,
       )

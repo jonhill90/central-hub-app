@@ -166,7 +166,7 @@ describe('the visual dictionary (spec 0050)', () => {
     expect(nav.sections.find((s) => s.id === 'tools')!.links.map((l) => l.href)).toContain('/dictionary')
     expect(filterLinks(flattenNav(nav), 'dict').map((l) => l.href)).toEqual(['/dictionary'])
     // Spec 0081: CleanSidebarNav renders the six core workspace links open on SSR (drawers collapsed by default).
-    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 6')
+    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 5')
   })
 })
 

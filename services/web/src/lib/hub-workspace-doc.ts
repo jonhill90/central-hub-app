@@ -55,7 +55,7 @@ export interface HubPageDoc {
 }
 
 export interface HubWorkspaceDoc {
-  schemaVersion: 1
+  schemaVersion: 2
   theme: HubThemePreset
   density: HubDensity
   navGroups: HubNavGroup[]
@@ -296,14 +296,51 @@ export function makeBlock(type: HubBlockType): HubBlock {
   }
 }
 
+/** IA v3 (schemaVersion 2): the Knowledge drawer holds every "what the hub knows" surface; core stays a short rail. */
 export const DEFAULT_NAV_GROUPS: HubNavGroup[] = [
+  { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
+  { id: 'infra', label: 'Infra', icon: 'server', defaultOpen: false },
+  { id: 'connect', label: 'Connect', icon: 'plug', defaultOpen: false },
+  { id: 'admin', label: 'Admin', icon: 'settings', defaultOpen: false },
+]
+
+export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
+  { id: 'home', label: 'Home', href: '/', icon: 'home', group: 'core', pageId: 'home' },
+  { id: 'chat', label: 'Chat', href: '/chat', icon: 'chat', group: 'core' },
+  { id: 'tasks', label: 'Work', href: '/work', icon: 'tasks', group: 'core' },
+  { id: 'agents', label: 'Agents', href: '/agents', icon: 'bot', group: 'core' },
+  { id: 'dashboards', label: 'Studio', href: '/studio', icon: 'dashboard', group: 'core', pageId: 'studio-overview' },
+
+  { id: 'notebook', label: 'Notebook', href: '/notebook', icon: 'book', group: 'knowledge' },
+  { id: 'library', label: 'Library & Context', href: '/knowledge/library', icon: 'database', group: 'knowledge' },
+  { id: 'memories', label: 'Memories', href: '/knowledge/memories', icon: 'sparkles', group: 'knowledge' },
+  { id: 'dictionary', label: 'Dictionary', href: '/dictionary', icon: 'booka', group: 'knowledge' },
+  { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'knowledge' },
+  { id: 'signals', label: 'Signals', href: '/signals', icon: 'radar', group: 'knowledge' },
+  { id: 'loops', label: 'Loop Definitions', href: '/loops', icon: 'workflow', group: 'knowledge' },
+
+  { id: 'systems', label: 'Systems', href: '/systems', icon: 'server', group: 'infra' },
+  { id: 'runs', label: 'Runs', href: '/runs', icon: 'activity', group: 'infra' },
+  { id: 'architecture', label: 'Harness', href: '/harness', icon: 'layers', group: 'infra' },
+
+  { id: 'connect-ai', label: 'AI & Harnesses', href: '/connect', icon: 'cpu', group: 'connect' },
+  { id: 'connect-id', label: 'Identity & Auth', href: '/connect/identity', icon: 'shield', group: 'connect' },
+  { id: 'connect-sys', label: 'Platform & MCP', href: '/connect/systems', icon: 'plug', group: 'connect' },
+  { id: 'connect-ext', label: 'Extensions & Skills', href: '/connect/extensions', icon: 'sparkles', group: 'connect' },
+  { id: 'connect-grd', label: 'Approvals & Guardrails', href: '/connect/guardrails', icon: 'lock', group: 'connect' },
+
+  { id: 'profile', label: 'Preferences', href: '/profile', icon: 'user', group: 'admin' },
+]
+
+/** The schemaVersion 1 defaults, frozen: used only to tell an untouched stored doc from a customized one. */
+export const LEGACY_V1_NAV_GROUPS: HubNavGroup[] = [
   { id: 'infra', label: 'Infra', icon: 'server', defaultOpen: false },
   { id: 'connect', label: 'Connect', icon: 'plug', defaultOpen: false },
   { id: 'build', label: 'Build', icon: 'hammer', defaultOpen: false },
   { id: 'admin', label: 'Admin', icon: 'settings', defaultOpen: false },
 ]
 
-export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
+export const LEGACY_V1_NAV_ITEMS: HubNavItem[] = [
   { id: 'home', label: 'Home', href: '/', icon: 'home', group: 'core', pageId: 'home' },
   { id: 'dashboards', label: 'Dashboards', href: '/studio', icon: 'dashboard', group: 'core', pageId: 'studio-overview' },
   { id: 'chat', label: 'Chat', href: '/chat', icon: 'chat', group: 'core' },
@@ -451,7 +488,7 @@ export const DEFAULT_PAGES: HubPageDoc[] = [
 ]
 
 export const DEFAULT_WORKSPACE_DOC: HubWorkspaceDoc = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   theme: 'paperclip',
   density: 'comfortable',
   navGroups: DEFAULT_NAV_GROUPS,
@@ -617,4 +654,71 @@ export function insertBlockInColumn(blocks: HubBlock[], parentId: string, colInd
     }
     return b
   })
+}
+
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/** schemaVersion 1 default item id -> schemaVersion 2 item id it became (null: dropped, replaced by `notebook`). */
+const V1_ITEM_REMAP: Record<string, string> = { knowledge: 'notebook' }
+const V2_NEW_ITEM_IDS = ['library', 'memories'] as const
+
+/**
+ * Upgrades a stored schemaVersion 1 workspace doc to schemaVersion 2 (IA v3 Knowledge drawer).
+ * - Untouched v1 nav (exactly the old defaults) is replaced wholesale by the v2 defaults.
+ * - A customized nav keeps every user-edited default item, custom item and custom group in place; only items still
+ *   equal to their v1 default are moved to the v2 definition. Missing v2 defaults are appended; the empty legacy
+ *   `build` drawer is dropped.
+ * - Pages, theme and density are never touched. Returns null when the input is not a v1/v2 doc with pages.
+ */
+export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
+  if (!input || typeof input !== 'object') return null
+  const raw = input as Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { schemaVersion?: number }
+  if (raw.schemaVersion !== 1 && raw.schemaVersion !== 2) return null
+  if (!Array.isArray(raw.pages) || raw.pages.length === 0) return null
+  if (raw.schemaVersion === 2) return raw as HubWorkspaceDoc
+
+  const groups = Array.isArray(raw.navGroups) ? raw.navGroups : LEGACY_V1_NAV_GROUPS
+  const items = Array.isArray(raw.navItems) ? raw.navItems : LEGACY_V1_NAV_ITEMS
+  const base = { ...raw, schemaVersion: 2 as const } as HubWorkspaceDoc
+
+  if (sameJson(groups, LEGACY_V1_NAV_GROUPS) && sameJson(items, LEGACY_V1_NAV_ITEMS)) {
+    return { ...base, navGroups: DEFAULT_NAV_GROUPS, navItems: DEFAULT_NAV_ITEMS }
+  }
+
+  const legacyById = new Map(LEGACY_V1_NAV_ITEMS.map((i) => [i.id, i]))
+  const v2ById = new Map(DEFAULT_NAV_ITEMS.map((i) => [i.id, i]))
+  const kept: HubNavItem[] = []
+  const seen = new Set<string>()
+  for (const item of items) {
+    const legacy = legacyById.get(item.id)
+    if (legacy && sameJson(item, legacy)) {
+      const next = v2ById.get(V1_ITEM_REMAP[item.id] ?? item.id)
+      if (next && !seen.has(next.id)) {
+        kept.push(next)
+        seen.add(next.id)
+      }
+      continue
+    }
+    kept.push(item)
+    seen.add(item.id)
+  }
+  // Only the routes that are new in v2 are appended; a default the user deleted in v1 stays deleted.
+  const known = new Set(kept.map((i) => i.id))
+  for (const id of V2_NEW_ITEM_IDS) {
+    const def = v2ById.get(id)
+    if (def && !known.has(id)) kept.push(def)
+  }
+
+  const usedGroups = new Set(kept.map((i) => i.group))
+  const legacyGroup = new Map(LEGACY_V1_NAV_GROUPS.map((g) => [g.id, g]))
+  const nextGroups = groups.filter((g) => {
+    const legacy = legacyGroup.get(g.id)
+    return !(legacy && g.id === 'build' && sameJson(g, legacy) && !usedGroups.has(g.id))
+  })
+  const knowledgeGroup = DEFAULT_NAV_GROUPS.find((g) => g.id === 'knowledge')!
+  const navGroups = nextGroups.some((g) => g.id === 'knowledge') ? nextGroups : [knowledgeGroup, ...nextGroups]
+  return { ...base, navGroups, navItems: kept }
 }

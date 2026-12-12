@@ -98,6 +98,7 @@ export const HUB_ICON_NAMES = [
   'lock',
   'bell',
   'compass',
+  'radar',
   'star',
   'heart',
 ] as const
@@ -320,6 +321,7 @@ export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
   { id: 'connect-ext', label: 'Extensions & Skills', href: '/connect/extensions', icon: 'sparkles', group: 'connect' },
   { id: 'connect-grd', label: 'Approvals & Guardrails', href: '/connect/guardrails', icon: 'lock', group: 'connect' },
 
+  { id: 'signals', label: 'Signals', href: '/signals', icon: 'radar', group: 'build' },
   { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'build' },
   { id: 'dictionary', label: 'Visual Dictionary', href: '/dictionary', icon: 'booka', group: 'build' },
   { id: 'architecture', label: 'Architecture', href: '/harness', icon: 'layers', group: 'build' },

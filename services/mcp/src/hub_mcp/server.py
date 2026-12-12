@@ -20,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from hub_mcp import (auth, c1, chat, gateway_policy, gateway_proxy, graph, knowledge, loop_control, loops, notebook,
-                     orient, paperclip, remote, work)
+                     orient, paperclip, remote, signals, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -511,6 +511,53 @@ def paperclip_tasks(connector_id: str, status: str | None = None, limit: int = 1
 if paperclip.enabled():
     mcp.tool()(paperclip_status)
     mcp.tool()(paperclip_tasks)
+
+
+# Opt-in Research & Signal Radar tools, registered only with HUB_MCP_SIGNALS_ENABLED=1 (signals.py), preserving the
+# default 37-tool contract (spec 0080).
+def signals_list(
+    category: str | None = None,
+    status: str | None = None,
+    q: str | None = None,
+    source_id: str | None = None,
+    limit: int = 25,
+) -> dict:
+    """List ingested research and engineering signals (GET /workbench/signals), newest first, with status counts and
+    source summary. Filter by category, status (new | saved | triaged | promoted | dismissed), keyword q, or source_id;
+    limit 1..200. Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return signals.list_signals(category, status, q, source_id, limit)
+
+
+def signals_sources() -> dict:
+    """List configured public signal feed sources (GET /workbench/signals/sources): source_id, name, kind, url,
+    category, enabled, etag and last_fetched_at, with total and enabled counts. Read-only: any signed-in caller. Off
+    unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return signals.list_sources()
+
+
+def signals_triage(signal_id: str, status: str) -> dict:
+    """Update one signal's triage status (PATCH /workbench/signals/<signal_id>): new | saved | triaged | promoted |
+    dismissed (`triaged` maps to `saved`; `saved` and `promoted` index into RagStore when configured). Admin only and
+    off unless HUB_MCP_LOOP_API_URL is set, as loop_start.
+    """
+    return signals.triage(signal_id, status)
+
+
+def signals_ingest(source_id: str, max_items: int = 25, index_rag: bool = False) -> dict:
+    """Fetch, parse, deduplicate, System-1 triage, and store items from one enabled signal feed source
+    (POST /workbench/signals/ingest). max_items 1..50; index_rag true chunks and indexes ingested items into RagStore.
+    Admin only and off unless HUB_MCP_LOOP_API_URL is set, as loop_start.
+    """
+    return signals.ingest(source_id, max_items, index_rag)
+
+
+if signals.enabled():
+    mcp.tool()(signals_list)
+    mcp.tool()(signals_sources)
+    mcp.tool()(signals_triage)
+    mcp.tool()(signals_ingest)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

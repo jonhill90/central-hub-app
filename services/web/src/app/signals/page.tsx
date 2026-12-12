@@ -1,0 +1,32 @@
+import { cookies } from 'next/headers'
+import { Radar } from 'lucide-react'
+import { SESSION_COOKIE } from '@/lib/auth/guard'
+import { configured } from '@/lib/loop-control'
+import { loadSignalsView } from '@/lib/signals-control'
+import { SignalsRadar } from '@/components/SignalsRadar'
+
+export const dynamic = 'force-dynamic'
+
+export default async function SignalsPage() {
+  const view = !configured()
+    ? await loadSignalsView(() => undefined)
+    : await (async () => {
+        const jar = await cookies()
+        return loadSignalsView(() => jar.get(SESSION_COOKIE)?.value)
+      })()
+
+  return (
+    <>
+      <div className="wb-page-head">
+        <h1>
+          <Radar size={24} aria-hidden="true" /> Signals
+        </h1>
+        <p className="muted">
+          Research &amp; Signal Radar: strict-FOSS public feeds (arXiv, Hugging Face Daily Papers, lab research blogs,
+          and GitHub releases), System-1 topic &amp; entity triage, and opt-in Hybrid Dense RAG indexing.
+        </p>
+      </div>
+      <SignalsRadar initialView={view} />
+    </>
+  )
+}

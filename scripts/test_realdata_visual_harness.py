@@ -1346,6 +1346,25 @@ class Provenance(unittest.TestCase):
             self.harness("--facts-sql", str(path))
 
 
+class UxGateManifest(unittest.TestCase):
+    def test_failed_ux_check_fails_gate_and_surfaces_ux_failures(self):
+        res = changed(WAVE1_GOOD, "/work", "desktop-dark", ux={"ok": False, "failures": ["UX-01: prose block 52 words > 45"]})
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertFalse(metrics["ux_pass"])
+            self.assertFalse(m["assert_ux_pass"])
+            self.assertFalse(m["gate_pass"])
+            self.assertEqual(m["ux_failures"], {"/work desktop-dark": ["UX-01: prose block 52 words > 45"]})
+            self.assertEqual(H.exit_code("gate", m), 1)
+
+    def test_passing_ux_check_keeps_gate_green(self):
+        res = changed(WAVE1_GOOD, "/work", "desktop-dark", ux={"ok": True, "failures": []})
+        tmp, _, metrics, m = run_manifest(WAVE1_GOOD, "gate", res=res)
+        with tmp:
+            self.assertTrue(metrics["ux_pass"] and m["assert_ux_pass"] and m["gate_pass"])
+            self.assertEqual(m["ux_failures"], {})
+
+
 class NoHomePaths(unittest.TestCase):
     FILES = ("scripts/realdata_visual_harness.py", "scripts/realdata_playwright.mjs", "scripts/test_realdata_visual_harness.py",
              "scripts/fixtures/realdata-harness-sample.sql", "docs/specs/0051-real-data-visual-verification-harness.md",

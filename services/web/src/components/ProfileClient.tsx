@@ -102,7 +102,7 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
   const mode = viewer.authMode === 'oidc' ? 'OIDC (Keycloak)' : 'Local dev (sign-in off)'
   const expires = viewer.exp ? when(new Date(viewer.exp * 1000).toISOString(), '') : null
   return (
-    <div className="profile-grid">
+    <div className="profile-grid hub-sf-scroll">
       <section className="card" aria-labelledby="p-identity">
         <div className="head"><span className="icon-box"><UserRound size={20} aria-hidden="true" /></span><h2 id="p-identity">Identity &amp; session</h2></div>
         <div className="identity">

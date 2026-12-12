@@ -135,7 +135,7 @@ export function SystemsPageClient({
         role="tabpanel"
         id={`sys-pg-panel-${activeView}`}
         aria-labelledby={`sys-pg-tab-${activeView}`}
-        className="cx-view-panel"
+        className={`cx-view-panel ${activeView === 'fleet' ? 'hub-sf-fill' : 'hub-sf-scroll'}`}
         data-view-panel={activeView}
       >
         {activeView === 'fleet' && (

@@ -74,11 +74,11 @@ export function SystemsSandboxesClient({
         role="tabpanel"
         id={`sys-sbx-panel-${activeView}`}
         aria-labelledby={`sys-sbx-tab-${activeView}`}
-        className="cx-view-panel"
+        className={`cx-view-panel ${activeView === 'templates' ? 'hub-sf-fill' : 'hub-sf-scroll'}`}
         data-view-panel={activeView}
       >
         {activeView === 'templates' && (
-          <section className="sys-boxes" id="systems-box-builder" data-testid="systems-box-builder" aria-labelledby="sys-boxes-title">
+          <section className="sys-boxes hub-sf-fill" id="systems-box-builder" data-testid="systems-box-builder" aria-labelledby="sys-boxes-title">
             <h2 className="sys-h" id="sys-boxes-title"><Boxes size={20} aria-hidden="true" /> Box Builder &amp; Templates</h2>
             <p className="muted">Build a digest-pinned container template, preview its hardened Kubernetes Job and NetworkPolicy manifests, and dry-run or launch an agent box.</p>
             <BoxTemplateBuilder

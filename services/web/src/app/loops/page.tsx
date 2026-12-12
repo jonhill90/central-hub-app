@@ -33,8 +33,8 @@ export default async function Loops({ searchParams }: { searchParams: Promise<Se
   const start = control ? await settle(startGraphs()) : null
   const schedules = await viewSchedules(control).catch(() => ({ state: 'error' as const, list: null, note: null, canWrite: false }))
   return (
-    <>
-      <div className="wb-page-head">
+    <div className="hub-sf-page" data-testid="screenfit-page">
+      <div className="wb-page-head hub-sf-head">
         <h1><Workflow size={24} aria-hidden="true" /> Loops</h1>
         <p className="muted">Graphs &amp; nested loops: inspect every state-machine playbook loop-engine can run, or manage scheduled interval triggers. Active run execution verdicts live on Runs.</p>
       </div>
@@ -49,6 +49,6 @@ export default async function Loops({ searchParams }: { searchParams: Promise<Se
         schedules={schedules}
         scheduleGraphs={(start?.graphs ?? []).map((g) => ({ name: g.name, id: g.id }))}
       />
-    </>
+    </div>
   )
 }

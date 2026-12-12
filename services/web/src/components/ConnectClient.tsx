@@ -224,7 +224,7 @@ export function ConnectClient({
             role="tabpanel"
             id={`cx-ai-panel-${modelsView}`}
             aria-labelledby={`cx-ai-tab-${modelsView}`}
-            className="cx-view-panel"
+            className="cx-view-panel hub-sf-scroll"
             data-view-panel={modelsView}
           >
             {modelsView === 'models' && (
@@ -270,7 +270,7 @@ export function ConnectClient({
             role="tabpanel"
             id={`cx-hrn-panel-${harnessesView}`}
             aria-labelledby={`cx-hrn-tab-${harnessesView}`}
-            className="cx-view-panel"
+            className="cx-view-panel hub-sf-scroll"
             data-view-panel={harnessesView}
           >
             {harnessesView === 'harnesses' && (
@@ -328,7 +328,7 @@ export function ConnectClient({
             role="tabpanel"
             id={`cx-ext-panel-${extensionsView}`}
             aria-labelledby={`cx-ext-tab-${extensionsView}`}
-            className="cx-view-panel"
+            className="cx-view-panel hub-sf-scroll"
             data-view-panel={extensionsView}
           >
             {extensionsView === 'skills' && (
@@ -605,7 +605,7 @@ function GuardrailsSection({
         role="tabpanel"
         id={`cx-grd-panel-${activeView}`}
         aria-labelledby={`cx-grd-tab-${activeView}`}
-        className="cx-view-panel"
+        className="cx-view-panel hub-sf-scroll"
         data-view-panel={activeView}
       >
         {activeView === 'budgets' && (

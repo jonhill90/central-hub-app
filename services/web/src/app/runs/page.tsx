@@ -59,38 +59,40 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
   // Spec 0074 (XR-H45, XR-H47): and the agent boxes with their terminal lines (an admin's, loop control on).
   const activity = await activityView({ runs: !failed(answer) && answer.available ? answer.runs : null, work: true, boxRead: { limit: 10, details: 3 } })
   return (
-    <>
-      <div className="wb-page-head">
+    <div className="hub-sf-page" data-testid="screenfit-page">
+      <div className="wb-page-head hub-sf-head">
         <h1><Activity size={24} aria-hidden="true" /> Runs</h1>
         <p className="muted">Live and historical loop-engine executions with status, terminal node, token usage, and sha256 receipts.{control ? ' As an admin you can start a run here, or steer, answer, or resume one from its page.' : ' It shows and never changes anything.'}</p>
       </div>
-      <div className="card my-2.5 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[13px]" data-testid="runs-loops-banner">
-        <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
-          <Workflow size={14} className="text-[var(--accent)]" aria-hidden="true" />
-          <span>Playbook topologies and interval schedules live in Loops.</span>
-        </span>
-        <Link href="/loops" className="font-medium text-[var(--accent)] no-underline hover:underline">
-          {playbookCount} playbooks &amp; scheduled triggers live on /loops →
-        </Link>
+      <div className="hub-sf-scroll" data-testid="runs-screenfit-body">
+        <div className="card my-2.5 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[13px]" data-testid="runs-loops-banner">
+          <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
+            <Workflow size={14} className="text-[var(--accent)]" aria-hidden="true" />
+            <span>Playbook topologies and interval schedules live in Loops.</span>
+          </span>
+          <Link href="/loops" className="font-medium text-[var(--accent)] no-underline hover:underline">
+            {playbookCount} playbooks &amp; scheduled triggers live on /loops →
+          </Link>
+        </div>
+        <RunsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} runs={runs} agent={agent} query={{ ...query, ...(asked ? { view } : {}) }} />
+        {control && <StartRun graphs={start?.graphs ?? null} liveEnabled={start?.liveEnabled ?? false} />}
+        <form method="get" action="/runs" className="facts-filter">
+          {asked && view === asked && <input type="hidden" name="view" value={view} />}
+          <label>Status <select name="status" defaultValue={value('status')}><option value="">any</option>{RUN_STATUSES.map((s) => (<option key={s} value={s}>{s}</option>))}</select></label>
+          <label>Limit <input name="limit" type="number" min={1} max={200} defaultValue={value('limit')} placeholder="50" /></label>
+          <button type="submit">Show</button>
+        </form>
+        {failed(answer) ? (answer.status === 400 ? <p className="needs"><strong>This filter is not allowed.</strong> {answer.error}.</p> : <p className="needs"><strong>The runs cannot be read.</strong> {answer.error}.</p>)
+          : !answer.available ? <p className="needs"><strong>Not connected.</strong> {answer.detail}{answer.reason === 'loop_schema_unavailable' ? '; the runs appear here once loop-engine’s schema loop is migrated and readable' : ''}.</p>
+          : (
+            <>
+              {answer.count > 0 && <p>{answer.count} {answer.count === 1 ? 'run' : 'runs'}{answer.filters.status ? ` with status ${answer.filters.status}` : ''}.{answer.truncated && <strong> More runs match than the limit of {answer.limit}.</strong>}</p>}
+              {/* Spec 0053: always the cockpit, its own empty state inside, so the view switcher never vanishes. */}
+              <RunsCockpit runs={answer.runs} view={view} explicit={view === asked} query={query} graphs={cockpit} selected={selected} topology={topology}
+                filtered={Boolean(answer.filters.status)} canStart={control} agent={agent} asOf={new Date().toISOString()} />
+            </>
+          )}
       </div>
-      <RunsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} runs={runs} agent={agent} query={{ ...query, ...(asked ? { view } : {}) }} />
-      {control && <StartRun graphs={start?.graphs ?? null} liveEnabled={start?.liveEnabled ?? false} />}
-      <form method="get" action="/runs" className="facts-filter">
-        {asked && view === asked && <input type="hidden" name="view" value={view} />}
-        <label>Status <select name="status" defaultValue={value('status')}><option value="">any</option>{RUN_STATUSES.map((s) => (<option key={s} value={s}>{s}</option>))}</select></label>
-        <label>Limit <input name="limit" type="number" min={1} max={200} defaultValue={value('limit')} placeholder="50" /></label>
-        <button type="submit">Show</button>
-      </form>
-      {failed(answer) ? (answer.status === 400 ? <p className="needs"><strong>This filter is not allowed.</strong> {answer.error}.</p> : <p className="needs"><strong>The runs cannot be read.</strong> {answer.error}.</p>)
-        : !answer.available ? <p className="needs"><strong>Not connected.</strong> {answer.detail}{answer.reason === 'loop_schema_unavailable' ? '; the runs appear here once loop-engine’s schema loop is migrated and readable' : ''}.</p>
-        : (
-          <>
-            {answer.count > 0 && <p>{answer.count} {answer.count === 1 ? 'run' : 'runs'}{answer.filters.status ? ` with status ${answer.filters.status}` : ''}.{answer.truncated && <strong> More runs match than the limit of {answer.limit}.</strong>}</p>}
-            {/* Spec 0053: always the cockpit, its own empty state inside, so the view switcher never vanishes. */}
-            <RunsCockpit runs={answer.runs} view={view} explicit={view === asked} query={query} graphs={cockpit} selected={selected} topology={topology}
-              filtered={Boolean(answer.filters.status)} canStart={control} agent={agent} asOf={new Date().toISOString()} />
-          </>
-        )}
-    </>
+    </div>
   )
 }

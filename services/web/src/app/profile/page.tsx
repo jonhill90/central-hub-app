@@ -9,12 +9,12 @@ export const dynamic = 'force-dynamic'
 export default async function Profile() {
   const viewer = await readViewer()
   return (
-    <>
-      <div className="wb-page-head">
+    <div className="hub-sf-page" data-testid="screenfit-page">
+      <div className="wb-page-head hub-sf-head">
         <h1><UserRound size={24} aria-hidden="true" /> Profile &amp; preferences</h1>
         <p className="muted">Who is signed in, where to change the password, and this browser&apos;s display choices.</p>
       </div>
       <ProfileClient viewer={viewer} />
-    </>
+    </div>
   )
 }

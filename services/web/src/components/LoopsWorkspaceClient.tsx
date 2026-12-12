@@ -46,7 +46,7 @@ export function LoopsWorkspaceClient({
   )
 
   return (
-    <div className="flex flex-col gap-3" data-testid="loops-workspace-views">
+    <div className="hub-sf-fill" data-testid="loops-workspace-views">
       <PageViewSwitcher
         tabs={tabs}
         active={activeView}
@@ -57,11 +57,11 @@ export function LoopsWorkspaceClient({
       />
 
       {activeView === 'graphs' ? (
-        <div role="tabpanel" id="loops-panel-graphs" aria-labelledby="loops-tab-graphs">
+        <div role="tabpanel" id="loops-panel-graphs" aria-labelledby="loops-tab-graphs" className="hub-sf-fill hub-sf-panel">
           <LoopsExplorer graphs={graphs} source={source} note={note} initial={initialGraph} runs={runs} asOf={asOf} />
         </div>
       ) : (
-        <div role="tabpanel" id="loops-panel-schedules" aria-labelledby="loops-tab-schedules">
+        <div role="tabpanel" id="loops-panel-schedules" aria-labelledby="loops-tab-schedules" className="hub-sf-scroll">
           <ScheduledLoops view={schedules} graphs={scheduleGraphs} />
         </div>
       )}

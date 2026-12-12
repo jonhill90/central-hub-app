@@ -84,9 +84,9 @@ export function HubPageView({
 
   return (
     <>
-      <section aria-label={page.name} className="flex flex-col gap-4">
+      <section aria-label={page.name} className={showDashboardTabs ? 'hub-sf-page' : 'flex flex-col gap-4'} data-testid={showDashboardTabs ? 'screenfit-page' : undefined}>
         {showDashboardTabs && (
-          <header className="hub-puck-toolbar flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] pb-3">
+          <header className="hub-puck-toolbar hub-sf-head flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] pb-3">
             <div className="flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
               <div className="mr-1 flex shrink-0 items-center gap-2">
                 <LayoutDashboard size={17} className="text-[var(--accent)]" />
@@ -168,7 +168,7 @@ export function HubPageView({
         )}
 
         <div
-          className="hub-puck-render flex flex-col gap-4"
+          className={`hub-puck-render flex flex-col gap-4${showDashboardTabs ? ' hub-sf-scroll' : ''}`}
           data-testid={showDashboardTabs ? 'studio-canvas' : 'home-workspace'}
         >
           {page.blocks.map((block) => (

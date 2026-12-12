@@ -69,7 +69,7 @@ export function SystemArchitectureClient({
   }, [apiSurface, methodFilter, tierFilter, query])
 
   return (
-    <div className="flex flex-col gap-3" data-testid="system-architecture-views">
+    <div className="hub-sf-fill" data-testid="system-architecture-views">
       <PageViewSwitcher
         tabs={tabs}
         active={activeView}
@@ -80,13 +80,13 @@ export function SystemArchitectureClient({
       />
 
       {activeView === 'overview' && (
-        <div role="tabpanel" id="arch-panel-overview" aria-labelledby="arch-tab-overview">
+        <div role="tabpanel" id="arch-panel-overview" aria-labelledby="arch-tab-overview" className="hub-sf-fill hub-sf-panel">
           <PlatformControlPlane facts={plane} />
         </div>
       )}
 
       {activeView === 'c4' && (
-        <div role="tabpanel" id="arch-panel-c4" aria-labelledby="arch-tab-c4">
+        <div role="tabpanel" id="arch-panel-c4" aria-labelledby="arch-tab-c4" className="hub-sf-fill hub-sf-panel">
           <C4ArchitectureDiagram facts={c4Facts} />
         </div>
       )}
@@ -97,7 +97,7 @@ export function SystemArchitectureClient({
           id="arch-panel-api"
           aria-labelledby="arch-tab-api"
           data-testid="harness-api-contract"
-          className="card flex flex-col gap-3 p-4"
+          className="card hub-sf-fill hub-sf-panel flex flex-col gap-3 p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -166,7 +166,7 @@ export function SystemArchitectureClient({
             </label>
           </div>
 
-          <div className="max-h-[58vh] overflow-y-auto rounded-[var(--radius)] border border-[var(--border-subtle)]" data-testid="harness-api-scroll">
+          <div className="hub-sf-scroll max-h-[58vh] overflow-y-auto rounded-[var(--radius)] border border-[var(--border-subtle)]" data-testid="harness-api-scroll">
             {filteredApi.length === 0 ? (
               <p className="m-0 p-4 text-[13px] text-[var(--muted)]">No API operation matches the active filters.</p>
             ) : (

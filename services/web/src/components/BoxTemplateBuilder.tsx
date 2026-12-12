@@ -118,7 +118,7 @@ export function BoxTemplateBuilder({ templates: initial, templatesNote, agents, 
 
   const yaml = remote?.manifest_yaml ?? local.manifest
   return (
-    <section className="bb" aria-label="Box Builder and templates">
+    <section className="bb hub-sf-fill" aria-label="Box Builder and templates">
       <div className="bb-templates card">
         <div className="bb-th"><h2><Box size={16} aria-hidden="true" /> Box templates</h2>
           <button type="button" className="btn sm" onClick={() => load(null)} disabled={!canWrite} title={canWrite ? 'Build a new template' : 'Templates are an admin\'s'}><Plus size={14} aria-hidden="true" /> New</button></div>
@@ -133,7 +133,7 @@ export function BoxTemplateBuilder({ templates: initial, templatesNote, agents, 
         </ul>
       </div>
 
-      <div className="bb-grid">
+      <div className="bb-grid hub-sf-split">
         <fieldset className="card bb-form" disabled={busy}>
           <legend className="sr-only">Template</legend>
           <h2>{current ? <>Edit <code>{current.name}</code></> : 'New box template'}</h2>

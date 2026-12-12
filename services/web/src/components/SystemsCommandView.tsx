@@ -192,7 +192,7 @@ export function SystemsCommandView({ tiles, rows, live = null }: { tiles: Health
   }
 
   return (
-    <section id="command-center" className="scc" data-testid="systems-command" aria-labelledby="scc-title">
+    <section id="command-center" className="scc hub-sf-fill" data-testid="systems-command" aria-labelledby="scc-title">
       <div className="scc-head">
         <h2 id="scc-title"><Activity size={18} aria-hidden="true" /> Infrastructure Command Center</h2>
         <span className="muted small">Real reads only: each tile says where its state came from. Nothing here changes a system.</span>

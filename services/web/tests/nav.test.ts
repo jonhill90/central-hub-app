@@ -45,7 +45,7 @@ describe('grouped workbench menu (spec 0034)', () => {
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
       ['Command', ['Home /', 'Work /work', 'Runs /runs', 'Loops /loops', 'Chat /chat']],
       ['Fleet & Infra', ['Agents /agents', 'Systems /systems', 'Connect /connect']],
-      ['Knowledge', ['Notebook /notebook', 'Facts /facts']],
+      ['Knowledge', ['Notebook /notebook', 'Library & Context /knowledge/library', 'Memories /knowledge/memories', 'Facts /facts', 'Signals /signals']],
       ['Tools', ['Studio /studio', 'Architecture /harness', 'Dictionary /dictionary']],
     ])
     expect(nav.account.map((l) => l.href)).toEqual(['/profile'])

@@ -32,7 +32,11 @@ const SECTIONS: NavSection[] = [
   ] },
   { id: 'knowledge', label: 'Knowledge', links: [
     { id: 'notebook', label: 'Notebook', href: '/notebook' },
+    // IA v3: Library and Memories read loop-engine's retrieval store and facts, and say so when it is not connected.
+    { id: 'library', label: 'Library & Context', href: '/knowledge/library', hint: 'Search the stored corpus', keywords: 'rag retrieval search corpus context' },
+    { id: 'memories', label: 'Memories', href: '/knowledge/memories', hint: 'Verified facts and distilled lessons', keywords: 'lessons distilled facts memory' },
     { id: 'facts', label: 'Facts', href: '/facts' },
+    { id: 'signals', label: 'Signals', href: '/signals', hint: 'Research and signal radar', keywords: 'radar feeds papers releases' },
   ] },
   { id: 'tools', label: 'Tools', links: [
     // Spec 0066: the drag-and-drop dashboard studio.

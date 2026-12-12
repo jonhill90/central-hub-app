@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import {
   DEFAULT_WORKSPACE_DOC,
+  migrateWorkspaceDoc,
   type HubWorkspaceDoc,
 } from '@/lib/hub-workspace-doc'
 import {
@@ -50,9 +51,12 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
       if (raw) {
-        const parsed = JSON.parse(raw) as HubWorkspaceDoc
-        if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.pages) && parsed.pages.length > 0) {
+        const parsedRaw = JSON.parse(raw) as { schemaVersion?: number }
+        const parsed = migrateWorkspaceDoc(parsedRaw)
+        if (parsed) {
           setDocState(parsed)
+          // IA v3: write the upgraded v2 doc back so the migration runs once.
+          if (parsedRaw.schemaVersion !== parsed.schemaVersion) localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed))
         }
       }
     } catch {
@@ -66,20 +70,18 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
         const p = res.dashboard.payload as Omit<Partial<HubWorkspaceDoc>, 'pages'> & {
           pages?: Array<{ id: string; slug?: string; name?: string; kind?: 'home' | 'dashboard' | 'custom'; blocks?: unknown[]; cards?: unknown[] }>
         }
-        if (p.schemaVersion === 1 && Array.isArray(p.pages) && p.pages.length > 0) {
-          const hydrated: HubWorkspaceDoc = {
-            ...DEFAULT_WORKSPACE_DOC,
-            ...p,
-            pages: p.pages.map((pg) => ({
+        const pages = Array.isArray(p.pages)
+          ? p.pages.map((pg) => ({
               id: pg.id,
               slug: pg.slug || pg.id,
               name: pg.name || pg.id,
-              kind: pg.kind || 'dashboard',
+              kind: pg.kind || ('dashboard' as const),
               blocks: (Array.isArray(pg.blocks) ? pg.blocks : Array.isArray(pg.cards) ? pg.cards : []) as HubWorkspaceDoc['pages'][number]['blocks'],
-            })),
-          }
-          setDocState(hydrated)
-        }
+            }))
+          : []
+        // schemaVersion 1 (pre IA v3) payloads are upgraded to 2; pages and custom nav survive.
+        const migrated = migrateWorkspaceDoc({ ...p, pages })
+        if (migrated) setDocState({ ...DEFAULT_WORKSPACE_DOC, ...migrated })
       })
       .catch(() => {
         /* local fallback already loaded */

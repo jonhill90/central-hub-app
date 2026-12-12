@@ -55,6 +55,7 @@ import {
   type WorkTaskStatus,
 } from '@/lib/work-board-helpers'
 import { send, sentence } from '@/components/workbench-api'
+import { LiveLoopOverlay, LiveLoopPill } from '@/components/LiveLoopOverlay'
 
 export type { ManagedTask }
 
@@ -133,6 +134,7 @@ function mapServerTask(t: WorkTask): ManagedTask {
     notes: t.description || undefined,
     hasProof: t.status === 'done',
     source: 'api',
+    runId: t.run_id,
     version: t.version,
     updatedAt: t.updated_at,
   }
@@ -893,6 +895,12 @@ export function HubWorkManager({
                           <span className="truncate">{t.assignee}</span>
                         </div>
 
+                        {t.runId && (
+                          <div className="mt-2">
+                            <LiveLoopPill runId={t.runId} />
+                          </div>
+                        )}
+
                         <div
                           className="work-card-quick-move"
                           onClick={(e) => e.stopPropagation()}
@@ -1357,6 +1365,13 @@ export function HubWorkManager({
                   }}
                   placeholder="Add context, links, or agent handoff notes…"
                 />
+              </div>
+
+              <div data-testid="task-live-loop">
+                <span className="text-xs font-medium text-[var(--muted)]">Live loop</span>
+                <div className="mt-1.5">
+                  <LiveLoopOverlay runId={selected.runId ?? null} idPrefix="work-llo" />
+                </div>
               </div>
 
               {selected.pr && (

@@ -352,6 +352,14 @@ describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio 
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/runs/run-99')?.href).toBe('/runs')
   })
 
+  it('IA v3: the Knowledge drawer items carry valid icons and Studio is the fifth core link', () => {
+    const knowledge = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'knowledge')
+    expect(knowledge.map((i) => i.href)).toEqual(['/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/signals', '/loops'])
+    for (const item of knowledge) expect(HUB_ICONS[item.icon], item.icon).toBeDefined()
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/work', '/agents', '/studio'])
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/knowledge/memories')?.label).toBe('Memories')
+  })
+
   it('contains zero hardcoded All Go badges in hub-workspace-doc.ts', () => {
     const docSrc = src('src/lib/hub-workspace-doc.ts')
     expect(docSrc).not.toContain('All Go')

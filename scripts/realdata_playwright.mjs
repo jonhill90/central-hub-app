@@ -48,6 +48,96 @@ const require = createRequire(import.meta.url)
 const EMPTY = ['Nothing here.', 'No run yet.', 'None to show.', 'Not connected', 'No fact', 'No task', 'No agent']
 const FACTS_SETTLE_MS = 30000
 
+// --- IA v3 visual density QA gate (UX-01..UX-05) -----------------------------------------------------------------------
+// ux-gate:begin
+// Pure checks over raw numbers read in the browser (readUx, below), so they run in Node and in the unit tests alone.
+//   UX-01 no wall of text: a prose block outside markdown and chat holds at most 45 words.
+//   UX-02 first screen: the page's h1 and every element the route names are on the first screen.
+//   UX-03 no sideways scroll: the page's horizontal overflow is 0.
+//   UX-04 calm KPIs: at most 4 KPI tiles on a row, each subtitle at most 16 words.
+//   UX-05 honest absence: a page that says it is not connected lists no record.
+const UX_LIMITS = { prose_words: 45, kpi_per_row: 4, kpi_subtitle_words: 16, row_tolerance_px: 6 }
+
+function uxWords(text) {
+  const t = String(text ?? '').trim()
+  return t === '' ? 0 : t.split(/\s+/).length
+}
+
+/** blocks: [{ words, sample?, markdown? }] -> the blocks over the limit; markdown and chat prose is exempt. */
+function uxProse(blocks, max = UX_LIMITS.prose_words) {
+  const violations = (blocks ?? []).filter((b) => !b.markdown && Number(b.words) > max)
+    .map((b) => ({ words: Number(b.words), sample: String(b.sample ?? '').slice(0, 60) }))
+  return { id: 'UX-01', ok: violations.length === 0, violations }
+}
+
+/** h1First: whether the h1 is on the first screen (null: the page has none); named: { id: bool|null }. */
+function uxFirstScreen(h1First, named = {}) {
+  const violations = []
+  if (h1First !== true) violations.push({ what: 'h1', reason: h1First === null ? 'missing' : 'below the first screen' })
+  for (const [id, on] of Object.entries(named ?? {})) if (on !== true) violations.push({ what: id, reason: on === null ? 'missing' : 'below the first screen' })
+  return { id: 'UX-02', ok: violations.length === 0, violations }
+}
+
+function uxOverflow(overflowX) {
+  const n = Number(overflowX)
+  return { id: 'UX-03', ok: n === 0, violations: n === 0 ? [] : [{ overflow_x: n }] }
+}
+
+/** tiles: [{ top, subtitle_words }] -> rows are tiles whose tops are within the tolerance of the row's first tile. */
+function uxKpis(tiles, o = UX_LIMITS) {
+  const violations = []
+  const rows = []
+  for (const t of [...(tiles ?? [])].sort((a, b) => a.top - b.top)) {
+    const row = rows.find((r) => Math.abs(r.top - t.top) <= o.row_tolerance_px)
+    if (row) row.count += 1
+    else rows.push({ top: t.top, count: 1 })
+    if (Number(t.subtitle_words) > o.kpi_subtitle_words) violations.push({ what: 'subtitle', words: Number(t.subtitle_words), top: t.top })
+  }
+  for (const r of rows) if (r.count > o.kpi_per_row) violations.push({ what: 'row', tiles: r.count, top: r.top })
+  return { id: 'UX-04', ok: violations.length === 0, violations }
+}
+
+/** degraded: the page says it is not connected / signed out; records: how many record rows it lists anyway. */
+function uxAbsence(degraded, records) {
+  const bad = degraded === true && Number(records) > 0
+  return { id: 'UX-05', ok: !bad, violations: bad ? [{ records: Number(records) }] : [] }
+}
+
+/** raw is readUx's answer; the five checks and whether all pass. */
+function uxGate(raw) {
+  const checks = [
+    uxProse(raw.prose), uxFirstScreen(raw.h1_first_screen, raw.named_first_screen), uxOverflow(raw.overflow_x),
+    uxKpis(raw.kpis), uxAbsence(raw.degraded, raw.records),
+  ]
+  return { ok: checks.every((c) => c.ok), checks: Object.fromEntries(checks.map((c) => [c.id, { ok: c.ok, violations: c.violations }])) }
+}
+// ux-gate:end
+
+/** In the browser: the raw numbers the gate judges. Prose is counted per paragraph or list item, never for markdown or chat. */
+function readUx(named) {
+  const all = (s) => [...document.querySelectorAll(s)]
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 }
+  const onFirst = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && r.width > 0 && r.height > 0 }
+  const words = (t) => { const x = (t ?? '').trim(); return x === '' ? 0 : x.split(/\s+/).length }
+  const exempt = '[data-markdown], [data-chat], .markdown, .md, .tkr-stream, .chw-stream, pre, code, nav, table, button, [role="tablist"]'
+  const prose = all('main p, main li, main dd, main figcaption').filter(visible)
+    .filter((el) => !el.querySelector('p, li, ul, ol, div'))
+    .map((el) => ({ words: words(el.innerText), sample: (el.innerText ?? '').trim().slice(0, 60), markdown: !!el.closest(exempt) }))
+  const h1 = all('main h1').find(visible)
+  const kpis = all('[data-kpi]').filter(visible).map((el) => ({
+    top: Math.round(el.getBoundingClientRect().top + scrollY),
+    subtitle_words: words(el.querySelector('[data-kpi-subtitle]')?.innerText),
+  }))
+  const degraded = !!document.querySelector('[data-testid="knowledge-degraded"]') || all('main .needs').some((n) => /not connected|signed out/i.test(n.innerText))
+  const records = all('main li').filter(visible).filter((li) => !li.closest('nav, [aria-label="Breadcrumb"]')).length
+  return {
+    prose, kpis, degraded, records,
+    h1_first_screen: h1 ? onFirst(h1) : null,
+    named_first_screen: Object.fromEntries(named.map((id) => { const el = document.querySelector(`[data-testid="${id}"]`); return [id, el ? onFirst(el) : null] })),
+    overflow_x: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+  }
+}
+
 function loadPlaywright() {
   const tries = []
   if (cfg.playwright_module) tries.push(cfg.playwright_module)
@@ -739,6 +829,8 @@ async function capture(ctx, vp, route, brain = false) {
   }
   r.load_ms = Date.now() - t0
   Object.assign(r, await page.evaluate(readPage, [EMPTY, brain ? [] : (cfg.testids ?? {})[route] ?? []]))
+  // IA v3: the visual density gate (UX-01..UX-05) over the same loaded page; cfg.ux_first_screen[route] names the elements that must be on the first screen.
+  if (!brain) r.ux = uxGate(await page.evaluate(readUx, (cfg.ux_first_screen ?? {})[route] ?? []))
   // Spec 0070: the first screens' and the closed backlog items' own numbers (read0070).
   if (!brain) Object.assign(r, await page.evaluate(read0070))
   // Spec 0071: the ask card, the roster and the agent's sheet; a stat sheet's rows fill one after the other, so its

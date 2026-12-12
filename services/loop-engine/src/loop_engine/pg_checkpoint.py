@@ -1338,6 +1338,10 @@ class PgSignalStore(SignalStore):
     def _param(self, value: Any) -> Any:
         return value
 
+    def _lock_sources_cap(self) -> None:
+        """Serialize `SOURCES_MAX` count+insert across concurrent PostgreSQL connections."""
+        self._run(lambda: self._db.execute("SELECT pg_advisory_xact_lock(hashtext('loop.signal_sources.cap'))"))
+
     @staticmethod
     def _sql(sql: str) -> str:
         return _SIGNAL_TABLES.sub(r"loop.\1", sql).replace("?", "%s")

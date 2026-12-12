@@ -1091,6 +1091,7 @@ def default_signal_transport(
             max_bytes=clamped_bytes,
             allow_http=False,
             allow_truncated=False,
+            allow_not_modified=True,
         )
     except SsrfBlockedError:
         raise SignalFetchError("feed host resolved to a non-public IP address", code="ssrf_blocked") from None
@@ -1102,7 +1103,7 @@ def default_signal_transport(
         raise SignalFetchError("feed URL was refused", code="url_refused") from None
     except FetchError as exc:
         raise SignalFetchError("feed request failed", code=exc.reason) from None
-    return SignalFetchResponse(status=page.status, body=page.body, content_type=page.content_type)
+    return SignalFetchResponse(status=page.status, body=page.body, content_type=page.content_type, etag=page.etag)
 
 
 def _invoke_transport(
@@ -1568,6 +1569,7 @@ class SignalStore:
         if not isinstance(enabled, bool):
             raise WorkbenchInvalid("enabled must be a boolean")
         with self._tx():
+            self._lock_sources_cap()
             count_rows = self._rows("SELECT COUNT(*) AS n FROM signal_sources", ())
             if int(count_rows[0]["n"]) >= SOURCES_MAX:
                 raise WorkbenchInvalid(f"at most {SOURCES_MAX} signal sources may be configured")
@@ -1587,10 +1589,8 @@ class SignalStore:
         allowed = {"name", "url", "category", "enabled"}
         if set(patch) - allowed:
             raise WorkbenchInvalid("only name, url, category, and enabled can be updated")
-        existing = self.get_source(checked_id)
-        if existing is None:
-            raise WorkbenchNotFound("no such signal source")
-        name = existing.name
+        sets: list[str] = []
+        params: list[Any] = []
         if "name" in patch:
             raw_name = patch["name"]
             if not isinstance(raw_name, str) or not raw_name.strip() or len(raw_name.strip()) > SOURCE_NAME_MAX:
@@ -1598,19 +1598,34 @@ class SignalStore:
             name = _collapse_text(raw_name, SOURCE_NAME_MAX)
             if not name or looks_like_a_credential(name):
                 raise WorkbenchInvalid("name is invalid or looks like a credential")
-        url = check_public_feed_url(patch["url"]) if "url" in patch else existing.url
-        category = check_signal_category(patch["category"]) if "category" in patch else existing.category
-        enabled = existing.enabled
+            sets.append("name = ?")
+            params.append(name)
+        if "url" in patch:
+            url = check_public_feed_url(patch["url"])
+            sets.append("url = ?")
+            params.append(url)
+            sets.append("etag = CASE WHEN url = ? THEN etag ELSE NULL END")
+            params.append(url)
+        if "category" in patch:
+            sets.append("category = ?")
+            params.append(check_signal_category(patch["category"]))
         if "enabled" in patch:
             if not isinstance(patch["enabled"], bool):
                 raise WorkbenchInvalid("enabled must be a boolean")
-            enabled = patch["enabled"]
-        etag = None if url != existing.url else existing.etag
-        self._write(
-            "UPDATE signal_sources SET name = ?, url = ?, category = ?, enabled = ?, etag = ? WHERE source_id = ?",
-            (name, url, category, self._param(enabled), etag, checked_id),
-        )
-        return self.get_source(checked_id)  # type: ignore[return-value]
+            sets.append("enabled = ?")
+            params.append(self._param(patch["enabled"]))
+        params.append(checked_id)
+        with self._tx():
+            wrote = self._write(
+                f"UPDATE signal_sources SET {', '.join(sets)} WHERE source_id = ?",
+                tuple(params),
+            )
+            if wrote == 0:
+                raise WorkbenchNotFound("no such signal source")
+            updated = self.get_source(checked_id)
+        if updated is None:
+            raise WorkbenchNotFound("no such signal source")
+        return updated
 
     def set_source_enabled(self, source_id: str, enabled: bool) -> SignalSource:
         if not isinstance(enabled, bool):
@@ -1979,6 +1994,10 @@ class SignalStore:
 
     def _param(self, value: Any) -> Any:
         return value
+
+    def _lock_sources_cap(self) -> None:
+        """Serialize source-cap check+insert inside `_tx()` (no-op in SQLite `BEGIN IMMEDIATE`)."""
+        return None
 
 
 class SqliteSignalStore(SignalStore):

@@ -970,3 +970,126 @@ def test_default_sources_are_public_https_foss_and_zero_private_leakage():
         check=False,
     )
     assert proc.stdout.strip() == ""
+
+
+def test_default_signal_transport_preserves_etag_and_allows_304_without_redirects(monkeypatch):
+    import time
+    from loop_engine import safe_fetch as sf
+    from loop_engine import signals as sig_mod
+
+    # 1. Verify safe_fetch._read preserves ETag and permits 304 ONLY when allow_not_modified=True,
+    #    while still refusing 302 redirects even when allow_not_modified=True.
+    class _FakeResp:
+        def __init__(self, status: int, body: bytes = b"", headers: dict[str, str] | None = None):
+            self.status = status
+            self._body = body
+            self._pos = 0
+            self._headers = {k.lower(): v for k, v in (headers or {}).items()}
+            self.length = len(body)
+
+        def getheader(self, name: str, default=None):
+            return self._headers.get(name.lower(), default)
+
+        def read(self, n: int = -1) -> bytes:
+            if self._pos >= len(self._body):
+                return b""
+            chunk = self._body[self._pos : self._pos + n] if n > 0 else self._body[self._pos :]
+            self._pos += len(chunk)
+            return chunk
+
+    class _FakeSock:
+        def settimeout(self, t: float) -> None:
+            pass
+
+    page_200 = sf._read(
+        _FakeResp(200, b"<rss/>", {"Content-Type": "application/xml", "ETag": '"v1-abc"'}),
+        _FakeSock(),  # type: ignore[arg-type]
+        "https://feeds.example.org/rss.xml",
+        "93.184.216.34",
+        time.monotonic() + 5.0,
+        1024,
+        False,
+        allow_not_modified=True,
+    )
+    assert page_200.status == 200 and page_200.etag == '"v1-abc"'
+
+    page_304 = sf._read(
+        _FakeResp(304, b"", {"ETag": '"v1-abc"'}),
+        _FakeSock(),  # type: ignore[arg-type]
+        "https://feeds.example.org/rss.xml",
+        "93.184.216.34",
+        time.monotonic() + 5.0,
+        1024,
+        False,
+        allow_not_modified=True,
+    )
+    assert page_304.status == 304 and page_304.etag == '"v1-abc"' and page_304.body == b""
+
+    with pytest.raises(sf.RedirectRefusedError):
+        sf._read(
+            _FakeResp(302, b"", {"Location": "https://other.example.org/"}),
+            _FakeSock(),  # type: ignore[arg-type]
+            "https://feeds.example.org/rss.xml",
+            "93.184.216.34",
+            time.monotonic() + 5.0,
+            1024,
+            False,
+            allow_not_modified=True,
+        )
+
+    # 2. Verify default_signal_transport passes allow_not_modified=True and forwards page.etag
+    captured: dict[str, Any] = {}
+
+    def fake_safe_request(url: str, **kwargs: Any) -> sf.FetchedPage:
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return sf.FetchedPage(
+            url=url,
+            pinned_ip="93.184.216.34",
+            status=304,
+            content_type=None,
+            body=b"",
+            content_sha256="",
+            truncated=False,
+            etag='"etag-304"',
+        )
+
+    monkeypatch.setattr(sig_mod, "safe_request", fake_safe_request)
+    resp = sig_mod.default_signal_transport(
+        "https://feeds.example.org/rss.xml",
+        {"If-None-Match": '"etag-304"'},
+        timeout=5.0,
+        max_bytes=4096,
+    )
+    assert captured["kwargs"]["allow_not_modified"] is True
+    assert captured["kwargs"]["headers"]["If-None-Match"] == '"etag-304"'
+    assert resp.status == 304 and resp.etag == '"etag-304"'
+
+
+def test_update_source_partial_fields_and_atomic_etag_clear_and_pg_cap_lock():
+    with SqliteSignalStore(seed_defaults=False) as store:
+        store.create_source(
+            {
+                "source_id": "atomic-src",
+                "name": "Initial Name",
+                "kind": "rss",
+                "url": "https://feeds.example.org/one.xml",
+                "category": "research",
+                "enabled": True,
+            }
+        )
+        store.mark_source_fetched("atomic-src", etag='"e-1"')
+        # Partial update touching only enabled preserves name & etag
+        s1 = store.update_source("atomic-src", {"enabled": False})
+        assert s1.enabled is False and s1.name == "Initial Name" and s1.etag == '"e-1"'
+        # Partial update touching only name preserves enabled=False & etag
+        s2 = store.update_source("atomic-src", {"name": "Renamed"})
+        assert s2.enabled is False and s2.name == "Renamed" and s2.etag == '"e-1"'
+        # Same URL keeps etag; different URL atomically clears etag
+        s3 = store.update_source("atomic-src", {"url": "https://feeds.example.org/one.xml"})
+        assert s3.etag == '"e-1"'
+        s4 = store.update_source("atomic-src", {"url": "https://feeds.example.org/two.xml"})
+        assert s4.url == "https://feeds.example.org/two.xml" and s4.etag is None and s4.enabled is False
+
+    pg_src = (SERVICE / "src/loop_engine/pg_checkpoint.py").read_text(encoding="utf-8")
+    assert "pg_advisory_xact_lock(hashtext('loop.signal_sources.cap'))" in pg_src

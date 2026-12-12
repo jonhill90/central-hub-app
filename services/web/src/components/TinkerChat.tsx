@@ -465,35 +465,62 @@ export function TinkerChat({
     return () => ac.abort()
   }, [useLiveThreads, agent.id, showArchived, fetchServerThreads])
 
+  const approvalInFlightRef = useRef(false)
+  const approvalsAbortRef = useRef<AbortController | null>(null)
+
+  const refreshPendingApprovals = useCallback(async () => {
+    if (!liveControl) return
+    approvalsAbortRef.current?.abort()
+    const ac = new AbortController()
+    approvalsAbortRef.current = ac
+    try {
+      const res = await fetch(`${APPROVALS_API}?status=pending&limit=20`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+        signal: ac.signal,
+      })
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+      if (!mountedRef.current || ac.signal.aborted) return
+      if (res.ok && data.ok === true && data.result) {
+        const items = normalizePendingApprovals(data.result)
+        setPendingApprovals(items)
+        if (items.length > 0) setApprovalsOpen(true)
+      }
+    } catch {
+      /* leave pending approvals unchanged when unreachable or aborted */
+    }
+  }, [liveControl])
+
   // Load pending connector approvals when liveControl is enabled and no explicit SSR snapshot was passed
   useEffect(() => {
     if (!liveControl || initialPendingApprovals !== undefined) return
-    const ac = new AbortController()
-    ;(async () => {
-      try {
-        const res = await fetch(`${APPROVALS_API}?status=pending&limit=20`, {
-          method: 'GET',
-          credentials: 'same-origin',
-          cache: 'no-store',
-          headers: { Accept: 'application/json' },
-          signal: ac.signal,
-        })
-        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
-        if (!mountedRef.current || ac.signal.aborted) return
-        if (res.ok && data.ok === true && data.result) {
-          const items = normalizePendingApprovals(data.result)
-          setPendingApprovals(items)
-          if (items.length > 0) setApprovalsOpen(true)
-        }
-      } catch {
-        /* leave pending approvals empty when unreachable or unauthorized */
-      }
-    })()
-    return () => ac.abort()
-  }, [liveControl, initialPendingApprovals])
+    void refreshPendingApprovals()
+    return () => approvalsAbortRef.current?.abort()
+  }, [liveControl, initialPendingApprovals, refreshPendingApprovals])
+
+  // Reconcile pending approvals whenever the panel opens or the window regains focus
+  useEffect(() => {
+    if (!liveControl || !approvalsOpen) return
+    void refreshPendingApprovals()
+  }, [liveControl, approvalsOpen, refreshPendingApprovals])
+
+  useEffect(() => {
+    if (!liveControl || typeof window === 'undefined') return
+    const onFocus = () => {
+      void refreshPendingApprovals()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      approvalsAbortRef.current?.abort()
+    }
+  }, [liveControl, refreshPendingApprovals])
 
   const decidePendingApproval = async (item: PendingApprovalItem, decision: 'approve' | 'reject') => {
-    if (!liveControl || approvalBusy !== null) return
+    if (!liveControl || approvalInFlightRef.current || approvalBusy !== null) return
+    approvalInFlightRef.current = true
     setApprovalBusy(`${decision}:${item.id}`)
     setApprovalNotice(null)
     try {
@@ -521,6 +548,7 @@ export function TinkerChat({
             code,
           }),
         })
+        void refreshPendingApprovals()
         return
       }
       setPendingApprovals((prev) => prev.filter((x) => x.id !== item.id))
@@ -529,6 +557,7 @@ export function TinkerChat({
           kind: 'ok',
           text: `${item.connectorId}.${item.action} rejected — queued write will not run.`,
         })
+        void refreshPendingApprovals()
         return
       }
       const resObj = data.result && typeof data.result === 'object' ? (data.result as { approval?: { status?: ApprovalStatus } }) : null
@@ -538,6 +567,7 @@ export function TinkerChat({
         kind: doneStatus === 'failed' ? 'error' : 'ok',
         text: `${item.connectorId}.${item.action} ${statusLabel}.`,
       })
+      void refreshPendingApprovals()
     } catch {
       if (!mountedRef.current) return
       setApprovalNotice({
@@ -545,6 +575,7 @@ export function TinkerChat({
         text: 'Could not reach /api/v1/workbench/approvals — check loop-engine connectivity.',
       })
     } finally {
+      approvalInFlightRef.current = false
       if (mountedRef.current) setApprovalBusy(null)
     }
   }

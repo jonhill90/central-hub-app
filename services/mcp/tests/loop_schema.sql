@@ -1,3 +1,5 @@
+-- Below these two lines: services/loop-engine/sql/loop_schema.sql, byte for byte, for hub-mcp's tests (spec 0021).
+-- hub-mcp reads no other service's files (AGENTS.md rule 9), so it keeps this copy; CI's docs job fails if they differ.
 -- loop-engine checkpoints, PostgreSQL 16 (spec 0019). The same tables and columns as the SQLite store in
 -- src/loop_engine/checkpoint.py (tests/test_loop_schema_pg.py compares them and loads a real run's rows here).
 --

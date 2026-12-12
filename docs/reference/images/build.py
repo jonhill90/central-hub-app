@@ -542,7 +542,7 @@ def figures(c, problems):
     page_lines = wrap(pages, 296 - 56)
     # ------------------------------------------------------------ 1. the three services and what they use
     overview = dict(
-        file="central-hub-app-overview.svg", title="central-hub-app: three services and what they use", size=(1000, 930),
+        file="central-hub-app-overview.svg", title="central-hub-app: three services and what they use", size=(1000, 954),
         sub=(f"A person uses the web cockpit, an agent uses hub-mcp's {c['tools']} tools ({c['read']} read, {c['admin']} admin-gated),"
              f"|and both reach loop-engine only through its HTTP API. The stores are the platform's; the VPS is off from c1."),
         desc=(f"A person in a browser reaches the web app over HTTPS: its {len(pages)} pages ({', '.join(pages)}), the /dictionary "
@@ -554,10 +554,10 @@ def figures(c, problems):
               f"All three keep their data in facts-db, PostgreSQL 16 with the bi-temporal fact graph and schema loop. "
               f"OmniRoute on the VPS is not reachable from c1 while vps-egress is off."),
         groups={
-            "web": dict(x=14, y=250, w=320, h=410, label="services/web", b="nextjs"),
-            "le": dict(x=344, y=250, w=312, h=410, label="services/loop-engine", b="python"),
-            "mcp": dict(x=666, y=250, w=320, h=410, label="services/mcp: hub-mcp", b=["python", "mcp"]),
-            "plat": dict(x=14, y=740, w=972, h=132, label="From the platform", lr=True),
+            "web": dict(x=14, y=250, w=320, h=434, label="services/web", b="nextjs"),
+            "le": dict(x=344, y=250, w=312, h=434, label="services/loop-engine", b="python"),
+            "mcp": dict(x=666, y=250, w=320, h=434, label="services/mcp: hub-mcp", b=["python", "mcp"]),
+            "plat": dict(x=14, y=764, w=972, h=132, label="From the platform", lr=True),
         },
         nodes={
             "person": dict(x=14, y=110, w=230, h=76, t="A person", s="in a browser|signs in with OIDC", glyph="user"),
@@ -574,9 +574,9 @@ def figures(c, problems):
             "read": dict(x=678, y=290, w=296, h=108, t=f"Read tools: {c['read']}", s="hub_orient · notebook · c1|GitHub · fact graph · loops|task board · knowledge graph", glyph="doc"),
             "adm": dict(x=678, y=0, w=296, h=108, t=f"Admin-gated tools: {c['admin']}", s="loop: start, steer, approve|work: create, claim, update|hand off, release, comment|facts_assert", glyph="sync", kind="ctl"),
             "oauth": dict(x=678, y=0, w=296, h=76, t="OAuth bearer check", s="tokens issued by Keycloak|refusals name the metadata", glyph="shield", kind="id"),
-            "kc": dict(x=30, y=780, w=180, h=76, t="Keycloak", s="OIDC sign-in|hub-mcp's tokens", glyph="key", kind="id"),
-            "fdb": dict(x=226, y=780, w=534, h=76, t="facts-db: PostgreSQL 16", s="bi-temporal fact graph|schema loop: runs, steps, tasks, effects, runtime facts", glyph="db", kind="data", b="postgres"),
-            "src": dict(x=776, y=780, w=194, h=76, t="Read sources", s="notebook checkout|c1 API · GitHub", glyph="doc", b="github"),
+            "kc": dict(x=30, y=804, w=180, h=76, t="Keycloak", s="OIDC sign-in|hub-mcp's tokens", glyph="key", kind="id"),
+            "fdb": dict(x=226, y=804, w=534, h=76, t="facts-db: PostgreSQL 16", s="bi-temporal fact graph|schema loop: runs, steps, tasks, effects, runtime facts", glyph="db", kind="data", b="postgres"),
+            "src": dict(x=776, y=804, w=194, h=76, t="Read sources", s="notebook checkout|c1 API · GitHub", glyph="doc", b="github"),
         },
         edges=[
             ("person", "B", "web", "T", "net", "HTTPS", {"oa": 51, "ob": 6}),

@@ -28,7 +28,7 @@ describe('the palette after the menu was grouped (spec 0034)', () => {
   it('reaches every workspace and Connect section, each once, and no area or room (spec 0049)', () => {
     const hrefs = links.map((l) => l.href)
     // Spec 0067: and Profile, which the avatar menu holds rather than the side menu.
-    const want = [...nav.sections.flatMap((s) => s.links.map((l) => l.href)), ...nav.account.map((l) => l.href), ...CONNECT_TABS.map((t) => t.href).filter((h) => h !== '/connect')]
+    const want = [...new Set([...nav.sections.flatMap((s) => s.links.map((l) => l.href)), ...nav.account.map((l) => l.href), ...CONNECT_TABS.map((t) => t.href).filter((h) => h !== '/connect')])]
     expect(hrefs.sort()).toEqual(want.sort())
     expect(new Set(hrefs).size).toBe(hrefs.length)
     expect(filterLinks(links, 'loops').map((l) => l.href)).toContain('/loops')  // spec 0076: its own page

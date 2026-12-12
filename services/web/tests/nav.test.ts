@@ -37,16 +37,17 @@ describe('nav builder', () => {
   })
 })
 
-// Spec 0034: the workspaces in groups (four since spec 0067) and the top bar's breadcrumb; spec 0049 took the Lab Map out of the menu.
-describe('grouped workbench menu (spec 0034)', () => {
+// Spec 0034 + IA v4: the workspaces derived 1:1 from hub-workspace-doc.ts (Core + five drawers) and the top bar's breadcrumb.
+describe('grouped workbench menu (spec 0034 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('groups the workspaces as Command, Fleet & Infra, Knowledge and Tools, in order, each page once (spec 0067)', () => {
-    // Spec 0067: four sections; /harness is named Architecture; Profile is the avatar menu's. Spec 0076: Loops joins Command.
+  it('groups the workspaces 1:1 with IA v4 (Core, Operations, AI & Harnesses, Knowledge, Infrastructure, Admin), each page once', () => {
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
-      ['Command', ['Home /', 'Work /work', 'Runs /runs', 'Loops /loops', 'Chat /chat']],
-      ['Fleet & Infra', ['Agents /agents', 'Systems /systems', 'Connect /connect']],
-      ['Knowledge', ['Notebook /notebook', 'Library & Context /knowledge/library', 'Memories /knowledge/memories', 'Facts /facts', 'Signals /signals']],
-      ['Tools', ['Studio /studio', 'Architecture /harness', 'Dictionary /dictionary']],
+      ['Core', ['Home /', 'Chat /chat', 'Work /work', 'Agents /agents', 'Studio /studio']],
+      ['Operations', ['Runs /runs', 'Approvals /operations/approvals', 'Loops & Schedules /loops']],
+      ['AI & Harnesses', ['Models & Providers /connect', 'Agent Harnesses /connect/harnesses', 'Skills & MCP /connect/extensions', 'Guardrails & Vault /connect/guardrails']],
+      ['Knowledge', ['Notebook /notebook', 'Fact Graph /facts', 'Library & RAG /knowledge/library', 'Run Memories /knowledge/memories', 'Signals Radar /signals', 'Dictionary /dictionary']],
+      ['Infrastructure', ['Fleet & Hosts /systems', 'Sandboxes & Boxes /systems/sandboxes', 'Service Integrations /connect/systems']],
+      ['Admin', ['Identity & SSO /connect/identity', 'System Architecture /harness']],
     ])
     expect(nav.account.map((l) => l.href)).toEqual(['/profile'])
     expect(nav.top).toEqual([...nav.sections.flatMap((s) => s.links), ...nav.account])
@@ -65,11 +66,14 @@ describe('grouped workbench menu (spec 0034)', () => {
     expect(catalogPage(a.children[0].href)).toBe(true)
     for (const p of ['/', '/runs', '/facts', '/agents/builder', '/areasx', '/roomsy']) expect(catalogPage(p), p).toBe(false)
   })
-  it('marks the workspace a page is under, home only on /', () => {
-    expect(currentLink(nav, '/')?.id).toBe('hub')
+  it('marks the most specific workspace a page is under, home only on /', () => {
+    expect(currentLink(nav, '/')?.id).toBe('home')
     expect(currentLink(nav, '/runs')?.id).toBe('runs')
     expect(currentLink(nav, '/runs/run-1')?.id).toBe('runs')
     expect(currentLink(nav, '/loops')?.id).toBe('loops')
+    expect(currentLink(nav, '/operations/approvals')?.id).toBe('approvals')
+    expect(currentLink(nav, '/connect/harnesses')?.id).toBe('connect-harnesses')
+    expect(currentLink(nav, '/systems/sandboxes')?.id).toBe('sandboxes')
     expect(currentLink(nav, '/profile')?.id).toBe('profile')
     expect(currentLink(nav, '/runsx')).toBeNull()
     expect(currentLink(nav, '/areas/x')).toBeNull()
@@ -78,15 +82,17 @@ describe('grouped workbench menu (spec 0034)', () => {
     expect(breadcrumb(nav, '/')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Home' }])
     expect(breadcrumb(nav, '/runs')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Runs' }])
     expect(breadcrumb(nav, '/agents')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Agents' }])
-    expect(breadcrumb(nav, '/connect')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Connect' }])
+    expect(breadcrumb(nav, '/connect')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Models & Providers' }])
     expect(breadcrumb(nav, '/runs/run%201')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Runs', href: '/runs' }, { label: 'run 1' }])
     expect(breadcrumb(nav, '/notebook/a/%E0%A4')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Notebook', href: '/notebook' }, { label: 'a', href: '/notebook/a' }, { label: '%E0%A4' }])
     const a = nav.areas.find((x) => x.children.length > 0)!
     expect(breadcrumb(nav, a.href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Catalog' }, { label: a.label }])
     expect(breadcrumb(nav, a.children[0].href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Catalog' }, { label: a.label, href: a.href }, { label: a.children[0].label }])
-    // Spec 0049: a Connect section is named in the trail, not by its path segment.
-    expect(breadcrumb(nav, '/connect/identity')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Connect', href: '/connect' }, { label: 'Identity & Access' }])
-    expect(breadcrumb(nav, '/connect/guardrails')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Connect', href: '/connect' }, { label: 'Guardrails & Vault' }])
+    // IA v4: each depth-2 route matches its v4 sidebar label 1:1.
+    expect(breadcrumb(nav, '/connect/identity')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Identity & SSO' }])
+    expect(breadcrumb(nav, '/connect/guardrails')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Guardrails & Vault' }])
+    expect(breadcrumb(nav, '/operations/approvals')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Approvals' }])
+    expect(breadcrumb(nav, '/systems/sandboxes')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Sandboxes & Boxes' }])
     expect(breadcrumb(nav, '/nowhere')).toEqual([{ label: 'Central Hub' }])
   })
 })

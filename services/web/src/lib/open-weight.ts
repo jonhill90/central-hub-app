@@ -12,7 +12,7 @@ import type { ProviderKind, WbModel, WbProvider } from './workbench-catalog'
 export type Lane = 'api' | 'open_weight_fast' | 'subscription'
 export const LANE_LABELS: Record<Lane, string> = { subscription: 'Subscription · acpx', open_weight_fast: 'Open-Weight · fast', api: 'API' }
 export const LANE_TITLES: Record<Lane, string> = {
-  subscription: 'A subscription harness (Claude Max, Codex or Gemini) run by an acpx worker: no key, cost 0',
+  subscription: 'A subscription harness (Claude Pro, Codex or Gemini) run by an acpx worker: no key, cost 0',
   open_weight_fast: 'An open-weight model on a fast inference provider or a local server: high tokens a second',
   api: 'A provider\'s metered API',
 }

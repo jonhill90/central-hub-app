@@ -202,13 +202,12 @@ describe('Studio DnD pure tree & nav mutations (hub-workspace-doc.ts)', () => {
     expect(moveNavItem(orig, 'home', 'core', 0)).toBe(orig)
     expect(moveNavItem(orig, 'home', 'core', 1)).toBe(orig)
 
-    // Cross-group move: 'signals' from 'knowledge' into 'infra' at index 1 (between 'systems' and 'runs')
+    // Cross-group move: 'signals' from 'knowledge' into 'infra' at index 1 (between 'systems' and 'sandboxes')
     const crossMoved = moveNavItem(orig, 'signals', 'infra', 1)
     expect(crossMoved.filter((i) => i.group === 'infra').map((i) => i.id)).toEqual([
       'systems',
       'signals',
-      'runs',
-      'architecture',
+      'sandboxes',
       'connect-sys',
     ])
     expect(crossMoved.filter((i) => i.group === 'knowledge').some((i) => i.id === 'signals')).toBe(false)

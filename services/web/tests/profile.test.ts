@@ -179,6 +179,6 @@ describe('/profile (spec 0029)', () => {
     expect(html(ProfileClient, { viewer: SIGNED_OFF })).toContain('Local mode')
     const nav = buildNav(loadCatalog('catalog'))
     expect(nav.top.map((l) => l.href)).toContain('/profile')
-    expect(flattenNav(nav)).toContainEqual({ label: 'Profile', href: '/profile' })
+    expect(flattenNav(nav)).toContainEqual({ label: 'Preferences', href: '/profile' })
   })
 })

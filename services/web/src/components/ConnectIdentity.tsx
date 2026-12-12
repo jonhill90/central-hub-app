@@ -113,8 +113,8 @@ export function ConnectIdentity({
                 <p className="cx-idp-conn">
                   <BrandTile xs slug="keycloak" />
                   {keycloak
-                    ? <>Keycloak as a system: <b>{keycloak.name}</b> · <span className={`wb-tag${keycloak.status === 'connected' ? ' ok' : ''}`}>{CONNECTOR_STATUS_LABELS[keycloak.status]}</span> <Link href="/connect/systems">Manage on Platform Connectors</Link></>
-                    : <>Keycloak&apos;s realms, clients and sessions can be read by agents as a connector: <Link href="/connect/systems">connect it on Platform Connectors</Link>.</>}
+                    ? <>Keycloak as a system: <b>{keycloak.name}</b> · <span className={`wb-tag${keycloak.status === 'connected' ? ' ok' : ''}`}>{CONNECTOR_STATUS_LABELS[keycloak.status]}</span> <Link href="/connect/systems">Manage on Service Integrations</Link></>
+                    : <>Keycloak&apos;s realms, clients and sessions can be read by agents as a connector: <Link href="/connect/systems">connect it on Service Integrations</Link>.</>}
                 </p>
               </div>
             </section>
@@ -161,8 +161,8 @@ export function ConnectIdentity({
                     </thead>
                     <tbody>
                       <tr><td>Workbench, Runs &amp; Facts</td><td>Read-only inspection</td><td>Start, steer, fork &amp; resume runs</td></tr>
-                      <tr><td>AI Models &amp; Harnesses</td><td>Inspect models &amp; lanes</td><td>Save providers, toggle models &amp; probe</td></tr>
-                      <tr><td>Platform Connectors &amp; Queue</td><td>View status &amp; egress</td><td>Configure connectors &amp; approve writes</td></tr>
+                      <tr><td>Models, Providers &amp; Harnesses</td><td>Inspect models &amp; lanes</td><td>Save providers, toggle models &amp; probe</td></tr>
+                      <tr><td>Service Integrations &amp; Approvals</td><td>View status &amp; egress</td><td>Configure integrations &amp; approve writes</td></tr>
                       <tr><td>Secret Vault &amp; hub-mcp</td><td>23 read-only MCP tools</td><td>Write-only vault + 14 admin MCP tools</td></tr>
                     </tbody>
                   </table>

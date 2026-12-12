@@ -1,12 +1,12 @@
 'use client'
-// /connect/systems (Infra -> Platform Connectors) and /connect/extensions' marketplace capabilities.
-// Platform Connectors splits into three single-screen views synced via ?view=connectors|approvals|vault:
-// - connectors (default): compact hub-mcp summary, saved connectors, quick-connect templates (with c1 egress badges) & Paperclip
-// - approvals: approval queue for write actions + approval-gated connectors roster
-// - vault: write-only secret vault status + platform connector secret boundaries and capability modes
+// /connect/systems (Infrastructure -> Service Integrations) and /connect/extensions (AI & Harnesses -> Skills & MCP).
+// Service Integrations splits into two crisp single-screen views synced via ?view=integrations|boundaries:
+// - integrations (default): saved service connectors, quick-connect templates (with c1 egress badges), and Paperclip
+// - boundaries: platform secret boundaries and access modes (read_only vs approval_gated)
+// Meanwhile /connect/extensions?view=mcp is the single canonical home for hub-mcp's 37-tool permission inspector fold.
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { Boxes, KeyRound, Lock, Network, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Store, Trash2, UserPlus, X, Zap } from 'lucide-react'
+import { ArrowUpRight, Boxes, KeyRound, Network, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Store, Trash2, UserPlus, X, Zap } from 'lucide-react'
 import {
   ACCESS_MODE_CHOICES, ACCESS_MODE_LABELS, CONNECTOR_KIND_CHOICES, CONNECTOR_KIND_LABELS, CONNECTOR_STATUS_LABELS, CONNECTOR_TEMPLATES,
   HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, SECRET_STATUS_LABELS, SKILLS_CATALOG, TOOLS, bundledMarketplace, filterMarket, installBody, looksLikeKey, num, pinnedEndpointProblem,
@@ -21,12 +21,10 @@ import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type Vaul
 import { connectorSlug } from '@/lib/brand-icons'
 import { BrandIcon, BrandTile } from './BrandIcon'
 import { C1EgressBadge } from './C1EgressBadge'
-import { ApprovalQueue } from './ApprovalQueue'
 import { PaperclipStatusCard } from './PaperclipStatusCard'
 import { PlatformBoundariesGrid } from './ConnectPillars'
 import { ConnectViewSwitcher, useUrlSyncedView } from './ConnectViewSwitcher'
 import { c1EgressStatus } from '@/lib/c1-egress'
-import type { ApprovalsView } from '@/lib/approvals'
 import type { PaperclipView } from '@/lib/paperclip'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
@@ -50,25 +48,17 @@ const VAULT_OFF: VaultView = { state: 'off', status: null, note: null }
 type ConnectorProbe = { status: ConnectorStatus; latency_ms: number | null; reason: string | null; checked_at: string }
 const probeText = (id: string, r: ConnectorProbe) => `${id}: ${CONNECTOR_STATUS_LABELS[r.status]}${r.latency_ms !== null ? `, ${r.latency_ms} ms` : ''}${r.reason ? ` (${r.reason})` : ''}`
 
-const VAULT_BACKENDS = [
-  { id: 'k8s-secret', label: 'Kubernetes Secret', note: 'Secret in loop-engine namespace, written via API' },
-  { id: 'openbao', label: 'OpenBao', note: 'KV v2 mount on the OpenBao server' },
-  { id: 'file', label: 'File', note: 'Local directory readable only by loop-engine' },
-] as const
-
 export function ConnectorsTab({
   view,
   vault = VAULT_OFF,
   onVault = () => undefined,
-  approvals,
   paperclip,
-  initialView = 'connectors',
+  initialView = 'integrations',
 }: {
   view: WorkbenchView
   vault?: VaultView
   onVault?: (ref: string, present: boolean) => void
-  /** Spec 0059: the approval queue's first read and Paperclip's status (absent on a page that does not read them). */
-  approvals?: ApprovalsView
+  /** Spec 0059: Paperclip's status on /connect/systems. */
   paperclip?: PaperclipView
   initialView?: ConnectSystemsView
 }) {
@@ -77,7 +67,7 @@ export function ConnectorsTab({
   const [activeView, setActiveView] = useUrlSyncedView<ConnectSystemsView>(
     initialView,
     parseConnectSystemsView,
-    'connectors',
+    'integrations',
   )
   const [connectors, setConnectors] = useState<WbConnector[]>(view.connectors ?? [])
   const [form, setForm] = useState<ConnectorForm | null>(null)
@@ -85,28 +75,16 @@ export function ConnectorsTab({
   const [busy, setBusy] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [running, setRunning] = useState<WbConnector | null>(null)
-  const hub = TOOLS.filter((t) => t.group === 'hub-mcp')
-  const hubGroups = [
-    { id: 'ro', label: `Read-only (${HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT})`, tools: hub.filter((t) => !t.writes) },
-    { id: 'admin', label: `Admin-gated control (${HUB_MCP_ADMIN_TOOL_COUNT})`, tools: hub.filter((t) => t.writes) },
-  ]
   const templates = CONNECTOR_TEMPLATES.filter((t) => !connectors.some((c) => c.id === t.id || c.kind === t.kind))
-  const pendingApprovals = approvals?.state === 'on'
-    ? (approvals.list?.approvals ?? []).filter((a) => a.status === 'pending').length
-    : undefined
-  const connectorVaultRefs = vault.status
-    ? vault.status.refs.filter((r) => r.startsWith('vault:connectors/'))
-    : []
+  const boundarySpecs = platformPillar({ ...view, connectors })
 
   const tabs = CONNECT_SYSTEMS_VIEWS.map((v) => ({
     id: v.id,
     label: v.label,
     badge:
-      v.id === 'connectors'
+      v.id === 'integrations'
         ? live && view.connectors ? connectors.length : undefined
-        : v.id === 'approvals'
-          ? pendingApprovals
-          : vault.status ? connectorVaultRefs.length : undefined,
+        : boundarySpecs.length,
   }))
 
   async function test(id: string) {
@@ -126,18 +104,21 @@ export function ConnectorsTab({
     setFb({ kind: 'ok', text: `Removed ${id}.` })
   }
 
-  const gatedSaved = connectors.filter((c) => c.access_mode === 'approval_gated')
-  const gatedTemplates = templates.filter((t) => t.access_mode === 'approval_gated')
-
   return (
     <>
       <ConnectViewSwitcher
         tabs={tabs}
         active={activeView}
         onSelect={setActiveView}
-        ariaLabel="Platform connector views"
+        ariaLabel="Service integration views"
         idPrefix="cx-sys"
         testId="systems-view-switcher"
+        trailing={
+          <>
+            <Link className="btn sm" href="/operations/approvals">Approvals <ArrowUpRight size={13} aria-hidden="true" /></Link>
+            <Link className="btn sm" href="/connect/extensions?view=mcp">Skills &amp; MCP <ArrowUpRight size={13} aria-hidden="true" /></Link>
+          </>
+        }
       />
 
       {fb && <p className={`wb-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>}
@@ -149,26 +130,8 @@ export function ConnectorsTab({
         className="cx-view-panel"
         data-view-panel={activeView}
       >
-        {activeView === 'connectors' && (
+        {activeView === 'integrations' && (
           <>
-            <article className="wb-sys wb-hubmcp">
-              <div className="wb-sys-r1">
-                <span className="wb-pmono brand-tile cx-hub-mark" aria-hidden="true"><BrandIcon slug="hub-mcp" size={20} /></span>
-                <span className="wb-pv-t"><b>hub-mcp</b><small>The Central Hub&apos;s MCP server in this repository (D-0009): {HUB_MCP_TOOL_COUNT} tools, {HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT} read-only and {HUB_MCP_ADMIN_TOOL_COUNT} admin-gated control tools, each off unless loop control is set and refused to a caller outside its admin groups</small></span>
-                <span className="wb-tag ok">Built</span>
-                <span className="wb-pin" title={`The central-hub-mcp skill that teaches these tools: ${SKILLS_CATALOG.pinned_commit}`}><Pin size={13} aria-hidden="true" />{SKILLS_CATALOG.source_repo} @ <code>{SKILLS_CATALOG.pinned_ref}</code></span>
-              </div>
-              <details className="wb-hubmcp-fold">
-                <summary className="wb-hubmcp-sum">Inspect {HUB_MCP_TOOL_COUNT} hub-mcp tool permissions ({HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT} read-only · {HUB_MCP_ADMIN_TOOL_COUNT} admin-gated)</summary>
-                {hubGroups.map((g) => (
-                  <div key={g.id} className={`wb-hubmcp-g ${g.id}`}>
-                    <span className="wb-hubmcp-gl">{g.label}</span>
-                    <div className="wb-chiprow" role="list" aria-label={`hub-mcp ${g.label}`}>{g.tools.map((t) => <span key={t.id} role="listitem" className={`wb-cap${t.writes ? ' w' : ''}`} title={t.summary}>{t.id}</span>)}</div>
-                  </div>
-                ))}
-              </details>
-            </article>
-
             <div className="wb-cx-head wb-cn-head">
               <h3 className="wb-sub first">Connected systems <span className="wb-count">{live && view.connectors ? connectors.length : '—'}</span></h3>
               <button type="button" className="btn primary sm" disabled={!canWrite} title={canWrite ? 'Save a system agents may reach' : READ_ONLY} onClick={() => setForm(BLANK)}><Plus size={15} aria-hidden="true" />Connect System</button>
@@ -232,94 +195,19 @@ export function ConnectorsTab({
           </>
         )}
 
-        {activeView === 'approvals' && (
-          <div data-testid="systems-approvals-view">
-            <ApprovalQueue view={approvals} />
-            <section className="wb-cpanel" aria-labelledby="cx-gated-sys-title">
-              <div className="cx-panel-h">
-                <h2 id="cx-gated-sys-title"><ShieldCheck size={17} aria-hidden="true" />Approval-Gated Systems <span className="wb-count">{gatedSaved.length}</span></h2>
-              </div>
-              <div className="wb-cbody">
-                <p className="muted small">Every write requested against an approval-gated connector pauses in the approval queue above until an admin approves it.</p>
-                {gatedSaved.length > 0 ? (
-                  <div className="wb-sysgrid">
-                    {gatedSaved.map((c) => (
-                      <article key={c.id} className="wb-sys gated" data-kind={c.kind}>
-                        <div className="wb-sys-r1">
-                          <BrandTile slug={connectorSlug(c.kind)} />
-                          <span className="wb-pv-t"><b>{c.name}</b><small>{CONNECTOR_KIND_LABELS[c.kind]} · {host(c.endpoint_url)}</small></span>
-                          <ConnectorPill status={c.status} />
-                        </div>
-                        <div className="wb-chiprow">
-                          <span className="wb-tag warn">{ACCESS_MODE_LABELS[c.access_mode]}</span>
-                          <button type="button" className="btn sm wb-push" disabled={!canWrite} title={canWrite ? undefined : READ_ONLY} onClick={() => setForm(fromConnector(c))}>Configure</button>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="wb-sysgrid">
-                    {gatedTemplates.map((t) => (
-                      <article key={t.id} className="wb-sys gated" data-kind={t.kind}>
-                        <div className="wb-sys-r1">
-                          <BrandTile slug={connectorSlug(t.kind)} />
-                          <span className="wb-pv-t"><b>{t.name}</b><small>{t.summary}</small></span>
-                        </div>
-                        <div className="wb-chiprow">
-                          <span className="wb-tag warn">{ACCESS_MODE_LABELS[t.access_mode]}</span>
-                          <button type="button" className="btn sm wb-push" disabled={!canWrite} title={canWrite ? `Connect ${t.name}` : READ_ONLY} onClick={() => setForm(fromTemplate(t))}><Plug size={14} aria-hidden="true" />Connect</button>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
-          </div>
-        )}
-
-        {activeView === 'vault' && (
-          <div data-testid="systems-vault-view">
-            <section className="wb-cpanel cx-vault" aria-labelledby="cx-sys-vault-title">
-              <div className="cx-panel-h">
-                <h2 id="cx-sys-vault-title"><Lock size={17} aria-hidden="true" />Connector Secret Vault <span className="wb-tag ok">write-only</span></h2>
-                <Link className="btn sm" href="/connect/guardrails">Guardrails &amp; Spend</Link>
-              </div>
-              <div className="wb-cbody">
-                <p className="muted small">Connector tokens typed in a Configure drawer go directly to loop-engine&apos;s write-only vault and return only as <code>vault:connectors/&lt;id&gt;</code> references.</p>
-                {vault.state === 'off' && <p className="needs"><strong>Not connected.</strong> Loop control is off, so the vault backend cannot be read.</p>}
-                {vault.state === 'signed_out' && <p className="needs">Sign in to read the vault status.</p>}
-                {vault.state === 'viewer' && <p className="needs" role="status"><strong>An admin&apos;s.</strong> Vault status is visible to admins (lab-admins) only.</p>}
-                {vault.state === 'on' && !vault.status && <p className="needs">The vault cannot be read: {vault.note ?? 'loop-engine could not be reached'}.</p>}
-                <div className="cx-vault-grid">
-                  {VAULT_BACKENDS.map((b) => {
-                    const st = vault.status
-                    return (
-                      <div key={b.id} className={`cx-vault-b${st?.backend === b.id ? ' on' : ''}`} data-backend={b.id}>
-                        <b>{b.label}</b><small className="muted">{b.note}</small>
-                        <span className={`wb-tag${st?.backend === b.id ? ' ok' : ''}`}>{st?.backend === b.id ? (st.writable ? 'in use · writable' : 'in use · read-only') : st ? 'not used' : '—'}</span>
-                      </div>
-                    )
-                  })}
-                </div>
-                {vault.status && (
-                  <p className="cx-vault-refs">
-                    <KeyRound size={13} aria-hidden="true" />
-                    {vault.status.backend === 'disabled'
-                      ? 'The vault is disabled: keys are named by openbao: or env: references only.'
-                      : `${connectorVaultRefs.length} connector reference${connectorVaultRefs.length === 1 ? '' : 's'} held`}
-                    {connectorVaultRefs.slice(0, 12).map((r) => <code key={r}>{r}</code>)}
-                  </p>
-                )}
-              </div>
-            </section>
-
+        {activeView === 'boundaries' && (
+          <div data-testid="systems-boundaries-view">
             <section className="wb-cpanel" aria-labelledby="cx-sys-boundaries-title">
               <div className="cx-panel-h">
                 <h2 id="cx-sys-boundaries-title"><ShieldCheck size={17} aria-hidden="true" />Platform Secret Boundaries &amp; Access Modes</h2>
+                <div className="cx-view-extra">
+                  <Link className="btn sm" href="/connect/guardrails?view=vault">Secret Vault <ArrowUpRight size={13} aria-hidden="true" /></Link>
+                  <Link className="btn sm" href="/operations/approvals?view=rules">Approval Rules <ArrowUpRight size={13} aria-hidden="true" /></Link>
+                </div>
               </div>
               <div className="wb-cbody">
-                <PlatformBoundariesGrid platform={platformPillar({ ...view, connectors })} canTest={live && canWrite} />
+                <p className="muted small">Each platform connector runs either read-only or with approval-gated writes; secrets live in the write-only vault on Guardrails &amp; Vault.</p>
+                <PlatformBoundariesGrid platform={boundarySpecs} canTest={live && canWrite} />
               </div>
             </section>
           </div>
@@ -333,6 +221,83 @@ export function ConnectorsTab({
           setConnectors((cs) => (cs.some((x) => x.id === c.id) ? cs.map((x) => (x.id === c.id ? c : x)) : [...cs, c].sort((a, b) => a.id.localeCompare(b.id))))
           setForm(null); setFb(note ?? { kind: 'ok', text: `Saved ${c.id}. Test it to see if it answers.` })
         }} />}
+    </>
+  )
+}
+
+/** Reusable Approval-Gated Systems panel for /operations/approvals?view=rules. */
+export function ApprovalGatedSystemsSection({ view, vault = VAULT_OFF }: { view: WorkbenchView; vault?: VaultView }) {
+  const canWrite = view.canWrite
+  const [connectors, setConnectors] = useState<WbConnector[]>(view.connectors ?? [])
+  const [form, setForm] = useState<ConnectorForm | null>(null)
+  const [fb, setFb] = useState<Feedback>(null)
+  const templates = CONNECTOR_TEMPLATES.filter((t) => !connectors.some((c) => c.id === t.id || c.kind === t.kind))
+  const gatedSaved = connectors.filter((c) => c.access_mode === 'approval_gated')
+  const gatedTemplates = templates.filter((t) => t.access_mode === 'approval_gated')
+
+  return (
+    <>
+      {fb && <p className={`wb-note ${fb.kind}`} role={fb.kind === 'error' ? 'alert' : 'status'}>{fb.text}</p>}
+      <section className="wb-cpanel" aria-labelledby="cx-gated-sys-title">
+        <div className="cx-panel-h">
+          <h2 id="cx-gated-sys-title"><ShieldCheck size={17} aria-hidden="true" />Approval-Gated Systems <span className="wb-count">{gatedSaved.length}</span></h2>
+          <Link className="btn sm" href="/connect/systems">Service Integrations <ArrowUpRight size={13} aria-hidden="true" /></Link>
+        </div>
+        <div className="wb-cbody">
+          <p className="muted small">Every write requested against an approval-gated service integration pauses in Queued Connector Writes until an admin approves it.</p>
+          {gatedSaved.length > 0 && (
+            <div className="wb-sysgrid">
+              {gatedSaved.map((c) => (
+                <article key={c.id} className="wb-sys gated" data-kind={c.kind}>
+                  <div className="wb-sys-r1">
+                    <BrandTile slug={connectorSlug(c.kind)} />
+                    <span className="wb-pv-t"><b>{c.name}</b><small>{CONNECTOR_KIND_LABELS[c.kind]} · {host(c.endpoint_url)}</small></span>
+                    <ConnectorPill status={c.status} />
+                  </div>
+                  <div className="wb-chiprow">
+                    <span className="wb-tag warn">{ACCESS_MODE_LABELS[c.access_mode]}</span>
+                    <button type="button" className="btn sm wb-push" disabled={!canWrite} title={canWrite ? undefined : READ_ONLY} onClick={() => setForm(fromConnector(c))}>Configure</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+          {gatedTemplates.length > 0 && (
+            <>
+              {gatedSaved.length > 0 && <h3 className="wb-sub">Available approval-gated templates</h3>}
+              <div className="wb-sysgrid">
+                {gatedTemplates.map((t) => (
+                  <article key={t.id} className="wb-sys gated" data-kind={t.kind}>
+                    <div className="wb-sys-r1">
+                      <BrandTile slug={connectorSlug(t.kind)} />
+                      <span className="wb-pv-t"><b>{t.name}</b><small>{t.summary}</small></span>
+                    </div>
+                    <div className="wb-chiprow">
+                      <span className="wb-tag warn">{ACCESS_MODE_LABELS[t.access_mode]}</span>
+                      <button type="button" className="btn sm wb-push" disabled={!canWrite} title={canWrite ? `Connect ${t.name}` : READ_ONLY} onClick={() => setForm(fromTemplate(t))}><Plug size={14} aria-hidden="true" />Connect</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+      {form && (
+        <ConnectorDrawer
+          form={form}
+          taken={connectors.map((c) => c.id)}
+          vault={vault}
+          onVault={() => undefined}
+          onClose={() => setForm(null)}
+          onChanged={(c) => setConnectors((cs) => cs.map((x) => (x.id === c.id ? c : x)))}
+          onSaved={(c, note) => {
+            setConnectors((cs) => (cs.some((x) => x.id === c.id) ? cs.map((x) => (x.id === c.id ? c : x)) : [...cs, c].sort((a, b) => a.id.localeCompare(b.id))))
+            setForm(null)
+            setFb(note ?? { kind: 'ok', text: `Saved ${c.id}.` })
+          }}
+        />
+      )}
     </>
   )
 }
@@ -575,10 +540,15 @@ export function MarketplaceTab({ view, onlyPlugins = false }: { view: WorkbenchV
   )
 }
 
-/** Single-screen MCP & Plugins view on /connect/extensions?view=mcp. */
+/** Single-screen MCP Gateway & Plugins view on /connect/extensions?view=mcp — canonical home for hub-mcp's 37-tool permission fold. */
 export function McpExtensionsPanel({ view }: { view: WorkbenchView }) {
   const mcpServers = (view.connectors ?? []).filter((c) => c.kind === 'mcp_server')
   const readOnly = HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT
+  const hub = TOOLS.filter((t) => t.group === 'hub-mcp')
+  const hubGroups = [
+    { id: 'ro', label: `Read-only (${readOnly})`, tools: hub.filter((t) => !t.writes) },
+    { id: 'admin', label: `Admin-gated control (${HUB_MCP_ADMIN_TOOL_COUNT})`, tools: hub.filter((t) => t.writes) },
+  ]
   return (
     <div data-testid="extensions-mcp-view">
       <section className="wb-cpanel" aria-labelledby="cx-ext-mcp-title">
@@ -587,27 +557,39 @@ export function McpExtensionsPanel({ view }: { view: WorkbenchView }) {
           <Link className="btn sm" href="/connect/systems">Register MCP Server</Link>
         </div>
         <div className="wb-cbody">
-          <div className="wb-sysgrid">
-            <article className="wb-sys" data-mcp-server="hub-mcp">
-              <div className="wb-sys-r1">
-                <span className="wb-pmono brand-tile cx-hub-mark" aria-hidden="true"><BrandIcon slug="hub-mcp" size={20} /></span>
-                <span className="wb-pv-t">
-                  <b>hub-mcp (built-in gateway)</b>
-                  <small>{HUB_MCP_TOOL_COUNT} tools ({readOnly} read-only · {HUB_MCP_ADMIN_TOOL_COUNT} admin-gated) · static OAuth <code>client_id=&quot;hub-mcp&quot;</code></small>
-                </span>
-                <span className="wb-tag ok">Built</span>
-              </div>
-            </article>
-            {mcpServers.map((c) => (
-              <article key={c.id} className="wb-sys" data-mcp-server={c.id}>
-                <div className="wb-sys-r1">
-                  <BrandTile slug="mcp" />
-                  <span className="wb-pv-t"><b>{c.name}</b><small>{host(c.endpoint_url)} · {ACCESS_MODE_LABELS[c.access_mode]}</small></span>
-                  <ConnectorPill status={c.status} />
+          <article className="wb-sys wb-hubmcp" data-mcp-server="hub-mcp">
+            <div className="wb-sys-r1">
+              <span className="wb-pmono brand-tile cx-hub-mark" aria-hidden="true"><BrandIcon slug="hub-mcp" size={20} /></span>
+              <span className="wb-pv-t">
+                <b>hub-mcp (built-in gateway)</b>
+                <small>The Central Hub&apos;s MCP server in this repository (D-0009): {HUB_MCP_TOOL_COUNT} tools, {readOnly} read-only and {HUB_MCP_ADMIN_TOOL_COUNT} admin-gated control tools · static OAuth <code>client_id=&quot;hub-mcp&quot;</code></small>
+              </span>
+              <span className="wb-tag ok">Built</span>
+              <span className="wb-pin" title={`The central-hub-mcp skill that teaches these tools: ${SKILLS_CATALOG.pinned_commit}`}><Pin size={13} aria-hidden="true" />{SKILLS_CATALOG.source_repo} @ <code>{SKILLS_CATALOG.pinned_ref}</code></span>
+            </div>
+            <details className="wb-hubmcp-fold">
+              <summary className="wb-hubmcp-sum">Inspect {HUB_MCP_TOOL_COUNT} hub-mcp tool permissions ({readOnly} read-only · {HUB_MCP_ADMIN_TOOL_COUNT} admin-gated)</summary>
+              {hubGroups.map((g) => (
+                <div key={g.id} className={`wb-hubmcp-g ${g.id}`}>
+                  <span className="wb-hubmcp-gl">{g.label}</span>
+                  <div className="wb-chiprow" role="list" aria-label={`hub-mcp ${g.label}`}>{g.tools.map((t) => <span key={t.id} role="listitem" className={`wb-cap${t.writes ? ' w' : ''}`} title={t.summary}>{t.id}</span>)}</div>
                 </div>
-              </article>
-            ))}
-          </div>
+              ))}
+            </details>
+          </article>
+          {mcpServers.length > 0 && (
+            <div className="wb-sysgrid">
+              {mcpServers.map((c) => (
+                <article key={c.id} className="wb-sys" data-mcp-server={c.id}>
+                  <div className="wb-sys-r1">
+                    <BrandTile slug="mcp" />
+                    <span className="wb-pv-t"><b>{c.name}</b><small>{host(c.endpoint_url)} · {ACCESS_MODE_LABELS[c.access_mode]}</small></span>
+                    <ConnectorPill status={c.status} />
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 

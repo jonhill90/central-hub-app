@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ConnectorsTab } from '@/components/ConnectCapabilities'
+import { McpExtensionsPanel } from '@/components/ConnectCapabilities'
 import { HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, SKILLS_CATALOG, TEMPLATES, TOOLS, type WorkbenchView } from '@/lib/workbench-catalog'
 
 const READ_ONLY = [
@@ -45,8 +45,8 @@ describe('hub-mcp\'s tools on /connect (spec 0043)', () => {
     for (const t of TEMPLATES) for (const id of (t.fields.tools as string[] | undefined) ?? []) expect(known.has(id), `${t.id}: ${id}`).toBe(true)
   })
 
-  it('the card states 37 tools, shows the read-only and admin-gated groups apart, and badges the skills pin', () => {
-    const html = renderToStaticMarkup(createElement(ConnectorsTab, { view }))
+  it('the Skills & MCP gateway card states 37 tools, shows the read-only and admin-gated groups apart, and badges the skills pin', () => {
+    const html = renderToStaticMarkup(createElement(McpExtensionsPanel, { view }))
     expect(html).toContain('37 tools, 23 read-only and 14 admin-gated control tools')
     expect(html).toContain('>Read-only (23)</span>')
     expect(html).toContain('>Admin-gated control (14)</span>')

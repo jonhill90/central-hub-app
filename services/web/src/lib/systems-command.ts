@@ -215,7 +215,7 @@ export function fleetRows(i: CommandInput): FleetRow[] {
     const b = i.boxes
     rows.push({ id: 'c1:agent-boxes', name: 'agent boxes', type: 'Pod', host: 'c1', status: b.live_enabled ? 'up' : 'configured', statusLabel: b.live_enabled ? `${b.active_count}/${b.max_active} running` : 'live boxes off',
       cpu: null, mem: null, disk: null, metrics: `${b.active_count} of ${b.max_active} boxes running`, source: 'loop-engine box status', live: b.live_enabled && b.active_count > 0 ? 'working' : null,
-      detail: b.live_enabled ? 'The agents\' container boxes (Kubernetes Jobs) loop-engine launches; a running one is an agent at work.' : 'Live boxes are off: launches are dry runs.', href: '/systems#systems-box-builder' })
+      detail: b.live_enabled ? 'The agents\' container boxes (Kubernetes Jobs) loop-engine launches; a running one is an agent at work.' : 'Live boxes are off: launches are dry runs.', href: '/systems/sandboxes' })
   }
   if (i.workers) {
     const w = i.workers

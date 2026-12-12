@@ -1,14 +1,40 @@
-// Spec 0049: the Connect workspace's page head, one per section; the sections' tab strip is ConnectClient's.
+// IA v4: the `/connect/*` workspace page head, one per route, with `<h1>` matching the v4 sidebar label 1:1 and zero
+// duplicate horizontal page-tab rows above the single-screen ConnectViewSwitcher.
 import type { ReactNode } from 'react'
-import { Cpu, Fingerprint, Server, ShieldCheck, Store } from 'lucide-react'
+import { Cpu, Fingerprint, Plug, ShieldCheck, Store, TerminalSquare } from 'lucide-react'
 import type { ConnectTab } from '@/lib/workbench-catalog'
 
 const HEADS: Record<ConnectTab, { title: string; lede: string; Icon: typeof Cpu }> = {
-  models: { title: 'AI Models & Harnesses', lede: 'Every model provider and subscription harness in one grid, narrowed by lane, and the models agents may run on.', Icon: Cpu },
-  identity: { title: 'Identity & Access', lede: 'How people sign in, which groups are let in and which may change things, and the identity providers sign-in can use.', Icon: Fingerprint },
-  connectors: { title: 'Systems & Infrastructure', lede: 'The systems agents may reach, each saved, probed with no key and bound to agents, and hub-mcp\'s tools.', Icon: Server },
-  marketplace: { title: 'Marketplaces, Plugins & Skills', lede: 'Where agents\' skills and plugins come from: the bundled marketplace, added marketplaces and repositories, and skills written here.', Icon: Store },
-  policies: { title: 'Guardrails & Vault', lede: 'The policy gate, budgets and today\'s spend, and the write-only vault that keeps every key.', Icon: ShieldCheck },
+  models: {
+    title: 'Models & Providers',
+    lede: 'Configure API, open-weight, and local model providers, toggle enabled models, and verify c1 egress posture.',
+    Icon: Cpu,
+  },
+  harnesses: {
+    title: 'Agent Harnesses',
+    lede: 'Subscription and CLI agent harnesses (Claude Pro, Codex Plus, Gemini, Hermes, OpenClaw) and off-cluster acpx worker queues.',
+    Icon: TerminalSquare,
+  },
+  identity: {
+    title: 'Identity & SSO',
+    lede: 'OpenID Connect sign-in provider, realm group RBAC gates, OIDC client registrations, and three-file replaceability.',
+    Icon: Fingerprint,
+  },
+  connectors: {
+    title: 'Service Integrations',
+    lede: 'External systems and APIs agents may reach, probed keylessly, bound to agents, and labelled with c1 egress reachability.',
+    Icon: Plug,
+  },
+  marketplace: {
+    title: 'Skills & MCP',
+    lede: 'Skill sources, pinned marketplace skills, the built-in 37-tool hub-mcp gateway, and external MCP server plugins.',
+    Icon: Store,
+  },
+  policies: {
+    title: 'Guardrails & Vault',
+    lede: 'Default-deny policy gate, daily spend and per-agent ceilings, and the write-only secret vault across providers and connectors.',
+    Icon: ShieldCheck,
+  },
 }
 
 export function ConnectFrame({ tab, children }: { tab: ConnectTab; children: ReactNode }) {

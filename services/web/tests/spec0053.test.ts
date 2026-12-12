@@ -46,9 +46,9 @@ describe('the shared illustrated empty state (spec 0053)', () => {
 
 describe('one head, one breadcrumb, the wide column and /loops in the menu (spec 0053)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('/loops highlights Loops and its breadcrumb is Central Hub / Loops (its own link since spec 0076)', () => {
+  it('/loops highlights Loops & Schedules and its breadcrumb is Central Hub / Loops & Schedules (its own link since spec 0076)', () => {
     expect(currentLink(nav, '/loops')?.id).toBe('loops')
-    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops' }])
+    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops & Schedules' }])
     expect(currentLink(nav, '/runs/r-1')?.id).toBe('runs')
   })
   it('the graph, board and cockpit pages use main.wide; since spec 0076 every main column is fluid, none capped', () => {
@@ -150,7 +150,7 @@ describe('/areas and /systems empty branches (spec 0053)', () => {
     process.env.HUB_FEED_DIR = '/nonexistent-feed-dir'
     process.env.HUB_ALLOW_OPEN_DATA = 'yes'
     try {
-      const h = renderToStaticMarkup(await Systems())
+      const h = renderToStaticMarkup(await Systems({ searchParams: Promise.resolve({ view: 'proxmox' }) }))
       expect(h).toContain('data-empty-state="rack"')
       expect(h).toContain('Awaiting live host probe')
       expect(h).toMatch(/<h1><svg[^>]*lucide-server/)

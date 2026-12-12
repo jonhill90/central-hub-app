@@ -79,11 +79,11 @@ describe('the H1 Twin Rolling Hills mark (spec 0034)', () => {
 })
 
 describe('the grouped side menu (spec 0034; collapsible core + drawers since spec 0081)', () => {
-  it('shows the five core links and four collapsible drawers (Knowledge, Infra, Connect, Admin), Profile collapsed, and no Lab Map', () => {
+  it('shows the five core links and five collapsible drawers (Operations, AI & Harnesses, Knowledge, Infrastructure, Admin), Profile collapsed, and no Lab Map', () => {
     const html = side(render('/'))
     for (const href of ['/', '/studio', '/chat', '/work', '/agents']) expect(html).toContain(`href="${href}"`)
     expect(html).not.toContain('href="/notebook"')
-    for (const group of ['Knowledge', 'Infra', 'Connect', 'Admin']) expect(html).toContain(`>${group}</span>`)
+    for (const group of ['Operations', 'AI &amp; Harnesses', 'Knowledge', 'Infrastructure', 'Admin']) expect(html).toContain(`>${group}</span>`)
     expect(html).not.toContain('>Build</span>')
     expect(html.match(/<a /g)).toHaveLength(5)
     expect(html).not.toContain('href="/profile"')

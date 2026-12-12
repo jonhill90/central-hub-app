@@ -1,56 +1,65 @@
+import { DEFAULT_NAV_GROUPS, DEFAULT_NAV_ITEMS } from './hub-workspace-doc'
 import type { Catalog } from './types'
 
 /** `hint` is a link's tooltip; `keywords` are other words the search and palette find it by (spec 0067). */
 export interface NavLink { id: string; label: string; href: string; hint?: string; keywords?: string }
 export interface NavGroup { id: string; label: string; href: string; children: NavLink[] }
-/** A labelled block of the side menu (spec 0034; spec 0067: Command, Fleet & Infra, Knowledge, Tools). */
+/** A labelled block of the side menu, derived 1:1 from IA v4 `hub-workspace-doc.ts` (`schemaVersion: 4`). */
 export interface NavSection { id: string; label: string; links: NavLink[] }
-/** `sections` is the side menu's workspaces; `account` is the top bar's account menu (spec 0067: Profile, not in the side
- *  menu); `top` is both in order, flat, for the breadcrumb and the palette; `areas` is spec 0001's catalog of areas and
- *  rooms, which spec 0049 takes out of the menu, the home page and the palette (its static rooms disagreed with the live
- *  connectors): only the breadcrumb of an /areas or /rooms page, still served, names them. */
+/** `sections` is the side menu's workspaces; `account` is the top bar's account menu (`Preferences` / `/profile`);
+ *  `top` is both in order, flat, for the breadcrumb and the palette; `areas` is spec 0001's catalog of areas and
+ *  rooms, which spec 0049 takes out of the menu, the home page and the palette: only the breadcrumb of an /areas or
+ *  /rooms page, still served, names them. */
 export interface Nav { sections: NavSection[]; account: NavLink[]; top: NavLink[]; areas: NavGroup[] }
 export interface Crumb { label: string; href?: string }
 
-/** The workspaces, grouped (spec 0034, regrouped by spec 0067). A new page gets its link here and nowhere else. */
-const SECTIONS: NavSection[] = [
-  { id: 'command', label: 'Command', links: [
-    { id: 'hub', label: 'Home', href: '/' },
-    { id: 'work', label: 'Work', href: '/work' },
-    // Spec 0049: the runs of the loop definitions.
-    { id: 'runs', label: 'Runs', href: '/runs' },
-    // Spec 0076: the loop definitions themselves, flat graphs and nested multi-round loops, on a page of their own (no
-    // longer an alias of /runs, nor buried in Architecture).
-    { id: 'loops', label: 'Loops', href: '/loops', hint: 'Graphs & nested loops', keywords: 'graphs loop definitions nested sub-loops' },
-    { id: 'chat', label: 'Chat', href: '/chat' },
-  ] },
-  { id: 'fleet', label: 'Fleet & Infra', links: [
-    { id: 'agents', label: 'Agents', href: '/agents' },
-    // Spec 0067: the systems, their status cards, the Proxmox racks and the Box Builder.
-    { id: 'systems', label: 'Systems', href: '/systems' },
-    { id: 'connect', label: 'Connect', href: '/connect' },
-  ] },
-  { id: 'knowledge', label: 'Knowledge', links: [
-    { id: 'notebook', label: 'Notebook', href: '/notebook' },
-    // IA v3: Library and Memories read loop-engine's retrieval store and facts, and say so when it is not connected.
-    { id: 'library', label: 'Library & Context', href: '/knowledge/library', hint: 'Search the stored corpus', keywords: 'rag retrieval search corpus context' },
-    { id: 'memories', label: 'Memories', href: '/knowledge/memories', hint: 'Verified facts and distilled lessons', keywords: 'lessons distilled facts memory' },
-    { id: 'facts', label: 'Facts', href: '/facts' },
-    { id: 'signals', label: 'Signals', href: '/signals', hint: 'Research and signal radar', keywords: 'radar feeds papers releases' },
-  ] },
-  { id: 'tools', label: 'Tools', links: [
-    // Spec 0066: the drag-and-drop dashboard studio.
-    { id: 'studio', label: 'Studio', href: '/studio' },
-    // Spec 0067: /harness keeps its address and is named for what it shows, the hub's architecture.
-    { id: 'harness', label: 'Architecture', href: '/harness', hint: 'The harness, its loops and services', keywords: 'harness' },
-    // Spec 0050: the visual dictionary of the hub's words (loop, graph, harness, box...), each with its picture.
-    { id: 'dictionary', label: 'Dictionary', href: '/dictionary' },
-  ] },
-]
-/** Spec 0067: the account's page, reached from the avatar in the top bar, not the side menu. */
-const ACCOUNT: NavLink[] = [{ id: 'profile', label: 'Profile', href: '/profile' }]
+const LINK_META: Record<string, { hint?: string; keywords?: string }> = {
+  approvals: { hint: 'Queued connector writes & paused asks', keywords: 'approval queue paused_ask human gates' },
+  loops: { hint: 'Playbook graphs & scheduled triggers', keywords: 'graphs loop definitions nested sub-loops schedules' },
+  'connect-ai': { hint: 'Model providers, lanes & c1 egress', keywords: 'models providers llm anthropic openai omniroute' },
+  'connect-harnesses': { hint: 'Subscription & CLI harnesses', keywords: 'acpx claude codex gemini hermes openclaw workers' },
+  'connect-ext': { hint: 'Skills, sources & MCP gateway', keywords: 'skills marketplace mcp plugins hub-mcp' },
+  'connect-grd': { hint: 'Budgets, policy gate & secret vault', keywords: 'guardrails spend ceilings vault openbao secrets' },
+  library: { hint: 'Search the stored corpus', keywords: 'rag retrieval search corpus context' },
+  memories: { hint: 'Distilled lessons from runs', keywords: 'lessons distilled facts memory' },
+  signals: { hint: 'Research and signal radar', keywords: 'radar feeds papers releases' },
+  systems: { hint: 'Command center, fleet table & Proxmox', keywords: 'fleet hosts proxmox vps cluster nodes' },
+  sandboxes: { hint: 'Box builder, templates & active boxes', keywords: 'boxes sandboxes containers k8s networkpolicy' },
+  'connect-sys': { hint: 'External service & API integrations', keywords: 'connectors integrations paperclip github proxmox' },
+  'connect-id': { hint: 'OIDC provider, RBAC groups & clients', keywords: 'sso oidc keycloak auth rbac' },
+  architecture: { hint: 'Control-plane seams, C4 & OpenAPI', keywords: 'harness architecture c4 openapi control-plane' },
+}
 
-/** The side menu, built only from the catalog: a room with no record has no link. */
+function toNavLink(item: (typeof DEFAULT_NAV_ITEMS)[number]): NavLink {
+  const meta = LINK_META[item.id]
+  return {
+    id: item.id,
+    label: item.label,
+    href: item.href,
+    ...(meta?.hint ? { hint: meta.hint } : {}),
+    ...(meta?.keywords ? { keywords: meta.keywords } : {}),
+  }
+}
+
+const SECTIONS: NavSection[] = [
+  {
+    id: 'core',
+    label: 'Core',
+    links: DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core' && !i.hidden && i.kind !== 'divider').map(toNavLink),
+  },
+  ...DEFAULT_NAV_GROUPS.map((g) => ({
+    id: g.id,
+    label: g.label,
+    links: DEFAULT_NAV_ITEMS
+      .filter((i) => i.group === g.id && i.id !== 'profile' && !i.hidden && i.kind !== 'divider')
+      .map(toNavLink),
+  })),
+]
+
+/** Top-bar account menu destination (`/profile`), matching the IA v4 `Preferences` label 1:1. */
+const ACCOUNT: NavLink[] = DEFAULT_NAV_ITEMS.filter((i) => i.id === 'profile').map(toNavLink)
+
+/** The side menu and catalog areas, derived from IA v4 workspace defaults and the live catalog. */
 export function buildNav(c: Catalog): Nav {
   const sections = SECTIONS.map((s) => ({ ...s, links: s.links.map((l) => ({ ...l })) }))
   const account = ACCOUNT.map((l) => ({ ...l }))
@@ -67,21 +76,24 @@ export function buildNav(c: Catalog): Nav {
   }
 }
 
-/** Spec 0053: a page served at a second address that belongs to a workspace's link. Spec 0076: /loops has its own link
- *  now, so none is left; the table stays for the next one. */
 const ALIASES: Record<string, string> = {}
 
-/** The workspace a page belongs to: its own link, the one whose path it is under, or the one it is an alias of. Home
- *  matches only `/`. */
+/** The most specific workspace link a pathname belongs to; Home matches only `/`. */
 export function currentLink(nav: Nav, pathname: string): NavLink | null {
   const alias = ALIASES[pathname]
   if (alias) return nav.top.find((l) => l.id === alias) ?? null
-  return nav.top.find((l) => pathname === l.href || (l.href !== '/' && pathname.startsWith(l.href + '/'))) ?? null
+  let best: NavLink | null = null
+  for (const l of nav.top) {
+    const matches = l.href === '/' ? pathname === '/' : pathname === l.href || pathname.startsWith(l.href + '/')
+    if (matches && (!best || l.href.length > best.href.length)) {
+      best = l
+    }
+  }
+  return best
 }
 
-/** Spec 0053: the graph, board and cockpit pages (main.wide). Spec 0076: every page's main column is fluid, the full
- *  width beside the menu (app.css), so this only marks the pages whose drawings also bleed to the column's edges. */
-const WIDE = ['/', '/facts', '/agents', '/runs', '/loops', '/work', '/harness', '/systems', '/studio', '/notebook']
+/** Spec 0053 + Spec 0076: full-bleed graph, board, fleet, and cockpit routes (`main.wide`). */
+const WIDE = ['/', '/facts', '/agents', '/runs', '/loops', '/work', '/harness', '/systems', '/studio', '/notebook', '/operations/approvals']
 export function widePage(pathname: string): boolean {
   return WIDE.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')))
 }
@@ -92,15 +104,12 @@ export function catalogPage(pathname: string): boolean {
 }
 
 const segment = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
-/** Spec 0049: the Connect workspace's sub-routes, by name. */
-const SECTION_LABELS: Record<string, string> = {
-  '/connect/identity': 'Identity & Access', '/connect/systems': 'Systems & Infrastructure',
-  '/connect/extensions': 'Marketplaces, Plugins & Skills', '/connect/guardrails': 'Guardrails & Vault',
-}
+const SECTION_LABELS: Record<string, string> = Object.fromEntries(
+  DEFAULT_NAV_ITEMS.filter((i) => i.href !== '/').map((i) => [i.href, i.label]),
+)
 
 /** The top bar's trail: `Central Hub / Runs`, `Central Hub / Runs / <run>`, `Central Hub / Catalog / <area> / <room>`.
- *  Every label comes from the nav or the path. The last crumb is the current page and has no link, and neither has
- *  `Catalog`, which has no page of its own. Spec 0049: a Connect section is named, not its path segment. */
+ *  Every label comes from the IA v4 nav or the path. The last crumb is the current page and has no link. */
 export function breadcrumb(nav: Nav, pathname: string): Crumb[] {
   const trail: Crumb[] = [{ label: 'Central Hub', href: '/' }]
   if (catalogPage(pathname)) {
@@ -116,11 +125,11 @@ export function breadcrumb(nav: Nav, pathname: string): Crumb[] {
     if (link) {
       trail.push({ label: link.label, href: link.href })
       const rest = ALIASES[pathname] ? [] : pathname.slice(link.href.length).split('/').filter(Boolean)
-      // Spec 0068 (UI-LAYOUT): a notebook folder or note names every folder above it, each a link, so the page needs
-      // no trail of its own.
       if (link.href === '/notebook' && pathname !== '/notebook/search') {
         rest.forEach((s, i) => trail.push({ label: segment(s), href: `${link.href}/${rest.slice(0, i + 1).join('/')}` }))
-      } else if (rest.length > 0) trail.push({ label: SECTION_LABELS[pathname] ?? segment(rest[rest.length - 1]), href: pathname })
+      } else if (rest.length > 0) {
+        trail.push({ label: SECTION_LABELS[pathname] ?? segment(rest[rest.length - 1]), href: pathname })
+      }
     }
   }
   trail[trail.length - 1] = { label: trail[trail.length - 1].label }

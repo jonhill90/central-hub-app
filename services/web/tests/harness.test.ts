@@ -124,7 +124,7 @@ describe('the harness catalog (spec 0030)', () => {
   it('is in the menu and the palette', () => {
     const nav = buildNav(catalog)
     expect(nav.top.map((l) => l.href)).toContain('/harness')
-    expect(flattenNav(nav).find((l) => l.href === '/harness')?.label).toBe('Architecture')
+    expect(flattenNav(nav).find((l) => l.href === '/harness')?.label).toBe('System Architecture')
   })
 })
 

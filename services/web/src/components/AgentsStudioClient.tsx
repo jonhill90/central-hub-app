@@ -103,7 +103,7 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
         <button type="button" role="tab" id="cg-view-studio" aria-selected={mode === 'studio'} onClick={() => switchTo('studio')}><LayoutGrid size={15} aria-hidden="true" />Roster &amp; Studio</button>
         <button type="button" role="tab" id="cg-view-graph" aria-selected={mode === 'graph'} onClick={() => switchTo('graph')}><Network size={15} aria-hidden="true" />Coordination Graph</button>
       </div>
-      <Link className="ag-boxes-link" href="/systems#systems-box-builder" data-testid="agents-boxes-link"><Boxes size={15} aria-hidden="true" />Manage container boxes &amp; templates on Systems →</Link>
+      <Link className="ag-boxes-link" href="/systems/sandboxes" data-testid="agents-boxes-link"><Boxes size={15} aria-hidden="true" />Manage container boxes &amp; templates in Sandboxes &amp; Boxes →</Link>
     </div>
     {mode === 'graph' ? (
       <div className="ag-with-timeline">

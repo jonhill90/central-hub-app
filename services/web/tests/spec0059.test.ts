@@ -37,6 +37,7 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({ get: (name: string) => (name === 'hub_session' && jar.value ? { name, value: jar.value } : undefined) }),
 }))
 const { default: SystemsPage } = await import('@/app/connect/systems/page')
+const { default: OperationsApprovalsPage } = await import('@/app/operations/approvals/page')
 
 const SECRET = 'oidc-spec0059-secret'
 const TOKEN = 'loop-engine-spec0059-token-0123456789'
@@ -392,8 +393,8 @@ describe('Paperclip status (spec 0059)', () => {
   })
 })
 
-describe('/connect/systems (spec 0059)', () => {
-  it('an admin\'s page shows the approval queue with its honest empty state and the Paperclip card', async () => {
+describe('/connect/systems and /operations/approvals (spec 0059 + IA v4)', () => {
+  it('/connect/systems shows Paperclip & egress badges and redirects ?view=approvals to /operations/approvals, which renders the approval queue', async () => {
     setEnv()
     jar.value = ADMIN
     reply = (s) => s.url.startsWith('/workbench/approvals') ? { status: 200, body: { approvals: [], count: 0, pending: 0 } }
@@ -401,10 +402,14 @@ describe('/connect/systems (spec 0059)', () => {
         : s.url === '/workbench/connectors' ? { status: 200, body: { connectors: [], count: 0 } }
           : { status: 503, body: { error: 'off' } }
     const html = renderToStaticMarkup(await SystemsPage({}))
-    expect(html).toContain('Approvals &amp; Queue')
+    expect(html).toContain('Service Integrations</h1>')
     expect(html).toContain('Paperclip: off (disabled switch)')
     expect(html).toContain('Unreachable from c1')
-    const approvalsHtml = renderToStaticMarkup(await SystemsPage({ searchParams: Promise.resolve({ view: 'approvals' }) }))
+    await expect(SystemsPage({ searchParams: Promise.resolve({ view: 'approvals' }) })).rejects.toMatchObject({
+      digest: expect.stringContaining(';/operations/approvals;'),
+    })
+    const approvalsHtml = renderToStaticMarkup(await OperationsApprovalsPage({}))
+    expect(approvalsHtml).toContain('Approvals &amp; Human Gates</h1>')
     expect(approvalsHtml).toContain('Approval queue')
     expect(approvalsHtml).toContain('No write actions are waiting for approval')
   })

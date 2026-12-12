@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  AtSign,
   Bot,
   Check,
   ChevronDown,
@@ -12,7 +13,10 @@ import {
   ClipboardCheck,
   Copy,
   FileCode2,
+  FolderKanban,
+  GitFork,
   Hand,
+  Hash,
   MessageSquare,
   Monitor,
   PanelLeft,
@@ -26,6 +30,7 @@ import {
   Send,
   Terminal,
   Trash2,
+  Users,
   Workflow,
   X,
 } from 'lucide-react'
@@ -55,8 +60,8 @@ import {
   type WbHarnessJob,
 } from '@/lib/acpx'
 import {
+  projectThreadsQuery,
   threadPath,
-  threadsQuery,
   type WbChatThread,
   type WbChatThreadDetail,
   type WbChatThreadList,
@@ -71,22 +76,32 @@ import {
   togglePin,
 } from '@/lib/chat-workspace'
 import {
+  ALL_PROJECTS_FILTER,
   CHAT_THREADS_API_PATH,
+  DEFAULT_CHAT_PROJECT,
+  PROJECT_SLUG_RE,
   appendLocalMessages,
   buildChatRequestBody,
+  collectProjectIds,
   countRealMessages,
   createLocalThread,
   deleteLocalThread,
+  extractMentionedAgentId,
   filterAndSortLocalThreads,
   formatChatErrorMessage,
   formatMsgTime,
   formatThreadTime,
+  groupThreadsBySection,
+  insertAgentMention,
+  isCoordinatorAgent,
   isServerThreadId,
   localThreadsStorageKey,
   makeWelcomeMessage,
   messageFromChatResult,
   messageFromHarnessJob,
   messageFromThreadRow,
+  mintTurnIdempotencyKey,
+  normalizeRoomTopicTitle,
   parseChatApiResponse,
   readLocalThreads,
   renameLocalThread,
@@ -95,8 +110,10 @@ import {
   type LocalChatThread,
   type TinkerChatMsg,
 } from '@/lib/tinker-chat-state'
+import { emitTutorialEvent } from '@/lib/tutorial-progress'
 import { RichMessage } from './ChatWorkspace'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
+import { TutorialHud } from './studio/TutorialHud'
 import { LiveLoopOverlay } from './LiveLoopOverlay'
 
 export interface ChatAgentItem {
@@ -120,6 +137,7 @@ interface PendingHarnessJob {
 
 const DEFAULT_AGENTS: ChatAgentItem[] = [
   { id: 'builder', name: 'Builder', role: 'Code & PR execution', model: 'claude-subscription', status: 'online' },
+  { id: 'coordinator', name: 'Coordinator', role: 'Project coordinator & room orchestration', model: 'claude-subscription', status: 'online' },
   { id: 'operator', name: 'Operator', role: 'c1, VPS & Proxmox ops', model: 'claude-subscription', status: 'idle' },
   { id: 'planner', name: 'Planner', role: 'Specs & task breakdown', model: 'claude-subscription', status: 'idle' },
   { id: 'researcher', name: 'Researcher', role: 'Docs & evidence audit', model: 'claude-subscription', status: 'idle' },
@@ -192,12 +210,21 @@ export function TinkerChat({
   const [takingControl, setTakingControl] = useState(false)
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null)
 
-  // Shared thread rail search / archive / inline rename state
+  // Shared thread rail search / archive / inline rename / project & room modal state
   const [threadQuery, setThreadQuery] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
   const [railNote, setRailNote] = useState<string | null>(null)
+  const [activeProject, setActiveProject] = useState<string>(ALL_PROJECTS_FILTER)
+  const [customProjects, setCustomProjects] = useState<string[]>([])
+  const [newModalOpen, setNewModalOpen] = useState(false)
+  const [modalMode, setModalMode] = useState<'room' | 'direct'>('room')
+  const [modalProject, setModalProject] = useState<string>(DEFAULT_CHAT_PROJECT)
+  const [modalTitle, setModalTitle] = useState('')
+  const [modalAgentId, setModalAgentId] = useState(initialSelectedAgent.id)
+  const [modalForkParent, setModalForkParent] = useState(false)
+  const [modalError, setModalError] = useState<string | null>(null)
 
   // Local (offline / fallback) multi-thread state persisted per workspace
   const resolvedWorkspaceId = workspaceId || doc.pages?.[0]?.id || 'default'
@@ -218,18 +245,16 @@ export function TinkerChat({
   const [activeLocalId, setActiveLocalId] = useState<string>('local-initial')
   const [localHydrated, setLocalHydrated] = useState(false)
 
-  // Live loop-engine threads state (Spec 0043 + 0044)
+  // Live loop-engine threads state (Specs 0043, 0044, 0083)
   const [liveFallback, setLiveFallback] = useState(false)
-  const [serverThreadsByAgent, setServerThreadsByAgent] = useState<Record<string, WbChatThread[] | undefined>>({})
+  const [allServerThreads, setAllServerThreads] = useState<WbChatThread[] | undefined>(undefined)
   const [serverMessagesByThread, setServerMessagesByThread] = useState<Record<string, TinkerChatMsg[]>>(() =>
     initialMessages && initialMessages.length > 0
       ? { [`draft:${initialSelectedAgent.id}`]: initialMessages }
       : {},
   )
-  const [activeServerThreadByAgent, setActiveServerThreadByAgent] = useState<Record<string, string | null>>(() =>
-    initialThread && isServerThreadId(initialThread)
-      ? { [initialSelectedAgent.id]: initialThread }
-      : {},
+  const [activeServerThreadId, setActiveServerThreadId] = useState<string | null>(() =>
+    initialThread && isServerThreadId(initialThread) ? initialThread : null,
   )
   const [loadingThreadId, setLoadingThreadId] = useState<string | null>(null)
   const [serverPins, setServerPins] = useState<string[]>([])
@@ -247,7 +272,7 @@ export function TinkerChat({
   const sendInFlightRef = useRef(false)
   const hasPendingJobRef = useRef(false)
   const openThreadAbortRef = useRef<AbortController | null>(null)
-  const threadsReqSeqRef = useRef<Record<string, number>>({})
+  const threadsReqSeqRef = useRef(0)
   const msgsReqSeqRef = useRef<Record<string, number>>({})
   const activeViewRef = useRef<{ agentId: string; serverThreadId: string | null }>({
     agentId: initialSelectedAgent.id,
@@ -262,6 +287,18 @@ export function TinkerChat({
     }
   }, [])
 
+  useEffect(() => {
+    if (!newModalOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setNewModalOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [newModalOpen])
+
   hasPendingJobRef.current = pendingJob !== null
 
   const useLiveThreads = liveControl && !liveFallback
@@ -270,17 +307,43 @@ export function TinkerChat({
     (id: string) => roster.find((a) => a.id === id) ?? roster[0],
     [roster],
   )
+  const resolveKnownAgentName = useCallback(
+    (id: string) => roster.find((a) => a.id === id)?.name,
+    [roster],
+  )
+  const coordinatorAgents = useMemo(() => roster.filter((a) => isCoordinatorAgent(a)), [roster])
+  const coordinatorIds = useMemo(() => new Set(coordinatorAgents.map((a) => a.id)), [coordinatorAgents])
+  const directRoster = useMemo(() => roster.filter((a) => !coordinatorIds.has(a.id)), [roster, coordinatorIds])
 
-  const activeServerThreadId = activeServerThreadByAgent[agent.id] ?? null
   activeViewRef.current = { agentId: agent.id, serverThreadId: activeServerThreadId }
   const activeServerThread = useMemo(() => {
-    const list = serverThreadsByAgent[agent.id] ?? []
+    const list = allServerThreads ?? []
     return activeServerThreadId ? list.find((t) => t.thread_id === activeServerThreadId) ?? null : null
-  }, [serverThreadsByAgent, agent.id, activeServerThreadId])
+  }, [allServerThreads, activeServerThreadId])
 
   const activeLocalThread = useMemo(() => {
     return localThreads.find((t) => t.id === activeLocalId) ?? localThreads[0] ?? null
   }, [localThreads, activeLocalId])
+
+  const isActiveRoom = useLiveThreads
+    ? activeServerThread?.mode === 'room'
+    : activeLocalThread?.mode === 'room'
+  const activeThreadProject = useLiveThreads
+    ? activeServerThread?.project_id ?? (activeProject !== ALL_PROJECTS_FILTER ? activeProject : DEFAULT_CHAT_PROJECT)
+    : activeLocalThread?.projectId ?? (activeProject !== ALL_PROJECTS_FILTER ? activeProject : DEFAULT_CHAT_PROJECT)
+  const activeParentThreadId = useLiveThreads
+    ? activeServerThread?.parent_thread_id ?? null
+    : activeLocalThread?.parentThreadId ?? null
+  const activeParticipants = useMemo(() => {
+    const raw = useLiveThreads ? activeServerThread?.participants : activeLocalThread?.participants
+    if (raw && raw.length > 0) return raw
+    return isActiveRoom ? [agent.id] : []
+  }, [useLiveThreads, activeServerThread, activeLocalThread, isActiveRoom, agent.id])
+
+  const projectOptions = useMemo(
+    () => collectProjectIds([...(allServerThreads ?? []), ...localThreads], customProjects),
+    [allServerThreads, localThreads, customProjects],
+  )
 
   const serverDraftKey = `draft:${agent.id}`
   const activeMessages: TinkerChatMsg[] = useMemo(() => {
@@ -385,12 +448,12 @@ export function TinkerChat({
 
   // --- Live threads API helpers ---
   const fetchServerThreads = useCallback(
-    async (agentId: string, includeArchived: boolean, signal?: AbortSignal) => {
-      const seq = (threadsReqSeqRef.current[agentId] ?? 0) + 1
-      threadsReqSeqRef.current[agentId] = seq
-      const isStale = () => !mountedRef.current || signal?.aborted || threadsReqSeqRef.current[agentId] !== seq
+    async (_agentId: string, includeArchived: boolean, signal?: AbortSignal) => {
+      const seq = threadsReqSeqRef.current + 1
+      threadsReqSeqRef.current = seq
+      const isStale = () => !mountedRef.current || signal?.aborted || threadsReqSeqRef.current !== seq
       try {
-        const res = await fetch(threadsQuery(agentId, includeArchived), {
+        const res = await fetch(projectThreadsQuery({ includeArchived }), {
           method: 'GET',
           credentials: 'same-origin',
           cache: 'no-store',
@@ -401,7 +464,7 @@ export function TinkerChat({
         if (isStale()) return null
         if (res.ok && data.ok === true && data.result) {
           const list = (data.result as WbChatThreadList).threads ?? []
-          setServerThreadsByAgent((prev) => ({ ...prev, [agentId]: list }))
+          setAllServerThreads(list)
           setRailNote(null)
           return list
         }
@@ -440,8 +503,17 @@ export function TinkerChat({
         if (isStale()) return
         if (res.ok && data.ok === true && data.result) {
           const detail = data.result as WbChatThreadDetail
-          const mapped = detail.messages.map((m) => messageFromThreadRow(m, agentName))
+          const mapped = detail.messages.map((m) => messageFromThreadRow(m, agentName, resolveKnownAgentName))
           setServerMessagesByThread((prev) => ({ ...prev, [threadId]: mapped }))
+          if (detail.thread) {
+            setAllServerThreads((prev) =>
+              prev
+                ? prev.some((x) => x.thread_id === detail.thread.thread_id)
+                  ? prev.map((x) => (x.thread_id === detail.thread.thread_id ? detail.thread : x))
+                  : [detail.thread, ...prev]
+                : [detail.thread],
+            )
+          }
           setRailNote(null)
         } else {
           setRailNote(typeof data.error === 'string' ? data.error : 'Could not read thread history.')
@@ -455,16 +527,16 @@ export function TinkerChat({
         }
       }
     },
-    [],
+    [resolveKnownAgentName],
   )
 
-  // Load live threads for selected agent when liveControl is enabled
+  // Load workspace live threads across projects and rooms when liveControl is enabled
   useEffect(() => {
     if (!useLiveThreads) return
     const ac = new AbortController()
     void fetchServerThreads(agent.id, showArchived, ac.signal)
     return () => ac.abort()
-  }, [useLiveThreads, agent.id, showArchived, fetchServerThreads])
+  }, [useLiveThreads, showArchived, fetchServerThreads, agent.id])
 
   const approvalInFlightRef = useRef(false)
   const approvalsAbortRef = useRef<AbortController | null>(null)
@@ -664,15 +736,33 @@ export function TinkerChat({
 
   const toggleThreads = () => setShowThreads((prev) => !prev)
 
-  const selectAgent = (a: ChatAgentItem, switchToChat = false) => {
+  const selectAgent = (a: ChatAgentItem, switchToChat = false, keepCurrentRoom = false) => {
     setSelectedId(a.id)
     setModelChoice(a.model)
     setEditingThreadId(null)
     if (useLiveThreads) {
-      syncUrlParams(a.id, activeServerThreadByAgent[a.id] ?? null)
-    } else {
-      // Keep each local thread cleanly bound to its agent
-      if (activeLocalThread && countRealMessages(activeLocalThread.messages) === 0 && !activeLocalThread.archived) {
+      if (keepCurrentRoom && activeServerThread?.mode === 'room') {
+        syncUrlParams(a.id, activeServerThread.thread_id)
+      } else {
+        const match = (allServerThreads ?? []).find(
+          (t) =>
+            !t.archived &&
+            t.mode !== 'room' &&
+            t.agent_id === a.id &&
+            (activeProject === ALL_PROJECTS_FILTER || (t.project_id ?? DEFAULT_CHAT_PROJECT) === activeProject),
+        )
+        const nextTid = match?.thread_id ?? null
+        setActiveServerThreadId(nextTid)
+        syncUrlParams(a.id, nextTid)
+      }
+    } else if (!(keepCurrentRoom && activeLocalThread?.mode === 'room')) {
+      // Keep each local 1:1 thread cleanly bound to its agent
+      if (
+        activeLocalThread &&
+        activeLocalThread.mode !== 'room' &&
+        countRealMessages(activeLocalThread.messages) === 0 &&
+        !activeLocalThread.archived
+      ) {
         setLocalThreads((prev) =>
           prev.map((t) =>
             t.id === activeLocalThread.id
@@ -686,11 +776,18 @@ export function TinkerChat({
           ),
         )
       } else {
-        const existing = localThreads.find((t) => !t.archived && t.agentId === a.id)
+        const existing = localThreads.find(
+          (t) =>
+            !t.archived &&
+            t.mode !== 'room' &&
+            t.agentId === a.id &&
+            (activeProject === ALL_PROJECTS_FILTER || (t.projectId ?? DEFAULT_CHAT_PROJECT) === activeProject),
+        )
         if (existing) {
           setActiveLocalId(existing.id)
         } else {
-          const fresh = createLocalThread(a.id, a.name)
+          const proj = activeProject !== ALL_PROJECTS_FILTER ? activeProject : DEFAULT_CHAT_PROJECT
+          const fresh = createLocalThread(a.id, a.name, new Date(), undefined, { projectId: proj, mode: 'direct' })
           setLocalThreads((prev) => [fresh, ...prev])
           setActiveLocalId(fresh.id)
         }
@@ -699,54 +796,163 @@ export function TinkerChat({
     if (switchToChat) setMobilePane('chat')
   }
 
-  const handleNewThread = async () => {
+  const createThreadWithOptions = async (opts: {
+    agentId: string
+    mode: 'direct' | 'room'
+    projectId: string
+    title?: string
+    parentThreadId?: string | null
+  }) => {
     setEditingThreadId(null)
     setRailNote(null)
+    const targetAgent = agentById(opts.agentId)
+    const cleanProject = PROJECT_SLUG_RE.test(opts.projectId) ? opts.projectId : DEFAULT_CHAT_PROJECT
+    const cleanTitle =
+      opts.mode === 'room'
+        ? normalizeRoomTopicTitle(opts.title ?? '', cleanProject)
+        : opts.title?.trim() || undefined
+    if (cleanProject !== DEFAULT_CHAT_PROJECT) {
+      setCustomProjects((prev) => (prev.includes(cleanProject) ? prev : [...prev, cleanProject]))
+    }
+
     if (useLiveThreads) {
       try {
+        const reqBody: Record<string, unknown> = {
+          agent_id: targetAgent.id,
+          project_id: cleanProject,
+          mode: opts.mode,
+        }
+        if (cleanTitle) reqBody.title = cleanTitle
+        if (opts.parentThreadId && isServerThreadId(opts.parentThreadId)) {
+          reqBody.parent_thread_id = opts.parentThreadId
+        }
+        if (opts.mode === 'room') {
+          reqBody.participants = [targetAgent.id]
+        }
         const res = await fetch(CHAT_THREADS_API_PATH, {
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
           headers: WRITE_HEADERS,
-          body: JSON.stringify({ agent_id: agent.id }),
+          body: JSON.stringify(reqBody),
         })
         const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
         if (res.ok && data.ok === true && data.result && typeof data.result === 'object') {
           const created = (data.result as { thread?: WbChatThread }).thread
           if (created) {
-            setServerThreadsByAgent((prev) => ({
-              ...prev,
-              [agent.id]: [created, ...(prev[agent.id] ?? [])],
-            }))
+            setAllServerThreads((prev) => [created, ...(prev ?? [])])
+            const intro =
+              opts.mode === 'room'
+                ? `Opened multi-agent room **${created.title}** in \`${cleanProject}\`. Use \`@agent\` chips below to bring multiple agents into this room.`
+                : `Started a fresh thread with ${targetAgent.name}.`
             setServerMessagesByThread((prev) => ({
               ...prev,
-              [created.thread_id]: [makeWelcomeMessage(agent.name, `Started a fresh thread with ${agent.name}.`)],
+              [created.thread_id]: [makeWelcomeMessage(targetAgent.name, intro)],
             }))
-            setActiveServerThreadByAgent((prev) => ({ ...prev, [agent.id]: created.thread_id }))
-            syncUrlParams(agent.id, created.thread_id)
+            setSelectedId(targetAgent.id)
+            setModelChoice(targetAgent.model)
+            setActiveServerThreadId(created.thread_id)
+            syncUrlParams(targetAgent.id, created.thread_id)
+            if (opts.mode === 'room') emitTutorialEvent('chat.room-created')
             setMobilePane('chat')
             composerRef.current?.focus()
-            return
+            return true
           }
         }
-        // Fallback to unsent draft or local threads when unavailable
         if (res.status === 503 || res.status === 401 || res.status === 403) {
           setLiveFallback(true)
         } else {
-          setRailNote(typeof data.error === 'string' ? data.error : 'Could not create thread.')
-          return
+          const errText = typeof data.error === 'string' ? data.error : 'Could not create thread.'
+          setRailNote(errText)
+          setModalError(errText)
+          return false
         }
       } catch {
         setLiveFallback(true)
       }
     }
 
-    const fresh = createLocalThread(agent.id, agent.name)
-    fresh.messages = [makeWelcomeMessage(agent.name, `Started a fresh thread with ${agent.name}.`)]
+    const fresh = createLocalThread(targetAgent.id, targetAgent.name, new Date(), undefined, {
+      projectId: cleanProject,
+      mode: opts.mode,
+      title: cleanTitle,
+      parentThreadId: opts.parentThreadId ?? null,
+      participants: opts.mode === 'room' ? [targetAgent.id] : [],
+    })
+    const intro =
+      opts.mode === 'room'
+        ? `Opened multi-agent room **${fresh.title}** in \`${cleanProject}\`. Use \`@agent\` chips below to route turns across agents.`
+        : `Started a fresh thread with ${targetAgent.name}.`
+    fresh.messages = [makeWelcomeMessage(targetAgent.name, intro)]
     setLocalThreads((prev) => [fresh, ...prev])
+    setSelectedId(targetAgent.id)
+    setModelChoice(targetAgent.model)
     setActiveLocalId(fresh.id)
+    if (opts.mode === 'room') emitTutorialEvent('chat.room-created')
     setMobilePane('chat')
+    composerRef.current?.focus()
+    return true
+  }
+
+  const handleNewThread = async () => {
+    const proj = activeProject !== ALL_PROJECTS_FILTER ? activeProject : DEFAULT_CHAT_PROJECT
+    await createThreadWithOptions({ agentId: agent.id, mode: 'direct', projectId: proj })
+  }
+
+  const openNewRoomModal = (defaultMode: 'room' | 'direct' = 'room') => {
+    setModalMode(defaultMode)
+    setModalProject(activeProject !== ALL_PROJECTS_FILTER ? activeProject : DEFAULT_CHAT_PROJECT)
+    setModalTitle('')
+    const defaultLead =
+      defaultMode === 'room' && coordinatorAgents.length > 0 ? coordinatorAgents[0].id : agent.id
+    setModalAgentId(defaultLead)
+    setModalForkParent(false)
+    setModalError(null)
+    setNewModalOpen(true)
+  }
+
+  const submitNewRoomModal = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const cleanProject = modalProject.trim().toLowerCase()
+    if (!PROJECT_SLUG_RE.test(cleanProject) || cleanProject === ALL_PROJECTS_FILTER) {
+      setModalError("Project slug takes 1-64 lower-case letters, digits, '.', '_' or '-'.")
+      return
+    }
+    const parentCandidate = modalForkParent
+      ? useLiveThreads
+        ? activeServerThreadId
+        : activeLocalThread?.id ?? null
+      : null
+    const ok = await createThreadWithOptions({
+      agentId: modalAgentId,
+      mode: modalMode,
+      projectId: cleanProject,
+      title: modalTitle,
+      parentThreadId: parentCandidate,
+    })
+    if (ok) {
+      if (activeProject !== ALL_PROJECTS_FILTER && activeProject !== cleanProject) {
+        setActiveProject(cleanProject)
+      }
+      setNewModalOpen(false)
+    }
+  }
+
+  const handleSwitchProject = (nextProject: string) => {
+    setActiveProject(nextProject)
+    emitTutorialEvent('chat.project-switched')
+  }
+
+  const handleInsertMention = (mentionAgentId: string) => {
+    setInput((prev) => insertAgentMention(prev, mentionAgentId))
+    if (isActiveRoom) {
+      const target = roster.find((a) => a.id === mentionAgentId)
+      if (target) {
+        setSelectedId(target.id)
+        setModelChoice(target.model)
+      }
+    }
+    emitTutorialEvent('chat.mention-inserted')
     composerRef.current?.focus()
   }
 
@@ -754,7 +960,7 @@ export function TinkerChat({
     setEditingThreadId(null)
     setSelectedId(t.agent_id)
     setModelChoice(agentById(t.agent_id).model)
-    setActiveServerThreadByAgent((prev) => ({ ...prev, [t.agent_id]: t.thread_id }))
+    setActiveServerThreadId(t.thread_id)
     syncUrlParams(t.agent_id, t.thread_id)
     openThreadAbortRef.current?.abort()
     const ac = new AbortController()
@@ -796,12 +1002,9 @@ export function TinkerChat({
         if (res.ok && data.ok === true && data.result && typeof data.result === 'object') {
           const updated = (data.result as { thread?: WbChatThread }).thread
           if (updated) {
-            setServerThreadsByAgent((prev) => ({
-              ...prev,
-              [updated.agent_id]: (prev[updated.agent_id] ?? []).map((x) =>
-                x.thread_id === updated.thread_id ? updated : x,
-              ),
-            }))
+            setAllServerThreads((prev) =>
+              (prev ?? []).map((x) => (x.thread_id === updated.thread_id ? updated : x)),
+            )
             setEditingThreadId(null)
             return
           }
@@ -846,16 +1049,13 @@ export function TinkerChat({
         if (res.ok && data.ok === true && data.result && typeof data.result === 'object') {
           const updated = (data.result as { thread?: WbChatThread }).thread
           if (updated) {
-            setServerThreadsByAgent((prev) => {
-              const cur = prev[updated.agent_id] ?? []
+            setAllServerThreads((prev) => {
+              const cur = prev ?? []
               const replaced = cur.map((x) => (x.thread_id === updated.thread_id ? updated : x))
-              return {
-                ...prev,
-                [updated.agent_id]: showArchived ? replaced : replaced.filter((x) => !x.archived),
-              }
+              return showArchived ? replaced : replaced.filter((x) => !x.archived)
             })
             if (!currentlyArchived && !showArchived && activeServerThreadId === id) {
-              setActiveServerThreadByAgent((prev) => ({ ...prev, [agent.id]: null }))
+              setActiveServerThreadId(null)
               syncUrlParams(agent.id, null)
             }
             return
@@ -913,17 +1113,25 @@ export function TinkerChat({
     if (!text || sendInFlightRef.current || hasPendingJobRef.current || sending || pendingJob !== null || isActiveArchived) return
     sendInFlightRef.current = true
     const nowLabel = formatMsgTime()
-    const originAgentId = agent.id
-    const originAgentName = agent.name
+    const mentionedId = extractMentionedAgentId(text, roster.map((r) => r.id))
+    if (mentionedId) emitTutorialEvent('chat.mention-inserted')
+    emitTutorialEvent('chat.message-sent')
+
+    const dispatchAgent = isActiveRoom && mentionedId ? agentById(mentionedId) : agent
+    const dispatchModel = isActiveRoom && mentionedId && dispatchAgent.id !== agent.id ? dispatchAgent.model : modelChoice
+    if (isActiveRoom && dispatchAgent.id !== agent.id) {
+      setSelectedId(dispatchAgent.id)
+      setModelChoice(dispatchModel)
+    }
+    const originAgentId = dispatchAgent.id
+    const originAgentName = dispatchAgent.name
     const originServerThreadId = activeServerThreadId
     const invalidateThreadFetch = (key: string | null) => {
       if (!key) return
       msgsReqSeqRef.current[key] = (msgsReqSeqRef.current[key] ?? 0) + 1
     }
     const stillOnOriginView = () =>
-      mountedRef.current &&
-      activeViewRef.current.agentId === originAgentId &&
-      activeViewRef.current.serverThreadId === originServerThreadId
+      mountedRef.current && activeViewRef.current.serverThreadId === originServerThreadId
     const userMsg: TinkerChatMsg = {
       id: `u-${Date.now()}`,
       who: 'user',
@@ -942,15 +1150,22 @@ export function TinkerChat({
       const historyBefore = useLiveThreads
         ? serverMessagesByThread[targetKey] ?? []
         : activeLocalThread?.messages ?? []
+      const idemKey = mintTurnIdempotencyKey(targetKey, historyBefore.length + 1)
       const payload = buildChatRequestBody({
         agentId: originAgentId,
         history: historyBefore,
         nextText: text,
-        modelId: modelChoice,
+        modelId: dispatchModel,
         threadId: useLiveThreads ? originServerThreadId : null,
+        projectId: activeThreadProject,
+        mode: isActiveRoom ? 'room' : 'direct',
+        idempotencyKey: idemKey,
       })
       const shouldAutoRename =
-        useLiveThreads && activeServerThread !== null && hasDefaultTitle(activeServerThread, originAgentName)
+        useLiveThreads &&
+        activeServerThread !== null &&
+        activeServerThread.mode !== 'room' &&
+        hasDefaultTitle(activeServerThread, originAgentName)
           ? titleFromPrompt(text)
           : null
 
@@ -1000,7 +1215,7 @@ export function TinkerChat({
             ...(tid && tid !== targetKey ? { [targetKey]: [] } : {}),
           }))
           if (tid && tid !== originServerThreadId && stillOnOriginView()) {
-            setActiveServerThreadByAgent((prev) => ({ ...prev, [originAgentId]: tid }))
+            setActiveServerThreadId(tid)
             syncUrlParams(originAgentId, tid)
           }
           if (tid) {
@@ -1036,7 +1251,7 @@ export function TinkerChat({
               ...(tid && tid !== targetKey ? { [targetKey]: [] } : {}),
             }))
             if (tid && tid !== originServerThreadId && stillOnOriginView()) {
-              setActiveServerThreadByAgent((prev) => ({ ...prev, [originAgentId]: tid }))
+              setActiveServerThreadId(tid)
               syncUrlParams(originAgentId, tid)
             }
             if (tid) void fetchServerThreads(originAgentId, showArchived)
@@ -1086,7 +1301,7 @@ export function TinkerChat({
           ...(tid && tid !== targetKey ? { [targetKey]: [] } : {}),
         }))
         if (tid && tid !== originServerThreadId && stillOnOriginView()) {
-          setActiveServerThreadByAgent((prev) => ({ ...prev, [originAgentId]: tid }))
+          setActiveServerThreadId(tid)
           syncUrlParams(originAgentId, tid)
         }
         if (err.history_recorded && tid) void fetchServerThreads(originAgentId, showArchived)
@@ -1122,9 +1337,10 @@ export function TinkerChat({
       id: `a-${Date.now()}`,
       who: 'agent',
       sender: originAgentName,
-      text: makeOfflineSandboxReply(originAgentName, modelChoice, text),
+      text: makeOfflineSandboxReply(originAgentName, dispatchModel, text),
       ts: nowLabel,
       status: 'ok',
+      senderAgentId: originAgentId,
       surface: 'agent',
     }
     const targetId = activeLocalThread?.id ?? localThreads[0]?.id
@@ -1136,20 +1352,41 @@ export function TinkerChat({
   }
 
   const visibleServerThreads = useMemo(() => {
-    const raw = serverThreadsByAgent[agent.id]
-    if (!raw) return undefined
-    return arrangeThreads(raw, serverPins, threadQuery)
-  }, [serverThreadsByAgent, agent.id, serverPins, threadQuery])
+    if (!allServerThreads) return undefined
+    return arrangeThreads(allServerThreads, serverPins, threadQuery)
+  }, [allServerThreads, serverPins, threadQuery])
+
+  const groupedServerThreads = useMemo(() => {
+    if (!visibleServerThreads) return undefined
+    return groupThreadsBySection(
+      visibleServerThreads,
+      (t) => ({ agentId: t.agent_id, mode: t.mode ?? 'direct', projectId: t.project_id ?? DEFAULT_CHAT_PROJECT }),
+      { activeProject, coordinatorIds },
+    )
+  }, [visibleServerThreads, activeProject, coordinatorIds])
 
   const visibleLocalThreads = useMemo(
     () => filterAndSortLocalThreads(localThreads, { query: threadQuery, includeArchived: showArchived }),
     [localThreads, threadQuery, showArchived],
   )
+
+  const groupedLocalThreads = useMemo(
+    () =>
+      groupThreadsBySection(
+        visibleLocalThreads,
+        (t) => ({ agentId: t.agentId, mode: t.mode ?? 'direct', projectId: t.projectId ?? DEFAULT_CHAT_PROJECT }),
+        { activeProject, coordinatorIds },
+      ),
+    [visibleLocalThreads, activeProject, coordinatorIds],
+  )
+
   const hasArchivedLocal = useMemo(() => localThreads.some((t) => t.archived), [localThreads])
 
   const threadCount = useLiveThreads
-    ? serverThreadsByAgent[agent.id]?.length ?? 0
-    : localThreads.filter((t) => showArchived || !t.archived).length
+    ? groupedServerThreads
+      ? groupedServerThreads.coordinator.length + groupedServerThreads.rooms.length + groupedServerThreads.direct.length
+      : 0
+    : groupedLocalThreads.coordinator.length + groupedLocalThreads.rooms.length + groupedLocalThreads.direct.length
 
   const observedSurfaces = useMemo(() => summarizeThreadSurfaces(activeMessages), [activeMessages])
   const threadSurfaceText =
@@ -1446,6 +1683,15 @@ export function TinkerChat({
                 <div className="tkr-msg-meta">
                   {m.who === 'system' && <AlertTriangle size={12} aria-hidden="true" />}
                   <strong style={{ color: 'var(--text)' }}>{m.sender}</strong>
+                  {!m.synthetic && m.senderAgentId && (
+                    <code
+                      className="tkr-sender-agent-badge"
+                      data-testid="msg-sender-agent"
+                      title={`Sender agent: @${m.senderAgentId.replace(/^@/, '')}`}
+                    >
+                      @{m.senderAgentId.replace(/^@/, '')}
+                    </code>
+                  )}
                   {surface && (
                     <span
                       className="tkr-surface-badge"
@@ -1515,9 +1761,30 @@ export function TinkerChat({
 
       <div className={`tkr-composer-wrap${focused ? ' focused' : ''}`}>
         <div className="tkr-composer">
+          <div className="tkr-mention-bar" data-testid="composer-mention-chips" aria-label="Quick agent mentions">
+            <AtSign size={11} className="text-[var(--muted)] shrink-0" aria-hidden="true" />
+            {roster.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                className="tkr-mention-chip"
+                disabled={isActiveArchived}
+                data-mention-agent={a.id}
+                aria-label={`Mention @${a.id}`}
+                title={`Insert @${a.id} (${a.name})`}
+                onClick={() => handleInsertMention(a.id)}
+              >
+                @{a.id}
+              </button>
+            ))}
+          </div>
           <textarea
             ref={composerRef}
-            placeholder={`Message ${agent.name}… (Enter to send, Shift+Enter for newline)`}
+            placeholder={
+              isActiveRoom
+                ? `Message room via ${agent.name}… (@agent to route, Enter to send)`
+                : `Message ${agent.name}… (Enter to send, Shift+Enter for newline)`
+            }
             value={input}
             disabled={isActiveArchived}
             onChange={(e) => setInput(e.target.value)}
@@ -1536,7 +1803,7 @@ export function TinkerChat({
                 value={agent.id}
                 onChange={(e) => {
                   const found = roster.find((a) => a.id === e.target.value)
-                  if (found) selectAgent(found)
+                  if (found) selectAgent(found, false, true)
                 }}
               >
                 {roster.map((a) => (
@@ -1579,6 +1846,8 @@ export function TinkerChat({
     title: string
     subtitle: string
     agentLabel?: string
+    isRoom?: boolean
+    isSubThread?: boolean
     active: boolean
     pinned: boolean
     archived: boolean
@@ -1591,6 +1860,7 @@ export function TinkerChat({
         key={item.id}
         className={`tkr-thread-row${item.active ? ' active' : ''}${item.archived ? ' archived' : ''}${item.pinned ? ' pinned' : ''}`}
         data-thread-id={item.id}
+        data-thread-mode={item.isRoom ? 'room' : 'direct'}
       >
         {isEditing ? (
           <form
@@ -1636,7 +1906,9 @@ export function TinkerChat({
             >
               <span className="tkr-thread-title">
                 {item.pinned && <Pin size={11} aria-label="Pinned" className="shrink-0" />}
-                <span className="truncate">{item.title}</span>
+                {item.isRoom && <Hash size={11} aria-hidden="true" className="shrink-0 text-[var(--accent)]" />}
+                {item.isSubThread && <GitFork size={11} aria-label="Sub-thread" className="shrink-0 text-[var(--muted)]" />}
+                <span className="truncate">{item.isRoom ? item.title.replace(/^#/, '') : item.title}</span>
               </span>
               <span className="tkr-thread-meta">
                 {item.agentLabel ? `${item.agentLabel} · ` : ''}
@@ -1691,6 +1963,48 @@ export function TinkerChat({
     )
   }
 
+  const renderServerRow = (t: WbChatThread) => {
+    const isRoom = t.mode === 'room'
+    const pCount = t.participants?.length ?? (isRoom ? 1 : 0)
+    const projBadge = activeProject === ALL_PROJECTS_FILTER && t.project_id ? `${t.project_id} · ` : ''
+    const roomPart = isRoom ? `${pCount} participant${pCount === 1 ? '' : 's'} · ` : ''
+    return renderThreadRow({
+      id: t.thread_id,
+      title: threadTitle(t),
+      agentLabel: isRoom ? undefined : agentById(t.agent_id).name,
+      subtitle: `${projBadge}${roomPart}${t.message_count} msg · ${formatThreadTime(t.last_message_at ?? t.updated_at)}`,
+      isRoom,
+      isSubThread: Boolean(t.parent_thread_id),
+      active: t.thread_id === activeServerThreadId,
+      pinned: serverPins.includes(t.thread_id),
+      archived: t.archived,
+      canDelete: false,
+      onOpen: () => openServerThread(t),
+    })
+  }
+
+  const renderLocalRow = (t: LocalChatThread) => {
+    const isRoom = t.mode === 'room'
+    const realCount = countRealMessages(t.messages)
+    const boundAgent = agentById(t.agentId)
+    const pCount = t.participants?.length ?? (isRoom ? 1 : 0)
+    const projBadge = activeProject === ALL_PROJECTS_FILTER && t.projectId ? `${t.projectId} · ` : ''
+    const roomPart = isRoom ? `${pCount} participant${pCount === 1 ? '' : 's'} · ` : ''
+    return renderThreadRow({
+      id: t.id,
+      title: t.title,
+      agentLabel: isRoom ? undefined : boundAgent.name,
+      subtitle: `${projBadge}${roomPart}${realCount} msg · ${formatThreadTime(t.updatedAt)}`,
+      isRoom,
+      isSubThread: Boolean(t.parentThreadId),
+      active: t.id === activeLocalThread?.id,
+      pinned: t.pinned,
+      archived: t.archived,
+      canDelete: true,
+      onOpen: () => openLocalThread(t),
+    })
+  }
+
   return (
     <div className="tkr-chat-shell" data-mobile-pane={mobilePane}>
       <div className="tkr-chat-topbar">
@@ -1706,10 +2020,36 @@ export function TinkerChat({
           </button>
           <span className={`tkr-dot shrink-0${agent.status === 'online' ? ' live' : ''}`} />
           <strong className="shrink-0 truncate text-sm max-w-[140px] sm:max-w-none">{agent.name}</strong>
-          <span className="tkr-page-sub min-w-0 truncate">{agent.role}</span>
+          <span className="tkr-room-pill shrink-0" title="Active project workspace" data-testid="chat-active-project-badge">
+            <FolderKanban size={11} aria-hidden="true" />
+            {activeThreadProject}
+          </span>
+          {isActiveRoom ? (
+            <div className="flex min-w-0 items-center gap-1.5 overflow-hidden" data-testid="chat-room-participants">
+              <span className="tkr-room-pill shrink-0">
+                <Users size={11} aria-hidden="true" /> Room
+              </span>
+              {activeParentThreadId && (
+                <span className="tkr-participant-badge shrink-0" title={`Sub-thread of ${activeParentThreadId}`}>
+                  <GitFork size={10} aria-hidden="true" /> sub-thread
+                </span>
+              )}
+              {activeParticipants.slice(0, 5).map((p) => (
+                <span key={p} className="tkr-participant-badge" data-participant={p}>
+                  {p.includes(':') || p.startsWith('@') ? p : `@${p}`}
+                </span>
+              ))}
+              {activeParticipants.length > 5 && (
+                <span className="tkr-participant-badge">+{activeParticipants.length - 5}</span>
+              )}
+            </div>
+          ) : (
+            <span className="tkr-page-sub min-w-0 truncate">{agent.role}</span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <TutorialHud surface="chat" />
           <span className="tkr-badge tkr-chat-md-only" data-testid="chat-thread-surfaces">
             {threadSurfaceText}
           </span>
@@ -1725,8 +2065,8 @@ export function TinkerChat({
             type="button"
             className="tkr-btn tkr-chat-mobile-only"
             style={{ height: 28, padding: '0 8px', fontSize: 12 }}
-            title="New thread"
-            onClick={() => void handleNewThread()}
+            title="New Room or Thread"
+            onClick={() => openNewRoomModal('room')}
           >
             <Plus size={13} /> New
           </button>
@@ -1769,9 +2109,67 @@ export function TinkerChat({
             className={`tkr-chat-rail-left tkr-pane-channels${!showThreads ? ' tkr-desktop-hidden' : ''}`}
             aria-label="Agent channels and threads"
           >
+            {/* 1. Compact Project Switcher + New Room / Thread Modal Trigger */}
+            <div className="tkr-rail-sec" data-testid="chat-project-switcher">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <span className="tkr-rail-label" style={{ margin: 0 }}>
+                  Project Workspace
+                </span>
+                <button
+                  type="button"
+                  className="tkr-btn"
+                  style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                  data-testid="open-new-room-modal"
+                  aria-label="New Room or Thread"
+                  onClick={() => openNewRoomModal('room')}
+                >
+                  <Plus size={11} /> Room / Thread
+                </button>
+              </div>
+              <div className="tkr-project-bar">
+                <FolderKanban size={13} className="text-[var(--accent)] shrink-0" aria-hidden="true" />
+                <select
+                  className="tkr-project-select"
+                  aria-label="Active project"
+                  value={activeProject}
+                  onChange={(e) => handleSwitchProject(e.target.value)}
+                >
+                  <option value={ALL_PROJECTS_FILTER}>All Projects</option>
+                  {projectOptions.map((proj) => (
+                    <option key={proj} value={proj}>
+                      {proj}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* 2. Coordinator & 1:1 Agent Channels */}
             <div className="tkr-rail-sec">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <span className="tkr-rail-label" style={{ margin: 0 }}>Channels</span>
+              {coordinatorAgents.length > 0 && (
+                <div data-testid="rail-section-coordinator-agents" style={{ marginBottom: 8 }}>
+                  <div className="tkr-group-subhead" style={{ marginTop: 0 }}>
+                    <span>Coordinator</span>
+                  </div>
+                  {coordinatorAgents.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className={`tkr-agent-chan${a.id === agent.id && !isActiveRoom ? ' active' : ''}`}
+                      onClick={() => selectAgent(a, true)}
+                    >
+                      <span className={`tkr-dot${a.status === 'online' ? ' live' : ''}`} />
+                      <Bot size={14} />
+                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {a.name}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <span className="tkr-rail-label" style={{ margin: 0 }}>1:1 Agent Channels</span>
                 <button
                   type="button"
                   className="tkr-nav-mini-btn"
@@ -1782,11 +2180,11 @@ export function TinkerChat({
                   <Plus size={14} />
                 </button>
               </div>
-              {roster.map((a) => (
+              {(directRoster.length > 0 ? directRoster : roster).map((a) => (
                 <button
                   key={a.id}
                   type="button"
-                  className={`tkr-agent-chan${a.id === agent.id ? ' active' : ''}`}
+                  className={`tkr-agent-chan${a.id === agent.id && !isActiveRoom ? ' active' : ''}`}
                   onClick={() => selectAgent(a, true)}
                 >
                   <span className={`tkr-dot${a.status === 'online' ? ' live' : ''}`} />
@@ -1796,10 +2194,11 @@ export function TinkerChat({
               ))}
             </div>
 
+            {/* 3. Grouped Coordinator, Multi-Agent Rooms (#topic), and 1:1 Sessions */}
             <div className="tkr-rail-sec tkr-threads-sec">
               <div className="tkr-threads-head">
                 <span className="tkr-rail-label" style={{ margin: 0 }}>
-                  Recent Threads <span className="tkr-thread-count">{threadCount}</span>
+                  Conversations <span className="tkr-thread-count">{threadCount}</span>
                 </span>
                 <button
                   type="button"
@@ -1815,7 +2214,7 @@ export function TinkerChat({
                 <Search size={12} aria-hidden="true" />
                 <input
                   type="search"
-                  placeholder="Search threads…"
+                  placeholder="Search rooms & threads…"
                   aria-label="Search threads"
                   value={threadQuery}
                   onChange={(e) => setThreadQuery(e.target.value)}
@@ -1839,61 +2238,88 @@ export function TinkerChat({
                 </p>
               )}
 
-              <ol className="tkr-thread-list" aria-label="Recent threads">
-                {useLiveThreads ? (
-                  <>
-                    {visibleServerThreads === undefined && (
-                      <li className="tkr-empty" style={{ padding: '6px 4px', fontSize: 12 }}>
-                        Loading threads…
-                      </li>
-                    )}
-                    {visibleServerThreads && visibleServerThreads.length === 0 && (
-                      <li className="tkr-empty" style={{ padding: '6px 4px', fontSize: 12 }}>
-                        {threadQuery.trim()
-                          ? `No thread matches "${threadQuery.trim()}".`
-                          : `No ${showArchived ? '' : 'open '}threads for ${agent.name} yet.`}
-                      </li>
-                    )}
-                    {visibleServerThreads?.map((t) =>
-                      renderThreadRow({
-                        id: t.thread_id,
-                        title: threadTitle(t),
-                        subtitle: `${t.message_count} msg · ${formatThreadTime(t.last_message_at ?? t.updated_at)}`,
-                        active: t.thread_id === activeServerThreadId,
-                        pinned: serverPins.includes(t.thread_id),
-                        archived: t.archived,
-                        canDelete: false,
-                        onOpen: () => openServerThread(t),
-                      }),
-                    )}
-                  </>
-                ) : (
-                  <>
-                    {visibleLocalThreads.length === 0 && (
-                      <li className="tkr-empty" style={{ padding: '6px 4px', fontSize: 12 }}>
-                        {threadQuery.trim()
-                          ? `No thread matches "${threadQuery.trim()}".`
-                          : 'No threads yet — click New thread to start.'}
-                      </li>
-                    )}
-                    {visibleLocalThreads.map((t) => {
-                      const realCount = countRealMessages(t.messages)
-                      const boundAgent = agentById(t.agentId)
-                      return renderThreadRow({
-                        id: t.id,
-                        title: t.title,
-                        agentLabel: boundAgent.name,
-                        subtitle: `${realCount} msg · ${formatThreadTime(t.updatedAt)}`,
-                        active: t.id === activeLocalThread?.id,
-                        pinned: t.pinned,
-                        archived: t.archived,
-                        canDelete: true,
-                        onOpen: () => openLocalThread(t),
-                      })
-                    })}
-                  </>
-                )}
-              </ol>
+              {useLiveThreads && groupedServerThreads === undefined ? (
+                <div className="tkr-empty" style={{ padding: '6px 4px', fontSize: 12 }}>
+                  Loading threads…
+                </div>
+              ) : (
+                <>
+                  {/* Group A: Coordinator threads */}
+                  <div data-testid="rail-section-coordinator">
+                    <div className="tkr-group-subhead">
+                      <span>Coordinator</span>
+                      <span>
+                        {useLiveThreads
+                          ? groupedServerThreads?.coordinator.length ?? 0
+                          : groupedLocalThreads.coordinator.length}
+                      </span>
+                    </div>
+                    <ol className="tkr-thread-list" aria-label="Coordinator threads">
+                      {(useLiveThreads ? groupedServerThreads?.coordinator ?? [] : groupedLocalThreads.coordinator).length === 0 ? (
+                        <li className="tkr-empty" style={{ padding: '3px 4px', fontSize: 11.5 }}>
+                          No coordinator threads yet.
+                        </li>
+                      ) : useLiveThreads ? (
+                        (groupedServerThreads?.coordinator ?? []).map(renderServerRow)
+                      ) : (
+                        groupedLocalThreads.coordinator.map(renderLocalRow)
+                      )}
+                    </ol>
+                  </div>
+
+                  {/* Group B: Multi-Agent Topic Rooms (#topic) */}
+                  <div data-testid="rail-section-rooms">
+                    <div className="tkr-group-subhead">
+                      <span>Multi-Agent Rooms</span>
+                      <button
+                        type="button"
+                        className="tkr-nav-mini-btn"
+                        title="Create multi-agent room"
+                        aria-label="Create multi-agent room"
+                        onClick={() => openNewRoomModal('room')}
+                      >
+                        <Plus size={12} />
+                      </button>
+                    </div>
+                    <ol className="tkr-thread-list" aria-label="Multi-agent rooms">
+                      {(useLiveThreads ? groupedServerThreads?.rooms ?? [] : groupedLocalThreads.rooms).length === 0 ? (
+                        <li className="tkr-empty" style={{ padding: '3px 4px', fontSize: 11.5 }}>
+                          No #topic rooms in this project yet.
+                        </li>
+                      ) : useLiveThreads ? (
+                        (groupedServerThreads?.rooms ?? []).map(renderServerRow)
+                      ) : (
+                        groupedLocalThreads.rooms.map(renderLocalRow)
+                      )}
+                    </ol>
+                  </div>
+
+                  {/* Group C: 1:1 Direct Sessions */}
+                  <div data-testid="rail-section-direct">
+                    <div className="tkr-group-subhead">
+                      <span>1:1 Sessions</span>
+                      <span>
+                        {useLiveThreads
+                          ? groupedServerThreads?.direct.length ?? 0
+                          : groupedLocalThreads.direct.length}
+                      </span>
+                    </div>
+                    <ol className="tkr-thread-list" aria-label="Recent threads">
+                      {(useLiveThreads ? groupedServerThreads?.direct ?? [] : groupedLocalThreads.direct).length === 0 ? (
+                        <li className="tkr-empty" style={{ padding: '3px 4px', fontSize: 11.5 }}>
+                          {threadQuery.trim()
+                            ? `No session matches "${threadQuery.trim()}".`
+                            : 'No 1:1 sessions yet.'}
+                        </li>
+                      ) : useLiveThreads ? (
+                        (groupedServerThreads?.direct ?? []).map(renderServerRow)
+                      ) : (
+                        groupedLocalThreads.direct.map(renderLocalRow)
+                      )}
+                    </ol>
+                  </div>
+                </>
+              )}
             </div>
           </aside>
         )}
@@ -1935,6 +2361,131 @@ export function TinkerChat({
           </div>
         </div>
       </div>
+
+      {newModalOpen && (
+        <div
+          className="tkr-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="New Room or Thread"
+          data-testid="new-room-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNewModalOpen(false)
+          }}
+        >
+          <form className="tkr-modal-card" onSubmit={(e) => void submitNewRoomModal(e)}>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <strong className="text-sm">New Room or Thread</strong>
+              <button
+                type="button"
+                className="tkr-nav-mini-btn"
+                aria-label="Close modal"
+                onClick={() => setNewModalOpen(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="mb-3">
+              <span className="tkr-rail-label" style={{ display: 'block', margin: '0 0 6px' }}>
+                Conversation Mode
+              </span>
+              <div className="tkr-segmented" role="group" aria-label="Conversation mode">
+                <button
+                  type="button"
+                  className={`tkr-seg-btn${modalMode === 'room' ? ' active' : ''}`}
+                  aria-pressed={modalMode === 'room'}
+                  onClick={() => setModalMode('room')}
+                >
+                  <Hash size={12} /> Multi-Agent Room
+                </button>
+                <button
+                  type="button"
+                  className={`tkr-seg-btn${modalMode === 'direct' ? ' active' : ''}`}
+                  aria-pressed={modalMode === 'direct'}
+                  onClick={() => setModalMode('direct')}
+                >
+                  <Bot size={12} /> 1:1 Session
+                </button>
+              </div>
+            </div>
+
+            <label className="mb-3 block text-xs">
+              <span className="tkr-rail-label" style={{ display: 'block', margin: '0 0 4px' }}>
+                Project ID
+              </span>
+              <input
+                type="text"
+                className="tkr-nav-inline-input w-full"
+                aria-label="Project ID"
+                placeholder="general"
+                maxLength={64}
+                value={modalProject}
+                onChange={(e) => setModalProject(e.target.value)}
+              />
+            </label>
+
+            <label className="mb-3 block text-xs">
+              <span className="tkr-rail-label" style={{ display: 'block', margin: '0 0 4px' }}>
+                {modalMode === 'room' ? 'Room Topic (#topic)' : 'Session Title'}
+              </span>
+              <input
+                type="text"
+                className="tkr-nav-inline-input w-full"
+                aria-label="Topic or title"
+                placeholder={modalMode === 'room' ? '#architecture-sync' : 'Optional session title'}
+                maxLength={120}
+                value={modalTitle}
+                onChange={(e) => setModalTitle(e.target.value)}
+              />
+            </label>
+
+            <label className="mb-3 block text-xs">
+              <span className="tkr-rail-label" style={{ display: 'block', margin: '0 0 4px' }}>
+                {modalMode === 'room' ? 'Room Lead Agent' : 'Assigned Agent'}
+              </span>
+              <select
+                className="tkr-project-select w-full"
+                aria-label="Lead agent"
+                value={modalAgentId}
+                onChange={(e) => setModalAgentId(e.target.value)}
+              >
+                {roster.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} (@{a.id})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {(useLiveThreads ? Boolean(activeServerThreadId) : Boolean(activeLocalThread)) && (
+              <label className="mb-3 flex items-center gap-2 text-xs text-[var(--muted)]">
+                <input
+                  type="checkbox"
+                  checked={modalForkParent}
+                  onChange={(e) => setModalForkParent(e.target.checked)}
+                />
+                <span>Fork as sub-thread of active conversation</span>
+              </label>
+            )}
+
+            {modalError && (
+              <p className="tkr-thread-note mb-3" role="alert">
+                {modalError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" className="tkr-btn" onClick={() => setNewModalOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="tkr-btn tkr-btn-primary">
+                {modalMode === 'room' ? 'Create Room' : 'Create Session'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   )
 }

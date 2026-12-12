@@ -439,7 +439,10 @@ def test_a_request_outside_the_rules_is_400_naming_the_field_not_the_value(body)
 def test_a_field_name_is_never_echoed_since_it_could_carry_anything():
     with pytest.raises(ChatRefused) as caught:
         check_chat_request({"agent_id": "a", "messages": HELLO, KEY: 1})
-    assert caught.value.detail == "the body takes only agent_id, messages, model_id and thread_id"
+    assert caught.value.detail == (
+        "the body takes only agent_id, messages, model_id, thread_id, project_id, mode, parent_thread_id,"
+        " participants, sender_agent_id and idempotency_key"
+    )
     assert KEY not in json.dumps(caught.value.body())
 
 

@@ -488,6 +488,8 @@ export interface WbChatResult {
   history_recorded?: boolean; usage_id?: string | null
   /** Spec 0044: what loop-engine put in the prompt, and for a harness turn the job and the worker that ran it. */
   context?: WbChatContext; status?: 'completed'; harness?: AcpxHarness; harness_job_id?: string; worker_id?: string
+  /** Spec 0083: room sender attribution and per-thread idempotency metadata. */
+  sender_agent_id?: string | null; idempotency_key?: string | null; idempotent_replay?: boolean
 }
 /** Spec 0044: the skills and facts loop-engine injected into a turn's prompt, by the ontology's version. */
 export interface WbChatContext { skills_injected: number; facts_injected: number; ontology_version: string; skills: string[] }
@@ -496,6 +498,7 @@ export interface WbChatQueued {
   status: 'queued' | 'claimed' | 'running'; job_id: string; harness: AcpxHarness; agent_id: string; agent_name: string; model_id: string
   provider_id: string; provider_name: string; provider_kind: 'acpx_harness'; thread_id: string | null; user_message_id: string | null
   thread_created: boolean; history_recorded: boolean; context?: WbChatContext
+  idempotency_key?: string | null; idempotent_replay?: boolean
 }
 /** A refused turn: the app's sentence and reason, and loop-engine's code, detail and what to fix, when it said. */
 export interface WbChatError {

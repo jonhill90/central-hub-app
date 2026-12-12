@@ -20,6 +20,9 @@ export const CHAT_THREADS_API_PATH = '/api/v1/workbench/chat/threads'
 export const LOCAL_THREADS_KEY_PREFIX = 'hub.chat.local.threads.v1:'
 export const LOCAL_THREADS_MAX = 50
 export const SERVER_THREAD_ID_RE = /^ct-[0-9a-f]{8,64}$/
+export const PROJECT_SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/
+export const ALL_PROJECTS_FILTER = 'all'
+export const DEFAULT_CHAT_PROJECT = 'general'
 
 export interface TinkerChatMsg {
   id: string
@@ -32,6 +35,7 @@ export interface TinkerChatMsg {
   receiptText?: string
   provenance?: string
   actor?: string
+  senderAgentId?: string
   surface?: ChatSurface
   /** Synthetic UI-only greeting; never sent to /api/v1/workbench/chat as model history. */
   synthetic?: boolean
@@ -46,6 +50,10 @@ export interface LocalChatThread {
   createdAt: string
   updatedAt: string
   messages: TinkerChatMsg[]
+  projectId?: string
+  mode?: 'direct' | 'room'
+  parentThreadId?: string | null
+  participants?: string[]
 }
 
 export interface ChatRequestBody {
@@ -53,6 +61,12 @@ export interface ChatRequestBody {
   messages: ChatMessage[]
   model_id?: string
   thread_id?: string
+  project_id?: string
+  mode?: 'direct' | 'room'
+  parent_thread_id?: string
+  participants?: string[]
+  sender_agent_id?: string
+  idempotency_key?: string
 }
 
 export type ParsedChatResponse =
@@ -109,6 +123,12 @@ export function buildChatRequestBody(params: {
   nextText: string
   modelId?: string | null
   threadId?: string | null
+  projectId?: string | null
+  mode?: 'direct' | 'room' | null
+  parentThreadId?: string | null
+  participants?: readonly string[] | null
+  senderAgentId?: string | null
+  idempotencyKey?: string | null
 }): ChatRequestBody {
   const messages = chatHistory(toApiHistory(params.history), params.nextText)
   const body: ChatRequestBody = {
@@ -121,6 +141,28 @@ export function buildChatRequestBody(params: {
   }
   if (isServerThreadId(params.threadId)) {
     body.thread_id = params.threadId
+  } else {
+    const project = params.projectId?.trim().toLowerCase()
+    if (project && project !== ALL_PROJECTS_FILTER && PROJECT_SLUG_RE.test(project)) {
+      body.project_id = project
+    }
+    if (params.mode === 'direct' || params.mode === 'room') {
+      body.mode = params.mode
+    }
+    if (isServerThreadId(params.parentThreadId)) {
+      body.parent_thread_id = params.parentThreadId
+    }
+  }
+  if (Array.isArray(params.participants) && params.participants.length > 0) {
+    body.participants = [...params.participants]
+  }
+  const sender = params.senderAgentId?.trim()
+  if (sender && /^[A-Za-z0-9@][A-Za-z0-9._:@-]{0,63}$/.test(sender)) {
+    body.sender_agent_id = sender
+  }
+  const idem = params.idempotencyKey?.trim()
+  if (idem && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(idem)) {
+    body.idempotency_key = idem
   }
   return body
 }
@@ -189,14 +231,29 @@ export function messageFromChatResult(res: WbChatResult, fallbackAgentName: stri
     status: 'ok',
     receiptText: receiptParts.join(' · '),
     provenance,
+    senderAgentId: res.agent_id,
     surface: 'agent',
   }
 }
 
 /** Maps a persisted loop-engine thread message (GET /api/v1/workbench/chat/threads/:id) to a UI message. */
-export function messageFromThreadRow(row: WbChatThreadMessage, agentName: string): TinkerChatMsg {
+export function messageFromThreadRow(
+  row: WbChatThreadMessage,
+  agentName: string,
+  resolveAgentName?: (agentId: string) => string | undefined,
+): TinkerChatMsg {
   const who: TinkerChatMsg['who'] = row.role === 'user' ? 'user' : row.role === 'assistant' ? 'agent' : 'system'
-  const sender = who === 'user' ? 'You' : who === 'agent' ? agentName : row.status === 'error' ? 'Failed' : 'Refused'
+  const senderAgentId =
+    typeof row.sender_agent_id === 'string' && row.sender_agent_id.trim() ? row.sender_agent_id.trim() : undefined
+  const resolvedSenderName = senderAgentId ? resolveAgentName?.(senderAgentId.replace(/^@/, '')) : undefined
+  const sender =
+    who === 'user'
+      ? resolvedSenderName ?? (senderAgentId ? `@${senderAgentId.replace(/^@/, '')}` : 'You')
+      : who === 'agent'
+        ? resolvedSenderName ?? (senderAgentId ? `@${senderAgentId.replace(/^@/, '')}` : agentName)
+        : row.status === 'error'
+          ? 'Failed'
+          : 'Refused'
   const code = typeof row.metadata.code === 'string' ? row.metadata.code : undefined
   const actor = typeof row.metadata.actor === 'string' ? row.metadata.actor : undefined
   const surface = detectMessageSurface(row) ?? undefined
@@ -230,6 +287,7 @@ export function messageFromThreadRow(row: WbChatThreadMessage, agentName: string
     receiptText,
     provenance,
     ...(actor ? { actor } : {}),
+    ...(senderAgentId ? { senderAgentId } : {}),
     ...(surface ? { surface } : {}),
   }
 }
@@ -285,18 +343,45 @@ export function makeWelcomeMessage(agentName: string, text?: string): TinkerChat
   }
 }
 
-export function createLocalThread(agentId: string, agentName: string, now: Date = new Date(), idOverride?: string): LocalChatThread {
+export function createLocalThread(
+  agentId: string,
+  agentName: string,
+  now: Date = new Date(),
+  idOverride?: string,
+  opts?: {
+    projectId?: string
+    mode?: 'direct' | 'room'
+    title?: string
+    parentThreadId?: string | null
+    participants?: readonly string[]
+  },
+): LocalChatThread {
   const iso = now.toISOString()
   const rand = Math.random().toString(16).slice(2, 8)
+  const mode = opts?.mode === 'room' ? 'room' : 'direct'
+  const rawProject = opts?.projectId?.trim().toLowerCase()
+  const projectId =
+    rawProject && rawProject !== ALL_PROJECTS_FILTER && PROJECT_SLUG_RE.test(rawProject)
+      ? rawProject
+      : DEFAULT_CHAT_PROJECT
+  const defaultTitle = mode === 'room' ? `#${projectId}-room` : `Chat with ${agentName}`
+  const participants =
+    mode === 'room'
+      ? Array.from(new Set([agentId, ...(opts?.participants ?? [])].filter(Boolean)))
+      : [...(opts?.participants ?? [])]
   return {
     id: idOverride ?? `local-${now.getTime().toString(36)}-${rand}`,
     agentId,
-    title: `Chat with ${agentName}`,
+    title: opts?.title?.trim() || defaultTitle,
     pinned: false,
     archived: false,
     createdAt: iso,
     updatedAt: iso,
     messages: [makeWelcomeMessage(agentName)],
+    projectId,
+    mode,
+    parentThreadId: opts?.parentThreadId ?? null,
+    participants,
   }
 }
 
@@ -341,12 +426,22 @@ export function readLocalThreads(raw: string | null | undefined): LocalChatThrea
         ...(typeof m.receiptText === 'string' ? { receiptText: m.receiptText } : {}),
         ...(typeof m.provenance === 'string' ? { provenance: m.provenance } : {}),
         ...(typeof m.actor === 'string' && m.actor.trim() ? { actor: m.actor.trim() } : {}),
+        ...(typeof m.senderAgentId === 'string' && m.senderAgentId.trim() ? { senderAgentId: m.senderAgentId.trim() } : {}),
         ...(isChatSurface(m.surface) ? { surface: m.surface } : {}),
         ...(m.synthetic === true ? { synthetic: true } : {}),
       })
     }
     const createdAt = typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString()
     const updatedAt = typeof item.updatedAt === 'string' ? item.updatedAt : createdAt
+    const projectId =
+      typeof item.projectId === 'string' && PROJECT_SLUG_RE.test(item.projectId)
+        ? item.projectId
+        : DEFAULT_CHAT_PROJECT
+    const mode: 'direct' | 'room' = item.mode === 'room' ? 'room' : 'direct'
+    const parentThreadId = typeof item.parentThreadId === 'string' && item.parentThreadId.trim() ? item.parentThreadId.trim() : null
+    const participants = Array.isArray(item.participants)
+      ? item.participants.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : []
     out.push({
       id: item.id,
       agentId: item.agentId,
@@ -356,6 +451,10 @@ export function readLocalThreads(raw: string | null | undefined): LocalChatThrea
       createdAt,
       updatedAt,
       messages: msgs,
+      projectId,
+      mode,
+      parentThreadId,
+      participants,
     })
     if (out.length >= LOCAL_THREADS_MAX) break
   }
@@ -374,12 +473,25 @@ export function appendLocalMessages(
     if (t.id !== threadId) return t
     const hadRealUser = t.messages.some((m) => !m.synthetic && m.who === 'user')
     const firstUser = !hadRealUser ? added.find((m) => !m.synthetic && m.who === 'user') : undefined
-    const autoTitle = firstUser && isDefaultLocalTitle(t.title, agentName) ? titleFromPrompt(firstUser.text) : null
+    const autoTitle =
+      firstUser && t.mode !== 'room' && isDefaultLocalTitle(t.title, agentName)
+        ? titleFromPrompt(firstUser.text)
+        : null
+    let nextParticipants = t.participants ?? []
+    if (t.mode === 'room') {
+      const merged = new Set<string>(nextParticipants.length > 0 ? nextParticipants : [t.agentId])
+      for (const m of added) {
+        if (m.senderAgentId) merged.add(m.senderAgentId)
+        else if (m.actor) merged.add(m.actor)
+      }
+      nextParticipants = Array.from(merged)
+    }
     return {
       ...t,
       title: autoTitle ?? t.title,
       updatedAt: iso,
       messages: [...t.messages, ...added],
+      ...(t.mode === 'room' ? { participants: nextParticipants } : {}),
     }
   })
 }
@@ -431,4 +543,103 @@ export function filterAndSortLocalThreads(
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
     return b.updatedAt.localeCompare(a.updatedAt)
   })
+}
+
+// --- Projects -> Coordinators -> Multi-Agent Rooms & @mention helpers (spec 0083) -------------------------------------------
+
+export function collectProjectIds(
+  threads: ReadonlyArray<{ project_id?: string | null; projectId?: string | null }>,
+  extraProjects: readonly string[] = [],
+): string[] {
+  const dynamic = new Set<string>()
+  for (const t of threads) {
+    const raw = (t.project_id ?? t.projectId ?? '').trim().toLowerCase()
+    if (raw && raw !== DEFAULT_CHAT_PROJECT && raw !== ALL_PROJECTS_FILTER && PROJECT_SLUG_RE.test(raw)) {
+      dynamic.add(raw)
+    }
+  }
+  for (const p of extraProjects) {
+    const clean = p.trim().toLowerCase()
+    if (clean && clean !== DEFAULT_CHAT_PROJECT && clean !== ALL_PROJECTS_FILTER && PROJECT_SLUG_RE.test(clean)) {
+      dynamic.add(clean)
+    }
+  }
+  return [DEFAULT_CHAT_PROJECT, ...Array.from(dynamic).sort((a, b) => a.localeCompare(b))]
+}
+
+export function isCoordinatorAgent(agent: { id: string; name?: string; role?: string }): boolean {
+  const id = agent.id.trim().toLowerCase()
+  if (id === 'coordinator' || id.startsWith('coordinator-') || id.endsWith('-coordinator')) return true
+  if (/\bcoordinator\b/i.test(agent.role ?? '')) return true
+  if (/\bcoordinator\b/i.test(agent.name ?? '')) return true
+  return false
+}
+
+export interface GroupedProjectThreads<T> {
+  coordinator: T[]
+  rooms: T[]
+  direct: T[]
+}
+
+export function groupThreadsBySection<T>(
+  threads: readonly T[],
+  getMeta: (t: T) => { agentId: string; mode?: 'direct' | 'room' | null; projectId?: string | null },
+  opts: { activeProject: string; coordinatorIds: ReadonlySet<string> },
+): GroupedProjectThreads<T> {
+  const coordinator: T[] = []
+  const rooms: T[] = []
+  const direct: T[] = []
+  const projectFilter = opts.activeProject.trim().toLowerCase() || ALL_PROJECTS_FILTER
+  for (const t of threads) {
+    const meta = getMeta(t)
+    const pid = (meta.projectId ?? '').trim().toLowerCase() || DEFAULT_CHAT_PROJECT
+    if (projectFilter !== ALL_PROJECTS_FILTER && pid !== projectFilter) continue
+    if (meta.mode === 'room') {
+      rooms.push(t)
+    } else if (opts.coordinatorIds.has(meta.agentId)) {
+      coordinator.push(t)
+    } else {
+      direct.push(t)
+    }
+  }
+  return { coordinator, rooms, direct }
+}
+
+export function normalizeRoomTopicTitle(rawTitle: string, projectId: string): string {
+  const trimmed = rawTitle.trim()
+  if (!trimmed) {
+    const slug = projectId && projectId !== ALL_PROJECTS_FILTER ? projectId : DEFAULT_CHAT_PROJECT
+    return `#${slug}-topic`
+  }
+  return trimmed.startsWith('#') ? trimmed.slice(0, 120) : `#${trimmed}`.slice(0, 120)
+}
+
+export function extractMentionedAgentId(text: string, rosterIds: readonly string[]): string | null {
+  if (!text || rosterIds.length === 0) return null
+  const sortedIds = [...rosterIds].sort((a, b) => b.length - a.length)
+  const mentionMatches = text.matchAll(/(?:^|\s)@([a-z0-9][a-z0-9_-]{0,63})\b/gi)
+  for (const match of mentionMatches) {
+    const candidate = (match[1] ?? '').toLowerCase()
+    const exact = sortedIds.find((id) => id.toLowerCase() === candidate)
+    if (exact) return exact
+  }
+  return null
+}
+
+export function insertAgentMention(currentInput: string, agentId: string): string {
+  const cleanId = agentId.replace(/^@+/, '').trim()
+  if (!cleanId) return currentInput
+  const token = `@${cleanId}`
+  if (new RegExp(`(?:^|\\s)@${cleanId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(currentInput)) {
+    return currentInput
+  }
+  const base = currentInput.trimEnd()
+  return base ? `${base} ${token} ` : `${token} `
+}
+
+export function mintTurnIdempotencyKey(threadKey: string, seqHint: number, nowMs: number = Date.now()): string {
+  const prefix = threadKey.startsWith('ct-') ? 'ct' : 'draft'
+  const stamp = String(Math.abs(Math.floor(nowMs)) % 1_000_000).padStart(6, '0')
+  const nonce = String(Math.floor(Math.random() * 9000) + 1000)
+  return `turn-${prefix}-${Math.max(0, Math.floor(seqHint))}-${stamp}-${nonce}`
 }

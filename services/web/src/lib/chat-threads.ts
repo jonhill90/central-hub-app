@@ -5,24 +5,48 @@ import { CREDENTIAL_RE, ENTITY_KEY_RE, OBJECT_MAX, type Ontology, evidenceFor } 
 import { DESCRIPTION_MAX, TITLE_MAX } from './work-board-catalog'
 import type { ChatMessage, WbChatContext } from './workbench-catalog'
 
+export type WbThreadMode = 'direct' | 'room'
+
 export interface WbChatThread {
   thread_id: string; agent_id: string; title: string; task_id: string | null; run_id: string | null; archived: boolean
   message_count: number; last_message_at: string | null; created_at: string; updated_at: string
+  project_id?: string; mode?: WbThreadMode; parent_thread_id?: string | null; participants?: string[]
 }
 export interface WbChatThreadMessage {
   message_id: string; thread_id: string; seq: number; role: 'user' | 'assistant' | 'system'; status: 'ok' | 'blocked' | 'error'
   content: string; provider_id: string | null; model_id: string | null; usage_id: string | null; tokens_in: number; tokens_out: number
   cost_usd: string | null; created_at: string
+  sender_agent_id?: string | null; idempotency_key?: string | null
   /** Plain values by key; spec 0044's `context` is the one object, and `harness`, `harness_job_id` and `worker_id` name a harness turn. */
   metadata: { [key: string]: string | number | boolean | WbChatContext | undefined; context?: WbChatContext }
 }
-export interface WbChatThreadList { threads: WbChatThread[]; count: number; total: number; filters: { agent_id: string | null; include_archived: boolean } }
+export interface WbChatThreadList {
+  threads: WbChatThread[]
+  count: number
+  total: number
+  filters: { agent_id: string | null; include_archived: boolean; project_id?: string | null; mode?: WbThreadMode | null }
+}
 export interface WbChatThreadDetail { thread: WbChatThread; messages: WbChatThreadMessage[]; messages_total: number; truncated: boolean }
 
 export const THREADS_API = '/api/v1/workbench/chat/threads'
 export const threadPath = (id: string) => `${THREADS_API}/${encodeURIComponent(id)}`
 export const threadsQuery = (agentId: string, archived: boolean) =>
   `${THREADS_API}?${new URLSearchParams({ agent_id: agentId, ...(archived ? { include_archived: 'true' } : {}) })}`
+
+export function projectThreadsQuery(opts: {
+  agentId?: string | null
+  projectId?: string | null
+  mode?: WbThreadMode | null
+  includeArchived?: boolean
+} = {}): string {
+  const params = new URLSearchParams()
+  if (opts.agentId) params.set('agent_id', opts.agentId)
+  if (opts.projectId && opts.projectId !== 'all') params.set('project_id', opts.projectId)
+  if (opts.mode) params.set('mode', opts.mode)
+  if (opts.includeArchived) params.set('include_archived', 'true')
+  const qs = params.toString()
+  return qs ? `${THREADS_API}?${qs}` : THREADS_API
+}
 
 /** The kept messages that go back to the model as the conversation: each answered prompt and its reply. A prompt whose
  *  turn was refused or failed (a system receipt follows it) and the receipt itself are left out, so the model sees

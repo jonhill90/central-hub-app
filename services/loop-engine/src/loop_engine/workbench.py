@@ -1780,7 +1780,19 @@ _SQLITE_ADDED = (("workbench_models", "input_cost_per_mtok", "TEXT"), ("workbenc
                  ("workbench_providers", "measured_at", "TEXT"),
                  ("workbench_models", "latency_ms", "INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0)"),
                  ("workbench_models", "tokens_per_sec", "REAL CHECK (tokens_per_sec IS NULL OR tokens_per_sec >= 0)"),
-                 ("workbench_models", "measured_at", "TEXT"))
+                 ("workbench_models", "measured_at", "TEXT"),
+                 ("chat_threads", "project_id",
+                  "TEXT NOT NULL DEFAULT 'general' CHECK (length(project_id) BETWEEN 1 AND 64)"),
+                 ("chat_threads", "mode",
+                  "TEXT NOT NULL DEFAULT 'direct' CHECK (mode IN ('direct', 'room'))"),
+                 ("chat_threads", "parent_thread_id",
+                  "TEXT CHECK (parent_thread_id IS NULL OR length(parent_thread_id) BETWEEN 11 AND 67)"),
+                 ("chat_threads", "participants_json",
+                  "TEXT NOT NULL DEFAULT '[]' CHECK (json_type(participants_json) = 'array')"),
+                 ("chat_messages", "sender_agent_id",
+                  "TEXT CHECK (sender_agent_id IS NULL OR length(sender_agent_id) BETWEEN 1 AND 64)"),
+                 ("chat_messages", "idempotency_key",
+                  "TEXT CHECK (idempotency_key IS NULL OR length(idempotency_key) BETWEEN 1 AND 128)"))
 
 
 def _allow_auth_required(db: sqlite3.Connection) -> None:
@@ -1885,6 +1897,12 @@ class SqliteWorkbenchStore(WorkbenchStore):
             for table, column, kind in _SQLITE_ADDED:
                 if column not in {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            self._db.executescript(
+                "CREATE INDEX IF NOT EXISTS chat_threads_project_mode"
+                " ON chat_threads (project_id, mode, archived, updated_at);\n"
+                "CREATE UNIQUE INDEX IF NOT EXISTS chat_messages_idempotency"
+                " ON chat_messages (thread_id, idempotency_key) WHERE idempotency_key IS NOT NULL;"
+            )
             _allow_auth_required(self._db)
             _allow_new_change_kinds(self._db)
             _allow_new_connector_kinds(self._db)

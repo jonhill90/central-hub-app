@@ -81,13 +81,67 @@ const USAGE_ID = /^[0-9]{1,19}$/
 export const THREAD_TITLE_MAX = 120
 const TASK_ID = /^[a-z0-9][a-z0-9._-]{0,79}$/
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+export const PROJECT_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/
+export const THREAD_MODES = ['direct', 'room'] as const
+export type ThreadMode = (typeof THREAD_MODES)[number]
+export const PARTICIPANT_ID = /^[A-Za-z0-9@][A-Za-z0-9._:@-]{0,127}$/
+export const PARTICIPANTS_MAX = 32
+export const SENDER_AGENT_ID = /^[A-Za-z0-9@][A-Za-z0-9._:@-]{0,63}$/
+export const IDEMPOTENCY_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const threadId = (v: unknown): string => (typeof v === 'string' && THREAD_ID.test(v) ? v : bad('thread_id is ct- and 8 to 64 lower-case hex digits'))
 const CONTROL_BUT_LINES = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cs}]/u
+const KEY_LIKE = /(?:^|[\s:/=])(?:sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer\s)/i
+const notKey = (v: string, field: string): string =>
+  looksLikeAKey(v) || KEY_LIKE.test(v) ? bad(`${field} looks like it holds a key; it is not stored`) : v
+
+export function checkProjectId(v: unknown): string {
+  if (typeof v !== 'string' || !PROJECT_ID.test(v)) bad('project_id is 1 to 64 lower-case letters, digits, \'.\', \'_\' or \'-\'')
+  return notKey(v as string, 'project_id')
+}
+
+export function checkThreadMode(v: unknown): ThreadMode {
+  if (v !== 'direct' && v !== 'room') bad('mode is direct or room')
+  return v as ThreadMode
+}
+
+export function checkParticipants(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > PARTICIPANTS_MAX) bad(`participants is a list of at most ${PARTICIPANTS_MAX} participant ids`)
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of v as unknown[]) {
+    if (typeof item !== 'string' || !PARTICIPANT_ID.test(item)) return bad('each participant is 1 to 128 letters, digits, \'.\', \'_\', \':\', \'@\' or \'-\'')
+    notKey(item, 'participants')
+    if (!seen.has(item)) {
+      seen.add(item)
+      out.push(item)
+    }
+  }
+  return out
+}
+
+export function checkSenderAgentId(v: unknown): string | null {
+  if (v === null) return null
+  if (typeof v !== 'string' || !SENDER_AGENT_ID.test(v)) bad('sender_agent_id is null or 1 to 64 letters, digits, \'.\', \'_\', \':\', \'@\' or \'-\'')
+  return notKey(v as string, 'sender_agent_id')
+}
+
+export function checkIdempotencyKey(v: unknown): string | null {
+  if (v === null) return null
+  if (typeof v !== 'string' || !IDEMPOTENCY_KEY.test(v)) bad('idempotency_key is null or 1 to 128 letters, digits, \'.\', \'_\', \':\' or \'-\'')
+  return notKey(v as string, 'idempotency_key')
+}
+
+const CHAT_REQUEST_KEYS = [
+  'agent_id', 'messages', 'model_id', 'thread_id',
+  'project_id', 'mode', 'parent_thread_id', 'participants', 'sender_agent_id', 'idempotency_key',
+]
 
 /** The request loop-engine takes, checked: its fields, never their values, in any refusal. */
 export function checkChat(body: Json): Json {
   // A fixed sentence: a field's name is the caller's text, and could carry anything.
-  if (Object.keys(body).some((k) => !['agent_id', 'messages', 'model_id', 'thread_id'].includes(k))) bad('the body takes only agent_id, messages, model_id and thread_id')
+  if (Object.keys(body).some((k) => !CHAT_REQUEST_KEYS.includes(k))) {
+    bad('the body takes only agent_id, messages, model_id, thread_id, project_id, mode, parent_thread_id, participants, sender_agent_id and idempotency_key')
+  }
   if (typeof body.agent_id !== 'string' || !SLUG.test(body.agent_id)) bad('agent_id is 1 to 64 lower-case letters, digits, \'_\' or \'-\'')
   const out: Json = { agent_id: body.agent_id }
   if (body.model_id !== undefined && body.model_id !== null) {
@@ -95,6 +149,16 @@ export function checkChat(body: Json): Json {
     out.model_id = body.model_id
   }
   if (body.thread_id !== undefined && body.thread_id !== null) out.thread_id = threadId(body.thread_id)
+  if (body.project_id !== undefined && body.project_id !== null) out.project_id = checkProjectId(body.project_id)
+  if (body.mode !== undefined && body.mode !== null) out.mode = checkThreadMode(body.mode)
+  if (body.parent_thread_id !== undefined && body.parent_thread_id !== null) {
+    out.parent_thread_id = typeof body.parent_thread_id === 'string' && THREAD_ID.test(body.parent_thread_id)
+      ? body.parent_thread_id
+      : bad('parent_thread_id is null or ct- and 8 to 64 lower-case hex digits')
+  }
+  if (body.participants !== undefined && body.participants !== null) out.participants = checkParticipants(body.participants)
+  if (body.sender_agent_id !== undefined && body.sender_agent_id !== null) out.sender_agent_id = checkSenderAgentId(body.sender_agent_id)
+  if (body.idempotency_key !== undefined && body.idempotency_key !== null) out.idempotency_key = checkIdempotencyKey(body.idempotency_key)
   const messages = body.messages
   if (!Array.isArray(messages) || messages.length < 1 || messages.length > CHAT_MAX_MESSAGES) return bad(`messages is a list of 1 to ${CHAT_MAX_MESSAGES} messages`)
   let total = 0
@@ -145,6 +209,18 @@ export function chatOut(r: unknown): Json | null {
     if (typeof r.harness_job_id !== 'string' || !JOB_ID.test(r.harness_job_id) || typeof r.worker_id !== 'string' || !WORKER_ID.test(r.worker_id)) return null
     Object.assign(extra, { status: 'completed', harness: r.harness, harness_job_id: r.harness_job_id, worker_id: r.worker_id })
   }
+  if (r.sender_agent_id !== undefined) {
+    if (!(r.sender_agent_id === null || (typeof r.sender_agent_id === 'string' && SENDER_AGENT_ID.test(r.sender_agent_id) && !looksLikeAKey(r.sender_agent_id) && !KEY_LIKE.test(r.sender_agent_id)))) return null
+    extra.sender_agent_id = r.sender_agent_id
+  }
+  if (r.idempotency_key !== undefined) {
+    if (!(r.idempotency_key === null || (typeof r.idempotency_key === 'string' && IDEMPOTENCY_KEY.test(r.idempotency_key) && !looksLikeAKey(r.idempotency_key) && !KEY_LIKE.test(r.idempotency_key)))) return null
+    extra.idempotency_key = r.idempotency_key
+  }
+  if (r.idempotent_replay !== undefined) {
+    if (typeof r.idempotent_replay !== 'boolean') return null
+    extra.idempotent_replay = r.idempotent_replay
+  }
   return { ...Object.fromEntries(keys.map((k) => [k, r[k]])), reply_truncated: r.reply_truncated === true, ...extraSpeed, ...keptIn(r), ...extra }
 }
 
@@ -160,6 +236,14 @@ export function queuedOut(r: unknown): Json | null {
   if (!ok) return null
   const out: Json = Object.fromEntries(['status', 'job_id', 'harness', 'agent_id', 'agent_name', 'model_id', 'provider_id', 'provider_name', 'provider_kind', 'thread_id', 'user_message_id', 'thread_created', 'history_recorded'].map((k) => [k, r[k]]))
   if (r.context !== undefined) { const c = contextOut(r.context); if (!c) return null; out.context = c }
+  if (r.idempotency_key !== undefined) {
+    if (!(r.idempotency_key === null || (typeof r.idempotency_key === 'string' && IDEMPOTENCY_KEY.test(r.idempotency_key) && !looksLikeAKey(r.idempotency_key) && !KEY_LIKE.test(r.idempotency_key)))) return null
+    out.idempotency_key = r.idempotency_key
+  }
+  if (r.idempotent_replay !== undefined) {
+    if (typeof r.idempotent_replay !== 'boolean') return null
+    out.idempotent_replay = r.idempotent_replay
+  }
   return out
 }
 
@@ -282,7 +366,6 @@ const META_RULES: Partial<Record<(typeof META_KEYS)[number], RegExp>> = {
 }
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/
 const time = (v: unknown) => typeof v === 'string' && TIME.test(v)
-const KEY_LIKE = /(?:^|[\s:/=])(?:sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer\s)/i
 
 /** A thread's title as loop-engine takes it: 1 to 120 characters on one line, not only spaces, nothing like a key. */
 export function checkTitle(v: unknown): string {
@@ -294,39 +377,59 @@ export function checkTitle(v: unknown): string {
 const link = (v: unknown, what: string, re: RegExp, rule: string): string | null => (v === null ? null : typeof v === 'string' && re.test(v) ? v : bad(`${what} is null or ${rule}`))
 const taskLink = (v: unknown) => link(v, 'task_id', TASK_ID, 'a task id: 1 to 80 lower-case letters, digits, \'.\', \'_\' or \'-\'')
 const runLink = (v: unknown) => link(v, 'run_id', RUN_ID, 'a run id: 1 to 128 letters, digits, \'.\', \'_\' or \'-\'')
+const parentThreadLink = (v: unknown) => link(v, 'parent_thread_id', THREAD_ID, 'ct- and 8 to 64 lower-case hex digits')
 
-/** POST's body: an agent, and optionally a title, a task and a run. */
+const THREAD_CREATE_KEYS = ['agent_id', 'title', 'task_id', 'run_id', 'project_id', 'mode', 'parent_thread_id', 'participants']
+const THREAD_PATCH_KEYS = ['title', 'archived', 'task_id', 'run_id', 'project_id', 'mode', 'parent_thread_id', 'participants']
+
+/** POST's body: an agent, and optionally a title, task, run, project, mode, parent thread and participants. */
 export function checkThreadCreate(body: Json): Json {
-  if (Object.keys(body).some((k) => !['agent_id', 'title', 'task_id', 'run_id'].includes(k))) bad('a thread takes only agent_id, title, task_id and run_id')
+  if (Object.keys(body).some((k) => !THREAD_CREATE_KEYS.includes(k))) {
+    bad('a thread takes only agent_id, title, task_id, run_id, project_id, mode, parent_thread_id and participants')
+  }
   if (typeof body.agent_id !== 'string' || !SLUG.test(body.agent_id)) bad('agent_id is 1 to 64 lower-case letters, digits, \'_\' or \'-\'')
   const out: Json = { agent_id: body.agent_id }
   if (body.title !== undefined && body.title !== null) out.title = checkTitle(body.title)
   if (body.task_id !== undefined) out.task_id = taskLink(body.task_id)
   if (body.run_id !== undefined) out.run_id = runLink(body.run_id)
+  if (body.project_id !== undefined && body.project_id !== null) out.project_id = checkProjectId(body.project_id)
+  if (body.mode !== undefined && body.mode !== null) out.mode = checkThreadMode(body.mode)
+  if (body.parent_thread_id !== undefined) out.parent_thread_id = parentThreadLink(body.parent_thread_id)
+  if (body.participants !== undefined && body.participants !== null) out.participants = checkParticipants(body.participants)
   return out
 }
 
-/** PATCH's body: at least one of a new title, archived, a task or a run (null unlinks). */
+/** PATCH's body: at least one of title, archived, task, run, project, mode, parent thread or participants. */
 export function checkThreadPatch(body: Json): Json {
   const keys = Object.keys(body)
-  if (!keys.length) bad('the body names at least one of title, archived, task_id and run_id')
-  if (keys.some((k) => !['title', 'archived', 'task_id', 'run_id'].includes(k))) bad('a thread\'s change takes only title, archived, task_id and run_id')
+  if (!keys.length) bad('the body names at least one of title, archived, task_id, run_id, project_id, mode, parent_thread_id and participants')
+  if (keys.some((k) => !THREAD_PATCH_KEYS.includes(k))) {
+    bad('a thread\'s change takes only title, archived, task_id, run_id, project_id, mode, parent_thread_id and participants')
+  }
   const out: Json = {}
   if ('title' in body) out.title = checkTitle(body.title)
   if ('archived' in body) { if (typeof body.archived !== 'boolean') bad('archived is true or false'); out.archived = body.archived }
   if ('task_id' in body) out.task_id = taskLink(body.task_id)
   if ('run_id' in body) out.run_id = runLink(body.run_id)
+  if ('project_id' in body) out.project_id = checkProjectId(body.project_id)
+  if ('mode' in body) out.mode = checkThreadMode(body.mode)
+  if ('parent_thread_id' in body) out.parent_thread_id = parentThreadLink(body.parent_thread_id)
+  if ('participants' in body) out.participants = checkParticipants(body.participants)
   return out
 }
 
-/** The list's query: agent_id, include_archived and limit, each at most once and checked; the query loop-engine is sent. */
+/** The list's query: agent_id, include_archived, project_id, mode and limit, each at most once and checked. */
 export function checkThreadQuery(search: URLSearchParams): string {
   const out = new URLSearchParams()
   for (const [k, v] of search) {
-    if (!['agent_id', 'include_archived', 'limit'].includes(k)) bad('the query takes agent_id, include_archived and limit')
+    if (!['agent_id', 'include_archived', 'project_id', 'mode', 'limit'].includes(k)) {
+      bad('the query takes agent_id, include_archived, project_id, mode and limit')
+    }
     if (out.has(k)) bad(`${k} is given more than once`)
     if (k === 'agent_id' && !SLUG.test(v)) bad('agent_id is 1 to 64 lower-case letters, digits, \'_\' or \'-\'')
     if (k === 'include_archived' && v !== 'true' && v !== 'false') bad('include_archived is true or false')
+    if (k === 'project_id') checkProjectId(v)
+    if (k === 'mode') checkThreadMode(v)
     if (k === 'limit' && (!/^[0-9]{1,3}$/.test(v) || Number(v) < 1 || Number(v) > THREAD_LIST_MAX)) bad(`limit is a whole number from 1 to ${THREAD_LIST_MAX}`)
     out.set(k, v)
   }
@@ -341,7 +444,26 @@ export function threadOut(r: unknown): Json | null {
     && typeof r.title === 'string' && chars(r.title) >= 1 && chars(r.title) <= THREAD_TITLE_MAX && !CONTROL_BUT_LINES.test(r.title) && !/[\n\r\t]/.test(r.title)
     && (r.task_id === null || (typeof r.task_id === 'string' && TASK_ID.test(r.task_id))) && (r.run_id === null || (typeof r.run_id === 'string' && RUN_ID.test(r.run_id)))
     && typeof r.archived === 'boolean' && int(r.message_count) && (r.last_message_at === null || time(r.last_message_at)) && time(r.created_at) && time(r.updated_at)
-  return ok ? Object.fromEntries(['thread_id', 'agent_id', 'title', 'task_id', 'run_id', 'archived', 'message_count', 'last_message_at', 'created_at', 'updated_at'].map((k) => [k, r[k]])) : null
+  if (!ok) return null
+  const out: Json = Object.fromEntries(['thread_id', 'agent_id', 'title', 'task_id', 'run_id', 'archived', 'message_count', 'last_message_at', 'created_at', 'updated_at'].map((k) => [k, r[k]]))
+  if (r.project_id !== undefined) {
+    if (typeof r.project_id !== 'string' || !PROJECT_ID.test(r.project_id) || looksLikeAKey(r.project_id) || KEY_LIKE.test(r.project_id)) return null
+    out.project_id = r.project_id
+  }
+  if (r.mode !== undefined) {
+    if (r.mode !== 'direct' && r.mode !== 'room') return null
+    out.mode = r.mode
+  }
+  if (r.parent_thread_id !== undefined) {
+    if (!(r.parent_thread_id === null || (typeof r.parent_thread_id === 'string' && THREAD_ID.test(r.parent_thread_id)))) return null
+    out.parent_thread_id = r.parent_thread_id
+  }
+  if (r.participants !== undefined) {
+    if (!Array.isArray(r.participants) || r.participants.length > PARTICIPANTS_MAX) return null
+    if (!r.participants.every((p): p is string => typeof p === 'string' && PARTICIPANT_ID.test(p) && !looksLikeAKey(p) && !KEY_LIKE.test(p))) return null
+    out.participants = [...r.participants]
+  }
+  return out
 }
 
 /** One message, each field checked; its metadata kept to the keys and plain values loop-engine writes. */
@@ -354,6 +476,15 @@ export function messageOut(r: unknown): Json | null {
     && (r.usage_id === null || (typeof r.usage_id === 'string' && USAGE_ID.test(r.usage_id))) && int(r.tokens_in) && int(r.tokens_out) && moneyText(r.cost_usd)
     && isObj(r.metadata) && time(r.created_at)
   if (!ok) return null
+  const extra: Json = {}
+  if (r.sender_agent_id !== undefined) {
+    if (!(r.sender_agent_id === null || (typeof r.sender_agent_id === 'string' && SENDER_AGENT_ID.test(r.sender_agent_id) && !looksLikeAKey(r.sender_agent_id) && !KEY_LIKE.test(r.sender_agent_id)))) return null
+    extra.sender_agent_id = r.sender_agent_id
+  }
+  if (r.idempotency_key !== undefined) {
+    if (!(r.idempotency_key === null || (typeof r.idempotency_key === 'string' && IDEMPOTENCY_KEY.test(r.idempotency_key) && !looksLikeAKey(r.idempotency_key) && !KEY_LIKE.test(r.idempotency_key)))) return null
+    extra.idempotency_key = r.idempotency_key
+  }
   const meta = r.metadata as Json
   const metadata: Json = Object.fromEntries(META_KEYS.filter((k) => ['string', 'number', 'boolean'].includes(typeof meta[k]) && (typeof meta[k] !== 'string' || chars(meta[k] as string) <= 128)
     && (!META_RULES[k] || (typeof meta[k] === 'string' && META_RULES[k]!.test(meta[k] as string)))).map((k) => [k, meta[k]]))
@@ -361,7 +492,7 @@ export function messageOut(r: unknown): Json | null {
   const context = meta.context === undefined ? null : contextOut(meta.context)
   if (context) metadata.context = context
   const content = r.role === 'system' ? cleanDetail(r.content) ?? '' : r.content
-  return { ...Object.fromEntries(['message_id', 'thread_id', 'seq', 'role', 'status', 'provider_id', 'model_id', 'usage_id', 'tokens_in', 'tokens_out', 'cost_usd', 'created_at'].map((k) => [k, r[k]])), content, metadata }
+  return { ...Object.fromEntries(['message_id', 'thread_id', 'seq', 'role', 'status', 'provider_id', 'model_id', 'usage_id', 'tokens_in', 'tokens_out', 'cost_usd', 'created_at'].map((k) => [k, r[k]])), content, metadata, ...extra }
 }
 
 function threadListOut(r: unknown): Json | null {
@@ -369,7 +500,13 @@ function threadListOut(r: unknown): Json | null {
   const threads = r.threads.map(threadOut)
   if (!threads.every(Boolean)) return null
   const f = isObj(r.filters) ? r.filters : {}
-  return { threads, count: threads.length, total: r.total, filters: { agent_id: typeof f.agent_id === 'string' && SLUG.test(f.agent_id) ? f.agent_id : null, include_archived: f.include_archived === true } }
+  const filters: Json = {
+    agent_id: typeof f.agent_id === 'string' && SLUG.test(f.agent_id) ? f.agent_id : null,
+    include_archived: f.include_archived === true,
+  }
+  if (f.project_id !== undefined) filters.project_id = typeof f.project_id === 'string' && PROJECT_ID.test(f.project_id) ? f.project_id : null
+  if (f.mode !== undefined) filters.mode = f.mode === 'direct' || f.mode === 'room' ? f.mode : null
+  return { threads, count: threads.length, total: r.total, filters }
 }
 
 function threadDetailOut(r: unknown): Json | null {

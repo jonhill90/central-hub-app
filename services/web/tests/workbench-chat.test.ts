@@ -109,7 +109,7 @@ describe('/api/v1/workbench/chat (spec 0038)', () => {
     }
     // A field's name is never echoed: it could carry anything.
     const named = await json(await chat(req({ ...HELLO, [RAW_KEY]: 1 })))
-    expect([named.status, named.body.error]).toEqual([400, 'the body takes only agent_id, messages, model_id and thread_id'])
+    expect([named.status, named.body.error]).toEqual([400, 'the body takes only agent_id, messages, model_id, thread_id, project_id, mode, parent_thread_id, participants, sender_agent_id and idempotency_key'])
     expect((await json(await chat(req(null, { raw: '{' })))).status).toBe(400)
     expect((await json(await chat(req(HELLO, { query: '?debug=1' })))).status).toBe(400)
     expect((await json(await chat(req(HELLO, { headers: { 'content-type': 'text/plain' } })))).status).toBe(400)

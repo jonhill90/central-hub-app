@@ -40,13 +40,17 @@ The workbench (spec 0035), on the store's own database (`workbench.py`), each an
                                              behind the policy gate, written to the usage ledger (spec 0038,
                                              workbench_chat.py) and kept in its thread (spec 0043)
 
-Spec 0043, on the same store: /chat's threads (chat_threads.py), each an agent's conversation, its messages append-only:
+Spec 0043 & 0083, on the same store: /chat's threads (chat_threads.py), each a direct 1:1 conversation (`mode='direct'`)
+or a multi-agent topic room (`mode='room'`) scoped to `project_id`, its messages append-only with optional per-thread
+`idempotency_key` deduplication:
 
-    GET    /workbench/chat/threads?agent_id&include_archived&limit   {"threads", "count", "total", "limit", "filters"},
-                                             the last changed first
-    POST   /workbench/chat/threads           {"agent_id", "title"?, "task_id"?, "run_id"?}: a new, empty thread (201)
+    GET    /workbench/chat/threads?agent_id&include_archived&project_id&mode&limit
+                                             {"threads", "count", "total", "limit", "filters"}, the last changed first
+    POST   /workbench/chat/threads           {"agent_id", "title"?, "task_id"?, "run_id"?, "project_id"?, "mode"?,
+                                              "parent_thread_id"?, "participants"?}: a new, empty thread (201)
     GET    /workbench/chat/threads/<id>      {"thread", "messages", "messages_total", "truncated"}, messages in order
-    PATCH  /workbench/chat/threads/<id>      {"title"?, "archived"?, "task_id"?, "run_id"?}: rename, archive or link
+    PATCH  /workbench/chat/threads/<id>      {"title"?, "archived"?, "task_id"?, "run_id"?, "project_id"?, "mode"?,
+                                              "parent_thread_id"?, "participants"?}: rename, archive, move or link
 
 Spec 0044, on the same store: the subscription meta-harness's pull queue (harness_dispatch.py). An off-cluster worker
 (harness_worker.py) runs acpx_harness turns and steps:

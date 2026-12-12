@@ -15,6 +15,7 @@ import {
   Eraser,
   Filter,
   GitCompare,
+  GripVertical,
   Layers,
   ListChecks,
   MessageSquare,
@@ -35,7 +36,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
-import type { HubBlock, HubBlockType } from '@/lib/hub-workspace-doc'
+import { BLOCK_CATALOG, type HubBlock, type HubBlockType } from '@/lib/hub-workspace-doc'
 import type { TinkerLiveData } from '@/lib/tinker-data'
 import {
   DEFAULT_DRAW_COLORS,
@@ -70,6 +71,66 @@ import {
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { AgentSheetForge } from './AgentSheetForge'
 
+export const STUDIO_BLOCK_DRAG_MIME = 'application/x-central-hub-studio-item'
+
+export type StudioDragPayload =
+  | { kind: 'palette'; blockType: HubBlockType }
+  | { kind: 'block'; blockId: string }
+
+export type StudioDropIndicator =
+  | {
+      kind: 'edge'
+      blockId: string
+      place: 'before' | 'after'
+      parentId: string | null
+      colIndex: number | null
+      targetIndex: number
+    }
+  | {
+      kind: 'slot'
+      parentId: string
+      colIndex: number
+      targetIndex: number
+    }
+  | null
+
+const VALID_BLOCK_TYPES = new Set<string>(BLOCK_CATALOG.map((b) => b.type))
+
+export function parseStudioDragPayload(
+  dt: DataTransfer | null | undefined,
+  fallback?: StudioDragPayload | null,
+): StudioDragPayload | null {
+  if (dt && typeof dt.getData === 'function') {
+    const raw = dt.getData(STUDIO_BLOCK_DRAG_MIME) || dt.getData('text/plain')
+    if (raw) {
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        if (parsed && typeof parsed === 'object') {
+          const rec = parsed as Record<string, unknown>
+          if (rec.kind === 'palette' && typeof rec.blockType === 'string' && VALID_BLOCK_TYPES.has(rec.blockType)) {
+            return { kind: 'palette', blockType: rec.blockType as HubBlockType }
+          }
+          if (rec.kind === 'block' && typeof rec.blockId === 'string' && rec.blockId.length > 0) {
+            return { kind: 'block', blockId: rec.blockId }
+          }
+        }
+      } catch {
+        /* fall back to activeDrag */
+      }
+    }
+  }
+  return fallback ?? null
+}
+
+export function hasStudioDragType(
+  dt: DataTransfer | null | undefined,
+  fallback?: StudioDragPayload | null,
+): boolean {
+  if (fallback) return true
+  if (!dt || !dt.types) return false
+  return Array.from(dt.types).includes(STUDIO_BLOCK_DRAG_MIME)
+}
+
 export interface BlockEditCallbacks {
   selectedId: string | null
   onSelect: (id: string) => void
@@ -77,6 +138,18 @@ export interface BlockEditCallbacks {
   onDuplicate: (id: string) => void
   onDelete: (id: string) => void
   onAddInColumn: (parentId: string, colIndex: number, type: HubBlockType) => void
+  activeDrag?: StudioDragPayload | null
+  dropIndicator?: StudioDropIndicator
+  onDragStartBlock?: (blockId: string) => void
+  onDragEnd?: () => void
+  onHoverTarget?: (indicator: StudioDropIndicator) => void
+  onDropAtTarget?: (
+    payload: StudioDragPayload,
+    targetParentId: string | null,
+    targetColIndex: number | null,
+    targetIndex: number,
+  ) => void
+  onTouchDragStart?: (payload: StudioDragPayload, e: React.PointerEvent) => void
 }
 
 const DRAW_TOOLS: Array<{ id: DrawTool; label: string; Icon: typeof PenTool }> = [
@@ -1325,41 +1398,189 @@ export function HubBlockRenderer({
   block,
   liveData,
   edit,
+  parentId = null,
+  colIndex = null,
+  blockIndex = 0,
 }: {
   block: HubBlock
   liveData: TinkerLiveData
   edit?: BlockEditCallbacks
+  parentId?: string | null
+  colIndex?: number | null
+  blockIndex?: number
 }) {
   const { filters } = useHubWorkspace()
+  const wrapperRef = useRef<HTMLDivElement>(null)
   const p = block.props
   const isSelected = edit?.selectedId === block.id
 
   const wrap = (node: React.ReactNode) => {
     if (!edit) return node
+    const isBefore =
+      edit.dropIndicator?.kind === 'edge' &&
+      edit.dropIndicator.blockId === block.id &&
+      edit.dropIndicator.place === 'before'
+    const isAfter =
+      edit.dropIndicator?.kind === 'edge' &&
+      edit.dropIndicator.blockId === block.id &&
+      edit.dropIndicator.place === 'after'
+    const isDraggingThis = edit.activeDrag?.kind === 'block' && edit.activeDrag.blockId === block.id
+
+    const resolveEdgePlace = (clientY: number, el: HTMLElement): 'before' | 'after' => {
+      const rect = el.getBoundingClientRect()
+      return clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    }
+
     return (
       <div
+        ref={wrapperRef}
+        data-studio-block-id={block.id}
+        data-studio-parent-id={parentId ?? ''}
+        data-studio-col-index={colIndex !== null ? String(colIndex) : ''}
+        data-studio-block-index={String(blockIndex)}
         onClick={(e) => {
           e.stopPropagation()
           edit.onSelect(block.id)
         }}
-        className={`hub-edit-block ${isSelected ? 'selected' : ''}`}
+        onDragOver={(e) => {
+          if (!edit.onDropAtTarget || !hasStudioDragType(e.dataTransfer, edit.activeDrag)) return
+          e.preventDefault()
+          e.stopPropagation()
+          e.dataTransfer.dropEffect = edit.activeDrag?.kind === 'palette' ? 'copy' : 'move'
+          const place = resolveEdgePlace(e.clientY, e.currentTarget)
+          const targetIndex = place === 'before' ? blockIndex : blockIndex + 1
+          edit.onHoverTarget?.({
+            kind: 'edge',
+            blockId: block.id,
+            place,
+            parentId,
+            colIndex,
+            targetIndex,
+          })
+        }}
+        onDrop={(e) => {
+          if (!edit.onDropAtTarget) return
+          const payload = parseStudioDragPayload(e.dataTransfer, edit.activeDrag)
+          if (!payload) return
+          e.preventDefault()
+          e.stopPropagation()
+          const place = resolveEdgePlace(e.clientY, e.currentTarget)
+          const targetIndex = place === 'before' ? blockIndex : blockIndex + 1
+          edit.onDropAtTarget(payload, parentId, colIndex, targetIndex)
+          edit.onDragEnd?.()
+        }}
+        className={`hub-edit-block ${isSelected ? 'selected' : ''} ${isDraggingThis ? 'opacity-50' : ''}`}
       >
+        {isBefore && (
+          <div
+            data-testid={`drop-indicator-before-${block.id}`}
+            aria-hidden="true"
+            style={{ height: '3px', background: 'var(--accent)', borderRadius: '999px' }}
+            className="pointer-events-none mb-1.5 w-full"
+          />
+        )}
+
+        <div
+          role="button"
+          tabIndex={0}
+          draggable
+          data-studio-drag-handle={block.id}
+          title={`Drag ${block.type} block`}
+          aria-label={`Drag ${block.type} block (or use ArrowUp and ArrowDown to reorder)`}
+          onClick={(e) => {
+            e.stopPropagation()
+            edit.onSelect(block.id)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowUp') {
+              e.preventDefault()
+              e.stopPropagation()
+              edit.onMove(block.id, -1)
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault()
+              e.stopPropagation()
+              edit.onMove(block.id, 1)
+            } else if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              e.stopPropagation()
+              edit.onSelect(block.id)
+            }
+          }}
+          onPointerDown={(e) => {
+            if (e.pointerType !== 'touch') return
+            edit.onTouchDragStart?.({ kind: 'block', blockId: block.id }, e)
+          }}
+          onDragStart={(e) => {
+            e.stopPropagation()
+            const payload: StudioDragPayload = { kind: 'block', blockId: block.id }
+            const serialized = JSON.stringify(payload)
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData(STUDIO_BLOCK_DRAG_MIME, serialized)
+            e.dataTransfer.setData('text/plain', serialized)
+            if (wrapperRef.current && typeof e.dataTransfer.setDragImage === 'function') {
+              e.dataTransfer.setDragImage(wrapperRef.current, 24, 16)
+            }
+            edit.onDragStartBlock?.(block.id)
+          }}
+          onDragEnd={(e) => {
+            e.stopPropagation()
+            edit.onDragEnd?.()
+          }}
+          style={{ position: 'absolute', top: '-11px', left: '8px', zIndex: 10 }}
+          className="inline-flex cursor-grab items-center gap-0.5 rounded-md border border-[var(--border-strong)] bg-[var(--raised)] px-1 py-0.5 text-[var(--muted)] hover:text-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] active:cursor-grabbing"
+        >
+          <GripVertical size={12} aria-hidden="true" />
+        </div>
+
         <div className="hub-edit-chrome" onClick={(e) => e.stopPropagation()}>
           <span className="hub-edit-tag">{block.type}</span>
-          <button type="button" title="Move up" onClick={() => edit.onMove(block.id, -1)}>
+          <button
+            type="button"
+            title="Move up"
+            aria-label={`Move ${block.type} block up`}
+            onClick={() => edit.onMove(block.id, -1)}
+            className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
             <ArrowUp size={12} />
           </button>
-          <button type="button" title="Move down" onClick={() => edit.onMove(block.id, 1)}>
+          <button
+            type="button"
+            title="Move down"
+            aria-label={`Move ${block.type} block down`}
+            onClick={() => edit.onMove(block.id, 1)}
+            className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
             <ArrowDown size={12} />
           </button>
-          <button type="button" title="Duplicate" onClick={() => edit.onDuplicate(block.id)}>
+          <button
+            type="button"
+            title="Duplicate"
+            aria-label={`Duplicate ${block.type} block`}
+            onClick={() => edit.onDuplicate(block.id)}
+            className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
             <Copy size={12} />
           </button>
-          <button type="button" title="Delete" className="danger" onClick={() => edit.onDelete(block.id)}>
+          <button
+            type="button"
+            title="Delete"
+            aria-label={`Delete ${block.type} block`}
+            className="danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            onClick={() => edit.onDelete(block.id)}
+          >
             <Trash2 size={12} />
           </button>
         </div>
         {node}
+
+        {isAfter && (
+          <div
+            data-testid={`drop-indicator-after-${block.id}`}
+            aria-hidden="true"
+            style={{ height: '3px', background: 'var(--accent)', borderRadius: '999px' }}
+            className="pointer-events-none mt-1.5 w-full"
+          />
+        )}
       </div>
     )
   }
@@ -1433,14 +1654,75 @@ export function HubBlockRenderer({
         >
           {Array.from({ length: count }).map((_, colIdx) => {
             const colBlocks = cols[colIdx] || []
+            const isSlotTarget =
+              Boolean(edit) &&
+              edit?.dropIndicator?.kind === 'slot' &&
+              edit.dropIndicator.parentId === block.id &&
+              edit.dropIndicator.colIndex === colIdx
             return (
               <div
                 key={colIdx}
-                className={`flex min-w-0 flex-col gap-3.5 ${edit ? 'rounded-lg border border-dashed border-[var(--border)] p-2' : ''}`}
+                data-studio-column-slot={`${block.id}:${colIdx}`}
+                data-studio-column-parent={block.id}
+                data-studio-column-idx={String(colIdx)}
+                data-studio-column-len={String(colBlocks.length)}
+                onDragOver={
+                  edit
+                    ? (e) => {
+                        if (!edit.onDropAtTarget || !hasStudioDragType(e.dataTransfer, edit.activeDrag)) return
+                        if (edit.activeDrag?.kind === 'block' && edit.activeDrag.blockId === block.id) return
+                        e.preventDefault()
+                        e.stopPropagation()
+                        e.dataTransfer.dropEffect = edit.activeDrag?.kind === 'palette' ? 'copy' : 'move'
+                        edit.onHoverTarget?.({
+                          kind: 'slot',
+                          parentId: block.id,
+                          colIndex: colIdx,
+                          targetIndex: colBlocks.length,
+                        })
+                      }
+                    : undefined
+                }
+                onDrop={
+                  edit
+                    ? (e) => {
+                        if (!edit.onDropAtTarget) return
+                        const payload = parseStudioDragPayload(e.dataTransfer, edit.activeDrag)
+                        if (!payload) return
+                        e.preventDefault()
+                        e.stopPropagation()
+                        edit.onDropAtTarget(payload, block.id, colIdx, colBlocks.length)
+                        edit.onDragEnd?.()
+                      }
+                    : undefined
+                }
+                className={`flex min-w-0 flex-col gap-3.5 transition-colors ${
+                  edit
+                    ? isSlotTarget
+                      ? 'rounded-lg border border-dashed border-[var(--accent)] bg-[var(--accent-soft)] p-2'
+                      : 'rounded-lg border border-dashed border-[var(--border)] p-2'
+                    : ''
+                }`}
               >
-                {colBlocks.map((child) => (
-                  <HubBlockRenderer key={child.id} block={child} liveData={liveData} edit={edit} />
+                {colBlocks.map((child, childIdx) => (
+                  <HubBlockRenderer
+                    key={child.id}
+                    block={child}
+                    liveData={liveData}
+                    edit={edit}
+                    parentId={block.id}
+                    colIndex={colIdx}
+                    blockIndex={childIdx}
+                  />
                 ))}
+                {isSlotTarget && (
+                  <div
+                    data-testid={`drop-indicator-slot-${block.id}-${colIdx}`}
+                    aria-hidden="true"
+                    style={{ height: '3px', background: 'var(--accent)', borderRadius: '999px' }}
+                    className="pointer-events-none w-full"
+                  />
+                )}
                 {edit && (
                   <ColumnBlockPicker
                     colIndex={colIdx}

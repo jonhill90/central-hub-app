@@ -86,7 +86,20 @@ from .policy_gate import (
     truncate_disclosed,
     utc_now,
 )
-from .chat_threads import ChatThreadRefused, append_prompt, append_turn, check_thread_id, resolve_thread
+from .chat_threads import (
+    ChatThreadRefused,
+    append_prompt,
+    append_turn,
+    check_idempotency_key,
+    check_parent_thread_link,
+    check_participants,
+    check_project_id,
+    check_sender_agent_id,
+    check_thread_id,
+    check_thread_mode,
+    find_idempotent_turn,
+    resolve_thread,
+)
 from .context_builder import bound_connectors, build_context, context_summary
 from .harness_dispatch import enqueue_job, job_finalized, online_workers, wait_for_job
 from .providers import redact
@@ -238,13 +251,30 @@ def _bad(detail: str) -> ChatRefused:
     return ChatRefused(400, "bad_request", detail)
 
 
+CHAT_BODY_FIELDS = (
+    "agent_id",
+    "messages",
+    "model_id",
+    "thread_id",
+    "project_id",
+    "mode",
+    "parent_thread_id",
+    "participants",
+    "sender_agent_id",
+    "idempotency_key",
+)
+
+
 def check_chat_request(body: Any) -> tuple[str, list[dict], str | None]:
     """(agent_id, messages, model_id or None), or ChatRefused(400) naming the field, never its value."""
     if not isinstance(body, dict):
         raise _bad("the body is a JSON object")
-    if any(k not in ("agent_id", "messages", "model_id", "thread_id") for k in body):
+    if any(k not in CHAT_BODY_FIELDS for k in body):
         # A fixed sentence: a field's name is the caller's text, and could carry anything.
-        raise _bad("the body takes only agent_id, messages, model_id and thread_id")
+        raise _bad(
+            "the body takes only agent_id, messages, model_id, thread_id, project_id, mode, parent_thread_id,"
+            " participants, sender_agent_id and idempotency_key"
+        )
     agent_id = body.get("agent_id")
     if not isinstance(agent_id, str) or not SLUG.match(agent_id):
         raise _bad("agent_id is 1 to 64 lower-case letters, digits, '_' or '-'")
@@ -283,6 +313,21 @@ def check_thread_ref(body: dict) -> str | None:
         return None
     try:
         return check_thread_id(body["thread_id"])
+    except WorkbenchInvalid as exc:
+        raise _bad(str(exc)) from None
+
+
+def check_turn_room_options(body: dict) -> dict[str, Any]:
+    """Spec 0083: optional room/project/idempotency fields on POST /workbench/chat."""
+    try:
+        return {
+            "project_id": None if body.get("project_id") is None else check_project_id(body["project_id"]),
+            "mode": None if body.get("mode") is None else check_thread_mode(body["mode"]),
+            "parent_thread_id": check_parent_thread_link(body.get("parent_thread_id")),
+            "participants": None if body.get("participants") is None else check_participants(body["participants"]),
+            "sender_agent_id": check_sender_agent_id(body.get("sender_agent_id")),
+            "idempotency_key": check_idempotency_key(body.get("idempotency_key")),
+        }
     except WorkbenchInvalid as exc:
         raise _bad(str(exc)) from None
 
@@ -554,6 +599,7 @@ def run_workbench_chat(
     Spec 0078: `actor`, who sent it, is kept on the user message's metadata."""
     agent_id, messages, asked = check_chat_request(body)
     thread_id = check_thread_ref(body)
+    room_opts = check_turn_room_options(body)
     agent = store.get_agent(agent_id)
     if agent is None:
         raise ChatRefused(404, "agent_not_found", "no such agent")
@@ -561,21 +607,135 @@ def run_workbench_chat(
         thread = resolve_thread(store, thread_id, agent_id)
     except ChatThreadRefused as exc:
         raise ChatRefused(exc.status, exc.code, exc.detail, agent_id=agent_id) from None
+    if thread is not None and room_opts["idempotency_key"] is not None:
+        existing = find_idempotent_turn(store, thread["thread_id"], room_opts["idempotency_key"])
+        if existing is not None:
+            return _replay_idempotent_turn(store, agent, thread, existing, room_opts["idempotency_key"])
     prompt = messages[-1]["content"]
     try:
         answer, usage, reservation = _admitted(agent, agent_id, asked, messages, store, gate, transport, environ,
                                                secrets_dir, timer, facts_factory, policy_override=policy)
     except _ViaHarness as via:
-        return _harness_turn(store, via, thread, agent, messages, harness_wait, sleep, actor)
+        return _harness_turn(store, via, thread, agent, messages, harness_wait, sleep, actor, room_opts)
     except ChatRefused as exc:
-        exc.extra.update(_keep_refusal(store, thread, agent, prompt, exc, actor))
+        exc.extra.update(_keep_refusal(store, thread, agent, prompt, exc, actor, room_opts))
         raise
     try:
-        kept = _keep_turn(store, gate, thread, agent, prompt, answer, usage, usage_in_store, actor)
+        kept = _keep_turn(store, gate, thread, agent, prompt, answer, usage, usage_in_store, actor, room_opts)
     finally:
         gate.release(reservation)
     _record_speed(store, answer)
-    return {**answer, **kept}
+    out = {**answer, **kept}
+    if room_opts["idempotency_key"] is not None:
+        out["idempotency_key"] = room_opts["idempotency_key"]
+    if room_opts["sender_agent_id"] is not None:
+        out["sender_agent_id"] = room_opts["sender_agent_id"]
+    return out
+
+
+def _replay_idempotent_turn(store: WorkbenchStore, agent: Mapping[str, Any], thread: dict, existing: dict,
+                            idempotency_key: str) -> dict:
+    """Return the previously recorded receipt for `(thread_id, idempotency_key)` without calling any provider."""
+    user_msg = existing["user_message"]
+    reply_msg = existing["reply_message"]
+    if reply_msg is None:
+        rows = store._rows(
+            "SELECT job_id, harness, status, context_json FROM harness_jobs WHERE thread_id = ? ORDER BY created_at DESC LIMIT 1",
+            (thread["thread_id"],),
+        )
+        if rows:
+            j = rows[0]
+            ctx = json.loads(j["context_json"]) if isinstance(j["context_json"], str) else dict(j["context_json"])
+            chat_ctx = ctx.get("chat") if isinstance(ctx.get("chat"), dict) else {}
+            return {
+                "status": j["status"] if j["status"] in _PENDING else "queued",
+                "job_id": j["job_id"],
+                "harness": j["harness"],
+                "agent_id": agent["agent_id"],
+                "agent_name": agent["display_name"],
+                "model_id": chat_ctx.get("model_id") or agent.get("primary_model") or j["harness"],
+                "provider_id": chat_ctx.get("provider_id") or "acpx",
+                "provider_name": chat_ctx.get("provider_name") or j["harness"],
+                "provider_kind": "acpx_harness",
+                "thread_id": thread["thread_id"],
+                "user_message_id": user_msg["message_id"],
+                "thread_created": False,
+                "history_recorded": True,
+                "idempotency_key": idempotency_key,
+                "idempotent_replay": True,
+            }
+        raise ChatRefused(409, "bad_request", "idempotent turn is still pending without a completed reply")
+    meta = reply_msg["metadata"]
+    if reply_msg["role"] == "system":
+        raise ChatRefused(
+            int(meta.get("http_status") or 403),
+            str(meta.get("code") or "policy_invalid"),
+            reply_msg["content"],
+            agent_id=agent["agent_id"],
+            thread_id=thread["thread_id"],
+            user_message_id=user_msg["message_id"],
+            assistant_message_id=reply_msg["message_id"],
+            thread_created=False,
+            history_recorded=True,
+        )
+    ans_agent_id = (
+        reply_msg["sender_agent_id"]
+        if isinstance(reply_msg.get("sender_agent_id"), str) and SLUG.match(reply_msg["sender_agent_id"])
+        else agent["agent_id"]
+    )
+    ans_agent = store.get_agent(ans_agent_id) or agent
+    model_id = reply_msg["model_id"] or ans_agent.get("primary_model") or "unknown"
+    provider_id = reply_msg["provider_id"]
+    provider = store.get_provider(provider_id) if isinstance(provider_id, str) else None
+    if provider is None and isinstance(model_id, str):
+        model_row = store.get_model(model_id)
+        if model_row is not None:
+            provider_id = model_row["provider_id"]
+            provider = store.get_provider(provider_id)
+    provider_id = provider_id or (provider["provider_id"] if provider else "openai")
+    provider_name = meta.get("provider_name") or (provider["display_name"] if provider else provider_id)
+    provider_kind = meta.get("provider_kind") or (provider["kind"] if provider else "openai_compatible")
+    out: dict[str, Any] = {
+        "agent_id": ans_agent_id,
+        "agent_name": ans_agent["display_name"],
+        "provider_id": provider_id,
+        "provider_name": provider_name,
+        "provider_kind": provider_kind,
+        "model_id": model_id,
+        "reply": reply_msg["content"],
+        "reply_truncated": bool(meta.get("reply_truncated")),
+        "finish_reason": meta.get("finish_reason"),
+        "tokens_in": reply_msg["tokens_in"],
+        "tokens_out": reply_msg["tokens_out"],
+        "cost_usd": reply_msg["cost_usd"],
+        "latency_ms": int(meta.get("latency_ms") or 0),
+        "usage_recorded": reply_msg["usage_id"] is not None,
+        "usage_id": reply_msg["usage_id"],
+        "truncated": bool(meta.get("truncated")),
+        "thread_id": thread["thread_id"],
+        "user_message_id": user_msg["message_id"],
+        "assistant_message_id": reply_msg["message_id"],
+        "thread_created": False,
+        "history_recorded": True,
+        "idempotency_key": idempotency_key,
+        "idempotent_replay": True,
+    }
+    if isinstance(meta.get("tokens_estimated"), bool):
+        out["tokens_estimated"] = meta["tokens_estimated"]
+    if "tokens_per_sec" in meta:
+        out["tokens_per_sec"] = meta["tokens_per_sec"]
+    if isinstance(meta.get("context"), dict):
+        out["context"] = meta["context"]
+    if provider_kind == "acpx_harness" and meta.get("harness") and meta.get("harness_job_id") and meta.get("worker_id"):
+        out.update({
+            "status": "completed",
+            "harness": meta["harness"],
+            "harness_job_id": meta["harness_job_id"],
+            "worker_id": meta["worker_id"],
+        })
+    if user_msg.get("sender_agent_id") is not None:
+        out["sender_agent_id"] = user_msg["sender_agent_id"]
+    return out
 
 
 def _record_speed(store: WorkbenchStore, answer: dict) -> None:
@@ -788,8 +948,10 @@ def harness_prompt(system: str, messages: list[dict]) -> str:
 
 
 def _harness_turn(store: WorkbenchStore, via: _ViaHarness, thread: dict | None, agent: Mapping[str, Any],
-                  messages: list[dict], wait: float, sleep: Callable[[float], None], actor: str | None = None) -> dict:
+                  messages: list[dict], wait: float, sleep: Callable[[float], None], actor: str | None = None,
+                  room_opts: Mapping[str, Any] | None = None) -> dict:
     """Spec 0044: the turn queued for its harness, kept and waited for as the module says."""
+    opts = dict(room_opts or {})
     provider, model_id = via.provider, via.model_id
     harness = provider_harness(provider)
     prompt = messages[-1]["content"]
@@ -799,10 +961,10 @@ def _harness_turn(store: WorkbenchStore, via: _ViaHarness, thread: dict | None, 
         refused = ChatRefused(503, "harness_unavailable",
                               f"no online worker runs {harness or 'the harness'}; start one (see /connect)", **named,
                               harness=harness)
-        refused.extra.update(_keep_refusal(store, thread, agent, prompt, refused, actor))
+        refused.extra.update(_keep_refusal(store, thread, agent, prompt, refused, actor, opts))
         raise refused
     try:
-        kept = append_prompt(store, thread=thread, agent=dict(agent), prompt=prompt, actor=actor)
+        kept = append_prompt(store, thread=thread, agent=dict(agent), prompt=prompt, actor=actor, **opts)
     except _KEPT_FAILURES:
         raise ChatRefused(503, "harness_unavailable", "the turn could not be kept, so it was not queued", **named,
                           harness=harness) from None
@@ -861,9 +1023,11 @@ def _no_history() -> dict:
 
 
 def _keep_turn(store: WorkbenchStore, gate: PolicyGate, thread: dict | None, agent: Mapping[str, Any], prompt: str,
-               answer: dict, usage: tuple, usage_in_store: bool, actor: str | None = None) -> dict:
+               answer: dict, usage: tuple, usage_in_store: bool, actor: str | None = None,
+               room_opts: Mapping[str, Any] | None = None) -> dict:
     """The usage row written and the turn kept in its thread: one transaction with `usage_in_store`, else the gate's row
     first. What the answer adds: usage_recorded, usage_id, the thread's ids, thread_created and history_recorded."""
+    opts = dict(room_opts or {})
     reply_meta = {
         **{k: answer.get(k) for k in ("provider_name", "provider_kind", "finish_reason", "latency_ms",
                                       "tokens_per_sec", "tokens_estimated", "reply_truncated", "truncated")},
@@ -875,28 +1039,31 @@ def _keep_turn(store: WorkbenchStore, gate: PolicyGate, thread: dict | None, age
         reply_meta["fallback_reason"] = answer.get("fallback_reason")
     reply = {"role": "assistant", "content": answer["reply"], "status": "ok", "provider_id": answer["provider_id"],
              "model_id": answer["model_id"], "tokens_in": answer["tokens_in"], "tokens_out": answer["tokens_out"],
-             "cost_usd": answer["cost_usd"], "metadata": reply_meta}
+             "cost_usd": answer["cost_usd"], "metadata": reply_meta, "sender_agent_id": agent["agent_id"]}
     if usage_in_store:
         try:
             kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=reply,
-                               usage=(*usage, gate.now()), actor=actor)
-            return {**_ids(kept), "usage_recorded": True, "usage_id": kept["usage_id"], "history_recorded": True}
+                               usage=(*usage, gate.now()), actor=actor, **opts)
+            return {**_ids(kept), "usage_recorded": kept["usage_id"] is not None, "usage_id": kept["usage_id"],
+                    "history_recorded": True}
         except _KEPT_FAILURES:
             recorded, usage_id = gate.record_usage_row(*usage)
             return {**_no_history(), "usage_recorded": recorded, "usage_id": _text_id(usage_id)}
     recorded, usage_id = gate.record_usage_row(*usage)
     try:
         kept = append_turn(store, thread=thread, agent=dict(agent), prompt=prompt, reply=reply, usage_id=usage_id,
-                           actor=actor)
+                           actor=actor, **opts)
     except _KEPT_FAILURES:
         return {**_no_history(), "usage_recorded": recorded, "usage_id": _text_id(usage_id)}
     return {**_ids(kept), "usage_recorded": recorded, "usage_id": kept["usage_id"], "history_recorded": True}
 
 
 def _keep_refusal(store: WorkbenchStore, thread: dict | None, agent: Mapping[str, Any], prompt: str,
-                  refused: ChatRefused, actor: str | None = None) -> dict:
+                  refused: ChatRefused, actor: str | None = None,
+                  room_opts: Mapping[str, Any] | None = None) -> dict:
     """A refused or failed turn kept as the prompt and a `system` receipt (blocked, or error for a provider's failure);
     the ids the refusal names, history_recorded false when it could not be kept."""
+    opts = dict(room_opts or {})
     meta = {"code": refused.code, "http_status": refused.status,
             **{k: refused.extra[k] for k in ("provider_id", "model_id", "rule",
                                              "primary_error_code", "fallback_error_code",
@@ -904,10 +1071,11 @@ def _keep_refusal(store: WorkbenchStore, thread: dict | None, agent: Mapping[str
                if isinstance(refused.extra.get(k), str)}}
     receipt = {"role": "system", "content": refused.detail, "status": "error" if refused.status == 502 else "blocked",
                "model_id": refused.extra.get("model_id"), "provider_id": refused.extra.get("provider_id"),
-               "metadata": meta}
+               "metadata": meta, "sender_agent_id": None}
     stored_prompt = "[redacted: secret egress blocked]" if refused.code == "secret_egress_blocked" else prompt
     try:
-        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=stored_prompt, reply=receipt, actor=actor)
+        kept = append_turn(store, thread=thread, agent=dict(agent), prompt=stored_prompt, reply=receipt, actor=actor,
+                           **opts)
     except _KEPT_FAILURES:
         return _no_history()
     return {**_ids(kept), "history_recorded": True}

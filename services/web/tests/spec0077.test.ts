@@ -146,18 +146,23 @@ describe('/systems: the Infrastructure Command Center (spec 0077)', () => {
     expect(h).not.toContain('data-system="')
     expect(src('src/components/SystemsCommandView.tsx')).not.toMatch(/fetch\(|send\(/)
   })
-  it('the page puts the command center first and keeps the cards, the racks and the Box Builder', async () => {
+  it('the page opens on the single-screen Command Center & Fleet Table view and switches cleanly to Proxmox Racks & Storage', async () => {
     process.env.HUB_FEED_DIR = '/nonexistent-feed-dir'
     process.env.HUB_ALLOW_OPEN_DATA = 'yes'
-    const h = html(await Systems())
+    const h = html(await Systems({}))
     expect(h).toMatch(/<h1><svg[^>]*lucide-server/)
-    expect(h.indexOf('data-testid="systems-command"')).toBeLessThan(h.indexOf('data-testid="systems-overview"'))
-    expect(h.indexOf('data-testid="systems-overview"')).toBeLessThan(h.indexOf('id="proxmox"'))
-    expect(h.indexOf('id="proxmox"')).toBeLessThan(h.indexOf('data-testid="systems-box-builder"'))
-    expect(h.match(/data-system="/g)).toHaveLength(8)
+    expect(h).toContain('Fleet &amp; Hosts</h1>')
+    expect(h).toContain('data-testid="systems-page-view-switcher"')
+    expect(h).toContain('data-testid="systems-command"')
     expect(h).toContain('data-health="hypervisor" data-state="off"')
-    expect(h).toContain('Awaiting live host probe')
+    expect(h).not.toContain('data-testid="systems-overview"')
+    expect(h).not.toContain('data-testid="systems-box-builder"')
     expect(h).not.toMatch(LEAK)
+
+    const pxHtml = html(await Systems({ searchParams: Promise.resolve({ view: 'proxmox' }) }))
+    expect(pxHtml).toContain('id="proxmox"')
+    expect(pxHtml).toContain('Awaiting live host probe')
+    expect(pxHtml).not.toMatch(LEAK)
   })
 })
 
@@ -214,10 +219,10 @@ describe('/connect: two pillars, AI connectors and the MCP Gateway beside platfo
     expect(ro).not.toMatch(/<button type="button" class="btn sm">Test<\/button>/)
     expect(h).not.toContain('192.0.2.7')
   })
-  it('/connect renders the compact AI summary strip and view switcher under the tabs, before the providers grid', async () => {
+  it('/connect renders the compact AI summary strip and single view switcher (zero duplicate cx-nav bar) before the providers grid', async () => {
     const h = html(await ConnectPage({ searchParams: Promise.resolve({}) }))
-    expect(h).toContain('<a aria-current="page" href="/connect">')
-    expect(h.indexOf('<a aria-current="page" href="/connect">')).toBeLessThan(h.indexOf('data-testid="connect-pillars"'))
+    expect(h).toContain('Models &amp; Providers</h1>')
+    expect(h).not.toContain('class="cx-nav"')
     expect(h.indexOf('data-testid="connect-pillars"')).toBeLessThan(h.indexOf('data-testid="connect-view-switcher"'))
     expect(h.indexOf('data-testid="connect-view-switcher"')).toBeLessThan(h.indexOf('id="cx-models-title"'))
     expect(h).not.toContain('data-pillar="platform"')

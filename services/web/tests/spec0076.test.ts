@@ -68,16 +68,16 @@ describe('every page fills the screen beside the menu (spec 0076)', () => {
 
 // --- 2. /loops in the menu --------------------------------------------------------------------------------------------------
 
-describe('Loops is a workspace of its own (spec 0076)', () => {
+describe('Loops & Schedules is a workspace of its own (spec 0076 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('sits under Command after Runs, apart from Architecture, with its own icon', () => {
-    const command = nav.sections.find((s) => s.id === 'command')!
-    expect(command.links.map((l) => l.href)).toEqual(['/', '/work', '/runs', '/loops', '/chat'])
-    const loops = command.links.find((l) => l.id === 'loops')!
-    expect(loops).toMatchObject({ label: 'Loops', href: '/loops', hint: 'Graphs & nested loops' })
-    expect(nav.sections.find((s) => s.id === 'tools')!.links.map((l) => l.href)).toEqual(['/studio', '/harness', '/dictionary'])
-    expect(nav.sections.flatMap((s) => s.links)).toHaveLength(16) // IA v3: + Library, Memories, Signals
-    // Spec 0081: nav icons live in HUB_ICONS (HubSelfEditor.tsx) and /loops + /harness in DEFAULT_NAV_ITEMS.
+  it('sits under Operations beside Runs and Approvals, apart from System Architecture, with its own icon', () => {
+    const ops = nav.sections.find((s) => s.id === 'operations')!
+    expect(ops.links.map((l) => l.href)).toEqual(['/runs', '/operations/approvals', '/loops'])
+    const loops = ops.links.find((l) => l.id === 'loops')!
+    expect(loops).toMatchObject({ label: 'Loops & Schedules', href: '/loops', hint: 'Playbook graphs & scheduled triggers' })
+    expect(nav.sections.find((s) => s.id === 'admin')!.links.map((l) => l.href)).toEqual(['/connect/identity', '/harness'])
+    expect(nav.sections.flatMap((s) => s.links)).toHaveLength(23)
+    // Spec 0081 + IA v4: nav icons live in HUB_ICONS (HubSelfEditor.tsx) and /loops + /harness in DEFAULT_NAV_ITEMS.
     const icons = src('src/components/studio/HubSelfEditor.tsx')
     expect(icons).toContain('workflow: Workflow')
     expect(icons).toContain('layers: Layers')
@@ -85,10 +85,10 @@ describe('Loops is a workspace of its own (spec 0076)', () => {
     expect(doc).toContain("href: '/loops', icon: 'workflow'")
     expect(doc).toContain("href: '/harness', icon: 'layers'")
   })
-  it('/loops is no alias of /runs: it highlights Loops, its breadcrumb says Loops, and "loops" finds it', () => {
+  it('/loops is no alias of /runs: it highlights Loops & Schedules, its breadcrumb says Loops & Schedules, and "loops" finds it', () => {
     expect(currentLink(nav, '/loops')?.id).toBe('loops')
     expect(currentLink(nav, '/runs')?.id).toBe('runs')
-    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops' }])
+    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops & Schedules' }])
     expect(filterLinks(flattenNav(nav), 'loops').map((l) => l.href)).toEqual(['/loops'])
     expect(filterLinks(flattenNav(nav), 'nested').map((l) => l.href)).toEqual(['/loops'])
     expect(src('src/app/loops/page.tsx')).not.toContain("import Runs from '../runs/page'")

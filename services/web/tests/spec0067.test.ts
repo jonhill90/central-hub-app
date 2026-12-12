@@ -24,6 +24,7 @@ import type { WbConnector, WorkbenchView } from '@/lib/workbench-catalog'
 import { AgentsStudioClient } from '@/components/AgentsStudioClient'
 import { PinFeedbackOverlay } from '@/components/PinFeedbackOverlay'
 import Systems from '@/app/systems/page'
+import SystemsSandboxes from '@/app/systems/sandboxes/page'
 import Agents from '@/app/agents/page'
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
@@ -33,33 +34,40 @@ const LEAK = new RegExp(['/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini'
 
 // --- 1. the side menu --------------------------------------------------------------------------------------------------------
 
-describe('the side menu in four sections (spec 0067)', () => {
+describe('the side menu synced with IA v4 (spec 0067 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('has Command, Fleet & Infra, Knowledge and Tools with sixteen links (spec 0076: Loops; IA v3: Library, Memories, Signals), /harness named Architecture', () => {
-    expect(nav.sections.map((s) => s.label)).toEqual(['Command', 'Fleet & Infra', 'Knowledge', 'Tools'])
+  it('has Core and the five IA v4 drawers with 23 sidebar links + Preferences in account, and /harness named System Architecture', () => {
+    expect(nav.sections.map((s) => s.label)).toEqual(['Core', 'Operations', 'AI & Harnesses', 'Knowledge', 'Infrastructure', 'Admin'])
     const links = nav.sections.flatMap((s) => s.links)
-    expect(links).toHaveLength(16)
-    expect(links.map((l) => l.href)).toEqual(['/', '/work', '/runs', '/loops', '/chat', '/agents', '/systems', '/connect', '/notebook', '/knowledge/library', '/knowledge/memories', '/facts', '/signals', '/studio', '/harness', '/dictionary'])
+    expect(links).toHaveLength(23)
+    expect(links.map((l) => l.href)).toEqual([
+      '/', '/chat', '/work', '/agents', '/studio',
+      '/runs', '/operations/approvals', '/loops',
+      '/connect', '/connect/harnesses', '/connect/extensions', '/connect/guardrails',
+      '/notebook', '/facts', '/knowledge/library', '/knowledge/memories', '/signals', '/dictionary',
+      '/systems', '/systems/sandboxes', '/connect/systems',
+      '/connect/identity', '/harness',
+    ])
     const harness = links.find((l) => l.href === '/harness')!
-    expect(harness.label).toBe('Architecture')
-    expect(harness.hint).toMatch(/harness/i)
+    expect(harness.label).toBe('System Architecture')
+    expect(harness.keywords).toMatch(/harness/i)
   })
-  it('keeps Profile out of the side menu, in the top bar\'s account menu, the breadcrumb and the palette', () => {
+  it('keeps Preferences (/profile) in the top bar\'s account menu, the breadcrumb and the palette', () => {
     expect(nav.sections.flatMap((s) => s.links).map((l) => l.href)).not.toContain('/profile')
-    expect(nav.account).toEqual([{ id: 'profile', label: 'Profile', href: '/profile' }])
-    expect(breadcrumb(nav, '/profile')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Profile' }])
+    expect(nav.account).toEqual([{ id: 'profile', label: 'Preferences', href: '/profile' }])
+    expect(breadcrumb(nav, '/profile')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Preferences' }])
     expect(flattenNav(nav).map((l) => l.href)).toContain('/profile')
     expect(src('src/components/TopBarTools.tsx')).toContain('<Link href="/profile"')
     expect(src('src/components/Shell.tsx')).toContain('<Avatar viewer={viewer} />')
   })
-  it('marks Runs on /runs, Loops on /loops (spec 0076), and finds Loops by "loops" and Architecture by "harness"', () => {
+  it('marks Runs on /runs, Loops & Schedules on /loops, and finds Loops by "loops" and both Agent Harnesses & System Architecture by "harness"', () => {
     for (const p of ['/runs', '/runs/run-1']) expect(currentLink(nav, p)?.id, p).toBe('runs')
     expect(currentLink(nav, '/loops')?.id).toBe('loops')
     const links = flattenNav(nav)
     expect(filterLinks(links, 'loops').map((l) => l.href)).toEqual(['/loops'])
-    expect(filterLinks(links, 'harness').map((l) => l.href)).toEqual(['/harness'])
+    expect(filterLinks(links, 'harness').map((l) => l.href)).toEqual(['/connect/harnesses', '/harness'])
   })
-  it('CI counts the six core links open in the side menu on SSR (spec 0081)', () => {
+  it('CI counts the five core links open in the side menu on SSR (spec 0081)', () => {
     expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 5')
   })
 })
@@ -213,29 +221,35 @@ describe('the Agent Builder as a centered modal (spec 0067)', () => {
   })
 })
 
-describe('the Box Builder on /systems, out of /agents (spec 0067)', () => {
-  it('/agents has no Box Builder view and links to /systems; an old ?view=boxes link is sent there', async () => {
+describe('the Box Builder on /systems/sandboxes, out of /agents and /systems (spec 0067 + IA v4)', () => {
+  it('/agents has no Box Builder view and links to /systems/sandboxes; an old ?view=boxes link is sent there', async () => {
     const h = html(createElement(AgentsStudioClient, { view: WB, sheets: [], sheetsNote: null }))
     expect(h).not.toContain('aria-label="Box Builder and templates"')
     expect(h).toContain('data-testid="agents-boxes-link"')
-    expect(h).toContain('Manage container boxes &amp; templates on Systems →')
-    await expect(Agents({ searchParams: Promise.resolve({ view: 'boxes' }) })).rejects.toMatchObject({ digest: expect.stringContaining('/systems#systems-box-builder') })
-    // Spec 0076: /harness' link to the Box Builder is the control-plane map's Agent boxes card.
-    expect(src('src/lib/control-plane.ts')).toContain("href: '/systems#systems-box-builder'")
+    expect(h).toContain('Manage container boxes &amp; templates in Sandboxes &amp; Boxes →')
+    await expect(Agents({ searchParams: Promise.resolve({ view: 'boxes' }) })).rejects.toMatchObject({ digest: expect.stringContaining('/systems/sandboxes') })
+    expect(src('src/lib/control-plane.ts')).toContain("href: '/systems/sandboxes'")
   })
-  it('/systems shows the Connected Systems cards, the Proxmox racks and the Box Builder, read-only with loop control off', async () => {
+  it('/systems renders single-screen Fleet & Hosts (?view=fleet | proxmox) and /systems/sandboxes renders the Box Builder', async () => {
     delete process.env.LOOP_ENGINE_API_URL
     process.env.HUB_FEED_DIR = path.join(nb, 'no-feed')
     try {
-      const h = html(await Systems())
-      expect(h).toContain('data-testid="systems-overview"')
-      expect(h.match(/data-system="/g)).toHaveLength(8)
-      expect(h).toContain('data-testid="systems-box-builder"')
-      expect(h).toContain('id="systems-box-builder"')
-      expect(h).toContain('aria-label="Box Builder and templates"')
-      expect(h.indexOf('systems-overview')).toBeLessThan(h.indexOf('id="proxmox"'))
-      expect(h.indexOf('id="proxmox"')).toBeLessThan(h.indexOf('systems-box-builder'))
-      expect(h).not.toMatch(LEAK)
+      const fleetHtml = html(await Systems({}))
+      expect(fleetHtml).toContain('data-testid="systems-page-view-switcher"')
+      expect(fleetHtml).toContain('data-testid="systems-command"')
+      expect(fleetHtml).not.toContain('data-testid="systems-overview"')
+      expect(fleetHtml).not.toContain('data-testid="systems-box-builder"')
+      expect(fleetHtml).not.toMatch(LEAK)
+
+      const proxmoxHtml = html(await Systems({ searchParams: Promise.resolve({ view: 'proxmox' }) }))
+      expect(proxmoxHtml).toContain('id="proxmox"')
+      expect(proxmoxHtml).not.toContain('data-testid="systems-command"')
+
+      const sbxHtml = html(await SystemsSandboxes({}))
+      expect(sbxHtml).toContain('data-testid="systems-box-builder"')
+      expect(sbxHtml).toContain('id="systems-box-builder"')
+      expect(sbxHtml).toContain('aria-label="Box Builder and templates"')
+      expect(sbxHtml).not.toMatch(LEAK)
     } finally { delete process.env.HUB_FEED_DIR }
   })
 })

@@ -1,6 +1,7 @@
+import { redirect } from 'next/navigation'
 import { ConnectClient } from '@/components/ConnectClient'
-import { parseConnectSystemsView } from '@/lib/connect-views'
-import { connectView, systemsExtras } from '../../workbench-view'
+import { legacyConnectSystemsRedirect, parseConnectSystemsView } from '@/lib/connect-views'
+import { connectView, paperclipView } from '../../workbench-view'
 import { ConnectFrame } from '../frame'
 
 export const dynamic = 'force-dynamic'
@@ -8,11 +9,16 @@ export const dynamic = 'force-dynamic'
 type Search = Promise<Record<string, string | string[] | undefined>>
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 
-// Spec 0049 + Spec 0059 + Infra -> Platform Connectors single-screen split (?view=connectors|approvals|vault).
+// Spec 0049 + Spec 0059 + IA v4 Infrastructure -> Service Integrations (/connect/systems), split into single-screen
+// ?view=integrations (Saved & Quick-Connect with Spec 0062 c1 egress badges) | ?view=boundaries (Access Modes & c1 Egress).
+// Legacy ?view=approvals redirects to /operations/approvals and ?view=vault redirects to /connect/guardrails?view=vault.
 export default async function ConnectSystems(props: { searchParams?: Search }) {
   const sp = props?.searchParams ? await props.searchParams : {}
+  const rawView = one(sp.view)
+  const legacyTarget = legacyConnectSystemsRedirect(rawView)
+  if (legacyTarget) redirect(legacyTarget)
   const { view, harness, vault } = await connectView()
-  const { approvals, paperclip } = await systemsExtras(view.canWrite)
+  const paperclip = await paperclipView()
   return (
     <ConnectFrame tab="connectors">
       <ConnectClient
@@ -20,9 +26,8 @@ export default async function ConnectSystems(props: { searchParams?: Search }) {
         harness={harness}
         vault={vault}
         initialTab="connectors"
-        approvals={approvals}
         paperclip={paperclip}
-        initialSystemsView={parseConnectSystemsView(one(sp.view))}
+        initialSystemsView={parseConnectSystemsView(rawView)}
       />
     </ConnectFrame>
   )

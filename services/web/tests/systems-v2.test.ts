@@ -302,25 +302,33 @@ describe('/systems UI rendering & source invariants (Systems v2)', () => {
     }
   })
 
-  it('/systems page renders the compact sticky section jump bar while preserving section DOM order and all 8 cards', async () => {
+  it('/systems page renders single-screen Fleet & Hosts (?view=fleet | proxmox) with clean cross-links and retires stacked duplicates', async () => {
     process.env.HUB_FEED_DIR = '/nonexistent-feed-dir'
     process.env.HUB_ALLOW_OPEN_DATA = 'yes'
-    const h = html(await Systems())
-    expect(h).toContain('data-testid="systems-jump-bar"')
-    for (const href of ['#command-center', '#connected-systems', '#proxmox', '#sys-boxes-title', '/connect']) {
-      expect(h, href).toContain(`href="${href}"`)
-    }
-    expect(h.indexOf('data-testid="systems-command"')).toBeLessThan(h.indexOf('data-testid="systems-overview"'))
-    expect(h.indexOf('data-testid="systems-overview"')).toBeLessThan(h.indexOf('id="proxmox"'))
-    expect(h.indexOf('id="proxmox"')).toBeLessThan(h.indexOf('data-testid="systems-box-builder"'))
-    expect(h.match(/data-system="/g)).toHaveLength(8)
+    const h = html(await Systems({}))
+    expect(h).toContain('Fleet &amp; Hosts</h1>')
+    expect(h).toContain('data-testid="systems-page-view-switcher"')
+    expect(h).toContain('data-active-view="fleet"')
+    expect(h).toContain('href="/systems/sandboxes"')
+    expect(h).toContain('href="/connect/systems"')
+    expect(h).toContain('data-testid="systems-command"')
+    expect(h).not.toContain('data-testid="systems-overview"')
+    expect(h).not.toContain('id="proxmox"')
+    expect(h).not.toContain('data-testid="systems-box-builder"')
     expect(h).not.toMatch(LEAK)
+
+    const pxHtml = html(await Systems({ searchParams: Promise.resolve({ view: 'proxmox' }) }))
+    expect(pxHtml).toContain('data-active-view="proxmox"')
+    expect(pxHtml).toContain('id="proxmox"')
+    expect(pxHtml).not.toContain('data-testid="systems-command"')
+    expect(pxHtml).not.toMatch(LEAK)
   })
 
-  it('enforces strict invariants: zero hex colors, 100% read-only SystemsCommandView, aria-sort, jump bar, zero leaks', () => {
+  it('enforces strict invariants: zero hex colors, 100% read-only SystemsCommandView, aria-sort, URL-synced view switcher, zero leaks', () => {
     const srcFiles = [
       'src/lib/systems-view-helpers.ts',
       'src/components/SystemsCommandView.tsx',
+      'src/components/SystemsPageClient.tsx',
       'src/app/systems/page.tsx',
       'src/styles/workspace-v2.css',
     ]
@@ -335,11 +343,8 @@ describe('/systems UI rendering & source invariants (Systems v2)', () => {
     expect(viewSrc).not.toMatch(/fetch\(|send\(|dangerouslySetInnerHTML/)
     expect(viewSrc).toContain('aria-sort=')
 
-    const pageSrc = src('src/app/systems/page.tsx')
-    expect(pageSrc).toContain('data-testid="systems-jump-bar"')
-    expect(pageSrc).toContain('href="#command-center"')
-    expect(pageSrc).toContain('href="#connected-systems"')
-    expect(pageSrc).toContain('href="#proxmox"')
-    expect(pageSrc).toContain('href="#sys-boxes-title"')
+    const pageClientSrc = src('src/components/SystemsPageClient.tsx')
+    expect(pageClientSrc).toContain('testId="systems-page-view-switcher"')
+    expect(pageClientSrc).toContain("window.location.replace('/systems/sandboxes')")
   })
 })

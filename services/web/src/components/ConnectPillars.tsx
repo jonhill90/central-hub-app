@@ -1,7 +1,8 @@
 'use client'
-// Spec 0077 + IA single-screen refinement: ConnectPillars renders the two-pillar capability matrix when both pillars are
-// requested, while /connect uses ConnectAiSummaryStrip (4 compact KPI tiles in one row, zero platform connector clutter)
-// and ConnectRuntimePanel (?view=runtime) for agent runtimes, MCP gateway and c1 egress reachability.
+// Spec 0077 + IA v4 single-screen refinement: ConnectPillars renders the two-pillar capability matrix when both pillars
+// are requested, while /connect uses ConnectAiSummaryStrip (4 compact KPI tiles in one row) + ConnectProviderEgressPanel
+// (?view=egress, without duplicating the MCP Gateway), /connect/harnesses uses ConnectRuntimesGrid, and /connect/systems
+// (?view=boundaries) uses PlatformBoundariesGrid.
 import Link from 'next/link'
 import { useState } from 'react'
 import { ArrowUpRight, Bot, Cpu, KeyRound, Network, Plug, PlugZap, Server, ShieldCheck } from 'lucide-react'
@@ -85,7 +86,7 @@ export function ConnectPillars({ ai, platform, canTest }: { ai: PillarGroup[]; p
   )
 }
 
-/** Compact single-row AI & Harnesses KPI strip (4 tiles, subtitle <= 16 words) keeping /connect focused on AI tooling. */
+/** Compact single-row Models & Providers KPI strip (4 tiles, subtitle <= 16 words). */
 export function ConnectAiSummaryStrip({
   view,
   harness,
@@ -109,7 +110,7 @@ export function ConnectAiSummaryStrip({
   const liveRuntimes = runtimeEntries.filter((e) => e.state === 'live').length
 
   return (
-    <section className="cp-compact" data-testid="connect-pillars" aria-label="AI and harnesses summary">
+    <section className="cp-compact" data-testid="connect-pillars" aria-label="Models and providers summary">
       <div className="cp-kpi-row">
         <div className="cp-kpi" data-kpi="tile">
           <span className="cp-kpi-lbl"><Cpu size={14} aria-hidden="true" />Model Providers</span>
@@ -122,7 +123,7 @@ export function ConnectAiSummaryStrip({
           <small className="muted" data-kpi-subtitle="">Enabled models ready for workbench agents</small>
         </div>
         <div className="cp-kpi" data-kpi="tile">
-          <span className="cp-kpi-lbl"><Bot size={14} aria-hidden="true" />Subscription Harnesses</span>
+          <span className="cp-kpi-lbl"><Bot size={14} aria-hidden="true" />Agent Harnesses</span>
           <strong className="cp-kpi-val">{workers}</strong>
           <small className="muted" data-kpi-subtitle="">Off-cluster acpx CLI workers and queues</small>
         </div>
@@ -136,45 +137,22 @@ export function ConnectAiSummaryStrip({
   )
 }
 
-/** Dedicated single-screen Runtime & Egress view on /connect (?view=runtime). */
-export function ConnectRuntimePanel({
-  ai,
-  providers,
-  canTest,
-}: {
-  ai: PillarGroup[]
-  providers: readonly WbProvider[]
-  canTest: boolean
-}) {
-  const runtimeGroups = ai.filter((g) => g.id === 'runtimes' || g.id === 'mcp-gateway')
+/** Dedicated single-screen Provider c1 Egress view on /connect (?view=egress), without duplicating the MCP Gateway. */
+export function ConnectProviderEgressPanel({ providers }: { providers: readonly WbProvider[] }) {
   return (
-    <div className="cx-runtime-grid" data-testid="connect-runtime-view">
-      <section className="wb-cpanel" aria-labelledby="cx-rt-gateways-title">
-        <div className="cx-panel-h">
-          <h2 id="cx-rt-gateways-title"><Bot size={17} aria-hidden="true" />Agent Runtimes &amp; MCP Gateway</h2>
-          <Link className="btn sm" href="/connect/systems">Platform Connectors <ArrowUpRight size={13} aria-hidden="true" /></Link>
-        </div>
-        <div className="wb-cbody cx-rt-body">
-          {runtimeGroups.map((g) => {
-            const Icon = GROUP_ICON[g.id] ?? Plug
-            return (
-              <div key={g.id} className={`cp-group g-${g.id}`} data-group={g.id}>
-                <h3><Icon size={15} aria-hidden="true" />{g.title}</h3>
-                <div className="cp-grid">{g.entries.map((e) => <Entry key={e.id} e={e} canTest={canTest} platform={false} />)}</div>
-              </div>
-            )
-          })}
-        </div>
-      </section>
-
+    <div data-testid="connect-egress-view">
       <section className="wb-cpanel" aria-labelledby="cx-rt-egress-title">
         <div className="cx-panel-h">
           <h2 id="cx-rt-egress-title"><Network size={17} aria-hidden="true" />Provider c1 Egress &amp; Proxy Posture</h2>
+          <div className="cx-view-extra">
+            <Link className="btn sm" href="/connect/harnesses">Agent Harnesses <ArrowUpRight size={13} aria-hidden="true" /></Link>
+            <Link className="btn sm" href="/connect/extensions?view=mcp">MCP Gateway <ArrowUpRight size={13} aria-hidden="true" /></Link>
+          </div>
         </div>
         <div className="wb-cbody">
           <p className="muted small">Tracks whether c1 loop-engine pods can reach each saved model endpoint directly or via the allowlisted vps-egress proxy.</p>
           {providers.length === 0 ? (
-            <p className="wb-empty-s">No saved model providers yet. Connect a provider in Models &amp; Providers to inspect c1 egress reachability.</p>
+            <p className="wb-empty-s">No saved model providers yet. Connect a provider in Providers &amp; Models to inspect c1 egress reachability.</p>
           ) : (
             <div className="cx-egress-list">
               {providers.map((p) => {
@@ -197,7 +175,26 @@ export function ConnectRuntimePanel({
   )
 }
 
-/** Platform connector secret-boundary and capability-mode cards for /connect/systems?view=vault. */
+/** External & VPS Agent Runtimes grid on /connect/harnesses (?view=harnesses). */
+export function ConnectRuntimesGrid({ ai, canTest }: { ai: PillarGroup[]; canTest: boolean }) {
+  const runtimes = ai.find((g) => g.id === 'runtimes')
+  if (!runtimes) return null
+  return (
+    <section className="wb-cpanel" aria-labelledby="cx-rt-harnesses-title">
+      <div className="cx-panel-h">
+        <h2 id="cx-rt-harnesses-title"><Bot size={17} aria-hidden="true" />External &amp; VPS Agent Runtimes</h2>
+        <Link className="btn sm" href="/connect/systems">Service Integrations <ArrowUpRight size={13} aria-hidden="true" /></Link>
+      </div>
+      <div className="wb-cbody">
+        <div className="cp-grid">
+          {runtimes.entries.map((e) => <Entry key={e.id} e={e} canTest={canTest} platform={false} />)}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** Platform connector secret-boundary and capability-mode cards for /connect/systems?view=boundaries. */
 export function PlatformBoundariesGrid({ platform, canTest }: { platform: PillarEntry[]; canTest: boolean }) {
   return (
     <div className="cp-grid" data-testid="platform-boundaries-grid">

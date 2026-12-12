@@ -89,7 +89,7 @@ export function aiPillar(view: WorkbenchView, harness: HarnessView): PillarGroup
       ...pick(connector(view, named(/open[\s_-]?claw/i))) },
     { id: 'hermes', name: 'Hermes', brand: null, summary: 'An agent runtime on the VPS, reached as a saved connector.', configureHref: '/connect/systems',
       ...pick(connector(view, named(/hermes/i))) },
-    { id: 'acpx', name: 'acpx subscription harness worker', brand: 'acpx', summary: 'Runs Claude, Codex and Gemini subscription turns as jobs on a worker.', configureHref: '/harness', ...acpx },
+    { id: 'acpx', name: 'acpx subscription harness worker', brand: 'acpx', summary: 'Runs Claude, Codex and Gemini subscription turns as jobs on a worker.', configureHref: '/connect/harnesses?view=workers', ...acpx },
   ]
   // The MCP Gateway: hub-mcp first, then every other saved MCP server, then the open slot for the next one.
   const readOnly = HUB_MCP_TOOL_COUNT - HUB_MCP_ADMIN_TOOL_COUNT
@@ -97,7 +97,7 @@ export function aiPillar(view: WorkbenchView, harness: HarnessView): PillarGroup
   const external = (view.connectors ?? []).filter((c) => c.kind === 'mcp_server' && !/hub[\s_-]?mcp/i.test(`${c.id} ${c.name}`))
   const gateway: PillarEntry[] = [
     { id: 'hub-mcp', name: 'hub-mcp', brand: 'mcp', summary: `${HUB_MCP_TOOL_COUNT} tools: ${readOnly} read-only, and ${HUB_MCP_ADMIN_TOOL_COUNT} admin-gated writes, each off unless loop control (or, for gateway_invoke, the MCP gateway's policy) is set.`,
-      configureHref: '/connect/systems', note: hub.c ? undefined : 'Save it as an MCP connector to track its health here.', ...pick(hub) },
+      configureHref: '/connect/extensions?view=mcp', note: hub.c ? undefined : 'Save it as an MCP connector to track its health here.', ...pick(hub) },
     ...external.map((c) => ({ id: `mcp:${c.id}`, name: c.name, brand: 'mcp', summary: 'An external MCP server behind the same policy boundary.', configureHref: '/connect/systems',
       ...(c.enabled ? CONN[c.status] : { state: 'off' as const, status: 'Saved · switched off' }), testId: c.id })),
     { id: 'mcp-slot', name: 'Add an MCP server', brand: null, summary: 'Plug in the next MCP server or tool set: one connector, one key in the vault, the same policy gate and approval queue.',

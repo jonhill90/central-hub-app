@@ -279,17 +279,26 @@ export const agentTab = (v: unknown): AgentTab => (AGENT_TABS.some((t) => t.id =
 
 // --- connect ----------------------------------------------------------------------------------------------------------
 
-/** Spec 0049: the Connect workspace's five sections, each its own route under /connect with the same tab strip on top.
- *  The ids are spec 0036's ?tab= values (models, connectors, marketplace, policies), kept so an old link still lands. */
+/** Spec 0049 + IA v4: the `/connect/*` sections, each its own route with `<h1>` matching the v4 sidebar 1:1.
+ *  The ids keep spec 0036's `?tab=` values (`models`, `connectors`, `marketplace`, `policies`, `identity`, plus `harnesses`) so legacy links redirect cleanly. */
 export const CONNECT_TABS = [
-  { id: 'models', label: 'AI Models & Harnesses', href: '/connect' },
-  { id: 'identity', label: 'Identity & Access', href: '/connect/identity' },
-  { id: 'connectors', label: 'Systems & Infrastructure', href: '/connect/systems' },
-  { id: 'marketplace', label: 'Marketplaces, Plugins & Skills', href: '/connect/extensions' },
+  { id: 'models', label: 'Models & Providers', href: '/connect' },
+  { id: 'harnesses', label: 'Agent Harnesses', href: '/connect/harnesses' },
+  { id: 'identity', label: 'Identity & SSO', href: '/connect/identity' },
+  { id: 'connectors', label: 'Service Integrations', href: '/connect/systems' },
+  { id: 'marketplace', label: 'Skills & MCP', href: '/connect/extensions' },
   { id: 'policies', label: 'Guardrails & Vault', href: '/connect/guardrails' },
 ] as const
 export type ConnectTab = (typeof CONNECT_TABS)[number]['id']
-const TAB_ALIASES: Record<string, ConnectTab> = { skills: 'marketplace', ai: 'models', systems: 'connectors', extensions: 'marketplace', guardrails: 'policies' }
+const TAB_ALIASES: Record<string, ConnectTab> = {
+  skills: 'marketplace',
+  ai: 'models',
+  systems: 'connectors',
+  extensions: 'marketplace',
+  guardrails: 'policies',
+  harness: 'harnesses',
+  acpx: 'harnesses',
+}
 /** ?tab= on /connect: a section's id, or a word for it (spec 0036's `skills` is the marketplace); anything else, models. */
 export const connectTab = (v: unknown): ConnectTab => (typeof v === 'string' && v in TAB_ALIASES ? TAB_ALIASES[v] : CONNECT_TABS.some((t) => t.id === v) ? v as ConnectTab : 'models')
 /** A section's route. */

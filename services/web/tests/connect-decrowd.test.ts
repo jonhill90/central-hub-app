@@ -8,17 +8,24 @@ import {
   DEFAULT_WORKSPACE_DOC,
   LEGACY_V2_NAV_GROUPS,
   LEGACY_V2_NAV_ITEMS,
+  LEGACY_V3_NAV_GROUPS,
+  LEGACY_V3_NAV_ITEMS,
   findMostSpecificNavItem,
   migrateWorkspaceDoc,
   type HubNavItem,
 } from '@/lib/hub-workspace-doc'
 import {
   CONNECT_EXTENSIONS_VIEWS,
+  CONNECT_GUARDRAILS_VIEWS,
+  CONNECT_HARNESSES_VIEWS,
   CONNECT_IDENTITY_VIEWS,
   CONNECT_MODELS_VIEWS,
   CONNECT_SYSTEMS_VIEWS,
   buildViewSearch,
+  legacyConnectSystemsRedirect,
   parseConnectExtensionsView,
+  parseConnectGuardrailsView,
+  parseConnectHarnessesView,
   parseConnectIdentityView,
   parseConnectModelsView,
   parseConnectSystemsView,
@@ -27,7 +34,6 @@ import {
 import { aiPillar } from '@/lib/connector-pillars'
 import { identityView } from '@/lib/identity'
 import type { HarnessView } from '@/lib/acpx'
-import type { ApprovalsView } from '@/lib/approvals'
 import type { PaperclipView } from '@/lib/paperclip'
 import type { SkillSourcesView } from '@/lib/skill-sources'
 import type { VaultView } from '@/lib/vault'
@@ -37,9 +43,11 @@ import { ConnectAiSummaryStrip } from '@/components/ConnectPillars'
 
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }))
 const { default: ConnectPage } = await import('@/app/connect/page')
+const { default: HarnessesPage } = await import('@/app/connect/harnesses/page')
 const { default: SystemsPage } = await import('@/app/connect/systems/page')
 const { default: IdentityPage } = await import('@/app/connect/identity/page')
 const { default: ExtensionsPage } = await import('@/app/connect/extensions/page')
+const { default: GuardrailsPage } = await import('@/app/connect/guardrails/page')
 
 const AT = '2026-12-12T04:00:00Z'
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
@@ -146,35 +154,6 @@ const LIVE_VAULT: VaultView = {
   },
 }
 
-const LIVE_APPROVALS: ApprovalsView = {
-  state: 'on',
-  canWrite: true,
-  note: null,
-  list: {
-    count: 1,
-    pending: 1,
-    approvals: [
-      {
-        approval_id: 'apr-0123456789abcdef01234567',
-        connector_id: 'proxmox',
-        kind: 'proxmox',
-        action: 'start_vm',
-        params: { vmid: 101 },
-        requested_by: 'web:operator',
-        run_id: null,
-        status: 'pending',
-        payload_sha256: 'ab'.repeat(32),
-        decided_by: null,
-        decision_note: '',
-        decided_at: null,
-        receipt: null,
-        created_at: AT,
-        updated_at: AT,
-      },
-    ],
-  },
-}
-
 const LIVE_PAPERCLIP: PaperclipView = {
   state: 'on',
   note: null,
@@ -194,10 +173,10 @@ const LIVE_SOURCES: SkillSourcesView = {
   list: { count: 0, skill_sources: [] },
 }
 
-describe('schemaVersion 3 sidebar drawer split & workspace migration', () => {
-  it('promotes Platform Connectors to infra, Identity & SSO to admin, and keeps connect focused on AI tooling', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(3)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['knowledge', 'infra', 'connect', 'admin'])
+describe('schemaVersion 4 sidebar drawer split & workspace migration', () => {
+  it('defines 5 coherent drawers with unique pathnames, Service Integrations in infra, Approvals in operations, and Identity & SSO in admin', () => {
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(4)
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'admin'])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => [i.label, i.href])).toEqual([
       ['Home', '/'],
       ['Chat', '/chat'],
@@ -205,34 +184,42 @@ describe('schemaVersion 3 sidebar drawer split & workspace migration', () => {
       ['Agents', '/agents'],
       ['Studio', '/studio'],
     ])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'infra').map((i) => [i.id, i.label, i.href])).toEqual([
-      ['systems', 'Systems', '/systems'],
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'operations').map((i) => [i.id, i.label, i.href])).toEqual([
       ['runs', 'Runs', '/runs'],
-      ['architecture', 'Harness', '/harness'],
-      ['connect-sys', 'Platform Connectors', '/connect/systems'],
+      ['approvals', 'Approvals', '/operations/approvals'],
+      ['loops', 'Loops & Schedules', '/loops'],
+    ])
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'infra').map((i) => [i.id, i.label, i.href])).toEqual([
+      ['systems', 'Fleet & Hosts', '/systems'],
+      ['sandboxes', 'Sandboxes & Boxes', '/systems/sandboxes'],
+      ['connect-sys', 'Service Integrations', '/connect/systems'],
     ])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'admin').map((i) => [i.id, i.label, i.href])).toEqual([
       ['connect-id', 'Identity & SSO', '/connect/identity'],
+      ['architecture', 'System Architecture', '/harness'],
       ['profile', 'Preferences', '/profile'],
     ])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'connect').map((i) => [i.id, i.label, i.href])).toEqual([
-      ['connect-ai', 'AI & Harnesses', '/connect'],
-      ['connect-ext', 'Extensions & MCP', '/connect/extensions'],
-      ['connect-grd', 'Guardrails', '/connect/guardrails'],
-      ['connect-apr', 'Approvals', '/connect/systems?view=approvals'],
+      ['connect-ai', 'Models & Providers', '/connect'],
+      ['connect-harnesses', 'Agent Harnesses', '/connect/harnesses'],
+      ['connect-ext', 'Skills & MCP', '/connect/extensions'],
+      ['connect-grd', 'Guardrails & Vault', '/connect/guardrails'],
     ])
 
-    // Query-aware most-specific nav matching
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/systems')).toMatchObject({
       id: 'connect-sys',
       group: 'infra',
     })
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/systems?view=approvals')).toMatchObject({
-      id: 'connect-apr',
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/harnesses')).toMatchObject({
+      id: 'connect-harnesses',
       group: 'connect',
     })
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/systems?view=vault')).toMatchObject({
-      id: 'connect-sys',
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/operations/approvals')).toMatchObject({
+      id: 'approvals',
+      group: 'operations',
+    })
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/systems/sandboxes')).toMatchObject({
+      id: 'sandboxes',
       group: 'infra',
     })
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/identity')).toMatchObject({
@@ -241,7 +228,7 @@ describe('schemaVersion 3 sidebar drawer split & workspace migration', () => {
     })
   })
 
-  it('auto-upgrades untouched v2 workspaces to v3 defaults while preserving custom pages and custom nav items', () => {
+  it('auto-upgrades untouched v2 and v3 workspaces to v4 defaults while preserving custom pages and custom nav items', () => {
     const untouchedV2 = {
       schemaVersion: 2,
       theme: 'azure',
@@ -250,11 +237,24 @@ describe('schemaVersion 3 sidebar drawer split & workspace migration', () => {
       navItems: LEGACY_V2_NAV_ITEMS,
       pages: DEFAULT_WORKSPACE_DOC.pages,
     }
-    const upgraded = migrateWorkspaceDoc(untouchedV2)!
-    expect(upgraded.schemaVersion).toBe(3)
-    expect(upgraded.theme).toBe('azure')
-    expect(upgraded.density).toBe('compact')
-    expect(upgraded.navItems).toEqual(DEFAULT_NAV_ITEMS)
+    const upgradedV2 = migrateWorkspaceDoc(untouchedV2)!
+    expect(upgradedV2.schemaVersion).toBe(4)
+    expect(upgradedV2.theme).toBe('azure')
+    expect(upgradedV2.density).toBe('compact')
+    expect(upgradedV2.navItems).toEqual(DEFAULT_NAV_ITEMS)
+
+    const untouchedV3 = {
+      schemaVersion: 3,
+      theme: 'github',
+      density: 'comfortable',
+      navGroups: LEGACY_V3_NAV_GROUPS,
+      navItems: LEGACY_V3_NAV_ITEMS,
+      pages: DEFAULT_WORKSPACE_DOC.pages,
+    }
+    const upgradedV3 = migrateWorkspaceDoc(untouchedV3)!
+    expect(upgradedV3.schemaVersion).toBe(4)
+    expect(upgradedV3.navGroups).toEqual(DEFAULT_NAV_GROUPS)
+    expect(upgradedV3.navItems).toEqual(DEFAULT_NAV_ITEMS)
 
     const customNav: HubNavItem = {
       id: 'custom-board',
@@ -284,32 +284,43 @@ describe('schemaVersion 3 sidebar drawer split & workspace migration', () => {
       pages: customPages,
     }
     const out = migrateWorkspaceDoc(customizedV2)!
-    expect(out.schemaVersion).toBe(3)
+    expect(out.schemaVersion).toBe(4)
     expect(out.pages.some((p) => p.id === 'pg-rel')).toBe(true)
     const byId = new Map(out.navItems.map((i) => [i.id, i]))
-    // Customized connect-sys stays where user edited it; untouched connect-id promotes to admin
+    // Customized connect-sys stays where user edited it; untouched connect-id promotes to admin; connect-apr upgrades to approvals
     expect(byId.get('connect-sys')).toEqual(customSys)
     expect(byId.get('connect-id')).toMatchObject({ label: 'Identity & SSO', group: 'admin' })
     expect(byId.get('custom-board')).toEqual(customNav)
-    expect(byId.get('connect-apr')).toMatchObject({ href: '/connect/systems?view=approvals', group: 'connect' })
-    // Deleted item stays deleted; required admin group is restored for promoted connect-id
+    expect(byId.get('approvals')).toMatchObject({ href: '/operations/approvals', group: 'operations' })
+    expect(byId.get('connect-harnesses')).toMatchObject({ href: '/connect/harnesses', group: 'connect' })
+    expect(byId.get('sandboxes')).toMatchObject({ href: '/systems/sandboxes', group: 'infra' })
+    // Deleted item stays deleted; required operations + admin groups are restored
     expect(byId.has('dictionary')).toBe(false)
+    expect(out.navGroups.some((g) => g.id === 'operations')).toBe(true)
     expect(out.navGroups.some((g) => g.id === 'admin')).toBe(true)
   })
 })
 
 describe('connect-views URL parsers, search builder, and contextual section links', () => {
   it('normalizes ?view= parameters and aliases cleanly and preserves unrelated search params', () => {
-    expect(CONNECT_MODELS_VIEWS.map((v) => v.label)).toEqual(['Models & Providers', 'Harnesses', 'Runtime & Egress'])
-    expect(CONNECT_SYSTEMS_VIEWS.map((v) => v.label)).toEqual(['Infra Connectors', 'Approvals & Queue', 'Vault & Secrets'])
+    expect(CONNECT_MODELS_VIEWS.map((v) => v.label)).toEqual(['Providers & Models', 'Provider c1 Egress'])
+    expect(CONNECT_HARNESSES_VIEWS.map((v) => v.label)).toEqual(['Subscription & CLI Harnesses', 'acpx Workers & Queue'])
+    expect(CONNECT_SYSTEMS_VIEWS.map((v) => v.label)).toEqual(['Saved & Quick-Connect', 'Access Modes & c1 Egress'])
     expect(CONNECT_IDENTITY_VIEWS.map((v) => v.label)).toEqual(['SSO & Realm', 'Access & Groups', 'Clients'])
-    expect(CONNECT_EXTENSIONS_VIEWS.map((v) => v.label)).toEqual(['Skills & Sources', 'MCP & Plugins'])
+    expect(CONNECT_EXTENSIONS_VIEWS.map((v) => v.label)).toEqual(['Skills & Sources', 'MCP Gateway & Plugins'])
+    expect(CONNECT_GUARDRAILS_VIEWS.map((v) => v.label)).toEqual(['Budgets & Policy Gate', 'Secret Vault'])
 
-    expect([parseConnectModelsView(undefined), parseConnectModelsView('harnesses'), parseConnectModelsView('egress'), parseConnectModelsView('unknown')]).toEqual([
-      'models', 'harnesses', 'runtime', 'models',
+    expect([parseConnectModelsView(undefined), parseConnectModelsView('egress'), parseConnectModelsView('runtime'), parseConnectModelsView('unknown')]).toEqual([
+      'models', 'egress', 'egress', 'models',
     ])
-    expect([parseConnectSystemsView(null), parseConnectSystemsView('approvals'), parseConnectSystemsView('secrets'), parseConnectSystemsView('other')]).toEqual([
-      'connectors', 'approvals', 'vault', 'connectors',
+    expect([parseConnectHarnessesView(undefined), parseConnectHarnessesView('workers'), parseConnectHarnessesView('acpx'), parseConnectHarnessesView('other')]).toEqual([
+      'harnesses', 'workers', 'workers', 'harnesses',
+    ])
+    expect([parseConnectSystemsView(null), parseConnectSystemsView('boundaries'), parseConnectSystemsView('egress'), parseConnectSystemsView('other')]).toEqual([
+      'integrations', 'boundaries', 'boundaries', 'integrations',
+    ])
+    expect([legacyConnectSystemsRedirect('approvals'), legacyConnectSystemsRedirect('vault'), legacyConnectSystemsRedirect('integrations')]).toEqual([
+      '/operations/approvals', '/connect/guardrails?view=vault', null,
     ])
     expect([parseConnectIdentityView(''), parseConnectIdentityView('groups'), parseConnectIdentityView('oidc'), parseConnectIdentityView('nope')]).toEqual([
       'sso', 'groups', 'clients', 'sso',
@@ -317,26 +328,29 @@ describe('connect-views URL parsers, search builder, and contextual section link
     expect([parseConnectExtensionsView(undefined), parseConnectExtensionsView('mcp'), parseConnectExtensionsView('plugins'), parseConnectExtensionsView('bad')]).toEqual([
       'skills', 'mcp', 'mcp', 'skills',
     ])
+    expect([parseConnectGuardrailsView(undefined), parseConnectGuardrailsView('vault'), parseConnectGuardrailsView('secrets'), parseConnectGuardrailsView('bad')]).toEqual([
+      'budgets', 'vault', 'vault', 'budgets',
+    ])
 
-    expect(buildViewSearch('', 'harnesses', 'models')).toBe('?view=harnesses')
-    expect(buildViewSearch('?view=harnesses', 'models', 'models')).toBe('')
-    expect(buildViewSearch('?connect=1&view=harnesses', 'runtime', 'models')).toBe('?connect=1&view=runtime')
-    expect(buildViewSearch('?connect=1&view=runtime', 'models', 'models')).toBe('?connect=1')
+    expect(buildViewSearch('', 'egress', 'models')).toBe('?view=egress')
+    expect(buildViewSearch('?view=egress', 'models', 'models')).toBe('')
+    expect(buildViewSearch('?connect=1&view=egress', 'egress', 'models')).toBe('?connect=1&view=egress')
+    expect(buildViewSearch('?connect=1&view=egress', 'models', 'models')).toBe('?connect=1')
 
     expect(sectionLinksForConnectTab('models').links.map((l) => l.href)).toEqual([
-      '/connect', '/connect/extensions', '/connect/guardrails',
+      '/connect', '/connect/harnesses', '/connect/extensions', '/connect/guardrails',
     ])
     expect(sectionLinksForConnectTab('connectors').links.map((l) => l.href)).toEqual([
-      '/systems', '/connect/systems', '/runs', '/harness',
+      '/systems', '/systems/sandboxes', '/connect/systems',
     ])
     expect(sectionLinksForConnectTab('identity').links.map((l) => l.href)).toEqual([
-      '/connect/identity', '/profile',
+      '/connect/identity', '/harness', '/profile',
     ])
   })
 })
 
 describe('single-screen top-bar view switchers & UX-01..05 / Spec 0062 invariants', () => {
-  it('/connect renders 4 compact KPI tiles (subtitle <= 16 words), folds unsaved catalog when saved providers exist, and isolates each view', async () => {
+  it('/connect and /connect/harnesses render single-switcher views with zero duplicate ConnectNav bar', async () => {
     const strip = html(
       createElement(ConnectAiSummaryStrip, {
         view: LIVE_VIEW,
@@ -362,108 +376,108 @@ describe('single-screen top-bar view switchers & UX-01..05 / Spec 0062 invariant
         initialModelsView: 'models',
       }),
     )
+    expect(modelsHtml).not.toContain('class="cx-nav"')
     expect(modelsHtml).toContain('data-testid="connect-view-switcher"')
     expect(modelsHtml).toContain('data-active-view="models"')
     expect(modelsHtml).toContain('role="tablist"')
     expect(modelsHtml).toContain('id="cx-ai-tab-models" aria-selected="true"')
     expect(modelsHtml).toContain('<details class="cx-catalog-fold">')
     expect(modelsHtml).toContain('id="cx-models-title"')
-    expect(modelsHtml).not.toContain('data-testid="connect-harnesses-view"')
-    expect(modelsHtml).not.toContain('data-testid="connect-runtime-view"')
+    expect(modelsHtml).not.toContain('data-testid="connect-egress-view"')
+
+    const egressHtml = html(
+      createElement(ConnectClient, {
+        view: LIVE_VIEW,
+        harness: LIVE_HARNESS,
+        vault: LIVE_VAULT,
+        initialTab: 'models',
+        initialModelsView: 'egress',
+      }),
+    )
+    expect(egressHtml).toContain('data-active-view="egress"')
+    expect(egressHtml).toContain('data-testid="connect-egress-view"')
+    expect(egressHtml).toContain('Provider c1 Egress &amp; Proxy Posture')
+    expect(egressHtml).toContain('data-provider-egress="omniroute"')
+    expect(egressHtml).not.toContain('id="cx-models-title"')
 
     const harnessesHtml = html(
       createElement(ConnectClient, {
         view: LIVE_VIEW,
         harness: LIVE_HARNESS,
         vault: LIVE_VAULT,
-        initialTab: 'models',
-        initialModelsView: 'harnesses',
+        initialTab: 'harnesses',
+        initialHarnessesView: 'harnesses',
       }),
     )
+    expect(harnessesHtml).toContain('data-testid="harnesses-view-switcher"')
     expect(harnessesHtml).toContain('data-active-view="harnesses"')
     expect(harnessesHtml).toContain('data-testid="connect-harnesses-view"')
-    expect(harnessesHtml).toContain('Harness workers')
-    expect(harnessesHtml).toContain('Subscription Harnesses')
-    expect(harnessesHtml).not.toContain('id="cx-models-title"')
-    expect(harnessesHtml).not.toContain('data-testid="connect-runtime-view"')
+    expect(harnessesHtml).toContain('Subscription &amp; CLI Harnesses')
+    expect(harnessesHtml).toContain('Claude Pro (acpx)')
+    expect(harnessesHtml).not.toContain('Claude Max (acpx)')
+    expect(harnessesHtml).not.toContain('data-testid="connect-workers-view"')
 
-    const runtimeHtml = html(
+    const workersHtml = html(
       createElement(ConnectClient, {
         view: LIVE_VIEW,
         harness: LIVE_HARNESS,
         vault: LIVE_VAULT,
-        initialTab: 'models',
-        initialModelsView: 'runtime',
+        initialTab: 'harnesses',
+        initialHarnessesView: 'workers',
       }),
     )
-    expect(runtimeHtml).toContain('data-active-view="runtime"')
-    expect(runtimeHtml).toContain('data-testid="connect-runtime-view"')
-    expect(runtimeHtml).toContain('Provider c1 Egress &amp; Proxy Posture')
-    expect(runtimeHtml).toContain('data-provider-egress="omniroute"')
-    expect(runtimeHtml).not.toContain('id="cx-models-title"')
-    expect(runtimeHtml).not.toContain('data-testid="connect-harnesses-view"')
+    expect(workersHtml).toContain('data-active-view="workers"')
+    expect(workersHtml).toContain('data-testid="connect-workers-view"')
+    expect(workersHtml).toContain('Harness workers')
 
-    const ssrHarnesses = html(await ConnectPage({ searchParams: Promise.resolve({ view: 'harnesses' }) }))
-    expect(ssrHarnesses).toContain('data-active-view="harnesses"')
+    const ssrEgress = html(await ConnectPage({ searchParams: Promise.resolve({ view: 'egress' }) }))
+    expect(ssrEgress).toContain('Models &amp; Providers</h1>')
+    expect(ssrEgress).toContain('data-active-view="egress"')
+
+    const ssrHarnesses = html(await HarnessesPage({ searchParams: Promise.resolve({ view: 'workers' }) }))
+    expect(ssrHarnesses).toContain('Agent Harnesses</h1>')
+    expect(ssrHarnesses).toContain('data-active-view="workers"')
   })
 
-  it('/connect/systems isolates Infra Connectors, Approvals & Queue, and Vault & Secrets while preserving Spec 0062 default-view egress badges', async () => {
+  it('/connect/systems isolates Saved & Quick-Connect and Access Modes & c1 Egress while preserving Spec 0062 default-view egress badges', async () => {
     const defaultSystems = html(
       createElement(ConnectClient, {
         view: { ...LIVE_VIEW, connectors: [] },
         vault: LIVE_VAULT,
-        approvals: LIVE_APPROVALS,
         paperclip: LIVE_PAPERCLIP,
         initialTab: 'connectors',
-        initialSystemsView: 'connectors',
+        initialSystemsView: 'integrations',
       }),
     )
     expect(defaultSystems).toContain('data-testid="systems-view-switcher"')
-    expect(defaultSystems).toContain('data-active-view="connectors"')
-    expect(defaultSystems).toContain('<details class="wb-hubmcp-fold">')
+    expect(defaultSystems).toContain('data-active-view="integrations"')
+    expect(defaultSystems).not.toContain('<details class="wb-hubmcp-fold">')
     // Spec 0062: default view on /connect/systems keeps Unreachable from c1 badges on Obsidian + lab hosts + Paperclip egress badge
     expect(defaultSystems).toMatch(/data-kind="obsidian"[\s\S]*?data-c1-egress="unreachable_from_c1"/)
     expect(defaultSystems).toMatch(/data-kind="proxmox"[\s\S]*?data-c1-egress="unreachable_from_c1"/)
     expect(defaultSystems).toMatch(/data-paperclip="off"[\s\S]*?data-c1-egress="needs_egress_switch"/)
-    expect(defaultSystems).not.toContain('data-testid="systems-approvals-view"')
-    expect(defaultSystems).not.toContain('data-testid="systems-vault-view"')
+    expect(defaultSystems).not.toContain('data-testid="systems-boundaries-view"')
 
-    const approvalsSystems = html(
+    const boundariesSystems = html(
       createElement(ConnectClient, {
         view: LIVE_VIEW,
         vault: LIVE_VAULT,
-        approvals: LIVE_APPROVALS,
         paperclip: LIVE_PAPERCLIP,
         initialTab: 'connectors',
-        initialSystemsView: 'approvals',
+        initialSystemsView: 'boundaries',
       }),
     )
-    expect(approvalsSystems).toContain('data-active-view="approvals"')
-    expect(approvalsSystems).toContain('data-testid="systems-approvals-view"')
-    expect(approvalsSystems).toContain('proxmox.start_vm')
-    expect(approvalsSystems).not.toContain('data-testid="systems-vault-view"')
+    expect(boundariesSystems).toContain('data-active-view="boundaries"')
+    expect(boundariesSystems).toContain('data-testid="systems-boundaries-view"')
+    expect(boundariesSystems).toContain('data-testid="platform-boundaries-grid"')
+    expect(boundariesSystems.match(/data-boundary/g)).toHaveLength(8)
 
-    const vaultSystems = html(
-      createElement(ConnectClient, {
-        view: LIVE_VIEW,
-        vault: LIVE_VAULT,
-        approvals: LIVE_APPROVALS,
-        paperclip: LIVE_PAPERCLIP,
-        initialTab: 'connectors',
-        initialSystemsView: 'vault',
-      }),
-    )
-    expect(vaultSystems).toContain('data-active-view="vault"')
-    expect(vaultSystems).toContain('data-testid="systems-vault-view"')
-    expect(vaultSystems).toContain('data-testid="platform-boundaries-grid"')
-    expect(vaultSystems).toContain('vault:connectors/proxmox')
-    expect(vaultSystems.match(/data-boundary/g)).toHaveLength(8)
-
-    const ssrApprovals = html(await SystemsPage({ searchParams: Promise.resolve({ view: 'approvals' }) }))
-    expect(ssrApprovals).toContain('data-active-view="approvals"')
+    const ssrBoundaries = html(await SystemsPage({ searchParams: Promise.resolve({ view: 'boundaries' }) }))
+    expect(ssrBoundaries).toContain('Service Integrations</h1>')
+    expect(ssrBoundaries).toContain('data-active-view="boundaries"')
   })
 
-  it('/connect/identity and /connect/extensions isolate each single-screen view cleanly', async () => {
+  it('/connect/identity, /connect/extensions, and /connect/guardrails isolate each single-screen view cleanly', async () => {
     const id = identityView(
       {
         mode: 'oidc',
@@ -521,6 +535,7 @@ describe('single-screen top-bar view switchers & UX-01..05 / Spec 0062 invariant
     expect(clientsHtml).not.toContain('never-leaked')
 
     const ssrGroups = html(await IdentityPage({ searchParams: Promise.resolve({ view: 'groups' }) }))
+    expect(ssrGroups).toContain('Identity &amp; SSO</h1>')
     expect(ssrGroups).toContain('data-active-view="groups"')
 
     const skillsHtml = html(
@@ -548,10 +563,30 @@ describe('single-screen top-bar view switchers & UX-01..05 / Spec 0062 invariant
     expect(mcpHtml).toContain('data-testid="extensions-mcp-view"')
     expect(mcpHtml).toContain('data-mcp-server="hub-mcp"')
     expect(mcpHtml).toContain('data-mcp-server="docs-mcp"')
+    expect(mcpHtml).toContain('<details class="wb-hubmcp-fold">')
     expect(mcpHtml).not.toContain('Author Custom Skill')
 
     const ssrMcp = html(await ExtensionsPage({ searchParams: Promise.resolve({ view: 'mcp' }) }))
+    expect(ssrMcp).toContain('Skills &amp; MCP</h1>')
     expect(ssrMcp).toContain('data-active-view="mcp"')
+
+    const vaultGuardrails = html(
+      createElement(ConnectClient, {
+        view: LIVE_VIEW,
+        vault: LIVE_VAULT,
+        initialTab: 'policies',
+        initialGuardrailsView: 'vault',
+      }),
+    )
+    expect(vaultGuardrails).toContain('data-testid="guardrails-view-switcher"')
+    expect(vaultGuardrails).toContain('data-active-view="vault"')
+    expect(vaultGuardrails).toContain('data-testid="guardrails-vault-view"')
+    expect(vaultGuardrails).toContain('vault:connectors/proxmox')
+    expect(vaultGuardrails).toContain('vault:providers/anthropic')
+
+    const ssrVault = html(await GuardrailsPage({ searchParams: Promise.resolve({ view: 'vault' }) }))
+    expect(ssrVault).toContain('Guardrails &amp; Vault</h1>')
+    expect(ssrVault).toContain('data-active-view="vault"')
   })
 
   it('enforces zero hex color literals, zero private leaks, and locked runtime dependencies', () => {
@@ -576,10 +611,18 @@ describe('single-screen top-bar view switchers & UX-01..05 / Spec 0062 invariant
       'src/components/ConnectCapabilities.tsx',
       'src/components/ConnectIdentity.tsx',
       'src/components/ConnectPillars.tsx',
+      'src/components/OperationsApprovalsClient.tsx',
+      'src/components/SystemsPageClient.tsx',
+      'src/components/SystemsSandboxesClient.tsx',
       'src/app/connect/page.tsx',
+      'src/app/connect/harnesses/page.tsx',
       'src/app/connect/systems/page.tsx',
       'src/app/connect/identity/page.tsx',
       'src/app/connect/extensions/page.tsx',
+      'src/app/connect/guardrails/page.tsx',
+      'src/app/operations/approvals/page.tsx',
+      'src/app/systems/page.tsx',
+      'src/app/systems/sandboxes/page.tsx',
       'src/styles/workspace-v2.css',
     ]
     for (const f of FILES) {

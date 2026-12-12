@@ -37,7 +37,7 @@ export const JOB_POLL_MAX = 400
 /** The two one-click subscription providers on /connect, each with its one model. */
 export interface QuickHarness { provider_id: string; display_name: string; harness: AcpxHarness; model_id: string; plan: string }
 export const QUICK_HARNESSES: QuickHarness[] = [
-  { provider_id: 'claude-max-acpx', display_name: 'Claude Max (acpx)', harness: 'claude-acpx', model_id: 'claude-max-acpx/default', plan: 'Claude Max subscription' },
+  { provider_id: 'claude-max-acpx', display_name: 'Claude Pro (acpx)', harness: 'claude-acpx', model_id: 'claude-max-acpx/default', plan: 'Claude Pro subscription' },
   { provider_id: 'codex-plus-acpx', display_name: 'Codex Plus (acpx)', harness: 'codex-acpx', model_id: 'codex-plus-acpx/default', plan: 'ChatGPT Plus subscription' },
 ]
 /** The provider a Quick Connect saves: no secret_ref and no key_hint, since a subscription harness has no key. */

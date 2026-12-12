@@ -33,7 +33,7 @@ const field = (a: AgentView, section: string, label: string) => a.sections.find(
 const listOf = (v: string) => (v === 'unknown' || v === 'none listed' || !v ? [] : v.split('; ').map(chipName).filter((x): x is string => !!x))
 export default async function Agents({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams
-  if (one(sp.view) === 'boxes') redirect('/systems#systems-box-builder')
+  if (one(sp.view) === 'boxes' || one(sp.view) === 'sandboxes') redirect('/systems/sandboxes')
   const [{ view, work }, sheets] = await Promise.all([
     agentsView(),
     hub().getAgents().then((a): { list: SheetRef[]; full: AgentView[]; note: string | null } => ({ list: a.map((x) => ({ id: x.id, name: x.name, purpose: x.purpose })), full: a, note: null }))

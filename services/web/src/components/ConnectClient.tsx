@@ -1,26 +1,26 @@
 'use client'
-// /connect workspace client. De-crowds AI Models & Harnesses (/connect), Platform Connectors (/connect/systems),
-// Identity & SSO (/connect/identity), and Extensions & MCP (/connect/extensions) into focused single-screen views
-// controlled by top-bar URL-synced View Switchers (?view=...), with contextual drawer section links.
+// /connect/* workspace client (IA v4). Each route has ONE crisp top-bar URL-synced ConnectViewSwitcher (?view=...) and no
+// duplicate horizontal page-tab strip:
+// - /connect (Models & Providers): ?view=models | egress
+// - /connect/harnesses (Agent Harnesses): ?view=harnesses | workers
+// - /connect/systems (Service Integrations): ?view=integrations | boundaries
+// - /connect/extensions (Skills & MCP): ?view=skills | mcp
+// - /connect/guardrails (Guardrails & Vault): ?view=budgets | vault
+// - /connect/identity (Identity & SSO): ?view=sso | groups | clients
 import { PolicyGatePictogram, SpendGauge } from './GuardrailVisuals'
-import Link from 'next/link'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
   Cpu,
-  Fingerprint,
   KeyRound,
-  Layers,
   Lock,
   Plug,
   Plus,
   RefreshCw,
   Search,
-  Server,
   ShieldCheck,
   Store,
   Trash2,
-  UserRound,
   X,
   Zap,
 } from 'lucide-react'
@@ -31,27 +31,30 @@ import {
 } from '@/lib/workbench-catalog'
 import {
   CONNECT_EXTENSIONS_VIEWS,
+  CONNECT_GUARDRAILS_VIEWS,
+  CONNECT_HARNESSES_VIEWS,
   CONNECT_MODELS_VIEWS,
   parseConnectExtensionsView,
+  parseConnectGuardrailsView,
+  parseConnectHarnessesView,
   parseConnectModelsView,
-  sectionLinksForConnectTab,
   type ConnectExtensionsView,
+  type ConnectGuardrailsView,
+  type ConnectHarnessesView,
   type ConnectIdentityView,
   type ConnectModelsView,
   type ConnectSystemsView,
-  type SectionNavIcon,
 } from '@/lib/connect-views'
 import { aiPillar } from '@/lib/connector-pillars'
-import { quickModelBody, quickProviderBody, type HarnessView, type QuickHarness } from '@/lib/acpx'
+import { QUICK_HARNESSES, quickModelBody, quickProviderBody, type HarnessView, type QuickHarness } from '@/lib/acpx'
 import { LANE_FILTERS, catalogEntry, matchesLane, savedLane, unsavedCatalog, type CatalogEntry, type LaneFilter } from '@/lib/connect-catalog'
 import { providerSlug } from '@/lib/brand-icons'
 import type { IdentityView } from '@/lib/identity'
 import type { SkillSourcesView } from '@/lib/skill-sources'
-import type { ApprovalsView } from '@/lib/approvals'
 import type { PaperclipView } from '@/lib/paperclip'
 import { ConnectorsTab, MarketplaceTab, McpExtensionsPanel } from './ConnectCapabilities'
 import { ConnectIdentity } from './ConnectIdentity'
-import { ConnectRuntimePanel } from './ConnectPillars'
+import { ConnectProviderEgressPanel, ConnectRuntimesGrid } from './ConnectPillars'
 import { ConnectViewSwitcher, useUrlSyncedView } from './ConnectViewSwitcher'
 import { SkillSourcesPanel } from './SkillSourcesPanel'
 import { HarnessWorkersCard } from './HarnessWorkers'
@@ -66,17 +69,6 @@ import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type Vaul
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
 const ADMIN_ONLY = 'Quick Connect needs loop control on and an admin (lab-admins)'
-const NAV_ICONS: Record<SectionNavIcon, typeof Cpu> = {
-  cpu: Cpu,
-  store: Store,
-  shield: ShieldCheck,
-  server: Server,
-  plug: Plug,
-  activity: Activity,
-  layers: Layers,
-  fingerprint: Fingerprint,
-  user: UserRound,
-}
 
 type Feedback = { kind: 'ok' | 'error'; text: string } | null
 interface ProviderForm { mode: 'create' | 'edit'; provider_id: string; display_name: string; kind: ProviderKind; base_url: string; secret_ref: string; key_hint: string; lane: Exclude<Lane, 'subscription'> }
@@ -116,20 +108,6 @@ const probeText = (id: string, r: Probe) => {
 }
 const byProvider = (a: WbModel, b: WbModel) => a.provider_id.localeCompare(b.provider_id) || a.model_id.localeCompare(b.model_id)
 
-/** Contextual section strip aligned with the sidebar drawer split: Connect shows only AI & agent sections, while
- *  Platform Connectors shows Infra sections and Identity & SSO shows Admin sections. */
-export function ConnectNav({ current }: { current: ConnectTab }) {
-  const { ariaLabel, links } = sectionLinksForConnectTab(current)
-  return (
-    <nav className="cx-nav" aria-label={ariaLabel}>
-      {links.map((t) => {
-        const Icon = NAV_ICONS[t.icon]
-        return <Link key={t.id} href={t.href} aria-current={t.id === current ? 'page' : undefined}><Icon size={15} aria-hidden="true" />{t.label}</Link>
-      })}
-    </nav>
-  )
-}
-
 export function ConnectClient({
   view,
   harness = HARNESS_OFF,
@@ -137,12 +115,13 @@ export function ConnectClient({
   initialTab,
   initialModal,
   initialModelsView = 'models',
-  initialSystemsView = 'connectors',
+  initialHarnessesView = 'harnesses',
+  initialSystemsView = 'integrations',
   initialIdentityView = 'sso',
   initialExtensionsView = 'skills',
+  initialGuardrailsView = 'budgets',
   identity,
   sources,
-  approvals,
   paperclip,
   lead,
   tail,
@@ -153,17 +132,18 @@ export function ConnectClient({
   initialTab: ConnectTab
   initialModal?: boolean
   initialModelsView?: ConnectModelsView
+  initialHarnessesView?: ConnectHarnessesView
   initialSystemsView?: ConnectSystemsView
   initialIdentityView?: ConnectIdentityView
   initialExtensionsView?: ConnectExtensionsView
-  /** Spec 0049: the sign-in settings and viewer, for Identity & Access. */
+  initialGuardrailsView?: ConnectGuardrailsView
+  /** Spec 0049: the sign-in settings and viewer, for Identity & SSO. */
   identity?: IdentityView
-  /** Spec 0049: the skill source registry's first read, for the extensions section. */
+  /** Spec 0049: the skill source registry's first read, for Skills & MCP. */
   sources?: SkillSourcesView
-  /** Spec 0059: the approval queue's first read, and Paperclip's status, for Systems & Infrastructure. */
-  approvals?: ApprovalsView
+  /** Spec 0059: Paperclip's status, for Service Integrations. */
   paperclip?: PaperclipView
-  /** Compact section summary strip under the tabs, and optional trailing slot. */
+  /** Compact section summary strip above the view switcher, and optional trailing slot. */
   lead?: ReactNode
   tail?: ReactNode
 }) {
@@ -171,12 +151,17 @@ export function ConnectClient({
   const [vault, setVault] = useState<VaultView>(initialVault)
   const [providers, setProviders] = useState<WbProvider[]>(view.providers ?? [])
   const [models, setModels] = useState<WbModel[]>(view.models ?? [])
-  const [form, setForm] = useState<ProviderForm | null>(initialModal && view.canWrite && initialTab === 'models' ? BLANK : null)
+  const [form, setForm] = useState<ProviderForm | null>(initialModal && view.canWrite && (initialTab === 'models' || initialTab === 'harnesses') ? BLANK : null)
   const [fb, setFb] = useState<Feedback>(null)
   const [modelsView, setModelsView] = useUrlSyncedView<ConnectModelsView>(
     initialModelsView,
     parseConnectModelsView,
     'models',
+  )
+  const [harnessesView, setHarnessesView] = useUrlSyncedView<ConnectHarnessesView>(
+    initialHarnessesView,
+    parseConnectHarnessesView,
+    'harnesses',
   )
   const [extensionsView, setExtensionsView] = useUrlSyncedView<ConnectExtensionsView>(
     initialExtensionsView,
@@ -191,12 +176,17 @@ export function ConnectClient({
   const modelsTabs = CONNECT_MODELS_VIEWS.map((v) => ({
     id: v.id,
     label: v.label,
+    badge: v.id === 'models' ? (live && view.providers ? providers.length : undefined) : (live && view.providers ? providers.length : undefined),
+  }))
+
+  const savedHarnesses = providers.filter((p) => isHarnessKind(p.kind)).length
+  const harnessesTabs = CONNECT_HARNESSES_VIEWS.map((v) => ({
+    id: v.id,
+    label: v.label,
     badge:
-      v.id === 'models'
-        ? live && view.providers ? providers.length : undefined
-        : v.id === 'harnesses'
-          ? harness.state === 'on' && harness.workers ? `${harness.workers.online}/${harness.workers.count}` : undefined
-          : undefined,
+      v.id === 'harnesses'
+        ? live && view.providers ? `${savedHarnesses}/${QUICK_HARNESSES.length}` : QUICK_HARNESSES.length
+        : harness.state === 'on' && harness.workers ? `${harness.workers.online}/${harness.workers.count}` : undefined,
   }))
 
   const market = view.marketplace
@@ -211,7 +201,6 @@ export function ConnectClient({
 
   return (
     <>
-      <ConnectNav current={tab} />
       {!live && (
         <p className="needs" role="status"><strong>Not connected.</strong> {view.state === 'off'
           ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so no provider, model, connector or usage can be read or saved. The slots, templates and pinned skills below show what can be connected.'
@@ -227,7 +216,7 @@ export function ConnectClient({
             tabs={modelsTabs}
             active={modelsView}
             onSelect={setModelsView}
-            ariaLabel="AI and harnesses views"
+            ariaLabel="Models and providers views"
             idPrefix="cx-ai"
             testId="connect-view-switcher"
           />
@@ -261,9 +250,31 @@ export function ConnectClient({
               </>
             )}
 
-            {modelsView === 'harnesses' && (
+            {modelsView === 'egress' && (
+              <ConnectProviderEgressPanel providers={providers} />
+            )}
+          </div>
+        </>
+      )}
+      {tab === 'harnesses' && (
+        <>
+          <ConnectViewSwitcher
+            tabs={harnessesTabs}
+            active={harnessesView}
+            onSelect={setHarnessesView}
+            ariaLabel="Agent harnesses views"
+            idPrefix="cx-hrn"
+            testId="harnesses-view-switcher"
+          />
+          <div
+            role="tabpanel"
+            id={`cx-hrn-panel-${harnessesView}`}
+            aria-labelledby={`cx-hrn-tab-${harnessesView}`}
+            className="cx-view-panel"
+            data-view-panel={harnessesView}
+          >
+            {harnessesView === 'harnesses' && (
               <div data-testid="connect-harnesses-view">
-                <HarnessWorkersCard harness={harness} />
                 <ProvidersGrid
                   view={view}
                   harness={harness}
@@ -277,17 +288,18 @@ export function ConnectClient({
                   onForm={setForm}
                   setFb={setFb}
                   fixedLane="subscription"
-                  heading="Subscription Harnesses"
+                  heading="Subscription & CLI Harnesses"
+                />
+                <ConnectRuntimesGrid
+                  ai={aiPillar({ ...view, providers }, harness)}
+                  canTest={live && view.canWrite}
                 />
               </div>
             )}
-
-            {modelsView === 'runtime' && (
-              <ConnectRuntimePanel
-                ai={aiPillar({ ...view, providers }, harness)}
-                providers={providers}
-                canTest={live && view.canWrite}
-              />
+            {harnessesView === 'workers' && (
+              <div data-testid="connect-workers-view">
+                <HarnessWorkersCard harness={harness} />
+              </div>
             )}
           </div>
         </>
@@ -298,7 +310,6 @@ export function ConnectClient({
           view={view}
           vault={vault}
           onVault={onVault}
-          approvals={approvals}
           paperclip={paperclip}
           initialView={initialSystemsView}
         />
@@ -309,7 +320,7 @@ export function ConnectClient({
             tabs={extensionsTabs}
             active={extensionsView}
             onSelect={setExtensionsView}
-            ariaLabel="Extensions and MCP views"
+            ariaLabel="Skills and MCP views"
             idPrefix="cx-ext"
             testId="extensions-view-switcher"
           />
@@ -333,7 +344,7 @@ export function ConnectClient({
           </div>
         </>
       )}
-      {tab === 'policies' && <GuardrailsSection view={view} vault={vault} />}
+      {tab === 'policies' && <GuardrailsSection view={view} vault={vault} initialView={initialGuardrailsView} />}
       {tail}
 
       {form && <ProviderModal form={form} vault={vault} onVault={onVault} onClose={() => setForm(null)}
@@ -552,40 +563,79 @@ function OfferCard({ e, canWrite, busy, admin, serving, onConnect }: {
   )
 }
 
-/** Spec 0049: Guardrails & Vault: the policy gate and today's spend (spec 0036's Policies & Spend), and the write-only
- *  secret vault's backend and what it holds by reference (spec 0045), never a value. */
-function GuardrailsSection({ view, vault }: { view: WorkbenchView; vault: VaultView }) {
+/** Spec 0049 + IA v4: Guardrails & Vault split into two single-screen views (?view=budgets|vault) so Secret Vault has one
+ *  canonical home covering both vault:providers/* and vault:connectors/* references (never a secret value). */
+function GuardrailsSection({
+  view,
+  vault,
+  initialView = 'budgets',
+}: {
+  view: WorkbenchView
+  vault: VaultView
+  initialView?: ConnectGuardrailsView
+}) {
+  const [activeView, setActiveView] = useUrlSyncedView<ConnectGuardrailsView>(
+    initialView,
+    parseConnectGuardrailsView,
+    'budgets',
+  )
   const st = vault.status
   const BACKENDS = [
     { id: 'k8s-secret', label: 'Kubernetes Secret', note: 'one Secret in loop-engine\'s namespace, written through the API' },
     { id: 'openbao', label: 'OpenBao', note: 'a KV v2 mount on the OpenBao server' },
     { id: 'file', label: 'File', note: 'a folder of files only loop-engine reads (a local or test setup)' },
   ] as const
+  const tabs = CONNECT_GUARDRAILS_VIEWS.map((v) => ({
+    id: v.id,
+    label: v.label,
+    badge: v.id === 'vault' ? (st ? st.refs.length : undefined) : (view.state === 'on' && view.agents ? view.agents.length : undefined),
+  }))
+
   return (
     <>
-      <section className="wb-cpanel cx-vault" aria-labelledby="cx-vault-title">
-        <div className="cx-panel-h"><h2 id="cx-vault-title"><Lock size={17} aria-hidden="true" />Secret Vault <span className="wb-tag ok">write-only</span></h2></div>
-        <div className="wb-cbody">
-          <p className="muted small">A key typed into a provider or connector form goes to loop-engine&apos;s vault and comes back only as its reference (vault:providers/&lt;id&gt;, vault:connectors/&lt;id&gt;) and a masked hint. No page, row or log ever holds the value.</p>
-          {vault.state === 'off' && <p className="needs"><strong>Not connected.</strong> Loop control is off, so the vault&apos;s backend cannot be read.</p>}
-          {vault.state === 'signed_out' && <p className="needs">Sign in to read the vault&apos;s status.</p>}
-          {vault.state === 'viewer' && <p className="needs" role="status"><strong>An admin&apos;s.</strong> The vault&apos;s status is shown to admins (lab-admins) only.</p>}
-          {vault.state === 'on' && !st && <p className="needs">The vault cannot be read: {vault.note ?? 'loop-engine could not be reached'}.</p>}
-          <div className="cx-vault-grid">
-            {BACKENDS.map((b) => (
-              <div key={b.id} className={`cx-vault-b${st?.backend === b.id ? ' on' : ''}`} data-backend={b.id}>
-                <b>{b.label}</b><small className="muted">{b.note}</small>
-                <span className={`wb-tag${st?.backend === b.id ? ' ok' : ''}`}>{st?.backend === b.id ? (st.writable ? 'in use · writable' : 'in use · read-only') : st ? 'not used' : '—'}</span>
+      <ConnectViewSwitcher
+        tabs={tabs}
+        active={activeView}
+        onSelect={setActiveView}
+        ariaLabel="Guardrails and vault views"
+        idPrefix="cx-grd"
+        testId="guardrails-view-switcher"
+      />
+      <div
+        role="tabpanel"
+        id={`cx-grd-panel-${activeView}`}
+        aria-labelledby={`cx-grd-tab-${activeView}`}
+        className="cx-view-panel"
+        data-view-panel={activeView}
+      >
+        {activeView === 'budgets' && (
+          <section className="wb-cpanel" data-testid="guardrails-budgets-view" aria-labelledby="cx-pol-title">
+            <div className="cx-panel-h"><h2 id="cx-pol-title"><Activity size={17} aria-hidden="true" />Policy limits &amp; daily spend</h2></div>
+            <div className="wb-cbody"><PoliciesTab view={view} /></div>
+          </section>
+        )}
+        {activeView === 'vault' && (
+          <section className="wb-cpanel cx-vault" data-testid="guardrails-vault-view" aria-labelledby="cx-vault-title">
+            <div className="cx-panel-h"><h2 id="cx-vault-title"><Lock size={17} aria-hidden="true" />Secret Vault <span className="wb-tag ok">write-only</span></h2></div>
+            <div className="wb-cbody">
+              <p className="muted small">A key typed into a provider or connector form goes to loop-engine&apos;s vault and comes back only as its reference (vault:providers/&lt;id&gt;, vault:connectors/&lt;id&gt;) and a masked hint. No page, row or log ever holds the value.</p>
+              {vault.state === 'off' && <p className="needs"><strong>Not connected.</strong> Loop control is off, so the vault&apos;s backend cannot be read.</p>}
+              {vault.state === 'signed_out' && <p className="needs">Sign in to read the vault&apos;s status.</p>}
+              {vault.state === 'viewer' && <p className="needs" role="status"><strong>An admin&apos;s.</strong> The vault&apos;s status is shown to admins (lab-admins) only.</p>}
+              {vault.state === 'on' && !st && <p className="needs">The vault cannot be read: {vault.note ?? 'loop-engine could not be reached'}.</p>}
+              <div className="cx-vault-grid">
+                {BACKENDS.map((b) => (
+                  <div key={b.id} className={`cx-vault-b${st?.backend === b.id ? ' on' : ''}`} data-backend={b.id}>
+                    <b>{b.label}</b><small className="muted">{b.note}</small>
+                    <span className={`wb-tag${st?.backend === b.id ? ' ok' : ''}`}>{st?.backend === b.id ? (st.writable ? 'in use · writable' : 'in use · read-only') : st ? 'not used' : '—'}</span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          {st && <p className="cx-vault-refs"><KeyRound size={13} aria-hidden="true" />{st.backend === 'disabled' ? 'The vault is disabled: keys are named by openbao: or env: references only.' : `${st.refs.length} reference${st.refs.length === 1 ? '' : 's'} held`}{st.refs.slice(0, 12).map((r) => <code key={r}>{r}</code>)}</p>}
-        </div>
-      </section>
-      <section className="wb-cpanel" aria-labelledby="cx-pol-title">
-        <div className="cx-panel-h"><h2 id="cx-pol-title"><Activity size={17} aria-hidden="true" />Policy limits &amp; daily spend</h2></div>
-        <div className="wb-cbody"><PoliciesTab view={view} /></div>
-      </section>
+              {st && <p className="cx-vault-refs"><KeyRound size={13} aria-hidden="true" />{st.backend === 'disabled' ? 'The vault is disabled: keys are named by openbao: or env: references only.' : `${st.refs.length} reference${st.refs.length === 1 ? '' : 's'} held`}{st.refs.slice(0, 16).map((r) => <code key={r}>{r}</code>)}</p>}
+            </div>
+          </section>
+        )}
+      </div>
     </>
   )
 }

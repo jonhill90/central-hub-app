@@ -40,6 +40,7 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({ get: (name: string) => (name === 'hub_session' && jar.value ? { name, value: jar.value } : undefined) }),
 }))
 const { default: ConnectPage } = await import('@/app/connect/page')
+const { default: HarnessesPage } = await import('@/app/connect/harnesses/page')
 const { default: SystemsPage } = await import('@/app/connect/systems/page')
 const { default: ExtensionsPage } = await import('@/app/connect/extensions/page')
 const { default: GuardrailsPage } = await import('@/app/connect/guardrails/page')
@@ -180,19 +181,28 @@ const connect = (initialTab: Parameters<typeof ConnectClient>[0]['initialTab'], 
   renderToStaticMarkup(createElement(ConnectClient, { view, initialTab, ...extra }))
 
 describe('the Connect workspace (spec 0049)', () => {
-  it('five sections, each its own route, and every old ?tab= link sent on to its section', async () => {
+  it('six sections matching IA v4 sidebar labels 1:1, each its own route with zero duplicate cx-nav bar, and every old ?tab= link sent on to its section', async () => {
     expect(CONNECT_TABS.map((t) => [t.id, t.href, t.label])).toEqual([
-      ['models', '/connect', 'AI Models & Harnesses'], ['identity', '/connect/identity', 'Identity & Access'],
-      ['connectors', '/connect/systems', 'Systems & Infrastructure'], ['marketplace', '/connect/extensions', 'Marketplaces, Plugins & Skills'],
+      ['models', '/connect', 'Models & Providers'],
+      ['harnesses', '/connect/harnesses', 'Agent Harnesses'],
+      ['identity', '/connect/identity', 'Identity & SSO'],
+      ['connectors', '/connect/systems', 'Service Integrations'],
+      ['marketplace', '/connect/extensions', 'Skills & MCP'],
       ['policies', '/connect/guardrails', 'Guardrails & Vault'],
     ])
-    for (const [asked, where] of [['connectors', '/connect/systems'], ['marketplace', '/connect/extensions'], ['skills', '/connect/extensions'], ['policies', '/connect/guardrails'], ['identity', '/connect/identity'], ['systems', '/connect/systems'], ['guardrails', '/connect/guardrails']]) {
+    for (const [asked, where] of [['connectors', '/connect/systems'], ['marketplace', '/connect/extensions'], ['skills', '/connect/extensions'], ['policies', '/connect/guardrails'], ['identity', '/connect/identity'], ['systems', '/connect/systems'], ['guardrails', '/connect/guardrails'], ['harnesses', '/connect/harnesses'], ['acpx', '/connect/harnesses']]) {
       expect(connectHref(connectTab(asked))).toBe(where)
       await expect(ConnectPage({ searchParams: Promise.resolve({ tab: asked }) }), asked).rejects.toMatchObject({ digest: expect.stringContaining(`;${where};307;`) })
     }
-    for (const stay of ['models', 'nope', 'ai']) expect(renderToStaticMarkup(await ConnectPage({ searchParams: Promise.resolve({ tab: stay }) })), stay).toContain('<a aria-current="page" href="/connect">')
-    for (const [Page, href] of [[SystemsPage, '/connect/systems'], [ExtensionsPage, '/connect/extensions'], [GuardrailsPage, '/connect/guardrails'], [IdentityPage, '/connect/identity']] as const) {
-      expect(renderToStaticMarkup(await (Page as () => Promise<ReactElement>)()), href).toContain(`<a aria-current="page" href="${href}">`)
+    for (const stay of ['models', 'nope', 'ai']) {
+      const rendered = renderToStaticMarkup(await ConnectPage({ searchParams: Promise.resolve({ tab: stay }) }))
+      expect(rendered, stay).toContain('Models &amp; Providers</h1>')
+      expect(rendered, stay).not.toContain('class="cx-nav"')
+    }
+    for (const [Page, heading] of [[HarnessesPage, 'Agent Harnesses'], [SystemsPage, 'Service Integrations'], [ExtensionsPage, 'Skills &amp; MCP'], [GuardrailsPage, 'Guardrails &amp; Vault'], [IdentityPage, 'Identity &amp; SSO']] as const) {
+      const rendered = renderToStaticMarkup(await (Page as () => Promise<ReactElement>)())
+      expect(rendered, heading).toContain(`${heading}</h1>`)
+      expect(rendered, heading).not.toContain('class="cx-nav"')
     }
   })
   it('AI Models & Harnesses is one grid with lane pills, every card a brand mark, and no Fast Open-Weight section', () => {
@@ -222,27 +232,29 @@ describe('the Connect workspace (spec 0049)', () => {
     expect(matchesLane(savedLane(P('v', { base_url: 'http://127.0.0.1:8000/v1', lane: 'open_weight_fast' })), 'local')).toBe(true)
     expect(matchesLane(savedLane(P('v', { base_url: 'http://127.0.0.1:8000/v1', lane: 'open_weight_fast' })), 'api')).toBe(false)
   })
-  it('Systems & Infrastructure: hub-mcp\'s 37 tools and a marked card for OpenBao, Kubernetes, Proxmox, OPNsense, GitHub, Obsidian, Grafana, Paperclip and Tailscale', () => {
+  it('Service Integrations & Skills & MCP: marked cards on /connect/systems and hub-mcp\'s 37 tools canonical on /connect/extensions?view=mcp', () => {
     const html = connect('connectors', {}, { ...VIEW, connectors: [] })
-    expect(html).toContain('37 tools')  // spec 0080: was 35 (29 before spec 0078)
-    expect(html).toContain('data-brand="hub-mcp"')
     for (const [name, slug] of [['OpenBao', 'openbao'], ['Kubernetes (c1)', 'kubernetes'], ['Proxmox VE', 'proxmox'], ['OPNsense', 'opnsense'], ['GitHub', 'github'], ['Obsidian', 'obsidian'], ['Grafana', 'grafana'], ['Paperclip', 'paperclip'], ['Tailscale', 'tailscale']]) {
       expect(html, name).toMatch(new RegExp(`data-brand="${slug}"[^]*?<b>${name.replace(/[()]/g, '\\$&')}</b>`))
     }
+    const mcpHtml = connect('marketplace', { initialExtensionsView: 'mcp' }, { ...VIEW, connectors: [] })
+    expect(mcpHtml).toContain('37 tools')
+    expect(mcpHtml).toContain('data-brand="hub-mcp"')
     expect(CONNECTOR_KINDS).toEqual(CONNECTOR_KIND_CHOICES)
     for (const k of ['openbao', 'kubernetes', 'paperclip', 'tailscale']) expect(CONNECTOR_KINDS).toContain(k)
     const saved = connect('connectors')
     expect(saved).toMatch(/data-brand="openbao"[^]*?<b>bao<\/b><small>OpenBao · bao<\/small>/)
   })
-  it('Guardrails & Vault: the gate and budgets, and the vault\'s backend with its references, never a value', () => {
+  it('Guardrails & Vault: the gate and budgets (?view=budgets), and the vault\'s backend with its references (?view=vault), never a value', () => {
     const vault = { state: 'on' as const, status: { backend: 'k8s-secret' as const, writable: true, refs: ['vault:providers/groq'] }, note: null }
-    const html = connect('policies', { vault })
-    expect(html).toContain('Secret Vault <span class="wb-tag ok">write-only</span>')
-    expect(html).toMatch(/data-backend="k8s-secret"><b>Kubernetes Secret<\/b>.*?in use · writable/)
-    expect(html).toMatch(/data-backend="openbao"><b>OpenBao<\/b>.*?not used/)
-    expect(html).toContain('<code>vault:providers/groq</code>')
-    expect(html).toContain('Deny-all by default')
-    expect(connect('policies', { vault: { state: 'viewer', status: null, note: null } })).toContain('The vault&#x27;s status is shown to admins (lab-admins) only.')
+    const budgetsHtml = connect('policies', { vault, initialGuardrailsView: 'budgets' })
+    expect(budgetsHtml).toContain('Deny-all by default')
+    const vaultHtml = connect('policies', { vault, initialGuardrailsView: 'vault' })
+    expect(vaultHtml).toContain('Secret Vault <span class="wb-tag ok">write-only</span>')
+    expect(vaultHtml).toMatch(/data-backend="k8s-secret"><b>Kubernetes Secret<\/b>.*?in use · writable/)
+    expect(vaultHtml).toMatch(/data-backend="openbao"><b>OpenBao<\/b>.*?not used/)
+    expect(vaultHtml).toContain('<code>vault:providers/groq</code>')
+    expect(connect('policies', { vault: { state: 'viewer', status: null, note: null }, initialGuardrailsView: 'vault' })).toContain('The vault&#x27;s status is shown to admins (lab-admins) only.')
   })
 })
 

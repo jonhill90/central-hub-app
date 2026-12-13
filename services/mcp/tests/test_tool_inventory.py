@@ -5,6 +5,7 @@ read-only tools (chat_list_threads, chat_read_thread, approval_list) are admin o
 """
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -73,3 +74,15 @@ def test_each_admin_gated_tool_refuses_a_signed_in_caller_who_is_not_an_admin(mo
 def test_no_read_only_tool_says_it_is_admin_only(name):
     tool = next(t for t in _tools() if t.name == name)
     assert "Admin only" not in (tool.description or "")
+
+
+def test_no_tool_reveals_a_vault_secret():
+    """Spec 0084: a vault secret is revealed only to a person, through the web app. No tool is named for it, and no
+    hub-mcp module names loop-engine's secret routes or sends X-Central-Hub-Reveal, so no agent can reach a reveal."""
+    names = [t.name for t in _tools()]
+    assert len(names) == 37
+    assert not [n for n in names if any(w in n for w in ("secret", "vault", "reveal", "credential"))]
+    for source in sorted(Path(server.__file__).parent.glob("*.py")):
+        text = source.read_text(encoding="utf-8").lower()
+        for word in ("workbench/secrets", "/reveal", "x-central-hub-reveal"):
+            assert word not in text, f"{source.name} names {word}"

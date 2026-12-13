@@ -46,22 +46,22 @@ describe('the avatar menu holds Preferences, a theme switch and sign out', () =>
   })
 })
 
-describe('IA v5 navigation: Preferences leaves the drawers, the Developer drawer arrives', () => {
-  it('has no profile item and a Developer drawer with System Architecture and API & Developer', () => {
+describe('IA v5 -> v6 navigation: Preferences stays out of the drawers, API & Developer keeps its own home', () => {
+  it('has no profile item; API & Developer lives in Build and System Architecture in System', () => {
     expect(DEFAULT_NAV_ITEMS.some((i) => i.id === 'profile')).toBe(false)
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'developer').map((i) => i.href)).toEqual(['/harness', '/developer/api'])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'admin').map((i) => i.href)).toEqual(['/connect/identity'])
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'developer-api')).toMatchObject({ href: '/developer/api', group: 'build' })
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'architecture')).toMatchObject({ href: '/harness', group: 'system' })
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'loops')?.label).toBe('Workflows')
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
     const nav = buildNav(loadCatalog('catalog'))
     expect(nav.account.map((l) => l.href)).toEqual(['/profile'])
     expect(nav.sections.flatMap((s) => s.links).some((l) => l.href === '/profile')).toBe(false)
   })
 
   const pages = DEFAULT_WORKSPACE_DOC.pages
-  it('v4 -> v5: an untouched v4 nav becomes the v5 defaults', () => {
+  it('v4 -> v6: an untouched v4 nav becomes the v6 defaults', () => {
     const out = migrateWorkspaceDoc({ schemaVersion: 4, theme: 'github', density: 'compact', navGroups: LEGACY_V4_NAV_GROUPS, navItems: LEGACY_V4_NAV_ITEMS, pages })!
-    expect(out.schemaVersion).toBe(5)
+    expect(out.schemaVersion).toBe(6)
     expect(out.navGroups).toEqual(DEFAULT_NAV_GROUPS)
     expect(out.navItems).toEqual(DEFAULT_NAV_ITEMS)
     expect(out.theme).toBe('github')
@@ -69,7 +69,7 @@ describe('IA v5 navigation: Preferences leaves the drawers, the Developer drawer
     expect(out.pages).toBe(pages)
     expect(migrateWorkspaceDoc(out)).toBe(out)
   })
-  it('v4 -> v5: a customized nav keeps edits, custom items and deletions; drops only an untouched profile', () => {
+  it('v4 -> v6: a customized nav keeps edits, custom items and deletions; drops only an untouched profile', () => {
     const renamed: HubNavItem = { ...LEGACY_V4_NAV_ITEMS.find((i) => i.id === 'systems')!, label: 'My Rack Wall' }
     const custom: HubNavItem = { id: 'team-runbook', label: 'Runbook', href: '/p/runbook', icon: 'book', group: 'team-links' }
     const drawer = { id: 'team-links', label: 'Team Links', icon: 'star', defaultOpen: true }
@@ -80,17 +80,18 @@ describe('IA v5 navigation: Preferences leaves the drawers, the Developer drawer
     }
     const out = migrateWorkspaceDoc(doc)!
     const byId = new Map(out.navItems.map((i) => [i.id, i]))
-    expect(out.schemaVersion).toBe(5)
+    expect(out.schemaVersion).toBe(6)
     expect(byId.has('profile')).toBe(false)
     expect(byId.has('signals')).toBe(false)
     expect(byId.get('systems')).toEqual(renamed)
     expect(byId.get('team-runbook')).toEqual(custom)
-    expect(byId.get('loops')).toMatchObject({ label: 'Workflows', group: 'operations' })
-    expect(byId.get('architecture')).toMatchObject({ href: '/harness', group: 'developer' })
-    expect(byId.get('developer-api')).toMatchObject({ href: '/developer/api', group: 'developer' })
-    expect(out.navGroups.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'developer', 'admin', 'team-links'])
+    expect(byId.get('loops')).toMatchObject({ label: 'Workflows', group: 'build' })
+    expect(byId.get('architecture')).toMatchObject({ href: '/harness', group: 'system' })
+    expect(byId.get('developer-api')).toMatchObject({ href: '/developer/api', group: 'build' })
+    // the edited Systems item keeps its v5 Infrastructure drawer; the custom drawer stays; unused untouched drawers go
+    expect(out.navGroups.map((g) => g.id)).toEqual(['build', 'operate', 'system', 'infra', 'team-links'])
   })
-  it('v4 -> v5: a profile item the user edited stays', () => {
+  it('v4 -> v6: a profile item the user edited stays', () => {
     const edited: HubNavItem = { ...LEGACY_V4_NAV_ITEMS.find((i) => i.id === 'profile')!, label: 'My Settings' }
     const out = migrateWorkspaceDoc({ schemaVersion: 4, theme: 'paperclip', density: 'comfortable', pages, navGroups: LEGACY_V4_NAV_GROUPS, navItems: LEGACY_V4_NAV_ITEMS.map((i) => (i.id === 'profile' ? edited : i)) })!
     expect(out.navItems.find((i) => i.id === 'profile')).toEqual(edited)

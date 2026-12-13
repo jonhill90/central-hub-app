@@ -151,9 +151,9 @@ describe('Composable Agent Profile Builder & empirical benchmark matrix (spec 00
 
 describe('Native Workspace Studio document tree & sync indicator (spec 0081)', () => {
   it('supports block creation, recursive column insertion, update, move, duplicate, and delete', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'developer', 'admin'])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/work', '/agents', '/studio'])
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'operate', 'system'])
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/runs', '/agents'])
     expect(DEFAULT_PAGES.map((p) => p.id)).toEqual(['home', 'studio-overview', 'studio-whiteboard'])
     expect(BLOCK_CATALOG.some((b) => b.type === 'AgentProfileBuilder')).toBe(true)
 

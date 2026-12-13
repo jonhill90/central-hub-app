@@ -156,26 +156,22 @@ const LIVE_HARNESS: HarnessView = {
   },
 }
 
-describe('IA v4 schemaVersion 5 sidebar, SSR_SIDE_LINKS=5, and 1:1 nav.ts sync', () => {
-  it('defines 5 pinned core links, 6 default-closed drawers, and 24 unique pathnames with zero query strings', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
+describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=4, and 1:1 nav.ts sync', () => {
+  it('defines 4 pinned core links, 3 default-closed drawers, and 24 unique pathnames with zero query strings', () => {
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
 
     const core = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core')
     expect(core.map((i) => [i.label, i.href])).toEqual([
       ['Home', '/'],
       ['Chat', '/chat'],
-      ['Work', '/work'],
+      ['Runs', '/runs'],
       ['Agents', '/agents'],
-      ['Studio', '/studio'],
     ])
 
     expect(DEFAULT_NAV_GROUPS).toEqual([
-      { id: 'operations', label: 'Operations', icon: 'activity', defaultOpen: false },
-      { id: 'connect', label: 'AI & Harnesses', icon: 'cpu', defaultOpen: false },
-      { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
-      { id: 'infra', label: 'Infrastructure', icon: 'server', defaultOpen: false },
-      { id: 'developer', label: 'Developer', icon: 'code', defaultOpen: false },
-      { id: 'admin', label: 'Admin', icon: 'settings', defaultOpen: false },
+      { id: 'build', label: 'Build', icon: 'hammer', defaultOpen: false },
+      { id: 'operate', label: 'Operate', icon: 'activity', defaultOpen: false },
+      { id: 'system', label: 'System', icon: 'server', defaultOpen: false },
     ])
 
     expect(DEFAULT_NAV_ITEMS).toHaveLength(24)
@@ -191,23 +187,20 @@ describe('IA v4 schemaVersion 5 sidebar, SSR_SIDE_LINKS=5, and 1:1 nav.ts sync',
       expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, item.href)?.id).toBe(item.id)
     }
 
-    // SSR <nav id="side"> keeps exact 5 core links when drawers are closed (CI SSR_SIDE_LINKS=5 gate)
+    // SSR <nav id="side"> keeps exact 4 pinned core links when drawers are closed (CI SSR_SIDE_LINKS=4 gate)
     pathname = '/'
     const shellHtml = html(createElement(Shell, { nav: buildNav(loadCatalog('catalog')), children: createElement('p', null, 'ok') }))
     const sideHtml = shellHtml.match(/<nav id="side"[\s\S]*?<\/nav>/)?.[0] ?? ''
-    expect((sideHtml.match(/<a /g) ?? []).length).toBe(5)
+    expect((sideHtml.match(/<a /g) ?? []).length).toBe(4)
   })
 
-  it('syncs src/lib/nav.ts labels, groups, and longest-prefix currentLink 1:1 with v4 DEFAULT_NAV_ITEMS', () => {
+  it('syncs src/lib/nav.ts labels, groups, and longest-prefix currentLink 1:1 with v6 DEFAULT_NAV_ITEMS', () => {
     const nav = buildNav(loadCatalog('catalog'))
     expect(nav.sections.map((s) => [s.id, s.label])).toEqual([
       ['core', 'Core'],
-      ['operations', 'Operations'],
-      ['connect', 'AI & Harnesses'],
-      ['knowledge', 'Knowledge'],
-      ['infra', 'Infrastructure'],
-      ['developer', 'Developer'],
-      ['admin', 'Admin'],
+      ['build', 'Build'],
+      ['operate', 'Operate'],
+      ['system', 'System'],
     ])
 
     for (const group of DEFAULT_NAV_GROUPS) {
@@ -221,15 +214,15 @@ describe('IA v4 schemaVersion 5 sidebar, SSR_SIDE_LINKS=5, and 1:1 nav.ts sync',
 
     expect(currentLink(nav, '/operations/approvals')).toMatchObject({ id: 'approvals', label: 'Approvals' })
     expect(currentLink(nav, '/connect/harnesses')).toMatchObject({ id: 'connect-harnesses', label: 'Agent Harnesses' })
-    expect(currentLink(nav, '/systems/sandboxes')).toMatchObject({ id: 'sandboxes', label: 'Sandboxes & Boxes' })
-    expect(currentLink(nav, '/systems')).toMatchObject({ id: 'systems', label: 'Fleet & Hosts' })
+    expect(currentLink(nav, '/systems/sandboxes')).toMatchObject({ id: 'sandboxes', label: 'Sandboxes' })
+    expect(currentLink(nav, '/systems')).toMatchObject({ id: 'systems', label: 'Systems & Fleet' })
     expect(currentLink(nav, '/connect/systems')).toMatchObject({ id: 'connect-sys', label: 'Service Integrations' })
-    expect(currentLink(nav, '/connect')).toMatchObject({ id: 'connect-ai', label: 'Models & Providers' })
+    expect(currentLink(nav, '/connect')).toMatchObject({ id: 'connect-ai', label: 'AI Models' })
   })
 })
 
-describe('lossless migrateWorkspaceDoc v1 -> v2 -> v3 -> v4 chain', () => {
-  it('auto-upgrades untouched v1, v2, and v3 docs to schemaVersion 5 defaults while preserving theme, density, and pages', () => {
+describe('lossless migrateWorkspaceDoc v1 -> ... -> v6 chain', () => {
+  it('auto-upgrades untouched v1, v2, and v3 docs to schemaVersion 6 defaults while preserving theme, density, and pages', () => {
     const customPages = [
       ...DEFAULT_WORKSPACE_DOC.pages,
       { id: 'pg-1', slug: 'ops', name: 'Ops', kind: 'custom' as const, blocks: [] },
@@ -240,7 +233,7 @@ describe('lossless migrateWorkspaceDoc v1 -> v2 -> v3 -> v4 chain', () => {
       { schemaVersion: 3, theme: 'azure', density: 'compact', navGroups: LEGACY_V3_NAV_GROUPS, navItems: LEGACY_V3_NAV_ITEMS, pages: customPages },
     ]) {
       const out = migrateWorkspaceDoc(legacy)!
-      expect(out.schemaVersion).toBe(5)
+      expect(out.schemaVersion).toBe(6)
       expect(out.navGroups).toEqual(DEFAULT_NAV_GROUPS)
       expect(out.navItems).toEqual(DEFAULT_NAV_ITEMS)
       expect(out.theme).toBe(legacy.theme)
@@ -276,19 +269,19 @@ describe('lossless migrateWorkspaceDoc v1 -> v2 -> v3 -> v4 chain', () => {
       pages: DEFAULT_WORKSPACE_DOC.pages,
     }
     const outDeleted = migrateWorkspaceDoc(deletedAprV3)!
-    expect(outDeleted.schemaVersion).toBe(5)
+    expect(outDeleted.schemaVersion).toBe(6)
     const byIdDeleted = new Map(outDeleted.navItems.map((i) => [i.id, i]))
     expect(byIdDeleted.has('connect-apr')).toBe(false)
     expect(byIdDeleted.has('approvals')).toBe(false)
     expect(byIdDeleted.has('signals')).toBe(false)
     expect(byIdDeleted.get('systems')).toEqual(renamedSystems)
     expect(byIdDeleted.get('team-runbook')).toEqual(customItem)
-    expect(byIdDeleted.get('connect-harnesses')).toMatchObject({ href: '/connect/harnesses', group: 'connect' })
-    expect(byIdDeleted.get('sandboxes')).toMatchObject({ href: '/systems/sandboxes', group: 'infra' })
-    expect(byIdDeleted.get('runs')).toMatchObject({ href: '/runs', group: 'operations' })
-    expect(byIdDeleted.get('loops')).toMatchObject({ label: 'Workflows', group: 'operations' })
+    expect(byIdDeleted.get('connect-harnesses')).toMatchObject({ href: '/connect/harnesses', group: 'operate' })
+    expect(byIdDeleted.get('sandboxes')).toMatchObject({ href: '/systems/sandboxes', group: 'system' })
+    expect(byIdDeleted.get('runs')).toMatchObject({ href: '/runs', group: 'core' })
+    expect(byIdDeleted.get('loops')).toMatchObject({ label: 'Workflows', group: 'build' })
     expect(outDeleted.navGroups.some((g) => g.id === 'team-links')).toBe(true)
-    expect(outDeleted.navGroups[0]?.id).toBe('operations')
+    expect(outDeleted.navGroups[0]?.id).toBe('build')
 
     // Case B: untouched connect-apr in a customized v3 doc remaps cleanly to approvals (/operations/approvals)
     const keptAprV3 = {
@@ -304,7 +297,7 @@ describe('lossless migrateWorkspaceDoc v1 -> v2 -> v3 -> v4 chain', () => {
       id: 'approvals',
       label: 'Approvals',
       href: '/operations/approvals',
-      group: 'operations',
+      group: 'operate',
     })
 
     // Case C: user already had a custom nav item with id 'approvals' -> BOTH survive without collision or data loss

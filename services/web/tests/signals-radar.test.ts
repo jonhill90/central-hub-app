@@ -486,7 +486,7 @@ describe('/signals UI, honest degraded states, safe links, and sidebar nav wirin
     const navItem = DEFAULT_NAV_ITEMS.find((i) => i.id === 'signals')
     expect(navItem).toBeDefined()
     expect(navItem?.href).toBe('/signals')
-    expect(navItem?.label).toBe('Signals Radar')
+    expect(navItem?.label).toBe('Signals')  // IA v6 (design spec fnv1a-7e19f85e 1A) label
     expect(navItem?.icon).toBe('radar')
     expect(HUB_ICON_NAMES).toContain('radar')
     expect(HUB_ICONS.radar).toBeDefined()

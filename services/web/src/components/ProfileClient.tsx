@@ -1,6 +1,6 @@
 'use client'
 // /profile's two calm cards: session & identity (with deep link to /connect/identity and a compact Profile Photo row), and display
-// & cockpit defaults (synced with HubWorkspaceDoc's 5 theme presets + density without touching hub-workspace-doc.ts).
+// & cockpit defaults (synced with HubWorkspaceDoc's 6 theme presets (Linear Mono the default) + density without touching hub-workspace-doc.ts).
 // An uploaded image is cut to a centred square and redrawn at 128 by 128 pixels on a canvas here, then kept only as a
 // PNG, WebP or JPEG data URL of at most 64 KB; SVG is never taken.
 import Link from 'next/link'
@@ -21,6 +21,7 @@ const UPLOAD_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 const UPLOAD_MAX = 8 * 1024 * 1024
 
 export const PROFILE_THEME_PRESETS: readonly [HubThemePreset, string][] = [
+  ['linear-mono', 'Linear Mono'],
   ['paperclip', 'Paperclip'],
   ['hill90', 'Hill90'],
   ['github', 'GitHub'],

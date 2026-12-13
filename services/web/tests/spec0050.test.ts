@@ -161,12 +161,12 @@ describe('/facts: the living graph is the default view (spec 0050)', () => {
 // Spec 0055 replaced spec 0050's 18-term /dictionary (visual-dictionary.ts, VisualDictionaryClient, VisualDiagramSvg) with
 // the complete animated dictionary; tests/spec0055.test.ts proves the page. Its place in the menu is unchanged.
 describe('the visual dictionary (spec 0050)', () => {
-  it('is in the side menu under Knowledge (IA v4) and in the command palette', () => {
+  it('is in the side menu under Build (IA v6) and in the command palette', () => {
     const nav = buildNav(loadCatalog('catalog'))
-    expect(nav.sections.find((s) => s.id === 'knowledge')!.links.map((l) => l.href)).toContain('/dictionary')
+    expect(nav.sections.find((s) => s.id === 'build')!.links.map((l) => l.href)).toContain('/dictionary')
     expect(filterLinks(flattenNav(nav), 'dict').map((l) => l.href)).toEqual(['/dictionary'])
-    // Spec 0081: CleanSidebarNav renders the six core workspace links open on SSR (drawers collapsed by default).
-    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 5')
+    // Design spec fnv1a-7e19f85e 1A: CleanSidebarNav renders the four pinned core links open on SSR (drawers collapsed).
+    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 4')
   })
 })
 

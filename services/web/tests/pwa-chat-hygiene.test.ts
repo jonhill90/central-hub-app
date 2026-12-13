@@ -329,22 +329,23 @@ describe('TinkerChat SSR surface badges and honest inline pending approvals', ()
 })
 
 describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio route target & guardrails', () => {
-  it('includes AI tooling in connect drawer, Service Integrations in infra, Approvals in operations, and Identity & SSO in admin with unique pathnames', () => {
-    const connectItems = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'connect')
-    expect(connectItems.map((i) => i.href)).toEqual([
+  it('includes AI tooling and Approvals in the Operate drawer, and Service Integrations and Identity & SSO in System, with unique pathnames (IA v6)', () => {
+    const operateItems = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'operate')
+    expect(operateItems.map((i) => i.href)).toEqual([
+      '/operations/approvals',
       '/connect',
       '/connect/harnesses',
       '/connect/extensions',
       '/connect/guardrails',
     ])
-    expect(connectItems.find((i) => i.href === '/connect')?.label).toBe('Models & Providers')
-    expect(connectItems.find((i) => i.href === '/connect/harnesses')?.label).toBe('Agent Harnesses')
-    expect(connectItems.find((i) => i.href === '/connect/extensions')?.label).toBe('Skills & MCP')
-    expect(connectItems.find((i) => i.href === '/connect/guardrails')?.label).toBe('Guardrails & Vault')
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/operations/approvals' && i.group === 'operations')?.label).toBe('Approvals')
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/systems/sandboxes' && i.group === 'infra')?.label).toBe('Sandboxes & Boxes')
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/connect/systems' && i.group === 'infra')?.label).toBe('Service Integrations')
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/connect/identity' && i.group === 'admin')?.label).toBe('Identity & SSO')
+    expect(operateItems.find((i) => i.href === '/connect')?.label).toBe('AI Models')
+    expect(operateItems.find((i) => i.href === '/connect/harnesses')?.label).toBe('Agent Harnesses')
+    expect(operateItems.find((i) => i.href === '/connect/extensions')?.label).toBe('Skills & MCP')
+    expect(operateItems.find((i) => i.href === '/connect/guardrails')?.label).toBe('Guardrails & Vault')
+    expect(operateItems.find((i) => i.href === '/operations/approvals')?.label).toBe('Approvals')
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/systems/sandboxes' && i.group === 'system')?.label).toBe('Sandboxes')
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/connect/systems' && i.group === 'system')?.label).toBe('Service Integrations')
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/connect/identity' && i.group === 'system')?.label).toBe('Identity & SSO')
 
     for (const item of DEFAULT_NAV_ITEMS) {
       expect(HUB_ICON_NAMES).toContain(item.icon)
@@ -362,12 +363,12 @@ describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio 
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/runs/run-99')?.href).toBe('/runs')
   })
 
-  it('IA v4: the Knowledge drawer items carry valid icons and Studio is the fifth core link', () => {
-    const knowledge = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'knowledge')
-    expect(knowledge.map((i) => i.href)).toEqual(['/notebook', '/facts', '/knowledge/library', '/knowledge/memories', '/signals', '/dictionary'])
-    for (const item of knowledge) expect(HUB_ICONS[item.icon], item.icon).toBeDefined()
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/work', '/agents', '/studio'])
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/knowledge/memories')?.label).toBe('Run Memories')
+  it('IA v6: the Build drawer items carry valid icons and the core is the four pins', () => {
+    const build = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'build')
+    expect(build.map((i) => i.href)).toEqual(['/work', '/loops', '/studio', '/developer/api', '/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/signals'])
+    for (const item of build) expect(HUB_ICONS[item.icon], item.icon).toBeDefined()
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/runs', '/agents'])
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/knowledge/memories')?.label).toBe('Memories')
   })
 
   it('contains zero hardcoded All Go badges in hub-workspace-doc.ts', () => {

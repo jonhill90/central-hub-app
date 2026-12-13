@@ -5,11 +5,24 @@ import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Bell, ExternalLink, KeyRound, LogIn, LogOut, Moon, Sun, UserRound } from 'lucide-react'
 import type { PendingAsks, Viewer } from '@/lib/viewer'
+import type { HubThemePreset } from '@/lib/hub-workspace-doc'
 import { DEFAULT_PREFS, PREFS_EVENT, PREFS_KEY, THEME_EVENT, applyMotion, loadPrefs, setTheme, type Prefs } from '@/lib/profile-prefs'
 import { AvatarFace } from './AvatarFace'
 import { when } from './RunParts'
+import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 
 type Theme = 'dark' | 'light'
+
+/** The workspace theme presets, in cycle order, each with its swatch token (tokens.css). Linear Mono is the default
+ *  (design spec fnv1a-7e19f85e 10A: crisp monochrome with emerald live dots). */
+export const HUB_THEME_PRESETS: readonly { id: HubThemePreset; label: string; swatch: string }[] = [
+  { id: 'linear-mono', label: 'Linear Mono', swatch: 'var(--swatch-linear-mono)' },
+  { id: 'paperclip', label: 'Paperclip', swatch: 'var(--swatch-paperclip)' },
+  { id: 'hill90', label: 'Hill90', swatch: 'var(--swatch-hill90)' },
+  { id: 'github', label: 'GitHub', swatch: 'var(--swatch-github)' },
+  { id: 'azure', label: 'Azure', swatch: 'var(--swatch-azure)' },
+  { id: 'light', label: 'Light', swatch: 'var(--swatch-light)' },
+]
 
 /** The theme the browser is showing: the saved choice, else the system setting. */
 function current(): Theme {
@@ -143,6 +156,24 @@ function ThemeChoice() {
   )
 }
 
+/** The avatar menu's preset swatches: one pressed-state dot per workspace theme preset, saved in the workspace doc. */
+function PresetChoice() {
+  const { doc, setDoc } = useHubWorkspace()
+  const pick = (id: HubThemePreset) => {
+    setDoc((prev) => ({ ...prev, theme: id }))
+    setTheme(id === 'light' ? 'light' : 'dark')
+  }
+  return (
+    <div className="account-presets" role="group" aria-label="Theme preset">
+      {HUB_THEME_PRESETS.map((t) => (
+        <button key={t.id} type="button" className="account-preset" aria-pressed={doc.theme === t.id} title={t.label} aria-label={t.label} onClick={() => pick(t.id)}>
+          <span className="account-preset-dot" style={{ background: t.swatch }} aria-hidden="true" />
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /** The menu under the avatar: who is signed in and in which mode, `Preferences` (/profile), a quick theme switch, and
  *  sign out or sign in. Sign out and sign in are plain links, so nothing prefetches them on hover. */
 export function AccountMenu({ viewer, prefs, close = () => {} }: { viewer: Viewer; prefs: Prefs; close?: () => void }) {
@@ -167,6 +198,7 @@ export function AccountMenu({ viewer, prefs, close = () => {} }: { viewer: Viewe
         )}
       </ul>
       <ThemeChoice />
+      <PresetChoice />
       <ul className="menu-list">
         {viewer.authMode === 'oidc' && viewer.signedIn && <li><a href="/auth/logout"><LogOut size={16} aria-hidden="true" />Sign out</a></li>}
         {viewer.authMode === 'oidc' && !viewer.signedIn && <li><a href="/auth/login"><LogIn size={16} aria-hidden="true" />Sign in</a></li>}

@@ -42,7 +42,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     loadTinkerLiveData(),
   ])
   return (
-    <html lang="en" data-theme="dark" data-theme-preset="paperclip" data-density="comfortable">
+    <html lang="en" data-theme="dark" data-theme-preset="linear-mono" data-density="comfortable">
       <body>
         <HubWorkspaceProvider>
           <Shell nav={buildNav(catalog)} viewer={viewer} asks={asks} canSendTasks={canSendTasks} liveData={liveData}>

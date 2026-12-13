@@ -1,7 +1,19 @@
 /* Spec 0077: the workspace v2 styles, imported once from src/app/layout.tsx after app.css and motion.css. Every rule is
    scoped under one of this spec's roots (.chw for /chat, .scc for /systems, .cp for /connect, .arp for /connect/identity)
    so it layers over app.css without changing another page. Slate tokens only (tokens.css): no colour is named here. */
-main:has(.chw), .chw { --topbar-h: 56px; --chw-head-h: 52px; }
+main:has(.chw), .chw { --chw-head-h: 52px; }
+
+/* --- The top bar (design spec fnv1a-7e19f85e 2A): an ultra-slim 44px bar, breadcrumb, Cmd+K and avatar --------------
+   `--topbar-h` is the one height every viewport-fit rule subtracts. `html .shell .topbar` outranks tinker-v2.css's
+   `.shell .topbar`, which loads later. */
+:root { --topbar-h: 44px; }
+html .shell .topbar { height: calc(var(--topbar-h) + env(safe-area-inset-top, 0px)); }
+@media (min-width: 721px) { html .shell .side { top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px)); height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top, 0px)); } }
+html .tkr-chat-shell { height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top, 0px)); }
+.account-presets { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 4px; }
+.account-preset { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; background: transparent; border: 1px solid var(--border); border-radius: 50%; cursor: pointer; }
+.account-preset[aria-pressed='true'] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.account-preset-dot { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--border-strong); }
 
 /* --- /chat: the command workspace ------------------------------------------------------------------------------------- */
 main:has(.chw) { max-width: none; padding: 0; }
@@ -428,8 +440,8 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
    splits into side-by-side panes that each scroll on their own (`.hub-sf-split`). The fit applies only on a desktop
    viewport (wider than 900px and at least 560px tall); phones, tablets and short windows keep natural outer scroll, so
    the PWA stays comfortable. Long-form reading pages (/notebook/[...path], /dictionary) never use these classes.
-   Height maths: 100dvh minus the top bar (54px + safe area) minus the vertical padding of <main> (--pad-main). */
-:root { --sf-pad-y: 48px; --sf-gap: 0.75rem; --sf-chrome: calc(54px + env(safe-area-inset-top, 0px) + var(--sf-pad-y)); }
+   Height maths: 100dvh minus the top bar (44px + safe area, design spec 2A) minus the vertical padding of <main> (--pad-main). */
+:root { --sf-pad-y: 48px; --sf-gap: 0.75rem; --sf-chrome: calc(44px + env(safe-area-inset-top, 0px) + var(--sf-pad-y)); }
 :root[data-density='compact'] { --sf-pad-y: 28px; }
 
 @media (min-width: 901px) and (min-height: 560px) {
@@ -521,4 +533,51 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
 }
 @media (min-width: 1200px) and (min-height: 560px) {
   .hub-sf-page .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* --- /studio?view=speedrun: the Design Speedrun engine (design spec fnv1a-7e19f85e 16Y) -----------------------------
+   Wireframes render in sandboxed iframes; tokens only. On a desktop the cards fill the Screenfit split's left pane and the
+   compiled spec scrolls in the right one; elsewhere everything stacks and the page scrolls. */
+.srx-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.srx-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.srx-title h1 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 20px; }
+.srx-head .cx-view-bar, .hub-puck-toolbar .cx-view-bar { margin: 0; }
+.srx-progress { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
+.srx-tick { height: 3px; background: var(--border); border-radius: 999px; }
+.srx-tick.on { background: var(--accent); }
+.srx-tick.cur { background: var(--live); }
+.srx-body { display: grid; gap: var(--sf-gap); }
+.srx-stage { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.srx-q h2 { margin: 2px 0; font-size: 16px; }
+.srx-q p { margin: 0; }
+.srx-n { font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); }
+.srx-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.srx-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.srx-card.on { border-color: var(--accent); }
+.srx-pick { display: flex; align-items: center; gap: 8px; padding: 7px 10px; text-align: left; color: var(--text); background: transparent; border: 0; border-bottom: 1px solid var(--border-subtle); cursor: pointer; }
+.srx-pick:hover, .srx-pick:focus-visible { background: var(--raised); }
+.srx-pick .srx-label { flex: 1 1 auto; min-width: 0; font-weight: 600; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.srx-pick kbd, .srx-keys kbd { padding: 0 5px; font-size: 11px; border: 1px solid var(--border-strong); border-radius: calc(var(--radius) / 2); background: var(--surface-subtle); }
+.srx-frame { display: block; width: 100%; height: 220px; border: 0; background: var(--bg); pointer-events: none; }
+.srx-keys { margin: 0; }
+.srx-done { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.srx-done svg { color: var(--live); }
+.srx-out { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.srx-out .kv { margin: 0; }
+.srx-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.srx-actions .btn { padding: 4px 10px; min-height: 0; font-size: 12.5px; }
+.srx-decisions { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); }
+.srx-decisions strong { color: var(--text); }
+.srx-json { margin: 0; padding: 10px; max-height: 320px; overflow: auto; font-size: 11.5px; color: var(--text); background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+
+@media (min-width: 901px) and (min-height: 560px) {
+  .srx .srx-body { grid-template-columns: minmax(0, 1fr) 340px; }
+  .srx .srx-stage { min-height: 0; }
+  .srx .srx-stage > * { flex: 0 0 auto; }
+  .srx .srx-cards { flex: 1 1 0; min-height: 0; grid-auto-rows: minmax(0, 1fr); }
+  .srx .srx-abcd { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .srx .srx-yn { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); }
+  .srx .srx-card { min-height: 0; }
+  .srx .srx-frame { flex: 1 1 0; height: auto; min-height: 0; }
+  .srx .srx-json { max-height: none; flex: 1 1 auto; }
 }

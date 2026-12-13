@@ -36,18 +36,15 @@ const LEAK = new RegExp(['/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini'
 
 describe('the side menu synced with IA v4 (spec 0067 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('has Core and the six IA v5 drawers with 24 sidebar links + Preferences in account, and /harness named System Architecture', () => {
-    expect(nav.sections.map((s) => s.label)).toEqual(['Core', 'Operations', 'AI & Harnesses', 'Knowledge', 'Infrastructure', 'Developer', 'Admin'])
+  it('has Core and the three IA v6 drawers with 24 sidebar links + Preferences in account, and /harness named System Architecture', () => {
+    expect(nav.sections.map((s) => s.label)).toEqual(['Core', 'Build', 'Operate', 'System'])
     const links = nav.sections.flatMap((s) => s.links)
     expect(links).toHaveLength(24)
     expect(links.map((l) => l.href)).toEqual([
-      '/', '/chat', '/work', '/agents', '/studio',
-      '/runs', '/operations/approvals', '/loops',
-      '/connect', '/connect/harnesses', '/connect/extensions', '/connect/guardrails',
-      '/notebook', '/facts', '/knowledge/library', '/knowledge/memories', '/signals', '/dictionary',
-      '/systems', '/systems/sandboxes', '/connect/systems',
-      '/harness', '/developer/api',
-      '/connect/identity',
+      '/', '/chat', '/runs', '/agents',
+      '/work', '/loops', '/studio', '/developer/api', '/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/signals',
+      '/operations/approvals', '/connect', '/connect/harnesses', '/connect/extensions', '/connect/guardrails',
+      '/systems', '/systems/sandboxes', '/connect/systems', '/connect/identity', '/harness',
     ])
     const harness = links.find((l) => l.href === '/harness')!
     expect(harness.label).toBe('System Architecture')
@@ -68,8 +65,8 @@ describe('the side menu synced with IA v4 (spec 0067 + IA v4)', () => {
     expect(filterLinks(links, 'loops').map((l) => l.href)).toEqual(['/loops'])
     expect(filterLinks(links, 'harness').map((l) => l.href)).toEqual(['/connect/harnesses', '/harness'])
   })
-  it('CI counts the five core links open in the side menu on SSR (spec 0081)', () => {
-    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 5')
+  it('CI counts the four pinned core links open in the side menu on SSR (design spec fnv1a-7e19f85e 1A)', () => {
+    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 4')
   })
 })
 

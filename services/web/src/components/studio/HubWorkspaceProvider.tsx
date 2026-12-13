@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import {
   DEFAULT_WORKSPACE_DOC,
+  isEmptyRoutePage,
   migrateWorkspaceDoc,
   type HubPageDoc,
   type HubRouteSlotMode,
@@ -123,7 +124,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
       navItems: next.navItems,
       // Untouched route pages (no blocks, not replacing) are scaffolding and never leave the browser.
       pages: next.pages
-        .filter((pg) => !(pg.kind === 'route' && pg.blocks.length === 0 && pg.routeSlotMode !== 'replace'))
+        .filter((pg) => !isEmptyRoutePage(pg))
         .slice(0, 40)
         .map((pg) => ({
           id: pg.id,

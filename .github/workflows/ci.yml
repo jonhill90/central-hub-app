@@ -337,7 +337,9 @@ jobs:
           # Spec 0076: Loops gets its own link under Command, thirteen workspaces, so thirteen plus four = seventeen.
           # Spec 0081 + IA v3: CleanSidebarNav shows the five core workspace links open on SSR (Home, Chat, Work, Agents,
           # Studio; Knowledge moved into its own collapsed Knowledge drawer), so <nav id="side">...</nav> holds five links.
-          test "$n" -eq 5
+          # Design Speedrun fnv1a-7e19f85e 1A (schemaVersion 6): four pinned core links open on SSR (Home, Chat, Runs,
+          # Agents); Work and Studio moved into the collapsed Build drawer, so <nav id="side">...</nav> holds four links.
+          test "$n" -eq 4
   image:
     runs-on: ubuntu-latest
     defaults:

@@ -63,11 +63,34 @@
   --swatch-github: rgb(13 17 23);
   --swatch-azure: rgb(17 20 24);
   --swatch-light: rgb(246 248 250);
+  --swatch-linear-mono: rgb(11 12 14);
+  /* design spec fnv1a-7e19f85e 10A: the emerald live-status dot, defined here so var(--live) resolves on every preset */
+  --live: rgb(63 185 80);
   --stage-bg: rgb(7 11 18);
   --stage-glow: rgb(22 34 54);
   --stage-deep: rgb(9 14 24);
   --stage-ink: rgb(205 217 229);
   --owner-accent: rgb(192 132 252);
+}
+
+:root[data-theme-preset='linear-mono'] {
+  --bg: rgb(11 12 14);
+  --bg-subtle: rgb(14 15 18);
+  --surface: rgb(19 20 23);
+  --surface-subtle: rgb(16 17 20);
+  --raised: rgb(26 28 32);
+  --border: rgb(36 38 43);
+  --border-subtle: rgb(28 30 35);
+  --border-strong: rgb(54 57 64);
+  --text: rgb(236 238 241);
+  --muted: rgb(128 132 140);
+  --accent: rgb(214 216 220);
+  --accent-hover: rgb(236 238 241);
+  --accent-fill: rgb(42 45 52);
+  --accent-soft: rgb(214 216 220 / 0.10);
+  --on-accent: rgb(236 238 241);
+  --live: rgb(63 185 80);
+  --radius: 5px;
 }
 
 :root[data-theme-preset='hill90'] {

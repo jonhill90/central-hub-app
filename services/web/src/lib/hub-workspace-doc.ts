@@ -1,4 +1,4 @@
-export type HubThemePreset = 'hill90' | 'paperclip' | 'github' | 'azure' | 'light'
+export type HubThemePreset = 'linear-mono' | 'hill90' | 'paperclip' | 'github' | 'azure' | 'light'
 export type HubDensity = 'comfortable' | 'compact'
 
 export interface HubNavGroup {
@@ -57,12 +57,13 @@ export interface HubPageDoc {
   blocks: HubBlock[]
   /** Only for `kind: 'route'` pages: the normalized built-in pathname this page customizes (e.g. `/systems`). */
   routePath?: string
-  /** Only for route pages: where the Studio blocks render relative to the built-in view. Defaults to `above`. */
+  /** Only for route pages: where the Studio blocks render relative to the built-in view. New route pages start as `replace`
+   *  (design spec fnv1a-7e19f85e 9C: a full widget grid for any page); a page with no blocks never hides the built-in view. */
   routeSlotMode?: HubRouteSlotMode
 }
 
 export interface HubWorkspaceDoc {
-  schemaVersion: 5
+  schemaVersion: 6
   theme: HubThemePreset
   density: HubDensity
   navGroups: HubNavGroup[]
@@ -344,8 +345,8 @@ export const LEGACY_V4_NAV_ITEMS: HubNavItem[] = [
   { id: 'profile', label: 'Preferences', href: '/profile', icon: 'user', group: 'admin' },
 ]
 
-/** IA v5 (schemaVersion 5): six drawers where every item has a unique SSR-safe pathname (Operations, AI & Harnesses, Knowledge, Infrastructure, Developer, Admin) while core stays at five pinned links. `Preferences` (`/profile`) lives in the top-right avatar menu, not in a drawer. */
-export const DEFAULT_NAV_GROUPS: HubNavGroup[] = [
+/** The schemaVersion 5 defaults, frozen: used only to tell an untouched v5 doc from a customized one. */
+export const LEGACY_V5_NAV_GROUPS: HubNavGroup[] = [
   { id: 'operations', label: 'Operations', icon: 'activity', defaultOpen: false },
   { id: 'connect', label: 'AI & Harnesses', icon: 'cpu', defaultOpen: false },
   { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
@@ -354,7 +355,7 @@ export const DEFAULT_NAV_GROUPS: HubNavGroup[] = [
   { id: 'admin', label: 'Admin', icon: 'settings', defaultOpen: false },
 ]
 
-export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
+export const LEGACY_V5_NAV_ITEMS: HubNavItem[] = [
   { id: 'home', label: 'Home', href: '/', icon: 'home', group: 'core', pageId: 'home' },
   { id: 'chat', label: 'Chat', href: '/chat', icon: 'chat', group: 'core' },
   { id: 'tasks', label: 'Work', href: '/work', icon: 'tasks', group: 'core' },
@@ -385,6 +386,47 @@ export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
   { id: 'developer-api', label: 'API & Developer', href: '/developer/api', icon: 'code', group: 'developer' },
 
   { id: 'connect-id', label: 'Identity & SSO', href: '/connect/identity', icon: 'shield', group: 'admin' },
+]
+
+/**
+ * IA v6 (schemaVersion 6, design spec fnv1a-7e19f85e 1A): four pinned core links (Home, Chat, Runs, Agents) that render
+ * open on SSR, and three collapsible drawers, Build, Operate and System. Every item keeps its v5 id and unique pathname.
+ * `Preferences` (`/profile`) stays in the top-right avatar menu.
+ */
+export const DEFAULT_NAV_GROUPS: HubNavGroup[] = [
+  { id: 'build', label: 'Build', icon: 'hammer', defaultOpen: false },
+  { id: 'operate', label: 'Operate', icon: 'activity', defaultOpen: false },
+  { id: 'system', label: 'System', icon: 'server', defaultOpen: false },
+]
+
+export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
+  { id: 'home', label: 'Home', href: '/', icon: 'home', group: 'core', pageId: 'home' },
+  { id: 'chat', label: 'Chat', href: '/chat', icon: 'chat', group: 'core' },
+  { id: 'runs', label: 'Runs', href: '/runs', icon: 'activity', group: 'core' },
+  { id: 'agents', label: 'Agents', href: '/agents', icon: 'bot', group: 'core' },
+
+  { id: 'tasks', label: 'Work', href: '/work', icon: 'tasks', group: 'build' },
+  { id: 'loops', label: 'Workflows', href: '/loops', icon: 'workflow', group: 'build' },
+  { id: 'dashboards', label: 'Studio', href: '/studio', icon: 'dashboard', group: 'build', pageId: 'studio-overview' },
+  { id: 'developer-api', label: 'API & Developer', href: '/developer/api', icon: 'code', group: 'build' },
+  { id: 'notebook', label: 'Notebook', href: '/notebook', icon: 'book', group: 'build' },
+  { id: 'library', label: 'Library & Context', href: '/knowledge/library', icon: 'database', group: 'build' },
+  { id: 'memories', label: 'Memories', href: '/knowledge/memories', icon: 'sparkles', group: 'build' },
+  { id: 'dictionary', label: 'Dictionary', href: '/dictionary', icon: 'booka', group: 'build' },
+  { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'build' },
+  { id: 'signals', label: 'Signals', href: '/signals', icon: 'radar', group: 'build' },
+
+  { id: 'approvals', label: 'Approvals', href: '/operations/approvals', icon: 'bell', group: 'operate' },
+  { id: 'connect-ai', label: 'AI Models', href: '/connect', icon: 'cpu', group: 'operate' },
+  { id: 'connect-harnesses', label: 'Agent Harnesses', href: '/connect/harnesses', icon: 'terminal', group: 'operate' },
+  { id: 'connect-ext', label: 'Skills & MCP', href: '/connect/extensions', icon: 'sparkles', group: 'operate' },
+  { id: 'connect-grd', label: 'Guardrails & Vault', href: '/connect/guardrails', icon: 'lock', group: 'operate' },
+
+  { id: 'systems', label: 'Systems & Fleet', href: '/systems', icon: 'server', group: 'system' },
+  { id: 'sandboxes', label: 'Sandboxes', href: '/systems/sandboxes', icon: 'monitor', group: 'system' },
+  { id: 'connect-sys', label: 'Service Integrations', href: '/connect/systems', icon: 'plug', group: 'system' },
+  { id: 'connect-id', label: 'Identity & SSO', href: '/connect/identity', icon: 'shield', group: 'system' },
+  { id: 'architecture', label: 'System Architecture', href: '/harness', icon: 'layers', group: 'system' },
 ]
 
 /** The schemaVersion 3 defaults, frozen: used only to tell an untouched v3 doc from a customized one. */
@@ -616,8 +658,8 @@ export const DEFAULT_PAGES: HubPageDoc[] = [
 ]
 
 export const DEFAULT_WORKSPACE_DOC: HubWorkspaceDoc = {
-  schemaVersion: 5,
-  theme: 'paperclip',
+  schemaVersion: 6,
+  theme: 'linear-mono',
   density: 'comfortable',
   navGroups: DEFAULT_NAV_GROUPS,
   navItems: DEFAULT_NAV_ITEMS,
@@ -782,23 +824,27 @@ export function ensureRoutePageDoc(
     kind: 'route',
     blocks: [],
     routePath: clean,
-    routeSlotMode: 'above',
+    routeSlotMode: 'replace',
   }
   return { doc: { ...doc, pages: [...doc.pages, page] }, page }
 }
 
-/** The route-bound page that customizes a built-in pathname, only when it has blocks or replaces the built-in view. */
+/** True for a route page with no blocks: it carries no customization, so it never hides the built-in view and is pruned. */
+export function isEmptyRoutePage(page: Pick<HubPageDoc, 'kind' | 'blocks'>): boolean {
+  return page.kind === 'route' && page.blocks.length === 0
+}
+
+/** The route-bound page that customizes a built-in pathname, only once it has blocks (so a fresh `replace` page never blanks the screen). */
 export function findRoutePageDoc(doc: Pick<HubWorkspaceDoc, 'pages'>, pathname: string): HubPageDoc | undefined {
   const clean = normalizePathname(pathname)
   if (isNativeStudioPath(clean)) return undefined
   const page = doc.pages.find((p) => p.routePath === clean)
-  if (!page) return undefined
-  return page.blocks.length > 0 || page.routeSlotMode === 'replace' ? page : undefined
+  return page && page.blocks.length > 0 ? page : undefined
 }
 
-/** Pure: drops route pages that carry no customization (no blocks, not replacing), keeping the same reference when none are dropped. */
+/** Pure: drops route pages that carry no customization (no blocks), keeping the same reference when none are dropped. */
 export function pruneEmptyRoutePages(doc: HubWorkspaceDoc): HubWorkspaceDoc {
-  const pages = doc.pages.filter((p) => !(p.kind === 'route' && p.blocks.length === 0 && p.routeSlotMode !== 'replace'))
+  const pages = doc.pages.filter((p) => !isEmptyRoutePage(p))
   return pages.length === doc.pages.length ? doc : { ...doc, pages }
 }
 
@@ -1058,7 +1104,7 @@ const V3_NEW_ITEM_IDS = ['connect-apr'] as const
 const V3_ITEM_REMAP: Record<string, string> = { 'connect-apr': 'approvals' }
 const V4_NEW_ITEM_IDS = ['connect-harnesses', 'sandboxes'] as const
 
-type AnyVersionDoc = Omit<HubWorkspaceDoc, 'schemaVersion'> & { schemaVersion: 1 | 2 | 3 | 4 | 5 }
+type AnyVersionDoc = Omit<HubWorkspaceDoc, 'schemaVersion'> & { schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 }
 
 function upgradeV1ToV2(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }): AnyVersionDoc {
   const groups = Array.isArray(raw.navGroups) ? raw.navGroups : LEGACY_V1_NAV_GROUPS
@@ -1212,19 +1258,19 @@ const V5_NEW_ITEM_IDS = ['developer-api'] as const
 /** v4 defaults that v5 drops from the drawers: `Preferences` now lives in the top-right avatar menu. */
 const V5_DROPPED_ITEM_IDS = new Set(['profile'])
 
-function upgradeV4ToV5(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }): HubWorkspaceDoc {
+function upgradeV4ToV5(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }): AnyVersionDoc {
   const groups = Array.isArray(raw.navGroups) ? raw.navGroups : LEGACY_V4_NAV_GROUPS
   const items = Array.isArray(raw.navItems) ? raw.navItems : LEGACY_V4_NAV_ITEMS
-  const base = { ...raw, schemaVersion: 5 as const } as HubWorkspaceDoc
+  const base = { ...raw, schemaVersion: 5 as const } as AnyVersionDoc
 
   if (sameJson(groups, LEGACY_V4_NAV_GROUPS) && sameJson(items, LEGACY_V4_NAV_ITEMS)) {
-    return { ...base, navGroups: DEFAULT_NAV_GROUPS, navItems: DEFAULT_NAV_ITEMS }
+    return { ...base, navGroups: LEGACY_V5_NAV_GROUPS, navItems: LEGACY_V5_NAV_ITEMS }
   }
 
   // A customized nav keeps every edited, custom and deleted-by-the-user item exactly as stored; only an item still equal
   // to its v4 default is promoted to its v5 default (`profile` is dropped, `loops` is relabelled, `architecture` moves).
   const legacyById = new Map(LEGACY_V4_NAV_ITEMS.map((i) => [i.id, i]))
-  const v5ById = new Map(DEFAULT_NAV_ITEMS.map((i) => [i.id, i]))
+  const v5ById = new Map(LEGACY_V5_NAV_ITEMS.map((i) => [i.id, i]))
   const kept: HubNavItem[] = []
   for (const item of items) {
     const legacy = legacyById.get(item.id)
@@ -1242,7 +1288,7 @@ function upgradeV4ToV5(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { 
   }
 
   const legacyGroupById = new Map(LEGACY_V4_NAV_GROUPS.map((g) => [g.id, g]))
-  const v5GroupById = new Map(DEFAULT_NAV_GROUPS.map((g) => [g.id, g]))
+  const v5GroupById = new Map(LEGACY_V5_NAV_GROUPS.map((g) => [g.id, g]))
   const navGroups = groups.map((g) => {
     const legacyGroup = legacyGroupById.get(g.id)
     const v5Group = v5GroupById.get(g.id)
@@ -1250,7 +1296,7 @@ function upgradeV4ToV5(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { 
   })
   const usedGroups = new Set(kept.map((i) => i.group))
   if (usedGroups.has('developer') && !navGroups.some((g) => g.id === 'developer')) {
-    const dev = DEFAULT_NAV_GROUPS.find((g) => g.id === 'developer')!
+    const dev = LEGACY_V5_NAV_GROUPS.find((g) => g.id === 'developer')!
     const adminAt = navGroups.findIndex((g) => g.id === 'admin')
     if (adminAt >= 0) navGroups.splice(adminAt, 0, dev)
     else navGroups.push(dev)
@@ -1259,7 +1305,60 @@ function upgradeV4ToV5(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { 
 }
 
 /**
- * Upgrades a stored schemaVersion 1, 2, 3 or 4 workspace doc to schemaVersion 5 (IA v5: `Developer` drawer, `Workflows`, `Preferences` in the avatar menu).
+ * schemaVersion 5 -> 6 (design spec fnv1a-7e19f85e 1A: four pins, Build, Operate and System drawers). Pure and idempotent:
+ * running it on its own output returns an equal doc.
+ * - An untouched v5 nav is replaced wholesale by the v6 defaults.
+ * - In a customized nav every item still equal to its v5 default becomes its v6 default (same id and pathname, new drawer
+ *   and label); edited and custom items are kept exactly as stored and in place, and promoted items fill the slots they held
+ *   in v6 order. Deleted defaults stay deleted (v6 adds no new route).
+ * - An untouched v5 drawer no item uses any more is dropped; a customized drawer, or one a kept item still uses, stays after
+ *   the v6 drawers. Pages, theme and density are never touched.
+ */
+export function upgradeV5ToV6(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }): HubWorkspaceDoc {
+  const groups = Array.isArray(raw.navGroups) ? raw.navGroups : LEGACY_V5_NAV_GROUPS
+  const items = Array.isArray(raw.navItems) ? raw.navItems : LEGACY_V5_NAV_ITEMS
+  const base = { ...raw, schemaVersion: 6 as const } as HubWorkspaceDoc
+
+  if (sameJson(groups, LEGACY_V5_NAV_GROUPS) && sameJson(items, LEGACY_V5_NAV_ITEMS)) {
+    return { ...base, navGroups: DEFAULT_NAV_GROUPS, navItems: DEFAULT_NAV_ITEMS }
+  }
+
+  const legacyById = new Map(LEGACY_V5_NAV_ITEMS.map((i) => [i.id, i]))
+  const v6Order = new Map(DEFAULT_NAV_ITEMS.map((i, n) => [i.id, n]))
+  const promotedSlots: number[] = []
+  const promoted: HubNavItem[] = []
+  const kept: HubNavItem[] = items.map((item, n) => {
+    const legacy = legacyById.get(item.id)
+    const next = legacy && sameJson(item, legacy) ? DEFAULT_NAV_ITEMS[v6Order.get(item.id) ?? -1] : undefined
+    if (!next) return item
+    promotedSlots.push(n)
+    promoted.push(next)
+    return next
+  })
+  promoted.sort((a, b) => (v6Order.get(a.id) ?? 0) - (v6Order.get(b.id) ?? 0))
+  promotedSlots.forEach((slot, n) => {
+    kept[slot] = promoted[n]
+  })
+
+  const usedGroups = new Set(kept.map((i) => i.group))
+  const legacyGroupById = new Map(LEGACY_V5_NAV_GROUPS.map((g) => [g.id, g]))
+  const retained = groups.filter((g) => {
+    const legacy = legacyGroupById.get(g.id)
+    return !(legacy && sameJson(g, legacy) && !usedGroups.has(g.id))
+  })
+  const added = DEFAULT_NAV_GROUPS.filter((g) => usedGroups.has(g.id) && !retained.some((r) => r.id === g.id))
+  // The v6 drawers lead in their default order; every other drawer keeps its stored order after them (the sort is stable).
+  const rank = (id: string) => {
+    const n = DEFAULT_NAV_GROUPS.findIndex((g) => g.id === id)
+    return n === -1 ? DEFAULT_NAV_GROUPS.length : n
+  }
+  const navGroups = [...retained, ...added].sort((a, b) => rank(a.id) - rank(b.id))
+  return { ...base, navGroups, navItems: kept }
+}
+
+/**
+ * Upgrades a stored schemaVersion 1..5 workspace doc to schemaVersion 6 (IA v6: four pins and Build, Operate, System drawers).
+ * Each step runs in turn (v1 -> v2 -> ... -> v5 -> v6); see `upgradeV5ToV6` for the last.
  * - Untouched v1..v4 nav is replaced wholesale by the v5 defaults.
  * - A customized nav keeps every user-edited default item, custom item, and custom group in place; only items still
  *   equal to their legacy default are promoted to the v4 drawer placement and unique pathname (`connect-apr` -> `approvals`
@@ -1268,24 +1367,21 @@ function upgradeV4ToV5(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { 
  *   only genuinely new routes introduced at each step are appended.
  * - v4 -> v5 drops an untouched `profile` (`Preferences`) item, moves an untouched `architecture` to the new `developer` drawer
  *   and adds `developer-api`; customized items are never changed. Pages, theme, and density are never touched.
- *   Returns null when the input is not a v1..v5 doc with pages.
+ *   Returns null when the input is not a v1..v6 doc with pages.
  */
 export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
   if (!input || typeof input !== 'object') return null
   const raw = input as Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { schemaVersion?: number }
-  if (raw.schemaVersion !== 1 && raw.schemaVersion !== 2 && raw.schemaVersion !== 3 && raw.schemaVersion !== 4 && raw.schemaVersion !== 5) {
-    return null
-  }
+  const v = raw.schemaVersion
+  if (v !== 1 && v !== 2 && v !== 3 && v !== 4 && v !== 5 && v !== 6) return null
   if (!Array.isArray(raw.pages) || raw.pages.length === 0) return null
-  if (raw.schemaVersion === 5) return raw as HubWorkspaceDoc
+  if (v === 6) return raw as HubWorkspaceDoc
 
-  const withPages = raw as Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }
-  if (raw.schemaVersion === 1) {
-    return upgradeV4ToV5(upgradeV3ToV4(upgradeV2ToV3(upgradeV1ToV2(withPages))) as typeof withPages)
-  }
-  if (raw.schemaVersion === 2) {
-    return upgradeV4ToV5(upgradeV3ToV4(upgradeV2ToV3(withPages)) as typeof withPages)
-  }
-  if (raw.schemaVersion === 3) return upgradeV4ToV5(upgradeV3ToV4(withPages) as typeof withPages)
-  return upgradeV4ToV5(withPages)
+  type WithPages = Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }
+  let doc = raw as WithPages
+  if (v <= 1) doc = upgradeV1ToV2(doc) as WithPages
+  if (v <= 2) doc = upgradeV2ToV3(doc) as WithPages
+  if (v <= 3) doc = upgradeV3ToV4(doc) as WithPages
+  if (v <= 4) doc = upgradeV4ToV5(doc) as WithPages
+  return upgradeV5ToV6(doc)
 }

@@ -1,10 +1,13 @@
 import { cookies } from 'next/headers'
 import { SESSION_COOKIE } from '@/lib/auth/guard'
 import { studioSync } from '@/lib/studio-dashboards-control'
-import { HubPageView } from '@/components/studio/HubPageView'
+import { StudioWorkspaceClient } from '@/components/studio/StudioWorkspaceClient'
+import { parseStudioView } from '@/lib/page-views'
 import { loadTinkerLiveData } from '@/lib/tinker-data'
 
 export const dynamic = 'force-dynamic'
+
+type Search = Record<string, string | string[] | undefined>
 
 async function readSessionCookie(): Promise<string | undefined> {
   try {
@@ -14,8 +17,9 @@ async function readSessionCookie(): Promise<string | undefined> {
   }
 }
 
-export default async function Studio() {
-  const [data, cookie] = await Promise.all([loadTinkerLiveData(), readSessionCookie()])
+export default async function Studio(props: { searchParams?: Promise<Search> }) {
+  const [data, cookie, sp] = await Promise.all([loadTinkerLiveData(), readSessionCookie(), props?.searchParams ?? Promise.resolve({} as Search)])
   const sync = studioSync(cookie)
-  return <HubPageView pageId="studio-overview" liveData={data} showDashboardTabs sync={sync} />
+  const raw = Array.isArray(sp.view) ? sp.view[0] : sp.view
+  return <StudioWorkspaceClient initialView={parseStudioView(raw)} liveData={data} sync={sync} />
 }

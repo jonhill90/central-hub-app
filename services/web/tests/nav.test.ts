@@ -37,18 +37,16 @@ describe('nav builder', () => {
   })
 })
 
-// Spec 0034 + IA v4: the workspaces derived 1:1 from hub-workspace-doc.ts (Core + five drawers) and the top bar's breadcrumb.
+// Spec 0034 + IA v6 (design spec fnv1a-7e19f85e 1A): the workspaces derived 1:1 from hub-workspace-doc.ts (four pins + Build,
+// Operate, System) and the top bar's breadcrumb.
 describe('grouped workbench menu (spec 0034 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('groups the workspaces 1:1 with IA v4 (Core, Operations, AI & Harnesses, Knowledge, Infrastructure, Developer, Admin), each page once', () => {
+  it('groups the workspaces 1:1 with IA v6 (Core, Build, Operate, System), each page once', () => {
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
-      ['Core', ['Home /', 'Chat /chat', 'Work /work', 'Agents /agents', 'Studio /studio']],
-      ['Operations', ['Runs /runs', 'Approvals /operations/approvals', 'Workflows /loops']],
-      ['AI & Harnesses', ['Models & Providers /connect', 'Agent Harnesses /connect/harnesses', 'Skills & MCP /connect/extensions', 'Guardrails & Vault /connect/guardrails']],
-      ['Knowledge', ['Notebook /notebook', 'Fact Graph /facts', 'Library & RAG /knowledge/library', 'Run Memories /knowledge/memories', 'Signals Radar /signals', 'Dictionary /dictionary']],
-      ['Infrastructure', ['Fleet & Hosts /systems', 'Sandboxes & Boxes /systems/sandboxes', 'Service Integrations /connect/systems']],
-      ['Developer', ['System Architecture /harness', 'API & Developer /developer/api']],
-      ['Admin', ['Identity & SSO /connect/identity']],
+      ['Core', ['Home /', 'Chat /chat', 'Runs /runs', 'Agents /agents']],
+      ['Build', ['Work /work', 'Workflows /loops', 'Studio /studio', 'API & Developer /developer/api', 'Notebook /notebook', 'Library & Context /knowledge/library', 'Memories /knowledge/memories', 'Dictionary /dictionary', 'Fact Graph /facts', 'Signals /signals']],
+      ['Operate', ['Approvals /operations/approvals', 'AI Models /connect', 'Agent Harnesses /connect/harnesses', 'Skills & MCP /connect/extensions', 'Guardrails & Vault /connect/guardrails']],
+      ['System', ['Systems & Fleet /systems', 'Sandboxes /systems/sandboxes', 'Service Integrations /connect/systems', 'Identity & SSO /connect/identity', 'System Architecture /harness']],
     ])
     expect(nav.account.map((l) => l.href)).toEqual(['/profile'])
     expect(nav.top).toEqual([...nav.sections.flatMap((s) => s.links), ...nav.account])
@@ -83,17 +81,17 @@ describe('grouped workbench menu (spec 0034 + IA v4)', () => {
     expect(breadcrumb(nav, '/')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Home' }])
     expect(breadcrumb(nav, '/runs')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Runs' }])
     expect(breadcrumb(nav, '/agents')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Agents' }])
-    expect(breadcrumb(nav, '/connect')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Models & Providers' }])
+    expect(breadcrumb(nav, '/connect')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'AI Models' }])
     expect(breadcrumb(nav, '/runs/run%201')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Runs', href: '/runs' }, { label: 'run 1' }])
     expect(breadcrumb(nav, '/notebook/a/%E0%A4')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Notebook', href: '/notebook' }, { label: 'a', href: '/notebook/a' }, { label: '%E0%A4' }])
     const a = nav.areas.find((x) => x.children.length > 0)!
     expect(breadcrumb(nav, a.href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Catalog' }, { label: a.label }])
     expect(breadcrumb(nav, a.children[0].href)).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Catalog' }, { label: a.label, href: a.href }, { label: a.children[0].label }])
-    // IA v4: each depth-2 route matches its v4 sidebar label 1:1.
+    // IA v6: each depth-2 route matches its v6 sidebar label 1:1.
     expect(breadcrumb(nav, '/connect/identity')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Identity & SSO' }])
     expect(breadcrumb(nav, '/connect/guardrails')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Guardrails & Vault' }])
     expect(breadcrumb(nav, '/operations/approvals')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Approvals' }])
-    expect(breadcrumb(nav, '/systems/sandboxes')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Sandboxes & Boxes' }])
+    expect(breadcrumb(nav, '/systems/sandboxes')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Sandboxes' }])
     expect(breadcrumb(nav, '/nowhere')).toEqual([{ label: 'Central Hub' }])
   })
 })

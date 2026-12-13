@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 import {
-  DEFAULT_NAV_ITEMS,
+  LEGACY_V5_NAV_ITEMS,
   insertBlockAtTarget,
   moveBlockToTarget,
   moveNavItem,
@@ -186,7 +186,8 @@ describe('Studio DnD pure tree & nav mutations (hub-workspace-doc.ts)', () => {
   })
 
   it('reorders moveNavItem within a group and moves items across drawers immutably', () => {
-    const orig: HubNavItem[] = DEFAULT_NAV_ITEMS.map((i) => ({ ...i }))
+    // A frozen fixture (the v5 defaults), so the drawer ids below stay stable whatever the current defaults are.
+    const orig: HubNavItem[] = LEGACY_V5_NAV_ITEMS.map((i) => ({ ...i }))
     const snapshot = JSON.stringify(orig)
 
     // Same-group reorder on 'core': ['home', 'chat', 'tasks', 'agents', 'dashboards']

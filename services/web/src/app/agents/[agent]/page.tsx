@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
 import { hub, type FactAnswer, type RunList } from '@/lib/hub'
-import { agentTab, buildAgentCharacter } from '@/lib/agent-character'
+import { buildAgentCharacter } from '@/lib/agent-character'
+import { parseAgentTabView } from '@/lib/page-views'
 import { AgentCharacterView, RawSheet } from '@/components/AgentCharacterView'
 import { activityView } from '../../activity-view'
 import { AgentDetailDeck } from '@/components/interactions/decks'
@@ -27,7 +28,7 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
     settle<RunList>(api.runs.list({ status: null, limit: 200 })),
     settle<FactAnswer>(api.facts.query({ subject: null, predicate: null, valid_at: null, recorded_at: null, min_trust: null, limit: 200 })),
   ])
-  const tab = agentTab(sp.tab)
+  const tab = parseAgentTabView(Array.isArray(sp.tab) ? sp.tab[0] : sp.tab)
   const character = buildAgentCharacter(agent, catalog, runs, facts)
   // Spec 0054: what this agent is doing now and its 20-segment stat sheet, from the same runs read and the /work board.
   const [activity, fleet] = await Promise.all([activityView({ runs: runs && runs.available ? runs.runs : null, work: true }), settle(api.getAgents())])
@@ -72,14 +73,14 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
     'Authority is a ceiling: it can only be narrower in a run',
   ].filter((x): x is string => !!x)
   return (
-    <>
-      {/* Spec 0053: the shell's breadcrumb is the page's only one, and AgentCharacterView's identity header its only h1. */}
-      <AgentCharacterView c={character} tab={tab} raw={<RawSheet sections={agent.sections} notes={agent.notes} />}
+    // Spec 0053: the shell's breadcrumb is the page's only one, and AgentCharacterView's identity header its only h1.
+    <div className="hub-sf-page" data-testid="screenfit-page">
+      <AgentCharacterView c={character} tab={tab} raw={<RawSheet sections={agent.sections} notes={agent.notes} />} sections={agent.sections}
+        footnote={<p className="needs small">This sheet shows what the agent is <strong>meant to be</strong>, not what it is running as. Authority is a ceiling: the effective permission is the intersection with the dispatch record and the session policy, so it can only be narrower. Unknown stays unknown.</p>}
         live={<AgentDetailDeck initial={activity.events} poll={activity.poll} now={activity.now} agent={agent.id} fleet={(fleet ?? []).map((a) => a.id)} turn={turn}
           stats={{ sectionsDefined: st.coverage.defined, sectionsTotal: st.coverage.total, fieldsKnown: st.fieldsKnown.known, fieldsTotal: st.fieldsKnown.total, tools: st.tools, budgetLeft: null }}
           sheet={{ name: agent.name, meaning: agent.purpose || 'What its sheet says it is meant to be, and what its runs show.', rules, stats: sheetStats, runsKnown: listed !== null }}
           sessions={{ rows, note: sessionsNote }} map={map} />} />
-      <p className="needs small">This sheet shows what the agent is <strong>meant to be</strong>, not what it is running as. Authority is a ceiling: the effective permission is the intersection with the dispatch record and the session policy, so it can only be narrower. Unknown stays unknown.</p>
-    </>
+    </div>
   )
 }

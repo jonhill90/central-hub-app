@@ -98,7 +98,7 @@ describe('the harness catalog (spec 0030)', () => {
     expect(filterHarness(items, 'all', 'SUPERVISED lane').map((x) => x.id)).toEqual(['supervised-lane-loop.json'])
     expect(filterHarness(items, 'agents', 'zzzz')).toEqual([])
   })
-  it('renders System Architecture with overview, c4 and api views without legacy loop or room cards', async () => {
+  it('renders System Architecture with overview and c4 views (API moved to /developer/api) without legacy loop or room cards', async () => {
     delete process.env.LOOP_ENGINE_API_URL
     const overview = renderToStaticMarkup(await Harness({ searchParams: Promise.resolve({}) }))
     expect(overview).toContain('System Architecture</h1>')
@@ -116,8 +116,11 @@ describe('the harness catalog (spec 0030)', () => {
     expect(c4).toContain('data-testid="harness-c4"')
     expect(c4).not.toContain('data-testid="harness-control-plane"')
 
-    const apiView = renderToStaticMarkup(await Harness({ searchParams: Promise.resolve({ view: 'api' }) }))
-    expect(apiView).toContain('data-testid="harness-api-contract"')
+    // The API contract moved to /developer/api: /harness has only overview and c4, and the old ?view=api redirects.
+    await expect(Harness({ searchParams: Promise.resolve({ view: 'api' }) })).rejects.toMatchObject({ digest: expect.stringContaining('/developer/api') })
+    const { default: DeveloperApi } = await import('@/app/developer/api/page')
+    const apiView = renderToStaticMarkup(await DeveloperApi({ searchParams: Promise.resolve({}) }))
+    expect(apiView).toContain('data-testid="developer-api-contract"')
     expect(apiView).toContain('GET /api/v1/runs/graphs/{name}')
     expect(apiView.match(/data-api-op="/g)).toHaveLength(API_SURFACE.length)
   })

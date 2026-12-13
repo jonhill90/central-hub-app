@@ -11,8 +11,8 @@ export default async function Profile() {
   return (
     <div className="hub-sf-page" data-testid="screenfit-page">
       <div className="wb-page-head hub-sf-head">
-        <h1><UserRound size={24} aria-hidden="true" /> Profile &amp; preferences</h1>
-        <p className="muted">Who is signed in, where to change the password, and this browser&apos;s display choices.</p>
+        <h1><UserRound size={24} aria-hidden="true" /> Preferences</h1>
+        <p className="muted">Who is signed in, your profile photo, and this browser&apos;s display choices. Open it from the avatar menu, top right.</p>
       </div>
       <ProfileClient viewer={viewer} />
     </div>

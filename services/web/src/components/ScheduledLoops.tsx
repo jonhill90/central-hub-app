@@ -57,7 +57,7 @@ export function ScheduledLoops({ view, graphs }: { view: SchedulesView; graphs: 
   return (
     <section className="sch-panel" aria-labelledby="sch-title">
       <div className="sch-head">
-        <h2 id="sch-title"><CalendarClock size={18} aria-hidden="true" /> Scheduled Loops {list && <span className="wb-count">{schedules.length}</span>}</h2>
+        <h2 id="sch-title"><CalendarClock size={18} aria-hidden="true" /> Scheduled Workflows {list && <span className="wb-count">{schedules.length}</span>}</h2>
         <span className={`sch-badge${badge.on ? ' on' : ''}`} role="status"><span className="wb-dot" aria-hidden="true" />{badge.text}</span>
         <button type="button" className="btn primary sm" disabled={!canWrite} title={canWrite ? 'Schedule a graph to run on an interval' : READ_ONLY} onClick={() => setAdding(!adding)}>
           <Plus size={15} aria-hidden="true" />New Schedule

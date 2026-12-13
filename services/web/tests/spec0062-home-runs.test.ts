@@ -235,7 +235,8 @@ describe('box_events in the live activity stream (XR-STREAM)', () => {
     expect((await activityView({ runs: [], boxRead: {} })).events).toEqual([])
     fail = true; jar.value = ADMIN
     expect((await activityView({ runs: [], boxRead: {} })).events).toEqual([])
-    expect(readFileSync('src/app/runs/page.tsx', 'utf8')).toContain('activityView({ runs:')
+    // /runs is now the RunsBoard table: the page no longer reads the activity stream (the run page still reads its boxes).
+    expect(readFileSync('src/app/runs/page.tsx', 'utf8')).not.toContain('activityView(')
     expect(readFileSync('src/app/runs/[runId]/page.tsx', 'utf8')).toContain('boxActivity({ runId: live.run.run_id')
   })
   it('a run\'s page shows its boxes, and a box never overwrites the run\'s own status on its branch', () => {

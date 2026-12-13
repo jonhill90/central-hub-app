@@ -92,6 +92,7 @@ const PAGES: Array<[string, string, RegExp]> = [
   ['/systems', 'app/systems/page.tsx', /className="hub-sf-page"/],
   ['/systems/sandboxes', 'app/systems/sandboxes/page.tsx', /className="hub-sf-page"/],
   ['/agents', 'app/agents/page.tsx', /className="hub-sf-page"/],
+  ['/developer/api', 'app/developer/api/page.tsx', /className="hub-sf-page"/],
   ['/loops', 'app/loops/page.tsx', /className="hub-sf-page"/],
   ['/profile', 'app/profile/page.tsx', /className="hub-sf-page"/],
   ['/runs', 'app/runs/page.tsx', /className="hub-sf-page"/],
@@ -123,17 +124,23 @@ describe('Screenfit opt-in', () => {
       ['components/LoopsWorkspaceClient.tsx', 'hub-sf-fill'],
       ['components/ProfileClient.tsx', 'profile-grid hub-sf-scroll'],
       ['components/studio/HubPageView.tsx', 'hub-sf-scroll'],
-      ['app/agents/page.tsx', 'hub-sf-scroll'],
+      ['components/AgentsStudioClient.tsx', 'hub-sf-scroll'],
+      ['components/AgentCharacterView.tsx', 'hub-sf-scroll'],
+      ['components/DeveloperApiClient.tsx', 'hub-sf-fill'],
       ['app/runs/page.tsx', 'hub-sf-scroll'],
       ['app/signals/page.tsx', 'hub-sf-scroll'],
     ]
     for (const [file, marker] of bodies) expect(read(file), file).toContain(marker)
   })
 
-  it('keeps the harness API contract table and seam matrix scrolling inside their own panes', () => {
-    const arch = read('components/harness/SystemArchitectureClient.tsx')
-    expect(arch).toContain('data-testid="harness-api-scroll"')
-    expect(arch).toMatch(/hub-sf-scroll[^"]*"[^>]*data-testid="harness-api-scroll"/)
+  it('keeps the API & Developer tables and the seam matrix scrolling inside their own panes', () => {
+    const dev = read('components/DeveloperApiClient.tsx')
+    for (const id of ['developer-api-scroll', 'developer-mcp-scroll']) {
+      expect(dev).toContain(`data-testid="${id}"`)
+      expect(dev).toMatch(new RegExp(`hub-sf-scroll[^"]*"[^>]*data-testid="${id}"`))
+    }
+    expect(read('components/harness/SystemArchitectureClient.tsx')).not.toContain('harness-api')
+    expect(read('app/agents/[agent]/page.tsx')).toContain('className="hub-sf-page"')
     expect(desktop).toMatch(/\.hub-sf-page \.cp-matrix-scroll \{[^}]*overflow-y: auto/)
   })
 

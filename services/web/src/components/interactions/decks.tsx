@@ -217,7 +217,9 @@ export function RunDetailActivityDeck({ initial, poll, now, run, family = [] }: 
  *  (ROUTE-AGENTS, XR-H26): with `roster`, the deck opens on the roster's ghost-node cards, the same stream's events
  *  attributed to the agent each loop node runs as, so a card wakes, counts its sessions and takes the cursor when its
  *  agent acts. */
-export function AgentsActivityDeck({ initial, poll, now, agents, roster = null }: DeckProps & { agents: readonly string[]; roster?: { cards: readonly RosterCard[]; map: readonly GraphAgents[] } | null }) {
+export function AgentsActivityDeck({ initial, poll, now, agents, roster = null, scenes: withScenes = true }: DeckProps & { agents: readonly string[]; roster?: { cards: readonly RosterCard[]; map: readonly GraphAgents[] } | null
+  /** `false`: the roster alone (no "Agents at work" scenes below it); /agents' Roster tab uses it. Default `true`. */
+  scenes?: boolean }) {
   const { events, status } = useHubActivityStream({ initial, poll })
   const scenes = useMemo(() => agentScenes(events, agents, now), [events, agents, now])
   const team = useMemo(() => {
@@ -248,7 +250,7 @@ export function AgentsActivityDeck({ initial, poll, now, agents, roster = null }
           {team.cursor === null && <p className="ar-parked"><AgentCursorMark agent={null} parked /></p>}
         </section>
       )}
-      {idle ? (
+      {!withScenes ? null : idle ? (
         <details className="runs-deck-more" data-testid="agents-deck-idle">
           <summary>Live agent scenes <span className="muted small">· all idle ({sleepingLabel})</span></summary>
           {sceneViews}

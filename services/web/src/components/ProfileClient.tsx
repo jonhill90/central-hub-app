@@ -1,18 +1,18 @@
 'use client'
-// /profile's three crisp cards: session & identity (with deep link to /connect/identity), avatar studio, and display
+// /profile's two calm cards: session & identity (with deep link to /connect/identity and a compact Profile Photo row), and display
 // & cockpit defaults (synced with HubWorkspaceDoc's 5 theme presets + density without touching hub-workspace-doc.ts).
 // An uploaded image is cut to a centred square and redrawn at 128 by 128 pixels on a canvas here, then kept only as a
 // PNG, WebP or JPEG data URL of at most 64 KB; SVG is never taken.
 import Link from 'next/link'
 import { useRef, useState, type ChangeEvent } from 'react'
-import { ExternalLink, ImageUp, KeyRound, LogIn, LogOut, RotateCcw, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
+import { ExternalLink, ImageUp, KeyRound, LogIn, LogOut, RotateCcw, SlidersHorizontal, UserRound } from 'lucide-react'
 import type { Viewer } from '@/lib/viewer'
 import type { HubDensity, HubThemePreset } from '@/lib/hub-workspace-doc'
 import {
-  IMAGE_MAX, IMAGE_SIDE, PRESET_IDS, savePrefs, setTheme, validImage,
+  IMAGE_MAX, IMAGE_SIDE, savePrefs, setTheme, validImage,
   type FactsView, type Motion, type Prefs, type RunsView,
 } from '@/lib/profile-prefs'
-import { AvatarFace, PRESETS, PresetMark } from './AvatarFace'
+import { AvatarFace } from './AvatarFace'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 import { usePrefs } from './TopBarTools'
 import { when } from './RunParts'
@@ -106,7 +106,7 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
       <section className="card" aria-labelledby="p-identity">
         <div className="head"><span className="icon-box"><UserRound size={20} aria-hidden="true" /></span><h2 id="p-identity">Identity &amp; session</h2></div>
         <div className="identity">
-          <span className="avatar xl"><AvatarFace choice={prefs.avatar} name={viewer.name} signedIn={viewer.signedIn} /></span>
+          <span className="avatar xl" aria-label="Profile photo preview" role="img"><AvatarFace choice={prefs.avatar} name={viewer.name} signedIn={viewer.signedIn} /></span>
           <div>
             <strong className="who">{viewer.signedIn ? viewer.name : viewer.authMode === 'off' ? 'Local mode' : 'Not signed in'}</strong>
             <div className="group-pills">
@@ -114,6 +114,14 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
             </div>
           </div>
         </div>
+        <div className="photo-row" data-testid="profile-photo-row" role="group" aria-label="Profile Photo">
+          <strong>Profile Photo</strong>
+          <input ref={file} type="file" accept={UPLOAD_TYPES.join(',')} hidden onChange={upload} />
+          <button type="button" className="btn" onClick={() => file.current?.click()}><ImageUp size={16} aria-hidden="true" />Upload photo</button>
+          <button type="button" className="btn" onClick={() => save({ ...prefs, avatar: { kind: 'initials' } }, 'Profile photo reset to initials.')}><RotateCcw size={16} aria-hidden="true" />Reset</button>
+          <span className="muted small">PNG, JPEG or WebP, cut to a {IMAGE_SIDE}×{IMAGE_SIDE} square and kept only in this browser.</span>
+        </div>
+        {note && <p className={`run-control-note ${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p>}
         <dl className="kv">
           <dt>Auth mode</dt><dd>{mode}</dd>
           <dt>Session ends</dt><dd>{expires ?? <span className="muted">{viewer.authMode === 'off' ? 'no session: sign-in is off' : 'not signed in'}</span>}</dd>
@@ -129,31 +137,6 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
         <p className="muted small">
           <Link href="/connect/identity">Manage SSO &amp; groups → /connect/identity</Link>
         </p>
-      </section>
-
-      <section className="card" aria-labelledby="p-avatar">
-        <div className="head"><span className="icon-box"><Sparkles size={20} aria-hidden="true" /></span><h2 id="p-avatar">Avatar studio</h2></div>
-        <div className="studio">
-          <span className="avatar xl" aria-label="Preview" role="img"><AvatarFace choice={prefs.avatar} name={viewer.name} signedIn={viewer.signedIn} /></span>
-          <div className="presets" role="group" aria-label="Built-in avatars">
-            {PRESET_IDS.map((id) => {
-              const on = prefs.avatar.kind === 'preset' && prefs.avatar.id === id
-              return (
-                <button key={id} type="button" className={`preset${on ? ' on' : ''}`} aria-pressed={on} title={PRESETS[id].label} aria-label={PRESETS[id].label}
-                  onClick={() => save({ ...prefs, avatar: { kind: 'preset', id } }, `${PRESETS[id].label} chosen.`)}>
-                  <PresetMark id={id} />
-                </button>
-              )
-            })}
-          </div>
-        </div>
-        <div className="actions tight">
-          <input ref={file} type="file" accept={UPLOAD_TYPES.join(',')} hidden onChange={upload} />
-          <button type="button" className="btn" onClick={() => file.current?.click()}><ImageUp size={16} aria-hidden="true" />Upload image</button>
-          <button type="button" className="btn" onClick={() => save({ ...prefs, avatar: { kind: 'initials' } }, 'Back to initials.')}><RotateCcw size={16} aria-hidden="true" />Reset to initials</button>
-        </div>
-        <p className="muted small">PNG, JPEG or WebP. It is cut to a centred square and resized to {IMAGE_SIDE}×{IMAGE_SIDE} here, and kept only in this browser.</p>
-        {note && <p className={`run-control-note ${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p>}
       </section>
 
       <section className="card" aria-labelledby="p-display">
@@ -175,7 +158,7 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
         />
         <Choice<Motion> name="motion" legend="Motion" value={prefs.motion} options={[['system', 'Follow system'], ['reduced', 'Reduce motion']]} onChange={(m) => save({ ...prefs, motion: m }, 'Motion saved.')} />
         <Choice<RunsView> name="runs-view" legend={'Default /runs view'} value={prefs.defaultRunsView}
-          options={[['graph', 'Graph'], ['tree', 'Terminal tree'], ['grid', 'Night-shift grid'], ['table', 'Verdict & table']]}
+          options={[['graph', 'Graph'], ['tree', 'Terminal tree'], ['grid', 'Night-shift grid'], ['table', 'Runs table']]}
           onChange={(v) => save({ ...prefs, defaultRunsView: v }, 'Default /runs view saved.')} note="A ?view= in the address still wins." />
         <Choice<FactsView> name="facts-view" legend={'Default /facts view'} value={prefs.defaultFactsView}
           options={[['graph', 'Graph'], ['cells', 'Cells'], ['table', 'Table']]}

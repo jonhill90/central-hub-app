@@ -125,7 +125,7 @@ describe('the layered loop layout (spec 0076)', () => {
 
 describe('the filters (spec 0076)', () => {
   it('All, Operational and Nested & Multi-Round count what each graph is', () => {
-    expect(LOOP_FILTERS.map((f) => LOOP_FILTER_LABELS[f])).toEqual(['All Graphs', 'Operational Loops', 'Nested & Multi-Round Loops'])
+    expect(LOOP_FILTERS.map((f) => LOOP_FILTER_LABELS[f])).toEqual(['All Workflows', 'Operational', 'Nested & multi-round'])
     const all = filterLoops(BUNDLED_GRAPHS, 'all'), op = filterLoops(BUNDLED_GRAPHS, 'operational'), nested = filterLoops(BUNDLED_GRAPHS, 'nested')
     expect(all).toHaveLength(BUNDLED_GRAPHS.length)
     expect(op.map((g) => g.name).sort()).toEqual(Object.keys(OPERATIONAL_GRAPHS).filter((n) => BUNDLED_GRAPHS.some((g) => g.name === n)).sort())
@@ -155,15 +155,18 @@ describe('the /loops page (spec 0076)', () => {
   it('is its own page with single-screen ?view=graphs | schedules tabs, not the Runs page', async () => {
     delete process.env.LOOP_ENGINE_API_URL
     const h = html(await LoopsPage({ searchParams: Promise.resolve({ graph: 'graph-evolve.json' }) }))
-    expect(h).toMatch(/<div class="wb-page-head(?: hub-sf-head)?"><h1><svg[^>]*lucide-workflow[^>]*>.*<\/svg> Loops<\/h1>/)
-    expect(h).toContain('Graphs &amp; nested loops')
+    expect(h).toMatch(/<div class="wb-page-head(?: hub-sf-head)?"><h1><svg[^>]*lucide-workflow[^>]*>.*<\/svg> Workflows<\/h1>/)
+    expect(h).toContain('Reusable step-by-step automation workflows and scheduled triggers. Live executions appear on Runs.')
+    expect(h).not.toContain('Graphs &amp; nested loops')
+    expect(h).toContain('>Blueprints</span>')
+    expect(h).toContain('>Schedules</span>')
     expect(h).toContain('data-testid="loops-view-switcher"')
     expect(h).toContain('data-testid="loops-explorer" data-graph-source="bundled"')
     expect(h).toMatch(/aria-current="true"[^>]*data-loop-graph="graph-evolve\/v1"/)
     expect(h).not.toContain('id="sch-title"')
     expect(h).not.toMatch(/runs-cockpit|RunsCockpit|Loop Definitions \(/)
     const sch = html(await LoopsPage({ searchParams: Promise.resolve({ view: 'schedules' }) }))
-    expect(sch).toContain('Scheduled Loops')
+    expect(sch).toContain('Scheduled Workflows')
     expect(sch).not.toContain('data-testid="loops-explorer"')
     expect(readFileSync('src/app/loops/page.tsx', 'utf8')).not.toContain("from '../runs/page'")
   })

@@ -35,8 +35,8 @@ export default async function Loops({ searchParams }: { searchParams: Promise<Se
   return (
     <div className="hub-sf-page" data-testid="screenfit-page">
       <div className="wb-page-head hub-sf-head">
-        <h1><Workflow size={24} aria-hidden="true" /> Loops</h1>
-        <p className="muted">Graphs &amp; nested loops: inspect every state-machine playbook loop-engine can run, or manage scheduled interval triggers. Active run execution verdicts live on Runs.</p>
+        <h1><Workflow size={24} aria-hidden="true" /> Workflows</h1>
+        <p className="muted">Reusable step-by-step automation workflows and scheduled triggers. Live executions appear on Runs.</p>
       </div>
       <LoopsWorkspaceClient
         initialView={initialView}

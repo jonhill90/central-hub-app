@@ -140,18 +140,20 @@ describe('/profile (spec 0029)', () => {
   afterEach(() => { for (const k of ENV) delete process.env[k]; jar.value = undefined; vi.useRealTimers() })
   const page = async () => renderToStaticMarkup(await Profile())
 
-  it('in local mode: the three consolidated cards, 5 theme presets, density choices, no account link and no sign-out', async () => {
+  it('in local mode: the two calm cards (Identity with a Profile Photo row, Display), no Avatar Studio, 5 theme presets, density choices, no account link and no sign-out', async () => {
     const p = await page()
-    for (const h of ['Identity &amp; session', 'Avatar studio', 'Display &amp; cockpit defaults']) expect(p).toContain(h)
+    for (const h of ['Identity &amp; session', 'Profile Photo', 'Display &amp; cockpit defaults']) expect(p).toContain(h)
+    for (const gone of ['Avatar studio', 'Avatar Studio', 'Built-in avatars']) expect(p).not.toContain(gone)
+    expect(p).toContain('data-testid="profile-photo-row"')
     expect(p).toContain('Local dev (sign-in off)')
     expect(p).toContain('Sign-in is off on this app, so there is no account page to open.')
     expect(p).toContain('Manage SSO &amp; groups → /connect/identity')
     expect(p).toContain('href="/connect/identity"')
     expect(p).not.toContain('/auth/logout')
     expect(p).not.toContain('/account')
-    expect(p.match(/class="preset( on)?"/g)).toHaveLength(8)
+    expect(p.match(/class="preset( on)?"/g)).toBeNull()
     for (const preset of ['Paperclip', 'Hill90', 'GitHub', 'Azure', 'Light']) expect(p).toContain(preset)
-    for (const label of ['Comfortable', 'Compact', 'Upload image', 'Reset to initials', 'Follow system', 'Reduce motion', 'Terminal tree', 'Night-shift grid', 'Verdict &amp; table', 'Cells']) expect(p).toContain(label)
+    for (const label of ['Comfortable', 'Compact', 'Upload photo', 'Reset', 'Follow system', 'Reduce motion', 'Terminal tree', 'Night-shift grid', 'Runs table', 'Cells']) expect(p).toContain(label)
     expect(p).toContain('accept="image/png,image/jpeg,image/webp"')
   })
   it('signed in: name, groups, session end, deep-link to /connect/identity (without raw subject claim dump), the account page in a new tab and sign out as a plain link', async () => {

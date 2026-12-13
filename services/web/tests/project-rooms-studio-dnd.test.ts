@@ -657,7 +657,7 @@ describe('Projects -> Coordinators -> Multi-Agent Topic Rooms & Proxy Contract (
     expect(mappedRow.senderAgentId).toBe('reviewer')
   })
 
-  it('renders TinkerChat with Project Switcher, Coordinator/Rooms/1:1 sections, @agent chips, sender badges, and TutorialHud', () => {
+  it('renders TinkerChat with Project Switcher, Channels/Direct Messages sections, @agent chips, sender badges, and TutorialHud', () => {
     const rendered = html(
       createElement(TinkerChat, {
         agents: [
@@ -684,11 +684,17 @@ describe('Projects -> Coordinators -> Multi-Agent Topic Rooms & Proxy Contract (
     expect(rendered).toContain('data-testid="chat-project-switcher"')
     expect(rendered).toContain('All Projects')
     expect(rendered).toContain('data-testid="open-new-room-modal"')
-    expect(rendered).toContain('data-testid="rail-section-coordinator"')
-    expect(rendered).toContain('data-testid="rail-section-rooms"')
-    expect(rendered).toContain('Multi-Agent Rooms')
+    expect(rendered).toContain('data-testid="rail-section-channels"')
+    expect(rendered).toContain('>Channels</span>')
+    expect(rendered).toContain('data-testid="new-channel-btn"')
     expect(rendered).toContain('data-testid="rail-section-direct"')
-    expect(rendered).toContain('1:1 Sessions')
+    expect(rendered).toContain('>Direct Messages</span>')
+    expect(rendered).toContain('data-testid="new-chat-btn"')
+    // The pre-baked 1:1 roster is gone: no forced per-agent DM rows, no picker until opened.
+    expect(rendered).not.toContain('1:1 Agent Channels')
+    expect(rendered).not.toContain('data-testid="new-chat-picker"')
+    expect(rendered).not.toContain('Multi-Agent Rooms')
+    expect(rendered).not.toContain('1:1 Sessions')
     expect(rendered).toContain('data-testid="composer-mention-chips"')
     expect(rendered).toContain('@reviewer')
     expect(rendered).toContain('data-testid="msg-sender-agent"')

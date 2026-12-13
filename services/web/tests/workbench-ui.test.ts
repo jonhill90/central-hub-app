@@ -338,7 +338,10 @@ describe('the pages\' server-side read (spec 0036)', () => {
     // Spec 0049: spec 0036's ?tab=policies is sent on to its own section, which reads the same.
     await expect(ConnectPage({ searchParams: Promise.resolve({ tab: 'policies' }) })).rejects.toMatchObject({ digest: expect.stringContaining(';/connect/guardrails;') })
     const c = renderToStaticMarkup(await GuardrailsPage({}))
-    expect(a).toContain('<strong>Not connected.</strong>')
+    // /agents opens on the Roster tab (the live card grid): the 'Not connected.' note is the studio's (Edit workbench agents),
+    // so the page itself is checked for the roster pane + the agent links, and the studio for the note.
+    expect(a).toContain('data-testid="agents-roster-pane"')
+    expect(renderToStaticMarkup(createElement(AgentsStudioClient, { view: OFF, sheets: [], sheetsNote: null }))).toContain('<strong>Not connected.</strong>')
     expect(a).toContain('href="/agents/builder"')
     expect(c).toContain('<strong>Not connected.</strong>')
     expect(c).toContain('Guardrails &amp; Vault</h1>')

@@ -520,5 +520,5 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   .hub-sf-page .lx-rail { overflow-y: auto; overflow-x: hidden; }
 }
 @media (min-width: 1200px) and (min-height: 560px) {
-  .hub-sf-page .profile-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hub-sf-page .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

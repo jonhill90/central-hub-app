@@ -68,15 +68,16 @@ describe('every page fills the screen beside the menu (spec 0076)', () => {
 
 // --- 2. /loops in the menu --------------------------------------------------------------------------------------------------
 
-describe('Loops & Schedules is a workspace of its own (spec 0076 + IA v4)', () => {
+describe('Workflows (/loops) is a workspace of its own (spec 0076 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
   it('sits under Operations beside Runs and Approvals, apart from System Architecture, with its own icon', () => {
     const ops = nav.sections.find((s) => s.id === 'operations')!
     expect(ops.links.map((l) => l.href)).toEqual(['/runs', '/operations/approvals', '/loops'])
     const loops = ops.links.find((l) => l.id === 'loops')!
-    expect(loops).toMatchObject({ label: 'Loops & Schedules', href: '/loops', hint: 'Playbook graphs & scheduled triggers' })
-    expect(nav.sections.find((s) => s.id === 'admin')!.links.map((l) => l.href)).toEqual(['/connect/identity', '/harness'])
-    expect(nav.sections.flatMap((s) => s.links)).toHaveLength(23)
+    expect(loops).toMatchObject({ label: 'Workflows', href: '/loops', hint: 'Reusable automation workflows & scheduled triggers' })
+    expect(nav.sections.find((s) => s.id === 'admin')!.links.map((l) => l.href)).toEqual(['/connect/identity'])
+    expect(nav.sections.find((s) => s.id === 'developer')!.links.map((l) => l.href)).toEqual(['/harness', '/developer/api'])
+    expect(nav.sections.flatMap((s) => s.links)).toHaveLength(24)
     // Spec 0081 + IA v4: nav icons live in HUB_ICONS (HubSelfEditor.tsx) and /loops + /harness in DEFAULT_NAV_ITEMS.
     const icons = src('src/components/studio/HubSelfEditor.tsx')
     expect(icons).toContain('workflow: Workflow')
@@ -85,10 +86,10 @@ describe('Loops & Schedules is a workspace of its own (spec 0076 + IA v4)', () =
     expect(doc).toContain("href: '/loops', icon: 'workflow'")
     expect(doc).toContain("href: '/harness', icon: 'layers'")
   })
-  it('/loops is no alias of /runs: it highlights Loops & Schedules, its breadcrumb says Loops & Schedules, and "loops" finds it', () => {
+  it('/loops is no alias of /runs: it highlights Workflows, its breadcrumb says Workflows, and "loops" finds it', () => {
     expect(currentLink(nav, '/loops')?.id).toBe('loops')
     expect(currentLink(nav, '/runs')?.id).toBe('runs')
-    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops & Schedules' }])
+    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Workflows' }])
     expect(filterLinks(flattenNav(nav), 'loops').map((l) => l.href)).toEqual(['/loops'])
     expect(filterLinks(flattenNav(nav), 'nested').map((l) => l.href)).toEqual(['/loops'])
     expect(src('src/app/loops/page.tsx')).not.toContain("import Runs from '../runs/page'")
@@ -235,7 +236,7 @@ describe('the /loops page and its renderer (spec 0076)', () => {
     }
   })
   it('filters All, Operational and Nested & Multi-Round loops from the graphs themselves', () => {
-    expect(Object.values(LOOP_FILTER_LABELS)).toEqual(['All Graphs', 'Operational Loops', 'Nested & Multi-Round Loops'])
+    expect(Object.values(LOOP_FILTER_LABELS)).toEqual(['All Workflows', 'Operational', 'Nested & multi-round'])
     expect(filterLoops(BUNDLED_GRAPHS, 'all')).toHaveLength(19)
     expect(filterLoops(BUNDLED_GRAPHS, 'operational')).toHaveLength(7)
     // Every bundled graph but graph-evolve has a retry loop (an edge with max_rounds closing a cycle).
@@ -244,7 +245,7 @@ describe('the /loops page and its renderer (spec 0076)', () => {
   it('/loops is its own page: the explorer, the filters and the inspector, not the Runs cockpit', async () => {
     delete process.env.LOOP_ENGINE_API_URL
     const h = html(await Loops({ searchParams: Promise.resolve({ graph: 'saga-compensate.json' }) } as never))
-    expect(h).toMatch(/<h1><svg[^>]*lucide-workflow[^>]*>.*<\/svg> Loops<\/h1>/)
+    expect(h).toMatch(/<h1><svg[^>]*lucide-workflow[^>]*>.*<\/svg> Workflows<\/h1>/)
     for (const label of Object.values(LOOP_FILTER_LABELS)) expect(h).toContain(esc(label))
     expect(h).toContain('nothing_to_compensate')
     expect(h).toContain('data-testid="loop-inspector"'); expect(h).toContain('Node &amp; Edge Inspector')

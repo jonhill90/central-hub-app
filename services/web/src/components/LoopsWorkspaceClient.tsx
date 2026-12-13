@@ -35,10 +35,10 @@ export function LoopsWorkspaceClient({
 
   const tabs: readonly PageViewTab<LoopsView>[] = useMemo(
     () => [
-      { id: 'graphs', label: 'Playbook Graphs', badge: graphs.length },
+      { id: 'graphs', label: 'Blueprints', badge: graphs.length },
       {
         id: 'schedules',
-        label: 'Scheduled Triggers',
+        label: 'Schedules',
         badge: schedules.list ? schedules.list.schedules.length : undefined,
       },
     ],
@@ -51,7 +51,7 @@ export function LoopsWorkspaceClient({
         tabs={tabs}
         active={activeView}
         onSelect={selectView}
-        ariaLabel="Loops views"
+        ariaLabel="Workflows views"
         idPrefix="loops"
         testId="loops-view-switcher"
       />

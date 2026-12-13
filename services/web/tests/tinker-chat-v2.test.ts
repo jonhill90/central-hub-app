@@ -325,7 +325,10 @@ describe('TinkerChat RichMessage rendering, thread rail, stage bar & hygiene', (
     expect(rendered).toContain('aria-label="Copy message"')
 
     // Real thread rail controls (not dead placeholder)
-    expect(rendered).toContain('New thread')
+    expect(rendered).toContain('New Chat')
+    expect(rendered).toContain('New Channel')
+    expect(rendered).toContain('>Direct Messages</span>')
+    expect(rendered).toContain('tkr-pane-chat focused')
     expect(rendered).toContain('aria-label="Search threads"')
     expect(rendered).toContain('data-thread-id="local-initial"')
     expect(rendered).toContain('aria-label="Pin Chat with Builder"')
@@ -336,8 +339,12 @@ describe('TinkerChat RichMessage rendering, thread rail, stage bar & hygiene', (
     // Preserved Spec 0081 / 0043 / 0044 hooks
     expect(rendered).toContain('tkr-chat-shell')
     expect(rendered).toContain('data-mobile-pane="chat"')
-    expect(rendered).toContain('role="separator"')
-    expect(rendered).toContain('tkr-stage-actions')
+    // Default is Focus: stage pane + splitter are code-present but not rendered until Live Stage is toggled on.
+    expect(rendered).not.toContain('role="separator"')
+    expect(rendered).not.toContain('tkr-stage-actions')
+    const code = src('src/components/TinkerChat.tsx')
+    expect(code).toContain('role="separator"')
+    expect(code).toContain('tkr-stage-actions')
   })
 
   it('keeps live API contract strings, single-row desktop stage bar CSS, zero hex literals, and zero private leaks', () => {

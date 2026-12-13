@@ -185,7 +185,12 @@ describe('the pages (spec 0062 / IA v4)', () => {
   })
   it('/agents/builder and /agents/reviewer show the turn card and the holo card with no database', async () => {
     for (const agent of ['builder', 'reviewer']) {
-      const h = renderToStaticMarkup(await AgentPage({ params: Promise.resolve({ agent }), searchParams: Promise.resolve({}) }))
+      // The AgentDetailDeck (turn card + holo card) now lives on the Activity tab; Overview opens first without it.
+      const first = renderToStaticMarkup(await AgentPage({ params: Promise.resolve({ agent }), searchParams: Promise.resolve({}) }))
+      expect(first).toContain('data-active-view="overview"')
+      expect(first).not.toContain('data-testid="agent-turn-card"')
+      const h = renderToStaticMarkup(await AgentPage({ params: Promise.resolve({ agent }), searchParams: Promise.resolve({ tab: 'activity' }) }))
+      expect(h).toContain('data-active-view="activity"')
       expect(h).toContain('data-testid="agent-turn-card"')
       expect(h).toContain('data-holo=')
     }

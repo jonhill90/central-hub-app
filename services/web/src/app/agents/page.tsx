@@ -13,7 +13,7 @@ import { chipName, graphAgents, rosterCards } from '@/lib/agent-roster'
 import { roleOf } from '@/components/RolePictogram'
 import type { AgentView } from '@/lib/sheet'
 import { AgentSheetForge } from '@/components/studio/AgentSheetForge'
-import { parseAgentsView } from '@/lib/page-views'
+import { parseAgentsRosterLayout, parseAgentsView } from '@/lib/page-views'
 
 export const dynamic = 'force-dynamic'
 
@@ -61,7 +61,7 @@ export default async function Agents({ searchParams }: { searchParams: Search })
         <p className="muted">Who each agent is, what it may use, its model and ceilings, and its box. Sheets are what an agent is <strong>meant to be</strong>; the workbench is what loop-engine runs.</p>
       </div>
       <AgentsStudioClient view={view} sheets={sheetRefs} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
-        work={work} initialView={parseAgentsView(asked)} initialFilter={one(sp.filter)} runs={runs} boxTty={boxTtyEnabled()}
+        work={work} initialView={parseAgentsView(asked)} initialFilter={one(sp.filter)} initialLayout={parseAgentsRosterLayout(one(sp.layout))} runs={runs} boxTty={boxTtyEnabled()}
         roster={roster} builder={<AgentSheetForge compact />} agentGraphs={map} />
     </div>
   )

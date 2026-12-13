@@ -202,9 +202,17 @@ describe('6A: /agents master-detail, compact roster + tabbed sheet', () => {
     expect(graphAgents(BUNDLED_GRAPHS).length).toBeGreaterThan(0)
   })
 
-  it('renders the roster list beside the sheet with Overview | Tools | Memory | Runs and a link to /agents/<slug>', () => {
+  it('renders the live roster card grid by default with a Cards | Split Sheet toggle, and Split Sheet renders Overview | Tools | Memory | Runs', () => {
     expect(SHEET_TABS.map((t) => t.label)).toEqual(DESIGN_SPEC.spec.agents.sheetTabs)
-    const h = html(createElement(AgentsStudioClient, { view: OFF, sheets: SHEETS, sheetsNote: null, roster: createElement('p', null, 'deck') }))
+    const cards = html(createElement(AgentsStudioClient, { view: OFF, sheets: SHEETS, sheetsNote: null, roster: createElement('p', null, 'deck') }))
+    expect(cards).toContain('data-testid="agents-roster-pane"')
+    expect(cards).toContain('data-testid="agents-roster-layout"')
+    expect(cards).toMatch(/aria-pressed="true"[^>]*data-testid="agents-layout-cards"/)
+    expect(cards).toContain('data-testid="agents-cards-pane"')
+    expect(cards).toContain('<p>deck</p>')
+    expect(cards).not.toContain('data-testid="agents-master-detail"')
+
+    const h = html(createElement(AgentsStudioClient, { view: OFF, sheets: SHEETS, sheetsNote: null, initialLayout: 'sheet', roster: createElement('p', null, 'deck') }))
     expect(h).toContain('data-testid="agents-roster-pane"')
     expect(h).toMatch(/class="ag-md hub-sf-split" data-testid="agents-master-detail"/)
     expect(h.indexOf('data-testid="agents-roster-list"')).toBeLessThan(h.indexOf('data-testid="agents-sheet-panel"'))
@@ -214,13 +222,10 @@ describe('6A: /agents master-detail, compact roster + tabbed sheet', () => {
     expect(h).toMatch(/role="tab" id="ag-md-tab-overview" aria-selected="true"/)
     expect(h).toContain('data-testid="agents-sheet-link" href="/agents/builder"')
     expect(h).toContain('Meant to build')
-    // the live roster cards fold below the split, still rendered
-    expect(h.indexOf('data-testid="agents-master-detail"')).toBeLessThan(h.indexOf('data-testid="agents-roster-activity"'))
-    expect(h).toContain('<p>deck</p>')
   })
 
   it('shows a workbench agent with its ceilings, and an agent without a sheet links to the studio, not a 404', () => {
-    const h = html(createElement(AgentsStudioClient, { view: ON, sheets: SHEETS, sheetsNote: null, roster: createElement('p', null, 'deck') }))
+    const h = html(createElement(AgentsStudioClient, { view: ON, sheets: SHEETS, sheetsNote: null, initialLayout: 'sheet', roster: createElement('p', null, 'deck') }))
     expect(h).toContain('30 req/min · 100,000 tokens/day')
     expect(h).toContain('k8s-job on c1')
     const solo = html(createElement(AgentRosterSheet, { entries: rosterEntries([wbAgent({ agent_id: 'solo', display_name: 'Solo' })], []), workbench: [wbAgent({ agent_id: 'solo', display_name: 'Solo' })], runs: [], map: [], onEdit: () => {} }))

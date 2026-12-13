@@ -173,65 +173,41 @@ const LIVE_SOURCES: SkillSourcesView = {
   list: { count: 0, skill_sources: [] },
 }
 
-describe('schemaVersion 5 sidebar drawer split & workspace migration', () => {
-  it('defines 5 coherent drawers with unique pathnames, Service Integrations in infra, Approvals in operations, and Identity & SSO in admin', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'developer', 'admin'])
+describe('schemaVersion 6 sidebar drawers & workspace migration', () => {
+  it('defines the Build, Operate and System drawers with unique pathnames: Service Integrations, Identity & SSO and System Architecture in System, Approvals in Operate', () => {
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'operate', 'system'])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => [i.label, i.href])).toEqual([
       ['Home', '/'],
       ['Chat', '/chat'],
-      ['Work', '/work'],
+      ['Runs', '/runs'],
       ['Agents', '/agents'],
-      ['Studio', '/studio'],
     ])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'operations').map((i) => [i.id, i.label, i.href])).toEqual([
-      ['runs', 'Runs', '/runs'],
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'operate').map((i) => [i.id, i.label, i.href])).toEqual([
       ['approvals', 'Approvals', '/operations/approvals'],
-      ['loops', 'Workflows', '/loops'],
-    ])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'infra').map((i) => [i.id, i.label, i.href])).toEqual([
-      ['systems', 'Fleet & Hosts', '/systems'],
-      ['sandboxes', 'Sandboxes & Boxes', '/systems/sandboxes'],
-      ['connect-sys', 'Service Integrations', '/connect/systems'],
-    ])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'developer').map((i) => [i.id, i.label, i.href])).toEqual([
-      ['architecture', 'System Architecture', '/harness'],
-      ['developer-api', 'API & Developer', '/developer/api'],
-    ])
-    expect(DEFAULT_NAV_ITEMS.some((i) => i.id === 'profile')).toBe(false)
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'admin').map((i) => [i.id, i.label, i.href])).toEqual([
-      ['connect-id', 'Identity & SSO', '/connect/identity'],
-    ])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'connect').map((i) => [i.id, i.label, i.href])).toEqual([
-      ['connect-ai', 'Models & Providers', '/connect'],
+      ['connect-ai', 'AI Models', '/connect'],
       ['connect-harnesses', 'Agent Harnesses', '/connect/harnesses'],
       ['connect-ext', 'Skills & MCP', '/connect/extensions'],
       ['connect-grd', 'Guardrails & Vault', '/connect/guardrails'],
     ])
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'system').map((i) => [i.id, i.label, i.href])).toEqual([
+      ['systems', 'Systems & Fleet', '/systems'],
+      ['sandboxes', 'Sandboxes', '/systems/sandboxes'],
+      ['connect-sys', 'Service Integrations', '/connect/systems'],
+      ['connect-id', 'Identity & SSO', '/connect/identity'],
+      ['architecture', 'System Architecture', '/harness'],
+    ])
+    expect(DEFAULT_NAV_ITEMS.some((i) => i.id === 'profile')).toBe(false)
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'developer-api')).toMatchObject({ label: 'API & Developer', href: '/developer/api', group: 'build' })
 
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/systems')).toMatchObject({
-      id: 'connect-sys',
-      group: 'infra',
-    })
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/harnesses')).toMatchObject({
-      id: 'connect-harnesses',
-      group: 'connect',
-    })
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/operations/approvals')).toMatchObject({
-      id: 'approvals',
-      group: 'operations',
-    })
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/systems/sandboxes')).toMatchObject({
-      id: 'sandboxes',
-      group: 'infra',
-    })
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/identity')).toMatchObject({
-      id: 'connect-id',
-      group: 'admin',
-    })
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/systems')).toMatchObject({ id: 'connect-sys', group: 'system' })
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/harnesses')).toMatchObject({ id: 'connect-harnesses', group: 'operate' })
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/operations/approvals')).toMatchObject({ id: 'approvals', group: 'operate' })
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/systems/sandboxes')).toMatchObject({ id: 'sandboxes', group: 'system' })
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/identity')).toMatchObject({ id: 'connect-id', group: 'system' })
   })
 
-  it('auto-upgrades untouched v2 and v3 workspaces to v4 defaults while preserving custom pages and custom nav items', () => {
+  it('auto-upgrades untouched v2 and v3 workspaces to v6 defaults while preserving custom pages and custom nav items', () => {
     const untouchedV2 = {
       schemaVersion: 2,
       theme: 'azure',
@@ -241,7 +217,7 @@ describe('schemaVersion 5 sidebar drawer split & workspace migration', () => {
       pages: DEFAULT_WORKSPACE_DOC.pages,
     }
     const upgradedV2 = migrateWorkspaceDoc(untouchedV2)!
-    expect(upgradedV2.schemaVersion).toBe(5)
+    expect(upgradedV2.schemaVersion).toBe(6)
     expect(upgradedV2.theme).toBe('azure')
     expect(upgradedV2.density).toBe('compact')
     expect(upgradedV2.navItems).toEqual(DEFAULT_NAV_ITEMS)
@@ -255,7 +231,7 @@ describe('schemaVersion 5 sidebar drawer split & workspace migration', () => {
       pages: DEFAULT_WORKSPACE_DOC.pages,
     }
     const upgradedV3 = migrateWorkspaceDoc(untouchedV3)!
-    expect(upgradedV3.schemaVersion).toBe(5)
+    expect(upgradedV3.schemaVersion).toBe(6)
     expect(upgradedV3.navGroups).toEqual(DEFAULT_NAV_GROUPS)
     expect(upgradedV3.navItems).toEqual(DEFAULT_NAV_ITEMS)
 
@@ -287,20 +263,19 @@ describe('schemaVersion 5 sidebar drawer split & workspace migration', () => {
       pages: customPages,
     }
     const out = migrateWorkspaceDoc(customizedV2)!
-    expect(out.schemaVersion).toBe(5)
+    expect(out.schemaVersion).toBe(6)
     expect(out.pages.some((p) => p.id === 'pg-rel')).toBe(true)
     const byId = new Map(out.navItems.map((i) => [i.id, i]))
-    // Customized connect-sys stays where user edited it; untouched connect-id promotes to admin; connect-apr upgrades to approvals
+    // Customized connect-sys stays where user edited it; untouched connect-id promotes to System; connect-apr upgrades to approvals
     expect(byId.get('connect-sys')).toEqual(customSys)
-    expect(byId.get('connect-id')).toMatchObject({ label: 'Identity & SSO', group: 'admin' })
+    expect(byId.get('connect-id')).toMatchObject({ label: 'Identity & SSO', group: 'system' })
     expect(byId.get('custom-board')).toEqual(customNav)
-    expect(byId.get('approvals')).toMatchObject({ href: '/operations/approvals', group: 'operations' })
-    expect(byId.get('connect-harnesses')).toMatchObject({ href: '/connect/harnesses', group: 'connect' })
-    expect(byId.get('sandboxes')).toMatchObject({ href: '/systems/sandboxes', group: 'infra' })
-    // Deleted item stays deleted; required operations + admin groups are restored
+    expect(byId.get('approvals')).toMatchObject({ href: '/operations/approvals', group: 'operate' })
+    expect(byId.get('connect-harnesses')).toMatchObject({ href: '/connect/harnesses', group: 'operate' })
+    expect(byId.get('sandboxes')).toMatchObject({ href: '/systems/sandboxes', group: 'system' })
+    // Deleted item stays deleted; the v6 drawers lead, and the custom items' `connect` drawer stays
     expect(byId.has('dictionary')).toBe(false)
-    expect(out.navGroups.some((g) => g.id === 'operations')).toBe(true)
-    expect(out.navGroups.some((g) => g.id === 'admin')).toBe(true)
+    expect(out.navGroups.map((g) => g.id)).toEqual(['build', 'operate', 'system', 'connect'])
   })
 })
 

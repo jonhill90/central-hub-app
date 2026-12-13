@@ -56,7 +56,8 @@ describe('Screenfit CSS utilities', () => {
     expect(page).toContain('flex-direction: column')
     expect(page).toContain('overflow: hidden')
     expect(page).toContain('position: relative')
-    expect(css).toMatch(/--sf-chrome: calc\(54px \+ env\(safe-area-inset-top, 0px\) \+ var\(--sf-pad-y\)\)/)
+    // design spec fnv1a-7e19f85e 2A: the top bar is 44px
+    expect(css).toMatch(/--sf-chrome: calc\(44px \+ env\(safe-area-inset-top, 0px\) \+ var\(--sf-pad-y\)\)/)
     expect(css).toMatch(/:root\[data-density='compact'\] \{ --sf-pad-y: 28px; \}/)
   })
 

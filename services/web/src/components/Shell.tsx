@@ -19,12 +19,10 @@ import {
   isNativeStudioPath,
   pruneEmptyRoutePages,
   resolveStudioPageIdForPath,
-  restoreBuiltInRoute,
-  type HubThemePreset,
 } from '@/lib/hub-workspace-doc'
 import { filterLinks, flattenNav } from '@/lib/palette'
 import { HillLogo } from './HillLogo'
-import { Avatar, Bell_ } from './TopBarTools'
+import { Avatar, Bell_, HUB_THEME_PRESETS } from './TopBarTools'
 import { CleanSidebarNav } from './CleanSidebarNav'
 import type { TinkerLiveData } from '@/lib/tinker-data'
 import { HubSelfEditor } from './studio/HubSelfEditor'
@@ -32,14 +30,8 @@ import { HubBlockRenderer } from './studio/HubBlockRenderer'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 
 const COLLAPSED_KEY = 'hub_sidebar_collapsed'
-const THEME_CYCLE: HubThemePreset[] = ['paperclip', 'hill90', 'github', 'azure', 'light']
-const THEME_LABELS: Record<HubThemePreset, string> = {
-  paperclip: 'Paperclip',
-  hill90: 'Hill90',
-  github: 'GitHub',
-  azure: 'Azure',
-  light: 'Light',
-}
+const THEME_CYCLE = HUB_THEME_PRESETS.map((t) => t.id)
+const THEME_LABELS = Object.fromEntries(HUB_THEME_PRESETS.map((t) => [t.id, t.label])) as Record<(typeof THEME_CYCLE)[number], string>
 
 function CommandPalette({
   items,
@@ -232,14 +224,6 @@ export function Shell({
       ))}
     </div>
   ) : null
-  const routeBar =
-    routePage && routeMode === 'replace' && routePage.blocks.length === 0 ? (
-      <div className="hub-route-bar muted" data-testid="route-studio-bar" role="status">
-        Custom Studio layout ·{' '}
-        <button type="button" className="hub-chip-btn" onClick={() => openStudio(routePage.id)}>Edit</button> /{' '}
-        <button type="button" className="hub-chip-btn" onClick={() => setDoc((prev) => restoreBuiltInRoute(prev, routePage.id))}>Restore built-in</button>
-      </div>
-    ) : null
 
   const isChatFlush = path === '/chat' || path.startsWith('/chat/')
 
@@ -395,10 +379,7 @@ export function Shell({
 
       <main className={isChatFlush ? 'wide tkr-flush' : 'wide'}>
         {routeMode === 'replace' ? (
-          <>
-            {routeBar}
-            {routeBlocks}
-          </>
+          routeBlocks
         ) : routeMode === 'below' ? (
           <>
             {children}

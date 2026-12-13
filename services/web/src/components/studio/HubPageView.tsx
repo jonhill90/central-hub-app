@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { LayoutDashboard, Pencil, Plus, Trash2 } from 'lucide-react'
 import { LOCAL_ONLY, SYNC_LABELS, initialSync, type StudioSync } from '@/lib/studio-dashboards'
 import type { TinkerLiveData } from '@/lib/tinker-data'
@@ -11,11 +11,14 @@ export function HubPageView({
   liveData,
   showDashboardTabs = false,
   sync = LOCAL_ONLY,
+  headerExtra,
 }: {
   pageId: string
   liveData: TinkerLiveData
   showDashboardTabs?: boolean
   sync?: StudioSync
+  /** Rendered at the start of the dashboard toolbar's right side (the /studio view switcher). */
+  headerExtra?: ReactNode
 }) {
   const { doc, setDoc, openStudio, setStudioPageId } = useHubWorkspace()
   const syncState = initialSync(sync)
@@ -153,6 +156,7 @@ export function HubPageView({
             </div>
 
             <div className="flex items-center gap-2">
+              {headerExtra}
               <span
                 className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] text-[var(--muted)]"
                 data-testid="studio-sync"

@@ -79,13 +79,13 @@ describe('the H1 Twin Rolling Hills mark (spec 0034)', () => {
 })
 
 describe('the grouped side menu (spec 0034; collapsible core + drawers since spec 0081)', () => {
-  it('shows the five core links and five collapsible drawers (Operations, AI & Harnesses, Knowledge, Infrastructure, Admin), Profile collapsed, and no Lab Map', () => {
+  it('shows the four pinned core links and three collapsible drawers (Build, Operate, System), Profile collapsed, and no Lab Map', () => {
     const html = side(render('/'))
-    for (const href of ['/', '/studio', '/chat', '/work', '/agents']) expect(html).toContain(`href="${href}"`)
-    expect(html).not.toContain('href="/notebook"')
-    for (const group of ['Operations', 'AI &amp; Harnesses', 'Knowledge', 'Infrastructure', 'Admin']) expect(html).toContain(`>${group}</span>`)
-    expect(html).not.toContain('>Build</span>')
-    expect(html.match(/<a /g)).toHaveLength(5)
+    for (const href of ['/', '/chat', '/runs', '/agents']) expect(html).toContain(`href="${href}"`)
+    for (const href of ['/notebook', '/work', '/studio']) expect(html).not.toContain(`href="${href}"`)
+    for (const group of ['Build', 'Operate', 'System']) expect(html).toContain(`>${group}</span>`)
+    expect(html).not.toContain('>Operations</span>')
+    expect(html.match(/<a /g)).toHaveLength(4)
     expect(html).not.toContain('href="/profile"')
     // Spec 0049: the stale Lab Map is gone from the menu: no disclosure, and no area or room link.
     expect(html).not.toContain('lab-map')

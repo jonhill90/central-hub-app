@@ -33,47 +33,43 @@ const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticM
 const src = (f: string) => readFileSync(f, 'utf8')
 const ids = (items: readonly HubNavItem[], group: string) => items.filter((i) => i.group === group).map((i) => i.id)
 
-describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
-  it('holds Notebook, Fact Graph, Library & RAG, Run Memories, Signals Radar and Dictionary; core stays five links', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'developer', 'admin'])
-    expect(DEFAULT_NAV_GROUPS.find((g) => g.id === 'knowledge')).toMatchObject({ id: 'knowledge', label: 'Knowledge', icon: 'book' })
-    const know = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'knowledge')
-    expect(know.map((i) => [i.label, i.href])).toEqual([
+describe('the knowledge routes in the IA v6 Build drawer (schemaVersion 6)', () => {
+  it('Build holds Notebook, Library & Context, Memories, Dictionary, Fact Graph and Signals; core is the four pins', () => {
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'operate', 'system'])
+    const build = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'build')
+    expect(build.slice(4).map((i) => [i.label, i.href])).toEqual([
       ['Notebook', '/notebook'],
-      ['Fact Graph', '/facts'],
-      ['Library & RAG', '/knowledge/library'],
-      ['Run Memories', '/knowledge/memories'],
-      ['Signals Radar', '/signals'],
+      ['Library & Context', '/knowledge/library'],
+      ['Memories', '/knowledge/memories'],
       ['Dictionary', '/dictionary'],
+      ['Fact Graph', '/facts'],
+      ['Signals', '/signals'],
     ])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.label)).toEqual(['Home', 'Chat', 'Work', 'Agents', 'Studio'])
-    expect(ids(DEFAULT_NAV_ITEMS, 'operations')).toEqual(['runs', 'approvals', 'loops'])
-    expect(ids(DEFAULT_NAV_ITEMS, 'infra')).toEqual(['systems', 'sandboxes', 'connect-sys'])
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'systems')?.label).toBe('Fleet & Hosts')
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'sandboxes')?.label).toBe('Sandboxes & Boxes')
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.label)).toEqual(['Home', 'Chat', 'Runs', 'Agents'])
+    expect(ids(DEFAULT_NAV_ITEMS, 'operate')).toEqual(['approvals', 'connect-ai', 'connect-harnesses', 'connect-ext', 'connect-grd'])
+    expect(ids(DEFAULT_NAV_ITEMS, 'system')).toEqual(['systems', 'sandboxes', 'connect-sys', 'connect-id', 'architecture'])
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'systems')?.label).toBe('Systems & Fleet')
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'sandboxes')?.label).toBe('Sandboxes')
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'connect-sys')?.label).toBe('Service Integrations')
-    expect(ids(DEFAULT_NAV_ITEMS, 'admin')).toEqual(['connect-id'])
-    expect(ids(DEFAULT_NAV_ITEMS, 'developer')).toEqual(['architecture', 'developer-api'])
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'architecture')?.label).toBe('System Architecture')
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'connect-id')?.label).toBe('Identity & SSO')
-    expect(DEFAULT_NAV_ITEMS.some((i) => i.group === 'build')).toBe(false)
     expect(new Set(DEFAULT_NAV_ITEMS.map((i) => i.id)).size).toBe(DEFAULT_NAV_ITEMS.length)
   })
 
   it('matches the nested routes most specifically', () => {
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/knowledge/library')?.id).toBe('library')
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/knowledge/memories')?.id).toBe('memories')
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/loops')?.group).toBe('operations')
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/loops')?.group).toBe('build')
   })
 
   const v1 = (over: Record<string, unknown> = {}) => ({
     schemaVersion: 1, theme: 'github', density: 'compact', navGroups: LEGACY_V1_NAV_GROUPS, navItems: LEGACY_V1_NAV_ITEMS, pages: DEFAULT_WORKSPACE_DOC.pages, ...over,
   })
 
-  it('upgrades an untouched v1 doc to the v4 defaults and keeps theme, density and pages', () => {
+  it('upgrades an untouched v1 doc to the v6 defaults and keeps theme, density and pages', () => {
     const out = migrateWorkspaceDoc(v1())!
-    expect(out.schemaVersion).toBe(5)
+    expect(out.schemaVersion).toBe(6)
     expect(out.navGroups).toEqual(DEFAULT_NAV_GROUPS)
     expect(out.navItems).toEqual(DEFAULT_NAV_ITEMS)
     expect(out.theme).toBe('github')
@@ -81,7 +77,7 @@ describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
     expect(out.pages).toBe(DEFAULT_WORKSPACE_DOC.pages)
   })
 
-  it('keeps custom pages, custom nav items, custom groups and edited default items through the v1->v4 upgrade', () => {
+  it('keeps custom pages, custom nav items, custom groups and edited default items through the v1->v6 upgrade', () => {
     const custom = { id: 'nav-ops-wall', label: 'Ops Wall', href: '/p/ops-wall', icon: 'layers', group: 'core', pageId: 'page-ops' } satisfies HubNavItem
     const renamedChat = { ...LEGACY_V1_NAV_ITEMS.find((i) => i.id === 'chat')!, label: 'Talk' }
     const hiddenSignals = { ...LEGACY_V1_NAV_ITEMS.find((i) => i.id === 'signals')!, hidden: true }
@@ -90,31 +86,28 @@ describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
     const pages = [...DEFAULT_WORKSPACE_DOC.pages, { id: 'page-ops', slug: 'ops-wall', name: 'Ops Wall', kind: 'custom' as const, blocks: [] }]
     const items = LEGACY_V1_NAV_ITEMS.map((i) => (i.id === 'chat' ? renamedChat : i.id === 'signals' ? hiddenSignals : i)).concat([custom, myItem])
     const out = migrateWorkspaceDoc(v1({ pages, navItems: items, navGroups: [...LEGACY_V1_NAV_GROUPS, myGroup] }))!
-    expect(out.schemaVersion).toBe(5)
+    expect(out.schemaVersion).toBe(6)
     expect(out.pages.map((p) => p.slug)).toContain('ops-wall')
     const byId = new Map(out.navItems.map((i) => [i.id, i]))
     expect(byId.get('nav-ops-wall')).toEqual(custom)
     expect(byId.get('nav-mine')).toEqual(myItem)
     expect(byId.get('chat')).toEqual(renamedChat)
     expect(byId.get('signals')).toEqual(hiddenSignals)
-    // untouched defaults move to the v4 definition
-    expect(byId.get('loops')).toMatchObject({ label: 'Workflows', group: 'operations' })
-    expect(byId.get('facts')).toMatchObject({ label: 'Fact Graph', group: 'knowledge' })
-    expect(byId.get('notebook')).toMatchObject({ href: '/notebook', group: 'knowledge' })
-    expect(byId.get('connect-sys')).toMatchObject({ label: 'Service Integrations', group: 'infra' })
-    expect(byId.get('connect-id')).toMatchObject({ label: 'Identity & SSO', group: 'admin' })
+    // untouched defaults move to the v6 definition
+    expect(byId.get('loops')).toMatchObject({ label: 'Workflows', group: 'build' })
+    expect(byId.get('facts')).toMatchObject({ label: 'Fact Graph', group: 'build' })
+    expect(byId.get('notebook')).toMatchObject({ href: '/notebook', group: 'build' })
+    expect(byId.get('connect-sys')).toMatchObject({ label: 'Service Integrations', group: 'system' })
+    expect(byId.get('connect-id')).toMatchObject({ label: 'Identity & SSO', group: 'system' })
     expect(byId.has('knowledge')).toBe(false)
     expect(byId.get('library')?.href).toBe('/knowledge/library')
     expect(byId.get('memories')?.href).toBe('/knowledge/memories')
     expect(byId.get('approvals')?.href).toBe('/operations/approvals')
     expect(byId.get('connect-harnesses')?.href).toBe('/connect/harnesses')
     expect(byId.get('sandboxes')?.href).toBe('/systems/sandboxes')
-    // the custom group stays and Operations + Knowledge are added; Build stays because the edited Signals item still lives in it
+    // the custom group stays after the v6 drawers; the untouched v5 drawers no item uses any more are gone
     const groupIds = out.navGroups.map((g) => g.id)
-    expect(groupIds).toContain('mine')
-    expect(groupIds[0]).toBe('operations')
-    expect(groupIds).toContain('knowledge')
-    expect(groupIds).toContain('build')
+    expect(groupIds).toEqual(['build', 'operate', 'system', 'mine'])
   })
 
   it('keeps the Build drawer while an edited item still lives in it, and never re-adds a default the user deleted', () => {
@@ -126,16 +119,16 @@ describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
     expect(out.navItems.find((i) => i.id === 'signals')).toEqual(hiddenSignals)
   })
 
-  it('passes a v4 doc through, and refuses anything that is not a v1..v4 doc with pages', () => {
+  it('passes a v6 doc through, and refuses anything that is not a v1..v6 doc with pages', () => {
     const doc = { ...DEFAULT_WORKSPACE_DOC, theme: 'light' as const }
     expect(migrateWorkspaceDoc(doc)).toBe(doc)
     expect(migrateWorkspaceDoc(null)).toBeNull()
     expect(migrateWorkspaceDoc('x')).toBeNull()
-    expect(migrateWorkspaceDoc({ schemaVersion: 6, pages: DEFAULT_WORKSPACE_DOC.pages })).toBeNull()
+    expect(migrateWorkspaceDoc({ schemaVersion: 7, pages: DEFAULT_WORKSPACE_DOC.pages })).toBeNull()
     expect(migrateWorkspaceDoc({ schemaVersion: 1, pages: [] })).toBeNull()
   })
 
-  it('upgrades a remote v1 payload that carries no nav at all to the v4 defaults', () => {
+  it('upgrades a remote v1 payload that carries no nav at all to the v6 defaults', () => {
     const out = migrateWorkspaceDoc({ schemaVersion: 1, theme: 'paperclip', density: 'comfortable', pages: DEFAULT_WORKSPACE_DOC.pages })!
     expect(out.navItems).toEqual(DEFAULT_NAV_ITEMS)
     expect(out.navGroups).toEqual(DEFAULT_NAV_GROUPS)

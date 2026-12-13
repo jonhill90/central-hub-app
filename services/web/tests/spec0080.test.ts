@@ -225,12 +225,12 @@ describe('/studio says where its pages are kept (spec 0080 / spec 0081)', () => 
   it('opens local-only with loop control off, and loading from c1 with it on and a sign-in', async () => {
     delete process.env.LOOP_ENGINE_API_URL
     jar.value = undefined
-    const local = renderToStaticMarkup(await StudioPage())
+    const local = renderToStaticMarkup(await StudioPage({}))
     expect(chip(local)).toBe('Local browser only')
     expect(local).toContain('data-sync="local"')
     setEnv()
     jar.value = ADMIN
-    const server = renderToStaticMarkup(await StudioPage())
+    const server = renderToStaticMarkup(await StudioPage({}))
     expect(chip(server)).toBe('Loading from c1…')
   })
 
@@ -251,10 +251,10 @@ describe('/studio says where its pages are kept (spec 0080 / spec 0081)', () => 
     expect(studioSync(VIEWER)).toEqual({ server: true, canWrite: false })
     expect(studioSync(ADMIN)).toEqual({ server: true, canWrite: true })
     jar.value = ADMIN
-    const h = renderToStaticMarkup(await StudioPage())
+    const h = renderToStaticMarkup(await StudioPage({}))
     expect(chip(h)).toBe('Loading from c1…')
     expect(seen.filter((s) => s.url.startsWith('/workbench/studio'))).toHaveLength(0)
     setEnv(false)
-    expect(chip(renderToStaticMarkup(await StudioPage()))).toBe('Local browser only')
+    expect(chip(renderToStaticMarkup(await StudioPage({})))).toBe('Local browser only')
   })
 })

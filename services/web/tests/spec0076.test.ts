@@ -70,13 +70,13 @@ describe('every page fills the screen beside the menu (spec 0076)', () => {
 
 describe('Workflows (/loops) is a workspace of its own (spec 0076 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('sits under Operations beside Runs and Approvals, apart from System Architecture, with its own icon', () => {
-    const ops = nav.sections.find((s) => s.id === 'operations')!
-    expect(ops.links.map((l) => l.href)).toEqual(['/runs', '/operations/approvals', '/loops'])
-    const loops = ops.links.find((l) => l.id === 'loops')!
+  it('sits in the Build drawer beside Work and Studio, apart from System Architecture, with its own icon (IA v6)', () => {
+    const build = nav.sections.find((s) => s.id === 'build')!
+    expect(build.links.map((l) => l.href).slice(0, 3)).toEqual(['/work', '/loops', '/studio'])
+    const loops = build.links.find((l) => l.id === 'loops')!
     expect(loops).toMatchObject({ label: 'Workflows', href: '/loops', hint: 'Reusable automation workflows & scheduled triggers' })
-    expect(nav.sections.find((s) => s.id === 'admin')!.links.map((l) => l.href)).toEqual(['/connect/identity'])
-    expect(nav.sections.find((s) => s.id === 'developer')!.links.map((l) => l.href)).toEqual(['/harness', '/developer/api'])
+    expect(nav.sections.find((s) => s.id === 'core')!.links.map((l) => l.href)).toEqual(['/', '/chat', '/runs', '/agents'])
+    expect(nav.sections.find((s) => s.id === 'system')!.links.map((l) => l.href)).toContain('/harness')
     expect(nav.sections.flatMap((s) => s.links)).toHaveLength(24)
     // Spec 0081 + IA v4: nav icons live in HUB_ICONS (HubSelfEditor.tsx) and /loops + /harness in DEFAULT_NAV_ITEMS.
     const icons = src('src/components/studio/HubSelfEditor.tsx')
@@ -94,8 +94,8 @@ describe('Workflows (/loops) is a workspace of its own (spec 0076 + IA v4)', () 
     expect(filterLinks(flattenNav(nav), 'nested').map((l) => l.href)).toEqual(['/loops'])
     expect(src('src/app/loops/page.tsx')).not.toContain("import Runs from '../runs/page'")
   })
-  it('CI counts the six core links rendered open on SSR (spec 0081)', () => {
-    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 5')
+  it('CI counts the four pinned core links rendered open on SSR (design spec fnv1a-7e19f85e 1A)', () => {
+    expect(src('../../.github/workflows/ci.yml')).toContain('test "$n" -eq 4')
   })
   it('/harness cross-links playbooks directly to /loops', () => {
     expect(src('src/app/harness/page.tsx')).toContain('href="/loops"')

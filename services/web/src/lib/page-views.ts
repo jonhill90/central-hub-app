@@ -60,3 +60,12 @@ export function parseSignalsTab(raw?: string | null): SignalsTab {
   if (k === 'sources' || k === 'source' || k === 'feeds' || k === 'catalog') return 'sources'
   return 'feed'
 }
+
+export type StudioView = 'grid' | 'speedrun'
+
+/** `/studio?view=`: the widget grid dashboards (default) or the Design Speedrun engine (design spec fnv1a-7e19f85e 16Y). */
+export function parseStudioView(raw?: string | null): StudioView {
+  const k = (raw ?? '').trim().toLowerCase()
+  if (k === 'speedrun' || k === 'design' || k === 'design-speedrun') return 'speedrun'
+  return 'grid'
+}

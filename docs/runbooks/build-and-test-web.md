@@ -155,12 +155,12 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf http://127.0.0.1:3001/ >/dev/null && break; sleep 1; done
      n=$(curl -sf http://127.0.0.1:3001/ | grep -o '<nav id="side".*</nav>' | grep -o '<a ' | wc -l)
      echo "menu links: $n"
-     test "$n" -ge 15
+     test "$n" -eq 4
      echo "menu ok"
    )
    ```
-   why: the menu must work without scripts, so it has to be in the server's HTML as links ([spec 0006](../specs/0006-menu-groups-phone-drawer-and-command-palette.md)).
-   expect: `menu links:` with 15 or more, then `menu ok`.
+   why: the menu must work without scripts, so it has to be in the server's HTML as links ([spec 0006](../specs/0006-menu-groups-phone-drawer-and-command-palette.md)). Since design spec fnv1a-7e19f85e 1A (`src/lib/design-spec.json`, workspace doc schemaVersion 6) the server renders the four pinned links (Home, Chat, Runs, Agents) open and the Build, Operate and System drawers closed; CI's `Menu is plain links without scripts` step checks the same count.
+   expect: `menu links: 4`, then `menu ok`.
 
 10. Build the image: `docker build -t hub-app .`
     why: the build context is `services/web` with its own `Dockerfile`; the base image is pinned by digest ([spec 0004](../specs/0004-container-image-and-test.md)). Nothing is pushed: where the image is stored is open ([central-hub-app D-0004 (retired)](../decisions/README.md#retired-records)).

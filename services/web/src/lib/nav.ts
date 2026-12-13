@@ -4,7 +4,7 @@ import type { Catalog } from './types'
 /** `hint` is a link's tooltip; `keywords` are other words the search and palette find it by (spec 0067). */
 export interface NavLink { id: string; label: string; href: string; hint?: string; keywords?: string }
 export interface NavGroup { id: string; label: string; href: string; children: NavLink[] }
-/** A labelled block of the side menu, derived 1:1 from IA v5 `hub-workspace-doc.ts` (`schemaVersion: 5`). */
+/** A labelled block of the side menu, derived 1:1 from IA v6 `hub-workspace-doc.ts` (`schemaVersion: 6`: four pins, Build, Operate, System). */
 export interface NavSection { id: string; label: string; links: NavLink[] }
 /** `sections` is the side menu's workspaces; `account` is the top bar's account menu (`Preferences` / `/profile`);
  *  `top` is both in order, flat, for the breadcrumb and the palette; `areas` is spec 0001's catalog of areas and

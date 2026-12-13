@@ -146,6 +146,7 @@ type LeftTab = 'blocks' | 'outline' | 'nav'
 type ViewportMode = 'desktop' | 'tablet' | 'phone'
 
 const THEMES: Array<{ id: HubThemePreset; label: string; swatch: string }> = [
+  { id: 'linear-mono', label: 'Linear Mono', swatch: 'var(--swatch-linear-mono)' },
   { id: 'paperclip', label: 'Paperclip Matte', swatch: 'var(--swatch-paperclip)' },
   { id: 'hill90', label: 'Slate Dark', swatch: 'var(--swatch-hill90)' },
   { id: 'github', label: 'GitHub Dark', swatch: 'var(--swatch-github)' },

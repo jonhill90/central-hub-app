@@ -812,9 +812,9 @@ function AgentTeamTreeWidget({ title, liveData }: { title: string; liveData: Tin
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
                     node.pulsing
-                      ? 'bg-[var(--accent)] animate-pulse'
+                      ? 'bg-[var(--live)] animate-pulse'
                       : node.live
-                        ? 'bg-[var(--accent)]'
+                        ? 'bg-[var(--live)]'
                         : 'bg-[var(--muted)]'
                   }`}
                 />
@@ -1266,7 +1266,7 @@ function LiveStageWidget({ title, agentName }: { title: string; agentName: strin
     <div className="hub-card overflow-hidden">
       <div className="hub-card-head">
         <span className="hub-card-title">
-          <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+          <span className="h-2 w-2 rounded-full bg-[var(--live)]" />
           {title}
           <span className="hub-count-badge">{agentName}</span>
         </span>
@@ -1607,7 +1607,7 @@ export function HubBlockRenderer({
               </h1>
               {p.badge && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--live)]" />
                   {String(p.badge)}
                 </span>
               )}

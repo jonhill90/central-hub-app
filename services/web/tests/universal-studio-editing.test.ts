@@ -94,7 +94,8 @@ describe('ensureRoutePageDoc / findRoutePageDoc', () => {
       const r = ensureRoutePageDoc(DEFAULT_WORKSPACE_DOC, p)
       expect(r.page.kind).toBe('route')
       expect(r.page.routePath).toBe(p)
-      expect(r.page.routeSlotMode).toBe('above')
+      // design spec fnv1a-7e19f85e 9C: a new route page is a full widget grid that replaces the built-in view
+      expect(r.page.routeSlotMode).toBe('replace')
       expect(r.page.blocks).toEqual([])
       expect(r.page.id).toBe(`route-${p.slice(1).replace(/[^a-z0-9]+/g, '-')}`)
       expect(r.doc.pages).toHaveLength(DEFAULT_WORKSPACE_DOC.pages.length + 1)
@@ -102,7 +103,7 @@ describe('ensureRoutePageDoc / findRoutePageDoc', () => {
       expect(r.doc.pages.find((x) => x.id === r.page.id)).toBe(r.page)
       expect(resolveStudioPageIdForPath(p, r.doc, 'home')).toBe(r.page.id)
     }
-    expect(ensureRoutePageDoc(DEFAULT_WORKSPACE_DOC, '/systems').page.name).toBe('Fleet & Hosts')
+    expect(ensureRoutePageDoc(DEFAULT_WORKSPACE_DOC, '/systems').page.name).toBe('Systems & Fleet')
     expect(ensureRoutePageDoc(DEFAULT_WORKSPACE_DOC, '/runs').page.name).toBe('Runs')
     expect(ensureRoutePageDoc(DEFAULT_WORKSPACE_DOC, '/systems', 'Custom Title').page.name).toBe('Custom Title')
     expect(ensureRoutePageDoc(DEFAULT_WORKSPACE_DOC, '/unknown/thing-x').page.name).toBe('Thing x')
@@ -118,14 +119,15 @@ describe('ensureRoutePageDoc / findRoutePageDoc', () => {
     expect(JSON.stringify(DEFAULT_WORKSPACE_DOC)).toBe(before)
   })
 
-  it('findRoutePageDoc only returns a route page that has blocks or replaces the built-in view', () => {
+  it('findRoutePageDoc only returns a route page that has blocks, so an empty replace page never blanks the screen', () => {
     expect(findRoutePageDoc(DEFAULT_WORKSPACE_DOC, '/systems')).toBeUndefined()
     expect(findRoutePageDoc(ensureRoutePageDoc(DEFAULT_WORKSPACE_DOC, '/systems').doc, '/systems')).toBeUndefined()
     const filled = withRoute({ routePath: '/systems', blocks: [header('X')] })
     expect(findRoutePageDoc(filled, '/systems')?.routePath).toBe('/systems')
     expect(findRoutePageDoc(filled, '/systems/')?.routePath).toBe('/systems')
     expect(findRoutePageDoc(filled, '/runs')).toBeUndefined()
-    const replaced = withRoute({ routePath: '/runs', routeSlotMode: 'replace' })
+    expect(findRoutePageDoc(withRoute({ routePath: '/runs', routeSlotMode: 'replace' }), '/runs')).toBeUndefined()
+    const replaced = withRoute({ routePath: '/runs', routeSlotMode: 'replace', blocks: [header('R')] })
     expect(findRoutePageDoc(replaced, '/runs')?.routeSlotMode).toBe('replace')
     expect(findRoutePageDoc(withRoute({ routePath: '/', blocks: [header('X')] }), '/')).toBeUndefined()
   })
@@ -133,6 +135,7 @@ describe('ensureRoutePageDoc / findRoutePageDoc', () => {
   it('prunes untouched route pages and restores a customized one to the built-in view', () => {
     const opened = ensureRoutePageDoc(DEFAULT_WORKSPACE_DOC, '/systems').doc
     expect(pruneEmptyRoutePages(opened).pages).toHaveLength(DEFAULT_WORKSPACE_DOC.pages.length)
+    expect(pruneEmptyRoutePages(withRoute({ routePath: '/runs', routeSlotMode: 'replace' })).pages).toHaveLength(DEFAULT_WORKSPACE_DOC.pages.length)
     expect(pruneEmptyRoutePages(DEFAULT_WORKSPACE_DOC)).toBe(DEFAULT_WORKSPACE_DOC)
     const filled = withRoute({ routePath: '/systems', routeSlotMode: 'replace', blocks: [header('X')] })
     expect(pruneEmptyRoutePages(filled)).toBe(filled)
@@ -146,9 +149,9 @@ describe('ensureRoutePageDoc / findRoutePageDoc', () => {
   })
 })
 
-describe('schemaVersion 5 backwards compatibility', () => {
-  it('keeps v4 docs without routePath/routeSlotMode valid and unchanged', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
+describe('schemaVersion 6 backwards compatibility', () => {
+  it('keeps docs without routePath/routeSlotMode valid and unchanged', () => {
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
     expect(migrateWorkspaceDoc(DEFAULT_WORKSPACE_DOC)).toBe(DEFAULT_WORKSPACE_DOC)
     for (const pg of DEFAULT_WORKSPACE_DOC.pages) {
       expect(pg.routePath).toBeUndefined()
@@ -156,14 +159,14 @@ describe('schemaVersion 5 backwards compatibility', () => {
     }
   })
 
-  it('round-trips a v4 doc with route pages, and still migrates v1-v3 docs', () => {
+  it('round-trips a doc with route pages, and still migrates v1-v3 docs', () => {
     const doc = withRoute({ routePath: '/runs', routeSlotMode: 'below', blocks: [header('R')] })
     const round = migrateWorkspaceDoc(JSON.parse(JSON.stringify(doc)))!
     expect(round.pages.find((p) => p.routePath === '/runs')?.routeSlotMode).toBe('below')
     const v3 = migrateWorkspaceDoc({ ...DEFAULT_WORKSPACE_DOC, schemaVersion: 3 })
-    expect(v3?.schemaVersion).toBe(5)
+    expect(v3?.schemaVersion).toBe(6)
     const v1 = migrateWorkspaceDoc({ ...DEFAULT_WORKSPACE_DOC, schemaVersion: 1 })
-    expect(v1?.schemaVersion).toBe(5)
+    expect(v1?.schemaVersion).toBe(6)
   })
 })
 
@@ -202,13 +205,10 @@ describe('Shell renders route-bound Studio pages', () => {
     expect(html).not.toContain('route-studio-bar')
   })
 
-  it('replace with no blocks shows the Edit / Restore built-in bar so the operator is never trapped on a blank screen', () => {
+  it('replace with no blocks keeps the built-in view, so the operator is never trapped on a blank screen (9C)', () => {
     const html = render('/runs', withRoute({ routePath: '/runs', routeSlotMode: 'replace', blocks: [] }))
-    expect(html).toContain('data-testid="route-studio-bar"')
-    expect(html).toContain('Custom Studio layout')
-    expect(html).toContain('Edit')
-    expect(html).toContain('Restore built-in')
-    expect(html).not.toContain('BUILTIN-VIEW')
+    expect(html).toContain('BUILTIN-VIEW')
+    expect(html).not.toContain('route-studio-slot')
   })
 
   it('a route page only affects its own pathname, and never /, /studio or /p/*', () => {
@@ -220,10 +220,10 @@ describe('Shell renders route-bound Studio pages', () => {
     }
   })
 
-  it('keeps the five core SSR sidebar links', () => {
+  it('keeps the four pinned core SSR sidebar links', () => {
     const html = render('/systems', DEFAULT_WORKSPACE_DOC)
     const side = html.match(/<nav id="side".*<\/nav>/s)?.[0] ?? ''
-    expect((side.match(/<a /g) ?? []).length).toBeGreaterThanOrEqual(5)
+    expect((side.match(/<a /g) ?? []).length).toBeGreaterThanOrEqual(4)
   })
 })
 

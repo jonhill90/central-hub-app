@@ -1,0 +1,97 @@
+{
+  "schema": "central-hub-design-spec/v1",
+  "pack": {
+    "id": "central-hub-design",
+    "name": "Central Hub Visual Design",
+    "version": 1,
+    "schema": "central-hub-speedrun-pack/v1"
+  },
+  "speedrunCode": "1A-2A-3A-4A-5A-6A-7A-8A-9C-10A | 11Y-12Y-13Y-14Y-15Y-16Y",
+  "answers": "a,a,a,a,a,a,a,a,c,a,y,y,y,y,y,y",
+  "complete": true,
+  "decisions": [
+    { "n": 1, "round": "shell-nav", "category": "Shell & Navigation Balance", "kind": "abcd", "key": "A", "label": "Minimal 4-pin + 3 drawers", "inspiration": "Raycast" },
+    { "n": 2, "round": "topbar-density", "category": "Top-Bar vs Sidebar Density", "kind": "abcd", "key": "A", "label": "Ultra-slim 44px breadcrumb + Cmd+K + avatar", "inspiration": "Linear / Vercel" },
+    { "n": 3, "round": "chat-layout", "category": "Chat Layout", "kind": "abcd", "key": "A", "label": "Slack #channels + on-demand DMs, full-width chat", "inspiration": "Slack" },
+    { "n": 4, "round": "runs-layout", "category": "Runs Page Layout", "kind": "abcd", "key": "A", "label": "Crisp table + slide-over log drawer", "inspiration": "GitHub Actions" },
+    { "n": 5, "round": "workflows-layout", "category": "Workflows Naming + Layout", "kind": "abcd", "key": "A", "label": "Workflows [Blueprints | Schedules] canvas + floating inspector", "inspiration": "n8n / Figma" },
+    { "n": 6, "round": "agents-layout", "category": "Agents & Agent Sheet Layout", "kind": "abcd", "key": "A", "label": "Master-detail: compact roster + tabbed sheet", "inspiration": "Linear" },
+    { "n": 7, "round": "api-dx", "category": "API & Developer Experience", "kind": "abcd", "key": "A", "label": "Developer section [REST | MCP | Webhooks | Architecture]", "inspiration": "Stripe" },
+    { "n": 8, "round": "infra-density", "category": "Infrastructure & Fleet Density", "kind": "abcd", "key": "A", "label": "4-KPI host ribbon + full-height fleet table", "inspiration": "GitHub / Linear" },
+    { "n": 9, "round": "customization", "category": "How You Customize Pages Going Forward", "kind": "abcd", "key": "C", "label": "Full widget grid for everything", "inspiration": "Retool" },
+    { "n": 10, "round": "aesthetic", "category": "Visual Aesthetic & Contrast", "kind": "abcd", "key": "A", "label": "Crisp monochrome + emerald live dots", "inspiration": "Linear" },
+    { "n": 11, "round": "prefs-avatar", "category": "Speed-Kill · Preferences", "kind": "yn", "key": "Y", "label": "Avatar menu holds Preferences, Avatar Studio gone", "inspiration": "Proposed" },
+    { "n": 12, "round": "kill-agent-channels", "category": "Speed-Kill · Agent channels", "kind": "yn", "key": "Y", "label": "No forced agent channels, DM on demand", "inspiration": "Proposed" },
+    { "n": 13, "round": "kill-empty-boxes", "category": "Speed-Kill · Empty boxes", "kind": "yn", "key": "Y", "label": "Runs table gets full height", "inspiration": "Proposed" },
+    { "n": 14, "round": "api-own-home", "category": "Speed-Kill · API home", "kind": "yn", "key": "Y", "label": "API & Developer gets its own nav home", "inspiration": "Proposed" },
+    { "n": 15, "round": "workflows-naming", "category": "Speed-Kill · Naming", "kind": "yn", "key": "Y", "label": "Workflows = Blueprints + Schedules", "inspiration": "Proposed" },
+    { "n": 16, "round": "studio-speedrun", "category": "Speed-Kill · Studio engine", "kind": "yn", "key": "Y", "label": "Speedrun lives in /studio", "inspiration": "Proposed" }
+  ],
+  "spec": {
+    "shell": {
+      "nav": "pins-drawers",
+      "pinned": ["Home", "Chat", "Runs", "Agents"],
+      "drawers": ["Build", "Operate", "System"]
+    },
+    "topbar": {
+      "style": "slim-breadcrumb-cmdk",
+      "heightPx": 44,
+      "commandPalette": true
+    },
+    "chat": {
+      "layout": "channels-dms",
+      "dms": "on-demand",
+      "forcedAgentChannels": false
+    },
+    "runs": {
+      "layout": "table-log-drawer",
+      "emptyPlaceholders": "removed"
+    },
+    "workflows": {
+      "name": "Workflows",
+      "tabs": ["Blueprints", "Schedules"],
+      "layout": "canvas-inspector"
+    },
+    "agents": {
+      "layout": "roster-sheet-split",
+      "sheetTabs": ["Overview", "Tools", "Memory", "Runs"]
+    },
+    "developer": {
+      "home": "developer-section",
+      "tabs": ["REST API", "MCP Tools", "Webhooks", "Architecture"],
+      "separateFromArchitecture": true,
+      "navLabel": "API & Developer"
+    },
+    "infra": {
+      "layout": "kpi-ribbon-table"
+    },
+    "customization": {
+      "model": "widget-grid-everything"
+    },
+    "theme": {
+      "name": "linear-mono",
+      "bg": "#0b0c0e",
+      "surface": "#131417",
+      "border": "#24262b",
+      "text": "#eceef1",
+      "muted": "#80848c",
+      "accent": "#d6d8dc",
+      "live": "#3fb950",
+      "radius": 5
+    },
+    "nav": {
+      "preferencesInAvatarMenu": true,
+      "avatarStudio": "removed"
+    },
+    "naming": {
+      "workflows": "Workflows",
+      "subTabs": ["Blueprints", "Schedules"],
+      "retired": ["Loops", "Graphs"]
+    },
+    "studio": {
+      "speedrunEngine": true,
+      "packFormat": "central-hub-speedrun-pack/v1"
+    }
+  },
+  "specHash": "fnv1a-7e19f85e"
+}

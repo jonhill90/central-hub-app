@@ -16,12 +16,11 @@
 // and watch view when it is on.
 // Spec 0067: the Box Builder & Templates view moved to /systems (Infra); a link under the view switch points there, and
 // New Agent opens as a centered modal.
-// Design spec fnv1a-7e19f85e 6A: the default Roster view is a master-detail split (AgentRosterSheet.tsx): a compact
-// roster on the left and the picked agent's tabbed sheet (Overview | Tools | Memory | Runs) on the right; the live roster
-// cards and activity fold below it.
+// Roster default: full card grid (RosterGrid) with a 1-click Cards | Split Sheet toggle in the toolbar
+// (design spec fnv1a-7e19f85e 6A's AgentRosterSheet remains 1 click away or via ?layout=sheet).
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowLeft, Bot, Box, Boxes, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Bot, Box, Boxes, Check, Columns2, Copy, Cpu, FileText, LayoutGrid, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
   AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, SKILLS_CATALOG, SKILLS_PINNED_REF, TEMPLATES, TOOLS,
   draftBody, filterSkills, formatRule, isPinnedSkill, money, newAgentBody, num, parseRule, toDraft, toggle,
@@ -42,7 +41,7 @@ import { BrandIcon } from './BrandIcon'
 import { agentSlug } from '@/lib/brand-icons'
 import { modelLane } from '@/lib/open-weight'
 import { cgFilter, nodeId, type CgFilter, type CoordinationWork } from '@/lib/coordination-graph'
-import { parseAgentsView, type AgentsView } from '@/lib/page-views'
+import { parseAgentsView, type AgentsRosterLayout, type AgentsView } from '@/lib/page-views'
 import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 import { AgentRosterSheet } from './AgentRosterSheet'
 import { rosterEntries, type GraphAgents } from '@/lib/agent-roster'
@@ -62,7 +61,7 @@ export function StatusPill({ status }: { status: string }) {
   return <span className={`wb-pill st-${status}`}><span className="wb-dot" aria-hidden="true" />{status}</span>
 }
 
-export type { AgentsView }
+export type { AgentsView, AgentsRosterLayout }
 
 /** The address with one query value set, or dropped when null; the others kept. */
 function remember(values: Record<string, string | null>) {
@@ -71,9 +70,9 @@ function remember(values: Record<string, string | null>) {
   window.history.replaceState(window.history.state, '', u)
 }
 
-export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'roster', initialFilter, runs = null, boxTty = false, roster = null, builder = null, agentGraphs = [] }: {
+export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'roster', initialFilter, initialLayout = 'cards', runs = null, boxTty = false, roster = null, builder = null, agentGraphs = [] }: {
   view: WorkbenchView; sheets: SheetRef[]; sheetsNote: string | null; initialAgent?: string; initialTab?: AgentTab; initialNew?: boolean
-  work?: CoordinationWork; initialView?: AgentsView; initialFilter?: string
+  work?: CoordinationWork; initialView?: AgentsView; initialFilter?: string; initialLayout?: AgentsRosterLayout
   /** The roster's live card grid (server-rendered) and the Profile Builder; each fills its top-bar tab. With no `roster`,
    *  the Roster tab is the studio itself (the workbench agents' list and editor). */
   roster?: ReactNode; builder?: ReactNode
@@ -85,6 +84,8 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
   agentGraphs?: readonly GraphAgents[]
 }) {
   const [mode, selectMode] = usePageView<AgentsView>(initialView, parseAgentsView, 'roster')
+  const [rosterLayout, setRosterLayout] = useState<AgentsRosterLayout>(initialLayout)
+  const pickLayout = (next: AgentsRosterLayout) => { setRosterLayout(next); remember({ layout: next === 'cards' ? null : next }) }
   // The Roster tab shows the card grid; a card's edit link (?agent=, ?new=1) or the button below opens the studio editor.
   const [editing, setEditing] = useState(Boolean(initialAgent) || Boolean(initialNew))
   useEffect(() => { if (initialAgent || initialNew) setEditing(true) }, [initialAgent, initialNew])
@@ -135,17 +136,25 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
     ) : mode === 'builder' && builder ? (
       <div role="tabpanel" id="agents-panel-builder" aria-labelledby="agents-tab-builder" className="hub-sf-scroll" data-testid="agents-profile-builder">{builder}</div>
     ) : !studio ? (
-      <div role="tabpanel" id="agents-panel-roster" aria-labelledby="agents-tab-roster" className="hub-sf-fill ag-md-pane" data-testid="agents-roster-pane">
+      <div role="tabpanel" id="agents-panel-roster" aria-labelledby="agents-tab-roster" className="hub-sf-fill ag-md-pane" data-testid="agents-roster-pane" data-layout={rosterLayout}>
         <div className="ag-roster-bar">
           <button type="button" className="btn sm" data-testid="agents-open-studio" onClick={() => setEditing(true)}><Wrench size={15} aria-hidden="true" />Edit workbench agents</button>
           <button type="button" className="btn primary sm" disabled={!view.canWrite} title={view.canWrite ? 'Create a workbench agent' : READ_ONLY} onClick={() => { setEditing(true); setDrawer(true) }}><Plus size={15} aria-hidden="true" />New Agent</button>
           {!live && <span className="muted small">{absenceText(view)}</span>}
+          <div className="ag-layout-switch" role="group" aria-label="Roster layout" data-testid="agents-roster-layout">
+            <button type="button" className={`ag-layout-btn${rosterLayout === 'cards' ? ' on' : ''}`} aria-pressed={rosterLayout === 'cards'} data-testid="agents-layout-cards" onClick={() => pickLayout('cards')}>
+              <LayoutGrid size={14} aria-hidden="true" />Cards
+            </button>
+            <button type="button" className={`ag-layout-btn${rosterLayout === 'sheet' ? ' on' : ''}`} aria-pressed={rosterLayout === 'sheet'} data-testid="agents-layout-sheet" onClick={() => pickLayout('sheet')}>
+              <Columns2 size={14} aria-hidden="true" />Split Sheet
+            </button>
+          </div>
         </div>
-        <AgentRosterSheet entries={entries} workbench={live ? agents : null} runs={runs} map={agentGraphs} note={sheetsNote} onEdit={editInStudio} />
-        <details className="ag-md-activity" data-testid="agents-roster-activity">
-          <summary>Live roster cards &amp; activity</summary>
-          <div className="ag-md-activity-body">{roster}</div>
-        </details>
+        {rosterLayout === 'cards' ? (
+          <div className="hub-sf-scroll ag-cards-pane" data-testid="agents-cards-pane">{roster}</div>
+        ) : (
+          <AgentRosterSheet entries={entries} workbench={live ? agents : null} runs={runs} map={agentGraphs} note={sheetsNote} onEdit={editInStudio} />
+        )}
       </div>
     ) : (
     <div role="tabpanel" id="agents-panel-roster" aria-labelledby="agents-tab-roster" className="hub-sf-scroll">

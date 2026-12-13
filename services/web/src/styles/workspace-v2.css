@@ -655,8 +655,11 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
 .ag-md-pre { margin: 0; padding: 8px 10px; max-height: 240px; overflow: auto; font-size: 12px; white-space: pre-wrap; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
 .ag-md-runs { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
 .ag-md-foot { display: flex; align-items: center; gap: 4px; margin: auto 0 0; }
-.ag-md-activity > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); }
-.ag-md-activity[open] > .ag-md-activity-body { margin-top: 8px; max-height: 40vh; overflow-y: auto; scrollbar-width: thin; }
+.ag-layout-switch { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; padding: 2px; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.ag-layout-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; font-size: 12px; font-weight: 600; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: calc(var(--radius) - 1px); cursor: pointer; }
+.ag-layout-btn:hover { color: var(--text); background: var(--surface-subtle); }
+.ag-layout-btn.on { color: var(--text); background: var(--surface-subtle); border-color: var(--border); }
+.ag-cards-pane { flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding-right: 2px; }
 
 /* 7A: the Architecture tab's service cards. */
 .dev-arch { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
@@ -696,7 +699,8 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   .lx-canvas .lg-inspector { position: absolute; z-index: 4; right: 0; bottom: 0; width: min(300px, 42%); height: auto; max-height: calc(42% - 8px); box-shadow: var(--shadow-sm); }
   .hub-sf-page .lx-canvas .lg-inspector { position: absolute; height: auto; max-height: calc(42% - 8px); }
 
-  /* 6A: the roster and the sheet each scroll on their own; the activity fold keeps its line. */
+  /* 6A: the cards grid or the roster+sheet fills the remaining viewport height with inner scroll. */
+  .hub-sf-page .ag-md-pane > .ag-cards-pane { flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
   .hub-sf-page .ag-md-pane > .ag-md { flex: 1 1 0; min-height: 0; }
   .hub-sf-page .ag-md.hub-sf-split { grid-template-columns: 260px minmax(0, 1fr); }
   .hub-sf-page .ag-md-list { overflow-y: auto; }

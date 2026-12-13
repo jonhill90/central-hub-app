@@ -7,6 +7,7 @@
 export type ArchitectureView = 'overview' | 'c4'
 export type DeveloperView = 'rest' | 'mcp' | 'webhooks' | 'architecture'
 export type AgentsView = 'roster' | 'graph' | 'builder'
+export type AgentsRosterLayout = 'cards' | 'sheet'
 export type AgentTabView = 'overview' | 'model' | 'skills' | 'activity'
 export type LoopsView = 'graphs' | 'schedules'
 export type SignalsTab = 'feed' | 'sources'
@@ -46,6 +47,12 @@ export function parseAgentsView(raw?: string | null): AgentsView {
   if (k === 'graph' || k === 'coordination') return 'graph'
   if (k === 'builder' || k === 'profile' || k === 'profiles' || k === 'profile-builder') return 'builder'
   return 'roster'
+}
+
+/** `/agents?layout=`: full roster cards grid (default) or the 6A master-detail split sheet (`sheet`). */
+export function parseAgentsRosterLayout(raw?: string | null): AgentsRosterLayout {
+  const k = (raw ?? '').trim().toLowerCase()
+  return k === 'sheet' || k === 'split' ? 'sheet' : 'cards'
 }
 
 /** `/agents/[agent]?tab=`: Overview & Instructions (default), Model & Limits, Skills & Tools, Activity. */

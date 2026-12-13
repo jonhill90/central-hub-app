@@ -2,12 +2,14 @@
 // /runs' default view (a GitHub Actions-style table): one row per run with Status, Workflow, Agent, Started, Duration,
 // Tokens/Cost and Actions, and filter pills (All, Running, Needs Input, Passed, Failed). Everything is read from the
 // runs the page already fetched; nothing here starts, steers or changes a run. With no run it says so and links to where
-// a run starts (Workflows, Chat).
+// a run starts (Workflows, Chat). Design spec fnv1a-7e19f85e 4A: a click (or Enter) on a row opens RunLogDrawer, the
+// slide-over log drawer that reads that one run's steps and events; the table keeps the full height (13Y).
 import Link from 'next/link'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Workflow } from 'lucide-react'
 import type { RunStatus, RunSummary } from '@/lib/hub'
 import { RunPill, short, when } from './RunParts'
+import { RunLogDrawer } from './RunLogDrawer'
 
 export type RunFilter = 'all' | 'running' | 'needs' | 'passed' | 'failed'
 
@@ -40,6 +42,9 @@ export function RunsBoard({ runs, asOf, filtered = false, canStart = false }: { 
   const [filter, setFilter] = useState<RunFilter>('all')
   const counts = useMemo(() => Object.fromEntries(RUN_FILTERS.map((f) => [f.id, runs.filter((r) => runMatches(r, f.id)).length])) as Record<RunFilter, number>, [runs])
   const rows = useMemo(() => runs.filter((r) => runMatches(r, filter)), [runs, filter])
+  const [openId, setOpenId] = useState<string | null>(null)
+  const opened = openId ? runs.find((r) => r.run_id === openId) ?? null : null
+  const close = useCallback(() => setOpenId(null), [])
   return (
     <section className="runs-board" data-testid="runs-board" aria-label="Runs">
       <div className="runs-board-bar">
@@ -74,15 +79,16 @@ export function RunsBoard({ runs, asOf, filtered = false, canStart = false }: { 
                 const node = r.current_node ?? r.final_node
                 const dur = runDuration(r, asOf)
                 return (
-                  <tr key={r.run_id} data-run-id={r.run_id} data-run-status={r.status}>
+                  <tr key={r.run_id} data-run-id={r.run_id} data-run-status={r.status} className={`runs-row${openId === r.run_id ? ' on' : ''}`} tabIndex={0}
+                    title="Open the run log drawer" onClick={() => setOpenId(r.run_id)} onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) setOpenId(r.run_id) }}>
                     <td><RunPill status={r.status} /></td>
-                    <td><Link href={`/runs/${encodeURIComponent(r.run_id)}`}>{r.graph_id}</Link><br /><small className="muted"><code>{r.run_id}</code></small></td>
+                    <td><Link href={`/runs/${encodeURIComponent(r.run_id)}`} onClick={(e) => e.stopPropagation()}>{r.graph_id}</Link><br /><small className="muted"><code>{r.run_id}</code></small></td>
                     <td>{node ? <code title="Node of the run's newest step">{node}</code> : <span className="muted">—</span>}</td>
                     <td>{when(r.created_at, '')}</td>
                     <td>{dur ?? <span className="muted">—</span>}</td>
                     <td>{r.total_tokens_in} in · {r.total_tokens_out} out<br /><small className="muted">{r.cost_usd ? `$${r.cost_usd}` : 'no cost reported'}</small></td>
                     <td>
-                      <Link className="btn" href={`/runs/${encodeURIComponent(r.run_id)}`}>Open</Link>
+                      <Link className="btn" href={`/runs/${encodeURIComponent(r.run_id)}`} onClick={(e) => e.stopPropagation()}>Open</Link>
                       {r.receipt_sha256 ? <small className="muted"> <code title={r.receipt_sha256}>sha256 {short(r.receipt_sha256)}</code></small> : null}
                     </td>
                   </tr>
@@ -92,6 +98,7 @@ export function RunsBoard({ runs, asOf, filtered = false, canStart = false }: { 
           </table>
         </div>
       )}
+      {opened && <RunLogDrawer key={opened.run_id} run={opened} duration={runDuration(opened, asOf)} onClose={close} />}
     </section>
   )
 }

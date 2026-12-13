@@ -281,3 +281,29 @@ export function resolveGraphShortcut(
   if (key === '0') return 'reset-fit'
   return null
 }
+
+/** Design spec fnv1a-7e19f85e 5A: what /loops' floating blueprint inspector says about the picked graph, every value read
+ *  from its topology. Gates are the steps that decide (judges, diamonds) or wait on a person (asks), plus judge panels;
+ *  the input is the entry step and the outputs are the steps a run ends on (deliver, abort). */
+export interface BlueprintSummary {
+  steps: number; edges: number; maxRounds: number
+  input: string
+  gates: { id: string; kind: 'judge' | 'diamond' | 'ask' }[]
+  panels: { id: string; join: 'all' | 'quorum'; judges: number }[]
+  outputs: { id: string; kind: 'deliver' | 'abort' }[]
+  agents: string[]
+}
+
+export function blueprintSummary(g: GraphTopology): BlueprintSummary {
+  const gates: BlueprintSummary['gates'] = []
+  const outputs: BlueprintSummary['outputs'] = []
+  for (const n of g.nodes) {
+    if (n.kind === 'judge' || n.kind === 'diamond' || n.kind === 'ask') gates.push({ id: n.id, kind: n.kind })
+    else if (n.kind === 'deliver' || n.kind === 'abort') outputs.push({ id: n.id, kind: n.kind })
+  }
+  const agents = [...new Set(g.nodes.map((n) => n.agent).filter((a): a is string => Boolean(a)))].sort()
+  return {
+    steps: g.nodes.length, edges: g.edges.length, maxRounds: g.max_rounds, input: g.entry,
+    gates, panels: g.panels.map((p) => ({ id: p.id, join: p.join, judges: p.judges.length })), outputs, agents,
+  }
+}

@@ -5,6 +5,9 @@
 // (systems-command.ts); this component only filters, sorts and opens detail panels, and changes nothing. Spec 0079: the
 // c1 tile and the agent rows (agent boxes, acpx workers) carry the live agent sprite while a box runs or a worker is on
 // a job; read and idle, it is parked; not read, it is not drawn.
+// Design spec fnv1a-7e19f85e 8A (GitHub / Linear feel): a 4-KPI host ribbon across the top (hostKpis: counted from these
+// same tiles and rows, never a number of its own), the host tiles folded into one line below it, and the fleet table
+// taking the rest of the viewport and scrolling inside.
 import Link from 'next/link'
 import { useState } from 'react'
 import { Activity, ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Filter, Globe, Lock, RotateCcw, Search, X } from 'lucide-react'
@@ -17,6 +20,7 @@ import {
   ariaSortFor,
   countFleetStatuses,
   countPillars,
+  hostKpis,
   filterFleetView,
   filterRowsByPillar,
   filterTilesByPillar,
@@ -157,6 +161,7 @@ export function SystemsCommandView({ tiles, rows, live = null }: { tiles: Health
   const shown = sortFleetNodes(filterFleetView(rows, f), sort)
   const row = shown.find((r) => r.id === open) ?? null
   const active = isFilterActive(f)
+  const kpis = hostKpis(tiles, rows)
 
   const set = (patch: Partial<FleetViewFilter>) => setF((x) => ({ ...x, ...patch }))
 
@@ -198,6 +203,15 @@ export function SystemsCommandView({ tiles, rows, live = null }: { tiles: Health
         <span className="muted small">Real reads only: each tile says where its state came from. Nothing here changes a system.</span>
       </div>
 
+      <dl className="scc-kpis" data-testid="systems-kpi-ribbon" aria-label="Host summary">
+        {kpis.map((k) => (
+          <div key={k.id} className={`scc-kpi s-${k.state}`} data-kpi={k.id} data-state={k.state}>
+            <dt><i aria-hidden="true" />{k.label}</dt>
+            <dd><b>{k.value}</b><small title={k.detail}>{k.detail}</small></dd>
+          </div>
+        ))}
+      </dl>
+
       <div className="scc-toolbar">
         <div className="scc-pillars" role="group" aria-label="Infrastructure pillar">
           {INFRA_PILLARS.map((p) => (
@@ -228,6 +242,8 @@ export function SystemsCommandView({ tiles, rows, live = null }: { tiles: Health
         </div>
       </div>
 
+      <details className="scc-hosts" data-testid="systems-host-tiles">
+        <summary>Host tiles <span className="muted small">{visibleTiles.map((t) => t.label).join(' · ')}: honesty tags, services and fleet filters</span></summary>
       <div className="scc-strip" data-testid="platform-health">
         {visibleTiles.map((t) => (
           <Tile
@@ -241,6 +257,7 @@ export function SystemsCommandView({ tiles, rows, live = null }: { tiles: Health
           />
         ))}
       </div>
+      </details>
 
       <div className="scc-fleet" data-testid="fleet-table">
         <div className="scc-fleet-h">

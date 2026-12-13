@@ -5,7 +5,7 @@
  */
 
 export type ArchitectureView = 'overview' | 'c4'
-export type DeveloperView = 'rest' | 'mcp'
+export type DeveloperView = 'rest' | 'mcp' | 'webhooks' | 'architecture'
 export type AgentsView = 'roster' | 'graph' | 'builder'
 export type AgentTabView = 'overview' | 'model' | 'skills' | 'activity'
 export type LoopsView = 'graphs' | 'schedules'
@@ -23,10 +23,13 @@ export function isLegacyApiView(raw?: string | null): boolean {
   return k === 'api' || k === 'openapi' || k === 'endpoints' || k === 'contract'
 }
 
-/** `/developer/api?view=`: the REST endpoint table (default) or the hub-mcp tool list. */
+/** `/developer/api?view=` (design spec fnv1a-7e19f85e 7A): the REST endpoint table (default), the hub-mcp tool list, the
+ *  webhook and trigger contract, or the control-plane architecture summary. */
 export function parseDeveloperView(raw?: string | null): DeveloperView {
   const k = (raw ?? '').trim().toLowerCase()
   if (k === 'mcp' || k === 'tools' || k === 'hub-mcp') return 'mcp'
+  if (k === 'webhooks' || k === 'webhook' || k === 'hooks' || k === 'triggers') return 'webhooks'
+  if (k === 'architecture' || k === 'arch' || k === 'platform' || k === 'control-plane') return 'architecture'
   return 'rest'
 }
 

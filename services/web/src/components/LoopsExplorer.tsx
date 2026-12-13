@@ -8,9 +8,12 @@
 // (RUNNING, PAUSED_ASK or WAITING_CHILDREN) says so on its card and in its head, and its drawing perches the live agent
 // sprite on the run's step; with none live nothing moves. A toggleable read-only Run Overlay highlights any recent run
 // of the selected graph with static styling only, never invoking the live sprite.
+// Design spec fnv1a-7e19f85e 5A (n8n / Figma feel): the drawing fills the main pane and the picked blueprint's details
+// (steps, gates, input and outputs, agents, Run and Schedule links) sit in a floating inspector card pinned inside the
+// canvas frame, which collapses to its title bar (and takes the node and edge inspector with it) to free the canvas.
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, History, Search, Workflow, X } from 'lucide-react'
+import { CalendarClock, ChevronLeft, ChevronRight, History, PanelRightClose, PanelRightOpen, Play, Search, Workflow, X } from 'lucide-react'
 import type { GraphTopology } from '@/lib/loop-control'
 import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
 import type { RunSummary } from '@/lib/hub'
@@ -18,7 +21,7 @@ import { SPRITE_LABEL, graphLive } from '@/lib/live-agents'
 import { LiveAgentSprite } from './LiveAgentSprite'
 import { LOOP_FILTERS, LOOP_FILTER_LABELS, filterLoops, graphClass, loopBodies, type LoopFilter } from '@/lib/loop-graph-layout'
 import {
-  formatRunTimestamp, graphNavState, resolveRunOverlay, runStatusTone, summarizeRunsByGraph,
+  blueprintSummary, formatRunTimestamp, graphNavState, resolveRunOverlay, runStatusTone, summarizeRunsByGraph,
 } from '@/lib/loop-explorer-helpers'
 import { LoopGraphSvg } from './LoopGraphSvg'
 
@@ -33,6 +36,7 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
   const [q, setQ] = useState('')
   const [picked, setPicked] = useState<string | null>(graphs.some((g) => g.name === initial) ? initial : graphs[0]?.name ?? null)
   const [overlayRunId, setOverlayRunId] = useState<string>(initialOverlayRunId ?? '')
+  const [inspOpen, setInspOpen] = useState(true)
   const counts = useMemo(() => Object.fromEntries(LOOP_FILTERS.map((f) => [f, filterLoops(graphs, f).length])) as Record<LoopFilter, number>, [graphs])
   const needle = q.trim().toLowerCase()
   const shown = filterLoops(graphs, filter).filter((g) => !needle || `${g.id} ${g.name} ${g.description ?? ''}`.toLowerCase().includes(needle))
@@ -51,13 +55,14 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
     return currentSummary.recent.find((r) => r.run_id === overlayRunId) ?? null
   }, [overlayRunId, currentSummary])
   const overlay = useMemo(() => (current ? resolveRunOverlay(selectedOverlayRun, current) : null), [selectedOverlayRun, current])
+  const bp = useMemo(() => (current ? blueprintSummary(current) : null), [current])
 
   const choose = (name: string) => {
     setPicked(name)
     setOverlayRunId('')
     try { const u = new URL(window.location.href); u.searchParams.set('graph', name); window.history.replaceState(null, '', u) } catch { /* no window */ }
   }
-  if (!graphs.length) return <p className="needs"><strong>No loop graph can be drawn.</strong> {note ?? 'loop-engine listed none.'}</p>
+  if (!graphs.length) return <p className="needs"><strong>No workflow blueprint can be drawn.</strong> {note ?? 'loop-engine listed none.'}</p>
   return (
     <section className="lx" data-testid="loops-explorer" data-graph-source={source} aria-label="Workflow blueprints">
       <div className="lx-bar">
@@ -86,7 +91,7 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
       </div>
       {note && <p className="muted small lx-note">{note}</p>}
       <div className="lx-body">
-        <nav className="lx-rail" aria-label="Loop graphs">
+        <nav className="lx-rail" aria-label="Blueprint list">
           {shown.length ? (
             <ul>
               {shown.map((g) => {
@@ -111,22 +116,20 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
                 )
               })}
             </ul>
-          ) : <p className="muted small">No graph matches.</p>}
+          ) : <p className="muted small">No blueprint matches.</p>}
         </nav>
         <div className="lx-main">
           {current && (
             <>
               <div className="lx-head">
                 <h2><Workflow size={18} aria-hidden="true" /> {current.id}</h2>
-                <span className="muted small">{current.nodes.length} steps · {current.edges.length} edges · entry <code>{current.entry}</code> · ≤{current.max_rounds} rounds</span>
                 {currentSummary && currentSummary.total > 0 && (
                   <span className={`lx-run-pill t-${runStatusTone(currentSummary.latestStatus)}`} data-testid="loops-run-summary">
                     {currentSummary.total} recent {currentSummary.total === 1 ? 'run' : 'runs'}{currentSummary.latestStatus ? ` · latest ${currentSummary.latestStatus}` : ''}
                   </span>
                 )}
-                <Link className="btn sm lx-runs" href={`/runs?view=graph&graph=${encodeURIComponent(current.name)}`}>Open runs of this graph</Link>
+                <Link className="btn sm lx-runs" href={`/runs?view=graph&graph=${encodeURIComponent(current.name)}`}>Open runs of this blueprint</Link>
               </div>
-              {current.description && <p className="lx-desc small">{current.description}</p>}
               {live && <p className="small lx-live-line" data-testid="loops-live-run">Live now: <Link href={`/runs/${encodeURIComponent(live.run_id)}`}>{live.run_id}</Link> {SPRITE_LABEL[live.state]} at <code>{live.node ?? live.perch}</code>{live.steps != null && ` · step ${live.steps}`}</p>}
               {currentSummary && currentSummary.recent.length > 0 && (
                 <div className="lx-overlay-bar" data-testid="loops-run-overlay-bar">
@@ -162,7 +165,51 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
                   )}
                 </div>
               )}
-              <LoopGraphSvg key={current.name} topology={current} idPrefix={`lx-${current.name.replace(/[^a-z0-9]/gi, '-')}`} label={`${current.id}: ${current.nodes.length} steps`} live={live} asOf={asOf} overlay={overlay} />
+              <div className={`lx-canvas${inspOpen ? '' : ' insp-collapsed'}`} data-testid="loops-canvas">
+                <LoopGraphSvg key={current.name} topology={current} idPrefix={`lx-${current.name.replace(/[^a-z0-9]/gi, '-')}`} label={`${current.id}: ${current.nodes.length} steps`} live={live} asOf={asOf} overlay={overlay} />
+                {bp && (
+                  <aside className="lx-insp" aria-label="Blueprint inspector" data-testid="loops-floating-inspector" data-open={inspOpen ? 'true' : 'false'}>
+                    <header className="lx-insp-head">
+                      <Workflow size={14} aria-hidden="true" />
+                      <strong title={current.name}>{current.id}</strong>
+                      <button type="button" className="tool" aria-expanded={inspOpen} aria-controls="lx-insp-body" data-testid="loops-inspector-toggle"
+                        aria-label={inspOpen ? 'Collapse the blueprint inspector' : 'Expand the blueprint inspector'} onClick={() => setInspOpen((o) => !o)}>
+                        {inspOpen ? <PanelRightClose size={15} aria-hidden="true" /> : <PanelRightOpen size={15} aria-hidden="true" />}
+                      </button>
+                    </header>
+                    {inspOpen && (
+                      <div className="lx-insp-body" id="lx-insp-body">
+                        {current.description && <p className="lx-desc small">{current.description}</p>}
+                        <dl className="lx-insp-kv">
+                          <div><dt>Steps</dt><dd>{bp.steps}</dd></div>
+                          <div><dt>Edges</dt><dd>{bp.edges}</dd></div>
+                          <div><dt>Rounds</dt><dd>≤{bp.maxRounds}</dd></div>
+                          <div><dt>Gates</dt><dd>{bp.gates.length + bp.panels.length}</dd></div>
+                        </dl>
+                        <h4>Input</h4>
+                        <p className="small">Enters at <code>{bp.input}</code></p>
+                        <h4>Gates</h4>
+                        {bp.gates.length + bp.panels.length === 0 ? <p className="muted small">No judge, diamond, ask or panel in this blueprint.</p> : (
+                          <ul className="lx-insp-list small">
+                            {bp.gates.map((g) => <li key={g.id}><span className="lx-tag">{g.kind}</span> <code>{g.id}</code></li>)}
+                            {bp.panels.map((p) => <li key={p.id}><span className="lx-tag">panel · {p.join}</span> <code>{p.id}</code> <span className="muted">{p.judges} judges</span></li>)}
+                          </ul>
+                        )}
+                        <h4>Outputs</h4>
+                        {bp.outputs.length === 0 ? <p className="muted small">No deliver or abort step.</p> : (
+                          <ul className="lx-insp-list small">{bp.outputs.map((o) => <li key={o.id}><span className={`lx-tag${o.kind === 'abort' ? ' warn' : ''}`}>{o.kind}</span> <code>{o.id}</code></li>)}</ul>
+                        )}
+                        {bp.agents.length > 0 && <><h4>Agents</h4><p className="small">{bp.agents.map((a, i) => <span key={a}>{i ? ', ' : ''}<Link href={`/agents?agent=${encodeURIComponent(a)}`}>{a}</Link></span>)}</p></>}
+                        <div className="lx-insp-actions">
+                          <Link className="btn primary sm" href={`/runs?view=graph&graph=${encodeURIComponent(current.name)}`} data-testid="loops-inspector-run"><Play size={14} aria-hidden="true" />Run · open on Runs</Link>
+                          <Link className="btn sm" href="/loops?view=schedules"><CalendarClock size={14} aria-hidden="true" />Schedule</Link>
+                        </div>
+                        <p className="muted small lx-insp-note">{source === 'live' ? 'Read live from loop-engine.' : 'Bundled with this build; a run starts only once loop control is on.'}</p>
+                      </div>
+                    )}
+                  </aside>
+                )}
+              </div>
             </>
           )}
         </div>

@@ -581,3 +581,127 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   .srx .srx-frame { flex: 1 1 0; height: auto; min-height: 0; }
   .srx .srx-json { max-height: none; flex: 1 1 auto; }
 }
+
+/* --- Design spec fnv1a-7e19f85e page layouts: 4A /runs log drawer, 5A /loops floating inspector, 6A /agents
+   master-detail, 7A /developer/api tabs, 8A /systems KPI ribbon. Tokens only; every corner through --radius. */
+
+/* 4A: the runs table is clickable and keeps the full height; empty states are plain text, never a dashed box (13Y). */
+.runs-table tbody tr.runs-row { cursor: pointer; }
+.runs-table tbody tr.runs-row:hover td { background: var(--surface-subtle); }
+.runs-table tbody tr.runs-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.runs-table tbody tr.runs-row.on td { background: var(--accent-soft); }
+.runs-board .runs-empty { border: 0; padding: 20px 4px; text-align: left; }
+.rl-scrim { position: fixed; z-index: 44; inset: var(--topbar-h) 0 0 0; padding: 0; background: var(--bg); opacity: .45; border: 0; border-radius: 0; cursor: default; }
+.rl-drawer { position: fixed; z-index: 45; top: var(--topbar-h); right: 0; bottom: 0; display: flex; flex-direction: column; gap: 10px; width: min(560px, 100vw); padding: 14px 16px; overflow: hidden; color: var(--text); background: var(--surface); border-left: 1px solid var(--border); box-shadow: var(--shadow-md); animation: rl-in .18s ease-out; }
+@keyframes rl-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .rl-drawer { animation: none; } }
+.rl-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.rl-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.rl-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rl-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; margin: 0; font-size: 12.5px; }
+.rl-meta dt { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.rl-meta dd { margin: 0; overflow-wrap: anywhere; }
+.rl-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.rl-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; scrollbar-width: thin; }
+.rl-body h3 { margin: 0 0 6px; font-size: 13px; }
+.rl-note { margin: 0; padding: 8px 10px; font-size: 12.5px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.rl-verdicts { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
+.rl-steps { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 3px; font-size: 12.5px; }
+.rl-log { margin: 0; padding: 10px; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); background: var(--bg); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+
+/* 5A: the canvas frame holds the drawing; the blueprint inspector floats inside it (static under 901px). */
+.lx-canvas { position: relative; min-width: 0; }
+.lx-canvas .lg { grid-template-columns: minmax(0, 1fr); }
+.lx-insp { display: flex; flex-direction: column; min-width: 0; margin-top: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; }
+.lx-insp-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 10px; font-size: 13px; border-bottom: 1px solid var(--border-subtle); }
+.lx-insp[data-open='false'] .lx-insp-head { border-bottom: 0; }
+.lx-insp-head strong { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lx-insp-body { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; overflow-y: auto; scrollbar-width: thin; }
+.lx-insp-body h4 { margin: 4px 0 0; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.lx-insp-body p { margin: 0; }
+.lx-insp-kv { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0; font-size: 12px; }
+.lx-insp-kv div { padding: 4px 6px; background: var(--surface-subtle); border-radius: calc(var(--radius) / 2); }
+.lx-insp-kv dt { color: var(--muted); font-size: 10.5px; }
+.lx-insp-kv dd { margin: 0; font-weight: 650; }
+.lx-insp-list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.lx-insp-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.lx-insp-note { margin-top: 2px; }
+.lx-canvas.insp-collapsed .lg-inspector { display: none; }
+
+/* 6A: a compact roster beside the picked agent's tabbed sheet. */
+.ag-md { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; min-width: 0; }
+.ag-md-list, .ag-md-sheet { min-width: 0; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.ag-md-list { display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+.ag-md-list ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ag-md-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; text-align: left; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: calc(var(--radius) / 2); cursor: pointer; }
+.ag-md-row:hover { background: var(--surface-subtle); }
+.ag-md-row[aria-current='true'] { background: var(--accent-soft); border-color: var(--border); }
+.ag-md-row .wb-sdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.ag-md-row .wb-sdot.st-running { background: var(--live); }
+.ag-md-row-t { display: flex; flex-direction: column; min-width: 0; }
+.ag-md-row-t b { font-size: 13px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ag-md-row-t small { font-size: 11.5px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ag-md-sheet { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.ag-md-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+.ag-md-head h2 { margin: 0; font-size: 17px; }
+.ag-md-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ag-md-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border-subtle); }
+.ag-md-tabs [role='tab'] { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 13px; font-weight: 600; color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
+.ag-md-tabs [role='tab'][aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
+.ag-md-panel { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.ag-md-panel h3 { margin: 6px 0 0; font-size: 12.5px; }
+.ag-md-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.ag-md-chips li { padding: 1px 6px; font-size: 12px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: 999px; }
+.ag-md-pre { margin: 0; padding: 8px 10px; max-height: 240px; overflow: auto; font-size: 12px; white-space: pre-wrap; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.ag-md-runs { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.ag-md-foot { display: flex; align-items: center; gap: 4px; margin: auto 0 0; }
+.ag-md-activity > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.ag-md-activity[open] > .ag-md-activity-body { margin-top: 8px; max-height: 40vh; overflow-y: auto; scrollbar-width: thin; }
+
+/* 7A: the Architecture tab's service cards. */
+.dev-arch { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+/* 8A: the 4-KPI host ribbon over the fleet table, and the host tiles folded into one line. */
+.scc-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.scc-kpi { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.scc-kpi dt { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.scc-kpi dt i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.scc-kpi.s-live dt i { background: var(--live); }
+.scc-kpi.s-configured dt i { background: var(--info); }
+.scc-kpi.s-degraded dt i { background: var(--warn); }
+.scc-kpi dd { display: flex; flex-direction: column; min-width: 0; margin: 0; }
+.scc-kpi dd b { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.scc-kpi dd small { font-size: 11.5px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.scc-hosts > summary { cursor: pointer; padding: 4px 2px; font-size: 12.5px; font-weight: 600; }
+.scc-hosts[open] > .scc-strip { margin-top: 8px; }
+
+@media (max-width: 900px) {
+  .ag-md { grid-template-columns: minmax(0, 1fr); }
+  .scc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rl-meta { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (min-width: 901px) and (min-height: 560px) {
+  /* 4A: the table takes the whole body height; its head stays put while the rows scroll. */
+  .hub-sf-page .runs-board { min-height: 100%; grid-template-rows: auto minmax(0, 1fr); }
+  .hub-sf-page .runs-board > .runs-table-wrap { min-height: 0; }
+
+  /* 5A: the canvas fills the main pane; the inspector floats in its top-right corner, the node inspector below it. */
+  .hub-sf-page .lx-main > .lx-canvas { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .hub-sf-page .lx-canvas > .lg { flex: 1 1 0; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .lx-canvas > .lx-insp { position: absolute; z-index: 5; top: 0; right: 0; width: min(300px, 42%); max-height: 58%; margin: 0; }
+  .lx-canvas > .lx-insp[data-open='false'] { width: auto; max-width: min(300px, 42%); }
+  .lx-canvas:not(.insp-collapsed) .lg-toolbar, .lx-canvas:not(.insp-collapsed) .lg-hud { margin-right: calc(min(300px, 42%) + 10px); }
+  .lx-canvas.insp-collapsed .lg-toolbar { margin-right: 200px; }
+  .lx-canvas .lg-inspector { position: absolute; z-index: 4; right: 0; bottom: 0; width: min(300px, 42%); height: auto; max-height: calc(42% - 8px); box-shadow: var(--shadow-sm); }
+  .hub-sf-page .lx-canvas .lg-inspector { position: absolute; height: auto; max-height: calc(42% - 8px); }
+
+  /* 6A: the roster and the sheet each scroll on their own; the activity fold keeps its line. */
+  .hub-sf-page .ag-md-pane > .ag-md { flex: 1 1 0; min-height: 0; }
+  .hub-sf-page .ag-md.hub-sf-split { grid-template-columns: 260px minmax(0, 1fr); }
+  .hub-sf-page .ag-md-list { overflow-y: auto; }
+  .hub-sf-page .ag-md-sheet { overflow-y: auto; }
+
+  /* 8A: the ribbon and the folded tiles keep their height; the fleet table takes the rest. */
+  .hub-sf-page .scc-hosts[open] > .scc-strip { max-height: 34vh; overflow-y: auto; scrollbar-width: thin; }
+}

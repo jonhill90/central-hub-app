@@ -219,3 +219,46 @@ export function cursorTarget(scenes: readonly AgentScene[], ids: readonly string
   const set = new Set(ids.map((x) => x.toLowerCase()))
   return scenes.filter((s) => s.active && set.has(s.agent.toLowerCase())).sort((a, b) => newer(a.at ?? '', b.at ?? ''))[0] ?? null
 }
+
+// --- design spec fnv1a-7e19f85e 6A: /agents' master-detail roster -------------------------------------------------------
+
+/** One row of the compact roster: a workbench agent, an agent sheet, or both under one id. */
+export interface RosterEntry {
+  id: string; name: string; purpose: string; status: string | null; model: string | null
+  tools: string[]; skills: string[]; connectors: string[]
+  /** It has a catalog sheet, so /agents/<id> opens. */
+  sheet: boolean
+  /** It is a row in loop-engine's workbench. */
+  workbench: boolean
+}
+export interface SheetEntryInput { id: string; name: string; purpose: string; model?: string | null; skills?: string[]; tools?: string[] }
+export interface WorkbenchEntryInput {
+  agent_id: string; display_name: string; role: string; status: string; primary_model: string | null
+  tools: string[]; skills: string[]; connector_ids?: string[]
+}
+
+/** The workbench agents (what loop-engine runs) and the sheets (what each is meant to be), one entry per id, sorted by
+ *  name; the workbench's values win where both name one, and a sheet fills what the workbench leaves empty. */
+export function rosterEntries(workbench: readonly WorkbenchEntryInput[] | null, sheets: readonly SheetEntryInput[]): RosterEntry[] {
+  const out = new Map<string, RosterEntry>()
+  for (const s of sheets) {
+    out.set(s.id.toLowerCase(), { id: s.id, name: s.name, purpose: s.purpose, status: null, model: s.model ?? null, tools: s.tools ?? [], skills: s.skills ?? [], connectors: [], sheet: true, workbench: false })
+  }
+  for (const a of workbench ?? []) {
+    const k = a.agent_id.toLowerCase(), had = out.get(k)
+    out.set(k, {
+      id: a.agent_id, name: a.display_name || had?.name || a.agent_id, purpose: a.role || had?.purpose || '', status: a.status,
+      model: a.primary_model ?? had?.model ?? null, tools: a.tools.length ? a.tools : had?.tools ?? [], skills: a.skills.length ? a.skills : had?.skills ?? [],
+      connectors: a.connector_ids ?? [], sheet: Boolean(had?.sheet), workbench: true,
+    })
+  }
+  return [...out.values()].sort((x, y) => x.name.localeCompare(y.name) || x.id.localeCompare(y.id))
+}
+
+/** The runs of the loops with a step that runs as `agent` (a graph's node map), newest first as they were read. */
+export function agentRuns<R extends Pick<RunSummary, 'graph_id'>>(runs: readonly R[] | null, map: readonly GraphAgents[], agent: string): R[] {
+  const low = agent.toLowerCase()
+  const mine = map.filter((g) => Object.values(g.nodes).includes(low))
+  if (!mine.length || !runs) return []
+  return runs.filter((r) => mine.some((g) => isOf(r.graph_id, g)))
+}

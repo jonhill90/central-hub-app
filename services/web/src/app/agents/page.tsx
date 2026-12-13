@@ -46,14 +46,13 @@ export default async function Agents({ searchParams }: { searchParams: Search })
   const known = [...new Set([...(view.agents ?? []).map((a) => a.agent_id), ...sheets.list.map((s) => s.id)])]
   const asked = one(sp.view)
   const map = graphAgents(BUNDLED_GRAPHS)
-  const cards = rosterCards({
-    sheets: sheets.full.map((a) => {
-      const model = field(a, 'Runtime', 'model')
-      return { id: a.id, name: a.name, purpose: a.purpose, model: model === 'unknown' ? null : model,
-        skills: [...listOf(field(a, 'Capabilities', 'skills')), ...listOf(field(a, 'Capabilities', 'methods'))], tools: listOf(field(a, 'Equipment', 'tools')) }
-    }),
-    workbench: view.agents ?? [], blueprints: STARTER_BLUEPRINTS, map, roleOf,
+  // Each sheet's model, skills and tools: the roster cards' and (design spec 6A) the master-detail sheet's Tools tab.
+  const sheetRefs = sheets.full.map((a) => {
+    const model = field(a, 'Runtime', 'model')
+    return { id: a.id, name: a.name, purpose: a.purpose, model: model === 'unknown' ? null : model,
+      skills: [...listOf(field(a, 'Capabilities', 'skills')), ...listOf(field(a, 'Capabilities', 'methods'))], tools: listOf(field(a, 'Equipment', 'tools')) }
   })
+  const cards = rosterCards({ sheets: sheetRefs, workbench: view.agents ?? [], blueprints: STARTER_BLUEPRINTS, map, roleOf })
   const roster = <AgentsActivityDeck initial={activity.events} poll={activity.poll} now={activity.now} agents={known} roster={{ cards, map }} scenes={false} />
   return (
     <div className="hub-sf-page" data-testid="screenfit-page">
@@ -61,9 +60,9 @@ export default async function Agents({ searchParams }: { searchParams: Search })
         <h1><Bot size={24} aria-hidden="true" /> Agents</h1>
         <p className="muted">Who each agent is, what it may use, its model and ceilings, and its box. Sheets are what an agent is <strong>meant to be</strong>; the workbench is what loop-engine runs.</p>
       </div>
-      <AgentsStudioClient view={view} sheets={sheets.list} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
+      <AgentsStudioClient view={view} sheets={sheetRefs} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
         work={work} initialView={parseAgentsView(asked)} initialFilter={one(sp.filter)} runs={runs} boxTty={boxTtyEnabled()}
-        roster={roster} builder={<AgentSheetForge compact />} />
+        roster={roster} builder={<AgentSheetForge compact />} agentGraphs={map} />
     </div>
   )
 }

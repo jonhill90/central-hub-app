@@ -2,8 +2,13 @@
 // /developer/api: the Hub's REST contract and the hub-mcp tool list on one calm page. Both lists are this app's checked
 // copies (api-surface.ts mirrors the OpenAPI file; workbench-catalog.ts mirrors hub-mcp's server), passed in by the
 // page, so nothing here reads a file or calls a service. The view bar switches `?view=rest` (default) and `?view=mcp`.
+// Design spec fnv1a-7e19f85e 7A (Stripe feel): two more tabs. `?view=webhooks` is the run triggers' request contract,
+// the operations picked from the same checked REST list, and says plainly that the Hub neither sends nor receives a
+// webhook (no delivery log, no signing secret). `?view=architecture` is a compact control-plane summary that links to
+// /harness for the full C4 system view.
+import Link from 'next/link'
 import { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import { ArrowUpRight, Search } from 'lucide-react'
 import type { ApiOperation } from '@/lib/harness-catalog'
 import type { ToolEntry } from '@/lib/workbench-catalog'
 import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
@@ -38,6 +43,31 @@ function SearchBox({ value, onChange, label, testId }: { value: string; onChange
 
 const words = (q: string) => q.trim().toLowerCase().split(/\s+/).filter(Boolean)
 
+/** The REST operations that start or move a run: a run started, steered, answered, resumed or forked, and the schedules
+ *  that start runs on an interval (made, changed, deleted or run now). Reads (GET) are left out. */
+export const TRIGGER_PATH = /^\/api\/v1\/(runs(\/\{runId\}\/(steer|approve|resume|fork))?|workbench\/schedules(\/\{scheduleId\}(\/trigger)?)?)$/
+export function triggerOperations(ops: readonly ApiOperation[]): ApiOperation[] {
+  return ops.filter((o) => o.method !== 'GET' && TRIGGER_PATH.test(o.path))
+}
+
+/** The request contract every trigger above goes through, in the order the app's routes check it (loop-control.ts,
+ *  schedules-control.ts). */
+export const TRIGGER_CONTRACT: readonly { step: string; rule: string; refusal: string }[] = [
+  { step: 'Switched on', rule: 'Loop control is on: LOOP_ENGINE_API_URL is set. Off, every trigger makes no call.', refusal: '503 loop_control_not_configured' },
+  { step: 'From this site', rule: 'The X-Central-Hub-Action: 1 header, an Origin naming this site and Sec-Fetch-Site same-origin (when sent).', refusal: '403 forbidden_cross_origin' },
+  { step: 'Signed in', rule: 'A valid hub_session cookie.', refusal: '401 sign_in_required' },
+  { step: 'Admin', rule: 'A group in LOOP_ENGINE_ADMIN_GROUPS (default lab-admins).', refusal: '403 forbidden_admin_required' },
+  { step: 'Checked body', rule: 'Ids and body fields checked before loop-engine is called; the refusal names the field, never its value.', refusal: '400 bad_request' },
+]
+
+/** The control plane in brief: this repository's services (CLAUDE.md), each with where to read more. */
+const CONTROL_PLANE: readonly { name: string; role: string; href: string; link: string }[] = [
+  { name: 'Web app', role: 'This Next.js app: the pages, and the /api/v1 REST surface listed under REST API. Reads the catalog through one module.', href: '/developer/api?view=rest', link: 'REST API' },
+  { name: 'hub-mcp', role: 'The MCP server agents call: read-only tools, and admin-gated write tools that act only when loop control is on.', href: '/developer/api?view=mcp', link: 'MCP Tools' },
+  { name: 'loop-engine', role: 'The agents\' declarative loop graphs, their validator and runner; runs, schedules, the workbench and approvals live here.', href: '/loops', link: 'Workflows' },
+  { name: 'agent-box', role: 'The image an agent\'s box runs in, with its watch sidecar; launched as a hardened Job with a default-deny NetworkPolicy.', href: '/systems/sandboxes', link: 'Sandboxes' },
+]
+
 export function DeveloperApiClient({
   initialView = 'rest',
   apiSurface,
@@ -58,10 +88,14 @@ export function DeveloperApiClient({
   const mcpAdmin = mcpTools.filter((t) => t.writes).length
   const mcpRead = mcpTools.length - mcpAdmin
 
+  const triggers = useMemo(() => triggerOperations(apiSurface), [apiSurface])
+
   const tabs: readonly PageViewTab<DeveloperView>[] = useMemo(
     () => [
       { id: 'rest', label: 'REST API', badge: apiSurface.length },
       { id: 'mcp', label: 'MCP Tools', badge: mcpTools.length },
+      { id: 'webhooks', label: 'Webhooks' },
+      { id: 'architecture', label: 'Architecture' },
     ],
     [apiSurface.length, mcpTools.length],
   )
@@ -184,6 +218,68 @@ export function DeveloperApiClient({
                 </tbody>
               </table>
             )}
+          </div>
+        </section>
+      )}
+
+      {activeView === 'webhooks' && (
+        <section role="tabpanel" id="dev-panel-webhooks" aria-labelledby="dev-tab-webhooks" data-testid="developer-webhooks" className="card hub-sf-fill hub-sf-panel flex flex-col gap-3 p-4">
+          <p className="m-0 text-[12.5px] text-[var(--muted)]" data-testid="developer-webhooks-honesty">
+            <strong className="text-[var(--text)]">No webhooks are sent or received.</strong> The Hub posts no event to a URL you register and has no endpoint
+            for a third party&apos;s signed callback, so there is no delivery log and no signing secret to rotate. Runs start from the {triggers.length} trigger
+            operations below, each behind the same request contract.
+          </p>
+          <div className="hub-sf-scroll flex flex-col gap-3" data-testid="developer-webhooks-scroll">
+            <div className="rounded-[var(--radius)] border border-[var(--border-subtle)]">
+              <table className="sys-table m-0 w-full" data-testid="developer-trigger-contract">
+                <thead><tr><th scope="col">Check</th><th scope="col">Rule</th><th scope="col">Else</th></tr></thead>
+                <tbody>
+                  {TRIGGER_CONTRACT.map((c) => (
+                    <tr key={c.step}><td><b>{c.step}</b></td><td className="small">{c.rule}</td><td><code className="wrap">{c.refusal}</code></td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="rounded-[var(--radius)] border border-[var(--border-subtle)]">
+              <table className="sys-table m-0 w-full" data-testid="developer-trigger-ops">
+                <thead><tr><th scope="col">Method</th><th scope="col">Trigger</th><th scope="col">Access</th><th scope="col">What it does</th></tr></thead>
+                <tbody>
+                  {triggers.map((op) => (
+                    <tr key={`${op.method} ${op.path}`} data-trigger-op={`${op.method} ${op.path}`}>
+                      <td><span className={`badge ${op.method === 'DELETE' ? 'h-warn' : 'h-ok'}`}>{op.method}</span></td>
+                      <td><code className="wrap">{op.path}</code></td>
+                      <td><span className={`badge ${op.tier === 'admin' ? 'h-warn' : 'h-neutral'}`}>{op.tier}</span></td>
+                      <td className="small">{op.summary}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {activeView === 'architecture' && (
+        <section role="tabpanel" id="dev-panel-architecture" aria-labelledby="dev-tab-architecture" data-testid="developer-architecture" className="card hub-sf-fill hub-sf-panel flex flex-col gap-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="m-0 text-[12.5px] text-[var(--muted)]">
+              The control plane in brief: {apiSurface.length} REST operations ({adminOps} admin-gated) and {mcpTools.length} <code>hub-mcp</code> tools ({mcpAdmin} admin-gated) over four services, each replaceable.
+            </p>
+            <Link href="/harness" className="btn sm" data-testid="developer-architecture-harness"><ArrowUpRight size={14} aria-hidden="true" />Full C4 system view</Link>
+          </div>
+          <div className="hub-sf-scroll" data-testid="developer-architecture-scroll">
+            <ul className="dev-arch m-0 grid list-none gap-2.5 p-0">
+              {CONTROL_PLANE.map((c) => (
+                <li key={c.name} className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3" data-control-plane={c.name}>
+                  <b className="text-[13px]">{c.name}</b>
+                  <p className="m-0 mt-1 text-[12.5px] text-[var(--muted)]">{c.role}</p>
+                  <Link href={c.href} className="mt-1.5 inline-block text-[12.5px]">{c.link} →</Link>
+                </li>
+              ))}
+            </ul>
+            <p className="m-0 mt-3 text-[12.5px] text-[var(--muted)]">
+              Components, containers and their seams are drawn on <Link href="/harness">System Architecture</Link> (<Link href="/harness?view=c4">C4 diagram</Link>).
+            </p>
           </div>
         </section>
       )}

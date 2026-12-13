@@ -285,3 +285,48 @@ export function sortFleetNodes(rows: readonly FleetRow[], sort: FleetSort): Flee
     return NATURAL_CMP(a.id, b.id)
   })
 }
+
+// --- design spec fnv1a-7e19f85e 8A: the 4-KPI host ribbon ---------------------------------------------------------------
+
+export type HostKpiId = 'hosts' | 'services' | 'gpu' | 'egress'
+export type HostKpiState = 'live' | 'configured' | 'degraded' | 'off'
+export interface HostKpi { id: HostKpiId; label: string; value: string; detail: string; state: HostKpiState }
+
+/** A fleet row that names a GPU or a local LLM server; matched by name only, nothing is probed. */
+export const LOCAL_LLM_ROW = /\b(gpu|llama[\w.-]*|ollama|vllm|lm[\s_-]?studio|local[\s_-]?llm)\b/i
+
+/** The ribbon over /systems' fleet table, every number counted from the tiles and rows the page already read (the same
+ *  props SystemsCommandView draws): hosts whose tile was read live, the fleet's services that are up, the GPU and
+ *  local-LLM rows if any is named, and the VPS egress proxy as Paperclip's status says. What was not read says so. */
+export function hostKpis(tiles: readonly HealthTile[], rows: readonly FleetRow[]): HostKpi[] {
+  const hostTiles = tiles.filter((t) => t.id !== 'edge')
+  const hostsLive = hostTiles.filter((t) => t.state === 'live').length
+  const nodes = rows.filter((r) => r.type === 'Node')
+  const nodesUp = nodes.filter((r) => r.status === 'up').length
+  const hostsState: HostKpiState = hostTiles.some((t) => t.state === 'degraded') ? 'degraded'
+    : hostTiles.length && hostsLive === hostTiles.length ? 'live' : hostsLive > 0 ? 'configured' : 'off'
+
+  const svc = rows.filter((r) => r.type === 'Pod' || r.type === 'Container')
+  const svcUp = svc.filter((r) => r.status === 'up').length
+  const svcDown = svc.filter((r) => r.status === 'down').length
+  const svcConf = svc.filter((r) => r.status === 'configured').length
+  const svcState: HostKpiState = svcDown > 0 ? 'degraded' : svc.length && svcUp === svc.length ? 'live' : svcUp > 0 || svcConf > 0 ? 'configured' : 'off'
+
+  const llm = rows.filter((r) => LOCAL_LLM_ROW.test(r.name))
+  const llmUp = llm.filter((r) => r.status === 'up').length
+
+  const vps = tiles.find((t) => t.id === 'vps') ?? null
+  const egress = vps?.facts.find((f) => f.label === 'vps-egress proxy')?.value ?? 'not read'
+  const egressState: HostKpiState = egress === 'configured' ? 'configured' : 'off'
+
+  return [
+    { id: 'hosts', label: 'Hosts Online', value: hostTiles.length ? `${hostsLive}/${hostTiles.length}` : '—', state: hostsState,
+      detail: `${hostTiles.length ? 'host tiles read live' : 'no host tile read'} · ${nodes.length ? `${nodesUp}/${nodes.length} Proxmox nodes up` : 'no Proxmox feed'}` },
+    { id: 'services', label: 'Active Services', value: svc.length ? `${svcUp}/${svc.length}` : '—', state: svcState,
+      detail: svc.length ? `${svcConf} configured · ${svcDown} down` : 'no service read' },
+    { id: 'gpu', label: 'GPU / Local LLM', value: llm.length ? `${llmUp}/${llm.length}` : 'Not read', state: llm.length ? (llmUp ? 'live' : 'degraded') : 'off',
+      detail: llm.length ? llm.map((r) => r.name).join(', ') : 'no GPU or local-LLM host in this read' },
+    { id: 'egress', label: 'Tailnet / Egress', value: egress === 'not read' ? 'Not read' : `Egress ${egress}`, state: egressState,
+      detail: 'vps-egress proxy, as Paperclip reports it · tailnet not probed from this app' },
+  ]
+}

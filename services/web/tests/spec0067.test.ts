@@ -36,17 +36,18 @@ const LEAK = new RegExp(['/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini'
 
 describe('the side menu synced with IA v4 (spec 0067 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('has Core and the five IA v4 drawers with 23 sidebar links + Preferences in account, and /harness named System Architecture', () => {
-    expect(nav.sections.map((s) => s.label)).toEqual(['Core', 'Operations', 'AI & Harnesses', 'Knowledge', 'Infrastructure', 'Admin'])
+  it('has Core and the six IA v5 drawers with 24 sidebar links + Preferences in account, and /harness named System Architecture', () => {
+    expect(nav.sections.map((s) => s.label)).toEqual(['Core', 'Operations', 'AI & Harnesses', 'Knowledge', 'Infrastructure', 'Developer', 'Admin'])
     const links = nav.sections.flatMap((s) => s.links)
-    expect(links).toHaveLength(23)
+    expect(links).toHaveLength(24)
     expect(links.map((l) => l.href)).toEqual([
       '/', '/chat', '/work', '/agents', '/studio',
       '/runs', '/operations/approvals', '/loops',
       '/connect', '/connect/harnesses', '/connect/extensions', '/connect/guardrails',
       '/notebook', '/facts', '/knowledge/library', '/knowledge/memories', '/signals', '/dictionary',
       '/systems', '/systems/sandboxes', '/connect/systems',
-      '/connect/identity', '/harness',
+      '/harness', '/developer/api',
+      '/connect/identity',
     ])
     const harness = links.find((l) => l.href === '/harness')!
     expect(harness.label).toBe('System Architecture')
@@ -226,7 +227,7 @@ describe('the Box Builder on /systems/sandboxes, out of /agents and /systems (sp
     const h = html(createElement(AgentsStudioClient, { view: WB, sheets: [], sheetsNote: null }))
     expect(h).not.toContain('aria-label="Box Builder and templates"')
     expect(h).toContain('data-testid="agents-boxes-link"')
-    expect(h).toContain('Manage container boxes &amp; templates in Sandboxes &amp; Boxes →')
+    expect(h).toContain('Sandboxes &amp; Boxes →')
     await expect(Agents({ searchParams: Promise.resolve({ view: 'boxes' }) })).rejects.toMatchObject({ digest: expect.stringContaining('/systems/sandboxes') })
     expect(src('src/lib/control-plane.ts')).toContain("href: '/systems/sandboxes'")
   })

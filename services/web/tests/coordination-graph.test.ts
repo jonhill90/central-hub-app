@@ -245,18 +245,23 @@ describe('empty and sparse states say what is true (spec 0043)', () => {
 describe('/agents renders the view switch and ?view=graph draws the graph and its inspector (spec 0043)', () => {
   const studio = (extra: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(AgentsStudioClient, { view: LIVE, sheets: [], sheetsNote: null, work: WORK, ...extra }))
 
-  it('shows the Roster & Studio | Coordination Graph switch, Studio by default', () => {
+  it('shows the Roster | Coordination Graph switch (PageViewSwitcher), the studio directly when no roster slot is given', () => {
     const html = studio()
-    expect(html).toMatch(/class="cg-switch" role="tablist" aria-label="Agents view"/)
-    expect(html).toMatch(/id="cg-view-studio" aria-selected="true"/)
-    expect(html).toMatch(/id="cg-view-graph" aria-selected="false"/)
+    expect(html).toContain('data-testid="agents-view-switcher"')
+    expect(html).toContain('data-active-view="roster"')
+    expect(html).toMatch(/role="tablist" aria-label="Agents views"/)
+    expect(html).toMatch(/id="agents-tab-roster"[^>]*aria-selected="true"/)
+    expect(html).toMatch(/id="agents-tab-graph"[^>]*aria-selected="false"/)
+    expect(html).toContain('<span>Roster</span>')
+    expect(html).not.toContain('Roster &amp; Studio')
+    expect(html).not.toContain('id="agents-tab-builder"')
     expect(html).toContain('class="wb-studio"')
     expect(html).not.toContain('class="cg-svg"')
   })
 
   it('with the graph view, draws the SVG with focusable nodes, the filter bar with counts and the empty Node Inspector', () => {
     const html = studio({ initialView: 'graph' })
-    expect(html).toMatch(/id="cg-view-graph" aria-selected="true"/)
+    expect(html).toMatch(/id="agents-tab-graph"[^>]*aria-selected="true"/)
     expect(html).not.toContain('class="wb-studio"')
     expect(html).toContain('<svg class="cg-svg"')
     expect(html).toMatch(/<g class="cg-node k-agent" transform="translate\([\d.]+,[\d.]+\)" role="button" tabindex="0" aria-pressed="false" data-node="agent:builder" aria-label="Agent Builder/)
@@ -327,7 +332,7 @@ describe('the page reads the board on the server for the graph (spec 0043)', () 
   it('with loop control off, reads no cookie, calls nothing and says tasks are unavailable', async () => {
     expect(await loadCoordinationWork(undefined)).toEqual({ tasks: null, events: [], eventsFrom: 0, note: 'loop control is off' })
     const html = renderToStaticMarkup(await AgentsPage({ searchParams: Promise.resolve({ view: 'graph' }) }))
-    expect(html).toMatch(/id="cg-view-graph" aria-selected="true"/)
+    expect(html).toMatch(/id="agents-tab-graph"[^>]*aria-selected="true"/)
     expect(html).toContain('Tasks unavailable: loop control is off')
     expect(jar.reads).toBe(0)
     expect(calls).toEqual([])

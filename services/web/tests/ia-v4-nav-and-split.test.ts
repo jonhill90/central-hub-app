@@ -1,4 +1,4 @@
-// IA v4 (PR #114, Slices 1 & 2): schemaVersion 4 five-drawer navigation with unique pathnames, lossless v1->v2->v3->v4
+// IA v4 (PR #114, Slices 1 & 2): schemaVersion 5 five-drawer navigation with unique pathnames, lossless v1->v2->v3->v4
 // migration, depth-2 route extraction (/operations/approvals, /connect/harnesses, /systems/sandboxes), /systems breakup,
 // and /connect/* single-switcher de-duplication.
 import { describe, expect, it, vi } from 'vitest'
@@ -156,9 +156,9 @@ const LIVE_HARNESS: HarnessView = {
   },
 }
 
-describe('IA v4 schemaVersion 4 sidebar, SSR_SIDE_LINKS=5, and 1:1 nav.ts sync', () => {
-  it('defines 5 pinned core links, 5 default-closed drawers, and 24 unique pathnames with zero query strings', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(4)
+describe('IA v4 schemaVersion 5 sidebar, SSR_SIDE_LINKS=5, and 1:1 nav.ts sync', () => {
+  it('defines 5 pinned core links, 6 default-closed drawers, and 24 unique pathnames with zero query strings', () => {
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
 
     const core = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core')
     expect(core.map((i) => [i.label, i.href])).toEqual([
@@ -174,6 +174,7 @@ describe('IA v4 schemaVersion 4 sidebar, SSR_SIDE_LINKS=5, and 1:1 nav.ts sync',
       { id: 'connect', label: 'AI & Harnesses', icon: 'cpu', defaultOpen: false },
       { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
       { id: 'infra', label: 'Infrastructure', icon: 'server', defaultOpen: false },
+      { id: 'developer', label: 'Developer', icon: 'code', defaultOpen: false },
       { id: 'admin', label: 'Admin', icon: 'settings', defaultOpen: false },
     ])
 
@@ -205,6 +206,7 @@ describe('IA v4 schemaVersion 4 sidebar, SSR_SIDE_LINKS=5, and 1:1 nav.ts sync',
       ['connect', 'AI & Harnesses'],
       ['knowledge', 'Knowledge'],
       ['infra', 'Infrastructure'],
+      ['developer', 'Developer'],
       ['admin', 'Admin'],
     ])
 
@@ -227,7 +229,7 @@ describe('IA v4 schemaVersion 4 sidebar, SSR_SIDE_LINKS=5, and 1:1 nav.ts sync',
 })
 
 describe('lossless migrateWorkspaceDoc v1 -> v2 -> v3 -> v4 chain', () => {
-  it('auto-upgrades untouched v1, v2, and v3 docs to schemaVersion 4 defaults while preserving theme, density, and pages', () => {
+  it('auto-upgrades untouched v1, v2, and v3 docs to schemaVersion 5 defaults while preserving theme, density, and pages', () => {
     const customPages = [
       ...DEFAULT_WORKSPACE_DOC.pages,
       { id: 'pg-1', slug: 'ops', name: 'Ops', kind: 'custom' as const, blocks: [] },
@@ -238,7 +240,7 @@ describe('lossless migrateWorkspaceDoc v1 -> v2 -> v3 -> v4 chain', () => {
       { schemaVersion: 3, theme: 'azure', density: 'compact', navGroups: LEGACY_V3_NAV_GROUPS, navItems: LEGACY_V3_NAV_ITEMS, pages: customPages },
     ]) {
       const out = migrateWorkspaceDoc(legacy)!
-      expect(out.schemaVersion).toBe(4)
+      expect(out.schemaVersion).toBe(5)
       expect(out.navGroups).toEqual(DEFAULT_NAV_GROUPS)
       expect(out.navItems).toEqual(DEFAULT_NAV_ITEMS)
       expect(out.theme).toBe(legacy.theme)
@@ -274,7 +276,7 @@ describe('lossless migrateWorkspaceDoc v1 -> v2 -> v3 -> v4 chain', () => {
       pages: DEFAULT_WORKSPACE_DOC.pages,
     }
     const outDeleted = migrateWorkspaceDoc(deletedAprV3)!
-    expect(outDeleted.schemaVersion).toBe(4)
+    expect(outDeleted.schemaVersion).toBe(5)
     const byIdDeleted = new Map(outDeleted.navItems.map((i) => [i.id, i]))
     expect(byIdDeleted.has('connect-apr')).toBe(false)
     expect(byIdDeleted.has('approvals')).toBe(false)
@@ -284,7 +286,7 @@ describe('lossless migrateWorkspaceDoc v1 -> v2 -> v3 -> v4 chain', () => {
     expect(byIdDeleted.get('connect-harnesses')).toMatchObject({ href: '/connect/harnesses', group: 'connect' })
     expect(byIdDeleted.get('sandboxes')).toMatchObject({ href: '/systems/sandboxes', group: 'infra' })
     expect(byIdDeleted.get('runs')).toMatchObject({ href: '/runs', group: 'operations' })
-    expect(byIdDeleted.get('loops')).toMatchObject({ label: 'Loops & Schedules', group: 'operations' })
+    expect(byIdDeleted.get('loops')).toMatchObject({ label: 'Workflows', group: 'operations' })
     expect(outDeleted.navGroups.some((g) => g.id === 'team-links')).toBe(true)
     expect(outDeleted.navGroups[0]?.id).toBe('operations')
 

@@ -1,11 +1,11 @@
 'use client'
-// /runs' four views of the same runs (spec 0029): the graph, the terminal tree, the night-shift grid, and the verdict
-// sorter with the table. The page reads the runs and, for the graph view, the graph list and the first graph's topology
+// /runs' four views of the same runs (spec 0029): the graph, the terminal tree, the night-shift grid, and the runs table
+// (RunsBoard: a GitHub Actions-style table with status pills, the default). The page reads the runs and, for the graph view, the graph list and the first graph's topology
 // on the server; another graph's topology comes from GET /api/v1/runs/graphs/<name>. Which view shows: ?view= when the
 // address has one, else this browser's default from /profile, else the table. Nothing here changes a run. Spec 0053:
 // with no run the view switcher stays and the view shows the illustrated empty state and the night-shift grid it will
 // fill; the graph view falls back to the graphs this build ships with when loop-engine's own cannot be read. Spec 0062:
-// the agent radar above (RunsActivityDeck) filters every view to one agent's runs (?agent=, or its pick on this page).
+// ?agent= still filters every view to one agent's runs.
 // Spec 0079: a live run's card (RUNNING, PAUSED_ASK, WAITING_CHILDREN) carries the live agent sprite with its step and
 // elapsed time, as does the graph view's latest run when it is live; a finished run's card has none.
 import Link from 'next/link'
@@ -14,7 +14,7 @@ import { LayoutGrid, ListTree, Network, Table2 } from 'lucide-react'
 import type { RunStatus, RunSummary } from '@/lib/hub'
 import type { GraphEntry, GraphTopology } from '@/lib/loop-control'
 import { RUNS_VIEWS, loadPrefs, type RunsView } from '@/lib/profile-prefs'
-import { VERDICTS, deriveRunBoard, deriveVerdicts, verdictOf, type VerdictBucket } from '@/lib/command-center'
+import { deriveRunBoard } from '@/lib/command-center'
 import { runOfGraph } from '@/lib/graph-layout'
 import { GraphTopologySvg, ReceiptStamp } from './GraphTopologySvg'
 import { RunPill, short, when } from './RunParts'
@@ -25,10 +25,11 @@ import { SPRITE_LABEL, runSprite } from '@/lib/live-agents'
 import { LiveAgentBadge } from './LiveAgentSprite'
 import { NightShiftPreview } from './NightShiftPreview'
 import { RUNS_AGENT_EVENT, runsAgentHref } from './interactions/decks'
+import { RunsBoard } from './RunsBoard'
 
 const BUNDLED_NOTE = 'loop-engine\'s own list cannot be read here, so these are the graphs this build ships with.'
 
-export const VIEW_LABELS: Record<RunsView, string> = { graph: 'Graph', tree: 'Terminal tree', grid: 'Night-shift grid', table: 'Verdict & table' }
+export const VIEW_LABELS: Record<RunsView, string> = { graph: 'Graph', tree: 'Terminal tree', grid: 'Night-shift grid', table: 'Runs table' }
 const VIEW_ICONS = { graph: Network, tree: ListTree, grid: LayoutGrid, table: Table2 }
 const GLYPH: Record<RunStatus, string> = { RUNNING: '●', PAUSED_ASK: '‖', DELIVERED: '✓', ABORTED: '⊘', FAILED: '✗', UNKNOWN: '?', WAITING_CHILDREN: '⋔' }
 
@@ -49,26 +50,6 @@ export function RunsTable({ rows }: { rows: RunSummary[] }) {
         ))}
       </tbody>
     </table>
-  )
-}
-
-/** The verdict sorter: four buckets, each a share of the bar and a filter button. */
-function VerdictSorter({ runs, active, pick }: { runs: RunSummary[]; active: VerdictBucket | null; pick: (b: VerdictBucket | null) => void }) {
-  const v = deriveVerdicts(runs)
-  return (
-    <div className="sorter" role="group" aria-label="Sort by verdict">
-      <div className="dist" aria-hidden="true">
-        {VERDICTS.filter((b) => v.counts[b.id]).map((b) => <span key={b.id} className={`seg v-${b.id}`} style={{ flexGrow: v.counts[b.id] }} />)}
-      </div>
-      <div className="sorter-buttons">
-        <button type="button" aria-pressed={active === null} onClick={() => pick(null)}>All <strong>{v.total}</strong></button>
-        {VERDICTS.map((b) => (
-          <button key={b.id} type="button" className={`v-btn v-${b.id}`} aria-pressed={active === b.id} onClick={() => pick(active === b.id ? null : b.id)}>
-            <span className={`dot v-${b.id}`} aria-hidden="true" />{b.label} <strong>{v.counts[b.id]}</strong> <span className="muted">{v.share[b.id]}%</span>
-          </button>
-        ))}
-      </div>
-    </div>
   )
 }
 
@@ -249,7 +230,6 @@ export function RunsCockpit({ runs: all, view, explicit, query, graphs, selected
   graphs: Loaded | null; selected: string | null; topology: GraphTopology | null
 }) {
   const [shown, setShown] = useState<RunsView>(view)
-  const [verdict, setVerdict] = useState<VerdictBucket | null>(null)
   const [who, setWho] = useState<string | null>(agent)
   useEffect(() => {
     const on = (e: Event) => setWho(typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent<string>).detail : null)
@@ -263,7 +243,6 @@ export function RunsCockpit({ runs: all, view, explicit, query, graphs, selected
     setShown((RUNS_VIEWS as readonly string[]).includes(d) ? d : view)
   }, [view, explicit])
   const href = (v: RunsView) => `/runs?${new URLSearchParams({ ...query, view: v, ...(v === 'graph' && selected ? { graph: selected } : {}), ...(who ? { agent: who } : {}) })}`
-  const rows = verdict ? runs.filter((r) => verdictOf(r.status) === verdict) : runs
   return (
     <>
       <nav className="view-switch" aria-label="Views">
@@ -274,6 +253,7 @@ export function RunsCockpit({ runs: all, view, explicit, query, graphs, selected
       </nav>
       {who && <p className="small xr-agent-filter" data-agent-filter={who}>Showing the {runs.length} {runs.length === 1 ? 'run' : 'runs'} of <strong>{who}</strong>, of {all.length} read. <Link href={runsAgentHref(null, query)} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); setWho(null); window.history.replaceState(null, '', runsAgentHref(null, Object.fromEntries(new URLSearchParams(window.location.search)))); window.dispatchEvent(new CustomEvent(RUNS_AGENT_EVENT, { detail: null })) }}>Show every agent</Link></p>}
       {shown === 'graph' ? <GraphView runs={runs} initial={graphs} selected={selected} topology={topology} asOf={asOf} />
+        : shown === 'table' ? <RunsBoard runs={runs} asOf={asOf} filtered={filtered || Boolean(who)} canStart={canStart} />
         : !runs.length ? (
           <EmptyStateVisual art="runs" title={filtered || who ? 'No run matches this filter' : 'No run yet: the night shift is idle'}
             text={filtered ? 'Clear the status filter to see every run.' : canStart ? 'Pick a loop definition in Start a run above; its jobs fill this grid and every view here.' : 'Nothing has run on this hub. An admin starts a loop here; meanwhile every loop definition is drawn below and in the graph view.'}
@@ -283,12 +263,7 @@ export function RunsCockpit({ runs: all, view, explicit, query, graphs, selected
         )
         : shown === 'tree' ? <TreeView runs={runs} />
         : shown === 'grid' ? <GridView runs={runs} asOf={asOf} />
-        : (
-          <>
-            <VerdictSorter runs={runs} active={verdict} pick={setVerdict} />
-            {rows.length ? <RunsTable rows={rows} /> : <p>No run in this bucket.</p>}
-          </>
-        )}
+        : null}
     </>
   )
 }

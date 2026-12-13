@@ -18,7 +18,7 @@
 // New Agent opens as a centered modal.
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Bot, Box, Boxes, Network, LayoutGrid, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Bot, Box, Boxes, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
   AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, SKILLS_CATALOG, SKILLS_PINNED_REF, TEMPLATES, TOOLS,
   draftBody, filterSkills, formatRule, isPinnedSkill, money, newAgentBody, num, parseRule, toDraft, toggle,
@@ -39,6 +39,8 @@ import { BrandIcon } from './BrandIcon'
 import { agentSlug } from '@/lib/brand-icons'
 import { modelLane } from '@/lib/open-weight'
 import { cgFilter, nodeId, type CgFilter, type CoordinationWork } from '@/lib/coordination-graph'
+import { parseAgentsView, type AgentsView } from '@/lib/page-views'
+import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 
 export interface SheetRef { id: string; name: string; purpose: string }
 
@@ -54,7 +56,7 @@ export function StatusPill({ status }: { status: string }) {
   return <span className={`wb-pill st-${status}`}><span className="wb-dot" aria-hidden="true" />{status}</span>
 }
 
-export type StudioView = 'studio' | 'graph'
+export type { AgentsView }
 
 /** The address with one query value set, or dropped when null; the others kept. */
 function remember(values: Record<string, string | null>) {
@@ -63,15 +65,22 @@ function remember(values: Record<string, string | null>) {
   window.history.replaceState(window.history.state, '', u)
 }
 
-export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'studio', initialFilter, runs = null, boxTty = false }: {
+export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'roster', initialFilter, runs = null, boxTty = false, roster = null, builder = null }: {
   view: WorkbenchView; sheets: SheetRef[]; sheetsNote: string | null; initialAgent?: string; initialTab?: AgentTab; initialNew?: boolean
-  work?: CoordinationWork; initialView?: StudioView; initialFilter?: string
+  work?: CoordinationWork; initialView?: AgentsView; initialFilter?: string
+  /** The roster's live card grid (server-rendered) and the Profile Builder; each fills its top-bar tab. With no `roster`,
+   *  the Roster tab is the studio itself (the workbench agents' list and editor). */
+  roster?: ReactNode; builder?: ReactNode
   /** Spec 0050: the recent loop runs for the timeline. The box templates are /systems' since spec 0067 (unused here). */
   templates?: BoxTemplatesRead; runs?: RunSummary[] | null
   /** Spec 0058: HUB_ENABLE_BOX_TTY, read by the page on this request: the Box tab's terminal and watch view. */
   boxTty?: boolean
 }) {
-  const [mode, setMode] = useState<StudioView>(initialView)
+  const [mode, selectMode] = usePageView<AgentsView>(initialView, parseAgentsView, 'roster')
+  // The Roster tab shows the card grid; a card's edit link (?agent=, ?new=1) or the button below opens the studio editor.
+  const [editing, setEditing] = useState(Boolean(initialAgent) || Boolean(initialNew))
+  useEffect(() => { if (initialAgent || initialNew) setEditing(true) }, [initialAgent, initialNew])
+  const studio = editing || !roster
   const live = view.state === 'on' && view.agents !== null
   const [agents, setAgents] = useState<WbAgent[]>(view.agents ?? [])
   const [selected, setSelected] = useState<string | null>(() => (view.agents?.find((a) => a.agent_id === initialAgent) ?? view.agents?.[0])?.agent_id ?? null)
@@ -92,27 +101,41 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
     setAgents(rest); setSelected(rest[0]?.agent_id ?? null); setNotice(`Deleted ${id}.`)
   }
   const pick = (id: string) => { setSelected(id); setNotice(null) }
-  const switchTo = (m: StudioView) => { setMode(m); remember({ view: m === 'studio' ? null : m }) }
   const timeline = <CoordinationTimeline initial={{ tasks: work?.tasks ?? null, events: work?.events ?? [], runs, boxes: null }} agents={agents} models={view.models} providers={view.providers} live={view.state === 'on'} />
-  const editInStudio = (id: string) => { setSelected(id); setTab('identity'); setNotice(null); setMode('studio'); remember({ view: null, agent: id, filter: null }) }
+  const tabs: readonly PageViewTab<AgentsView>[] = [
+    { id: 'roster', label: 'Roster', badge: roster || live ? agents.length || undefined : undefined },
+    { id: 'graph', label: 'Coordination Graph' },
+    ...(builder ? [{ id: 'builder' as const, label: 'Profile Builder' }] : []),
+  ]
+  const editInStudio = (id: string) => { setSelected(id); setTab('identity'); setNotice(null); setEditing(true); selectMode('roster'); remember({ agent: id, filter: null }) }
 
   return (
     <>
-    <div className="ag-view-row">
-      <div className="cg-switch" role="tablist" aria-label="Agents view">
-        <button type="button" role="tab" id="cg-view-studio" aria-selected={mode === 'studio'} onClick={() => switchTo('studio')}><LayoutGrid size={15} aria-hidden="true" />Roster &amp; Studio</button>
-        <button type="button" role="tab" id="cg-view-graph" aria-selected={mode === 'graph'} onClick={() => switchTo('graph')}><Network size={15} aria-hidden="true" />Coordination Graph</button>
-      </div>
-      <Link className="ag-boxes-link" href="/systems/sandboxes" data-testid="agents-boxes-link"><Boxes size={15} aria-hidden="true" />Manage container boxes &amp; templates in Sandboxes &amp; Boxes →</Link>
-    </div>
+    <div className="hub-sf-fill" data-testid="agents-views">
+    <PageViewSwitcher tabs={tabs} active={mode} onSelect={selectMode} ariaLabel="Agents views" idPrefix="agents" testId="agents-view-switcher"
+      trailing={<Link className="ag-boxes-link" href="/systems/sandboxes" data-testid="agents-boxes-link"><Boxes size={15} aria-hidden="true" />Sandboxes &amp; Boxes →</Link>} />
     {mode === 'graph' ? (
-      <div className="ag-with-timeline">
-        <CoordinationGraphView view={view} agents={agents} work={work} initialFilter={cgFilter(initialFilter)}
-          initialSelected={initialAgent && agents.some((a) => a.agent_id === initialAgent) ? nodeId('agent', initialAgent) : null}
-          onEdit={editInStudio} onFilter={(f: CgFilter) => remember({ filter: f === 'all' ? null : f })} />
-        {timeline}
+      <div role="tabpanel" id="agents-panel-graph" aria-labelledby="agents-tab-graph" className="hub-sf-scroll">
+        <div className="ag-with-timeline">
+          <CoordinationGraphView view={view} agents={agents} work={work} initialFilter={cgFilter(initialFilter)}
+            initialSelected={initialAgent && agents.some((a) => a.agent_id === initialAgent) ? nodeId('agent', initialAgent) : null}
+            onEdit={editInStudio} onFilter={(f: CgFilter) => remember({ filter: f === 'all' ? null : f })} />
+          {timeline}
+        </div>
+      </div>
+    ) : mode === 'builder' && builder ? (
+      <div role="tabpanel" id="agents-panel-builder" aria-labelledby="agents-tab-builder" className="hub-sf-scroll" data-testid="agents-profile-builder">{builder}</div>
+    ) : !studio ? (
+      <div role="tabpanel" id="agents-panel-roster" aria-labelledby="agents-tab-roster" className="hub-sf-scroll" data-testid="agents-roster-pane">
+        <div className="ag-roster-bar">
+          <button type="button" className="btn sm" data-testid="agents-open-studio" onClick={() => setEditing(true)}><Wrench size={15} aria-hidden="true" />Edit workbench agents</button>
+          <button type="button" className="btn primary sm" disabled={!view.canWrite} title={view.canWrite ? 'Create a workbench agent' : READ_ONLY} onClick={() => { setEditing(true); setDrawer(true) }}><Plus size={15} aria-hidden="true" />New Agent</button>
+        </div>
+        {roster}
       </div>
     ) : (
+    <div role="tabpanel" id="agents-panel-roster" aria-labelledby="agents-tab-roster" className="hub-sf-scroll">
+    {roster && <div className="ag-roster-bar"><button type="button" className="btn sm" data-testid="agents-back-to-roster" onClick={() => setEditing(false)}><ArrowLeft size={15} aria-hidden="true" />Roster</button></div>}
     <div className="wb-studio">
       <aside className="wb-roster" aria-label="Agents">
         <div className="wb-ro-head">
@@ -185,7 +208,9 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
       </section>
       {drawer && <NewAgentModal taken={agents.map((a) => a.agent_id)} onClose={() => setDrawer(false)} onCreated={added} />}
     </div>
+    </div>
     )}
+    </div>
     </>
   )
 }

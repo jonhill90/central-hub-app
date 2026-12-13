@@ -1,5 +1,5 @@
 'use client'
-// Spec 0076: /loops' body, the graphs and nested loops explorer. Three filters (All Graphs, Operational Loops, Nested &
+// Spec 0076: /loops' body, the workflow blueprints explorer. Three filters (All Workflows, Operational, Nested &
 // Multi-Round Loops, each with its count, from loop-graph-layout.ts's graphClass), a search over the graphs' ids and
 // descriptions, a compact quick-switcher + Prev/Next stepper in the bar, a rail of graph cards (id, steps, edges, loops,
 // panels, recent-run pill and badges) and the picked graph drawn full width by LoopGraphSvg with its HUD and inspector.
@@ -59,14 +59,14 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
   }
   if (!graphs.length) return <p className="needs"><strong>No loop graph can be drawn.</strong> {note ?? 'loop-engine listed none.'}</p>
   return (
-    <section className="lx" data-testid="loops-explorer" data-graph-source={source} aria-label="Graphs and nested loops">
+    <section className="lx" data-testid="loops-explorer" data-graph-source={source} aria-label="Workflow blueprints">
       <div className="lx-bar">
-        <div className="lx-filters" role="group" aria-label="Show graphs">
+        <div className="lx-filters" role="group" aria-label="Show workflows">
           {LOOP_FILTERS.map((f) => (
             <button key={f} type="button" className="lx-filter" aria-pressed={filter === f} onClick={() => setFilter(f)}>{LOOP_FILTER_LABELS[f]} <b>{counts[f]}</b></button>
           ))}
         </div>
-        <label className="lx-search"><Search size={15} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search graphs…" aria-label="Search the loop graphs" /></label>
+        <label className="lx-search"><Search size={15} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search blueprints…" aria-label="Search workflow blueprints" /></label>
         <div className="lx-switcher" role="group" aria-label="Quick switch graph" data-testid="loops-quick-switcher">
           <button type="button" className="tool" aria-label="Previous graph" disabled={!nav.prev} onClick={() => nav.prev && choose(nav.prev)}><ChevronLeft size={15} aria-hidden="true" /></button>
           <select className="lx-select" aria-label="Jump to loop graph" value={current?.name ?? ''} onChange={(e) => e.target.value && choose(e.target.value)}>

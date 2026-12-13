@@ -7,13 +7,18 @@ export interface PageViewTab<T extends string> {
   badge?: string | number
 }
 
-export function buildPageViewSearch(currentSearch: string, viewId: string, defaultViewId: string): string {
+export function buildPageViewSearch(
+  currentSearch: string,
+  viewId: string,
+  defaultViewId: string,
+  paramName = 'view',
+): string {
   const raw = currentSearch.startsWith('?') ? currentSearch.slice(1) : currentSearch
   const params = new URLSearchParams(raw)
   if (!viewId || viewId === defaultViewId) {
-    params.delete('view')
+    params.delete(paramName)
   } else {
-    params.set('view', viewId)
+    params.set(paramName, viewId)
   }
   const serialized = params.toString()
   return serialized ? `?${serialized}` : ''
@@ -23,6 +28,7 @@ export function usePageView<T extends string>(
   initial: T,
   parse: (v: string | null) => T,
   defaultView: T,
+  paramName = 'view',
 ): [T, (next: T) => void] {
   const [active, setActive] = useState<T>(initial)
 
@@ -34,22 +40,22 @@ export function usePageView<T extends string>(
     if (typeof window === 'undefined') return
     const syncFromUrl = () => {
       const sp = new URLSearchParams(window.location.search)
-      setActive(parse(sp.get('view')))
+      setActive(parse(sp.get(paramName)))
     }
     window.addEventListener('popstate', syncFromUrl)
     return () => window.removeEventListener('popstate', syncFromUrl)
-  }, [parse])
+  }, [parse, paramName])
 
   const select = useCallback(
     (next: T) => {
       setActive(next)
       if (typeof window !== 'undefined') {
-        const nextSearch = buildPageViewSearch(window.location.search, next, defaultView)
+        const nextSearch = buildPageViewSearch(window.location.search, next, defaultView, paramName)
         const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`
         window.history.replaceState(null, '', nextUrl)
       }
     },
-    [defaultView],
+    [defaultView, paramName],
   )
 
   return [active, select]

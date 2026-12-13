@@ -40,14 +40,15 @@ describe('nav builder', () => {
 // Spec 0034 + IA v4: the workspaces derived 1:1 from hub-workspace-doc.ts (Core + five drawers) and the top bar's breadcrumb.
 describe('grouped workbench menu (spec 0034 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('groups the workspaces 1:1 with IA v4 (Core, Operations, AI & Harnesses, Knowledge, Infrastructure, Admin), each page once', () => {
+  it('groups the workspaces 1:1 with IA v4 (Core, Operations, AI & Harnesses, Knowledge, Infrastructure, Developer, Admin), each page once', () => {
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
       ['Core', ['Home /', 'Chat /chat', 'Work /work', 'Agents /agents', 'Studio /studio']],
-      ['Operations', ['Runs /runs', 'Approvals /operations/approvals', 'Loops & Schedules /loops']],
+      ['Operations', ['Runs /runs', 'Approvals /operations/approvals', 'Workflows /loops']],
       ['AI & Harnesses', ['Models & Providers /connect', 'Agent Harnesses /connect/harnesses', 'Skills & MCP /connect/extensions', 'Guardrails & Vault /connect/guardrails']],
       ['Knowledge', ['Notebook /notebook', 'Fact Graph /facts', 'Library & RAG /knowledge/library', 'Run Memories /knowledge/memories', 'Signals Radar /signals', 'Dictionary /dictionary']],
       ['Infrastructure', ['Fleet & Hosts /systems', 'Sandboxes & Boxes /systems/sandboxes', 'Service Integrations /connect/systems']],
-      ['Admin', ['Identity & SSO /connect/identity', 'System Architecture /harness']],
+      ['Developer', ['System Architecture /harness', 'API & Developer /developer/api']],
+      ['Admin', ['Identity & SSO /connect/identity']],
     ])
     expect(nav.account.map((l) => l.href)).toEqual(['/profile'])
     expect(nav.top).toEqual([...nav.sections.flatMap((s) => s.links), ...nav.account])

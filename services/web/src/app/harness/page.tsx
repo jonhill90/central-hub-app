@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { redirect } from 'next/navigation'
 import { Layers } from 'lucide-react'
 import { hub } from '@/lib/hub'
 import { API_SURFACE } from '@/lib/api-surface'
@@ -6,7 +7,7 @@ import { BUNDLED_GRAPHS, graphsOrBundled } from '@/lib/bundled-graphs'
 import { controlAllowed, viewGraphs } from '../runs/control'
 import { HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
 import { SystemArchitectureClient } from '@/components/harness/SystemArchitectureClient'
-import { parseArchitectureView } from '@/lib/page-views'
+import { isLegacyApiView, parseArchitectureView } from '@/lib/page-views'
 import type { CpFacts } from '@/lib/control-plane'
 import { workbenchView } from '../workbench-view'
 
@@ -24,6 +25,8 @@ const settle = async <T,>(p: Promise<T>): Promise<T | null> => {
 export default async function Harness({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = (await searchParams) ?? {}
   const rawView = Array.isArray(sp.view) ? sp.view[0] : sp.view
+  // The Hub API contract moved to its own page; an old `?view=api` link goes there.
+  if (isLegacyApiView(rawView)) redirect('/developer/api')
   const initialView = parseArchitectureView(rawView)
 
   const api = hub()
@@ -57,9 +60,10 @@ export default async function Harness({ searchParams }: { searchParams: Promise<
       <div className="wb-page-head hub-sf-head">
         <h1><Layers size={24} aria-hidden="true" /> System Architecture</h1>
         <p className="muted">
-          Control-plane topology, C4 model, and Hub API reference. Agent harnesses live on{' '}
-          <Link href="/connect/harnesses">/connect/harnesses</Link>; playbooks live on{' '}
-          <Link href="/loops">/loops</Link>.
+          Control-plane topology and C4 model. The REST API and hub-mcp tools live on{' '}
+          <Link href="/developer/api">API &amp; Developer</Link>; agent harnesses live on{' '}
+          <Link href="/connect/harnesses">/connect/harnesses</Link>; workflows live on{' '}
+          <Link href="/loops">Workflows</Link>.
         </p>
       </div>
       <SystemArchitectureClient
@@ -70,7 +74,6 @@ export default async function Harness({ searchParams }: { searchParams: Promise<
           mcpAdminTools: HUB_MCP_ADMIN_TOOL_COUNT,
           loopGraphs: BUNDLED_GRAPHS.length,
         }}
-        apiSurface={API_SURFACE}
       />
     </div>
   )

@@ -35,8 +35,8 @@ const ids = (items: readonly HubNavItem[], group: string) => items.filter((i) =>
 
 describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
   it('holds Notebook, Fact Graph, Library & RAG, Run Memories, Signals Radar and Dictionary; core stays five links', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(4)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'admin'])
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'developer', 'admin'])
     expect(DEFAULT_NAV_GROUPS.find((g) => g.id === 'knowledge')).toMatchObject({ id: 'knowledge', label: 'Knowledge', icon: 'book' })
     const know = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'knowledge')
     expect(know.map((i) => [i.label, i.href])).toEqual([
@@ -53,7 +53,8 @@ describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'systems')?.label).toBe('Fleet & Hosts')
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'sandboxes')?.label).toBe('Sandboxes & Boxes')
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'connect-sys')?.label).toBe('Service Integrations')
-    expect(ids(DEFAULT_NAV_ITEMS, 'admin')).toEqual(['connect-id', 'architecture', 'profile'])
+    expect(ids(DEFAULT_NAV_ITEMS, 'admin')).toEqual(['connect-id'])
+    expect(ids(DEFAULT_NAV_ITEMS, 'developer')).toEqual(['architecture', 'developer-api'])
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'architecture')?.label).toBe('System Architecture')
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'connect-id')?.label).toBe('Identity & SSO')
     expect(DEFAULT_NAV_ITEMS.some((i) => i.group === 'build')).toBe(false)
@@ -72,7 +73,7 @@ describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
 
   it('upgrades an untouched v1 doc to the v4 defaults and keeps theme, density and pages', () => {
     const out = migrateWorkspaceDoc(v1())!
-    expect(out.schemaVersion).toBe(4)
+    expect(out.schemaVersion).toBe(5)
     expect(out.navGroups).toEqual(DEFAULT_NAV_GROUPS)
     expect(out.navItems).toEqual(DEFAULT_NAV_ITEMS)
     expect(out.theme).toBe('github')
@@ -89,7 +90,7 @@ describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
     const pages = [...DEFAULT_WORKSPACE_DOC.pages, { id: 'page-ops', slug: 'ops-wall', name: 'Ops Wall', kind: 'custom' as const, blocks: [] }]
     const items = LEGACY_V1_NAV_ITEMS.map((i) => (i.id === 'chat' ? renamedChat : i.id === 'signals' ? hiddenSignals : i)).concat([custom, myItem])
     const out = migrateWorkspaceDoc(v1({ pages, navItems: items, navGroups: [...LEGACY_V1_NAV_GROUPS, myGroup] }))!
-    expect(out.schemaVersion).toBe(4)
+    expect(out.schemaVersion).toBe(5)
     expect(out.pages.map((p) => p.slug)).toContain('ops-wall')
     const byId = new Map(out.navItems.map((i) => [i.id, i]))
     expect(byId.get('nav-ops-wall')).toEqual(custom)
@@ -97,7 +98,7 @@ describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
     expect(byId.get('chat')).toEqual(renamedChat)
     expect(byId.get('signals')).toEqual(hiddenSignals)
     // untouched defaults move to the v4 definition
-    expect(byId.get('loops')).toMatchObject({ label: 'Loops & Schedules', group: 'operations' })
+    expect(byId.get('loops')).toMatchObject({ label: 'Workflows', group: 'operations' })
     expect(byId.get('facts')).toMatchObject({ label: 'Fact Graph', group: 'knowledge' })
     expect(byId.get('notebook')).toMatchObject({ href: '/notebook', group: 'knowledge' })
     expect(byId.get('connect-sys')).toMatchObject({ label: 'Service Integrations', group: 'infra' })
@@ -130,7 +131,7 @@ describe('IA v4 Knowledge drawer & five-drawer split (schemaVersion 4)', () => {
     expect(migrateWorkspaceDoc(doc)).toBe(doc)
     expect(migrateWorkspaceDoc(null)).toBeNull()
     expect(migrateWorkspaceDoc('x')).toBeNull()
-    expect(migrateWorkspaceDoc({ schemaVersion: 5, pages: DEFAULT_WORKSPACE_DOC.pages })).toBeNull()
+    expect(migrateWorkspaceDoc({ schemaVersion: 6, pages: DEFAULT_WORKSPACE_DOC.pages })).toBeNull()
     expect(migrateWorkspaceDoc({ schemaVersion: 1, pages: [] })).toBeNull()
   })
 

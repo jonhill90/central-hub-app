@@ -173,10 +173,10 @@ const LIVE_SOURCES: SkillSourcesView = {
   list: { count: 0, skill_sources: [] },
 }
 
-describe('schemaVersion 4 sidebar drawer split & workspace migration', () => {
+describe('schemaVersion 5 sidebar drawer split & workspace migration', () => {
   it('defines 5 coherent drawers with unique pathnames, Service Integrations in infra, Approvals in operations, and Identity & SSO in admin', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(4)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'admin'])
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'developer', 'admin'])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => [i.label, i.href])).toEqual([
       ['Home', '/'],
       ['Chat', '/chat'],
@@ -187,17 +187,20 @@ describe('schemaVersion 4 sidebar drawer split & workspace migration', () => {
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'operations').map((i) => [i.id, i.label, i.href])).toEqual([
       ['runs', 'Runs', '/runs'],
       ['approvals', 'Approvals', '/operations/approvals'],
-      ['loops', 'Loops & Schedules', '/loops'],
+      ['loops', 'Workflows', '/loops'],
     ])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'infra').map((i) => [i.id, i.label, i.href])).toEqual([
       ['systems', 'Fleet & Hosts', '/systems'],
       ['sandboxes', 'Sandboxes & Boxes', '/systems/sandboxes'],
       ['connect-sys', 'Service Integrations', '/connect/systems'],
     ])
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'developer').map((i) => [i.id, i.label, i.href])).toEqual([
+      ['architecture', 'System Architecture', '/harness'],
+      ['developer-api', 'API & Developer', '/developer/api'],
+    ])
+    expect(DEFAULT_NAV_ITEMS.some((i) => i.id === 'profile')).toBe(false)
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'admin').map((i) => [i.id, i.label, i.href])).toEqual([
       ['connect-id', 'Identity & SSO', '/connect/identity'],
-      ['architecture', 'System Architecture', '/harness'],
-      ['profile', 'Preferences', '/profile'],
     ])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'connect').map((i) => [i.id, i.label, i.href])).toEqual([
       ['connect-ai', 'Models & Providers', '/connect'],
@@ -238,7 +241,7 @@ describe('schemaVersion 4 sidebar drawer split & workspace migration', () => {
       pages: DEFAULT_WORKSPACE_DOC.pages,
     }
     const upgradedV2 = migrateWorkspaceDoc(untouchedV2)!
-    expect(upgradedV2.schemaVersion).toBe(4)
+    expect(upgradedV2.schemaVersion).toBe(5)
     expect(upgradedV2.theme).toBe('azure')
     expect(upgradedV2.density).toBe('compact')
     expect(upgradedV2.navItems).toEqual(DEFAULT_NAV_ITEMS)
@@ -252,7 +255,7 @@ describe('schemaVersion 4 sidebar drawer split & workspace migration', () => {
       pages: DEFAULT_WORKSPACE_DOC.pages,
     }
     const upgradedV3 = migrateWorkspaceDoc(untouchedV3)!
-    expect(upgradedV3.schemaVersion).toBe(4)
+    expect(upgradedV3.schemaVersion).toBe(5)
     expect(upgradedV3.navGroups).toEqual(DEFAULT_NAV_GROUPS)
     expect(upgradedV3.navItems).toEqual(DEFAULT_NAV_ITEMS)
 
@@ -284,7 +287,7 @@ describe('schemaVersion 4 sidebar drawer split & workspace migration', () => {
       pages: customPages,
     }
     const out = migrateWorkspaceDoc(customizedV2)!
-    expect(out.schemaVersion).toBe(4)
+    expect(out.schemaVersion).toBe(5)
     expect(out.pages.some((p) => p.id === 'pg-rel')).toBe(true)
     const byId = new Map(out.navItems.map((i) => [i.id, i]))
     // Customized connect-sys stays where user edited it; untouched connect-id promotes to admin; connect-apr upgrades to approvals

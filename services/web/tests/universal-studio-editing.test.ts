@@ -146,9 +146,9 @@ describe('ensureRoutePageDoc / findRoutePageDoc', () => {
   })
 })
 
-describe('schemaVersion 4 backwards compatibility', () => {
+describe('schemaVersion 5 backwards compatibility', () => {
   it('keeps v4 docs without routePath/routeSlotMode valid and unchanged', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(4)
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
     expect(migrateWorkspaceDoc(DEFAULT_WORKSPACE_DOC)).toBe(DEFAULT_WORKSPACE_DOC)
     for (const pg of DEFAULT_WORKSPACE_DOC.pages) {
       expect(pg.routePath).toBeUndefined()
@@ -161,9 +161,9 @@ describe('schemaVersion 4 backwards compatibility', () => {
     const round = migrateWorkspaceDoc(JSON.parse(JSON.stringify(doc)))!
     expect(round.pages.find((p) => p.routePath === '/runs')?.routeSlotMode).toBe('below')
     const v3 = migrateWorkspaceDoc({ ...DEFAULT_WORKSPACE_DOC, schemaVersion: 3 })
-    expect(v3?.schemaVersion).toBe(4)
+    expect(v3?.schemaVersion).toBe(5)
     const v1 = migrateWorkspaceDoc({ ...DEFAULT_WORKSPACE_DOC, schemaVersion: 1 })
-    expect(v1?.schemaVersion).toBe(4)
+    expect(v1?.schemaVersion).toBe(5)
   })
 })
 

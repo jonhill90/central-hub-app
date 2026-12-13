@@ -187,7 +187,7 @@ describe('the Scheduled Loops panel on /loops (spec 0047)', () => {
   const graphs = [{ name: 'contradiction-resolve.json', id: 'contradiction-resolve/v1' }, { name: 'task-dag-execute.json', id: 'task-dag-execute/v1' }]
   it('an admin gets the honest scheduler badge, the list, the toggle, Run Now and New Schedule', () => {
     const html = renderToStaticMarkup(createElement(ScheduledLoops, { view: view(), graphs }))
-    expect(html).toContain('Scheduled Loops')
+    expect(html).toContain('Scheduled Workflows')
     expect(html).toContain('Scheduler paused (manual Run Now available)')
     expect(html).toContain('Nightly contradiction sweep')
     expect(html).toContain('<code>contradiction-resolve.json</code> · every day · dry run')

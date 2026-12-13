@@ -6,19 +6,21 @@
 // opens on the agent's identity header (its one h1, a role pictogram, capability tags and a status pill) above the tabs,
 // in place of the page's own h1 and the monogram that repeated the name.
 import Link from 'next/link'
-import { useEffect, useState, type ReactNode } from 'react'
-import { Activity as ActivityIcon, BarChart3, Compass, FileText, Fingerprint, Hammer, Scale, Sparkles, UserRound, Wrench } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { Compass, Fingerprint, Hammer, Scale, Sparkles, UserRound, Wrench } from 'lucide-react'
 import type { Section } from '@/lib/sheet'
-import type { AgentCharacter, AgentTab, CharacterKey } from '@/lib/agent-character'
+import type { AgentCharacter, CharacterKey } from '@/lib/agent-character'
+import { parseAgentTabView, type AgentTabView } from '@/lib/page-views'
+import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 import type { Metric } from '@/lib/command-center'
 import { RolePictogram, roleOf } from './RolePictogram'
 import { RunPill, when } from './RunParts'
 
-// The same four as AGENT_TABS in src/lib/agent-character.ts, which a client module cannot import (node:crypto).
-const TABS: readonly AgentTab[] = ['spec', 'stats', 'activity', 'raw']
-const TAB_LABELS: Record<AgentTab, string> = { spec: 'Character spec', stats: 'Stat sheet', activity: 'Activity & runs', raw: 'Raw sheet' }
-const TAB_ICONS = { spec: Sparkles, stats: BarChart3, activity: ActivityIcon, raw: FileText }
 const SECTION_ICONS: Record<CharacterKey, typeof Sparkles> = { soul: UserRound, rules: Scale, skills: Hammer, tools: Wrench, autonomy: Compass }
+
+/** Which character sections each tab shows, and which raw sheet sections the Model & Limits tab adds. */
+const TAB_SECTIONS: Record<'overview' | 'model' | 'skills', readonly CharacterKey[]> = { overview: ['soul', 'rules'], model: ['autonomy'], skills: ['skills', 'tools'] }
+const MODEL_SHEET_SECTIONS = ['Runtime', 'Authority (ceiling)', 'Budgets']
 
 /** The sheet's ten sections and its notes, as the page showed them before spec 0030. */
 export function RawSheet({ sections, notes }: { sections: Section[]; notes: string }) {
@@ -79,28 +81,24 @@ export function AgentIdentity({ c }: { c: AgentCharacter }) {
   )
 }
 
-function SpecTab({ c, raw }: { c: AgentCharacter; raw: ReactNode }) {
+function CharacterCards({ c, keys }: { c: AgentCharacter; keys: readonly CharacterKey[] }) {
   return (
-    <>
-      <div className="char-grid">
-        {c.sections.map((s) => {
-          const Icon = SECTION_ICONS[s.key]
-          return (
-            <section key={s.key} className={`card char-card${s.present ? '' : ' absent'}`} aria-labelledby={`char-${s.key}`}>
-              <div className="head"><span className="icon-box"><Icon size={18} aria-hidden="true" /></span><h3 id={`char-${s.key}`}>{s.title}</h3></div>
-              {s.present ? (
-                <>
-                  <dl className="kv small">{s.fields.map((f) => <div key={f.label} style={{ display: 'contents' }}><dt>{f.label}</dt><dd className={f.value === 'unknown' ? 'muted' : undefined}>{f.value}</dd></div>)}</dl>
-                  {s.note && <p className="small char-note">{s.note}</p>}
-                </>
-              ) : <p className="muted">Not yet defined in sheet.</p>}
-            </section>
-          )
-        })}
-      </div>
-      <h2>The whole sheet</h2>
-      {raw}
-    </>
+    <div className="char-grid">
+      {c.sections.filter((s) => keys.includes(s.key)).map((s) => {
+        const Icon = SECTION_ICONS[s.key]
+        return (
+          <section key={s.key} className={`card char-card${s.present ? '' : ' absent'}`} aria-labelledby={`char-${s.key}`}>
+            <div className="head"><span className="icon-box"><Icon size={18} aria-hidden="true" /></span><h3 id={`char-${s.key}`}>{s.title}</h3></div>
+            {s.present ? (
+              <>
+                <dl className="kv small">{s.fields.map((f) => <div key={f.label} style={{ display: 'contents' }}><dt>{f.label}</dt><dd className={f.value === 'unknown' ? 'muted' : undefined}>{f.value}</dd></div>)}</dl>
+                {s.note && <p className="small char-note">{s.note}</p>}
+              </>
+            ) : <p className="muted">Not yet defined in sheet.</p>}
+          </section>
+        )
+      })}
+    </div>
   )
 }
 
@@ -178,23 +176,50 @@ function ActivityTab({ c }: { c: AgentCharacter }) {
   )
 }
 
-export function AgentCharacterView({ c, tab, raw, live = null }: { c: AgentCharacter; tab: AgentTab; raw: ReactNode
-  /** Spec 0054: the agent's live deck (its holo card and 20-segment stat sheet), under the identity header. */
-  live?: ReactNode }) {
-  const [shown, setShown] = useState<AgentTab>(tab)
-  useEffect(() => { setShown(tab) }, [tab])
-  const href = (t: AgentTab) => `/agents/${encodeURIComponent(c.id)}?tab=${t}`
+export function AgentCharacterView({ c, tab, raw, sections = [], live = null, footnote = null }: { c: AgentCharacter; tab: AgentTabView; raw: ReactNode
+  /** The sheet's sections: the Model & Limits tab shows its Runtime, Authority and Budgets. */
+  sections?: Section[]
+  /** Spec 0054: the agent's live deck (its holo card and 20-segment stat sheet), on the Activity tab. */
+  live?: ReactNode
+  /** The honesty note about what a sheet is, at the foot of the Overview. */
+  footnote?: ReactNode }) {
+  const [shown, select] = usePageView<AgentTabView>(tab, parseAgentTabView, 'overview', 'tab')
+  const tabs: readonly PageViewTab<AgentTabView>[] = [
+    { id: 'overview', label: 'Overview & Instructions' },
+    { id: 'model', label: 'Model & Limits' },
+    { id: 'skills', label: 'Skills & Tools' },
+    { id: 'activity', label: 'Activity', badge: c.activity.length || undefined },
+  ]
   return (
     <>
       <AgentIdentity c={c} />
-      {live}
-      <nav className="view-switch" aria-label="Agent tabs">
-        {TABS.map((t) => {
-          const Icon = TAB_ICONS[t]
-          return <Link key={t} href={href(t)} aria-current={t === shown ? 'page' : undefined} onClick={(e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); setShown(t); window.history.replaceState(null, '', href(t)) } }}><Icon size={16} aria-hidden="true" />{TAB_LABELS[t]}</Link>
-        })}
-      </nav>
-      {shown === 'spec' ? <SpecTab c={c} raw={raw} /> : shown === 'stats' ? <StatsTab c={c} /> : shown === 'activity' ? <ActivityTab c={c} /> : raw}
+      <div className="hub-sf-fill" data-testid="agent-sheet-views">
+        <PageViewSwitcher tabs={tabs} active={shown} onSelect={select} ariaLabel="Agent tabs" idPrefix="agent" testId="agent-view-switcher"
+          trailing={<Link className="ag-boxes-link" href={`/agents?agent=${encodeURIComponent(c.id)}`}>All agents →</Link>} />
+        <div role="tabpanel" id={`agent-panel-${shown}`} aria-labelledby={`agent-tab-${shown}`} className="hub-sf-scroll">
+          {shown === 'overview' ? (
+            <>
+              <CharacterCards c={c} keys={TAB_SECTIONS.overview} />
+              <h2>The whole sheet</h2>
+              {raw}
+              {footnote}
+            </>
+          ) : shown === 'model' ? (
+            <>
+              <CharacterCards c={c} keys={TAB_SECTIONS.model} />
+              <RawSheet sections={sections.filter((x) => MODEL_SHEET_SECTIONS.includes(x.title))} notes="" />
+            </>
+          ) : shown === 'skills' ? (
+            <CharacterCards c={c} keys={TAB_SECTIONS.skills} />
+          ) : (
+            <>
+              {live}
+              <StatsTab c={c} />
+              <ActivityTab c={c} />
+            </>
+          )}
+        </div>
+      </div>
     </>
   )
 }

@@ -6,6 +6,7 @@ import { loadCatalog } from '@/lib/catalog'
 import { AGENT_TABS, agentTab, buildAgentCharacter, characterSections, factsAbout, fingerprint, linkedRunIds, noteSections } from '@/lib/agent-character'
 import type { Fact, FactAnswer, RunList, RunSummary } from '@/lib/hub'
 import type { AgentView } from '@/lib/sheet'
+import { parseAgentTabView } from '@/lib/page-views'
 
 const builder = () => loadAgents('catalog/agents').find((a) => a.id === 'builder')!
 const catalog = loadCatalog('catalog')
@@ -81,15 +82,34 @@ describe('/agents/<agent> tabs (spec 0030)', () => {
   const render = async (tab?: string) => renderToStaticMarkup(await AgentPage({ params: Promise.resolve({ agent: 'builder' }), searchParams: Promise.resolve(tab ? { tab } : {}) }))
   afterEach(() => { delete process.env.HUB_ALLOW_OPEN_DATA })
 
-  it('opens on the character spec, with the sha256 chip, the five sections and the whole sheet below', async () => {
+  it('opens on Overview & Instructions (Soul + Rules), with the sha256 chip, the whole sheet below and the four tabs', async () => {
     expect(AGENT_TABS).toEqual(['spec', 'stats', 'activity', 'raw'])
     expect(agentTab('nope')).toBe('spec')
+    // The page's tabs (IA rework): ?tab=overview|model|skills|activity; the old spec/raw map to overview, stats/activity to activity.
+    expect(parseAgentTabView(undefined)).toBe('overview')
+    expect(['spec', 'raw', 'nope'].map(parseAgentTabView)).toEqual(['overview', 'overview', 'overview'])
+    expect(['stats', 'activity'].map(parseAgentTabView)).toEqual(['activity', 'activity'])
+    expect(parseAgentTabView('model')).toBe('model')
+    expect(parseAgentTabView('skills')).toBe('skills')
     const html = await render()
     expect(html).toContain(`sheet sha256 ${fingerprint(builder())!.slice(0, 12)}`)
-    for (const t of ['Soul', 'Rules', 'Skills', 'Tools', 'Autonomy']) expect(html).toContain(`>${t}</h3>`)
+    expect(html).toContain('data-testid="agent-view-switcher"')
+    expect(html).toContain('data-active-view="overview"')
+    for (const t of ['Overview &amp; Instructions', 'Model &amp; Limits', 'Skills &amp; Tools', 'Activity']) expect(html).toContain(`<span>${t}</span>`)
+    for (const t of ['Soul', 'Rules']) expect(html).toContain(`>${t}</h3>`)
+    for (const t of ['Skills', 'Tools', 'Autonomy']) expect(html).not.toContain(`>${t}</h3>`)
     expect(html).toContain('5/5 character sections defined')
     for (const s of builder().sections) expect(html).toContain(`<h2>${s.title.replace('&', '&amp;')}</h2>`)
-    for (const t of AGENT_TABS) expect(html).toContain(`href="/agents/builder?tab=${t}"`)
+  })
+  it('Model & Limits and Skills & Tools each show only their own character cards', async () => {
+    const model = await render('model')
+    expect(model).toContain('data-active-view="model"')
+    expect(model).toContain('>Autonomy</h3>')
+    expect(model).not.toContain('>Soul</h3>')
+    const skills = await render('skills')
+    expect(skills).toContain('data-active-view="skills"')
+    for (const t of ['Skills', 'Tools']) expect(skills).toContain(`>${t}</h3>`)
+    expect(skills).not.toContain('>Autonomy</h3>')
   })
   it('the stat sheet has no level, rating or score, and says the live sources are not connected', async () => {
     const html = await render('stats')

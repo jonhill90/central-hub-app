@@ -65,7 +65,7 @@ describe('UI-LAYOUT: one breadcrumb, an h1 with its icon, Runs, and no sideways 
   it('/runs is headed Runs, the menu\'s label, and /loops is its own page since spec 0076', () => {
     expect(src('src/app/runs/page.tsx')).toContain('<h1><Activity size={24} aria-hidden="true" /> Runs</h1>')
     expect(src('src/app/loops/page.tsx')).not.toContain("import Runs from '../runs/page'")
-    expect(src('src/app/loops/page.tsx')).toContain('<h1><Workflow size={24} aria-hidden="true" /> Loops</h1>')
+    expect(src('src/app/loops/page.tsx')).toContain('<h1><Workflow size={24} aria-hidden="true" /> Workflows</h1>')
   })
 
   it('a run\'s page fits a 390px phone: the one column never grows past the screen, its id and receipt wrap, a long crumb ellipsizes', () => {

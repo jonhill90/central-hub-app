@@ -194,10 +194,11 @@ export function TinkerChat({
 
   const [selectedId, setSelectedId] = useState(initialSelectedAgent.id)
   const [modelChoice, setModelChoice] = useState(initialSelectedAgent.model)
-  const [mode, setMode] = useState<'focus' | 'stage'>('stage')
+  const [mode, setMode] = useState<'focus' | 'stage'>('focus')
   const [mobilePane, setMobilePane] = useState<'chat' | 'stage' | 'channels'>('chat')
   const [stageTab, setStageTab] = useState<'vnc' | 'terminal' | 'diff' | 'loop'>('vnc')
   const [showThreads, setShowThreads] = useState(true)
+  const [dmPickerOpen, setDmPickerOpen] = useState(false)
   const [stagePct, setStagePct] = useState(56)
   const splitRef = useRef<HTMLDivElement>(null)
   const draggingRef = useRef(false)
@@ -894,11 +895,6 @@ export function TinkerChat({
     return true
   }
 
-  const handleNewThread = async () => {
-    const proj = activeProject !== ALL_PROJECTS_FILTER ? activeProject : DEFAULT_CHAT_PROJECT
-    await createThreadWithOptions({ agentId: agent.id, mode: 'direct', projectId: proj })
-  }
-
   const openNewRoomModal = (defaultMode: 'room' | 'direct' = 'room') => {
     setModalMode(defaultMode)
     setModalProject(activeProject !== ALL_PROJECTS_FILTER ? activeProject : DEFAULT_CHAT_PROJECT)
@@ -1381,6 +1377,17 @@ export function TinkerChat({
   )
 
   const hasArchivedLocal = useMemo(() => localThreads.some((t) => t.archived), [localThreads])
+
+  // Direct Messages = coordinator + 1:1 threads that actually exist (no pre-baked per-agent rows).
+  const directServerThreads = useMemo(
+    () => [...(groupedServerThreads?.coordinator ?? []), ...(groupedServerThreads?.direct ?? [])],
+    [groupedServerThreads],
+  )
+  const directLocalThreads = useMemo(
+    () => [...groupedLocalThreads.coordinator, ...groupedLocalThreads.direct],
+    [groupedLocalThreads],
+  )
+  const directThreads = useLiveThreads ? directServerThreads : directLocalThreads
 
   const threadCount = useLiveThreads
     ? groupedServerThreads
@@ -2144,77 +2151,19 @@ export function TinkerChat({
               </div>
             </div>
 
-            {/* 2. Coordinator & 1:1 Agent Channels */}
-            <div className="tkr-rail-sec">
-              {coordinatorAgents.length > 0 && (
-                <div data-testid="rail-section-coordinator-agents" style={{ marginBottom: 8 }}>
-                  <div className="tkr-group-subhead" style={{ marginTop: 0 }}>
-                    <span>Coordinator</span>
-                  </div>
-                  {coordinatorAgents.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      className={`tkr-agent-chan${a.id === agent.id && !isActiveRoom ? ' active' : ''}`}
-                      onClick={() => selectAgent(a, true)}
-                    >
-                      <span className={`tkr-dot${a.status === 'online' ? ' live' : ''}`} />
-                      <Bot size={14} />
-                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {a.name}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                <span className="tkr-rail-label" style={{ margin: 0 }}>1:1 Agent Channels</span>
-                <button
-                  type="button"
-                  className="tkr-nav-mini-btn"
-                  title="New thread"
-                  aria-label="New thread"
-                  onClick={() => void handleNewThread()}
-                >
-                  <Plus size={14} />
-                </button>
-              </div>
-              {(directRoster.length > 0 ? directRoster : roster).map((a) => (
-                <button
-                  key={a.id}
-                  type="button"
-                  className={`tkr-agent-chan${a.id === agent.id && !isActiveRoom ? ' active' : ''}`}
-                  onClick={() => selectAgent(a, true)}
-                >
-                  <span className={`tkr-dot${a.status === 'online' ? ' live' : ''}`} />
-                  <Bot size={14} />
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
-                </button>
-              ))}
-            </div>
-
-            {/* 3. Grouped Coordinator, Multi-Agent Rooms (#topic), and 1:1 Sessions */}
+            {/* 2. Slack/Zulip-style rail: Channels (multi-agent #topic rooms) + Direct Messages (only started threads; agents picked on demand) */}
             <div className="tkr-rail-sec tkr-threads-sec">
               <div className="tkr-threads-head">
                 <span className="tkr-rail-label" style={{ margin: 0 }}>
                   Conversations <span className="tkr-thread-count">{threadCount}</span>
                 </span>
-                <button
-                  type="button"
-                  className="tkr-btn tkr-new-thread-btn"
-                  disabled={sending}
-                  onClick={() => void handleNewThread()}
-                >
-                  <Plus size={12} /> New thread
-                </button>
               </div>
 
               <label className="tkr-thread-search">
                 <Search size={12} aria-hidden="true" />
                 <input
                   type="search"
-                  placeholder="Search rooms & threads…"
+                  placeholder="Search channels & DMs…"
                   aria-label="Search threads"
                   value={threadQuery}
                   onChange={(e) => setThreadQuery(e.target.value)}
@@ -2238,53 +2187,30 @@ export function TinkerChat({
                 </p>
               )}
 
-              {useLiveThreads && groupedServerThreads === undefined ? (
-                <div className="tkr-empty" style={{ padding: '6px 4px', fontSize: 12 }}>
-                  Loading threads…
-                </div>
-              ) : (
                 <>
-                  {/* Group A: Coordinator threads */}
-                  <div data-testid="rail-section-coordinator">
+                  {/* Channels: multi-agent #topic rooms (only rooms that exist; nothing pre-baked) */}
+                  <div data-testid="rail-section-channels">
                     <div className="tkr-group-subhead">
-                      <span>Coordinator</span>
-                      <span>
-                        {useLiveThreads
-                          ? groupedServerThreads?.coordinator.length ?? 0
-                          : groupedLocalThreads.coordinator.length}
-                      </span>
-                    </div>
-                    <ol className="tkr-thread-list" aria-label="Coordinator threads">
-                      {(useLiveThreads ? groupedServerThreads?.coordinator ?? [] : groupedLocalThreads.coordinator).length === 0 ? (
-                        <li className="tkr-empty" style={{ padding: '3px 4px', fontSize: 11.5 }}>
-                          No coordinator threads yet.
-                        </li>
-                      ) : useLiveThreads ? (
-                        (groupedServerThreads?.coordinator ?? []).map(renderServerRow)
-                      ) : (
-                        groupedLocalThreads.coordinator.map(renderLocalRow)
-                      )}
-                    </ol>
-                  </div>
-
-                  {/* Group B: Multi-Agent Topic Rooms (#topic) */}
-                  <div data-testid="rail-section-rooms">
-                    <div className="tkr-group-subhead">
-                      <span>Multi-Agent Rooms</span>
+                      <span>Channels</span>
                       <button
                         type="button"
                         className="tkr-nav-mini-btn"
-                        title="Create multi-agent room"
-                        aria-label="Create multi-agent room"
+                        data-testid="new-channel-btn"
+                        title="New Channel"
+                        aria-label="New Channel"
                         onClick={() => openNewRoomModal('room')}
                       >
                         <Plus size={12} />
                       </button>
                     </div>
-                    <ol className="tkr-thread-list" aria-label="Multi-agent rooms">
+                    <ol className="tkr-thread-list" aria-label="Channels">
                       {(useLiveThreads ? groupedServerThreads?.rooms ?? [] : groupedLocalThreads.rooms).length === 0 ? (
                         <li className="tkr-empty" style={{ padding: '3px 4px', fontSize: 11.5 }}>
-                          No #topic rooms in this project yet.
+                          {threadQuery.trim()
+                            ? `No channel matches "${threadQuery.trim()}".`
+                            : useLiveThreads && groupedServerThreads === undefined
+                              ? 'Loading threads…'
+                              : 'No channels yet. Create one (e.g. #general).'}
                         </li>
                       ) : useLiveThreads ? (
                         (groupedServerThreads?.rooms ?? []).map(renderServerRow)
@@ -2292,34 +2218,72 @@ export function TinkerChat({
                         groupedLocalThreads.rooms.map(renderLocalRow)
                       )}
                     </ol>
+                    <button
+                      type="button"
+                      className="tkr-agent-chan"
+                      data-testid="new-channel-row"
+                      onClick={() => openNewRoomModal('room')}
+                    >
+                      <Plus size={13} aria-hidden="true" />
+                      <span>New Channel</span>
+                    </button>
                   </div>
 
-                  {/* Group C: 1:1 Direct Sessions */}
+                  {/* Direct Messages: only DM threads that were actually started; the picker adds agents on demand */}
                   <div data-testid="rail-section-direct">
                     <div className="tkr-group-subhead">
-                      <span>1:1 Sessions</span>
-                      <span>
-                        {useLiveThreads
-                          ? groupedServerThreads?.direct.length ?? 0
-                          : groupedLocalThreads.direct.length}
-                      </span>
+                      <span>Direct Messages</span>
+                      <span>{directThreads.length}</span>
                     </div>
-                    <ol className="tkr-thread-list" aria-label="Recent threads">
-                      {(useLiveThreads ? groupedServerThreads?.direct ?? [] : groupedLocalThreads.direct).length === 0 ? (
+                    <ol className="tkr-thread-list" aria-label="Direct messages">
+                      {directThreads.length === 0 ? (
                         <li className="tkr-empty" style={{ padding: '3px 4px', fontSize: 11.5 }}>
                           {threadQuery.trim()
-                            ? `No session matches "${threadQuery.trim()}".`
-                            : 'No 1:1 sessions yet.'}
+                            ? `No direct message matches "${threadQuery.trim()}".`
+                            : useLiveThreads && groupedServerThreads === undefined
+                              ? 'Loading threads…'
+                              : 'No direct messages yet. Start one with New Chat.'}
                         </li>
                       ) : useLiveThreads ? (
-                        (groupedServerThreads?.direct ?? []).map(renderServerRow)
+                        directServerThreads.map(renderServerRow)
                       ) : (
-                        groupedLocalThreads.direct.map(renderLocalRow)
+                        directLocalThreads.map(renderLocalRow)
                       )}
                     </ol>
+                    <button
+                      type="button"
+                      className="tkr-agent-chan"
+                      data-testid="new-chat-btn"
+                      aria-expanded={dmPickerOpen}
+                      aria-haspopup="listbox"
+                      onClick={() => setDmPickerOpen((v) => !v)}
+                    >
+                      <Plus size={13} aria-hidden="true" />
+                      <span>New Chat</span>
+                    </button>
+                    {dmPickerOpen && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, margin: '4px 0 0' }} role="listbox" aria-label="Pick an agent to message" data-testid="new-chat-picker">
+                        {roster.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            role="option"
+                            aria-selected={a.id === agent.id && !isActiveRoom}
+                            className={`tkr-agent-chan${a.id === agent.id && !isActiveRoom ? ' active' : ''}`}
+                            onClick={() => {
+                              selectAgent(a, true)
+                              setDmPickerOpen(false)
+                            }}
+                          >
+                            <span className={`tkr-dot${a.status === 'online' ? ' live' : ''}`} />
+                            <Bot size={14} aria-hidden="true" />
+                            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </>
-              )}
             </div>
           </aside>
         )}

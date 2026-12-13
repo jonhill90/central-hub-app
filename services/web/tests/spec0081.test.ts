@@ -151,8 +151,8 @@ describe('Composable Agent Profile Builder & empirical benchmark matrix (spec 00
 
 describe('Native Workspace Studio document tree & sync indicator (spec 0081)', () => {
   it('supports block creation, recursive column insertion, update, move, duplicate, and delete', () => {
-    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(4)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'admin'])
+    expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(5)
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['operations', 'connect', 'knowledge', 'infra', 'developer', 'admin'])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/work', '/agents', '/studio'])
     expect(DEFAULT_PAGES.map((p) => p.id)).toEqual(['home', 'studio-overview', 'studio-whiteboard'])
     expect(BLOCK_CATALOG.some((b) => b.type === 'AgentProfileBuilder')).toBe(true)
@@ -192,11 +192,23 @@ describe('TinkerChat split stage and action header (spec 0081)', () => {
         liveControl: true,
       }),
     )
+    const code0 = src('src/components/TinkerChat.tsx')
     expect(h).toContain('tkr-chat-shell')
     expect(h).toContain('Live Stage')
     expect(h).toContain('Focus')
     expect(h).toContain('Message Verifier…')
-    expect(h).toContain('role="separator"')
+    // Default is Focus (full chat): no stage pane, no splitter, no noVNC placeholder; Live Stage is a 1-click toggle.
+    expect(h).not.toContain('role="separator"')
+    expect(h).not.toContain('noVNC viewport')
+    expect(h).not.toContain('tkr-pane-stage')
+    expect(h).toMatch(/tkr-seg-btn active"[^>]*><svg[^>]*>.*?<\/svg> Focus/)
+    expect(h).toContain('tkr-pane-chat focused')
+    expect(h).not.toContain('1:1 Agent Channels')
+    expect(h).toContain('>Channels</span>')
+    expect(h).toContain('>Direct Messages</span>')
+    expect(h).toContain('New Channel')
+    expect(h).toContain('New Chat')
+    expect(code0.includes("useState<'focus' | 'stage'>('focus')")).toBe(true)
     const code = src('src/components/TinkerChat.tsx')
     expect(code).not.toContain('react-resizable-panels')
     expect(code).not.toContain('BlueprintProvider')

@@ -4,7 +4,7 @@ import type { Catalog } from './types'
 /** `hint` is a link's tooltip; `keywords` are other words the search and palette find it by (spec 0067). */
 export interface NavLink { id: string; label: string; href: string; hint?: string; keywords?: string }
 export interface NavGroup { id: string; label: string; href: string; children: NavLink[] }
-/** A labelled block of the side menu, derived 1:1 from IA v4 `hub-workspace-doc.ts` (`schemaVersion: 4`). */
+/** A labelled block of the side menu, derived 1:1 from IA v5 `hub-workspace-doc.ts` (`schemaVersion: 5`). */
 export interface NavSection { id: string; label: string; links: NavLink[] }
 /** `sections` is the side menu's workspaces; `account` is the top bar's account menu (`Preferences` / `/profile`);
  *  `top` is both in order, flat, for the breadcrumb and the palette; `areas` is spec 0001's catalog of areas and
@@ -15,7 +15,7 @@ export interface Crumb { label: string; href?: string }
 
 const LINK_META: Record<string, { hint?: string; keywords?: string }> = {
   approvals: { hint: 'Queued connector writes & paused asks', keywords: 'approval queue paused_ask human gates' },
-  loops: { hint: 'Playbook graphs & scheduled triggers', keywords: 'graphs loop definitions nested sub-loops schedules' },
+  loops: { hint: 'Reusable automation workflows & scheduled triggers', keywords: 'workflows blueprints loops graphs loop definitions nested sub-loops schedules' },
   'connect-ai': { hint: 'Model providers, lanes & c1 egress', keywords: 'models providers llm anthropic openai omniroute' },
   'connect-harnesses': { hint: 'Subscription & CLI harnesses', keywords: 'acpx claude codex gemini hermes openclaw workers' },
   'connect-ext': { hint: 'Skills, sources & MCP gateway', keywords: 'skills marketplace mcp plugins hub-mcp' },
@@ -27,7 +27,8 @@ const LINK_META: Record<string, { hint?: string; keywords?: string }> = {
   sandboxes: { hint: 'Box builder, templates & active boxes', keywords: 'boxes sandboxes containers k8s networkpolicy' },
   'connect-sys': { hint: 'External service & API integrations', keywords: 'connectors integrations paperclip github proxmox' },
   'connect-id': { hint: 'OIDC provider, RBAC groups & clients', keywords: 'sso oidc keycloak auth rbac' },
-  architecture: { hint: 'Control-plane seams, C4 & OpenAPI', keywords: 'harness architecture c4 openapi control-plane' },
+  architecture: { hint: 'Control-plane seams & C4 model', keywords: 'harness architecture c4 control-plane' },
+  'developer-api': { hint: 'REST API endpoints & hub-mcp tools', keywords: 'api rest openapi mcp tools endpoints developer hub-mcp' },
 }
 
 function toNavLink(item: (typeof DEFAULT_NAV_ITEMS)[number]): NavLink {
@@ -51,13 +52,13 @@ const SECTIONS: NavSection[] = [
     id: g.id,
     label: g.label,
     links: DEFAULT_NAV_ITEMS
-      .filter((i) => i.group === g.id && i.id !== 'profile' && !i.hidden && i.kind !== 'divider')
+      .filter((i) => i.group === g.id && !i.hidden && i.kind !== 'divider')
       .map(toNavLink),
   })),
 ]
 
-/** Top-bar account menu destination (`/profile`), matching the IA v4 `Preferences` label 1:1. */
-const ACCOUNT: NavLink[] = DEFAULT_NAV_ITEMS.filter((i) => i.id === 'profile').map(toNavLink)
+/** Top-bar account menu destination (`/profile`): `Preferences` lives in the avatar menu, never in a sidebar drawer. */
+const ACCOUNT: NavLink[] = [{ id: 'profile', label: 'Preferences', href: '/profile' }]
 
 /** The side menu and catalog areas, derived from IA v4 workspace defaults and the live catalog. */
 export function buildNav(c: Catalog): Nav {
@@ -93,7 +94,7 @@ export function currentLink(nav: Nav, pathname: string): NavLink | null {
 }
 
 /** Spec 0053 + Spec 0076: full-bleed graph, board, fleet, and cockpit routes (`main.wide`). */
-const WIDE = ['/', '/facts', '/agents', '/runs', '/loops', '/work', '/harness', '/systems', '/studio', '/notebook', '/operations/approvals']
+const WIDE = ['/', '/facts', '/agents', '/runs', '/loops', '/work', '/harness', '/developer', '/systems', '/studio', '/notebook', '/operations/approvals']
 export function widePage(pathname: string): boolean {
   return WIDE.some((p) => pathname === p || (p !== '/' && pathname.startsWith(p + '/')))
 }
@@ -104,9 +105,10 @@ export function catalogPage(pathname: string): boolean {
 }
 
 const segment = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
-const SECTION_LABELS: Record<string, string> = Object.fromEntries(
-  DEFAULT_NAV_ITEMS.filter((i) => i.href !== '/').map((i) => [i.href, i.label]),
-)
+const SECTION_LABELS: Record<string, string> = Object.fromEntries([
+  ...DEFAULT_NAV_ITEMS.filter((i) => i.href !== '/').map((i) => [i.href, i.label]),
+  ...ACCOUNT.map((l) => [l.href, l.label]),
+])
 
 /** The top bar's trail: `Central Hub / Runs`, `Central Hub / Runs / <run>`, `Central Hub / Catalog / <area> / <room>`.
  *  Every label comes from the IA v4 nav or the path. The last crumb is the current page and has no link. */

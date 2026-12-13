@@ -424,9 +424,12 @@ describe('the decks each route mounts (spec 0054)', () => {
   })
   it('every route is wired: the decks are mounted by the pages, and /harness draws the control plane (spec 0076 / IA v4)', () => {
     const src = (f: string) => readFileSync(f, 'utf8')
-    expect(src('src/app/runs/page.tsx')).toContain('<RunsActivityDeck')
+    // /runs is the RunsBoard table (no activity deck); the deck still mounts on a run's own page.
+    expect(src('src/app/runs/page.tsx')).not.toContain('<RunsActivityDeck')
+    expect(src('src/components/RunsBoard.tsx')).toContain('data-testid="runs-board"')
     expect(src('src/app/runs/[runId]/page.tsx')).toContain('<RunDetailActivityDeck')
     expect(src('src/app/agents/page.tsx')).toContain('<AgentsActivityDeck')
+    expect(src('src/app/agents/page.tsx')).toContain('scenes={false}')
     expect(src('src/app/agents/[agent]/page.tsx')).toContain('<AgentDetailDeck')
     // Spec 0081: /work mounts the unified HubWorkManager.
     expect(src('src/app/work/page.tsx')).toContain('<HubWorkManager')

@@ -175,7 +175,7 @@ export function graphClass(t: Pick<GraphTopology, 'name' | 'entry' | 'nodes' | '
 
 export type LoopFilter = 'all' | 'operational' | 'nested'
 export const LOOP_FILTERS: readonly LoopFilter[] = ['all', 'operational', 'nested']
-export const LOOP_FILTER_LABELS: Readonly<Record<LoopFilter, string>> = { all: 'All Graphs', operational: 'Operational Loops', nested: 'Nested & Multi-Round Loops' }
+export const LOOP_FILTER_LABELS: Readonly<Record<LoopFilter, string>> = { all: 'All Workflows', operational: 'Operational', nested: 'Nested & multi-round' }
 export function filterLoops<T extends Pick<GraphTopology, 'name' | 'entry' | 'nodes' | 'panels' | 'edges' | 'max_rounds'>>(graphs: readonly T[], f: LoopFilter): T[] {
   if (f === 'all') return [...graphs]
   return graphs.filter((g) => { const c = graphClass(g); return f === 'operational' ? c.operational : c.nested || c.multiRound })

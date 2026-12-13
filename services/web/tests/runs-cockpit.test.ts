@@ -43,14 +43,17 @@ describe('the /runs views (spec 0029)', () => {
     for (const v of ['graph', 'tree', 'grid', 'table']) expect(h).toContain(`href="/runs?status=RUNNING&amp;view=${v}"`)
     expect(h).toContain('aria-current="page" href="/runs?status=RUNNING&amp;view=table"')
   })
-  it('table: the verdict sorter over the full table', () => {
+  it('table: the RunsBoard with status filter pills over the full table', () => {
     const h = cockpit({})
-    expect(h).toContain('aria-label="Sort by verdict"')
-    expect(h).toMatch(/Delivered <strong>1<\/strong> <span class="muted">25%<\/span>/)
-    expect(h).toMatch(/Running \/ Paused <strong>2<\/strong>/)
-    expect(h).toMatch(/Unknown <strong>1<\/strong>/)
-    expect(h).toContain('<table class="sys-table">')
+    expect(h).toContain('data-testid="runs-board"')
+    expect(h).toContain('aria-label="Filter runs by status"')
+    expect(h).toMatch(/data-run-filter="all"[^>]*>All <span class="runs-pill-n">4<\/span>/)
+    expect(h).toMatch(/data-run-filter="running"[^>]*>Running <span class="runs-pill-n">1<\/span>/)
+    expect(h).toMatch(/data-run-filter="needs"[^>]*>Needs Input <span class="runs-pill-n">1<\/span>/)
+    expect(h).toMatch(/data-run-filter="passed"[^>]*>Passed <span class="runs-pill-n">1<\/span>/)
+    expect(h).toContain('<table class="sys-table runs-table" data-testid="runs-table">')
     expect(h).toContain('sha256 cccccccccccc')
+    expect(h).not.toContain('aria-label="Sort by verdict"')
   })
   it('tree: runs grouped by graph in box-drawing lines, with the escalation bar', () => {
     const h = cockpit({ view: 'tree' })
@@ -258,7 +261,7 @@ describe('the /runs graph view and the run page cockpit, served (spec 0029)', ()
     const h = await page({ view: 'graph', graph: 'supervised-lane-loop.json' })
     expect(h).toContain('<option value="supervised-lane-loop.json" selected="">supervised-lane-loop/v1 (supervised-lane-loop.json)</option>')
     expect(h).toContain('>health_gate</text>')
-    expect(h).toContain('<input type="hidden" name="view" value="graph"/>')
+    expect(h).toContain('aria-current="page" href="/runs?view=graph&amp;graph=supervised-lane-loop.json"')
     // Spec 0047: the Scheduled Loops panel's list is an admin's, so a viewer's page never asks for it.
     // Spec 0054: the live coordination deck reads the board's tasks; only the graph reads are counted here.
     const graphCalls = () => asked.filter((a) => a !== 'GET /workbench/schedules' && !a.startsWith('GET /workbench/tasks'))
@@ -270,7 +273,7 @@ describe('the /runs graph view and the run page cockpit, served (spec 0029)', ()
     // The view and graph never reach the runs query, and a bad graph name is not asked for.
     asked = []
     const bad = await page({ view: 'graph', graph: '../x.json', status: 'RUNNING' })
-    expect(bad).toContain('1 run with status RUNNING.')
+    expect(bad).toContain('href="/runs?status=RUNNING&amp;view=graph')
     expect(graphCalls()).toEqual(['GET /graphs', 'GET /graphs/pr-review-loop.json'])
   })
   it('says why there is no drawing while loop control is off, reading no cookie', async () => {

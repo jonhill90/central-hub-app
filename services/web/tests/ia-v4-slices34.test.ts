@@ -10,6 +10,7 @@ import { deriveKey, seal } from '@/lib/auth/crypto'
 import { API_SURFACE } from '@/lib/api-surface'
 import { PageViewSwitcher, buildPageViewSearch } from '@/components/PageViewSwitcher'
 import { parseArchitectureView } from '@/components/harness/SystemArchitectureClient'
+import { isLegacyApiView, parseDeveloperView } from '@/lib/page-views'
 import { parseLoopsView } from '@/components/LoopsWorkspaceClient'
 import { SignalsRadar, parseSignalsTab } from '@/components/SignalsRadar'
 import { PROFILE_THEME_PRESETS, ProfileClient } from '@/components/ProfileClient'
@@ -24,6 +25,7 @@ vi.mock('next/headers', () => ({
 }))
 
 const { default: HarnessPage } = await import('@/app/harness/page')
+const { default: DeveloperApiPage } = await import('@/app/developer/api/page')
 const { default: RunsPage } = await import('@/app/runs/page')
 const { default: RunDetailPage } = await import('@/app/runs/[runId]/page')
 const { default: LoopsPage } = await import('@/app/loops/page')
@@ -67,7 +69,14 @@ describe('IA v4 Slices 3 & 4 — Architecture, Runs/Loops, Memories/Signals/Prof
     expect(buildPageViewSearch('?q=rag', 'sources', 'feed')).toBe('?q=rag&view=sources')
 
     expect(parseArchitectureView('c4')).toBe('c4')
-    expect(parseArchitectureView('api')).toBe('api')
+    expect(parseArchitectureView('api')).toBe('overview')
+    expect(isLegacyApiView('api')).toBe(true)
+    expect(isLegacyApiView('openapi')).toBe(true)
+    expect(isLegacyApiView('c4')).toBe(false)
+    expect(parseDeveloperView('mcp')).toBe('mcp')
+    expect(parseDeveloperView('tools')).toBe('mcp')
+    expect(parseDeveloperView('rest')).toBe('rest')
+    expect(parseDeveloperView(null)).toBe('rest')
     expect(parseArchitectureView('unknown')).toBe('overview')
     expect(parseLoopsView('schedules')).toBe('schedules')
     expect(parseLoopsView(null)).toBe('graphs')
@@ -106,10 +115,19 @@ describe('IA v4 Slices 3 & 4 — Architecture, Runs/Loops, Memories/Signals/Prof
     expect(c4).toContain('data-testid="harness-c4"')
     expect(c4).not.toContain('data-testid="harness-control-plane"')
 
-    const api = renderToStaticMarkup(await HarnessPage({ searchParams: Promise.resolve({ view: 'api' }) }))
-    expect(api).toContain('data-testid="harness-api-contract"')
-    expect(api).toContain('data-testid="harness-api-scroll"')
-    expect(api.match(/data-api-op="/g)).toHaveLength(API_SURFACE.length)
+    // The Hub API contract left /harness: its old ?view=api link redirects to /developer/api.
+    await expect(HarnessPage({ searchParams: Promise.resolve({ view: 'api' }) })).rejects.toMatchObject({ digest: expect.stringContaining('/developer/api') })
+    expect(overview).not.toContain('Hub API Contract')
+    expect(overview).toContain('href="/developer/api"')
+
+    const dev = renderToStaticMarkup(await DeveloperApiPage({ searchParams: Promise.resolve({}) }))
+    expect(dev).toContain('API &amp; Developer')
+    expect(dev).toContain('data-testid="developer-api-contract"')
+    expect(dev).toContain('data-testid="developer-api-scroll"')
+    expect(dev.match(/data-api-op="/g)).toHaveLength(API_SURFACE.length)
+    const mcp = renderToStaticMarkup(await DeveloperApiPage({ searchParams: Promise.resolve({ view: 'mcp' }) }))
+    expect(mcp).toContain('data-testid="developer-mcp-tools"')
+    expect(mcp.match(/data-mcp-tool="/g)).toHaveLength(37)
   })
 
   it('/runs strips duplicate ScheduledLoops & GraphCatalog and /runs/[runId] elevates RunActions above RunDetailActivityDeck', async () => {
@@ -125,9 +143,10 @@ describe('IA v4 Slices 3 & 4 — Architecture, Runs/Loops, Memories/Signals/Prof
     mockLoop()
 
     const runsHtml = renderToStaticMarkup(await RunsPage({ searchParams: Promise.resolve({}) }))
-    expect(runsHtml).toContain('data-testid="runs-loops-banner"')
-    expect(runsHtml).toContain('19 playbooks &amp; scheduled triggers live on /loops →')
-    expect(runsHtml).not.toContain('Scheduled Loops')
+    expect(runsHtml).toContain('data-testid="runs-board"')
+    expect(runsHtml).toContain('data-testid="runs-workflows-link"')
+    for (const gone of ['Agent radar', 'Agent org chart', 'Verdict sorter', 'runs-loops-banner']) expect(runsHtml).not.toContain(gone)
+    expect(runsHtml).not.toContain('Scheduled Workflows')
     expect(runsHtml).not.toContain('Loop Definitions (19)')
 
     const detailHtml = renderToStaticMarkup(await RunDetailPage({ params: Promise.resolve({ runId: 'r-paused' }) }))
@@ -138,7 +157,7 @@ describe('IA v4 Slices 3 & 4 — Architecture, Runs/Loops, Memories/Signals/Prof
     expect(actionsIdx).toBeLessThan(deckIdx)
   })
 
-  it('/loops isolates Playbook Graphs (?view=graphs) from Scheduled Triggers (?view=schedules)', async () => {
+  it('/loops isolates Blueprints (?view=graphs) from Schedules (?view=schedules)', async () => {
     const graphsHtml = renderToStaticMarkup(await LoopsPage({ searchParams: Promise.resolve({}) }))
     expect(graphsHtml).toContain('data-testid="loops-view-switcher"')
     expect(graphsHtml).toContain('data-testid="loops-explorer"')
@@ -146,7 +165,7 @@ describe('IA v4 Slices 3 & 4 — Architecture, Runs/Loops, Memories/Signals/Prof
 
     const schedulesHtml = renderToStaticMarkup(await LoopsPage({ searchParams: Promise.resolve({ view: 'schedules' }) }))
     expect(schedulesHtml).toContain('id="sch-title"')
-    expect(schedulesHtml).toContain('Scheduled Loops')
+    expect(schedulesHtml).toContain('Scheduled Workflows')
     expect(schedulesHtml).not.toContain('data-testid="loops-explorer"')
   })
 

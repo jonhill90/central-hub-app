@@ -245,14 +245,15 @@ describe('the Connect workspace (spec 0049)', () => {
     const saved = connect('connectors')
     expect(saved).toMatch(/data-brand="openbao"[^]*?<b>bao<\/b><small>OpenBao · bao<\/small>/)
   })
-  it('Guardrails & Vault: the gate and budgets (?view=budgets), and the vault\'s backend with its references (?view=vault), never a value', () => {
+  it('Guardrails & Vault: the gate and budgets (?view=budgets), and the vault\'s backend with its references (?view=vault), each masked', () => {
     const vault = { state: 'on' as const, status: { backend: 'k8s-secret' as const, writable: true, refs: ['vault:providers/groq'] }, note: null }
     const budgetsHtml = connect('policies', { vault, initialGuardrailsView: 'budgets' })
     expect(budgetsHtml).toContain('Deny-all by default')
     const vaultHtml = connect('policies', { vault, initialGuardrailsView: 'vault' })
-    expect(vaultHtml).toContain('Secret Vault <span class="wb-tag ok">write-only</span>')
+    // Spec 0084: the vault view is the Vault workspace; a value is revealed only to a person, on this page.
+    expect(vaultHtml).toContain('Secret Vault <span class="wb-tag ok">human-only reveal</span>')
     expect(vaultHtml).toMatch(/data-backend="k8s-secret"><b>Kubernetes Secret<\/b>.*?in use · writable/)
-    expect(vaultHtml).toMatch(/data-backend="openbao"><b>OpenBao<\/b>.*?not used/)
+    expect(vaultHtml).toMatch(/data-backend="openbao"><b>OpenBao KV v2<\/b>.*?not used/)
     expect(vaultHtml).toContain('<code>vault:providers/groq</code>')
     expect(connect('policies', { vault: { state: 'viewer', status: null, note: null }, initialGuardrailsView: 'vault' })).toContain('The vault&#x27;s status is shown to admins (lab-admins) only.')
   })

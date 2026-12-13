@@ -13,10 +13,16 @@
 //
 // A refusal is always the app's fixed sentence or one naming a field: never loop-engine's text, which is not trusted to
 // leave the value out. No request body is logged, and every answer is `Cache-Control: no-store`.
+//
+// Spec 0084: POST /api/v1/workbench/secrets/<namespace>/<slug>/reveal (revealSecret) is the one path that answers a
+// value, and only to a person: the same steps, with step 2 also needing an Origin header (a request with none is
+// refused, where a change allows it) and X-Central-Hub-Reveal: human. loop-engine then gets X-Central-Hub-Reveal: human
+// and the admin's X-Central-Hub-Actor, and records the reveal on its change trail. hub-mcp has no tool that reaches
+// either route, so no agent can reveal a value.
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, cookieValue, isAdmin, redact, sameOrigin, sessionFrom, type Answer, type Deps, type Reason } from './loop-control'
 import { ACTOR_HEADER, SLUG, WB_REASONS, changeActor, isObj, refusal, type WbReason } from './workbench-control'
-import { SECRETS_STATUS_API, SECRET_MAX_BYTES, VAULT_BACKENDS, VAULT_NAMESPACES, VAULT_REF, hintFor, vaultRef, type VaultBackend, type VaultDeleted, type VaultNamespace, type VaultStatus, type VaultStored, type VaultView } from './vault'
+import { REVEAL_HEADER, SECRETS_STATUS_API, SECRET_MAX_BYTES, VAULT_BACKENDS, VAULT_NAMESPACES, VAULT_REF, hintFor, vaultRef, type VaultBackend, type VaultDeleted, type VaultNamespace, type VaultRevealed, type VaultStatus, type VaultStored, type VaultView } from './vault'
 
 type Json = Record<string, unknown>
 const REFS_MAX = 2000
@@ -78,6 +84,20 @@ export function storedOut(r: unknown, want: string, value?: string): VaultStored
 
 export function deletedOut(r: unknown, want: string): VaultDeleted | null {
   return isObj(r) && r.secret_ref === want && r.deleted === true ? { secret_ref: want, deleted: true } : null
+}
+
+// An ISO 8601 UTC time as loop-engine writes it (seconds, an optional fraction, Z or +00:00).
+const REVEALED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|\+00:00)$/
+
+/** Spec 0084: a reveal's answer, kept to the contract's four fields: the reference asked for, found, a value that is
+ *  one a write would take, the hint hintFor gives for it, and when. Anything else is null (502). */
+export function revealedOut(r: unknown, want: string): VaultRevealed | null {
+  if (!isObj(r) || r.secret_ref !== want || r.found !== true || typeof r.value !== 'string') return null
+  const value = r.value
+  if (!value || value !== value.replace(TRIM, '') || Buffer.byteLength(value, 'utf8') > SECRET_MAX_BYTES || CONTROL.test(value)) return null
+  if (r.hint !== hintFor(value)) return null
+  if (typeof r.revealed_at !== 'string' || !REVEALED_AT.test(r.revealed_at)) return null
+  return { secret_ref: want, value, hint: r.hint as string | null, revealed_at: r.revealed_at }
 }
 
 
@@ -146,6 +166,54 @@ export async function vaultRequest(req: Request, op: VaultOp, params: { namespac
     // Belt and braces: whatever went wrong, the value is never in what is answered.
     return value ? { status: a.status, body: redact(a.body, [value]) as Json } : a
   }
+}
+
+/** Spec 0084: one human-only reveal, in the fixed order, making no call before every check has passed:
+ *  1. off: LOOP_ENGINE_API_URL unset is 503;
+ *  2. from this site's own page: a same-origin Origin (required here), X-Central-Hub-Action: 1 and
+ *     X-Central-Hub-Reveal: human, else 403;
+ *  3. a valid session (401) of a group in LOOP_ENGINE_ADMIN_GROUPS (default lab-admins), else 403;
+ *  4. no query, and the namespace and slug checked, else 400;
+ *  5. one POST to loop-engine with X-Central-Hub-Reveal: human and the admin's X-Central-Hub-Actor; its answer kept to
+ *     revealedOut's fields, else 502. Nothing here logs; a refusal never carries the value. */
+export async function revealSecret(req: Request, namespace: unknown, slug: unknown, deps: Deps = {}): Promise<Answer> {
+  const env = deps.env ?? process.env
+  let value: string | undefined
+  try {
+    if (!configured(env)) throw new Refused(503, 'loop_control_not_configured')
+    if (req.headers.get('origin') === null || !sameOrigin(req.headers, req.url, env)) throw new Refused(403, 'forbidden_cross_origin')
+    if (req.headers.get(REVEAL_HEADER) !== 'human') throw new Refused(403, 'human_reveal_required' as Reason)
+    const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env, deps.now)
+    if (!session) throw new Refused(401, 'sign_in_required')
+    if (!isAdmin(session, env)) throw new Refused(403, 'forbidden_admin_required' as Reason, 'only an admin may reveal a secret')
+    if (new URL(req.url).search) bad('the secret paths take no query')
+    const ns = checkNamespace(namespace)
+    const s = checkVaultSlug(slug)
+    const revealToken = (env.LOOP_ENGINE_VAULT_REVEAL_TOKEN ?? '').trim()
+    const headers: Record<string, string> = {
+      [ACTOR_HEADER]: changeActor(session),
+      [REVEAL_HEADER]: 'human',
+      ...(revealToken ? { 'x-central-hub-reveal-token': revealToken } : {}),
+    }
+    const a = await call(`/workbench/secrets/${ns}/${s}/reveal`, null, callDeps(env, deps), 'POST', headers)
+    if (a.body.ok !== true) {
+      if (a.status === 404) return { status: 404, body: { error: 'nothing is stored under that reference', reason: 'not_found', status: 404 } }
+      return refused(a)
+    }
+    // Kept only so a refusal below can be scrubbed of it.
+    if (isObj(a.body.result) && typeof a.body.result.value === 'string') value = a.body.result.value
+    const result = revealedOut(a.body.result, vaultRef(ns, s))
+    if (!result) throw new Refused(502, 'loop_api_bad_response')
+    return { status: 200, body: { ok: true, status: 200, result } }
+  } catch (e) {
+    const a = refusal(e)
+    return value ? { status: a.status, body: redact(a.body, [value]) as Json } : a
+  }
+}
+
+export async function respondReveal(req: Request, namespace: string, slug: string): Promise<Response> {
+  const a = await revealSecret(req, namespace, slug)
+  return Response.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
 }
 
 export async function respondVault(req: Request, op: VaultOp, params: { namespace?: string; slug?: string } = {}): Promise<Response> {

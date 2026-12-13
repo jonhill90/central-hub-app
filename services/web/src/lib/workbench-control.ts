@@ -77,6 +77,8 @@ export const WB_REASONS = {
   model_not_available: 'the model or its provider is not available',
   secret_unavailable: 'the provider\'s key is not available to loop-engine',
   provider_error: 'the model provider did not answer as it should',
+  // Spec 0084: the vault's human-only reveal (secret-vault.ts revealSecret).
+  human_reveal_required: 'a secret is revealed only to a signed-in admin, from this site\'s own Vault page',
 } as const
 export type WbReason = keyof typeof WB_REASONS
 

@@ -61,11 +61,12 @@ import { HarnessWorkersCard } from './HarnessWorkers'
 import { BrandTile } from './BrandIcon'
 import { modelPath, providerPath, send, sentence } from './workbench-api'
 import { VaultKeyField, vaultWritable } from './VaultKeyField'
+import { VaultWorkspace } from './VaultWorkspace'
 import { LaneBadge } from './LaneBadge'
 import { C1EgressBadge } from './C1EgressBadge'
 import { providerC1Egress } from '@/lib/c1-egress'
 import { missingModels, modelLane, presetModelBody, type Lane, type OpenWeightPreset } from '@/lib/open-weight'
-import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultStored, type VaultView } from '@/lib/vault'
+import { SECRETS_API, maskedHint, secretPath, storedInVault, vaultRef, type VaultLinks, type VaultStored, type VaultView } from '@/lib/vault'
 
 const READ_ONLY = 'Read-only: changes need loop control on and an admin (lab-admins)'
 const ADMIN_ONLY = 'Quick Connect needs loop control on and an admin (lab-admins)'
@@ -93,6 +94,7 @@ function ProviderStatusPill({ status }: { status: WbProvider['status'] | 'unsave
 
 const HARNESS_OFF: HarnessView = { state: 'off', workers: null, note: null }
 const VAULT_OFF: VaultView = { state: 'off', status: null, note: null }
+const NO_LINKS: VaultLinks = { openbao: null, vaultwarden: null }
 
 /** The vault's status with a reference added (a key stored) or taken out (a key removed), as the page now knows it. */
 export function withRef(v: VaultView, ref: string, present: boolean): VaultView {
@@ -123,6 +125,7 @@ export function ConnectClient({
   identity,
   sources,
   paperclip,
+  vaultLinks = NO_LINKS,
   lead,
   tail,
 }: {
@@ -143,6 +146,8 @@ export function ConnectClient({
   sources?: SkillSourcesView
   /** Spec 0059: Paperclip's status, for Service Integrations. */
   paperclip?: PaperclipView
+  /** Spec 0084: OpenBao's and Vaultwarden's own UIs, from the server's environment; null is "Not configured". */
+  vaultLinks?: VaultLinks
   /** Compact section summary strip above the view switcher, and optional trailing slot. */
   lead?: ReactNode
   tail?: ReactNode
@@ -344,7 +349,7 @@ export function ConnectClient({
           </div>
         </>
       )}
-      {tab === 'policies' && <GuardrailsSection view={view} vault={vault} initialView={initialGuardrailsView} />}
+      {tab === 'policies' && <GuardrailsSection view={view} vault={vault} links={vaultLinks} onVault={onVault} initialView={initialGuardrailsView} />}
       {tail}
 
       {form && <ProviderModal form={form} vault={vault} onVault={onVault} onClose={() => setForm(null)}
@@ -564,14 +569,19 @@ function OfferCard({ e, canWrite, busy, admin, serving, onConnect }: {
 }
 
 /** Spec 0049 + IA v4: Guardrails & Vault split into two single-screen views (?view=budgets|vault) so Secret Vault has one
- *  canonical home covering both vault:providers/* and vault:connectors/* references (never a secret value). */
+ *  canonical home for vault:providers/*, vault:connectors/* and (spec 0084) vault:credentials/* references. Spec 0084:
+ *  the vault view is VaultWorkspace, whose only way to a value is the human-only reveal. */
 function GuardrailsSection({
   view,
   vault,
+  links,
+  onVault,
   initialView = 'budgets',
 }: {
   view: WorkbenchView
   vault: VaultView
+  links: VaultLinks
+  onVault: (ref: string, present: boolean) => void
   initialView?: ConnectGuardrailsView
 }) {
   const [activeView, setActiveView] = useUrlSyncedView<ConnectGuardrailsView>(
@@ -580,11 +590,6 @@ function GuardrailsSection({
     'budgets',
   )
   const st = vault.status
-  const BACKENDS = [
-    { id: 'k8s-secret', label: 'Kubernetes Secret', note: 'one Secret in loop-engine\'s namespace, written through the API' },
-    { id: 'openbao', label: 'OpenBao', note: 'a KV v2 mount on the OpenBao server' },
-    { id: 'file', label: 'File', note: 'a folder of files only loop-engine reads (a local or test setup)' },
-  ] as const
   const tabs = CONNECT_GUARDRAILS_VIEWS.map((v) => ({
     id: v.id,
     label: v.label,
@@ -616,22 +621,10 @@ function GuardrailsSection({
         )}
         {activeView === 'vault' && (
           <section className="wb-cpanel cx-vault" data-testid="guardrails-vault-view" aria-labelledby="cx-vault-title">
-            <div className="cx-panel-h"><h2 id="cx-vault-title"><Lock size={17} aria-hidden="true" />Secret Vault <span className="wb-tag ok">write-only</span></h2></div>
+            <div className="cx-panel-h"><h2 id="cx-vault-title"><Lock size={17} aria-hidden="true" />Secret Vault <span className="wb-tag ok">human-only reveal</span></h2></div>
             <div className="wb-cbody">
-              <p className="muted small">A key typed into a provider or connector form goes to loop-engine&apos;s vault and comes back only as its reference (vault:providers/&lt;id&gt;, vault:connectors/&lt;id&gt;) and a masked hint. No page, row or log ever holds the value.</p>
-              {vault.state === 'off' && <p className="needs"><strong>Not connected.</strong> Loop control is off, so the vault&apos;s backend cannot be read.</p>}
-              {vault.state === 'signed_out' && <p className="needs">Sign in to read the vault&apos;s status.</p>}
-              {vault.state === 'viewer' && <p className="needs" role="status"><strong>An admin&apos;s.</strong> The vault&apos;s status is shown to admins (lab-admins) only.</p>}
-              {vault.state === 'on' && !st && <p className="needs">The vault cannot be read: {vault.note ?? 'loop-engine could not be reached'}.</p>}
-              <div className="cx-vault-grid">
-                {BACKENDS.map((b) => (
-                  <div key={b.id} className={`cx-vault-b${st?.backend === b.id ? ' on' : ''}`} data-backend={b.id}>
-                    <b>{b.label}</b><small className="muted">{b.note}</small>
-                    <span className={`wb-tag${st?.backend === b.id ? ' ok' : ''}`}>{st?.backend === b.id ? (st.writable ? 'in use · writable' : 'in use · read-only') : st ? 'not used' : '—'}</span>
-                  </div>
-                ))}
-              </div>
-              {st && <p className="cx-vault-refs"><KeyRound size={13} aria-hidden="true" />{st.backend === 'disabled' ? 'The vault is disabled: keys are named by openbao: or env: references only.' : `${st.refs.length} reference${st.refs.length === 1 ? '' : 's'} held`}{st.refs.slice(0, 16).map((r) => <code key={r}>{r}</code>)}</p>}
+              <p className="muted small">A value is stored by the write-only route and comes back to a provider or connector row only as its reference (vault:providers/&lt;id&gt;, vault:connectors/&lt;id&gt;). Credentials (vault:credentials/&lt;id&gt;) are a person&apos;s own and never reach a live call. Reveal shows a value to a signed-in admin on this page for 15 seconds and is recorded; no agent and no hub-mcp tool can reveal one.</p>
+              <VaultWorkspace vault={vault} links={links} onVault={onVault} />
             </div>
           </section>
         )}

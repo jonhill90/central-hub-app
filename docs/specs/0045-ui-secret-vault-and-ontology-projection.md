@@ -156,3 +156,4 @@ Each loop-engine test is in `services/loop-engine/tests/test_spec0045.py`, each 
 - 2026-12-06: one Secret, not one per key, for `k8s-secret`: the pod's RBAC names a single resource, and nothing else in the namespace is reachable.
 - 2026-12-06: the projection is replaced whole on any difference, not patched: a row changed by hand or left by an older version cannot outlive a sync.
 - 2026-12-06: a spec's evidence names the commit that built it, read from `main`'s history, not from memory.
+- 2026-12-12: [spec 0084](0084-human-only-vault-workspace-and-credentials.md) relaxes write-only for people: a signed-in admin, from the app's own Vault page, can reveal a value, each reveal recorded. Agents, rows and hub-mcp keep this spec's rule.

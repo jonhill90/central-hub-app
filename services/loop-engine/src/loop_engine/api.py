@@ -120,6 +120,17 @@ Spec 0045, the workbench's write-only secret vault (secret_vault.py) and the ont
                                              last 4 characters of a value of 12 or more, else null); 400 for a bad
                                              namespace, slug or value, 503 with the vault off or unreachable
     DELETE /workbench/secrets/<namespace>/<slug>   {"secret_ref", "deleted": true}
+
+Spec 0084, the vault's `credentials` namespace and its human-only reveal (the web app's Vault workspace; hub-mcp has no
+tool that calls it):
+
+    POST   /workbench/secrets/<namespace>/<slug>/reveal   no body; X-Central-Hub-Reveal: human (else 403
+                                             human_reveal_required) and a non-blank X-Central-Hub-Actor (else 400) are
+                                             both required: {"secret_ref", "found": true, "value", "hint",
+                                             "revealed_at"}; 404 vault_not_found when nothing is stored there, 503 with
+                                             the vault off or unreachable. Each reveal appends a `secret` row to the
+                                             change trail (op executed, "secret revealed") and one log line, each with
+                                             the actor and the reference only, never the value or its hint
     GET    /workbench/ontology               also carries `projection` (and db_projected, db_sha256, synced_at): whether
                                              the store's loop.ontology_* tables hold this ontology.json, by its sha256
 
@@ -284,6 +295,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import os
 import re
 import sys
 import urllib.parse
@@ -507,7 +519,11 @@ SIGNAL_FILTERS = ("category", "status", "q", "source_id", "limit")
 SYNERGY_OFF = "leases, handoffs and the id mint are off: serve was started without a synergy store"
 SYNERGY_MAX_BODY = 128 * 1024
 SYNERGY_COLLECTIONS = ("leases", "handoffs", "ids", "glossary")
-VAULT_STATUS = {"vault_invalid": 400, "vault_disabled": 503, "vault_unavailable": 503}
+VAULT_STATUS = {"vault_invalid": 400, "vault_disabled": 503, "vault_unavailable": 503, "vault_not_found": 404}
+REVEAL_HEADER = "X-Central-Hub-Reveal"
+REVEAL_TOKEN_HEADER = "X-Central-Hub-Reveal-Token"
+REVEAL_TOKEN_ENV = "LOOP_ENGINE_VAULT_REVEAL_TOKEN"
+NON_HUMAN_ACTOR_PREFIXES = ("mcp:", "worker:", "agent:", "box:")
 
 
 def _int(value: str, name: str, low: int, high: int) -> int:
@@ -1187,12 +1203,16 @@ def make_handler(
                 allowed = ("POST",)
             elif len(rest) == 2 and all(rest):
                 allowed = ("DELETE",)
+            elif len(rest) == 3 and rest[0] and rest[1] and rest[2] == "reveal":
+                allowed = ("POST",)
             else:
                 raise _Refused(404, "not found")
             if method not in allowed:
                 raise _Refused(405, "method not allowed")
             if query:
                 raise _Refused(400, "the secret vault's paths take no query")
+            if len(rest) == 3:
+                return self._reveal_secret(rest[0], rest[1])
             try:
                 actor = check_change_actor(self.headers.get(ACTOR_HEADER))
             except WorkbenchInvalid:
@@ -1221,6 +1241,47 @@ def make_handler(
                     answer = current.delete(namespace, slug)
             if method == "POST":
                 return self._send(201, answer)
+            self._send(200, answer)
+
+        def _reveal_secret(self, namespace: str, slug: str) -> None:
+            """Spec 0084: one stored value, to a person only. The web app sends X-Central-Hub-Reveal: human and its
+            signed-in admin's actor after its own checks (same origin, OIDC session, admin group); a caller without
+            both is refused before the vault is touched. The trail row and the log line name the actor and the
+            reference, never the value or its hint."""
+            if self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True  # a reveal takes no body; any sent stays unread
+            if (self.headers.get(REVEAL_HEADER) or "").strip() != "human":
+                self.close_connection = True
+                return self._send(403, {"error": "a secret is revealed only to a person, through the web app",
+                                        "code": "human_reveal_required"})
+            reveal_secret_token = os.environ.get(REVEAL_TOKEN_ENV, "").strip()
+            if reveal_secret_token:
+                given_reveal = (self.headers.get(REVEAL_TOKEN_HEADER) or "").strip()
+                if not given_reveal or not hmac.compare_digest(given_reveal.encode("utf-8"), reveal_secret_token.encode("utf-8")):
+                    self.close_connection = True
+                    return self._send(403, {"error": "a secret is revealed only to the web app's reveal token",
+                                            "code": "human_reveal_token_required"})
+            raw_actor = self.headers.get(ACTOR_HEADER)
+            if raw_actor is None or not raw_actor.strip():
+                raise _Refused(400, f"a reveal needs {ACTOR_HEADER}")
+            try:
+                actor = check_change_actor(raw_actor)
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+            if actor.lower().startswith(NON_HUMAN_ACTOR_PREFIXES):
+                self.close_connection = True
+                return self._send(403, {"error": "a secret is revealed only to a person, never an MCP or agent actor",
+                                        "code": "human_reveal_required"})
+            namespace, slug = urllib.parse.unquote(namespace), urllib.parse.unquote(slug)
+            ref = secret_vault.secret_ref(namespace, slug)
+            current = vault if vault is not None else secret_vault.default_vault()
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)  # a reveal is audited, so it needs the change trail
+            with contextlib.closing(workbench_factory()) as store, store._tx():
+                # The trail's row and the read together: a reveal the vault refuses leaves no row.
+                store.record_secret_change(namespace, slug, "executed", actor=actor)
+                answer = current.reveal(namespace, slug)
+            logger.info("secret revealed: %s by %s", ref, actor)
             self._send(200, answer)
 
         # --- spec 0058: a box's own token ------------------------------------------------------------------------------

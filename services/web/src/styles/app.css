@@ -1843,13 +1843,6 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .cx-src-form { display: grid; gap: 10px; margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .cx-src-form-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cx-skill-md { font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; min-height: 200px; }
-.cx-vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 10px; margin: 10px 0; }
-.cx-vault-b { display: grid; gap: 4px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--surface-subtle); }
-.cx-vault-b.on { border-style: solid; border-color: var(--text); background: var(--surface); }
-.cx-vault-b small { font-size: 12px; }
-.cx-vault-b .wb-tag { justify-self: start; }
-.cx-vault-refs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; font-size: 12.5px; }
-.cx-vault-refs code { font-size: 11.5px; padding: 0 5px; border-radius: calc(var(--radius) / 2); background: var(--raised); }
 .gc-note { margin: -4px 0 10px; font-size: 12.5px; }
 .wk-auto[aria-pressed="true"] svg { color: var(--text); }
 .wk-read-at { font-size: 12px; font-variant-numeric: tabular-nums; }

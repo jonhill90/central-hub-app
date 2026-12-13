@@ -1167,11 +1167,12 @@ class WorkbenchStore:
 
     def record_secret_change(self, namespace: str, slug: str, op: str, *, actor: str | None = None) -> None:
         """Spec 0045: a vault write or removal on the change trail: `secret` `<namespace>/<slug>`, op updated (saved) or
-        deleted (removed), the summary "secret saved" or "secret removed". Never the value, nor its hint."""
-        _choice(op, "op", ("updated", "deleted"))
+        deleted (removed), the summary "secret saved" or "secret removed"; spec 0084's human-only reveal is op executed,
+        "secret revealed". Never the value, nor its hint."""
+        _choice(op, "op", ("updated", "deleted", "executed"))
+        summary = {"updated": "secret saved", "deleted": "secret removed", "executed": "secret revealed"}[op]
         with self._tx():
-            self._record_change("secret", f"{namespace}/{slug}", op, check_change_actor(actor), [],
-                                "secret saved" if op == "updated" else "secret removed")
+            self._record_change("secret", f"{namespace}/{slug}", op, check_change_actor(actor), [], summary)
 
     # --- the changes, each one transaction with its row of the change trail (spec 0040) ------------------------------
 

@@ -1,11 +1,15 @@
-"""The workbench's write-only secret vault (spec 0045). Standard library only.
+"""The workbench's secret vault (spec 0045; spec 0084's human-only reveal). Standard library only.
 
 A person pastes a provider's or a connector's key once on /connect; the web app sends it here, it is written to the
 vault, and from then on the row holds only `vault:<namespace>/<slug>` (namespace `providers` or `connectors`, slug a
-workbench slug): a reference, never the key. Nothing here returns a stored value to a caller over HTTP: `put` answers
-`{secret_ref, stored, hint}` (`hint` the last four characters, and only of a value of 12 or more), `delete`
-`{secret_ref, deleted}`, `status` the backend, whether it is writable and the references stored. The value is read
-back only by `resolve`, at the moment of a live call (secret_resolver.py), and never kept.
+workbench slug): a reference, never the key. `put` answers `{secret_ref, stored, hint}` (`hint` the last four
+characters, and only of a value of 12 or more), `delete` `{secret_ref, deleted}`, `status` the backend, whether it is
+writable and the references stored. The value is read back by `resolve`, at the moment of a live call
+(secret_resolver.py), and never kept; and, since spec 0084, by `reveal`, which only the API's human-only reveal route
+calls (a signed-in admin on the web app's Vault workspace; hub-mcp has no tool that reaches it).
+
+Spec 0084's third namespace, `credentials`, holds a person's own credentials (a console password, a recovery code): a
+row never names one, and `resolve` refuses it, so no live call, and so no agent, ever reads one.
 
 The backend is chosen by LOOP_ENGINE_VAULT_BACKEND (or serve's --vault-backend):
 
@@ -24,7 +28,7 @@ The backend is chosen by LOOP_ENGINE_VAULT_BACKEND (or serve's --vault-backend):
 
 Both HTTPS backends speak only https, check the server's certificate against the CA they were given, follow no
 redirect and use no proxy. Every refusal is `VaultError(code, detail)`, `detail` a fixed sentence that names no value,
-path, address or response body: vault_disabled, vault_invalid, vault_unavailable. A value is 1 to 8,192 bytes of UTF-8
+path, address or response body: vault_disabled, vault_invalid, vault_unavailable, vault_not_found. A value is 1 to 8,192 bytes of UTF-8
 with no control character (no NUL, no newline); spaces around it are trimmed.
 """
 
@@ -32,6 +36,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import datetime
 import json
 import os
 import re
@@ -45,16 +50,18 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Mapping
 
-NAMESPACES = ("providers", "connectors")
+NAMESPACES = ("providers", "connectors", "credentials")
+# What `resolve` (a live call's read) takes: never `credentials`, which only a person reveals.
+LIVE_NAMESPACES = ("providers", "connectors")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-VAULT_REF = re.compile(r"^vault:(providers|connectors)/([a-z0-9][a-z0-9_-]{0,63})$")
+VAULT_REF = re.compile(r"^vault:(providers|connectors|credentials)/([a-z0-9][a-z0-9_-]{0,63})$")
 BACKENDS = ("disabled", "file", "k8s-secret", "openbao")
 MAX_VALUE_BYTES = 8192
 HINT_MIN_LENGTH = 12
 HINT_LENGTH = 4
 TIMEOUT = 5.0
 MAX_ANSWER_BYTES = 1_048_576
-CODES = ("vault_disabled", "vault_invalid", "vault_unavailable")
+CODES = ("vault_disabled", "vault_invalid", "vault_unavailable", "vault_not_found")
 
 BACKEND_ENV = "LOOP_ENGINE_VAULT_BACKEND"
 DIR_ENV = "LOOP_ENGINE_VAULT_DIR"
@@ -95,7 +102,7 @@ class VaultError(Exception):
 
 def check_namespace(value: Any) -> str:
     if value not in NAMESPACES:
-        raise VaultError("vault_invalid", "namespace is providers or connectors")
+        raise VaultError("vault_invalid", "namespace is providers, connectors or credentials")
     return value
 
 
@@ -184,6 +191,16 @@ class Vault:
         self.delete_value(namespace, slug)
         return {"secret_ref": ref, "deleted": True}
 
+    def reveal(self, namespace: Any, slug: Any) -> dict:
+        """Spec 0084: the stored value, for the API's human-only reveal route and nothing else. vault_not_found when
+        nothing is stored there; every refusal is a fixed sentence that names no value."""
+        ref = secret_ref(namespace, slug)
+        value = self.get(namespace, slug)
+        if value is None:
+            raise VaultError("vault_not_found", "nothing is stored under that reference")
+        revealed_at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        return {"secret_ref": ref, "found": True, "value": value, "hint": hint_of(value), "revealed_at": revealed_at}
+
     def refs(self) -> list[str]:
         out: list[str] = []
         for namespace in NAMESPACES:
@@ -201,7 +218,7 @@ class Vault:
     def resolve(self, ref: str) -> str | None:
         """The value a `vault:` reference names, or None when nothing is stored there."""
         parsed = parse_ref(ref)
-        if parsed is None:
+        if parsed is None or parsed[0] not in LIVE_NAMESPACES:
             raise VaultError("vault_invalid", "the reference is not vault:<providers|connectors>/<slug>")
         return self.get(*parsed)
 

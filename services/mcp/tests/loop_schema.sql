@@ -10,8 +10,8 @@
 -- migrations at once take turns.
 -- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
 -- grants only the task board's, change trail's, runtime facts', connectors', plugins', chat's, harness queue's,
--- ontology projection's, boxes', scheduled triggers', skill sources' and studio dashboards' table rights (specs 0039 to
--- 0080) to facts-db's facts_reader and facts_loader, where they exist.
+-- ontology projection's, boxes', scheduled triggers', skill sources', studio dashboards' and synergy's table rights
+-- (specs 0039 to 0082) to facts-db's facts_reader and facts_loader, where they exist.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
@@ -48,6 +48,9 @@
 -- append_note, Paperclip's), each approved or rejected once and an approved one run once with its receipt.
 -- Spec 0080: loop.studio_dashboards holds /studio's dashboard workspaces (pages of widget cards, as JSON of at most
 -- 256 KiB that holds no key), each replaced whole by its last writer, whom updated_by names, or deleted.
+-- Spec 0082: loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets, loop.minted_ids and
+-- loop.synergy_sequences hold the multi-agent workspace leases, lease audit events, handoff packets, minted ids and
+-- monotonic counters (mirroring PG_SYNERGY_DDL in src/loop_engine/pg_checkpoint.py).
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -860,6 +863,80 @@ CREATE TABLE IF NOT EXISTS loop.studio_dashboards (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Spec 0082: multi-agent synergy store (src/loop_engine/synergy.py, mirrored from PG_SYNERGY_DDL in
+-- src/loop_engine/pg_checkpoint.py). Holds workspace leases with monotonic fencing tokens, lease lifecycle events,
+-- structured handoff packets, minted ids (note_id, spec_id, decision_id) and synergy sequences.
+CREATE TABLE IF NOT EXISTS loop.workspace_leases (
+  lease_id        TEXT PRIMARY KEY CHECK (lease_id ~ '^ls-[0-9a-f]{16}$'),
+  fencing_token   BIGINT NOT NULL UNIQUE CHECK (fencing_token >= 1),
+  task_id         TEXT,
+  run_id          TEXT,
+  holder_actor    TEXT NOT NULL CHECK (length(holder_actor) BETWEEN 1 AND 128),
+  host_label      TEXT NOT NULL CHECK (length(host_label) BETWEEN 1 AND 64),
+  repo            TEXT NOT NULL CHECK (length(repo) BETWEEN 1 AND 201),
+  branch          TEXT NOT NULL CHECK (length(branch) BETWEEN 1 AND 200),
+  worktree_id     TEXT,
+  path_globs_json TEXT NOT NULL,
+  mode            TEXT NOT NULL CHECK (mode IN ('exclusive_write', 'read_verify')),
+  ttl_seconds     INTEGER NOT NULL CHECK (ttl_seconds BETWEEN 300 AND 7200),
+  force_reason    TEXT,
+  expires_at      TIMESTAMPTZ NOT NULL,
+  heartbeat_at    TIMESTAMPTZ NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (NOT (mode = 'exclusive_write' AND branch IN ('main', 'master')))
+);
+CREATE INDEX IF NOT EXISTS workspace_leases_repo_branch_idx ON loop.workspace_leases (repo, branch);
+CREATE INDEX IF NOT EXISTS workspace_leases_expires_idx ON loop.workspace_leases (expires_at);
+
+CREATE TABLE IF NOT EXISTS loop.workspace_lease_events (
+  event_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind        TEXT NOT NULL CHECK (kind IN ('acquired', 'heartbeat', 'downgraded', 'released', 'reclaimed',
+                                            'collision_override')),
+  lease_id    TEXT NOT NULL,
+  actor       TEXT NOT NULL,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS workspace_lease_events_lease_idx ON loop.workspace_lease_events (lease_id, event_id);
+
+CREATE TABLE IF NOT EXISTS loop.handoff_packets (
+  handoff_id           TEXT PRIMARY KEY CHECK (handoff_id ~ '^hp-[0-9a-f]{16}$'),
+  task_id              TEXT NOT NULL,
+  task_version         BIGINT,
+  thread_id            TEXT,
+  from_actor           TEXT NOT NULL,
+  to_agent             TEXT NOT NULL,
+  repo                 TEXT NOT NULL,
+  branch               TEXT NOT NULL,
+  base_sha             TEXT NOT NULL CHECK (base_sha ~ '^[0-9a-f]{40}$'),
+  head_sha             TEXT NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}$'),
+  changed_files_json   TEXT NOT NULL DEFAULT '[]',
+  diff_sha256          TEXT NOT NULL CHECK (diff_sha256 ~ '^[0-9a-f]{64}$'),
+  check_command        TEXT NOT NULL,
+  check_receipt_sha256 TEXT CHECK (check_receipt_sha256 IS NULL OR check_receipt_sha256 ~ '^[0-9a-f]{64}$'),
+  next_action          TEXT NOT NULL CHECK (next_action IN ('build', 'verify', 'approve', 'merge')),
+  summary_md           TEXT NOT NULL DEFAULT '' CHECK (length(summary_md) <= 4000),
+  lease_id             TEXT,
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS handoff_packets_task_idx ON loop.handoff_packets (task_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS handoff_packets_agent_idx ON loop.handoff_packets (to_agent, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.minted_ids (
+  namespace  TEXT NOT NULL CHECK (namespace IN ('note_id', 'spec_id', 'decision_id')),
+  scope      TEXT NOT NULL DEFAULT '',
+  minted_id  TEXT NOT NULL,
+  actor      TEXT NOT NULL,
+  task_id    TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (namespace, scope, minted_id)
+);
+
+CREATE TABLE IF NOT EXISTS loop.synergy_sequences (
+  name  TEXT PRIMARY KEY,
+  value BIGINT NOT NULL
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -1062,6 +1139,8 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- parameters, a comment's body say, are read only through loop-engine, by an admin).
 -- Spec 0080: the studio dashboards, for loop-engine: it reads, saves, replaces and deletes them; facts_reader never
 -- reads them (a person's own dashboards, read only through loop-engine).
+-- Spec 0082: the synergy store (workspace leases, lease events, handoff packets, minted ids, synergy sequences):
+-- facts_reader reads all five; facts_loader reads, inserts, updates and deletes them.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -1077,6 +1156,8 @@ BEGIN
     GRANT SELECT ON loop.box_templates TO facts_reader;
     GRANT SELECT ON loop.effect_ledger TO facts_reader;
     GRANT SELECT ON loop.ontology_versions, loop.ontology_history TO facts_reader;
+    GRANT SELECT ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets, loop.minted_ids,
+      loop.synergy_sequences TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -1103,6 +1184,9 @@ BEGIN
     GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
     GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.studio_dashboards TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets,
+      loop.minted_ids, loop.synergy_sequences TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.workspace_lease_events_event_id_seq TO facts_loader;
   END IF;
 END
 $$;

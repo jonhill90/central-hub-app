@@ -11,6 +11,7 @@ from loop_engine.checkpoint import CheckpointError, CheckpointStore
 from loop_engine.policy_gate import SqliteUsageLedger
 from loop_engine.rag_store import SqliteRagStore
 from loop_engine.runtime_facts import SqliteRuntimeFactsStore
+from loop_engine.synergy import SqliteSynergyStore
 from loop_engine.work_store import SqliteWorkStore
 from loop_engine.workbench import SqliteWorkbenchStore
 
@@ -226,10 +227,11 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
     # workbench_* tables the workbench store's, spec 0039's work_* tables the task board's and spec 0041's runtime_facts
     # the runtime facts store's, not the checkpoint store's.
     with SqliteUsageLedger() as ledger, SqliteRagStore() as rag, SqliteWorkbenchStore() as wb, SqliteWorkStore() as work, \
-            SqliteRuntimeFactsStore() as facts:
+            SqliteRuntimeFactsStore() as facts, SqliteSynergyStore() as synergy:
         for table, columns in pg.items():
             db = (ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_")
                   else store._db if table in ("ontology_versions", "ontology_history")
+                  else synergy._db if table in ("handoff_packets", "minted_ids", "synergy_sequences", "workspace_lease_events", "workspace_leases")
                   else wb._db if table.startswith(("workbench_", "chat_", "harness_", "ontology_", "box_", "scheduled_", "skill_",
                                                    "connector_", "studio_"))
                   else work._db if table.startswith("work_")

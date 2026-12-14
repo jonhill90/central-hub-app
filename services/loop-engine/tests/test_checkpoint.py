@@ -220,6 +220,7 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
         "agent_messages", "ontology_versions", "ontology_history",  # spec 0057, the checkpoint store's
         "connector_approvals",  # spec 0059, the workbench store's
         "studio_dashboards",  # spec 0080, the workbench store's
+        "handoff_packets", "minted_ids", "synergy_sequences", "workspace_lease_events", "workspace_leases",  # spec 0082
     }
     # Spec 0056's effect_ledger is the checkpoint store's, beside its runs. Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's, spec 0035's
     # workbench_* tables the workbench store's, spec 0039's work_* tables the task board's and spec 0041's runtime_facts

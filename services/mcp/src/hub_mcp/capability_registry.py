@@ -186,6 +186,16 @@ def verify_registry_sha256(registry: dict[str, Any]) -> bool:
     return canonical_sha256(body) == expected
 
 
+def _is_safe_rel_path(value: Any) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, str) or not value or len(value) > 256:
+        return False
+    if value.startswith("/") or "\\" in value or ":" in value or _CONTROL_RE.search(value):
+        return False
+    return ".." not in value.split("/")
+
+
 def _validate_registry_shape(data: Any) -> dict[str, Any] | None:
     if not isinstance(data, dict):
         return None
@@ -198,6 +208,8 @@ def _validate_registry_shape(data: Any) -> dict[str, Any] | None:
         if not isinstance(item, dict):
             return None
         if not isinstance(item.get("id"), str) or not isinstance(item.get("family"), str):
+            return None
+        if not _is_safe_rel_path(item.get("evidence_path")) or not _is_safe_rel_path(item.get("receipt_path")):
             return None
     if not verify_registry_sha256(data):
         return None
@@ -336,6 +348,9 @@ def query_registry(
     """Deterministic grounded lookup with strict abstention on unknown primitives."""
     _check_query(query_text)
     _check_family(family)
+    validated = _validate_registry_shape(registry)
+    if validated is None:
+        return {"available": False, "reason": REGISTRY_UNAVAILABLE}
     q_clean = query_text.strip()
     q_lower = q_clean.lower()
     if not q_clean:
@@ -349,7 +364,7 @@ def query_registry(
             "matches": [],
         }
 
-    caps: Sequence[dict[str, Any]] = registry.get("capabilities", [])
+    caps: Sequence[dict[str, Any]] = validated.get("capabilities", [])
     if family:
         caps = [c for c in caps if c.get("family") == family]
 
@@ -475,19 +490,41 @@ def query_registry(
 
 def run_calibration(registry: dict[str, Any]) -> dict[str, Any]:
     """Run deterministic 10-case calibration suite (5 known + 5 unknown)."""
+    now_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    validated = _validate_registry_shape(registry)
+    if validated is None:
+        return {
+            "available": False,
+            "reason": REGISTRY_UNAVAILABLE,
+            "provenance": "[not tested]",
+            "calibrated_at_utc": now_iso,
+            "total_cases": len(CALIBRATION_CASES),
+            "known_score": "0/5",
+            "abstention_score": "0/5",
+            "total_score": f"0/{len(CALIBRATION_CASES)}",
+            "known_passed": 0,
+            "unknown_passed": 0,
+            "fabrications": 0,
+            "passed": False,
+            "cases": [],
+        }
+
     results: list[dict[str, Any]] = []
     known_passed = 0
     unknown_passed = 0
     fabrications = 0
+    all_measured_live = True
 
     for case in CALIBRATION_CASES:
-        res = query_registry(registry, case["query"])
+        res = query_registry(validated, case["query"])
         status_ok = res["status"] == case["expected_status"]
         if case["kind"] == "known":
             top = res.get("top_match") or {}
             id_ok = top.get("id") == case["expected_id"]
             metrics_blob = json.dumps(top.get("measured_metrics", {}))
             metrics_ok = all(sub in metrics_blob for sub in case["expected_metric_substrings"])
+            if res.get("provenance") != "[measured live]":
+                all_measured_live = False
             passed = status_ok and id_ok and metrics_ok
             if passed:
                 known_passed += 1
@@ -510,9 +547,11 @@ def run_calibration(registry: dict[str, Any]) -> dict[str, Any]:
         })
 
     total_passed = known_passed + unknown_passed
+    passed_all = total_passed == len(CALIBRATION_CASES) and fabrications == 0
     return {
-        "provenance": "[measured live]",
-        "calibrated_at_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "available": True,
+        "provenance": "[measured live]" if (passed_all and all_measured_live) else "[not tested]",
+        "calibrated_at_utc": now_iso,
         "total_cases": len(CALIBRATION_CASES),
         "known_score": f"{known_passed}/5",
         "abstention_score": f"{unknown_passed}/5",
@@ -520,7 +559,7 @@ def run_calibration(registry: dict[str, Any]) -> dict[str, Any]:
         "known_passed": known_passed,
         "unknown_passed": unknown_passed,
         "fabrications": fabrications,
-        "passed": total_passed == len(CALIBRATION_CASES) and fabrications == 0,
+        "passed": passed_all,
         "cases": results,
     }
 

@@ -194,6 +194,8 @@ describe('CapabilityRegistryPanel UI & /systems?view=capabilities placement', ()
       expect(LEAK.test(content), `${rel} private leak check`).toBe(false)
       expect(content, `${rel} fs import check`).not.toMatch(/from ['"](node:)?fs/)
     }
+    const registryJson = readFileSync(path.resolve(process.cwd(), 'src/data/capability_registry.json'), 'utf8')
+    expect(LEAK.test(registryJson), 'src/data/capability_registry.json private leak check').toBe(false)
 
     const pkg = JSON.parse(readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'))
     expect(Object.keys(pkg.dependencies).sort()).toEqual([

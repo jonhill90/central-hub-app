@@ -329,6 +329,7 @@ def test_d0013_public_repo_hygiene_and_pure_stdlib():
         re.compile(users_pfx),
         re.compile(home_pfx),
         re.compile(priv_key_re),
+        re.compile("".join(("agent", "[-_]", "notebook")), re.IGNORECASE),
         re.compile(tailnet_sfx, re.IGNORECASE),
         re.compile(r"\b10\.\d+\.\d+\.\d+\b"),
         re.compile(r"\b100\.\d+\.\d+\.\d+\b"),

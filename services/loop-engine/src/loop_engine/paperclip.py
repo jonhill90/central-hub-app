@@ -14,6 +14,8 @@ answer cut and redacted), behind two switches that are both off by default:
 The actions (Paperclip's REST API under `/api`; a company's work items are its issues):
 
 - `paperclip_health` (GET /api/health, no key needed);
+- `paperclip_list_agents` (`company`, `limit`; GET /api/companies/{company}/agents);
+- `paperclip_list_routines` (`company`, `limit`; GET /api/companies/{company}/routines);
 - `paperclip_list_tasks` (`company`, `status`?, `limit`; GET /api/companies/{company}/issues);
 - `paperclip_get_task` (`task_id`; GET /api/issues/{task_id});
 - `paperclip_create_task` (`company`, `title`, `description`?; POST /api/companies/{company}/issues), a write;
@@ -40,6 +42,8 @@ STATUSES = ("backlog", "todo", "in_progress", "in_review", "blocked", "done", "c
 TITLE_MAX = 200
 DESCRIPTION_MAX = 4000
 TASK_FIELDS = ("id", "identifier", "title", "status", "priority", "assigneeAgentId", "createdAt", "updatedAt")
+AGENT_FIELDS = ("id", "name", "role", "adapterType", "status", "updatedAt")
+ROUTINE_FIELDS = ("id", "title", "status", "assigneeAgentId", "cronExpression", "updatedAt")
 DISABLED = ("the Paperclip adapter is off: loop-engine runs Paperclip actions only with LOOP_ENGINE_PAPERCLIP_ENABLED=1")
 
 
@@ -65,6 +69,14 @@ def _status(params: Mapping[str, Any]) -> str:
 
 def _json(body: dict) -> bytes:
     return json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")
+
+
+def _list_agents(params: Mapping[str, Any]) -> Request:
+    return Request("GET", f"/api/companies/{_company(params)}/agents", (("limit", str(limit(params))),))
+
+
+def _list_routines(params: Mapping[str, Any]) -> Request:
+    return Request("GET", f"/api/companies/{_company(params)}/routines", (("limit", str(limit(params))),))
 
 
 def _list(params: Mapping[str, Any]) -> Request:
@@ -93,6 +105,16 @@ def _one(raw: Any, _: Mapping[str, Any]) -> tuple[Any, bool]:
     return pick(item, TASK_FIELDS, 300), False
 
 
+def _many_agents(raw: Any, params: Mapping[str, Any]) -> tuple[Any, bool]:
+    items = [pick(i, AGENT_FIELDS, 200) for i in items_of(raw, "agents", "data", "items") if isinstance(i, dict)][:LIST_MAX]
+    return listed(items, params.get("limit", 10))
+
+
+def _many_routines(raw: Any, params: Mapping[str, Any]) -> tuple[Any, bool]:
+    items = [pick(i, ROUTINE_FIELDS, 240) for i in items_of(raw, "routines", "data", "items") if isinstance(i, dict)][:LIST_MAX]
+    return listed(items, params.get("limit", 10))
+
+
 def _many(raw: Any, params: Mapping[str, Any]) -> tuple[Any, bool]:
     items = [pick(i, TASK_FIELDS, 300) for i in items_of(raw, "issues", "data", "items") if isinstance(i, dict)][:LIST_MAX]
     return listed(items, params.get("limit", 10))
@@ -103,6 +125,10 @@ ACTIONS: dict[str, Action] = {
                                lambda p: Request("GET", "/api/health"),
                                lambda raw, p: (pick(raw, ("status", "version", "deploymentMode"), 100), False)
                                if isinstance(raw, dict) else _one(raw, p), key="optional"),
+    "paperclip_list_agents": Action("A company's Paperclip agents, cut to safe status fields",
+                                    ("company", "limit"), False, _list_agents, _many_agents),
+    "paperclip_list_routines": Action("A company's Paperclip scheduled routines / bounded loops",
+                                      ("company", "limit"), False, _list_routines, _many_routines),
     "paperclip_list_tasks": Action("A company's Paperclip issues, newest first, optionally by status",
                                    ("company", "status", "limit"), False, _list, _many),
     "paperclip_get_task": Action("One Paperclip issue", ("task_id",), False,
@@ -118,4 +144,4 @@ def catalog() -> list[dict]:
     return [{"action": n, "summary": a.summary, "params": list(a.params), "writes": a.writes} for n, a in ACTIONS.items()]
 
 
-__all__ = ["ACTIONS", "COMPANY_ENV", "DISABLED", "ENABLED_ENV", "STATUSES", "catalog", "enabled"]
+__all__ = ["ACTIONS", "AGENT_FIELDS", "COMPANY_ENV", "DISABLED", "ENABLED_ENV", "ROUTINE_FIELDS", "STATUSES", "TASK_FIELDS", "catalog", "enabled"]

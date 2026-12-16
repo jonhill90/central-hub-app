@@ -4,6 +4,7 @@ import { hub } from '@/lib/hub'
 import { AgentsStudioClient, type SheetRef } from '@/components/AgentsStudioClient'
 import { agentTab } from '@/lib/workbench-catalog'
 import { agentsView } from '../workbench-view'
+import { VpsFleetStrip } from '@/components/VpsFleetStrip'
 import { activityView } from '../activity-view'
 import { AgentsActivityDeck } from '@/components/interactions/decks'
 import { boxTtyEnabled } from '@/lib/box-tty'
@@ -60,6 +61,7 @@ export default async function Agents({ searchParams }: { searchParams: Search })
         <h1><Bot size={24} aria-hidden="true" /> Agents</h1>
         <p className="muted">Who each agent is, what it may use, its model and ceilings, and its box. Sheets are what an agent is <strong>meant to be</strong>; the workbench is what loop-engine runs.</p>
       </div>
+      <VpsFleetStrip section="agents" enabled={view.state === 'on'} />
       <AgentsStudioClient view={view} sheets={sheetRefs} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
         work={work} initialView={parseAgentsView(asked)} initialFilter={one(sp.filter)} initialLayout={parseAgentsRosterLayout(one(sp.layout))} runs={runs} boxTty={boxTtyEnabled()}
         roster={roster} builder={<AgentSheetForge compact />} agentGraphs={map} />

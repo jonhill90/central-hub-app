@@ -1908,7 +1908,7 @@ def make_handler(
             self._send(status, answer)
 
         def _paperclip(self, method: str, rest: list[str], query: str) -> None:
-            if rest not in (["status"], ["tasks"]):
+            if rest not in (["status"], ["tasks"], ["agents"], ["routines"], ["overview"]):
                 raise _Refused(404, "not found")
             if method != "GET":
                 raise _Refused(405, "method not allowed")
@@ -1934,22 +1934,64 @@ def make_handler(
             if workbench_factory is None:
                 raise _Refused(503, WORKBENCH_OFF)
             parsed = urllib.parse.parse_qs(query, keep_blank_values=True)
-            if set(parsed) - {"connector_id", "company", "status", "limit"} or any(len(v) != 1 for v in parsed.values()):
-                raise _Refused(400, "the query takes connector_id, company, status and limit, once each")
+            allowed_keys = {"connector_id", "company", "status", "limit"} if rest == ["tasks"] else {"connector_id", "company", "limit"}
+            if set(parsed) - allowed_keys or any(len(v) != 1 for v in parsed.values()):
+                raise _Refused(400, f"the query takes {', '.join(sorted(allowed_keys))}, once each")
+            if rest == ["overview"]:
+                limit_val = _int(parsed["limit"][0], "limit", 1, 20) if "limit" in parsed else 10
+                with contextlib.closing(workbench_factory()) as store:
+                    connectors = [c for c in store.list_connectors() if c["kind"] == "paperclip"]
+                    if "connector_id" in parsed:
+                        cid = check_slug(parsed["connector_id"][0], "connector_id")
+                        connector = store.get_connector(cid)
+                        if connector is None or connector["kind"] != "paperclip":
+                            raise _Refused(404, "no such Paperclip connector")
+                    else:
+                        connector = connectors[0] if connectors else None
+                    company = parsed.get("company", [env.get(paperclip.COMPANY_ENV, "")])[0]
+                    if connector is None or not company:
+                        return self._send(200, {
+                            "enabled": True,
+                            "connector_id": connector["id"] if connector else None,
+                            "company": company or None,
+                            "agents": [],
+                            "tasks": [],
+                            "routines": [],
+                            "note": "Paperclip connector or company id not configured" if connector is None or not company else None,
+                        })
+                    actor = self._workbench_actor()
+                    base_params: dict[str, Any] = {"company": company, "limit": limit_val}
+                    agents_res = executor.execute(store, connector["id"], {"action": "paperclip_list_agents", "params": base_params}, actor)
+                    tasks_res = executor.execute(store, connector["id"], {"action": "paperclip_list_tasks", "params": base_params}, actor)
+                    routines_res = executor.execute(store, connector["id"], {"action": "paperclip_list_routines", "params": base_params}, actor)
+                return self._send(200, {
+                    "enabled": True,
+                    "connector_id": connector["id"],
+                    "company": company,
+                    "agents": (agents_res.get("data") or {}).get("items", []) if agents_res.get("status") == "ok" else [],
+                    "tasks": (tasks_res.get("data") or {}).get("items", []) if tasks_res.get("status") == "ok" else [],
+                    "routines": (routines_res.get("data") or {}).get("items", []) if routines_res.get("status") == "ok" else [],
+                    "note": None,
+                })
             if "connector_id" not in parsed:
                 raise _Refused(400, "the query names connector_id")
             params: dict[str, Any] = {"company": parsed.get("company", [env.get(paperclip.COMPANY_ENV, "")])[0]}
             if not params["company"]:
                 raise ConnectorRefused(400, "invalid_params", f"company is required: the query's, or {paperclip.COMPANY_ENV}")
-            if "status" in parsed:
+            if rest == ["tasks"] and "status" in parsed:
                 params["status"] = parsed["status"][0]
             if "limit" in parsed:
                 params["limit"] = _int(parsed["limit"][0], "limit", 1, 20)
+            action_name = {
+                "tasks": "paperclip_list_tasks",
+                "agents": "paperclip_list_agents",
+                "routines": "paperclip_list_routines",
+            }[rest[0]]
             with contextlib.closing(workbench_factory()) as store:
                 connector = store.get_connector(check_slug(parsed["connector_id"][0], "connector_id"))
                 if connector is None or connector["kind"] != "paperclip":
                     raise _Refused(404, "no such Paperclip connector")
-                ran = executor.execute(store, connector["id"], {"action": "paperclip_list_tasks", "params": params},
+                ran = executor.execute(store, connector["id"], {"action": action_name, "params": params},
                                        self._workbench_actor())
             self._send(200, ran)
 

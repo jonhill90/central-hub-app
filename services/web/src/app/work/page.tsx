@@ -1,6 +1,7 @@
 import { hub } from '@/lib/hub'
 import type { WorkTask } from '@/lib/work-board-catalog'
 import { HubWorkManager, type ManagedTask } from '@/components/studio/HubWorkManager'
+import { VpsFleetStrip } from '@/components/VpsFleetStrip'
 import { workBoardView } from '../work-board-view'
 
 export const dynamic = 'force-dynamic'
@@ -75,11 +76,14 @@ export default async function Work(_props: { searchParams?: Promise<{ project?: 
     : []
 
   return (
-    <HubWorkManager
-      initialTasks={[...liveTasks, ...backlogTasks]}
-      liveApi={board.state === 'on' && board.board !== null}
-      canWrite={board.canWrite}
-      agents={board.agents ?? []}
-    />
+    <>
+      <VpsFleetStrip section="work" enabled={board.state === 'on'} />
+      <HubWorkManager
+        initialTasks={[...liveTasks, ...backlogTasks]}
+        liveApi={board.state === 'on' && board.board !== null}
+        canWrite={board.canWrite}
+        agents={board.agents ?? []}
+      />
+    </>
   )
 }

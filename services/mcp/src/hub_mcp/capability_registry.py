@@ -183,7 +183,10 @@ def verify_registry_sha256(registry: dict[str, Any]) -> bool:
     if not isinstance(expected, str) or len(expected) != 64:
         return False
     body = {k: v for k, v in registry.items() if k != "registry_sha256"}
-    return canonical_sha256(body) == expected
+    try:
+        return canonical_sha256(body) == expected
+    except (TypeError, ValueError):
+        return False
 
 
 def _is_safe_rel_path(value: Any) -> bool:

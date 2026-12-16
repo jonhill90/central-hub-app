@@ -245,16 +245,24 @@ def test_override_registry_file_fails_closed_without_path_leakage(monkeypatch, t
             "reason": "registry_unavailable",
         }
 
-    # Direct query_registry() and run_calibration() calls also fail closed on unverified dicts
-    unhashed = {"schema_version": capability_registry.SCHEMA_VERSION, "capabilities": []}
-    assert capability_registry.query_registry(unhashed, "hub-mcp") == {
-        "available": False,
-        "reason": "registry_unavailable",
-    }
-    bad_cal = capability_registry.run_calibration(unhashed)
-    assert bad_cal["passed"] is False
-    assert bad_cal["provenance"] == "[not tested]"
-    assert bad_cal["reason"] == "registry_unavailable"
+    # Direct query_registry() and run_calibration() calls also fail closed on unverified or non-JSON dicts
+    for bad_reg in (
+        {"schema_version": capability_registry.SCHEMA_VERSION, "capabilities": []},
+        {
+            "schema_version": capability_registry.SCHEMA_VERSION,
+            "capabilities": [],
+            "registry_sha256": "0" * 64,
+            "non_json": object(),
+        },
+    ):
+        assert capability_registry.query_registry(bad_reg, "hub-mcp") == {
+            "available": False,
+            "reason": "registry_unavailable",
+        }
+        bad_cal = capability_registry.run_calibration(bad_reg)
+        assert bad_cal["passed"] is False
+        assert bad_cal["provenance"] == "[not tested]"
+        assert bad_cal["reason"] == "registry_unavailable"
 
 
 def test_mcp_server_calls_both_tools_for_non_admin_viewer():

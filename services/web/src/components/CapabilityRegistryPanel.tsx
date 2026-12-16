@@ -4,9 +4,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Layers, RotateCcw, Search, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
 import {
   CAPABILITIES_API,
+  CAPABILITY_QUERY_MAX,
   buildCapabilityApiHref,
   formatMetricValue,
   isQuarantineBlocked,
+  normalizeCapabilityQuery,
   statusBucket,
   statusLabel,
   type CapabilityQueryResponse,
@@ -63,7 +65,8 @@ function matchesClientFilter(
   if (verdict === 'foss' && !cap.std0006_compliant) return false
   if (verdict === 'rejected' && cap.std0006_compliant) return false
   if (verdict === 'quarantined' && !isQuarantineBlocked(cap.status)) return false
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const normalizedQuery = normalizeCapabilityQuery(query)
+  const words = normalizedQuery ? normalizedQuery.toLowerCase().split(/\s+/).filter(Boolean) : []
   if (words.length > 0) {
     const hay = [
       cap.id,
@@ -381,7 +384,8 @@ export function CapabilityRegistryPanel({
             <input
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => setQuery(e.target.value.slice(0, CAPABILITY_QUERY_MAX))}
+              maxLength={CAPABILITY_QUERY_MAX}
               placeholder="Filter by capability, license, tag, ASK ID…"
               aria-label="Search capabilities"
               data-testid="capability-search-input"

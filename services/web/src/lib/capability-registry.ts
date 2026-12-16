@@ -91,6 +91,10 @@ export function isQuarantineBlocked(status: string): boolean {
   return status === QUARANTINE_BLOCK_STATUS
 }
 
+export function normalizeCapabilityQuery(raw?: string | null): string {
+  return (raw ?? '').replace(/\s+/g, ' ').trim().slice(0, CAPABILITY_QUERY_MAX)
+}
+
 export function buildCapabilityApiHref(opts: {
   family?: string
   status?: string
@@ -101,7 +105,7 @@ export function buildCapabilityApiHref(opts: {
   const family = (opts.family ?? 'all').trim()
   const status = (opts.status ?? 'all').trim()
   const verdict = opts.verdict ?? 'all'
-  const query = (opts.query ?? '').trim()
+  const query = normalizeCapabilityQuery(opts.query)
   if (family && family !== 'all') sp.set('family', family)
   if (verdict === 'quarantined') {
     sp.set('status', QUARANTINE_BLOCK_STATUS)
@@ -242,7 +246,7 @@ export function capabilityRegistrySummary(): CapabilityRegistrySummary {
 }
 
 export function queryCapabilities(params: CapabilityQueryParams = {}): CapabilityQueryResponse {
-  const q = (params.q ?? '').replace(/\s+/g, ' ').trim().slice(0, CAPABILITY_QUERY_MAX)
+  const q = normalizeCapabilityQuery(params.q)
   const familyRaw = (params.family ?? '').trim().toLowerCase()
   const family = familyRaw && familyRaw !== 'all' ? familyRaw : null
   const statusRaw = (params.status ?? '').trim().toUpperCase()

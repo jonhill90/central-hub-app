@@ -6,11 +6,13 @@ import path from 'node:path'
 import { GET } from '@/app/api/v1/capabilities/route'
 import {
   CAPABILITIES_API,
+  CAPABILITY_QUERY_MAX,
   QUARANTINE_BLOCK_STATUS,
   buildCapabilityApiHref,
   capabilityRegistrySummary,
   formatMetricValue,
   isQuarantineBlocked,
+  normalizeCapabilityQuery,
   queryCapabilities,
   statusBucket,
   statusLabel,
@@ -112,6 +114,11 @@ describe('ASK-25 Grounded Capability Registry parity & API contract', () => {
     expect(buildCapabilityApiHref({ verdict: 'foss' })).toBe(`${CAPABILITIES_API}?std0006=compliant`)
     expect(buildCapabilityApiHref({ verdict: 'rejected' })).toBe(`${CAPABILITIES_API}?std0006=rejected`)
     expect(buildCapabilityApiHref({ status: 'VERIFIED_CHAMPION' })).toBe(`${CAPABILITIES_API}?status=VERIFIED_CHAMPION`)
+    const longQuery = `  ${'a'.repeat(CAPABILITY_QUERY_MAX + 25)}  `
+    expect(normalizeCapabilityQuery(longQuery)).toBe('a'.repeat(CAPABILITY_QUERY_MAX))
+    expect(buildCapabilityApiHref({ query: longQuery })).toBe(
+      `${CAPABILITIES_API}?q=${'a'.repeat(CAPABILITY_QUERY_MAX)}`,
+    )
   })
 })
 

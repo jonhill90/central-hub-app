@@ -199,6 +199,12 @@ def _is_safe_rel_path(value: Any) -> bool:
     return ".." not in value.split("/")
 
 
+_OPTIONAL_STR_FIELDS: tuple[str, ...] = (
+    "name", "status", "provenance", "ask_id", "repo", "license", "verified_at_utc",
+)
+_OPTIONAL_STR_LIST_FIELDS: tuple[str, ...] = ("aliases", "tags", "sharp_edges")
+
+
 def _validate_registry_shape(data: Any) -> dict[str, Any] | None:
     if not isinstance(data, dict):
         return None
@@ -210,7 +216,23 @@ def _validate_registry_shape(data: Any) -> dict[str, Any] | None:
     for item in caps:
         if not isinstance(item, dict):
             return None
-        if not isinstance(item.get("id"), str) or not isinstance(item.get("family"), str):
+        cap_id = item.get("id")
+        family = item.get("family")
+        if not isinstance(cap_id, str) or not cap_id or not isinstance(family, str) or family not in PRIMITIVE_FAMILIES:
+            return None
+        for key in _OPTIONAL_STR_FIELDS:
+            val = item.get(key)
+            if val is not None and not isinstance(val, str):
+                return None
+        compliant = item.get("std0006_compliant")
+        if compliant is not None and not isinstance(compliant, bool):
+            return None
+        for key in _OPTIONAL_STR_LIST_FIELDS:
+            val = item.get(key)
+            if val is not None and (not isinstance(val, list) or not all(isinstance(x, str) for x in val)):
+                return None
+        metrics = item.get("measured_metrics")
+        if metrics is not None and not isinstance(metrics, dict):
             return None
         if not _is_safe_rel_path(item.get("evidence_path")) or not _is_safe_rel_path(item.get("receipt_path")):
             return None

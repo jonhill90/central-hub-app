@@ -245,7 +245,16 @@ def test_override_registry_file_fails_closed_without_path_leakage(monkeypatch, t
             "reason": "registry_unavailable",
         }
 
-    # Direct query_registry() and run_calibration() calls also fail closed on unverified or non-JSON dicts
+    # Direct query_registry() and run_calibration() calls also fail closed on unverified, non-JSON,
+    # or field-type-malformed capability entries (e.g. list status, scalar aliases)
+    malformed_status_body = {
+        "schema_version": capability_registry.SCHEMA_VERSION,
+        "capabilities": [{"id": "bad-status", "family": "tools", "status": ["VERIFIED_LIVE"]}],
+    }
+    malformed_aliases_body = {
+        "schema_version": capability_registry.SCHEMA_VERSION,
+        "capabilities": [{"id": "bad-aliases", "family": "tools", "aliases": "not-a-list"}],
+    }
     for bad_reg in (
         {"schema_version": capability_registry.SCHEMA_VERSION, "capabilities": []},
         {
@@ -254,6 +263,8 @@ def test_override_registry_file_fails_closed_without_path_leakage(monkeypatch, t
             "registry_sha256": "0" * 64,
             "non_json": object(),
         },
+        {**malformed_status_body, "registry_sha256": capability_registry.canonical_sha256(malformed_status_body)},
+        {**malformed_aliases_body, "registry_sha256": capability_registry.canonical_sha256(malformed_aliases_body)},
     ):
         assert capability_registry.query_registry(bad_reg, "hub-mcp") == {
             "available": False,

@@ -7,7 +7,7 @@ export type ConnectIdentityView = 'sso' | 'groups' | 'clients'
 export type ConnectExtensionsView = 'skills' | 'mcp'
 export type ConnectGuardrailsView = 'budgets' | 'vault'
 export type OperationsApprovalsView = 'writes' | 'asks' | 'rules'
-export type SystemsPageView = 'fleet' | 'proxmox'
+export type SystemsPageView = 'fleet' | 'proxmox' | 'capabilities'
 export type SystemsSandboxesView = 'templates' | 'active'
 
 export type AnyConnectView =
@@ -63,6 +63,7 @@ export const OPERATIONS_APPROVALS_VIEWS: readonly ConnectViewDef<OperationsAppro
 export const SYSTEMS_PAGE_VIEWS: readonly ConnectViewDef<SystemsPageView>[] = [
   { id: 'fleet', label: 'Command Center & Fleet Table' },
   { id: 'proxmox', label: 'Proxmox Racks & Storage' },
+  { id: 'capabilities', label: 'Capability Registry' },
 ]
 
 export const SYSTEMS_SANDBOXES_VIEWS: readonly ConnectViewDef<SystemsSandboxesView>[] = [
@@ -138,6 +139,7 @@ export function isLegacySystemsBoxesQuery(v?: string | null): boolean {
 export function parseSystemsPageView(v?: string | null): SystemsPageView {
   const k = cleanToken(v)
   if (k === 'proxmox' || k === 'racks' || k === 'storage' || k === 'hypervisor') return 'proxmox'
+  if (k === 'capabilities' || k === 'capability' || k === 'registry' || k === 'ask-25' || k === 'ask25') return 'capabilities'
   return 'fleet'
 }
 

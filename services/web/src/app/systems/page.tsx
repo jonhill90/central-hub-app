@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { Server } from 'lucide-react'
 import { SystemsPageClient } from '@/components/SystemsPageClient'
+import { capabilityRegistrySummary, queryCapabilities } from '@/lib/capability-registry'
 import { isLegacySystemsBoxesQuery, parseSystemsPageView } from '@/lib/connect-views'
 import { hub, type FactStats, type RunList } from '@/lib/hub'
 import { fleetLive } from '@/lib/live-agents'
@@ -45,18 +46,22 @@ export default async function Systems(props: { searchParams?: Search }) {
     paperclip: sys.paperclip,
   })
   const command = { cards, proxmox: px, ...connectorsRead(sys.view), paperclip: sys.paperclip, inCluster, ...agents }
+  const initialView = parseSystemsPageView(rawView)
+  const capSummary = capabilityRegistrySummary()
   return (
     <div className="hub-sf-page" data-testid="screenfit-page">
       <div className="wb-page-head hub-sf-head">
         <h1><Server size={24} aria-hidden="true" /> Fleet &amp; Hosts</h1>
-        <p className="muted">Live read-only health strip, filterable fleet inventory, and Proxmox hypervisor racks across Home Lab and VPS &amp; Edge.</p>
+        <p className="muted">Live read-only health strip, filterable fleet inventory, Proxmox hypervisor racks, and grounded capability registry.</p>
       </div>
       <SystemsPageClient
-        initialView={parseSystemsPageView(rawView)}
+        initialView={initialView}
         tiles={healthTiles(command)}
         rows={fleetRows(command)}
         live={fleetLive(agents)}
         proxmox={px}
+        capabilityCount={capSummary.total_capabilities}
+        initialCapabilities={initialView === 'capabilities' ? queryCapabilities() : null}
       />
     </div>
   )

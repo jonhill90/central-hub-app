@@ -189,6 +189,8 @@ def _validate_registry_shape(data: Any) -> dict[str, Any] | None:
             return None
         if not isinstance(item.get("id"), str) or not isinstance(item.get("family"), str):
             return None
+    if not verify_registry_sha256(data):
+        return None
     return data
 
 
@@ -416,9 +418,10 @@ def query_registry(
     scored.sort(key=lambda item: (-item[0], item[1]["id"]))
     top_score, top_cap, top_reasons = scored[0]
     raw_status = top_cap.get("status", "FOUND")
-    if raw_status == "REJECT_STD0006":
+    metrics = top_cap.get("measured_metrics") if isinstance(top_cap.get("measured_metrics"), dict) else {}
+    if raw_status == "REJECT_STD0006" or top_cap.get("std0006_compliant") is False:
         result_status = "REJECT_STD0006"
-    elif raw_status == "CANDIDATE_QUARANTINE_BLOCK":
+    elif raw_status == "CANDIDATE_QUARANTINE_BLOCK" or metrics.get("ops03_quarantine_decision") == "QUARANTINE_BLOCK":
         result_status = "QUARANTINE_BLOCK"
     else:
         result_status = "FOUND"

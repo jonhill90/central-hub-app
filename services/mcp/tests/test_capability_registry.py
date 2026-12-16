@@ -173,6 +173,35 @@ def test_override_registry_file_fails_closed_without_path_leakage(monkeypatch, t
     monkeypatch.setenv(capability_registry.REGISTRY_FILE_ENV, str(wrong_schema))
     assert capability_registry.query_capability("hub-mcp") == {"available": False, "reason": "registry_unavailable"}
 
+    # Tampered override (status flipped without valid canonical registry_sha256) must fail closed
+    tampered_data = json.loads(capability_registry.BUNDLED_REGISTRY_FILE.read_text(encoding="utf-8"))
+    for cap in tampered_data["capabilities"]:
+        if cap["id"] == "probe-superdesigndev-treg":
+            cap["status"] = "VERIFIED_LIVE"
+            break
+    tampered_file = tmp_path / "tampered.json"
+    tampered_file.write_text(json.dumps(tampered_data), encoding="utf-8")
+    monkeypatch.setenv(capability_registry.REGISTRY_FILE_ENV, str(tampered_file))
+    assert capability_registry.list_capabilities() == {"available": False, "reason": "registry_unavailable"}
+    assert capability_registry.query_capability("superdesigndev/treg") == {
+        "available": False,
+        "reason": "registry_unavailable",
+    }
+
+    # Even with a recomputed digest, std0006_compliant=False or ops03_quarantine_decision=QUARANTINE_BLOCK
+    # still enforces REJECT_STD0006 / QUARANTINE_BLOCK fail-closed status in query_registry
+    for cap in tampered_data["capabilities"]:
+        if cap["id"] == "probe-ibm-mcp-context-forge":
+            cap["status"] = "VERIFIED_LIVE"
+            break
+    body = {k: v for k, v in tampered_data.items() if k != "registry_sha256"}
+    tampered_data["registry_sha256"] = capability_registry.canonical_sha256(body)
+    resigned_file = tmp_path / "resigned.json"
+    resigned_file.write_text(json.dumps(tampered_data), encoding="utf-8")
+    monkeypatch.setenv(capability_registry.REGISTRY_FILE_ENV, str(resigned_file))
+    assert capability_registry.query_capability("superdesigndev/treg")["status"] == "REJECT_STD0006"
+    assert capability_registry.query_capability("IBM/mcp-context-forge")["status"] == "QUARANTINE_BLOCK"
+
 
 def test_mcp_server_calls_both_tools_for_non_admin_viewer():
     async def run():

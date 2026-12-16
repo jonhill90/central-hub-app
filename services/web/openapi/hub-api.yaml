@@ -120,6 +120,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DictionaryPage'
+  /api/v1/capabilities:
+    get:
+      operationId: getCapabilities
+      summary: ASK-25 grounded capability registry (51 capabilities across 11 primitive families), filterable by family, status, STD-0006 compliance and q
+      parameters:
+        - {name: q, in: query, required: false, schema: {type: string, maxLength: 100}}
+        - {name: family, in: query, required: false, schema: {type: string}}
+        - {name: status, in: query, required: false, schema: {type: string}}
+        - {name: std0006, in: query, required: false, schema: {enum: [all, compliant, rejected]}}
+      responses:
+        '200':
+          description: Grounded capability registry summary and filtered capability records
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CapabilityRegistryResponse'
   /api/v1/systems/proxmox:
     get:
       operationId: getProxmox
@@ -4932,6 +4948,104 @@ components:
         ok: {const: true}
         status: {const: 200}
         result: {$ref: '#/components/schemas/WorkbenchBoxSpec'}
+    CapabilityRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - family
+        - status
+        - provenance
+        - ask_id
+        - aliases
+        - tags
+        - measured_metrics
+        - sharp_edges
+        - license
+        - std0006_compliant
+        - exit_path
+        - receipt_path
+        - evidence_path
+        - verified_at_utc
+      properties:
+        id: {type: string}
+        name: {type: string}
+        family: {type: string}
+        status: {type: string}
+        provenance: {type: string}
+        ask_id: {type: string}
+        aliases: {type: array, items: {type: string}}
+        tags: {type: array, items: {type: string}}
+        measured_metrics: {type: object}
+        sharp_edges: {type: array, items: {type: string}}
+        license: {type: string}
+        std0006_compliant: {type: boolean}
+        exit_path: {type: string}
+        receipt_path: {type: [string, 'null']}
+        evidence_path: {type: string}
+        verified_at_utc: {type: string}
+        repo: {type: [string, 'null']}
+        html_url: {type: [string, 'null']}
+    CapabilityRegistryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - generated_at_utc
+        - updated_at_utc
+        - registry_sha256
+        - total_capabilities
+        - coverage_count
+        - primitive_families
+        - covered_families
+        - verified_count
+        - candidate_count
+        - quarantine_blocked_count
+        - std0006_summary
+        - family_counts
+        - status_counts
+        - matched_count
+        - filters
+        - capabilities
+      properties:
+        schema_version: {type: string}
+        generated_at_utc: {type: string}
+        updated_at_utc: {type: string}
+        registry_sha256: {type: string}
+        total_capabilities: {type: integer, minimum: 0}
+        coverage_count: {type: integer, minimum: 0}
+        primitive_families: {type: array, items: {type: string}}
+        covered_families: {type: array, items: {type: string}}
+        verified_count: {type: integer, minimum: 0}
+        candidate_count: {type: integer, minimum: 0}
+        quarantine_blocked_count: {type: integer, minimum: 0}
+        std0006_summary:
+          type: object
+          additionalProperties: false
+          required: [compliant, rejected]
+          properties:
+            compliant: {type: integer, minimum: 0}
+            rejected: {type: integer, minimum: 0}
+        family_counts:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+        status_counts:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+        matched_count: {type: integer, minimum: 0}
+        filters:
+          type: object
+          additionalProperties: false
+          required: [q, family, status, std0006]
+          properties:
+            q: {type: string}
+            family: {type: [string, 'null']}
+            status: {type: [string, 'null']}
+            std0006: {enum: [all, compliant, rejected]}
+        capabilities:
+          type: array
+          items: {$ref: '#/components/schemas/CapabilityRecord'}
     WorkbenchIdDeletedResult:
       type: object
       additionalProperties: false

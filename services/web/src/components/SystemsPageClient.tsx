@@ -5,11 +5,13 @@
 import Link from 'next/link'
 import { useEffect } from 'react'
 import { ArrowUpRight } from 'lucide-react'
+import type { CapabilityQueryResponse } from '@/lib/capability-registry'
 import { SYSTEMS_PAGE_VIEWS, parseSystemsPageView, type SystemsPageView } from '@/lib/connect-views'
 import type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from '@/lib/hub'
 import type { FleetLive } from '@/lib/live-agents'
 import type { FleetRow, HealthTile } from '@/lib/systems-command'
 import { BrandIcon } from './BrandIcon'
+import { CapabilityRegistryPanel } from './CapabilityRegistryPanel'
 import { ConnectViewSwitcher, useUrlSyncedView } from './ConnectViewSwitcher'
 import { EmptyStateVisual } from './EmptyStateVisual'
 import { SystemsCommandView } from './SystemsCommandView'
@@ -72,12 +74,16 @@ export function SystemsPageClient({
   rows,
   live = null,
   proxmox,
+  capabilityCount,
+  initialCapabilities = null,
 }: {
   initialView?: SystemsPageView
   tiles: HealthTile[]
   rows: FleetRow[]
   live?: FleetLive | null
   proxmox: SnapshotState<{ snapshot: ProxmoxSnapshot }>
+  capabilityCount?: number
+  initialCapabilities?: CapabilityQueryResponse | null
 }) {
   const [activeView, setActiveView] = useUrlSyncedView<SystemsPageView>(
     initialView,
@@ -107,7 +113,7 @@ export function SystemsPageClient({
   const tabs = SYSTEMS_PAGE_VIEWS.map((v) => ({
     id: v.id,
     label: v.label,
-    badge: v.id === 'fleet' ? rows.length : nodeCount,
+    badge: v.id === 'fleet' ? rows.length : v.id === 'proxmox' ? nodeCount : capabilityCount,
   }))
 
   return (
@@ -190,6 +196,9 @@ export function SystemsPageClient({
               )
             })()}
           </section>
+        )}
+        {activeView === 'capabilities' && (
+          <CapabilityRegistryPanel initial={initialCapabilities} />
         )}
       </div>
     </>

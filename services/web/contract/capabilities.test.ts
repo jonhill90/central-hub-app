@@ -39,4 +39,27 @@ describe('the spec 0042 schemas (openapi/hub-api.yaml)', () => {
     expect(validator('WorkbenchPluginResult')({ ok: true, status: 201, result: { plugin } }).errors).toEqual([])
     expect(validator('WorkbenchPluginChange')({ kind: 'plugin' }).ok).toBe(false)
   })
+  it('validates the ASK-25 CapabilityRegistryResponse schema for /api/v1/capabilities', () => {
+    const raw = JSON.parse(readFileSync('src/data/capability_registry.json', 'utf8'))
+    const sample = {
+      schema_version: raw.schema_version,
+      generated_at_utc: raw.generated_at_utc,
+      updated_at_utc: raw.updated_at_utc,
+      registry_sha256: raw.registry_sha256,
+      total_capabilities: raw.capabilities.length,
+      coverage_count: raw.coverage_count,
+      primitive_families: raw.primitive_families,
+      covered_families: raw.covered_families,
+      verified_count: 23,
+      candidate_count: 18,
+      quarantine_blocked_count: 6,
+      std0006_summary: { compliant: 47, rejected: 4 },
+      family_counts: { knowledge: 1, models: 16 },
+      status_counts: { VERIFIED_CHAMPION: 9 },
+      matched_count: raw.capabilities.length,
+      filters: { q: '', family: null, status: null, std0006: 'all' },
+      capabilities: raw.capabilities,
+    }
+    expect(validator('CapabilityRegistryResponse')(sample).errors).toEqual([])
+  })
 })

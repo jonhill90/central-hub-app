@@ -1,0 +1,4094 @@
+{
+  "schema_version": "ask25-capability-registry/v1",
+  "generated_at_utc": "2026-12-16T08:57:43Z",
+  "primitive_families": [
+    "knowledge",
+    "memory",
+    "mcps",
+    "skills",
+    "tools",
+    "hooks",
+    "guardrails",
+    "models",
+    "harnesses",
+    "graphs",
+    "loops"
+  ],
+  "covered_families": [
+    "graphs",
+    "guardrails",
+    "harnesses",
+    "hooks",
+    "knowledge",
+    "loops",
+    "mcps",
+    "memory",
+    "models",
+    "skills",
+    "tools"
+  ],
+  "coverage_count": 11,
+  "capabilities": [
+    {
+      "id": "markdown-vault-agent-notebook",
+      "name": "agent-notebook Markdown Vault (Layer 1 Canonical Prose)",
+      "family": "knowledge",
+      "status": "VERIFIED_CHAMPION",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-23",
+      "aliases": [
+        "agent-notebook",
+        "markdown_vault",
+        "markdown vault",
+        "obsidian vault",
+        "layer 1 knowledge"
+      ],
+      "tags": [
+        "knowledge",
+        "markdown",
+        "git",
+        "frontmatter",
+        "ripgrep",
+        "abstention"
+      ],
+      "measured_metrics": {
+        "recall_accuracy": 0.625,
+        "abstention_accuracy": 1.0,
+        "update_staleness_score": 1.0,
+        "multi_agent_shareable": true,
+        "total_bakeoff_trials": 192
+      },
+      "sharp_edges": [
+        "Lexical/IDF matching scored 0.625 recall on semantic paraphrases; pair with c1 facts-db (0.875) for structured fact recall.",
+        "Never treat frozen runtime folders (01t-tasks, 01w-worklogs, 01i-incidents) as live task queues."
+      ],
+      "license": "Plain Markdown + git version 2.49.0 (GPL-2.0) + ripgrep 15.1.0 (MIT/Unlicense)",
+      "std0006_compliant": true,
+      "exit_path": "Plain UTF-8 Markdown files in Git; zero vendor lock-in.",
+      "receipt_path": "receipts/ASK-23.json",
+      "evidence_path": "evidence/ask23-memory-knowledge-storage-bakeoff.json",
+      "verified_at_utc": "2026-12-16T07:02:16Z"
+    },
+    {
+      "id": "c1-facts-db-ontology",
+      "name": "c1 PostgreSQL 16 facts-db + Ontology v2.0 (Layer 2 Structured Memory)",
+      "family": "memory",
+      "status": "VERIFIED_CHAMPION",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-23",
+      "aliases": [
+        "c1_facts_db_ontology",
+        "facts-db",
+        "facts db",
+        "postgresql memory",
+        "layer 2 memory"
+      ],
+      "tags": [
+        "memory",
+        "postgres",
+        "facts",
+        "ontology",
+        "fts",
+        "supersession"
+      ],
+      "measured_metrics": {
+        "recall_accuracy": 0.875,
+        "abstention_accuracy": 1.0,
+        "update_staleness_score": 0.5,
+        "multi_agent_shareable": true
+      },
+      "sharp_edges": [
+        "Requires explicit SQL superseded_at handling to prevent stale fact retrieval (0.5 staleness score on un-superseded mutations).",
+        "vps-apps VPS is lab-blind (D-0046 rule 3) and cannot query c1 directly without hub-mcp PKCE OAuth."
+      ],
+      "license": "PostgreSQL License (Homebrew postgresql@16) + MIT (hub-mcp pyproject.toml)",
+      "std0006_compliant": true,
+      "exit_path": "Standard PostgreSQL 16 pg_dump / SQL export + JSONL interoperable-context snapshot.",
+      "receipt_path": "receipts/ASK-23.json",
+      "evidence_path": "evidence/ask23-memory-knowledge-storage-bakeoff.json",
+      "verified_at_utc": "2026-12-16T07:02:16Z"
+    },
+    {
+      "id": "hermes-grounded-recall",
+      "name": "Hermes Grounded Recall Plugin (Stateless Consumer Memory)",
+      "family": "memory",
+      "status": "VERIFIED_CONDITIONAL",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-23",
+      "aliases": [
+        "hermes_grounded_recall",
+        "grounded-recall",
+        "hermes memory"
+      ],
+      "tags": [
+        "memory",
+        "hermes",
+        "embeddings",
+        "recall"
+      ],
+      "measured_metrics": {
+        "recall_accuracy": 1.0,
+        "abstention_accuracy": 0.0,
+        "update_staleness_score": 0.3125,
+        "multi_agent_shareable": true
+      },
+      "sharp_edges": [
+        "0.0 abstention_accuracy in Track A: nearest-neighbor vector search always returns a chunk unless gated by a reranker/threshold.",
+        "Use as a stateless read/synthesis consumer backed by agent-notebook & facts-db, never sole source of truth."
+      ],
+      "license": "MIT License (grounded-recall plugin.yaml) + Apache-2.0 (qwen3-embedding-0.6b)",
+      "std0006_compliant": true,
+      "exit_path": "Re-indexable from Git Markdown vault; SQLite/embedding cache is disposable.",
+      "receipt_path": "receipts/ASK-23.json",
+      "evidence_path": "evidence/ask23-memory-knowledge-storage-bakeoff.json",
+      "verified_at_utc": "2026-12-16T07:02:16Z"
+    },
+    {
+      "id": "hub-mcp",
+      "name": "Central Hub MCP Server (Streamable HTTP / OIDC PKCE)",
+      "family": "mcps",
+      "status": "VERIFIED_LIVE_WITH_OWNER_GATE",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-14",
+      "aliases": [
+        "hub-mcp",
+        "hub-mcp-endpoint",
+        "central hub mcp",
+        "hub mcp"
+      ],
+      "tags": [
+        "mcps",
+        "oauth",
+        "pkce",
+        "keycloak",
+        "lab",
+        "client_id"
+      ],
+      "measured_metrics": {
+        "target_endpoint": "https://mcp.example.com/mcp",
+        "static_client_id": "hub-mcp",
+        "oauth_pkce_owner_gate_verified": true,
+        "live_mcp_tool_call_ok": false
+      },
+      "sharp_edges": [
+        "Anonymous DCR is disabled in Keycloak realm `lab`; ALWAYS configure static client_id='hub-mcp' with PKCE S256.",
+        "Bearer token minting requires interactive owner browser PKCE callback (standardFlowEnabled=true, directAccessGrantsEnabled=false)."
+      ],
+      "license": "MIT (Central Hub internal FastMCP/Python)",
+      "std0006_compliant": true,
+      "exit_path": "Standard MCP Streamable HTTP JSON-RPC + OIDC PKCE; portable across any MCP client.",
+      "receipt_path": null,
+      "evidence_path": "evidence/ask14-vps-hub-mcp.json",
+      "verified_at_utc": "2026-12-16T07:47:00Z"
+    },
+    {
+      "id": "context7-docs-mcp",
+      "name": "Context7 Docs MCP (Stage 1 Authoritative Doc Retrieval)",
+      "family": "mcps",
+      "status": "VERIFIED_CHAMPION",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-22",
+      "aliases": [
+        "context7",
+        "context7_docs_mcp",
+        "context7 mcp"
+      ],
+      "tags": [
+        "mcps",
+        "docs",
+        "research",
+        "citations",
+        "retrieval"
+      ],
+      "measured_metrics": {
+        "citation_precision": 1.0,
+        "url_reachability_rate": 1.0,
+        "signal_recall": 0.85,
+        "avg_latency_ms": 1860.12,
+        "cost_usd": 0.0,
+        "total_bakeoff_trials": 28
+      },
+      "sharp_edges": [
+        "Best for library/API docs; pair with ddgs_metasearch + trafilatura (Stage 2) for open-web discovery.",
+        "Citation precision measures authoritative reachable URLs, not claim-level accuracy."
+      ],
+      "license": "MIT (Context7 MCP server) / $0 hosted endpoint with local self-host exit path",
+      "std0006_compliant": true,
+      "exit_path": "Self-host open-source Context7 MCP server or fall back to local docs + trafilatura.",
+      "receipt_path": "receipts/ASK-22.json",
+      "evidence_path": "evidence/ask22-research-tools-bakeoff.json",
+      "verified_at_utc": "2026-12-16T04:40:08Z"
+    },
+    {
+      "id": "central-hub-master-playbooks-and-runbooks",
+      "name": "Master AI Orchestration Playbook + 4 System Runbooks (VPS-Synced Skills)",
+      "family": "skills",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-24",
+      "aliases": [
+        "master playbook",
+        "orchestration playbook",
+        "central-hub runbooks",
+        "vps synced skills",
+        "ask-24"
+      ],
+      "tags": [
+        "skills",
+        "playbooks",
+        "runbooks",
+        "hermes",
+        "openclaw",
+        "paperclip"
+      ],
+      "measured_metrics": {
+        "central_hub_runbooks_count": 4,
+        "central_hub_runbooks_pr": "central-hub#1225",
+        "agent_notebook_playbook_pr": "agent-notebook#1380",
+        "agent_notebook_playbook_note_id": "2026121602192705",
+        "central_hub_ci_green": true
+      },
+      "sharp_edges": [
+        "Per D-0026, polished system runbooks live in central-hub/docs/runbooks/ while distilled operational playbooks live in agent-notebook.",
+        "Any new third-party skill must pass OPS-03 supply-chain quarantine before VPS sync."
+      ],
+      "license": "MIT / Markdown (Internal strict FOSS)",
+      "std0006_compliant": true,
+      "exit_path": "Plain Markdown files synced via git + systemd timer.",
+      "receipt_path": null,
+      "evidence_path": "evidence/ask24-runbooks-and-master-playbooks.json",
+      "verified_at_utc": "2026-12-16T07:52:01Z"
+    },
+    {
+      "id": "off-mac-rex-bridge",
+      "name": "Off-Mac Rex Server & Unified Rex <-> /chat Thread Bridge",
+      "family": "tools",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-17",
+      "aliases": [
+        "rex",
+        "rex bridge",
+        "off-mac rex",
+        "rex server",
+        "ask-17"
+      ],
+      "tags": [
+        "tools",
+        "rex",
+        "terminal",
+        "chat",
+        "bridge",
+        "local-apps"
+      ],
+      "measured_metrics": {
+        "off_mac_rex_healthy": true,
+        "unified_thread_bridge_nonce_verified": true,
+        "binary_path": "/usr/bin/rex (local-apps)"
+      },
+      "sharp_edges": [
+        "Runs off-Mac on local-apps; verify systemd health before routing long-running terminal sessions."
+      ],
+      "license": "FOSS CLI/bridge (STD-0006 verified)",
+      "std0006_compliant": true,
+      "exit_path": "Standard SSH/tmux + Markdown thread transcript export.",
+      "receipt_path": "receipts/ASK-17.json",
+      "evidence_path": "evidence/ask17-rex-bridge.json",
+      "verified_at_utc": "2026-12-16T06:57:21Z"
+    },
+    {
+      "id": "vps-worktree-pr-tool",
+      "name": "Autonomous VPS Git Worktree & PR Workflow (Hermes + OpenClaw)",
+      "family": "tools",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-08",
+      "aliases": [
+        "worktree",
+        "vps worktree",
+        "git worktree",
+        "ask-08"
+      ],
+      "tags": [
+        "tools",
+        "git",
+        "worktree",
+        "pr",
+        "hermes",
+        "openclaw"
+      ],
+      "measured_metrics": {
+        "repos_provisioned": 3,
+        "harnesses_verified": [
+          "hermes",
+          "openclaw"
+        ],
+        "verdict": "VERDICT: PASS"
+      },
+      "sharp_edges": [
+        "Never open PRs in external reference repos; auto-merge only CI-green Codex-verified PRs in central-hub, central-hub-app, agent-notebook."
+      ],
+      "license": "Git (GPL-2.0)",
+      "std0006_compliant": true,
+      "exit_path": "Standard Git worktrees & patches.",
+      "receipt_path": "receipts/ASK-08.json",
+      "evidence_path": "evidence/ask08-vps-worktree-pr.json",
+      "verified_at_utc": "2026-12-16T02:36:05Z"
+    },
+    {
+      "id": "task-watchdog-and-sync-hooks",
+      "name": "TASK-WATCHDOG Governance Hook + interoperable-context-sync.timer",
+      "family": "hooks",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-06",
+      "aliases": [
+        "task-watchdog",
+        "task watchdog",
+        "watchdog",
+        "interoperable-context-sync.timer",
+        "sync hooks"
+      ],
+      "tags": [
+        "hooks",
+        "watchdog",
+        "systemd",
+        "governance",
+        "paperclip",
+        "timer"
+      ],
+      "measured_metrics": {
+        "paperclip_discord_channel_defaults": 8,
+        "paperclip_active_routines": 2,
+        "task_watchdog_active_live": true,
+        "interoperable_context_timer_active": true
+      },
+      "sharp_edges": [
+        "Paperclip must run zero claude_local adapters; Orchestrator must stay bound to hermes_gateway."
+      ],
+      "license": "Pure stdlib Python + systemd units (STD-0006 FOSS)",
+      "std0006_compliant": true,
+      "exit_path": "Standard systemd timers and shell/Python scripts.",
+      "receipt_path": "receipts/ASK-06.json",
+      "evidence_path": "evidence/ask06-routing-governance.json",
+      "verified_at_utc": "2026-12-16T06:10:10Z"
+    },
+    {
+      "id": "openrouter-default-deny-and-zero-carbon",
+      "name": "ASK-09 OpenRouter Default-Deny Frontier Guardrail + Zero gemini-4-carbon",
+      "family": "guardrails",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-09",
+      "aliases": [
+        "openrouter guardrail",
+        "default-deny guardrail",
+        "zero gemini-4-carbon",
+        "ask-09",
+        "openrouter default-deny"
+      ],
+      "tags": [
+        "guardrails",
+        "openrouter",
+        "tos",
+        "omniroute",
+        "sops",
+        "openbao",
+        "budget"
+      ],
+      "measured_metrics": {
+        "zero_gemini_4_carbon": true,
+        "zero_gemini_4_carbon_count": 0,
+        "quota_pools": 5,
+        "fallback_chains": 3,
+        "local_rtx3060_http_status": 200
+      },
+      "sharp_edges": [
+        "Never proxy frontier vendor subscriptions (Claude/OpenAI/Gemini) through OpenRouter; restrict OpenRouter to open-weight / System-1 / embeddings with $5/mo cap."
+      ],
+      "license": "Strict FOSS Ansible/Python/OpenBao/SOPS (MPL-2.0/MIT)",
+      "std0006_compliant": true,
+      "exit_path": "Standard OpenAI-compatible routing config + SOPS age encryption.",
+      "receipt_path": "receipts/ASK-09.json",
+      "evidence_path": "evidence/ask09-omniroute-unification.json",
+      "verified_at_utc": "2026-12-16T06:43:21Z"
+    },
+    {
+      "id": "ops02-ops03-budget-and-quarantine-gates",
+      "name": "OPS-02 Budget Kill-Switch Watcher + OPS-03 Supply-Chain Quarantine Gate + ASK-16 GCAF Policies",
+      "family": "guardrails",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-16",
+      "aliases": [
+        "budget kill-switch",
+        "supply-chain quarantine",
+        "ops-02",
+        "ops-03",
+        "gcaf",
+        "gcp org policies"
+      ],
+      "tags": [
+        "guardrails",
+        "budget",
+        "quarantine",
+        "security",
+        "gcaf",
+        "gcp",
+        "std-0006"
+      ],
+      "measured_metrics": {
+        "ops_pr_number": 1227,
+        "gcp_credit_pool_usd": 340.0,
+        "gcp_credit_kill_switch_usd": 300.0,
+        "gcp_ultra_monthly_usd": 40.0,
+        "gcp_enforced_org_policies_count": 4
+      },
+      "sharp_edges": [
+        "Live GCP us-central1 quotas have NVIDIA_A100_80GB_GPUS=0 and PREEMPTIBLE_CPUS=0; burst GPU workloads route to Colab 1,000 min/mo lane."
+      ],
+      "license": "Pure stdlib Python + OpenTofu (MPL-2.0)",
+      "std0006_compliant": true,
+      "exit_path": "Standard OpenTofu HCL + pure-stdlib Python watchers.",
+      "receipt_path": "receipts/ASK-16.json",
+      "evidence_path": "evidence/ops-02-03-budget-quarantine.json",
+      "verified_at_utc": "2026-12-16T07:09:15Z"
+    },
+    {
+      "id": "gte-reranker-modernbert-base",
+      "name": "Alibaba-NLP/gte-reranker-modernbert-base on local-gpu RTX 3060",
+      "family": "models",
+      "status": "VERIFIED_CHAMPION",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-10",
+      "aliases": [
+        "gte-reranker-modernbert-base",
+        "Alibaba-NLP/gte-reranker-modernbert-base",
+        "gte-reranker",
+        "system1 reranker"
+      ],
+      "tags": [
+        "models",
+        "reranker",
+        "system1",
+        "local-gpu",
+        "rtx3060",
+        "fp16",
+        "cuda"
+      ],
+      "measured_metrics": {
+        "total_accuracy": "15/16",
+        "recall_positive": "4/4",
+        "adversarial_abstention": "4/4",
+        "nl_routing_4way": "7/8",
+        "server_p50_ms": 10.25,
+        "client_p50_ms": 153.22,
+        "cost_usd": 0.0,
+        "modernbert_zeroshot_comparison_accuracy": "8/16",
+        "laya_comparison_accuracy": "15/16"
+      },
+      "sharp_edges": [
+        "Cold-start warmup takes ~5.1s after 120s idle unload on local-gpu system1-server.",
+        "Beats ModernBERT-zeroshot-v2 (8/16) decisively at $0 cost and 10.25 ms server p50."
+      ],
+      "license": "Apache-2.0",
+      "std0006_compliant": true,
+      "exit_path": "Standard HuggingFace safetensors / ONNX weights; runs on any CUDA or CPU host.",
+      "receipt_path": "receipts/ASK-10.json",
+      "evidence_path": "evidence/ask10-decision-bakeoff-5way.json",
+      "verified_at_utc": "2026-12-16T02:43:40Z"
+    },
+    {
+      "id": "local-gpu-qwen3.5-9b",
+      "name": "local-gpu RTX 3060 Local LLM (qwen3.5-9b Q4_K_M baseline)",
+      "family": "models",
+      "status": "VERIFIED_CHAMPION",
+      "provenance": "[measured live]",
+      "ask_id": "MODEL-MATRIX",
+      "aliases": [
+        "qwen3.5-9b",
+        "local-gpu qwen3.5-9b",
+        "local-fast",
+        "rtx 3060 qwen3.5-9b"
+      ],
+      "tags": [
+        "models",
+        "local",
+        "local-gpu",
+        "rtx3060",
+        "llama.cpp",
+        "qwen",
+        "gguf"
+      ],
+      "measured_metrics": {
+        "decode_tps_range": "55.16-56.19 tok/s",
+        "idle_ttft_ms": 942,
+        "accuracy_enable_thinking_false": "12/12 (100%)",
+        "accuracy_thinking_trap_under_1536_tokens": "0/12",
+        "vram_used_mib": 6208,
+        "vram_total_mib": 12288,
+        "cost_usd": 0.0,
+        "abliterated_staged_model": "Huihui-Qwen3.5-9B-abliterated.i1-Q4_K_M.gguf",
+        "abliterated_sha256_verified": true
+      },
+      "sharp_edges": [
+        "THINKING BUDGET TRAP: ALWAYS pass chat_template_kwargs.enable_thinking=false for structured/extraction calls (otherwise 0/12 under <=1536 max_tokens).",
+        "Runs with --parallel 1 single-slot; concurrent fan-out queues TTFT to 17.6-36.9s."
+      ],
+      "license": "Apache-2.0",
+      "std0006_compliant": true,
+      "exit_path": "Standard GGUF weights + llama.cpp (MIT); runs locally on any 8-12GB GPU.",
+      "receipt_path": null,
+      "evidence_path": "evidence/model-tier-tps-matrix.json",
+      "verified_at_utc": "2026-12-16T06:02:52.468866+00:00"
+    },
+    {
+      "id": "openrouter-open-weight-pareto-models",
+      "name": "OpenRouter Strict-FOSS High-TPS Open-Weight Pareto Winners",
+      "family": "models",
+      "status": "VERIFIED_CHAMPION",
+      "provenance": "[measured live]",
+      "ask_id": "MODEL-MATRIX",
+      "aliases": [
+        "deepseek-v4.1-flash-1214",
+        "deepseek/deepseek-v4.1-flash-1214",
+        "qwen4-35b-a3b",
+        "qwen/qwen4-35b-a3b",
+        "qwen3-235b-a22b-2507",
+        "open-weight tps matrix"
+      ],
+      "tags": [
+        "models",
+        "openrouter",
+        "deepseek",
+        "qwen",
+        "tps",
+        "open-weight"
+      ],
+      "measured_metrics": {
+        "deepseek_v4_1_flash_tps": 319.71,
+        "deepseek_v4_1_flash_ttft_ms": 478.2,
+        "qwen4_35b_a3b_tps": 268.09,
+        "qwen4_35b_a3b_ttft_ms": 530.0,
+        "qwen3_235b_tps": 38.45,
+        "qwen3_235b_ttft_ms": 453.9,
+        "models_benchmarked_count": 18
+      },
+      "sharp_edges": [
+        "Avoid kimi-k3 ($0.01025) and kimi-k2.7-code ($0.00571) for routine work: 21x-38x more expensive for identical 12/12 score.",
+        "llama-3.3-70b-instruct on Groq hits 473.46 tok/s (12/12) but uses non-OSI Llama Community License."
+      ],
+      "license": "MIT (DeepSeek) / Apache-2.0 (Qwen)",
+      "std0006_compliant": true,
+      "exit_path": "Open weights downloadable from HuggingFace; runnable on vLLM/llama.cpp/Colab.",
+      "receipt_path": null,
+      "evidence_path": "evidence/model-tier-tps-matrix.json",
+      "verified_at_utc": "2026-12-16T06:02:52.468866+00:00"
+    },
+    {
+      "id": "hermes-openclaw-paperclip-harnesses",
+      "name": "Differentiated Multi-Harness Stack (Hermes bubblewrap + OpenClaw + Paperclip + Manifest/OmniRoute)",
+      "family": "harnesses",
+      "status": "VERIFIED_CHAMPION",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-07",
+      "aliases": [
+        "hermes",
+        "openclaw",
+        "paperclip",
+        "bubblewrap",
+        "omniroute",
+        "manifest",
+        "harnesses"
+      ],
+      "tags": [
+        "harnesses",
+        "hermes",
+        "openclaw",
+        "paperclip",
+        "sandbox",
+        "bubblewrap",
+        "router"
+      ],
+      "measured_metrics": {
+        "ask07_hermes_bwrap_verified": true,
+        "ask11_manifest_latency_ms": 18995.99,
+        "ask11_omniroute_latency_ms": 56146.33,
+        "ask11_native_harness_latency_ms": 106391.0,
+        "ask11_manifest_cache_hit_pct": 65.36,
+        "ask12_total_trials": 68,
+        "ask12_platforms_passed_5_of_5": 8
+      },
+      "sharp_edges": [
+        "OpenClaw Crabbox leases and autoreview execution remain constrained by D-0046 VPS lab-blindness.",
+        "Native Hermes CLI carries ~12x larger system-prompt input tokens (~50.5k vs ~4.2k) than thin HTTP routers, offset by 73.39% prefix cache hits."
+      ],
+      "license": "Strict FOSS (MIT / Apache-2.0 / LGPL-2.0 bubblewrap)",
+      "std0006_compliant": true,
+      "exit_path": "Standard OpenAI-compatible HTTP APIs + Git workspaces + Linux namespaces.",
+      "receipt_path": "receipts/ASK-07.json",
+      "evidence_path": "evidence/ask07-composable-sandboxes.json",
+      "verified_at_utc": "2026-12-16T02:09:31Z"
+    },
+    {
+      "id": "interoperable-context-graph-backbone",
+      "name": "Unified 4-Store interoperable-context.org Ontology Graph Backbone",
+      "family": "graphs",
+      "status": "VERIFIED_CHAMPION",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-15",
+      "aliases": [
+        "interoperable-context",
+        "interoperable-context.org",
+        "graph backbone",
+        "ontology backbone",
+        "ask-15",
+        "hub graph"
+      ],
+      "tags": [
+        "graphs",
+        "ontology",
+        "entities",
+        "claims",
+        "edges",
+        "deterministic"
+      ],
+      "measured_metrics": {
+        "stores_connected": [
+          "agent-notebook",
+          "hermes",
+          "openclaw",
+          "c1-facts-db"
+        ],
+        "entities_count": 3689,
+        "claims_count": 4794,
+        "edges_count": 6171,
+        "supersessions_count": 6,
+        "cross_store_merged_entities": 86,
+        "graph_content_sha256": "70ec28c8a8f7d81858ae35e188a9dc81708fb9d4636233232b51ebd3af3c9f0c",
+        "determinism_verified": true,
+        "peak_memory_mib": 41.3
+      },
+      "sharp_edges": [
+        "Sync runs deterministically (identical SHA-256 across runs, 41.3 MiB peak RAM, 1.05s CPU) via systemd timer on local-apps."
+      ],
+      "license": "Open schema (interoperable-context.org/v1) + MIT Python builder",
+      "std0006_compliant": true,
+      "exit_path": "Canonical JSON/JSONL graph export; re-buildable from Git Markdown + SQL dumps.",
+      "receipt_path": "receipts/ASK-15.json",
+      "evidence_path": "evidence/ask15-graph-ontology-backbone.json",
+      "verified_at_utc": "2026-12-16T07:16:34Z"
+    },
+    {
+      "id": "inspect-ai-and-durable-checkpoint-loop",
+      "name": "Inspect AI (UK AISI) + External Pytest Done-Gate + Dual-Family Verifier + SIGKILL Checkpoint Loop",
+      "family": "loops",
+      "status": "VERIFIED_CHAMPION",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-21",
+      "aliases": [
+        "inspect ai",
+        "inspect-ai",
+        "eval loop",
+        "durable checkpoint",
+        "sigkill resume",
+        "done gate",
+        "ask-21"
+      ],
+      "tags": [
+        "loops",
+        "inspect-ai",
+        "eval",
+        "pytest",
+        "checkpoint",
+        "sigkill",
+        "verifier"
+      ],
+      "measured_metrics": {
+        "primary_eval_framework": "Inspect AI (UK AISI)",
+        "ask21_total_live_trials": 88,
+        "ask21_dimensions_covered": [
+          "coding",
+          "research",
+          "memory_abstention",
+          "tool_use",
+          "multi_agent_delegation",
+          "cross_platform_handoff"
+        ],
+        "no_tools_ablation_pass_rate": 0.0,
+        "ask12_sigkill_checkpoint_resume_verified": true,
+        "verifiers": [
+          "codex:gpt-6-sol",
+          "claude:pro"
+        ]
+      },
+      "sharp_edges": [
+        "Always run the executable Done-Gate outside the Builder's session before independent Verifier review.",
+        "Uncheckpointed workers returned UNKNOWN_LOST_STATE on SIGKILL (-9); atomic disk checkpoints recovered exact pre-kill state."
+      ],
+      "license": "MIT (Inspect AI, pytest)",
+      "std0006_compliant": true,
+      "exit_path": "Pure Python Inspect AI tasks + pytest scripts + plain JSON checkpoints.",
+      "receipt_path": "receipts/ASK-21.json",
+      "evidence_path": "evidence/ask21-eval-framework-bakeoff.json",
+      "verified_at_utc": "2026-12-16T04:25:30Z"
+    },
+    {
+      "id": "google-colab-gpu-burst-lane",
+      "name": "Google Colab Ephemeral GPU Burst (Tesla T4 via ADC)",
+      "family": "models",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-16",
+      "aliases": [
+        "colab gpu",
+        "google colab",
+        "colab burst",
+        "colab l4",
+        "colab t4",
+        "colab adc"
+      ],
+      "tags": [
+        "models",
+        "colab",
+        "gpu",
+        "burst",
+        "embedding",
+        "reranker",
+        "cuda"
+      ],
+      "measured_metrics": {
+        "gpu_name": "Tesla T4",
+        "vram_total_mib": 15360,
+        "fp16_gemm_4096_tflops": 23.18,
+        "embedding_chunks_per_sec": 153.8,
+        "reranker_pairs_per_sec": 323.1,
+        "reranker_single_pair_median_ms": 18.74,
+        "wall_time_minutes": 1.28,
+        "post_run_active_sessions": 0
+      },
+      "sharp_edges": [
+        "ALWAYS use ephemeral `colab --auth=adc run` (auto-terminates VM) and verify `colab --auth=adc sessions` == 0 active sessions.",
+        "Included in the operator's 1,000 min/mo ADC lane ($0 extra spend); keep private/secret lab data on local-gpu."
+      ],
+      "license": "Hosted ephemeral burst runtime (PyTorch BSD-3-Clause / HuggingFace Apache-2.0 weights)",
+      "std0006_compliant": true,
+      "exit_path": "Standard PyTorch/Transformers Python script runnable identically on local-gpu or any CUDA GPU.",
+      "receipt_path": "receipts/ASK-16.json",
+      "evidence_path": "evidence/ask25-capability-prober-and-colab-proof.json",
+      "verified_at_utc": "2026-12-16T07:48:16Z"
+    },
+    {
+      "id": "local-gpu-qwen35-9b-abliterated",
+      "name": "Huihui-Qwen3.5-9B-abliterated.i1-Q4_K_M on local-gpu RTX 3060 (Apache-2.0)",
+      "family": "models",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "WAVE-2A",
+      "aliases": [
+        "qwen3.5-9b-abliterated",
+        "abliterated 9b",
+        "huihui-qwen3.5-9b-abliterated",
+        "local-gpu abliterated"
+      ],
+      "tags": [
+        "models",
+        "local",
+        "local-gpu",
+        "abliterated",
+        "qwen3.5",
+        "security",
+        "rtx-3060"
+      ],
+      "measured_metrics": {
+        "warm_decode_tps": 56.66,
+        "warm_ttft_ms": 684.5,
+        "vram_used_mib": 6641,
+        "gguf_bytes": 5627045536,
+        "false_refusals": 0,
+        "security_prompts_tested": 7,
+        "security_codegen_checks_passed": 5
+      },
+      "sharp_edges": [
+        "Always pass chat_template_kwargs={'enable_thinking': False} to avoid runaway reasoning tokens.",
+        "Wired in local-gpu /etc/llama-server/models.ini alongside qwen3.5-9b baseline; baseline and system1-server verified undisturbed."
+      ],
+      "license": "Apache-2.0",
+      "std0006_compliant": true,
+      "exit_path": "Standard GGUF weights served via llama.cpp llama-server on any local GPU.",
+      "receipt_path": "evidence/wave2a-abliterated-and-voice-bench.json",
+      "evidence_path": "evidence/wave2a-abliterated-and-voice-bench.json",
+      "verified_at_utc": "2026-12-16T08:24:04Z"
+    },
+    {
+      "id": "colab-t4-kokoro-82m-tts",
+      "name": "hexgrad/Kokoro-82M Strict-FOSS TTS Live Benchmark (Apache-2.0, Colab T4)",
+      "family": "models",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "WAVE-2A",
+      "aliases": [
+        "kokoro-82m",
+        "kokoro tts",
+        "hexgrad/kokoro-82m",
+        "foss tts"
+      ],
+      "tags": [
+        "models",
+        "voice",
+        "tts",
+        "kokoro",
+        "colab",
+        "apache-2.0"
+      ],
+      "measured_metrics": {
+        "realtime_speedup": 28.18,
+        "overall_rtf": 0.0355,
+        "mean_synth_ms": 232.7,
+        "peak_torch_vram_mib": 679.6,
+        "sample_rate_hz": 24000
+      },
+      "sharp_edges": [
+        "Fits easily on local-gpu RTX 3060 (680 MiB peak VRAM) or Colab T4.",
+        "Outputs 24 kHz WAV; resample to 16 kHz before feeding faster-whisper."
+      ],
+      "license": "Apache-2.0",
+      "std0006_compliant": true,
+      "exit_path": "Local Python kokoro pip package + Apache-2.0 ONNX/PyTorch weights.",
+      "receipt_path": "evidence/wave2a-abliterated-and-voice-bench.json",
+      "evidence_path": "evidence/wave2a-abliterated-and-voice-bench.json",
+      "verified_at_utc": "2026-12-16T08:24:04Z"
+    },
+    {
+      "id": "colab-t4-faster-whisper-small-en-stt",
+      "name": "SYSTRAN/faster-whisper small.en Strict-FOSS STT Live Benchmark (MIT, Colab T4)",
+      "family": "models",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "WAVE-2A",
+      "aliases": [
+        "faster-whisper small.en",
+        "faster whisper",
+        "foss stt",
+        "whisper stt"
+      ],
+      "tags": [
+        "models",
+        "voice",
+        "stt",
+        "faster-whisper",
+        "colab",
+        "mit"
+      ],
+      "measured_metrics": {
+        "realtime_speedup": 24.11,
+        "overall_rtf": 0.0415,
+        "overall_wer": 0.0,
+        "total_ref_words": 39,
+        "total_word_edits": 0,
+        "peak_smi_vram_mib": 761
+      },
+      "sharp_edges": [
+        "Colab's preinstalled PyAV rejects faster-whisper's metadata_errors='ignore' on path inputs; load WAV via soundfile + scipy.signal.resample_poly to 16 kHz float32."
+      ],
+      "license": "MIT",
+      "std0006_compliant": true,
+      "exit_path": "Local CTranslate2 / faster-whisper Python package on CPU or CUDA.",
+      "receipt_path": "evidence/wave2a-abliterated-and-voice-bench.json",
+      "evidence_path": "evidence/wave2a-abliterated-and-voice-bench.json",
+      "verified_at_utc": "2026-12-16T08:24:04Z"
+    },
+    {
+      "id": "colab-t4-segmind-ssd-1b-image",
+      "name": "segmind/SSD-1B Strict-FOSS Image Generation (Apache-2.0, Colab T4)",
+      "family": "models",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "WAVE-3A",
+      "aliases": [
+        "ssd-1b",
+        "segmind/ssd-1b",
+        "foss image gen",
+        "sdxl distilled"
+      ],
+      "tags": [
+        "models",
+        "image",
+        "diffusion",
+        "ssd-1b",
+        "colab",
+        "apache-2.0"
+      ],
+      "measured_metrics": {
+        "inference_sec": 5.195,
+        "load_sec": 46.38,
+        "resolution": "512x512",
+        "num_inference_steps": 16,
+        "peak_torch_vram_mib": 5251.7,
+        "non_black_verified": true
+      },
+      "sharp_edges": [
+        "Requires VAE force_upcast=True (float32 decode) on FP16 T4 to prevent NaN black images.",
+        "Ungated Apache-2.0 (4.47 GB FP16 safetensors); replaces gated FLUX.1-schnell (57.84 GB) for fast ephemeral bursts."
+      ],
+      "license": "Apache-2.0",
+      "std0006_compliant": true,
+      "exit_path": "Standard Hugging Face diffusers pipeline on any local RTX 3060+ GPU.",
+      "receipt_path": "evidence/wave3a-image-vision-bench.json",
+      "evidence_path": "evidence/wave3a-image-vision-bench.json",
+      "verified_at_utc": "2026-12-16T08:40:02Z"
+    },
+    {
+      "id": "colab-t4-qwen3-vl-2b-vision",
+      "name": "Qwen/Qwen3-VL-2B-Instruct Strict-FOSS Vision & Diagram OCR (Apache-2.0, Colab T4)",
+      "family": "models",
+      "status": "VERIFIED_LIVE",
+      "provenance": "[measured live]",
+      "ask_id": "WAVE-3A",
+      "aliases": [
+        "qwen3-vl-2b",
+        "qwen/qwen3-vl-2b-instruct",
+        "foss vision",
+        "foss ocr"
+      ],
+      "tags": [
+        "models",
+        "vision",
+        "ocr",
+        "vlm",
+        "qwen3-vl",
+        "colab",
+        "apache-2.0"
+      ],
+      "measured_metrics": {
+        "diagram_ocr_latency_sec": 4.573,
+        "diagram_facts_exact": 6,
+        "diagram_facts_total": 6,
+        "diagram_accuracy_pct": 100.0,
+        "peak_torch_vram_mib": 4213.1,
+        "load_sec": 18.47
+      },
+      "sharp_edges": [
+        "Ungated Apache-2.0 (4.26 GB single shard, 4.2 GiB peak VRAM); replaces Qwen2.5-VL-3B-Instruct (non-OSI qwen-research)."
+      ],
+      "license": "Apache-2.0",
+      "std0006_compliant": true,
+      "exit_path": "Standard Hugging Face transformers AutoModelForImageTextToText on local-gpu or Colab.",
+      "receipt_path": "evidence/wave3a-image-vision-bench.json",
+      "evidence_path": "evidence/wave3a-image-vision-bench.json",
+      "verified_at_utc": "2026-12-16T08:40:02Z"
+    },
+    {
+      "id": "reject-qwen-qwen2-5-vl-3b-instruct",
+      "name": "Qwen/Qwen2.5-VL-3B-Instruct \u2014 REJECTED under STD-0006 (qwen-research (Qwen RESEARCH LICENSE AGREEMENT))",
+      "family": "models",
+      "status": "REJECT_STD0006",
+      "provenance": "[measured live]",
+      "ask_id": "WAVE-3A",
+      "aliases": [
+        "qwen/qwen2.5-vl-3b-instruct",
+        "qwen2.5-vl-3b-instruct"
+      ],
+      "tags": [
+        "models",
+        "rejected",
+        "non-osi",
+        "std-0006"
+      ],
+      "measured_metrics": {
+        "osi_approved": false,
+        "hf_license": "qwen-research (Qwen RESEARCH LICENSE AGREEMENT)",
+        "reason": "Non-OSI Qwen Research License violates STD-0006 (Apache-2.0/MIT only)."
+      },
+      "sharp_edges": [
+        "Non-OSI Qwen Research License violates STD-0006 (Apache-2.0/MIT only)."
+      ],
+      "license": "qwen-research (Qwen RESEARCH LICENSE AGREEMENT)",
+      "std0006_compliant": false,
+      "exit_path": "Use Apache-2.0 replacement (Qwen/Qwen3-VL-2B-Instruct or segmind/SSD-1B).",
+      "receipt_path": "evidence/wave3a-image-vision-bench.json",
+      "evidence_path": "evidence/wave3a-image-vision-bench.json",
+      "verified_at_utc": "2026-12-16T08:40:02Z"
+    },
+    {
+      "id": "reject-stabilityai-sdxl-turbo",
+      "name": "stabilityai/sdxl-turbo \u2014 REJECTED under STD-0006 (other (Stability AI Non-Commercial Research Community License))",
+      "family": "models",
+      "status": "REJECT_STD0006",
+      "provenance": "[measured live]",
+      "ask_id": "WAVE-3A",
+      "aliases": [
+        "stabilityai/sdxl-turbo",
+        "sdxl-turbo"
+      ],
+      "tags": [
+        "models",
+        "rejected",
+        "non-osi",
+        "std-0006"
+      ],
+      "measured_metrics": {
+        "osi_approved": false,
+        "hf_license": "other (Stability AI Non-Commercial Research Community License)",
+        "reason": "Non-OSI non-commercial license violates STD-0006."
+      },
+      "sharp_edges": [
+        "Non-OSI non-commercial license violates STD-0006."
+      ],
+      "license": "other (Stability AI Non-Commercial Research Community License)",
+      "std0006_compliant": false,
+      "exit_path": "Use Apache-2.0 replacement (Qwen/Qwen3-VL-2B-Instruct or segmind/SSD-1B).",
+      "receipt_path": "evidence/wave3a-image-vision-bench.json",
+      "evidence_path": "evidence/wave3a-image-vision-bench.json",
+      "verified_at_utc": "2026-12-16T08:40:02Z"
+    },
+    {
+      "id": "probe-paperclipai-paperclip",
+      "name": "paperclipai/paperclip (MIT)",
+      "repo": "paperclipai/paperclip",
+      "html_url": "https://github.com/paperclipai/paperclip",
+      "family": "harnesses",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "paperclip",
+        "paperclipai/paperclip",
+        "probe-paperclipai-paperclip"
+      ],
+      "tags": [
+        "acpx",
+        "agent-orchestration",
+        "agent-skills",
+        "agentic-ai",
+        "ai-agents",
+        "ai-engineering",
+        "ai-governance",
+        "ai-tools",
+        "harnesses",
+        "paperclip",
+        "paperclipai",
+        "typescript"
+      ],
+      "measured_metrics": {
+        "stars": 122263,
+        "default_branch": "master",
+        "pushed_at": "2026-12-16T08:19:11Z",
+        "language": "TypeScript",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "7f8a27f0979bded50e240caa8c8c29f3088ddf87032cb83e5a9732bff91d18b4",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "d5906252957bcf6d3e0f1f3c53528467a3c7d1d24cc8b4d88ac79ddf7f8bba39"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/paperclipai/paperclip (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:20:07Z"
+    },
+    {
+      "id": "probe-upstash-context7",
+      "name": "upstash/context7 (MIT)",
+      "repo": "upstash/context7",
+      "html_url": "https://github.com/upstash/context7",
+      "family": "mcps",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "context7",
+        "probe-upstash-context7",
+        "upstash/context7"
+      ],
+      "tags": [
+        "context7",
+        "llm",
+        "mcp",
+        "mcp-server",
+        "mcps",
+        "typescript",
+        "upstash",
+        "vibe-coding"
+      ],
+      "measured_metrics": {
+        "stars": 66483,
+        "default_branch": "master",
+        "pushed_at": "2026-12-16T08:17:23Z",
+        "language": "TypeScript",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "85cfb556dc2b22b55d2565674fcdaac82f3f2f6b7a928d27003132721bb6736c",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "85d11ccf3d4fbee79942a58772691268e8f0dd6a91a3b643cd830c0e9a4bed41"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/upstash/context7 (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:20:15Z"
+    },
+    {
+      "id": "probe-systran-faster-whisper",
+      "name": "SYSTRAN/faster-whisper (MIT)",
+      "repo": "SYSTRAN/faster-whisper",
+      "html_url": "https://github.com/SYSTRAN/faster-whisper",
+      "family": "models",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "faster-whisper",
+        "probe-systran-faster-whisper",
+        "systran/faster-whisper"
+      ],
+      "tags": [
+        "deep-learning",
+        "faster-whisper",
+        "inference",
+        "models",
+        "openai",
+        "python",
+        "quantization",
+        "speech-recognition",
+        "speech-to-text",
+        "systran",
+        "transformer",
+        "whisper"
+      ],
+      "measured_metrics": {
+        "stars": 27551,
+        "default_branch": "master",
+        "pushed_at": "2026-11-25T18:03:50Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "af6798135e729f8aa6c853936d037dfdea449734d26b8ea6a89805fca758c0d5",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "ca1fdcb5fa0c562d7175f71a8ab02a518e6e5d0cb2af28ab5692db6aa9588dc1"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/SYSTRAN/faster-whisper (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:20:16Z"
+    },
+    {
+      "id": "probe-hexgrad-kokoro",
+      "name": "hexgrad/kokoro (Apache-2.0)",
+      "repo": "hexgrad/kokoro",
+      "html_url": "https://github.com/hexgrad/kokoro",
+      "family": "models",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "hexgrad/kokoro",
+        "kokoro",
+        "probe-hexgrad-kokoro"
+      ],
+      "tags": [
+        "hexgrad",
+        "javascript",
+        "kokoro",
+        "models"
+      ],
+      "measured_metrics": {
+        "stars": 10833,
+        "default_branch": "main",
+        "pushed_at": "2025-08-06T22:28:53Z",
+        "language": "JavaScript",
+        "archived": false,
+        "license_spdx_id": "Apache-2.0",
+        "license_text_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "85c12e8006a90a2343f5b1699d7416438d4027d899be202f61419357b5b78a07"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "Apache-2.0 (Apache License 2.0)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/hexgrad/kokoro (Apache-2.0).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:20:18Z"
+    },
+    {
+      "id": "probe-rhasspy-piper",
+      "name": "rhasspy/piper (MIT)",
+      "repo": "rhasspy/piper",
+      "html_url": "https://github.com/rhasspy/piper",
+      "family": "models",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "piper",
+        "probe-rhasspy-piper",
+        "rhasspy/piper"
+      ],
+      "tags": [
+        "c++",
+        "models",
+        "piper",
+        "rhasspy",
+        "speech-synthesis",
+        "text-to-speech",
+        "tts"
+      ],
+      "measured_metrics": {
+        "stars": 11348,
+        "default_branch": "master",
+        "pushed_at": "2025-08-26T15:01:29Z",
+        "language": "C++",
+        "archived": true,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "4cd71dece7037f1d6d93cce7570c57ab75ea9ac566fd4990be2f3ab08d15b47f",
+        "restriction_hits": [],
+        "supply_chain_gate": "WARN",
+        "supply_chain_warnings": [
+          "repo_archived"
+        ],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "12b55635d72cd6c7d8143e4641605ed5f8334082332829c43b46fcfff5fb4256"
+      },
+      "sharp_edges": [
+        "static_supply_chain_warning: repo_archived"
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/rhasspy/piper (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:20:19Z"
+    },
+    {
+      "id": "probe-ohf-voice-piper1-gpl",
+      "name": "OHF-Voice/piper1-gpl (GPL-3.0)",
+      "repo": "OHF-Voice/piper1-gpl",
+      "html_url": "https://github.com/OHF-Voice/piper1-gpl",
+      "family": "models",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "ohf-voice/piper1-gpl",
+        "piper1-gpl",
+        "probe-ohf-voice-piper1-gpl"
+      ],
+      "tags": [
+        "c++",
+        "models",
+        "ohf-voice",
+        "piper1-gpl"
+      ],
+      "measured_metrics": {
+        "stars": 6645,
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T20:57:17Z",
+        "language": "C++",
+        "archived": false,
+        "license_spdx_id": "GPL-3.0",
+        "license_text_sha256": "0ae0485a5bd37a63e63603596417e4eb0e653334fa6c7f932ca3a0e85d4af227",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "3cd62b3c110c5879b268630d0f22fb2599f8e4b3e3877f62afecb77ee964b823"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "GPL-3.0 (GNU General Public License v3.0)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/OHF-Voice/piper1-gpl (GPL-3.0).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:20:21Z"
+    },
+    {
+      "id": "probe-ukgovernmentbeis-inspect_ai",
+      "name": "UKGovernmentBEIS/inspect_ai (MIT)",
+      "repo": "UKGovernmentBEIS/inspect_ai",
+      "html_url": "https://github.com/UKGovernmentBEIS/inspect_ai",
+      "family": "loops",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "inspect_ai",
+        "probe-ukgovernmentbeis-inspect_ai",
+        "ukgovernmentbeis/inspect_ai"
+      ],
+      "tags": [
+        "inspect_ai",
+        "loops",
+        "python",
+        "ukgovernmentbeis"
+      ],
+      "measured_metrics": {
+        "stars": 3544,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T03:08:08Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "c593c2afc81388521eaeb03f0d1a4b01bc3e5147ed9cb16c1f129e5be353b6af",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "1189342206b64f48f8c85f3e7848674a548d0fd71debd213f278156a28d00cf2"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/UKGovernmentBEIS/inspect_ai (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:20:25Z"
+    },
+    {
+      "id": "probe-promptfoo-promptfoo",
+      "name": "promptfoo/promptfoo (MIT)",
+      "repo": "promptfoo/promptfoo",
+      "html_url": "https://github.com/promptfoo/promptfoo",
+      "family": "loops",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "probe-promptfoo-promptfoo",
+        "promptfoo",
+        "promptfoo/promptfoo"
+      ],
+      "tags": [
+        "ci",
+        "ci-cd",
+        "cicd",
+        "evaluation",
+        "evaluation-framework",
+        "llm",
+        "llm-eval",
+        "llm-evaluation",
+        "loops",
+        "promptfoo",
+        "typescript"
+      ],
+      "measured_metrics": {
+        "stars": 28490,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T07:11:24Z",
+        "language": "TypeScript",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "bf813686553f451e1b833fbd827488aee49b60b189626915bf3108d10b754e44",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "a375a89df128b682d94858b9ded554b40c72d9c71e397668dadad13934a2e453"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/promptfoo/promptfoo (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:20:27Z"
+    },
+    {
+      "id": "probe-modelcontextprotocol-servers",
+      "name": "modelcontextprotocol/servers (NOASSERTION)",
+      "repo": "modelcontextprotocol/servers",
+      "html_url": "https://github.com/modelcontextprotocol/servers",
+      "family": "mcps",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "modelcontextprotocol/servers",
+        "probe-modelcontextprotocol-servers",
+        "servers"
+      ],
+      "tags": [
+        "mcps",
+        "modelcontextprotocol",
+        "servers",
+        "typescript"
+      ],
+      "measured_metrics": {
+        "stars": 92925,
+        "default_branch": "main",
+        "pushed_at": "2026-12-13T09:08:17Z",
+        "language": "TypeScript",
+        "archived": false,
+        "license_spdx_id": "NOASSERTION",
+        "license_text_sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "86349d58297e3d5c6706330ffcecb0259d137a10e8a7c064fbce50b05323e993"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "NOASSERTION (MIT (inferred from full LICENSE text; no non-OSI clauses detected))",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/modelcontextprotocol/servers (NOASSERTION).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:21:02Z"
+    },
+    {
+      "id": "probe-black-forest-labs-flux",
+      "name": "black-forest-labs/flux (Apache-2.0)",
+      "repo": "black-forest-labs/flux",
+      "html_url": "https://github.com/black-forest-labs/flux",
+      "family": "models",
+      "status": "CANDIDATE_FOSS_CONDITIONAL",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "black-forest-labs/flux",
+        "flux",
+        "probe-black-forest-labs-flux"
+      ],
+      "tags": [
+        "black-forest-labs",
+        "flux",
+        "models",
+        "python"
+      ],
+      "measured_metrics": {
+        "stars": 26110,
+        "default_branch": "main",
+        "pushed_at": "2025-07-31T13:58:55Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "Apache-2.0",
+        "license_text_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "cfbb36d94c406044c6fbb2d26144304faa18fb8d357dd2e68fa5a43d33165b4e",
+        "sub_licenses": {
+          "LICENSE-FLUX1-dev": {
+            "verdict": "REJECT_STD0006",
+            "std0006_compliant": false,
+            "license_name": "LICENSE-FLUX1-dev",
+            "restriction_hits": [
+              "Non-Commercial / No-Sell Restriction"
+            ]
+          },
+          "LICENSE-FLUX1-schnell": {
+            "verdict": "CANDIDATE_FOSS_VERIFIED",
+            "std0006_compliant": true,
+            "license_name": "Apache-2.0 (inferred from full LICENSE text; no non-OSI clauses detected)",
+            "restriction_hits": []
+          }
+        }
+      },
+      "sharp_edges": [
+        "split_model_license_std0006: compliant=['LICENSE-FLUX1-schnell']; BLOCKED_NON_COMMERCIAL=['LICENSE-FLUX1-dev'] (use only strict-OSI weights under STD-0006)."
+      ],
+      "license": "Apache-2.0 (Apache License 2.0) [split model_licenses: ok=LICENSE-FLUX1-schnell; blocked=LICENSE-FLUX1-dev]",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/black-forest-labs/flux (Apache-2.0).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:21:05Z"
+    },
+    {
+      "id": "probe-superdesigndev-treg",
+      "name": "superdesigndev/treg (NOASSERTION)",
+      "repo": "superdesigndev/treg",
+      "html_url": "https://github.com/superdesigndev/treg",
+      "family": "tools",
+      "status": "REJECT_STD0006",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "probe-superdesigndev-treg",
+        "superdesigndev/treg",
+        "treg"
+      ],
+      "tags": [
+        "agents",
+        "api-keys",
+        "cli",
+        "credentials",
+        "developer-tools",
+        "dsh-plugin",
+        "mcp",
+        "proxy",
+        "python",
+        "superdesigndev",
+        "tools",
+        "treg"
+      ],
+      "measured_metrics": {
+        "stars": 10977,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T08:03:59Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "NOASSERTION",
+        "license_text_sha256": "8fa3a26c25dc1e6f9623f0050b6bc253c3a20042e234fe86a678881223c56d4a",
+        "restriction_hits": [
+          "Hosted/Managed Service Restriction",
+          "Additional Terms Override"
+        ],
+        "supply_chain_gate": "WARN",
+        "supply_chain_warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "ops03_quarantine_decision": "QUARANTINE_BLOCK",
+        "ops03_finding_count": 1,
+        "ops03_finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL"
+        ],
+        "ops03_candidate_sha256": "72e72e66a1c66c5687303977ae798eab994928de41fac882a90718091ad02054"
+      },
+      "sharp_edges": [
+        "Non-OSI / source-available license restriction detected: Hosted/Managed Service Restriction, Additional Terms Override",
+        "ops03_quarantine: QUARANTINE_BLOCK (rules=['DANGEROUS_CURL_PIPE_SHELL'], count=1); install via pinned package/git checkout and isolate in bubblewrap rather than piping remote scripts.",
+        "static_supply_chain_warning: readme:remote_pipe_to_shell"
+      ],
+      "license": "NOASSERTION (Other)",
+      "std0006_compliant": false,
+      "exit_path": "BLOCKED by STD-0006 (do not adopt into Central Hub core).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:21:06Z"
+    },
+    {
+      "id": "probe-nousresearch-hermes-agent",
+      "name": "NousResearch/hermes-agent (NOASSERTION)",
+      "repo": "NousResearch/hermes-agent",
+      "html_url": "https://github.com/NousResearch/hermes-agent",
+      "family": "harnesses",
+      "status": "CANDIDATE_QUARANTINE_BLOCK",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "hermes-agent",
+        "nousresearch/hermes-agent",
+        "probe-nousresearch-hermes-agent"
+      ],
+      "tags": [
+        "ai",
+        "ai-agent",
+        "ai-agents",
+        "anthropic",
+        "chatgpt",
+        "claude",
+        "claude-code",
+        "codex",
+        "harnesses",
+        "hermes-agent",
+        "nousresearch",
+        "python"
+      ],
+      "measured_metrics": {
+        "stars": 273247,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T08:20:00Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "NOASSERTION",
+        "license_text_sha256": "15557f5853f3906298ffc1da1b977def39b65bd7f7c63d6cc3d5161ea5c505e3",
+        "restriction_hits": [],
+        "supply_chain_gate": "WARN",
+        "supply_chain_warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "ops03_quarantine_decision": "QUARANTINE_BLOCK",
+        "ops03_finding_count": 1,
+        "ops03_finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL"
+        ],
+        "ops03_candidate_sha256": "dda2b9a82c5f405863bc35c80955cb602cba9e065412053b3beb0899ec3199c5"
+      },
+      "sharp_edges": [
+        "ops03_quarantine: QUARANTINE_BLOCK (rules=['DANGEROUS_CURL_PIPE_SHELL'], count=1); install via pinned package/git checkout and isolate in bubblewrap rather than piping remote scripts.",
+        "static_supply_chain_warning: readme:remote_pipe_to_shell"
+      ],
+      "license": "NOASSERTION (MIT (inferred from full LICENSE text; no non-OSI clauses detected))",
+      "std0006_compliant": true,
+      "exit_path": "QUARANTINED by OPS-03 (DANGEROUS_CURL_PIPE_SHELL); strict-FOSS (NOASSERTION) repo https://github.com/NousResearch/hermes-agent must be installed only via pinned package/git checkout inside bubblewrap.",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:28:12Z"
+    },
+    {
+      "id": "probe-openclaw-openclaw",
+      "name": "openclaw/openclaw (MIT)",
+      "repo": "openclaw/openclaw",
+      "html_url": "https://github.com/openclaw/openclaw",
+      "family": "harnesses",
+      "status": "CANDIDATE_QUARANTINE_BLOCK",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "openclaw",
+        "openclaw/openclaw",
+        "probe-openclaw-openclaw"
+      ],
+      "tags": [
+        "ai",
+        "assistant",
+        "crustacean",
+        "harnesses",
+        "molty",
+        "openclaw",
+        "own-your-data",
+        "personal",
+        "typescript"
+      ],
+      "measured_metrics": {
+        "stars": 396284,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T08:28:03Z",
+        "language": "TypeScript",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "9efd316ecf1c4c60f6fd5d26433142fff2b6794d7d328e9bc6179b29bf9c82a4",
+        "restriction_hits": [],
+        "supply_chain_gate": "WARN",
+        "supply_chain_warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "ops03_quarantine_decision": "QUARANTINE_BLOCK",
+        "ops03_finding_count": 1,
+        "ops03_finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL"
+        ],
+        "ops03_candidate_sha256": "16425a6a73dca115e0bdb35e2e1347388f49d3a43afdc7a0f0268a38f4ae37ec"
+      },
+      "sharp_edges": [
+        "ops03_quarantine: QUARANTINE_BLOCK (rules=['DANGEROUS_CURL_PIPE_SHELL'], count=1); install via pinned package/git checkout and isolate in bubblewrap rather than piping remote scripts.",
+        "static_supply_chain_warning: readme:remote_pipe_to_shell"
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "QUARANTINED by OPS-03 (DANGEROUS_CURL_PIPE_SHELL); strict-FOSS (MIT) repo https://github.com/openclaw/openclaw must be installed only via pinned package/git checkout inside bubblewrap.",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:28:14Z"
+    },
+    {
+      "id": "probe-earendil-works-pi",
+      "name": "earendil-works/pi (MIT)",
+      "repo": "earendil-works/pi",
+      "html_url": "https://github.com/earendil-works/pi",
+      "family": "harnesses",
+      "status": "CANDIDATE_QUARANTINE_BLOCK",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "badlogic/pi-mono",
+        "earendil-works/pi",
+        "pi",
+        "pi-mono",
+        "probe-earendil-works-pi"
+      ],
+      "tags": [
+        "earendil-works",
+        "harnesses",
+        "pi",
+        "pi-mono",
+        "typescript"
+      ],
+      "measured_metrics": {
+        "stars": 127332,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T08:20:02Z",
+        "language": "TypeScript",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7",
+        "restriction_hits": [],
+        "supply_chain_gate": "WARN",
+        "supply_chain_warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "ops03_quarantine_decision": "QUARANTINE_BLOCK",
+        "ops03_finding_count": 1,
+        "ops03_finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL"
+        ],
+        "ops03_candidate_sha256": "54b3bbea9d6de77da03c18208157d59d818023dee08576ae77fb85a222a7cfbc"
+      },
+      "sharp_edges": [
+        "ops03_quarantine: QUARANTINE_BLOCK (rules=['DANGEROUS_CURL_PIPE_SHELL'], count=1); install via pinned package/git checkout and isolate in bubblewrap rather than piping remote scripts.",
+        "static_supply_chain_warning: readme:remote_pipe_to_shell"
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "QUARANTINED by OPS-03 (DANGEROUS_CURL_PIPE_SHELL); strict-FOSS (MIT) repo https://github.com/earendil-works/pi must be installed only via pinned package/git checkout inside bubblewrap.",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:28:17Z"
+    },
+    {
+      "id": "probe-ibm-mcp-context-forge",
+      "name": "IBM/mcp-context-forge (Apache-2.0)",
+      "repo": "IBM/mcp-context-forge",
+      "html_url": "https://github.com/IBM/mcp-context-forge",
+      "family": "mcps",
+      "status": "CANDIDATE_QUARANTINE_BLOCK",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "ibm/mcp-context-forge",
+        "mcp-context-forge",
+        "probe-ibm-mcp-context-forge"
+      ],
+      "tags": [
+        "agents",
+        "ai",
+        "api-gateway",
+        "asyncio",
+        "authentication-middleware",
+        "devops",
+        "docker",
+        "fastapi",
+        "ibm",
+        "mcp-context-forge",
+        "mcps",
+        "python"
+      ],
+      "measured_metrics": {
+        "stars": 5010,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T07:14:48Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "Apache-2.0",
+        "license_text_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "QUARANTINE_BLOCK",
+        "ops03_finding_count": 14,
+        "ops03_finding_rule_ids": [
+          "DANGEROUS_DOTENV_READ"
+        ],
+        "ops03_candidate_sha256": "72ffecad10d5e7ccd9b5c2879665c28db9addbaa0cfeb2cc19293f9fe519c2a4"
+      },
+      "sharp_edges": [
+        "ops03_quarantine: QUARANTINE_BLOCK (rules=['DANGEROUS_DOTENV_READ'], count=14); install via pinned package/git checkout and isolate in bubblewrap rather than piping remote scripts."
+      ],
+      "license": "Apache-2.0 (Apache License 2.0)",
+      "std0006_compliant": true,
+      "exit_path": "QUARANTINED by OPS-03 (DANGEROUS_DOTENV_READ); strict-FOSS (Apache-2.0) repo https://github.com/IBM/mcp-context-forge must be installed only via pinned package/git checkout inside bubblewrap.",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:28:19Z"
+    },
+    {
+      "id": "probe-confident-ai-deepeval",
+      "name": "confident-ai/deepeval (Apache-2.0)",
+      "repo": "confident-ai/deepeval",
+      "html_url": "https://github.com/confident-ai/deepeval",
+      "family": "loops",
+      "status": "CANDIDATE_QUARANTINE_BLOCK",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "confident-ai/deepeval",
+        "deepeval",
+        "probe-confident-ai-deepeval"
+      ],
+      "tags": [
+        "confident-ai",
+        "deepeval",
+        "evaluation-framework",
+        "evaluation-metrics",
+        "llm-evaluation",
+        "llm-evaluation-framework",
+        "llm-evaluation-metrics",
+        "loops",
+        "python"
+      ],
+      "measured_metrics": {
+        "stars": 20272,
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T01:50:32Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "Apache-2.0",
+        "license_text_sha256": "d004e4b8bbfa420b094c13835070b945a93f3c0ac0ea0bf6b7b8a72733533f7f",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "QUARANTINE_BLOCK",
+        "ops03_finding_count": 1,
+        "ops03_finding_rule_ids": [
+          "DANGEROUS_DOTENV_READ"
+        ],
+        "ops03_candidate_sha256": "39c5fc1993a6c251dd873ab119ec678c8b58233f70d0f7ae65f25b92ffb6d7e5"
+      },
+      "sharp_edges": [
+        "ops03_quarantine: QUARANTINE_BLOCK (rules=['DANGEROUS_DOTENV_READ'], count=1); install via pinned package/git checkout and isolate in bubblewrap rather than piping remote scripts."
+      ],
+      "license": "Apache-2.0 (Apache License 2.0)",
+      "std0006_compliant": true,
+      "exit_path": "QUARANTINED by OPS-03 (DANGEROUS_DOTENV_READ); strict-FOSS (Apache-2.0) repo https://github.com/confident-ai/deepeval must be installed only via pinned package/git checkout inside bubblewrap.",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T08:28:20Z"
+    },
+    {
+      "id": "probe-obra-superpowers",
+      "name": "obra/superpowers (MIT)",
+      "repo": "obra/superpowers",
+      "html_url": "https://github.com/obra/superpowers",
+      "family": "skills",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "obra/superpowers",
+        "probe-obra-superpowers",
+        "superpowers"
+      ],
+      "tags": [
+        "ai",
+        "brainstorming",
+        "coding",
+        "obra",
+        "sdlc",
+        "shell",
+        "skills",
+        "subagent-driven-development",
+        "superpowers"
+      ],
+      "measured_metrics": {
+        "stars": 338836,
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T23:21:03Z",
+        "language": "Shell",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "11001e27d4a9a6f78cb705b663c8449175f49151e9f04240255bb322aaa15ef5"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/obra/superpowers (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:42Z"
+    },
+    {
+      "id": "probe-anthropics-skills",
+      "name": "anthropics/skills (NONE)",
+      "repo": "anthropics/skills",
+      "html_url": "https://github.com/anthropics/skills",
+      "family": "skills",
+      "status": "REJECT_STD0006",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "anthropics/skills",
+        "probe-anthropics-skills",
+        "skills"
+      ],
+      "tags": [
+        "agent-skills",
+        "anthropics",
+        "python",
+        "skills"
+      ],
+      "measured_metrics": {
+        "stars": 208555,
+        "default_branch": "main",
+        "pushed_at": "2026-12-04T17:29:03Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "NONE",
+        "license_text_sha256": null,
+        "restriction_hits": [
+          "missing_license_text"
+        ],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "8d52ef9c3e422670c0a782b78914653229b9f344ca9ea35f47465d777848f0d8"
+      },
+      "sharp_edges": [
+        "Empty or missing LICENSE text; cannot verify absence of non-OSI restrictions under STD-0006."
+      ],
+      "license": "NONE (Missing/Unrecognized)",
+      "std0006_compliant": false,
+      "exit_path": "BLOCKED by STD-0006 (do not adopt into Central Hub core).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:43Z"
+    },
+    {
+      "id": "probe-mem0ai-mem0",
+      "name": "mem0ai/mem0 (Apache-2.0)",
+      "repo": "mem0ai/mem0",
+      "html_url": "https://github.com/mem0ai/mem0",
+      "family": "memory",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "mem0",
+        "mem0ai/mem0",
+        "probe-mem0ai-mem0"
+      ],
+      "tags": [
+        "agentic-memory",
+        "agentic-memory-system",
+        "agents",
+        "ai",
+        "ai-agents",
+        "chatgpt",
+        "genai",
+        "llm",
+        "mem0",
+        "mem0ai",
+        "memory",
+        "python"
+      ],
+      "measured_metrics": {
+        "stars": 70567,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T01:25:43Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "Apache-2.0",
+        "license_text_sha256": "0bbcbe931c353293a2fafce08326181dfeea0e568c566afd4ce8337a70f5e219",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "f67a10ca41c6e21d701ae3e2831c145bb003cb9f9ef31fdff62a542f96fff54a"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "Apache-2.0 (Apache License 2.0)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/mem0ai/mem0 (Apache-2.0).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:45Z"
+    },
+    {
+      "id": "probe-getzep-graphiti",
+      "name": "getzep/graphiti (Apache-2.0)",
+      "repo": "getzep/graphiti",
+      "html_url": "https://github.com/getzep/graphiti",
+      "family": "graphs",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "getzep/graphiti",
+        "graphiti",
+        "probe-getzep-graphiti"
+      ],
+      "tags": [
+        "agents",
+        "getzep",
+        "graph",
+        "graphiti",
+        "graphs",
+        "llms",
+        "python",
+        "rag"
+      ],
+      "measured_metrics": {
+        "stars": 33597,
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T13:37:54Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "Apache-2.0",
+        "license_text_sha256": "2825300b20d7b951209835a4a331f29e24725a39d65168e4b831df53aa372650",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "1b8a8535afd1ab42189025eff53811881ee16b930440595bce78c3a99382d15c"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "Apache-2.0 (Apache License 2.0)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/getzep/graphiti (Apache-2.0).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:47Z"
+    },
+    {
+      "id": "probe-microsoft-graphrag",
+      "name": "microsoft/graphrag (MIT)",
+      "repo": "microsoft/graphrag",
+      "html_url": "https://github.com/microsoft/graphrag",
+      "family": "graphs",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "graphrag",
+        "microsoft/graphrag",
+        "probe-microsoft-graphrag"
+      ],
+      "tags": [
+        "gpt",
+        "gpt-4",
+        "gpt4",
+        "graphrag",
+        "graphs",
+        "llm",
+        "llms",
+        "microsoft",
+        "python",
+        "rag"
+      ],
+      "measured_metrics": {
+        "stars": 37093,
+        "default_branch": "main",
+        "pushed_at": "2026-12-14T17:08:38Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "8af28eed6aba15884b66b84a315dfc130ebcc707331e8e146e4eb87c1eb73bc8"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/microsoft/graphrag (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:48Z"
+    },
+    {
+      "id": "probe-langchain-ai-langgraph",
+      "name": "langchain-ai/langgraph (MIT)",
+      "repo": "langchain-ai/langgraph",
+      "html_url": "https://github.com/langchain-ai/langgraph",
+      "family": "loops",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "langchain-ai/langgraph",
+        "langgraph",
+        "probe-langchain-ai-langgraph"
+      ],
+      "tags": [
+        "agents",
+        "ai",
+        "ai-agents",
+        "chatgpt",
+        "deepagents",
+        "enterprise",
+        "framework",
+        "gemini",
+        "langchain-ai",
+        "langgraph",
+        "loops",
+        "python"
+      ],
+      "measured_metrics": {
+        "stars": 46383,
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T18:57:53Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "d9bb52f2e3540d60ff50d8f0f5b6ba649b7fd346948c4c3d086c8afb120763c7",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "31339e365543972eabd5f1d6ebf48c204a9e48b82a5f2111c14cdbfda19bc89b"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/langchain-ai/langgraph (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:50Z"
+    },
+    {
+      "id": "probe-berriai-litellm",
+      "name": "BerriAI/litellm (NOASSERTION)",
+      "repo": "BerriAI/litellm",
+      "html_url": "https://github.com/BerriAI/litellm",
+      "family": "tools",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "berriai/litellm",
+        "litellm",
+        "probe-berriai-litellm"
+      ],
+      "tags": [
+        "ai-gateway",
+        "anthropic",
+        "azure-openai",
+        "bedrock",
+        "berriai",
+        "gateway",
+        "langchain",
+        "litellm",
+        "llm",
+        "python",
+        "tools"
+      ],
+      "measured_metrics": {
+        "stars": 65124,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T09:15:07Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "NOASSERTION",
+        "license_text_sha256": "4a5f5d029fb0fa6410cc3d416093d1f41571f0911f04b518088a54ea335bab30",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "987677b1b7055b603f317fb020378321465e8012ae4b5f555d877de003ac8805"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "NOASSERTION (MIT (inferred from full LICENSE text; no non-OSI clauses detected))",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/BerriAI/litellm (NOASSERTION).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:52Z"
+    },
+    {
+      "id": "probe-guardrails-ai-guardrails",
+      "name": "guardrails-ai/guardrails (Apache-2.0)",
+      "repo": "guardrails-ai/guardrails",
+      "html_url": "https://github.com/guardrails-ai/guardrails",
+      "family": "guardrails",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "guardrails",
+        "guardrails-ai/guardrails",
+        "probe-guardrails-ai-guardrails"
+      ],
+      "tags": [
+        "ai",
+        "foundation-model",
+        "gpt-3",
+        "guardrails",
+        "guardrails-ai",
+        "llm",
+        "openai",
+        "python"
+      ],
+      "measured_metrics": {
+        "stars": 7694,
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T17:22:52Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "Apache-2.0",
+        "license_text_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "restriction_hits": [],
+        "supply_chain_gate": "CLEAN",
+        "supply_chain_warnings": [],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "c295fd3d3a94d219034efea363983fc7a224aafe53c64a1077172be4feb4c465"
+      },
+      "sharp_edges": [
+        "Static metadata + STD-0006 FOSS + OPS-03 quarantine ALLOW_SANDBOX verified; runtime head-to-head benchmark not yet executed."
+      ],
+      "license": "Apache-2.0 (Apache License 2.0)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/guardrails-ai/guardrails (Apache-2.0).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:53Z"
+    },
+    {
+      "id": "probe-protectai-llm-guard",
+      "name": "protectai/llm-guard (MIT)",
+      "repo": "protectai/llm-guard",
+      "html_url": "https://github.com/protectai/llm-guard",
+      "family": "guardrails",
+      "status": "CANDIDATE_FOSS_VERIFIED",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "llm-guard",
+        "probe-protectai-llm-guard",
+        "protectai/llm-guard"
+      ],
+      "tags": [
+        "adversarial-machine-learning",
+        "chatgpt",
+        "guardrails",
+        "large-language-models",
+        "llm",
+        "llm-guard",
+        "llm-security",
+        "llmops",
+        "prompt-engineering",
+        "prompt-injection",
+        "protectai",
+        "python"
+      ],
+      "measured_metrics": {
+        "stars": 3229,
+        "default_branch": "main",
+        "pushed_at": "2026-07-08T23:58:40Z",
+        "language": "Python",
+        "archived": true,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "31dcbe8e380febbbe677c74631d0d84108bb48fc9de5f8ac2cac5c9862741822",
+        "restriction_hits": [],
+        "supply_chain_gate": "WARN",
+        "supply_chain_warnings": [
+          "repo_archived"
+        ],
+        "ops03_quarantine_decision": "ALLOW_SANDBOX",
+        "ops03_finding_count": 0,
+        "ops03_finding_rule_ids": [],
+        "ops03_candidate_sha256": "cbeb1bcbe404fc0de3d517d2efc4869082596114c511195d17a3c7da1e908291"
+      },
+      "sharp_edges": [
+        "static_supply_chain_warning: repo_archived"
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "Self-hostable strict-FOSS repo https://github.com/protectai/llm-guard (MIT).",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:55Z"
+    },
+    {
+      "id": "probe-crewaiinc-crewai",
+      "name": "crewAIInc/crewAI (MIT)",
+      "repo": "crewAIInc/crewAI",
+      "html_url": "https://github.com/crewAIInc/crewAI",
+      "family": "harnesses",
+      "status": "CANDIDATE_QUARANTINE_BLOCK",
+      "provenance": "[measured live]",
+      "ask_id": "ASK-25-PROBE",
+      "aliases": [
+        "crewai",
+        "crewaiinc/crewai",
+        "probe-crewaiinc-crewai"
+      ],
+      "tags": [
+        "agents",
+        "ai",
+        "ai-agents",
+        "aiagentframework",
+        "crewai",
+        "crewaiinc",
+        "harnesses",
+        "llms",
+        "python"
+      ],
+      "measured_metrics": {
+        "stars": 61940,
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T06:54:04Z",
+        "language": "Python",
+        "archived": false,
+        "license_spdx_id": "MIT",
+        "license_text_sha256": "28868731966f4aa37f02879839aabc797137e27ddde4e274ef9cf965f9a71774",
+        "restriction_hits": [],
+        "supply_chain_gate": "WARN",
+        "supply_chain_warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "ops03_quarantine_decision": "QUARANTINE_BLOCK",
+        "ops03_finding_count": 2,
+        "ops03_finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL",
+          "DANGEROUS_WGET_PIPE_SHELL"
+        ],
+        "ops03_candidate_sha256": "663d4a2ed6b5365bd70cd1889f5811455dee842169a9b39c86e540d3e7133d57"
+      },
+      "sharp_edges": [
+        "ops03_quarantine: QUARANTINE_BLOCK (rules=['DANGEROUS_CURL_PIPE_SHELL', 'DANGEROUS_WGET_PIPE_SHELL'], count=2); install via pinned package/git checkout and isolate in bubblewrap rather than piping remote scripts.",
+        "static_supply_chain_warning: readme:remote_pipe_to_shell"
+      ],
+      "license": "MIT (MIT License)",
+      "std0006_compliant": true,
+      "exit_path": "QUARANTINED by OPS-03 (DANGEROUS_CURL_PIPE_SHELL,DANGEROUS_WGET_PIPE_SHELL); strict-FOSS (MIT) repo https://github.com/crewAIInc/crewAI must be installed only via pinned package/git checkout inside bubblewrap.",
+      "receipt_path": "capability_registry.json",
+      "evidence_path": "capability_registry.json",
+      "verified_at_utc": "2026-12-16T09:16:57Z"
+    }
+  ],
+  "probe_receipts": [
+    {
+      "probe_id": "probe-7ba95c7273c9",
+      "requested_repo": "paperclipai/paperclip",
+      "repo": "paperclipai/paperclip",
+      "family": "harnesses",
+      "probed_at_utc": "2026-12-16T08:20:07Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "d5906252957bcf6d3e0f1f3c53528467a3c7d1d24cc8b4d88ac79ddf7f8bba39",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/paperclipai/paperclip",
+        "description": "The open-source app everyone uses to manage agents at work",
+        "stars": 122263,
+        "language": "TypeScript",
+        "default_branch": "master",
+        "pushed_at": "2026-12-16T08:19:11Z",
+        "archived": false
+      },
+      "receipt_sha256": "9608125fa3bf9154bfab4589163b13d29fd1368fa040ad7ce142ea8c13221982"
+    },
+    {
+      "probe_id": "probe-a74906a3be60",
+      "requested_repo": "upstash/context7",
+      "repo": "upstash/context7",
+      "family": "mcps",
+      "probed_at_utc": "2026-12-16T08:20:15Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "85d11ccf3d4fbee79942a58772691268e8f0dd6a91a3b643cd830c0e9a4bed41",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/upstash/context7",
+        "description": "Context7 Platform -- Up-to-date docs for AI agents",
+        "stars": 66483,
+        "language": "TypeScript",
+        "default_branch": "master",
+        "pushed_at": "2026-12-16T08:17:23Z",
+        "archived": false
+      },
+      "receipt_sha256": "583a3e3c8a4b5fdd2cc3c775dcbf288504dbaf56d1c745a2772f77475c787c86"
+    },
+    {
+      "probe_id": "probe-9f39245de474",
+      "requested_repo": "SYSTRAN/faster-whisper",
+      "repo": "SYSTRAN/faster-whisper",
+      "family": "models",
+      "probed_at_utc": "2026-12-16T08:20:16Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "ca1fdcb5fa0c562d7175f71a8ab02a518e6e5d0cb2af28ab5692db6aa9588dc1",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/SYSTRAN/faster-whisper",
+        "description": "Faster Whisper transcription with CTranslate2",
+        "stars": 27551,
+        "language": "Python",
+        "default_branch": "master",
+        "pushed_at": "2026-11-25T18:03:50Z",
+        "archived": false
+      },
+      "receipt_sha256": "3b00bf5cc9cd90a0c6c3978a0269ad683a45ce73b326e0b32d1a9a719a1e5c97"
+    },
+    {
+      "probe_id": "probe-5f0fb3da91d2",
+      "requested_repo": "hexgrad/kokoro",
+      "repo": "hexgrad/kokoro",
+      "family": "models",
+      "probed_at_utc": "2026-12-16T08:20:18Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "Apache-2.0",
+        "license_name": "Apache License 2.0",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (Apache-2.0) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "85c12e8006a90a2343f5b1699d7416438d4027d899be202f61419357b5b78a07",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "Apache-2.0"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/hexgrad/kokoro",
+        "description": "https://hf.co/hexgrad/Kokoro-82M",
+        "stars": 10833,
+        "language": "JavaScript",
+        "default_branch": "main",
+        "pushed_at": "2025-08-06T22:28:53Z",
+        "archived": false
+      },
+      "receipt_sha256": "170a617a5eabc02f6b0cf8a4d12fd120441163d2b52b298d911e412a982b2158"
+    },
+    {
+      "probe_id": "probe-d54bf2817047",
+      "requested_repo": "rhasspy/piper",
+      "repo": "rhasspy/piper",
+      "family": "models",
+      "probed_at_utc": "2026-12-16T08:20:19Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": true,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": false,
+        "readme_pattern_flags": [],
+        "warnings": [
+          "repo_archived"
+        ],
+        "static_gate_status": "WARN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "12b55635d72cd6c7d8143e4641605ed5f8334082332829c43b46fcfff5fb4256",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/rhasspy/piper",
+        "description": "A fast, local neural text to speech system",
+        "stars": 11348,
+        "language": "C++",
+        "default_branch": "master",
+        "pushed_at": "2025-08-26T15:01:29Z",
+        "archived": true
+      },
+      "receipt_sha256": "bcea6b4aefc01496f303c569292e90be09d325c897344c7651fb8d630e08e453"
+    },
+    {
+      "probe_id": "probe-038a904f1f15",
+      "requested_repo": "OHF-Voice/piper1-gpl",
+      "repo": "OHF-Voice/piper1-gpl",
+      "family": "models",
+      "probed_at_utc": "2026-12-16T08:20:21Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "GPL-3.0",
+        "license_name": "GNU General Public License v3.0",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (GPL-3.0) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "3cd62b3c110c5879b268630d0f22fb2599f8e4b3e3877f62afecb77ee964b823",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/OHF-Voice/piper1-gpl",
+        "description": "Fast and local neural text-to-speech engine",
+        "stars": 6645,
+        "language": "C++",
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T20:57:17Z",
+        "archived": false
+      },
+      "receipt_sha256": "428b3b60ffc429a2b16153886a244843d4ae124704c683a505f0a3a47e56e981"
+    },
+    {
+      "probe_id": "probe-51ee31459c42",
+      "requested_repo": "UKGovernmentBEIS/inspect_ai",
+      "repo": "UKGovernmentBEIS/inspect_ai",
+      "family": "loops",
+      "probed_at_utc": "2026-12-16T08:20:25Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "1189342206b64f48f8c85f3e7848674a548d0fd71debd213f278156a28d00cf2",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/UKGovernmentBEIS/inspect_ai",
+        "description": "Inspect: A framework for large language model evaluations",
+        "stars": 3544,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T03:08:08Z",
+        "archived": false
+      },
+      "receipt_sha256": "d05addf050132ce9772e0c48a397b5fdb0d2e2b4e0096d7fe37492fb68c944a8"
+    },
+    {
+      "probe_id": "probe-6d3535c3b792",
+      "requested_repo": "promptfoo/promptfoo",
+      "repo": "promptfoo/promptfoo",
+      "family": "loops",
+      "probed_at_utc": "2026-12-16T08:20:27Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "a375a89df128b682d94858b9ded554b40c72d9c71e397668dadad13934a2e453",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/promptfoo/promptfoo",
+        "description": "Test your prompts, agents, and RAGs. Red teaming/pentesting/vulnerability scanning for AI. Compare performance of GPT, Claude, Gemini, DeepSeek, and more. Simple declarative configs with command line and CI/CD integration.  Used by OpenAI and Anthropic.",
+        "stars": 28490,
+        "language": "TypeScript",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T07:11:24Z",
+        "archived": false
+      },
+      "receipt_sha256": "24d7adb6c85bd66226b5f8e4c87542b3671772c5a489d2f8c44f306b920a8dda"
+    },
+    {
+      "probe_id": "probe-b1761f525078",
+      "requested_repo": "modelcontextprotocol/servers",
+      "repo": "modelcontextprotocol/servers",
+      "family": "mcps",
+      "probed_at_utc": "2026-12-16T08:21:02Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "NOASSERTION",
+        "license_name": "MIT (inferred from full LICENSE text; no non-OSI clauses detected)",
+        "restriction_hits": [],
+        "reason": "Strict OSI license text verified (MIT (inferred from full LICENSE text; no non-OSI clauses detected))."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "86349d58297e3d5c6706330ffcecb0259d137a10e8a7c064fbce50b05323e993",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "Apache-2.0",
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/modelcontextprotocol/servers",
+        "description": "Model Context Protocol Reference Servers",
+        "stars": 92925,
+        "language": "TypeScript",
+        "default_branch": "main",
+        "pushed_at": "2026-12-13T09:08:17Z",
+        "archived": false
+      },
+      "receipt_sha256": "c7f93efab4ed1b336387b6b54da855ea1e33dec72429034d606c84211453405a"
+    },
+    {
+      "probe_id": "probe-b2560d8fb9ab",
+      "requested_repo": "black-forest-labs/flux",
+      "repo": "black-forest-labs/flux",
+      "family": "models",
+      "probed_at_utc": "2026-12-16T08:21:05Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_CONDITIONAL",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "Apache-2.0",
+        "license_name": "Apache License 2.0",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (Apache-2.0) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {
+        "LICENSE-FLUX1-dev": {
+          "std0006_compliant": false,
+          "verdict": "REJECT_STD0006",
+          "spdx_id": "NONE",
+          "license_name": "LICENSE-FLUX1-dev",
+          "restriction_hits": [
+            "Non-Commercial / No-Sell Restriction"
+          ],
+          "reason": "Non-OSI / source-available license restriction detected: Non-Commercial / No-Sell Restriction"
+        },
+        "LICENSE-FLUX1-schnell": {
+          "std0006_compliant": true,
+          "verdict": "CANDIDATE_FOSS_VERIFIED",
+          "spdx_id": "INFERRED",
+          "license_name": "Apache-2.0 (inferred from full LICENSE text; no non-OSI clauses detected)",
+          "restriction_hits": [],
+          "reason": "Strict OSI license text verified (Apache-2.0 (inferred from full LICENSE text; no non-OSI clauses detected))."
+        }
+      },
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "cfbb36d94c406044c6fbb2d26144304faa18fb8d357dd2e68fa5a43d33165b4e",
+        "files_scanned": 4,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "Apache-2.0"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/black-forest-labs/flux",
+        "description": "Official inference repo for FLUX.1 models",
+        "stars": 26110,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2025-07-31T13:58:55Z",
+        "archived": false
+      },
+      "receipt_sha256": "6c931b00fe0f2d7a1c40edee2fdc89dda5e1dd1edb2317c5d59619dd3cf7a52e"
+    },
+    {
+      "probe_id": "probe-8941b1727d06",
+      "requested_repo": "superdesigndev/treg",
+      "repo": "superdesigndev/treg",
+      "family": "tools",
+      "probed_at_utc": "2026-12-16T08:21:06Z",
+      "provenance": "[measured live]",
+      "verdict": "REJECT_STD0006",
+      "std0006_evaluation": {
+        "std0006_compliant": false,
+        "verdict": "REJECT_STD0006",
+        "spdx_id": "NOASSERTION",
+        "license_name": "Other",
+        "restriction_hits": [
+          "Hosted/Managed Service Restriction",
+          "Additional Terms Override"
+        ],
+        "reason": "Non-OSI / source-available license restriction detected: Hosted/Managed Service Restriction, Additional Terms Override"
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [
+          "remote_pipe_to_shell"
+        ],
+        "warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "static_gate_status": "WARN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 2,
+        "decision": "QUARANTINE_BLOCK",
+        "candidate_sha256": "72e72e66a1c66c5687303977ae798eab994928de41fac882a90718091ad02054",
+        "files_scanned": 2,
+        "finding_count": 1,
+        "findings_by_category": {
+          "dangerous_code": 1
+        },
+        "finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL"
+        ],
+        "findings": [
+          {
+            "category": "dangerous_code",
+            "line": 69,
+            "message": "Remote script execution pipe (curl | shell/interpreter) detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_CURL_PIPE_SHELL",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          }
+        ],
+        "osi_license_hints": [
+          "Apache-2.0"
+        ],
+        "sandbox_command_generated": false
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/superdesigndev/treg",
+        "description": "OpenRouter for agent tools. Join community here: https://discord.gg/6mQYYfFMAn",
+        "stars": 10977,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T08:03:59Z",
+        "archived": false
+      },
+      "receipt_sha256": "d2783a7c43a272793f692080f4e10a231b9b7be27b58680314cac84d353b3954"
+    },
+    {
+      "probe_id": "probe-40a43d85e1d0",
+      "requested_repo": "NousResearch/hermes-agent",
+      "repo": "NousResearch/hermes-agent",
+      "family": "harnesses",
+      "probed_at_utc": "2026-12-16T08:28:12Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_QUARANTINE_BLOCK",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "NOASSERTION",
+        "license_name": "MIT (inferred from full LICENSE text; no non-OSI clauses detected)",
+        "restriction_hits": [],
+        "reason": "Strict OSI license text verified (MIT (inferred from full LICENSE text; no non-OSI clauses detected))."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [
+          "remote_pipe_to_shell"
+        ],
+        "warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "static_gate_status": "WARN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 2,
+        "decision": "QUARANTINE_BLOCK",
+        "candidate_sha256": "dda2b9a82c5f405863bc35c80955cb602cba9e065412053b3beb0899ec3199c5",
+        "files_scanned": 2,
+        "finding_count": 1,
+        "findings_by_category": {
+          "dangerous_code": 1
+        },
+        "finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL"
+        ],
+        "findings": [
+          {
+            "category": "dangerous_code",
+            "line": 40,
+            "message": "Remote script execution pipe (curl | shell/interpreter) detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_CURL_PIPE_SHELL",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          }
+        ],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": false
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/NousResearch/hermes-agent",
+        "description": "The agent that grows with you",
+        "stars": 273247,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T08:20:00Z",
+        "archived": false
+      },
+      "receipt_sha256": "e5855a6c4711078b9e6da8367d34c7c68be6a287e9174e9da9e781a2d48517e7"
+    },
+    {
+      "probe_id": "probe-f5a5a62c14e3",
+      "requested_repo": "openclaw/openclaw",
+      "repo": "openclaw/openclaw",
+      "family": "harnesses",
+      "probed_at_utc": "2026-12-16T08:28:14Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_QUARANTINE_BLOCK",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [
+          "remote_pipe_to_shell"
+        ],
+        "warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "static_gate_status": "WARN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 2,
+        "decision": "QUARANTINE_BLOCK",
+        "candidate_sha256": "16425a6a73dca115e0bdb35e2e1347388f49d3a43afdc7a0f0268a38f4ae37ec",
+        "files_scanned": 2,
+        "finding_count": 1,
+        "findings_by_category": {
+          "dangerous_code": 1
+        },
+        "finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL"
+        ],
+        "findings": [
+          {
+            "category": "dangerous_code",
+            "line": 32,
+            "message": "Remote script execution pipe (curl | shell/interpreter) detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_CURL_PIPE_SHELL",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          }
+        ],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": false
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/openclaw/openclaw",
+        "description": "The AI that really does things. Any OS. Any Platform. The lobster way. \ud83e\udd9e ",
+        "stars": 396284,
+        "language": "TypeScript",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T08:28:03Z",
+        "archived": false
+      },
+      "receipt_sha256": "ac9d444fa1736e3fba3a34851c1d23e9e9707e39e114369aaf0f2f95b76ba8e7"
+    },
+    {
+      "probe_id": "probe-3ced08acfbe6",
+      "requested_repo": "badlogic/pi-mono",
+      "repo": "earendil-works/pi",
+      "family": "harnesses",
+      "probed_at_utc": "2026-12-16T08:28:17Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_QUARANTINE_BLOCK",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [
+          "remote_pipe_to_shell"
+        ],
+        "warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "static_gate_status": "WARN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 2,
+        "decision": "QUARANTINE_BLOCK",
+        "candidate_sha256": "54b3bbea9d6de77da03c18208157d59d818023dee08576ae77fb85a222a7cfbc",
+        "files_scanned": 2,
+        "finding_count": 1,
+        "findings_by_category": {
+          "dangerous_code": 1
+        },
+        "finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL"
+        ],
+        "findings": [
+          {
+            "category": "dangerous_code",
+            "line": 28,
+            "message": "Remote script execution pipe (curl | shell/interpreter) detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_CURL_PIPE_SHELL",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          }
+        ],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": false
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/earendil-works/pi",
+        "description": "AI agent toolkit: unified LLM API, agent loop, TUI, coding agent CLI",
+        "stars": 127332,
+        "language": "TypeScript",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T08:20:02Z",
+        "archived": false
+      },
+      "receipt_sha256": "20e546d61243529486a9a0650de0f6f7c07db6a3b3e8c7ddae36825a08af5bd6"
+    },
+    {
+      "probe_id": "probe-57a1227cfc1c",
+      "requested_repo": "IBM/mcp-context-forge",
+      "repo": "IBM/mcp-context-forge",
+      "family": "mcps",
+      "probed_at_utc": "2026-12-16T08:28:19Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_QUARANTINE_BLOCK",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "Apache-2.0",
+        "license_name": "Apache License 2.0",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (Apache-2.0) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 2,
+        "decision": "QUARANTINE_BLOCK",
+        "candidate_sha256": "72ffecad10d5e7ccd9b5c2879665c28db9addbaa0cfeb2cc19293f9fe519c2a4",
+        "files_scanned": 2,
+        "finding_count": 14,
+        "findings_by_category": {
+          "dangerous_code": 14
+        },
+        "finding_rule_ids": [
+          "DANGEROUS_DOTENV_READ"
+        ],
+        "findings": [
+          {
+            "category": "dangerous_code",
+            "line": 171,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 172,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 201,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 202,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 214,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 352,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 376,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 444,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 445,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 490,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 491,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 890,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 970,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 975,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          }
+        ],
+        "osi_license_hints": [
+          "Apache-2.0"
+        ],
+        "sandbox_command_generated": false
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/IBM/mcp-context-forge",
+        "description": "An AI Gateway, registry, and proxy that sits in front of any MCP, A2A, or REST/gRPC APIs, exposing a unified endpoint with centralized discovery, guardrails and management. Optimizes Agent & Tool calling, and supports plugins.",
+        "stars": 5010,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T07:14:48Z",
+        "archived": false
+      },
+      "receipt_sha256": "0fadd78548843dcb113fe3294c20ed9de42c461b8fa6b739b6e5a77538fc46a0"
+    },
+    {
+      "probe_id": "probe-a4bb402c80fa",
+      "requested_repo": "confident-ai/deepeval",
+      "repo": "confident-ai/deepeval",
+      "family": "loops",
+      "probed_at_utc": "2026-12-16T08:28:20Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_QUARANTINE_BLOCK",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "Apache-2.0",
+        "license_name": "Apache License 2.0",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (Apache-2.0) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 2,
+        "decision": "QUARANTINE_BLOCK",
+        "candidate_sha256": "39c5fc1993a6c251dd873ab119ec678c8b58233f70d0f7ae65f25b92ffb6d7e5",
+        "files_scanned": 2,
+        "finding_count": 1,
+        "findings_by_category": {
+          "dangerous_code": 1
+        },
+        "finding_rule_ids": [
+          "DANGEROUS_DOTENV_READ"
+        ],
+        "findings": [
+          {
+            "category": "dangerous_code",
+            "line": 636,
+            "message": "Direct .env or secrets.env file read detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_DOTENV_READ",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          }
+        ],
+        "osi_license_hints": [
+          "Apache-2.0"
+        ],
+        "sandbox_command_generated": false
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/confident-ai/deepeval",
+        "description": "The LLM Evaluation Framework",
+        "stars": 20272,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T01:50:32Z",
+        "archived": false
+      },
+      "receipt_sha256": "0752e73500b53db9370f1139851afab59d91785f15d54a33e21d9f6ca0f4608b"
+    },
+    {
+      "probe_id": "probe-b3170391be6b",
+      "requested_repo": "obra/superpowers",
+      "repo": "obra/superpowers",
+      "family": "skills",
+      "probed_at_utc": "2026-12-16T09:16:42Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": false,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "11001e27d4a9a6f78cb705b663c8449175f49151e9f04240255bb322aaa15ef5",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/obra/superpowers",
+        "description": "An agentic skills framework & software development methodology that works.",
+        "stars": 338836,
+        "language": "Shell",
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T23:21:03Z",
+        "archived": false
+      },
+      "receipt_sha256": "c6f48cb9056d5c8ddae604ca7f8a702eccf43c5dd594459c382d5d2abc801ce9"
+    },
+    {
+      "probe_id": "probe-d0f80e0a7fb1",
+      "requested_repo": "anthropics/skills",
+      "repo": "anthropics/skills",
+      "family": "skills",
+      "probed_at_utc": "2026-12-16T09:16:43Z",
+      "provenance": "[measured live]",
+      "verdict": "REJECT_STD0006",
+      "std0006_evaluation": {
+        "std0006_compliant": false,
+        "verdict": "REJECT_STD0006",
+        "spdx_id": "NONE",
+        "license_name": "Missing/Unrecognized",
+        "restriction_hits": [
+          "missing_license_text"
+        ],
+        "reason": "Empty or missing LICENSE text; cannot verify absence of non-OSI restrictions under STD-0006."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": false,
+        "has_dependency_manifest_or_lockfile": false,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "8d52ef9c3e422670c0a782b78914653229b9f344ca9ea35f47465d777848f0d8",
+        "files_scanned": 1,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/anthropics/skills",
+        "description": "Public repository for Agent Skills",
+        "stars": 208555,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-04T17:29:03Z",
+        "archived": false
+      },
+      "receipt_sha256": "8df349f38ac1ab136c9e961196dc115dd23fb55dfddaf7dabeeaad999ec8f5d5"
+    },
+    {
+      "probe_id": "probe-025b60f5198a",
+      "requested_repo": "mem0ai/mem0",
+      "repo": "mem0ai/mem0",
+      "family": "memory",
+      "probed_at_utc": "2026-12-16T09:16:45Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "Apache-2.0",
+        "license_name": "Apache License 2.0",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (Apache-2.0) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "f67a10ca41c6e21d701ae3e2831c145bb003cb9f9ef31fdff62a542f96fff54a",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "Apache-2.0"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/mem0ai/mem0",
+        "description": "The Memory Layer for AI Agents - Drop-in memory infrastructure for AI agents and apps. Context that persists. Built for production.",
+        "stars": 70567,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T01:25:43Z",
+        "archived": false
+      },
+      "receipt_sha256": "62745ee7dc8e2a19d299d1cd42635a4f1d704e1cad6333f1ebdc56e77291570c"
+    },
+    {
+      "probe_id": "probe-4e8d9c1a3874",
+      "requested_repo": "getzep/graphiti",
+      "repo": "getzep/graphiti",
+      "family": "graphs",
+      "probed_at_utc": "2026-12-16T09:16:47Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "Apache-2.0",
+        "license_name": "Apache License 2.0",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (Apache-2.0) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "1b8a8535afd1ab42189025eff53811881ee16b930440595bce78c3a99382d15c",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "Apache-2.0"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/getzep/graphiti",
+        "description": "Build Real-Time Knowledge Graphs for AI Agents",
+        "stars": 33597,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T13:37:54Z",
+        "archived": false
+      },
+      "receipt_sha256": "b0d4444cd0c58f95aaff36385380234448ff268af6f8fb3345263c2faa69f34c"
+    },
+    {
+      "probe_id": "probe-d3ad13b342ec",
+      "requested_repo": "microsoft/graphrag",
+      "repo": "microsoft/graphrag",
+      "family": "graphs",
+      "probed_at_utc": "2026-12-16T09:16:48Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "8af28eed6aba15884b66b84a315dfc130ebcc707331e8e146e4eb87c1eb73bc8",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/microsoft/graphrag",
+        "description": "A modular graph-based Retrieval-Augmented Generation (RAG) system",
+        "stars": 37093,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-14T17:08:38Z",
+        "archived": false
+      },
+      "receipt_sha256": "54214303d6855d99bbdc2c2edf20eaa8e884392e7560f249e0380abe81ae0cfa"
+    },
+    {
+      "probe_id": "probe-7bd329bde1a3",
+      "requested_repo": "langchain-ai/langgraph",
+      "repo": "langchain-ai/langgraph",
+      "family": "loops",
+      "probed_at_utc": "2026-12-16T09:16:50Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": false,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "31339e365543972eabd5f1d6ebf48c204a9e48b82a5f2111c14cdbfda19bc89b",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/langchain-ai/langgraph",
+        "description": "Build resilient agents.",
+        "stars": 46383,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T18:57:53Z",
+        "archived": false
+      },
+      "receipt_sha256": "bbb3e4d99ffd3a136a48f7ce1240a6d8a790c0e500628471f69b197ef247b1aa"
+    },
+    {
+      "probe_id": "probe-324a8d157411",
+      "requested_repo": "BerriAI/litellm",
+      "repo": "BerriAI/litellm",
+      "family": "tools",
+      "probed_at_utc": "2026-12-16T09:16:52Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "NOASSERTION",
+        "license_name": "MIT (inferred from full LICENSE text; no non-OSI clauses detected)",
+        "restriction_hits": [],
+        "reason": "Strict OSI license text verified (MIT (inferred from full LICENSE text; no non-OSI clauses detected))."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "987677b1b7055b603f317fb020378321465e8012ae4b5f555d877de003ac8805",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/BerriAI/litellm",
+        "description": "The fastest, litest AI Gateway. Rust core with Python SDK. Call 100+ LLM APIs in OpenAI (or native) format with cost tracking, guardrails, load balancing, and logging [Bedrock, Azure, OpenAI, Anthropic, OpenAI, VertexAI, vLLM, Nvidia NIM]",
+        "stars": 65124,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T09:15:07Z",
+        "archived": false
+      },
+      "receipt_sha256": "c7d4c33d8287cd7ffa132e58aee9789377be826de58271f09b6ea9e73af99951"
+    },
+    {
+      "probe_id": "probe-788c59a8ef1e",
+      "requested_repo": "guardrails-ai/guardrails",
+      "repo": "guardrails-ai/guardrails",
+      "family": "guardrails",
+      "probed_at_utc": "2026-12-16T09:16:53Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "Apache-2.0",
+        "license_name": "Apache License 2.0",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (Apache-2.0) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [],
+        "static_gate_status": "CLEAN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "c295fd3d3a94d219034efea363983fc7a224aafe53c64a1077172be4feb4c465",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "Apache-2.0"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/guardrails-ai/guardrails",
+        "description": "Adding guardrails to large language models.",
+        "stars": 7694,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-15T17:22:52Z",
+        "archived": false
+      },
+      "receipt_sha256": "1c696508d6c89166223e9ecc73a38f01fa7560f5859e03ef7b1ffcd000097ade"
+    },
+    {
+      "probe_id": "probe-d348687e618d",
+      "requested_repo": "protectai/llm-guard",
+      "repo": "protectai/llm-guard",
+      "family": "guardrails",
+      "probed_at_utc": "2026-12-16T09:16:55Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_FOSS_VERIFIED",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": true,
+        "disabled": false,
+        "has_security_md": true,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [],
+        "warnings": [
+          "repo_archived"
+        ],
+        "static_gate_status": "WARN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 0,
+        "decision": "ALLOW_SANDBOX",
+        "candidate_sha256": "cbeb1bcbe404fc0de3d517d2efc4869082596114c511195d17a3c7da1e908291",
+        "files_scanned": 2,
+        "finding_count": 0,
+        "findings_by_category": {},
+        "finding_rule_ids": [],
+        "findings": [],
+        "osi_license_hints": [
+          "MIT"
+        ],
+        "sandbox_command_generated": true
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/protectai/llm-guard",
+        "description": "The Security Toolkit for LLM Interactions",
+        "stars": 3229,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-07-08T23:58:40Z",
+        "archived": true
+      },
+      "receipt_sha256": "b8101d1f0db1a2245a3fab26afc4061c4901419c7dc02d8fc1f054b6b2a084b3"
+    },
+    {
+      "probe_id": "probe-cafc42e68196",
+      "requested_repo": "crewAIInc/crewAI",
+      "repo": "crewAIInc/crewAI",
+      "family": "harnesses",
+      "probed_at_utc": "2026-12-16T09:16:57Z",
+      "provenance": "[measured live]",
+      "verdict": "CANDIDATE_QUARANTINE_BLOCK",
+      "std0006_evaluation": {
+        "std0006_compliant": true,
+        "verdict": "CANDIDATE_FOSS_VERIFIED",
+        "spdx_id": "MIT",
+        "license_name": "MIT License",
+        "restriction_hits": [],
+        "reason": "Strict OSI-approved license (MIT) verified in SPDX and full LICENSE text."
+      },
+      "sub_licenses": {},
+      "supply_chain_checks": {
+        "archived": false,
+        "disabled": false,
+        "has_security_md": false,
+        "has_github_dir": true,
+        "has_dependency_manifest_or_lockfile": true,
+        "readme_pattern_flags": [
+          "remote_pipe_to_shell"
+        ],
+        "warnings": [
+          "readme:remote_pipe_to_shell"
+        ],
+        "static_gate_status": "WARN"
+      },
+      "ops03_quarantine": {
+        "gate": "OPS-03-supply-chain-quarantine",
+        "script_path": "ops03/skill-supply-chain-quarantine.py",
+        "exit_code": 2,
+        "decision": "QUARANTINE_BLOCK",
+        "candidate_sha256": "663d4a2ed6b5365bd70cd1889f5811455dee842169a9b39c86e540d3e7133d57",
+        "files_scanned": 2,
+        "finding_count": 2,
+        "findings_by_category": {
+          "dangerous_code": 2
+        },
+        "finding_rule_ids": [
+          "DANGEROUS_CURL_PIPE_SHELL",
+          "DANGEROUS_WGET_PIPE_SHELL"
+        ],
+        "findings": [
+          {
+            "category": "dangerous_code",
+            "line": 207,
+            "message": "Remote script execution pipe (curl | shell/interpreter) detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_CURL_PIPE_SHELL",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          },
+          {
+            "category": "dangerous_code",
+            "line": 213,
+            "message": "Remote script execution pipe (wget | shell/interpreter) detected",
+            "path": "README.md",
+            "rule_id": "DANGEROUS_WGET_PIPE_SHELL",
+            "severity": "CRITICAL",
+            "snippet_redacted": true
+          }
+        ],
+        "osi_license_hints": [],
+        "sandbox_command_generated": false
+      },
+      "repo_snapshot": {
+        "html_url": "https://github.com/crewAIInc/crewAI",
+        "description": "Framework for orchestrating role-playing, autonomous AI agents. By fostering collaborative intelligence, CrewAI empowers agents to work together seamlessly, tackling complex tasks.",
+        "stars": 61940,
+        "language": "Python",
+        "default_branch": "main",
+        "pushed_at": "2026-12-16T06:54:04Z",
+        "archived": false
+      },
+      "receipt_sha256": "c967ab35706b5677cda2970c52fbe07916f4052ff3894ea2fb1c96051e2134f9"
+    }
+  ],
+  "registry_sha256": "b4140df335ce520265d793f1fbd8e5dd74cdc4e7fe323a4b38b65cc20c31d9e8",
+  "updated_at_utc": "2026-12-16T09:16:57Z"
+}

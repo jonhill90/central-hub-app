@@ -11,6 +11,7 @@ export const API_SURFACE: ApiOperation[] = [
   { method: "GET", path: "/api/v1/notebook/search", summary: "Notes whose title, tags, description or path match every word of q", tier: "signed-in" },
   { method: "GET", path: "/api/v1/notebook/graph", summary: "Every note of the notebook (at most 2,500) and the wikilinks and relative markdown links between them, for the 3D notebook graph (spec 0066)", tier: "signed-in" },
   { method: "GET", path: "/api/v1/dictionary", summary: "One page (24 cards) of the visual dictionary, the owner's 1,453 words and the 996 terms of arXiv:2608.21156v2, with the paper's word index for q (spec 0055)", tier: "signed-in" },
+  { method: "GET", path: "/api/v1/capabilities", summary: "ASK-25 grounded capability registry (51 capabilities across 11 primitive families), filterable by family, status, STD-0006 compliance and q", tier: "signed-in" },
   { method: "GET", path: "/api/v1/systems/proxmox", summary: "The latest Proxmox snapshot the platform delivered, or why there is none", tier: "signed-in" },
   { method: "GET", path: "/api/v1/work", summary: "The work graph the agents' notebook built (open tasks, owners, stalls), or why there is none", tier: "signed-in" },
   { method: "GET", path: "/api/v1/facts", summary: "Facts from the agents' bi-temporal fact graph, each with its evidence, or why there is no graph (spec 0014)", tier: "signed-in" },

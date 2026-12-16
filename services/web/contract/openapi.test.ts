@@ -70,6 +70,7 @@ const WORKBENCH: Record<string, string[]> = {
   '/api/v1/workbench/approvals/{approvalId}/reject': ['post'],
   '/api/v1/workbench/marketplace/import': ['post'],
   '/api/v1/workbench/paperclip/status': ['get'],
+  '/api/v1/workbench/paperclip/overview': ['get'],
   // Spec 0080: /studio's dashboards kept on the server.
   '/api/v1/studio/dashboards': ['get'],
   '/api/v1/studio/dashboards/{dashboardId}': ['get', 'put', 'delete'],

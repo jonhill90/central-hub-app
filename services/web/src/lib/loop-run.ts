@@ -11,6 +11,7 @@ const mem = (): string => process.env.HUB_LOOP_STATE_DIR ?? '/tmp/hub-loop'
 const API = 'https://api.anthropic.com/v1/claude_code/routines/%s/fire'
 const NAME = /^[a-z][a-z0-9-]{0,40}$/
 const TRIGGER = /^trig_[A-Za-z0-9]{10,60}$/
+const IDLE_NO_PROJECT = 'loop: no project has a trigger and a token'
 
 export const enabled = (): boolean => (process.env.HUB_LOOP === 'on' || process.env.HUB_LOOP === 'dry-run') && process.env.HUB_AUTH === 'oidc'
 const dry = (): boolean => process.env.HUB_LOOP === 'dry-run'   // decide and log, wake nothing, remember nothing
@@ -54,7 +55,7 @@ export async function tick(now: Date = new Date(), f: typeof fetch = fetch): Pro
   try {
     const cfg = config()
     const projects = Object.keys(cfg)
-    if (!projects.length) return ['loop: no project has a trigger and a token']
+    if (!projects.length) return [IDLE_NO_PROJECT]
     const d = decide(tasks(), projects, dry() ? { rings: {}, fires: {} } : load(), now)
     const log: string[] = d.unanswered.map((p) => `loop: ${p} unanswered after 3 wakes; restarts in 60 minutes`)
     let s = d.state
@@ -66,9 +67,23 @@ export async function tick(now: Date = new Date(), f: typeof fetch = fetch): Pro
   } finally { busy = false }
 }
 
-export function start(): void {
-  if (!enabled() || existsSync(path.join(mem(), 'stop'))) return
-  const run = () => tick().then((l) => l.forEach((x) => console.log(x))).catch((e) => console.log('loop: pass failed: ' + (e instanceof Error ? e.name : 'error')))
-  setInterval(run, 120000).unref()
-  run()
+export function start(log: (line: string) => void = console.log): () => void {
+  if (!enabled() || existsSync(path.join(mem(), 'stop'))) return () => {}
+  let idleLogged = false
+  const run = () => tick().then((lines) => {
+    if (lines.length === 1 && lines[0] === IDLE_NO_PROJECT) {
+      if (idleLogged) return
+      idleLogged = true
+    } else {
+      idleLogged = false
+    }
+    lines.forEach((x) => log(x))
+  }).catch((e) => {
+    idleLogged = false
+    log('loop: pass failed: ' + (e instanceof Error ? e.name : 'error'))
+  })
+  const timer = setInterval(run, 120000)
+  timer.unref()
+  void run()
+  return () => clearInterval(timer)
 }

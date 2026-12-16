@@ -30,14 +30,14 @@
   "coverage_count": 11,
   "capabilities": [
     {
-      "id": "markdown-vault-agent-notebook",
-      "name": "agent-notebook Markdown Vault (Layer 1 Canonical Prose)",
+      "id": "markdown-vault",
+      "name": "Markdown Vault (Layer 1 Canonical Prose)",
       "family": "knowledge",
       "status": "VERIFIED_CHAMPION",
       "provenance": "[measured live]",
       "ask_id": "ASK-23",
       "aliases": [
-        "agent-notebook",
+        "markdown-vault",
         "markdown_vault",
         "markdown vault",
         "obsidian vault",
@@ -134,7 +134,7 @@
       },
       "sharp_edges": [
         "0.0 abstention_accuracy in Track A: nearest-neighbor vector search always returns a chunk unless gated by a reranker/threshold.",
-        "Use as a stateless read/synthesis consumer backed by agent-notebook & facts-db, never sole source of truth."
+        "Use as a stateless read/synthesis consumer backed by markdown-vault & facts-db, never sole source of truth."
       ],
       "license": "MIT License (grounded-recall plugin.yaml) + Apache-2.0 (qwen3-embedding-0.6b)",
       "std0006_compliant": true,
@@ -244,12 +244,12 @@
       "measured_metrics": {
         "central_hub_runbooks_count": 4,
         "central_hub_runbooks_pr": "central-hub#1225",
-        "agent_notebook_playbook_pr": "agent-notebook#1380",
-        "agent_notebook_playbook_note_id": "2026121602192705",
+        "markdown_vault_playbook_pr": "markdown-vault#1380",
+        "markdown_vault_playbook_note_id": "2026121602192705",
         "central_hub_ci_green": true
       },
       "sharp_edges": [
-        "Per D-0026, polished system runbooks live in central-hub/docs/runbooks/ while distilled operational playbooks live in agent-notebook.",
+        "Per D-0026, polished system runbooks live in central-hub/docs/runbooks/ while distilled operational playbooks live in markdown-vault.",
         "Any new third-party skill must pass OPS-03 supply-chain quarantine before VPS sync."
       ],
       "license": "MIT / Markdown (Internal strict FOSS)",
@@ -326,7 +326,7 @@
         "verdict": "VERDICT: PASS"
       },
       "sharp_edges": [
-        "Never open PRs in external reference repos; auto-merge only CI-green Codex-verified PRs in central-hub, central-hub-app, agent-notebook."
+        "Never open PRs in external reference repos; auto-merge only CI-green Codex-verified PRs in central-hub, central-hub-app, markdown-vault."
       ],
       "license": "Git (GPL-2.0)",
       "std0006_compliant": true,
@@ -655,7 +655,7 @@
       ],
       "measured_metrics": {
         "stores_connected": [
-          "agent-notebook",
+          "markdown-vault",
           "hermes",
           "openclaw",
           "c1-facts-db"
@@ -4089,6 +4089,6 @@
       "receipt_sha256": "c967ab35706b5677cda2970c52fbe07916f4052ff3894ea2fb1c96051e2134f9"
     }
   ],
-  "registry_sha256": "b4140df335ce520265d793f1fbd8e5dd74cdc4e7fe323a4b38b65cc20c31d9e8",
+  "registry_sha256": "60c30d0c2d3eec3d0e1dbb4b6cfe9aac18b429e1d265dd704116e8acc8d198a7",
   "updated_at_utc": "2026-12-16T09:16:57Z"
 }

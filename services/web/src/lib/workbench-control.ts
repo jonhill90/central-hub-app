@@ -655,7 +655,8 @@ export const CONNECTOR_ACTIONS: Readonly<Record<string, Readonly<Record<string, 
   openbao: { sys_health: R(), list_mounts: R(), list_kv_keys: R('mount', 'prefix') }, // key names only, never a value
   kubernetes: { list_namespaces: R('limit'), list_pods: R('namespace', 'limit'), list_deployments: R('namespace', 'limit') },
   paperclip: {
-    paperclip_health: R(), paperclip_list_tasks: R('company', 'status', 'limit'), paperclip_get_task: R('task_id'),
+    paperclip_health: R(), paperclip_list_agents: R('company', 'limit'), paperclip_list_routines: R('company', 'limit'),
+    paperclip_list_tasks: R('company', 'status', 'limit'), paperclip_get_task: R('task_id'),
     paperclip_create_task: W('company', 'title', 'description'), paperclip_update_status: W('task_id', 'status'),
   },
 }

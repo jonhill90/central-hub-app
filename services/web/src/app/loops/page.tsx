@@ -3,6 +3,7 @@ import { hub, type RunList } from '@/lib/hub'
 import { BUNDLED_GRAPHS, graphsOrBundled } from '@/lib/bundled-graphs'
 import { GRAPH_FILE, type GraphTopology } from '@/lib/loop-control'
 import { LoopsWorkspaceClient } from '@/components/LoopsWorkspaceClient'
+import { VpsFleetStrip } from '@/components/VpsFleetStrip'
 import { parseLoopsView } from '@/lib/page-views'
 import { controlAllowed, startGraphs, viewGraphs, viewSchedules, viewTopology } from '../runs/control'
 
@@ -38,6 +39,7 @@ export default async function Loops({ searchParams }: { searchParams: Promise<Se
         <h1><Workflow size={24} aria-hidden="true" /> Workflows</h1>
         <p className="muted">Reusable step-by-step automation workflows and scheduled triggers. Live executions appear on Runs.</p>
       </div>
+      <VpsFleetStrip section="loops" enabled={source === 'live'} />
       <LoopsWorkspaceClient
         initialView={initialView}
         graphs={topologies}

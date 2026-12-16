@@ -1,4 +1,5 @@
 import { TinkerChat, type ChatAgentItem } from '@/components/TinkerChat'
+import { VpsFleetStrip } from '@/components/VpsFleetStrip'
 import { workbenchView } from '../workbench-view'
 import { controlAllowed } from '../runs/control'
 
@@ -27,12 +28,15 @@ export default async function Chat({ searchParams }: { searchParams: Search }) {
   const availableModels = wbModels.filter((m) => m.enabled).map((m) => m.model_id)
 
   return (
-    <TinkerChat
-      agents={agents}
-      initialAgent={one(sp.agent)}
-      initialThread={one(sp.thread)}
-      availableModels={availableModels}
-      liveControl={liveControl}
-    />
+    <>
+      <VpsFleetStrip section="chat" enabled={Boolean(view && 'state' in view && view.state === 'on')} />
+      <TinkerChat
+        agents={agents}
+        initialAgent={one(sp.agent)}
+        initialThread={one(sp.thread)}
+        availableModels={availableModels}
+        liveControl={liveControl}
+      />
+    </>
   )
 }

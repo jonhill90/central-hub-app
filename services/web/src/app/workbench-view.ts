@@ -18,8 +18,8 @@ import { listBoxTemplates } from '@/lib/box-templates-control'
 import type { BoxTemplatesRead } from '@/lib/box-templates'
 import { loadApprovals } from '@/lib/approvals-control'
 import type { ApprovalsView } from '@/lib/approvals'
-import { loadPaperclip } from '@/lib/paperclip-control'
-import type { PaperclipView } from '@/lib/paperclip'
+import { loadPaperclip, loadPaperclipOverview } from '@/lib/paperclip-control'
+import type { PaperclipOverviewView, PaperclipView } from '@/lib/paperclip'
 import { readPendingAsks, type PendingAsks } from '@/lib/viewer'
 
 export async function workbenchView(extras: readonly ('connectors' | 'marketplace')[] = []): Promise<WorkbenchView> {
@@ -72,6 +72,13 @@ export async function paperclipView(): Promise<PaperclipView> {
   if (!configured()) return loadPaperclip(() => undefined)
   const c = (await cookies()).get(SESSION_COOKIE)?.value
   return loadPaperclip(() => c)
+}
+
+/** Live VPS Paperclip fleet overview (agents, tasks, routines) for /agents, /work, /loops and /chat. */
+export async function paperclipOverviewView(): Promise<PaperclipOverviewView> {
+  if (!configured()) return loadPaperclipOverview(() => undefined)
+  const c = (await cookies()).get(SESSION_COOKIE)?.value
+  return loadPaperclipOverview(() => c)
 }
 
 /** Backwards-compatible combined approvals + Paperclip read. */

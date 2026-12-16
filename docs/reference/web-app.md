@@ -465,6 +465,7 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 | `/api/v1/workbench/approvals/{approvalId}/reject` | `POST {"note"?}`: `{approval}`; it never runs |
 | `/api/v1/workbench/marketplace/import` | `POST {"source_id", "path"?, "item"?, "install"?, "sha256"?}`: what a registered skill source's manifest declares (`200`), or one item installed (`201`), fetched by loop-engine at the source's pinned ref. Admins only, from the app's own pages |
 | `/api/v1/workbench/paperclip/status` | `GET`: `{enabled, proxy {configured, hosts}, c1_egress, actions, connectors}`. Any signed-in caller; `enabled` is false unless loop-engine's `LOOP_ENGINE_PAPERCLIP_ENABLED` is on |
+| `/api/v1/workbench/paperclip/overview` | `GET ?connector_id=&company=&limit=`: read-only live VPS Paperclip fleet overview `{enabled, connector_id, company, agents, tasks, routines, note}` surfaced on `/agents`, `/work`, `/loops` and `/chat` via `VpsFleetStrip` |
 
 | Setting | Meaning |
 |---|---|

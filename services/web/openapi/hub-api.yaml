@@ -1734,6 +1734,17 @@ paths:
         '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
         '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
         '504': {$ref: '#/components/responses/WorkbenchTimeout'}
+  /api/v1/workbench/paperclip/overview:
+    get:
+      operationId: getPaperclipOverview
+      summary: Read-only live VPS Paperclip fleet overview (agents, tasks, and routines) routed through loop-engine's gated vps-egress proxy (loop-engine GET /workbench/paperclip/overview). Any signed-in caller
+      responses:
+        '200': {description: Paperclip fleet overview, content: {application/json: {schema: {type: object}}}}
+        '400': {$ref: '#/components/responses/WorkbenchBadRequest'}
+        '401': {$ref: '#/components/responses/WorkbenchSignIn'}
+        '502': {$ref: '#/components/responses/WorkbenchBadGateway'}
+        '503': {$ref: '#/components/responses/WorkbenchUnavailable'}
+        '504': {$ref: '#/components/responses/WorkbenchTimeout'}
   /api/v1/workbench/schedules:
     get:
       operationId: listSchedules
@@ -2745,7 +2756,7 @@ components:
           enum: [repo_info, list_prs, list_issues, read_file, comment_issue, create_pr, list_folder, read_note, search_notes, append_note,
                  list_nodes, list_vms, node_status, health, list_dashboards, list_alerts, firmware_status, interface_stats, gateway_status,
                  realm_info, list_clients, list_groups, sys_health, list_mounts, list_kv_keys, list_namespaces, list_pods, list_deployments,
-                 paperclip_health, paperclip_list_tasks, paperclip_get_task, paperclip_create_task, paperclip_update_status]
+                 paperclip_health, paperclip_list_agents, paperclip_list_routines, paperclip_list_tasks, paperclip_get_task, paperclip_create_task, paperclip_update_status]
         params:
           type: object
           additionalProperties: false

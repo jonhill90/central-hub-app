@@ -60,6 +60,8 @@ export const RUN_ACTIONS: Record<string, ActionInfo[]> = {
   ],
   paperclip: [
     { id: 'paperclip_health', label: 'Health', fields: [] },
+    { id: 'paperclip_list_agents', label: 'List agents', fields: ['company', 'limit'] },
+    { id: 'paperclip_list_routines', label: 'List routines', fields: ['company', 'limit'] },
     { id: 'paperclip_list_tasks', label: 'List tasks', fields: ['company', 'status', 'limit'] },
     { id: 'paperclip_get_task', label: 'One task', fields: ['task_id'] },
     { id: 'paperclip_create_task', label: 'Create a task', fields: ['company', 'title', 'description'], writes: true },

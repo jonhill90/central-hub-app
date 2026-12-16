@@ -53,4 +53,39 @@ describe('the loop runner', () => {
     writeFileSync(path.join(cfg, 'token-demo'), '')
     expect(await m.tick(at(60), f)).toEqual(['loop: no project has a trigger and a token'])
   })
+  it('start logs the unconfigured idle line once across repeated ticks and logs again after state changes', async () => {
+    vi.useFakeTimers()
+    try {
+      process.env.HUB_LOOP = 'dry-run'; process.env.HUB_AUTH = 'oidc'
+      writeFileSync(path.join(cfg, 'token-demo'), '')
+      const m = await import('../src/lib/loop-run')
+      const lines: string[] = []
+      const stop = m.start((line) => lines.push(line))
+      try {
+        await vi.advanceTimersByTimeAsync(0)
+        expect(lines).toEqual(['loop: no project has a trigger and a token'])
+        await vi.advanceTimersByTimeAsync(120000 * 3)
+        expect(lines).toEqual(['loop: no project has a trigger and a token'])
+        writeFileSync(path.join(cfg, 'token-demo'), 'sk-ant-oat01-' + 'x'.repeat(30) + '\n')
+        await vi.advanceTimersByTimeAsync(120000)
+        expect(lines).toEqual([
+          'loop: no project has a trigger and a token',
+          'loop: dry-run: would wake demo for claim TASK-9001',
+        ])
+        writeFileSync(path.join(cfg, 'token-demo'), '')
+        await vi.advanceTimersByTimeAsync(120000)
+        expect(lines).toEqual([
+          'loop: no project has a trigger and a token',
+          'loop: dry-run: would wake demo for claim TASK-9001',
+          'loop: no project has a trigger and a token',
+        ])
+        await vi.advanceTimersByTimeAsync(120000)
+        expect(lines.length).toBe(3)
+      } finally {
+        stop()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

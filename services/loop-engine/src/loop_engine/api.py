@@ -2362,7 +2362,7 @@ _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"in
                           "chat": frozenset({"threads"}), "harness": frozenset({"workers", "poll", "jobs"}),
                           "secrets": frozenset({"status"}), "boxes": frozenset({"status"}),
                           "box-templates": frozenset({"preview"}), "marketplace": frozenset({"import"}),
-                          "paperclip": frozenset({"status", "tasks"}), "studio": frozenset({"dashboards"}),
+                          "paperclip": frozenset({"status", "tasks", "agents", "routines", "overview"}), "studio": frozenset({"dashboards"}),
                           "signals": frozenset({"sources", "ingest"}), "ids": frozenset({"mint"}),
                           "glossary": frozenset({"lint"})}
 _LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})

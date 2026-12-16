@@ -147,3 +147,12 @@ def test_paperclip_overview_agents_routines_http_routes(tmp_path: Path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_logged_route_preserves_paperclip_visibility_endpoints():
+    assert api._logged_route("/workbench/paperclip/overview?limit=20") == "/workbench/paperclip/overview"
+    assert api._logged_route("/workbench/paperclip/agents?connector_id=clip") == "/workbench/paperclip/agents"
+    assert api._logged_route("/workbench/paperclip/routines?connector_id=clip") == "/workbench/paperclip/routines"
+    assert api._logged_route("/workbench/paperclip/status") == "/workbench/paperclip/status"
+    assert api._logged_route("/workbench/paperclip/tasks?connector_id=clip") == "/workbench/paperclip/tasks"
+    assert api._logged_route("/workbench/paperclip/unknown-slug") == "/workbench/paperclip/*"

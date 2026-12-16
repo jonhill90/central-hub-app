@@ -202,6 +202,24 @@ def test_override_registry_file_fails_closed_without_path_leakage(monkeypatch, t
     assert capability_registry.query_capability("superdesigndev/treg")["status"] == "REJECT_STD0006"
     assert capability_registry.query_capability("IBM/mcp-context-forge")["status"] == "QUARANTINE_BLOCK"
 
+    # A validly hashed override with NOT_TESTED or unrecognized status must fail closed to NOT_TESTED (never FOUND)
+    unverified_body = {
+        "schema_version": capability_registry.SCHEMA_VERSION,
+        "capabilities": [
+            {"id": "unverified-model", "name": "Unverified Model", "family": "models", "status": "NOT_TESTED"},
+            {"id": "unknown-status-tool", "name": "Unknown Tool", "family": "tools", "status": "CUSTOM_DRAFT"},
+        ],
+    }
+    unverified_doc = {**unverified_body, "registry_sha256": capability_registry.canonical_sha256(unverified_body)}
+    unverified_file = tmp_path / "unverified.json"
+    unverified_file.write_text(json.dumps(unverified_doc), encoding="utf-8")
+    monkeypatch.setenv(capability_registry.REGISTRY_FILE_ENV, str(unverified_file))
+    for q in ("unverified-model", "unknown-status-tool"):
+        res = capability_registry.query_capability(q)
+        assert res["status"] == "NOT_TESTED"
+        assert res["abstained"] is True
+        assert res["provenance"] == "[not tested]"
+
 
 def test_mcp_server_calls_both_tools_for_non_admin_viewer():
     async def run():

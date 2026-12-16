@@ -50,6 +50,16 @@ PRIMITIVE_FAMILIES: tuple[str, ...] = (
     "loops",
 )
 
+# Explicit allowlist of statuses that may resolve to FOUND (fail-closed: anything else abstains as NOT_TESTED).
+VERIFIED_FOUND_STATUSES: frozenset[str] = frozenset({
+    "VERIFIED_CHAMPION",
+    "VERIFIED_LIVE",
+    "VERIFIED_LIVE_WITH_OWNER_GATE",
+    "VERIFIED_CONDITIONAL",
+    "CANDIDATE_FOSS_VERIFIED",
+    "CANDIDATE_FOSS_CONDITIONAL",
+})
+
 # Stopwords and generic domain/question words stripped when isolating query subject tokens.
 QUERY_STOPWORDS: frozenset[str] = frozenset({
     "a", "adopt", "an", "and", "are", "as", "at", "be", "been", "by", "can", "central",
@@ -417,20 +427,33 @@ def query_registry(
 
     scored.sort(key=lambda item: (-item[0], item[1]["id"]))
     top_score, top_cap, top_reasons = scored[0]
-    raw_status = top_cap.get("status", "FOUND")
+    raw_status = top_cap.get("status")
     metrics = top_cap.get("measured_metrics") if isinstance(top_cap.get("measured_metrics"), dict) else {}
     if raw_status == "REJECT_STD0006" or top_cap.get("std0006_compliant") is False:
         result_status = "REJECT_STD0006"
     elif raw_status == "CANDIDATE_QUARANTINE_BLOCK" or metrics.get("ops03_quarantine_decision") == "QUARANTINE_BLOCK":
         result_status = "QUARANTINE_BLOCK"
-    else:
+    elif raw_status in VERIFIED_FOUND_STATUSES and top_cap.get("std0006_compliant") is True:
         result_status = "FOUND"
+    else:
+        return {
+            "available": True,
+            "status": "NOT_TESTED",
+            "abstained": True,
+            "provenance": "[not tested]",
+            "query": query_text,
+            "reason": (
+                "Matched registry entry is not verified with strict STD-0006 compliance "
+                f"(raw_status={raw_status!r}); failing closed to NOT_TESTED abstention."
+            ),
+            "matches": [],
+        }
 
     return {
         "available": True,
         "status": result_status,
         "abstained": False,
-        "provenance": top_cap.get("provenance", "[measured live]"),
+        "provenance": top_cap.get("provenance") or "[not tested]",
         "query": query_text,
         "confidence_score": top_score,
         "matched_terms": top_reasons,

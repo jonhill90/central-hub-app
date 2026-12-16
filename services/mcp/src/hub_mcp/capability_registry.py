@@ -191,7 +191,7 @@ def _is_safe_rel_path(value: Any) -> bool:
         return True
     if not isinstance(value, str) or not value or len(value) > 256:
         return False
-    if value.startswith("/") or "\\" in value or ":" in value or _CONTROL_RE.search(value):
+    if value.startswith("/") or "\\" in value or ":" in value or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         return False
     return ".." not in value.split("/")
 

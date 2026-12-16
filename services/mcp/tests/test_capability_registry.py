@@ -220,26 +220,30 @@ def test_override_registry_file_fails_closed_without_path_leakage(monkeypatch, t
         assert res["abstained"] is True
         assert res["provenance"] == "[not tested]"
 
-    # Override carrying absolute or traversal evidence_path / receipt_path must fail closed
-    abs_body = {
-        "schema_version": capability_registry.SCHEMA_VERSION,
-        "capabilities": [
-            {
-                "id": "abs-path-cap",
-                "name": "Abs Path Cap",
-                "family": "tools",
-                "status": "VERIFIED_LIVE",
-                "std0006_compliant": True,
-                "evidence_path": "/etc/passwd",
-            },
-        ],
-    }
-    abs_doc = {**abs_body, "registry_sha256": capability_registry.canonical_sha256(abs_body)}
-    abs_file = tmp_path / "abs.json"
-    abs_file.write_text(json.dumps(abs_doc), encoding="utf-8")
-    monkeypatch.setenv(capability_registry.REGISTRY_FILE_ENV, str(abs_file))
-    assert capability_registry.list_capabilities() == {"available": False, "reason": "registry_unavailable"}
-    assert capability_registry.query_capability("abs-path-cap") == {"available": False, "reason": "registry_unavailable"}
+    # Override carrying absolute, traversal, or control-char evidence_path / receipt_path must fail closed
+    for bad_path in ("/etc/passwd", "../secret.json", "evidence/ok\nnewline.json", "evidence/ok\ttab.json"):
+        abs_body = {
+            "schema_version": capability_registry.SCHEMA_VERSION,
+            "capabilities": [
+                {
+                    "id": "abs-path-cap",
+                    "name": "Abs Path Cap",
+                    "family": "tools",
+                    "status": "VERIFIED_LIVE",
+                    "std0006_compliant": True,
+                    "evidence_path": bad_path,
+                },
+            ],
+        }
+        abs_doc = {**abs_body, "registry_sha256": capability_registry.canonical_sha256(abs_body)}
+        abs_file = tmp_path / "abs.json"
+        abs_file.write_text(json.dumps(abs_doc), encoding="utf-8")
+        monkeypatch.setenv(capability_registry.REGISTRY_FILE_ENV, str(abs_file))
+        assert capability_registry.list_capabilities() == {"available": False, "reason": "registry_unavailable"}
+        assert capability_registry.query_capability("abs-path-cap") == {
+            "available": False,
+            "reason": "registry_unavailable",
+        }
 
     # Direct query_registry() and run_calibration() calls also fail closed on unverified dicts
     unhashed = {"schema_version": capability_registry.SCHEMA_VERSION, "capabilities": []}

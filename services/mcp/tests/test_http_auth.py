@@ -384,7 +384,8 @@ def test_live_streamable_http_mcp_session(oidc_server):
                              "ontology_read", "facts_neighbors", "facts_path", "facts_blast_radius", "facts_contradictions",
                              "rag_search", "facts_assert", "chat_list_threads", "chat_read_thread", "chat_send",
                              "approval_list", "approval_decide", "gateway_policy_status",  # spec 0078
-                             "gateway_list_tools", "gateway_invoke"}  # spec 0080
+                             "gateway_list_tools", "gateway_invoke",  # spec 0080
+                             "hub_capability_list", "hub_capability_query"}  # ASK-25
                     res = await session.call_tool("notebook_search", {"query": "zebra", "limit": 25})
                     assert not _attr(res, "is_error", "isError")
                     text = "".join(c.text for c in res.content if c.type == "text")

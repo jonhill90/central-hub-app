@@ -108,7 +108,7 @@ export const isPinnedSkill = (slug: string) => SKILL_SLUGS.has(slug)
 export type ToolGroup = 'hub-mcp' | 'worker'
 export interface ToolEntry { id: string; group: ToolGroup; summary: string; writes: boolean }
 
-/** hub-mcp's 37 tools, in the order services/mcp/src/hub_mcp/server.py registers them (spec 0043): 23 read-only, and
+/** hub-mcp's 39 tools, in the order services/mcp/src/hub_mcp/server.py registers them (spec 0043): 25 read-only, and
  *  14 admin-gated control tools (writes: the four loop controls, the six task board changes, facts_assert, spec 0078's
  *  chat_send and approval_decide, and spec 0080's gateway_invoke), each off unless hub-mcp's loop control (for
  *  gateway_invoke, its gateway policy) is set and refused to a caller outside its admin groups. Spec 0078's chat and approval reads are admin only too, as /chat is. Then the worker's own tools. */
@@ -150,6 +150,8 @@ export const TOOLS: ToolEntry[] = [
   { id: 'gateway_policy_status', group: 'hub-mcp', summary: 'The MCP gateway\'s default-deny policy for external servers', writes: false },
   { id: 'gateway_list_tools', group: 'hub-mcp', summary: 'An allowed external MCP server\'s tools, each with its live schema digest and decision', writes: false },
   { id: 'gateway_invoke', group: 'hub-mcp', summary: 'Call an allowed external tool whose schema still matches its pin (admin)', writes: true },
+  { id: 'hub_capability_list', group: 'hub-mcp', summary: 'List grounded capabilities across all 11 primitive families (ASK-25)', writes: false },
+  { id: 'hub_capability_query', group: 'hub-mcp', summary: 'Deterministic grounded capability lookup with NOT_TESTED abstention (ASK-25)', writes: false },
   { id: 'git_worktree', group: 'worker', summary: 'A worktree of its own per run', writes: true },
   { id: 'test_runner', group: 'worker', summary: 'Run the tests in the worktree', writes: false },
   { id: 'safe_fetch', group: 'worker', summary: 'The SSRF-pinned fetcher (spec 0033)', writes: false },

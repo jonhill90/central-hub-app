@@ -1,9 +1,9 @@
 """Opt-in Research & Signal Radar MCP tools (`HUB_MCP_SIGNALS_ENABLED=1`).
 
 Verifies:
-1. Off by default (`None`, `""`, `"0"`, `"true"`, `"yes"`, `" 1"`): `hub-mcp` preserves its exact 37-tool contract.
+1. Off by default (`None`, `""`, `"0"`, `"true"`, `"yes"`, `" 1"`): `hub-mcp` preserves its exact 39-tool contract.
 2. On (`HUB_MCP_SIGNALS_ENABLED=1`): `signals_list`, `signals_sources`, `signals_triage`, and `signals_ingest` register
-   cleanly after the 37 default tools, with `Admin only` strictly on the two mutating tools.
+   cleanly after the 39 default tools, with `Admin only` strictly on the two mutating tools.
 3. Read tools (`signals_list`, `signals_sources`) allow admitted viewers (`lab-viewers`) and refuse unauthenticated HTTP
    callers (`forbidden_sign_in_required`) before any upstream call.
 4. Write tools (`signals_triage`, `signals_ingest`) enforce `HUB_MCP_ADMIN_GROUPS` (`forbidden_admin_required`),
@@ -48,17 +48,17 @@ def reload_server(monkeypatch):
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "true", "yes", " 1"])
-def test_off_by_default_the_server_keeps_its_exact_37_tools(reload_server, value):
+def test_off_by_default_the_server_keeps_its_exact_39_tools(reload_server, value):
     reload_server(value)
     names = _names()
-    assert tuple(names) == ORDER and len(names) == 37
+    assert tuple(names) == ORDER and len(names) == 39
     assert not set(signals.TOOLS) & set(names)
 
 
 def test_on_registers_four_signals_tools_with_admin_marker_only_on_mutations(reload_server):
     reload_server("1")
     names = _names()
-    assert tuple(names) == ORDER + signals.TOOLS and len(names) == 41
+    assert tuple(names) == ORDER + signals.TOOLS and len(names) == 43
     docs = {t.name: t.description or "" for t in asyncio.run(server.mcp.list_tools())}
     assert "Admin only" not in docs["signals_list"]
     assert "Admin only" not in docs["signals_sources"]

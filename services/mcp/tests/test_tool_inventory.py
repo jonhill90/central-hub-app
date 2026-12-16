@@ -1,5 +1,5 @@
-"""Spec 0043: hub-mcp's tool inventory, the list the web app's /connect card shows. The server registers exactly 37 tools
-(35 before spec 0080, 29 before spec 0078), in this order; 23 are read-only and 14 are admin-gated control tools, each refused to a signed-in
+"""Spec 0043: hub-mcp's tool inventory, the list the web app's /connect card shows. The server registers exactly 39 tools
+(37 before ASK-25, 35 before spec 0080, 29 before spec 0078), in this order; 25 are read-only and 14 are admin-gated control tools, each refused to a signed-in
 caller who is not in HUB_MCP_ADMIN_GROUPS before any argument is checked or any call is made. Spec 0078: three of the
 read-only tools (chat_list_threads, chat_read_thread, approval_list) are admin only as well, as the web app's /chat is.
 """
@@ -15,7 +15,7 @@ READ_ONLY = (
     "hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read", "graph_query", "graph_stats",
     "loop_runs", "loop_run_detail", "loop_graphs", "work_list", "work_get", "ontology_read", "facts_neighbors",
     "facts_path", "facts_blast_radius", "facts_contradictions", "rag_search", "chat_list_threads", "chat_read_thread",
-    "approval_list", "gateway_policy_status", "gateway_list_tools",
+    "approval_list", "gateway_policy_status", "gateway_list_tools", "hub_capability_list", "hub_capability_query",
 )
 ADMIN_READS = ("chat_list_threads", "chat_read_thread", "approval_list")
 ADMIN_GATED = (
@@ -30,6 +30,7 @@ ORDER = (
     "work_comment", "ontology_read", "facts_neighbors", "facts_path", "facts_blast_radius", "facts_contradictions",
     "rag_search", "facts_assert", "chat_list_threads", "chat_read_thread", "chat_send", "approval_list",
     "approval_decide", "gateway_policy_status", "gateway_list_tools", "gateway_invoke",
+    "hub_capability_list", "hub_capability_query",
 )
 # The fewest arguments each admin tool takes; the caller is refused before any of them is checked.
 ADMIN_CALLS = {
@@ -46,10 +47,10 @@ def _tools() -> list:
     return asyncio.run(server.mcp.list_tools())
 
 
-def test_the_server_registers_37_tools_23_read_only_and_14_admin_gated():
+def test_the_server_registers_39_tools_25_read_only_and_14_admin_gated():
     names = [t.name for t in _tools()]
-    assert tuple(names) == ORDER and len(names) == 37 == len(set(names))
-    assert len(READ_ONLY) == 23 and len(ADMIN_GATED) == 14
+    assert tuple(names) == ORDER and len(names) == 39 == len(set(names))
+    assert len(READ_ONLY) == 25 and len(ADMIN_GATED) == 14
     assert set(READ_ONLY) | set(ADMIN_GATED) == set(names) and not set(READ_ONLY) & set(ADMIN_GATED)
     admin_doc = {t.name for t in _tools() if "Admin only" in (t.description or "")}
     assert admin_doc == set(ADMIN_GATED)  # the marker of a control tool; the three admin reads say HUB_MCP_ADMIN_GROUPS
@@ -80,7 +81,7 @@ def test_no_tool_reveals_a_vault_secret():
     """Spec 0084: a vault secret is revealed only to a person, through the web app. No tool is named for it, and no
     hub-mcp module names loop-engine's secret routes or sends X-Central-Hub-Reveal, so no agent can reach a reveal."""
     names = [t.name for t in _tools()]
-    assert len(names) == 37
+    assert len(names) == 39
     assert not [n for n in names if any(w in n for w in ("secret", "vault", "reveal", "credential"))]
     for source in sorted(Path(server.__file__).parent.glob("*.py")):
         text = source.read_text(encoding="utf-8").lower()

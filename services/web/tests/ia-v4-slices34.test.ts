@@ -127,7 +127,7 @@ describe('IA v4 Slices 3 & 4 — Architecture, Runs/Loops, Memories/Signals/Prof
     expect(dev.match(/data-api-op="/g)).toHaveLength(API_SURFACE.length)
     const mcp = renderToStaticMarkup(await DeveloperApiPage({ searchParams: Promise.resolve({ view: 'mcp' }) }))
     expect(mcp).toContain('data-testid="developer-mcp-tools"')
-    expect(mcp.match(/data-mcp-tool="/g)).toHaveLength(37)
+    expect(mcp.match(/data-mcp-tool="/g)).toHaveLength(39)
   })
 
   it('/runs strips duplicate ScheduledLoops & GraphCatalog and /runs/[runId] elevates RunActions above RunDetailActivityDeck', async () => {

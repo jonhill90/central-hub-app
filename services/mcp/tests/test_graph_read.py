@@ -420,7 +420,7 @@ def test_server_registers_graph_tools(db):
     async def run():
         names = {t.name for t in await server.mcp.list_tools()}
         assert {"graph_query", "graph_stats"} <= names
-        assert len(names) == 37  # 29, spec 0078's six and spec 0080's two
+        assert len(names) == 39  # 29, spec 0078's six, spec 0080's two and ASK-25's two
         res = await server.mcp.call_tool("graph_stats", {})
         text = "".join(c.text for c in res.content if c.type == "text")
         assert json.loads(text)["facts"] == 6

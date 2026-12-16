@@ -19,8 +19,8 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import (auth, c1, chat, gateway_policy, gateway_proxy, graph, knowledge, loop_control, loops, notebook,
-                     orient, paperclip, remote, signals, synergy, work)
+from hub_mcp import (auth, c1, capability_registry, chat, gateway_policy, gateway_proxy, graph, knowledge,
+                     loop_control, loops, notebook, orient, paperclip, remote, signals, synergy, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -486,8 +486,32 @@ def gateway_invoke(server: str, tool: str, arguments: dict | None = None) -> dic
     return gateway_proxy.invoke(server, tool, arguments)
 
 
+# ASK-25: read-only grounded capability registry tools (capability_registry.py). Pure stdlib, zero fabrication.
+
+@mcp.tool()
+def hub_capability_list(family: str | None = None, status: str | None = None, limit: int = 100) -> dict:
+    """List grounded capabilities across all 11 primitive families (knowledge, memory, mcps, skills, tools, hooks,
+    guardrails, models, harnesses, graphs, loops), with family and status counts and the registry SHA-256 digest.
+    Optional filters: family (one of the 11 primitive families), status (e.g. VERIFIED_CHAMPION, VERIFIED_LIVE,
+    CANDIDATE_FOSS_VERIFIED, REJECT_STD0006, CANDIDATE_QUARANTINE_BLOCK), limit 1..200. Read-only: any signed-in caller.
+    """
+    return capability_registry.list_capabilities(family, status, limit)
+
+
+@mcp.tool()
+def hub_capability_query(query: str, family: str | None = None) -> dict:
+    """Deterministic grounded lookup over the ASK-25 capability registry with zero fabrication. Returns status
+    FOUND (verified/live/candidate FOSS with measured metrics, sharp edges, license, and exit path), REJECT_STD0006
+    (non-OSI or source-available license rejected under STD-0006), QUARANTINE_BLOCK (fail-closed supply-chain
+    quarantine finding), or NOT_TESTED (honest abstention with abstained=true and provenance='[not tested]' when a
+    primitive has not been verified). Optional family filters to one of the 11 primitive families. Read-only: any
+    signed-in caller.
+    """
+    return capability_registry.query_capability(query, family)
+
+
 # Spec 0059: Paperclip's two read tools, registered only with HUB_MCP_PAPERCLIP_ENABLED=1 (paperclip.py), so a default
-# hub-mcp keeps exactly its 37 tools (35 before spec 0080, 29 before spec 0078).
+# hub-mcp keeps exactly its 39 tools (37 before ASK-25, 35 before spec 0080, 29 before spec 0078).
 def paperclip_status() -> dict:
     """Paperclip through loop-engine (GET /workbench/paperclip/status): whether loop-engine's Paperclip adapter is on
     (enabled), its vps-egress proxy (configured, hosts), its reachability from c1 (c1_egress: reachable,
@@ -514,7 +538,7 @@ if paperclip.enabled():
 
 
 # Opt-in Research & Signal Radar tools, registered only with HUB_MCP_SIGNALS_ENABLED=1 (signals.py), preserving the
-# default 37-tool contract (spec 0080).
+# default 39-tool contract.
 def signals_list(
     category: str | None = None,
     status: str | None = None,
@@ -561,7 +585,7 @@ if signals.enabled():
 
 
 # Spec 0082: opt-in zero-collision synergy tools, registered only with HUB_MCP_SYNERGY_ENABLED=1 (synergy.py),
-# preserving the default 37-tool contract (spec 0080).
+# preserving the default 39-tool contract.
 def lease_list(repo: str | None = None) -> dict:
     """Active workspace leases (GET /workbench/leases), expired ones reclaimed first: lease_id, fencing_token,
     holder_actor, host_label, repo, branch, paths (normalized POSIX globs), mode (exclusive_write | read_verify),

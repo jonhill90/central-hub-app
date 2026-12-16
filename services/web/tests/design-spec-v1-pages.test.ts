@@ -296,7 +296,7 @@ describe('7A: the Developer section [REST API | MCP Tools | Webhooks | Architect
     expect(h).toContain('href="/harness?view=c4"')
     expect(h.match(/data-control-plane="/g)).toHaveLength(4)
     expect(h).toContain(`${API_SURFACE.length} REST operations`)
-    expect(h).toContain('37 <code>hub-mcp</code> tools (14 admin-gated)')
+    expect(h).toContain('39 <code>hub-mcp</code> tools (14 admin-gated)')
   })
 })
 

@@ -1,16 +1,16 @@
 """Spec 0082: opt-in zero-collision synergy MCP tools (`HUB_MCP_SYNERGY_ENABLED=1`).
 
 Verifies:
-1. Off by default (`None`, `""`, `"0"`, `"true"`, `"yes"`, `" 1"`): `hub-mcp` keeps its exact 37-tool contract.
+1. Off by default (`None`, `""`, `"0"`, `"true"`, `"yes"`, `" 1"`): `hub-mcp` keeps its exact 39-tool contract.
 2. On: `lease_list`, `lease_acquire`, `lease_release`, `handoff_create`, `session_resume`, `id_mint` and
-   `glossary_check` register after the 37 default tools, with `Admin only` exactly on the four mutating tools; with
+   `glossary_check` register after the 39 default tools, with `Admin only` exactly on the four mutating tools; with
    signals and synergy both on, both groups register.
 3. Read tools allow admitted viewers and refuse unknown HTTP callers before any upstream call; admin tools refuse
    viewers before checking arguments or calling upstream.
 4. Admin tools validate arguments before network I/O, send the right method, path and body with the bearer token
    and `X-Central-Hub-Actor`, and redact the token.
 5. Lease refusals keep their stable `code` and the conflicting lease (`lease_id`, `holder_actor`, `expires_at`).
-6. `docs/reference/images/build.py` still counts 37 top-level tools (no top-level `@mcp.tool()` was added).
+6. `docs/reference/images/build.py` still counts 39 top-level tools (no top-level `@mcp.tool()` was added).
 """
 
 import ast
@@ -60,17 +60,17 @@ def reload_server(monkeypatch):
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "true", "yes", " 1"])
-def test_off_by_default_the_server_keeps_its_exact_37_tools(reload_server, value):
+def test_off_by_default_the_server_keeps_its_exact_39_tools(reload_server, value):
     reload_server(value)
     names = _names()
-    assert tuple(names) == ORDER and len(names) == 37
+    assert tuple(names) == ORDER and len(names) == 39
     assert not set(synergy.TOOLS) & set(names)
 
 
 def test_on_registers_seven_synergy_tools_with_admin_marker_only_on_mutations(reload_server):
     reload_server("1")
     names = _names()
-    assert tuple(names) == ORDER + synergy.TOOLS and len(names) == 44
+    assert tuple(names) == ORDER + synergy.TOOLS and len(names) == 46
     docs = {t.name: t.description or "" for t in asyncio.run(server.mcp.list_tools())}
     admin = {n for n in synergy.TOOLS if "Admin only" in docs[n]}
     assert admin == {"lease_acquire", "lease_release", "handoff_create", "id_mint"}
@@ -81,11 +81,11 @@ def test_signals_and_synergy_together_register_both_groups(reload_server):
     assert tuple(_names()) == ORDER + signals.TOOLS + synergy.TOOLS
 
 
-def test_build_py_still_counts_37_top_level_tools():
+def test_build_py_still_counts_39_top_level_tools():
     src = Path(server.__file__).read_text(encoding="utf-8")
     decorated = [n.name for n in ast.parse(src).body if isinstance(n, ast.FunctionDef)
                  and any(isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "tool" for d in n.decorator_list)]
-    assert len(decorated) == 37 and not set(synergy.TOOLS) & set(decorated)
+    assert len(decorated) == 39 and not set(synergy.TOOLS) & set(decorated)
 
 
 class _Stub:

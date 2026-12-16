@@ -75,6 +75,7 @@ describe('the restated rules agree with the server\'s (spec 0036)', () => {
       'ontology_read', 'facts_neighbors', 'facts_path', 'facts_blast_radius', 'facts_contradictions', 'rag_search', 'facts_assert',
       'chat_list_threads', 'chat_read_thread', 'chat_send', 'approval_list', 'approval_decide', 'gateway_policy_status',  // spec 0078
       'gateway_list_tools', 'gateway_invoke',  // spec 0080
+      'hub_capability_list', 'hub_capability_query',  // ASK-25
     ])
     expect(TOOLS.filter((t) => t.group === 'worker').map((t) => t.id)).toEqual(['git_worktree', 'test_runner', 'safe_fetch'])
     expect(TOOLS.filter((t) => t.writes).map((t) => t.id)).toEqual(['loop_start', 'loop_steer', 'loop_approve', 'loop_resume',
@@ -181,7 +182,7 @@ describe('the A1 Agents Studio (spec 0036)', () => {
     expect(skills).toMatch(/class="wb-sk on" aria-pressed="true" title="[^"]*"><span class="wb-ck" aria-hidden="true"><\/span><span class="wb-sk-t"><b>tdd<\/b>/)
     expect(skills).toMatch(/<span class="wb-cnt"><b>2<\/b> selected<\/span>/)
     const tools = studio(view(), { initialTab: 'tools' })
-    expect(tools).toMatch(/hub-mcp <small>1 \/ 37 granted/)
+    expect(tools).toMatch(/hub-mcp <small>1 \/ 39 granted/)
     expect(tools).toContain('role="switch" aria-checked="true" aria-label="Grant hub_orient"')
     expect(tools).toContain('role="switch" aria-checked="false" aria-label="Grant loop_start"')
     const policy = studio(view(), { initialTab: 'policy' })
@@ -258,7 +259,7 @@ describe('C1 Connect & Guardrails (spec 0036)', () => {
     for (const c of CONNECTOR_TEMPLATES) expect(integrations).toContain(`<b>${c.name}</b>`)
     expect(integrations).not.toMatch(/uptime|p50|99\.9|Planned seam/)
     const mcp = connect(view(), 'marketplace', { initialExtensionsView: 'mcp' })
-    expect(mcp).toContain('37 tools')
+    expect(mcp).toContain('39 tools')
     const sk = connect(view(), 'marketplace')
     for (const s of SKILLS) expect(sk).toContain(`<b>${s.slug}</b>`)
     expect(connectTab('skills')).toBe('marketplace')

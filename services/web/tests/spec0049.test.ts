@@ -232,13 +232,13 @@ describe('the Connect workspace (spec 0049)', () => {
     expect(matchesLane(savedLane(P('v', { base_url: 'http://127.0.0.1:8000/v1', lane: 'open_weight_fast' })), 'local')).toBe(true)
     expect(matchesLane(savedLane(P('v', { base_url: 'http://127.0.0.1:8000/v1', lane: 'open_weight_fast' })), 'api')).toBe(false)
   })
-  it('Service Integrations & Skills & MCP: marked cards on /connect/systems and hub-mcp\'s 37 tools canonical on /connect/extensions?view=mcp', () => {
+  it('Service Integrations & Skills & MCP: marked cards on /connect/systems and hub-mcp\'s 39 tools canonical on /connect/extensions?view=mcp', () => {
     const html = connect('connectors', {}, { ...VIEW, connectors: [] })
     for (const [name, slug] of [['OpenBao', 'openbao'], ['Kubernetes (c1)', 'kubernetes'], ['Proxmox VE', 'proxmox'], ['OPNsense', 'opnsense'], ['GitHub', 'github'], ['Obsidian', 'obsidian'], ['Grafana', 'grafana'], ['Paperclip', 'paperclip'], ['Tailscale', 'tailscale']]) {
       expect(html, name).toMatch(new RegExp(`data-brand="${slug}"[^]*?<b>${name.replace(/[()]/g, '\\$&')}</b>`))
     }
     const mcpHtml = connect('marketplace', { initialExtensionsView: 'mcp' }, { ...VIEW, connectors: [] })
-    expect(mcpHtml).toContain('37 tools')
+    expect(mcpHtml).toContain('39 tools')
     expect(mcpHtml).toContain('data-brand="hub-mcp"')
     expect(CONNECTOR_KINDS).toEqual(CONNECTOR_KIND_CHOICES)
     for (const k of ['openbao', 'kubernetes', 'paperclip', 'tailscale']) expect(CONNECTOR_KINDS).toContain(k)

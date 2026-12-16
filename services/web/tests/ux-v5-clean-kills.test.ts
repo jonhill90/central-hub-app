@@ -106,7 +106,7 @@ describe('/developer/api', () => {
     expect(isLegacyApiView('api')).toBe(true)
     expect(isLegacyApiView('overview')).toBe(false)
   })
-  it('lists every checked operation and the 37 hub-mcp tools, with the Workflows / agents parsers in step', async () => {
+  it('lists every checked operation and the 39 hub-mcp tools, with the Workflows / agents parsers in step', async () => {
     const { default: Page } = await import('@/app/developer/api/page')
     const rest = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }))
     expect(rest).toContain('<h1>')
@@ -115,8 +115,8 @@ describe('/developer/api', () => {
     expect(rest).toContain(`>${API_SURFACE.length}</span>`)
     expect(rest.match(/data-api-op="/g)).toHaveLength(API_SURFACE.length)
     const mcp = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ view: 'mcp' }) }))
-    expect(mcp.match(/data-mcp-tool="/g)).toHaveLength(37)
-    expect(mcp).toContain('23 read-only and 14 admin-gated')
+    expect(mcp.match(/data-mcp-tool="/g)).toHaveLength(39)
+    expect(mcp).toContain('25 read-only and 14 admin-gated')
     expect(parseLoopsView('blueprints')).toBe('graphs')
     expect(parseAgentsView('studio')).toBe('roster')
     expect(parseAgentsView('graph')).toBe('graph')

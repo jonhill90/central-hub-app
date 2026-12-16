@@ -7,7 +7,9 @@ export const CAPABILITIES_API = '/api/v1/capabilities'
 export const CAPABILITY_QUERY_MAX = 100
 
 export type CapabilityStd0006Filter = 'all' | 'compliant' | 'rejected'
+export type CapabilityQuickVerdictFilter = 'all' | 'foss' | 'rejected' | 'quarantined'
 export type CapabilityStatusBucket = 'verified' | 'candidate' | 'quarantined' | 'rejected'
+export const QUARANTINE_BLOCK_STATUS = 'CANDIDATE_QUARANTINE_BLOCK'
 
 export interface CapabilityRecord {
   id: string
@@ -86,7 +88,31 @@ const PRIMITIVE_FAMILIES: readonly string[] = REGISTRY.primitive_families
 const COVERED_FAMILIES: readonly string[] = REGISTRY.covered_families
 
 export function isQuarantineBlocked(status: string): boolean {
-  return status === 'CANDIDATE_QUARANTINE_BLOCK'
+  return status === QUARANTINE_BLOCK_STATUS
+}
+
+export function buildCapabilityApiHref(opts: {
+  family?: string
+  status?: string
+  verdict?: CapabilityQuickVerdictFilter
+  query?: string
+} = {}): string {
+  const sp = new URLSearchParams()
+  const family = (opts.family ?? 'all').trim()
+  const status = (opts.status ?? 'all').trim()
+  const verdict = opts.verdict ?? 'all'
+  const query = (opts.query ?? '').trim()
+  if (family && family !== 'all') sp.set('family', family)
+  if (verdict === 'quarantined') {
+    sp.set('status', QUARANTINE_BLOCK_STATUS)
+  } else if (status && status !== 'all') {
+    sp.set('status', status)
+  }
+  if (verdict === 'foss') sp.set('std0006', 'compliant')
+  else if (verdict === 'rejected') sp.set('std0006', 'rejected')
+  if (query) sp.set('q', query)
+  const qs = sp.toString()
+  return qs ? `${CAPABILITIES_API}?${qs}` : CAPABILITIES_API
 }
 
 export function statusBucket(status: string): CapabilityStatusBucket {

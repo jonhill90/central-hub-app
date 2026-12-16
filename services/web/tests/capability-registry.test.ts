@@ -6,6 +6,8 @@ import path from 'node:path'
 import { GET } from '@/app/api/v1/capabilities/route'
 import {
   CAPABILITIES_API,
+  QUARANTINE_BLOCK_STATUS,
+  buildCapabilityApiHref,
   capabilityRegistrySummary,
   formatMetricValue,
   isQuarantineBlocked,
@@ -99,6 +101,17 @@ describe('ASK-25 Grounded Capability Registry parity & API contract', () => {
     expect(formatMetricValue(0.875)).toBe('0.875')
     expect(formatMetricValue(true)).toBe('true')
     expect(formatMetricValue(null)).toBe('—')
+
+    expect(buildCapabilityApiHref()).toBe(CAPABILITIES_API)
+    expect(buildCapabilityApiHref({ verdict: 'quarantined' })).toBe(
+      `${CAPABILITIES_API}?status=${QUARANTINE_BLOCK_STATUS}`,
+    )
+    expect(buildCapabilityApiHref({ family: 'tools', verdict: 'quarantined', query: 'mcp' })).toBe(
+      `${CAPABILITIES_API}?family=tools&status=${QUARANTINE_BLOCK_STATUS}&q=mcp`,
+    )
+    expect(buildCapabilityApiHref({ verdict: 'foss' })).toBe(`${CAPABILITIES_API}?std0006=compliant`)
+    expect(buildCapabilityApiHref({ verdict: 'rejected' })).toBe(`${CAPABILITIES_API}?std0006=rejected`)
+    expect(buildCapabilityApiHref({ status: 'VERIFIED_CHAMPION' })).toBe(`${CAPABILITIES_API}?status=VERIFIED_CHAMPION`)
   })
 })
 

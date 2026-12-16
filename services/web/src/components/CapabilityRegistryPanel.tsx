@@ -4,17 +4,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Layers, RotateCcw, Search, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
 import {
   CAPABILITIES_API,
+  buildCapabilityApiHref,
   formatMetricValue,
   isQuarantineBlocked,
   statusBucket,
   statusLabel,
   type CapabilityQueryResponse,
+  type CapabilityQuickVerdictFilter,
   type CapabilityRecord,
   type CapabilityStatusBucket,
-  type CapabilityStd0006Filter,
 } from '@/lib/capability-registry'
-
-type QuickVerdictFilter = 'all' | 'foss' | 'rejected' | 'quarantined'
 
 function bucketStyle(bucket: CapabilityStatusBucket): { background: string; borderColor: string; color: string } {
   switch (bucket) {
@@ -56,7 +55,7 @@ function matchesClientFilter(
   cap: CapabilityRecord,
   family: string,
   status: string,
-  verdict: QuickVerdictFilter,
+  verdict: CapabilityQuickVerdictFilter,
   query: string,
 ): boolean {
   if (family !== 'all' && cap.family !== family) return false
@@ -98,7 +97,7 @@ export function CapabilityRegistryPanel({
   const [error, setError] = useState<string | null>(null)
   const [family, setFamily] = useState<string>('all')
   const [status, setStatus] = useState<string>('all')
-  const [verdict, setVerdict] = useState<QuickVerdictFilter>('all')
+  const [verdict, setVerdict] = useState<CapabilityQuickVerdictFilter>('all')
   const [query, setQuery] = useState<string>('')
 
   useEffect(() => {
@@ -190,24 +189,28 @@ export function CapabilityRegistryPanel({
     )
   }
 
-  const stdFilterOptions: ReadonlyArray<{ id: QuickVerdictFilter; label: string; count: number }> = [
+  const stdFilterOptions: ReadonlyArray<{ id: CapabilityQuickVerdictFilter; label: string; count: number }> = [
     { id: 'all', label: 'All verdicts', count: data.total_capabilities },
     { id: 'foss', label: 'STD-0006 FOSS', count: data.std0006_summary.compliant },
     { id: 'rejected', label: 'STD-0006 Rejected', count: data.std0006_summary.rejected },
     { id: 'quarantined', label: 'OPS-03 Quarantined', count: data.quarantine_blocked_count },
   ]
 
-  const apiHref = (extraStd?: CapabilityStd0006Filter) => {
-    const sp = new URLSearchParams()
-    if (family !== 'all') sp.set('family', family)
-    if (status !== 'all') sp.set('status', status)
-    if (extraStd && extraStd !== 'all') sp.set('std0006', extraStd)
-    else if (verdict === 'foss') sp.set('std0006', 'compliant')
-    else if (verdict === 'rejected') sp.set('std0006', 'rejected')
-    if (query.trim()) sp.set('q', query.trim())
-    const qs = sp.toString()
-    return qs ? `${CAPABILITIES_API}?${qs}` : CAPABILITIES_API
+  const selectStatus = (nextStatus: string) => {
+    setStatus(nextStatus)
+    if (verdict === 'quarantined' && nextStatus !== 'all' && !isQuarantineBlocked(nextStatus)) {
+      setVerdict('all')
+    }
   }
+
+  const selectVerdict = (nextVerdict: CapabilityQuickVerdictFilter) => {
+    setVerdict(nextVerdict)
+    if (nextVerdict === 'quarantined' && status !== 'all' && !isQuarantineBlocked(status)) {
+      setStatus('all')
+    }
+  }
+
+  const jsonApiHref = buildCapabilityApiHref({ family, status, verdict, query })
 
   return (
     <section
@@ -252,7 +255,7 @@ export function CapabilityRegistryPanel({
             {data.coverage_count}/{data.primitive_families.length} primitive families · {data.total_capabilities} capabilities
           </span>
           <a
-            href={apiHref()}
+            href={jsonApiHref}
             target="_blank"
             rel="noreferrer"
             data-testid="capability-registry-api-link"
@@ -397,7 +400,7 @@ export function CapabilityRegistryPanel({
             <span>Status</span>
             <select
               value={status}
-              onChange={(e) => setStatus(e.target.value)}
+              onChange={(e) => selectStatus(e.target.value)}
               aria-label="Filter by status"
               data-testid="capability-status-select"
               style={{
@@ -427,7 +430,7 @@ export function CapabilityRegistryPanel({
                   type="button"
                   aria-pressed={active}
                   data-verdict-filter={opt.id}
-                  onClick={() => setVerdict(opt.id)}
+                  onClick={() => selectVerdict(opt.id)}
                   style={{
                     padding: '4px 9px',
                     fontSize: '12px',

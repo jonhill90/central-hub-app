@@ -260,16 +260,9 @@ def test_d0013_public_repo_hygiene_and_pure_stdlib():
         re.compile(r"\b10\.\d+\.\d+\.\d+\b"),
         re.compile(r"\b100\.\d+\.\d+\.\d+\b"),
         re.compile(r"\b192\.168\.\d+\.\d+\b"),
+        re.compile(r"\b[a-z]{4,}(?:llm|apps|jump|prox)\d+\b", re.IGNORECASE),
+        re.compile("".join((r"\bk8s", "-node-", r"\d+\b")), re.IGNORECASE),
         re.compile(rf"\b(?:{secret_prefixes})"),
-    )
-    forbidden_tokens = (
-        "".join(("hill", "90")),
-        "".join(("palap", "llm")),
-        "".join(("palap", "apps")),
-        "".join(("daldt", "jump")),
-        "".join(("pdehv", "prox")),
-        "".join(("k8s-", "node-5")),
-        "".join(("jon", "hill")),
     )
 
     targets = (
@@ -281,9 +274,19 @@ def test_d0013_public_repo_hygiene_and_pure_stdlib():
         text = path.read_text(encoding="utf-8")
         for pat in private_patterns:
             assert not pat.search(text), f"{path.name} matched forbidden pattern {pat.pattern}"
-        low = text.lower()
-        for tok in forbidden_tokens:
-            assert tok not in low, f"{path.name} contains forbidden private token"
+
+    # Verify every HTTPS host in the bundled registry snapshot is an explicit public/example host
+    allowed_hosts = frozenset({
+        "discord.gg",
+        "github.com",
+        "hf.co",
+        "huggingface.co",
+        "interoperable-context.org",
+        "mcp.example.com",
+    })
+    reg_text = (MCP_SRC / "capability_registry.json").read_text(encoding="utf-8")
+    for host in re.findall(r"https?://([A-Za-z0-9.-]+)", reg_text):
+        assert host.lower() in allowed_hosts, f"unexpected host in capability_registry.json: {host}"
 
     # Pure Python stdlib check on capability_registry.py (STD-0006 zero new dependencies)
     tree = ast.parse((MCP_SRC / "capability_registry.py").read_text(encoding="utf-8"))

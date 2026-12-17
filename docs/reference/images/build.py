@@ -60,7 +60,7 @@ CONTRAST = [("ink", "body"), ("sub", "body"), ("sub", "tray"), ("sub", "plate"),
 KINDS = {"net": "request or read", "ctl": "control, opt-in", "git": "run step", "data": "data", "id": "sign-in",
          "gap": "off or refused"}
 # Words a figure must never say again: counts that went stale (central-hub-app spec 0061, DOC-C10 and DOC-C11).
-RETIRED = ("14 tools", "nine tools", "6 loop graphs", "six graphs", "nine graphs", "16 loop", "dry runs only")
+RETIRED = ("14 tools", "nine tools", "37 tools", "6 loop graphs", "six graphs", "nine graphs", "16 loop", "dry runs only", "vps-egress off")
 
 # Type sizes, and rough glyph widths of the system font per character, used only to check that text fits.
 T_TITLE, T_SUB, T_PILL, T_TRAY, T_LEGEND = 15, 13, 13, 13, 13
@@ -544,7 +544,7 @@ def figures(c, problems):
     overview = dict(
         file="central-hub-app-overview.svg", title="central-hub-app: three services and what they use", size=(1000, 954),
         sub=(f"A person uses the web cockpit, an agent uses hub-mcp's {c['tools']} tools ({c['read']} read, {c['admin']} admin-gated),"
-             f"|and both reach loop-engine only through its HTTP API. The stores are the platform's; the VPS is off from c1."),
+             f"|and both reach loop-engine only through its HTTP API. Stores are the platform's; VPS goes via vps-egress."),
         desc=(f"A person in a browser reaches the web app over HTTPS: its {len(pages)} pages ({', '.join(pages)}), the /dictionary "
               f"of {n(c['cards'])} cards ({n(c['words'])} words and {n(c['terms'])} terms), the /api/v1 contract with one data client "
               f"and the sign-in guard, which signs in against the platform's Keycloak. An agent reaches hub-mcp with a bearer token: "
@@ -552,7 +552,7 @@ def figures(c, problems):
               f"an allowed external MCP server instead) and never write a database. Both call loop-engine's serve API, which validates and runs {c['graphs']} loop definitions "
               f"({c['delivery']} delivery and {c['operational']} operational) with a checkpointed runner, a scheduler and live boxes. "
               f"All three keep their data in facts-db, PostgreSQL 16 with the bi-temporal fact graph and schema loop. "
-              f"OmniRoute on the VPS is not reachable from c1 while vps-egress is off."),
+              f"OmniRoute, Paperclip and OpenClaw on the VPS are reached one way from c1 through the vps-egress proxy."),
         groups={
             "web": dict(x=14, y=250, w=320, h=434, label="services/web", b="nextjs"),
             "le": dict(x=344, y=250, w=312, h=434, label="services/loop-engine", b="python"),
@@ -561,7 +561,7 @@ def figures(c, problems):
         },
         nodes={
             "person": dict(x=14, y=110, w=230, h=76, t="A person", s="in a browser|signs in with OIDC", glyph="user"),
-            "omni": dict(x=500, y=110, w=200, h=76, t="OmniRoute", s="on the VPS: not|reachable from c1", glyph="cloud", kind="gap", planned=True),
+            "omni": dict(x=490, y=110, w=220, h=76, t="VPS: OmniRoute", s="Paperclip · OpenClaw|via vps-egress proxy", glyph="cloud", kind="net"),
             "agent": dict(x=756, y=110, w=230, h=76, t="An agent", s="an MCP client|Claude Code, Codex", glyph="term", b=["claude", "codex"]),
             "pages": dict(x=26, y=290, w=296, h=block_height(len(page_lines) + 1) + 24,
                           t=f"{len(pages)} pages", s="|".join(page_lines + [f"{n(c['cards'])} dictionary cards"]), glyph="pages"),
@@ -571,8 +571,8 @@ def figures(c, problems):
                            s=f"{c['delivery']} delivery, {c['operational']} operational|checked V01 to V08|bundled JSON files", glyph="branch", kind="git"),
             "serve": dict(x=356, y=0, w=288, h=92, t="serve: the HTTP API", s="runs: start, steer, answer|resume, fork, effects|workbench, vault, boxes", glyph="gauge", kind="ctl"),
             "runner": dict(x=356, y=0, w=288, h=92, t="Runner, scheduler", s="checkpoints, judge panels|PAUSED_ASK, then resume|live boxes in hub-agents", glyph="scales", kind="git"),
-            "read": dict(x=678, y=290, w=296, h=108, t=f"Read tools: {c['read']}", s="hub_orient · notebook · c1|GitHub · fact graph · loops|task board · knowledge graph", glyph="doc"),
-            "adm": dict(x=678, y=0, w=296, h=108, t=f"Admin-gated tools: {c['admin']}", s="loop: start, steer, approve|work: create, claim, update|hand off, release, comment|facts_assert", glyph="sync", kind="ctl"),
+            "read": dict(x=678, y=290, w=296, h=108, t=f"Read tools: {c['read']}", s="hub_orient · notebook · c1|GitHub · facts · loops · tasks|RAG · gateway · capabilities", glyph="doc"),
+            "adm": dict(x=678, y=0, w=296, h=108, t=f"Admin-gated tools: {c['admin']}", s="loop: start, steer, approve|work: create, claim, update|hand off, release, comment|facts_assert · chat · gateway", glyph="sync", kind="ctl"),
             "oauth": dict(x=678, y=0, w=296, h=76, t="OAuth bearer check", s="tokens issued by Keycloak|refusals name the metadata", glyph="shield", kind="id"),
             "kc": dict(x=30, y=804, w=180, h=76, t="Keycloak", s="OIDC sign-in|hub-mcp's tokens", glyph="key", kind="id"),
             "fdb": dict(x=226, y=804, w=534, h=76, t="facts-db: PostgreSQL 16", s="bi-temporal fact graph|schema loop: runs, steps, tasks, effects, runtime facts", glyph="db", kind="data", b="postgres"),
@@ -581,7 +581,7 @@ def figures(c, problems):
         edges=[
             ("person", "B", "web", "T", "net", "HTTPS", {"oa": 51, "ob": 6}),
             ("agent", "B", "mcp", "T", "net", "bearer", {"oa": 29, "ob": 74}),
-            ("le", "T", "omni", "B", "gap", "vps-egress off", {"oa": 100}),
+            ("le", "T", "omni", "B", "ctl", "vps-egress", {"oa": 100}),
             ("api", "R", "serve", "L", "ctl", "", {}),
             ("adm", "L", "serve", "R", "ctl", "", {}),
             ("serve", "T", "graphs", "B", "git", "", {}),

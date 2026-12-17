@@ -4,7 +4,7 @@ The figures on the explanation pages ([the repository README](../../../README.md
 
 | File | Shows |
 |---|---|
-| [`central-hub-app-overview.svg`](central-hub-app-overview.svg) | The three services and what they use: the web cockpit's pages and dictionary, hub-mcp's read and admin-gated tools, loop-engine's API, loop definitions and runner, the platform's Keycloak, facts-db and read sources, and OmniRoute on the VPS, which c1 cannot reach today |
+| [`central-hub-app-overview.svg`](central-hub-app-overview.svg) | The three services and what they use: the web cockpit's pages and dictionary, hub-mcp's read and admin-gated tools, loop-engine's API, loop definitions and runner, the platform's Keycloak, facts-db and read sources, and the VPS (OmniRoute, Paperclip and OpenClaw), reached one way from c1 through vps-egress |
 | [`loop-engine-lifecycle.svg`](loop-engine-lifecycle.svg) | One run: `POST /runs` and its fail-closed guards, the checkpointed walk and its blind judge panel, `PAUSED_ASK`, `DELIVERED` with its receipt, and `emit-facts` into facts-db |
 | [`facts-bitemporal-model.svg`](facts-bitemporal-model.svg) | The fact graph: its three tables, one fact replaced on both clocks, and the four trust grades |
 

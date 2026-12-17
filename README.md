@@ -1,26 +1,27 @@
 # central-hub-app
 
-The Central Hub's own services: the web app, the agents' workbench (agents, chat, the task board, loops, facts and the Connect workspace), the MCP server agents use to read the notebook, c1, GitHub and the fact graph, and `loop-engine`, the agents' declarative work loops and the runner that executes them.
+The Central Hub's own services: the web app (operator cockpit, workbench, human-only Vault UI, ASK-25 capability registry, live VPS Paperclip `VpsFleetStrip`, and Studio), the MCP server `hub-mcp` (`39` tools: `25` read-only + `14` admin-gated), `loop-engine` (`19` bundled declarative work loops and their checkpointed runner), and `services/agent-box` (digest-pinned agent-box image and loopback-only watch sidecar).
 
-**Status.** The platform repository, `jonhill90/central-hub`, holds the deploy files and runs all three services on its cluster c1; nothing is published from here. The web app reads, apart from its pickup loop (spec 0013, off unless `HUB_LOOP=on`) and its admin-only loop control. hub-mcp reads by default; with loop control on (as on c1) it offers 14 admin-gated write tools (13 through loop-engine, one through its MCP gateway), 39 tools in all (25 read-only, including the ASK-25 grounded capability registry tools), and never writes a database directly (platform D-0073). loop-engine validates and runs the 19 bundled loop graphs with checkpoints, from a checkout, CI or its API on c1.
+**Status.** The platform repository, `jonhill90/central-hub`, holds the deploy files and runs the three pods (`central-hub-app`, `hub-mcp`, `loop-engine`) on its cluster c1; nothing is published from here. The web app reads, apart from its pickup loop (spec 0013, off unless `HUB_LOOP=on`) and its opt-in, admin-only loop control, workbench, Studio persistence, and human-only Vault UI (`spec 0084`). `hub-mcp` reads by default; with loop control on (as on c1) it offers 14 admin-gated write tools (13 through `loop-engine`, one `gateway_invoke` through its MCP gateway), 39 tools in all (25 read-only, including the ASK-25 grounded capability registry tools `hub_capability_list` and `hub_capability_query`), never writes a database directly (platform D-0073), and has zero access to the secret vault or human-only reveal. `loop-engine` validates and runs the 19 bundled loop graphs (`12` delivery, `7` operational) with checkpoints, from a checkout, CI or its API on c1.
 
-As of 2026-12-09, c1 runs the 19 bundled loop graphs on its live pin ([values file](https://github.com/jonhill90/central-hub/blob/main/hosts/kubernetes/home/c1/apps/loop-engine/values.yaml), [runbook](https://github.com/jonhill90/central-hub/blob/main/docs/runbooks/run-loop-engine-on-c1.md); the full table is in [`docs/architecture.md`](docs/architecture.md#how-the-platform-runs-them-on-c1)):
+As of 2026-12-16, c1 runs the 19 bundled loop graphs on its live pin ([values file](https://github.com/jonhill90/central-hub/blob/main/hosts/kubernetes/home/c1/apps/loop-engine/values.yaml), [runbook](https://github.com/jonhill90/central-hub/blob/main/docs/runbooks/run-loop-engine-on-c1.md); the full table is in [`docs/architecture.md`](docs/architecture.md#how-the-platform-runs-them-on-c1)):
 
 | Switch | On c1 |
 |---|---|
 | `maxConcurrentRuns` | 8 |
 | `liveWorkbench`, `scheduler` (tick 30 s), `liveBoxes` (namespace `hub-agents`, `boxTokens`, `tty: k8s`), `starterSeed`, `ragSync` | on |
-| `secretVault.backend` | `k8s-secret`: one Kubernetes Secret |
-| `workerToken`, `workerRoute`, `paperclip`, `vpsEgressEnabled` (platform root) | on |
+| `secretVault.backend` | `k8s-secret`: one Kubernetes Secret (human-only reveal on `/connect/guardrails?view=vault`, Spec 0084; never exposed to `hub-mcp`) |
+| `workerToken`, `workerRoute`, `paperclip`, `vpsEgressEnabled` (platform root), `localLlmEnabled` (platform root) | on |
 | `providerSecrets` | off |
 
 | Service | What it is | Stack |
 |---|---|---|
-| [`services/web`](services/web) | The web app: pages and the read-only `/api/v1` | Next.js, Node 22 |
-| [`services/mcp`](services/mcp/README.md) | `hub-mcp`, the MCP server agents use: reads by default, 14 admin-gated write tools (13 through loop-engine, one through its MCP gateway) | Python 3.11+, uv |
-| [`services/loop-engine`](services/loop-engine/README.md) | `loop-engine`: declarative loop graphs, their static validator and their checkpointed runner (specs 0016, 0019) | Python 3.11+ standard library, uv |
+| [`services/web`](services/web) | The web app: operator cockpit, workbench, human-only Vault UI, `/systems?view=capabilities` (ASK-25), `VpsFleetStrip`, and `/api/v1` (`105` OpenAPI operations) | Next.js, Node 22 |
+| [`services/mcp`](services/mcp/README.md) | `hub-mcp`, the MCP server agents use: `39` tools (`25` read-only incl. ASK-25 capability registry, `14` admin-gated: `13` through `loop-engine`, `1` `gateway_invoke` through its MCP gateway) | Python 3.11+, uv |
+| [`services/loop-engine`](services/loop-engine/README.md) | `loop-engine`: `19` bundled declarative loop graphs, static validator, checkpointed runner, policy gate, scheduler, live boxes, and workbench API | Python 3.11+ standard library, uv |
+| [`services/agent-box`](services/agent-box) | Digest-pinned agent-box container image and loopback-only `ttyd` watch sidecar (spec 0058) | Debian slim, bash, Python 3 |
 
-![The three services: the web cockpit's pages, hub-mcp's 39 tools and loop-engine's API, 19 loop definitions and runner, with the platform's Keycloak, facts-db, OmniRoute and read sources below](docs/reference/images/central-hub-app-overview.svg)
+![The three services: the web cockpit's pages, hub-mcp's 39 tools and loop-engine's API, 19 loop definitions and runner, with the platform's Keycloak, facts-db, read sources and the VPS (OmniRoute, Paperclip and OpenClaw via vps-egress)](docs/reference/images/central-hub-app-overview.svg)
 
 How the parts fit, with one run's path through loop-engine and the fact graph's model, is drawn in [`docs/architecture.md`](docs/architecture.md); the drawings come from [`docs/reference/images/build.py`](docs/reference/images/README.md).
 
@@ -55,6 +56,7 @@ The full steps, with the PostgreSQL 16 tests, the contract tests and the image, 
 | Web app code, catalog, contract, tests | `services/web/` (`src/`, `catalog/`, `contract/`, `tests/`) |
 | hub-mcp code and tests | `services/mcp/` (`src/hub_mcp/`, `tests/`) |
 | loop-engine code, graphs and tests | `services/loop-engine/` (`src/loop_engine/`, `graphs/`, `schemas/`, `sql/`, `tests/`) |
+| Agent-box container image and watch sidecar | `services/agent-box/` (`Dockerfile`, `Dockerfile.watch`, entrypoints) |
 | A new runnable service | `services/<name>/`, with its own manifest, tests and CI job |
 | Why something is the way it is | the platform's register, `jonhill90/central-hub` `docs/decisions/` (`docs/decisions/README.md` says which records cover this repository) |
 | A change to build, with its acceptance tests | `docs/specs/` |

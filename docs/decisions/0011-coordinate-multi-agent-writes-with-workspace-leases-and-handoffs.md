@@ -17,7 +17,9 @@ accepted-evidence:
   approved-at: 2026-12-12
   approved-commit: b6b552fdb7a55c913e78b20cfb392d8be522290e
   approval-ref: PR #111 (spec 0082) and PR #124 (cedb76f, loop_schema.sql mirror)
+  approval-names: "PR #111 (spec 0082, commit b6b552f) and PR #124 (commit cedb76f)"
   check: "merged on main in commits b6b552f (2026-12-12) and cedb76f (2026-12-13) with CI passing; promoted from spec 0082 to ADR on 2026-12-23"
+  merged: "merged on main as b6b552f (2026-12-12T08:27:54Z) and cedb76f (2026-12-14T01:52:02Z)"
 revisit-when: lease enforcement is wired directly into live POST /runs or task claims, or coordination moves to a dedicated lock service
 ---
 

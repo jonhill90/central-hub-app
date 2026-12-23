@@ -2,7 +2,9 @@
 # Vendored from jonhill90/skills@f2c6b8ab9b8f33117630e45eb69e006648c9cf27,
 # skills/doc-standards/scripts/check_docs.py. To update it, copy that file again from a newer commit, change the
 # commit here and keep the lines marked LOCAL. Run from the repository root: scripts/check_docs.py (see docs/README.md).
-# LOCAL: this repository numbers its standards, so a standard must be named NNNN-<slug>.md with id STD-NNNN.
+# LOCAL: this repository numbers its standards (STD-NNNN), aligns kind: adr with jonhill90/central-hub's full
+# MADR 4 contract (decision-makers, proposed-by, date, waits-on, supersedes/superseded-by, revisit-when,
+# accepted-evidence, Exit path, graph integrity, and docs/decisions/CORRECTIONS.md).
 """Check a repository's docs/ against the nine doc-standards kinds.
 
 The kind of each document comes from its path (see KINDS). For every file
@@ -38,9 +40,12 @@ class Kind:
     pattern: re.Pattern
     extra_statuses: tuple[str, ...] = ()
     sections: tuple[str, ...] = ()
+    allowed_statuses: tuple[str, ...] | None = None  # LOCAL: exact status set override (e.g. ADR lifecycle without draft)
 
     @property
     def statuses(self) -> tuple[str, ...]:
+        if self.allowed_statuses is not None:
+            return self.allowed_statuses
         return CORE_STATUSES + self.extra_statuses
 
 
@@ -51,8 +56,10 @@ KINDS = (
          ("Problem", "Goals", "Non-goals", "Success criteria")),
     Kind("architecture", re.compile(r"architecture\.md"), (),
          ("Overview", "Components", "Data flow")),
-    Kind("adr", re.compile(r"decisions/(\d{4})-[a-z0-9-]+\.md"), ("rejected", "deprecated"),
-         ("Context and Problem Statement", "Considered Options", "Decision Outcome")),
+    Kind("adr", re.compile(r"decisions/(\d{4})-[a-z0-9-]+\.md"), (),  # LOCAL: central-hub MADR 4 lifecycle & sections
+         ("Context and Problem Statement", "Decision Drivers", "Considered Options",
+          "Decision Outcome", "Pros and Cons of the Options", "More Information"),
+         allowed_statuses=("proposed", "accepted", "rejected", "parked", "superseded", "deprecated")),
     Kind("spec", re.compile(r"specs/(\d{4}|\d{4}-(?:0[1-9]|1[0-2]))-[a-z][a-z0-9-]*\.md"), ("done", "dropped"),
          ("Context", "Approach", "Acceptance criteria")),
     Kind("reference", re.compile(r"reference/[a-z0-9-]+\.md")),
@@ -64,8 +71,27 @@ KINDS = (
     Kind("postmortem", re.compile(r"postmortems/(\d{4}-\d{2}-\d{2})-[a-z0-9-]+\.md"), (),
          ("Summary", "Impact", "Timeline", "Root cause", "Action items")),
 )
-# LOCAL: the one prefix a numbered id of these kinds must use.
-ID_PREFIXES = {"standard": "STD"}
+# LOCAL: prefixes enforced per numbered kind, auxiliary files allowed in kind folders, and MADR 4 ADR contract.
+ID_PREFIXES = {"adr": "D", "standard": "STD"}
+FOLDER_AUX_FILES = {"decisions": {"README.md", "CORRECTIONS.md"}}
+ADR_EVIDENCE_STATUSES = ("accepted", "superseded", "deprecated")
+ADR_EVIDENCE_FIELDS = (
+    "approved-by", "approved-at", "approved-commit", "approval-ref",
+    "approval-names", "check", "merged",
+)
+ADR_ALLOWED_KEYS = frozenset({
+    "id", "kind", "title", "status", "date", "created", "updated",
+    "decision-makers", "proposed-by", "consulted", "informed",
+    "waits-on", "supersedes", "superseded-by", "accepted-evidence", "revisit-when",
+})
+ADR_APPROVED_BY = ("owner", "agents")
+ADR_OUTCOME_SUBSECTIONS = ("Consequences", "Confirmation", "Exit path")
+DECISION_ID = re.compile(r"^D-\d{4}$")
+WAITS_ON_ID = re.compile(r"^(D-\d{4}|TASK-\d{4})$")
+UTC_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+COMMIT_SHA40 = re.compile(r"^[0-9a-f]{40}$")
+LEGACY_APPROVED_AT = re.compile(r"^(\d{4}-\d{2}-\d{2}), the date in the record; no time was recorded$")
+LEGACY_APPROVED_COMMIT = "not recorded in this repository"
 KIND_FOLDERS = {k.pattern.pattern.split("/")[0]: k.name for k in KINDS if "/" in k.pattern.pattern}
 
 INDEX_START = "<!-- doc-standards:index:start -->"
@@ -101,16 +127,58 @@ def _scalar(raw: str):
     raw = re.sub(r"\s+#.*$", "", raw)
     if raw in ("", "~", "null", "Null", "NULL"):
         return None
+    # LOCAL: complete YAML 1.2 Core Schema (§10.3.2) scalar typing so unquoted non-strings are not misread as strings.
+    if raw in ("true", "True", "TRUE"):
+        return True
+    if raw in ("false", "False", "FALSE"):
+        return False
+    if re.fullmatch(r"[+-]?[0-9]+", raw):
+        try:
+            return int(raw)
+        except ValueError:
+            return 0
+    if re.fullmatch(r"0o[0-7]+", raw):
+        try:
+            return int(raw, 8)
+        except ValueError:
+            return 0
+    if re.fullmatch(r"0x[0-9a-fA-F]+", raw):
+        try:
+            return int(raw, 16)
+        except ValueError:
+            return 0
+    if re.fullmatch(r"[+-]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][+-]?[0-9]+)?", raw):
+        return float(raw)
+    if re.fullmatch(r"[+-]?\.(?:inf|Inf|INF)", raw):
+        return float("-inf") if raw.startswith("-") else float("inf")
+    if re.fullmatch(r"\.(?:nan|NaN|NAN)", raw):
+        return float("nan")
     return raw
+
+
+def _parse_value(raw: str, label: str, number: int, depth: int = 0):
+    if depth > 16:
+        raise FrontMatterError(number, f"excessive nesting for {label}")
+    raw = raw.strip()
+    if raw.startswith("["):
+        if not raw.endswith("]"):
+            raise FrontMatterError(number, f"unclosed list for {label}")
+        inner = raw[1:-1].strip()
+        return [_parse_value(v, label, number, depth + 1) for v in inner.split(",")] if inner else []
+    if raw.startswith("{"):
+        if not raw.endswith("}"):
+            raise FrontMatterError(number, f"unclosed mapping for {label}")
+        return {}
+    return _scalar(raw)
 
 
 def parse_front_matter(text: str) -> tuple[dict | None, int]:
     """Return (front matter, line number where the body starts).
 
     A deliberately small YAML subset: flat `key: value` scalars, flow lists
-    `[a, b]`, and block lists of `- item`. A nested mapping is kept as an
-    opaque dict and not checked. Front matter is None when the file does not
-    open with `---`. Raises FrontMatterError on anything else.
+    `[a, b]`, block lists of `- item`, and one-level nested `key: value`
+    mappings (such as `accepted-evidence`). Front matter is None when the
+    file does not open with `---`. Raises FrontMatterError on anything else.
     """
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -133,10 +201,18 @@ def parse_front_matter(text: str) -> tuple[dict | None, int]:
                 if data[key] is None:
                     data[key] = []
                 if isinstance(data[key], list):
-                    data[key].append(_scalar(item[1:]))
+                    data[key].append(_parse_value(item[1:], f"{key!r}", number))
                     continue
             if data[key] is None or isinstance(data[key], dict):
                 data[key] = data[key] or {}
+                # LOCAL: parse one-level nested key: value mappings (e.g. accepted-evidence) and reject malformed lines.
+                sub_m = KEY_LINE.match(item)
+                if not sub_m:
+                    raise FrontMatterError(number, f"not a nested `key: value` line under {key!r}: {item!r}")
+                sub_key, sub_raw = sub_m.group(1), sub_m.group(2) or ""
+                if sub_key in data[key]:
+                    raise FrontMatterError(number, f"duplicate key {sub_key!r} under {key!r}")
+                data[key][sub_key] = _parse_value(sub_raw, f"{sub_key!r} under {key!r}", number)
                 continue
             raise FrontMatterError(number, f"cannot read nested value under {key!r}")
         m = KEY_LINE.match(line)
@@ -145,13 +221,7 @@ def parse_front_matter(text: str) -> tuple[dict | None, int]:
         key, raw = m.group(1), m.group(2) or ""
         if key in data:
             raise FrontMatterError(number, f"duplicate key {key!r}")
-        if raw.startswith("["):
-            if not raw.endswith("]"):
-                raise FrontMatterError(number, f"unclosed list for {key!r}")
-            inner = raw[1:-1].strip()
-            data[key] = [_scalar(v) for v in inner.split(",")] if inner else []
-        else:
-            data[key] = _scalar(raw)
+        data[key] = _parse_value(raw, f"{key!r}", number)
     return data, end + 2
 
 
@@ -186,6 +256,30 @@ def section_body(lines: list[str], title: str) -> list[str]:
     return body
 
 
+# LOCAL: helpers for checking required ### subsections (e.g. Exit path under Decision Outcome).
+def subheadings(lines: list[str]) -> list[str]:
+    found, fenced = [], False
+    for line in lines:
+        if FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and line.startswith("### "):
+            found.append(line[4:].strip().rstrip("#").strip())
+    return found
+
+
+def subsection_body(lines: list[str], title: str) -> list[str]:
+    body, inside, fenced = [], False, False
+    for line in lines:
+        if FENCE.match(line):
+            fenced = not fenced
+        if not fenced and (line.startswith("## ") or line.startswith("### ")):
+            inside = line.startswith("### ") and line[4:].strip().rstrip("#").strip().lower() == title.lower()
+            continue
+        if inside:
+            body.append(line)
+    return body
+
+
 def _date(value) -> dt.date | None:
     if not isinstance(value, str) or not DATE.match(value):
         return None
@@ -193,6 +287,136 @@ def _date(value) -> dt.date | None:
         return dt.date.fromisoformat(value)
     except ValueError:
         return None
+
+
+def _valid_approved_at(value: str) -> bool:
+    if UTC_TIMESTAMP.match(value):
+        try:
+            dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+            return True
+        except ValueError:
+            return False
+    if _date(value) is not None:
+        return True
+    m = LEGACY_APPROVED_AT.match(value)
+    return bool(m and _date(m.group(1)) is not None)
+
+
+def _valid_approved_commit(value: str) -> bool:
+    return bool(COMMIT_SHA40.match(value) or value == LEGACY_APPROVED_COMMIT)
+
+
+def _check_adr(rel: str, fm: dict, body: list[str], body_line: int, present: set[str]) -> list[Violation]:
+    """LOCAL: enforce jonhill90/central-hub's full MADR 4 contract on kind: adr records."""
+    out: list[Violation] = []
+    extra_top = sorted(set(fm) - ADR_ALLOWED_KEYS)
+    if extra_top:
+        out.append(Violation(rel, 1, "unexpected-field",
+                             f"ADR front matter has unexpected key(s): {', '.join(extra_top)}"))
+
+    if _date(fm.get("date")) is None:
+        out.append(Violation(rel, 1, "bad-date", "ADR front matter needs `date` as a real YYYY-MM-DD date"))
+
+    makers = fm.get("decision-makers")
+    if not isinstance(makers, list) or not makers or any(not isinstance(m, str) or not m.strip() for m in makers):
+        out.append(Violation(rel, 1, "missing-field", "ADR front matter needs non-empty list `decision-makers`"))
+
+    for field in ("proposed-by", "revisit-when"):
+        val = fm.get(field)
+        if not isinstance(val, str) or not val.strip():
+            out.append(Violation(rel, 1, "missing-field", f"ADR front matter needs non-empty `{field}`"))
+
+    consulted = fm.get("consulted")
+    if not isinstance(consulted, list) or any(not isinstance(c, str) or not c.strip() for c in consulted):
+        out.append(Violation(rel, 1, "missing-field", "ADR front matter needs list `consulted` (use [] when none)"))
+
+    if "informed" in fm:
+        informed = fm.get("informed")
+        if not isinstance(informed, list) or any(not isinstance(i, str) or not i.strip() for i in informed):
+            out.append(Violation(rel, 1, "bad-field", "ADR front matter `informed` must be a list of strings"))
+
+    waits = fm.get("waits-on")
+    if not isinstance(waits, list):
+        out.append(Violation(rel, 1, "missing-field", "ADR front matter needs list `waits-on` (use [] when none)"))
+    else:
+        seen_waits: set[str] = set()
+        for ref in waits:
+            if not isinstance(ref, str) or not WAITS_ON_ID.match(ref):
+                out.append(Violation(rel, 1, "bad-waits-on",
+                                     f"waits-on entry {ref!r} must match D-NNNN or TASK-NNNN"))
+            elif ref in seen_waits:
+                out.append(Violation(rel, 1, "duplicate-waits-on", f"duplicate waits-on entry {ref!r}"))
+            else:
+                seen_waits.add(ref)
+
+    supersedes = fm.get("supersedes")
+    if not isinstance(supersedes, list):
+        out.append(Violation(rel, 1, "missing-field", "ADR front matter needs list `supersedes` (use [] when none)"))
+    else:
+        seen_sup: set[str] = set()
+        for ref in supersedes:
+            if not isinstance(ref, str) or not DECISION_ID.match(ref):
+                out.append(Violation(rel, 1, "bad-supersedes",
+                                     f"supersedes entry {ref!r} must match D-NNNN"))
+            elif ref in seen_sup:
+                out.append(Violation(rel, 1, "duplicate-supersedes", f"duplicate supersedes entry {ref!r}"))
+            else:
+                seen_sup.add(ref)
+
+    if "superseded-by" not in fm:
+        out.append(Violation(rel, 1, "missing-field", "ADR front matter needs `superseded-by` (leave empty when none)"))
+    elif fm["superseded-by"] is not None:
+        val = fm["superseded-by"]
+        if not isinstance(val, str) or not DECISION_ID.match(val):
+            out.append(Violation(rel, 1, "bad-superseded-by",
+                                 f"superseded-by {val!r} must be empty or D-NNNN"))
+
+    status = fm.get("status")
+    ev = fm.get("accepted-evidence")
+    has_ev = "accepted-evidence" in fm
+    if status in ADR_EVIDENCE_STATUSES and (not isinstance(ev, dict) or not ev):
+        out.append(Violation(rel, 1, "missing-accepted-evidence",
+                             f"an ADR with status {status!r} requires an `accepted-evidence` mapping"))
+    elif has_ev:
+        if not isinstance(ev, dict) or not ev:
+            out.append(Violation(rel, 1, "bad-accepted-evidence",
+                                 "accepted-evidence must be a non-empty mapping when present"))
+        else:
+            extra_ev = sorted(set(ev) - set(ADR_EVIDENCE_FIELDS))
+            if extra_ev:
+                out.append(Violation(rel, 1, "bad-accepted-evidence",
+                                     f"accepted-evidence has unexpected key(s): {', '.join(extra_ev)}"))
+            for field in ADR_EVIDENCE_FIELDS:
+                val = ev.get(field)
+                if not isinstance(val, str) or not val.strip():
+                    out.append(Violation(rel, 1, "incomplete-accepted-evidence",
+                                         f"accepted-evidence needs non-empty `{field}`"))
+            if ev.get("approved-by") not in ADR_APPROVED_BY:
+                out.append(Violation(rel, 1, "bad-accepted-evidence",
+                                     f"accepted-evidence.approved-by {ev.get('approved-by')!r} "
+                                     f"must be one of: {', '.join(ADR_APPROVED_BY)}"))
+            at_val = ev.get("approved-at")
+            if isinstance(at_val, str) and at_val.strip() and not _valid_approved_at(at_val):
+                out.append(Violation(rel, 1, "bad-accepted-evidence",
+                                     f"accepted-evidence.approved-at {at_val!r} must be UTC YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DD"))
+            commit_val = ev.get("approved-commit")
+            if isinstance(commit_val, str) and commit_val.strip() and not _valid_approved_commit(commit_val):
+                out.append(Violation(rel, 1, "bad-accepted-evidence",
+                                     f"accepted-evidence.approved-commit {commit_val!r} must be a 40-char lowercase hex SHA"))
+
+    if "decision outcome" in present:
+        outcome = section_body(body, "Decision Outcome")
+        subs = {h.lower() for h in subheadings(outcome)}
+        for sub in ADR_OUTCOME_SUBSECTIONS:
+            if sub.lower() not in subs:
+                out.append(Violation(rel, body_line, "missing-subsection",
+                                     f"ADR `## Decision Outcome` needs a `### {sub}` subsection"))
+        if "exit path" in subs:
+            exit_lines = [ln for ln in subsection_body(outcome, "Exit path") if ln.strip()]
+            if not exit_lines:
+                out.append(Violation(rel, body_line, "empty-exit-path",
+                                     "ADR `### Exit path` subsection must explain how to leave or reverse the decision"))
+    return out
 
 
 def check_document(rel: str, text: str, kind: Kind, number: str | None) -> tuple[list[Violation], dict]:
@@ -205,8 +429,9 @@ def check_document(rel: str, text: str, kind: Kind, number: str | None) -> tuple
         return [Violation(rel, 1, "no-front-matter", "file does not open with a --- front matter block")], {}
 
     for field in REQUIRED_FIELDS:
-        if fm.get(field) in (None, "", []):
-            out.append(Violation(rel, 1, "missing-field", f"front matter needs `{field}`"))
+        val = fm.get(field)
+        if val in (None, "", []) or not isinstance(val, str):
+            out.append(Violation(rel, 1, "missing-field", f"front matter needs string `{field}`"))
     if fm.get("kind") and fm["kind"] != kind.name:
         out.append(Violation(rel, 1, "kind-mismatch", f"kind is {fm['kind']!r} but the path makes it {kind.name!r}"))
     status = fm.get("status")
@@ -239,6 +464,8 @@ def check_document(rel: str, text: str, kind: Kind, number: str | None) -> tuple
         if not items:
             out.append(Violation(rel, body_line, "empty-acceptance-criteria",
                                  "list each acceptance criterion, naming the test that proves it"))
+    if kind.name == "adr":  # LOCAL
+        out.extend(_check_adr(rel, fm, body, body_line, present))
     return out, fm
 
 
@@ -269,10 +496,14 @@ def _cell(value) -> str:
 
 
 def render_index(records: list[tuple[str, dict]]) -> str:
-    rows = ["| ID | Title | Status | Updated |", "|---|---|---|---|"]
+    # LOCAL: match jonhill90/central-hub's generated decisions table columns (ID | Title | Status | Waits on | Date).
+    rows = ["| ID | Title | Status | Waits on | Date |", "|---|---|---|---|---|"]
     for name, fm in sorted(records):
+        waits = fm.get("waits-on") or []
+        waits_str = ", ".join(str(x) for x in waits) if isinstance(waits, list) and waits else "—"
+        date_val = fm.get("date") or fm.get("updated") or ""
         rows.append(f"| [{_cell(fm.get('id'))}]({name}) | {_cell(fm.get('title'))} | "
-                    f"{_cell(fm.get('status'))} | {_cell(fm.get('updated'))} |")
+                    f"{_cell(fm.get('status'))} | {_cell(waits_str)} | {_cell(date_val)} |")
     return f"{INDEX_START}\n\nGenerated by `check_docs.py --write-index`; do not hand-edit.\n\n" \
            + "\n".join(rows) + f"\n\n{INDEX_END}"
 
@@ -290,12 +521,84 @@ def write_index(readme: Path, block: str) -> None:
     readme.write_text(text)
 
 
+def _check_adr_graph(decisions: dict[str, tuple[str, dict]]) -> list[Violation]:
+    """LOCAL: verify waits-on and supersedes/superseded-by links resolve, are symmetric, and have no cycles."""
+    out: list[Violation] = []
+    for did, (shown, fm) in sorted(decisions.items()):
+        waits_list = fm.get("waits-on") if isinstance(fm.get("waits-on"), list) else []
+        for ref in waits_list:
+            if isinstance(ref, str) and ref.startswith("D-") and ref not in decisions:
+                out.append(Violation(shown, 1, "unresolved-waits-on", f"waits-on {ref} has no record"))
+        supersedes_list = fm.get("supersedes") if isinstance(fm.get("supersedes"), list) else []
+        for ref in supersedes_list:
+            if not isinstance(ref, str):
+                continue
+            if ref == did:
+                out.append(Violation(shown, 1, "supersedes-cycle", f"supersedes cannot reference itself ({did})"))
+                continue
+            other = decisions.get(ref)
+            if not other:
+                out.append(Violation(shown, 1, "unresolved-supersedes", f"supersedes {ref} has no record"))
+                continue
+            if other[1].get("superseded-by") != did:
+                out.append(Violation(other[0], 1, "asymmetric-supersedes",
+                                     f"superseded-by should be {did} ({shown} says supersedes {ref})"))
+        back = fm.get("superseded-by")
+        if isinstance(back, str) and back:
+            if back == did:
+                out.append(Violation(shown, 1, "supersedes-cycle", f"superseded-by cannot reference itself ({did})"))
+            else:
+                other = decisions.get(back)
+                other_sup = other[1].get("supersedes") if other and isinstance(other[1].get("supersedes"), list) else []
+                if not other or did not in other_sup:
+                    out.append(Violation(shown, 1, "asymmetric-supersedes",
+                                         f"superseded-by {back}, but that record does not list {did} in supersedes"))
+
+    def check_cycles(edge_key: str, rule: str, skip_self: bool = False) -> None:
+        graph = {
+            d: [
+                r for r in (fm.get(edge_key) if isinstance(fm.get(edge_key), list) else [])
+                if isinstance(r, str) and r in decisions and (not skip_self or r != d)
+            ]
+            for d, (_, fm) in decisions.items()
+        }
+        state: dict[str, int] = {}
+
+        def visit(node: str, trail: list[str]) -> None:
+            state[node] = 1
+            for nxt in graph.get(node, []):
+                if state.get(nxt) == 1:
+                    cycle = " -> ".join(trail + [node, nxt])
+                    out.append(Violation(decisions[node][0], 1, rule, f"{edge_key} cycle: {cycle}"))
+                elif not state.get(nxt):
+                    visit(nxt, trail + [node])
+            state[node] = 2
+
+        for d in sorted(graph):
+            if not state.get(d):
+                visit(d, [])
+
+    check_cycles("waits-on", "waits-on-cycle")
+    check_cycles("supersedes", "supersedes-cycle", skip_self=True)
+    return out
+
+
 def check(root: Path, docs_dir: str = "docs", write: bool = False) -> tuple[int, list[Violation]]:
     docs = root / docs_dir
     out: list[Violation] = []
     checked = 0
     records: list[tuple[str, dict]] = []
+    decisions: dict[str, tuple[str, dict]] = {}
     prefixes: dict[str, list[tuple[str, str]]] = {}
+
+    # LOCAL: docs/decisions/ must stay flat (no subfolders, matching central-hub D-0016).
+    decisions_dir = docs / "decisions"
+    if decisions_dir.is_dir():
+        for sub in sorted(decisions_dir.iterdir()):
+            if sub.is_dir():
+                out.append(Violation(sub.relative_to(root).as_posix(), 1, "bad-path",
+                                     "decisions/ must not contain subfolders"))
+
     for path in sorted(docs.rglob("*.md")):
         rel = path.relative_to(docs).as_posix()
         shown = path.relative_to(root).as_posix()
@@ -306,7 +609,10 @@ def check(root: Path, docs_dir: str = "docs", write: bool = False) -> tuple[int,
             kind = None
         if kind is None:
             folder = rel.partition("/")[0]
-            if folder in KIND_FOLDERS and path.name != "README.md":
+            allowed_aux = FOLDER_AUX_FILES.get(folder, {"README.md"})
+            if folder in KIND_FOLDERS and not (
+                path.name == "README.md" or (path.parent == docs / folder and path.name in allowed_aux)
+            ):
                 out.append(Violation(shown, 1, "bad-path",
                                      f"{folder}/ is flat and its files follow the {KIND_FOLDERS[folder]} naming rule"))
             continue
@@ -318,6 +624,16 @@ def check(root: Path, docs_dir: str = "docs", write: bool = False) -> tuple[int,
             prefixes.setdefault(kind.name, []).append((fm["id"][: -len(m.group(1)) - 1], shown))
         if kind.name == "adr" and fm:
             records.append((path.name, fm))
+            if fm.get("id"):
+                did = str(fm["id"])
+                if did in decisions:
+                    out.append(Violation(shown, 1, "duplicate-id",
+                                         f"duplicate ADR id {did} (already used by {decisions[did][0]})"))
+                else:
+                    decisions[did] = (shown, fm)
+
+    if decisions:
+        out.extend(_check_adr_graph(decisions))
 
     # Numbered IDs of one kind share one prefix, whichever the repository chose.
     for name, seen in prefixes.items():

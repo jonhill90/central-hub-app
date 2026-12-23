@@ -1,11 +1,11 @@
 ---
 id: D-0001
 kind: adr
-title: Start from a new repository, with the catalog behind one module
+title: Start from a new repository, with a catalog seam behind one module
 status: proposed
 date: 2026-11-19
 created: 2026-11-19
-updated: 2026-12-01
+updated: 2026-12-23
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []
@@ -15,7 +15,7 @@ superseded-by:
 revisit-when: the owner wants the app inside the platform repository
 ---
 
-# Start from a new repository, with the catalog behind one module
+# Start from a new repository, with a catalog seam behind one module
 
 ## Context and Problem Statement
 

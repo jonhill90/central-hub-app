@@ -17,7 +17,9 @@ accepted-evidence:
   approved-at: 2026-12-12
   approved-commit: 70247d05e4fea7903f02442956d4a94048ae38bc
   approval-ref: PR #122 (spec 0084)
+  approval-names: "PR #122 (spec 0084) and commit 70247d05e4fea7903f02442956d4a94048ae38bc"
   check: "merged on main in commit 70247d0 (2026-12-12) with CI passing; promoted from spec 0084 to ADR on 2026-12-23"
+  merged: "merged on main as 70247d0 (2026-12-13T02:27:09Z)"
 revisit-when: c1's vault backend moves from k8s-secret to openbao (platform D-0010), or human secret viewing moves exclusively to external OpenBao/Vaultwarden UIs
 ---
 

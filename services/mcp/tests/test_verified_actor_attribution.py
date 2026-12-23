@@ -106,6 +106,8 @@ def test_verified_actor_from_claims_preserves_uniqueness_beyond_header_limit_and
         {"sub": "u" * 124 + "2"},
         {"sub": "a/b"},
         {"sub": crafted_sub_impersonator},
+        {"preferred_username": "alice:h:ABCDEF123456"},
+        {"preferred_username": "alice:H:abcdef123456"},
         {"sub": "a b"},
         {"sub": "a<b"},
         {"sub": "a-b"},

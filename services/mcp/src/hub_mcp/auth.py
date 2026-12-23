@@ -64,7 +64,7 @@ WORK_ACTOR_MAX = 64  # loop-engine's work_tasks/work_events actor: ^[a-z0-9][a-z
 _ACTOR_FULL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _ACTOR_OUT = re.compile(r"[^A-Za-z0-9._:@-]")
 _WORK_ACTOR_OUT = re.compile(r"[^a-z0-9._-]")
-_VERIFIED_DIGEST_TAG = re.compile(r":h:[0-9a-f]{12}$")
+_VERIFIED_DIGEST_TAG = re.compile(r":h:[0-9a-fA-F]{12}$", re.IGNORECASE)
 _RESERVED_CLAIM_PREFIXES = ("sub:", "azp:")
 # Set once an HTTP app is built: from then on a tool that finds no caller refuses rather than taking itself for stdio.
 _http_app_built = False

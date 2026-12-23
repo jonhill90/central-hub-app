@@ -144,10 +144,84 @@ export function clipLabel(text: string, maxLen: number): string {
   return `${text.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`
 }
 
-/** Deterministic, cycle-safe topological wave computation (Kahn's algorithm + longest-path wave assignment). */
+/** Deterministic Tarjan SCC finder to identify exact nodes participating in dependency cycles. */
+function findExactCycleNodeIds(
+  allIds: readonly string[],
+  dependentsById: ReadonlyMap<string, readonly string[]>,
+  selfLoopIds: ReadonlySet<string>,
+): Set<string> {
+  let index = 0
+  const indices = new Map<string, number>()
+  const lowlink = new Map<string, number>()
+  const stack: string[] = []
+  const onStack = new Set<string>()
+  const cycleIds = new Set<string>(selfLoopIds)
+
+  const strongConnect = (v: string) => {
+    indices.set(v, index)
+    lowlink.set(v, index)
+    index += 1
+    stack.push(v)
+    onStack.add(v)
+
+    for (const w of dependentsById.get(v) ?? []) {
+      if (!indices.has(w)) {
+        strongConnect(w)
+        lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!))
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v)!, indices.get(w)!))
+      }
+    }
+
+    if (lowlink.get(v) === indices.get(v)) {
+      const component: string[] = []
+      while (stack.length > 0) {
+        const w = stack.pop()!
+        onStack.delete(w)
+        component.push(w)
+        if (w === v) break
+      }
+      if (component.length > 1) {
+        for (const id of component) cycleIds.add(id)
+      }
+    }
+  }
+
+  for (const id of allIds) {
+    if (!indices.has(id)) strongConnect(id)
+  }
+  return cycleIds
+}
+
+/** Synchronous promotion slot reservation guard preventing concurrent promotions from breaching the WIP cap. */
+export interface PromotionSlotGuard {
+  tryReserve(signalId: string, currentActiveCount: number): boolean
+  release(signalId: string): void
+  pendingCount(): number
+}
+
+export function createPromotionSlotGuard(activeLimit = MAX_ACTIVE_SIGNALS): PromotionSlotGuard {
+  const pending = new Set<string>()
+  return {
+    tryReserve(signalId: string, currentActiveCount: number): boolean {
+      if (pending.has(signalId)) return false
+      if (currentActiveCount + pending.size >= activeLimit) return false
+      pending.add(signalId)
+      return true
+    },
+    release(signalId: string): void {
+      pending.delete(signalId)
+    },
+    pendingCount(): number {
+      return pending.size
+    },
+  }
+}
+
+/** Deterministic, cycle-safe topological wave computation (Kahn's algorithm + Tarjan SCC + longest-path wave assignment). */
 export function computeExecutionGraph(
   inputs: readonly SignalNodeInput[],
-  options: { sourceMode?: 'live' | 'sample'; activeLimit?: number } = {},
+  options: { sourceMode?: 'live' | 'sample'; activeLimit?: number; globalActiveCount?: number } = {},
 ): ExecutionGraphModel {
   const activeLimit = Math.max(1, options.activeLimit ?? MAX_ACTIVE_SIGNALS)
   const sourceMode = options.sourceMode ?? 'live'
@@ -227,20 +301,22 @@ export function computeExecutionGraph(
     }
   }
 
-  // Cycle safety: any node not reached by Kahn's algorithm, plus any isolated self-loop, participates in a cycle.
-  const unvisitedCycleIds = allIds.filter((id) => !visited.has(id))
-  const cycleSet = new Set<string>([...unvisitedCycleIds, ...selfLoopIds])
+  // Cycle safety: use Tarjan SCC so ONLY actual cyclic nodes (SCC size >= 2 or self-loop) are marked cyclic,
+  // while acyclic descendants of cycles remain non-cyclic and are placed cleanly in a subsequent wave.
+  const unvisitedIds = allIds.filter((id) => !visited.has(id))
+  const cycleSet = findExactCycleNodeIds(allIds, dependentsById, selfLoopIds)
   const cycleNodeIds = [...cycleSet].sort(cmp)
   const hasCycle = cycleNodeIds.length > 0
 
-  if (unvisitedCycleIds.length > 0) {
+  if (unvisitedIds.length > 0) {
     let maxVisitedWave = 0
     for (const w of waveById.values()) {
       if (w > maxVisitedWave) maxVisitedWave = w
     }
     const baseCycleWave = maxVisitedWave + 1
-    // Assign deterministic wave numbers for cyclic/post-cyclic nodes without ever looping infinitely.
-    for (const id of unvisitedCycleIds) {
+    // Place true cyclic nodes first at baseCycleWave (or after any visited upstream node).
+    const unvisitedCyclic = unvisitedIds.filter((id) => cycleSet.has(id))
+    for (const id of unvisitedCyclic) {
       let maxUpstreamVisited = 0
       for (const dep of depsById.get(id) ?? []) {
         if (visited.has(dep)) {
@@ -248,6 +324,35 @@ export function computeExecutionGraph(
         }
       }
       waveById.set(id, Math.max(baseCycleWave, maxUpstreamVisited + 1))
+    }
+
+    // Place acyclic descendants of cycles in topological order after their upstream dependencies.
+    const postCycle = unvisitedIds.filter((id) => !cycleSet.has(id))
+    const postSet = new Set(postCycle)
+    const postInDegree = new Map<string, number>()
+    for (const id of postCycle) {
+      const deg = (depsById.get(id) ?? []).filter((d) => postSet.has(d)).length
+      postInDegree.set(id, deg)
+      let maxUp = baseCycleWave
+      for (const dep of depsById.get(id) ?? []) {
+        if (!postSet.has(dep)) {
+          maxUp = Math.max(maxUp, waveById.get(dep) ?? baseCycleWave)
+        }
+      }
+      waveById.set(id, maxUp + 1)
+    }
+    const postReady = postCycle.filter((id) => (postInDegree.get(id) ?? 0) === 0).sort(cmp)
+    while (postReady.length > 0) {
+      postReady.sort(cmp)
+      const cur = postReady.shift()!
+      const curWave = waveById.get(cur) ?? baseCycleWave + 1
+      for (const next of dependentsById.get(cur) ?? []) {
+        if (!postSet.has(next)) continue
+        waveById.set(next, Math.max(waveById.get(next) ?? curWave + 1, curWave + 1))
+        const nd = (postInDegree.get(next) ?? 0) - 1
+        postInDegree.set(next, nd)
+        if (nd === 0) postReady.push(next)
+      }
     }
   }
 
@@ -304,7 +409,11 @@ export function computeExecutionGraph(
       parallelCount: waveNodes.filter((n) => !isNodeResolved(n)).length,
     }))
 
-  const activeCount = nodes.filter((n) => n.lane === 'active').length
+  const localActiveCount = nodes.filter((n) => n.lane === 'active').length
+  const activeCount =
+    typeof options.globalActiveCount === 'number' && Number.isFinite(options.globalActiveCount)
+      ? Math.max(localActiveCount, Math.max(0, Math.floor(options.globalActiveCount)))
+      : localActiveCount
   const noiseCount = nodes.filter((n) => n.lane === 'noise').length
   const parallelReadyIds = nodes
     .filter((n) => {
@@ -449,8 +558,9 @@ export function promoteNodeToActive(
   nodes: readonly SignalNode[],
   nodeId: string,
   activeLimit = MAX_ACTIVE_SIGNALS,
+  globalActiveCount?: number,
 ): PromotionMutationResult {
-  const graph = computeExecutionGraph(nodes, { activeLimit })
+  const graph = computeExecutionGraph(nodes, { activeLimit, globalActiveCount })
   const gate = canPromoteToActiveSignal(graph, nodeId)
   if (!gate.allowed) {
     return { ok: false, nodes: [...graph.nodes], reason: gate.reason }
@@ -499,6 +609,93 @@ export function demoteNodeToNoise(nodes: readonly SignalNode[], nodeId: string):
     ok: true,
     nodes: next,
     reason: 'Moved back to Noise Queue.',
+  }
+}
+
+export interface LiveTransitionResult {
+  ok: boolean
+  nodes: SignalNode[]
+  reason: string
+  persisted: boolean
+}
+
+/** Execute a promotion or demotion with strict live-persistence ordering (never mutates local state if live write fails). */
+export async function applyLiveGraphTransition(params: {
+  action: 'promote' | 'demote'
+  nodes: readonly SignalNode[]
+  nodeId: string
+  sourceMode: 'live' | 'sample'
+  isLive: boolean
+  canMutate: boolean
+  activeLimit?: number
+  globalActiveCount?: number
+  persist?: (signalId: string) => Promise<boolean> | boolean | void
+}): Promise<LiveTransitionResult> {
+  const {
+    action,
+    nodes,
+    nodeId,
+    sourceMode,
+    isLive,
+    canMutate,
+    activeLimit = MAX_ACTIVE_SIGNALS,
+    globalActiveCount,
+    persist,
+  } = params
+
+  const mutation =
+    action === 'promote'
+      ? promoteNodeToActive(nodes, nodeId, activeLimit, sourceMode === 'live' ? globalActiveCount : undefined)
+      : demoteNodeToNoise(nodes, nodeId)
+
+  if (!mutation.ok) {
+    return { ok: false, nodes: [...nodes], reason: mutation.reason, persisted: false }
+  }
+
+  const target = nodes.find((n) => n.id === nodeId)
+  if (sourceMode === 'live') {
+    if (!isLive || !canMutate || !target?.sourceSignalId || !persist) {
+      return {
+        ok: false,
+        nodes: [...nodes],
+        reason:
+          action === 'promote'
+            ? 'Write permission required to promote live signals.'
+            : 'Write permission required to move live signals out of Active Signals.',
+        persisted: false,
+      }
+    }
+    const ok = await persist(target.sourceSignalId)
+    if (ok === false) {
+      return {
+        ok: false,
+        nodes: [...nodes],
+        reason:
+          action === 'promote'
+            ? 'Could not persist promotion to live signal store.'
+            : 'Could not persist status change to live signal store.',
+        persisted: false,
+      }
+    }
+    return {
+      ok: true,
+      nodes: mutation.nodes,
+      reason:
+        action === 'promote'
+          ? `Promoted "${target.title}" into Active Signals and saved to store.`
+          : `Returned "${target.title}" to Triaged queue and freed 1 Active Signal slot.`,
+      persisted: true,
+    }
+  }
+
+  return {
+    ok: true,
+    nodes: mutation.nodes,
+    reason:
+      action === 'promote'
+        ? `Promoted "${target?.title ?? nodeId}" into Active Signals (preview mode).`
+        : `Moved "${target?.title ?? nodeId}" to Noise Queue to free an Active Signal slot (preview mode).`,
+    persisted: false,
   }
 }
 
@@ -707,7 +904,11 @@ function firstPlainSentence(summary: string, sourceId: string): string {
 }
 
 /** Map live `/api/v1/workbench/signals` items into an ExecutionGraphModel (or honest sample fallback if empty). */
-export function mapSignalItemsToGraph(items: readonly SignalItem[], activeLimit = MAX_ACTIVE_SIGNALS): ExecutionGraphModel {
+export function mapSignalItemsToGraph(
+  items: readonly SignalItem[],
+  activeLimit = MAX_ACTIVE_SIGNALS,
+  globalActiveCount?: number,
+): ExecutionGraphModel {
   if (items.length === 0) {
     return computeExecutionGraph(SAMPLE_EXECUTION_NODES, { sourceMode: 'sample', activeLimit })
   }
@@ -809,5 +1010,5 @@ export function mapSignalItemsToGraph(items: readonly SignalItem[], activeLimit 
     }
   })
 
-  return computeExecutionGraph(withDeps, { sourceMode: 'live', activeLimit })
+  return computeExecutionGraph(withDeps, { sourceMode: 'live', activeLimit, globalActiveCount })
 }

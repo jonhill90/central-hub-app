@@ -19,10 +19,10 @@ import type { SignalItem } from '@/lib/signals'
 import {
   EXECUTION_GRAPH_FILTERS,
   MAX_ACTIVE_SIGNALS,
+  applyLiveGraphTransition,
   canPromoteToActiveSignal,
   clipLabel,
   computeExecutionGraph,
-  demoteNodeToNoise,
   filterGraphView,
   getDirectDownstream,
   getDirectUpstream,
@@ -30,7 +30,6 @@ import {
   isNodeResolved,
   layoutExecutionGraph,
   mapSignalItemsToGraph,
-  promoteNodeToActive,
   type ExecutionGraphFilter,
   type SignalExecutionStatus,
   type SignalLane,
@@ -40,6 +39,8 @@ import {
 
 export interface ExecutionGraphViewProps {
   signals?: readonly SignalItem[]
+  /** Authoritative global count of promoted/active signals across all filters & pages in the live store. */
+  globalActiveCount?: number
   isLive?: boolean
   canMutate?: boolean
   onPromoteSignal?: (signalId: string) => Promise<boolean> | boolean | void
@@ -93,6 +94,7 @@ function laneBadgeClasses(lane: SignalLane): string {
 
 export function ExecutionGraphView({
   signals = [],
+  globalActiveCount,
   isLive = false,
   canMutate = false,
   onPromoteSignal,
@@ -101,12 +103,17 @@ export function ExecutionGraphView({
   initialSelectedId = null,
   initialFilter = 'all',
 }: ExecutionGraphViewProps) {
+  const effectiveGlobalActive = isLive ? globalActiveCount : undefined
+
   const baseGraph = useMemo(() => {
     if (initialNodes) {
-      return computeExecutionGraph(initialNodes, { sourceMode: isLive ? 'live' : 'sample' })
+      return computeExecutionGraph(initialNodes, {
+        sourceMode: isLive ? 'live' : 'sample',
+        globalActiveCount: effectiveGlobalActive,
+      })
     }
-    return mapSignalItemsToGraph(signals)
-  }, [initialNodes, isLive, signals])
+    return mapSignalItemsToGraph(signals, MAX_ACTIVE_SIGNALS, effectiveGlobalActive)
+  }, [initialNodes, isLive, signals, effectiveGlobalActive])
 
   const [nodes, setNodes] = useState<SignalNode[]>(() => baseGraph.nodes)
   const [filter, setFilter] = useState<ExecutionGraphFilter>(initialFilter)
@@ -123,8 +130,13 @@ export function ExecutionGraphView({
   }, [baseGraph])
 
   const graph = useMemo(
-    () => computeExecutionGraph(nodes, { sourceMode: baseGraph.sourceMode, activeLimit: MAX_ACTIVE_SIGNALS }),
-    [nodes, baseGraph.sourceMode],
+    () =>
+      computeExecutionGraph(nodes, {
+        sourceMode: baseGraph.sourceMode,
+        activeLimit: MAX_ACTIVE_SIGNALS,
+        globalActiveCount: baseGraph.sourceMode === 'live' ? effectiveGlobalActive : undefined,
+      }),
+    [nodes, baseGraph.sourceMode, effectiveGlobalActive],
   )
 
   const filtered = useMemo(() => filterGraphView(graph, filter), [graph, filter])
@@ -193,69 +205,46 @@ export function ExecutionGraphView({
 
   const handlePromote = async (node: SignalNode) => {
     if (busyNodeId) return
-    const result = promoteNodeToActive(nodes, node.id, graph.activeLimit)
-    if (!result.ok) {
-      setActionNote({ tone: 'warn', text: result.reason })
-      return
+    setBusyNodeId(node.id)
+    try {
+      const res = await applyLiveGraphTransition({
+        action: 'promote',
+        nodes,
+        nodeId: node.id,
+        sourceMode: graph.sourceMode,
+        isLive,
+        canMutate,
+        activeLimit: graph.activeLimit,
+        globalActiveCount: effectiveGlobalActive,
+        persist: onPromoteSignal,
+      })
+      if (res.ok) setNodes(res.nodes)
+      setActionNote({ tone: res.ok ? 'ok' : 'warn', text: res.reason })
+    } finally {
+      setBusyNodeId(null)
     }
-
-    if (graph.sourceMode === 'live') {
-      if (!isLive || !canMutate || !node.sourceSignalId || !onPromoteSignal) {
-        setActionNote({ tone: 'warn', text: 'Write permission required to promote live signals.' })
-        return
-      }
-      setBusyNodeId(node.id)
-      try {
-        const persisted = await onPromoteSignal(node.sourceSignalId)
-        if (persisted === false) {
-          setActionNote({ tone: 'warn', text: 'Could not persist promotion to live signal store.' })
-          return
-        }
-        setNodes(result.nodes)
-        setActionNote({ tone: 'ok', text: `Promoted "${node.title}" into Active Signals and saved to store.` })
-      } finally {
-        setBusyNodeId(null)
-      }
-      return
-    }
-
-    setNodes(result.nodes)
-    setActionNote({
-      tone: 'ok',
-      text: `Promoted "${node.title}" into Active Signals (preview mode).`,
-    })
   }
 
   const handleDemote = async (node: SignalNode) => {
     if (busyNodeId) return
-    const result = demoteNodeToNoise(nodes, node.id)
-    if (!result.ok) {
-      setActionNote({ tone: 'warn', text: result.reason })
-      return
+    setBusyNodeId(node.id)
+    try {
+      const res = await applyLiveGraphTransition({
+        action: 'demote',
+        nodes,
+        nodeId: node.id,
+        sourceMode: graph.sourceMode,
+        isLive,
+        canMutate,
+        activeLimit: graph.activeLimit,
+        globalActiveCount: effectiveGlobalActive,
+        persist: onDemoteSignal,
+      })
+      if (res.ok) setNodes(res.nodes)
+      setActionNote({ tone: res.ok ? 'ok' : 'warn', text: res.reason })
+    } finally {
+      setBusyNodeId(null)
     }
-
-    if (graph.sourceMode === 'live') {
-      if (!isLive || !canMutate || !node.sourceSignalId || !onDemoteSignal) {
-        setActionNote({ tone: 'warn', text: 'Write permission required to move live signals out of Active Signals.' })
-        return
-      }
-      setBusyNodeId(node.id)
-      try {
-        const persisted = await onDemoteSignal(node.sourceSignalId)
-        if (persisted === false) {
-          setActionNote({ tone: 'warn', text: 'Could not persist status change to live signal store.' })
-          return
-        }
-        setNodes(result.nodes)
-        setActionNote({ tone: 'ok', text: `Returned "${node.title}" to Triaged queue and freed 1 Active Signal slot.` })
-      } finally {
-        setBusyNodeId(null)
-      }
-      return
-    }
-
-    setNodes(result.nodes)
-    setActionNote({ tone: 'ok', text: `Moved "${node.title}" to Noise Queue to free an Active Signal slot (preview mode).` })
   }
 
   const capacitySlots = Array.from({ length: graph.activeLimit }, (_, idx) => idx < graph.activeCount)

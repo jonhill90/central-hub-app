@@ -18,7 +18,7 @@ import {
 import { ExecutionGraphView } from './ExecutionGraphView'
 import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 import { sentence } from './workbench-api'
-import { MAX_ACTIVE_SIGNALS } from '@/lib/executionGraph'
+import { MAX_ACTIVE_SIGNALS, createPromotionSlotGuard } from '@/lib/executionGraph'
 import {
   DEFAULT_SIGNAL_CATALOG,
   SIGNALS_API,
@@ -134,8 +134,11 @@ export function SignalsRadar({
   const [newSourceCategory, setNewSourceCategory] = useState<string>('ai-research')
   const [newSourceUrl, setNewSourceUrl] = useState<string>('')
 
-  // Synchronous double-click / concurrent action lock
+  // Synchronous double-click / concurrent action lock + atomic WIP promotion slot reservation
   const inFlightRef = useRef<Set<string>>(new Set())
+  const promotionGuardRef = useRef(createPromotionSlotGuard(MAX_ACTIVE_SIGNALS))
+  const countsByStatusRef = useRef<Record<SignalStatus, number>>(countsByStatus)
+  countsByStatusRef.current = countsByStatus
 
   const lockKey = useCallback((key: string): boolean => {
     if (inFlightRef.current.has(key)) return false
@@ -249,6 +252,7 @@ export function SignalsRadar({
         const res = await requestJson<SignalsListResult>('GET', qs ? `${SIGNALS_API}?${qs}` : SIGNALS_API)
         if (res.ok && res.result) {
           setSignals(res.result.signals)
+          countsByStatusRef.current = res.result.counts_by_status
           setCountsByStatus(res.result.counts_by_status)
           setBannerNote(null)
         } else {
@@ -280,33 +284,38 @@ export function SignalsRadar({
   const handleTriage = useCallback(
     async (signalId: string, nextStatus: 'saved' | 'promoted' | 'dismissed'): Promise<boolean> => {
       if (!canMutate) return false
-      if (nextStatus === 'promoted') {
-        const current = signals.find((s) => s.signal_id === signalId)
-        if (current && current.status !== 'promoted' && countsByStatus.promoted >= MAX_ACTIVE_SIGNALS) {
+      const current = signals.find((s) => s.signal_id === signalId)
+      const needsPromotionSlot = nextStatus === 'promoted' && current?.status !== 'promoted'
+      if (needsPromotionSlot) {
+        const reserved = promotionGuardRef.current.tryReserve(signalId, countsByStatusRef.current.promoted)
+        if (!reserved) {
+          const totalProjected = countsByStatusRef.current.promoted + promotionGuardRef.current.pendingCount()
           setFlashNotice({
             tone: 'err',
-            text: `Active Signal cap reached (${countsByStatus.promoted} / ${MAX_ACTIVE_SIGNALS}). Move or finish an active signal before promoting another.`,
+            text: `Active Signal cap reached (${totalProjected} / ${MAX_ACTIVE_SIGNALS}). Move or finish an active signal before promoting another.`,
           })
           return false
         }
       }
       const key = `triage:${signalId}`
-      if (!lockKey(key)) return false
+      if (!lockKey(key)) {
+        if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
+        return false
+      }
       try {
         const res = await requestJson<SignalTriageResult>('PATCH', signalPath(signalId), { status: nextStatus })
         if (res.ok && res.result) {
           const updated = res.result.signal
-          setSignals((prev) => {
-            const old = prev.find((s) => s.signal_id === signalId)
-            if (old && old.status !== updated.status) {
-              setCountsByStatus((c) => ({
-                ...c,
-                [old.status]: Math.max(0, (c[old.status] ?? 0) - 1),
-                [updated.status]: (c[updated.status] ?? 0) + 1,
-              }))
+          if (current && current.status !== updated.status) {
+            const nextCounts: Record<SignalStatus, number> = {
+              ...countsByStatusRef.current,
+              [current.status]: Math.max(0, (countsByStatusRef.current[current.status] ?? 0) - 1),
+              [updated.status]: (countsByStatusRef.current[updated.status] ?? 0) + 1,
             }
-            return prev.map((s) => (s.signal_id === signalId ? updated : s))
-          })
+            countsByStatusRef.current = nextCounts
+            setCountsByStatus(nextCounts)
+          }
+          setSignals((prev) => prev.map((s) => (s.signal_id === signalId ? updated : s)))
           const ragText = res.result.rag_indexed ? ' (indexed into RAG)' : ''
           setFlashNotice({
             tone: 'ok',
@@ -318,10 +327,11 @@ export function SignalsRadar({
           return false
         }
       } finally {
+        if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
         unlockKey(key)
       }
     },
-    [canMutate, countsByStatus.promoted, lockKey, signals, unlockKey],
+    [canMutate, lockKey, signals, unlockKey],
   )
 
   const handleToggleSource = useCallback(
@@ -948,6 +958,7 @@ export function SignalsRadar({
         >
           <ExecutionGraphView
             signals={isLive ? signals : []}
+            globalActiveCount={isLive ? countsByStatus.promoted : undefined}
             isLive={isLive}
             canMutate={canMutate}
             onPromoteSignal={(signalId) => handleTriage(signalId, 'promoted')}

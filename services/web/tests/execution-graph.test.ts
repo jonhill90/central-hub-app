@@ -5,8 +5,10 @@ import { readFileSync } from 'node:fs'
 import {
   MAX_ACTIVE_SIGNALS,
   SAMPLE_EXECUTION_NODES,
+  applyLiveGraphTransition,
   canPromoteToActiveSignal,
   computeExecutionGraph,
+  createPromotionSlotGuard,
   demoteNodeToNoise,
   filterGraphView,
   getDirectDownstream,
@@ -92,10 +94,19 @@ describe('executionGraph topological waves and cycle safety', () => {
 
     const graph = computeExecutionGraph(cyclic)
     expect(graph.hasCycle).toBe(true)
-    expect(graph.cycleNodeIds).toEqual(['a', 'after-cycle', 'b', 'c'])
+    // Tarjan SCC marks ONLY true cycle members (a, b, c) as cyclic; acyclic descendant `after-cycle` is NOT cyclic
+    // and is placed in the wave after the cycle.
+    expect(graph.cycleNodeIds).toEqual(['a', 'b', 'c'])
     expect(graph.nodes.find((n) => n.id === 'root')?.wave).toBe(1)
+    expect(graph.nodes.find((n) => n.id === 'a')?.wave).toBe(2)
+    expect(graph.nodes.find((n) => n.id === 'after-cycle')?.wave).toBe(3)
     expect(graph.edges.some((e) => e.from === 'a' && e.to === 'a')).toBe(false)
     expect(graph.edges.some((e) => e.isCycleFallback)).toBe(true)
+
+    // Acyclic descendant is blocked by its upstream blocker `c`, not flagged as a cycle member itself.
+    const afterGate = canPromoteToActiveSignal(graph, 'after-cycle')
+    expect(afterGate.allowed).toBe(false)
+    expect(afterGate.reason).toContain('Waiting on 1 upstream blocker')
 
     // Selection traversal must also terminate safely on cycles.
     const highlight = getSelectionHighlight(graph, 'a')
@@ -205,6 +216,82 @@ describe('executionGraph <= 5 Active Signal WIP cap and Noise -> Signal promotio
     const promoted = promoteNodeToActive(graph.nodes, 'noise-clear')
     expect(promoted.ok).toBe(true)
     expect(promoted.nodes.find((n) => n.id === 'noise-clear')?.lane).toBe('active')
+  })
+
+  it('prevents concurrent promotion races at 4/5 and honors authoritative globalActiveCount on filtered slices', async () => {
+    // Atomic synchronous reservation guard: at 4/5, first concurrent promotion reserves slot 5, second is rejected.
+    const guard = createPromotionSlotGuard(5)
+    expect(guard.tryReserve('sig-a', 4)).toBe(true)
+    expect(guard.pendingCount()).toBe(1)
+    expect(guard.tryReserve('sig-b', 4)).toBe(false)
+    expect(guard.pendingCount()).toBe(1)
+    guard.release('sig-a')
+    expect(guard.pendingCount()).toBe(0)
+    expect(guard.tryReserve('sig-b', 4)).toBe(true)
+    guard.release('sig-b')
+
+    // Filtered live slice showing only 1 noise item while backend global promoted count is 6/5:
+    const filteredSlice = [makeLiveSignal({ signal_id: 'sig-only-noise', status: 'new' })]
+    const graph = mapSignalItemsToGraph(filteredSlice, 5, 6)
+    expect(graph.activeCount).toBe(6)
+    expect(graph.isOverWipCap).toBe(true)
+    expect(graph.remainingActiveSlots).toBe(0)
+    expect(canPromoteToActiveSignal(graph, 'sig-only-noise').allowed).toBe(false)
+
+    // Persisted live demotion & failed-write rollback semantics via applyLiveGraphTransition:
+    const liveGraph = mapSignalItemsToGraph([
+      makeLiveSignal({ signal_id: 'sig-live-1', status: 'promoted' }),
+      makeLiveSignal({ signal_id: 'sig-live-2', status: 'new', topics: ['other'] }),
+    ])
+    const calls: string[] = []
+
+    const failedDemote = await applyLiveGraphTransition({
+      action: 'demote',
+      nodes: liveGraph.nodes,
+      nodeId: 'sig-live-1',
+      sourceMode: 'live',
+      isLive: true,
+      canMutate: true,
+      persist: async (id) => {
+        calls.push(`fail-demote:${id}`)
+        return false
+      },
+    })
+    expect(failedDemote.ok).toBe(false)
+    expect(failedDemote.persisted).toBe(false)
+    expect(failedDemote.nodes.find((n) => n.id === 'sig-live-1')?.lane).toBe('active')
+
+    const okDemote = await applyLiveGraphTransition({
+      action: 'demote',
+      nodes: liveGraph.nodes,
+      nodeId: 'sig-live-1',
+      sourceMode: 'live',
+      isLive: true,
+      canMutate: true,
+      persist: async (id) => {
+        calls.push(`ok-demote:${id}`)
+        return true
+      },
+    })
+    expect(okDemote.ok).toBe(true)
+    expect(okDemote.persisted).toBe(true)
+    expect(okDemote.nodes.find((n) => n.id === 'sig-live-1')?.lane).toBe('noise')
+
+    const blockedGlobalPromote = await applyLiveGraphTransition({
+      action: 'promote',
+      nodes: liveGraph.nodes,
+      nodeId: 'sig-live-2',
+      sourceMode: 'live',
+      isLive: true,
+      canMutate: true,
+      globalActiveCount: 5,
+      persist: async (id) => {
+        calls.push(`should-not-run:${id}`)
+        return true
+      },
+    })
+    expect(blockedGlobalPromote.ok).toBe(false)
+    expect(calls).toEqual(['fail-demote:sig-live-1', 'ok-demote:sig-live-1'])
   })
 })
 
@@ -407,6 +494,27 @@ describe('ExecutionGraphView & /signals?view=graph SSR rendering and hygiene inv
     expect(readOnlyLiveHtml).toContain('data-testid="eg-demote-btn"')
     expect(readOnlyLiveHtml).toContain('disabled=""')
 
+    // Filtered live view with 0 promoted rows in current slice still surfaces global 6/5 over-cap truthfully
+    const filteredOverCapView: SignalsView = {
+      state: 'on',
+      list: {
+        signals: [makeLiveSignal({ signal_id: 'sig-filtered-noise', title: 'Filtered Noise', status: 'new' })],
+        count: 1,
+        total: 7,
+        limit: 50,
+        filters: { category: null, status: 'new', q: null, source_id: null },
+        counts_by_status: { new: 1, saved: 0, dismissed: 0, promoted: 6 },
+      },
+      sources: { sources: [], count: 0, enabled_count: 0 },
+      note: null,
+      canWrite: true,
+    }
+    const filteredOverCapHtml = renderToStaticMarkup(
+      createElement(SignalsRadar, { initialView: filteredOverCapView, initialTab: 'graph' }),
+    )
+    expect(filteredOverCapHtml).toContain('Active Signals: 6 / 5')
+    expect(filteredOverCapHtml).toContain('data-testid="eg-over-cap-warning"')
+
     // Responsive overflow + visible keyboard focus invariants
     const viewCode = readFileSync('src/components/ExecutionGraphView.tsx', 'utf8')
     const radarCode = readFileSync('src/components/SignalsRadar.tsx', 'utf8')
@@ -415,6 +523,8 @@ describe('ExecutionGraphView & /signals?view=graph SSR rendering and hygiene inv
     expect(viewCode).not.toContain('outline-none')
     expect(viewCode).toContain('onDemoteSignal')
     expect(radarCode).toContain("onDemoteSignal={(signalId) => handleTriage(signalId, 'saved')}")
+    expect(radarCode).toContain('createPromotionSlotGuard')
+    expect(radarCode).toContain('globalActiveCount={isLive ? countsByStatus.promoted : undefined}')
   })
 
   it('keeps zero hex color literals, zero private leaks, and exact 9 locked runtime dependencies', () => {

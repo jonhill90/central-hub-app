@@ -15,8 +15,10 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import { ExecutionGraphView } from './ExecutionGraphView'
 import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 import { sentence } from './workbench-api'
+import { MAX_ACTIVE_SIGNALS, createPromotionSlotGuard } from '@/lib/executionGraph'
 import {
   DEFAULT_SIGNAL_CATALOG,
   SIGNALS_API,
@@ -132,8 +134,20 @@ export function SignalsRadar({
   const [newSourceCategory, setNewSourceCategory] = useState<string>('ai-research')
   const [newSourceUrl, setNewSourceUrl] = useState<string>('')
 
-  // Synchronous double-click / concurrent action lock
+  // Synchronous double-click / concurrent action lock + atomic WIP promotion slot reservation + coalesced refresh state
   const inFlightRef = useRef<Set<string>>(new Set())
+  const promotionGuardRef = useRef(createPromotionSlotGuard(MAX_ACTIVE_SIGNALS))
+  const countsByStatusRef = useRef<Record<SignalStatus, number>>(countsByStatus)
+  countsByStatusRef.current = countsByStatus
+  const signalsEpochRef = useRef<number>(0)
+  const activeTriageCountRef = useRef<number>(0)
+  const refreshQueuedRef = useRef<boolean>(false)
+  const latestFilterRef = useRef<{
+    category: string
+    status: SignalFilterStatus
+    sourceId: string
+    q: string
+  }>({ category: 'all', status: 'all', sourceId: 'all', q: '' })
 
   const lockKey = useCallback((key: string): boolean => {
     if (inFlightRef.current.has(key)) return false
@@ -157,9 +171,14 @@ export function SignalsRadar({
   const tabs: readonly PageViewTab<SignalsTab>[] = useMemo(
     () => [
       { id: 'feed', label: 'Signal Feed & Triage', badge: isLive ? signals.length : 0 },
+      {
+        id: 'graph',
+        label: 'Execution Graph',
+        badge: `${isLive ? countsByStatus.promoted : 0}/${MAX_ACTIVE_SIGNALS}`,
+      },
       { id: 'sources', label: 'Feed Sources', badge: isLive ? sources.length : DEFAULT_SIGNAL_CATALOG.length },
     ],
-    [isLive, signals.length, sources.length],
+    [isLive, signals.length, countsByStatus.promoted, sources.length],
   )
 
   const categoryOptions = useMemo(() => {
@@ -225,14 +244,27 @@ export function SignalsRadar({
   const refreshSignals = useCallback(
     async (overrides?: { category?: string; status?: SignalFilterStatus; sourceId?: string; q?: string }) => {
       if (!isLive) return
+      if (overrides) {
+        latestFilterRef.current = {
+          category: overrides.category ?? latestFilterRef.current.category,
+          status: overrides.status ?? latestFilterRef.current.status,
+          sourceId: overrides.sourceId ?? latestFilterRef.current.sourceId,
+          q: (overrides.q ?? latestFilterRef.current.q).trim(),
+        }
+      }
+      if (activeTriageCountRef.current > 0) {
+        refreshQueuedRef.current = true
+        return
+      }
       const key = 'refresh:signals'
-      if (!lockKey(key)) return
+      if (!lockKey(key)) {
+        refreshQueuedRef.current = true
+        return
+      }
+      const reqEpoch = ++signalsEpochRef.current
       try {
+        const { category: cat, status: st, sourceId: src, q: qVal } = latestFilterRef.current
         const params = new URLSearchParams()
-        const cat = overrides?.category ?? categoryFilter
-        const st = overrides?.status ?? statusFilter
-        const src = overrides?.sourceId ?? sourceFilter
-        const qVal = (overrides?.q ?? queryInput).trim()
         if (cat && cat !== 'all') params.set('category', cat)
         if (st && st !== 'all') params.set('status', st)
         if (src && src !== 'all') params.set('source_id', src)
@@ -240,8 +272,13 @@ export function SignalsRadar({
         params.set('limit', '50')
         const qs = params.toString()
         const res = await requestJson<SignalsListResult>('GET', qs ? `${SIGNALS_API}?${qs}` : SIGNALS_API)
+        if (reqEpoch !== signalsEpochRef.current || activeTriageCountRef.current > 0) {
+          refreshQueuedRef.current = true
+          return
+        }
         if (res.ok && res.result) {
           setSignals(res.result.signals)
+          countsByStatusRef.current = res.result.counts_by_status
           setCountsByStatus(res.result.counts_by_status)
           setBannerNote(null)
         } else {
@@ -249,9 +286,13 @@ export function SignalsRadar({
         }
       } finally {
         unlockKey(key)
+        if (refreshQueuedRef.current && activeTriageCountRef.current === 0) {
+          refreshQueuedRef.current = false
+          void refreshSignals()
+        }
       }
     },
-    [isLive, lockKey, unlockKey, categoryFilter, statusFilter, sourceFilter, queryInput],
+    [isLive, lockKey, unlockKey],
   )
 
   const refreshSources = useCallback(async () => {
@@ -271,38 +312,64 @@ export function SignalsRadar({
   }, [isLive, lockKey, unlockKey])
 
   const handleTriage = useCallback(
-    async (signalId: string, nextStatus: 'saved' | 'promoted' | 'dismissed') => {
-      if (!canMutate) return
+    async (signalId: string, nextStatus: 'saved' | 'promoted' | 'dismissed'): Promise<boolean> => {
+      if (!canMutate) return false
+      const current = signals.find((s) => s.signal_id === signalId)
+      const needsPromotionSlot = nextStatus === 'promoted' && current?.status !== 'promoted'
+      if (needsPromotionSlot) {
+        const reserved = promotionGuardRef.current.tryReserve(signalId, countsByStatusRef.current.promoted)
+        if (!reserved) {
+          const totalProjected = countsByStatusRef.current.promoted + promotionGuardRef.current.pendingCount()
+          setFlashNotice({
+            tone: 'err',
+            text: `Active Signal cap reached (${totalProjected} / ${MAX_ACTIVE_SIGNALS}). Move or finish an active signal before promoting another.`,
+          })
+          return false
+        }
+      }
       const key = `triage:${signalId}`
-      if (!lockKey(key)) return
+      if (!lockKey(key)) {
+        if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
+        return false
+      }
+      signalsEpochRef.current += 1
+      activeTriageCountRef.current += 1
       try {
         const res = await requestJson<SignalTriageResult>('PATCH', signalPath(signalId), { status: nextStatus })
         if (res.ok && res.result) {
+          signalsEpochRef.current += 1
           const updated = res.result.signal
-          setSignals((prev) => {
-            const old = prev.find((s) => s.signal_id === signalId)
-            if (old && old.status !== updated.status) {
-              setCountsByStatus((c) => ({
-                ...c,
-                [old.status]: Math.max(0, (c[old.status] ?? 0) - 1),
-                [updated.status]: (c[updated.status] ?? 0) + 1,
-              }))
+          if (current && current.status !== updated.status) {
+            const nextCounts: Record<SignalStatus, number> = {
+              ...countsByStatusRef.current,
+              [current.status]: Math.max(0, (countsByStatusRef.current[current.status] ?? 0) - 1),
+              [updated.status]: (countsByStatusRef.current[updated.status] ?? 0) + 1,
             }
-            return prev.map((s) => (s.signal_id === signalId ? updated : s))
-          })
+            countsByStatusRef.current = nextCounts
+            setCountsByStatus(nextCounts)
+          }
+          setSignals((prev) => prev.map((s) => (s.signal_id === signalId ? updated : s)))
           const ragText = res.result.rag_indexed ? ' (indexed into RAG)' : ''
           setFlashNotice({
             tone: 'ok',
             text: `Marked signal as ${statusDisplayLabel(updated.status)}${ragText}.`,
           })
+          return true
         } else {
           setFlashNotice({ tone: 'err', text: sentence(res.error ?? 'could not update signal status') })
+          return false
         }
       } finally {
+        activeTriageCountRef.current = Math.max(0, activeTriageCountRef.current - 1)
+        if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
         unlockKey(key)
+        if (activeTriageCountRef.current === 0 && refreshQueuedRef.current && !inFlightRef.current.has('refresh:signals')) {
+          refreshQueuedRef.current = false
+          void refreshSignals()
+        }
       }
     },
-    [canMutate, lockKey, unlockKey],
+    [canMutate, lockKey, refreshSignals, signals, unlockKey],
   )
 
   const handleToggleSource = useCallback(
@@ -328,7 +395,7 @@ export function SignalsRadar({
         unlockKey(key)
       }
     },
-    [canMutate, lockKey, unlockKey],
+    [canMutate, countsByStatus.promoted, lockKey, signals, unlockKey],
   )
 
   const handleIngestSource = useCallback(
@@ -369,7 +436,10 @@ export function SignalsRadar({
         const res = await requestJson<{ deleted: boolean; source_id: string }>('DELETE', signalSourcePath(sourceId))
         if (res.ok && res.result?.deleted) {
           setSources((prev) => prev.filter((s) => s.source_id !== sourceId))
-          if (sourceFilter === sourceId) setSourceFilter('all')
+          if (sourceFilter === sourceId) {
+            setSourceFilter('all')
+            latestFilterRef.current = { ...latestFilterRef.current, sourceId: 'all' }
+          }
           setFlashNotice({ tone: 'ok', text: `Removed feed source ${sourceId}.` })
         } else {
           setFlashNotice({ tone: 'err', text: sentence(res.error ?? 'could not delete source') })
@@ -666,7 +736,11 @@ export function SignalsRadar({
                       aria-label="Keyword search signals"
                       data-testid="filter-query-input"
                       value={queryInput}
-                      onChange={(e) => setQueryInput(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setQueryInput(val)
+                        latestFilterRef.current = { ...latestFilterRef.current, q: val.trim() }
+                      }}
                       placeholder="Search title, topic, entity, author…"
                       maxLength={200}
                       className="h-9 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] pl-8 pr-2.5 text-[13px] text-[var(--text)]"
@@ -887,7 +961,11 @@ export function SignalsRadar({
                         </button>
                         <button
                           type="button"
-                          disabled={!canMutate || triageBusy}
+                          disabled={
+                            !canMutate ||
+                            triageBusy ||
+                            (item.status !== 'promoted' && countsByStatus.promoted >= MAX_ACTIVE_SIGNALS)
+                          }
                           aria-pressed={item.status === 'promoted'}
                           data-testid={`triage-btn-promote-${item.signal_id}`}
                           onClick={() => void handleTriage(item.signal_id, 'promoted')}
@@ -914,6 +992,23 @@ export function SignalsRadar({
               })
             )}
           </div>
+        </div>
+      ) : activeTab === 'graph' ? (
+        <div
+          role="tabpanel"
+          id="signals-panel-graph"
+          aria-labelledby="signals-tab-graph"
+          data-testid="signals-graph-panel"
+          className="flex min-w-0 flex-col gap-3.5"
+        >
+          <ExecutionGraphView
+            signals={isLive ? signals : []}
+            globalActiveCount={isLive ? countsByStatus.promoted : undefined}
+            isLive={isLive}
+            canMutate={canMutate}
+            onPromoteSignal={(signalId) => handleTriage(signalId, 'promoted')}
+            onDemoteSignal={(signalId) => handleTriage(signalId, 'saved')}
+          />
         </div>
       ) : (
         <div

@@ -264,6 +264,14 @@ class BrokenDocs(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("waits-on-cycle", out)
 
+        # A second file with the same ADR id must fail duplicate-id and must not mask the first file's cycle.
+        self.write("decisions/0001-select-an-option.md", GOOD_ADR.replace("Pick one option", "Select an option"))
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("duplicate-id", out)
+        self.assertIn("waits-on-cycle", out)
+        (self.root / "docs" / "decisions" / "0001-select-an-option.md").unlink()
+
         d1 = GOOD_ADR.replace("waits-on: []", "waits-on: [D-0002]")
         d2 = (GOOD_ADR
               .replace("id: D-0001", "id: D-0002")

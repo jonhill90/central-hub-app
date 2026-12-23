@@ -529,7 +529,12 @@ def check(root: Path, docs_dir: str = "docs", write: bool = False) -> tuple[int,
         if kind.name == "adr" and fm:
             records.append((path.name, fm))
             if fm.get("id"):
-                decisions[str(fm["id"])] = (shown, fm)
+                did = str(fm["id"])
+                if did in decisions:
+                    out.append(Violation(shown, 1, "duplicate-id",
+                                         f"duplicate ADR id {did} (already used by {decisions[did][0]})"))
+                else:
+                    decisions[did] = (shown, fm)
 
     if decisions:
         out.extend(_check_adr_graph(decisions))

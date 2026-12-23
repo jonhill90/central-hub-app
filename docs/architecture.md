@@ -31,7 +31,7 @@ flowchart LR
   idp["Keycloak (OIDC)"]
 
   subgraph web["services/web: the web app"]
-    pages["Pages (15): /, /work, /agents, /chat, /runs, /loops, /facts, /signals, /systems?view=capabilities, /connect/guardrails?view=vault, /studio, /notebook, /dictionary, /harness, /profile, /developer/api"]
+    pages["Pages: /, /work, /agents, /chat, /runs, /loops, /facts, /signals, /systems?view=capabilities, /connect/guardrails?view=vault, /studio, /notebook, /dictionary, /harness, /profile, /developer/api"]
     client["One data client (hub.ts) + 105-op /api/v1"]
     readers["Readers: catalog, agents, notebook, facts, runs, capabilities"]
     control["Loop control, workbench, Vault UI, VpsFleetStrip"]

@@ -132,13 +132,13 @@ def _scalar(raw: str):
         return True
     if raw in ("false", "False", "FALSE"):
         return False
-    if re.fullmatch(r"[+-]?\d+", raw):
+    if re.fullmatch(r"[+-]?[0-9]+", raw):
         return int(raw)
     if re.fullmatch(r"0o[0-7]+", raw):
         return int(raw, 8)
     if re.fullmatch(r"0x[0-9a-fA-F]+", raw):
         return int(raw, 16)
-    if re.fullmatch(r"[+-]?(?:\.\d+|\d+(?:\.\d*)?)(?:[eE][+-]?\d+)?", raw):
+    if re.fullmatch(r"[+-]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][+-]?[0-9]+)?", raw):
         return float(raw)
     if re.fullmatch(r"[+-]?\.(?:inf|Inf|INF)", raw):
         return float("-inf") if raw.startswith("-") else float("inf")

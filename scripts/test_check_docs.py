@@ -284,6 +284,10 @@ class BrokenDocs(unittest.TestCase):
             self.assertIn("incomplete-accepted-evidence", out)
 
         self.write("decisions/0001-pick-one-option.md",
+                   GOOD_ADR.replace("proposed-by: drafting-agent", "proposed-by: １２３"))
+        self.assertEqual(run(self.root, "--write-index")[0], 0)
+
+        self.write("decisions/0001-pick-one-option.md",
                    GOOD_ADR.replace("proposed-by: drafting-agent", "proposed-by: {}")
                            .replace("waits-on: []", "waits-on: 123")
                            .replace("supersedes: []", "supersedes: true"))

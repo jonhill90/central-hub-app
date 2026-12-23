@@ -10,7 +10,7 @@ export type AgentsView = 'roster' | 'graph' | 'builder'
 export type AgentsRosterLayout = 'cards' | 'sheet'
 export type AgentTabView = 'overview' | 'model' | 'skills' | 'activity'
 export type LoopsView = 'graphs' | 'schedules'
-export type SignalsTab = 'feed' | 'sources'
+export type SignalsTab = 'feed' | 'graph' | 'sources'
 
 export function parseArchitectureView(raw?: string | null): ArchitectureView {
   const k = (raw ?? '').trim().toLowerCase()
@@ -67,6 +67,7 @@ export function parseAgentTabView(raw?: string | null): AgentTabView {
 
 export function parseSignalsTab(raw?: string | null): SignalsTab {
   const k = (raw ?? '').trim().toLowerCase()
+  if (k === 'graph' || k === 'dag' || k === 'execution' || k === 'execution-graph') return 'graph'
   if (k === 'sources' || k === 'source' || k === 'feeds' || k === 'catalog') return 'sources'
   return 'feed'
 }

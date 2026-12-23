@@ -15,8 +15,10 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import { ExecutionGraphView } from './ExecutionGraphView'
 import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 import { sentence } from './workbench-api'
+import { MAX_ACTIVE_SIGNALS } from '@/lib/executionGraph'
 import {
   DEFAULT_SIGNAL_CATALOG,
   SIGNALS_API,
@@ -157,9 +159,14 @@ export function SignalsRadar({
   const tabs: readonly PageViewTab<SignalsTab>[] = useMemo(
     () => [
       { id: 'feed', label: 'Signal Feed & Triage', badge: isLive ? signals.length : 0 },
+      {
+        id: 'graph',
+        label: 'Execution Graph',
+        badge: `${isLive ? Math.min(countsByStatus.promoted, MAX_ACTIVE_SIGNALS) : 0}/${MAX_ACTIVE_SIGNALS}`,
+      },
       { id: 'sources', label: 'Feed Sources', badge: isLive ? sources.length : DEFAULT_SIGNAL_CATALOG.length },
     ],
-    [isLive, signals.length, sources.length],
+    [isLive, signals.length, countsByStatus.promoted, sources.length],
   )
 
   const categoryOptions = useMemo(() => {
@@ -271,10 +278,10 @@ export function SignalsRadar({
   }, [isLive, lockKey, unlockKey])
 
   const handleTriage = useCallback(
-    async (signalId: string, nextStatus: 'saved' | 'promoted' | 'dismissed') => {
-      if (!canMutate) return
+    async (signalId: string, nextStatus: 'saved' | 'promoted' | 'dismissed'): Promise<boolean> => {
+      if (!canMutate) return false
       const key = `triage:${signalId}`
-      if (!lockKey(key)) return
+      if (!lockKey(key)) return false
       try {
         const res = await requestJson<SignalTriageResult>('PATCH', signalPath(signalId), { status: nextStatus })
         if (res.ok && res.result) {
@@ -295,8 +302,10 @@ export function SignalsRadar({
             tone: 'ok',
             text: `Marked signal as ${statusDisplayLabel(updated.status)}${ragText}.`,
           })
+          return true
         } else {
           setFlashNotice({ tone: 'err', text: sentence(res.error ?? 'could not update signal status') })
+          return false
         }
       } finally {
         unlockKey(key)
@@ -914,6 +923,21 @@ export function SignalsRadar({
               })
             )}
           </div>
+        </div>
+      ) : activeTab === 'graph' ? (
+        <div
+          role="tabpanel"
+          id="signals-panel-graph"
+          aria-labelledby="signals-tab-graph"
+          data-testid="signals-graph-panel"
+          className="flex min-w-0 flex-col gap-3.5"
+        >
+          <ExecutionGraphView
+            signals={isLive ? signals : []}
+            isLive={isLive}
+            canMutate={canMutate}
+            onPromoteSignal={(signalId) => handleTriage(signalId, 'promoted')}
+          />
         </div>
       ) : (
         <div

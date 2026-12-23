@@ -1,0 +1,12 @@
+{
+  "_comment": "check_adr_guards.py. Each entry turns findings for that check and file into warnings until the owner acts, with a reason. Only accepted records, done specs, and active standards belong here; proposed records are fixed in place. Remove an entry once fixed; stale entries fail the check.",
+  "retired-ids": {},
+  "slug-title": {
+    "docs/decisions/0005-sign-in-without-an-auth-library.md": "accepted record: filename predates slug-title guard; keep original filename and accepted title until owner approves rename",
+    "docs/decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md": "accepted record: filename predates slug-title guard; keep original filename and accepted title until owner approves rename"
+  },
+  "decision-refs": {
+    "docs/specs/0047-operational-loops-scheduler-and-open-weight-lane.md": "done spec: body is frozen; Decision #2A is recorded in platform central-hub D-0072"
+  },
+  "service-paths": {}
+}

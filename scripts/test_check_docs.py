@@ -1,4 +1,4 @@
-"""Tests for scripts/check_docs.py: it passes this repository's docs/ and fails a broken one.
+"""Tests for scripts/check_docs.py: it passes this repository's docs/ and fails broken ones.
 
 Run from the repository root: python3 -m unittest discover -s scripts -p 'test_*.py'
 Standard library only, like the checker.
@@ -34,6 +34,74 @@ How.
 ## Acceptance criteria
 
 1. It works. Test that proves it: `tests/x.test.ts`.
+"""
+
+GOOD_ADR = """---
+id: D-0001
+kind: adr
+title: Pick one option
+status: proposed
+date: 2026-12-01
+created: 2026-12-01
+updated: 2026-12-01
+decision-makers: [owner]
+proposed-by: drafting-agent
+consulted: []
+waits-on: []
+supersedes: []
+superseded-by:
+revisit-when: requirements change
+---
+
+# Pick one option
+
+## Context and Problem Statement
+
+Context.
+
+## Decision Drivers
+
+- Simple.
+
+## Considered Options
+
+1. Option one.
+
+## Decision Outcome
+
+Chosen option: **1**.
+
+### Consequences
+
+- Good: clean.
+
+### Confirmation
+
+- Checked in CI.
+
+### Exit path
+
+Swap the module behind the seam.
+
+## Pros and Cons of the Options
+
+### Option 1
+
+- Good: simple.
+
+## More Information
+
+- Related: none.
+"""
+
+ACCEPTED_EVIDENCE = """accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-01
+  approved-commit: 0123456789abcdef0123456789abcdef01234567
+  approval-ref: PR #1
+  approval-names: "PR #1 and head 0123456"
+  check: "verified in CI"
+  merged: "merged on main as 0123456"
 """
 
 
@@ -91,16 +159,71 @@ class BrokenDocs(unittest.TestCase):
             self.assertIn(rule, out)
 
     def test_a_stale_decisions_index_fails_until_written(self):
-        self.write("decisions/0001-pick-one.md", "\n".join([
-            "---", "id: D-0001", "kind: adr", "title: Pick one", "status: proposed",
-            "created: 2026-12-01", "updated: 2026-12-01", "---", "# Pick one", "",
-            "## Context and Problem Statement", "", "## Considered Options", "", "## Decision Outcome", ""]))
+        self.write("decisions/0001-pick-one-option.md", GOOD_ADR)
         self.write("decisions/README.md", "# Decisions\n")
         code, out = run(self.root)
         self.assertEqual(code, 1)
         self.assertIn("index-stale", out)
         self.assertEqual(run(self.root, "--write-index")[0], 0)
         self.assertEqual(run(self.root)[0], 0)
+        readme = (self.root / "docs" / "decisions" / "README.md").read_text()
+        self.assertIn("| ID | Title | Status | Waits on | Date |", readme)
+
+    def test_adr_requires_madr4_fields_and_exit_path(self):
+        broken = (GOOD_ADR
+                  .replace("decision-makers: [owner]\n", "")
+                  .replace("proposed-by: drafting-agent\n", "")
+                  .replace("revisit-when: requirements change\n", "")
+                  .replace("### Exit path\n\nSwap the module behind the seam.\n", ""))
+        self.write("decisions/0001-pick-one-option.md", broken)
+        self.write("decisions/README.md", "# Decisions\n")
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("decision-makers", out)
+        self.assertIn("proposed-by", out)
+        self.assertIn("revisit-when", out)
+        self.assertIn("missing-subsection", out)
+        self.assertIn("Exit path", out)
+
+    def test_accepted_adr_requires_complete_accepted_evidence(self):
+        accepted_missing = GOOD_ADR.replace("status: proposed", "status: accepted")
+        self.write("decisions/0001-pick-one-option.md", accepted_missing)
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("missing-accepted-evidence", out)
+
+        accepted_ok = accepted_missing.replace("revisit-when:", ACCEPTED_EVIDENCE + "revisit-when:")
+        self.write("decisions/0001-pick-one-option.md", accepted_ok)
+        self.assertEqual(run(self.root, "--write-index")[0], 0)
+
+        accepted_partial = accepted_ok.replace("  merged: \"merged on main as 0123456\"\n", "")
+        self.write("decisions/0001-pick-one-option.md", accepted_partial)
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("incomplete-accepted-evidence", out)
+        self.assertIn("merged", out)
+
+    def test_adr_parked_status_and_corrections_file_pass(self):
+        self.write("decisions/0001-pick-one-option.md", GOOD_ADR.replace("status: proposed", "status: parked"))
+        self.write("decisions/CORRECTIONS.md", "# Corrections log\n")
+        self.assertEqual(run(self.root, "--write-index")[0], 0)
+        self.write("decisions/stray.md", "# Stray\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("bad-path", out)
+
+    def test_adr_waits_on_cycle_and_asymmetric_supersedes_fail(self):
+        d1 = GOOD_ADR.replace("waits-on: []", "waits-on: [D-0002]")
+        d2 = (GOOD_ADR
+              .replace("id: D-0001", "id: D-0002")
+              .replace("waits-on: []", "waits-on: [D-0001]")
+              .replace("supersedes: []", "supersedes: [D-0001]"))
+        self.write("decisions/0001-pick-one-option.md", d1)
+        self.write("decisions/0002-pick-two-option.md", d2)
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("waits-on-cycle", out)
+        self.assertIn("asymmetric-supersedes", out)
 
     def test_a_standard_is_numbered_with_an_std_id(self):
         body = ["kind: standard", "title: A rule", "status: accepted", "created: 2026-12-01", "updated: 2026-12-01",

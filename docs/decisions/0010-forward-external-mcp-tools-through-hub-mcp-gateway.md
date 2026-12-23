@@ -17,7 +17,9 @@ accepted-evidence:
   approved-at: 2026-12-08
   approved-commit: f4f62d087a6f2b83ee3d875cb3a88e7179a15114
   approval-ref: PR #86 (spec 0080)
+  approval-names: "PR #86 (spec 0080) and commit f4f62d087a6f2b83ee3d875cb3a88e7179a15114"
   check: "merged on main in commit f4f62d0 (2026-12-08) with CI passing; promoted from spec 0080 to ADR on 2026-12-23"
+  merged: "merged on main as f4f62d0 (2026-12-08T22:00:05Z)"
 revisit-when: external MCP servers need per-upstream credentials or approval-queue dispatch beyond refusal, or forwarding moves to a standalone FOSS MCP gateway
 ---
 

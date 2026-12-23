@@ -63,7 +63,7 @@ The full steps, with the PostgreSQL 16 tests, the contract tests and the image, 
 | loop-engine code, graphs and tests | `services/loop-engine/` (`src/loop_engine/`, `graphs/`, `schemas/`, `sql/`, `tests/`) |
 | Agent-box container image and watch sidecar | `services/agent-box/` (`Dockerfile`, `Dockerfile.watch`, entrypoints) |
 | A new runnable service | `services/<name>/`, with its own manifest, tests and CI job |
-| Why something is the way it is | the platform's register, `jonhill90/central-hub` `docs/decisions/` (`docs/decisions/README.md` says which records cover this repository) |
+| Why something is the way it is | app decisions in [`docs/decisions/`](docs/decisions/README.md) (MADR 4, logged in [`CORRECTIONS.md`](docs/decisions/CORRECTIONS.md)); platform and infrastructure decisions in `jonhill90/central-hub` `docs/decisions/` |
 | A change to build, with its acceptance tests | `docs/specs/` |
 | Rules every change follows (parts, theme), numbered `STD-NNNN` | `docs/standards/`, listed in its `README.md` |
 | Settings, stores and APIs you look up | `docs/reference/` (drawings: `docs/reference/images/`, drawn by its `build.py`) |

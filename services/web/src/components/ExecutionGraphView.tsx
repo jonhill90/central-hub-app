@@ -135,6 +135,8 @@ export function ExecutionGraphView({
     const initialSig = initialSelectedId ? signals.find((s) => s.signal_id === initialSelectedId) : null
     return Array.isArray(initialSig?.depends_on) ? [...initialSig.depends_on] : []
   })
+  const [dagEditorDirty, setDagEditorDirty] = useState<boolean>(false)
+  const lastSyncedSignalIdRef = useRef<string | null>(initialSelectedId)
   const nodeButtonRefs = useRef<Map<string, SVGGElement>>(new Map())
 
   useEffect(() => {
@@ -176,15 +178,29 @@ export function ExecutionGraphView({
     [signals, selectedLiveSignal],
   )
 
+  const otherLiveSignalIds = useMemo(
+    () => new Set(otherLiveSignals.map((s) => s.signal_id)),
+    [otherLiveSignals],
+  )
+  const externalSelectedDeps = useMemo(
+    () => editDependsOn.filter((depId) => !otherLiveSignalIds.has(depId)),
+    [editDependsOn, otherLiveSignalIds],
+  )
+
   useEffect(() => {
-    if (!selectedLiveSignal) {
-      setEditDoneGate('')
-      setEditDependsOn([])
+    const nextId = selectedLiveSignal?.signal_id ?? null
+    if (nextId !== lastSyncedSignalIdRef.current) {
+      lastSyncedSignalIdRef.current = nextId
+      setDagEditorDirty(false)
+      setEditDoneGate(selectedLiveSignal?.done_gate ?? '')
+      setEditDependsOn(Array.isArray(selectedLiveSignal?.depends_on) ? [...selectedLiveSignal.depends_on] : [])
       return
     }
-    setEditDoneGate(selectedLiveSignal.done_gate ?? '')
-    setEditDependsOn(Array.isArray(selectedLiveSignal.depends_on) ? [...selectedLiveSignal.depends_on] : [])
-  }, [selectedLiveSignal])
+    if (!dagEditorDirty && selectedLiveSignal) {
+      setEditDoneGate(selectedLiveSignal.done_gate ?? '')
+      setEditDependsOn(Array.isArray(selectedLiveSignal.depends_on) ? [...selectedLiveSignal.depends_on] : [])
+    }
+  }, [selectedLiveSignal, dagEditorDirty])
 
   const directUpstream = useMemo(
     () => (selectedNode ? getDirectUpstream(graph, selectedNode.id) : []),
@@ -306,6 +322,9 @@ export function ExecutionGraphView({
       if (ok === false) {
         setActionNote({ tone: 'warn', text: 'Could not save dependencies and Done Gate to live signal store.' })
       } else {
+        setDagEditorDirty(false)
+        setEditDoneGate(cleanedGate)
+        setEditDependsOn(cleanedDeps)
         setActionNote({ tone: 'ok', text: `Saved persisted DAG links and Done Gate for "${selectedNode.title}".` })
       }
     } finally {
@@ -314,6 +333,7 @@ export function ExecutionGraphView({
   }
 
   const toggleEditDependency = (depId: string) => {
+    setDagEditorDirty(true)
     setEditDependsOn((prev) => {
       if (prev.includes(depId)) return prev.filter((id) => id !== depId)
       if (prev.length >= DEPENDS_ON_MAX) return prev
@@ -717,9 +737,9 @@ export function ExecutionGraphView({
                           {clipLabel(node.ownerRole, 18)}
                         </text>
                         <text x={ln.w - 12} y={66} textAnchor="end" style={{ fill: 'var(--muted)', fontSize: 10.5 }}>
-                          {node.dependsOn.length === 0
+                          {node.dependsOn.length + (node.unresolvedExternalDeps?.length ?? 0) === 0
                             ? 'Wave start'
-                            : `Waits on ${node.dependsOn.length}`}
+                            : `Waits on ${node.dependsOn.length + (node.unresolvedExternalDeps?.length ?? 0)}`}
                         </text>
 
                         {/* Relation badge when highlighted */}
@@ -860,10 +880,10 @@ export function ExecutionGraphView({
 
                 <div className="flex flex-col gap-1">
                   <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                    Waiting On ({directUpstream.length})
+                    Waiting On ({directUpstream.length + (selectedNode.unresolvedExternalDeps?.length ?? 0)})
                   </dt>
                   <dd className="m-0" data-testid="eg-inspector-waiting-on">
-                    {directUpstream.length === 0 ? (
+                    {directUpstream.length === 0 && (selectedNode.unresolvedExternalDeps?.length ?? 0) === 0 ? (
                       <span className="text-[var(--muted)]">Nothing — ready to start in Wave {selectedNode.wave}.</span>
                     ) : (
                       <ul className="m-0 flex list-none flex-col gap-1 p-0">
@@ -888,6 +908,16 @@ export function ExecutionGraphView({
                             </li>
                           )
                         })}
+                        {(selectedNode.unresolvedExternalDeps ?? []).map((extId) => (
+                          <li
+                            key={`ext-${extId}`}
+                            data-testid={`eg-external-blocker-${extId}`}
+                            className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-1 text-[11.5px]"
+                          >
+                            <code className="truncate text-[var(--text)]">{extId}</code>
+                            <span className="shrink-0 font-medium text-[var(--warn)]">Outside view</span>
+                          </li>
+                        ))}
                       </ul>
                     )}
                   </dd>
@@ -949,7 +979,10 @@ export function ExecutionGraphView({
                         data-testid="eg-edit-done-gate"
                         value={editDoneGate}
                         maxLength={DONE_GATE_MAX}
-                        onChange={(e) => setEditDoneGate(e.target.value)}
+                        onChange={(e) => {
+                          setDagEditorDirty(true)
+                          setEditDoneGate(e.target.value)
+                        }}
                         placeholder="Tests and verification checks pass."
                         className="h-8 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--text)]"
                       />
@@ -959,12 +992,30 @@ export function ExecutionGraphView({
                       <span className="text-[11.5px] text-[var(--muted)]">
                         Waiting On ({editDependsOn.length} / {DEPENDS_ON_MAX})
                       </span>
-                      {otherLiveSignals.length === 0 ? (
+                      {otherLiveSignals.length === 0 && externalSelectedDeps.length === 0 ? (
                         <span className="text-[11.5px] text-[var(--muted)]">
                           Ingest at least one other signal to link dependencies.
                         </span>
                       ) : (
                         <div className="flex max-h-36 flex-col gap-1 overflow-y-auto pr-1">
+                          {externalSelectedDeps.map((extId) => (
+                            <label
+                              key={`ext-edit-${extId}`}
+                              data-testid={`eg-edit-ext-dep-${extId}`}
+                              className="flex cursor-pointer items-center justify-between gap-2 rounded border border-[var(--warn)] bg-[var(--bg)] px-2 py-1 text-[11.5px] text-[var(--text)]"
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked
+                                  onChange={() => toggleEditDependency(extId)}
+                                  className="h-3.5 w-3.5 accent-[var(--accent)]"
+                                />
+                                <code className="truncate">{extId}</code>
+                              </span>
+                              <span className="shrink-0 text-[10.5px] text-[var(--warn)]">Outside filter</span>
+                            </label>
+                          ))}
                           {otherLiveSignals.map((candidate) => {
                             const checked = editDependsOn.includes(candidate.signal_id)
                             const atCap = !checked && editDependsOn.length >= DEPENDS_ON_MAX

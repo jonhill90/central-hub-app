@@ -294,6 +294,7 @@ describe('signals-control input validators', () => {
     })
     expect(() => checkSignalTriageBody({ depends_on: ['sig-child-02'] }, 'sig-child-02')).toThrow()
     expect(() => checkSignalTriageBody({ depends_on: ['BAD ID'] }, 'sig-child-02')).toThrow()
+    expect(() => checkSignalDependsOn(['ghp_' + 'a'.repeat(30)])).toThrow()
     expect(() =>
       checkSignalDependsOn(Array.from({ length: DEPENDS_ON_MAX + 1 }, (_, i) => `sig-dep-${i}`)),
     ).toThrow()
@@ -312,6 +313,7 @@ describe('signals-control input validators', () => {
       done_gate: 'Tests green.',
     })
     expect(signalOut({ ...SAMPLE_SIGNAL, depends_on: [SAMPLE_SIGNAL.signal_id] })).toBeNull()
+    expect(signalOut({ ...SAMPLE_SIGNAL, depends_on: ['ghp_' + 'a'.repeat(30)] })).toBeNull()
     expect(signalOut({ ...SAMPLE_SIGNAL, done_gate: 'x'.repeat(DONE_GATE_MAX + 1) })).toBeNull()
     expect(signalOut({ ...SAMPLE_SIGNAL, done_gate: `leaked ${RAW_KEY}` })).toBeNull()
 

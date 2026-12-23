@@ -556,9 +556,15 @@ def _exercise_signal_store_contract(store: Any, clock: ManualClock) -> None:
     cleared = store.update_signal("sig-dag-child-0002", depends_on=[], done_gate="")
     assert cleared.depends_on == () and cleared.done_gate == "" and cleared.status == "saved"
 
-    # Validation rejections: self-loop, invalid IDs, >20 deps, >240 done_gate, control chars, credentials
+    # Validation rejections: self-loop, trailing newline bypass, invalid IDs, credential-shaped dep IDs, >20 deps, >240 done_gate, control chars, credentials
     with pytest.raises(WorkbenchInvalid):
         store.update_signal("sig-dag-child-0002", depends_on=["sig-dag-child-0002"])
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", depends_on=["sig-dag-child-0002\n"])
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", depends_on=["sig-valid-01\n"])
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", depends_on=["ghp_" + "a" * 30])
     with pytest.raises(WorkbenchInvalid):
         store.update_signal("sig-dag-child-0002", depends_on=["BAD ID"])
     with pytest.raises(WorkbenchInvalid):

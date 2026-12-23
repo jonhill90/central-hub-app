@@ -181,6 +181,9 @@ export function checkSignalDependsOn(v: unknown, selfId?: string | null, field =
     if (typeof item !== 'string' || !SIGNAL_ID_RE.test(item)) {
       return bad(`${field} entry is 2 to 64 lower-case letters, digits, '.', '_' or '-', starting with a letter or digit`)
     }
+    if (looksLikeAKey(item) || LEFT_KEY.test(item)) {
+      return bad(`${field} entry holds no credential`)
+    }
     if (selfId && item === selfId) {
       return bad(`${field} cannot include the signal's own signal_id`)
     }
@@ -566,7 +569,9 @@ export function signalOut(r: unknown): SignalItem | null {
     if (
       !Array.isArray(r.depends_on) ||
       r.depends_on.length > DEPENDS_ON_MAX ||
-      !r.depends_on.every((d) => typeof d === 'string' && SIGNAL_ID_RE.test(d) && d !== r.signal_id)
+      !r.depends_on.every(
+        (d) => typeof d === 'string' && SIGNAL_ID_RE.test(d) && d !== r.signal_id && !looksLikeAKey(d) && !LEFT_KEY.test(d),
+      )
     ) {
       return null
     }

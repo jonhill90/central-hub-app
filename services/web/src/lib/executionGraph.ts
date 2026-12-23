@@ -21,6 +21,7 @@ export interface SignalNode {
   status: SignalExecutionStatus
   ownerRole: string
   dependsOn: string[]
+  unresolvedExternalDeps?: string[]
   doneGate: string
   wave: number
   hasSelfLoop?: boolean
@@ -244,14 +245,17 @@ export function computeExecutionGraph(
 
   const allIds = [...byId.keys()].sort(cmp)
 
-  // Sanitize dependsOn: keep only valid existing IDs excluding self-references, deduplicated & sorted.
+  // Sanitize dependsOn: keep in-slice valid existing IDs for graph edges, and preserve outside-slice
+  // unresolved dependency IDs in `unresolvedExternalDeps` so filtered views never bypass promotion gates.
   const depsById = new Map<string, string[]>()
+  const externalDepsById = new Map<string, string[]>()
   const dependentsById = new Map<string, string[]>()
   const inDegree = new Map<string, number>()
   const selfLoopIds = new Set<string>()
 
   for (const id of allIds) {
     depsById.set(id, [])
+    externalDepsById.set(id, [])
     dependentsById.set(id, [])
     inDegree.set(id, 0)
   }
@@ -260,7 +264,9 @@ export function computeExecutionGraph(
     const raw = byId.get(id)!
     if (raw.hasSelfLoop) selfLoopIds.add(id)
     const seen = new Set<string>()
+    const seenExt = new Set<string>()
     const validDeps: string[] = []
+    const extDeps: string[] = []
     for (const dep of raw.dependsOn) {
       const cleanDep = dep.trim()
       if (!cleanDep) continue
@@ -268,12 +274,27 @@ export function computeExecutionGraph(
         selfLoopIds.add(id)
         continue
       }
-      if (!byId.has(cleanDep) || seen.has(cleanDep)) continue
+      if (!byId.has(cleanDep)) {
+        if (!seenExt.has(cleanDep)) {
+          seenExt.add(cleanDep)
+          extDeps.push(cleanDep)
+        }
+        continue
+      }
+      if (seen.has(cleanDep)) continue
       seen.add(cleanDep)
       validDeps.push(cleanDep)
     }
+    for (const ext of raw.unresolvedExternalDeps ?? []) {
+      const cleanExt = ext.trim()
+      if (!cleanExt || cleanExt === id || byId.has(cleanExt) || seenExt.has(cleanExt)) continue
+      seenExt.add(cleanExt)
+      extDeps.push(cleanExt)
+    }
     validDeps.sort(cmp)
+    extDeps.sort(cmp)
     depsById.set(id, validDeps)
+    externalDepsById.set(id, extDeps)
     inDegree.set(id, validDeps.length)
     for (const dep of validDeps) {
       dependentsById.get(dep)!.push(id)
@@ -368,6 +389,7 @@ export function computeExecutionGraph(
   const nodes: SignalNode[] = allIds
     .map((id) => {
       const raw = byId.get(id)!
+      const extDeps = externalDepsById.get(id) ?? []
       return {
         id,
         title: raw.title,
@@ -376,6 +398,7 @@ export function computeExecutionGraph(
         status: raw.status,
         ownerRole: raw.ownerRole,
         dependsOn: depsById.get(id) ?? [],
+        ...(extDeps.length > 0 ? { unresolvedExternalDeps: extDeps } : {}),
         doneGate: raw.doneGate,
         wave: waveById.get(id) ?? 1,
         ...(selfLoopIds.has(id) ? { hasSelfLoop: true } : {}),
@@ -428,6 +451,7 @@ export function computeExecutionGraph(
   const parallelReadyIds = nodes
     .filter((n) => {
       if (isNodeResolved(n) || n.lane === 'noise' || n.status === 'blocked' || cycleSet.has(n.id)) return false
+      if (n.unresolvedExternalDeps && n.unresolvedExternalDeps.length > 0) return false
       return n.dependsOn.every((depId) => {
         const dep = nodeMap.get(depId)
         return !dep || isNodeResolved(dep)
@@ -542,11 +566,13 @@ export function canPromoteToActiveSignal(graph: ExecutionGraphModel, nodeId: str
     }
   }
   const blockers = getUpstreamBlockers(graph, nodeId)
-  if (blockers.length > 0) {
-    const names = blockers.map((b) => b.title).join(', ')
+  const externalBlockers = node.unresolvedExternalDeps ?? []
+  if (blockers.length > 0 || externalBlockers.length > 0) {
+    const names = [...blockers.map((b) => b.title), ...externalBlockers.map((id) => `${id} (outside view)`)].join(', ')
+    const totalBlockers = blockers.length + externalBlockers.length
     return {
       allowed: false,
-      reason: `Waiting on ${blockers.length} upstream blocker${blockers.length === 1 ? '' : 's'}: ${names}.`,
+      reason: `Waiting on ${totalBlockers} upstream blocker${totalBlockers === 1 ? '' : 's'}: ${names}.`,
       blockers,
     }
   }
@@ -614,7 +640,8 @@ export function demoteNodeToNoise(
     }
   }
   const blockers = getUpstreamBlockers(graph, nodeId)
-  const nextStatus: SignalExecutionStatus = blockers.length > 0 ? 'blocked' : 'ready'
+  const hasExternalBlockers = (target.unresolvedExternalDeps?.length ?? 0) > 0
+  const nextStatus: SignalExecutionStatus = blockers.length > 0 || hasExternalBlockers ? 'blocked' : 'ready'
   const next = graph.nodes.map((n) =>
     n.id === nodeId
       ? {
@@ -954,7 +981,7 @@ export function mapSignalItemsToGraph(
 
   const groupKeyFor = (item: SignalItem): string => item.topics[0] || item.category || item.source_id
 
-  const hasPersistedDeps = ordered.some((it) => Array.isArray(it.depends_on) && it.depends_on.length > 0)
+  const hasPersistedDagField = ordered.some((it) => Array.isArray(it.depends_on))
 
   const draft: SignalNodeInput[] = ordered.map((item) => {
     const group = groupKeyFor(item)
@@ -1013,11 +1040,12 @@ export function mapSignalItemsToGraph(
     if (!src) return node
 
     let deps: string[]
-    if (hasPersistedDeps) {
-      // Use real persisted cross-signal DAG dependencies exclusively when defined on live items.
+    if (hasPersistedDagField) {
+      // Use real persisted cross-signal DAG dependencies exclusively when the backend provides `depends_on`
+      // (including explicit empty arrays `[]`, so clearing a signal's last dependency never re-injects inferred edges).
       deps = Array.isArray(src.depends_on) ? [...src.depends_on] : []
     } else {
-      // Fallback for freshly ingested items with no persisted dependencies yet:
+      // Fallback for legacy callers without a `depends_on` field:
       // wire strictly acyclic stage dependencies within matching topic/category groups (done -> active -> queued -> noise).
       const bucket = stageBucketByGroup.get(groupKeyFor(src))
       deps = []
@@ -1035,8 +1063,11 @@ export function mapSignalItemsToGraph(
     }
 
     const hasUnresolvedDep = deps.some((depId) => {
-      const depNode = draftById.get(depId)
-      return depNode ? !isNodeResolved(depNode) : false
+      const cleanDep = depId.trim()
+      if (!cleanDep || cleanDep === node.id) return false
+      const depNode = draftById.get(cleanDep)
+      // Dependencies outside the loaded/filtered slice are treated fail-closed as unresolved until visible/verified.
+      return depNode ? !isNodeResolved(depNode) : true
     })
 
     return {
@@ -1048,7 +1079,7 @@ export function mapSignalItemsToGraph(
 
   return computeExecutionGraph(withDeps, {
     sourceMode: 'live',
-    dependencySource: hasPersistedDeps ? 'persisted' : 'inferred',
+    dependencySource: hasPersistedDagField ? 'persisted' : 'inferred',
     activeLimit,
     globalActiveCount,
   })

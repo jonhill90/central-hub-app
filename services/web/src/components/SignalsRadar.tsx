@@ -327,7 +327,7 @@ export function SignalsRadar({
           return false
         }
       }
-      const key = `triage:${signalId}`
+      const key = `signal:${signalId}`
       if (!lockKey(key)) {
         if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
         return false
@@ -378,7 +378,7 @@ export function SignalsRadar({
       patch: { depends_on?: string[]; done_gate?: string },
     ): Promise<boolean> => {
       if (!canMutate) return false
-      const key = `dag:${signalId}`
+      const key = `signal:${signalId}`
       if (!lockKey(key)) return false
       signalsEpochRef.current += 1
       activeTriageCountRef.current += 1
@@ -851,7 +851,7 @@ export function SignalsRadar({
               visibleSignals.map((item) => {
                 const safeHref = safeSignalHref(item.url)
                 const srcMeta = sourceMap.get(item.source_id)
-                const triageBusy = Boolean(busyKeys[`triage:${item.signal_id}`])
+                const triageBusy = Boolean(busyKeys[`signal:${item.signal_id}`])
                 const scorePct =
                   item.relevance_score !== null ? Math.max(0, Math.min(100, Math.round(item.relevance_score * 100))) : null
 

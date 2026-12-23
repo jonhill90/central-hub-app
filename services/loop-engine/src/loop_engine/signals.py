@@ -74,9 +74,9 @@ LIST_SIGNALS_DEFAULT = 50
 LIST_SIGNALS_MAX = 200
 SOURCES_MAX = 200
 
-SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-SIGNAL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
-CATEGORY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+SOURCE_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\Z")
+SIGNAL_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{1,63}\Z")
+CATEGORY_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\Z")
 
 SOURCE_NAME_MAX = 120
 TITLE_MAX = 512
@@ -484,6 +484,8 @@ def check_signal_depends_on(
     seen: set[str] = set()
     for raw in values:
         dep_id = check_signal_id(raw, field=f"{field} entry")
+        if looks_like_a_credential(dep_id):
+            raise WorkbenchInvalid(f"{field} entry looks like it holds a credential")
         if self_id is not None and dep_id == self_id:
             raise WorkbenchInvalid(f"{field} cannot include the signal's own signal_id")
         if dep_id not in seen:
@@ -2139,10 +2141,21 @@ class SqliteSignalStore(SignalStore):
             self._db.execute("PRAGMA foreign_keys=ON")
             self._db.execute("PRAGMA busy_timeout=5000")
             self._db.executescript(SQLITE_SIGNALS_DDL)
-            for table, column, definition in _SQLITE_SIGNALS_ADDED:
-                existing_cols = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
-                if column not in existing_cols:
-                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for table, column, definition in _SQLITE_SIGNALS_ADDED:
+                    existing_cols = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+                    if column not in existing_cols:
+                        try:
+                            self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                        except sqlite3.OperationalError as exc:
+                            if "duplicate column name" not in str(exc).lower():
+                                raise
+                self._db.execute("COMMIT")
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    self._db.execute("ROLLBACK")
+                raise
         except sqlite3.Error as exc:
             raise WorkbenchError(f"cannot open SQLite signal store ({exc.__class__.__name__})") from None
         if seed_defaults:

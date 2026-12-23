@@ -466,6 +466,63 @@ describe('executionGraph selection highlighting, filters, and live /signals mapp
       }),
     )
     expect(htmlReadOnly).not.toContain('data-testid="eg-dag-editor"')
+
+    // Clearing the last persisted dependency keeps dependencySource='persisted' and NEVER re-injects inferred edges
+    const clearedItems: SignalItem[] = [
+      makeLiveSignal({
+        signal_id: 'sig-clear-a',
+        title: 'Previously Dependent',
+        status: 'saved',
+        topics: ['dag'],
+        depends_on: [],
+        done_gate: '',
+      }),
+      makeLiveSignal({
+        signal_id: 'sig-clear-b',
+        title: 'Active Sibling',
+        status: 'promoted',
+        topics: ['dag'],
+        depends_on: [],
+        done_gate: '',
+      }),
+    ]
+    const clearedGraph = mapSignalItemsToGraph(clearedItems)
+    expect(clearedGraph.dependencySource).toBe('persisted')
+    expect(clearedGraph.edges).toEqual([])
+    expect(clearedGraph.nodes.find((n) => n.id === 'sig-clear-a')?.dependsOn).toEqual([])
+    expect(canPromoteToActiveSignal(clearedGraph, 'sig-clear-a').allowed).toBe(true)
+
+    // Filtered-out external dependency remains a promotion blocker and is removable in the DAG editor
+    const filteredExternalSlice: SignalItem[] = [
+      makeLiveSignal({
+        signal_id: 'sig-filtered-child',
+        title: 'Filtered Child',
+        status: 'saved',
+        topics: ['dag'],
+        depends_on: ['sig-outside-slice-01'],
+        done_gate: 'Upstream verified.',
+      }),
+    ]
+    const extGraph = mapSignalItemsToGraph(filteredExternalSlice)
+    expect(extGraph.dependencySource).toBe('persisted')
+    expect(extGraph.nodes[0].unresolvedExternalDeps).toEqual(['sig-outside-slice-01'])
+    expect(extGraph.nodes[0].status).toBe('blocked')
+    expect(extGraph.parallelReadyIds).toEqual([])
+    const extGate = canPromoteToActiveSignal(extGraph, 'sig-filtered-child')
+    expect(extGate.allowed).toBe(false)
+    expect(extGate.reason).toContain('sig-outside-slice-01 (outside view)')
+
+    const htmlExternal = renderToStaticMarkup(
+      createElement(ExecutionGraphView, {
+        signals: filteredExternalSlice,
+        isLive: true,
+        canMutate: true,
+        onUpdateSignalDag: async () => true,
+        initialSelectedId: 'sig-filtered-child',
+      }),
+    )
+    expect(htmlExternal).toContain('data-testid="eg-external-blocker-sig-outside-slice-01"')
+    expect(htmlExternal).toContain('data-testid="eg-edit-ext-dep-sig-outside-slice-01"')
   })
 })
 

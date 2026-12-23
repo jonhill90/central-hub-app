@@ -3276,3 +3276,31 @@ html[data-motion="reduced"] .xd-grid .xr-cell.live { animation: none; }
 .hub-sf-page .agent-id { flex: none; margin: 0 0 8px; padding: 10px 14px; gap: 14px; }
 .hub-sf-page .agent-id .hero-main > p { margin: 0 0 6px; }
 .hub-sf-page .agent-id .cap-chips { margin: 0 0 6px; }
+
+/* Execution Graph (/signals?view=graph): scoped layout and controls so unlayered .grid, button, h2, and dl never override Tailwind v4 utilities. Tokens only. */
+.eg-split { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0; }
+.eg-canvas-pane, .eg-inspector-pane { min-width: 0; }
+@media (min-width: 1024px) {
+  .eg-split { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .eg-canvas-pane { grid-column: span 8 / span 8; }
+  .eg-inspector-pane { grid-column: span 4 / span 4; }
+}
+.eg-filter-pill { display: inline-flex; align-items: center; gap: 4px; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1.35; cursor: pointer; transition: border-color 120ms ease, background 120ms ease, color 120ms ease; }
+.eg-filter-pill:hover { background: var(--raised); color: var(--text); border-color: var(--text); }
+.eg-filter-pill[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--text); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 35%, transparent); }
+.eg-filter-pill[aria-pressed="true"]:hover { background: var(--accent-soft); border-color: var(--text); color: var(--text); }
+.eg-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; min-width: 0; }
+.eg-card-head-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; flex: 1 1 220px; }
+.eg-card-title-row { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.eg-card-heading { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; color: var(--text); }
+.eg-card-subtitle { font-size: 12px; line-height: 1.4; color: var(--muted); }
+.eg-inspector-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; color: var(--text); }
+.eg-inspector-dl { display: flex; flex-direction: column; gap: 12px; margin: 0; font-size: 12.5px; }
+.eg-icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; padding: 4px; border-radius: var(--radius); border: 1px solid transparent; background: transparent; color: var(--muted); cursor: pointer; }
+.eg-icon-btn:hover { background: var(--raised); border-color: var(--border); color: var(--text); }
+.eg-node-link-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 10px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--surface-subtle); color: var(--text); font-size: 12px; font-weight: 500; line-height: 1.35; text-align: left; cursor: pointer; }
+.eg-node-link-btn:hover { background: var(--raised); border-color: var(--border); }
+.eg-view .card p { margin: 0; }
+.eg-view .card p.eg-note-warn { color: var(--warn); }
+.eg-view .card p.eg-note-live { color: var(--live); }
+.eg-view .card p.eg-note-text { color: var(--text); }

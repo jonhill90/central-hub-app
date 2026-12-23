@@ -528,13 +528,35 @@ describe('ExecutionGraphView & /signals?view=graph SSR rendering and hygiene inv
     expect(filteredOverCapHtml).toContain('Active Signals: 6 / 5')
     expect(filteredOverCapHtml).toContain('data-testid="eg-over-cap-warning"')
 
-    // Responsive overflow + visible keyboard focus invariants
+    // Responsive overflow + visible keyboard focus + CSS cascade isolation invariants (VIS-01..VIS-04)
     const viewCode = readFileSync('src/components/ExecutionGraphView.tsx', 'utf8')
     const radarCode = readFileSync('src/components/SignalsRadar.tsx', 'utf8')
+    const appCss = readFileSync('src/styles/app.css', 'utf8')
     expect(viewCode).toContain('overflow-x-auto')
     expect(viewCode).toContain('focus-visible:outline-2')
     expect(viewCode).not.toContain('outline-none')
     expect(viewCode).toContain('onDemoteSignal')
+    expect(viewCode).toContain('className="eg-split"')
+    expect(viewCode).toContain('eg-canvas-pane')
+    expect(viewCode).toContain('eg-inspector-pane')
+    expect(viewCode).toContain('className="eg-filter-pill"')
+    expect(viewCode).toContain('className="eg-card-heading"')
+    expect(viewCode).toContain('className="eg-inspector-title"')
+    expect(viewCode).toContain('className="eg-inspector-dl"')
+    expect(viewCode).toContain('<Layers size={15} className="shrink-0 text-[var(--accent)]"')
+    expect(viewCode).not.toContain('lg:grid-cols-12')
+    expect(appCss).toContain('.eg-split { display: grid; grid-template-columns: minmax(0, 1fr);')
+    expect(appCss).toContain('.eg-canvas-pane { grid-column: span 8 / span 8; }')
+    expect(appCss).toContain('.eg-inspector-pane { grid-column: span 4 / span 4; }')
+    expect(appCss).toContain('.eg-filter-pill[aria-pressed="true"]')
+    expect(appCss).toContain('.eg-card-head-main { display: flex; flex-wrap: wrap;')
+    expect(appCss).toContain('.eg-card-heading { margin: 0; font-size: 14px;')
+    expect(appCss).toContain('.eg-inspector-dl { display: flex; flex-direction: column;')
+    expect(htmlSelected).toContain('class="eg-split"')
+    expect(htmlSelected).toContain('class="eg-filter-pill"')
+    expect(htmlSelected).toContain('class="eg-card-heading"')
+    expect(htmlSelected).toContain('class="eg-inspector-title"')
+    expect(htmlSelected).toContain('class="eg-inspector-dl"')
     expect(radarCode).toContain("onDemoteSignal={(signalId) => handleTriage(signalId, 'saved')}")
     expect(radarCode).toContain('createPromotionSlotGuard')
     expect(radarCode).toContain('globalActiveCount={isLive ? countsByStatus.promoted : undefined}')
@@ -547,6 +569,7 @@ describe('ExecutionGraphView & /signals?view=graph SSR rendering and hygiene inv
       'src/components/ExecutionGraphView.tsx',
       'src/components/SignalsRadar.tsx',
       'src/lib/page-views.ts',
+      'src/styles/app.css',
     ]
     const leak = new RegExp(
       ['/' + 'Users/', 'agent-' + 'notebook', 'hill90\\.com', 'ts\\.net', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+', '\\bJon\\b'].join('|'),

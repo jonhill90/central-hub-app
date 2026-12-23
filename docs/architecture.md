@@ -31,7 +31,7 @@ flowchart LR
   idp["Keycloak (OIDC)"]
 
   subgraph web["services/web: the web app"]
-    pages["Pages: /, /work, /agents, /chat, /runs, /loops, /facts, /systems?view=capabilities, /connect/guardrails?view=vault, /studio, /dictionary, /harness"]
+    pages["Pages: /, /work, /agents, /chat, /runs, /loops, /facts, /signals, /systems?view=capabilities, /connect/guardrails?view=vault, /studio, /notebook, /dictionary, /harness, /profile, /developer/api"]
     client["One data client (hub.ts) + 105-op /api/v1"]
     readers["Readers: catalog, agents, notebook, facts, runs, capabilities"]
     control["Loop control, workbench, Vault UI, VpsFleetStrip"]
@@ -41,9 +41,9 @@ flowchart LR
     pages -.->|"admin forms & live reads"| control
   end
 
-  subgraph mcp["services/mcp: hub-mcp, 39 tools"]
-    reads["25 reads: hub_orient, notebook, c1_read, github_read, graph_query, facts_*, work_list, loop_runs, rag_search, chat_read_thread, approval_list, gateway_*, hub_capability_*"]
-    writes["13 admin-gated loop-engine writes: loop_start, loop_steer, work_*, facts_assert, chat_send, approval_decide"]
+  subgraph mcp["services/mcp: hub-mcp, 39 default tools (46 on c1 with Spec 0082 synergy)"]
+    reads["25 default reads (+3 synergy reads on c1): hub_orient, notebook, c1_read, github_read, graph_query, facts_*, work_list, loop_runs, rag_search, chat_read_thread, approval_list, gateway_*, hub_capability_*"]
+    writes["13 default admin writes (+4 synergy writes on c1): loop_start, loop_steer, work_*, facts_assert, chat_send, approval_decide"]
     gw["MCP gateway: gateway_invoke (admin), default-deny policy, pinned schemas"]
   end
 

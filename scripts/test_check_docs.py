@@ -275,12 +275,19 @@ class BrokenDocs(unittest.TestCase):
             self.assertEqual(code, 1, f"expected failure for {bad_line!r}")
             self.assertIn(expected_rule, out)
 
-        # Flow list/mapping inside accepted-evidence, proposed ADR with bad evidence, and unexpected top-level keys fail.
+        # Non-string YAML literals inside string fields (booleans, numbers, flow lists/mappings) fail.
+        for bad_check in ("[]", "{}", "false", "123"):
+            self.write("decisions/0001-pick-one-option.md",
+                       accepted_utc.replace('  check: "verified in CI"\n', f"  check: {bad_check}\n"))
+            code, out = run(self.root, "--write-index")
+            self.assertEqual(code, 1, f"expected failure for check: {bad_check}")
+            self.assertIn("incomplete-accepted-evidence", out)
+
         self.write("decisions/0001-pick-one-option.md",
-                   accepted_utc.replace('  check: "verified in CI"\n', "  check: []\n"))
+                   GOOD_ADR.replace("proposed-by: drafting-agent", "proposed-by: {}"))
         code, out = run(self.root, "--write-index")
         self.assertEqual(code, 1)
-        self.assertIn("incomplete-accepted-evidence", out)
+        self.assertIn("proposed-by", out)
 
         self.write("decisions/0001-pick-one-option.md",
                    accepted_utc.replace("status: accepted", "status: proposed")

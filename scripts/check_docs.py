@@ -127,7 +127,29 @@ def _scalar(raw: str):
     raw = re.sub(r"\s+#.*$", "", raw)
     if raw in ("", "~", "null", "Null", "NULL"):
         return None
+    # LOCAL: YAML 1.2 core schema typing so unquoted booleans/numbers are not misread as strings.
+    if raw in ("true", "True", "TRUE"):
+        return True
+    if raw in ("false", "False", "FALSE"):
+        return False
+    if re.fullmatch(r"[+-]?\d+", raw):
+        return int(raw)
+    if re.fullmatch(r"[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?\d+[eE][+-]?\d+", raw):
+        return float(raw)
     return raw
+
+
+def _parse_value(raw: str, label: str, number: int):
+    if raw.startswith("["):
+        if not raw.endswith("]"):
+            raise FrontMatterError(number, f"unclosed list for {label}")
+        inner = raw[1:-1].strip()
+        return [_scalar(v) for v in inner.split(",")] if inner else []
+    if raw.startswith("{"):
+        if not raw.endswith("}"):
+            raise FrontMatterError(number, f"unclosed mapping for {label}")
+        return {}
+    return _scalar(raw)
 
 
 def parse_front_matter(text: str) -> tuple[dict | None, int]:
@@ -170,17 +192,7 @@ def parse_front_matter(text: str) -> tuple[dict | None, int]:
                 sub_key, sub_raw = sub_m.group(1), sub_m.group(2) or ""
                 if sub_key in data[key]:
                     raise FrontMatterError(number, f"duplicate key {sub_key!r} under {key!r}")
-                if sub_raw.startswith("["):
-                    if not sub_raw.endswith("]"):
-                        raise FrontMatterError(number, f"unclosed list for {sub_key!r} under {key!r}")
-                    inner = sub_raw[1:-1].strip()
-                    data[key][sub_key] = [_scalar(v) for v in inner.split(",")] if inner else []
-                elif sub_raw.startswith("{"):
-                    if not sub_raw.endswith("}"):
-                        raise FrontMatterError(number, f"unclosed mapping for {sub_key!r} under {key!r}")
-                    data[key][sub_key] = {}
-                else:
-                    data[key][sub_key] = _scalar(sub_raw)
+                data[key][sub_key] = _parse_value(sub_raw, f"{sub_key!r} under {key!r}", number)
                 continue
             raise FrontMatterError(number, f"cannot read nested value under {key!r}")
         m = KEY_LINE.match(line)
@@ -189,13 +201,7 @@ def parse_front_matter(text: str) -> tuple[dict | None, int]:
         key, raw = m.group(1), m.group(2) or ""
         if key in data:
             raise FrontMatterError(number, f"duplicate key {key!r}")
-        if raw.startswith("["):
-            if not raw.endswith("]"):
-                raise FrontMatterError(number, f"unclosed list for {key!r}")
-            inner = raw[1:-1].strip()
-            data[key] = [_scalar(v) for v in inner.split(",")] if inner else []
-        else:
-            data[key] = _scalar(raw)
+        data[key] = _parse_value(raw, f"{key!r}", number)
     return data, end + 2
 
 
@@ -403,8 +409,9 @@ def check_document(rel: str, text: str, kind: Kind, number: str | None) -> tuple
         return [Violation(rel, 1, "no-front-matter", "file does not open with a --- front matter block")], {}
 
     for field in REQUIRED_FIELDS:
-        if fm.get(field) in (None, "", []):
-            out.append(Violation(rel, 1, "missing-field", f"front matter needs `{field}`"))
+        val = fm.get(field)
+        if val in (None, "", []) or not isinstance(val, str):
+            out.append(Violation(rel, 1, "missing-field", f"front matter needs string `{field}`"))
     if fm.get("kind") and fm["kind"] != kind.name:
         out.append(Violation(rel, 1, "kind-mismatch", f"kind is {fm['kind']!r} but the path makes it {kind.name!r}"))
     status = fm.get("status")

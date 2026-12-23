@@ -4,7 +4,7 @@ kind: runbook
 title: Run the real-data visual harness
 status: draft
 created: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-23
 mode: manual
 trigger: before opening a pull request that changes how a default page looks (Wave 1 and later), or to take a new baseline after the notebook's fact dump changes
 runner: anyone with a checkout and the notebook's facts-graph.sql, the owner or an agent lane
@@ -80,6 +80,11 @@ The harness ([spec 0051](../specs/0051-real-data-visual-verification-harness.md)
 
    `spec0074_failures` names what failed, and the summary's `spec0074` shows each page's counts and flags.
 
+   Since [spec 0079](../specs/0079-live-agent-sprites-zero-crossing-loops-and-oidc-swap-proof.md) and the IA v3 / v4 updates, the gate also checks:
+   - **`assert_beats79_pass`** (`beats79_failures`, `beats79_seeds`): the final four beat-sheet items (local graph rings, 3D auto-spin yaw, cross-run agent message seed in the live log, and research fan re-route counter).
+   - **`assert_ux_pass`** (`ux_failures`): the IA v3 visual density gate (`UX-01`..`UX-05`) evaluated across desktop and mobile captures.
+   - **IA v4 first-screen targets:** `/` checks `home-workspace` across all three viewports, `/studio` checks `studio-sync` and `studio-canvas`, `/harness` opens on the System Architecture control-plane map (`harness-control-plane`), and `/loops` holds the 19 loop definition cards (de-cluttered off `/runs`).
+
 ## If it fails
 
 - **Exit 2, `could not set up`:** the line says why. `MISSING_SOURCE` means `--facts-sql` names no file; `--out must be outside the repository` means what it says; `NOT_A_REAL_EXPORT`, `NO_EXPORT_HEADER`, `COUNTS_MISMATCH`, `BELOW_REAL_FLOOR` and `SHA256_MISMATCH` mean the dump is not a real export, or not the one named; `psql as ... exited` carries the server's last words.
@@ -94,7 +99,7 @@ The harness stops `serve`, the web server and the cluster it made, and removes t
 
 ## Afterwards
 
-- In the pull request, name the command, the manifest's `git_sha`, `facts_sql_sha256`, `db_counts`, `assert_facts_pass`, `ui_layout_pass`, `assert_spec0062_pass`, `assert_spec0063_pass`, `assert_spec0066_pass`, `notebook_connected`, `assert_brain_pass`, `assert_run_detail_pass`, `assert_spec0070_pass`, `assert_spec0071_pass`, `assert_spec0072_pass`, `assert_spec0073_pass`, `dictionary_reconcile`, `assert_spec0074_pass`, `spec0074_seeds` and `gate_pass`, and with `--baseline` the `first_screen_delta` means.
+- In the pull request, name the command, the manifest's `git_sha`, `facts_sql_sha256`, `db_counts`, `assert_facts_pass`, `ui_layout_pass`, `assert_ux_pass`, `assert_spec0062_pass`, `assert_spec0063_pass`, `assert_spec0066_pass`, `notebook_connected`, `assert_brain_pass`, `assert_run_detail_pass`, `assert_spec0070_pass`, `assert_spec0071_pass`, `assert_spec0072_pass`, `assert_spec0073_pass`, `dictionary_reconcile`, `assert_spec0074_pass`, `spec0074_seeds`, `assert_beats79_pass`, `beats79_seeds` and `gate_pass`, and with `--baseline` the `first_screen_delta` means.
 - Look at the PNGs yourself. The numbers say what was drawn, not whether it reads well.
 
 ## Related

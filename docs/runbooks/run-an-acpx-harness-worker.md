@@ -4,7 +4,7 @@ kind: runbook
 title: Run an acpx harness worker
 status: draft
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-23
 mode: manual
 trigger: an agent box signed in to a Claude Max, Codex or Gemini subscription should answer /chat turns and live loop steps, or /connect shows its worker stale
 runner: the owner, on the agent box
@@ -20,7 +20,7 @@ superseded-by:
 
 An `acpx_harness` provider ([spec 0044](../specs/0044-acpx-meta-harness-leases-and-context-injection.md)) has no key: its turns are queued in loop-engine and pulled by a worker on a box that is signed in to the subscription, which runs each through `acpx`. The worker opens every connection, so loop-engine needs no route into the box. This page starts one and proves it answers.
 
-Here "box" is the agent box, the platform's jumpbox VM, not a live box (a Kubernetes Job in `hub-agents`; see [the glossary](../glossary.md)). On c1 this path is built but off: the platform's loop-engine values keep `workerToken.enabled` and `workerRoute.enabled` false, so no worker can reach `serve` there. Turning them on waits on platform D-0009 (proposed, [index](https://github.com/jonhill90/central-hub/blob/main/docs/decisions/README.md)), which would narrow platform D-0046 rule 8 (API keys only, never the owner's Claude subscription).
+Here "box" is the agent box, the platform's jumpbox VM, not a live box (a Kubernetes Job in `hub-agents`; see [the glossary](../glossary.md)). On c1, `workerToken.enabled` and `workerRoute.enabled` are `true` in the platform's `loop-engine` chart values, exposing only `POST /workbench/harness/*` and `GET /healthz` through Gateway `apps` (platform D-0009, proposed, [index](https://github.com/jonhill90/central-hub/blob/main/docs/decisions/README.md)).
 
 `<loop-engine-url>` stands for loop-engine's address as the box reaches it, which is not written in this public repository ([AGENTS.md](../../AGENTS.md) rule 3).
 
@@ -53,7 +53,7 @@ Here "box" is the agent box, the platform's jumpbox VM, not a live box (a Kubern
    expect: `loop-engine worker: agent-box-1 registered for claude-acpx, codex-acpx`, then nothing until a job comes.
 
 3. See it on `/connect`, and add the subscriptions.
-   why: the Subscription Harnesses card reads loop-engine's `GET /workbench/harness/workers`; Quick Connect saves a keyless provider and its default model.
+   why: the **Harness workers** panel on `/connect` reads loop-engine's `GET /workbench/harness/workers`; Quick Connect in **Providers & Harnesses** saves a keyless provider and its default model.
    expect: agent-box-1 `online`, its two harnesses, a heartbeat seconds old; after Quick Connect, Claude Max (acpx) and Codex Plus (acpx) are listed, and each provider's Test says `connected` with one worker.
 
 4. Answer a turn through it.

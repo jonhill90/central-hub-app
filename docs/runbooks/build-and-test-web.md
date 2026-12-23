@@ -4,7 +4,7 @@ kind: runbook
 title: Build and test the web app
 status: draft
 created: 2026-12-01
-updated: 2026-12-05
+updated: 2026-12-23
 mode: manual
 trigger: before opening a pull request that touches services/web, or when CI's app or image job fails and you want to see it locally
 runner: anyone with a checkout, the owner or an agent lane
@@ -46,8 +46,8 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    expect: no output, exit 0.
 
 4. Run the unit tests: `npm test`.
-   why: Vitest runs every file in `tests/`, among them the seam test that only `src/lib/catalog.ts` reads the catalog (`tests/seam.test.ts`) and the loop control tests, which start their own loopback mock of loop-engine (`tests/loop-control.test.ts`, [spec 0025](../specs/0025-web-loop-control-actions.md); `tests/loop-graphs.test.ts`, [spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md), with spec 0029's one-graph route; `tests/runs-cockpit.test.ts`, [spec 0029](../specs/0029-command-center-runs-cockpit-and-profile.md)). `tests/workbench-ui.test.ts` renders `/agents` and `/connect` against its own loopback mock of `loop-engine serve` ([spec 0036](../specs/0036-a1-agents-studio-and-c1-connect-ui.md)). `tests/harness.test.ts` checks `/harness`'s copy of the API's operations, `src/lib/api-surface.ts`, against `openapi/hub-api.yaml` ([spec 0030](../specs/0030-facts-knowledge-graph-agent-character-spec-and-harness-catalog.md)). The graph layout's tests draw this app's own copy of the six starter graphs in `tests/fixtures/loop-graphs/`; CI's `docs` job checks that copy against `services/loop-engine/graphs/`. With no PostgreSQL server named, the facts and runs readers' server cases are skipped.
-   expect: every test file passes, with 10 tests skipped (the PostgreSQL cases).
+   why: Vitest runs every file in `tests/`, among them the seam test that only `src/lib/catalog.ts` reads the catalog (`tests/seam.test.ts`), the loop control tests, which start their own loopback mock of loop-engine (`tests/loop-control.test.ts`, [spec 0025](../specs/0025-web-loop-control-actions.md); `tests/loop-graphs.test.ts`, [spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md), with spec 0029's one-graph route; `tests/runs-cockpit.test.ts`, [spec 0029](../specs/0029-command-center-runs-cockpit-and-profile.md)), the workbench and UI suites (`tests/workbench-ui.test.ts`, `tests/vault-workspace.test.ts`, `tests/capability-registry.test.ts`, `tests/vps-visibility.test.ts`), and the `/signals?view=graph` Execution Graph DAG and persistence suites (`tests/execution-graph.test.ts`, `tests/signals-radar.test.ts`). `tests/harness.test.ts` checks `/harness`'s copy of the API's operations, `src/lib/api-surface.ts`, against `openapi/hub-api.yaml` (`105` operations, [spec 0030](../specs/0030-facts-knowledge-graph-agent-character-spec-and-harness-catalog.md)). The graph layout's tests draw this app's own copy of the nineteen bundled loop graphs in `tests/fixtures/loop-graphs/` and `src/lib/bundled-graphs.json`; CI's `docs` job checks them against `services/loop-engine/graphs/`. With no PostgreSQL server named, the facts and runs readers' server cases are skipped.
+   expect: every test file passes, with the PostgreSQL server cases skipped when `HUB_FACTS_TEST_DSN` is unset.
 
 5. Run the PostgreSQL 16 cases against a throwaway server.
    ```
@@ -82,7 +82,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      echo "contract ok"
    )
    ```
-   why: the contract suite in `contract/` checks the running API against `openapi/hub-api.yaml` over HTTP only, the test any replacement backend must pass ([central-hub-app D-0003 (retired)](../decisions/README.md#retired-records)).
+   why: the contract suite in `contract/` checks the running API against `openapi/hub-api.yaml` over HTTP only, the test any replacement backend must pass ([central-hub-app D-0003](../decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md)).
    ※ needs the build from step 6.
    expect: every contract test passes, then `contract ok`.
 
@@ -141,7 +141,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
      echo "sign-in ok"
    )
    ```
-   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check, the login goes to the provider with PKCE, the login cookie never opens the app, and missing settings close everything with 503 rather than falling back to open ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [central-hub-app D-0005 (retired)](../decisions/README.md#retired-records)); the four loop control POSTs, the graph list's GET ([spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md)) and one graph's GET ([spec 0029](../specs/0029-command-center-runs-cockpit-and-profile.md)) answer `503` while loop control is off and need a session once it is on (the server on port 3004 points it at a closed loopback port, so nothing is called; [spec 0025](../specs/0025-web-loop-control-actions.md)). The provider settings here are made up; nothing calls them until someone signs in.
+   why: with `HUB_AUTH=oidc` every page and API call needs a session except the health check, the login goes to the provider with PKCE, the login cookie never opens the app, and missing settings close everything with 503 rather than falling back to open ([spec 0007](../specs/0007-sign-in-with-openid-connect.md), [central-hub-app D-0005](../decisions/0005-sign-in-without-an-auth-library.md)); the four loop control POSTs, the graph list's GET ([spec 0026](../specs/0026-loop-graph-catalog-and-discovery.md)) and one graph's GET ([spec 0029](../specs/0029-command-center-runs-cockpit-and-profile.md)) answer `503` while loop control is off and need a session once it is on (the server on port 3004 points it at a closed loopback port, so nothing is called; [spec 0025](../specs/0025-web-loop-control-actions.md)). The provider settings here are made up; nothing calls them until someone signs in.
    ※ the same build as step 7.
    expect: `sign-in ok`; otherwise a `FAIL:` line naming the check, or the block stops at the failed `grep`.
 
@@ -163,7 +163,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
    expect: `menu links: 4`, then `menu ok`.
 
 10. Build the image: `docker build -t hub-app .`
-    why: the build context is `services/web` with its own `Dockerfile`; the base image is pinned by digest ([spec 0004](../specs/0004-container-image-and-test.md)). Nothing is pushed: where the image is stored is open ([central-hub-app D-0004 (retired)](../decisions/README.md#retired-records)).
+    why: the build context is `services/web` with its own `Dockerfile`; the base image is pinned by digest ([spec 0004](../specs/0004-container-image-and-test.md)). Nothing is pushed: where the image is stored is open ([central-hub-app D-0004](../decisions/0004-where-the-app-image-is-stored.md)).
     expect: an image tagged `hub-app`.
 
 11. Run the image read-only as a non-root user, contract-test it, and scan what it ships.
@@ -217,5 +217,5 @@ Nothing to record for a normal run. If you replayed every step on a fresh machin
 ## Related
 
 - [The web app reference](../reference/web-app.md): settings, stores, image and API.
-- [central-hub-app D-0003 (retired)](../decisions/README.md#retired-records) (the contract), [central-hub-app D-0004 (retired)](../decisions/README.md#retired-records) (the image), [central-hub-app D-0005 (retired)](../decisions/README.md#retired-records) (sign-in), [central-hub-app D-0009 (retired)](../decisions/README.md#retired-records) (the services layout).
+- [central-hub-app D-0003](../decisions/0003-put-an-openapi-contract-between-the-pages-and-the-data.md) (the contract), [central-hub-app D-0004](../decisions/0004-where-the-app-image-is-stored.md) (the image), [central-hub-app D-0005](../decisions/0005-sign-in-without-an-auth-library.md) (sign-in), [central-hub-app D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md) (the services layout), [D-0012](../decisions/0012-allow-audited-human-only-vault-reveal-and-credentials-namespace.md) (human-only Vault UI).
 - [Spec 0003](../specs/0003-api-contract-and-contract-tests.md), [spec 0004](../specs/0004-container-image-and-test.md), [spec 0006](../specs/0006-menu-groups-phone-drawer-and-command-palette.md), [spec 0007](../specs/0007-sign-in-with-openid-connect.md), [spec 0015](../specs/0015-facts-postgres-reader.md).

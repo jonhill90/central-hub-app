@@ -4,7 +4,7 @@ kind: runbook
 title: Run and test hub-mcp
 status: draft
 created: 2026-12-01
-updated: 2026-12-05
+updated: 2026-12-23
 mode: manual
 trigger: before opening a pull request that touches services/mcp, when CI's hub-mcp job fails, or when a dependency needs a new version
 runner: anyone with a checkout, the owner or an agent lane
@@ -18,7 +18,7 @@ superseded-by:
 
 # Run and test hub-mcp
 
-`hub-mcp` is the MCP server for agents, in `services/mcp/`: read-only, unless `HUB_MCP_LOOP_API_URL` turns on its admin-only loop control tools ([spec 0024](../specs/0024-hub-mcp-loop-control-tools.md)). It builds and tests from that folder and reads no other service's files ([AGENTS.md](../../AGENTS.md) rule 9). Its tools and settings are in [its README](../../services/mcp/README.md). Steps 1 to 3 run the same checks as CI's `hub-mcp` job ([`ci.yml`](../../.github/workflows/ci.yml)).
+`hub-mcp` is the MCP server for agents, in `services/mcp/`: `39` default tools (`25` read-only including ASK-25's `hub_capability_list` and `hub_capability_query`, and `14` admin-gated: `13` calling `loop-engine` when `HUB_MCP_LOOP_API_URL` is set plus `gateway_invoke`, [spec 0024](../specs/0024-hub-mcp-loop-control-tools.md), [D-0010](../decisions/0010-forward-external-mcp-tools-through-hub-mcp-gateway.md)), plus opt-in tool groups (`HUB_MCP_SYNERGY_ENABLED=1` adds `7` Spec 0082 synergy tools = `46` tools on c1, [D-0011](../decisions/0011-coordinate-multi-agent-writes-with-workspace-leases-and-handoffs.md); `HUB_MCP_PAPERCLIP_ENABLED=1`; `HUB_MCP_SIGNALS_ENABLED=1`; `HUB_MCP_CODE_GRAPH_DIR` adds read-only `code_graph_query` and `code_graph_neighbors`; and `HUB_MCP_MEMORY_ENABLED=1` + `HUB_MCP_MEMORY_UPSTREAM_URL` adds read-only `memory_search` and `memory_stats`, merged on `main`). It builds and tests from that folder and reads no other service's files ([AGENTS.md](../../AGENTS.md) rule 9). Its tools and settings are in [its README](../../services/mcp/README.md). Steps 1 to 3 run the same checks as CI's `hub-mcp` job ([`ci.yml`](../../.github/workflows/ci.yml)).
 
 Every step with more than one command is one block in a subshell with `set -e`: the block stops at the first failed check, stops or removes what it started, and ends with an `ok` line only when every check passed. Paste each block whole.
 
@@ -46,7 +46,7 @@ Every step with more than one command is one block in a subshell with `set -e`: 
 2. Run the tests: `uv run pytest`.
    why: uv makes a virtual environment from the lock, with the `dev` group's pytest, and runs `tests/`. With no PostgreSQL server named, the PostgreSQL cases are skipped.
    ※ uses the lock checked in step 1.
-   expect: every test passes, with the server cases in `tests/test_graph_pg.py` and `tests/test_loops_read.py` skipped. `tests/test_loop_control.py` starts its own mock of `loop-engine serve` and uvicorn servers on loopback ports; it needs no loop-engine checkout.
+   expect: every test passes (including `tests/test_tool_inventory.py`, `tests/test_verified_actor_attribution.py`, `tests/test_code_graph.py`, and `tests/test_memory_bridge.py`), with the server cases in `tests/test_graph_pg.py` and `tests/test_loops_read.py` skipped. `tests/test_loop_control.py` starts its own mock of `loop-engine serve` and uvicorn servers on loopback ports; it needs no loop-engine checkout.
 
 3. Run the PostgreSQL 16 cases against a throwaway server, with uv and then on a hash-checked install.
    ```
@@ -132,5 +132,5 @@ Nothing to record for a normal run. After a lock refresh, the pull request names
 
 - [hub-mcp's README](../../services/mcp/README.md): tools, settings, the PostgreSQL graph, the loop tools and how c1 runs it.
 - [Connect a harness to hub-mcp](connect-harnesses-to-hub-mcp.md): connecting front ends to the deployed server.
-- [central-hub-app D-0009 (retired)](../decisions/README.md#retired-records) (why hub-mcp is here).
+- [central-hub-app D-0009](../decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md) (why hub-mcp is here), [D-0010](../decisions/0010-forward-external-mcp-tools-through-hub-mcp-gateway.md) (external MCP gateway), [D-0011](../decisions/0011-coordinate-multi-agent-writes-with-workspace-leases-and-handoffs.md) (synergy tools).
 - [The component register](../standards/0001-components.md).

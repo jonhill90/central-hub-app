@@ -149,6 +149,31 @@ def collect_live_counts(root: Path) -> dict[str, int | None]:
     return counts
 
 
+def allowlist_ineligible_reason(root: Path, rel: str) -> str | None:
+    """Return why rel may not be allowlisted, or None if it is eligible.
+
+    Only accepted/settled decision records, done specs, and active/accepted standards
+    may be allowlisted. Proposed/parked ADRs, unfinished specs, and all other files
+    must be fixed in place.
+    """
+    path = root / rel
+    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    status = front_field(text, "status")
+    if re.match(r"^docs/decisions/\d{4}-", rel):
+        if status in ("accepted", "rejected", "superseded", "deprecated"):
+            return None
+        return f"a {status or 'non-accepted'} record is fixed in place, never allowlisted"
+    if re.match(r"^docs/specs/\d{4}-", rel):
+        if status == "done":
+            return None
+        return f"a spec with status {status or 'unknown'!r} is fixed in place; only done specs may be allowlisted"
+    if re.match(r"^docs/standards/\d{4}-", rel):
+        if status in ("active", "accepted"):
+            return None
+        return f"a standard with status {status or 'unknown'!r} is fixed in place; only active/accepted standards may be allowlisted"
+    return "only accepted decision records, done specs, and active/accepted standards may be allowlisted"
+
+
 def evaluate(root: Path, allowlist: Path | None = DEFAULT_ALLOWLIST) -> dict:
     """Run all ADR guards and services/ staleness checks, returning a structured report."""
     root = root.resolve()
@@ -232,22 +257,23 @@ def evaluate(root: Path, allowlist: Path | None = DEFAULT_ALLOWLIST) -> dict:
 
     for check, rel, message in findings:
         entry = allow.get(check, {}).get(rel)
-        status = front_field((root / rel).read_text(encoding="utf-8", errors="replace"), "status") if rel.startswith("docs/decisions/0") else ""
-        if entry and status == "proposed":
-            errored_keys.add((check, rel))
-            errors.append({
-                "check": check,
-                "path": rel,
-                "message": f"{message} [allowlisted, but a proposed record is fixed in place, never allowlisted]",
-            })
-        elif entry:
-            used.add((check, rel))
-            warnings.append({
-                "check": check,
-                "path": rel,
-                "message": f"{message} [allowlisted: {entry}]",
-                "allowlist_reason": entry,
-            })
+        if entry:
+            ineligible = allowlist_ineligible_reason(root, rel)
+            if ineligible:
+                errored_keys.add((check, rel))
+                errors.append({
+                    "check": check,
+                    "path": rel,
+                    "message": f"{message} [allowlisted, but {ineligible}]",
+                })
+            else:
+                used.add((check, rel))
+                warnings.append({
+                    "check": check,
+                    "path": rel,
+                    "message": f"{message} [allowlisted: {entry}]",
+                    "allowlist_reason": entry,
+                })
         else:
             errored_keys.add((check, rel))
             errors.append({"check": check, "path": rel, "message": message})

@@ -173,6 +173,7 @@ class BrokenDocs(unittest.TestCase):
         broken = (GOOD_ADR
                   .replace("decision-makers: [owner]\n", "")
                   .replace("proposed-by: drafting-agent\n", "")
+                  .replace("consulted: []\n", "")
                   .replace("revisit-when: requirements change\n", "")
                   .replace("### Exit path\n\nSwap the module behind the seam.\n", ""))
         self.write("decisions/0001-pick-one-option.md", broken)
@@ -181,9 +182,54 @@ class BrokenDocs(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("decision-makers", out)
         self.assertIn("proposed-by", out)
+        self.assertIn("consulted", out)
         self.assertIn("revisit-when", out)
         self.assertIn("missing-subsection", out)
         self.assertIn("Exit path", out)
+
+    def test_adr_empty_decision_outcome_and_draft_status_fail(self):
+        empty_outcome = (GOOD_ADR
+                         .replace("status: proposed", "status: draft")
+                         .replace(
+                             "## Decision Outcome\n\nChosen option: **1**.\n\n### Consequences\n\n- Good: clean.\n\n"
+                             "### Confirmation\n\n- Checked in CI.\n\n### Exit path\n\nSwap the module behind the seam.\n\n",
+                             "## Decision Outcome\n",
+                         ))
+        self.write("decisions/0001-pick-one-option.md", empty_outcome)
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("bad-status", out)
+        self.assertIn("Consequences", out)
+        self.assertIn("Confirmation", out)
+        self.assertIn("Exit path", out)
+
+    def test_adr_self_supersession_and_supersedes_cycle_fail(self):
+        self_sup = (GOOD_ADR
+                    .replace("status: proposed", "status: superseded")
+                    .replace("supersedes: []", "supersedes: [D-0001]")
+                    .replace("superseded-by:", "superseded-by: D-0001")
+                    .replace("revisit-when:", ACCEPTED_EVIDENCE + "revisit-when:"))
+        self.write("decisions/0001-pick-one-option.md", self_sup)
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("supersedes-cycle", out)
+
+        c1 = (GOOD_ADR
+              .replace("status: proposed", "status: superseded")
+              .replace("supersedes: []", "supersedes: [D-0002]")
+              .replace("superseded-by:", "superseded-by: D-0002")
+              .replace("revisit-when:", ACCEPTED_EVIDENCE + "revisit-when:"))
+        c2 = (GOOD_ADR
+              .replace("id: D-0001", "id: D-0002")
+              .replace("status: proposed", "status: superseded")
+              .replace("supersedes: []", "supersedes: [D-0001]")
+              .replace("superseded-by:", "superseded-by: D-0001")
+              .replace("revisit-when:", ACCEPTED_EVIDENCE + "revisit-when:"))
+        self.write("decisions/0001-pick-one-option.md", c1)
+        self.write("decisions/0002-pick-two-option.md", c2)
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("supersedes-cycle", out)
 
     def test_accepted_adr_requires_complete_accepted_evidence(self):
         accepted_missing = GOOD_ADR.replace("status: proposed", "status: accepted")

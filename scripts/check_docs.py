@@ -40,9 +40,12 @@ class Kind:
     pattern: re.Pattern
     extra_statuses: tuple[str, ...] = ()
     sections: tuple[str, ...] = ()
+    allowed_statuses: tuple[str, ...] | None = None  # LOCAL: exact status set override (e.g. ADR lifecycle without draft)
 
     @property
     def statuses(self) -> tuple[str, ...]:
+        if self.allowed_statuses is not None:
+            return self.allowed_statuses
         return CORE_STATUSES + self.extra_statuses
 
 
@@ -53,9 +56,10 @@ KINDS = (
          ("Problem", "Goals", "Non-goals", "Success criteria")),
     Kind("architecture", re.compile(r"architecture\.md"), (),
          ("Overview", "Components", "Data flow")),
-    Kind("adr", re.compile(r"decisions/(\d{4})-[a-z0-9-]+\.md"), ("rejected", "parked", "deprecated"),  # LOCAL: parked + MADR 4 sections
+    Kind("adr", re.compile(r"decisions/(\d{4})-[a-z0-9-]+\.md"), (),  # LOCAL: central-hub MADR 4 lifecycle & sections
          ("Context and Problem Statement", "Decision Drivers", "Considered Options",
-          "Decision Outcome", "Pros and Cons of the Options", "More Information")),
+          "Decision Outcome", "Pros and Cons of the Options", "More Information"),
+         allowed_statuses=("proposed", "accepted", "rejected", "parked", "superseded", "deprecated")),
     Kind("spec", re.compile(r"specs/(\d{4}|\d{4}-(?:0[1-9]|1[0-2]))-[a-z][a-z0-9-]*\.md"), ("done", "dropped"),
          ("Context", "Approach", "Acceptance criteria")),
     Kind("reference", re.compile(r"reference/[a-z0-9-]+\.md")),
@@ -239,7 +243,7 @@ def _date(value) -> dt.date | None:
         return None
 
 
-def _check_adr(rel: str, fm: dict, body: list[str], body_line: int) -> list[Violation]:
+def _check_adr(rel: str, fm: dict, body: list[str], body_line: int, present: set[str]) -> list[Violation]:
     """LOCAL: enforce jonhill90/central-hub's full MADR 4 contract on kind: adr records."""
     out: list[Violation] = []
     if _date(fm.get("date")) is None:
@@ -253,6 +257,10 @@ def _check_adr(rel: str, fm: dict, body: list[str], body_line: int) -> list[Viol
         val = fm.get(field)
         if not isinstance(val, str) or not val.strip():
             out.append(Violation(rel, 1, "missing-field", f"ADR front matter needs non-empty `{field}`"))
+
+    consulted = fm.get("consulted")
+    if not isinstance(consulted, list) or any(not isinstance(c, str) or not c.strip() for c in consulted):
+        out.append(Violation(rel, 1, "missing-field", "ADR front matter needs list `consulted` (use [] when none)"))
 
     waits = fm.get("waits-on")
     if not isinstance(waits, list):
@@ -307,8 +315,8 @@ def _check_adr(rel: str, fm: dict, body: list[str], body_line: int) -> list[Viol
                                      f"accepted-evidence.approved-by {ev.get('approved-by')!r} "
                                      f"must be one of: {', '.join(ADR_APPROVED_BY)}"))
 
-    outcome = section_body(body, "Decision Outcome")
-    if outcome:
+    if "decision outcome" in present:
+        outcome = section_body(body, "Decision Outcome")
         subs = {h.lower() for h in subheadings(outcome)}
         for sub in ADR_OUTCOME_SUBSECTIONS:
             if sub.lower() not in subs:
@@ -367,7 +375,7 @@ def check_document(rel: str, text: str, kind: Kind, number: str | None) -> tuple
             out.append(Violation(rel, body_line, "empty-acceptance-criteria",
                                  "list each acceptance criterion, naming the test that proves it"))
     if kind.name == "adr":  # LOCAL
-        out.extend(_check_adr(rel, fm, body, body_line))
+        out.extend(_check_adr(rel, fm, body, body_line, present))
     return out, fm
 
 
@@ -424,7 +432,7 @@ def write_index(readme: Path, block: str) -> None:
 
 
 def _check_adr_graph(decisions: dict[str, tuple[str, dict]]) -> list[Violation]:
-    """LOCAL: verify waits-on targets exist with no cycles, and supersedes/superseded-by are symmetric."""
+    """LOCAL: verify waits-on and supersedes/superseded-by links resolve, are symmetric, and have no cycles."""
     out: list[Violation] = []
     for did, (shown, fm) in sorted(decisions.items()):
         for ref in fm.get("waits-on") or []:
@@ -432,6 +440,9 @@ def _check_adr_graph(decisions: dict[str, tuple[str, dict]]) -> list[Violation]:
                 out.append(Violation(shown, 1, "unresolved-waits-on", f"waits-on {ref} has no record"))
         for ref in fm.get("supersedes") or []:
             if not isinstance(ref, str):
+                continue
+            if ref == did:
+                out.append(Violation(shown, 1, "supersedes-cycle", f"supersedes cannot reference itself ({did})"))
                 continue
             other = decisions.get(ref)
             if not other:
@@ -442,28 +453,37 @@ def _check_adr_graph(decisions: dict[str, tuple[str, dict]]) -> list[Violation]:
                                      f"superseded-by should be {did} ({shown} says supersedes {ref})"))
         back = fm.get("superseded-by")
         if isinstance(back, str) and back:
-            other = decisions.get(back)
-            if not other or did not in (other[1].get("supersedes") or []):
-                out.append(Violation(shown, 1, "asymmetric-supersedes",
-                                     f"superseded-by {back}, but that record does not list {did} in supersedes"))
+            if back == did:
+                out.append(Violation(shown, 1, "supersedes-cycle", f"superseded-by cannot reference itself ({did})"))
+            else:
+                other = decisions.get(back)
+                if not other or did not in (other[1].get("supersedes") or []):
+                    out.append(Violation(shown, 1, "asymmetric-supersedes",
+                                         f"superseded-by {back}, but that record does not list {did} in supersedes"))
 
-    # waits-on cycle detection (3-color DFS)
-    graph = {d: [r for r in (fm.get("waits-on") or []) if r in decisions] for d, (_, fm) in decisions.items()}
-    state: dict[str, int] = {}
+    def check_cycles(edge_key: str, rule: str) -> None:
+        graph = {
+            d: [r for r in (fm.get(edge_key) or []) if r in decisions and r != d]
+            for d, (_, fm) in decisions.items()
+        }
+        state: dict[str, int] = {}
 
-    def visit(node: str, trail: list[str]) -> None:
-        state[node] = 1
-        for nxt in graph.get(node, []):
-            if state.get(nxt) == 1:
-                cycle = " -> ".join(trail + [node, nxt])
-                out.append(Violation(decisions[node][0], 1, "waits-on-cycle", f"waits-on cycle: {cycle}"))
-            elif not state.get(nxt):
-                visit(nxt, trail + [node])
-        state[node] = 2
+        def visit(node: str, trail: list[str]) -> None:
+            state[node] = 1
+            for nxt in graph.get(node, []):
+                if state.get(nxt) == 1:
+                    cycle = " -> ".join(trail + [node, nxt])
+                    out.append(Violation(decisions[node][0], 1, rule, f"{edge_key} cycle: {cycle}"))
+                elif not state.get(nxt):
+                    visit(nxt, trail + [node])
+            state[node] = 2
 
-    for d in sorted(graph):
-        if not state.get(d):
-            visit(d, [])
+        for d in sorted(graph):
+            if not state.get(d):
+                visit(d, [])
+
+    check_cycles("waits-on", "waits-on-cycle")
+    check_cycles("supersedes", "supersedes-cycle")
     return out
 
 

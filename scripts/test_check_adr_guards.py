@@ -147,18 +147,43 @@ class GuardChecks(unittest.TestCase):
         out = self.assertPass()
         self.assertIn("report: 1 citations", out)
 
-    def test_allowlisted_accepted_warns_but_proposed_and_stale_fail(self):
+    def test_allowlisted_accepted_warns_but_proposed_unfinished_arbitrary_and_stale_fail(self):
         self.repo.add(*make_record("0002", "use-seam", "Use seam", status="accepted", body="See D-0042."))
         self.repo.allowlist({"retired-ids": {"docs/decisions/0002-use-seam.md": "pending owner"}})
         out = self.assertPass()
         self.assertIn("warning: docs/decisions/0002-use-seam.md", out)
 
-        self.repo.add(*make_record("0003", "use-other", "Use other", status="proposed", body="See D-0042."))
+        # Proposed ADR >= 1000 must also be rejected when allowlisted
+        self.repo.add(*make_record("1000", "use-other", "Use other", status="proposed", body="See D-0042."))
         self.repo.allowlist({"retired-ids": {
             "docs/decisions/0002-use-seam.md": "pending owner",
-            "docs/decisions/0003-use-other.md": "cannot allowlist proposed",
+            "docs/decisions/1000-use-other.md": "cannot allowlist proposed",
         }})
         self.assertFail("a proposed record is fixed in place")
+        (self.repo.root / "docs/decisions/1000-use-other.md").unlink()
+
+        # Unfinished spec cannot be allowlisted; done spec can
+        self.repo.write("docs/specs/0010-open.md", "---\nid: SPEC-0010\nstatus: proposed\n---\nDecision #2A.\n")
+        self.repo.allowlist({
+            "retired-ids": {"docs/decisions/0002-use-seam.md": "pending owner"},
+            "decision-refs": {"docs/specs/0010-open.md": "unfinished spec"},
+        })
+        self.assertFail("only done specs may be allowlisted")
+
+        self.repo.write("docs/specs/0010-open.md", "---\nid: SPEC-0010\nstatus: done\n---\nDecision #2A.\n")
+        self.assertPass()
+
+        # Arbitrary non-ADR/spec/standard docs cannot be allowlisted
+        self.repo.write("docs/runbooks/a.md", "See D-0042.\n")
+        self.repo.allowlist({
+            "retired-ids": {
+                "docs/decisions/0002-use-seam.md": "pending owner",
+                "docs/runbooks/a.md": "runbook cannot be allowlisted",
+            },
+            "decision-refs": {"docs/specs/0010-open.md": "done spec"},
+        })
+        self.assertFail("only accepted decision records, done specs, and active/accepted standards may be allowlisted")
+        (self.repo.root / "docs/runbooks/a.md").unlink()
 
         self.repo.allowlist({"retired-ids": {"docs/runbooks/gone.md": "stale entry"}})
         self.assertFail("which has no finding now")

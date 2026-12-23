@@ -992,7 +992,7 @@ export function ExecutionGraphView({
                         data-testid="eg-edit-done-gate"
                         value={editDoneGate}
                         maxLength={DONE_GATE_MAX}
-                        disabled={busyNodeId === selectedNode.id}
+                        disabled={busyNodeId !== null}
                         onChange={(e) => {
                           if (busyNodeId !== null) return
                           dagEditRevisionRef.current += 1
@@ -1024,7 +1024,7 @@ export function ExecutionGraphView({
                                 <input
                                   type="checkbox"
                                   checked
-                                  disabled={busyNodeId === selectedNode.id}
+                                  disabled={busyNodeId !== null}
                                   onChange={() => toggleEditDependency(extId)}
                                   className="h-3.5 w-3.5 accent-[var(--accent)]"
                                 />
@@ -1044,7 +1044,7 @@ export function ExecutionGraphView({
                                 <input
                                   type="checkbox"
                                   checked={checked}
-                                  disabled={busyNodeId === selectedNode.id || atCap}
+                                  disabled={busyNodeId !== null || atCap}
                                   onChange={() => toggleEditDependency(candidate.signal_id)}
                                   className="h-3.5 w-3.5 accent-[var(--accent)]"
                                 />
@@ -1059,11 +1059,11 @@ export function ExecutionGraphView({
                     <button
                       type="button"
                       data-testid="eg-save-dag-btn"
-                      disabled={busyNodeId === selectedNode.id}
+                      disabled={busyNodeId !== null}
                       onClick={() => void handleSaveDagMetadata()}
                       className="tkr-edit-btn inline-flex h-8 w-full items-center justify-center gap-1.5 text-[12px]"
                     >
-                      {busyNodeId === selectedNode.id ? 'Saving…' : 'Save Dependencies & Done Gate'}
+                      {busyNodeId !== null ? 'Saving…' : 'Save Dependencies & Done Gate'}
                     </button>
                   </div>
                 </details>

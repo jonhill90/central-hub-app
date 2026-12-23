@@ -166,6 +166,7 @@ export function computeExecutionGraph(
   const depsById = new Map<string, string[]>()
   const dependentsById = new Map<string, string[]>()
   const inDegree = new Map<string, number>()
+  const selfLoopIds = new Set<string>()
 
   for (const id of allIds) {
     depsById.set(id, [])
@@ -179,7 +180,12 @@ export function computeExecutionGraph(
     const validDeps: string[] = []
     for (const dep of raw.dependsOn) {
       const cleanDep = dep.trim()
-      if (!cleanDep || cleanDep === id || !byId.has(cleanDep) || seen.has(cleanDep)) continue
+      if (!cleanDep) continue
+      if (cleanDep === id) {
+        selfLoopIds.add(id)
+        continue
+      }
+      if (!byId.has(cleanDep) || seen.has(cleanDep)) continue
       seen.add(cleanDep)
       validDeps.push(cleanDep)
     }
@@ -221,18 +227,20 @@ export function computeExecutionGraph(
     }
   }
 
-  // Cycle safety: any node not reached by Kahn's algorithm participates in or sits downstream of a cycle.
-  const cycleNodeIds = allIds.filter((id) => !visited.has(id))
+  // Cycle safety: any node not reached by Kahn's algorithm, plus any isolated self-loop, participates in a cycle.
+  const unvisitedCycleIds = allIds.filter((id) => !visited.has(id))
+  const cycleSet = new Set<string>([...unvisitedCycleIds, ...selfLoopIds])
+  const cycleNodeIds = [...cycleSet].sort(cmp)
   const hasCycle = cycleNodeIds.length > 0
 
-  if (hasCycle) {
+  if (unvisitedCycleIds.length > 0) {
     let maxVisitedWave = 0
     for (const w of waveById.values()) {
       if (w > maxVisitedWave) maxVisitedWave = w
     }
     const baseCycleWave = maxVisitedWave + 1
     // Assign deterministic wave numbers for cyclic/post-cyclic nodes without ever looping infinitely.
-    for (const id of cycleNodeIds) {
+    for (const id of unvisitedCycleIds) {
       let maxUpstreamVisited = 0
       for (const dep of depsById.get(id) ?? []) {
         if (visited.has(dep)) {
@@ -300,7 +308,7 @@ export function computeExecutionGraph(
   const noiseCount = nodes.filter((n) => n.lane === 'noise').length
   const parallelReadyIds = nodes
     .filter((n) => {
-      if (isNodeResolved(n) || n.lane === 'noise' || n.status === 'blocked') return false
+      if (isNodeResolved(n) || n.lane === 'noise' || n.status === 'blocked' || cycleSet.has(n.id)) return false
       return n.dependsOn.every((depId) => {
         const dep = nodeMap.get(depId)
         return !dep || isNodeResolved(dep)
@@ -405,6 +413,13 @@ export function canPromoteToActiveSignal(graph: ExecutionGraphModel, nodeId: str
   }
   if (node.lane === 'done' || node.status === 'verified') {
     return { allowed: false, reason: 'Already verified and complete.', blockers: [] }
+  }
+  if (graph.cycleNodeIds.includes(nodeId)) {
+    return {
+      allowed: false,
+      reason: 'Blocked by a dependency cycle involving this signal. Break the cycle first.',
+      blockers: getUpstreamBlockers(graph, nodeId),
+    }
   }
   const blockers = getUpstreamBlockers(graph, nodeId)
   if (blockers.length > 0) {
@@ -555,13 +570,30 @@ export function layoutExecutionGraph(view: Pick<FilteredGraphView, 'waves' | 'ed
       const y2 = to.y + to.h / 2
       const dx = Math.max(28, (x2 - x1) * 0.48)
       path = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+    } else if (from.x === to.x) {
+      // Same-wave / reciprocal cycle link: route along distinct left/right margins so edges never overlap node boxes.
+      if (from.y < to.y) {
+        const x1 = from.x + from.w
+        const y1 = from.y + from.h * 0.68
+        const x2 = to.x + to.w
+        const y2 = to.y + to.h * 0.32
+        const bowX = x1 + 32
+        path = `M ${x1} ${y1} C ${bowX} ${y1}, ${bowX} ${y2}, ${x2} ${y2}`
+      } else {
+        const x1 = from.x
+        const y1 = from.y + from.h * 0.32
+        const x2 = to.x
+        const y2 = to.y + to.h * 0.68
+        const bowX = Math.max(4, x1 - 20)
+        path = `M ${x1} ${y1} C ${bowX} ${y1}, ${bowX} ${y2}, ${x2} ${y2}`
+      }
     } else {
-      // Cycle fallback or same-wave link: draw a clean overhead arc so it never cuts across node labels.
+      // Backward cross-wave cycle fallback: route cleanly above the nodes.
       const x1 = from.x + from.w / 2
       const y1 = from.y
       const x2 = to.x + to.w / 2
       const y2 = to.y
-      const lift = Math.max(12, Math.min(y1, y2) - 24)
+      const lift = Math.max(12, Math.min(y1, y2) - 26)
       path = `M ${x1} ${y1} C ${x1} ${lift}, ${x2} ${lift}, ${x2} ${y2}`
     }
 
@@ -694,7 +726,6 @@ export function mapSignalItemsToGraph(items: readonly SignalItem[], activeLimit 
       cmp(a.signal_id, b.signal_id),
   )
 
-  let activeAssigned = 0
   const stageBucketByGroup = new Map<string, { done: string[]; active: string[]; queued: string[] }>()
 
   const groupKeyFor = (item: SignalItem): string => item.topics[0] || item.category || item.source_id
@@ -715,13 +746,13 @@ export function mapSignalItemsToGraph(items: readonly SignalItem[], activeLimit 
       status = 'verified'
       doneGate = 'Reviewed and closed in signal triage.'
       bucket.done.push(item.signal_id)
-    } else if (item.status === 'promoted' && activeAssigned < activeLimit) {
-      activeAssigned += 1
+    } else if (item.status === 'promoted') {
+      // Preserve every promoted signal in the active lane so >5 WIP violations are surfaced honestly rather than masked.
       lane = 'active'
       status = 'running'
       doneGate = 'Active signal verified against target checks and merged.'
       bucket.active.push(item.signal_id)
-    } else if (item.status === 'promoted' || item.status === 'saved') {
+    } else if (item.status === 'saved') {
       lane = 'queued'
       status = 'ready'
       doneGate = 'Triaged and ready for an open Active Signal slot.'

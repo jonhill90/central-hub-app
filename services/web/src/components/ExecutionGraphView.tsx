@@ -43,6 +43,7 @@ export interface ExecutionGraphViewProps {
   isLive?: boolean
   canMutate?: boolean
   onPromoteSignal?: (signalId: string) => Promise<boolean> | boolean | void
+  onDemoteSignal?: (signalId: string) => Promise<boolean> | boolean | void
   initialNodes?: readonly SignalNodeInput[]
   initialSelectedId?: string | null
   initialFilter?: ExecutionGraphFilter
@@ -95,6 +96,7 @@ export function ExecutionGraphView({
   isLive = false,
   canMutate = false,
   onPromoteSignal,
+  onDemoteSignal,
   initialNodes,
   initialSelectedId = null,
   initialFilter = 'all',
@@ -187,6 +189,8 @@ export function ExecutionGraphView({
     }
   }
 
+  const canMutateGraph = graph.sourceMode === 'sample' || (isLive && canMutate)
+
   const handlePromote = async (node: SignalNode) => {
     if (busyNodeId) return
     const result = promoteNodeToActive(nodes, node.id, graph.activeLimit)
@@ -195,7 +199,11 @@ export function ExecutionGraphView({
       return
     }
 
-    if (graph.sourceMode === 'live' && isLive && canMutate && node.sourceSignalId && onPromoteSignal) {
+    if (graph.sourceMode === 'live') {
+      if (!isLive || !canMutate || !node.sourceSignalId || !onPromoteSignal) {
+        setActionNote({ tone: 'warn', text: 'Write permission required to promote live signals.' })
+        return
+      }
       setBusyNodeId(node.id)
       try {
         const persisted = await onPromoteSignal(node.sourceSignalId)
@@ -214,22 +222,40 @@ export function ExecutionGraphView({
     setNodes(result.nodes)
     setActionNote({
       tone: 'ok',
-      text:
-        graph.sourceMode === 'sample'
-          ? `Promoted "${node.title}" into Active Signals (preview mode).`
-          : `Promoted "${node.title}" into Active Signals for this session.`,
+      text: `Promoted "${node.title}" into Active Signals (preview mode).`,
     })
   }
 
-  const handleDemote = (node: SignalNode) => {
+  const handleDemote = async (node: SignalNode) => {
     if (busyNodeId) return
     const result = demoteNodeToNoise(nodes, node.id)
     if (!result.ok) {
       setActionNote({ tone: 'warn', text: result.reason })
       return
     }
+
+    if (graph.sourceMode === 'live') {
+      if (!isLive || !canMutate || !node.sourceSignalId || !onDemoteSignal) {
+        setActionNote({ tone: 'warn', text: 'Write permission required to move live signals out of Active Signals.' })
+        return
+      }
+      setBusyNodeId(node.id)
+      try {
+        const persisted = await onDemoteSignal(node.sourceSignalId)
+        if (persisted === false) {
+          setActionNote({ tone: 'warn', text: 'Could not persist status change to live signal store.' })
+          return
+        }
+        setNodes(result.nodes)
+        setActionNote({ tone: 'ok', text: `Returned "${node.title}" to Triaged queue and freed 1 Active Signal slot.` })
+      } finally {
+        setBusyNodeId(null)
+      }
+      return
+    }
+
     setNodes(result.nodes)
-    setActionNote({ tone: 'ok', text: `Moved "${node.title}" to Noise Queue to free an Active Signal slot.` })
+    setActionNote({ tone: 'ok', text: `Moved "${node.title}" to Noise Queue to free an Active Signal slot (preview mode).` })
   }
 
   const capacitySlots = Array.from({ length: graph.activeLimit }, (_, idx) => idx < graph.activeCount)
@@ -290,6 +316,17 @@ export function ExecutionGraphView({
             >
               {graph.sourceMode === 'live' ? 'Live signals mapped' : 'Sample preview · 0 live signals'}
             </span>
+
+            {graph.isOverWipCap && (
+              <span
+                role="status"
+                data-testid="eg-over-cap-warning"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--danger)] bg-[var(--danger-bg)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text)]"
+              >
+                <AlertTriangle size={12} className="text-[var(--danger)]" aria-hidden="true" />
+                Over WIP cap ({graph.activeCount} / {graph.activeLimit}) — demote or finish active signals
+              </span>
+            )}
           </div>
 
           <div
@@ -569,7 +606,7 @@ export function ExecutionGraphView({
                                   ? 'dim'
                                   : 'idle'
                         }
-                        className="cursor-pointer outline-none"
+                        className="cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--text)]"
                         style={{ opacity: isDim ? 0.35 : 1 }}
                         onClick={(ev) => {
                           ev.stopPropagation()
@@ -838,11 +875,11 @@ export function ExecutionGraphView({
                     <button
                       type="button"
                       data-testid="eg-promote-btn"
-                      disabled={!promotionGate?.allowed || busyNodeId === selectedNode.id}
+                      disabled={!canMutateGraph || !promotionGate?.allowed || busyNodeId === selectedNode.id}
                       onClick={() => void handlePromote(selectedNode)}
                       className="btn primary sm inline-flex w-full items-center justify-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-55"
                     >
-                      {promotionGate?.allowed ? (
+                      {canMutateGraph && promotionGate?.allowed ? (
                         <Sparkles size={14} aria-hidden="true" />
                       ) : (
                         <Lock size={14} aria-hidden="true" />
@@ -856,11 +893,11 @@ export function ExecutionGraphView({
                     {promotionGate && (
                       <p
                         className={`m-0 text-[11.5px] leading-snug ${
-                          promotionGate.allowed ? 'text-[var(--muted)]' : 'text-[var(--warn)]'
+                          canMutateGraph && promotionGate.allowed ? 'text-[var(--muted)]' : 'text-[var(--warn)]'
                         }`}
                         data-testid="eg-promote-reason"
                       >
-                        {promotionGate.reason}
+                        {!canMutateGraph ? 'Write permission required to promote live signals.' : promotionGate.reason}
                       </p>
                     )}
                   </>
@@ -868,11 +905,16 @@ export function ExecutionGraphView({
                   <button
                     type="button"
                     data-testid="eg-demote-btn"
-                    onClick={() => handleDemote(selectedNode)}
-                    className="tkr-edit-btn inline-flex w-full items-center justify-center gap-1.5"
+                    disabled={!canMutateGraph || busyNodeId === selectedNode.id}
+                    onClick={() => void handleDemote(selectedNode)}
+                    className="tkr-edit-btn inline-flex w-full items-center justify-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-55"
                   >
                     <RotateCcw size={13} aria-hidden="true" />
-                    Return to Noise Queue (free 1 slot)
+                    {busyNodeId === selectedNode.id
+                      ? 'Updating…'
+                      : graph.sourceMode === 'live'
+                        ? 'Return to Triaged queue (free 1 slot)'
+                        : 'Return to Noise Queue (free 1 slot)'}
                   </button>
                 ) : (
                   <p className="m-0 inline-flex items-center gap-1.5 text-[12px] text-[var(--live)]">

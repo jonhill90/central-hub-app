@@ -111,6 +111,37 @@ describe('executionGraph topological waves and cycle safety', () => {
       expect(edge.path).toMatch(/^M \d+/)
     }
   })
+
+  it('detects isolated self-loops as cycles and blocks promotion', () => {
+    const graph = computeExecutionGraph([makeNode({ id: 'self-loop', dependsOn: ['self-loop'], lane: 'noise', status: 'ready' })])
+    expect(graph.hasCycle).toBe(true)
+    expect(graph.cycleNodeIds).toEqual(['self-loop'])
+    expect(graph.parallelReadyIds).toEqual([])
+
+    const gate = canPromoteToActiveSignal(graph, 'self-loop')
+    expect(gate.allowed).toBe(false)
+    expect(gate.reason).toContain('dependency cycle')
+  })
+
+  it('routes reciprocal same-column cycle edges along distinct left/right margins instead of collapsing vertically', () => {
+    const graph = computeExecutionGraph([
+      makeNode({ id: 'a', dependsOn: ['b'], lane: 'active', status: 'blocked' }),
+      makeNode({ id: 'b', dependsOn: ['a'], lane: 'active', status: 'blocked' }),
+    ])
+    expect(graph.hasCycle).toBe(true)
+    const layout = layoutExecutionGraph(filterGraphView(graph, 'all'))
+    expect(layout.edges).toHaveLength(2)
+    const downEdge = layout.edges.find((e) => e.from === 'a' && e.to === 'b')
+    const upEdge = layout.edges.find((e) => e.from === 'b' && e.to === 'a')
+    expect(downEdge).toBeDefined()
+    expect(upEdge).toBeDefined()
+    // Downward edge bows out past the right edge (x = 24 + 228 = 252, bowX = 284); upward edge bows along left margin (x = 24, bowX = 4)
+    expect(downEdge!.path).toContain('M 252 ')
+    expect(downEdge!.path).toContain('C 284 ')
+    expect(upEdge!.path).toContain('M 24 ')
+    expect(upEdge!.path).toContain('C 4 ')
+    expect(downEdge!.path).not.toBe(upEdge!.path)
+  })
 })
 
 describe('executionGraph <= 5 Active Signal WIP cap and Noise -> Signal promotion gating', () => {
@@ -225,7 +256,7 @@ describe('executionGraph selection highlighting, filters, and live /signals mapp
     }
   })
 
-  it('maps live /signals items into multi-wave execution nodes and caps initial active slots at 5', () => {
+  it('maps live /signals items into multi-wave execution nodes and surfaces >5 promoted WIP violations honestly', () => {
     const emptyGraph = mapSignalItemsToGraph([])
     expect(emptyGraph.sourceMode).toBe('sample')
     expect(emptyGraph.nodes.length).toBe(SAMPLE_EXECUTION_NODES.length)
@@ -244,12 +275,14 @@ describe('executionGraph selection highlighting, filters, and live /signals mapp
 
     const liveGraph = mapSignalItemsToGraph(liveItems)
     expect(liveGraph.sourceMode).toBe('live')
-    expect(liveGraph.activeCount).toBe(5)
-    expect(liveGraph.isOverWipCap).toBe(false)
-    expect(liveGraph.nodes.find((n) => n.id === 'sig-prom-6')?.lane).toBe('queued')
+    expect(liveGraph.activeCount).toBe(6)
+    expect(liveGraph.isOverWipCap).toBe(true)
+    expect(liveGraph.remainingActiveSlots).toBe(0)
+    expect(liveGraph.nodes.find((n) => n.id === 'sig-prom-6')?.lane).toBe('active')
     expect(liveGraph.nodes.find((n) => n.id === 'sig-new-1')?.lane).toBe('noise')
     expect(liveGraph.waves.length).toBeGreaterThanOrEqual(3)
     expect(liveGraph.hasCycle).toBe(false)
+    expect(canPromoteToActiveSignal(liveGraph, 'sig-new-1').allowed).toBe(false)
   })
 })
 
@@ -329,6 +362,59 @@ describe('ExecutionGraphView & /signals?view=graph SSR rendering and hygiene inv
     expect(liveGraphHtml).toContain('Live signals mapped')
     expect(liveGraphHtml).toContain('Active Signals: 1 / 5')
     expect(liveGraphHtml).toContain('Live Parallel Execution Signal')
+
+    // Live over-cap view surfaces the over-cap warning and gates Feed Promote button at 5/5
+    const overCapSignals: SignalItem[] = [
+      ...Array.from({ length: 6 }, (_, i) =>
+        makeLiveSignal({ signal_id: `sig-cap-${i + 1}`, title: `Active ${i + 1}`, status: 'promoted' }),
+      ),
+      makeLiveSignal({ signal_id: 'sig-cap-noise', title: 'Noise Candidate', status: 'new' }),
+    ]
+    const overCapView: SignalsView = {
+      state: 'on',
+      list: {
+        signals: overCapSignals,
+        count: overCapSignals.length,
+        total: overCapSignals.length,
+        limit: 50,
+        filters: { category: null, status: null, q: null, source_id: null },
+        counts_by_status: { new: 1, saved: 0, dismissed: 0, promoted: 6 },
+      },
+      sources: { sources: [], count: 0, enabled_count: 0 },
+      note: null,
+      canWrite: true,
+    }
+    const overCapGraphHtml = renderToStaticMarkup(
+      createElement(SignalsRadar, { initialView: overCapView, initialTab: 'graph' }),
+    )
+    expect(overCapGraphHtml).toContain('Active Signals: 6 / 5')
+    expect(overCapGraphHtml).toContain('data-testid="eg-over-cap-warning"')
+
+    const overCapFeedHtml = renderToStaticMarkup(
+      createElement(SignalsRadar, { initialView: overCapView, initialTab: 'feed' }),
+    )
+    expect(overCapFeedHtml).toMatch(/disabled=""[^>]*data-testid="triage-btn-promote-sig-cap-noise"/)
+
+    // Read-only live graph disables promotion/demotion rather than diverging local state from live store
+    const readOnlyLiveHtml = renderToStaticMarkup(
+      createElement(ExecutionGraphView, {
+        signals: [liveSignal],
+        isLive: true,
+        canMutate: false,
+        initialSelectedId: 'sig-live-dag-001',
+      }),
+    )
+    expect(readOnlyLiveHtml).toContain('data-testid="eg-demote-btn"')
+    expect(readOnlyLiveHtml).toContain('disabled=""')
+
+    // Responsive overflow + visible keyboard focus invariants
+    const viewCode = readFileSync('src/components/ExecutionGraphView.tsx', 'utf8')
+    const radarCode = readFileSync('src/components/SignalsRadar.tsx', 'utf8')
+    expect(viewCode).toContain('overflow-x-auto')
+    expect(viewCode).toContain('focus-visible:outline-2')
+    expect(viewCode).not.toContain('outline-none')
+    expect(viewCode).toContain('onDemoteSignal')
+    expect(radarCode).toContain("onDemoteSignal={(signalId) => handleTriage(signalId, 'saved')}")
   })
 
   it('keeps zero hex color literals, zero private leaks, and exact 9 locked runtime dependencies', () => {

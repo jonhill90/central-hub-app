@@ -162,7 +162,7 @@ export function SignalsRadar({
       {
         id: 'graph',
         label: 'Execution Graph',
-        badge: `${isLive ? Math.min(countsByStatus.promoted, MAX_ACTIVE_SIGNALS) : 0}/${MAX_ACTIVE_SIGNALS}`,
+        badge: `${isLive ? countsByStatus.promoted : 0}/${MAX_ACTIVE_SIGNALS}`,
       },
       { id: 'sources', label: 'Feed Sources', badge: isLive ? sources.length : DEFAULT_SIGNAL_CATALOG.length },
     ],
@@ -280,6 +280,16 @@ export function SignalsRadar({
   const handleTriage = useCallback(
     async (signalId: string, nextStatus: 'saved' | 'promoted' | 'dismissed'): Promise<boolean> => {
       if (!canMutate) return false
+      if (nextStatus === 'promoted') {
+        const current = signals.find((s) => s.signal_id === signalId)
+        if (current && current.status !== 'promoted' && countsByStatus.promoted >= MAX_ACTIVE_SIGNALS) {
+          setFlashNotice({
+            tone: 'err',
+            text: `Active Signal cap reached (${countsByStatus.promoted} / ${MAX_ACTIVE_SIGNALS}). Move or finish an active signal before promoting another.`,
+          })
+          return false
+        }
+      }
       const key = `triage:${signalId}`
       if (!lockKey(key)) return false
       try {
@@ -311,7 +321,7 @@ export function SignalsRadar({
         unlockKey(key)
       }
     },
-    [canMutate, lockKey, unlockKey],
+    [canMutate, countsByStatus.promoted, lockKey, signals, unlockKey],
   )
 
   const handleToggleSource = useCallback(
@@ -337,7 +347,7 @@ export function SignalsRadar({
         unlockKey(key)
       }
     },
-    [canMutate, lockKey, unlockKey],
+    [canMutate, countsByStatus.promoted, lockKey, signals, unlockKey],
   )
 
   const handleIngestSource = useCallback(
@@ -896,7 +906,11 @@ export function SignalsRadar({
                         </button>
                         <button
                           type="button"
-                          disabled={!canMutate || triageBusy}
+                          disabled={
+                            !canMutate ||
+                            triageBusy ||
+                            (item.status !== 'promoted' && countsByStatus.promoted >= MAX_ACTIVE_SIGNALS)
+                          }
                           aria-pressed={item.status === 'promoted'}
                           data-testid={`triage-btn-promote-${item.signal_id}`}
                           onClick={() => void handleTriage(item.signal_id, 'promoted')}
@@ -937,6 +951,7 @@ export function SignalsRadar({
             isLive={isLive}
             canMutate={canMutate}
             onPromoteSignal={(signalId) => handleTriage(signalId, 'promoted')}
+            onDemoteSignal={(signalId) => handleTriage(signalId, 'saved')}
           />
         </div>
       ) : (

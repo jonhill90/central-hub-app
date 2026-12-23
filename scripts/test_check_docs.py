@@ -275,6 +275,26 @@ class BrokenDocs(unittest.TestCase):
             self.assertEqual(code, 1, f"expected failure for {bad_line!r}")
             self.assertIn(expected_rule, out)
 
+        # Flow list/mapping inside accepted-evidence, proposed ADR with bad evidence, and unexpected top-level keys fail.
+        self.write("decisions/0001-pick-one-option.md",
+                   accepted_utc.replace('  check: "verified in CI"\n', "  check: []\n"))
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("incomplete-accepted-evidence", out)
+
+        self.write("decisions/0001-pick-one-option.md",
+                   accepted_utc.replace("status: accepted", "status: proposed")
+                               .replace("revisit-when:", "  unexpected: garbage\nrevisit-when:"))
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("bad-accepted-evidence", out)
+
+        self.write("decisions/0001-pick-one-option.md",
+                   GOOD_ADR.replace("kind: adr\n", "kind: adr\nunexpected: garbage\n"))
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("unexpected-field", out)
+
     def test_adr_parked_status_and_corrections_file_pass(self):
         self.write("decisions/0001-pick-one-option.md", GOOD_ADR.replace("status: proposed", "status: parked"))
         self.write("decisions/CORRECTIONS.md", "# Corrections log\n")

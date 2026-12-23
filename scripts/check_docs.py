@@ -79,6 +79,11 @@ ADR_EVIDENCE_FIELDS = (
     "approved-by", "approved-at", "approved-commit", "approval-ref",
     "approval-names", "check", "merged",
 )
+ADR_ALLOWED_KEYS = frozenset({
+    "id", "kind", "title", "status", "date", "created", "updated",
+    "decision-makers", "proposed-by", "consulted", "informed",
+    "waits-on", "supersedes", "superseded-by", "accepted-evidence", "revisit-when",
+})
 ADR_APPROVED_BY = ("owner", "agents")
 ADR_OUTCOME_SUBSECTIONS = ("Consequences", "Confirmation", "Exit path")
 DECISION_ID = re.compile(r"^D-\d{4}$")
@@ -165,7 +170,17 @@ def parse_front_matter(text: str) -> tuple[dict | None, int]:
                 sub_key, sub_raw = sub_m.group(1), sub_m.group(2) or ""
                 if sub_key in data[key]:
                     raise FrontMatterError(number, f"duplicate key {sub_key!r} under {key!r}")
-                data[key][sub_key] = _scalar(sub_raw)
+                if sub_raw.startswith("["):
+                    if not sub_raw.endswith("]"):
+                        raise FrontMatterError(number, f"unclosed list for {sub_key!r} under {key!r}")
+                    inner = sub_raw[1:-1].strip()
+                    data[key][sub_key] = [_scalar(v) for v in inner.split(",")] if inner else []
+                elif sub_raw.startswith("{"):
+                    if not sub_raw.endswith("}"):
+                        raise FrontMatterError(number, f"unclosed mapping for {sub_key!r} under {key!r}")
+                    data[key][sub_key] = {}
+                else:
+                    data[key][sub_key] = _scalar(sub_raw)
                 continue
             raise FrontMatterError(number, f"cannot read nested value under {key!r}")
         m = KEY_LINE.match(line)
@@ -268,6 +283,11 @@ def _valid_approved_commit(value: str) -> bool:
 def _check_adr(rel: str, fm: dict, body: list[str], body_line: int, present: set[str]) -> list[Violation]:
     """LOCAL: enforce jonhill90/central-hub's full MADR 4 contract on kind: adr records."""
     out: list[Violation] = []
+    extra_top = sorted(set(fm) - ADR_ALLOWED_KEYS)
+    if extra_top:
+        out.append(Violation(rel, 1, "unexpected-field",
+                             f"ADR front matter has unexpected key(s): {', '.join(extra_top)}"))
+
     if _date(fm.get("date")) is None:
         out.append(Violation(rel, 1, "bad-date", "ADR front matter needs `date` as a real YYYY-MM-DD date"))
 
@@ -283,6 +303,11 @@ def _check_adr(rel: str, fm: dict, body: list[str], body_line: int, present: set
     consulted = fm.get("consulted")
     if not isinstance(consulted, list) or any(not isinstance(c, str) or not c.strip() for c in consulted):
         out.append(Violation(rel, 1, "missing-field", "ADR front matter needs list `consulted` (use [] when none)"))
+
+    if "informed" in fm:
+        informed = fm.get("informed")
+        if not isinstance(informed, list) or any(not isinstance(i, str) or not i.strip() for i in informed):
+            out.append(Violation(rel, 1, "bad-field", "ADR front matter `informed` must be a list of strings"))
 
     waits = fm.get("waits-on")
     if not isinstance(waits, list):
@@ -321,11 +346,15 @@ def _check_adr(rel: str, fm: dict, body: list[str], body_line: int, present: set
                                  f"superseded-by {val!r} must be empty or D-NNNN"))
 
     status = fm.get("status")
-    if status in ADR_EVIDENCE_STATUSES:
-        ev = fm.get("accepted-evidence")
+    ev = fm.get("accepted-evidence")
+    has_ev = "accepted-evidence" in fm
+    if status in ADR_EVIDENCE_STATUSES and (not isinstance(ev, dict) or not ev):
+        out.append(Violation(rel, 1, "missing-accepted-evidence",
+                             f"an ADR with status {status!r} requires an `accepted-evidence` mapping"))
+    elif has_ev:
         if not isinstance(ev, dict) or not ev:
-            out.append(Violation(rel, 1, "missing-accepted-evidence",
-                                 f"an ADR with status {status!r} requires an `accepted-evidence` mapping"))
+            out.append(Violation(rel, 1, "bad-accepted-evidence",
+                                 "accepted-evidence must be a non-empty mapping when present"))
         else:
             extra_ev = sorted(set(ev) - set(ADR_EVIDENCE_FIELDS))
             if extra_ev:

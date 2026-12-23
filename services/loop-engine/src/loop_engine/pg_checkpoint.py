@@ -1280,9 +1280,17 @@ CREATE TABLE IF NOT EXISTS loop.signals (
   entities_json   TEXT NOT NULL DEFAULT '[]',
   relevance_score DOUBLE PRECISION CHECK (relevance_score IS NULL OR (relevance_score >= 0.0 AND relevance_score <= 1.0)),
   status          TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'saved', 'dismissed', 'promoted')),
+  depends_on_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(depends_on_json::jsonb) = 'array'),
+  done_gate       TEXT NOT NULL DEFAULT '' CHECK (length(done_gate) <= 240),
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (source_id, canonical_url)
 );
+
+ALTER TABLE loop.signals
+  ADD COLUMN IF NOT EXISTS depends_on_json TEXT NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(depends_on_json::jsonb) = 'array'),
+  ADD COLUMN IF NOT EXISTS done_gate TEXT NOT NULL DEFAULT ''
+    CHECK (length(done_gate) <= 240);
 
 CREATE INDEX IF NOT EXISTS signals_status_created_idx ON loop.signals (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS signals_category_created_idx ON loop.signals (category, created_at DESC);
@@ -1298,6 +1306,15 @@ BEGIN
   END IF;
 END
 $$;
+"""
+
+PG_SIGNALS_DAG_MIGRATION_DDL = """
+SELECT pg_advisory_xact_lock(1936287598);
+ALTER TABLE loop.signals
+  ADD COLUMN IF NOT EXISTS depends_on_json TEXT NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(depends_on_json::jsonb) = 'array'),
+  ADD COLUMN IF NOT EXISTS done_gate TEXT NOT NULL DEFAULT ''
+    CHECK (length(done_gate) <= 240);
 """
 
 
@@ -1345,6 +1362,23 @@ class PgSignalStore(SignalStore):
                 if not create_tables:
                     raise WorkbenchError("the database has no loop.signal_* tables")
                 self.ensure_schema()
+            else:
+                cols = self._run(
+                    lambda: self._db.execute(
+                        "SELECT column_name FROM information_schema.columns"
+                        " WHERE table_schema = 'loop' AND table_name = 'signals'"
+                    ).fetchall()
+                )
+                have = {r["column_name"] for r in cols}
+                if not {"depends_on_json", "done_gate"}.issubset(have):
+                    if not create_tables:
+                        raise WorkbenchError("loop.signals is missing depends_on_json/done_gate columns")
+
+                    def _upgrade_signals_dag() -> None:
+                        with self._db.transaction():
+                            self._db.execute(PG_SIGNALS_DAG_MIGRATION_DDL)
+
+                    self._run(_upgrade_signals_dag)
             if seed_defaults:
                 self.seed_default_sources()
         except BaseException:

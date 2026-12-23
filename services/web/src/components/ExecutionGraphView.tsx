@@ -15,7 +15,7 @@ import {
   User,
   X,
 } from 'lucide-react'
-import type { SignalItem } from '@/lib/signals'
+import { DEPENDS_ON_MAX, DONE_GATE_MAX, type SignalItem } from '@/lib/signals'
 import {
   EXECUTION_GRAPH_FILTERS,
   MAX_ACTIVE_SIGNALS,
@@ -45,6 +45,10 @@ export interface ExecutionGraphViewProps {
   canMutate?: boolean
   onPromoteSignal?: (signalId: string) => Promise<boolean> | boolean | void
   onDemoteSignal?: (signalId: string) => Promise<boolean> | boolean | void
+  onUpdateSignalDag?: (
+    signalId: string,
+    patch: { depends_on?: string[]; done_gate?: string },
+  ) => Promise<boolean> | boolean | void
   initialNodes?: readonly SignalNodeInput[]
   initialSelectedId?: string | null
   initialFilter?: ExecutionGraphFilter
@@ -99,6 +103,7 @@ export function ExecutionGraphView({
   canMutate = false,
   onPromoteSignal,
   onDemoteSignal,
+  onUpdateSignalDag,
   initialNodes,
   initialSelectedId = null,
   initialFilter = 'all',
@@ -122,6 +127,14 @@ export function ExecutionGraphView({
   )
   const [actionNote, setActionNote] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null)
   const [busyNodeId, setBusyNodeId] = useState<string | null>(null)
+  const [editDoneGate, setEditDoneGate] = useState<string>(() => {
+    const initialSig = initialSelectedId ? signals.find((s) => s.signal_id === initialSelectedId) : null
+    return initialSig?.done_gate ?? ''
+  })
+  const [editDependsOn, setEditDependsOn] = useState<string[]>(() => {
+    const initialSig = initialSelectedId ? signals.find((s) => s.signal_id === initialSelectedId) : null
+    return Array.isArray(initialSig?.depends_on) ? [...initialSig.depends_on] : []
+  })
   const nodeButtonRefs = useRef<Map<string, SVGGElement>>(new Map())
 
   useEffect(() => {
@@ -133,10 +146,11 @@ export function ExecutionGraphView({
     () =>
       computeExecutionGraph(nodes, {
         sourceMode: baseGraph.sourceMode,
+        dependencySource: baseGraph.dependencySource,
         activeLimit: MAX_ACTIVE_SIGNALS,
         globalActiveCount: baseGraph.sourceMode === 'live' ? effectiveGlobalActive : undefined,
       }),
-    [nodes, baseGraph.sourceMode, effectiveGlobalActive],
+    [nodes, baseGraph.sourceMode, baseGraph.dependencySource, effectiveGlobalActive],
   )
 
   const filtered = useMemo(() => filterGraphView(graph, filter), [graph, filter])
@@ -147,6 +161,30 @@ export function ExecutionGraphView({
     () => (effectiveSelectedId ? graph.nodes.find((n) => n.id === effectiveSelectedId) ?? null : null),
     [graph.nodes, effectiveSelectedId],
   )
+  const selectedLiveSignal = useMemo(
+    () =>
+      selectedNode?.sourceSignalId
+        ? signals.find((s) => s.signal_id === selectedNode.sourceSignalId) ?? null
+        : null,
+    [signals, selectedNode],
+  )
+  const otherLiveSignals = useMemo(
+    () =>
+      selectedLiveSignal
+        ? signals.filter((s) => s.signal_id !== selectedLiveSignal.signal_id)
+        : [],
+    [signals, selectedLiveSignal],
+  )
+
+  useEffect(() => {
+    if (!selectedLiveSignal) {
+      setEditDoneGate('')
+      setEditDependsOn([])
+      return
+    }
+    setEditDoneGate(selectedLiveSignal.done_gate ?? '')
+    setEditDependsOn(Array.isArray(selectedLiveSignal.depends_on) ? [...selectedLiveSignal.depends_on] : [])
+  }, [selectedLiveSignal])
 
   const directUpstream = useMemo(
     () => (selectedNode ? getDirectUpstream(graph, selectedNode.id) : []),
@@ -247,6 +285,42 @@ export function ExecutionGraphView({
     }
   }
 
+  const handleSaveDagMetadata = async () => {
+    if (busyNodeId || !selectedNode?.sourceSignalId || !onUpdateSignalDag || !isLive || !canMutate) return
+    const cleanedGate = editDoneGate.trim().replace(/\s+/g, ' ')
+    if (cleanedGate.length > DONE_GATE_MAX) {
+      setActionNote({ tone: 'warn', text: `Done Gate must be at most ${DONE_GATE_MAX} characters.` })
+      return
+    }
+    const cleanedDeps = [...new Set(editDependsOn.filter((id) => id !== selectedNode.sourceSignalId))]
+    if (cleanedDeps.length > DEPENDS_ON_MAX) {
+      setActionNote({ tone: 'warn', text: `A signal can depend on at most ${DEPENDS_ON_MAX} upstream signals.` })
+      return
+    }
+    setBusyNodeId(selectedNode.id)
+    try {
+      const ok = await onUpdateSignalDag(selectedNode.sourceSignalId, {
+        depends_on: cleanedDeps,
+        done_gate: cleanedGate,
+      })
+      if (ok === false) {
+        setActionNote({ tone: 'warn', text: 'Could not save dependencies and Done Gate to live signal store.' })
+      } else {
+        setActionNote({ tone: 'ok', text: `Saved persisted DAG links and Done Gate for "${selectedNode.title}".` })
+      }
+    } finally {
+      setBusyNodeId(null)
+    }
+  }
+
+  const toggleEditDependency = (depId: string) => {
+    setEditDependsOn((prev) => {
+      if (prev.includes(depId)) return prev.filter((id) => id !== depId)
+      if (prev.length >= DEPENDS_ON_MAX) return prev
+      return [...prev, depId]
+    })
+  }
+
   const capacitySlots = Array.from({ length: graph.activeLimit }, (_, idx) => idx < graph.activeCount)
   const promotableNoiseNodes = useMemo(
     () => graph.nodes.filter((n) => n.lane === 'noise' && canPromoteToActiveSignal(graph, n.id).allowed),
@@ -303,7 +377,11 @@ export function ExecutionGraphView({
                   : 'border-[var(--warn)] bg-[var(--warn-bg)] text-[var(--text)]'
               }`}
             >
-              {graph.sourceMode === 'live' ? 'Live signals mapped' : 'Sample preview · 0 live signals'}
+              {graph.sourceMode === 'live'
+                ? graph.dependencySource === 'persisted'
+                  ? 'Live signals mapped · persisted DAG'
+                  : 'Live signals mapped'
+                : 'Sample preview · 0 live signals'}
             </span>
 
             {graph.isOverWipCap && (
@@ -854,6 +932,74 @@ export function ExecutionGraphView({
                   </dd>
                 </div>
               </dl>
+
+              {graph.sourceMode === 'live' && isLive && canMutate && onUpdateSignalDag && selectedLiveSignal && (
+                <details
+                  data-testid="eg-dag-editor"
+                  className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2.5 text-[12px]"
+                >
+                  <summary className="cursor-pointer select-none font-medium text-[var(--text)]">
+                    Edit Dependencies &amp; Done Gate
+                  </summary>
+                  <div className="mt-2.5 flex flex-col gap-2.5">
+                    <label className="flex flex-col gap-1 text-[11.5px] text-[var(--muted)]">
+                      <span>Done Gate (max {DONE_GATE_MAX} chars)</span>
+                      <input
+                        type="text"
+                        data-testid="eg-edit-done-gate"
+                        value={editDoneGate}
+                        maxLength={DONE_GATE_MAX}
+                        onChange={(e) => setEditDoneGate(e.target.value)}
+                        placeholder="Tests and verification checks pass."
+                        className="h-8 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--text)]"
+                      />
+                    </label>
+
+                    <div className="flex flex-col gap-1" data-testid="eg-edit-deps">
+                      <span className="text-[11.5px] text-[var(--muted)]">
+                        Waiting On ({editDependsOn.length} / {DEPENDS_ON_MAX})
+                      </span>
+                      {otherLiveSignals.length === 0 ? (
+                        <span className="text-[11.5px] text-[var(--muted)]">
+                          Ingest at least one other signal to link dependencies.
+                        </span>
+                      ) : (
+                        <div className="flex max-h-36 flex-col gap-1 overflow-y-auto pr-1">
+                          {otherLiveSignals.map((candidate) => {
+                            const checked = editDependsOn.includes(candidate.signal_id)
+                            const atCap = !checked && editDependsOn.length >= DEPENDS_ON_MAX
+                            return (
+                              <label
+                                key={candidate.signal_id}
+                                className="flex cursor-pointer items-center gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg)] px-2 py-1 text-[11.5px] text-[var(--text)]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={atCap}
+                                  onChange={() => toggleEditDependency(candidate.signal_id)}
+                                  className="h-3.5 w-3.5 accent-[var(--accent)]"
+                                />
+                                <span className="truncate">{candidate.title}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="eg-save-dag-btn"
+                      disabled={busyNodeId === selectedNode.id}
+                      onClick={() => void handleSaveDagMetadata()}
+                      className="tkr-edit-btn inline-flex h-8 w-full items-center justify-center gap-1.5 text-[12px]"
+                    >
+                      {busyNodeId === selectedNode.id ? 'Saving…' : 'Save Dependencies & Done Gate'}
+                    </button>
+                  </div>
+                </details>
+              )}
 
               {/* Noise -> Active Signal Promote / Demote Controls */}
               <div className="flex flex-col gap-2 border-t border-[var(--border-subtle)] pt-3">

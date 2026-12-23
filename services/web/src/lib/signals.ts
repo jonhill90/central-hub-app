@@ -50,6 +50,8 @@ export const ENTITY_LABEL_MAX = 64
 export const ENTITIES_MAX = 32
 export const ETAG_MAX = 256
 export const QUERY_FILTER_MAX = 200
+export const DEPENDS_ON_MAX = 20
+export const DONE_GATE_MAX = 240
 
 export const SIGNALS_API = '/api/v1/workbench/signals'
 export const SIGNALS_SOURCES_API = '/api/v1/workbench/signals/sources'
@@ -101,6 +103,8 @@ export interface SignalItem {
   entities: SignalEntity[]
   relevance_score: number | null
   status: SignalStatus
+  depends_on?: string[]
+  done_gate?: string
   created_at: string
 }
 

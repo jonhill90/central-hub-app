@@ -372,6 +372,42 @@ export function SignalsRadar({
     [canMutate, lockKey, refreshSignals, signals, unlockKey],
   )
 
+  const handleUpdateSignalDag = useCallback(
+    async (
+      signalId: string,
+      patch: { depends_on?: string[]; done_gate?: string },
+    ): Promise<boolean> => {
+      if (!canMutate) return false
+      const key = `dag:${signalId}`
+      if (!lockKey(key)) return false
+      signalsEpochRef.current += 1
+      activeTriageCountRef.current += 1
+      try {
+        const res = await requestJson<SignalTriageResult>('PATCH', signalPath(signalId), patch)
+        if (res.ok && res.result) {
+          signalsEpochRef.current += 1
+          const updated = res.result.signal
+          setSignals((prev) => prev.map((s) => (s.signal_id === signalId ? updated : s)))
+          setFlashNotice({
+            tone: 'ok',
+            text: `Updated DAG dependencies and Done Gate for ${updated.title}.`,
+          })
+          return true
+        }
+        setFlashNotice({ tone: 'err', text: sentence(res.error ?? 'could not update signal dependencies') })
+        return false
+      } finally {
+        activeTriageCountRef.current = Math.max(0, activeTriageCountRef.current - 1)
+        unlockKey(key)
+        if (activeTriageCountRef.current === 0 && refreshQueuedRef.current && !inFlightRef.current.has('refresh:signals')) {
+          refreshQueuedRef.current = false
+          void refreshSignals()
+        }
+      }
+    },
+    [canMutate, lockKey, refreshSignals, unlockKey],
+  )
+
   const handleToggleSource = useCallback(
     async (source: SignalSource) => {
       if (!canMutate) return
@@ -1008,6 +1044,7 @@ export function SignalsRadar({
             canMutate={canMutate}
             onPromoteSignal={(signalId) => handleTriage(signalId, 'promoted')}
             onDemoteSignal={(signalId) => handleTriage(signalId, 'saved')}
+            onUpdateSignalDag={handleUpdateSignalDag}
           />
         </div>
       ) : (

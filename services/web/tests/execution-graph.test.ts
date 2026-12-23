@@ -382,7 +382,90 @@ describe('executionGraph selection highlighting, filters, and live /signals mapp
     expect(liveGraph.nodes.find((n) => n.id === 'sig-new-1')?.lane).toBe('noise')
     expect(liveGraph.waves.length).toBeGreaterThanOrEqual(3)
     expect(liveGraph.hasCycle).toBe(false)
+    expect(liveGraph.dependencySource).toBe('inferred')
     expect(canPromoteToActiveSignal(liveGraph, 'sig-new-1').allowed).toBe(false)
+  })
+
+  it('uses real persisted depends_on and done_gate verbatim when present on live signals without injecting synthetic edges', () => {
+    const persistedItems: SignalItem[] = [
+      makeLiveSignal({
+        signal_id: 'sig-persisted-root',
+        title: 'Verified Root Signal',
+        status: 'dismissed',
+        topics: ['dag'],
+        depends_on: [],
+        done_gate: 'Root migration checked in SQLite and Postgres.',
+      }),
+      makeLiveSignal({
+        signal_id: 'sig-persisted-mid',
+        title: 'Active Mid Signal',
+        status: 'promoted',
+        topics: ['dag'],
+        depends_on: ['sig-persisted-root'],
+        done_gate: 'API PATCH round-trip verified.',
+      }),
+      makeLiveSignal({
+        signal_id: 'sig-persisted-leaf',
+        title: 'Blocked Leaf Signal',
+        status: 'new',
+        topics: ['dag'],
+        depends_on: ['sig-persisted-mid'],
+        done_gate: 'Execution graph UI displays real edges.',
+      }),
+      makeLiveSignal({
+        signal_id: 'sig-persisted-independent',
+        title: 'Independent Root Candidate',
+        status: 'new',
+        topics: ['dag'],
+        depends_on: [],
+        done_gate: 'Ready immediately with zero blockers.',
+      }),
+    ]
+
+    const graph = mapSignalItemsToGraph(persistedItems)
+    expect(graph.sourceMode).toBe('live')
+    expect(graph.dependencySource).toBe('persisted')
+    expect(graph.edges.map((e) => e.id)).toEqual([
+      'sig-persisted-mid->sig-persisted-leaf',
+      'sig-persisted-root->sig-persisted-mid',
+    ])
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-root')?.wave).toBe(1)
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-independent')?.wave).toBe(1)
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-mid')?.wave).toBe(2)
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-leaf')?.wave).toBe(3)
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-leaf')?.status).toBe('blocked')
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-leaf')?.doneGate).toBe(
+      'Execution graph UI displays real edges.',
+    )
+    expect(canPromoteToActiveSignal(graph, 'sig-persisted-leaf').allowed).toBe(false)
+    expect(canPromoteToActiveSignal(graph, 'sig-persisted-independent').allowed).toBe(true)
+
+    const htmlPersisted = renderToStaticMarkup(
+      createElement(ExecutionGraphView, {
+        signals: persistedItems,
+        isLive: true,
+        canMutate: true,
+        onUpdateSignalDag: async () => true,
+        initialSelectedId: 'sig-persisted-leaf',
+      }),
+    )
+    expect(htmlPersisted).toContain('Live signals mapped · persisted DAG')
+    expect(htmlPersisted).toContain('Execution graph UI displays real edges.')
+    expect(htmlPersisted).toContain('data-testid="eg-dag-editor"')
+    expect(htmlPersisted).toContain('data-testid="eg-edit-done-gate"')
+    expect(htmlPersisted).toContain('data-testid="eg-save-dag-btn"')
+
+    // Read-only live graph omits the DAG editor
+    const htmlReadOnly = renderToStaticMarkup(
+      createElement(ExecutionGraphView, {
+        signals: persistedItems,
+        isLive: true,
+        canMutate: false,
+        onUpdateSignalDag: async () => true,
+        initialSelectedId: 'sig-persisted-leaf',
+      }),
+    )
+    expect(htmlReadOnly).not.toContain('data-testid="eg-dag-editor"')
   })
 })
 

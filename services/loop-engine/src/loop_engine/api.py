@@ -1109,17 +1109,17 @@ def make_handler(
             self._send(202, {"run_id": run_id, "answer": answer, "recorded": True})
 
         def _start(self, body: dict) -> None:
-            self._verified_actor()
+            verified = self._verified_actor()
             if dispatcher is None:
                 raise _Refused(403, DISPATCH_OFF)
-            started = dispatcher.start(body)
+            started = dispatcher.start(body, actor=verified)
             self._send(202, started, {"Location": f"/runs/{started['run_id']}"})
 
         def _resume(self, run_id: str, body: dict) -> None:
-            self._verified_actor()
+            verified = self._verified_actor()
             if dispatcher is None:
                 raise _Refused(403, DISPATCH_OFF)
-            started = dispatcher.resume(run_id, body)
+            started = dispatcher.resume(run_id, body, actor=verified)
             self._send(202, started, {"Location": f"/runs/{run_id}"})
 
         def _fork(self, run_id: str, body: dict) -> None:

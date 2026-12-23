@@ -139,7 +139,7 @@ def _check_caller(admin: bool = True) -> None:
     if isinstance(caller, frozenset):
         if admin and not caller & admin_groups():  # an empty HUB_MCP_ADMIN_GROUPS admits nobody
             raise _Absent(FORBIDDEN)
-        if admin and auth.is_oidc_request() and not auth.current_actor():
+        if admin and auth.is_oidc_request() and not auth.is_valid_verified_actor(auth.current_actor()):
             raise _Absent(FORBIDDEN_ACTOR)
         return
     if caller == auth.LOCAL_CALLER:

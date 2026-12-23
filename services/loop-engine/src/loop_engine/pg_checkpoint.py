@@ -238,6 +238,7 @@ class PgCheckpointStore(CheckpointStore):
         *,
         dry_run: bool = True,
         parent_run_id: str | None = None,
+        actor: str | None = None,
     ) -> RunRecord:
         _check_new_run(run_id, graph_sha256, inputs, changed_files, dry_run)
         _check_parent(run_id, parent_run_id)
@@ -259,7 +260,10 @@ class PgCheckpointStore(CheckpointStore):
                     (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files),
                      *extra),
                 )
-                self._event(run_id, "created", {"graph_id": graph_id, "graph_sha256": graph_sha256})
+                created_body: dict[str, Any] = {"graph_id": graph_id, "graph_sha256": graph_sha256}
+                if actor:
+                    created_body["actor"] = actor
+                self._event(run_id, "created", created_body)
         except _Duplicate:
             raise CheckpointError(f"run {run_id!r} already exists") from None
         return self.get_run(run_id)  # type: ignore[return-value]

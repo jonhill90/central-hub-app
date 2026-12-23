@@ -317,7 +317,7 @@ class Dispatcher:
 
     # --- the routes ----------------------------------------------------------------------------------------------------
 
-    def start(self, body: dict, *, parent_run_id: str | None = None) -> dict:
+    def start(self, body: dict, *, parent_run_id: str | None = None, actor: str | None = None) -> dict:
         """POST /runs: validate everything, take a slot, create the run row, and run it on a thread. `parent_run_id`
         (spec 0056, never from the body) is the run that starts this one."""
         unknown = set(body) - START_KEYS
@@ -344,13 +344,17 @@ class Dispatcher:
                 raise DispatchRefused(409, "the run already exists")
             try:
                 store.create_run(run_id, data["graph"], graph_sha256(data), inputs, changed_files, dry_run=dry_run,
-                                 **({"parent_run_id": parent_run_id} if parent_run_id else {}))
+                                 **({"parent_run_id": parent_run_id} if parent_run_id else {}),
+                                 **({"actor": actor} if actor else {}))
             except CheckpointError:
                 if store.get_run(run_id) is not None:
                     raise DispatchRefused(409, "the run already exists") from None
                 raise
             if overridden:  # under the run's lock, before the run takes a step
-                store.record_event(run_id, "collision_override", {"reason": force_reason, "conflicts": overridden})
+                override_body: dict[str, Any] = {"reason": force_reason, "conflicts": overridden}
+                if actor:
+                    override_body["actor"] = actor
+                store.record_event(run_id, "collision_override", override_body)
 
         def guard(open_runs: list[dict]) -> None:
             conflicts = _conflicts(run_id, changed_files, open_runs, self._claims)
@@ -366,7 +370,7 @@ class Dispatcher:
         self._launch(run_id, data, executors, artifacts, create, adopt=True, guard=guard, claim=changed_files)
         return {"run_id": run_id, "graph_id": data["graph"], "status": "RUNNING"}
 
-    def resume(self, run_id: str, body: dict) -> dict:
+    def resume(self, run_id: str, body: dict, *, actor: str | None = None) -> dict:
         """POST /runs/<id>/resume: a PAUSED_ASK run whose question is answered, or a FAILED run, runs again. With no
         `dry_run` it resumes as it started (spec 0040); a run is never resumed in the other mode (409)."""
         if set(body) - {"dry_run"}:
@@ -384,7 +388,8 @@ class Dispatcher:
         if data is None:
             raise DispatchRefused(409, "no graph in --graphs-dir is the one the run started from")
         executors, artifacts = self._bindings(data, dry_run, run_id=run_id)
-        self._launch(run_id, data, executors, artifacts, lambda store: _resumable(store, run_id), adopt=False)
+        self._launch(run_id, data, executors, artifacts, lambda store: _resumable(store, run_id), adopt=False,
+                     resume_actor=actor)
         return {"run_id": run_id, "graph_id": run.graph_id, "status": "RUNNING"}
 
     def fork(self, run_id: str, body: dict) -> dict:
@@ -582,6 +587,7 @@ class Dispatcher:
         adopt: bool,
         guard: Callable[[list[dict]], None] | None = None,
         claim: tuple[str, ...] = (),
+        resume_actor: str | None = None,
     ) -> None:
         """Under the lock: read the open runs, run the collision `guard` and the pressure gate, count UNKNOWN runs
         against the limit, then take a slot and the run id on this server. Then start the thread and wait for its
@@ -611,7 +617,7 @@ class Dispatcher:
             handoff = _Handoff()
             thread = threading.Thread(
                 target=self._work,
-                args=(run_id, data, executors, artifacts, prepare, adopt, handoff),
+                args=(run_id, data, executors, artifacts, prepare, adopt, handoff, resume_actor),
                 name=f"loop-engine-run-{run_id}",
                 daemon=True,
             )
@@ -632,6 +638,7 @@ class Dispatcher:
         prepare: Callable[[CheckpointStore], object],
         adopt: bool,
         handoff: _Handoff,
+        resume_actor: str | None = None,
     ) -> None:
         started = False
         try:
@@ -650,7 +657,10 @@ class Dispatcher:
                 beat = _Heartbeat(self, run_id) if leased else None
                 try:
                     # The lock is held already, so run_graph's lock_run holds it on; it lets it go when the run stops.
-                    receipt = run_graph(data, store, executors, artifacts, run_id=run_id, resume=True, adopt=adopt)
+                    receipt = run_graph(
+                        data, store, executors, artifacts, run_id=run_id, resume=True, adopt=adopt,
+                        resume_actor=resume_actor,
+                    )
                 finally:
                     if beat is not None:
                         beat.stop()

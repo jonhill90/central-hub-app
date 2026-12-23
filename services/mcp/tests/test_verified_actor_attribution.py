@@ -1,18 +1,21 @@
 """D-0073 rule 5 / S3-P1: verified OIDC actor attribution and fail-closed principal enforcement in hub-mcp.
 
 Proves over both direct calls and a real OIDC BearerAuthMiddleware uvicorn HTTP server:
-1. Authenticated OIDC principal (`preferred_username` -> `sub` -> `azp`) is derived server-side and always
-   overwrites/wins over caller-supplied `actor` arguments on write tools (`work_*`, `facts_assert`).
-2. Unauthenticated callers and OIDC admin tokens lacking any usable identity claim (`preferred_username`, `sub`,
-   `azp`) fail closed on write tools (`forbidden_verified_actor_required` / `forbidden_admin_required`) with zero
-   upstream calls, while read-only tools remain backward-compatible.
+1. Authenticated OIDC principal (`preferred_username` -> `sub` -> `azp`) is derived server-side, validated after
+   truncation, and always overwrites/wins over caller-supplied `actor` arguments on write tools (`work_*`,
+   `facts_assert`).
+2. Lossy normalization (punctuation, case-folding, truncation) cannot collide distinct verified principals in
+   task-board ownership (`work_actor_from_principal`).
+3. Unauthenticated callers and OIDC admin tokens lacking any usable identity claim (including punctuation-only
+   prefixes that lose their trailing alphanumeric character after 128-char truncation) fail closed on write tools
+   (`forbidden_verified_actor_required` / `forbidden_admin_required`) with zero upstream calls, while read-only
+   tools remain backward-compatible.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import re
 import time
 
@@ -27,6 +30,7 @@ from test_work_board import CONTROL as WORK_CONTROL
 from test_work_board import MockTasks
 
 SHA = hashlib.sha256(b"verified-evidence").hexdigest()
+WORK_ACTOR_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
 
 def _signed_token(claims: dict) -> str:
@@ -60,25 +64,36 @@ def clean_env(monkeypatch):
         ({"azp": "svc-runner"}, "mcp:svc-runner"),
         ({"preferred_username": "<>", "sub": "---", "azp": "ci-bot"}, "mcp:ci-bot"),
         ({"preferred_username": "<>", "sub": "---", "azp": "   "}, None),
+        # Regression: 124 hyphens + trailing 'a' loses 'a' upon 128-char truncation; must fail closed after truncation.
+        ({"sub": "-" * 124 + "a"}, None),
+        ({"preferred_username": "-" * 124 + "a", "sub": "valid-sub"}, "mcp:valid-sub"),
         ({}, None),
     ],
 )
-def test_actor_from_claims_prefers_username_then_sub_then_azp_and_rejects_degenerate_values(claims, expected):
+def test_actor_from_claims_prefers_username_then_sub_then_azp_and_validates_after_truncation(claims, expected):
     assert auth.actor_from_claims(claims) == expected
 
 
-def test_work_actor_from_principal_normalizes_and_hashes_long_names_deterministically():
-    assert auth.work_actor_from_principal("mcp:Alice.Smith@example.com") == "mcp-alice.smith-example.com"
-    assert auth.work_actor_from_principal("mcp:user-1") == "mcp-user-1"
-    a = auth.work_actor_from_principal("mcp:" + "x" * 80 + "-one")
-    b = auth.work_actor_from_principal("mcp:" + "x" * 80 + "-two")
-    pattern = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-    assert pattern.fullmatch(a) and pattern.fullmatch(b) and a != b and len(a) == 64
+def test_work_actor_from_principal_avoids_lossy_normalization_and_truncation_collisions():
+    principals = [
+        "mcp:a@b",
+        "mcp:a-b",
+        "mcp:A@b",
+        "mcp:a:b",
+        "mcp:Alice.Smith@example.com",
+        "mcp:alice.smith-example.com",
+        "mcp:" + "x" * 80 + "-one",
+        "mcp:" + "x" * 80 + "-two",
+    ]
+    mapped = [auth.work_actor_from_principal(p) for p in principals]
+    assert len(set(mapped)) == len(principals), mapped
+    assert all(WORK_ACTOR_RE.fullmatch(m) for m in mapped)
 
 
 def test_oidc_verified_principal_overwrites_spoofed_actor_on_all_work_write_tools(clean_env, tmp_path):
     token_file = tmp_path / "loop-token"
     token_file.write_text(LOOP_TOKEN)
+    expected_work_actor = auth.work_actor_from_principal("mcp:Alice.Dev")
     with MockTasks() as tasks_api:
         clean_env.setenv(loop_control.URL_ENV, tasks_api.url)
         clean_env.setenv(loop_control.TOKEN_FILE_ENV, str(token_file))
@@ -100,7 +115,7 @@ def test_oidc_verified_principal_overwrites_spoofed_actor_on_all_work_write_tool
     assert len(tasks_api.requests) == 6
     for req in tasks_api.requests:
         assert req["headers"]["X-Central-Hub-Actor"] == "mcp:Alice.Dev"
-        assert req["body"]["actor"] == "mcp-alice.dev"
+        assert req["body"]["actor"] == expected_work_actor
 
 
 def test_oidc_azp_only_principal_overwrites_spoofed_actor_on_facts_assert(clean_env, tmp_path):
@@ -122,15 +137,23 @@ def test_oidc_azp_only_principal_overwrites_spoofed_actor_on_facts_assert(clean_
     assert facts_api.requests[-1]["body"]["actor"] == "mcp:hub-mcp"
 
 
-def test_oidc_token_without_principal_fails_closed_on_writes_and_keeps_reads_working(clean_env, tmp_path):
+@pytest.mark.parametrize(
+    "bad_claims",
+    [
+        {"groups": ["lab-admins"]},
+        {"sub": "-" * 124 + "a", "groups": ["lab-admins"]},
+    ],
+)
+def test_oidc_token_without_valid_principal_fails_closed_on_writes_and_keeps_reads_working(
+    clean_env, tmp_path, bad_claims
+):
     token_file = tmp_path / "loop-token"
     token_file.write_text(LOOP_TOKEN)
     with MockLoopEngine() as engine:
         clean_env.setenv(loop_control.URL_ENV, engine.url)
         clean_env.setenv(loop_control.TOKEN_FILE_ENV, str(token_file))
         app = server.build_http_app(oidc=_config(), key_resolver=lambda _t: KEY.public_key())
-        # Valid signature, valid iss/exp/aud/groups, but zero identity claims (no preferred_username, sub, or azp).
-        nameless_admin = _signed_token({"groups": ["lab-admins"]})
+        bad_admin = _signed_token(bad_claims)
         calls = [
             ("loop_graphs", {}),
             ("loop_start", {"graph": "hello.json"}),
@@ -145,7 +168,7 @@ def test_oidc_token_without_principal_fails_closed_on_writes_and_keeps_reads_wor
             ("gateway_invoke", {"server": "docs", "tool": "search"}),
         ]
         with _Uvicorn(app) as base:
-            results = asyncio.run(asyncio.wait_for(_session_calls(base, nameless_admin, calls), timeout=60))
+            results = asyncio.run(asyncio.wait_for(_session_calls(base, bad_admin, calls), timeout=60))
 
     # Read-only loop_graphs succeeds; every single admin/write tool fails closed before any upstream call.
     assert results[0][0] is False and results[0][1]["ok"] is True
@@ -158,6 +181,7 @@ def test_oidc_token_without_principal_fails_closed_on_writes_and_keeps_reads_wor
 def test_work_handoff_refuses_self_handoff_against_verified_principal(clean_env, tmp_path):
     token_file = tmp_path / "loop-token"
     token_file.write_text(LOOP_TOKEN)
+    expected_work_actor = auth.work_actor_from_principal("mcp:alice")
     with MockTasks() as tasks_api:
         clean_env.setenv(loop_control.URL_ENV, tasks_api.url)
         clean_env.setenv(loop_control.TOKEN_FILE_ENV, str(token_file))
@@ -166,7 +190,7 @@ def test_work_handoff_refuses_self_handoff_against_verified_principal(clean_env,
         tok_o = auth._oidc_request.set(True)
         try:
             with pytest.raises(ValueError, match="another agent than the actor"):
-                work.handoff("board-ui", actor="spoofed", to_agent="mcp-alice", note="handoff to self")
+                work.handoff("board-ui", actor="spoofed", to_agent=expected_work_actor, note="handoff to self")
         finally:
             auth._oidc_request.reset(tok_o)
             auth._actor.reset(tok_a)
@@ -174,14 +198,15 @@ def test_work_handoff_refuses_self_handoff_against_verified_principal(clean_env,
     assert tasks_api.requests == []
 
 
-def test_direct_missing_principal_under_oidc_context_fails_closed(clean_env, tmp_path):
+@pytest.mark.parametrize("bad_actor", [None, "", "mcp:---", "mcp:" + "-" * 124])
+def test_direct_missing_or_malformed_principal_under_oidc_context_fails_closed(clean_env, tmp_path, bad_actor):
     token_file = tmp_path / "loop-token"
     token_file.write_text(LOOP_TOKEN)
     with MockFacts() as facts_api:
         clean_env.setenv(loop_control.URL_ENV, facts_api.url)
         clean_env.setenv(loop_control.TOKEN_FILE_ENV, str(token_file))
         tok_c = auth._caller.set(frozenset({"lab-admins"}))
-        tok_a = auth._actor.set(None)
+        tok_a = auth._actor.set(bad_actor)
         tok_o = auth._oidc_request.set(True)
         try:
             assert knowledge.facts_assert(**ASSERT, actor="spoofed") == {

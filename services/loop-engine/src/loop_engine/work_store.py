@@ -137,14 +137,12 @@ def check_actor(value: Any, what: str = "actor") -> str:
 
 
 def work_actor_from_header(actor: str) -> str:
-    """Deterministically map a verified X-Central-Hub-Actor header into work_store's actor alphabet."""
+    """Deterministically map a verified X-Central-Hub-Actor header into work_store's actor alphabet with a 12-hex
+    SHA-256 digest of the exact verified principal so lossy normalization cannot collide distinct identities."""
     verified = check_change_actor(actor)
-    lowered = verified.lower()
-    normalized = _WORK_ACTOR_OUT.sub("-", lowered)
-    if len(normalized) > WORK_ACTOR_MAX:
-        digest = hashlib.sha256(lowered.encode("utf-8")).hexdigest()[:8]
-        normalized = f"{normalized[:WORK_ACTOR_MAX - 9]}-{digest}"
-    return check_actor(normalized)
+    slug = _WORK_ACTOR_OUT.sub("-", verified.lower())[: WORK_ACTOR_MAX - 13].rstrip("-") or "u"
+    digest = hashlib.sha256(verified.encode("utf-8")).hexdigest()[:12]
+    return check_actor(f"{slug}-{digest}")
 
 
 def _choice(value: Any, what: str, choices: tuple[str, ...]) -> str:

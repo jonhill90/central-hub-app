@@ -61,6 +61,7 @@ _oidc_request: contextvars.ContextVar[bool] = contextvars.ContextVar("hub_mcp_oi
 ACTOR_PREFIX = "mcp:"
 ACTOR_MAX = 128  # loop-engine's X-Central-Hub-Actor: ^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$
 WORK_ACTOR_MAX = 64  # loop-engine's work_tasks/work_events actor: ^[a-z0-9][a-z0-9._-]{0,63}$
+_ACTOR_FULL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _ACTOR_OUT = re.compile(r"[^A-Za-z0-9._:@-]")
 _WORK_ACTOR_OUT = re.compile(r"[^a-z0-9._-]")
 # Set once an HTTP app is built: from then on a tool that finds no caller refuses rather than taking itself for stdio.
@@ -81,27 +82,38 @@ def is_oidc_request() -> bool:
     return _oidc_request.get()
 
 
+def is_valid_verified_actor(actor: str | None) -> bool:
+    """Validate the final serialized principal after truncation, matching loop-engine's actor check."""
+    if not isinstance(actor, str) or not _ACTOR_FULL.fullmatch(actor):
+        return False
+    if actor.lower().startswith(ACTOR_PREFIX):
+        suffix = actor[len(ACTOR_PREFIX):]
+        return bool(suffix) and any(ch.isalnum() for ch in suffix)
+    return any(ch.isalnum() for ch in actor)
+
+
 def actor_from_claims(claims: Mapping[str, Any]) -> str | None:
     """`mcp:` and the token's preferred_username (else sub, else azp), every character outside loop-engine's actor
-    alphabet made '-', cut to 128 characters; None when no claim yields an alphanumeric principal."""
+    alphabet made '-', cut to 128 characters; validated after truncation so punctuation-only prefixes fail closed."""
+    max_suffix = ACTOR_MAX - len(ACTOR_PREFIX)
     for claim in ("preferred_username", "sub", "azp"):
         value = claims.get(claim)
         if isinstance(value, str) and value.strip("-. "):
-            name = _ACTOR_OUT.sub("-", value.strip())
-            if any(ch.isalnum() for ch in name):
-                return (ACTOR_PREFIX + name)[:ACTOR_MAX]
+            suffix = _ACTOR_OUT.sub("-", value.strip())[:max_suffix]
+            candidate = ACTOR_PREFIX + suffix
+            if is_valid_verified_actor(candidate):
+                return candidate
     return None
 
 
 def work_actor_from_principal(principal: str) -> str:
-    """Deterministically normalize a verified principal (e.g. `mcp:Alice`) into loop-engine's task-board actor
-    alphabet (`^[a-z0-9][a-z0-9._-]{0,63}$`)."""
-    lowered = principal.strip().lower()
-    normalized = _WORK_ACTOR_OUT.sub("-", lowered)
-    if len(normalized) > WORK_ACTOR_MAX:
-        digest = hashlib.sha256(lowered.encode("utf-8")).hexdigest()[:8]
-        normalized = f"{normalized[:WORK_ACTOR_MAX - 9]}-{digest}"
-    return normalized
+    """Deterministically map a verified principal (e.g. `mcp:Alice`) into loop-engine's task-board actor alphabet
+    (`^[a-z0-9][a-z0-9._-]{0,63}$`) with a 12-hex SHA-256 digest of the exact unmodified principal so lossy
+    normalization (punctuation, case-folding, truncation) cannot collide distinct principals."""
+    exact = principal.strip()
+    slug = _WORK_ACTOR_OUT.sub("-", exact.lower())[: WORK_ACTOR_MAX - 13].rstrip("-") or "u"
+    digest = hashlib.sha256(exact.encode("utf-8")).hexdigest()[:12]
+    return f"{slug}-{digest}"
 
 
 def http_app_built() -> bool:

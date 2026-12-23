@@ -64,6 +64,7 @@ WORK_ACTOR_MAX = 64  # loop-engine's work_tasks/work_events actor: ^[a-z0-9][a-z
 _ACTOR_FULL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _ACTOR_OUT = re.compile(r"[^A-Za-z0-9._:@-]")
 _WORK_ACTOR_OUT = re.compile(r"[^a-z0-9._-]")
+_VERIFIED_DIGEST_TAG = re.compile(r":h:[0-9a-f]{12}$")
 # Set once an HTTP app is built: from then on a tool that finds no caller refuses rather than taking itself for stdio.
 _http_app_built = False
 
@@ -107,10 +108,10 @@ def actor_from_claims(claims: Mapping[str, Any]) -> str | None:
 
 
 def verified_actor_from_claims(claims: Mapping[str, Any]) -> str | None:
-    """Loss-resistant OIDC principal derivation used by BearerAuthMiddleware: matches `actor_from_claims` verbatim
-    when the claim fits within 124 allowed characters without loss, and appends a 12-hex SHA-256 digest of the exact
-    untruncated `(claim, raw_value)` whenever character replacement or truncation occurs so distinct OIDC principals
-    never collide before downstream hashing."""
+    """Unambiguous OIDC principal derivation used by BearerAuthMiddleware: matches `actor_from_claims` verbatim
+    when the unstripped claim fits within 124 allowed characters without loss and does not end with the reserved
+    `:h:<12-hex>` digest tag; otherwise appends `:h:<sha256(claim + NUL + raw_value)[:12]>` so no literal,
+    whitespace-padded, sanitized, or truncated claim can collide with another principal."""
     max_suffix = ACTOR_MAX - len(ACTOR_PREFIX)
     for claim in ("preferred_username", "sub", "azp"):
         value = claims.get(claim)
@@ -119,12 +120,18 @@ def verified_actor_from_claims(claims: Mapping[str, Any]) -> str | None:
             sanitized = _ACTOR_OUT.sub("-", raw)
             if not any(ch.isalnum() for ch in sanitized[:max_suffix]):
                 continue
-            if len(raw) <= max_suffix and sanitized == raw:
+            lossy = (
+                value != raw
+                or len(raw) > max_suffix
+                or sanitized != raw
+                or bool(_VERIFIED_DIGEST_TAG.search(raw))
+            )
+            if not lossy:
                 candidate = ACTOR_PREFIX + raw
             else:
-                digest = hashlib.sha256(f"{claim}:{raw}".encode("utf-8")).hexdigest()[:12]
-                prefix = sanitized[: max_suffix - 13].rstrip("-") or "u"
-                candidate = f"{ACTOR_PREFIX}{prefix}-{digest}"
+                digest = hashlib.sha256(f"{claim}\x00{value}".encode("utf-8")).hexdigest()[:12]
+                prefix = sanitized[: max_suffix - 15].rstrip("-:") or "u"
+                candidate = f"{ACTOR_PREFIX}{prefix}:h:{digest}"
             if is_valid_verified_actor(candidate):
                 return candidate
     return None

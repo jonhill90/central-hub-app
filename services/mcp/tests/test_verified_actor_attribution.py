@@ -91,13 +91,21 @@ def test_work_actor_from_principal_avoids_lossy_normalization_and_truncation_col
 
 
 def test_verified_actor_from_claims_preserves_uniqueness_beyond_header_limit_and_sanitization():
-    # Principals that differ ONLY after the 124-char suffix limit, or ONLY in sanitized characters, stay distinct.
+    # Principals differing after 124 chars, in sanitized chars, in surrounding whitespace, or crafted to impersonate
+    # a generated digest suffix must all stay strictly distinct.
+    first_sanitized = auth.verified_actor_from_claims({"sub": "a/b"})
+    assert first_sanitized is not None and ":h:" in first_sanitized
+    crafted_impersonator = first_sanitized[len(auth.ACTOR_PREFIX):]
     distinct_claims = [
         {"sub": "u" * 124 + "1"},
         {"sub": "u" * 124 + "2"},
+        {"sub": "a/b"},
+        {"sub": crafted_impersonator},
         {"sub": "a b"},
         {"sub": "a<b"},
         {"sub": "a-b"},
+        {"sub": " alice "},
+        {"sub": "alice"},
         {"preferred_username": "a b"},
     ]
     derived = [auth.verified_actor_from_claims(c) for c in distinct_claims]

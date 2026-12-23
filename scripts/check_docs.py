@@ -83,6 +83,10 @@ ADR_APPROVED_BY = ("owner", "agents")
 ADR_OUTCOME_SUBSECTIONS = ("Consequences", "Confirmation", "Exit path")
 DECISION_ID = re.compile(r"^D-\d{4}$")
 WAITS_ON_ID = re.compile(r"^(D-\d{4}|TASK-\d{4})$")
+UTC_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+COMMIT_SHA40 = re.compile(r"^[0-9a-f]{40}$")
+LEGACY_APPROVED_AT = re.compile(r"^(\d{4}-\d{2}-\d{2}), the date in the record; no time was recorded$")
+LEGACY_APPROVED_COMMIT = "not recorded in this repository"
 KIND_FOLDERS = {k.pattern.pattern.split("/")[0]: k.name for k in KINDS if "/" in k.pattern.pattern}
 
 INDEX_START = "<!-- doc-standards:index:start -->"
@@ -243,6 +247,23 @@ def _date(value) -> dt.date | None:
         return None
 
 
+def _valid_approved_at(value: str) -> bool:
+    if UTC_TIMESTAMP.match(value):
+        try:
+            dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+            return True
+        except ValueError:
+            return False
+    if _date(value) is not None:
+        return True
+    m = LEGACY_APPROVED_AT.match(value)
+    return bool(m and _date(m.group(1)) is not None)
+
+
+def _valid_approved_commit(value: str) -> bool:
+    return bool(COMMIT_SHA40.match(value) or value == LEGACY_APPROVED_COMMIT)
+
+
 def _check_adr(rel: str, fm: dict, body: list[str], body_line: int, present: set[str]) -> list[Violation]:
     """LOCAL: enforce jonhill90/central-hub's full MADR 4 contract on kind: adr records."""
     out: list[Violation] = []
@@ -305,6 +326,10 @@ def _check_adr(rel: str, fm: dict, body: list[str], body_line: int, present: set
             out.append(Violation(rel, 1, "missing-accepted-evidence",
                                  f"an ADR with status {status!r} requires an `accepted-evidence` mapping"))
         else:
+            extra_ev = sorted(set(ev) - set(ADR_EVIDENCE_FIELDS))
+            if extra_ev:
+                out.append(Violation(rel, 1, "bad-accepted-evidence",
+                                     f"accepted-evidence has unexpected key(s): {', '.join(extra_ev)}"))
             for field in ADR_EVIDENCE_FIELDS:
                 val = ev.get(field)
                 if not isinstance(val, str) or not val.strip():
@@ -314,6 +339,14 @@ def _check_adr(rel: str, fm: dict, body: list[str], body_line: int, present: set
                 out.append(Violation(rel, 1, "bad-accepted-evidence",
                                      f"accepted-evidence.approved-by {ev.get('approved-by')!r} "
                                      f"must be one of: {', '.join(ADR_APPROVED_BY)}"))
+            at_val = ev.get("approved-at")
+            if isinstance(at_val, str) and at_val.strip() and not _valid_approved_at(at_val):
+                out.append(Violation(rel, 1, "bad-accepted-evidence",
+                                     f"accepted-evidence.approved-at {at_val!r} must be UTC YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DD"))
+            commit_val = ev.get("approved-commit")
+            if isinstance(commit_val, str) and commit_val.strip() and not _valid_approved_commit(commit_val):
+                out.append(Violation(rel, 1, "bad-accepted-evidence",
+                                     f"accepted-evidence.approved-commit {commit_val!r} must be a 40-char lowercase hex SHA"))
 
     if "decision outcome" in present:
         outcome = section_body(body, "Decision Outcome")

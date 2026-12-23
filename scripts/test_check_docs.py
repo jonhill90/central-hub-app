@@ -249,6 +249,21 @@ class BrokenDocs(unittest.TestCase):
         self.assertIn("incomplete-accepted-evidence", out)
         self.assertIn("merged", out)
 
+        accepted_garbage = (accepted_ok
+                            .replace("  approved-at: 2026-12-01\n", "  approved-at: garbage\n")
+                            .replace("  approved-commit: 0123456789abcdef0123456789abcdef01234567\n",
+                                     "  approved-commit: garbage\n"))
+        self.write("decisions/0001-pick-one-option.md", accepted_garbage)
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("approved-at", out)
+        self.assertIn("approved-commit", out)
+        self.assertIn("bad-accepted-evidence", out)
+
+        accepted_utc = accepted_ok.replace("  approved-at: 2026-12-01\n", "  approved-at: 2026-12-01T12:34:56Z\n")
+        self.write("decisions/0001-pick-one-option.md", accepted_utc)
+        self.assertEqual(run(self.root, "--write-index")[0], 0)
+
     def test_adr_parked_status_and_corrections_file_pass(self):
         self.write("decisions/0001-pick-one-option.md", GOOD_ADR.replace("status: proposed", "status: parked"))
         self.write("decisions/CORRECTIONS.md", "# Corrections log\n")

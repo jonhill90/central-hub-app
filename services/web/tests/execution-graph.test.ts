@@ -546,14 +546,29 @@ describe('ExecutionGraphView & /signals?view=graph SSR rendering and hygiene inv
     expect(viewCode).toContain('<Layers size={15} className="shrink-0 text-[var(--accent)]"')
     expect(viewCode).not.toContain('lg:grid-cols-12')
     expect(appCss).toContain('.eg-split { display: grid; grid-template-columns: minmax(0, 1fr);')
-    expect(appCss).toContain('.eg-canvas-pane { grid-column: span 8 / span 8; }')
-    expect(appCss).toContain('.eg-inspector-pane { grid-column: span 4 / span 4; }')
-    expect(appCss).toContain('.eg-filter-pill[aria-pressed="true"]')
-    expect(appCss).toContain('.eg-card-head-main { display: flex; flex-wrap: wrap;')
-    expect(appCss).toContain('.eg-card-heading { margin: 0; font-size: 14px;')
-    expect(appCss).toContain('.eg-inspector-dl { display: flex; flex-direction: column;')
+    expect(appCss).toMatch(
+      /@media \(min-width: 1024px\) \{\s*\.eg-split \{ grid-template-columns: repeat\(12, minmax\(0, 1fr\)\); \}\s*\.eg-canvas-pane \{ grid-column: span 8 \/ span 8; \}\s*\.eg-inspector-pane \{ grid-column: span 4 \/ span 4; \}\s*\}/,
+    )
+    expect(appCss).toMatch(
+      /\.eg-filter-pill \{[^}]*border-radius: 999px;[^}]*border: 1px solid var\(--border\);[^}]*background: var\(--surface-subtle\);[^}]*color: var\(--muted\);[^}]*font-size: 12px;/,
+    )
+    expect(appCss).toMatch(
+      /\.eg-filter-pill\[aria-pressed="true"\] \{[^}]*background: var\(--accent-soft\);[^}]*border-color: var\(--text\);[^}]*color: var\(--text\);[^}]*font-weight: 600;/,
+    )
+    expect(appCss).toMatch(/\.eg-card-head \{[^}]*flex-wrap: wrap;/)
+    expect(appCss).toMatch(/\.eg-card-head-main \{[^}]*flex-wrap: wrap;/)
+    expect(appCss).toMatch(/\.eg-card-heading \{[^}]*margin: 0;[^}]*font-size: 14px;/)
+    expect(appCss).toMatch(/\.eg-inspector-title \{[^}]*margin: 0;[^}]*font-size: 15px;/)
+    expect(appCss).toMatch(/\.eg-inspector-dl \{[^}]*display: flex;[^}]*flex-direction: column;/)
     expect(htmlSelected).toContain('class="eg-split"')
     expect(htmlSelected).toContain('class="eg-filter-pill"')
+    expect(htmlSelected).toMatch(/aria-pressed="true"[^>]*data-testid="eg-filter-all"/)
+    expect(htmlSelected).toMatch(/aria-pressed="false"[^>]*data-testid="eg-filter-active"/)
+    expect(htmlSelected).toMatch(/aria-pressed="false"[^>]*data-testid="eg-filter-noise"/)
+    expect(htmlSelected).toMatch(/aria-pressed="false"[^>]*data-testid="eg-filter-parallel_ready"/)
+    const htmlNoiseFilter = renderToStaticMarkup(createElement(ExecutionGraphView, { initialFilter: 'noise' }))
+    expect(htmlNoiseFilter).toMatch(/aria-pressed="true"[^>]*data-testid="eg-filter-noise"/)
+    expect(htmlNoiseFilter).toMatch(/aria-pressed="false"[^>]*data-testid="eg-filter-all"/)
     expect(htmlSelected).toContain('class="eg-card-heading"')
     expect(htmlSelected).toContain('class="eg-inspector-title"')
     expect(htmlSelected).toContain('class="eg-inspector-dl"')

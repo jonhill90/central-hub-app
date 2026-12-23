@@ -19,7 +19,7 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import (auth, c1, capability_registry, chat, gateway_policy, gateway_proxy, graph, knowledge,
+from hub_mcp import (auth, c1, capability_registry, chat, code_graph, gateway_policy, gateway_proxy, graph, knowledge,
                      loop_control, loops, notebook, orient, paperclip, remote, signals, synergy, work)
 
 mcp = MCPServer("hub-mcp")
@@ -684,6 +684,32 @@ if synergy.enabled():
     mcp.tool()(session_resume)
     mcp.tool()(id_mint)
     mcp.tool()(glossary_check)
+
+
+# Opt-in pure-stdlib read-only AST code graph tools, registered only when HUB_MCP_CODE_GRAPH_DIR is configured
+# (code_graph.py), preserving the default 39-tool contract.
+def code_graph_query(repo: str, query: str, limit: int = 15) -> dict:
+    """Search nodes in a repo's AST code graph snapshot (graphifyy graph.json) by label, id, source_file, or type.
+
+    Returns compact ranked nodes with community and degree metadata, bounded to limit (1..50, default 15).
+    Read-only: any signed-in caller. Registered only when HUB_MCP_CODE_GRAPH_DIR is configured.
+    """
+    return code_graph.query(repo, query, limit)
+
+
+def code_graph_neighbors(repo: str, node_id: str, depth: int = 1, limit: int = 25) -> dict:
+    """Return 1-hop or 2-hop typed incoming and outgoing AST edges (calls, imports, contains, inherits, etc.) and
+    neighboring nodes for a given node_id or exact label in a repo's code graph snapshot.
+
+    depth is 1..2 (default 1); limit is 1..50 (default 25). Read-only: any signed-in caller. Registered only when
+    HUB_MCP_CODE_GRAPH_DIR is configured.
+    """
+    return code_graph.neighbors(repo, node_id, depth, limit)
+
+
+if code_graph.enabled():
+    mcp.tool()(code_graph_query)
+    mcp.tool()(code_graph_neighbors)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

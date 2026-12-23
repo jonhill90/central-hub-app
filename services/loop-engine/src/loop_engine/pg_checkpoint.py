@@ -1252,7 +1252,7 @@ class PgRuntimeFactsStore(RuntimeFactsStore):
 _SIGNAL_TABLES = re.compile(r"(?<!\.)\b(signal_sources|signals)\b")
 
 PG_SIGNALS_DDL = """
-SELECT pg_advisory_xact_lock(1936287598);
+SELECT pg_advisory_xact_lock(1819242352);
 CREATE SCHEMA IF NOT EXISTS loop;
 
 CREATE TABLE IF NOT EXISTS loop.signal_sources (
@@ -1309,7 +1309,7 @@ $$;
 """
 
 PG_SIGNALS_DAG_MIGRATION_DDL = """
-SELECT pg_advisory_xact_lock(1936287598);
+SELECT pg_advisory_xact_lock(1819242352);
 ALTER TABLE loop.signals
   ADD COLUMN IF NOT EXISTS depends_on_json TEXT NOT NULL DEFAULT '[]'
     CHECK (jsonb_typeof(depends_on_json::jsonb) = 'array'),

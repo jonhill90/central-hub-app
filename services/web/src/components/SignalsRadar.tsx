@@ -134,11 +134,12 @@ export function SignalsRadar({
   const [newSourceCategory, setNewSourceCategory] = useState<string>('ai-research')
   const [newSourceUrl, setNewSourceUrl] = useState<string>('')
 
-  // Synchronous double-click / concurrent action lock + atomic WIP promotion slot reservation
+  // Synchronous double-click / concurrent action lock + atomic WIP promotion slot reservation + stale-refresh epoch
   const inFlightRef = useRef<Set<string>>(new Set())
   const promotionGuardRef = useRef(createPromotionSlotGuard(MAX_ACTIVE_SIGNALS))
   const countsByStatusRef = useRef<Record<SignalStatus, number>>(countsByStatus)
   countsByStatusRef.current = countsByStatus
+  const signalsEpochRef = useRef<number>(0)
 
   const lockKey = useCallback((key: string): boolean => {
     if (inFlightRef.current.has(key)) return false
@@ -237,6 +238,7 @@ export function SignalsRadar({
       if (!isLive) return
       const key = 'refresh:signals'
       if (!lockKey(key)) return
+      const reqEpoch = ++signalsEpochRef.current
       try {
         const params = new URLSearchParams()
         const cat = overrides?.category ?? categoryFilter
@@ -250,6 +252,7 @@ export function SignalsRadar({
         params.set('limit', '50')
         const qs = params.toString()
         const res = await requestJson<SignalsListResult>('GET', qs ? `${SIGNALS_API}?${qs}` : SIGNALS_API)
+        if (reqEpoch !== signalsEpochRef.current) return
         if (res.ok && res.result) {
           setSignals(res.result.signals)
           countsByStatusRef.current = res.result.counts_by_status
@@ -302,9 +305,11 @@ export function SignalsRadar({
         if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
         return false
       }
+      signalsEpochRef.current += 1
       try {
         const res = await requestJson<SignalTriageResult>('PATCH', signalPath(signalId), { status: nextStatus })
         if (res.ok && res.result) {
+          signalsEpochRef.current += 1
           const updated = res.result.signal
           if (current && current.status !== updated.status) {
             const nextCounts: Record<SignalStatus, number> = {

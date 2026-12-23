@@ -23,6 +23,7 @@ export interface SignalNode {
   dependsOn: string[]
   doneGate: string
   wave: number
+  hasSelfLoop?: boolean
   sourceSignalId?: string
   category?: string
 }
@@ -250,6 +251,7 @@ export function computeExecutionGraph(
 
   for (const id of allIds) {
     const raw = byId.get(id)!
+    if (raw.hasSelfLoop) selfLoopIds.add(id)
     const seen = new Set<string>()
     const validDeps: string[] = []
     for (const dep of raw.dependsOn) {
@@ -369,6 +371,7 @@ export function computeExecutionGraph(
         dependsOn: depsById.get(id) ?? [],
         doneGate: raw.doneGate,
         wave: waveById.get(id) ?? 1,
+        ...(selfLoopIds.has(id) ? { hasSelfLoop: true } : {}),
         ...(raw.sourceSignalId ? { sourceSignalId: raw.sourceSignalId } : {}),
         ...(raw.category ? { category: raw.category } : {}),
       }
@@ -581,8 +584,12 @@ export function promoteNodeToActive(
   }
 }
 
-/** Immutably move an Active or Queued node back to the Noise Queue to free an Active Signal WIP slot. */
-export function demoteNodeToNoise(nodes: readonly SignalNode[], nodeId: string): PromotionMutationResult {
+/** Immutably move an Active or Queued node out of Active Signals (to `noise` in preview or `queued` for live saved status). */
+export function demoteNodeToNoise(
+  nodes: readonly SignalNode[],
+  nodeId: string,
+  targetLane: 'noise' | 'queued' = 'noise',
+): PromotionMutationResult {
   const graph = computeExecutionGraph(nodes)
   const target = graph.nodes.find((n) => n.id === nodeId)
   if (!target) {
@@ -591,8 +598,12 @@ export function demoteNodeToNoise(nodes: readonly SignalNode[], nodeId: string):
   if (target.lane === 'done' || target.status === 'verified') {
     return { ok: false, nodes: [...graph.nodes], reason: 'Verified signals stay in Done.' }
   }
-  if (target.lane === 'noise') {
-    return { ok: false, nodes: [...graph.nodes], reason: 'Already in Noise Queue.' }
+  if (target.lane === targetLane) {
+    return {
+      ok: false,
+      nodes: [...graph.nodes],
+      reason: targetLane === 'queued' ? 'Already in Triaged queue.' : 'Already in Noise Queue.',
+    }
   }
   const blockers = getUpstreamBlockers(graph, nodeId)
   const nextStatus: SignalExecutionStatus = blockers.length > 0 ? 'blocked' : 'ready'
@@ -600,7 +611,7 @@ export function demoteNodeToNoise(nodes: readonly SignalNode[], nodeId: string):
     n.id === nodeId
       ? {
           ...n,
-          lane: 'noise' as const,
+          lane: targetLane,
           status: nextStatus,
         }
       : n,
@@ -608,7 +619,7 @@ export function demoteNodeToNoise(nodes: readonly SignalNode[], nodeId: string):
   return {
     ok: true,
     nodes: next,
-    reason: 'Moved back to Noise Queue.',
+    reason: targetLane === 'queued' ? 'Moved back to Triaged queue.' : 'Moved back to Noise Queue.',
   }
 }
 
@@ -646,7 +657,7 @@ export async function applyLiveGraphTransition(params: {
   const mutation =
     action === 'promote'
       ? promoteNodeToActive(nodes, nodeId, activeLimit, sourceMode === 'live' ? globalActiveCount : undefined)
-      : demoteNodeToNoise(nodes, nodeId)
+      : demoteNodeToNoise(nodes, nodeId, sourceMode === 'live' ? 'queued' : 'noise')
 
   if (!mutation.ok) {
     return { ok: false, nodes: [...nodes], reason: mutation.reason, persisted: false }

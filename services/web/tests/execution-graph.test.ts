@@ -123,15 +123,22 @@ describe('executionGraph topological waves and cycle safety', () => {
     }
   })
 
-  it('detects isolated self-loops as cycles and blocks promotion', () => {
+  it('detects isolated self-loops as cycles, preserves them across recomputation, and blocks promotion', () => {
     const graph = computeExecutionGraph([makeNode({ id: 'self-loop', dependsOn: ['self-loop'], lane: 'noise', status: 'ready' })])
     expect(graph.hasCycle).toBe(true)
     expect(graph.cycleNodeIds).toEqual(['self-loop'])
     expect(graph.parallelReadyIds).toEqual([])
+    expect(graph.nodes[0].hasSelfLoop).toBe(true)
 
     const gate = canPromoteToActiveSignal(graph, 'self-loop')
     expect(gate.allowed).toBe(false)
     expect(gate.reason).toContain('dependency cycle')
+
+    // Recomputing from normalized output nodes (as ExecutionGraphView does on state updates) must remain idempotent.
+    const recomputed = computeExecutionGraph(graph.nodes)
+    expect(recomputed.hasCycle).toBe(true)
+    expect(recomputed.cycleNodeIds).toEqual(['self-loop'])
+    expect(canPromoteToActiveSignal(recomputed, 'self-loop').allowed).toBe(false)
   })
 
   it('routes reciprocal same-column cycle edges along distinct left/right margins instead of collapsing vertically', () => {
@@ -275,7 +282,13 @@ describe('executionGraph <= 5 Active Signal WIP cap and Noise -> Signal promotio
     })
     expect(okDemote.ok).toBe(true)
     expect(okDemote.persisted).toBe(true)
-    expect(okDemote.nodes.find((n) => n.id === 'sig-live-1')?.lane).toBe('noise')
+    // Live demotion persists status='saved' which maps to lane='queued', keeping local and mapped state identical.
+    expect(okDemote.nodes.find((n) => n.id === 'sig-live-1')?.lane).toBe('queued')
+    const remapped = mapSignalItemsToGraph([
+      makeLiveSignal({ signal_id: 'sig-live-1', status: 'saved' }),
+      makeLiveSignal({ signal_id: 'sig-live-2', status: 'new', topics: ['other'] }),
+    ])
+    expect(remapped.nodes.find((n) => n.id === 'sig-live-1')?.lane).toBe('queued')
 
     const blockedGlobalPromote = await applyLiveGraphTransition({
       action: 'promote',
@@ -525,6 +538,7 @@ describe('ExecutionGraphView & /signals?view=graph SSR rendering and hygiene inv
     expect(radarCode).toContain("onDemoteSignal={(signalId) => handleTriage(signalId, 'saved')}")
     expect(radarCode).toContain('createPromotionSlotGuard')
     expect(radarCode).toContain('globalActiveCount={isLive ? countsByStatus.promoted : undefined}')
+    expect(radarCode).toContain('signalsEpochRef')
   })
 
   it('keeps zero hex color literals, zero private leaks, and exact 9 locked runtime dependencies', () => {

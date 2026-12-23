@@ -141,11 +141,15 @@ export function SignalsRadar({
   countsByStatusRef.current = countsByStatus
   const signalsEpochRef = useRef<number>(0)
   const activeTriageCountRef = useRef<number>(0)
+  const refreshSeqRef = useRef<number>(0)
   const pendingRefreshRef = useRef<{
-    category?: string
-    status?: SignalFilterStatus
-    sourceId?: string
-    q?: string
+    seq: number
+    intent: {
+      category?: string
+      status?: SignalFilterStatus
+      sourceId?: string
+      q?: string
+    }
   } | null>(null)
 
   const lockKey = useCallback((key: string): boolean => {
@@ -248,9 +252,10 @@ export function SignalsRadar({
       const src = overrides?.sourceId ?? sourceFilter
       const qVal = (overrides?.q ?? queryInput).trim()
       const nextIntent = { category: cat, status: st, sourceId: src, q: qVal }
+      const seq = ++refreshSeqRef.current
       const key = 'refresh:signals'
       if (!lockKey(key)) {
-        pendingRefreshRef.current = nextIntent
+        pendingRefreshRef.current = { seq, intent: nextIntent }
         return
       }
       const reqEpoch = ++signalsEpochRef.current
@@ -265,8 +270,10 @@ export function SignalsRadar({
         const qs = params.toString()
         const res = await requestJson<SignalsListResult>('GET', qs ? `${SIGNALS_API}?${qs}` : SIGNALS_API)
         if (reqEpoch !== signalsEpochRef.current || activeTriageCountRef.current > 0) {
-          // Preserve discarded filter/refresh intent so it retries once in-flight triage settles.
-          if (pendingRefreshRef.current === null) pendingRefreshRef.current = nextIntent
+          // Preserve the highest-sequence discarded filter/refresh intent so it retries once in-flight triage settles.
+          if (pendingRefreshRef.current === null || seq >= pendingRefreshRef.current.seq) {
+            pendingRefreshRef.current = { seq, intent: nextIntent }
+          }
           shouldRetryAfterUnlock = activeTriageCountRef.current === 0
           return
         }
@@ -284,7 +291,7 @@ export function SignalsRadar({
           const pending = pendingRefreshRef.current
           if (pending !== null) {
             pendingRefreshRef.current = null
-            void refreshSignals(pending)
+            void refreshSignals(pending.intent)
           }
         }
       }
@@ -363,7 +370,7 @@ export function SignalsRadar({
         if (activeTriageCountRef.current === 0 && pendingRefreshRef.current !== null) {
           const pending = pendingRefreshRef.current
           pendingRefreshRef.current = null
-          void refreshSignals(pending)
+          void refreshSignals(pending.intent)
         }
       }
     },

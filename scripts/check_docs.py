@@ -461,9 +461,9 @@ def _check_adr_graph(decisions: dict[str, tuple[str, dict]]) -> list[Violation]:
                     out.append(Violation(shown, 1, "asymmetric-supersedes",
                                          f"superseded-by {back}, but that record does not list {did} in supersedes"))
 
-    def check_cycles(edge_key: str, rule: str) -> None:
+    def check_cycles(edge_key: str, rule: str, skip_self: bool = False) -> None:
         graph = {
-            d: [r for r in (fm.get(edge_key) or []) if r in decisions and r != d]
+            d: [r for r in (fm.get(edge_key) or []) if r in decisions and (not skip_self or r != d)]
             for d, (_, fm) in decisions.items()
         }
         state: dict[str, int] = {}
@@ -483,7 +483,7 @@ def _check_adr_graph(decisions: dict[str, tuple[str, dict]]) -> list[Violation]:
                 visit(d, [])
 
     check_cycles("waits-on", "waits-on-cycle")
-    check_cycles("supersedes", "supersedes-cycle")
+    check_cycles("supersedes", "supersedes-cycle", skip_self=True)
     return out
 
 

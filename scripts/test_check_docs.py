@@ -259,6 +259,11 @@ class BrokenDocs(unittest.TestCase):
         self.assertIn("bad-path", out)
 
     def test_adr_waits_on_cycle_and_asymmetric_supersedes_fail(self):
+        self.write("decisions/0001-pick-one-option.md", GOOD_ADR.replace("waits-on: []", "waits-on: [D-0001]"))
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("waits-on-cycle", out)
+
         d1 = GOOD_ADR.replace("waits-on: []", "waits-on: [D-0002]")
         d2 = (GOOD_ADR
               .replace("id: D-0001", "id: D-0002")

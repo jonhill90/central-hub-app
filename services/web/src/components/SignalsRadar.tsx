@@ -141,6 +141,12 @@ export function SignalsRadar({
   countsByStatusRef.current = countsByStatus
   const signalsEpochRef = useRef<number>(0)
   const activeTriageCountRef = useRef<number>(0)
+  const pendingRefreshRef = useRef<{
+    category?: string
+    status?: SignalFilterStatus
+    sourceId?: string
+    q?: string
+  } | null>(null)
 
   const lockKey = useCallback((key: string): boolean => {
     if (inFlightRef.current.has(key)) return false
@@ -237,15 +243,20 @@ export function SignalsRadar({
   const refreshSignals = useCallback(
     async (overrides?: { category?: string; status?: SignalFilterStatus; sourceId?: string; q?: string }) => {
       if (!isLive) return
+      const cat = overrides?.category ?? categoryFilter
+      const st = overrides?.status ?? statusFilter
+      const src = overrides?.sourceId ?? sourceFilter
+      const qVal = (overrides?.q ?? queryInput).trim()
+      const nextIntent = { category: cat, status: st, sourceId: src, q: qVal }
       const key = 'refresh:signals'
-      if (!lockKey(key)) return
+      if (!lockKey(key)) {
+        pendingRefreshRef.current = nextIntent
+        return
+      }
       const reqEpoch = ++signalsEpochRef.current
+      let shouldRetryAfterUnlock = false
       try {
         const params = new URLSearchParams()
-        const cat = overrides?.category ?? categoryFilter
-        const st = overrides?.status ?? statusFilter
-        const src = overrides?.sourceId ?? sourceFilter
-        const qVal = (overrides?.q ?? queryInput).trim()
         if (cat && cat !== 'all') params.set('category', cat)
         if (st && st !== 'all') params.set('status', st)
         if (src && src !== 'all') params.set('source_id', src)
@@ -253,7 +264,12 @@ export function SignalsRadar({
         params.set('limit', '50')
         const qs = params.toString()
         const res = await requestJson<SignalsListResult>('GET', qs ? `${SIGNALS_API}?${qs}` : SIGNALS_API)
-        if (reqEpoch !== signalsEpochRef.current || activeTriageCountRef.current > 0) return
+        if (reqEpoch !== signalsEpochRef.current || activeTriageCountRef.current > 0) {
+          // Preserve discarded filter/refresh intent so it retries once in-flight triage settles.
+          if (pendingRefreshRef.current === null) pendingRefreshRef.current = nextIntent
+          shouldRetryAfterUnlock = activeTriageCountRef.current === 0
+          return
+        }
         if (res.ok && res.result) {
           setSignals(res.result.signals)
           countsByStatusRef.current = res.result.counts_by_status
@@ -264,6 +280,13 @@ export function SignalsRadar({
         }
       } finally {
         unlockKey(key)
+        if ((shouldRetryAfterUnlock || pendingRefreshRef.current !== null) && activeTriageCountRef.current === 0) {
+          const pending = pendingRefreshRef.current
+          if (pending !== null) {
+            pendingRefreshRef.current = null
+            void refreshSignals(pending)
+          }
+        }
       }
     },
     [isLive, lockKey, unlockKey, categoryFilter, statusFilter, sourceFilter, queryInput],
@@ -337,9 +360,14 @@ export function SignalsRadar({
         activeTriageCountRef.current = Math.max(0, activeTriageCountRef.current - 1)
         if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
         unlockKey(key)
+        if (activeTriageCountRef.current === 0 && pendingRefreshRef.current !== null) {
+          const pending = pendingRefreshRef.current
+          pendingRefreshRef.current = null
+          void refreshSignals(pending)
+        }
       }
     },
-    [canMutate, lockKey, signals, unlockKey],
+    [canMutate, lockKey, refreshSignals, signals, unlockKey],
   )
 
   const handleToggleSource = useCallback(

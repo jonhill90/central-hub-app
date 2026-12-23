@@ -160,6 +160,18 @@ def test_distinct_principals_cannot_release_or_handoff_each_others_tasks(live_se
     s, closed, _ = mcp("PATCH", "/workbench/tasks/t-own", {"expected_version": 4, "status": "done"}, headers=alice_at)
     assert s == 200 and closed["task"]["status"] == "done" and closed["task"]["claimed_by"] is None
 
+    # Cross-claim namespace separation: mcp:shared (preferred_username) vs mcp:sub:shared (sub fallback) vs mcp:azp:shared.
+    hdr_pref = {"X-Central-Hub-Actor": "mcp:shared"}
+    hdr_sub = {"X-Central-Hub-Actor": "mcp:sub:shared"}
+    hdr_azp = {"X-Central-Hub-Actor": "mcp:azp:shared"}
+    assert mcp("POST", "/workbench/tasks", {"id": "t-ns", "title": "Namespaced"}, headers=hdr_pref)[0] == 201
+    assert mcp("POST", "/workbench/tasks/t-ns/claim", {}, headers=hdr_pref)[0] == 200
+    for other in (hdr_sub, hdr_azp):
+        assert mcp("PATCH", "/workbench/tasks/t-ns", {"expected_version": 2, "status": "done"}, headers=other)[0] == 409
+        assert mcp("PATCH", "/workbench/tasks/t-ns", {"expected_version": 2, "assignee_agent_id": "codex"}, headers=other)[0] == 409
+        assert mcp("POST", "/workbench/tasks/t-ns/release", {}, headers=other)[0] == 409
+    assert mcp("PATCH", "/workbench/tasks/t-ns", {"expected_version": 2, "status": "done"}, headers=hdr_pref)[0] == 200
+
 
 def test_verified_header_overrides_spoofed_body_actor_on_facts_and_records_audit(live_server):
     mcp = live_server["mcp"]

@@ -91,16 +91,21 @@ def test_work_actor_from_principal_avoids_lossy_normalization_and_truncation_col
 
 
 def test_verified_actor_from_claims_preserves_uniqueness_beyond_header_limit_and_sanitization():
-    # Principals differing after 124 chars, in sanitized chars, in surrounding whitespace, or crafted to impersonate
-    # a generated digest suffix must all stay strictly distinct.
+    # Principals differing across claim namespaces (preferred_username vs sub vs azp), reserved prefixes,
+    # >124-char suffixes, sanitized chars, surrounding whitespace, or crafted digest suffixes stay strictly distinct.
     first_sanitized = auth.verified_actor_from_claims({"sub": "a/b"})
-    assert first_sanitized is not None and ":h:" in first_sanitized
-    crafted_impersonator = first_sanitized[len(auth.ACTOR_PREFIX):]
+    assert first_sanitized is not None and first_sanitized.startswith("mcp:sub:") and ":h:" in first_sanitized
+    crafted_sub_impersonator = first_sanitized[len("mcp:sub:"):]
     distinct_claims = [
+        {"preferred_username": "shared", "sub": "one"},
+        {"sub": "shared"},
+        {"azp": "shared"},
+        {"preferred_username": "sub:shared"},
+        {"preferred_username": "azp:shared"},
         {"sub": "u" * 124 + "1"},
         {"sub": "u" * 124 + "2"},
         {"sub": "a/b"},
-        {"sub": crafted_impersonator},
+        {"sub": crafted_sub_impersonator},
         {"sub": "a b"},
         {"sub": "a<b"},
         {"sub": "a-b"},
@@ -116,9 +121,11 @@ def test_verified_actor_from_claims_preserves_uniqueness_beyond_header_limit_and
     assert len(set(work_actors)) == len(distinct_claims), work_actors
     # Degenerate 124-hyphen prefix with trailing alnum still fails closed.
     assert auth.verified_actor_from_claims({"sub": "-" * 124 + "a"}) is None
-    # Clean lossless principals stay unchanged verbatim.
+    # Clean lossless preferred_username stays unchanged verbatim; sub/azp fallbacks are namespaced.
     assert auth.verified_actor_from_claims({"preferred_username": "rex"}) == "mcp:rex"
     assert auth.verified_actor_from_claims({"preferred_username": "Alice.Dev"}) == "mcp:Alice.Dev"
+    assert auth.verified_actor_from_claims({"sub": "user-1"}) == "mcp:sub:user-1"
+    assert auth.verified_actor_from_claims({"azp": "hub-mcp"}) == "mcp:azp:hub-mcp"
 
 
 def test_oidc_long_principals_differing_past_124_chars_get_distinct_headers_over_http(clean_env, tmp_path):
@@ -187,8 +194,8 @@ def test_oidc_azp_only_principal_overwrites_spoofed_actor_on_facts_assert(clean_
             [(is_err, ans)] = asyncio.run(asyncio.wait_for(_session_calls(base, azp_jwt, calls), timeout=60))
 
     assert is_err is False and ans["ok"] is True and ans["status"] == 201
-    assert facts_api.requests[-1]["headers"]["X-Central-Hub-Actor"] == "mcp:hub-mcp"
-    assert facts_api.requests[-1]["body"]["actor"] == "mcp:hub-mcp"
+    assert facts_api.requests[-1]["headers"]["X-Central-Hub-Actor"] == "mcp:azp:hub-mcp"
+    assert facts_api.requests[-1]["body"]["actor"] == "mcp:azp:hub-mcp"
 
 
 @pytest.mark.parametrize(

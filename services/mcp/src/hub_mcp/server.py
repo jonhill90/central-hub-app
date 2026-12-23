@@ -20,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from hub_mcp import (auth, c1, capability_registry, chat, code_graph, gateway_policy, gateway_proxy, graph, knowledge,
-                     loop_control, loops, notebook, orient, paperclip, remote, signals, synergy, work)
+                     loop_control, loops, memory_bridge, notebook, orient, paperclip, remote, signals, synergy, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -710,6 +710,35 @@ def code_graph_neighbors(repo: str, node_id: str, depth: int = 1, limit: int = 2
 if code_graph.enabled():
     mcp.tool()(code_graph_query)
     mcp.tool()(code_graph_neighbors)
+
+
+# Opt-in pure-stdlib read-only cross-harness memory bridge tools, registered only when HUB_MCP_MEMORY_ENABLED=1 and
+# HUB_MCP_MEMORY_UPSTREAM_URL is configured (memory_bridge.py), preserving the default 39-tool contract.
+def memory_search(query: str, collection: str = "shared_cross_harness", limit: int = 10) -> dict:
+    """Read-only semantic search proxied to the configured upstream memory facade (POST /v1/memory/search).
+
+    Enforces collection allowlist (default: shared_cross_harness, hermes_default, hermes_researcher, hermes_curator;
+    configurable via HUB_MCP_MEMORY_COLLECTIONS), bounds query (1..500 chars) and limit (1..25), scrubs credential-
+    shaped strings from returned snippets, and forwards zero caller auth headers or cookies. Read-only: any signed-in
+    caller. Registered only when HUB_MCP_MEMORY_ENABLED=1 and HUB_MCP_MEMORY_UPSTREAM_URL is configured.
+    """
+    return memory_bridge.search(query, collection, limit)
+
+
+def memory_stats(collection: str | None = None) -> dict:
+    """Read-only collection count, health, and embedding metadata from the configured upstream memory facade
+    (GET /v1/memory/stats).
+
+    Optional collection filters to one allowlisted collection; responses include only allowlisted collections and
+    bounded credential-scrubbed summary metadata. Read-only: any signed-in caller. Registered only when
+    HUB_MCP_MEMORY_ENABLED=1 and HUB_MCP_MEMORY_UPSTREAM_URL is configured.
+    """
+    return memory_bridge.stats(collection)
+
+
+if memory_bridge.enabled():
+    mcp.tool()(memory_search)
+    mcp.tool()(memory_stats)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

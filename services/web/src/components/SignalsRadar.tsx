@@ -140,6 +140,7 @@ export function SignalsRadar({
   const countsByStatusRef = useRef<Record<SignalStatus, number>>(countsByStatus)
   countsByStatusRef.current = countsByStatus
   const signalsEpochRef = useRef<number>(0)
+  const activeTriageCountRef = useRef<number>(0)
 
   const lockKey = useCallback((key: string): boolean => {
     if (inFlightRef.current.has(key)) return false
@@ -252,7 +253,7 @@ export function SignalsRadar({
         params.set('limit', '50')
         const qs = params.toString()
         const res = await requestJson<SignalsListResult>('GET', qs ? `${SIGNALS_API}?${qs}` : SIGNALS_API)
-        if (reqEpoch !== signalsEpochRef.current) return
+        if (reqEpoch !== signalsEpochRef.current || activeTriageCountRef.current > 0) return
         if (res.ok && res.result) {
           setSignals(res.result.signals)
           countsByStatusRef.current = res.result.counts_by_status
@@ -306,6 +307,7 @@ export function SignalsRadar({
         return false
       }
       signalsEpochRef.current += 1
+      activeTriageCountRef.current += 1
       try {
         const res = await requestJson<SignalTriageResult>('PATCH', signalPath(signalId), { status: nextStatus })
         if (res.ok && res.result) {
@@ -332,6 +334,7 @@ export function SignalsRadar({
           return false
         }
       } finally {
+        activeTriageCountRef.current = Math.max(0, activeTriageCountRef.current - 1)
         if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
         unlockKey(key)
       }

@@ -137,6 +137,7 @@ export function ExecutionGraphView({
   })
   const [dagEditorDirty, setDagEditorDirty] = useState<boolean>(false)
   const lastSyncedSignalIdRef = useRef<string | null>(initialSelectedId)
+  const dagEditRevisionRef = useRef<number>(0)
   const nodeButtonRefs = useRef<Map<string, SVGGElement>>(new Map())
 
   useEffect(() => {
@@ -191,6 +192,7 @@ export function ExecutionGraphView({
     const nextId = selectedLiveSignal?.signal_id ?? null
     if (nextId !== lastSyncedSignalIdRef.current) {
       lastSyncedSignalIdRef.current = nextId
+      dagEditRevisionRef.current += 1
       setDagEditorDirty(false)
       setEditDoneGate(selectedLiveSignal?.done_gate ?? '')
       setEditDependsOn(Array.isArray(selectedLiveSignal?.depends_on) ? [...selectedLiveSignal.depends_on] : [])
@@ -303,29 +305,38 @@ export function ExecutionGraphView({
 
   const handleSaveDagMetadata = async () => {
     if (busyNodeId || !selectedNode?.sourceSignalId || !onUpdateSignalDag || !isLive || !canMutate) return
+    const saveSignalId = selectedNode.sourceSignalId
+    const saveTitle = selectedNode.title
+    const saveRevision = dagEditRevisionRef.current
     const cleanedGate = editDoneGate.trim().replace(/\s+/g, ' ')
     if (cleanedGate.length > DONE_GATE_MAX) {
       setActionNote({ tone: 'warn', text: `Done Gate must be at most ${DONE_GATE_MAX} characters.` })
       return
     }
-    const cleanedDeps = [...new Set(editDependsOn.filter((id) => id !== selectedNode.sourceSignalId))]
+    const cleanedDeps = [...new Set(editDependsOn.filter((id) => id !== saveSignalId))]
     if (cleanedDeps.length > DEPENDS_ON_MAX) {
       setActionNote({ tone: 'warn', text: `A signal can depend on at most ${DEPENDS_ON_MAX} upstream signals.` })
       return
     }
     setBusyNodeId(selectedNode.id)
     try {
-      const ok = await onUpdateSignalDag(selectedNode.sourceSignalId, {
+      const ok = await onUpdateSignalDag(saveSignalId, {
         depends_on: cleanedDeps,
         done_gate: cleanedGate,
       })
+      const stillSameDraft =
+        lastSyncedSignalIdRef.current === saveSignalId && dagEditRevisionRef.current === saveRevision
       if (ok === false) {
-        setActionNote({ tone: 'warn', text: 'Could not save dependencies and Done Gate to live signal store.' })
+        if (stillSameDraft) {
+          setActionNote({ tone: 'warn', text: 'Could not save dependencies and Done Gate to live signal store.' })
+        }
       } else {
-        setDagEditorDirty(false)
-        setEditDoneGate(cleanedGate)
-        setEditDependsOn(cleanedDeps)
-        setActionNote({ tone: 'ok', text: `Saved persisted DAG links and Done Gate for "${selectedNode.title}".` })
+        if (stillSameDraft) {
+          setDagEditorDirty(false)
+          setEditDoneGate(cleanedGate)
+          setEditDependsOn(cleanedDeps)
+          setActionNote({ tone: 'ok', text: `Saved persisted DAG links and Done Gate for "${saveTitle}".` })
+        }
       }
     } finally {
       setBusyNodeId(null)
@@ -333,6 +344,8 @@ export function ExecutionGraphView({
   }
 
   const toggleEditDependency = (depId: string) => {
+    if (busyNodeId !== null) return
+    dagEditRevisionRef.current += 1
     setDagEditorDirty(true)
     setEditDependsOn((prev) => {
       if (prev.includes(depId)) return prev.filter((id) => id !== depId)
@@ -979,12 +992,15 @@ export function ExecutionGraphView({
                         data-testid="eg-edit-done-gate"
                         value={editDoneGate}
                         maxLength={DONE_GATE_MAX}
+                        disabled={busyNodeId === selectedNode.id}
                         onChange={(e) => {
+                          if (busyNodeId !== null) return
+                          dagEditRevisionRef.current += 1
                           setDagEditorDirty(true)
                           setEditDoneGate(e.target.value)
                         }}
                         placeholder="Tests and verification checks pass."
-                        className="h-8 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--text)]"
+                        className="h-8 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--text)] disabled:opacity-60"
                       />
                     </label>
 
@@ -1008,6 +1024,7 @@ export function ExecutionGraphView({
                                 <input
                                   type="checkbox"
                                   checked
+                                  disabled={busyNodeId === selectedNode.id}
                                   onChange={() => toggleEditDependency(extId)}
                                   className="h-3.5 w-3.5 accent-[var(--accent)]"
                                 />
@@ -1027,7 +1044,7 @@ export function ExecutionGraphView({
                                 <input
                                   type="checkbox"
                                   checked={checked}
-                                  disabled={atCap}
+                                  disabled={busyNodeId === selectedNode.id || atCap}
                                   onChange={() => toggleEditDependency(candidate.signal_id)}
                                   className="h-3.5 w-3.5 accent-[var(--accent)]"
                                 />

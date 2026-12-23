@@ -523,6 +523,26 @@ describe('executionGraph selection highlighting, filters, and live /signals mapp
     )
     expect(htmlExternal).toContain('data-testid="eg-external-blocker-sig-outside-slice-01"')
     expect(htmlExternal).toContain('data-testid="eg-edit-ext-dep-sig-outside-slice-01"')
+
+    // List-view Promote button in SignalsRadar also blocks signals with unresolved external dependencies
+    const blockedFeedView: SignalsView = {
+      state: 'on',
+      list: {
+        signals: filteredExternalSlice,
+        count: 1,
+        total: 1,
+        limit: 50,
+        filters: { category: null, status: null, q: null, source_id: null },
+        counts_by_status: { new: 0, saved: 1, dismissed: 0, promoted: 0 },
+      },
+      sources: { sources: [], count: 0, enabled_count: 0 },
+      note: null,
+      canWrite: true,
+    }
+    const blockedFeedHtml = renderToStaticMarkup(
+      createElement(SignalsRadar, { initialView: blockedFeedView, initialTab: 'feed' }),
+    )
+    expect(blockedFeedHtml).toMatch(/disabled=""[^>]*data-testid="triage-btn-promote-sig-filtered-child"/)
   })
 })
 

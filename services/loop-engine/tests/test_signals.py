@@ -783,6 +783,80 @@ def test_pg_signal_store_least_privilege_non_owner_role(pg_server, tmp_path: Pat
             assert listed["signals"][0]["signal_id"] == sig_b
             assert listed["signals"][0]["depends_on"] == [sig_a]
             assert listed["signals"][0]["done_gate"] == "Least-privilege PG role verifies DAG persistence."
+
+        # Legacy upgrade path: a pre-DAG loop.signals table upgraded by sql/loop_schema.sql as DB owner
+        # must also work for the least-privilege role without attempting ALTER TABLE.
+        legacy_db = pg_server.fresh_db(schema=False)
+        lp_legacy_dsn = pg_server.dsn(legacy_db, user=role, passfile=str(passfile))
+        try:
+            with psycopg.connect(pg_server.dsn(legacy_db), autocommit=True) as admin:
+                admin.execute(
+                    """
+                    CREATE SCHEMA IF NOT EXISTS loop;
+                    CREATE TABLE loop.signal_sources (
+                      source_id TEXT PRIMARY KEY,
+                      name TEXT NOT NULL,
+                      kind TEXT NOT NULL,
+                      url TEXT NOT NULL,
+                      category TEXT NOT NULL,
+                      enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                      etag TEXT,
+                      last_fetched_at TIMESTAMPTZ
+                    );
+                    CREATE TABLE loop.signals (
+                      signal_id TEXT PRIMARY KEY,
+                      source_id TEXT NOT NULL,
+                      canonical_url TEXT NOT NULL,
+                      title TEXT NOT NULL,
+                      url TEXT NOT NULL,
+                      published_at TEXT,
+                      summary TEXT NOT NULL DEFAULT '',
+                      authors_json TEXT NOT NULL DEFAULT '[]',
+                      category TEXT NOT NULL,
+                      topics_json TEXT NOT NULL DEFAULT '[]',
+                      entities_json TEXT NOT NULL DEFAULT '[]',
+                      relevance_score DOUBLE PRECISION,
+                      status TEXT NOT NULL DEFAULT 'new',
+                      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                      UNIQUE (source_id, canonical_url)
+                    );
+                    INSERT INTO loop.signals (
+                      signal_id, source_id, canonical_url, title, url, summary, category, status
+                    ) VALUES (
+                      'sig-lp-legacy-01', 'arxiv-cs-ai', 'https://example.org/lp-legacy',
+                      'Legacy LP Signal', 'https://example.org/lp-legacy', 'Pre-DAG legacy row.',
+                      'research', 'saved'
+                    );
+                    """
+                )
+                admin.execute((SERVICE / "sql" / "loop_schema.sql").read_text(encoding="utf-8"))
+                admin.execute(
+                    pg_sql.SQL("REVOKE ALL ON DATABASE {db} FROM PUBLIC").format(db=pg_sql.Identifier(legacy_db))
+                )
+                admin.execute(
+                    pg_sql.SQL("GRANT CONNECT ON DATABASE {db} TO {role}").format(
+                        db=pg_sql.Identifier(legacy_db), role=pg_sql.Identifier(role)
+                    )
+                )
+                admin.execute(pg_sql.SQL("GRANT USAGE ON SCHEMA loop TO {role}").format(role=pg_sql.Identifier(role)))
+                admin.execute(
+                    pg_sql.SQL(
+                        "GRANT SELECT, INSERT, UPDATE, DELETE ON loop.signal_sources, loop.signals TO {role}"
+                    ).format(role=pg_sql.Identifier(role))
+                )
+
+            with PgSignalStore(lp_legacy_dsn, clock=clock) as legacy_store:
+                row = legacy_store.get_signal("sig-lp-legacy-01")
+                assert row is not None and row.depends_on == () and row.done_gate == ""
+                patched_legacy = legacy_store.update_signal(
+                    "sig-lp-legacy-01",
+                    depends_on=["sig-lp-root-01"],
+                    done_gate="Upgraded by owner loop_schema.sql; patched by least-privilege role.",
+                )
+                assert patched_legacy.depends_on == ("sig-lp-root-01",)
+                assert patched_legacy.done_gate == "Upgraded by owner loop_schema.sql; patched by least-privilege role."
+        finally:
+            pg_server.drop_db(legacy_db)
     finally:
         pg_server.drop_db(dbname)
         with pg_server.admin() as admin:

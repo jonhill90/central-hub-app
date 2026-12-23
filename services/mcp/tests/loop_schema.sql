@@ -974,6 +974,11 @@ CREATE TABLE IF NOT EXISTS loop.signals (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (source_id, canonical_url)
 );
+ALTER TABLE loop.signals
+  ADD COLUMN IF NOT EXISTS depends_on_json TEXT NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(depends_on_json::jsonb) = 'array'),
+  ADD COLUMN IF NOT EXISTS done_gate TEXT NOT NULL DEFAULT ''
+    CHECK (length(done_gate) <= 240);
 CREATE INDEX IF NOT EXISTS signals_status_created_idx ON loop.signals (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS signals_category_created_idx ON loop.signals (category, created_at DESC);
 CREATE INDEX IF NOT EXISTS signals_source_created_idx ON loop.signals (source_id, created_at DESC);

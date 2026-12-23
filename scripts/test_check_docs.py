@@ -275,8 +275,8 @@ class BrokenDocs(unittest.TestCase):
             self.assertEqual(code, 1, f"expected failure for {bad_line!r}")
             self.assertIn(expected_rule, out)
 
-        # Non-string YAML literals inside string fields (booleans, numbers, flow lists/mappings) fail.
-        for bad_check in ("[]", "{}", "false", "123"):
+        # Non-string YAML 1.2 Core Schema literals inside string fields fail cleanly (no crash on non-list graph fields).
+        for bad_check in ("[]", "{}", "false", "123", "0xFF", "0o17", ".inf", ".NaN"):
             self.write("decisions/0001-pick-one-option.md",
                        accepted_utc.replace('  check: "verified in CI"\n', f"  check: {bad_check}\n"))
             code, out = run(self.root, "--write-index")
@@ -284,10 +284,14 @@ class BrokenDocs(unittest.TestCase):
             self.assertIn("incomplete-accepted-evidence", out)
 
         self.write("decisions/0001-pick-one-option.md",
-                   GOOD_ADR.replace("proposed-by: drafting-agent", "proposed-by: {}"))
+                   GOOD_ADR.replace("proposed-by: drafting-agent", "proposed-by: {}")
+                           .replace("waits-on: []", "waits-on: 123")
+                           .replace("supersedes: []", "supersedes: true"))
         code, out = run(self.root, "--write-index")
         self.assertEqual(code, 1)
         self.assertIn("proposed-by", out)
+        self.assertIn("waits-on", out)
+        self.assertIn("supersedes", out)
 
         self.write("decisions/0001-pick-one-option.md",
                    accepted_utc.replace("status: accepted", "status: proposed")

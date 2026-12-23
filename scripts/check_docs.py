@@ -127,15 +127,23 @@ def _scalar(raw: str):
     raw = re.sub(r"\s+#.*$", "", raw)
     if raw in ("", "~", "null", "Null", "NULL"):
         return None
-    # LOCAL: YAML 1.2 core schema typing so unquoted booleans/numbers are not misread as strings.
+    # LOCAL: complete YAML 1.2 Core Schema (§10.3.2) scalar typing so unquoted non-strings are not misread as strings.
     if raw in ("true", "True", "TRUE"):
         return True
     if raw in ("false", "False", "FALSE"):
         return False
     if re.fullmatch(r"[+-]?\d+", raw):
         return int(raw)
-    if re.fullmatch(r"[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?\d+[eE][+-]?\d+", raw):
+    if re.fullmatch(r"0o[0-7]+", raw):
+        return int(raw, 8)
+    if re.fullmatch(r"0x[0-9a-fA-F]+", raw):
+        return int(raw, 16)
+    if re.fullmatch(r"[+-]?(?:\.\d+|\d+(?:\.\d*)?)(?:[eE][+-]?\d+)?", raw):
         return float(raw)
+    if re.fullmatch(r"[+-]?\.(?:inf|Inf|INF)", raw):
+        return float("-inf") if raw.startswith("-") else float("inf")
+    if re.fullmatch(r"\.(?:nan|NaN|NAN)", raw):
+        return float("nan")
     return raw
 
 
@@ -505,10 +513,12 @@ def _check_adr_graph(decisions: dict[str, tuple[str, dict]]) -> list[Violation]:
     """LOCAL: verify waits-on and supersedes/superseded-by links resolve, are symmetric, and have no cycles."""
     out: list[Violation] = []
     for did, (shown, fm) in sorted(decisions.items()):
-        for ref in fm.get("waits-on") or []:
+        waits_list = fm.get("waits-on") if isinstance(fm.get("waits-on"), list) else []
+        for ref in waits_list:
             if isinstance(ref, str) and ref.startswith("D-") and ref not in decisions:
                 out.append(Violation(shown, 1, "unresolved-waits-on", f"waits-on {ref} has no record"))
-        for ref in fm.get("supersedes") or []:
+        supersedes_list = fm.get("supersedes") if isinstance(fm.get("supersedes"), list) else []
+        for ref in supersedes_list:
             if not isinstance(ref, str):
                 continue
             if ref == did:
@@ -527,13 +537,17 @@ def _check_adr_graph(decisions: dict[str, tuple[str, dict]]) -> list[Violation]:
                 out.append(Violation(shown, 1, "supersedes-cycle", f"superseded-by cannot reference itself ({did})"))
             else:
                 other = decisions.get(back)
-                if not other or did not in (other[1].get("supersedes") or []):
+                other_sup = other[1].get("supersedes") if other and isinstance(other[1].get("supersedes"), list) else []
+                if not other or did not in other_sup:
                     out.append(Violation(shown, 1, "asymmetric-supersedes",
                                          f"superseded-by {back}, but that record does not list {did} in supersedes"))
 
     def check_cycles(edge_key: str, rule: str, skip_self: bool = False) -> None:
         graph = {
-            d: [r for r in (fm.get(edge_key) or []) if r in decisions and (not skip_self or r != d)]
+            d: [
+                r for r in (fm.get(edge_key) if isinstance(fm.get(edge_key), list) else [])
+                if isinstance(r, str) and r in decisions and (not skip_self or r != d)
+            ]
             for d, (_, fm) in decisions.items()
         }
         state: dict[str, int] = {}

@@ -526,6 +526,70 @@ REVEAL_TOKEN_ENV = "LOOP_ENGINE_VAULT_REVEAL_TOKEN"
 NON_HUMAN_ACTOR_PREFIXES = ("mcp:", "worker:", "agent:", "box:")
 
 
+def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
+    """D-0073 rule 5: exact routes hub-mcp's tools call; returns (allowed, requires_verified_mcp_actor)."""
+    if parts == ["graphs"] and method == "GET":
+        return True, False
+    if parts == ["runs"] and method == "POST":
+        return True, True
+    if len(parts) == 3 and parts[0] == "runs" and parts[1] and parts[2] in ("steer", "answer", "resume") and method == "POST":
+        return True, True
+    if parts == ["workbench", "tasks"] and method == "POST":
+        return True, True
+    if len(parts) == 3 and parts[:2] == ["workbench", "tasks"] and parts[2] and method == "PATCH":
+        return True, True
+    if (len(parts) == 4 and parts[:2] == ["workbench", "tasks"] and parts[2]
+            and parts[3] in ("claim", "release", "handoff", "comment") and method == "POST"):
+        return True, True
+    if parts == ["workbench", "facts"] and method == "POST":
+        return True, True
+    if parts == ["workbench", "rag", "search"] and method == "POST":
+        return True, False
+    if parts == ["workbench", "chat", "threads"] and method == "GET":
+        return True, False
+    if len(parts) == 4 and parts[:3] == ["workbench", "chat", "threads"] and parts[3] and method == "GET":
+        return True, False
+    if parts == ["workbench", "chat"] and method == "POST":
+        return True, True
+    if parts == ["workbench", "approvals"] and method == "GET":
+        return True, False
+    if (len(parts) == 4 and parts[:2] == ["workbench", "approvals"] and parts[2]
+            and parts[3] in ("approve", "reject") and method == "POST"):
+        return True, True
+    if parts in (["workbench", "paperclip", "status"], ["workbench", "paperclip", "tasks"]) and method == "GET":
+        return True, False
+    if parts in (["workbench", "signals"], ["workbench", "signals", "sources"]) and method == "GET":
+        return True, False
+    if (len(parts) == 3 and parts[:2] == ["workbench", "signals"] and parts[2]
+            and parts[2] not in ("sources", "ingest") and method == "PATCH"):
+        return True, True
+    if parts == ["workbench", "signals", "ingest"] and method == "POST":
+        return True, True
+    if parts == ["workbench", "leases"] and method == "GET":
+        return True, False
+    if parts == ["workbench", "leases"] and method == "POST":
+        return True, True
+    if len(parts) == 3 and parts[:2] == ["workbench", "leases"] and parts[2] and method == "DELETE":
+        return True, True
+    if parts == ["workbench", "handoffs"] and method == "POST":
+        return True, True
+    if len(parts) == 3 and parts[:2] == ["workbench", "handoffs"] and parts[2] and method == "GET":
+        return True, False
+    if parts == ["workbench", "ids", "mint"] and method == "POST":
+        return True, True
+    if parts == ["workbench", "glossary", "lint"] and method == "POST":
+        return True, False
+    return False, False
+
+
+def _is_verified_mcp_actor(actor: str) -> bool:
+    """True when actor is a non-empty `mcp:<principal>` identity with at least one alphanumeric character."""
+    if not actor.lower().startswith("mcp:"):
+        return False
+    suffix = actor[4:]
+    return bool(suffix) and any(ch.isalnum() for ch in suffix)
+
+
 def _int(value: str, name: str, low: int, high: int) -> int:
     if not value.isdigit() or not low <= int(value) <= high:
         raise _Refused(400, f"{name} is an integer from {low} to {high}")
@@ -618,6 +682,7 @@ def make_handler(
     signal_transport: SignalTransport | None = None,
     signal_system1: System1Client | None = None,
     synergy_factory: Callable[[], SynergyStore] | None = None,
+    mcp_token: str | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -630,6 +695,7 @@ def make_handler(
     importer = marketplace_import if marketplace_import is not None else MarketplaceImport()  # spec 0059
     expected = None if token is None else f"Bearer {token}".encode("utf-8")
     worker_expected = None if worker_token is None else f"Bearer {worker_token}".encode("utf-8")
+    mcp_expected = None if mcp_token is None else f"Bearer {mcp_token}".encode("utf-8")
     live_enabled = dispatcher is not None and dispatcher.live_enabled
     if chat is not None:
         secret_status = chat.secret_status
@@ -681,6 +747,7 @@ def make_handler(
 
         def _authorized(self) -> bool:
             self._worker_only = False
+            self._mcp_only = False
             self._box_claims: dict | None = None
             self._box_refusal: str | None = None
             given = self.headers.get("Authorization", "").encode("utf-8", errors="replace")
@@ -694,8 +761,11 @@ def make_handler(
             if worker_expected is not None and hmac.compare_digest(given, worker_expected):
                 self._worker_only = True  # spec 0044: the worker routes only
                 return True
+            if mcp_expected is not None and hmac.compare_digest(given, mcp_expected):
+                self._mcp_only = True  # D-0073 rule 5: hub-mcp's routes only
+                return True
             if expected is None:
-                return worker_expected is None  # make_server refuses this pairing; fail closed all the same
+                return worker_expected is None and mcp_expected is None  # fail closed if narrowed tokens set
             return hmac.compare_digest(given, expected)
 
         def _body(self, limit: int = MAX_BODY) -> dict:
@@ -729,6 +799,20 @@ def make_handler(
                 return self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": 'Bearer realm="loop-engine"'})
             if self._box_claims is not None:
                 return self._box_route(method, parts, url.query)
+            if self._mcp_only:
+                allowed_route, requires_actor = _mcp_route_allowed(method, parts)
+                if not allowed_route:
+                    self.close_connection = True
+                    return self._send(403, {"error": "the mcp token reaches hub-mcp's routes only",
+                                            "code": "mcp_token_route_forbidden"})
+                if requires_actor:
+                    verified_mcp = self._verified_actor()
+                    if verified_mcp is None or not _is_verified_mcp_actor(verified_mcp):
+                        self.close_connection = True
+                        return self._send(403, {
+                            "error": f"a mutating mcp token call requires a verified mcp:* {ACTOR_HEADER}",
+                            "code": "verified_actor_required",
+                        })
             if parts[:2] == ["workbench", "harness"]:
                 return self._harness(method, parts[2:], url.query)
             if self._worker_only:
@@ -988,6 +1072,7 @@ def make_handler(
             )
 
         def _steer(self, run_id: str, body: dict) -> None:
+            verified = self._verified_actor()
             message = body.get("message")
             if set(body) != {"message"} or not isinstance(message, str):
                 raise _Refused(400, 'the body is {"message": "..."} and nothing else')
@@ -999,10 +1084,11 @@ def make_handler(
                     raise _Refused(404, "no such run")
                 if summary["status"] in FINAL_STATUSES:
                     raise _Refused(409, f"the run is {summary['status']}, which is final; nothing to steer")
-                steer_id = store.enqueue_steer(run_id, message)
+                steer_id = store.enqueue_steer(run_id, message, actor=verified)
             self._send(202, {"run_id": run_id, "steer_id": steer_id, "queued": True})
 
         def _answer(self, run_id: str, body: dict) -> None:
+            verified = self._verified_actor()
             answer = body.get("answer")
             if set(body) != {"answer"} or answer not in ("YES", "NO"):
                 raise _Refused(400, 'the body is {"answer": "YES"} or {"answer": "NO"} and nothing else')
@@ -1017,18 +1103,20 @@ def make_handler(
                 try:
                     if store.pending_ask(run_id) is None:
                         raise _Refused(409, "the question was answered meanwhile")
-                    store.answer_ask(run_id, answer)
+                    store.answer_ask(run_id, answer, actor=verified)
                 finally:
                     store.unlock_run(run_id)
             self._send(202, {"run_id": run_id, "answer": answer, "recorded": True})
 
         def _start(self, body: dict) -> None:
+            self._verified_actor()
             if dispatcher is None:
                 raise _Refused(403, DISPATCH_OFF)
             started = dispatcher.start(body)
             self._send(202, started, {"Location": f"/runs/{started['run_id']}"})
 
         def _resume(self, run_id: str, body: dict) -> None:
+            self._verified_actor()
             if dispatcher is None:
                 raise _Refused(403, DISPATCH_OFF)
             started = dispatcher.resume(run_id, body)
@@ -1819,6 +1907,16 @@ def make_handler(
                 packet = store.get_handoff(urllib.parse.unquote(rest[0]))
             return self._send(200, resume_payload(packet))
 
+        def _verified_actor(self) -> str | None:
+            """The validated X-Central-Hub-Actor header when sent (400 if malformed), else None."""
+            raw = self.headers.get(ACTOR_HEADER)
+            if raw is None:
+                return None
+            try:
+                return check_change_actor(raw)
+            except WorkbenchInvalid:
+                raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+
         def _workbench_actor(self) -> str:
             try:
                 return check_change_actor(self.headers.get(ACTOR_HEADER))
@@ -2049,6 +2147,7 @@ def make_handler(
                 raise _Refused(405, "method not allowed")
             if work_factory is None:
                 raise _Refused(503, TASKS_OFF)
+            verified_actor = self._verified_actor()
             key = check_task_id(urllib.parse.unquote(rest[0])) if rest else None
             if query and not (key is None and method == "GET"):
                 raise _Refused(400, "only the task list takes a query")
@@ -2058,7 +2157,7 @@ def make_handler(
                 if filters is not None:
                     return self._send(200, store.list_tasks(**filters))
                 if key is None:
-                    made = store.create_task(body)
+                    made = store.create_task(body, trusted_actor=verified_actor)
                     return self._send(201, made, {"Location": f"/workbench/tasks/{made['task']['id']}"})
                 if method == "GET":
                     detail = store.task_detail(key)
@@ -2066,9 +2165,9 @@ def make_handler(
                         raise WorkbenchNotFound("no such task")
                     return self._send(200, detail)
                 if method == "PATCH":
-                    return self._send(200, store.update_task(key, body))
+                    return self._send(200, store.update_task(key, body, trusted_actor=verified_actor))
                 action = route[1]
-                answer = getattr(store, action)(key, body)
+                answer = getattr(store, action)(key, body, trusted_actor=verified_actor)
                 self._send(201 if action == "comment" else 200, answer)
 
         # --- the harness queue (spec 0044) ---------------------------------------------------------------------------
@@ -2172,12 +2271,12 @@ def make_handler(
                 if query:
                     raise _Refused(400, "POST /workbench/facts takes no query")
                 body = self._body(MAX_BODY + 16 * 1024)  # evidence_text is up to 16,000 characters
-                try:
-                    actor = check_change_actor(self.headers.get(ACTOR_HEADER))
-                except WorkbenchInvalid:
-                    raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+                verified_actor = self._verified_actor()
                 with contextlib.closing(facts_factory()) as store:
-                    fact = store.assert_fact(body, actor=actor)
+                    if verified_actor is not None:
+                        fact = store.assert_fact(body, trusted_actor=verified_actor)
+                    else:
+                        fact = store.assert_fact(body, actor=check_change_actor(None))
                 return self._send(201, {"fact": fact}, {"Location": f"/workbench/facts?subject={urllib.parse.quote(fact['subject'], safe='')}"})
             if len(rest) == 2:
                 return self._analyze(query)
@@ -2589,6 +2688,7 @@ def make_server(
     signal_transport: SignalTransport | None = None,
     signal_system1: System1Client | None = None,
     synergy_factory: Callable[[], SynergyStore] | None = None,
+    mcp_token: str | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -2598,6 +2698,13 @@ def make_server(
             raise StartupError("a worker token needs --bearer-token-env too; refusing to start")
         if len(worker_token) < MIN_TOKEN or hmac.compare_digest(worker_token.encode("utf-8"), token.encode("utf-8")):
             raise StartupError(f"the worker token must be at least {MIN_TOKEN} characters and not the bearer token")
+    if mcp_token is not None:
+        if token is None:
+            raise StartupError("an mcp token needs --bearer-token-env too; refusing to start")
+        if len(mcp_token) < MIN_TOKEN or hmac.compare_digest(mcp_token.encode("utf-8"), token.encode("utf-8")):
+            raise StartupError(f"the mcp token must be at least {MIN_TOKEN} characters and not the bearer token")
+        if worker_token is not None and hmac.compare_digest(mcp_token.encode("utf-8"), worker_token.encode("utf-8")):
+            raise StartupError("the mcp token must not equal the worker token")
     server_class: type[ThreadingHTTPServer] = _Server
     if ":" in host:
         import socket
@@ -2611,7 +2718,7 @@ def make_server(
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
-                     signals_factory, signal_transport, signal_system1, synergy_factory),
+                     signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token),
     )
     server.daemon_threads = True
     return server

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
 import json
 import re
 import secrets
@@ -45,7 +46,14 @@ from typing import Any, Callable, Iterator
 
 from .checkpoint import canonical_json, iso_utc
 from .policy_gate import as_utc, utc_now
-from .workbench import WorkbenchConflict, WorkbenchError, WorkbenchInvalid, WorkbenchNotFound, _text
+from .workbench import (
+    WorkbenchConflict,
+    WorkbenchError,
+    WorkbenchInvalid,
+    WorkbenchNotFound,
+    _text,
+    check_change_actor,
+)
 
 TASK_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
 ACTOR = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -120,8 +128,23 @@ def check_task_id(value: Any, what: str = "id") -> str:
     return _pattern(value, what, TASK_ID, "1 to 80 lower-case letters, digits, '.', '_' or '-', starting with a letter or digit")
 
 
+_WORK_ACTOR_OUT = re.compile(r"[^a-z0-9._-]")
+WORK_ACTOR_MAX = 64
+
+
 def check_actor(value: Any, what: str = "actor") -> str:
     return _pattern(value, what, ACTOR, "1 to 64 lower-case letters, digits, '.', '_' or '-', starting with a letter or digit")
+
+
+def work_actor_from_header(actor: str) -> str:
+    """Deterministically map a verified X-Central-Hub-Actor header into work_store's actor alphabet."""
+    verified = check_change_actor(actor)
+    lowered = verified.lower()
+    normalized = _WORK_ACTOR_OUT.sub("-", lowered)
+    if len(normalized) > WORK_ACTOR_MAX:
+        digest = hashlib.sha256(lowered.encode("utf-8")).hexdigest()[:8]
+        normalized = f"{normalized[:WORK_ACTOR_MAX - 9]}-{digest}"
+    return check_actor(normalized)
 
 
 def _choice(value: Any, what: str, choices: tuple[str, ...]) -> str:
@@ -400,8 +423,10 @@ class WorkStore:
 
     # --- writes ------------------------------------------------------------------------------------------------------
 
-    def create_task(self, data: Any) -> dict:
-        fields, actor = check_new_task(data)
+    def create_task(self, data: Any, *, trusted_actor: str | None = None) -> dict:
+        fields, body_actor = check_new_task(data)
+        verified = check_change_actor(trusted_actor) if trusted_actor is not None else None
+        actor = work_actor_from_header(verified) if verified is not None else body_actor
         task_id = fields.pop("id", None) or slug_from_title(fields["title"])
         now = self._now()
         with self._tx():
@@ -420,15 +445,20 @@ class WorkStore:
                 f"INSERT INTO work_tasks ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
                 tuple(self._param(values[c]) for c in columns),
             )
-            meta = {"status": fields["status"], "priority": fields["priority"]}
+            meta: dict[str, Any] = {"status": fields["status"], "priority": fields["priority"]}
             if fields["run_id"] is not None:
                 meta["run_id"] = fields["run_id"]
+            if verified is not None:
+                meta["verified_actor"] = verified
             events = [self._append(task_id, "created", actor, now, to_agent=fields["assignee_agent_id"], meta=meta)]
             return self._answer(task_id, events)
 
-    def update_task(self, task_id: str, data: Any) -> dict:
+    def update_task(self, task_id: str, data: Any, *, trusted_actor: str | None = None) -> dict:
         check_task_id(task_id)
-        changes, expected, actor = check_patch(data)
+        changes, expected, body_actor = check_patch(data)
+        verified = check_change_actor(trusted_actor) if trusted_actor is not None else None
+        actor = work_actor_from_header(verified) if verified is not None else body_actor
+        extra_meta = {"verified_actor": verified} if verified is not None else {}
         now = self._now()
         with self._tx():
             current = self._current(task_id, expected)
@@ -449,21 +479,31 @@ class WorkStore:
             events = []
             if "status" in changed:
                 events.append(self._append(task_id, "status_changed", actor, now,
-                                           meta={"from": current["status"], "to": merged["status"]}))
+                                           meta={"from": current["status"], "to": merged["status"], **extra_meta}))
             if "run_id" in changed and merged["run_id"] is not None:
                 events.append(self._append(task_id, "run_linked", actor, now,
-                                           meta={"run_id": merged["run_id"], "previous": current["run_id"]}))
+                                           meta={"run_id": merged["run_id"], "previous": current["run_id"],
+                                                 **extra_meta}))
             rest = [k for k in changed if k not in ("status",) and not (k == "run_id" and merged["run_id"] is not None)]
             if rest:
-                events.append(self._append(task_id, "updated", actor, now, meta={"fields": sorted(rest)}))
+                events.append(self._append(task_id, "updated", actor, now,
+                                           meta={"fields": sorted(rest), **extra_meta}))
             return self._answer(task_id, events)
 
-    def claim(self, task_id: str, data: Any) -> dict:
+    def claim(self, task_id: str, data: Any, *, trusted_actor: str | None = None) -> dict:
         check_task_id(task_id)
         _known(data, ("actor", "expected_version", "force", "force_reason"))
-        if "actor" not in data:
-            raise WorkbenchInvalid("a claim names its actor")
-        actor, expected, reason = check_actor(data["actor"]), _optional_version(data), _force(data)
+        if trusted_actor is not None:
+            if "actor" in data and data["actor"] is not None:
+                check_actor(data["actor"])
+            verified: str | None = check_change_actor(trusted_actor)
+            actor = work_actor_from_header(verified)
+        else:
+            if "actor" not in data:
+                raise WorkbenchInvalid("a claim names its actor")
+            verified = None
+            actor = check_actor(data["actor"])
+        expected, reason = _optional_version(data), _force(data)
         now = self._now()
         with self._tx():
             current = self._current(task_id, expected)
@@ -481,15 +521,25 @@ class WorkStore:
             meta: dict = {"status_from": current["status"], "status_to": merged["status"], "forced": reason is not None}
             if reason is not None:
                 meta.update(force_reason=reason, previous_claimant=holder)
+            if verified is not None:
+                meta["verified_actor"] = verified
             events = [self._append(task_id, "claimed", actor, now, from_agent=holder, to_agent=actor, meta=meta)]
             return self._answer(task_id, events)
 
-    def release(self, task_id: str, data: Any) -> dict:
+    def release(self, task_id: str, data: Any, *, trusted_actor: str | None = None) -> dict:
         check_task_id(task_id)
         _known(data, ("actor", "expected_version", "force", "force_reason", "note"))
-        if "actor" not in data:
-            raise WorkbenchInvalid("a release names its actor")
-        actor, expected, reason = check_actor(data["actor"]), _optional_version(data), _force(data)
+        if trusted_actor is not None:
+            if "actor" in data and data["actor"] is not None:
+                check_actor(data["actor"])
+            verified: str | None = check_change_actor(trusted_actor)
+            actor = work_actor_from_header(verified)
+        else:
+            if "actor" not in data:
+                raise WorkbenchInvalid("a release names its actor")
+            verified = None
+            actor = check_actor(data["actor"])
+        expected, reason = _optional_version(data), _force(data)
         note = _plain(data.get("note", ""), "note", 0, BODY_MAX, multiline=True)
         now = self._now()
         with self._tx():
@@ -506,16 +556,28 @@ class WorkStore:
             meta: dict = {"status_from": current["status"], "status_to": merged["status"], "forced": reason is not None}
             if reason is not None:
                 meta["force_reason"] = reason
+            if verified is not None:
+                meta["verified_actor"] = verified
             events = [self._append(task_id, "released", actor, now, from_agent=holder, body=note, meta=meta)]
             return self._answer(task_id, events)
 
-    def handoff(self, task_id: str, data: Any) -> dict:
+    def handoff(self, task_id: str, data: Any, *, trusted_actor: str | None = None) -> dict:
         check_task_id(task_id)
         _known(data, ("actor", "to_agent", "note", "status", "expected_version"))
-        for required in ("actor", "to_agent", "note"):
+        for required in ("to_agent", "note"):
             if required not in data:
                 raise WorkbenchInvalid(f"a handoff names its {required}")
-        actor, to_agent = check_actor(data["actor"]), check_actor(data["to_agent"], "to_agent")
+        if trusted_actor is not None:
+            if "actor" in data and data["actor"] is not None:
+                check_actor(data["actor"])
+            verified: str | None = check_change_actor(trusted_actor)
+            actor = work_actor_from_header(verified)
+        else:
+            if "actor" not in data:
+                raise WorkbenchInvalid("a handoff names its actor")
+            verified = None
+            actor = check_actor(data["actor"])
+        to_agent = check_actor(data["to_agent"], "to_agent")
         if to_agent == actor:
             raise WorkbenchInvalid("to_agent is another agent than the actor")
         note = _plain(data["note"], "note", 1, BODY_MAX, multiline=True)
@@ -536,19 +598,29 @@ class WorkStore:
             merged = {**current, "assignee_agent_id": to_agent, "claimed_by": None, "claimed_at": None,
                       "status": new_status}
             self._save(task_id, merged, current["version"], now)
-            meta = {"status_from": current["status"], "status_to": new_status,
-                    "previous_assignee": current["assignee_agent_id"]}
+            meta: dict[str, Any] = {"status_from": current["status"], "status_to": new_status,
+                                    "previous_assignee": current["assignee_agent_id"]}
+            if verified is not None:
+                meta["verified_actor"] = verified
             events = [self._append(task_id, "handoff", actor, now, from_agent=actor, to_agent=to_agent, body=note,
                                    meta=meta)]
             return self._answer(task_id, events)
 
-    def comment(self, task_id: str, data: Any) -> dict:
+    def comment(self, task_id: str, data: Any, *, trusted_actor: str | None = None) -> dict:
         check_task_id(task_id)
         _known(data, ("actor", "body"))
-        for required in ("actor", "body"):
-            if required not in data:
-                raise WorkbenchInvalid(f"a comment names its {required}")
-        actor = check_actor(data["actor"])
+        if "body" not in data:
+            raise WorkbenchInvalid("a comment names its body")
+        if trusted_actor is not None:
+            if "actor" in data and data["actor"] is not None:
+                check_actor(data["actor"])
+            verified: str | None = check_change_actor(trusted_actor)
+            actor = work_actor_from_header(verified)
+        else:
+            if "actor" not in data:
+                raise WorkbenchInvalid("a comment names its actor")
+            verified = None
+            actor = check_actor(data["actor"])
         body = _plain(data["body"], "body", 1, BODY_MAX, multiline=True)
         if not body.strip():
             raise WorkbenchInvalid("body is not only spaces")
@@ -556,7 +628,8 @@ class WorkStore:
         with self._tx():
             if not self._exists(task_id):
                 raise WorkbenchNotFound("no such task")
-            events = [self._append(task_id, "comment", actor, now, body=body, meta={})]
+            meta = {"verified_actor": verified} if verified is not None else {}
+            events = [self._append(task_id, "comment", actor, now, body=body, meta=meta)]
             return self._answer(task_id, events)
 
     # --- inside a transaction ----------------------------------------------------------------------------------------

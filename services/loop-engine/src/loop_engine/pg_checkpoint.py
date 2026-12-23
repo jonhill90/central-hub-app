@@ -540,7 +540,7 @@ class PgCheckpointStore(CheckpointStore):
                 (run_id,),
             ).fetchall()
 
-    def enqueue_steer(self, run_id: str, message: str) -> int:
+    def enqueue_steer(self, run_id: str, message: str, *, actor: str | None = None) -> int:
         if not isinstance(message, str) or not 1 <= len(message) <= MAX_STEER:
             raise CheckpointError(f"a steer message is 1 to {MAX_STEER} characters")
         self._require_run(run_id)
@@ -550,7 +550,10 @@ class PgCheckpointStore(CheckpointStore):
                 " RETURNING steer_id",
                 (run_id, message, self._clock()),
             ).fetchone()
-            self._event(run_id, "steer", {"steer_id": row["steer_id"]})
+            body: dict[str, Any] = {"steer_id": row["steer_id"]}
+            if actor:
+                body["actor"] = actor
+            self._event(run_id, "steer", body)
         return int(row["steer_id"])
 
     def consume_steer(self, run_id: str, step_index: int) -> list[str]:

@@ -990,7 +990,7 @@ class CheckpointStore:
             for r in rows
         ]
 
-    def enqueue_steer(self, run_id: str, message: str) -> int:
+    def enqueue_steer(self, run_id: str, message: str, *, actor: str | None = None) -> int:
         """Leave a message for the next worker this run starts; it never edits a step already running."""
         if not isinstance(message, str) or not 1 <= len(message) <= MAX_STEER:
             raise CheckpointError(f"a steer message is 1 to {MAX_STEER} characters")
@@ -1000,7 +1000,10 @@ class CheckpointStore:
                 "INSERT INTO steer_inbox (run_id, message, created_at) VALUES (?, ?, ?)",
                 (run_id, message, self._clock()),
             )
-            self._event(run_id, "steer", {"steer_id": cursor.lastrowid})
+            body: dict[str, Any] = {"steer_id": cursor.lastrowid}
+            if actor:
+                body["actor"] = actor
+            self._event(run_id, "steer", body)
         return int(cursor.lastrowid)
 
     def consume_steer(self, run_id: str, step_index: int) -> list[str]:
@@ -1036,13 +1039,16 @@ class CheckpointStore:
                 pending = None
         return pending
 
-    def answer_ask(self, run_id: str, answer: str) -> None:
+    def answer_ask(self, run_id: str, answer: str, *, actor: str | None = None) -> None:
         if answer not in ("YES", "NO"):
             raise CheckpointError("an answer is YES or NO")
         ask = self.pending_ask(run_id)
         if ask is None:
             raise CheckpointError(f"run {run_id!r} has no question waiting for an answer")
-        self._event(run_id, "answer", {"answer": answer}, ask["node_id"], ask["step_index"])
+        body: dict[str, Any] = {"answer": answer}
+        if actor:
+            body["actor"] = actor
+        self._event(run_id, "answer", body, ask["node_id"], ask["step_index"])
 
     def answer_for(self, run_id: str, step_index: int) -> str | None:
         for event in self.events(run_id):

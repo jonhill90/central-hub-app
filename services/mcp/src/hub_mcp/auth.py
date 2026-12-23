@@ -14,6 +14,7 @@ loop_control.py sends to loop-engine as `X-Central-Hub-Actor`.
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import ipaddress
 import json
 import logging
@@ -52,11 +53,16 @@ KeyResolver = Callable[[str], Any]
 # their `finally`; the MCP SDK runs a stateless request's tool in a copy of this context.
 LOCAL_CALLER = "local-unauthenticated"
 _caller: contextvars.ContextVar[frozenset[str] | str | None] = contextvars.ContextVar("hub_mcp_caller", default=None)
-# Spec 0078: the verified caller's identity, `mcp:<preferred_username|sub>`, or None (no token, or no usable claim).
+# Spec 0078: the verified caller's identity, `mcp:<preferred_username|sub|azp>`, or None (no token, or no usable claim).
 _actor: contextvars.ContextVar[str | None] = contextvars.ContextVar("hub_mcp_actor", default=None)
+# True only inside a BearerAuthMiddleware OIDC request, so admin/write tools can fail closed when a verified token
+# carries no usable identity claim (`preferred_username`, `sub` or `azp`).
+_oidc_request: contextvars.ContextVar[bool] = contextvars.ContextVar("hub_mcp_oidc_request", default=False)
 ACTOR_PREFIX = "mcp:"
 ACTOR_MAX = 128  # loop-engine's X-Central-Hub-Actor: ^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$
+WORK_ACTOR_MAX = 64  # loop-engine's work_tasks/work_events actor: ^[a-z0-9][a-z0-9._-]{0,63}$
 _ACTOR_OUT = re.compile(r"[^A-Za-z0-9._:@-]")
+_WORK_ACTOR_OUT = re.compile(r"[^a-z0-9._-]")
 # Set once an HTTP app is built: from then on a tool that finds no caller refuses rather than taking itself for stdio.
 _http_app_built = False
 
@@ -70,15 +76,32 @@ def current_actor() -> str | None:
     return _actor.get()
 
 
+def is_oidc_request() -> bool:
+    """Whether the current execution context is an OIDC-authenticated HTTP request."""
+    return _oidc_request.get()
+
+
 def actor_from_claims(claims: Mapping[str, Any]) -> str | None:
-    """`mcp:` and the token's preferred_username (else its sub), every character outside loop-engine's actor alphabet
-    made '-', cut to 128 characters; None when neither claim names anyone."""
-    for claim in ("preferred_username", "sub"):
+    """`mcp:` and the token's preferred_username (else sub, else azp), every character outside loop-engine's actor
+    alphabet made '-', cut to 128 characters; None when no claim yields an alphanumeric principal."""
+    for claim in ("preferred_username", "sub", "azp"):
         value = claims.get(claim)
         if isinstance(value, str) and value.strip("-. "):
             name = _ACTOR_OUT.sub("-", value.strip())
-            return (ACTOR_PREFIX + name)[:ACTOR_MAX]
+            if any(ch.isalnum() for ch in name):
+                return (ACTOR_PREFIX + name)[:ACTOR_MAX]
     return None
+
+
+def work_actor_from_principal(principal: str) -> str:
+    """Deterministically normalize a verified principal (e.g. `mcp:Alice`) into loop-engine's task-board actor
+    alphabet (`^[a-z0-9][a-z0-9._-]{0,63}$`)."""
+    lowered = principal.strip().lower()
+    normalized = _WORK_ACTOR_OUT.sub("-", lowered)
+    if len(normalized) > WORK_ACTOR_MAX:
+        digest = hashlib.sha256(lowered.encode("utf-8")).hexdigest()[:8]
+        normalized = f"{normalized[:WORK_ACTOR_MAX - 9]}-{digest}"
+    return normalized
 
 
 def http_app_built() -> bool:
@@ -428,12 +451,17 @@ class BearerAuthMiddleware:
             else:
                 await _send_json(send, 401, {"error": "unauthorized"}, self._challenge(scope, "invalid_token"))
             return
-        scope.setdefault("state", {})["hub_mcp_subject"] = claims.get("sub", "")
+        actor = actor_from_claims(claims)
+        state = scope.setdefault("state", {})
+        state["hub_mcp_subject"] = claims.get("sub", "")
+        state["hub_mcp_actor"] = actor
         reset = _caller.set(self.verifier.groups(claims))
-        reset_actor = _actor.set(actor_from_claims(claims))
+        reset_actor = _actor.set(actor)
+        reset_oidc = _oidc_request.set(True)
         try:
             await self.app(scope, receive, send)
         finally:
+            _oidc_request.reset(reset_oidc)
             _actor.reset(reset_actor)
             _caller.reset(reset)
 

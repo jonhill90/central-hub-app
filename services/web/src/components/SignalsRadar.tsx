@@ -134,23 +134,20 @@ export function SignalsRadar({
   const [newSourceCategory, setNewSourceCategory] = useState<string>('ai-research')
   const [newSourceUrl, setNewSourceUrl] = useState<string>('')
 
-  // Synchronous double-click / concurrent action lock + atomic WIP promotion slot reservation + stale-refresh epoch
+  // Synchronous double-click / concurrent action lock + atomic WIP promotion slot reservation + coalesced refresh state
   const inFlightRef = useRef<Set<string>>(new Set())
   const promotionGuardRef = useRef(createPromotionSlotGuard(MAX_ACTIVE_SIGNALS))
   const countsByStatusRef = useRef<Record<SignalStatus, number>>(countsByStatus)
   countsByStatusRef.current = countsByStatus
   const signalsEpochRef = useRef<number>(0)
   const activeTriageCountRef = useRef<number>(0)
-  const refreshSeqRef = useRef<number>(0)
-  const pendingRefreshRef = useRef<{
-    seq: number
-    intent: {
-      category?: string
-      status?: SignalFilterStatus
-      sourceId?: string
-      q?: string
-    }
-  } | null>(null)
+  const refreshQueuedRef = useRef<boolean>(false)
+  const latestFilterRef = useRef<{
+    category: string
+    status: SignalFilterStatus
+    sourceId: string
+    q: string
+  }>({ category: 'all', status: 'all', sourceId: 'all', q: '' })
 
   const lockKey = useCallback((key: string): boolean => {
     if (inFlightRef.current.has(key)) return false
@@ -247,20 +244,26 @@ export function SignalsRadar({
   const refreshSignals = useCallback(
     async (overrides?: { category?: string; status?: SignalFilterStatus; sourceId?: string; q?: string }) => {
       if (!isLive) return
-      const cat = overrides?.category ?? categoryFilter
-      const st = overrides?.status ?? statusFilter
-      const src = overrides?.sourceId ?? sourceFilter
-      const qVal = (overrides?.q ?? queryInput).trim()
-      const nextIntent = { category: cat, status: st, sourceId: src, q: qVal }
-      const seq = ++refreshSeqRef.current
+      if (overrides) {
+        latestFilterRef.current = {
+          category: overrides.category ?? latestFilterRef.current.category,
+          status: overrides.status ?? latestFilterRef.current.status,
+          sourceId: overrides.sourceId ?? latestFilterRef.current.sourceId,
+          q: (overrides.q ?? latestFilterRef.current.q).trim(),
+        }
+      }
+      if (activeTriageCountRef.current > 0) {
+        refreshQueuedRef.current = true
+        return
+      }
       const key = 'refresh:signals'
       if (!lockKey(key)) {
-        pendingRefreshRef.current = { seq, intent: nextIntent }
+        refreshQueuedRef.current = true
         return
       }
       const reqEpoch = ++signalsEpochRef.current
-      let shouldRetryAfterUnlock = false
       try {
+        const { category: cat, status: st, sourceId: src, q: qVal } = latestFilterRef.current
         const params = new URLSearchParams()
         if (cat && cat !== 'all') params.set('category', cat)
         if (st && st !== 'all') params.set('status', st)
@@ -270,11 +273,7 @@ export function SignalsRadar({
         const qs = params.toString()
         const res = await requestJson<SignalsListResult>('GET', qs ? `${SIGNALS_API}?${qs}` : SIGNALS_API)
         if (reqEpoch !== signalsEpochRef.current || activeTriageCountRef.current > 0) {
-          // Preserve the highest-sequence discarded filter/refresh intent so it retries once in-flight triage settles.
-          if (pendingRefreshRef.current === null || seq >= pendingRefreshRef.current.seq) {
-            pendingRefreshRef.current = { seq, intent: nextIntent }
-          }
-          shouldRetryAfterUnlock = activeTriageCountRef.current === 0
+          refreshQueuedRef.current = true
           return
         }
         if (res.ok && res.result) {
@@ -287,16 +286,13 @@ export function SignalsRadar({
         }
       } finally {
         unlockKey(key)
-        if ((shouldRetryAfterUnlock || pendingRefreshRef.current !== null) && activeTriageCountRef.current === 0) {
-          const pending = pendingRefreshRef.current
-          if (pending !== null) {
-            pendingRefreshRef.current = null
-            void refreshSignals(pending.intent)
-          }
+        if (refreshQueuedRef.current && activeTriageCountRef.current === 0) {
+          refreshQueuedRef.current = false
+          void refreshSignals()
         }
       }
     },
-    [isLive, lockKey, unlockKey, categoryFilter, statusFilter, sourceFilter, queryInput],
+    [isLive, lockKey, unlockKey],
   )
 
   const refreshSources = useCallback(async () => {
@@ -367,10 +363,9 @@ export function SignalsRadar({
         activeTriageCountRef.current = Math.max(0, activeTriageCountRef.current - 1)
         if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
         unlockKey(key)
-        if (activeTriageCountRef.current === 0 && pendingRefreshRef.current !== null) {
-          const pending = pendingRefreshRef.current
-          pendingRefreshRef.current = null
-          void refreshSignals(pending.intent)
+        if (activeTriageCountRef.current === 0 && refreshQueuedRef.current && !inFlightRef.current.has('refresh:signals')) {
+          refreshQueuedRef.current = false
+          void refreshSignals()
         }
       }
     },
@@ -441,7 +436,10 @@ export function SignalsRadar({
         const res = await requestJson<{ deleted: boolean; source_id: string }>('DELETE', signalSourcePath(sourceId))
         if (res.ok && res.result?.deleted) {
           setSources((prev) => prev.filter((s) => s.source_id !== sourceId))
-          if (sourceFilter === sourceId) setSourceFilter('all')
+          if (sourceFilter === sourceId) {
+            setSourceFilter('all')
+            latestFilterRef.current = { ...latestFilterRef.current, sourceId: 'all' }
+          }
           setFlashNotice({ tone: 'ok', text: `Removed feed source ${sourceId}.` })
         } else {
           setFlashNotice({ tone: 'err', text: sentence(res.error ?? 'could not delete source') })
@@ -738,7 +736,11 @@ export function SignalsRadar({
                       aria-label="Keyword search signals"
                       data-testid="filter-query-input"
                       value={queryInput}
-                      onChange={(e) => setQueryInput(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setQueryInput(val)
+                        latestFilterRef.current = { ...latestFilterRef.current, q: val.trim() }
+                      }}
                       placeholder="Search title, topic, entity, author…"
                       maxLength={200}
                       className="h-9 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] pl-8 pr-2.5 text-[13px] text-[var(--text)]"

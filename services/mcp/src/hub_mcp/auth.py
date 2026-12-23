@@ -106,6 +106,30 @@ def actor_from_claims(claims: Mapping[str, Any]) -> str | None:
     return None
 
 
+def verified_actor_from_claims(claims: Mapping[str, Any]) -> str | None:
+    """Loss-resistant OIDC principal derivation used by BearerAuthMiddleware: matches `actor_from_claims` verbatim
+    when the claim fits within 124 allowed characters without loss, and appends a 12-hex SHA-256 digest of the exact
+    untruncated `(claim, raw_value)` whenever character replacement or truncation occurs so distinct OIDC principals
+    never collide before downstream hashing."""
+    max_suffix = ACTOR_MAX - len(ACTOR_PREFIX)
+    for claim in ("preferred_username", "sub", "azp"):
+        value = claims.get(claim)
+        if isinstance(value, str) and value.strip("-. "):
+            raw = value.strip()
+            sanitized = _ACTOR_OUT.sub("-", raw)
+            if not any(ch.isalnum() for ch in sanitized[:max_suffix]):
+                continue
+            if len(raw) <= max_suffix and sanitized == raw:
+                candidate = ACTOR_PREFIX + raw
+            else:
+                digest = hashlib.sha256(f"{claim}:{raw}".encode("utf-8")).hexdigest()[:12]
+                prefix = sanitized[: max_suffix - 13].rstrip("-") or "u"
+                candidate = f"{ACTOR_PREFIX}{prefix}-{digest}"
+            if is_valid_verified_actor(candidate):
+                return candidate
+    return None
+
+
 def work_actor_from_principal(principal: str) -> str:
     """Deterministically map a verified principal (e.g. `mcp:Alice`) into loop-engine's task-board actor alphabet
     (`^[a-z0-9][a-z0-9._-]{0,63}$`) with a 12-hex SHA-256 digest of the exact unmodified principal so lossy
@@ -463,7 +487,7 @@ class BearerAuthMiddleware:
             else:
                 await _send_json(send, 401, {"error": "unauthorized"}, self._challenge(scope, "invalid_token"))
             return
-        actor = actor_from_claims(claims)
+        actor = verified_actor_from_claims(claims)
         state = scope.setdefault("state", {})
         state["hub_mcp_subject"] = claims.get("sub", "")
         state["hub_mcp_actor"] = actor

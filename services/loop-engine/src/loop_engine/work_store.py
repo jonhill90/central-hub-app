@@ -470,6 +470,11 @@ class WorkStore:
             changed = [k for k, v in changes.items() if current[k] != v]
             if not changed:
                 return self._answer(task_id, [])
+            if (verified is not None and current["claimed_by"] not in (None, actor)
+                    and ("status" in changed or "assignee_agent_id" in changed)):
+                raise WorkbenchConflict(
+                    "the task is claimed by another agent; only its holder may change its status or assignee"
+                )
             merged = {**current, **changes}
             if "status" in changed and merged["status"] in CLOSED_STATUSES:
                 merged["claimed_by"], merged["claimed_at"] = None, None

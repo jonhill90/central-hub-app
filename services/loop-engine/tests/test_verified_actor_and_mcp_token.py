@@ -149,9 +149,16 @@ def test_distinct_principals_cannot_release_or_handoff_each_others_tasks(live_se
         assert mcp("POST", "/workbench/tasks/t-own/release", {}, headers=other)[0] == 409
         assert mcp("POST", "/workbench/tasks/t-own/handoff", {"to_agent": "codex", "note": "steal"}, headers=other)[0] == 409
         assert mcp("POST", "/workbench/tasks/t-own/claim", {}, headers=other)[0] == 409
+        # PATCH cannot close (done/cancelled) or reassign a task claimed by another verified principal.
+        assert mcp("PATCH", "/workbench/tasks/t-own", {"expected_version": 2, "status": "done"}, headers=other)[0] == 409
+        assert mcp("PATCH", "/workbench/tasks/t-own", {"expected_version": 2, "status": "cancelled"}, headers=other)[0] == 409
+        assert mcp("PATCH", "/workbench/tasks/t-own", {"expected_version": 2, "assignee_agent_id": "codex"}, headers=other)[0] == 409
 
-    # Original owner still releases cleanly.
+    # Original owner still releases cleanly, and can close its own claimed task via PATCH.
     assert mcp("POST", "/workbench/tasks/t-own/release", {}, headers=alice_at)[0] == 200
+    assert mcp("POST", "/workbench/tasks/t-own/claim", {}, headers=alice_at)[0] == 200
+    s, closed, _ = mcp("PATCH", "/workbench/tasks/t-own", {"expected_version": 4, "status": "done"}, headers=alice_at)
+    assert s == 200 and closed["task"]["status"] == "done" and closed["task"]["claimed_by"] is None
 
 
 def test_verified_header_overrides_spoofed_body_actor_on_facts_and_records_audit(live_server):

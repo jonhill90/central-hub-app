@@ -90,6 +90,52 @@ def test_work_actor_from_principal_avoids_lossy_normalization_and_truncation_col
     assert all(WORK_ACTOR_RE.fullmatch(m) for m in mapped)
 
 
+def test_verified_actor_from_claims_preserves_uniqueness_beyond_header_limit_and_sanitization():
+    # Principals that differ ONLY after the 124-char suffix limit, or ONLY in sanitized characters, stay distinct.
+    distinct_claims = [
+        {"sub": "u" * 124 + "1"},
+        {"sub": "u" * 124 + "2"},
+        {"sub": "a b"},
+        {"sub": "a<b"},
+        {"sub": "a-b"},
+        {"preferred_username": "a b"},
+    ]
+    derived = [auth.verified_actor_from_claims(c) for c in distinct_claims]
+    assert all(d is not None and len(d) <= 128 and auth.is_valid_verified_actor(d) for d in derived), derived
+    assert len(set(derived)) == len(distinct_claims), derived
+    # Corresponding task-board actors are also mutually distinct.
+    work_actors = [auth.work_actor_from_principal(d) for d in derived]
+    assert len(set(work_actors)) == len(distinct_claims), work_actors
+    # Degenerate 124-hyphen prefix with trailing alnum still fails closed.
+    assert auth.verified_actor_from_claims({"sub": "-" * 124 + "a"}) is None
+    # Clean lossless principals stay unchanged verbatim.
+    assert auth.verified_actor_from_claims({"preferred_username": "rex"}) == "mcp:rex"
+    assert auth.verified_actor_from_claims({"preferred_username": "Alice.Dev"}) == "mcp:Alice.Dev"
+
+
+def test_oidc_long_principals_differing_past_124_chars_get_distinct_headers_over_http(clean_env, tmp_path):
+    token_file = tmp_path / "loop-token"
+    token_file.write_text(LOOP_TOKEN)
+    with MockTasks() as tasks_api:
+        clean_env.setenv(loop_control.URL_ENV, tasks_api.url)
+        clean_env.setenv(loop_control.TOKEN_FILE_ENV, str(token_file))
+        app = server.build_http_app(oidc=_config(), key_resolver=lambda _t: KEY.public_key())
+        jwt_one = _signed_token({"sub": "u" * 124 + "1", "groups": ["lab-admins"]})
+        jwt_two = _signed_token({"sub": "u" * 124 + "2", "groups": ["lab-admins"]})
+        with _Uvicorn(app) as base:
+            asyncio.run(asyncio.wait_for(
+                _session_calls(base, jwt_one, [("work_create", {"title": "Long 1", "task_id": "t-long-1"})]),
+                timeout=60,
+            ))
+            asyncio.run(asyncio.wait_for(
+                _session_calls(base, jwt_two, [("work_create", {"title": "Long 2", "task_id": "t-long-2"})]),
+                timeout=60,
+            ))
+    h1, h2 = (r["headers"]["X-Central-Hub-Actor"] for r in tasks_api.requests)
+    a1, a2 = (r["body"]["actor"] for r in tasks_api.requests)
+    assert h1 != h2 and a1 != a2 and len(h1) <= 128 and len(h2) <= 128
+
+
 def test_oidc_verified_principal_overwrites_spoofed_actor_on_all_work_write_tools(clean_env, tmp_path):
     token_file = tmp_path / "loop-token"
     token_file.write_text(LOOP_TOKEN)

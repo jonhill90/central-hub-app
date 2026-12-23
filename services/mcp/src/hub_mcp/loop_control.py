@@ -71,6 +71,7 @@ _TOKEN = re.compile(r"[\x21-\x7e]+")  # visible ASCII: nothing that could end or
 NOT_CONFIGURED = "loop_control_not_configured"
 MISCONFIGURED = "loop_control_misconfigured"
 FORBIDDEN = "forbidden_admin_required"
+FORBIDDEN_ACTOR = "forbidden_verified_actor_required"
 FORBIDDEN_READER = "forbidden_sign_in_required"
 UNREACHABLE = "loop_api_unreachable"
 TIMEOUT = "loop_api_timeout"
@@ -98,13 +99,15 @@ PASSED_CODES = frozenset({"paperclip_disabled", "approval_not_pending", "self_ap
                           "thread_archived", "thread_agent_mismatch", "agent_not_found", "harness_unavailable",
                           # spec 0082: the lease registry's refusals
                           "protected_branch_write_refused", "branch_lease_conflict", "path_overlap_conflict",
-                          "lease_holder_mismatch", "stale_fencing_token", "lease_upgrade_refused", "lease_mismatch"})
+                          "lease_holder_mismatch", "stale_fencing_token", "lease_upgrade_refused", "lease_mismatch",
+                          # D-0073 rule 5: scoped MCP token and verified actor enforcement
+                          "mcp_token_route_forbidden", "verified_actor_required"})
 # Spec 0082: a lease refusal also names the lease in the way (each a short id, label, path or time, scrubbed).
 LEASE_CODES = frozenset({"branch_lease_conflict", "path_overlap_conflict", "lease_holder_mismatch",
                          "stale_fencing_token", "lease_upgrade_refused", "lease_mismatch"})
 LEASE_FIELDS = ("lease_id", "holder_actor", "task_id", "expires_at", "branch", "path", "held_path")
-REASONS = frozenset({NOT_CONFIGURED, MISCONFIGURED, FORBIDDEN, FORBIDDEN_READER, UNREACHABLE, TIMEOUT, REDIRECT, BAD_RESPONSE,
-                     LOOP_API_ERROR, *STATUS_REASONS.values()})
+REASONS = frozenset({NOT_CONFIGURED, MISCONFIGURED, FORBIDDEN, FORBIDDEN_ACTOR, FORBIDDEN_READER, UNREACHABLE, TIMEOUT,
+                     REDIRECT, BAD_RESPONSE, LOOP_API_ERROR, *STATUS_REASONS.values()})
 
 
 class _Absent(Exception):
@@ -128,13 +131,16 @@ def admin_groups() -> frozenset[str]:
 
 
 def _check_caller(admin: bool = True) -> None:
-    """Admin tools need a group in HUB_MCP_ADMIN_GROUPS; a reader (admin=False) needs only a verified sign-in, whose
-    groups BearerAuthMiddleware has already checked against HUB_MCP_ALLOWED_GROUPS."""
+    """Admin tools need a group in HUB_MCP_ADMIN_GROUPS and, under OIDC HTTP auth, a verified caller principal
+    (preferred_username, sub, or azp); a reader (admin=False) needs only a verified sign-in, whose groups
+    BearerAuthMiddleware has already checked against HUB_MCP_ALLOWED_GROUPS."""
     refused = FORBIDDEN if admin else FORBIDDEN_READER
     caller = auth.current_caller()
     if isinstance(caller, frozenset):
         if admin and not caller & admin_groups():  # an empty HUB_MCP_ADMIN_GROUPS admits nobody
             raise _Absent(FORBIDDEN)
+        if admin and auth.is_oidc_request() and not auth.is_valid_verified_actor(auth.current_actor()):
+            raise _Absent(FORBIDDEN_ACTOR)
         return
     if caller == auth.LOCAL_CALLER:
         return

@@ -479,6 +479,7 @@ class CheckpointStore:
         *,
         dry_run: bool = True,
         parent_run_id: str | None = None,
+        actor: str | None = None,
     ) -> RunRecord:
         _check_new_run(run_id, graph_sha256, inputs, changed_files, dry_run)
         _check_parent(run_id, parent_run_id)
@@ -491,7 +492,10 @@ class CheckpointStore:
                     (run_id, graph_id, graph_sha256, canonical_json(inputs), now, now, canonical_json(changed_files),
                      int(dry_run), parent_run_id),
                 )
-                self._event(run_id, "created", {"graph_id": graph_id, "graph_sha256": graph_sha256})
+                created_body: dict[str, Any] = {"graph_id": graph_id, "graph_sha256": graph_sha256}
+                if actor:
+                    created_body["actor"] = actor
+                self._event(run_id, "created", created_body)
         except sqlite3.IntegrityError as exc:
             raise CheckpointError(f"run {run_id!r} already exists") from exc
         return self.get_run(run_id)  # type: ignore[return-value]
@@ -990,7 +994,7 @@ class CheckpointStore:
             for r in rows
         ]
 
-    def enqueue_steer(self, run_id: str, message: str) -> int:
+    def enqueue_steer(self, run_id: str, message: str, *, actor: str | None = None) -> int:
         """Leave a message for the next worker this run starts; it never edits a step already running."""
         if not isinstance(message, str) or not 1 <= len(message) <= MAX_STEER:
             raise CheckpointError(f"a steer message is 1 to {MAX_STEER} characters")
@@ -1000,7 +1004,10 @@ class CheckpointStore:
                 "INSERT INTO steer_inbox (run_id, message, created_at) VALUES (?, ?, ?)",
                 (run_id, message, self._clock()),
             )
-            self._event(run_id, "steer", {"steer_id": cursor.lastrowid})
+            body: dict[str, Any] = {"steer_id": cursor.lastrowid}
+            if actor:
+                body["actor"] = actor
+            self._event(run_id, "steer", body)
         return int(cursor.lastrowid)
 
     def consume_steer(self, run_id: str, step_index: int) -> list[str]:
@@ -1036,13 +1043,16 @@ class CheckpointStore:
                 pending = None
         return pending
 
-    def answer_ask(self, run_id: str, answer: str) -> None:
+    def answer_ask(self, run_id: str, answer: str, *, actor: str | None = None) -> None:
         if answer not in ("YES", "NO"):
             raise CheckpointError("an answer is YES or NO")
         ask = self.pending_ask(run_id)
         if ask is None:
             raise CheckpointError(f"run {run_id!r} has no question waiting for an answer")
-        self._event(run_id, "answer", {"answer": answer}, ask["node_id"], ask["step_index"])
+        body: dict[str, Any] = {"answer": answer}
+        if actor:
+            body["actor"] = actor
+        self._event(run_id, "answer", body, ask["node_id"], ask["step_index"])
 
     def answer_for(self, run_id: str, step_index: int) -> str | None:
         for event in self.events(run_id):

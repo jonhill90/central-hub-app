@@ -137,6 +137,7 @@ def run_graph(
     max_steps: int = MAX_STEPS,
     adopt: bool = False,
     dry_run: bool | None = None,
+    resume_actor: str | None = None,
 ) -> dict:
     """Start (or, with resume=True, continue) a run and return its receipt. Raises GraphInvalid before anything runs,
     and ResumeError when the run to resume does not exist or was started from a different graph. With adopt=True the
@@ -153,7 +154,7 @@ def run_graph(
     # One controller per run (spec 0020): a second one is refused here, before it reads the frontier or runs a step.
     store.lock_run(run_id)
     try:
-        return _start(data, store, executors, artifacts, run_id, inputs, resume, max_steps, adopt, dry_run)
+        return _start(data, store, executors, artifacts, run_id, inputs, resume, max_steps, adopt, dry_run, resume_actor)
     finally:
         store.unlock_run(run_id)
 
@@ -169,6 +170,7 @@ def _start(
     max_steps: int,
     adopt: bool = False,
     dry_run: bool | None = None,
+    resume_actor: str | None = None,
 ) -> dict:
     digest = graph_sha256(data)
     if resume:
@@ -183,7 +185,10 @@ def _start(
         if run.status in FINAL_STATUSES:
             return dict(run.receipt or {})
         if not (adopt and run.status == "RUNNING"):
-            store.record_event(run_id, "resumed", {"from_status": run.status})
+            resumed_body: dict[str, Any] = {"from_status": run.status}
+            if resume_actor:
+                resumed_body["actor"] = resume_actor
+            store.record_event(run_id, "resumed", resumed_body)
             store.set_run_status(run_id, "RUNNING")
     else:
         run = store.create_run(run_id, data["graph"], digest, dict(inputs or {}), dry_run=dry_run is not False)

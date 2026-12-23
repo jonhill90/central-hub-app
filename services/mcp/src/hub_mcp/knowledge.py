@@ -32,7 +32,7 @@ import re
 from collections import deque
 from pathlib import Path
 
-from hub_mcp import graph, loop_control, loops
+from hub_mcp import auth, graph, loop_control, loops
 
 ONTOLOGY_FILE = Path(__file__).with_name("ontology.json")
 ONTOLOGY = json.loads(ONTOLOGY_FILE.read_text(encoding="utf-8"))
@@ -563,9 +563,14 @@ def facts_assert(subject: str, predicate: str, object: str, trust_grade: str, ev
             if value is not None and (not isinstance(value, str) or not pattern.fullmatch(value)):
                 raise ValueError(what)
 
-    body = {k: v for k, v in {
-        "subject": subject, "predicate": predicate, "object": object, "trust_grade": trust_grade,
-        "evidence_kind": evidence_kind, "evidence_ref": evidence_ref, "evidence_sha256": evidence_sha256,
-        "evidence_text": evidence_text, "supersedes_fact_id": supersedes_fact_id, "source_run_id": source_run_id,
-        "actor": actor or DEFAULT_ACTOR}.items() if v is not None}
-    return loop_control._control(check, lambda: ("/workbench/facts", body))
+    def path_and_body() -> tuple[str, dict]:
+        # Server-side verified OIDC actor always overwrites any caller-supplied actor (D-0073 rule 5).
+        effective_actor = auth.current_actor() or actor or DEFAULT_ACTOR
+        body = {k: v for k, v in {
+            "subject": subject, "predicate": predicate, "object": object, "trust_grade": trust_grade,
+            "evidence_kind": evidence_kind, "evidence_ref": evidence_ref, "evidence_sha256": evidence_sha256,
+            "evidence_text": evidence_text, "supersedes_fact_id": supersedes_fact_id, "source_run_id": source_run_id,
+            "actor": effective_actor}.items() if v is not None}
+        return "/workbench/facts", body
+
+    return loop_control._control(check, path_and_body)

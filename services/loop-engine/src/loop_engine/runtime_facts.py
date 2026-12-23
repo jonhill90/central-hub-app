@@ -192,11 +192,15 @@ class RuntimeFactsStore:
 
     # --- writes ----------------------------------------------------------------------------------------------------------
 
-    def assert_fact(self, data: Any, *, actor: str | None = None) -> dict:
-        """One checked fact appended; its row as stored. `actor` is the caller's (the API's header) when the body names
-        none."""
+    def assert_fact(self, data: Any, *, actor: str | None = None, trusted_actor: str | None = None) -> dict:
+        """One checked fact appended; its row as stored. When `trusted_actor` (from a verified X-Central-Hub-Actor
+        header) is provided, it unconditionally overrides any actor field in the request body; otherwise `actor` is
+        the fallback when the body names none."""
         fact = check_assertion(data)
-        fact["actor"] = fact["actor"] or check_change_actor(actor)
+        if trusted_actor is not None:
+            fact["actor"] = check_change_actor(trusted_actor)
+        else:
+            fact["actor"] = fact["actor"] or check_change_actor(actor)
         now = self._clock()
         valid_from = fact["valid_from"] or now
         if fact["valid_to"] is not None and fact["valid_to"] <= valid_from:

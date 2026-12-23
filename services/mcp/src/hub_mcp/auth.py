@@ -14,6 +14,7 @@ loop_control.py sends to loop-engine as `X-Central-Hub-Actor`.
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import ipaddress
 import json
 import logging
@@ -52,11 +53,19 @@ KeyResolver = Callable[[str], Any]
 # their `finally`; the MCP SDK runs a stateless request's tool in a copy of this context.
 LOCAL_CALLER = "local-unauthenticated"
 _caller: contextvars.ContextVar[frozenset[str] | str | None] = contextvars.ContextVar("hub_mcp_caller", default=None)
-# Spec 0078: the verified caller's identity, `mcp:<preferred_username|sub>`, or None (no token, or no usable claim).
+# Spec 0078: the verified caller's identity, `mcp:<preferred_username|sub|azp>`, or None (no token, or no usable claim).
 _actor: contextvars.ContextVar[str | None] = contextvars.ContextVar("hub_mcp_actor", default=None)
+# True only inside a BearerAuthMiddleware OIDC request, so admin/write tools can fail closed when a verified token
+# carries no usable identity claim (`preferred_username`, `sub` or `azp`).
+_oidc_request: contextvars.ContextVar[bool] = contextvars.ContextVar("hub_mcp_oidc_request", default=False)
 ACTOR_PREFIX = "mcp:"
 ACTOR_MAX = 128  # loop-engine's X-Central-Hub-Actor: ^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$
+WORK_ACTOR_MAX = 64  # loop-engine's work_tasks/work_events actor: ^[a-z0-9][a-z0-9._-]{0,63}$
+_ACTOR_FULL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _ACTOR_OUT = re.compile(r"[^A-Za-z0-9._:@-]")
+_WORK_ACTOR_OUT = re.compile(r"[^a-z0-9._-]")
+_VERIFIED_DIGEST_TAG = re.compile(r":h:[0-9a-fA-F]{12}$", re.IGNORECASE)
+_RESERVED_CLAIM_PREFIXES = ("sub:", "azp:")
 # Set once an HTTP app is built: from then on a tool that finds no caller refuses rather than taking itself for stdio.
 _http_app_built = False
 
@@ -70,15 +79,80 @@ def current_actor() -> str | None:
     return _actor.get()
 
 
+def is_oidc_request() -> bool:
+    """Whether the current execution context is an OIDC-authenticated HTTP request."""
+    return _oidc_request.get()
+
+
+def is_valid_verified_actor(actor: str | None) -> bool:
+    """Validate the final serialized principal after truncation, matching loop-engine's actor check."""
+    if not isinstance(actor, str) or not _ACTOR_FULL.fullmatch(actor):
+        return False
+    if actor.lower().startswith(ACTOR_PREFIX):
+        suffix = actor[len(ACTOR_PREFIX):]
+        return bool(suffix) and any(ch.isalnum() for ch in suffix)
+    return any(ch.isalnum() for ch in actor)
+
+
 def actor_from_claims(claims: Mapping[str, Any]) -> str | None:
-    """`mcp:` and the token's preferred_username (else its sub), every character outside loop-engine's actor alphabet
-    made '-', cut to 128 characters; None when neither claim names anyone."""
-    for claim in ("preferred_username", "sub"):
+    """`mcp:` and the token's preferred_username (else sub, else azp), every character outside loop-engine's actor
+    alphabet made '-', cut to 128 characters; validated after truncation so punctuation-only prefixes fail closed."""
+    max_suffix = ACTOR_MAX - len(ACTOR_PREFIX)
+    for claim in ("preferred_username", "sub", "azp"):
         value = claims.get(claim)
         if isinstance(value, str) and value.strip("-. "):
-            name = _ACTOR_OUT.sub("-", value.strip())
-            return (ACTOR_PREFIX + name)[:ACTOR_MAX]
+            suffix = _ACTOR_OUT.sub("-", value.strip())[:max_suffix]
+            candidate = ACTOR_PREFIX + suffix
+            if is_valid_verified_actor(candidate):
+                return candidate
     return None
+
+
+def verified_actor_from_claims(claims: Mapping[str, Any]) -> str | None:
+    """Unambiguous OIDC principal derivation used by BearerAuthMiddleware for the configured OIDC issuer:
+    - `preferred_username` -> `mcp:<username>` (matching spec 0078) unless lossy or starting with a reserved
+      claim namespace (`sub:` / `azp:`) or ending with `:h:<12-hex>`;
+    - `sub` fallback -> `mcp:sub:<sub>` (disjoint from `preferred_username` and `azp`);
+    - `azp` fallback -> `mcp:azp:<azp>` (disjoint from `preferred_username` and `sub`).
+    Any whitespace-padded, sanitized, over-length, or reserved-tag claim appends `:h:<sha256[:12]>` over the
+    NUL-delimited `(iss, claim, raw_value)` so distinct claims never collide."""
+    iss = claims.get("iss") if isinstance(claims.get("iss"), str) else ""
+    for claim in ("preferred_username", "sub", "azp"):
+        value = claims.get(claim)
+        if isinstance(value, str) and value.strip("-. "):
+            raw = value.strip()
+            sanitized = _ACTOR_OUT.sub("-", raw)
+            ns = "" if claim == "preferred_username" else f"{claim}:"
+            max_body = ACTOR_MAX - len(ACTOR_PREFIX) - len(ns)
+            if not any(ch.isalnum() for ch in sanitized[:max_body]):
+                continue
+            reserved_prefix = claim == "preferred_username" and raw.lower().startswith(_RESERVED_CLAIM_PREFIXES)
+            lossy = (
+                value != raw
+                or len(raw) > max_body
+                or sanitized != raw
+                or reserved_prefix
+                or bool(_VERIFIED_DIGEST_TAG.search(raw))
+            )
+            if not lossy:
+                candidate = f"{ACTOR_PREFIX}{ns}{raw}"
+            else:
+                digest = hashlib.sha256(f"{iss}\x00{claim}\x00{value}".encode("utf-8")).hexdigest()[:12]
+                prefix = sanitized[: max_body - 15].rstrip("-:") or "u"
+                candidate = f"{ACTOR_PREFIX}{ns}{prefix}:h:{digest}"
+            if is_valid_verified_actor(candidate):
+                return candidate
+    return None
+
+
+def work_actor_from_principal(principal: str) -> str:
+    """Deterministically map a verified principal (e.g. `mcp:Alice`) into loop-engine's task-board actor alphabet
+    (`^[a-z0-9][a-z0-9._-]{0,63}$`) with a 12-hex SHA-256 digest of the exact unmodified principal so lossy
+    normalization (punctuation, case-folding, truncation) cannot collide distinct principals."""
+    exact = principal.strip()
+    slug = _WORK_ACTOR_OUT.sub("-", exact.lower())[: WORK_ACTOR_MAX - 13].rstrip("-") or "u"
+    digest = hashlib.sha256(exact.encode("utf-8")).hexdigest()[:12]
+    return f"{slug}-{digest}"
 
 
 def http_app_built() -> bool:
@@ -428,12 +502,17 @@ class BearerAuthMiddleware:
             else:
                 await _send_json(send, 401, {"error": "unauthorized"}, self._challenge(scope, "invalid_token"))
             return
-        scope.setdefault("state", {})["hub_mcp_subject"] = claims.get("sub", "")
+        actor = verified_actor_from_claims(claims)
+        state = scope.setdefault("state", {})
+        state["hub_mcp_subject"] = claims.get("sub", "")
+        state["hub_mcp_actor"] = actor
         reset = _caller.set(self.verifier.groups(claims))
-        reset_actor = _actor.set(actor_from_claims(claims))
+        reset_actor = _actor.set(actor)
+        reset_oidc = _oidc_request.set(True)
         try:
             await self.app(scope, receive, send)
         finally:
+            _oidc_request.reset(reset_oidc)
             _actor.reset(reset_actor)
             _caller.reset(reset)
 

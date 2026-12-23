@@ -664,6 +664,13 @@ def _serve(args: argparse.Namespace) -> int:
             worker_token = os.environ.get(args.worker_token_env, "")
             if not worker_token:
                 raise _Usage(f"{args.worker_token_env} is not set; refusing to start")
+        mcp_token = None
+        if args.mcp_token_env is not None:
+            if not ENV_NAME.match(args.mcp_token_env):
+                raise _Usage("--mcp-token-env takes the name of an environment variable, not a token")
+            mcp_token = os.environ.get(args.mcp_token_env, "")
+            if not mcp_token:
+                raise _Usage(f"{args.mcp_token_env} is not set; refusing to start")
         if not 0 <= args.chat_harness_wait <= 120:
             raise _Usage("--chat-harness-wait is from 0 to 120 seconds")
         check_bind(args.host, token)  # before the store is opened: a refused host reaches nothing
@@ -687,7 +694,7 @@ def _serve(args: argparse.Namespace) -> int:
             raise _Usage(f"the box tokens: {exc}") from None
         try:  # spec 0046: live boxes only when asked, and never with a cluster setting that cannot be used
             boxes = BoxController.from_env(live=True if args.allow_live_boxes else None,
-                                           secrets=tuple(t for t in (token, worker_token) if t), tokens=box_tokens)
+                                           secrets=tuple(t for t in (token, worker_token, mcp_token) if t), tokens=box_tokens)
         except BoxError as exc:
             raise _Usage(f"the agent boxes: {exc.detail}") from None
         factory = _existing_store(args, "serve")
@@ -738,7 +745,7 @@ def _serve(args: argparse.Namespace) -> int:
             worker_token=worker_token, vault=vault, box_controller=boxes, scheduler=scheduler,
             tty_sessions=ttys, watch_relay=watch,
             signals_factory=_signals_factory(args), signal_system1=_signal_system1(),
-            synergy_factory=_synergy_factory(args),
+            synergy_factory=_synergy_factory(args), mcp_token=mcp_token,
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)
@@ -1027,6 +1034,12 @@ def main(argv: list[str] | None = None) -> int:
         "--worker-token-env",
         metavar="VAR",
         help="a second bearer token, read from VAR, that reaches only the harness worker routes (spec 0044)",
+    )
+    serve.add_argument(
+        "--mcp-token-env",
+        metavar="VAR",
+        help="a route-narrowed bearer token, read from VAR, that reaches only hub-mcp's routes and requires a verified "
+        "mcp:* X-Central-Hub-Actor on mutations (D-0073 rule 5)",
     )
     serve.add_argument(
         "--chat-harness-wait", type=float, default=25.0, metavar="SECONDS",

@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 import urllib.parse
 
-from hub_mcp import loop_control, loops
+from hub_mcp import auth, loop_control, loops
 
 TASK_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,79}")
 ACTOR = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
@@ -232,25 +232,40 @@ def _path(task_id: str, action: str | None = None) -> str:
     return path + (f"/{action}" if action else "")
 
 
+def _effective_actor(given: str | None) -> str | None:
+    """Server-side verified OIDC actor wins over any caller-supplied actor parameter (D-0073 rule 5)."""
+    principal = auth.current_actor()
+    if principal:
+        return auth.work_actor_from_principal(principal)
+    return given
+
+
 def create(title: str, description: str | None = None, priority: str | None = None, status: str | None = None,
            assignee_agent_id: str | None = None, repo: str | None = None, spec_ref: str | None = None,
            labels: list[str] | None = None, acceptance: list[dict] | None = None, task_id: str | None = None,
            parent_task_id: str | None = None, run_id: str | None = None, actor: str | None = None,
            depends_on: list[str] | None = None) -> dict:
     """POST /workbench/tasks: a new task, and its `created` event."""
-    body = _given(title=title, description=description, priority=priority, status=status,
+    base = _given(title=title, description=description, priority=priority, status=status,
                   assignee_agent_id=assignee_agent_id, repo=repo, spec_ref=spec_ref, labels=labels,
                   acceptance=acceptance, parent_task_id=parent_task_id, run_id=run_id, actor=actor,
                   depends_on=depends_on)
     if task_id is not None:
-        body["id"] = task_id
+        base["id"] = task_id
 
     def check() -> None:
         if status in ("done", "cancelled"):
             raise ValueError("a new task is not done or cancelled")
-        _check_fields({**body, "title": title, **({"task_id": task_id} if task_id is not None else {})})
+        _check_fields({**base, "title": title, **({"task_id": task_id} if task_id is not None else {})})
 
-    return loop_control._control(check, lambda: ("/workbench/tasks", body))
+    def path_and_body() -> tuple[str, dict]:
+        body = dict(base)
+        effective = _effective_actor(actor)
+        if effective is not None:
+            body["actor"] = effective
+        return "/workbench/tasks", body
+
+    return loop_control._control(check, path_and_body)
 
 
 def claim(task_id: str, actor: str, expected_version: int | None = None, force: bool = False,
@@ -269,10 +284,13 @@ def claim(task_id: str, actor: str, expected_version: int | None = None, force: 
                 raise ValueError("force_reason goes with force: true")
             _check_text(force_reason, "force_reason", 1, REASON_MAX)
 
-    body = _given(actor=actor, expected_version=expected_version, force_reason=force_reason)
-    if force:
-        body["force"] = True
-    return loop_control._control(check, lambda: (_path(task_id, "claim"), body))
+    def path_and_body() -> tuple[str, dict]:
+        body = _given(actor=_effective_actor(actor), expected_version=expected_version, force_reason=force_reason)
+        if force:
+            body["force"] = True
+        return _path(task_id, "claim"), body
+
+    return loop_control._control(check, path_and_body)
 
 
 def release(task_id: str, actor: str, note: str | None = None, expected_version: int | None = None,
@@ -289,10 +307,14 @@ def release(task_id: str, actor: str, note: str | None = None, expected_version:
         if force_reason is not None:
             _check_text(force_reason, "force_reason", 1, REASON_MAX)
 
-    body = _given(actor=actor, note=note, expected_version=expected_version, force_reason=force_reason)
-    if force:
-        body["force"] = True
-    return loop_control._control(check, lambda: (_path(task_id, "release"), body))
+    def path_and_body() -> tuple[str, dict]:
+        body = _given(actor=_effective_actor(actor), note=note, expected_version=expected_version,
+                      force_reason=force_reason)
+        if force:
+            body["force"] = True
+        return _path(task_id, "release"), body
+
+    return loop_control._control(check, path_and_body)
 
 
 def update(task_id: str, expected_version: int, status: str | None = None, priority: str | None = None,
@@ -302,18 +324,25 @@ def update(task_id: str, expected_version: int, status: str | None = None, prior
            depends_on: list[str] | None = None) -> dict:
     """PATCH /workbench/tasks/<id>: change the fields named, if the task is still at expected_version. depends_on
     replaces the list ([] clears it)."""
-    body = _given(expected_version=expected_version, status=status, priority=priority,
+    base = _given(expected_version=expected_version, status=status, priority=priority,
                   assignee_agent_id=assignee_agent_id, run_id=run_id, acceptance=acceptance, description=description,
                   title=title, labels=labels, repo=repo, spec_ref=spec_ref, actor=actor, depends_on=depends_on)
 
     def check() -> None:
         _check_task_id(task_id)
         _check_version(expected_version)
-        _check_fields(body)
-        if len(body) == 1 + (actor is not None):
+        _check_fields(base)
+        if len(base) == 1 + (actor is not None):
             raise ValueError("an update names at least one field to change")
 
-    return loop_control._control(check, lambda: (_path(task_id), body, "PATCH"))
+    def path_and_body() -> tuple[str, dict, str]:
+        body = dict(base)
+        effective = _effective_actor(actor)
+        if effective is not None:
+            body["actor"] = effective
+        return _path(task_id), body, "PATCH"
+
+    return loop_control._control(check, path_and_body)
 
 
 def handoff(task_id: str, actor: str, to_agent: str, note: str, status: str | None = None,
@@ -324,14 +353,19 @@ def handoff(task_id: str, actor: str, to_agent: str, note: str, status: str | No
         _check_task_id(task_id)
         _check_fields(_given(actor=actor, status=status, expected_version=expected_version))
         _check_actor(to_agent, "to_agent")
-        if to_agent == actor:
+        effective = _effective_actor(actor)
+        if to_agent == effective:
             raise ValueError("to_agent is another agent than the actor")
         _check_text(note, "note", 1, BODY_MAX, multiline=True)
         if status in ("done", "cancelled"):
             raise ValueError("a handoff does not close the task; use work_update")
 
-    body = _given(actor=actor, to_agent=to_agent, note=note, status=status, expected_version=expected_version)
-    return loop_control._control(check, lambda: (_path(task_id, "handoff"), body))
+    def path_and_body() -> tuple[str, dict]:
+        body = _given(actor=_effective_actor(actor), to_agent=to_agent, note=note, status=status,
+                      expected_version=expected_version)
+        return _path(task_id, "handoff"), body
+
+    return loop_control._control(check, path_and_body)
 
 
 def comment(task_id: str, actor: str, body: str) -> dict:
@@ -342,4 +376,7 @@ def comment(task_id: str, actor: str, body: str) -> dict:
         _check_actor(actor)
         _check_text(body, "body", 1, BODY_MAX, multiline=True)
 
-    return loop_control._control(check, lambda: (_path(task_id, "comment"), {"actor": actor, "body": body}))
+    return loop_control._control(
+        check,
+        lambda: (_path(task_id, "comment"), {"actor": _effective_actor(actor), "body": body}),
+    )

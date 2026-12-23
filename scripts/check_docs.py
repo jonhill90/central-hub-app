@@ -158,13 +158,14 @@ def parse_front_matter(text: str) -> tuple[dict | None, int]:
                     continue
             if data[key] is None or isinstance(data[key], dict):
                 data[key] = data[key] or {}
-                # LOCAL: parse one-level nested key: value mappings (e.g. accepted-evidence).
+                # LOCAL: parse one-level nested key: value mappings (e.g. accepted-evidence) and reject malformed lines.
                 sub_m = KEY_LINE.match(item)
-                if sub_m:
-                    sub_key, sub_raw = sub_m.group(1), sub_m.group(2) or ""
-                    if sub_key in data[key]:
-                        raise FrontMatterError(number, f"duplicate key {sub_key!r} under {key!r}")
-                    data[key][sub_key] = _scalar(sub_raw)
+                if not sub_m:
+                    raise FrontMatterError(number, f"not a nested `key: value` line under {key!r}: {item!r}")
+                sub_key, sub_raw = sub_m.group(1), sub_m.group(2) or ""
+                if sub_key in data[key]:
+                    raise FrontMatterError(number, f"duplicate key {sub_key!r} under {key!r}")
+                data[key][sub_key] = _scalar(sub_raw)
                 continue
             raise FrontMatterError(number, f"cannot read nested value under {key!r}")
         m = KEY_LINE.match(line)

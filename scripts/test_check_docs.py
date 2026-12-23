@@ -264,6 +264,17 @@ class BrokenDocs(unittest.TestCase):
         self.write("decisions/0001-pick-one-option.md", accepted_utc)
         self.assertEqual(run(self.root, "--write-index")[0], 0)
 
+        for bad_line, expected_rule in (
+            ("  unexpected: garbage\n", "bad-accepted-evidence"),
+            ("  unexpected.key: garbage\n", "front-matter-syntax"),
+            ('  "unexpected": garbage\n', "front-matter-syntax"),
+        ):
+            self.write("decisions/0001-pick-one-option.md",
+                       accepted_utc.replace("revisit-when:", bad_line + "revisit-when:"))
+            code, out = run(self.root, "--write-index")
+            self.assertEqual(code, 1, f"expected failure for {bad_line!r}")
+            self.assertIn(expected_rule, out)
+
     def test_adr_parked_status_and_corrections_file_pass(self):
         self.write("decisions/0001-pick-one-option.md", GOOD_ADR.replace("status: proposed", "status: parked"))
         self.write("decisions/CORRECTIONS.md", "# Corrections log\n")

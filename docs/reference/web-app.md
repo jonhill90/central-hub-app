@@ -4,13 +4,13 @@ kind: reference
 title: The web app (`services/web`)
 status: accepted
 created: 2026-11-19
-updated: 2026-12-16
+updated: 2026-12-23
 ---
 # The web app (`services/web`)
 
-What the web app reads, its settings, its image and its API contract (`105` OpenAPI operations as of `2026-12-16`). Paths in this page are relative to `services/web/`, and every command runs there.
+What the web app reads, its settings, its image and its API contract (`105` OpenAPI operations as of `2026-12-23`). Paths in this page are relative to `services/web/`, and every command runs there.
 
-The app is the Central Hub operator cockpit and workbench: Home (`/`), `/chat` (direct threads and project rooms), `/runs`, `/loops`, `/agents`, `/work`, `/facts` (3D knowledge graph), `/systems` (infrastructure command center and `?view=capabilities` ASK-25 capability registry), `/connect` (AI/platform connectors and `/connect/guardrails?view=vault` human-only Vault UI), `/studio`, `/notebook`, `/dictionary`, `/harness` and `/developer/api`. Legacy catalog routes (`/areas/<id>`, `/rooms/<id>`) from `catalog/` remain served by direct link. It is a plain web UI from standard FOSS parts.
+The app is the Central Hub operator cockpit and workbench: Home (`/`), `/chat` (direct threads and project rooms), `/runs`, `/loops`, `/agents`, `/work`, `/facts` (3D knowledge graph), `/signals` (signal radar and `?view=graph` Plain-English Execution Graph DAG), `/systems` (infrastructure command center and `?view=capabilities` ASK-25 capability registry), `/connect` (AI/platform connectors and `/connect/guardrails?view=vault` human-only Vault UI), `/studio`, `/notebook`, `/dictionary`, `/harness` and `/developer/api`. Legacy catalog routes (`/areas/<id>`, `/rooms/<id>`) from `catalog/` remain served by direct link. It is a plain web UI from standard FOSS parts.
 
 ## What it reads and does (disclosure)
 
@@ -403,7 +403,7 @@ docker build -t hub-app .
 docker run --read-only --tmpfs /tmp -p 3000:3000 hub-app
 ```
 
-The build context is `services/web` (the folder these commands run in) and holds its own `Dockerfile` and `.dockerignore`. CI builds and tests this image on every pull request (the `image` job). Nothing is pushed anywhere yet: where the image is stored is open ([central-hub-app D-0004 (retired)](../decisions/README.md#retired-records)).
+The build context is `services/web` (the folder these commands run in) and holds its own `Dockerfile` and `.dockerignore`. CI builds and tests this image on every pull request (the `image` job). Nothing is pushed anywhere yet: where the image is stored is open ([central-hub-app D-0004](../decisions/0004-where-the-app-image-is-stored.md)).
 
 ## The API and its contract
 
@@ -760,3 +760,8 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 - **Human-only Vault workspace** ([spec 0084](../specs/0084-human-only-vault-workspace-and-credentials.md)): `/connect/guardrails?view=vault` (`src/components/VaultWorkspace.tsx`, `src/lib/vault.ts`, `src/lib/secret-vault.ts`) adds the `credentials` namespace, OpenBao & Vaultwarden links (`NEXT_PUBLIC_OPENBAO_URL`, `NEXT_PUBLIC_VAULTWARDEN_URL`), a SOPS (`age`) template helper, and an audited human-only reveal endpoint (`POST /api/v1/workbench/secrets/{namespace}/{slug}/reveal`, requiring `X-Central-Hub-Action: 1`, `X-Central-Hub-Reveal: human` and same-origin `Origin`, auto-hiding after 15 seconds, `Cache-Control: no-store`). `hub-mcp` has zero vault or reveal tools (proved by `services/mcp/tests/test_tool_inventory.py::test_no_tool_reveals_a_vault_secret`). Tested in `tests/vault-workspace.test.ts`.
 - **Live VPS Paperclip fleet strip (`VpsFleetStrip`)**: `src/components/VpsFleetStrip.tsx` fetches `GET /api/v1/workbench/paperclip/overview` client-side on mount (so SSR never blocks on the gated `vps-egress` proxy) and surfaces live VPS agents, tasks and routines across `/agents`, `/work`, `/loops` and `/chat`. Tested in `tests/vps-visibility.test.ts` and `services/loop-engine/tests/test_vps_visibility.py`.
 - **ASK-25 grounded capability registry (`/api/v1/capabilities` & `/systems?view=capabilities`)**: `GET /api/v1/capabilities` (`src/app/api/v1/capabilities/route.ts`, `src/lib/capability-registry.ts`, `src/data/capability_registry.json`) serves `51` capabilities across `11` primitive families with SHA-256 integrity checks and `family`, `status`, `std0006`, `ops03` quarantine and normalized `q` filters, matching `hub-mcp`'s `hub_capability_list` and `hub_capability_query` (`39` tools total: `25` read-only + `14` admin-gated). `src/components/CapabilityRegistryPanel.tsx` renders the searchable matrix at `/systems?view=capabilities`. `openapi/hub-api.yaml` and `src/lib/api-surface.ts` record `105` operations. Tested in `tests/capability-registry.test.ts` and `contract/capabilities.test.ts`.
+
+## Visual Plain-English Execution Graph on `/signals?view=graph` (2026-12-23)
+
+- **Graph view & lanes** (`src/components/ExecutionGraphView.tsx`, `src/lib/executionGraph.ts`, `src/components/SignalsRadar.tsx`): `/signals?view=graph` renders an interactive pure-React + semantic-SVG Execution Graph DAG using theme CSS custom properties exclusively (zero hex literals, zero added npm dependencies), grouping signals into Active Signal, Queued, Noise Queue, and Done lanes with `All`, `Active`, `Noise Queue`, and `Parallel Ready` filters, Tarjan strongly-connected-component cycle detection (including self-loops and distinct cycle arcs), and an authoritative global active-signal WIP cap (`MAX_ACTIVE_SIGNALS`) enforced across both graph and list triage.
+- **Persisted `depends_on` & `done_gate` DAG editing** (`src/lib/signals-control.ts`, `src/lib/signals.ts`): `PATCH /api/v1/workbench/signals/{signalId}` accepts `status`, `depends_on` (bounded list of signal IDs validated against self-references; multi-node cycles are allowed on write and surfaced by Tarjan SCC during Execution Graph rendering so operators can break them), and `done_gate` (verification gate text), persisted by `loop-engine` across both SQLite and PostgreSQL 16 (`services/loop-engine/src/loop_engine/signals.py` and `pg_checkpoint.py`). The Inspector editor lets signed-in admins add/remove upstream blockers and edit `done_gate` with disabled inputs while saves are in flight, while blocking promotion of signals with unresolved upstream dependencies in both list and graph views. Tested in `tests/execution-graph.test.ts` and `tests/signals-radar.test.ts`.

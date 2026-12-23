@@ -21,6 +21,7 @@ export interface SignalNode {
   status: SignalExecutionStatus
   ownerRole: string
   dependsOn: string[]
+  unresolvedExternalDeps?: string[]
   doneGate: string
   wave: number
   hasSelfLoop?: boolean
@@ -57,6 +58,7 @@ export interface ExecutionGraphModel {
   noiseCount: number
   parallelReadyIds: string[]
   sourceMode: 'live' | 'sample'
+  dependencySource: 'persisted' | 'inferred' | 'sample'
 }
 
 export interface PromotionGateResult {
@@ -222,10 +224,16 @@ export function createPromotionSlotGuard(activeLimit = MAX_ACTIVE_SIGNALS): Prom
 /** Deterministic, cycle-safe topological wave computation (Kahn's algorithm + Tarjan SCC + longest-path wave assignment). */
 export function computeExecutionGraph(
   inputs: readonly SignalNodeInput[],
-  options: { sourceMode?: 'live' | 'sample'; activeLimit?: number; globalActiveCount?: number } = {},
+  options: {
+    sourceMode?: 'live' | 'sample'
+    dependencySource?: 'persisted' | 'inferred' | 'sample'
+    activeLimit?: number
+    globalActiveCount?: number
+  } = {},
 ): ExecutionGraphModel {
   const activeLimit = Math.max(1, options.activeLimit ?? MAX_ACTIVE_SIGNALS)
   const sourceMode = options.sourceMode ?? 'live'
+  const dependencySource = options.dependencySource ?? (sourceMode === 'sample' ? 'sample' : 'persisted')
 
   // Deduplicate by id deterministically (first wins if duplicate ids appear).
   const byId = new Map<string, SignalNodeInput>()
@@ -237,14 +245,17 @@ export function computeExecutionGraph(
 
   const allIds = [...byId.keys()].sort(cmp)
 
-  // Sanitize dependsOn: keep only valid existing IDs excluding self-references, deduplicated & sorted.
+  // Sanitize dependsOn: keep in-slice valid existing IDs for graph edges, and preserve outside-slice
+  // unresolved dependency IDs in `unresolvedExternalDeps` so filtered views never bypass promotion gates.
   const depsById = new Map<string, string[]>()
+  const externalDepsById = new Map<string, string[]>()
   const dependentsById = new Map<string, string[]>()
   const inDegree = new Map<string, number>()
   const selfLoopIds = new Set<string>()
 
   for (const id of allIds) {
     depsById.set(id, [])
+    externalDepsById.set(id, [])
     dependentsById.set(id, [])
     inDegree.set(id, 0)
   }
@@ -253,7 +264,9 @@ export function computeExecutionGraph(
     const raw = byId.get(id)!
     if (raw.hasSelfLoop) selfLoopIds.add(id)
     const seen = new Set<string>()
+    const seenExt = new Set<string>()
     const validDeps: string[] = []
+    const extDeps: string[] = []
     for (const dep of raw.dependsOn) {
       const cleanDep = dep.trim()
       if (!cleanDep) continue
@@ -261,12 +274,27 @@ export function computeExecutionGraph(
         selfLoopIds.add(id)
         continue
       }
-      if (!byId.has(cleanDep) || seen.has(cleanDep)) continue
+      if (!byId.has(cleanDep)) {
+        if (!seenExt.has(cleanDep)) {
+          seenExt.add(cleanDep)
+          extDeps.push(cleanDep)
+        }
+        continue
+      }
+      if (seen.has(cleanDep)) continue
       seen.add(cleanDep)
       validDeps.push(cleanDep)
     }
+    for (const ext of raw.unresolvedExternalDeps ?? []) {
+      const cleanExt = ext.trim()
+      if (!cleanExt || cleanExt === id || byId.has(cleanExt) || seenExt.has(cleanExt)) continue
+      seenExt.add(cleanExt)
+      extDeps.push(cleanExt)
+    }
     validDeps.sort(cmp)
+    extDeps.sort(cmp)
     depsById.set(id, validDeps)
+    externalDepsById.set(id, extDeps)
     inDegree.set(id, validDeps.length)
     for (const dep of validDeps) {
       dependentsById.get(dep)!.push(id)
@@ -361,6 +389,7 @@ export function computeExecutionGraph(
   const nodes: SignalNode[] = allIds
     .map((id) => {
       const raw = byId.get(id)!
+      const extDeps = externalDepsById.get(id) ?? []
       return {
         id,
         title: raw.title,
@@ -369,6 +398,7 @@ export function computeExecutionGraph(
         status: raw.status,
         ownerRole: raw.ownerRole,
         dependsOn: depsById.get(id) ?? [],
+        ...(extDeps.length > 0 ? { unresolvedExternalDeps: extDeps } : {}),
         doneGate: raw.doneGate,
         wave: waveById.get(id) ?? 1,
         ...(selfLoopIds.has(id) ? { hasSelfLoop: true } : {}),
@@ -421,6 +451,7 @@ export function computeExecutionGraph(
   const parallelReadyIds = nodes
     .filter((n) => {
       if (isNodeResolved(n) || n.lane === 'noise' || n.status === 'blocked' || cycleSet.has(n.id)) return false
+      if (n.unresolvedExternalDeps && n.unresolvedExternalDeps.length > 0) return false
       return n.dependsOn.every((depId) => {
         const dep = nodeMap.get(depId)
         return !dep || isNodeResolved(dep)
@@ -441,6 +472,7 @@ export function computeExecutionGraph(
     noiseCount,
     parallelReadyIds,
     sourceMode,
+    dependencySource,
   }
 }
 
@@ -534,11 +566,13 @@ export function canPromoteToActiveSignal(graph: ExecutionGraphModel, nodeId: str
     }
   }
   const blockers = getUpstreamBlockers(graph, nodeId)
-  if (blockers.length > 0) {
-    const names = blockers.map((b) => b.title).join(', ')
+  const externalBlockers = node.unresolvedExternalDeps ?? []
+  if (blockers.length > 0 || externalBlockers.length > 0) {
+    const names = [...blockers.map((b) => b.title), ...externalBlockers.map((id) => `${id} (outside view)`)].join(', ')
+    const totalBlockers = blockers.length + externalBlockers.length
     return {
       allowed: false,
-      reason: `Waiting on ${blockers.length} upstream blocker${blockers.length === 1 ? '' : 's'}: ${names}.`,
+      reason: `Waiting on ${totalBlockers} upstream blocker${totalBlockers === 1 ? '' : 's'}: ${names}.`,
       blockers,
     }
   }
@@ -606,7 +640,8 @@ export function demoteNodeToNoise(
     }
   }
   const blockers = getUpstreamBlockers(graph, nodeId)
-  const nextStatus: SignalExecutionStatus = blockers.length > 0 ? 'blocked' : 'ready'
+  const hasExternalBlockers = (target.unresolvedExternalDeps?.length ?? 0) > 0
+  const nextStatus: SignalExecutionStatus = blockers.length > 0 || hasExternalBlockers ? 'blocked' : 'ready'
   const next = graph.nodes.map((n) =>
     n.id === nodeId
       ? {
@@ -921,7 +956,11 @@ export function mapSignalItemsToGraph(
   globalActiveCount?: number,
 ): ExecutionGraphModel {
   if (items.length === 0) {
-    return computeExecutionGraph(SAMPLE_EXECUTION_NODES, { sourceMode: 'sample', activeLimit })
+    return computeExecutionGraph(SAMPLE_EXECUTION_NODES, {
+      sourceMode: 'sample',
+      dependencySource: 'sample',
+      activeLimit,
+    })
   }
 
   // Deterministic ordering: promoted first (highest relevance first), then saved, then new, then dismissed.
@@ -942,6 +981,8 @@ export function mapSignalItemsToGraph(
 
   const groupKeyFor = (item: SignalItem): string => item.topics[0] || item.category || item.source_id
 
+  const hasPersistedDagField = ordered.some((it) => Array.isArray(it.depends_on))
+
   const draft: SignalNodeInput[] = ordered.map((item) => {
     const group = groupKeyFor(item)
     if (!stageBucketByGroup.has(group)) {
@@ -951,29 +992,31 @@ export function mapSignalItemsToGraph(
 
     let lane: SignalLane
     let status: SignalExecutionStatus
-    let doneGate: string
+    let defaultDoneGate: string
 
     if (item.status === 'dismissed') {
       lane = 'done'
       status = 'verified'
-      doneGate = 'Reviewed and closed in signal triage.'
+      defaultDoneGate = 'Reviewed and closed in signal triage.'
       bucket.done.push(item.signal_id)
     } else if (item.status === 'promoted') {
       // Preserve every promoted signal in the active lane so >5 WIP violations are surfaced honestly rather than masked.
       lane = 'active'
       status = 'running'
-      doneGate = 'Active signal verified against target checks and merged.'
+      defaultDoneGate = 'Active signal verified against target checks and merged.'
       bucket.active.push(item.signal_id)
     } else if (item.status === 'saved') {
       lane = 'queued'
       status = 'ready'
-      doneGate = 'Triaged and ready for an open Active Signal slot.'
+      defaultDoneGate = 'Triaged and ready for an open Active Signal slot.'
       bucket.queued.push(item.signal_id)
     } else {
       lane = 'noise'
       status = 'ready'
-      doneGate = 'Review relevance and promote from Noise Queue into Active Signals.'
+      defaultDoneGate = 'Review relevance and promote from Noise Queue into Active Signals.'
     }
+
+    const persistedGate = typeof item.done_gate === 'string' ? item.done_gate.trim() : ''
 
     return {
       id: item.signal_id,
@@ -983,35 +1026,48 @@ export function mapSignalItemsToGraph(
       lane,
       status,
       ownerRole: inferOwnerRole(item.category),
-      dependsOn: [],
-      doneGate,
+      dependsOn: Array.isArray(item.depends_on) ? [...item.depends_on] : [],
+      doneGate: persistedGate || defaultDoneGate,
       category: item.category,
     }
   })
 
-  // Wire strictly acyclic stage dependencies within matching topic/category groups:
-  // done -> active -> queued -> noise so live items naturally form parallel execution waves.
+  const draftById = new Map(draft.map((d) => [d.id, d]))
   const itemById = new Map(ordered.map((it) => [it.signal_id, it]))
+
   const withDeps: SignalNodeInput[] = draft.map((node) => {
     const src = itemById.get(node.id)
     if (!src) return node
-    const bucket = stageBucketByGroup.get(groupKeyFor(src))
-    if (!bucket) return node
 
-    const deps: string[] = []
-    if (node.lane === 'active' && bucket.done.length > 0) {
-      deps.push(bucket.done[0])
-    } else if (node.lane === 'queued') {
-      if (bucket.active.length > 0) deps.push(bucket.active[0])
-      else if (bucket.done.length > 0) deps.push(bucket.done[0])
-    } else if (node.lane === 'noise') {
-      if (bucket.queued.length > 0) deps.push(bucket.queued[0])
-      else if (bucket.active.length > 0) deps.push(bucket.active[0])
+    let deps: string[]
+    if (hasPersistedDagField) {
+      // Use real persisted cross-signal DAG dependencies exclusively when the backend provides `depends_on`
+      // (including explicit empty arrays `[]`, so clearing a signal's last dependency never re-injects inferred edges).
+      deps = Array.isArray(src.depends_on) ? [...src.depends_on] : []
+    } else {
+      // Fallback for legacy callers without a `depends_on` field:
+      // wire strictly acyclic stage dependencies within matching topic/category groups (done -> active -> queued -> noise).
+      const bucket = stageBucketByGroup.get(groupKeyFor(src))
+      deps = []
+      if (bucket) {
+        if (node.lane === 'active' && bucket.done.length > 0) {
+          deps.push(bucket.done[0])
+        } else if (node.lane === 'queued') {
+          if (bucket.active.length > 0) deps.push(bucket.active[0])
+          else if (bucket.done.length > 0) deps.push(bucket.done[0])
+        } else if (node.lane === 'noise') {
+          if (bucket.queued.length > 0) deps.push(bucket.queued[0])
+          else if (bucket.active.length > 0) deps.push(bucket.active[0])
+        }
+      }
     }
 
     const hasUnresolvedDep = deps.some((depId) => {
-      const depNode = draft.find((d) => d.id === depId)
-      return depNode ? !isNodeResolved(depNode) : false
+      const cleanDep = depId.trim()
+      if (!cleanDep || cleanDep === node.id) return false
+      const depNode = draftById.get(cleanDep)
+      // Dependencies outside the loaded/filtered slice are treated fail-closed as unresolved until visible/verified.
+      return depNode ? !isNodeResolved(depNode) : true
     })
 
     return {
@@ -1021,5 +1077,10 @@ export function mapSignalItemsToGraph(
     }
   })
 
-  return computeExecutionGraph(withDeps, { sourceMode: 'live', activeLimit, globalActiveCount })
+  return computeExecutionGraph(withDeps, {
+    sourceMode: 'live',
+    dependencySource: hasPersistedDagField ? 'persisted' : 'inferred',
+    activeLimit,
+    globalActiveCount,
+  })
 }

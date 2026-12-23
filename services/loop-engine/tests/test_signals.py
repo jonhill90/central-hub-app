@@ -23,17 +23,22 @@ from loop_engine.embeddings import EmbeddingProducer
 from loop_engine.rag_store import SqliteRagStore
 from loop_engine.signals import (
     DEFAULT_SIGNAL_SOURCES,
+    DEPENDS_ON_MAX,
+    DONE_GATE_MAX,
     MAX_FEED_BYTES,
     MAX_ITEMS_PER_FETCH,
     SIGNAL_SOURCE_KINDS,
     SIGNAL_STATUSES,
     SignalFetchError,
     SignalFetchResponse,
+    SignalItem,
     SignalParseError,
     SignalSource,
     SqliteSignalStore,
     canonicalize_signal_url,
     check_public_feed_url,
+    check_signal_depends_on,
+    check_signal_done_gate,
     clamp_fetch_timeout,
     default_signal_transport,
     fetch_signal_source,
@@ -502,6 +507,338 @@ def _exercise_signal_store_contract(store: Any, clock: ManualClock) -> None:
     assert store.delete_source("custom-freshrss") is True
     with pytest.raises(WorkbenchNotFound):
         store.delete_source("custom-freshrss")
+
+    # DAG persistence (`depends_on` + `done_gate`) round-trip & validation parity across SQLite and PostgreSQL
+    root_item = store.build_explicit_item(
+        {
+            "signal_id": "sig-dag-root-0001",
+            "source_id": "arxiv-cs-ai",
+            "title": "Lock signal schema",
+            "url": "https://example.org/signals/dag-root",
+            "category": "research",
+            "status": "promoted",
+            "depends_on": [],
+            "done_gate": "All schema and migration checks pass <= 5s.",
+        }
+    )
+    child_item = store.build_explicit_item(
+        {
+            "signal_id": "sig-dag-child-0002",
+            "source_id": "arxiv-cs-ai",
+            "title": "Render persisted DAG",
+            "url": "https://example.org/signals/dag-child",
+            "category": "research",
+            "status": "saved",
+            "depends_on": ["sig-dag-root-0001", "sig-dag-root-0001"],
+            "done_gate": "Execution graph renders persisted edges.",
+        }
+    )
+    dag_res = store.store_items([root_item, child_item])
+    assert dag_res["ingested"] == 2
+    fetched_root = store.get_signal("sig-dag-root-0001")
+    fetched_child = store.get_signal("sig-dag-child-0002")
+    assert fetched_root is not None and fetched_root.depends_on == ()
+    assert fetched_root.done_gate == "All schema and migration checks pass <= 5s."
+    assert fetched_child is not None and fetched_child.depends_on == ("sig-dag-root-0001",)
+    assert fetched_child.done_gate == "Execution graph renders persisted edges."
+
+    # Partial updates preserve untouched columns
+    patched_gate = store.update_signal("sig-dag-child-0002", done_gate="Updated verification gate.")
+    assert patched_gate.status == "saved"
+    assert patched_gate.depends_on == ("sig-dag-root-0001",)
+    assert patched_gate.done_gate == "Updated verification gate."
+
+    max_deps = [f"sig-dep-{i:02d}" for i in range(DEPENDS_ON_MAX)]
+    patched_deps = store.update_signal("sig-dag-child-0002", depends_on=max_deps)
+    assert patched_deps.depends_on == tuple(max_deps)
+    assert patched_deps.done_gate == "Updated verification gate."
+
+    cleared = store.update_signal("sig-dag-child-0002", depends_on=[], done_gate="")
+    assert cleared.depends_on == () and cleared.done_gate == "" and cleared.status == "saved"
+
+    # Validation rejections: self-loop, trailing newline bypass, invalid IDs, credential-shaped dep IDs, >20 deps, >240 done_gate, control chars, credentials
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", depends_on=["sig-dag-child-0002"])
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", depends_on=["sig-dag-child-0002\n"])
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", depends_on=["sig-valid-01\n"])
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", depends_on=["ghp_" + "a" * 30])
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", depends_on=["BAD ID"])
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", depends_on=[f"sig-dep-{i:02d}" for i in range(DEPENDS_ON_MAX + 1)])
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", done_gate="x" * (DONE_GATE_MAX + 1))
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", done_gate="bad\nline")
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002", done_gate="token ghp_" + "A" * 36)
+    with pytest.raises(WorkbenchInvalid):
+        store.update_signal("sig-dag-child-0002")
+
+
+def test_sqlite_signal_store_migrates_legacy_table_without_dag_columns(tmp_path: Path):
+    import sqlite3
+
+    db_file = str(tmp_path / "legacy-signals.sqlite")
+    con = sqlite3.connect(db_file)
+    con.executescript(
+        """
+        CREATE TABLE signal_sources (
+            source_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            url TEXT NOT NULL,
+            category TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            etag TEXT,
+            last_fetched_at TEXT
+        );
+        CREATE TABLE signals (
+            signal_id TEXT PRIMARY KEY,
+            source_id TEXT NOT NULL,
+            canonical_url TEXT NOT NULL,
+            title TEXT NOT NULL,
+            url TEXT NOT NULL,
+            published_at TEXT,
+            summary TEXT NOT NULL DEFAULT '',
+            authors_json TEXT NOT NULL DEFAULT '[]',
+            category TEXT NOT NULL,
+            topics_json TEXT NOT NULL DEFAULT '[]',
+            entities_json TEXT NOT NULL DEFAULT '[]',
+            relevance_score REAL,
+            status TEXT NOT NULL DEFAULT 'new',
+            created_at TEXT NOT NULL,
+            UNIQUE (source_id, canonical_url)
+        );
+        INSERT INTO signals (
+            signal_id, source_id, canonical_url, title, url, published_at, summary,
+            authors_json, category, topics_json, entities_json, relevance_score, status, created_at
+        ) VALUES (
+            'sig-legacy-0001', 'arxiv-cs-ai', 'https://example.org/legacy-1',
+            'Legacy Signal Row', 'https://example.org/legacy-1', NULL, 'Pre-migration row.',
+            '[]', 'research', '[]', '[]', 0.75, 'saved', '2026-12-01T00:00:00+00:00'
+        );
+        """
+    )
+    con.commit()
+    con.close()
+
+    with SqliteSignalStore(db_file) as store:
+        legacy = store.get_signal("sig-legacy-0001")
+        assert legacy is not None
+        assert legacy.depends_on == ()
+        assert legacy.done_gate == ""
+
+        updated = store.update_signal(
+            "sig-legacy-0001",
+            depends_on=["sig-upstream-0001"],
+            done_gate="Migrated row accepts persisted DAG links.",
+        )
+        assert updated.depends_on == ("sig-upstream-0001",)
+        assert updated.done_gate == "Migrated row accepts persisted DAG links."
+
+
+def test_pg_signal_store_migrates_legacy_table_without_dag_columns(pg_db: str):
+    import psycopg
+    from loop_engine.pg_checkpoint import PgSignalStore
+
+    with psycopg.connect(pg_db, autocommit=True) as con:
+        con.execute(
+            """
+            CREATE SCHEMA IF NOT EXISTS loop;
+            CREATE TABLE loop.signal_sources (
+              source_id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              url TEXT NOT NULL,
+              category TEXT NOT NULL,
+              enabled BOOLEAN NOT NULL DEFAULT TRUE,
+              etag TEXT,
+              last_fetched_at TIMESTAMPTZ
+            );
+            CREATE TABLE loop.signals (
+              signal_id TEXT PRIMARY KEY,
+              source_id TEXT NOT NULL,
+              canonical_url TEXT NOT NULL,
+              title TEXT NOT NULL,
+              url TEXT NOT NULL,
+              published_at TEXT,
+              summary TEXT NOT NULL DEFAULT '',
+              authors_json TEXT NOT NULL DEFAULT '[]',
+              category TEXT NOT NULL,
+              topics_json TEXT NOT NULL DEFAULT '[]',
+              entities_json TEXT NOT NULL DEFAULT '[]',
+              relevance_score DOUBLE PRECISION,
+              status TEXT NOT NULL DEFAULT 'new',
+              created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+              UNIQUE (source_id, canonical_url)
+            );
+            INSERT INTO loop.signals (
+              signal_id, source_id, canonical_url, title, url, summary, category, status
+            ) VALUES (
+              'sig-pg-legacy-01', 'arxiv-cs-ai', 'https://example.org/pg-legacy',
+              'Legacy PG Signal', 'https://example.org/pg-legacy', 'Pre-migration PG row.',
+              'research', 'saved'
+            );
+            """
+        )
+
+    with PgSignalStore(pg_db) as store:
+        legacy = store.get_signal("sig-pg-legacy-01")
+        assert legacy is not None
+        assert legacy.depends_on == ()
+        assert legacy.done_gate == ""
+
+        updated = store.update_signal(
+            "sig-pg-legacy-01",
+            depends_on=["sig-pg-upstream-01"],
+            done_gate="PG legacy row migrated cleanly.",
+        )
+        assert updated.depends_on == ("sig-pg-upstream-01",)
+        assert updated.done_gate == "PG legacy row migrated cleanly."
+
+
+def test_workbench_signals_dag_http_roundtrip_and_validation(tmp_path: Path, start_server):
+    sig_db = str(tmp_path / "signals-dag-http.sqlite")
+    call = start_server(signals_factory=lambda: SqliteSignalStore(sig_db))
+
+    # 1. Ingest explicit items with depends_on + done_gate
+    status, body, _ = call(
+        "POST",
+        "/workbench/signals/ingest",
+        {
+            "source_id": "manual-dag",
+            "category": "engineering",
+            "items": [
+                {
+                    "signal_id": "sig-step-1",
+                    "title": "Define persisted signal schema",
+                    "url": "https://example.org/dag/step-1",
+                    "status": "promoted",
+                    "depends_on": [],
+                    "done_gate": "SQLite and Postgres migrations verified.",
+                },
+                {
+                    "signal_id": "sig-step-2",
+                    "title": "Render real persisted edges in UI",
+                    "url": "https://example.org/dag/step-2",
+                    "status": "saved",
+                    "depends_on": ["sig-step-1"],
+                    "done_gate": "Execution graph renders sig-step-1 -> sig-step-2.",
+                },
+            ],
+        },
+        headers=ACTOR,
+    )
+    assert status == 201 and body["ingested"] == 2
+    by_id = {s["signal_id"]: s for s in body["signals"]}
+    assert by_id["sig-step-1"]["depends_on"] == []
+    assert by_id["sig-step-1"]["done_gate"] == "SQLite and Postgres migrations verified."
+    assert by_id["sig-step-2"]["depends_on"] == ["sig-step-1"]
+    assert by_id["sig-step-2"]["done_gate"] == "Execution graph renders sig-step-1 -> sig-step-2."
+
+    # 2. GET list and GET single preserve depends_on + done_gate
+    st_list, list_body, _ = call("GET", "/workbench/signals")
+    assert st_list == 200 and list_body["count"] == 2
+    listed = {s["signal_id"]: s for s in list_body["signals"]}
+    assert listed["sig-step-2"]["depends_on"] == ["sig-step-1"]
+
+    st_one, one_body, _ = call("GET", "/workbench/signals/sig-step-2")
+    assert st_one == 200
+    assert one_body["signal"]["depends_on"] == ["sig-step-1"]
+    assert one_body["signal"]["done_gate"] == "Execution graph renders sig-step-1 -> sig-step-2."
+
+    # 3. PATCH only depends_on + done_gate without status preserves existing status
+    st_patch, patch_body, _ = call(
+        "PATCH",
+        "/workbench/signals/sig-step-2",
+        {
+            "depends_on": ["sig-step-1", "sig-extra-0"],
+            "done_gate": "Both upstream gates verified <= 5 active.",
+        },
+        headers=ACTOR,
+    )
+    assert st_patch == 200
+    assert patch_body["signal"]["status"] == "saved"
+    assert patch_body["signal"]["depends_on"] == ["sig-step-1", "sig-extra-0"]
+    assert patch_body["signal"]["done_gate"] == "Both upstream gates verified <= 5 active."
+
+    # 4. PATCH status + depends_on + done_gate together
+    st_patch2, patch_body2, _ = call(
+        "PATCH",
+        "/workbench/signals/sig-step-2",
+        {"status": "promoted", "depends_on": ["sig-step-1"], "done_gate": "CI green and merged."},
+        headers=ACTOR,
+    )
+    assert st_patch2 == 200
+    assert patch_body2["signal"]["status"] == "promoted"
+    assert patch_body2["signal"]["depends_on"] == ["sig-step-1"]
+    assert patch_body2["signal"]["done_gate"] == "CI green and merged."
+
+    # 5. Strict validation errors -> 400
+    assert call("PATCH", "/workbench/signals/sig-step-2", {"depends_on": ["sig-step-2"]}, headers=ACTOR)[0] == 400
+    assert call("PATCH", "/workbench/signals/sig-step-2", {"depends_on": ["INVALID ID"]}, headers=ACTOR)[0] == 400
+    assert call("PATCH", "/workbench/signals/sig-step-2", {"depends_on": None}, headers=ACTOR)[0] == 400
+    assert call("PATCH", "/workbench/signals/sig-step-2", {"done_gate": None}, headers=ACTOR)[0] == 400
+    assert call("PATCH", "/workbench/signals/sig-step-2", {"index_rag": True}, headers=ACTOR)[0] == 400
+    assert (
+        call(
+            "PATCH",
+            "/workbench/signals/sig-step-2",
+            {"depends_on": [f"sig-id-{i:02d}" for i in range(DEPENDS_ON_MAX + 1)]},
+            headers=ACTOR,
+        )[0]
+        == 400
+    )
+    assert (
+        call(
+            "PATCH",
+            "/workbench/signals/sig-step-2",
+            {"done_gate": "z" * (DONE_GATE_MAX + 1)},
+            headers=ACTOR,
+        )[0]
+        == 400
+    )
+    assert (
+        call(
+            "POST",
+            "/workbench/signals/ingest",
+            {
+                "items": [
+                    {
+                        "signal_id": "sig-self-loop",
+                        "title": "Self loop",
+                        "url": "https://example.org/dag/self-loop",
+                        "depends_on": ["sig-self-loop"],
+                    }
+                ]
+            },
+            headers=ACTOR,
+        )[0]
+        == 400
+    )
+
+    # 6. Helper sanity checks
+    assert check_signal_depends_on(["sig-a1", "sig-a1", "sig-b2"]) == ("sig-a1", "sig-b2")
+    assert check_signal_done_gate("  Verify   build <= 5s  ") == "Verify build <= 5s"
+    assert SignalItem(
+        signal_id="sig-default-check",
+        source_id="manual",
+        title="Default fields",
+        url="https://example.org/default",
+        published_at=None,
+        summary="",
+        authors=(),
+        category="research",
+        topics=(),
+        entities=(),
+        relevance_score=None,
+        status="new",
+        created_at="2026-12-12T00:00:00+00:00",
+    ).to_dict()["depends_on"] == []
 
 
 def test_sqlite_signal_store_deduplication_filters_and_source_crud(tmp_path: Path):

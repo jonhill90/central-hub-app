@@ -31,6 +31,8 @@ import {
   AUTHORS_MAX,
   AUTHOR_MAX,
   CATEGORY_RE,
+  DEPENDS_ON_MAX,
+  DONE_GATE_MAX,
   ENTITIES_MAX,
   ENTITY_LABEL_MAX,
   ENTITY_TEXT_MAX,
@@ -166,6 +168,47 @@ export function checkSourceKind(v: unknown): SignalSourceKind {
   return v as SignalSourceKind
 }
 
+export function checkSignalDependsOn(v: unknown, selfId?: string | null, field = 'depends_on'): string[] {
+  if (!Array.isArray(v)) {
+    return bad(`${field} is a list of at most ${DEPENDS_ON_MAX} signal IDs`)
+  }
+  if (v.length > DEPENDS_ON_MAX) {
+    return bad(`${field} may hold at most ${DEPENDS_ON_MAX} signal IDs`)
+  }
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of v) {
+    if (typeof item !== 'string' || !SIGNAL_ID_RE.test(item)) {
+      return bad(`${field} entry is 2 to 64 lower-case letters, digits, '.', '_' or '-', starting with a letter or digit`)
+    }
+    if (looksLikeAKey(item) || LEFT_KEY.test(item)) {
+      return bad(`${field} entry holds no credential`)
+    }
+    if (selfId && item === selfId) {
+      return bad(`${field} cannot include the signal's own signal_id`)
+    }
+    if (!seen.has(item)) {
+      seen.add(item)
+      out.push(item)
+    }
+  }
+  return out
+}
+
+export function checkSignalDoneGate(v: unknown, field = 'done_gate'): string {
+  if (typeof v !== 'string' || chars(v) > DONE_GATE_MAX * 2 || CONTROL_CHARS.test(v)) {
+    return bad(`${field} is a string of at most ${DONE_GATE_MAX} characters with no control character`)
+  }
+  const cleaned = v.trim().replace(/\s+/g, ' ')
+  if (chars(cleaned) > DONE_GATE_MAX) {
+    return bad(`${field} is at most ${DONE_GATE_MAX} characters`)
+  }
+  if (cleaned && (looksLikeAKey(cleaned) || LEFT_KEY.test(cleaned))) {
+    return bad(`${field} holds no credential`)
+  }
+  return cleaned
+}
+
 function isNonPublicHost(rawHost: string): boolean {
   const low = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
   if (!low || low === 'localhost' || PRIVATE_HOST_SUFFIXES.some((sfx) => low.endsWith(sfx))) return true
@@ -287,10 +330,20 @@ export function checkSignalsQuery(search: string): string {
 }
 
 /** Validate PATCH /api/v1/workbench/signals/<id> body. */
-export function checkSignalTriageBody(body: Json): Json {
-  knownKeys(body, ['status', 'index_rag'])
-  if (!('status' in body)) bad('the body requires status')
-  const out: Json = { status: checkSignalStatusInput(body.status, 'status') }
+export function checkSignalTriageBody(body: Json, signalId?: string | null): Json {
+  knownKeys(body, ['status', 'depends_on', 'done_gate', 'index_rag'])
+  const hasMutable = 'status' in body || 'depends_on' in body || 'done_gate' in body
+  if (!hasMutable) bad('the body requires at least one of status, depends_on, or done_gate')
+  const out: Json = {}
+  if ('status' in body) {
+    out.status = checkSignalStatusInput(body.status, 'status')
+  }
+  if ('depends_on' in body) {
+    out.depends_on = checkSignalDependsOn(body.depends_on, signalId, 'depends_on')
+  }
+  if ('done_gate' in body) {
+    out.done_gate = checkSignalDoneGate(body.done_gate, 'done_gate')
+  }
   if ('index_rag' in body) {
     if (typeof body.index_rag !== 'boolean') bad('index_rag is true or false')
     out.index_rag = body.index_rag
@@ -348,6 +401,8 @@ function checkExplicitIngestItem(raw: unknown): Json {
     'entities',
     'relevance_score',
     'status',
+    'depends_on',
+    'done_gate',
   ])
   if (!('title' in raw) || !('url' in raw)) return bad('each item requires title and url')
   if (typeof raw.title !== 'string' || !raw.title.trim() || chars(raw.title) > TITLE_MAX * 2 || CONTROL_BUT_LINES.test(raw.title)) {
@@ -432,6 +487,12 @@ function checkExplicitIngestItem(raw: unknown): Json {
     }
     out.relevance_score = raw.relevance_score
   }
+  if (raw.depends_on !== undefined && raw.depends_on !== null) {
+    out.depends_on = checkSignalDependsOn(raw.depends_on, typeof out.signal_id === 'string' ? out.signal_id : null, 'depends_on')
+  }
+  if (raw.done_gate !== undefined && raw.done_gate !== null) {
+    out.done_gate = checkSignalDoneGate(raw.done_gate, 'done_gate')
+  }
   return out
 }
 
@@ -503,6 +564,25 @@ export function signalOut(r: unknown): SignalItem | null {
   if (typeof r.status !== 'string' || !(SIGNAL_STATUSES as readonly string[]).includes(r.status)) return null
   if (!isIsoTime(r.created_at)) return null
 
+  let dependsOn: string[] = []
+  if (r.depends_on !== undefined) {
+    if (
+      !Array.isArray(r.depends_on) ||
+      r.depends_on.length > DEPENDS_ON_MAX ||
+      !r.depends_on.every(
+        (d) => typeof d === 'string' && SIGNAL_ID_RE.test(d) && d !== r.signal_id && !looksLikeAKey(d) && !LEFT_KEY.test(d),
+      )
+    ) {
+      return null
+    }
+    dependsOn = [...new Set(r.depends_on as string[])]
+  }
+  let doneGate = ''
+  if (r.done_gate !== undefined) {
+    if (!isCleanText(r.done_gate, DONE_GATE_MAX)) return null
+    doneGate = r.done_gate
+  }
+
   const row: SignalItem = {
     signal_id: r.signal_id,
     source_id: r.source_id,
@@ -516,6 +596,8 @@ export function signalOut(r: unknown): SignalItem | null {
     entities: entities as SignalEntity[],
     relevance_score: r.relevance_score as number | null,
     status: r.status as SignalStatus,
+    depends_on: dependsOn,
+    done_gate: doneGate,
     created_at: r.created_at,
   }
   const serialized = JSON.stringify(row)
@@ -764,7 +846,7 @@ interface SignalOpSpec {
   maxBody?: number
   timeoutMs?: number
   buildPath: (id: string | null, search: string) => string
-  checkBody?: (body: Json) => Json
+  checkBody?: (body: Json, id: string | null) => Json
   parseResult: (r: unknown) => unknown
 }
 
@@ -839,7 +921,7 @@ export async function signalsRequest(
     if (search && !spec.allowsQuery) bad('this signals route takes no query parameters')
 
     const path = spec.buildPath(targetId, search)
-    const body = spec.checkBody ? spec.checkBody(await readJsonBody(req, spec.maxBody ?? MAX_SIGNAL_BODY)) : null
+    const body = spec.checkBody ? spec.checkBody(await readJsonBody(req, spec.maxBody ?? MAX_SIGNAL_BODY), targetId) : null
     const upstreamDeps = {
       ...callDeps(env, deps),
       timeoutMs: deps.timeoutMs ?? spec.timeoutMs ?? TIMEOUT_MS,

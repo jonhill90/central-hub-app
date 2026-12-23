@@ -18,7 +18,12 @@ import {
 import { ExecutionGraphView } from './ExecutionGraphView'
 import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 import { sentence } from './workbench-api'
-import { MAX_ACTIVE_SIGNALS, createPromotionSlotGuard } from '@/lib/executionGraph'
+import {
+  MAX_ACTIVE_SIGNALS,
+  canPromoteToActiveSignal,
+  createPromotionSlotGuard,
+  mapSignalItemsToGraph,
+} from '@/lib/executionGraph'
 import {
   DEFAULT_SIGNAL_CATALOG,
   SIGNALS_API,
@@ -167,6 +172,11 @@ export function SignalsRadar({
 
   const isLive = viewState === 'on'
   const canMutate = isLive && initialView.canWrite
+
+  const liveGraph = useMemo(
+    () => (isLive ? mapSignalItemsToGraph(signals, MAX_ACTIVE_SIGNALS, countsByStatus.promoted) : null),
+    [isLive, signals, countsByStatus.promoted],
+  )
 
   const tabs: readonly PageViewTab<SignalsTab>[] = useMemo(
     () => [
@@ -317,6 +327,12 @@ export function SignalsRadar({
       const current = signals.find((s) => s.signal_id === signalId)
       const needsPromotionSlot = nextStatus === 'promoted' && current?.status !== 'promoted'
       if (needsPromotionSlot) {
+        const currentGraph = mapSignalItemsToGraph(signals, MAX_ACTIVE_SIGNALS, countsByStatusRef.current.promoted)
+        const promoGate = canPromoteToActiveSignal(currentGraph, signalId)
+        if (!promoGate.allowed) {
+          setFlashNotice({ tone: 'err', text: promoGate.reason })
+          return false
+        }
         const reserved = promotionGuardRef.current.tryReserve(signalId, countsByStatusRef.current.promoted)
         if (!reserved) {
           const totalProjected = countsByStatusRef.current.promoted + promotionGuardRef.current.pendingCount()
@@ -327,7 +343,7 @@ export function SignalsRadar({
           return false
         }
       }
-      const key = `triage:${signalId}`
+      const key = `signal:${signalId}`
       if (!lockKey(key)) {
         if (needsPromotionSlot) promotionGuardRef.current.release(signalId)
         return false
@@ -370,6 +386,42 @@ export function SignalsRadar({
       }
     },
     [canMutate, lockKey, refreshSignals, signals, unlockKey],
+  )
+
+  const handleUpdateSignalDag = useCallback(
+    async (
+      signalId: string,
+      patch: { depends_on?: string[]; done_gate?: string },
+    ): Promise<boolean> => {
+      if (!canMutate) return false
+      const key = `signal:${signalId}`
+      if (!lockKey(key)) return false
+      signalsEpochRef.current += 1
+      activeTriageCountRef.current += 1
+      try {
+        const res = await requestJson<SignalTriageResult>('PATCH', signalPath(signalId), patch)
+        if (res.ok && res.result) {
+          signalsEpochRef.current += 1
+          const updated = res.result.signal
+          setSignals((prev) => prev.map((s) => (s.signal_id === signalId ? updated : s)))
+          setFlashNotice({
+            tone: 'ok',
+            text: `Updated DAG dependencies and Done Gate for ${updated.title}.`,
+          })
+          return true
+        }
+        setFlashNotice({ tone: 'err', text: sentence(res.error ?? 'could not update signal dependencies') })
+        return false
+      } finally {
+        activeTriageCountRef.current = Math.max(0, activeTriageCountRef.current - 1)
+        unlockKey(key)
+        if (activeTriageCountRef.current === 0 && refreshQueuedRef.current && !inFlightRef.current.has('refresh:signals')) {
+          refreshQueuedRef.current = false
+          void refreshSignals()
+        }
+      }
+    },
+    [canMutate, lockKey, refreshSignals, unlockKey],
   )
 
   const handleToggleSource = useCallback(
@@ -815,7 +867,11 @@ export function SignalsRadar({
               visibleSignals.map((item) => {
                 const safeHref = safeSignalHref(item.url)
                 const srcMeta = sourceMap.get(item.source_id)
-                const triageBusy = Boolean(busyKeys[`triage:${item.signal_id}`])
+                const triageBusy = Boolean(busyKeys[`signal:${item.signal_id}`])
+                const promoGate =
+                  item.status !== 'promoted' && liveGraph
+                    ? canPromoteToActiveSignal(liveGraph, item.signal_id)
+                    : null
                 const scorePct =
                   item.relevance_score !== null ? Math.max(0, Math.min(100, Math.round(item.relevance_score * 100))) : null
 
@@ -964,8 +1020,10 @@ export function SignalsRadar({
                           disabled={
                             !canMutate ||
                             triageBusy ||
-                            (item.status !== 'promoted' && countsByStatus.promoted >= MAX_ACTIVE_SIGNALS)
+                            (item.status !== 'promoted' &&
+                              (countsByStatus.promoted >= MAX_ACTIVE_SIGNALS || Boolean(promoGate && !promoGate.allowed)))
                           }
+                          title={promoGate && !promoGate.allowed ? promoGate.reason : undefined}
                           aria-pressed={item.status === 'promoted'}
                           data-testid={`triage-btn-promote-${item.signal_id}`}
                           onClick={() => void handleTriage(item.signal_id, 'promoted')}
@@ -1008,6 +1066,7 @@ export function SignalsRadar({
             canMutate={canMutate}
             onPromoteSignal={(signalId) => handleTriage(signalId, 'promoted')}
             onDemoteSignal={(signalId) => handleTriage(signalId, 'saved')}
+            onUpdateSignalDag={handleUpdateSignalDag}
           />
         </div>
       ) : (

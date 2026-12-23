@@ -382,7 +382,167 @@ describe('executionGraph selection highlighting, filters, and live /signals mapp
     expect(liveGraph.nodes.find((n) => n.id === 'sig-new-1')?.lane).toBe('noise')
     expect(liveGraph.waves.length).toBeGreaterThanOrEqual(3)
     expect(liveGraph.hasCycle).toBe(false)
+    expect(liveGraph.dependencySource).toBe('inferred')
     expect(canPromoteToActiveSignal(liveGraph, 'sig-new-1').allowed).toBe(false)
+  })
+
+  it('uses real persisted depends_on and done_gate verbatim when present on live signals without injecting synthetic edges', () => {
+    const persistedItems: SignalItem[] = [
+      makeLiveSignal({
+        signal_id: 'sig-persisted-root',
+        title: 'Verified Root Signal',
+        status: 'dismissed',
+        topics: ['dag'],
+        depends_on: [],
+        done_gate: 'Root migration checked in SQLite and Postgres.',
+      }),
+      makeLiveSignal({
+        signal_id: 'sig-persisted-mid',
+        title: 'Active Mid Signal',
+        status: 'promoted',
+        topics: ['dag'],
+        depends_on: ['sig-persisted-root'],
+        done_gate: 'API PATCH round-trip verified.',
+      }),
+      makeLiveSignal({
+        signal_id: 'sig-persisted-leaf',
+        title: 'Blocked Leaf Signal',
+        status: 'new',
+        topics: ['dag'],
+        depends_on: ['sig-persisted-mid'],
+        done_gate: 'Execution graph UI displays real edges.',
+      }),
+      makeLiveSignal({
+        signal_id: 'sig-persisted-independent',
+        title: 'Independent Root Candidate',
+        status: 'new',
+        topics: ['dag'],
+        depends_on: [],
+        done_gate: 'Ready immediately with zero blockers.',
+      }),
+    ]
+
+    const graph = mapSignalItemsToGraph(persistedItems)
+    expect(graph.sourceMode).toBe('live')
+    expect(graph.dependencySource).toBe('persisted')
+    expect(graph.edges.map((e) => e.id)).toEqual([
+      'sig-persisted-mid->sig-persisted-leaf',
+      'sig-persisted-root->sig-persisted-mid',
+    ])
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-root')?.wave).toBe(1)
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-independent')?.wave).toBe(1)
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-mid')?.wave).toBe(2)
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-leaf')?.wave).toBe(3)
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-leaf')?.status).toBe('blocked')
+    expect(graph.nodes.find((n) => n.id === 'sig-persisted-leaf')?.doneGate).toBe(
+      'Execution graph UI displays real edges.',
+    )
+    expect(canPromoteToActiveSignal(graph, 'sig-persisted-leaf').allowed).toBe(false)
+    expect(canPromoteToActiveSignal(graph, 'sig-persisted-independent').allowed).toBe(true)
+
+    const htmlPersisted = renderToStaticMarkup(
+      createElement(ExecutionGraphView, {
+        signals: persistedItems,
+        isLive: true,
+        canMutate: true,
+        onUpdateSignalDag: async () => true,
+        initialSelectedId: 'sig-persisted-leaf',
+      }),
+    )
+    expect(htmlPersisted).toContain('Live signals mapped · persisted DAG')
+    expect(htmlPersisted).toContain('Execution graph UI displays real edges.')
+    expect(htmlPersisted).toContain('data-testid="eg-dag-editor"')
+    expect(htmlPersisted).toContain('data-testid="eg-edit-done-gate"')
+    expect(htmlPersisted).toContain('data-testid="eg-save-dag-btn"')
+
+    // Read-only live graph omits the DAG editor
+    const htmlReadOnly = renderToStaticMarkup(
+      createElement(ExecutionGraphView, {
+        signals: persistedItems,
+        isLive: true,
+        canMutate: false,
+        onUpdateSignalDag: async () => true,
+        initialSelectedId: 'sig-persisted-leaf',
+      }),
+    )
+    expect(htmlReadOnly).not.toContain('data-testid="eg-dag-editor"')
+
+    // Clearing the last persisted dependency keeps dependencySource='persisted' and NEVER re-injects inferred edges
+    const clearedItems: SignalItem[] = [
+      makeLiveSignal({
+        signal_id: 'sig-clear-a',
+        title: 'Previously Dependent',
+        status: 'saved',
+        topics: ['dag'],
+        depends_on: [],
+        done_gate: '',
+      }),
+      makeLiveSignal({
+        signal_id: 'sig-clear-b',
+        title: 'Active Sibling',
+        status: 'promoted',
+        topics: ['dag'],
+        depends_on: [],
+        done_gate: '',
+      }),
+    ]
+    const clearedGraph = mapSignalItemsToGraph(clearedItems)
+    expect(clearedGraph.dependencySource).toBe('persisted')
+    expect(clearedGraph.edges).toEqual([])
+    expect(clearedGraph.nodes.find((n) => n.id === 'sig-clear-a')?.dependsOn).toEqual([])
+    expect(canPromoteToActiveSignal(clearedGraph, 'sig-clear-a').allowed).toBe(true)
+
+    // Filtered-out external dependency remains a promotion blocker and is removable in the DAG editor
+    const filteredExternalSlice: SignalItem[] = [
+      makeLiveSignal({
+        signal_id: 'sig-filtered-child',
+        title: 'Filtered Child',
+        status: 'saved',
+        topics: ['dag'],
+        depends_on: ['sig-outside-slice-01'],
+        done_gate: 'Upstream verified.',
+      }),
+    ]
+    const extGraph = mapSignalItemsToGraph(filteredExternalSlice)
+    expect(extGraph.dependencySource).toBe('persisted')
+    expect(extGraph.nodes[0].unresolvedExternalDeps).toEqual(['sig-outside-slice-01'])
+    expect(extGraph.nodes[0].status).toBe('blocked')
+    expect(extGraph.parallelReadyIds).toEqual([])
+    const extGate = canPromoteToActiveSignal(extGraph, 'sig-filtered-child')
+    expect(extGate.allowed).toBe(false)
+    expect(extGate.reason).toContain('sig-outside-slice-01 (outside view)')
+
+    const htmlExternal = renderToStaticMarkup(
+      createElement(ExecutionGraphView, {
+        signals: filteredExternalSlice,
+        isLive: true,
+        canMutate: true,
+        onUpdateSignalDag: async () => true,
+        initialSelectedId: 'sig-filtered-child',
+      }),
+    )
+    expect(htmlExternal).toContain('data-testid="eg-external-blocker-sig-outside-slice-01"')
+    expect(htmlExternal).toContain('data-testid="eg-edit-ext-dep-sig-outside-slice-01"')
+
+    // List-view Promote button in SignalsRadar also blocks signals with unresolved external dependencies
+    const blockedFeedView: SignalsView = {
+      state: 'on',
+      list: {
+        signals: filteredExternalSlice,
+        count: 1,
+        total: 1,
+        limit: 50,
+        filters: { category: null, status: null, q: null, source_id: null },
+        counts_by_status: { new: 0, saved: 1, dismissed: 0, promoted: 0 },
+      },
+      sources: { sources: [], count: 0, enabled_count: 0 },
+      note: null,
+      canWrite: true,
+    }
+    const blockedFeedHtml = renderToStaticMarkup(
+      createElement(SignalsRadar, { initialView: blockedFeedView, initialTab: 'feed' }),
+    )
+    expect(blockedFeedHtml).toMatch(/disabled=""[^>]*data-testid="triage-btn-promote-sig-filtered-child"/)
   })
 })
 

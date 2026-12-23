@@ -9,9 +9,13 @@ import path from 'node:path'
 import { deriveKey, seal } from '@/lib/auth/crypto'
 import {
   DEFAULT_SIGNAL_CATALOG,
-   checkCreateSourceBody,
+  DEPENDS_ON_MAX,
+  DONE_GATE_MAX,
+  checkCreateSourceBody,
   checkIngestBody,
   checkPublicFeedUrl,
+  checkSignalDependsOn,
+  checkSignalDoneGate,
   checkSignalId,
   checkSignalTriageBody,
   checkSignalsQuery,
@@ -19,6 +23,7 @@ import {
   checkUpdateSourceBody,
   loadSignalsView,
   safeSignalHref,
+  signalOut,
   type SignalItem,
   type SignalSource,
   type SignalsListResult,
@@ -278,8 +283,39 @@ describe('signals-control input validators', () => {
 
     expect(checkSignalTriageBody({ status: 'triaged' })).toEqual({ status: 'saved' })
     expect(checkSignalTriageBody({ status: 'promoted', index_rag: true })).toEqual({ status: 'promoted', index_rag: true })
+    expect(
+      checkSignalTriageBody(
+        { depends_on: ['sig-root-01', 'sig-root-01'], done_gate: '  All checks pass <= 5s.  ' },
+        'sig-child-02',
+      ),
+    ).toEqual({
+      depends_on: ['sig-root-01'],
+      done_gate: 'All checks pass <= 5s.',
+    })
+    expect(() => checkSignalTriageBody({ depends_on: ['sig-child-02'] }, 'sig-child-02')).toThrow()
+    expect(() => checkSignalTriageBody({ depends_on: ['BAD ID'] }, 'sig-child-02')).toThrow()
+    expect(() => checkSignalDependsOn(['ghp_' + 'a'.repeat(30)])).toThrow()
+    expect(() =>
+      checkSignalDependsOn(Array.from({ length: DEPENDS_ON_MAX + 1 }, (_, i) => `sig-dep-${i}`)),
+    ).toThrow()
+    expect(() => checkSignalDoneGate('a'.repeat(DONE_GATE_MAX + 1))).toThrow()
+    expect(() => checkSignalDoneGate(`secret ${RAW_KEY}`)).toThrow()
+    expect(() => checkSignalTriageBody({ index_rag: true })).toThrow()
     expect(() => checkSignalTriageBody({ status: 'unknown' })).toThrow()
     expect(() => checkSignalTriageBody({ status: 'saved', extra: 1 })).toThrow()
+
+    // signalOut defaults omitted depends_on/done_gate cleanly and rejects malformed or self-looping upstream fields
+    expect(signalOut(SAMPLE_SIGNAL)).toMatchObject({ depends_on: [], done_gate: '' })
+    expect(
+      signalOut({ ...SAMPLE_SIGNAL, depends_on: ['sig-upstream-01'], done_gate: 'Tests green.' }),
+    ).toMatchObject({
+      depends_on: ['sig-upstream-01'],
+      done_gate: 'Tests green.',
+    })
+    expect(signalOut({ ...SAMPLE_SIGNAL, depends_on: [SAMPLE_SIGNAL.signal_id] })).toBeNull()
+    expect(signalOut({ ...SAMPLE_SIGNAL, depends_on: ['ghp_' + 'a'.repeat(30)] })).toBeNull()
+    expect(signalOut({ ...SAMPLE_SIGNAL, done_gate: 'x'.repeat(DONE_GATE_MAX + 1) })).toBeNull()
+    expect(signalOut({ ...SAMPLE_SIGNAL, done_gate: `leaked ${RAW_KEY}` })).toBeNull()
 
     expect(
       checkCreateSourceBody({
@@ -296,6 +332,39 @@ describe('signals-control input validators', () => {
       max_items: 10,
       index_rag: true,
     })
+    expect(
+      checkIngestBody({
+        items: [
+          {
+            signal_id: 'sig-item-01',
+            title: 'Persist DAG',
+            url: 'https://example.org/dag-1',
+            depends_on: ['sig-root-01'],
+            done_gate: 'CI green.',
+          },
+        ],
+      }),
+    ).toMatchObject({
+      items: [
+        {
+          signal_id: 'sig-item-01',
+          depends_on: ['sig-root-01'],
+          done_gate: 'CI green.',
+        },
+      ],
+    })
+    expect(() =>
+      checkIngestBody({
+        items: [
+          {
+            signal_id: 'sig-self-01',
+            title: 'Self loop',
+            url: 'https://example.org/self',
+            depends_on: ['sig-self-01'],
+          },
+        ],
+      }),
+    ).toThrow()
     expect(() => checkIngestBody({})).toThrow()
     expect(() => checkIngestBody({ source_id: 'arxiv-cs-ai', category: 'security' })).toThrow()
   })
@@ -427,6 +496,40 @@ describe('Next.js /api/v1/workbench/signals* proxy routes', () => {
     expect(rPatch.status).toBe(200)
     expect((await rPatch.json()).result).toMatchObject({ rag_indexed: true, signal: { status: 'saved' } })
     expect(seen[2]).toMatchObject({ method: 'PATCH', actor: 'web:operator', body: { status: 'saved' } })
+
+    // PATCH with depends_on + done_gate only (no status) proxies cleanly; self-loop is rejected 400 locally
+    const prevReply = reply
+    reply = () => ({
+      status: 200,
+      body: {
+        signal: {
+          ...SAMPLE_SIGNAL,
+          depends_on: ['sig-upstream-0001'],
+          done_gate: 'Upstream verified and tests pass.',
+        },
+        rag_indexed: false,
+      },
+    })
+    const rPatchDag = await patchSignalRoute(
+      buildReq('PATCH', '/api/v1/workbench/signals/sig-0123456789abcdef01234567', {
+        depends_on: ['sig-upstream-0001'],
+        done_gate: 'Upstream verified and tests pass.',
+      }),
+      { params: Promise.resolve({ id: 'sig-0123456789abcdef01234567' }) },
+    )
+    expect(rPatchDag.status).toBe(200)
+    expect((await rPatchDag.json()).result.signal).toMatchObject({
+      depends_on: ['sig-upstream-0001'],
+      done_gate: 'Upstream verified and tests pass.',
+    })
+    const rSelfLoop = await patchSignalRoute(
+      buildReq('PATCH', '/api/v1/workbench/signals/sig-0123456789abcdef01234567', {
+        depends_on: ['sig-0123456789abcdef01234567'],
+      }),
+      { params: Promise.resolve({ id: 'sig-0123456789abcdef01234567' }) },
+    )
+    expect(rSelfLoop.status).toBe(400)
+    reply = prevReply
 
     const rSources = await listSourcesRoute(
       buildReq('GET', '/api/v1/workbench/signals/sources', undefined, ADMIN, { 'x-central-hub-action': null }),

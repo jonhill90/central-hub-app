@@ -389,6 +389,8 @@ from .signals import (
     SignalParseError,
     SignalStore,
     SignalTransport,
+    check_signal_depends_on,
+    check_signal_done_gate,
     check_signal_id,
     check_signal_source_id,
     check_signal_status,
@@ -1813,14 +1815,29 @@ def make_handler(
                 return self._send(200, {"signal": found.to_dict()})
 
             body = self._body()
-            if set(body) - {"status", "index_rag"} or "status" not in body:
-                raise _Refused(400, 'the body is {"status": "new" | "saved" | "dismissed" | "promoted", "index_rag"?}')
-            new_status = check_signal_status(body["status"])
+            mutable_fields = {"status", "depends_on", "done_gate"}
+            if set(body) - (mutable_fields | {"index_rag"}) or not (set(body) & mutable_fields):
+                raise _Refused(
+                    400,
+                    'the body takes at least one of "status", "depends_on", or "done_gate" (with optional "index_rag")',
+                )
+            new_status = check_signal_status(body["status"]) if "status" in body else None
+            new_depends_on = (
+                check_signal_depends_on(body["depends_on"], self_id=sig_id)
+                if "depends_on" in body
+                else None
+            )
+            new_done_gate = check_signal_done_gate(body["done_gate"]) if "done_gate" in body else None
             index_rag_opt = body.get("index_rag")
             if index_rag_opt is not None and not isinstance(index_rag_opt, bool):
                 raise _Refused(400, "index_rag is true or false")
             with contextlib.closing(signals_factory()) as store:
-                updated_sig = store.update_signal_status(sig_id, new_status)
+                updated_sig = store.update_signal(
+                    sig_id,
+                    status=new_status,
+                    depends_on=new_depends_on,
+                    done_gate=new_done_gate,
+                )
 
             rag_indexed_one = False
             should_index = (

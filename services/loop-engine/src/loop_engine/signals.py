@@ -74,9 +74,9 @@ LIST_SIGNALS_DEFAULT = 50
 LIST_SIGNALS_MAX = 200
 SOURCES_MAX = 200
 
-SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-SIGNAL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
-CATEGORY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+SOURCE_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\Z")
+SIGNAL_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{1,63}\Z")
+CATEGORY_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\Z")
 
 SOURCE_NAME_MAX = 120
 TITLE_MAX = 512
@@ -92,6 +92,8 @@ ENTITY_LABEL_MAX = 64
 ENTITIES_MAX = 32
 ETAG_MAX = 256
 QUERY_FILTER_MAX = 200
+DEPENDS_ON_MAX = 20
+DONE_GATE_MAX = 240
 
 FEED_ACCEPT = (
     "application/atom+xml, application/rss+xml, application/json, "
@@ -209,6 +211,8 @@ class SignalItem:
     relevance_score: float | None
     status: str
     created_at: str
+    depends_on: tuple[str, ...] = ()
+    done_gate: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -224,6 +228,8 @@ class SignalItem:
             "entities": [dict(e) for e in self.entities],
             "relevance_score": self.relevance_score,
             "status": self.status,
+            "depends_on": list(self.depends_on),
+            "done_gate": self.done_gate,
             "created_at": self.created_at,
         }
 
@@ -456,6 +462,56 @@ def check_signal_source_kind(value: Any, field: str = "kind") -> str:
     if not isinstance(value, str) or value not in SIGNAL_SOURCE_KINDS:
         raise WorkbenchInvalid(f"{field} is one of {', '.join(SIGNAL_SOURCE_KINDS)}")
     return value
+
+
+def check_signal_depends_on(
+    values: Any,
+    *,
+    self_id: str | None = None,
+    allow_none: bool = False,
+    field: str = "depends_on",
+) -> tuple[str, ...]:
+    """Validate a signal's `depends_on` list: <= 20 valid signal IDs, deduplicated, rejecting self-dependencies."""
+    if values is None:
+        if allow_none:
+            return ()
+        raise WorkbenchInvalid(f"{field} must be an array of at most {DEPENDS_ON_MAX} signal IDs")
+    if not isinstance(values, Sequence) or isinstance(values, (str, bytes, bytearray)):
+        raise WorkbenchInvalid(f"{field} must be an array of at most {DEPENDS_ON_MAX} signal IDs")
+    if len(values) > DEPENDS_ON_MAX:
+        raise WorkbenchInvalid(f"{field} may hold at most {DEPENDS_ON_MAX} signal IDs")
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        dep_id = check_signal_id(raw, field=f"{field} entry")
+        if looks_like_a_credential(dep_id):
+            raise WorkbenchInvalid(f"{field} entry looks like it holds a credential")
+        if self_id is not None and dep_id == self_id:
+            raise WorkbenchInvalid(f"{field} cannot include the signal's own signal_id")
+        if dep_id not in seen:
+            seen.add(dep_id)
+            out.append(dep_id)
+    return tuple(out)
+
+
+def check_signal_done_gate(value: Any, *, allow_none: bool = False, field: str = "done_gate") -> str:
+    """Validate a signal's plain-English `done_gate` string (<= 240 chars, no control chars or credentials)."""
+    if value is None:
+        if allow_none:
+            return ""
+        raise WorkbenchInvalid(f"{field} must be a string of at most {DONE_GATE_MAX} characters")
+    if not isinstance(value, str):
+        raise WorkbenchInvalid(f"{field} must be a string of at most {DONE_GATE_MAX} characters")
+    if len(value) > DONE_GATE_MAX * 2:
+        raise WorkbenchInvalid(f"{field} is at most {DONE_GATE_MAX} characters")
+    if any(unicodedata.category(ch) in ("Cc", "Cs") for ch in value):
+        raise WorkbenchInvalid(f"{field} must not contain control characters")
+    cleaned = " ".join(value.strip().split())
+    if len(cleaned) > DONE_GATE_MAX:
+        raise WorkbenchInvalid(f"{field} is at most {DONE_GATE_MAX} characters")
+    if cleaned and looks_like_a_credential(cleaned):
+        raise WorkbenchInvalid(f"{field} looks like it holds a credential")
+    return cleaned
 
 
 def _is_private_or_local_hostname(host: str) -> bool:
@@ -1314,6 +1370,10 @@ def format_signal_for_rag(item: SignalItem) -> str:
         rendered_entities = ", ".join(f"{e['text']} [{e['label']}]" for e in item.entities if e.get("text"))
         if rendered_entities:
             lines.append(f"Entities: {rendered_entities}")
+    if item.depends_on:
+        lines.append(f"Depends On: {', '.join(item.depends_on)}")
+    if item.done_gate:
+        lines.append(f"Done Gate: {item.done_gate}")
     if item.summary:
         lines.append("")
         lines.append(item.summary)
@@ -1394,7 +1454,8 @@ def index_signals_into_rag(
 SOURCE_COLUMNS = "source_id, name, kind, url, category, enabled, etag, last_fetched_at"
 SIGNAL_COLUMNS = (
     "signal_id, source_id, canonical_url, title, url, published_at, summary, "
-    "authors_json, category, topics_json, entities_json, relevance_score, status, created_at"
+    "authors_json, category, topics_json, entities_json, relevance_score, status, "
+    "depends_on_json, done_gate, created_at"
 )
 
 SQLITE_SIGNALS_DDL = """
@@ -1423,6 +1484,8 @@ CREATE TABLE IF NOT EXISTS signals (
     entities_json   TEXT NOT NULL DEFAULT '[]',
     relevance_score REAL CHECK (relevance_score IS NULL OR (relevance_score >= 0.0 AND relevance_score <= 1.0)),
     status          TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'saved', 'dismissed', 'promoted')),
+    depends_on_json TEXT NOT NULL DEFAULT '[]',
+    done_gate       TEXT NOT NULL DEFAULT '' CHECK (length(done_gate) <= 240),
     created_at      TEXT NOT NULL,
     UNIQUE (source_id, canonical_url)
 );
@@ -1431,6 +1494,11 @@ CREATE INDEX IF NOT EXISTS signals_status_created_idx ON signals (status, create
 CREATE INDEX IF NOT EXISTS signals_category_created_idx ON signals (category, created_at DESC);
 CREATE INDEX IF NOT EXISTS signals_source_created_idx ON signals (source_id, created_at DESC);
 """
+
+_SQLITE_SIGNALS_ADDED: tuple[tuple[str, str, str], ...] = (
+    ("signals", "depends_on_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("signals", "done_gate", "TEXT NOT NULL DEFAULT '' CHECK (length(done_gate) <= 240)"),
+)
 
 
 def _escape_like(term: str) -> str:
@@ -1464,14 +1532,25 @@ def _loads_json_list(raw: Any) -> list[Any]:
 
 
 def _row_to_signal(row: Mapping[str, Any]) -> SignalItem:
+    sig_id = str(row["signal_id"])
     authors_raw = _loads_json_list(row["authors_json"])
     topics_raw = _loads_json_list(row["topics_json"])
     entities_raw = _loads_json_list(row["entities_json"])
+    depends_on_raw = _loads_json_list(row.get("depends_on_json", "[]"))
+    depends_on_clean: list[str] = []
+    seen_deps: set[str] = set()
+    for dep in depends_on_raw:
+        if isinstance(dep, str) and SIGNAL_ID_RE.match(dep) and dep != sig_id and dep not in seen_deps:
+            seen_deps.add(dep)
+            depends_on_clean.append(dep)
+            if len(depends_on_clean) >= DEPENDS_ON_MAX:
+                break
+    done_gate = str(row.get("done_gate") or "")[:DONE_GATE_MAX]
     score_raw = row["relevance_score"]
     score = round(float(score_raw), 4) if isinstance(score_raw, (int, float)) and not isinstance(score_raw, bool) else None
     created = iso_utc(row["created_at"]) or str(row["created_at"])
     return SignalItem(
-        signal_id=str(row["signal_id"]),
+        signal_id=sig_id,
         source_id=str(row["source_id"]),
         title=str(row["title"]),
         url=str(row["url"]),
@@ -1484,6 +1563,8 @@ def _row_to_signal(row: Mapping[str, Any]) -> SignalItem:
         relevance_score=score,
         status=str(row["status"]),
         created_at=created,
+        depends_on=tuple(depends_on_clean),
+        done_gate=done_gate,
     )
 
 
@@ -1654,6 +1735,7 @@ class SignalStore:
         allowed = {
             "signal_id", "source_id", "title", "url", "published_at", "summary",
             "authors", "category", "topics", "entities", "relevance_score", "status",
+            "depends_on", "done_gate",
         }
         unknown = set(raw) - allowed
         if unknown:
@@ -1705,6 +1787,8 @@ class SignalStore:
         entities = _normalize_entities(raw.get("entities"))
         relevance_score = _normalize_relevance_score(raw.get("relevance_score"))
         status = check_signal_status(raw.get("status", "new"))
+        depends_on = check_signal_depends_on(raw.get("depends_on"), self_id=signal_id, allow_none=True)
+        done_gate = check_signal_done_gate(raw.get("done_gate"), allow_none=True)
         created_at = self._now().isoformat(timespec="microseconds")
 
         return SignalItem(
@@ -1721,6 +1805,8 @@ class SignalStore:
             relevance_score=relevance_score,
             status=status,
             created_at=created_at,
+            depends_on=depends_on,
+            done_gate=done_gate,
         )
 
     def store_items(
@@ -1745,6 +1831,8 @@ class SignalStore:
             if canonical_url is None:
                 raise WorkbenchInvalid("signal url is not valid")
             sig_id = check_signal_id(item.signal_id)
+            checked_deps = check_signal_depends_on(item.depends_on, self_id=sig_id)
+            checked_gate = check_signal_done_gate(item.done_gate)
 
             existing_rows = self._rows(
                 f"SELECT {SIGNAL_COLUMNS} FROM signals WHERE signal_id = ? OR (source_id = ? AND canonical_url = ?)"
@@ -1756,10 +1844,14 @@ class SignalStore:
                 stored_signals.append(_row_to_signal(existing_rows[0]))
                 continue
 
-            enriched = triage_signal(replace(item, url=canonical_url, created_at=now_iso), system1)
+            enriched = triage_signal(
+                replace(item, url=canonical_url, created_at=now_iso, depends_on=checked_deps, done_gate=checked_gate),
+                system1,
+            )
             with self._tx():
                 wrote = self._write(
-                    f"INSERT INTO signals ({SIGNAL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    f"INSERT INTO signals ({SIGNAL_COLUMNS})"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     " ON CONFLICT DO NOTHING",
                     (
                         sig_id,
@@ -1775,6 +1867,8 @@ class SignalStore:
                         json.dumps([dict(e) for e in enriched.entities], ensure_ascii=False),
                         enriched.relevance_score,
                         enriched.status,
+                        json.dumps(list(enriched.depends_on), ensure_ascii=False),
+                        enriched.done_gate,
                         self._param(now_dt),
                     ),
                 )
@@ -1864,16 +1958,41 @@ class SignalStore:
         rows = self._rows(f"SELECT {SIGNAL_COLUMNS} FROM signals WHERE signal_id = ?", (checked_id,))
         return _row_to_signal(rows[0]) if rows else None
 
-    def update_signal_status(self, signal_id: str, status: str) -> SignalItem:
+    def update_signal(
+        self,
+        signal_id: str,
+        *,
+        status: str | None = None,
+        depends_on: Sequence[str] | None = None,
+        done_gate: str | None = None,
+    ) -> SignalItem:
+        """Update one or more mutable fields (`status`, `depends_on`, `done_gate`) on an existing signal."""
         checked_id = check_signal_id(signal_id)
-        checked_status = check_signal_status(status)
+        sets: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            sets.append("status = ?")
+            params.append(check_signal_status(status))
+        if depends_on is not None:
+            checked_deps = check_signal_depends_on(depends_on, self_id=checked_id)
+            sets.append("depends_on_json = ?")
+            params.append(json.dumps(list(checked_deps), ensure_ascii=False))
+        if done_gate is not None:
+            sets.append("done_gate = ?")
+            params.append(check_signal_done_gate(done_gate))
+        if not sets:
+            raise WorkbenchInvalid("signal update requires at least one of status, depends_on, or done_gate")
+        params.append(checked_id)
         changed = self._write(
-            "UPDATE signals SET status = ? WHERE signal_id = ?",
-            (checked_status, checked_id),
+            f"UPDATE signals SET {', '.join(sets)} WHERE signal_id = ?",
+            tuple(params),
         )
         if changed == 0:
             raise WorkbenchNotFound("no such signal")
         return self.get_signal(checked_id)  # type: ignore[return-value]
+
+    def update_signal_status(self, signal_id: str, status: str) -> SignalItem:
+        return self.update_signal(signal_id, status=status)
 
     def source_summary(self) -> dict[str, Any]:
         sources = self.list_sources()
@@ -2022,6 +2141,21 @@ class SqliteSignalStore(SignalStore):
             self._db.execute("PRAGMA foreign_keys=ON")
             self._db.execute("PRAGMA busy_timeout=5000")
             self._db.executescript(SQLITE_SIGNALS_DDL)
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for table, column, definition in _SQLITE_SIGNALS_ADDED:
+                    existing_cols = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+                    if column not in existing_cols:
+                        try:
+                            self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                        except sqlite3.OperationalError as exc:
+                            if "duplicate column name" not in str(exc).lower():
+                                raise
+                self._db.execute("COMMIT")
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    self._db.execute("ROLLBACK")
+                raise
         except sqlite3.Error as exc:
             raise WorkbenchError(f"cannot open SQLite signal store ({exc.__class__.__name__})") from None
         if seed_defaults:
@@ -2091,6 +2225,8 @@ __all__ = [
     "DEFAULT_SIGNAL_ENTITY_LABELS",
     "DEFAULT_SIGNAL_SOURCES",
     "DEFAULT_SIGNAL_TOPIC_LABELS",
+    "DEPENDS_ON_MAX",
+    "DONE_GATE_MAX",
     "LIST_SIGNALS_DEFAULT",
     "LIST_SIGNALS_MAX",
     "MAX_FEED_BYTES",
@@ -2114,6 +2250,8 @@ __all__ = [
     "canonicalize_signal_url",
     "check_public_feed_url",
     "check_signal_category",
+    "check_signal_depends_on",
+    "check_signal_done_gate",
     "check_signal_id",
     "check_signal_source_id",
     "check_signal_source_kind",

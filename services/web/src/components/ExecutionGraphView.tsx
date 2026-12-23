@@ -255,7 +255,7 @@ export function ExecutionGraphView({
 
   return (
     <section
-      className="flex min-w-0 flex-col gap-3.5"
+      className="eg-view flex min-w-0 flex-col gap-3.5"
       aria-label="Plain-English Execution Graph"
       data-testid="execution-graph-view"
       onKeyDown={(e) => {
@@ -268,7 +268,7 @@ export function ExecutionGraphView({
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2.5" data-testid="active-signals-capacity">
               <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text)]">
-                <GitBranch size={15} className="text-[var(--accent)]" aria-hidden="true" />
+                <GitBranch size={15} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
                 Active Signals: {graph.activeCount} / {graph.activeLimit}
               </span>
               <div
@@ -355,13 +355,9 @@ export function ExecutionGraphView({
                   aria-pressed={active}
                   data-testid={`eg-filter-${f}`}
                   onClick={() => setFilter(f)}
-                  className={`cursor-pointer rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                    active
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)]'
-                  }`}
+                  className="eg-filter-pill"
                 >
-                  {FILTER_LABELS[f]} <span className="ml-1 opacity-80">({filterCounts[f]})</span>
+                  {FILTER_LABELS[f]} <span className="opacity-80">({filterCounts[f]})</span>
                 </button>
               )
             })}
@@ -381,14 +377,16 @@ export function ExecutionGraphView({
       </div>
 
       {/* Main Split: Interactive SVG DAG Canvas + Compact Plain-English Inspector */}
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-12">
+      <div className="eg-split" data-testid="eg-split">
         {/* SVG DAG Canvas */}
-        <div className="card flex min-w-0 flex-col gap-3 p-4 lg:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Layers size={15} className="text-[var(--accent)]" aria-hidden="true" />
-              <h2 className="m-0 text-[14px] font-semibold text-[var(--text)]">Execution Graph</h2>
-              <span className="text-[12px] text-[var(--muted)]">
+        <div className="card eg-canvas-pane flex min-w-0 flex-col gap-3 p-4">
+          <div className="eg-card-head">
+            <div className="eg-card-head-main">
+              <div className="eg-card-title-row">
+                <Layers size={15} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <h2 className="eg-card-heading">Execution Graph</h2>
+              </div>
+              <span className="eg-card-subtitle">
                 Left-to-right waves show what can run in parallel and what is waiting on upstream gates.
               </span>
             </div>
@@ -694,7 +692,7 @@ export function ExecutionGraphView({
 
         {/* Plain-English Inspector Card */}
         <aside
-          className="card flex min-w-0 flex-col gap-3 p-4 lg:col-span-4"
+          className="card eg-inspector-pane flex min-w-0 flex-col gap-3 p-4"
           aria-label="Execution node inspector"
           aria-live="polite"
           data-testid="execution-graph-inspector"
@@ -702,7 +700,7 @@ export function ExecutionGraphView({
           {!selectedNode ? (
             <>
               <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
-                <h2 className="m-0 text-[14px] font-semibold text-[var(--text)]">Plain-English Inspector</h2>
+                <h2 className="eg-card-heading">Plain-English Inspector</h2>
                 <span className="text-[11.5px] text-[var(--muted)]">Select a node</span>
               </div>
               <p className="m-0 text-[12.5px] leading-relaxed text-[var(--muted)]">
@@ -727,7 +725,7 @@ export function ExecutionGraphView({
                         key={n.id}
                         type="button"
                         onClick={() => setSelectedId(n.id)}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text)] hover:bg-[var(--raised)]"
+                        className="eg-node-link-btn"
                       >
                         <span className="truncate font-medium">{n.title}</span>
                         <span className="shrink-0 text-[11px] text-[var(--accent)]">Inspect →</span>
@@ -752,7 +750,7 @@ export function ExecutionGraphView({
                       {STATUS_LABELS[selectedNode.status]}
                     </span>
                   </div>
-                  <h2 className="m-0 text-[15px] font-semibold leading-snug text-[var(--text)]" data-testid="eg-inspector-title">
+                  <h2 className="eg-inspector-title" data-testid="eg-inspector-title">
                     {selectedNode.title}
                   </h2>
                 </div>
@@ -760,13 +758,13 @@ export function ExecutionGraphView({
                   type="button"
                   aria-label="Close inspector selection"
                   onClick={() => setSelectedId(null)}
-                  className="cursor-pointer rounded border border-transparent bg-transparent p-1 text-[var(--muted)] hover:border-[var(--border)] hover:text-[var(--text)]"
+                  className="eg-icon-btn"
                 >
                   <X size={15} aria-hidden="true" />
                 </button>
               </header>
 
-              <dl className="m-0 flex flex-col gap-3 text-[12.5px]">
+              <dl className="eg-inspector-dl">
                 <div className="flex flex-col gap-1">
                   <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">Goal</dt>
                   <dd className="m-0 leading-relaxed text-[var(--text)]" data-testid="eg-inspector-goal">
@@ -777,7 +775,7 @@ export function ExecutionGraphView({
                 <div className="flex flex-col gap-1">
                   <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">Assigned Role</dt>
                   <dd className="m-0 inline-flex items-center gap-1.5 font-medium text-[var(--text)]" data-testid="eg-inspector-role">
-                    <User size={13} className="text-[var(--accent)]" aria-hidden="true" />
+                    <User size={13} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
                     {selectedNode.ownerRole}
                   </dd>
                 </div>
@@ -798,7 +796,7 @@ export function ExecutionGraphView({
                               <button
                                 type="button"
                                 onClick={() => setSelectedId(dep.id)}
-                                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-left text-[12px] text-[var(--text)] hover:bg-[var(--raised)]"
+                                className="eg-node-link-btn"
                               >
                                 <span className="truncate">{dep.title}</span>
                                 <span
@@ -831,7 +829,7 @@ export function ExecutionGraphView({
                             <button
                               type="button"
                               onClick={() => setSelectedId(next.id)}
-                              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-left text-[12px] text-[var(--text)] hover:bg-[var(--raised)]"
+                              className="eg-node-link-btn"
                             >
                               <span className="truncate">{next.title}</span>
                               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--info)]">
@@ -848,7 +846,7 @@ export function ExecutionGraphView({
 
                 <div className="flex flex-col gap-1 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2.5">
                   <dt className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                    <CheckCircle2 size={12} className="text-[var(--accent)]" aria-hidden="true" />
+                    <CheckCircle2 size={12} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
                     Done Gate
                   </dt>
                   <dd className="m-0 leading-relaxed text-[var(--text)]" data-testid="eg-inspector-done-gate">
@@ -882,7 +880,7 @@ export function ExecutionGraphView({
                     {promotionGate && (
                       <p
                         className={`m-0 text-[11.5px] leading-snug ${
-                          canMutateGraph && promotionGate.allowed ? 'text-[var(--muted)]' : 'text-[var(--warn)]'
+                          canMutateGraph && promotionGate.allowed ? 'text-[var(--muted)]' : 'eg-note-warn'
                         }`}
                         data-testid="eg-promote-reason"
                       >
@@ -906,7 +904,7 @@ export function ExecutionGraphView({
                         : 'Return to Noise Queue (free 1 slot)'}
                   </button>
                 ) : (
-                  <p className="m-0 inline-flex items-center gap-1.5 text-[12px] text-[var(--live)]">
+                  <p className="eg-note-live m-0 inline-flex items-center gap-1.5 text-[12px]">
                     <Play size={12} aria-hidden="true" />
                     Done Gate verified — downstream unlocks are clear.
                   </p>
@@ -916,10 +914,10 @@ export function ExecutionGraphView({
                   <p
                     role="status"
                     data-testid="eg-action-note"
-                    className={`m-0 rounded border px-2.5 py-1.5 text-[12px] ${
+                    className={`eg-note-text m-0 rounded border px-2.5 py-1.5 text-[12px] ${
                       actionNote.tone === 'ok'
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
-                        : 'border-[var(--warn)] bg-[var(--warn-bg)] text-[var(--text)]'
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--warn)] bg-[var(--warn-bg)]'
                     }`}
                   >
                     {actionNote.text}

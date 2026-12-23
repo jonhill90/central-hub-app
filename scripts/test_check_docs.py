@@ -288,6 +288,19 @@ class BrokenDocs(unittest.TestCase):
         self.assertEqual(run(self.root, "--write-index")[0], 0)
 
         self.write("decisions/0001-pick-one-option.md",
+                   GOOD_ADR.replace("proposed-by: drafting-agent", "proposed-by: " + "9" * 4301))
+        code, out = run(self.root, "--write-index")
+        self.assertEqual(code, 1)
+        self.assertIn("proposed-by", out)
+
+        for bad_makers in ("[{}]", "[[owner]]"):
+            self.write("decisions/0001-pick-one-option.md",
+                       GOOD_ADR.replace("decision-makers: [owner]", f"decision-makers: {bad_makers}"))
+            code, out = run(self.root, "--write-index")
+            self.assertEqual(code, 1, f"expected failure for decision-makers: {bad_makers}")
+            self.assertIn("decision-makers", out)
+
+        self.write("decisions/0001-pick-one-option.md",
                    GOOD_ADR.replace("proposed-by: drafting-agent", "proposed-by: {}")
                            .replace("waits-on: []", "waits-on: 123")
                            .replace("supersedes: []", "supersedes: true"))

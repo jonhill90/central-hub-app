@@ -133,11 +133,20 @@ def _scalar(raw: str):
     if raw in ("false", "False", "FALSE"):
         return False
     if re.fullmatch(r"[+-]?[0-9]+", raw):
-        return int(raw)
+        try:
+            return int(raw)
+        except ValueError:
+            return 0
     if re.fullmatch(r"0o[0-7]+", raw):
-        return int(raw, 8)
+        try:
+            return int(raw, 8)
+        except ValueError:
+            return 0
     if re.fullmatch(r"0x[0-9a-fA-F]+", raw):
-        return int(raw, 16)
+        try:
+            return int(raw, 16)
+        except ValueError:
+            return 0
     if re.fullmatch(r"[+-]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][+-]?[0-9]+)?", raw):
         return float(raw)
     if re.fullmatch(r"[+-]?\.(?:inf|Inf|INF)", raw):
@@ -147,12 +156,15 @@ def _scalar(raw: str):
     return raw
 
 
-def _parse_value(raw: str, label: str, number: int):
+def _parse_value(raw: str, label: str, number: int, depth: int = 0):
+    if depth > 16:
+        raise FrontMatterError(number, f"excessive nesting for {label}")
+    raw = raw.strip()
     if raw.startswith("["):
         if not raw.endswith("]"):
             raise FrontMatterError(number, f"unclosed list for {label}")
         inner = raw[1:-1].strip()
-        return [_scalar(v) for v in inner.split(",")] if inner else []
+        return [_parse_value(v, label, number, depth + 1) for v in inner.split(",")] if inner else []
     if raw.startswith("{"):
         if not raw.endswith("}"):
             raise FrontMatterError(number, f"unclosed mapping for {label}")
@@ -189,7 +201,7 @@ def parse_front_matter(text: str) -> tuple[dict | None, int]:
                 if data[key] is None:
                     data[key] = []
                 if isinstance(data[key], list):
-                    data[key].append(_scalar(item[1:]))
+                    data[key].append(_parse_value(item[1:], f"{key!r}", number))
                     continue
             if data[key] is None or isinstance(data[key], dict):
                 data[key] = data[key] or {}

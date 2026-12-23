@@ -648,6 +648,7 @@ def test_pg_signal_store_migrates_legacy_table_without_dag_columns(pg_db: str):
     with psycopg.connect(pg_db, autocommit=True) as con:
         con.execute(
             """
+            DROP TABLE IF EXISTS loop.signals, loop.signal_sources;
             CREATE SCHEMA IF NOT EXISTS loop;
             CREATE TABLE loop.signal_sources (
               source_id TEXT PRIMARY KEY,
@@ -699,6 +700,93 @@ def test_pg_signal_store_migrates_legacy_table_without_dag_columns(pg_db: str):
         )
         assert updated.depends_on == ("sig-pg-upstream-01",)
         assert updated.done_gate == "PG legacy row migrated cleanly."
+
+
+def test_pg_signal_store_least_privilege_non_owner_role(pg_server, tmp_path: Path):
+    """Production c1 runs loop-engine as a least-privilege role (USAGE on schema loop, DML on signal tables, NO CREATE
+    or ALTER/owner rights). With sql/loop_schema.sql applied by the DB owner, PgSignalStore must initialize, seed
+    defaults, ingest, patch depends_on/done_gate, and list without ever invoking CREATE TABLE or ALTER TABLE."""
+    import os
+    import secrets
+    import psycopg
+    from psycopg import sql as pg_sql
+    from loop_engine.pg_checkpoint import PgSignalStore
+
+    dbname = pg_server.fresh_db(schema=True)
+    role = "sig_lp_" + secrets.token_hex(6)
+    pw = "lp-" + secrets.token_hex(12)
+    passfile = tmp_path / "lp_pgpass"
+    passfile.write_text(f"*:*:*:{role}:{pw}\n", encoding="utf-8")
+    os.chmod(passfile, 0o600)
+    lp_dsn = pg_server.dsn(dbname, user=role, passfile=str(passfile))
+
+    try:
+        with psycopg.connect(pg_server.dsn(dbname), autocommit=True) as admin:
+            admin.execute(
+                pg_sql.SQL(
+                    "CREATE ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD {pw}"
+                ).format(role=pg_sql.Identifier(role), pw=pg_sql.Literal(pw))
+            )
+            admin.execute(pg_sql.SQL("REVOKE ALL ON DATABASE {db} FROM PUBLIC").format(db=pg_sql.Identifier(dbname)))
+            admin.execute(
+                pg_sql.SQL("GRANT CONNECT ON DATABASE {db} TO {role}").format(
+                    db=pg_sql.Identifier(dbname), role=pg_sql.Identifier(role)
+                )
+            )
+            admin.execute(pg_sql.SQL("REVOKE ALL ON SCHEMA loop FROM {role}").format(role=pg_sql.Identifier(role)))
+            admin.execute(pg_sql.SQL("GRANT USAGE ON SCHEMA loop TO {role}").format(role=pg_sql.Identifier(role)))
+            admin.execute(
+                pg_sql.SQL(
+                    "GRANT SELECT, INSERT, UPDATE, DELETE ON loop.signal_sources, loop.signals TO {role}"
+                ).format(role=pg_sql.Identifier(role))
+            )
+
+            # Confirm least-privilege boundary: USAGE=true, CREATE=false, and role does not own signal tables.
+            has_usage, has_create = admin.execute(
+                "SELECT has_schema_privilege(%s, 'loop', 'USAGE'), has_schema_privilege(%s, 'loop', 'CREATE')",
+                (role, role),
+            ).fetchone()
+            assert has_usage is True and has_create is False
+
+        # Direct DDL as the least-privilege role MUST fail with SQLSTATE 42501 (insufficient_privilege).
+        with psycopg.connect(lp_dsn, autocommit=True) as lp_con:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege) as create_exc:
+                lp_con.execute("CREATE TABLE loop.lp_forbidden (id INT)")
+            assert create_exc.value.sqlstate == "42501"
+            with pytest.raises(psycopg.errors.InsufficientPrivilege) as alter_exc:
+                lp_con.execute("ALTER TABLE loop.signals ADD COLUMN lp_forbidden TEXT")
+            assert alter_exc.value.sqlstate == "42501"
+
+        # PgSignalStore (with default create_tables=True, seed_defaults=True) must succeed without DDL.
+        clock = ManualClock()
+        with PgSignalStore(lp_dsn, clock=clock) as store:
+            sources = store.list_sources()
+            assert len(sources) == len(DEFAULT_SIGNAL_SOURCES)
+
+            ing = store.ingest_source("google-research-blog", transport=lambda _u, _h: (200, SAMPLE_RSS, '"lp-v1"'))
+            assert ing["ingested"] == 2 and ing["duplicates"] == 0
+            sig_a = ing["signals"][0].signal_id
+            sig_b = ing["signals"][1].signal_id
+
+            patched = store.update_signal(
+                sig_b,
+                status="saved",
+                depends_on=[sig_a],
+                done_gate="Least-privilege PG role verifies DAG persistence.",
+            )
+            assert patched.status == "saved"
+            assert patched.depends_on == (sig_a,)
+            assert patched.done_gate == "Least-privilege PG role verifies DAG persistence."
+
+            listed = store.list_signals(status="saved")
+            assert listed["count"] == 1
+            assert listed["signals"][0]["signal_id"] == sig_b
+            assert listed["signals"][0]["depends_on"] == [sig_a]
+            assert listed["signals"][0]["done_gate"] == "Least-privilege PG role verifies DAG persistence."
+    finally:
+        pg_server.drop_db(dbname)
+        with pg_server.admin() as admin:
+            admin.execute(pg_sql.SQL("DROP ROLE IF EXISTS {role}").format(role=pg_sql.Identifier(role)))
 
 
 def test_workbench_signals_dag_http_roundtrip_and_validation(tmp_path: Path, start_server):

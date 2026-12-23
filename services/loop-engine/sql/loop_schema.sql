@@ -8,8 +8,8 @@
 -- migrations at once take turns.
 -- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
 -- grants only the task board's, change trail's, runtime facts', connectors', plugins', chat's, harness queue's,
--- ontology projection's, boxes', scheduled triggers', skill sources', studio dashboards' and synergy's table rights
--- (specs 0039 to 0082) to facts-db's facts_reader and facts_loader, where they exist.
+-- ontology projection's, boxes', scheduled triggers', skill sources', studio dashboards', synergy's and signal radar's
+-- table rights (specs 0039 to 0082) to facts-db's facts_reader and facts_loader, where they exist.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
 -- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
 -- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
@@ -49,6 +49,9 @@
 -- Spec 0082: loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets, loop.minted_ids and
 -- loop.synergy_sequences hold the multi-agent workspace leases, lease audit events, handoff packets, minted ids and
 -- monotonic counters (mirroring PG_SYNERGY_DDL in src/loop_engine/pg_checkpoint.py).
+-- Research & Signal Radar: loop.signal_sources and loop.signals hold public feed sources and ingested signal items
+-- (including Execution Graph DAG depends_on_json and done_gate, mirroring PG_SIGNALS_DDL in
+-- src/loop_engine/pg_checkpoint.py).
 -- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
 -- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
 -- when it was not reported, never 0.
@@ -935,6 +938,44 @@ CREATE TABLE IF NOT EXISTS loop.synergy_sequences (
   value BIGINT NOT NULL
 );
 
+-- Research & Signal Radar (src/loop_engine/signals.py, mirrored from PG_SIGNALS_DDL in
+-- src/loop_engine/pg_checkpoint.py). Holds public feed sources and ingested signal items (including Execution Graph
+-- DAG links in depends_on_json and done_gate verification criteria). Configuration and feed state changed in place, so
+-- no append-only trigger guards them.
+CREATE TABLE IF NOT EXISTS loop.signal_sources (
+  source_id       TEXT PRIMARY KEY CHECK (source_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  kind            TEXT NOT NULL CHECK (kind IN ('rss', 'atom', 'arxiv', 'hf_papers', 'github_releases')),
+  url             TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 1024),
+  category        TEXT NOT NULL CHECK (category ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+  etag            TEXT,
+  last_fetched_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS loop.signals (
+  signal_id       TEXT PRIMARY KEY CHECK (signal_id ~ '^[a-z0-9][a-z0-9._-]{1,63}$'),
+  source_id       TEXT NOT NULL CHECK (source_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  canonical_url   TEXT NOT NULL CHECK (length(canonical_url) BETWEEN 1 AND 1024),
+  title           TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 512),
+  url             TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 1024),
+  published_at    TEXT CHECK (published_at IS NULL OR length(published_at) <= 64),
+  summary         TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 4000),
+  authors_json    TEXT NOT NULL DEFAULT '[]',
+  category        TEXT NOT NULL CHECK (category ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  topics_json     TEXT NOT NULL DEFAULT '[]',
+  entities_json   TEXT NOT NULL DEFAULT '[]',
+  relevance_score DOUBLE PRECISION CHECK (relevance_score IS NULL OR (relevance_score >= 0.0 AND relevance_score <= 1.0)),
+  status          TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'saved', 'dismissed', 'promoted')),
+  depends_on_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(depends_on_json::jsonb) = 'array'),
+  done_gate       TEXT NOT NULL DEFAULT '' CHECK (length(done_gate) <= 240),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (source_id, canonical_url)
+);
+CREATE INDEX IF NOT EXISTS signals_status_created_idx ON loop.signals (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS signals_category_created_idx ON loop.signals (category, created_at DESC);
+CREATE INDEX IF NOT EXISTS signals_source_created_idx ON loop.signals (source_id, created_at DESC);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -1139,6 +1180,8 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- reads them (a person's own dashboards, read only through loop-engine).
 -- Spec 0082: the synergy store (workspace leases, lease events, handoff packets, minted ids, synergy sequences):
 -- facts_reader reads all five; facts_loader reads, inserts, updates and deletes them.
+-- Research & Signal Radar: signal_sources and signals (public feed sources and ingested signal items):
+-- facts_reader reads both; facts_loader reads, inserts, updates and deletes both.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
@@ -1156,6 +1199,7 @@ BEGIN
     GRANT SELECT ON loop.ontology_versions, loop.ontology_history TO facts_reader;
     GRANT SELECT ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets, loop.minted_ids,
       loop.synergy_sequences TO facts_reader;
+    GRANT SELECT ON loop.signal_sources, loop.signals TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -1185,6 +1229,7 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets,
       loop.minted_ids, loop.synergy_sequences TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.workspace_lease_events_event_id_seq TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.signal_sources, loop.signals TO facts_loader;
   END IF;
 END
 $$;

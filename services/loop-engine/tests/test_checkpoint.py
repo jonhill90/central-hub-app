@@ -11,6 +11,7 @@ from loop_engine.checkpoint import CheckpointError, CheckpointStore
 from loop_engine.policy_gate import SqliteUsageLedger
 from loop_engine.rag_store import SqliteRagStore
 from loop_engine.runtime_facts import SqliteRuntimeFactsStore
+from loop_engine.signals import SqliteSignalStore
 from loop_engine.synergy import SqliteSynergyStore
 from loop_engine.work_store import SqliteWorkStore
 from loop_engine.workbench import SqliteWorkbenchStore
@@ -222,16 +223,18 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
         "connector_approvals",  # spec 0059, the workbench store's
         "studio_dashboards",  # spec 0080, the workbench store's
         "handoff_packets", "minted_ids", "synergy_sequences", "workspace_lease_events", "workspace_leases",  # spec 0082
+        "signal_sources", "signals",  # Research & Signal Radar
     }
     # Spec 0056's effect_ledger is the checkpoint store's, beside its runs. Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's, spec 0035's
     # workbench_* tables the workbench store's, spec 0039's work_* tables the task board's and spec 0041's runtime_facts
     # the runtime facts store's, not the checkpoint store's.
     with SqliteUsageLedger() as ledger, SqliteRagStore() as rag, SqliteWorkbenchStore() as wb, SqliteWorkStore() as work, \
-            SqliteRuntimeFactsStore() as facts, SqliteSynergyStore() as synergy:
+            SqliteRuntimeFactsStore() as facts, SqliteSynergyStore() as synergy, SqliteSignalStore(seed_defaults=False) as sig:
         for table, columns in pg.items():
             db = (ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_")
                   else store._db if table in ("ontology_versions", "ontology_history")
                   else synergy._db if table in ("handoff_packets", "minted_ids", "synergy_sequences", "workspace_lease_events", "workspace_leases")
+                  else sig._db if table in ("signal_sources", "signals")
                   else wb._db if table.startswith(("workbench_", "chat_", "harness_", "ontology_", "box_", "scheduled_", "skill_",
                                                    "connector_", "studio_"))
                   else work._db if table.startswith("work_")

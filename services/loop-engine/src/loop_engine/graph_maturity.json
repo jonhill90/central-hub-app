@@ -23,9 +23,9 @@
       "notes": "Phase-1 live model execution passed 2/3 (1 plan_change timeout); kept experimental until tuned."
     },
     "contradiction-resolve.json": {
-      "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-5 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore and RuntimeFactsStore) passed 3/3 (avg latency 40ms; DELIVERED -> resolved -> contradictions_resolved) exercising pull_conflicts -> evaluate_provenance -> draft_resolution -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> apply_resolution (2 superseding inferred facts appended). In production, owner_approval remains human-gated."
     },
     "deep-research-verify-loop.json": {
       "maturity": "experimental",
@@ -34,8 +34,8 @@
     },
     "error-recovery.json": {
       "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "pass_pow_3": false,
+      "notes": "Phase-5 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor and Dispatcher against isolated SQLite stores) passed 2/3 (avg latency 104ms; 2 DELIVERED -> recovered -> run_recovered; trial 3 landed in PAUSED_ASK at owner_gate after verify_recovery returned FAIL while the resumed victim run reached DELIVERED); kept experimental."
     },
     "graph-evolve.json": {
       "maturity": "experimental",
@@ -88,9 +88,9 @@
       "notes": "Phase-4 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 3/3 (avg latency 10365ms; 6157 tokens in, 9188 tokens out; DELIVERED -> deliver_or_park) on the healthy happy path (health_gate -> read_do_not_relearn -> lane_worker -> external_gate -> diff_judges -> deliver_or_park). The health_degraded_ask and escalate paths remain human-gated."
     },
     "topology-route.json": {
-      "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-5 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore and WorkbenchStore) passed 3/3 (avg latency 43ms; DELIVERED -> routing_applied) exercising collect_topology -> score_routes -> recommend_routing -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> apply_routing (builder/reviewer updated with loop-engine change trail). In production, owner_approval remains human-gated."
     },
     "zeroshot-loop.json": {
       "maturity": "experimental",

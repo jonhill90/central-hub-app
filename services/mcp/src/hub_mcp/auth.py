@@ -2,13 +2,15 @@
 
 Every HTTP request except the exempt health and RFC 9728 metadata paths must carry
 `Authorization: Bearer <jwt>` signed by a key from the issuer's JWKS, with a
-valid exp/iss, our audience in `aud` (or as `azp`) and at least one allowed
-group. Tokens are never logged or echoed back.
+valid exp/iss, our audience in `aud` (or as `azp`, unless `HUB_MCP_STRICT_AUDIENCE`
+requires `aud`), at least one allowed group, and any configured `HUB_MCP_REQUIRED_SCOPES`.
+Tokens are never logged or echoed back.
 
 The verified caller's groups are kept for the request in a ContextVar (`current_caller`), so a tool can ask for more
 than the allowed groups (spec 0024: the loop control tools need an admin group). Spec 0078: and who the caller is
-(`current_actor`): `mcp:` and the token's `preferred_username`, else its `sub`, cut to loop-engine's actor alphabet, which
-loop_control.py sends to loop-engine as `X-Central-Hub-Actor`.
+(`current_actor`): `mcp:` and the token's `preferred_username`, else its `sub`, cut to loop-engine's actor alphabet,
+with optional RFC 8693 `act` delegation attribution (`:act:<actor>`), which loop_control.py sends to loop-engine as
+`X-Central-Hub-Actor`.
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ _actor: contextvars.ContextVar[str | None] = contextvars.ContextVar("hub_mcp_act
 # carries no usable identity claim (`preferred_username`, `sub` or `azp`).
 _oidc_request: contextvars.ContextVar[bool] = contextvars.ContextVar("hub_mcp_oidc_request", default=False)
 ACTOR_PREFIX = "mcp:"
+ACTOR_ACT_SEP = ":act:"
 ACTOR_MAX = 128  # loop-engine's X-Central-Hub-Actor: ^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$
 WORK_ACTOR_MAX = 64  # loop-engine's work_tasks/work_events actor: ^[a-z0-9][a-z0-9._-]{0,63}$
 _ACTOR_FULL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
@@ -66,6 +69,9 @@ _ACTOR_OUT = re.compile(r"[^A-Za-z0-9._:@-]")
 _WORK_ACTOR_OUT = re.compile(r"[^a-z0-9._-]")
 _VERIFIED_DIGEST_TAG = re.compile(r":h:[0-9a-fA-F]{12}$", re.IGNORECASE)
 _RESERVED_CLAIM_PREFIXES = ("sub:", "azp:")
+_RESERVED_ACT_MARKER = ":act:"
+# RFC 6749 section 3.3 scope-token: printable ASCII excluding space, '"' and '\'.
+_SCOPE_TOKEN_RE = re.compile(r"^[\x21\x23-\x5b\x5d-\x7e]+$")
 # Set once an HTTP app is built: from then on a tool that finds no caller refuses rather than taking itself for stdio.
 _http_app_built = False
 
@@ -94,15 +100,72 @@ def is_valid_verified_actor(actor: str | None) -> bool:
     return any(ch.isalnum() for ch in actor)
 
 
+def _extract_act_claim(claims: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    """Extract RFC 8693 `act` claim (`preferred_username`, else `sub`).
+    Returns `(claim_name, raw_value, sanitized)` when valid and containing at least one alphanumeric character;
+    malformed, empty, non-mapping, or punctuation-only `act` values safely return None."""
+    act = claims.get("act")
+    if not isinstance(act, Mapping):
+        return None
+    for claim in ("preferred_username", "sub"):
+        value = act.get(claim)
+        if isinstance(value, str) and value.strip("-. "):
+            raw = value.strip()
+            sanitized = _ACTOR_OUT.sub("-", raw)
+            if any(ch.isalnum() for ch in sanitized):
+                return claim, value, sanitized
+    return None
+
+
+def _budget_sponsor_and_act(sponsor: str, act: str, max_body: int) -> tuple[str, str]:
+    """Split `max_body` characters between sponsor and act without starving either side."""
+    if len(sponsor) + len(act) <= max_body:
+        return sponsor, act
+    half_sponsor = (max_body + 1) // 2
+    half_act = max_body - half_sponsor
+    if len(sponsor) <= half_sponsor:
+        return sponsor, act[: max_body - len(sponsor)]
+    if len(act) <= half_act:
+        return sponsor[: max_body - len(act)], act
+    return sponsor[:half_sponsor], act[:half_act]
+
+
+def _claim_digest(*parts: str) -> str:
+    """Unambiguous 12-hex SHA-256 digest over a canonical JSON array of claim strings."""
+    return hashlib.sha256(json.dumps(list(parts), separators=(",", ":")).encode("utf-8")).hexdigest()[:12]
+
+
 def actor_from_claims(claims: Mapping[str, Any]) -> str | None:
     """`mcp:` and the token's preferred_username (else sub, else azp), every character outside loop-engine's actor
-    alphabet made '-', cut to 128 characters; validated after truncation so punctuation-only prefixes fail closed."""
+    alphabet made '-', cut to 128 characters; validated after truncation so punctuation-only prefixes fail closed.
+    When an RFC 8693 `act` object carries a usable `preferred_username` or `sub`, appends `:act:<sanitized_act>`
+    within the same 128-character actor budget."""
     max_suffix = ACTOR_MAX - len(ACTOR_PREFIX)
+    act_info = _extract_act_claim(claims)
     for claim in ("preferred_username", "sub", "azp"):
         value = claims.get(claim)
         if isinstance(value, str) and value.strip("-. "):
-            suffix = _ACTOR_OUT.sub("-", value.strip())[:max_suffix]
-            candidate = ACTOR_PREFIX + suffix
+            sponsor_sanitized = _ACTOR_OUT.sub("-", value.strip())
+            sponsor_only = ACTOR_PREFIX + sponsor_sanitized[:max_suffix]
+            if not is_valid_verified_actor(sponsor_only):
+                continue
+            if act_info is None:
+                return sponsor_only
+            act_claim, act_value, act_sanitized = act_info
+            max_body = ACTOR_MAX - len(ACTOR_PREFIX) - len(ACTOR_ACT_SEP)
+            sponsor_part, act_part = _budget_sponsor_and_act(sponsor_sanitized, act_sanitized, max_body)
+            if any(ch.isalnum() for ch in sponsor_part) and any(ch.isalnum() for ch in act_part):
+                candidate = f"{ACTOR_PREFIX}{sponsor_part}{ACTOR_ACT_SEP}{act_part}"
+                if is_valid_verified_actor(candidate):
+                    return candidate
+            # Long punctuation-prefixed sponsor or act lost its alphanumeric char on truncation:
+            # preserve delegation with a deterministic hash rather than downgrading to sponsor-only.
+            digest = _claim_digest(claim, value, "act", act_claim, act_value)
+            max_hashed_body = max_body - 15
+            s_part, a_part = _budget_sponsor_and_act(sponsor_sanitized, act_sanitized, max_hashed_body)
+            s_prefix = s_part.rstrip("-:") if any(ch.isalnum() for ch in s_part) else "u"
+            a_prefix = a_part.rstrip("-:") if any(ch.isalnum() for ch in a_part) else "a"
+            candidate = f"{ACTOR_PREFIX}{s_prefix}{ACTOR_ACT_SEP}{a_prefix}:h:{digest}"
             if is_valid_verified_actor(candidate):
                 return candidate
     return None
@@ -110,13 +173,18 @@ def actor_from_claims(claims: Mapping[str, Any]) -> str | None:
 
 def verified_actor_from_claims(claims: Mapping[str, Any]) -> str | None:
     """Unambiguous OIDC principal derivation used by BearerAuthMiddleware for the configured OIDC issuer:
-    - `preferred_username` -> `mcp:<username>` (matching spec 0078) unless lossy or starting with a reserved
-      claim namespace (`sub:` / `azp:`) or ending with `:h:<12-hex>`;
+    - `preferred_username` -> `mcp:<username>` (matching spec 0078) unless lossy, starting with a reserved
+      claim namespace (`sub:` / `azp:`), containing `:act:`, or ending with `:h:<12-hex>`;
     - `sub` fallback -> `mcp:sub:<sub>` (disjoint from `preferred_username` and `azp`);
-    - `azp` fallback -> `mcp:azp:<azp>` (disjoint from `preferred_username` and `sub`).
-    Any whitespace-padded, sanitized, over-length, or reserved-tag claim appends `:h:<sha256[:12]>` over the
-    NUL-delimited `(iss, claim, raw_value)` so distinct claims never collide."""
+    - `azp` fallback -> `mcp:azp:<azp>` (disjoint from `preferred_username` and `sub`);
+    - optional RFC 8693 `act` object (`preferred_username` or `sub`) -> appends `:act:<actor>` (both sponsor
+      and actor recorded within 128 characters).
+    Any whitespace-padded, sanitized, over-length, boundary-ambiguous, or reserved-tag claim appends
+    `:h:<sha256[:12]>` (preserving the legacy NUL-delimited `(iss, claim, raw_value)` digest for
+    non-delegated claims, and using a canonical JSON array `[iss, claim, raw_value, "act", act_claim, act_value]`
+    for delegated claims) so distinct claims never collide."""
     iss = claims.get("iss") if isinstance(claims.get("iss"), str) else ""
+    act_info = _extract_act_claim(claims)
     for claim in ("preferred_username", "sub", "azp"):
         value = claims.get(claim)
         if isinstance(value, str) and value.strip("-. "):
@@ -127,13 +195,41 @@ def verified_actor_from_claims(claims: Mapping[str, Any]) -> str | None:
             if not any(ch.isalnum() for ch in sanitized[:max_body]):
                 continue
             reserved_prefix = claim == "preferred_username" and raw.lower().startswith(_RESERVED_CLAIM_PREFIXES)
-            lossy = (
+            sponsor_lossy = (
                 value != raw
-                or len(raw) > max_body
                 or sanitized != raw
                 or reserved_prefix
+                or _RESERVED_ACT_MARKER in raw.lower()
                 or bool(_VERIFIED_DIGEST_TAG.search(raw))
             )
+            if act_info is not None:
+                act_claim, act_value, act_sanitized = act_info
+                act_raw = act_value.strip()
+                boundary_ambiguous = (
+                    raw.lower().endswith((":", ":act"))
+                    or act_raw.lower().startswith((":", "act:"))
+                )
+                act_lossy = (
+                    act_value != act_raw
+                    or act_sanitized != act_raw
+                    or _RESERVED_ACT_MARKER in act_raw.lower()
+                    or bool(_VERIFIED_DIGEST_TAG.search(act_raw))
+                    or boundary_ambiguous
+                )
+                max_combined = max_body - len(ACTOR_ACT_SEP)
+                if not sponsor_lossy and not act_lossy and len(raw) + len(act_raw) <= max_combined:
+                    candidate = f"{ACTOR_PREFIX}{ns}{raw}{ACTOR_ACT_SEP}{act_raw}"
+                else:
+                    max_hashed_body = max_combined - 15
+                    sponsor_part, act_part = _budget_sponsor_and_act(sanitized, act_sanitized, max_hashed_body)
+                    digest = _claim_digest(iss, claim, value, "act", act_claim, act_value)
+                    s_prefix = sponsor_part.rstrip("-:") if any(ch.isalnum() for ch in sponsor_part) else "u"
+                    a_prefix = act_part.rstrip("-:") if any(ch.isalnum() for ch in act_part) else "a"
+                    candidate = f"{ACTOR_PREFIX}{ns}{s_prefix}{ACTOR_ACT_SEP}{a_prefix}:h:{digest}"
+                if is_valid_verified_actor(candidate):
+                    return candidate
+                continue
+            lossy = sponsor_lossy or len(raw) > max_body
             if not lossy:
                 candidate = f"{ACTOR_PREFIX}{ns}{raw}"
             else:
@@ -190,6 +286,25 @@ class OIDCConfig:
     jwks_url: str
     ca_bundle: str | None = None
     groups_claim: str = "groups"
+    strict_audience: bool = False
+    required_scopes: frozenset[str] = frozenset()
+
+
+def _parse_bool_env(label: str, raw: str) -> bool:
+    norm = raw.strip().lower()
+    if norm in ("", "false", "0"):
+        return False
+    if norm in ("true", "1"):
+        return True
+    raise StartupError(f"{label} must be true/1 or false/0")
+
+
+def _parse_required_scopes(raw: str) -> frozenset[str]:
+    tokens = [s for s in re.split(r"[\s,]+", raw.strip()) if s]
+    for tok in tokens:
+        if not _SCOPE_TOKEN_RE.fullmatch(tok):
+            raise StartupError("HUB_MCP_REQUIRED_SCOPES contains an invalid OAuth scope token")
+    return frozenset(tokens)
 
 
 def _require_https(label: str, url: str, allow_cluster_http: bool = False) -> None:
@@ -225,6 +340,8 @@ def load_oidc_config(env: Mapping[str, str] | None = None) -> OIDCConfig | None:
     ca_bundle = env.get("HUB_MCP_OIDC_CA_BUNDLE", "").strip() or None
     if ca_bundle and not os.path.isfile(ca_bundle):
         raise StartupError("HUB_MCP_OIDC_CA_BUNDLE does not point to a file")
+    strict_audience = _parse_bool_env("HUB_MCP_STRICT_AUDIENCE", env.get("HUB_MCP_STRICT_AUDIENCE", ""))
+    required_scopes = _parse_required_scopes(env.get("HUB_MCP_REQUIRED_SCOPES", ""))
     return OIDCConfig(
         issuer=issuer,
         audience=audience,
@@ -232,6 +349,8 @@ def load_oidc_config(env: Mapping[str, str] | None = None) -> OIDCConfig | None:
         jwks_url=jwks_url,
         ca_bundle=ca_bundle,
         groups_claim=env.get("HUB_MCP_OIDC_GROUPS_CLAIM", "groups").strip() or "groups",
+        strict_audience=strict_audience,
+        required_scopes=required_scopes,
     )
 
 
@@ -325,12 +444,28 @@ class JWTVerifier:
             raise AuthError(401, f"invalid token ({type(exc).__name__})") from None
 
         aud = claims.get("aud")
-        auds = [aud] if isinstance(aud, str) else list(aud or [])
-        if self.config.audience not in auds and claims.get("azp") != self.config.audience:
+        if isinstance(aud, str):
+            auds = [aud]
+        elif isinstance(aud, list):
+            auds = [a for a in aud if isinstance(a, str)]
+        else:
+            auds = []
+        if self.config.strict_audience:
+            if self.config.audience not in auds:
+                raise AuthError(401, "invalid token (audience)")
+        elif self.config.audience not in auds and claims.get("azp") != self.config.audience:
             raise AuthError(401, "invalid token (audience)")
 
         if not self.groups(claims) & self.config.allowed_groups:
             raise AuthError(403, "no allowed group")
+
+        if self.config.required_scopes:
+            raw_scope = claims.get("scope")
+            token_scopes = (
+                frozenset(s for s in raw_scope.split(" ") if s) if isinstance(raw_scope, str) else frozenset()
+            )
+            if not self.config.required_scopes.issubset(token_scopes):
+                raise AuthError(403, "missing required scope")
         return claims
 
     def groups(self, claims: dict) -> frozenset[str]:
@@ -383,6 +518,7 @@ class ProtectedResource:
     issuer: str
     mcp_path: str = "/mcp"
     public_url: str | None = None
+    required_scopes: frozenset[str] = frozenset()
 
     @property
     def metadata_paths(self) -> frozenset[str]:
@@ -411,11 +547,15 @@ class ProtectedResource:
         return origin + METADATA_PATH + self.mcp_path
 
     def document(self, origin: str) -> dict:
+        scopes = list(SCOPES_SUPPORTED)
+        for scope in sorted(self.required_scopes):
+            if scope not in scopes:
+                scopes.append(scope)
         return {
             "resource": origin + self.mcp_path,
             "authorization_servers": [self.issuer],
             "bearer_methods_supported": ["header"],
-            "scopes_supported": list(SCOPES_SUPPORTED),
+            "scopes_supported": scopes,
         }
 
 

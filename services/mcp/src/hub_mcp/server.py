@@ -761,7 +761,7 @@ def build_http_app(
     auth.mark_http_app_built()
     if oidc is None:
         return auth.LocalCallerMiddleware(app)
-    resource = auth.ProtectedResource(oidc.issuer, path, public_url)
+    resource = auth.ProtectedResource(oidc.issuer, path, public_url, oidc.required_scopes)
     return auth.BearerAuthMiddleware(app, auth.JWTVerifier(oidc, key_resolver), frozenset({HEALTH_PATH}), resource)
 
 

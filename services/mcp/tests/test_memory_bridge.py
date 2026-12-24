@@ -31,6 +31,7 @@ import json
 import socket
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -825,3 +826,193 @@ def test_http_caller_auth_gate_allows_viewers_and_refuses_unknown_http_caller(mo
         assert len(srv.seen) == 2
     finally:
         srv.close()
+
+
+def test_proxy_url_unset_ignores_ambient_env_proxies(monkeypatch):
+    def handle(h: BaseHTTPRequestHandler, rec: dict[str, Any]):
+        _send_json(h, 200, {"status": "ok", "collections": {}})
+
+    srv = _MockMemoryServer(handle)
+    try:
+        monkeypatch.setenv(memory_bridge.ENABLED_ENV, "1")
+        monkeypatch.setenv(memory_bridge.UPSTREAM_URL_ENV, srv.url)
+        monkeypatch.delenv(memory_bridge.PROXY_URL_ENV, raising=False)
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+        monkeypatch.setenv("https_proxy", "http://127.0.0.1:1")
+
+        assert memory_bridge._proxy_url() is None
+        opener = memory_bridge._opener(None)
+        assert all(h.proxies == {} for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler))
+        assert memory_bridge.stats()["ok"] is True
+        assert len(srv.seen) == 1
+
+        # Whitespace-only proxy URL behaves identically to unset
+        monkeypatch.setenv(memory_bridge.PROXY_URL_ENV, "   ")
+        assert memory_bridge._proxy_url() is None
+        assert memory_bridge.stats()["ok"] is True
+        assert len(srv.seen) == 2
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize(
+    "good_proxy",
+    [
+        "http://proxy.example.svc.cluster.local:1056",
+        "http://proxy.example.svc.cluster.local:1056/",
+        "http://127.0.0.1:1056",
+        "http://localhost:1056",
+        "http://[::1]:1056",
+    ],
+)
+def test_proxy_url_validation_accepts_loopback_and_cluster_fqdn(monkeypatch, good_proxy):
+    monkeypatch.setenv(memory_bridge.PROXY_URL_ENV, good_proxy)
+    normalized = memory_bridge._proxy_url()
+    assert normalized == good_proxy.rstrip("/")
+    opener = memory_bridge._opener(normalized)
+    proxy_handlers = [h for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
+    assert len(proxy_handlers) == 1
+    assert proxy_handlers[0].proxies == {"https": normalized}
+    assert any(isinstance(h, memory_bridge._NoRedirect) for h in opener.handlers)
+
+
+@pytest.mark.parametrize(
+    "bad_proxy",
+    [
+        "https://proxy.example.svc.cluster.local:1056",
+        "socks5://127.0.0.1:1056",
+        "http://proxy.example.svc:1056",
+        "http://example.com:1056",
+        "http://198.51.100.10:1056",
+        "http://203.0.113.10:1056",
+        "http://.svc.cluster.local:1056",
+        "http://proxy.example.svc.cluster.local",
+        "http://127.0.0.1:",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:65536",
+        "http://user:pass@127.0.0.1:1056",
+        "http://user@proxy.example.svc.cluster.local:1056",
+        "http://127.0.0.1:1056/foo",
+        "http://127.0.0.1:1056?x=1",
+        "http://127.0.0.1:1056?",
+        "http://127.0.0.1:1056#frag",
+        "http://127.0.0.1:1056#",
+        "http://127.0.0.1:1056\n",
+        "http://127.0.0.1:1056\r\nX-Injected: 1",
+        "   \n   ",
+        "http://127.0.0.1:1056 extra",
+    ],
+)
+def test_proxy_url_validation_fails_closed_without_leaking_value(monkeypatch, bad_proxy):
+    monkeypatch.setenv(memory_bridge.ENABLED_ENV, "1")
+    monkeypatch.setenv(memory_bridge.UPSTREAM_URL_ENV, "https://memory.example")
+    monkeypatch.setenv(memory_bridge.PROXY_URL_ENV, bad_proxy)
+    res_search = memory_bridge.search("hello")
+    res_stats = memory_bridge.stats()
+    assert res_search == {"available": False, "reason": "memory_bridge_misconfigured"}
+    assert res_stats == {"available": False, "reason": "memory_bridge_misconfigured"}
+    stripped = bad_proxy.strip()
+    if stripped:
+        assert stripped not in json.dumps(res_search)
+        assert stripped not in json.dumps(res_stats)
+
+
+def test_proxy_url_rejected_for_non_https_upstream(monkeypatch):
+    monkeypatch.setenv(memory_bridge.ENABLED_ENV, "1")
+    monkeypatch.setenv(memory_bridge.UPSTREAM_URL_ENV, "http://127.0.0.1:18080")
+    monkeypatch.setenv(memory_bridge.PROXY_URL_ENV, "http://127.0.0.1:1056")
+    assert memory_bridge.search("hello") == {"available": False, "reason": "memory_bridge_misconfigured"}
+    assert memory_bridge.stats() == {"available": False, "reason": "memory_bridge_misconfigured"}
+
+
+def test_proxy_url_routes_https_request_via_connect_tunnel(monkeypatch):
+    seen_connect: list[str] = []
+
+    class _ConnectProxyHandler(BaseHTTPRequestHandler):
+        def do_CONNECT(self):  # noqa: N802
+            seen_connect.append(self.path)
+            self.send_response(502, "Bad Gateway")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    proxy = ThreadingHTTPServer(("127.0.0.1", 0), _ConnectProxyHandler)
+    proxy_port = proxy.server_address[1]
+    thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv(memory_bridge.ENABLED_ENV, "1")
+        monkeypatch.setenv(memory_bridge.UPSTREAM_URL_ENV, "https://memory.example")
+        monkeypatch.setenv(memory_bridge.PROXY_URL_ENV, f"http://127.0.0.1:{proxy_port}")
+        monkeypatch.setenv(memory_bridge.TIMEOUT_ENV, "2")
+        # Ambient NO_PROXY / no_proxy must never bypass the explicit proxy
+        monkeypatch.setenv("NO_PROXY", "*")
+        monkeypatch.setenv("no_proxy", "*")
+
+        res = memory_bridge.stats()
+        assert res["available"] is False
+        assert res["reason"] == "memory_upstream_unreachable"
+        assert seen_connect == ["memory.example:443"]
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+
+
+def test_proxy_url_success_returns_results_and_scrubs_proxy_netloc(monkeypatch):
+    proxy_url = "http://proxy.example.svc.cluster.local:1056"
+    proxy_netloc = "proxy.example.svc.cluster.local:1056"
+    seen: list[tuple[str | None, str]] = []
+
+    class _FakeResp:
+        status = 200
+
+        def __init__(self, payload: bytes):
+            self._buf = payload
+            self._pos = 0
+
+        def read(self, n: int = -1) -> bytes:
+            if n < 0:
+                chunk, self._pos = self._buf[self._pos :], len(self._buf)
+                return chunk
+            chunk = self._buf[self._pos : self._pos + n]
+            self._pos += len(chunk)
+            return chunk
+
+        def close(self) -> None:
+            pass
+
+    class _FakeOpener:
+        def __init__(self, configured_proxy: str | None):
+            self._configured_proxy = configured_proxy
+
+        def open(self, req: urllib.request.Request, timeout: float = 0.0) -> _FakeResp:
+            seen.append((self._configured_proxy, req.full_url))
+            body = json.dumps(
+                {
+                    "results": [
+                        {
+                            "collection": "shared_cross_harness",
+                            "score": 0.91,
+                            "memory": f"reached via {proxy_url} ({proxy_netloc})",
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+            return _FakeResp(body)
+
+    monkeypatch.setattr(memory_bridge, "_opener", lambda p=None: _FakeOpener(p))
+    monkeypatch.setenv(memory_bridge.ENABLED_ENV, "1")
+    monkeypatch.setenv(memory_bridge.UPSTREAM_URL_ENV, "https://memory.example")
+    monkeypatch.setenv(memory_bridge.PROXY_URL_ENV, proxy_url)
+
+    res = memory_bridge.search("shared memory")
+    assert res["ok"] is True
+    assert seen == [(proxy_url, "https://memory.example/v1/memory/search")]
+    dumped = json.dumps(res)
+    assert proxy_url not in dumped
+    assert proxy_netloc not in dumped
+    assert "[redacted]" in dumped

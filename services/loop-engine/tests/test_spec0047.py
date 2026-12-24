@@ -499,7 +499,8 @@ def test_resume_sets_running_before_resumed_event_and_verify_reads_events_first(
     with stores["runs"]() as s:
         s.create_run("rec-order", "error-recovery/v1", "0" * 64, {}, dry_run=False)
         s.record_step("rec-order", 0, "recovery_attempt", 1, "ok", "PASS",
-                      {"check": "recovery_attempt", "attempt_run_id": "victim", "events_before": 0}, "1" * 64)
+                      {"check": "recovery_attempt", "action": "resume", "attempt_run_id": "victim", "events_before": 0},
+                      "1" * 64)
     # Reset order and invoke _recovery_verify directly.
     order.clear()
     ops = OpsExecutor(StubExecutor(), _VerifyCtx(), dry_run=False)
@@ -509,6 +510,52 @@ def test_resume_sets_running_before_resumed_event_and_verify_reads_events_first(
     ))
     assert res.verdict == "PASS"
     assert order.index("read:events") < order.index("read:run")
+
+
+def test_recovery_verify_ignores_reclaim_freed_until_resumed_event(stores):
+    """Expired-lease reclaim writes `reclaim_freed` while status is still FAILED; verify must wait for `resumed`."""
+    from loop_engine.operational import OpsExecutor
+    from loop_engine.providers import NodeRequest
+
+    _failed_run(stores, run_id="victim-expired")
+    with stores["runs"]() as s:
+        events_before = len(s.events("victim-expired"))
+        # Simulate reclaim_expired_leases() writing reclaim_freed while victim is still FAILED.
+        s.record_event("victim-expired", "reclaim_freed", {"reason": "expired_lease"})
+        s.create_run("rec-reclaim", "error-recovery/v1", "0" * 64, {}, dry_run=False)
+        s.record_step(
+            "rec-reclaim", 0, "recovery_attempt", 1, "ok", "PASS",
+            {"check": "recovery_attempt", "action": "resume", "attempt_run_id": "victim-expired",
+             "events_before": events_before},
+            "2" * 64,
+        )
+
+    polls = {"n": 0}
+
+    def _on_sleep(_sec: float) -> None:
+        polls["n"] += 1
+        if polls["n"] == 1:
+            with stores["runs"]() as s:
+                s.set_run_status("victim-expired", "RUNNING")
+                s.record_event("victim-expired", "resumed", {"resumed": True})
+                s.set_run_status("victim-expired", "DELIVERED", final_node="done", outcome="ok")
+
+    class _Ctx:
+        store_factory = staticmethod(stores["runs"])
+        work_factory = None
+        workbench_factory = None
+        facts_factory = None
+        dispatcher = None
+        sleep = staticmethod(_on_sleep)
+
+    ops = OpsExecutor(StubExecutor(), _Ctx(), dry_run=False)
+    res = ops.execute(NodeRequest(
+        run_id="rec-reclaim", node_id="verify_recovery", kind="script", round_num=1,
+        check="recovery_verify", inputs={"wait_seconds": "2"},
+    ))
+    assert res.verdict == "PASS"
+    assert res.output["status"] == "DELIVERED"
+    assert polls["n"] == 1
 
 
 def test_error_recovery_stress_ten_consecutive_runs(stores):

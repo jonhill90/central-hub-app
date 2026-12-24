@@ -16,6 +16,12 @@
       "minLength": 1,
       "maxLength": 500
     },
+    "maturity": {
+      "enum": [
+        "verified",
+        "experimental"
+      ]
+    },
     "trigger": {
       "type": "object",
       "properties": {

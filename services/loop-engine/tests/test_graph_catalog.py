@@ -242,3 +242,25 @@ def test_the_serve_command_lists_the_starter_graphs(tmp_path):
     assert len(GRAPHS) == 19 and all(g["valid"] for g in body["graphs"])  # spec 0047 adds three, 0048 four, 0057 three
     assert {g["id"] for g in body["graphs"]} >= {f"{RESEARCH}/v1", f"{AUDIT}/v1"}
     assert str(SERVICE) not in json.dumps(body)
+
+
+CORE_VERIFIED_GRAPHS = frozenset({
+    "task-dag-execute.json",
+    "pr-review-loop.json",
+    "bugfix-reproduce-loop.json",
+})
+
+
+def test_every_starter_graph_declares_valid_maturity():
+    registry_path = SERVICE / "src" / "loop_engine" / "graph_maturity.json"
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))["graphs"]
+    graph_names = {p.name for p in GRAPHS}
+    assert set(registry.keys()) == graph_names
+    verified, experimental = set(), set()
+    for name, entry in registry.items():
+        maturity = entry.get("maturity")
+        assert maturity in ("verified", "experimental"), f"{name}: missing or invalid maturity {maturity!r}"
+        (verified if maturity == "verified" else experimental).add(name)
+    assert verified == CORE_VERIFIED_GRAPHS
+    assert len(experimental) == 16
+    assert verified.isdisjoint(experimental)

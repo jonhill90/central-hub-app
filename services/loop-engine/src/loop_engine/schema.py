@@ -43,6 +43,7 @@ KNOWN_FACTS = (
 
 # How a named connection is reached. Endpoints and credentials are bound at run time, outside the graph.
 ADAPTERS = ("openai-compatible", "claude-code", "codex", "gemini")
+MATURITY_LEVELS = ("verified", "experimental")
 
 MAX_NODES = 256
 MAX_EDGES = 1024
@@ -89,6 +90,7 @@ JSON_SCHEMA: dict = {
         "format": {"const": FORMAT},
         "graph": {"type": "string", "pattern": r"^[a-z][a-z0-9-]{0,63}/v[0-9]{1,3}$"},
         "description": _DESCRIPTION,
+        "maturity": {"enum": list(MATURITY_LEVELS)},
         "trigger": {
             "type": "object",
             "properties": {"schedule": {"type": "string", "pattern": r"^[0-9*/,-]+( [0-9*/,-]+){4}$"}},

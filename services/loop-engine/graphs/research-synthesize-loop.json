@@ -1,6 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "research-synthesize-loop/v1",
+  "maturity": "experimental",
   "description": "Gather sources for a question, have two blind judges cross-check them, synthesize an answer from what passed, and check the synthesis against its sources. Deliver when the synthesis is faithful; otherwise gather or synthesize again within bounds, or ask the owner.",
   "entry": "gather",
   "connections": {

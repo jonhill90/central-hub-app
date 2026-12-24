@@ -1,6 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "bugfix-reproduce-loop/v1",
+  "maturity": "verified",
   "description": "Reproduce a reported bug first; stop if it cannot be reproduced. Otherwise fix it, run the tests, review the fix with a parallel panel, then deliver, retry within bounds, or ask a person.",
   "entry": "reproduce",
   "connections": {

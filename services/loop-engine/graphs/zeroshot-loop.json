@@ -1,6 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "zeroshot-loop/v1",
+  "maturity": "experimental",
   "description": "Zeroshot-style fast delivery: plan once with a declared diff scope, build, hold the diff to that scope, then a blind verifier judges the change against the acceptance criteria alone. Repair at most three times; exit when the verifier passes, the repairs run out, or a person decides.",
   "entry": "plan",
   "connections": {

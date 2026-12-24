@@ -1,6 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "ontology-evolve/v1",
+  "maturity": "experimental",
   "description": "G-Onto, one of Central Hub's own deterministic operational loops: scan the runtime facts for predicates, kinds and domains the ontology in force does not name, draft an additive patch, validate it and the versioned document it makes, wait for a person's approval, record it as a proposed version (and a task to land it by pull request) and, with inputs.apply, put it in force, the one before kept as its rollback snapshot. ontology.json itself is never written.",
   "entry": "scan_facts",
   "nodes": [

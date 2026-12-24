@@ -1,6 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "provenance-loop/v1",
+  "maturity": "experimental",
   "description": "Audit a document's claims for provenance: list each claim with its source tag (measured_live, sourced, inferred or not_tested), check every tag deterministically, then have two independent judges verify the citations and flag ungrounded assertions. Deliver the provenance verdict only when both pass; otherwise re-audit within bounds, or ask a person.",
   "entry": "collect_claims",
   "connections": {

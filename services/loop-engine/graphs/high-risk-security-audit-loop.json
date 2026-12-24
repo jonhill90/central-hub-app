@@ -1,6 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "high-risk-security-audit-loop/v1",
+  "maturity": "experimental",
   "description": "Scan a change, classify its risk from the diff, and audit it with a blind three-judge panel (security, privacy, least privilege) that must all pass. A blocked judge aborts (fail closed); a high-risk change also needs a person's sign-off before it is delivered.",
   "entry": "scan",
   "connections": {

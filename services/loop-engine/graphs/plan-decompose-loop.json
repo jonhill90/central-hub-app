@@ -1,6 +1,7 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "plan-decompose-loop/v1",
+  "maturity": "experimental",
   "description": "Take in a goal, decompose it into a task graph (each task with its dependencies), check the graph is acyclic and complete, have feasibility and risk judges review it in parallel, and deliver the plan only once the owner signs it off.",
   "entry": "intake",
   "connections": {

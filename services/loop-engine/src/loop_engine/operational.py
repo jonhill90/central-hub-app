@@ -1089,16 +1089,22 @@ class OpsExecutor:
             raise _Blocked("no recovery attempt to verify")
         if self.dry_run:
             return "PASS", {"attempt_run_id": target, "applied": False, "simulated": True}
+        action = attempt.get("action") if isinstance(attempt, dict) else None
         wait = _whole(request.inputs.get("wait_seconds"), WAIT_DEFAULT, 0, WAIT_MAX)
         before = attempt.get("events_before") if isinstance(attempt.get("events_before"), int) else 0
         deadline = time.monotonic() + wait
         status = None
         while True:
             with contextlib.closing(self.context.store_factory()) as store:  # type: ignore[misc]
-                run = store.get_run(target)
-                # A resumed run is judged only once its own `resumed` (or a restart's first) event is written: until
-                # then its row still says how it failed before the attempt.
-                moved = run is not None and len(store.events(target)) > before
+                # Read events before run status: runner.py writes status=RUNNING before recording `resumed`,
+                # so for resume attempts requiring a new `resumed` event (not `reclaim_freed` or other events)
+                # guarantees the subsequent get_run sees RUNNING or a newer state.
+                new_events = store.events(target)[before:]
+                if action == "resume":
+                    moved = any(e.get("kind") == "resumed" for e in new_events)
+                else:
+                    moved = bool(new_events)
+                run = store.get_run(target) if moved else None
             status = None if run is None or not moved else run.status
             if status not in ("RUNNING", None) or time.monotonic() >= deadline:
                 break

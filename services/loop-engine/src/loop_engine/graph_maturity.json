@@ -33,9 +33,9 @@
       "notes": "Phase-2 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 1/3 (1 delivered, 1 PAUSED_ASK at unverifiable, 1 FAILED malformed gather; avg latency 53787ms); kept experimental."
     },
     "error-recovery.json": {
-      "maturity": "experimental",
-      "pass_pow_3": false,
-      "notes": "Phase-5 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor and Dispatcher against isolated SQLite stores) passed 2/3 (avg latency 104ms; 2 DELIVERED -> recovered -> run_recovered; trial 3 landed in PAUSED_ASK at owner_gate after verify_recovery returned FAIL while the resumed victim run reached DELIVERED); kept experimental."
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Post-fix deterministic live execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor and Dispatcher against isolated SQLite stores) passed 3/3 (avg latency 107ms; plus 10/10 stress check at avg 38ms; DELIVERED -> recovered -> run_recovered). Fixed non-atomic resume/verify race where runner.py recorded the `resumed` event before setting status=RUNNING and operational._recovery_verify read get_run before events, letting a poller pair a new `resumed` event with stale FAILED."
     },
     "graph-evolve.json": {
       "maturity": "verified",
@@ -55,7 +55,7 @@
     "ontology-evolve.json": {
       "maturity": "verified",
       "pass_pow_3": true,
-      "notes": "Phase-6 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore, RuntimeFactsStore, and WorkStore) passed 3/3 (avg latency 67ms; DELIVERED -> proposed -> ontology_patch_proposed) on the proposal-only (inputs.apply=false) path: scan_facts -> draft_patch -> validate_patch -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> record_proposal -> apply_version (FAIL on apply=false) -> proposed (/work task created, ontology_json_changed=false). The live inputs.apply=true mutation/rollback path was not exercised; in production, owner_approval remains human-gated."
+      "notes": "Deterministic live execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore, RuntimeFactsStore, and WorkStore) passed 3/3 on both the proposal-only path (inputs.apply=false, avg latency 67ms, DELIVERED -> proposed -> ontology_patch_proposed) and the live mutation path (inputs.apply=true, avg latency 66ms, DELIVERED -> applied -> ontology_version_applied): zero pre-approval mutation at owner_approval (PAUSED_ASK, answered YES by harness), active version incremented 2.0 -> 2.1 with ontology_change effect recorded and ontology_json_changed=false, and rollback_version restored exact pre-apply version 2.0 and sha256 with history [propose, apply, rollback]. In production, owner_approval remains human-gated."
     },
     "plan-decompose-loop.json": {
       "maturity": "experimental",

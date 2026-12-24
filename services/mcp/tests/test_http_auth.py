@@ -28,13 +28,28 @@ KEY = _rsa_key()
 OTHER_KEY = _rsa_key()
 
 
-def _token(key=KEY, *, iss=ISSUER, aud=AUDIENCE, azp=None, groups=("lab-viewers",), exp_in=300, alg="RS256"):
+def _token(
+    key=KEY,
+    *,
+    iss=ISSUER,
+    aud=AUDIENCE,
+    azp=None,
+    groups=("lab-viewers",),
+    exp_in=300,
+    alg="RS256",
+    scope=None,
+    extra_claims=None,
+):
     now = int(time.time())
     claims = {"sub": "user-1", "iss": iss, "iat": now, "exp": now + exp_in, "groups": list(groups)}
     if aud is not None:
         claims["aud"] = aud
     if azp is not None:
         claims["azp"] = azp
+    if scope is not None:
+        claims["scope"] = scope
+    if extra_claims:
+        claims.update(extra_claims)
     return jwt.encode(claims, key, algorithm=alg, headers={"kid": "k1"})
 
 
@@ -136,6 +151,58 @@ def test_startup_oidc_config_defaults():
     assert cfg.issuer == ISSUER
     assert cfg.jwks_url == f"{ISSUER}/protocol/openid-connect/certs"
     assert cfg.allowed_groups == {"lab-admins", "lab-viewers"}
+    assert cfg.strict_audience is False
+    assert cfg.required_scopes == frozenset()
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("", False),
+    ("false", False),
+    ("0", False),
+    ("true", True),
+    ("TRUE", True),
+    ("1", True),
+])
+def test_startup_strict_audience_env_parsing(raw, expected):
+    cfg = auth.resolve_auth(
+        "streamable-http", "0.0.0.0", False,
+        env={"HUB_MCP_OIDC_ISSUER": ISSUER, "HUB_MCP_OIDC_AUDIENCE": AUDIENCE, "HUB_MCP_STRICT_AUDIENCE": raw},
+    )
+    assert cfg.strict_audience is expected
+
+
+@pytest.mark.parametrize("bad", ["yes", "tru", "2", "on"])
+def test_startup_refuses_invalid_strict_audience(bad):
+    with pytest.raises(auth.StartupError):
+        auth.resolve_auth(
+            "streamable-http", "0.0.0.0", False,
+            env={"HUB_MCP_OIDC_ISSUER": ISSUER, "HUB_MCP_OIDC_AUDIENCE": AUDIENCE, "HUB_MCP_STRICT_AUDIENCE": bad},
+        )
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("", frozenset()),
+    ("   ", frozenset()),
+    ("hub:read", frozenset({"hub:read"})),
+    ("hub:read, hub:write", frozenset({"hub:read", "hub:write"})),
+    ("hub:read hub:write", frozenset({"hub:read", "hub:write"})),
+    ("openid, hub:read  hub:write,", frozenset({"openid", "hub:read", "hub:write"})),
+])
+def test_startup_required_scopes_env_parsing(raw, expected):
+    cfg = auth.resolve_auth(
+        "streamable-http", "0.0.0.0", False,
+        env={"HUB_MCP_OIDC_ISSUER": ISSUER, "HUB_MCP_OIDC_AUDIENCE": AUDIENCE, "HUB_MCP_REQUIRED_SCOPES": raw},
+    )
+    assert cfg.required_scopes == expected
+
+
+@pytest.mark.parametrize("bad", ['hub:"read"', r"hub\read", "hub:read\x00x", "hub:r\u00e9ad"])
+def test_startup_refuses_invalid_required_scopes(bad):
+    with pytest.raises(auth.StartupError):
+        auth.resolve_auth(
+            "streamable-http", "0.0.0.0", False,
+            env={"HUB_MCP_OIDC_ISSUER": ISSUER, "HUB_MCP_OIDC_AUDIENCE": AUDIENCE, "HUB_MCP_REQUIRED_SCOPES": bad},
+        )
 
 
 @pytest.mark.parametrize("jwks", [
@@ -208,6 +275,208 @@ def test_verify_rejects_hs256_and_none(verifier):
         with pytest.raises(auth.AuthError) as exc:
             verifier.verify(tok)
         assert exc.value.status == 401
+
+
+def test_verify_strict_audience_accepts_aud_and_rejects_azp_only():
+    strict = auth.JWTVerifier(_config(strict_audience=True), key_resolver=lambda _t: KEY.public_key())
+    assert strict.verify(_token(aud=AUDIENCE))["sub"] == "user-1"
+    assert strict.verify(_token(aud=["other-client", AUDIENCE]))["sub"] == "user-1"
+    for tok in (
+        _token(aud="account", azp=AUDIENCE),
+        _token(aud=None, azp=AUDIENCE),
+        _token(aud=["other-client"], azp=AUDIENCE),
+        _token(aud=123, azp=AUDIENCE),
+        _token(aud={AUDIENCE: True}, azp=AUDIENCE),
+    ):
+        with pytest.raises(auth.AuthError) as exc:
+            strict.verify(tok)
+        assert exc.value.status == 401
+        assert exc.value.reason == "invalid token (audience)"
+
+
+def test_verify_required_scopes_enforces_rfc6749_scope_claim():
+    scoped = auth.JWTVerifier(
+        _config(required_scopes=frozenset({"hub:read"})),
+        key_resolver=lambda _t: KEY.public_key(),
+    )
+    assert scoped.verify(_token(scope="openid hub:read"))["sub"] == "user-1"
+    assert scoped.verify(_token(scope="hub:read"))["sub"] == "user-1"
+    for bad_scope in (None, "", "openid profile", "openid hub:read:extra", ["openid", "hub:read"], 42):
+        with pytest.raises(auth.AuthError) as exc:
+            scoped.verify(_token(scope=bad_scope))
+        assert exc.value.status == 403
+        assert exc.value.reason == "missing required scope"
+
+    multi = auth.JWTVerifier(
+        _config(required_scopes=frozenset({"hub:read", "hub:write"})),
+        key_resolver=lambda _t: KEY.public_key(),
+    )
+    assert multi.verify(_token(scope="openid hub:write hub:read"))["sub"] == "user-1"
+    with pytest.raises(auth.AuthError) as exc:
+        multi.verify(_token(scope="openid hub:read"))
+    assert exc.value.status == 403
+
+
+def test_http_strict_audience_and_required_scopes(nb):
+    cfg = _config(strict_audience=True, required_scopes=frozenset({"hub:read"}))
+    app = server.build_http_app(oidc=cfg, key_resolver=lambda _t: KEY.public_key())
+    with _Uvicorn(app) as base:
+        # azp-only token is rejected with 401 under strict_audience=True
+        azp_tok = _token(aud="account", azp=AUDIENCE, groups=["lab-admins"], scope="openid hub:read")
+        status, headers, body = _http("POST", base + "/mcp", {**MCP_HEADERS, "Authorization": f"Bearer {azp_tok}"}, INIT_BODY)
+        assert status == 401
+        assert "invalid_token" in {k.lower(): v for k, v in headers.items()}["www-authenticate"]
+        assert azp_tok.encode() not in body
+
+        # matching aud but missing required scope is rejected with 403 insufficient_scope
+        no_scope_tok = _token(aud=AUDIENCE, groups=["lab-admins"], scope="openid profile")
+        status, headers, body = _http("POST", base + "/mcp", {**MCP_HEADERS, "Authorization": f"Bearer {no_scope_tok}"}, INIT_BODY)
+        assert status == 403
+        assert "insufficient_scope" in {k.lower(): v for k, v in headers.items()}["www-authenticate"]
+        assert no_scope_tok.encode() not in body
+
+        # matching aud + required scope succeeds
+        good_tok = _token(aud=AUDIENCE, groups=["lab-admins"], scope="openid hub:read")
+        status, _, body = _http("POST", base + "/mcp", {**MCP_HEADERS, "Authorization": f"Bearer {good_tok}"}, INIT_BODY)
+        assert status == 200
+        assert json.loads(body)["result"]["serverInfo"]["name"] == "hub-mcp"
+
+
+# ---------- RFC 8693 act claim attribution ----------
+
+def test_actor_from_claims_human_token_unchanged():
+    import hashlib
+
+    assert auth.actor_from_claims({"preferred_username": "alice", "sub": "u-1"}) == "mcp:alice"
+    assert auth.actor_from_claims({"sub": "u-1"}) == "mcp:u-1"
+    assert auth.verified_actor_from_claims({"preferred_username": "alice", "sub": "u-1"}) == "mcp:alice"
+    assert auth.verified_actor_from_claims({"sub": "u-1"}) == "mcp:sub:u-1"
+    # Pin legacy non-delegated lossy digest format so upgrades never break persisted actor ownership.
+    expected_digest = hashlib.sha256(f"{ISSUER}\x00sub\x00a/b".encode("utf-8")).hexdigest()[:12]
+    assert auth.verified_actor_from_claims({"iss": ISSUER, "sub": "a/b"}) == f"mcp:sub:a-b:h:{expected_digest}"
+
+
+def test_actor_from_claims_rfc8693_delegated_act_attribution():
+    delegated = {"preferred_username": "alice", "sub": "u-1", "act": {"sub": "agent-jumpbox"}}
+    for fn in (auth.actor_from_claims, auth.verified_actor_from_claims):
+        actor = fn(delegated)
+        assert actor == "mcp:alice:act:agent-jumpbox"
+        assert len(actor) <= auth.ACTOR_MAX
+        assert auth.is_valid_verified_actor(actor)
+
+    # preferred_username in act takes precedence over sub; nested act keeps immediate actor without crashing
+    assert auth.actor_from_claims({
+        "preferred_username": "alice",
+        "act": {"preferred_username": "rex-bot", "sub": "svc-9", "act": {"sub": "inner-bot"}},
+    }) == "mcp:alice:act:rex-bot"
+    assert auth.actor_from_claims({
+        "preferred_username": "alice",
+        "act": {"sub": "agent-outer", "act": {"sub": "agent-inner"}},
+    }) == "mcp:alice:act:agent-outer"
+
+    # Long sponsor / long act stay within 128 chars and preserve both sponsor and act
+    long_both = {"preferred_username": "u" * 200, "act": {"sub": "a" * 200}}
+    for fn in (auth.actor_from_claims, auth.verified_actor_from_claims):
+        got = fn(long_both)
+        assert got is not None and len(got) <= auth.ACTOR_MAX and ":act:" in got and auth.is_valid_verified_actor(got)
+
+    # Sanitizes invalid header/actor chars in act cleanly
+    dirty = auth.actor_from_claims({"preferred_username": "alice", "act": {"sub": "bot 1\r\nX-Evil: 1"}})
+    assert dirty == "mcp:alice:act:bot-1--X-Evil:-1"
+    assert auth.is_valid_verified_actor(dirty)
+
+    # act without any sponsor fails closed
+    assert auth.actor_from_claims({"act": {"sub": "agent-jumpbox"}}) is None
+    assert auth.verified_actor_from_claims({"act": {"sub": "agent-jumpbox"}}) is None
+
+
+@pytest.mark.parametrize("bad_act", [
+    None,
+    "",
+    "agent-jumpbox",
+    ["agent-jumpbox"],
+    123,
+    True,
+    {},
+    {"sub": ""},
+    {"sub": "   "},
+    {"sub": "---"},
+    {"sub": "<>"},
+    {"sub": 123},
+    {"act": {"sub": "nested-only-no-top-sub"}},
+])
+def test_actor_from_claims_malformed_or_empty_act_falls_back_safely(bad_act):
+    claims = {"preferred_username": "alice", "sub": "u-1", "act": bad_act}
+    assert auth.actor_from_claims(claims) == "mcp:alice"
+    assert auth.verified_actor_from_claims(claims) == "mcp:alice"
+
+
+def test_long_punctuation_prefixed_act_preserves_delegation_and_never_downgrades():
+    claims_a = {"preferred_username": "alice", "act": {"sub": "-" * 120 + "a"}}
+    claims_b = {"preferred_username": "alice", "act": {"sub": "-" * 120 + "b"}}
+    for fn in (auth.actor_from_claims, auth.verified_actor_from_claims):
+        got_a, got_b = fn(claims_a), fn(claims_b)
+        assert got_a is not None and got_b is not None
+        assert ":act:" in got_a and ":act:" in got_b
+        assert got_a != "mcp:alice" and got_b != "mcp:alice"
+        assert got_a != got_b
+        assert len(got_a) <= auth.ACTOR_MAX and len(got_b) <= auth.ACTOR_MAX
+        assert auth.is_valid_verified_actor(got_a) and auth.is_valid_verified_actor(got_b)
+
+
+def test_verified_actor_from_claims_prevents_act_impersonation_and_collisions():
+    # A non-delegated user whose preferred_username embeds ':act:', boundary-ambiguous ':act' splits,
+    # NUL-embedded claims, sanitized chars, or over-length act values must stay strictly distinct.
+    claims_list = [
+        {"preferred_username": "alice", "act": {"sub": "agent-jumpbox"}},
+        {"preferred_username": "alice:act:agent-jumpbox"},
+        {"preferred_username": "x", "act": {"sub": "act:y"}},
+        {"preferred_username": "x:act", "act": {"sub": "y"}},
+        {"preferred_username": "x:", "act": {"sub": "act:y"}},
+        {"preferred_username": "x:act", "act": {"sub": ":y"}},
+        {"preferred_username": "alice\x00act\x00sub\x00bot"},
+        {"preferred_username": "alice", "act": {"sub": "bot"}},
+        {"preferred_username": "alice", "act": {"sub": "agent/jumpbox"}},
+        {"preferred_username": "alice", "act": {"sub": "agent jumpbox"}},
+        {"preferred_username": "alice", "act": {"sub": "a" * 120 + "1"}},
+        {"preferred_username": "alice", "act": {"sub": "a" * 120 + "2"}},
+        {"sub": "alice", "act": {"sub": "agent-jumpbox"}},
+    ]
+    derived = [auth.verified_actor_from_claims(c) for c in claims_list]
+    assert all(d is not None and len(d) <= auth.ACTOR_MAX and auth.is_valid_verified_actor(d) for d in derived), derived
+    assert len(set(derived)) == len(claims_list), derived
+    assert derived[0] == "mcp:alice:act:agent-jumpbox"
+
+
+def test_bearer_middleware_propagates_rfc8693_act_to_current_actor():
+    observed = {}
+
+    async def inner(scope, receive, send):
+        observed["context_actor"] = auth.current_actor()
+        observed["state_actor"] = scope["state"]["hub_mcp_actor"]
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    verifier = auth.JWTVerifier(_config(), key_resolver=lambda _t: KEY.public_key())
+    mw = auth.BearerAuthMiddleware(inner, verifier)
+    tok = _token(extra_claims={"preferred_username": "alice", "act": {"sub": "agent-jumpbox"}})
+
+    async def run():
+        scope = {
+            "type": "http", "method": "POST", "path": "/mcp", "scheme": "http",
+            "headers": [(b"authorization", f"Bearer {tok}".encode("ascii"))],
+        }
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+        async def send(_msg):
+            pass
+        await mw(scope, receive, send)
+
+    asyncio.run(run())
+    assert observed == {
+        "context_actor": "mcp:alice:act:agent-jumpbox",
+        "state_actor": "mcp:alice:act:agent-jumpbox",
+    }
 
 
 def test_verify_via_real_jwks_endpoint():

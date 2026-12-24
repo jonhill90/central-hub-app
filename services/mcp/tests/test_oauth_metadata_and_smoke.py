@@ -91,6 +91,29 @@ def test_metadata_does_not_open_other_well_known_paths(oidc_server):
         assert _http("GET", oidc_server + path)[0] == 401
 
 
+def test_metadata_exposes_configured_required_scopes_and_enforces_403_challenge(nb, quiet_backends):
+    cfg = _config(required_scopes=frozenset({"hub:read", "openid"}))
+    app = server.build_http_app(oidc=cfg, key_resolver=lambda _t: KEY.public_key())
+    with _Uvicorn(app) as base:
+        for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
+            status, _, body = _http("GET", base + path)
+            assert status == 200
+            doc = json.loads(body)
+            assert doc["scopes_supported"] == ["openid", "profile", "email", "hub:read"]
+
+        # Token missing hub:read gets 403 insufficient_scope pointing at resource_metadata
+        meta = f'resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"'
+        tok_missing = _token(scope="openid profile")
+        status, headers, body = _http("POST", base + "/mcp", {**MCP_HEADERS, "Authorization": f"Bearer {tok_missing}"}, INIT_BODY)
+        assert status == 403 and json.loads(body) == {"error": "forbidden"}
+        assert _lower(headers)["www-authenticate"] == f'Bearer realm="hub-mcp", error="insufficient_scope", {meta}'
+
+        # Token with hub:read succeeds
+        tok_ok = _token(scope="openid hub:read")
+        status, _, body = _http("POST", base + "/mcp", {**MCP_HEADERS, "Authorization": f"Bearer {tok_ok}"}, INIT_BODY)
+        assert status == 200 and json.loads(body)["result"]["serverInfo"]["name"] == "hub-mcp"
+
+
 # ---------- the challenge ----------
 
 def test_401_names_the_metadata_and_keeps_the_body(oidc_server):

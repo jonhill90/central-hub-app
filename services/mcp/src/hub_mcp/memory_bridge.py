@@ -12,7 +12,9 @@ Security invariants:
 - Read-only (`admin=False`, any signed-in caller; unknown HTTP callers receive `forbidden_sign_in_required`).
 - Strict upstream URL validation: `https://`, or `http://` only on explicit loopback (`127.0.0.1`, `localhost`, `::1`)
   or an in-cluster Service (`*.svc`, `*.svc.cluster.local`), with no userinfo, query, fragment, or control chars.
-- No environment proxies (`ProxyHandler({})`) and no HTTP redirects followed (`_NoRedirect`; 3xx returns
+- No ambient environment proxies (`ProxyHandler({})` by default); optional explicit `HUB_MCP_MEMORY_PROXY_URL`
+  (`http://` to loopback or `*.svc.cluster.local:<port>` only, HTTPS upstreams only) configures
+  `ProxyHandler({"https": proxy_url})`. No HTTP redirects followed (`_NoRedirect`; 3xx returns
   `memory_upstream_redirect_refused`).
 - Zero caller headers/cookies/OIDC tokens/actor headers forwarded upstream; uses only an optional dedicated bearer
   token from `HUB_MCP_MEMORY_TOKEN_FILE` (preferred) or `HUB_MCP_MEMORY_TOKEN`.
@@ -48,6 +50,7 @@ from hub_mcp import auth, loop_control
 
 ENABLED_ENV = "HUB_MCP_MEMORY_ENABLED"
 UPSTREAM_URL_ENV = "HUB_MCP_MEMORY_UPSTREAM_URL"
+PROXY_URL_ENV = "HUB_MCP_MEMORY_PROXY_URL"
 COLLECTIONS_ENV = "HUB_MCP_MEMORY_COLLECTIONS"
 TOKEN_FILE_ENV = "HUB_MCP_MEMORY_TOKEN_FILE"
 TOKEN_ENV = "HUB_MCP_MEMORY_TOKEN"
@@ -266,6 +269,51 @@ def _base_url() -> tuple[str, str]:
     return f"{p.scheme}://{p.netloc}{p.path.rstrip('/')}", p.netloc
 
 
+def _proxy_url() -> str | None:
+    """Validate optional `HUB_MCP_MEMORY_PROXY_URL`.
+
+    Returns `None` when unset or whitespace-only (so ambient `HTTP_PROXY`/`HTTPS_PROXY` remain ignored),
+    or a normalized `http://<host>:<port>` string pointing to loopback or `*.svc.cluster.local`.
+    """
+    raw_env = os.environ.get(PROXY_URL_ENV, "")
+    if _CONTROL_RE.search(raw_env):
+        raise _BridgeError(MISCONFIGURED)
+    raw = raw_env.strip()
+    if not raw:
+        return None
+    if "?" in raw or "#" in raw or any(ch.isspace() for ch in raw):
+        raise _BridgeError(MISCONFIGURED)
+    try:
+        p = urllib.parse.urlsplit(raw)
+        port = p.port
+    except ValueError:
+        raise _BridgeError(MISCONFIGURED) from None
+    host = (p.hostname or "").lower()
+    if (
+        p.scheme != "http"
+        or not host
+        or not _is_valid_host(host)
+        or p.username is not None
+        or p.password is not None
+        or "@" in p.netloc
+        or p.path not in ("", "/")
+        or p.query
+        or p.fragment
+        or port is None
+        or not (1 <= port <= 65535)
+    ):
+        raise _BridgeError(MISCONFIGURED)
+    loopback = host in auth.LOOPBACK_HOSTS
+    cluster_svc = (
+        host.endswith(".svc.cluster.local")
+        and len(host) > len(".svc.cluster.local")
+        and bool(_HOSTNAME_RE.fullmatch(host))
+    )
+    if not (loopback or cluster_svc):
+        raise _BridgeError(MISCONFIGURED)
+    return f"http://{p.netloc}"
+
+
 def _read_token() -> tuple[str | None, tuple[str, ...]]:
     """Read optional dedicated upstream bearer token from `HUB_MCP_MEMORY_TOKEN_FILE` or `HUB_MCP_MEMORY_TOKEN`.
 
@@ -316,8 +364,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _opener() -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+def _opener(proxy_url: str | None = None) -> urllib.request.OpenerDirector:
+    proxies = {"https": proxy_url} if proxy_url is not None else {}
+    return urllib.request.build_opener(urllib.request.ProxyHandler(proxies), _NoRedirect())
 
 
 def _set_resp_socket_timeout(resp: Any, remaining: float) -> None:
@@ -406,7 +455,13 @@ def _read_bounded(resp: Any, max_bytes: int, deadline: float) -> bytes:
     return result["data"]
 
 
-def _open_with_deadline(req: urllib.request.Request, timeout: float, deadline: float) -> Any:
+def _open_with_deadline(
+    req: urllib.request.Request,
+    timeout: float,
+    deadline: float,
+    *,
+    proxy_url: str | None = None,
+) -> Any:
     """Open `req` via `_opener()` while enforcing a hard wall-clock `deadline` across connect + response headers."""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -418,7 +473,7 @@ def _open_with_deadline(req: urllib.request.Request, timeout: float, deadline: f
 
     def _worker() -> None:
         try:
-            resp = _opener().open(req, timeout=min(timeout, max(0.01, remaining)))
+            resp = _opener(proxy_url).open(req, timeout=min(timeout, max(0.01, remaining)))
             if timed_out.is_set():
                 _close_resp_socket(resp)
                 return
@@ -532,8 +587,11 @@ def _request_json(
     path: str,
     body: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
-    """Send one bounded, no-redirect, proxy-free HTTP JSON request to the configured memory upstream."""
+    """Send one bounded, no-redirect HTTP JSON request to the configured memory upstream."""
     base, netloc = _base_url()
+    proxy_url = _proxy_url()
+    if proxy_url is not None and not base.startswith("https://"):
+        raise _BridgeError(MISCONFIGURED)
     token, token_secrets = _read_token()
     timeout = _timeout_seconds()
     deadline = time.monotonic() + timeout
@@ -552,7 +610,7 @@ def _request_json(
     req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
     resp = None
     try:
-        resp = _open_with_deadline(req, timeout, deadline)
+        resp = _open_with_deadline(req, timeout, deadline, proxy_url=proxy_url)
         if time.monotonic() > deadline:
             raise TimeoutError
         status = resp.status
@@ -597,9 +655,12 @@ def _request_json(
     if not isinstance(parsed, dict):
         raise _BridgeError(BAD_RESPONSE)
 
+    extra_secrets: list[str] = [*token_secrets, base, netloc]
+    if proxy_url is not None:
+        extra_secrets.extend((proxy_url, urllib.parse.urlsplit(proxy_url).netloc))
     secrets = tuple(
         sorted(
-            {s for s in (*token_secrets, base, netloc) if s},
+            {s for s in extra_secrets if s},
             key=len,
             reverse=True,
         )
@@ -853,6 +914,7 @@ __all__ = [
     "ENABLED_ENV",
     "MAX_BODY",
     "MAX_TIMEOUT_SECONDS",
+    "PROXY_URL_ENV",
     "REASONS",
     "TIMEOUT_ENV",
     "TOKEN_ENV",

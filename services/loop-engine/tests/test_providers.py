@@ -265,6 +265,7 @@ def test_worker_returns_a_summary_with_feedback_and_steer_sent(mock):
 
 
 def test_max_tokens_is_configurable_and_validated(mock):
+    assert DEFAULT_MAX_TOKENS == 8192
     server = mock((200, completion("ok", 10, 5)))
     req = NodeRequest("r1", "plan_change", "worker", 1, model="operator")
     OmniRouteAdapter(server.url, KEY, max_tokens=1024).execute(req)
@@ -272,6 +273,17 @@ def test_max_tokens_is_configurable_and_validated(mock):
 
     OmniRouteAdapter(server.url, KEY, max_tokens=None).execute(req)
     assert "max_tokens" not in server.requests[-1]["body"]
+
+    for blank_env in ("", "   "):
+        adapter = OmniRouteAdapter.from_env(
+            {
+                "LOOP_ENGINE_OMNIROUTE_URL": server.url,
+                "LOOP_ENGINE_OMNIROUTE_API_KEY": KEY,
+                MAX_TOKENS_ENV: blank_env,
+            }
+        )
+        adapter.execute(req)
+        assert server.requests[-1]["body"]["max_tokens"] == DEFAULT_MAX_TOKENS
 
     adapter = OmniRouteAdapter.from_env(
         {
@@ -287,7 +299,7 @@ def test_max_tokens_is_configurable_and_validated(mock):
         with pytest.raises(ProviderError):
             OmniRouteAdapter(server.url, KEY, max_tokens=bad)  # type: ignore[arg-type]
 
-    for bad_env in ("0", "-1", "abc"):
+    for bad_env in ("1.5", "0", "-5", "abc"):
         with pytest.raises(ProviderError) as info:
             OmniRouteAdapter.from_env(
                 {
@@ -296,7 +308,45 @@ def test_max_tokens_is_configurable_and_validated(mock):
                     MAX_TOKENS_ENV: bad_env,
                 }
             )
-        assert KEY not in str(info.value)
+        msg = str(info.value)
+        assert KEY not in msg
+        assert server.url not in msg
+        assert bad_env not in msg
+
+
+@pytest.mark.parametrize("content", [None, "", "   \n\t  "])
+def test_finish_reason_length_without_content_returns_diagnostic_and_preserves_tokens(mock, content):
+    payload = {
+        "choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 541, "completion_tokens": 8192},
+    }
+    server = mock((200, payload))
+    req = NodeRequest("r1", "plan_change", "worker", 2, model="operator")
+    result = OmniRouteAdapter(server.url, KEY).execute(req)
+    assert result.status == "malformed"
+    assert result.output == {
+        "error": "the endpoint truncated its reply before emitting content (finish_reason=length)"
+    }
+    assert (result.tokens_in, result.tokens_out) == (541, 8192)
+    no_key_anywhere(result)
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"message": {"role": "assistant", "content": None}, "finish_reason": "stop"},
+        {"message": {"role": "assistant", "content": None}},
+    ],
+)
+def test_non_length_null_content_keeps_malformed_completion_error(mock, choice):
+    payload = {"choices": [choice], "usage": {"prompt_tokens": 120, "completion_tokens": 30}}
+    server = mock((200, payload))
+    req = NodeRequest("r1", "plan_change", "worker", 1, model="operator")
+    result = OmniRouteAdapter(server.url, KEY).execute(req)
+    assert result.status == "malformed"
+    assert result.output == {"error": "the endpoint's answer is not a chat completion"}
+    assert (result.tokens_in, result.tokens_out) == (0, 0)
+    no_key_anywhere(result)
 
 
 def test_from_env(tmp_path, mock):

@@ -252,12 +252,15 @@ CORE_VERIFIED_GRAPHS = frozenset({
 
 
 def test_every_starter_graph_declares_valid_maturity():
+    registry_path = SERVICE / "src" / "loop_engine" / "graph_maturity.json"
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))["graphs"]
+    graph_names = {p.name for p in GRAPHS}
+    assert set(registry.keys()) == graph_names
     verified, experimental = set(), set()
-    for path in GRAPHS:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        maturity = data.get("maturity")
-        assert maturity in ("verified", "experimental"), f"{path.name}: missing or invalid maturity {maturity!r}"
-        (verified if maturity == "verified" else experimental).add(path.name)
+    for name, entry in registry.items():
+        maturity = entry.get("maturity")
+        assert maturity in ("verified", "experimental"), f"{name}: missing or invalid maturity {maturity!r}"
+        (verified if maturity == "verified" else experimental).add(name)
     assert verified == CORE_VERIFIED_GRAPHS
     assert len(experimental) == 16
     assert verified.isdisjoint(experimental)

@@ -1,7 +1,6 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "scheduled-eval-loop/v1",
-  "maturity": "experimental",
   "description": "The scheduled pass^k regression check: measure pass@1, pass@k and pass^k per graph over the recorded runs, judge the result against the kept baseline (KEEP_BASE), then ingest the result as facts or alert a person.",
   "trigger": {"schedule": "0 6 * * 1"},
   "entry": "run_suite",

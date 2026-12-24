@@ -1,7 +1,6 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "pr-review-loop/v1",
-  "maturity": "verified",
   "description": "Build a change, pass the deterministic gate, route by risk to a two- or three-judge panel, then deliver, send it back to the builder at most twice, or ask a person.",
   "entry": "build",
   "connections": {

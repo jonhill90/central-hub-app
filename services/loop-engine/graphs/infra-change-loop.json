@@ -1,7 +1,6 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "infra-change-loop/v1",
-  "maturity": "experimental",
   "description": "Change infrastructure safely: preflight checks, a planned change rehearsed as a dry run, a safety panel on its blast radius and rollback, a mandatory owner approval, then the apply and a live verification. Anything unsafe or unverified aborts.",
   "entry": "preflight",
   "connections": {

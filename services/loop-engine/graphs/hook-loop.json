@@ -1,7 +1,6 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "hook-loop/v1",
-  "maturity": "experimental",
   "description": "A deterministic pre/post-change verification hook: static checks (lint, secret-looking text, path boundaries) on the change, then its targeted test gate. Pass, or repair within bounds; when the repairs run out, draft the rollback of the change and stop. A person decides only when a check is blocked.",
   "entry": "static_hooks",
   "connections": {

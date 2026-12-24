@@ -1,7 +1,6 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "graph-evolve/v1",
-  "maturity": "experimental",
   "description": "G-Evolve, one of Central Hub's own deterministic operational loops (not the paper's): read the recent runs' and steps' telemetry (completion, abort and failure rates, rounds, exhausted bounds, the slowest and flakiest node of each graph), classify the optimization opportunities by fixed rules, draft a bounded tuning proposal, emit each structural change as a candidate graph checked by V01-V08 and replayed over the recorded runs, and record it on a /work ticket. No graph file is changed.",
   "entry": "collect_metrics",
   "nodes": [

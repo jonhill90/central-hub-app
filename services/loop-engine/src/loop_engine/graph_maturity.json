@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "description": "Maturity status of bundled starter graphs under services/loop-engine/graphs/.",
+  "graphs": {
+    "task-dag-execute.json": {
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-1 live execution passed 3/3 (deterministic script-only graph)."
+    },
+    "pr-review-loop.json": {
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-1 live model execution passed 3/3."
+    },
+    "bugfix-reproduce-loop.json": {
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-1 live model execution passed 3/3."
+    },
+    "infra-change-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": false,
+      "notes": "Phase-1 live model execution passed 2/3 (1 plan_change timeout); kept experimental until tuned."
+    },
+    "contradiction-resolve.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "deep-research-verify-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "error-recovery.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "graph-evolve.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "high-risk-security-audit-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "hook-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "ontology-evolve.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "plan-decompose-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "provenance-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "research-synthesize-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "saga-compensate.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "scheduled-eval-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "supervised-lane-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "topology-route.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    },
+    "zeroshot-loop.json": {
+      "maturity": "experimental",
+      "pass_pow_3": null,
+      "notes": "Awaiting live end-to-end execution proof."
+    }
+  }
+}

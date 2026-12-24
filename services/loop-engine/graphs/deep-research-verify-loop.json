@@ -1,7 +1,6 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "deep-research-verify-loop/v1",
-  "maturity": "experimental",
   "description": "Gather sources, synthesize a cited report, check every citation resolves, then have two independent judges verify the claims against their sources. Deliver only when both pass; otherwise research again within bounds, or ask a person when the claims cannot be verified.",
   "entry": "gather",
   "connections": {

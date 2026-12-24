@@ -1,7 +1,6 @@
 {
   "format": "loop-engine-graph/v1",
   "graph": "supervised-lane-loop/v1",
-  "maturity": "experimental",
   "description": "One lane under supervision: health is a hard gate, settled conclusions are read first, one defect-family seam is fixed in its own worktree, gates run independently of the builder, and a blind panel judges the actual diff. Then deliver or park, retry within bounds, or ask a person.",
   "entry": "health_gate",
   "connections": {

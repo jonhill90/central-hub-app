@@ -1,5 +1,5 @@
 # Starter Hub: the whole Central Hub on one machine, no Kubernetes, no sign-in server, no secret store.
-#   cp .env.starter.example .env.starter   # then set LOOP_ENGINE_TOKEN
+#   cp .env.starter.example .env.starter   # then set LOOP_ENGINE_TOKEN and HUB_MCP_TOKEN
 #   docker compose --env-file .env.starter -f compose.starter.yaml up -d --build
 # See docs/runbooks/run-starter-hub-locally.md. Every port is published on 127.0.0.1 only.
 name: starter-hub
@@ -38,6 +38,7 @@ services:
       loop-engine:
         condition: service_healthy
     environment:
+      HUB_MCP_TOKEN: ${HUB_MCP_TOKEN:?set HUB_MCP_TOKEN in .env.starter (openssl rand -hex 24)}
       HUB_MCP_LOOP_API_URL: http://loop-engine.svc:8090
       HUB_MCP_LOOP_API_TOKEN: ${LOOP_ENGINE_TOKEN:?set LOOP_ENGINE_TOKEN in .env.starter (openssl rand -hex 24)}
       HUB_MCP_MEMORY_ENABLED: "1"

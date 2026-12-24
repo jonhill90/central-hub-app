@@ -12,6 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from loop_engine.providers import (
+    DEFAULT_MAX_TOKENS,
+    MAX_TOKENS_ENV,
     TAIL,
     GitDiffArtifact,
     NodeRequest,
@@ -127,6 +129,7 @@ def test_judge_sends_bearer_and_parses_a_structured_verdict(mock):
     assert req["path"] == "/v1/chat/completions"
     assert req["headers"]["Authorization"] == f"Bearer {KEY}"
     assert req["body"]["model"] == "judge-security"
+    assert req["body"]["max_tokens"] == DEFAULT_MAX_TOKENS
     assert req["body"]["response_format"] == {"type": "json_object"}
     user = json.loads(req["body"]["messages"][1]["content"])
     assert (user["reviewed_diff_sha256"], user["diff"]) == (SHA, "the diff")
@@ -256,7 +259,44 @@ def test_worker_returns_a_summary_with_feedback_and_steer_sent(mock):
     assert (result.tokens_in, result.tokens_out) == (500, 200)
     user = json.loads(server.requests[0]["body"]["messages"][1]["content"])
     assert (user["feedback"], user["steer"], user["round"]) == ([{"judge": "acceptance"}], ["keep it small"], 2)
+    assert server.requests[0]["body"]["max_tokens"] == DEFAULT_MAX_TOKENS
+    assert "concise summary" in server.requests[0]["body"]["messages"][0]["content"]
     assert "response_format" not in server.requests[0]["body"]
+
+
+def test_max_tokens_is_configurable_and_validated(mock):
+    server = mock((200, completion("ok", 10, 5)))
+    req = NodeRequest("r1", "plan_change", "worker", 1, model="operator")
+    OmniRouteAdapter(server.url, KEY, max_tokens=1024).execute(req)
+    assert server.requests[-1]["body"]["max_tokens"] == 1024
+
+    OmniRouteAdapter(server.url, KEY, max_tokens=None).execute(req)
+    assert "max_tokens" not in server.requests[-1]["body"]
+
+    adapter = OmniRouteAdapter.from_env(
+        {
+            "LOOP_ENGINE_OMNIROUTE_URL": server.url,
+            "LOOP_ENGINE_OMNIROUTE_API_KEY": KEY,
+            MAX_TOKENS_ENV: "2048",
+        }
+    )
+    adapter.execute(req)
+    assert server.requests[-1]["body"]["max_tokens"] == 2048
+
+    for bad in (0, -5, True, "nope"):
+        with pytest.raises(ProviderError):
+            OmniRouteAdapter(server.url, KEY, max_tokens=bad)  # type: ignore[arg-type]
+
+    for bad_env in ("0", "-1", "abc"):
+        with pytest.raises(ProviderError) as info:
+            OmniRouteAdapter.from_env(
+                {
+                    "LOOP_ENGINE_OMNIROUTE_URL": server.url,
+                    "LOOP_ENGINE_OMNIROUTE_API_KEY": KEY,
+                    MAX_TOKENS_ENV: bad_env,
+                }
+            )
+        assert KEY not in str(info.value)
 
 
 def test_from_env(tmp_path, mock):

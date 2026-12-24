@@ -73,6 +73,14 @@ def test_the_routes_answer_json_errors_for_bad_input(env):
     assert env["admin"]("GET", "/workbench/connector-reads/other")[0] == 404
 
 
+@pytest.mark.parametrize("body", [{"action": []}, {"action": {}}, {"action": ""}, {"action": 1}, {}])
+def test_an_action_that_is_not_a_non_empty_string_is_a_400_and_nothing_runs(env, body):
+    status, answer, _ = env["mcp"]("POST", "/workbench/connector-reads/pve/read", body)
+    assert status == 400 and answer["code"] == "invalid_params"
+    assert answer["error"] == "action is a non-empty string"
+    assert env["stub"].calls == []
+
+
 def test_the_mcp_token_still_cannot_execute_or_list_connectors_directly(env):
     assert env["mcp"]("POST", "/workbench/connectors/pve/execute", {"action": "list_nodes"},
                       headers={"X-Central-Hub-Actor": "mcp:alice"})[1]["code"] == "mcp_token_route_forbidden"

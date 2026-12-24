@@ -2069,11 +2069,14 @@ def make_handler(
             actor = self._workbench_actor()
             cid = check_slug(urllib.parse.unquote(rest[0]), "id")
             body = self._body()
+            action = body.get("action")
+            if not isinstance(action, str) or not action:  # before any dict lookup: [] and {} are unhashable
+                raise ConnectorRefused(400, "invalid_params", "action is a non-empty string")
             with contextlib.closing(workbench_factory()) as store:
                 connector = store.get_connector(cid)
                 if connector is None:
                     raise _Refused(404, "no such connector")
-                found = CONNECTOR_CATALOG.get(connector["kind"], {}).get(body.get("action"))
+                found = CONNECTOR_CATALOG.get(connector["kind"], {}).get(action)
                 if found is not None and found.writes:
                     raise ConnectorRefused(403, "write_action_refused", "connector_read runs read actions only")
                 ran = executor.execute(store, cid, body, actor)

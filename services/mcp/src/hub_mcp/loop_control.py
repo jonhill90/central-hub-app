@@ -101,7 +101,9 @@ PASSED_CODES = frozenset({"paperclip_disabled", "approval_not_pending", "self_ap
                           "protected_branch_write_refused", "branch_lease_conflict", "path_overlap_conflict",
                           "lease_holder_mismatch", "stale_fencing_token", "lease_upgrade_refused", "lease_mismatch",
                           # D-0073 rule 5: scoped MCP token and verified actor enforcement
-                          "mcp_token_route_forbidden", "verified_actor_required"})
+                          "mcp_token_route_forbidden", "verified_actor_required",
+                          # W23-S2: a connector read never runs a write
+                          "write_action_refused"})
 # Spec 0082: a lease refusal also names the lease in the way (each a short id, label, path or time, scrubbed).
 LEASE_CODES = frozenset({"branch_lease_conflict", "path_overlap_conflict", "lease_holder_mismatch",
                          "stale_fencing_token", "lease_upgrade_refused", "lease_mismatch"})

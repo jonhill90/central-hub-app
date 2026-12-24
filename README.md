@@ -52,6 +52,8 @@ uv run loop-engine validate --validate-only graphs/*.json
 uv run loop-engine run --dry-run graphs/pr-review-loop.json   # walks the graph with stub executors, spends nothing
 ```
 
+**Starter Hub (one command, Docker only):** `cp .env.starter.example .env.starter`, set `LOOP_ENGINE_TOKEN` and `HUB_MCP_TOKEN` (two different tokens), then `docker compose --env-file .env.starter -f compose.starter.yaml up -d --build` runs the web app, loop-engine and hub-mcp (SQLite memory) on `127.0.0.1`. See [Run the Starter Hub locally](docs/runbooks/run-starter-hub-locally.md).
+
 The full steps, with the PostgreSQL 16 tests, the contract tests and the image, are in [the runbooks](docs/runbooks/README.md).
 
 ## Where new things go

@@ -1095,10 +1095,10 @@ class OpsExecutor:
         status = None
         while True:
             with contextlib.closing(self.context.store_factory()) as store:  # type: ignore[misc]
-                run = store.get_run(target)
-                # A resumed run is judged only once its own `resumed` (or a restart's first) event is written: until
-                # then its row still says how it failed before the attempt.
-                moved = run is not None and len(store.events(target)) > before
+                # Read events before run status: runner.py writes status=RUNNING before recording `resumed`,
+                # so seeing the new event guarantees the subsequent get_run sees RUNNING or a newer state.
+                moved = len(store.events(target)) > before
+                run = store.get_run(target) if moved else None
             status = None if run is None or not moved else run.status
             if status not in ("RUNNING", None) or time.monotonic() >= deadline:
                 break

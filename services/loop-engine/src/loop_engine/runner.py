@@ -188,8 +188,10 @@ def _start(
             resumed_body: dict[str, Any] = {"from_status": run.status}
             if resume_actor:
                 resumed_body["actor"] = resume_actor
-            store.record_event(run_id, "resumed", resumed_body)
+            # Mark RUNNING before recording `resumed` (matching `finished` below) so pollers that read events
+            # before run status never observe a new `resumed` event paired with the prior FAILED status.
             store.set_run_status(run_id, "RUNNING")
+            store.record_event(run_id, "resumed", resumed_body)
     else:
         run = store.create_run(run_id, data["graph"], digest, dict(inputs or {}), dry_run=dry_run is not False)
     return _Run(data, digest, store, executors, artifacts, run_id, run.inputs, max_steps).walk()

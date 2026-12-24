@@ -437,6 +437,93 @@ def test_error_recovery_classifies_a_transient_failure_resumes_it_and_verifies_t
         assert store.get_run("victim").status == "DELIVERED"
 
 
+def test_resume_sets_running_before_resumed_event_and_verify_reads_events_first(stores):
+    """Regression for the non-atomic resume race: a poller must never pair a new `resumed` event with stale FAILED."""
+    from loop_engine.operational import OpsExecutor
+
+    _failed_run(stores)
+    order: list[str] = []
+
+    class _TracingStore:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def set_run_status(self, run_id, status, *args, **kwargs):
+            order.append(f"status:{status}")
+            return self._inner.set_run_status(run_id, status, *args, **kwargs)
+
+        def record_event(self, run_id, kind, *args, **kwargs):
+            order.append(f"event:{kind}")
+            return self._inner.record_event(run_id, kind, *args, **kwargs)
+
+        def events(self, run_id):
+            order.append("read:events")
+            return self._inner.events(run_id)
+
+        def get_run(self, run_id):
+            order.append("read:run")
+            return self._inner.get_run(run_id)
+
+    data = starter("research-synthesize-loop")
+    with stores["runs"]() as inner:
+        stub = StubExecutor()
+        run_graph(data, _TracingStore(inner), Executors(stub, stub, stub), StaticArtifact(()),
+                  run_id="victim", resume=True)
+    assert order.index("status:RUNNING") < order.index("event:resumed")
+
+    # Verify _recovery_verify polls events before get_run.
+    with stores["runs"]() as inner:
+        victim = inner.get_run("victim")
+        assert victim is not None and victim.status == "DELIVERED"
+
+    def _tracing_factory():
+        inner = stores["runs"]()
+        class _Ctx(_TracingStore):
+            def close(self):
+                inner.close()
+        return _Ctx(inner)
+
+    class _VerifyCtx:
+        store_factory = staticmethod(_tracing_factory)
+        work_factory = None
+        workbench_factory = None
+        facts_factory = None
+        dispatcher = None
+        sleep = staticmethod(lambda _s: None)
+
+    from loop_engine.providers import NodeRequest
+
+    with stores["runs"]() as s:
+        s.create_run("rec-order", "error-recovery/v1", "0" * 64, {}, dry_run=False)
+        s.record_step("rec-order", 0, "recovery_attempt", 1, "ok", "PASS",
+                      {"check": "recovery_attempt", "attempt_run_id": "victim", "events_before": 0}, "1" * 64)
+    # Reset order and invoke _recovery_verify directly.
+    order.clear()
+    ops = OpsExecutor(StubExecutor(), _VerifyCtx(), dry_run=False)
+    res = ops.execute(NodeRequest(
+        run_id="rec-order", node_id="verify_recovery", kind="script", round_num=1,
+        check="recovery_verify", inputs={"wait_seconds": "1"},
+    ))
+    assert res.verdict == "PASS"
+    assert order.index("read:events") < order.index("read:run")
+
+
+def test_error_recovery_stress_ten_consecutive_runs(stores):
+    d = dispatcher(stores)
+    for i in range(10):
+        victim_id = f"victim-stress-{i}"
+        rec_id = f"rec-stress-{i}"
+        _failed_run(stores, run_id=victim_id)
+        run = run_to_stop(d, start={"graph": "error-recovery.json", "run_id": rec_id, "dry_run": False,
+                                    "inputs": {"failed_run_id": victim_id, "wait_seconds": "20"}})
+        assert (run.status, run.final_node) == ("DELIVERED", "recovered"), f"iteration {i}: {run.status}/{run.final_node}"
+        with d.store_factory() as store:
+            assert store.get_run(victim_id).status == "DELIVERED"
+
+
 def test_error_recovery_escalates_a_judge_failure_and_restarts_only_with_approval(stores):
     data = starter("research-synthesize-loop")
 

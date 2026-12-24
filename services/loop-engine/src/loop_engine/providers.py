@@ -40,6 +40,8 @@ MAX_FINDINGS = 100
 URL_ENV = "LOOP_ENGINE_OMNIROUTE_URL"
 KEY_ENV = "LOOP_ENGINE_OMNIROUTE_API_KEY"
 KEY_FILE_ENV = "LOOP_ENGINE_OMNIROUTE_API_KEY_FILE"
+MAX_TOKENS_ENV = "LOOP_ENGINE_OMNIROUTE_MAX_TOKENS"
+DEFAULT_MAX_TOKENS = 4096
 
 
 @dataclass(frozen=True)
@@ -177,7 +179,7 @@ JUDGE_INSTRUCTIONS = (
 )
 WORKER_INSTRUCTIONS = (
     "You are the builder. Do the task described below. Address every finding and steer message given. "
-    "Reply with a short summary of what you changed."
+    "Reply with a concise summary (under 400 words) of what you changed; keep any code, plan, or rollback steps brief and concrete."
 )
 # Spec 0056: a planner's worker node (its agent `planner`, or a node named decompose or plan) is told the plan schema
 # operational.py's task_dag_valid and deliver_plan read, so a live plan lands on the board as an epic and its sub-tasks.
@@ -235,12 +237,21 @@ class OmniRouteAdapter:
     A judge's reply must be the judge-result/v1 JSON object. A malformed reply is asked for once more, with the reason
     shown; a second malformed reply, an HTTP error, a timeout or a refused connection is BLOCKED."""
 
-    def __init__(self, url: str, api_key: str, timeout: float = 300.0) -> None:
+    def __init__(
+        self,
+        url: str,
+        api_key: str,
+        timeout: float = 300.0,
+        max_tokens: int | None = DEFAULT_MAX_TOKENS,
+    ) -> None:
         if not api_key or any(c in api_key for c in "\r\n"):
             raise ProviderError("the OmniRoute API key is empty or not one line")
+        if max_tokens is not None and (isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0):
+            raise ProviderError(f"{MAX_TOKENS_ENV} must be a positive integer")
         self._url = _chat_url(url)
         self._key = api_key
         self._timeout = timeout
+        self._max_tokens = max_tokens
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def __repr__(self) -> str:
@@ -266,7 +277,15 @@ class OmniRouteAdapter:
                 raise ProviderError(f"cannot read {KEY_FILE_ENV}: {exc.__class__.__name__}") from None
         if not key:
             raise ProviderError(f"set {KEY_FILE_ENV} or {KEY_ENV}")
-        return cls(url, key, timeout)
+        raw_max_tokens = env.get(MAX_TOKENS_ENV, "").strip()
+        if raw_max_tokens:
+            try:
+                max_tokens: int | None = int(raw_max_tokens)
+            except ValueError:
+                raise ProviderError(f"{MAX_TOKENS_ENV} must be a positive integer") from None
+        else:
+            max_tokens = DEFAULT_MAX_TOKENS
+        return cls(url, key, timeout, max_tokens=max_tokens)
 
     def execute(self, request: NodeRequest) -> NodeResult:
         if request.kind == "judge":
@@ -327,6 +346,8 @@ class OmniRouteAdapter:
         """POST one chat completion. Returns (reply text, (tokens in, tokens out), None) or ("", tokens, (status,
         reason)); the reason never holds the key, the URL or the server's own words."""
         payload: dict[str, Any] = {"model": model, "messages": messages, "temperature": 0}
+        if self._max_tokens is not None:
+            payload["max_tokens"] = self._max_tokens
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
         req = urllib.request.Request(

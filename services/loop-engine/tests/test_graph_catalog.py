@@ -254,6 +254,9 @@ CORE_VERIFIED_GRAPHS = frozenset({
     "hook-loop.json",
     "contradiction-resolve.json",
     "topology-route.json",
+    "graph-evolve.json",
+    "ontology-evolve.json",
+    "saga-compensate.json",
 })
 
 
@@ -268,5 +271,5 @@ def test_every_starter_graph_declares_valid_maturity():
         assert maturity in ("verified", "experimental"), f"{name}: missing or invalid maturity {maturity!r}"
         (verified if maturity == "verified" else experimental).add(name)
     assert verified == CORE_VERIFIED_GRAPHS
-    assert len(experimental) == 10
+    assert len(experimental) == 7
     assert verified.isdisjoint(experimental)

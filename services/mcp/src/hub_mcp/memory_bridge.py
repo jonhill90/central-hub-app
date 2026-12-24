@@ -46,7 +46,7 @@ import urllib.request
 from collections.abc import Mapping
 from typing import Any
 
-from hub_mcp import auth, loop_control
+from hub_mcp import auth, loop_control, memory_providers
 
 ENABLED_ENV = "HUB_MCP_MEMORY_ENABLED"
 UPSTREAM_URL_ENV = "HUB_MCP_MEMORY_UPSTREAM_URL"
@@ -55,8 +55,12 @@ COLLECTIONS_ENV = "HUB_MCP_MEMORY_COLLECTIONS"
 TOKEN_FILE_ENV = "HUB_MCP_MEMORY_TOKEN_FILE"
 TOKEN_ENV = "HUB_MCP_MEMORY_TOKEN"
 TIMEOUT_ENV = "HUB_MCP_MEMORY_TIMEOUT_SECONDS"
+PROVIDER_ENV = memory_providers.PROVIDER_ENV
+SQLITE_PATH_ENV = memory_providers.SQLITE_PATH_ENV
+SQLITE_WRITE_ENV = memory_providers.SQLITE_WRITE_ENV
 
 TOOLS = ("memory_search", "memory_stats")
+WRITE_TOOLS = ("memory_remember",)
 
 DEFAULT_COLLECTION = "shared_cross_harness"
 DEFAULT_COLLECTIONS = (
@@ -130,6 +134,9 @@ TIMEOUT = "memory_upstream_timeout"
 UNREACHABLE = "memory_upstream_unreachable"
 BAD_RESPONSE = "memory_upstream_bad_response"
 UPSTREAM_ERROR = "memory_upstream_error"
+WRITE_DISABLED = "memory_write_disabled"
+STORE_ERROR = "memory_store_error"
+STORE_FULL = "memory_store_full"
 
 STATUS_REASONS: dict[int, str] = {
     400: "bad_request",
@@ -151,6 +158,11 @@ REASONS = frozenset({
     UNREACHABLE,
     BAD_RESPONSE,
     UPSTREAM_ERROR,
+    WRITE_DISABLED,
+    STORE_ERROR,
+    STORE_FULL,
+    loop_control.FORBIDDEN,
+    loop_control.FORBIDDEN_ACTOR,
     *STATUS_REASONS.values(),
 })
 
@@ -166,11 +178,33 @@ class _BridgeError(Exception):
         self.status = status
 
 
+def provider_name() -> str:
+    """Validated active provider name (`HUB_MCP_MEMORY_PROVIDER`, default `http_facade`)."""
+    try:
+        return memory_providers.selected_name()
+    except memory_providers.ProviderConfigError:
+        raise _BridgeError(MISCONFIGURED) from None
+
+
 def enabled() -> bool:
-    """Whether `HUB_MCP_MEMORY_ENABLED` is exactly `1` and `HUB_MCP_MEMORY_UPSTREAM_URL` is non-empty."""
+    """Whether `HUB_MCP_MEMORY_ENABLED` is exactly `1` and the selected provider is configured.
+
+    Default (`http_facade`) additionally needs a non-empty `HUB_MCP_MEMORY_UPSTREAM_URL`. Any other provider value
+    registers the tools so a misconfiguration surfaces as `memory_bridge_misconfigured` (fail closed) at call time.
+    """
+    if os.environ.get(ENABLED_ENV, "") != "1":
+        return False
+    if os.environ.get(PROVIDER_ENV, "").strip().lower() in ("", memory_providers.HTTP_FACADE):
+        return bool(os.environ.get(UPSTREAM_URL_ENV, "").strip())
+    return True
+
+
+def write_enabled() -> bool:
+    """Whether the opt-in `memory_remember` tool is registered (`sqlite` provider + `HUB_MCP_MEMORY_SQLITE_WRITE=1`)."""
     return (
-        os.environ.get(ENABLED_ENV, "") == "1"
-        and bool(os.environ.get(UPSTREAM_URL_ENV, "").strip())
+        enabled()
+        and os.environ.get(PROVIDER_ENV, "").strip().lower() == memory_providers.SQLITE
+        and os.environ.get(SQLITE_WRITE_ENV, "") == "1"
     )
 
 
@@ -780,8 +814,9 @@ def search(
 
     try:
         allowed = allowed_collections()
-    except _BridgeError as exc:
-        return _absent(exc.reason)
+        provider = memory_providers.get_provider()
+    except (_BridgeError, memory_providers.ProviderConfigError) as exc:
+        return _absent(getattr(exc, "reason", MISCONFIGURED))
 
     if collection_clean not in allowed:
         return _failure(
@@ -789,7 +824,16 @@ def search(
             collection=collection_clean,
             allowed_collections=list(allowed),
         )
+    return provider.search(query_clean, collection_clean, limit_clean, allowed)
 
+
+def _http_search(
+    query_clean: str,
+    collection_clean: str,
+    limit_clean: int,
+    allowed: tuple[str, ...],
+) -> dict[str, Any]:
+    """`HttpFacadeMemoryProvider.search` body: validated inputs in, normalized result out."""
     try:
         answer, secrets = _request_json(
             "POST",
@@ -850,8 +894,9 @@ def stats(collection: str | None = None) -> dict[str, Any]:
 
     try:
         allowed = allowed_collections()
-    except _BridgeError as exc:
-        return _absent(exc.reason)
+        provider = memory_providers.get_provider()
+    except (_BridgeError, memory_providers.ProviderConfigError) as exc:
+        return _absent(getattr(exc, "reason", MISCONFIGURED))
 
     if collection_clean is not None and collection_clean not in allowed:
         return _failure(
@@ -859,7 +904,15 @@ def stats(collection: str | None = None) -> dict[str, Any]:
             collection=collection_clean,
             allowed_collections=list(allowed),
         )
+    out = provider.stats(collection_clean, allowed)
+    if out.get("ok") is True:
+        out["provider"] = provider.name
+        out["writable"] = bool(write_enabled() and provider.writable)
+    return out
 
+
+def _http_stats(collection_clean: str | None, allowed: tuple[str, ...]) -> dict[str, Any]:
+    """`HttpFacadeMemoryProvider.stats` body: validated inputs in, normalized result out."""
     path = "/v1/memory/stats"
     if collection_clean is not None:
         path += "?" + urllib.parse.urlencode({"collection": collection_clean})
@@ -919,7 +972,41 @@ def stats(collection: str | None = None) -> dict[str, Any]:
     return out
 
 
+def remember(
+    text: str,
+    collection: str = DEFAULT_COLLECTION,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Opt-in write (`sqlite` provider + `HUB_MCP_MEMORY_SQLITE_WRITE=1`); admin callers only."""
+    try:
+        loop_control._check_caller(admin=True)
+    except loop_control._Absent as exc:
+        return _absent(exc.reason)
+    if not write_enabled():
+        return _absent(WRITE_DISABLED)
+    collection_clean = _check_collection_syntax(collection)
+    try:
+        allowed = allowed_collections()
+        provider = memory_providers.get_provider()
+    except (_BridgeError, memory_providers.ProviderConfigError) as exc:
+        return _absent(getattr(exc, "reason", MISCONFIGURED))
+    if collection_clean not in allowed:
+        return _failure(
+            COLLECTION_NOT_ALLOWED,
+            collection=collection_clean,
+            allowed_collections=list(allowed),
+        )
+    return provider.remember(text, collection_clean, metadata)
+
+
 __all__ = [
+    "PROVIDER_ENV",
+    "SQLITE_PATH_ENV",
+    "SQLITE_WRITE_ENV",
+    "WRITE_TOOLS",
+    "provider_name",
+    "remember",
+    "write_enabled",
     "COLLECTIONS_ENV",
     "COLLECTION_NOT_ALLOWED",
     "COLLECTION_RE",

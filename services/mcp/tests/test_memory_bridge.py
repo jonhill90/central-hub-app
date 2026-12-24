@@ -269,6 +269,7 @@ def test_search_and_stats_roundtrip_header_hygiene_and_token_file(monkeypatch, t
             res = memory_bridge.search("zero-trust bridge", limit=2)
             st_all = memory_bridge.stats()
             st_one = memory_bridge.stats("hermes_default")
+            assert st_all["provider"] == "http_facade" and st_all["writable"] is False and st_one["provider"] == "http_facade"
         finally:
             auth._actor.reset(tok_actor)
             auth._caller.reset(tok_caller)

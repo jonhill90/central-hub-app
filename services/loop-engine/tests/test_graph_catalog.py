@@ -248,6 +248,7 @@ CORE_VERIFIED_GRAPHS = frozenset({
     "task-dag-execute.json",
     "pr-review-loop.json",
     "bugfix-reproduce-loop.json",
+    "high-risk-security-audit-loop.json",
 })
 
 
@@ -262,5 +263,5 @@ def test_every_starter_graph_declares_valid_maturity():
         assert maturity in ("verified", "experimental"), f"{name}: missing or invalid maturity {maturity!r}"
         (verified if maturity == "verified" else experimental).add(name)
     assert verified == CORE_VERIFIED_GRAPHS
-    assert len(experimental) == 16
+    assert len(experimental) == 15
     assert verified.isdisjoint(experimental)

@@ -29,8 +29,8 @@
     },
     "deep-research-verify-loop.json": {
       "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "pass_pow_3": false,
+      "notes": "Phase-2 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 1/3 (1 delivered, 1 PAUSED_ASK at unverifiable, 1 FAILED malformed gather; avg latency 53787ms); kept experimental."
     },
     "error-recovery.json": {
       "maturity": "experimental",
@@ -43,9 +43,9 @@
       "notes": "Awaiting live end-to-end execution proof."
     },
     "high-risk-security-audit-loop.json": {
-      "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-2 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 3/3 (avg latency 3222ms; 4803 tokens in, 2476 tokens out) on the low-risk audit_panel path (scan -> risk: NO -> security/privacy/least_privilege -> deliver_audit). The high-risk touches.*=True signoff path remains human-gated."
     },
     "hook-loop.json": {
       "maturity": "experimental",
@@ -69,8 +69,8 @@
     },
     "research-synthesize-loop.json": {
       "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "pass_pow_3": false,
+      "notes": "Phase-2 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 1/3 (1 delivered, 2 PAUSED_ASK at owner_decides; avg latency 79597ms); kept experimental."
     },
     "saga-compensate.json": {
       "maturity": "experimental",

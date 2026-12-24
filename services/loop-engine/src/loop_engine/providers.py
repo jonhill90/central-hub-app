@@ -41,7 +41,7 @@ URL_ENV = "LOOP_ENGINE_OMNIROUTE_URL"
 KEY_ENV = "LOOP_ENGINE_OMNIROUTE_API_KEY"
 KEY_FILE_ENV = "LOOP_ENGINE_OMNIROUTE_API_KEY_FILE"
 MAX_TOKENS_ENV = "LOOP_ENGINE_OMNIROUTE_MAX_TOKENS"
-DEFAULT_MAX_TOKENS = 4096
+DEFAULT_MAX_TOKENS = 8192
 
 
 @dataclass(frozen=True)
@@ -378,13 +378,22 @@ class OmniRouteAdapter:
             return "", (0, 0), ("malformed", "the endpoint's answer is too large")
         try:
             envelope = json.loads(raw.decode("utf-8"))
-            content = envelope["choices"][0]["message"]["content"]
-            if not isinstance(content, str):
-                raise TypeError
+            choice = envelope["choices"][0]
+            content = choice["message"]["content"]
+            finish_reason = choice.get("finish_reason")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeDecodeError):
             return "", (0, 0), ("malformed", "the endpoint's answer is not a chat completion")
         usage = envelope.get("usage") if isinstance(envelope, dict) else None
-        return content, (_count(usage, "prompt_tokens"), _count(usage, "completion_tokens")), None
+        tokens = (_count(usage, "prompt_tokens"), _count(usage, "completion_tokens"))
+        if finish_reason == "length" and (content is None or (isinstance(content, str) and not content.strip())):
+            return (
+                "",
+                tokens,
+                ("malformed", "the endpoint truncated its reply before emitting content (finish_reason=length)"),
+            )
+        if not isinstance(content, str):
+            return "", (0, 0), ("malformed", "the endpoint's answer is not a chat completion")
+        return content, tokens, None
 
     def _clean(self, text: str) -> str:
         return redact(text, (self._key,))

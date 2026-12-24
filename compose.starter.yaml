@@ -44,6 +44,7 @@ services:
       HUB_MCP_MEMORY_ENABLED: "1"
       HUB_MCP_MEMORY_PROVIDER: sqlite
       HUB_MCP_MEMORY_SQLITE_PATH: /data/memory.db
+      HUB_MCP_CONNECTORS_ENABLED: "1"
     volumes:
       - mcp-data:/data
     ports:

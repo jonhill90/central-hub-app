@@ -55,7 +55,7 @@
     "ontology-evolve.json": {
       "maturity": "verified",
       "pass_pow_3": true,
-      "notes": "Phase-6 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore, RuntimeFactsStore, and WorkStore) passed 3/3 (avg latency 71ms; DELIVERED -> proposed -> ontology_patch_proposed) exercising scan_facts -> draft_patch -> validate_patch -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> record_proposal -> apply_version (/work task created, ontology_json_changed=false). In production, owner_approval remains human-gated."
+      "notes": "Phase-6 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore, RuntimeFactsStore, and WorkStore) passed 3/3 (avg latency 71ms; DELIVERED -> proposed -> ontology_patch_proposed) on the proposal-only (inputs.apply=false) path: scan_facts -> draft_patch -> validate_patch -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> record_proposal -> apply_version (FAIL on apply=false) -> proposed (/work task created, ontology_json_changed=false). The live inputs.apply=true mutation/rollback path was not exercised; in production, owner_approval remains human-gated."
     },
     "plan-decompose-loop.json": {
       "maturity": "experimental",

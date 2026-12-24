@@ -860,8 +860,8 @@ def test_proxy_url_unset_ignores_ambient_env_proxies(monkeypatch):
 @pytest.mark.parametrize(
     "good_proxy",
     [
-        "http://vps-egress.vps-egress.svc.cluster.local:1056",
-        "http://vps-egress.vps-egress.svc.cluster.local:1056/",
+        "http://proxy.example.svc.cluster.local:1056",
+        "http://proxy.example.svc.cluster.local:1056/",
         "http://127.0.0.1:1056",
         "http://localhost:1056",
         "http://[::1]:1056",
@@ -881,19 +881,19 @@ def test_proxy_url_validation_accepts_loopback_and_cluster_fqdn(monkeypatch, goo
 @pytest.mark.parametrize(
     "bad_proxy",
     [
-        "https://vps-egress.vps-egress.svc.cluster.local:1056",
+        "https://proxy.example.svc.cluster.local:1056",
         "socks5://127.0.0.1:1056",
-        "http://vps-egress.vps-egress.svc:1056",
+        "http://proxy.example.svc:1056",
         "http://example.com:1056",
         "http://198.51.100.10:1056",
         "http://203.0.113.10:1056",
         "http://.svc.cluster.local:1056",
-        "http://vps-egress.vps-egress.svc.cluster.local",
+        "http://proxy.example.svc.cluster.local",
         "http://127.0.0.1:",
         "http://127.0.0.1:0",
         "http://127.0.0.1:65536",
         "http://user:pass@127.0.0.1:1056",
-        "http://user@vps-egress.vps-egress.svc.cluster.local:1056",
+        "http://user@proxy.example.svc.cluster.local:1056",
         "http://127.0.0.1:1056/foo",
         "http://127.0.0.1:1056?x=1",
         "http://127.0.0.1:1056?",
@@ -960,3 +960,59 @@ def test_proxy_url_routes_https_request_via_connect_tunnel(monkeypatch):
     finally:
         proxy.shutdown()
         proxy.server_close()
+
+
+def test_proxy_url_success_returns_results_and_scrubs_proxy_netloc(monkeypatch):
+    proxy_url = "http://proxy.example.svc.cluster.local:1056"
+    proxy_netloc = "proxy.example.svc.cluster.local:1056"
+    seen: list[tuple[str | None, str]] = []
+
+    class _FakeResp:
+        status = 200
+
+        def __init__(self, payload: bytes):
+            self._buf = payload
+            self._pos = 0
+
+        def read(self, n: int = -1) -> bytes:
+            if n < 0:
+                chunk, self._pos = self._buf[self._pos :], len(self._buf)
+                return chunk
+            chunk = self._buf[self._pos : self._pos + n]
+            self._pos += len(chunk)
+            return chunk
+
+        def close(self) -> None:
+            pass
+
+    class _FakeOpener:
+        def __init__(self, configured_proxy: str | None):
+            self._configured_proxy = configured_proxy
+
+        def open(self, req: urllib.request.Request, timeout: float = 0.0) -> _FakeResp:
+            seen.append((self._configured_proxy, req.full_url))
+            body = json.dumps(
+                {
+                    "results": [
+                        {
+                            "collection": "shared_cross_harness",
+                            "score": 0.91,
+                            "memory": f"reached via {proxy_url} ({proxy_netloc})",
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+            return _FakeResp(body)
+
+    monkeypatch.setattr(memory_bridge, "_opener", lambda p=None: _FakeOpener(p))
+    monkeypatch.setenv(memory_bridge.ENABLED_ENV, "1")
+    monkeypatch.setenv(memory_bridge.UPSTREAM_URL_ENV, "https://memory.example")
+    monkeypatch.setenv(memory_bridge.PROXY_URL_ENV, proxy_url)
+
+    res = memory_bridge.search("shared memory")
+    assert res["ok"] is True
+    assert seen == [(proxy_url, "https://memory.example/v1/memory/search")]
+    dumped = json.dumps(res)
+    assert proxy_url not in dumped
+    assert proxy_netloc not in dumped
+    assert "[redacted]" in dumped

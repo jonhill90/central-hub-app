@@ -48,9 +48,9 @@
       "notes": "Phase-2 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 3/3 (avg latency 3222ms; 4803 tokens in, 2476 tokens out) on the low-risk audit_panel path (scan -> risk: NO -> security/privacy/least_privilege -> deliver_audit). The high-risk touches.*=True signoff path remains human-gated."
     },
     "hook-loop.json": {
-      "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-4 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 3/3 (avg latency 4038ms; 1163 tokens in, 2627 tokens out; DELIVERED -> hooks_passed -> hook_verdict_pass) exercising static_hooks FAIL on breakpoint() -> live repair worker -> static_hooks PASS -> targeted_tests PASS. The owner_check path on BLOCKED remains human-gated."
     },
     "ontology-evolve.json": {
       "maturity": "experimental",
@@ -59,8 +59,8 @@
     },
     "plan-decompose-loop.json": {
       "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "pass_pow_3": false,
+      "notes": "Phase-4 live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 0/3 (3 ABORTED at not_feasible; avg latency 58865ms; 22503 tokens in, 56855 tokens out; uncached_evidence=false due to repeated judge token pairs across retries); kept experimental."
     },
     "provenance-loop.json": {
       "maturity": "experimental",
@@ -83,9 +83,9 @@
       "notes": "Phase-3 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 3/3 (avg latency 2297ms; 1840 tokens in, 774 tokens out; DELIVERED -> ingest -> ingest_facts) on the no-regression KEEP_BASE path (run_suite deterministic eval_passk PASS -> keep_base LLM judge PASS -> ingest). The regression alert path remains human-gated."
     },
     "supervised-lane-loop.json": {
-      "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-4 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 3/3 (avg latency 10365ms; 6157 tokens in, 9188 tokens out; DELIVERED -> deliver_or_park) on the healthy happy path (health_gate -> read_do_not_relearn -> lane_worker -> external_gate -> diff_judges -> deliver_or_park). The health_degraded_ask and escalate paths remain human-gated."
     },
     "topology-route.json": {
       "maturity": "experimental",

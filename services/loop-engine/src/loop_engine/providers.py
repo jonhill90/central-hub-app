@@ -42,6 +42,10 @@ KEY_ENV = "LOOP_ENGINE_OMNIROUTE_API_KEY"
 KEY_FILE_ENV = "LOOP_ENGINE_OMNIROUTE_API_KEY_FILE"
 MAX_TOKENS_ENV = "LOOP_ENGINE_OMNIROUTE_MAX_TOKENS"
 DEFAULT_MAX_TOKENS = 8192
+EMPTY_REPLY_PREFIX = "the endpoint returned an empty reply"
+EMPTY_REPLY = EMPTY_REPLY_PREFIX + " (finish_reason={reason})"
+EMPTY_REPLY_RETRIES = 1  # a well-formed completion whose content is null or blank is asked for once more
+EMPTY_REPLY_NUDGE = "Your previous reply was empty. Reply again with the answer itself, not only your reasoning."
 
 
 @dataclass(frozen=True)
@@ -343,6 +347,23 @@ class OmniRouteAdapter:
         return NodeResult("malformed", "BLOCKED", {"error": f"malformed judge reply twice: {reason}"}, *spent)
 
     def _call(self, model: str, messages: list[dict], json_mode: bool) -> tuple[str, tuple[int, int], tuple | None]:
+        """_call_once, asked again (at most EMPTY_REPLY_RETRIES times) when a well-formed completion carries no content:
+        a reasoning model can end with finish_reason=stop and `content: null`. At temperature 0 the same request gets the
+        same empty answer, so the retry adds EMPTY_REPLY_NUDGE. The tokens of every attempt are summed. Any other failure,
+        and a still-empty last attempt, is returned as it is: nothing is ever passed on an empty reply."""
+        spent = (0, 0)
+        for attempt in range(EMPTY_REPLY_RETRIES + 1):
+            if attempt:
+                messages = [*messages, {"role": "user", "content": EMPTY_REPLY_NUDGE}]
+            reply, tokens, error = self._call_once(model, messages, json_mode)
+            spent = (spent[0] + tokens[0], spent[1] + tokens[1])
+            if not (error and error[0] == "malformed" and error[1].startswith(EMPTY_REPLY_PREFIX)):
+                return reply, spent, error
+        return reply, spent, error
+
+    def _call_once(
+        self, model: str, messages: list[dict], json_mode: bool
+    ) -> tuple[str, tuple[int, int], tuple | None]:
         """POST one chat completion. Returns (reply text, (tokens in, tokens out), None) or ("", tokens, (status,
         reason)); the reason never holds the key, the URL or the server's own words."""
         payload: dict[str, Any] = {"model": model, "messages": messages, "temperature": 0}
@@ -391,12 +412,20 @@ class OmniRouteAdapter:
                 tokens,
                 ("malformed", "the endpoint truncated its reply before emitting content (finish_reason=length)"),
             )
+        if content is None or (isinstance(content, str) and not content.strip()):
+            return "", tokens, ("malformed", EMPTY_REPLY.format(reason=_reason(finish_reason)))
         if not isinstance(content, str):
             return "", (0, 0), ("malformed", "the endpoint's answer is not a chat completion")
         return content, tokens, None
 
     def _clean(self, text: str) -> str:
         return redact(text, (self._key,))
+
+
+def _reason(finish_reason: Any) -> str:
+    """A finish_reason as a short fixed-charset label, so the diagnostic never carries the server's own words."""
+    text = finish_reason if isinstance(finish_reason, str) else ""
+    return text if re.fullmatch(r"[a-z_]{1,32}", text) else "unknown"
 
 
 def _count(usage: Any, name: str) -> int:

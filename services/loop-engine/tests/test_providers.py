@@ -17,6 +17,7 @@ from loop_engine.providers import (
     TAIL,
     GitDiffArtifact,
     NodeRequest,
+    EMPTY_REPLY_NUDGE,
     OmniRouteAdapter,
     ProviderError,
     ScriptExecutor,
@@ -331,22 +332,76 @@ def test_finish_reason_length_without_content_returns_diagnostic_and_preserves_t
     no_key_anywhere(result)
 
 
-@pytest.mark.parametrize(
-    "choice",
-    [
-        {"message": {"role": "assistant", "content": None}, "finish_reason": "stop"},
-        {"message": {"role": "assistant", "content": None}},
-    ],
-)
-def test_non_length_null_content_keeps_malformed_completion_error(mock, choice):
-    payload = {"choices": [choice], "usage": {"prompt_tokens": 120, "completion_tokens": 30}}
-    server = mock((200, payload))
+def _null_choice(finish="stop"):
+    choice = {"message": {"role": "assistant", "content": None, "reasoning": "thinking"}}
+    if finish is not None:
+        choice["finish_reason"] = finish
+    return choice
+
+
+def _usage(prompt, completion):
+    return {"prompt_tokens": prompt, "completion_tokens": completion}
+
+
+@pytest.mark.parametrize("content", [None, "", "  \n "])
+def test_empty_worker_reply_is_asked_again_once_and_a_real_reply_wins(mock, content):
+    """W21-S2: a reasoning model can end with finish_reason=stop and `content: null`; that was a FAILED run."""
+    empty = {"choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+             "usage": _usage(120, 101)}
+    good = {"choices": [{"message": {"role": "assistant", "content": "done"}, "finish_reason": "stop"}],
+            "usage": _usage(120, 30)}
+    server = mock((200, empty), (200, good))
+    req = NodeRequest("r1", "build", "worker", 1, model="operator")
+    result = OmniRouteAdapter(server.url, KEY).execute(req)
+    assert (result.status, result.output) == ("ok", {"summary": "done"})
+    assert len(server.requests) == 2
+    first, second = (r["body"]["messages"] for r in server.requests)
+    assert second == [*first, {"role": "user", "content": EMPTY_REPLY_NUDGE}]  # same prompt would get the same null
+    assert (result.tokens_in, result.tokens_out) == (240, 131)  # both attempts are counted
+    no_key_anywhere(result)
+
+
+@pytest.mark.parametrize("finish,label", [("stop", "stop"), (None, "unknown"), ("weird words!", "unknown")])
+def test_worker_that_stays_empty_is_malformed_after_exactly_one_retry(mock, finish, label):
+    payload = {"choices": [_null_choice(finish)], "usage": _usage(120, 30)}
+    server = mock((200, payload), (200, payload))
     req = NodeRequest("r1", "plan_change", "worker", 1, model="operator")
     result = OmniRouteAdapter(server.url, KEY).execute(req)
     assert result.status == "malformed"
-    assert result.output == {"error": "the endpoint's answer is not a chat completion"}
-    assert (result.tokens_in, result.tokens_out) == (0, 0)
+    assert result.output == {"error": f"the endpoint returned an empty reply (finish_reason={label})"}
+    assert len(server.requests) == 2
+    assert (result.tokens_in, result.tokens_out) == (240, 60)
     no_key_anywhere(result)
+
+
+def test_empty_reply_never_becomes_a_pass_for_a_judge(mock):
+    payload = {"choices": [_null_choice()], "usage": _usage(10, 5)}
+    server = mock((200, payload), (200, payload))
+    result = OmniRouteAdapter(server.url, KEY).execute(judge_request())
+    assert (result.status, result.verdict) == ("malformed", "BLOCKED")
+    assert len(server.requests) == 2
+
+
+def test_judge_recovers_from_one_empty_reply(mock):
+    empty = {"choices": [_null_choice()], "usage": _usage(10, 5)}
+    server = mock((200, empty), (200, completion(verdict("PASS"))))
+    result = OmniRouteAdapter(server.url, KEY).execute(judge_request())
+    assert (result.status, result.verdict) == ("ok", "PASS")
+    assert len(server.requests) == 2
+
+
+def test_only_empty_replies_are_retried(mock):
+    """A truncated reply, an HTTP error and a non-completion answer are not retried: one request each."""
+    for reply in (
+        (200, {"choices": [{"message": {"content": None}, "finish_reason": "length"}], "usage": _usage(1, 8192)}),
+        (500, {"error": "x"}),
+        (200, {"choices": []}),
+    ):
+        server = mock(reply, reply)
+        req = NodeRequest("r1", "build", "worker", 1, model="operator")
+        result = OmniRouteAdapter(server.url, KEY).execute(req)
+        assert result.status in ("malformed", "crash")
+        assert len(server.requests) == 1
 
 
 def test_from_env(tmp_path, mock):

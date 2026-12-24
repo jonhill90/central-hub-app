@@ -19,8 +19,8 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import (auth, c1, capability_registry, chat, code_graph, gateway_policy, gateway_proxy, graph, knowledge,
-                     loop_control, loops, memory_bridge, notebook, orient, paperclip, remote, signals, synergy, work)
+from hub_mcp import (auth, c1, capability_registry, chat, code_graph, connector_bridge, gateway_policy, gateway_proxy,
+                     graph, knowledge, loop_control, loops, memory_bridge, notebook, orient, paperclip, remote, signals, synergy, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -535,6 +535,38 @@ def paperclip_tasks(connector_id: str, status: str | None = None, limit: int = 1
 if paperclip.enabled():
     mcp.tool()(paperclip_status)
     mcp.tool()(paperclip_tasks)
+
+
+# W23-S2: opt-in read-only connector assimilation tools, registered only with HUB_MCP_CONNECTORS_ENABLED=1
+# (connector_bridge.py), so a default hub-mcp keeps exactly its 39 tools.
+def connector_list() -> dict:
+    """The connectors saved in loop-engine (GET /workbench/connector-reads/connectors): id, name, kind, access_mode,
+    enabled, status, masked key_hint, secret_status, c1_egress and each connector's read_actions. Never an endpoint,
+    secret reference or key. Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return connector_bridge.list_connectors()
+
+
+def connector_catalog() -> dict:
+    """The read actions every connector kind can run (GET /workbench/connector-reads/catalog): action, summary,
+    params. Write actions are never listed. Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return connector_bridge.catalog()
+
+
+def connector_read(connector_id: str, action: str, params: dict | None = None, writes: bool = False) -> dict:
+    """Run one READ action of one saved connector through loop-engine (POST /workbench/connector-reads/<id>/read) and
+    return its shaped, scrubbed answer. Strictly read-only and fail-closed: writes=True, an unknown action and every
+    write action are refused (code write_action_refused) and nothing is queued for approval. Read-only: any signed-in
+    caller. Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return connector_bridge.read(connector_id, action, params, writes)
+
+
+if connector_bridge.enabled():
+    mcp.tool()(connector_list)
+    mcp.tool()(connector_catalog)
+    mcp.tool()(connector_read)
 
 
 # Opt-in Research & Signal Radar tools, registered only with HUB_MCP_SIGNALS_ENABLED=1 (signals.py), preserving the

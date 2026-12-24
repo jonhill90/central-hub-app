@@ -265,6 +265,11 @@ behind LOOP_ENGINE_PAPERCLIP_ENABLED (paperclip.py), the approval queue for ever
     POST   /workbench/connectors/<id>/execute   a write on an approval-gated connector is queued, never run: 202
                                              {"status": "queued", "reason": "approval_required", "data": {"approval_id",
                                              "approval_status", "payload_sha256"}}; 503 paperclip_disabled, 409 egress_not_allowed
+    GET    /workbench/connector-reads/catalog      W23-S2, for hub-mcp's mcp token: the read actions of every kind, never a write
+    GET    /workbench/connector-reads/connectors   each connector's id, kind, mode, status, masked key hint and read actions;
+                                                   never an endpoint, secret reference or note
+    POST   /workbench/connector-reads/<id>/read    {"action", "params"?}: one read action; a write action is 403
+                                                   write_action_refused and is never queued
     GET    /workbench/approvals?status&limit {"approvals", "count", "pending"}, the newest first (status pending,
                                              approved, rejected, executed, failed or all; limit 1 to 200, default 50)
     GET    /workbench/approvals/<id>         {"approval"}
@@ -363,7 +368,9 @@ from .connector_approvals import LIST_DEFAULT as APPROVALS_DEFAULT
 from .connector_approvals import LIST_MAX as APPROVALS_MAX
 from .connector_approvals import STATUSES as APPROVAL_STATUSES
 from .connector_approvals import check_approval_id
+from .connector_exec import CATALOG as CONNECTOR_CATALOG
 from .connector_exec import ConnectorExecutor, ConnectorRefused
+from .connector_exec import catalog as connector_catalog
 from .marketplace_import import MarketplaceImport
 from .reachability import c1_egress, provider_c1_egress
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
@@ -558,6 +565,10 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
     if (len(parts) == 4 and parts[:2] == ["workbench", "approvals"] and parts[2]
             and parts[3] in ("approve", "reject") and method == "POST"):
         return True, True
+    if parts in (["workbench", "connector-reads", "catalog"], ["workbench", "connector-reads", "connectors"]) and method == "GET":
+        return True, False  # W23-S2: read-only connector discovery
+    if len(parts) == 4 and parts[:2] == ["workbench", "connector-reads"] and parts[2] and parts[3] == "read" and method == "POST":
+        return True, False  # W23-S2: a read action only; the handler refuses every write action fail-closed
     if parts in (["workbench", "paperclip", "status"], ["workbench", "paperclip", "tasks"]) and method == "GET":
         return True, False
     if parts in (["workbench", "signals"], ["workbench", "signals", "sources"]) and method == "GET":
@@ -867,6 +878,8 @@ def make_handler(
                 return self._approvals(method, parts[2:], url.query)
             if parts[:3] == ["workbench", "marketplace", "import"]:
                 return self._marketplace_import(method, parts[3:], url.query)
+            if parts[:2] == ["workbench", "connector-reads"]:  # W23-S2
+                return self._connector_reads(method, parts[2:], url.query)
             if parts[:2] == ["workbench", "paperclip"]:
                 return self._paperclip(method, parts[2:], url.query)
             if parts[:2] in (["workbench", "ontology"], ["workbench", "facts"], ["workbench", "rag"]):
@@ -2021,6 +2034,55 @@ def make_handler(
             with contextlib.closing(workbench_factory()) as store:
                 status, answer = importer.run(store, body, actor=actor)
             self._send(status, answer)
+
+        def _connector_reads(self, method: str, rest: list[str], query: str) -> None:
+            """W23-S2: read-only connector discovery and reads for hub-mcp. Never a write: a write action is refused
+            403 write_action_refused before the executor (and its approval queue) is reached; no endpoint, secret
+            reference or note leaves here, only a masked key hint and a status."""
+            if rest in (["catalog"], ["connectors"]):
+                allowed = ("GET",)
+            elif len(rest) == 2 and rest[0] and rest[1] == "read":
+                allowed = ("POST",)
+            else:
+                raise _Refused(404, "not found")
+            if method not in allowed:
+                raise _Refused(405, "method not allowed")
+            if query:
+                raise _Refused(400, "the connector read paths take no query")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            if rest == ["catalog"]:
+                reads = {kind: [a for a in actions if not a["writes"]] for kind, actions in connector_catalog().items()}
+                return self._send(200, {"catalog": {k: v for k, v in reads.items() if v}, "read_only": True})
+            if rest == ["connectors"]:
+                with contextlib.closing(workbench_factory()) as store:
+                    rows = store.list_connectors()
+                shown = []
+                for c in rows:
+                    reads = [n for n, a in CONNECTOR_CATALOG.get(c["kind"], {}).items() if not a.writes]
+                    shown.append({"id": c["id"], "name": c["name"], "kind": c["kind"], "access_mode": c["access_mode"],
+                                  "enabled": c["enabled"], "status": c["status"], "key_hint": c["key_hint"],
+                                  "last_latency_ms": c["last_latency_ms"], "last_checked_at": c["last_checked_at"],
+                                  "secret_status": describe_connector_secret_status(c["secret_ref"]),
+                                  "c1_egress": c1_egress(c["kind"], c["endpoint_url"]), "read_actions": reads})
+                return self._send(200, {"connectors": shown, "count": len(shown)})
+            actor = self._workbench_actor()
+            cid = check_slug(urllib.parse.unquote(rest[0]), "id")
+            body = self._body()
+            action = body.get("action")
+            if not isinstance(action, str) or not action:  # before any dict lookup: [] and {} are unhashable
+                raise ConnectorRefused(400, "invalid_params", "action is a non-empty string")
+            with contextlib.closing(workbench_factory()) as store:
+                connector = store.get_connector(cid)
+                if connector is None:
+                    raise _Refused(404, "no such connector")
+                found = CONNECTOR_CATALOG.get(connector["kind"], {}).get(action)
+                if found is not None and found.writes:
+                    raise ConnectorRefused(403, "write_action_refused", "connector_read runs read actions only")
+                ran = executor.execute(store, cid, body, actor)
+            if ran.get("status") == "queued":  # defence in depth: nothing here may ever queue a write
+                raise ConnectorRefused(403, "write_action_refused", "connector_read runs read actions only")
+            self._send(200, ran)
 
         def _paperclip(self, method: str, rest: list[str], query: str) -> None:
             if rest not in (["status"], ["tasks"], ["agents"], ["routines"], ["overview"]):

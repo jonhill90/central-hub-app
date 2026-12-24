@@ -1,0 +1,73 @@
+# Starter Hub: the whole Central Hub on one machine, no Kubernetes, no sign-in server, no secret store.
+#   cp .env.starter.example .env.starter   # then set LOOP_ENGINE_TOKEN
+#   docker compose --env-file .env.starter -f compose.starter.yaml up -d --build
+# See docs/runbooks/run-starter-hub-locally.md. Every port is published on 127.0.0.1 only.
+name: starter-hub
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  loop-engine:
+    <<: *hardening
+    build: ./services/loop-engine
+    environment:
+      LOOP_ENGINE_TOKEN: ${LOOP_ENGINE_TOKEN:?set LOOP_ENGINE_TOKEN in .env.starter (openssl rand -hex 24)}
+    volumes:
+      - loop-data:/data
+    ports:
+      - "127.0.0.1:${HUB_LOOP_PORT:-8090}:8090"
+    networks:
+      default:
+        aliases: [loop-engine.svc]   # hub-mcp accepts plain http only to loopback or a *.svc host
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8090/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  hub-mcp:
+    <<: *hardening
+    build: ./services/mcp
+    depends_on:
+      loop-engine:
+        condition: service_healthy
+    environment:
+      HUB_MCP_LOOP_API_URL: http://loop-engine.svc:8090
+      HUB_MCP_LOOP_API_TOKEN: ${LOOP_ENGINE_TOKEN:?set LOOP_ENGINE_TOKEN in .env.starter (openssl rand -hex 24)}
+      HUB_MCP_MEMORY_ENABLED: "1"
+      HUB_MCP_MEMORY_PROVIDER: sqlite
+      HUB_MCP_MEMORY_SQLITE_PATH: /data/memory.db
+    volumes:
+      - mcp-data:/data
+    ports:
+      - "127.0.0.1:${HUB_MCP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  web:
+    <<: *hardening
+    build: ./services/web
+    environment:
+      HUB_AUTH: "off"
+    ports:
+      - "127.0.0.1:${HUB_WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+volumes:
+  loop-data:
+  mcp-data:

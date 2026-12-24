@@ -6,3 +6,4 @@ shots/
 __pycache__/
 .venv/
 .pytest_cache/
+.env.starter

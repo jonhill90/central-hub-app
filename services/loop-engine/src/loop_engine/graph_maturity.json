@@ -30,7 +30,7 @@
     "deep-research-verify-loop.json": {
       "maturity": "experimental",
       "pass_pow_3": false,
-      "notes": "Phase-2 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 1/3 (1 delivered, 1 PAUSED_ASK at unverifiable, 1 FAILED malformed gather; avg latency 53787ms); kept experimental."
+      "notes": "Phase-2 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 1/3 in W14-S4 and 0/3 in a W21-S2 re-run after the empty-reply retry fix (2 PAUSED_ASK at unverifiable after the source and counter judges returned FAIL verdicts, 1 FAILED worker 'gather' ended malformed; avg latency 90012ms); kept experimental."
     },
     "error-recovery.json": {
       "maturity": "verified",
@@ -93,9 +93,9 @@
       "notes": "Phase-5 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore and WorkbenchStore) passed 3/3 (avg latency 43ms; DELIVERED -> routing_applied) exercising collect_topology -> score_routes -> recommend_routing -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> apply_routing (builder/reviewer updated with loop-engine change trail). In production, owner_approval remains human-gated."
     },
     "zeroshot-loop.json": {
-      "maturity": "experimental",
-      "pass_pow_3": false,
-      "notes": "Phase-3 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 2/3 (2 delivered at ship, 1 FAILED worker 'build' ended malformed; avg latency 16080ms; 3576 tokens in, 9365 tokens out); kept experimental."
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-3 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 3/3 after the empty-reply retry fix in providers.py (avg latency 18360ms; 4619 tokens in, 11072 tokens out; DELIVERED -> ship). Before the fix it failed 2/3 twice (W15-S4 and a W21-S2 re-run on the same code), each time on worker 'build' ended malformed: the model answered finish_reason=stop with content null."
     }
   }
 }

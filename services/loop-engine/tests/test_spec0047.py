@@ -538,7 +538,7 @@ def test_recovery_verify_ignores_reclaim_freed_until_resumed_event(stores):
             with stores["runs"]() as s:
                 s.set_run_status("victim-expired", "RUNNING")
                 s.record_event("victim-expired", "resumed", {"resumed": True})
-                s.set_run_status("victim-expired", "DELIVERED", final_node="done", outcome="ok")
+                s.set_run_status("victim-expired", "DELIVERED", final_node="done")
 
     class _Ctx:
         store_factory = staticmethod(stores["runs"])

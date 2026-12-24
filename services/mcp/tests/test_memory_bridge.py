@@ -886,7 +886,7 @@ def test_proxy_url_validation_accepts_loopback_and_cluster_fqdn(monkeypatch, goo
         "http://vps-egress.vps-egress.svc:1056",
         "http://example.com:1056",
         "http://198.51.100.10:1056",
-        "http://10.0.0.1:1056",
+        "http://203.0.113.10:1056",
         "http://.svc.cluster.local:1056",
         "http://vps-egress.vps-egress.svc.cluster.local",
         "http://127.0.0.1:",

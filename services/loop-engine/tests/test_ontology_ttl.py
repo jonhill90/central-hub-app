@@ -1,4 +1,4 @@
-"""Tests for the pure-stdlib D-0070 ontology.json -> RDF/Turtle exporter and offline CLI gate."""
+"""Tests for the pure-stdlib platform central-hub D-0070 ontology.json -> RDF/Turtle exporter and offline CLI gate."""
 
 from __future__ import annotations
 
@@ -83,6 +83,15 @@ def test_deterministic_byte_identical_output_on_real_ontology(tmp_path: Path):
     out_a.write_text(out_a.read_text(encoding="utf-8") + "# drift\n", encoding="utf-8")
     assert _run_cli("--in", str(ONTOLOGY_JSON), "--check", str(out_a)).returncode == 1
     assert _run_cli("--in", str(ONTOLOGY_JSON), "--check", str(tmp_path / "missing.ttl")).returncode == 1
+
+
+def test_check_mode_rejects_crlf_line_endings(tmp_path: Path):
+    out_path = tmp_path / "ontology.ttl"
+    assert _run_cli("--in", str(ONTOLOGY_JSON), "--out", str(out_path)).returncode == 0
+    crlf_bytes = out_path.read_bytes().replace(b"\n", b"\r\n")
+    out_path.write_bytes(crlf_bytes)
+    res = _run_cli("--in", str(ONTOLOGY_JSON), "--check", str(out_path))
+    assert res.returncode == 1, f"expected exit 1 on CRLF mismatch, got {res.returncode}"
 
 
 def test_input_order_independence():
@@ -224,6 +233,20 @@ def test_negative_empty_range_fails_closed(tmp_path: Path):
     _write_and_expect_exit_2(tmp_path, "empty_range.json", bad, "must allow scalar values or at least one entity kind")
 
 
+def test_negative_duplicate_json_key_fails_closed(tmp_path: Path):
+    raw = ONTOLOGY_JSON.read_text(encoding="utf-8")
+    # Inject a duplicate top-level "version" key in raw JSON text.
+    mutated = raw.replace('"version": "2.0"', '"version": "2.0", "version": "2.0"', 1)
+    assert mutated != raw
+    _write_and_expect_exit_2(tmp_path, "dup_json_key.json", mutated, "duplicate json key")
+
+
+def test_negative_trailing_newline_in_id_fails_closed(tmp_path: Path):
+    bad = _real_ontology()
+    bad["entity_kinds"][0]["kind"] = "system\n"
+    _write_and_expect_exit_2(tmp_path, "newline_kind.json", bad, "control or surrogate")
+
+
 def test_negative_invalid_json_and_missing_file_fail_closed(tmp_path: Path):
     _write_and_expect_exit_2(tmp_path, "broken.json", "{not valid json", "invalid json")
     _write_and_expect_exit_2(tmp_path, "array.json", "[]", "json object")
@@ -312,7 +335,8 @@ def test_open_ontologies_cli_integration(tmp_path: Path):
     assert reason_json.get("fixpoint_reached") is True
     assert reason_json["certificate"]["derivations"] > 0
 
-    # 2. If oo-cert Lean checker is present on PATH (Linux x86_64 CI), verify the emitted certificate.
+    # 2. If oo-cert Lean checker is present on PATH (Linux x86_64 CI), verify the emitted certificate
+    #    AND prove a forged derivation (mutated conclusion IRI on a real TSV row) fails soundness (exit 1).
     oo_cert_bin = shutil.which("oo-cert")
     if oo_cert_bin is not None:
         cert = subprocess.run(
@@ -325,13 +349,30 @@ def test_open_ontologies_cli_integration(tmp_path: Path):
         cert_json = json.loads(cert.stdout)
         assert cert_json.get("ok") is True
         assert cert_json.get("theorem") == "OOCert.certificate_sound"
+
+        deriv_lines = (cert_dir / "derivations.tsv").read_text(encoding="utf-8").splitlines()
+        cols = deriv_lines[0].split("\t")
+        assert len(cols) >= 4
+        cols[1] = "<https://example.com/central-hub/ontology#ForgedConclusionSubject>"
+        forged_path = tmp_path / "forged-derivations.tsv"
+        forged_path.write_text("\n".join(["\t".join(cols), *deriv_lines[1:]]) + "\n", encoding="utf-8")
+        forged = subprocess.run(
+            [oo_cert_bin, str(cert_dir / "asserted.tsv"), str(forged_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert forged.returncode == 1, f"expected oo-cert soundness rejection (rc=1), got rc={forged.returncode}"
+        assert json.loads(forged.stdout).get("ok") is False
     elif os.environ.get("OO_REQUIRE_CERT") == "1":
         pytest.fail("OO_REQUIRE_CERT=1 but oo-cert binary is not on PATH")
 
-    # 3. Negative broken-Turtle fixture MUST fail non-zero.
+    # 3. Negative broken-Turtle fixture (valid prefixes, malformed ';;;' syntax) MUST fail non-zero.
     broken = tmp_path / "broken.ttl"
     broken.write_text(
-        "@prefix ch: <https://example.com/central-hub/ontology#> .\nch:Broken a owl:Class ;;;\n",
+        "@prefix ch: <https://example.com/central-hub/ontology#> .\n"
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n"
+        "ch:Broken a owl:Class ;;;\n",
         encoding="utf-8",
     )
     bad_val = subprocess.run(

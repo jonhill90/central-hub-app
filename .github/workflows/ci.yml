@@ -615,12 +615,12 @@ jobs:
           # Zero leaked listeners: no serve or hub-mcp process is left.
           if pgrep -f 'loop_engine serve|hub_mcp --transport'; then echo "a process was left running"; exit 1; fi
   ontology-gate:
-    # D-0070 offline ontology CI gate pilot: exports services/loop-engine/schemas/ontology.json to deterministic
-    # named-IRI RDF/Turtle (pure stdlib) and checks syntax, lint, TBox self-defects, OWL-DL consistency, and a
-    # machine-checked OWL-RL derivation certificate using fabio-rovai/open-ontologies v2.1.0 (MIT, published
-    # 2026-10-23, >14d soak per STD-0003) + oo-cert (Linux x86_64) verified by exact SHA-256 before execution.
+    # Platform central-hub D-0070 offline ontology CI gate pilot: exports services/loop-engine/schemas/ontology.json to
+    # deterministic named-IRI RDF/Turtle (pure stdlib) and checks syntax, lint, TBox self-defects, OWL-DL consistency,
+    # and a machine-checked OWL-RL derivation certificate using fabio-rovai/open-ontologies v2.1.0 (MIT, published
+    # 2026-10-23, >14d soak per STD-0001 / STD-0003) + oo-cert (Linux x86_64) verified by exact SHA-256 before execution.
     # Offline CLI only: NEVER starts `open-ontologies serve` or exposes its 122-tool MCP surface.
-    # Exit path (STD-0006): delete this job, services/loop-engine/scripts/export_ontology_ttl.py, and
+    # Exit path (STD-0001 / STD-0006): delete this job, services/loop-engine/scripts/export_ontology_ttl.py, and
     # services/loop-engine/tests/test_ontology_ttl.py — zero runtime coupling to loop-engine, hub-mcp, or web.
     runs-on: ubuntu-24.04
     steps:
@@ -651,9 +651,12 @@ jobs:
       - name: Run offline open-ontologies + oo-cert gate and negative broken-Turtle proof (no network)
         run: |
           set -euo pipefail
-          sudo unshare --net -- sh -c '
-            set -eu
-            ip -o link show | grep -v " lo:" && { echo "a network interface other than loopback is present"; exit 1; }
+          sudo unshare --net -- bash -euo pipefail -c '
+            links="$(ip -o link show)"
+            if printf "%s\n" "$links" | grep -qv " lo:"; then
+              echo "a network interface other than loopback is present"
+              exit 1
+            fi
             sudo -u "$SUDO_USER" env \
               OPEN_ONTOLOGIES_STORAGE_MODE=persistent \
               RUNNER_TEMP="$1" \
@@ -711,10 +714,12 @@ jobs:
           assert reason_dl.get("consistent") is True and reason_dl.get("tbox_consistent") is True, reason_dl
           assert reason_dl.get("unsatisfiable_classes") == [], reason_dl
 
-          # 5. Negative fixture: broken Turtle MUST fail non-zero.
+          # 5. Negative fixture: broken Turtle (valid prefixes, malformed triple-semicolon syntax) MUST fail non-zero.
           broken = tmp / "broken.ttl"
           broken.write_text(
-              "@prefix ch: <https://example.com/central-hub/ontology#> .\nch:Broken a owl:Class ;;;\n",
+              "@prefix ch: <https://example.com/central-hub/ontology#> .\n"
+              "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n"
+              "ch:Broken a owl:Class ;;;\n",
               encoding="utf-8",
           )
           bad_proc = subprocess.run(
@@ -725,21 +730,28 @@ jobs:
               print("FAIL: broken Turtle fixture unexpectedly passed validate", file=sys.stderr)
               sys.exit(1)
 
-          # 6. Negative fixture: forged derivation MUST be rejected by oo-cert non-zero.
+          # 6. Negative fixture: mutate ONLY the conclusion subject IRI on a real derivations.tsv row
+          #    (preserving exact TSV schema + premises) and prove oo-cert rejects it on soundness (exit 1, ok=false).
+          deriv_lines = (cert_dir / "derivations.tsv").read_text(encoding="utf-8").splitlines()
+          assert deriv_lines, "derivations.tsv unexpectedly empty"
+          forged_cols = deriv_lines[0].split("\t")
+          assert len(forged_cols) >= 4, f"unexpected derivations.tsv schema: {forged_cols!r}"
+          forged_cols[1] = "<https://example.com/central-hub/ontology#ForgedConclusionSubject>"
           forged = tmp / "forged-derivations.tsv"
-          forged.write_text(
-              "rdfs9\t<https://example.com/central-hub/ontology#Forged>\t"
-              "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>\t"
-              "<https://example.com/central-hub/ontology#Entity>\n",
-              encoding="utf-8",
-          )
+          forged.write_text("\n".join(["\t".join(forged_cols), *deriv_lines[1:]]) + "\n", encoding="utf-8")
           forged_proc = subprocess.run(
               [oo_cert, str(cert_dir / "asserted.tsv"), str(forged)],
               capture_output=True, text=True, check=False,
           )
-          if forged_proc.returncode == 0:
-              print("FAIL: forged derivation unexpectedly passed oo-cert", file=sys.stderr)
+          if forged_proc.returncode != 1:
+              print(
+                  f"FAIL: expected oo-cert soundness rejection (rc=1), got rc={forged_proc.returncode}: "
+                  f"{forged_proc.stdout} {forged_proc.stderr}",
+                  file=sys.stderr,
+              )
               sys.exit(1)
+          forged_json = json.loads(forged_proc.stdout)
+          assert forged_json.get("ok") is False, forged_json
 
           print(json.dumps({
               "triples": val["triples"],

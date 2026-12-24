@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic pure-stdlib converter from Central Hub's ontology.json (D-0070) to RDF/Turtle.
+"""Deterministic pure-stdlib converter from Central Hub's ontology.json (platform central-hub D-0070) to RDF/Turtle.
 
     python3 -I services/loop-engine/scripts/export_ontology_ttl.py
     python3 -I services/loop-engine/scripts/export_ontology_ttl.py --out /tmp/ontology.ttl
@@ -134,7 +134,7 @@ def validate_ontology_data(data: Any) -> dict[str, Any]:
         if not isinstance(entry, dict):
             raise OntologyError(f"entity_kinds[{idx}] must be an object")
         kind = _require_non_empty_text(entry.get("kind"), f"entity_kinds[{idx}].kind")
-        if not KIND_RE.match(kind):
+        if not KIND_RE.fullmatch(kind):
             raise OntologyError(f"entity_kinds[{idx}].kind {kind!r} does not match {KIND_RE.pattern}")
         if kind in seen_kinds:
             raise OntologyError(f"duplicate entity kind {kind!r}")
@@ -155,7 +155,7 @@ def validate_ontology_data(data: Any) -> dict[str, Any]:
         if not isinstance(entry, dict):
             raise OntologyError(f"predicates[{idx}] must be an object")
         pred = _require_non_empty_text(entry.get("predicate"), f"predicates[{idx}].predicate")
-        if not IDENT_RE.match(pred):
+        if not IDENT_RE.fullmatch(pred):
             raise OntologyError(f"predicates[{idx}].predicate {pred!r} does not match {IDENT_RE.pattern}")
         if pred in seen_preds:
             raise OntologyError(f"duplicate predicate {pred!r}")
@@ -217,7 +217,7 @@ def validate_ontology_data(data: Any) -> dict[str, Any]:
         if not isinstance(entry, dict):
             raise OntologyError(f"evidence_kinds[{idx}] must be an object")
         ekind = _require_non_empty_text(entry.get("kind"), f"evidence_kinds[{idx}].kind")
-        if not IDENT_RE.match(ekind):
+        if not IDENT_RE.fullmatch(ekind):
             raise OntologyError(f"evidence_kinds[{idx}].kind {ekind!r} does not match {IDENT_RE.pattern}")
         if ekind in seen_evidence:
             raise OntologyError(f"duplicate evidence kind {ekind!r}")
@@ -235,7 +235,7 @@ def validate_ontology_data(data: Any) -> dict[str, Any]:
         if not isinstance(entry, dict):
             raise OntologyError(f"trust_grades[{idx}] must be an object")
         grade = _require_non_empty_text(entry.get("grade"), f"trust_grades[{idx}].grade")
-        if not IDENT_RE.match(grade):
+        if not IDENT_RE.fullmatch(grade):
             raise OntologyError(f"trust_grades[{idx}].grade {grade!r} does not match {IDENT_RE.pattern}")
         if grade in seen_grades:
             raise OntologyError(f"duplicate trust grade {grade!r}")
@@ -266,7 +266,7 @@ def validate_ontology_data(data: Any) -> dict[str, Any]:
         if not isinstance(entry, dict):
             raise OntologyError(f"rules[{idx}] must be an object")
         rid = _require_non_empty_text(entry.get("id"), f"rules[{idx}].id")
-        if not RULE_ID_RE.match(rid):
+        if not RULE_ID_RE.fullmatch(rid):
             raise OntologyError(f"rules[{idx}].id {rid!r} does not match {RULE_ID_RE.pattern}")
         if rid in seen_rules:
             raise OntologyError(f"duplicate rule id {rid!r}")
@@ -486,13 +486,22 @@ def export_ontology_ttl(data: Any) -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise OntologyError(f"duplicate JSON key {key!r}")
+        out[key] = value
+    return out
+
+
 def load_and_export(input_path: Path) -> str:
     try:
         raw = input_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise OntologyError(f"cannot read {input_path}: {exc}") from exc
     try:
-        parsed = json.loads(raw)
+        parsed = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
     except json.JSONDecodeError as exc:
         raise OntologyError(f"invalid JSON in {input_path}: {exc}") from exc
     return export_ontology_ttl(parsed)
@@ -535,11 +544,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"mismatch: {args.check_path} does not exist", file=sys.stderr)
             return 1
         try:
-            existing = args.check_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
+            existing = args.check_path.read_bytes()
+        except OSError as exc:
             print(f"error: cannot read {args.check_path}: {exc}", file=sys.stderr)
             return 2
-        if existing != ttl:
+        if existing != ttl.encode("utf-8"):
             print(f"mismatch: {args.check_path} differs from generated Turtle", file=sys.stderr)
             return 1
         return 0

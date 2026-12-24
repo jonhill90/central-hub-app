@@ -736,9 +736,20 @@ def memory_stats(collection: str | None = None) -> dict:
     return memory_bridge.stats(collection)
 
 
+def memory_remember(text: str, collection: str = "shared_cross_harness", metadata: dict | None = None) -> dict:
+    """Admin only. Store one credential-scrubbed note (<= 2000 chars) in the local SQLite memory provider.
+
+    Registered only when HUB_MCP_MEMORY_ENABLED=1, HUB_MCP_MEMORY_PROVIDER=sqlite and HUB_MCP_MEMORY_SQLITE_WRITE=1
+    (off by default); collection must be on the HUB_MCP_MEMORY_COLLECTIONS allowlist.
+    """
+    return memory_bridge.remember(text, collection, metadata)
+
+
 if memory_bridge.enabled():
     mcp.tool()(memory_search)
     mcp.tool()(memory_stats)
+    if memory_bridge.write_enabled():
+        mcp.tool()(memory_remember)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

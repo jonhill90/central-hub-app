@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import importlib
 import os
+import sqlite3
 import stat
+from contextlib import closing
 
 import pytest
 from test_tool_inventory import ORDER
 
 from hub_mcp import auth, memory_bridge, memory_providers, server
+from hub_mcp.memory_providers import sqlite as sqlite_provider
 
 
 @pytest.fixture(autouse=True)
@@ -179,6 +182,120 @@ def test_remember_requires_admin_http_caller(monkeypatch, tmp_path):
     out = memory_bridge.remember("note")
     assert out["available"] is False and out["reason"].startswith("forbidden")
     assert memory_bridge.search("note")["reason"] == "forbidden_sign_in_required"
+
+
+def _remember_as(groups, *, oidc=False, actor=None):
+    tok_c = auth._caller.set(groups)
+    tok_a = auth._actor.set(actor)
+    tok_o = auth._oidc_request.set(oidc)
+    try:
+        return memory_bridge.remember("note")
+    finally:
+        auth._oidc_request.reset(tok_o)
+        auth._actor.reset(tok_a)
+        auth._caller.reset(tok_c)
+
+
+@pytest.mark.parametrize(
+    ("groups", "oidc", "actor", "reason"),
+    [
+        (None, False, None, "forbidden_admin_required"),
+        (frozenset({"lab-viewers"}), False, None, "forbidden_admin_required"),
+        (frozenset({"lab-viewers"}), True, "mcp:alice", "forbidden_admin_required"),
+        (frozenset({"lab-admins"}), True, None, "forbidden_verified_actor_required"),
+    ],
+    ids=["no-caller", "viewer", "oidc-viewer", "oidc-admin-without-actor"],
+)
+def test_remember_refusals_leave_store_untouched(monkeypatch, tmp_path, groups, oidc, actor, reason):
+    db = _sqlite_env(monkeypatch, tmp_path, write=True)
+    monkeypatch.setattr(auth, "_http_app_built", True)
+    assert _remember_as(groups, oidc=oidc, actor=actor) == {"available": False, "reason": reason}
+    assert not db.exists()
+
+
+def test_remember_admits_oidc_admin_with_verified_actor(monkeypatch, tmp_path):
+    db = _sqlite_env(monkeypatch, tmp_path, write=True)
+    monkeypatch.setattr(auth, "_http_app_built", True)
+    out = _remember_as(frozenset({"lab-admins"}), oidc=True, actor="mcp:alice")
+    assert out["ok"] is True
+    assert _row_count(db) == 1
+
+
+def _row_count(db):
+    with closing(sqlite3.connect(db)) as conn:
+        return conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0]
+
+
+def _hook_connections(monkeypatch, hook):
+    cls = sqlite_provider.LocalSQLiteMemoryProvider
+    original = cls._connect
+
+    def connect(self, path, *, create):
+        conn = original(self, path, create=create)
+        hook(conn)
+        return conn
+
+    monkeypatch.setattr(cls, "_connect", connect)
+
+
+def test_remember_holds_write_lock_while_counting(monkeypatch, tmp_path):
+    db = _sqlite_env(monkeypatch, tmp_path, write=True)
+    rival_results = []
+
+    def rival(statement):
+        if statement.startswith("SELECT COUNT(*)"):
+            with closing(sqlite3.connect(db, timeout=0)) as other:
+                try:
+                    other.execute("BEGIN IMMEDIATE")
+                    rival_results.append("acquired")
+                except sqlite3.OperationalError:
+                    rival_results.append("locked")
+
+    _hook_connections(monkeypatch, lambda conn: conn.set_trace_callback(rival))
+    assert memory_bridge.remember("note")["ok"] is True
+    assert rival_results == ["locked"]
+
+
+def test_remember_refuses_at_row_cap(monkeypatch, tmp_path):
+    db = _sqlite_env(monkeypatch, tmp_path, write=True)
+    monkeypatch.setattr(sqlite_provider, "MAX_ROWS", 1)
+    assert memory_bridge.remember("first")["ok"] is True
+    out = memory_bridge.remember("second")
+    assert out["ok"] is False and out["reason"] == memory_bridge.STORE_FULL
+    assert _row_count(db) == 1
+
+
+def test_remember_rolls_back_when_index_insert_fails(monkeypatch, tmp_path):
+    db = _sqlite_env(monkeypatch, tmp_path, write=True)
+    assert memory_bridge.remember("first")["ok"] is True
+
+    def deny_index_insert(action, table, *_):
+        denied = action == sqlite3.SQLITE_INSERT and table == "memories_fts"
+        return sqlite3.SQLITE_DENY if denied else sqlite3.SQLITE_OK
+
+    _hook_connections(monkeypatch, lambda conn: conn.set_authorizer(deny_index_insert))
+    assert memory_bridge.remember("second")["reason"] == memory_bridge.STORE_ERROR
+    assert _row_count(db) == 1
+
+
+def test_reads_do_not_recreate_a_store_removed_after_the_exists_check(monkeypatch, tmp_path):
+    db = _sqlite_env(monkeypatch, tmp_path)
+    real_exists = os.path.exists
+    monkeypatch.setattr(os.path, "exists", lambda p: True if str(p) == str(db) else real_exists(p))
+    monkeypatch.setattr(os.path, "isfile", lambda p: True)
+    assert memory_bridge.search("anything")["hits"] == []
+    assert memory_bridge.stats()["total_points"] == 0
+    monkeypatch.undo()
+    assert not db.exists()
+
+
+def test_reads_work_for_paths_with_uri_metacharacters(monkeypatch, tmp_path):
+    folder = tmp_path / "a b?c#d%20e"
+    folder.mkdir()
+    _sqlite_env(monkeypatch, folder, write=True)
+    assert memory_bridge.remember("alpha")["ok"] is True
+    assert memory_bridge.search("alpha")["count"] == 1
+    assert memory_bridge.stats()["total_points"] == 1
 
 
 def test_corrupt_store_reads_empty_and_write_fails_closed(monkeypatch, tmp_path):

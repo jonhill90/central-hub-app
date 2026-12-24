@@ -15,6 +15,7 @@ import os
 import re
 import sqlite3
 import time
+import urllib.parse
 from contextlib import closing
 from typing import Any
 
@@ -65,7 +66,12 @@ class LocalSQLiteMemoryProvider:
                 raise mb._BridgeError(mb.MISCONFIGURED) from None
         conn: sqlite3.Connection | None = None
         try:
-            conn = sqlite3.connect(path, timeout=5.0)
+            if create:
+                conn = sqlite3.connect(path, timeout=5.0)
+            else:
+                # mode=ro: a file removed after the exists() check fails to open instead of being recreated.
+                conn = sqlite3.connect("file://" + urllib.parse.quote(path) + "?mode=ro", uri=True, timeout=5.0)
+                conn.execute("PRAGMA query_only = ON")
             if create:
                 for stmt in _SCHEMA:
                     conn.execute(stmt)
@@ -207,7 +213,9 @@ class LocalSQLiteMemoryProvider:
         try:
             conn = self._connect(path, create=True)
             assert conn is not None
-            with closing(conn):
+            with closing(conn), conn:  # `with conn` commits on exit and rolls back on any exception
+                # Take the write lock before counting, so no other writer can pass MAX_ROWS in between.
+                conn.execute("BEGIN IMMEDIATE")
                 (n,) = conn.execute("SELECT COUNT(*) FROM memories").fetchone()
                 if n >= MAX_ROWS:
                     return mb._failure(mb.STORE_FULL, collection=collection)
@@ -216,7 +224,6 @@ class LocalSQLiteMemoryProvider:
                     (collection, clean, json.dumps(meta, separators=(",", ":")), now),
                 )
                 conn.execute("INSERT INTO memories_fts(rowid, text) VALUES(?, ?)", (cur.lastrowid, clean))
-                conn.commit()
                 rid = cur.lastrowid
         except mb._BridgeError as exc:
             return mb._absent(exc.reason)

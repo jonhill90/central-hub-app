@@ -289,6 +289,7 @@ def _proxy_url() -> str | None:
     except ValueError:
         raise _BridgeError(MISCONFIGURED) from None
     host = (p.hostname or "").lower()
+    raw_port = p.netloc.rsplit(":", 1)[-1] if ":" in p.netloc else ""
     if (
         p.scheme != "http"
         or not host
@@ -300,6 +301,7 @@ def _proxy_url() -> str | None:
         or p.query
         or p.fragment
         or port is None
+        or not (raw_port.isascii() and raw_port.isdigit())
         or not (1 <= port <= 65535)
     ):
         raise _BridgeError(MISCONFIGURED)
@@ -311,7 +313,8 @@ def _proxy_url() -> str | None:
     )
     if not (loopback or cluster_svc):
         raise _BridgeError(MISCONFIGURED)
-    return f"http://{p.netloc}"
+    host_part = f"[{host}]" if ":" in host else host
+    return f"http://{host_part}:{port}"
 
 
 def _read_token() -> tuple[str | None, tuple[str, ...]]:
@@ -364,9 +367,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _StrictHttpsProxyHandler(urllib.request.ProxyHandler):
+    """Explicit HTTPS proxy handler that ignores ambient NO_PROXY / OS bypass lists."""
+
+    def proxy_open(self, req, proxy, type):
+        if req.type != "https":
+            return None
+        parsed = urllib.parse.urlsplit(proxy)
+        req.set_proxy(parsed.netloc, "http")
+        return None
+
+
 def _opener(proxy_url: str | None = None) -> urllib.request.OpenerDirector:
-    proxies = {"https": proxy_url} if proxy_url is not None else {}
-    return urllib.request.build_opener(urllib.request.ProxyHandler(proxies), _NoRedirect())
+    if proxy_url is None:
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    return urllib.request.build_opener(_StrictHttpsProxyHandler({"https": proxy_url}), _NoRedirect())
 
 
 def _set_resp_socket_timeout(resp: Any, remaining: float) -> None:

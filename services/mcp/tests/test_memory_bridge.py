@@ -844,7 +844,7 @@ def test_proxy_url_unset_ignores_ambient_env_proxies(monkeypatch):
 
         assert memory_bridge._proxy_url() is None
         opener = memory_bridge._opener(None)
-        assert not any(isinstance(h, urllib.request.ProxyHandler) for h in opener.handlers)
+        assert all(h.proxies == {} for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler))
         assert memory_bridge.stats()["ok"] is True
         assert len(srv.seen) == 1
 
@@ -949,6 +949,9 @@ def test_proxy_url_routes_https_request_via_connect_tunnel(monkeypatch):
         monkeypatch.setenv(memory_bridge.UPSTREAM_URL_ENV, "https://memory.example")
         monkeypatch.setenv(memory_bridge.PROXY_URL_ENV, f"http://127.0.0.1:{proxy_port}")
         monkeypatch.setenv(memory_bridge.TIMEOUT_ENV, "2")
+        # Ambient NO_PROXY / no_proxy must never bypass the explicit proxy
+        monkeypatch.setenv("NO_PROXY", "*")
+        monkeypatch.setenv("no_proxy", "*")
 
         res = memory_bridge.stats()
         assert res["available"] is False

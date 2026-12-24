@@ -614,3 +614,142 @@ jobs:
             --loop-engine-python "$RUNNER_TEMP/loop-engine/bin/python"
           # Zero leaked listeners: no serve or hub-mcp process is left.
           if pgrep -f 'loop_engine serve|hub_mcp --transport'; then echo "a process was left running"; exit 1; fi
+  ontology-gate:
+    # D-0070 offline ontology CI gate pilot: exports services/loop-engine/schemas/ontology.json to deterministic
+    # named-IRI RDF/Turtle (pure stdlib) and checks syntax, lint, TBox self-defects, OWL-DL consistency, and a
+    # machine-checked OWL-RL derivation certificate using fabio-rovai/open-ontologies v2.1.0 (MIT, published
+    # 2026-10-23, >14d soak per STD-0003) + oo-cert (Linux x86_64) verified by exact SHA-256 before execution.
+    # Offline CLI only: NEVER starts `open-ontologies serve` or exposes its 122-tool MCP surface.
+    # Exit path (STD-0006): delete this job, services/loop-engine/scripts/export_ontology_ttl.py, and
+    # services/loop-engine/tests/test_ontology_ttl.py — zero runtime coupling to loop-engine, hub-mcp, or web.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Export deterministic RDF/Turtle from ontology.json (pure stdlib)
+        run: |
+          set -euo pipefail
+          python3 -I services/loop-engine/scripts/export_ontology_ttl.py --out "$RUNNER_TEMP/ontology.ttl"
+          python3 -I services/loop-engine/scripts/export_ontology_ttl.py --check "$RUNNER_TEMP/ontology.ttl"
+          python3 -I services/loop-engine/scripts/export_ontology_ttl.py --out "$RUNNER_TEMP/ontology-2.ttl"
+          cmp "$RUNNER_TEMP/ontology.ttl" "$RUNNER_TEMP/ontology-2.ttl"
+      - name: Fetch and SHA-256-verify pinned open-ontologies + oo-cert v2.1.0 (Linux x86_64)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oo-bin"
+          base="https://github.com/fabio-rovai/open-ontologies/releases/download/v2.1.0"
+          curl -fsSL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/oo-bin/open-ontologies" \
+            "$base/open-ontologies-x86_64-unknown-linux-gnu"
+          curl -fsSL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/oo-bin/oo-cert" \
+            "$base/oo-cert-x86_64-unknown-linux-gnu"
+          cat <<EOF | sha256sum -c -
+          ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb  $RUNNER_TEMP/oo-bin/open-ontologies
+          68223b4db193783a52bd2810a66ce2ad3a3780f963a5ef84753564c051e3e532  $RUNNER_TEMP/oo-bin/oo-cert
+          EOF
+          chmod +x "$RUNNER_TEMP/oo-bin/open-ontologies" "$RUNNER_TEMP/oo-bin/oo-cert"
+      - name: Run offline open-ontologies + oo-cert gate and negative broken-Turtle proof (no network)
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- sh -c '
+            set -eu
+            ip -o link show | grep -v " lo:" && { echo "a network interface other than loopback is present"; exit 1; }
+            sudo -u "$SUDO_USER" env \
+              OPEN_ONTOLOGIES_STORAGE_MODE=persistent \
+              RUNNER_TEMP="$1" \
+              python3 -I - <<'\''PY'\''
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          tmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          oo = str(tmp / "oo-bin" / "open-ontologies")
+          oo_cert = str(tmp / "oo-bin" / "oo-cert")
+          ttl = str(tmp / "ontology.ttl")
+
+          def run_json(cmd: list[str], *, expect_rc: int = 0) -> dict:
+              proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+              if proc.returncode != expect_rc:
+                  print(f"FAIL rc={proc.returncode} (want {expect_rc}): {cmd}", file=sys.stderr)
+                  print(proc.stdout, file=sys.stderr)
+                  print(proc.stderr, file=sys.stderr)
+                  sys.exit(1)
+              return json.loads(proc.stdout)
+
+          # 1. Validate RDF/Turtle syntax.
+          val = run_json([oo, "--no-connect", "--data-dir", str(tmp / "s-val"), "validate", ttl])
+          assert val.get("ok") is True and val.get("triples", 0) > 0, val
+
+          # 2. Zero lint issues and zero TBox self-defects.
+          lint = run_json([oo, "--no-connect", "--data-dir", str(tmp / "s-lint"), "lint", ttl])
+          assert lint.get("issue_count") == 0, lint
+          defects = run_json([oo, "--no-connect", "--data-dir", str(tmp / "s-defects"), "defects", ttl])
+          assert defects.get("defect_count") == 0, defects
+
+          # 3. Load and emit OWL-RL derivation certificate, then verify with Lean oo-cert.
+          cert_dir = tmp / "cert"
+          store_rl = str(tmp / "s-rl")
+          load_rl = run_json([oo, "--no-connect", "--data-dir", store_rl, "load", ttl])
+          assert load_rl.get("ok") is True and load_rl.get("triples_loaded", 0) > 0, load_rl
+          reason_rl = run_json([
+              oo, "--no-connect", "--data-dir", store_rl,
+              "reason", "--profile", "owl-rl", "--certificate", str(cert_dir),
+          ])
+          assert reason_rl.get("fixpoint_reached") is True, reason_rl
+          assert reason_rl["certificate"]["derivations"] > 0, reason_rl
+
+          cert_res = run_json([oo_cert, str(cert_dir / "asserted.tsv"), str(cert_dir / "derivations.tsv")])
+          assert cert_res.get("ok") is True, cert_res
+          assert cert_res.get("theorem") == "OOCert.certificate_sound", cert_res
+
+          # 4. Verify OWL-DL consistency (zero unsatisfiable classes).
+          store_dl = str(tmp / "s-dl")
+          run_json([oo, "--no-connect", "--data-dir", store_dl, "load", ttl])
+          reason_dl = run_json([oo, "--no-connect", "--data-dir", store_dl, "reason", "--profile", "owl-dl"])
+          assert reason_dl.get("consistent") is True and reason_dl.get("tbox_consistent") is True, reason_dl
+          assert reason_dl.get("unsatisfiable_classes") == [], reason_dl
+
+          # 5. Negative fixture: broken Turtle MUST fail non-zero.
+          broken = tmp / "broken.ttl"
+          broken.write_text(
+              "@prefix ch: <https://example.com/central-hub/ontology#> .\nch:Broken a owl:Class ;;;\n",
+              encoding="utf-8",
+          )
+          bad_proc = subprocess.run(
+              [oo, "--no-connect", "--data-dir", str(tmp / "s-neg"), "validate", str(broken)],
+              capture_output=True, text=True, check=False,
+          )
+          if bad_proc.returncode == 0:
+              print("FAIL: broken Turtle fixture unexpectedly passed validate", file=sys.stderr)
+              sys.exit(1)
+
+          # 6. Negative fixture: forged derivation MUST be rejected by oo-cert non-zero.
+          forged = tmp / "forged-derivations.tsv"
+          forged.write_text(
+              "rdfs9\t<https://example.com/central-hub/ontology#Forged>\t"
+              "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>\t"
+              "<https://example.com/central-hub/ontology#Entity>\n",
+              encoding="utf-8",
+          )
+          forged_proc = subprocess.run(
+              [oo_cert, str(cert_dir / "asserted.tsv"), str(forged)],
+              capture_output=True, text=True, check=False,
+          )
+          if forged_proc.returncode == 0:
+              print("FAIL: forged derivation unexpectedly passed oo-cert", file=sys.stderr)
+              sys.exit(1)
+
+          print(json.dumps({
+              "triples": val["triples"],
+              "lint_issues": lint["issue_count"],
+              "defects": defects["defect_count"],
+              "owl_rl_derivations": reason_rl["certificate"]["derivations"],
+              "oo_cert_theorem": cert_res["theorem"],
+              "owl_dl_consistent": reason_dl["consistent"],
+              "negative_broken_ttl_rc": bad_proc.returncode,
+              "negative_forged_cert_rc": forged_proc.returncode,
+          }))
+          PY
+          ' _ "$RUNNER_TEMP"

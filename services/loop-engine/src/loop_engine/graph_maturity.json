@@ -40,7 +40,7 @@
     "graph-evolve.json": {
       "maturity": "verified",
       "pass_pow_3": true,
-      "notes": "Phase-6 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore and WorkStore) passed 3/3 (avg latency 86ms; DELIVERED -> recommended -> graph_tuning_recommended) exercising collect_metrics -> classify_opportunities -> draft_tuning -> synthesize_candidate -> counterfactual_replay -> record_recommendation (/work task created, graphs_changed=false)."
+      "notes": "Phase-6 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore and WorkStore) passed 3/3 (avg latency 89ms; DELIVERED -> recommended -> graph_tuning_recommended) exercising collect_metrics -> classify_opportunities -> draft_tuning -> synthesize_candidate -> counterfactual_replay -> record_recommendation (/work task created, graphs_changed=false)."
     },
     "high-risk-security-audit-loop.json": {
       "maturity": "verified",
@@ -55,7 +55,7 @@
     "ontology-evolve.json": {
       "maturity": "verified",
       "pass_pow_3": true,
-      "notes": "Phase-6 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore, RuntimeFactsStore, and WorkStore) passed 3/3 (avg latency 71ms; DELIVERED -> proposed -> ontology_patch_proposed) on the proposal-only (inputs.apply=false) path: scan_facts -> draft_patch -> validate_patch -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> record_proposal -> apply_version (FAIL on apply=false) -> proposed (/work task created, ontology_json_changed=false). The live inputs.apply=true mutation/rollback path was not exercised; in production, owner_approval remains human-gated."
+      "notes": "Phase-6 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore, RuntimeFactsStore, and WorkStore) passed 3/3 (avg latency 67ms; DELIVERED -> proposed -> ontology_patch_proposed) on the proposal-only (inputs.apply=false) path: scan_facts -> draft_patch -> validate_patch -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> record_proposal -> apply_version (FAIL on apply=false) -> proposed (/work task created, ontology_json_changed=false). The live inputs.apply=true mutation/rollback path was not exercised; in production, owner_approval remains human-gated."
     },
     "plan-decompose-loop.json": {
       "maturity": "experimental",
@@ -75,7 +75,7 @@
     "saga-compensate.json": {
       "maturity": "verified",
       "pass_pow_3": true,
-      "notes": "Phase-6 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore, WorkStore, and RuntimeFactsStore) passed 3/3 (avg latency 39ms; DELIVERED -> compensated -> saga_compensated) exercising inspect_saga -> plan_compensation -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> apply_compensation -> verify_invariants (in-flight sub-tasks reopened to ready, done work preserved, parent reopened, compensated fact recorded, zero broken invariants). In production, owner_approval remains human-gated."
+      "notes": "Phase-6 live deterministic execution (0 LLM nodes, 0 OmniRoute calls, real OpsExecutor against isolated SQLite CheckpointStore, WorkStore, and RuntimeFactsStore) passed 3/3 (avg latency 40ms; DELIVERED -> compensated -> saga_compensated) exercising inspect_saga -> plan_compensation -> owner_approval (PAUSED_ASK, zero pre-approval mutation verified, answered YES by harness) -> apply_compensation -> verify_invariants (in-flight sub-tasks reopened to ready, done work preserved, parent reopened, compensated fact recorded, zero broken invariants). In production, owner_approval remains human-gated."
     },
     "scheduled-eval-loop.json": {
       "maturity": "verified",

@@ -64,8 +64,8 @@
     },
     "provenance-loop.json": {
       "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "pass_pow_3": false,
+      "notes": "Phase-3 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 0/3 (3 PAUSED_ASK at unresolved; avg latency 58069ms; 12634 tokens in, 57546 tokens out); kept experimental."
     },
     "research-synthesize-loop.json": {
       "maturity": "experimental",
@@ -78,9 +78,9 @@
       "notes": "Awaiting live end-to-end execution proof."
     },
     "scheduled-eval-loop.json": {
-      "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "maturity": "verified",
+      "pass_pow_3": true,
+      "notes": "Phase-3 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 3/3 (avg latency 2297ms; 1840 tokens in, 774 tokens out; DELIVERED -> ingest -> ingest_facts) on the no-regression KEEP_BASE path (run_suite deterministic eval_passk PASS -> keep_base LLM judge PASS -> ingest). The regression alert path remains human-gated."
     },
     "supervised-lane-loop.json": {
       "maturity": "experimental",
@@ -94,8 +94,8 @@
     },
     "zeroshot-loop.json": {
       "maturity": "experimental",
-      "pass_pow_3": null,
-      "notes": "Awaiting live end-to-end execution proof."
+      "pass_pow_3": false,
+      "notes": "Phase-3 uncached live model execution (openrouter/deepseek/deepseek-v4.1-flash-1214, max_tokens=8192) passed 2/3 (2 delivered at ship, 1 FAILED worker 'build' ended malformed; avg latency 16080ms; 3576 tokens in, 9365 tokens out); kept experimental."
     }
   }
 }

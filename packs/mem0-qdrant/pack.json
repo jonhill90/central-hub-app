@@ -1,0 +1,68 @@
+{
+  "schema_version": "1",
+  "id": "mem0-qdrant",
+  "name": "Mem0 + Qdrant",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Read-only Mem0 and Qdrant vector memory integration for collection health, diagnostics, and semantic search.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "method": "GET",
+      "path": "/collections",
+      "base_url": "http://127.0.0.1:6333",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "api-key",
+      "api_key": "${QDRANT_API_KEY}"
+    },
+    "actions": [
+      {
+        "id": "list_collections",
+        "summary": "List Qdrant collections and point counts (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "collection_health",
+        "summary": "Check Qdrant/Mem0 collection status and indexing state (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "search_memories",
+        "summary": "Run a read-only semantic search against a collection.",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "memory-stats",
+      "primitive": "stat-strip",
+      "title": "Memory Collections"
+    },
+    {
+      "id": "collection-status",
+      "primitive": "status-list",
+      "title": "Qdrant Health"
+    }
+  ],
+  "room": {
+    "slug": "mem0-qdrant"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": true,
+    "method": "docker-compose",
+    "optional": true,
+    "notes": "Connect Existing is the default; optional local Docker deploy recipe may be attached here."
+  },
+  "tags": [
+    "mem0",
+    "qdrant",
+    "memory",
+    "vectors",
+    "foss"
+  ]
+}

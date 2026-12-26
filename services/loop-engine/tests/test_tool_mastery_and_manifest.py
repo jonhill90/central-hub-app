@@ -16,6 +16,7 @@ from loop_engine.tool_mastery import (
     STAGES,
     ToolMasteryInvalid,
     ToolMasteryStore,
+    build_skill_md_draft,
 )
 
 
@@ -27,10 +28,10 @@ def test_tool_mastery_plan_and_list(tmp_path: Path) -> None:
             source_url="https://example.org/ripgrep",
             description="Fast regex code search tool.",
             capabilities=["regex search", "gitignore aware"],
-            verdict="PASS",
+            verdict="PENDING",
         )
         assert card["tool_name"] == "ripgrep"
-        assert card["verdict"] == "PASS"
+        assert card["verdict"] == "PENDING"
         assert [s["stage"] for s in card["stages"]] == list(STAGES)
         assert len(card["config_hash"]) == 64
 
@@ -38,10 +39,17 @@ def test_tool_mastery_plan_and_list(tmp_path: Path) -> None:
         assert draft.startswith("---\nname: ripgrep\ndescription: ")
         assert len(draft.splitlines()) <= MAX_SKILL_MD_LINES
 
-        cards = store.list_cards(tool_name="ripgrep", verdict="PASS")
+        cards = store.list_cards(tool_name="ripgrep", verdict="PENDING")
         assert len(cards) == 1
         assert cards[0]["id"] == card["id"]
         assert store.get_card(card["id"]) == card
+
+
+def test_skill_md_draft_caps_multiline_inputs() -> None:
+    long_desc = "\n".join(f"line-{i}" for i in range(300))
+    long_caps = [f"cap-{i}\nextra-{i}\nmore-{i}" for i in range(50)]
+    draft = build_skill_md_draft("multiline-tool", long_desc, capabilities=long_caps)
+    assert len(draft.splitlines()) <= MAX_SKILL_MD_LINES
 
 
 def test_tool_mastery_rejects_secrets_and_invalid_inputs(tmp_path: Path) -> None:
@@ -51,6 +59,10 @@ def test_tool_mastery_rejects_secrets_and_invalid_inputs(tmp_path: Path) -> None
         with pytest.raises(ToolMasteryInvalid):
             store.plan("tool-a", verdict="MAYBE")
         with pytest.raises(ToolMasteryInvalid):
+            store.plan("tool-a", verdict="PASS")  # evidence-gated
+        with pytest.raises(ToolMasteryInvalid):
+            store.plan("tool-a", description=123)  # type: ignore[arg-type]
+        with pytest.raises(ToolMasteryInvalid):
             store.plan("tool-a", description="leak sk-1234567890abcdef1234567890")
 
 
@@ -58,6 +70,14 @@ def test_scrub_secrets_recursive() -> None:
     payload = {
         "name": "ok",
         "api_key": "should-be-redacted",
+        "access_key": "ak",
+        "signing_key": "sk",
+        "client_secret": "cs",
+        "bearer": "b",
+        "cookie": "c",
+        "jwt": "j",
+        "dsn": "postgres://user:pass@host/db",
+        "note": "Authorization Bearer tok123 and sk-abc123456789 and ghp_1234567890abcdef",
         "nested": {
             "token": "secret-tok",
             "password": "pw",
@@ -69,6 +89,16 @@ def test_scrub_secrets_recursive() -> None:
     scrubbed = _scrub_secrets(payload)
     assert scrubbed["name"] == "ok"
     assert scrubbed["api_key"] == "[REDACTED]"
+    assert scrubbed["access_key"] == "[REDACTED]"
+    assert scrubbed["signing_key"] == "[REDACTED]"
+    assert scrubbed["client_secret"] == "[REDACTED]"
+    assert scrubbed["bearer"] == "[REDACTED]"
+    assert scrubbed["cookie"] == "[REDACTED]"
+    assert scrubbed["jwt"] == "[REDACTED]"
+    assert scrubbed["dsn"] == "[REDACTED]"
+    assert "tok123" not in scrubbed["note"]
+    assert "sk-abc123456789" not in scrubbed["note"]
+    assert "ghp_1234567890abcdef" not in scrubbed["note"]
     assert scrubbed["nested"]["token"] == "[REDACTED]"
     assert scrubbed["nested"]["password"] == "[REDACTED]"
     assert scrubbed["nested"]["auth_header"] == "[REDACTED]"
@@ -98,7 +128,7 @@ def test_http_manifest_and_mastery_routes(tmp_path: Path) -> None:
                 "tool_name": "fd-find",
                 "description": "Fast file finder.",
                 "capabilities": ["find files"],
-                "verdict": "PASS",
+                "verdict": "PENDING",
             }).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",

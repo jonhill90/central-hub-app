@@ -613,13 +613,24 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
 
 
 _SENSITIVE_KEY_RE = re.compile(
-    r"(secrets?|tokens?|passwords?|passwd|api[_-]?keys?|private[_-]?keys?|credentials?|auth[_-]?headers?|authorization|\bkey\b)",
+    r"(secrets?|tokens?|passwords?|passwd|api[_-]?keys?|access[_-]?keys?|signing[_-]?keys?"
+    r"|private[_-]?keys?|client[_-]?secrets?|credentials?|auth[_-]?headers?|authorization"
+    r"|bearer|cookie|jwt|dsn|\bkey\b)",
+    re.I,
+)
+_SECRET_VALUE_RE = re.compile(
+    r"(Bearer\s+\S+"
+    r"|gh[pousr]_[A-Za-z0-9_]+"
+    r"|sk-[A-Za-z0-9_-]+"
+    r"|AIza[A-Za-z0-9_-]+"
+    r"|xox[baprs]-[A-Za-z0-9-]+"
+    r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)",
     re.I,
 )
 
 
 def _scrub_secrets(value: Any) -> Any:
-    """Recursively redact dict keys matching secret/token/password/key/credential/auth_header patterns."""
+    """Recursively redact sensitive dict keys and secret-like string values."""
     if isinstance(value, dict):
         return {
             str(k): "[REDACTED]" if _SENSITIVE_KEY_RE.search(str(k)) else _scrub_secrets(v)
@@ -629,6 +640,8 @@ def _scrub_secrets(value: Any) -> Any:
         return [_scrub_secrets(item) for item in value]
     if isinstance(value, tuple):
         return [_scrub_secrets(item) for item in value]
+    if isinstance(value, str):
+        return _SECRET_VALUE_RE.sub("[REDACTED]", value)
     return value
 
 
@@ -1768,10 +1781,12 @@ def make_handler(
                 raise _Refused(405, "method not allowed")
             if query:
                 raise _Refused(400, "GET /api/v1/capabilities/manifest takes no query")
+            errors: list[str] = []
             try:
                 packs_list = list_packs()
-            except PackValidationError:
+            except PackValidationError as exc:
                 packs_list = []
+                errors.append(f"packs: {exc}")
             connectors_list: list[dict[str, Any]] = []
             if workbench_factory is not None:
                 try:
@@ -1786,17 +1801,21 @@ def make_handler(
                             }
                             for c in wb.list_connectors()
                         ]
-                except Exception:
+                except Exception as exc:
                     connectors_list = []
+                    errors.append(f"connectors: {type(exc).__name__}")
             mastery_cards: list[dict[str, Any]] = []
             if mastery_factory is not None:
                 try:
                     with contextlib.closing(mastery_factory()) as ms:
                         mastery_cards = ms.list_cards(limit=200)
-                except Exception:
+                except Exception as exc:
                     mastery_cards = []
+                    errors.append(f"mastery_cards: {type(exc).__name__}")
             manifest = {
                 "schema_version": "1",
+                "degraded": bool(errors),
+                "errors": errors,
                 "memory_providers": ["http_facade", "sqlite"],
                 "packs": [
                     {
@@ -1845,7 +1864,7 @@ def make_handler(
                             verdict=body.get("verdict", "PENDING"),
                         )
                 except ToolMasteryInvalid as exc:
-                    raise _Refused(400, str(exc)) from None
+                    raise _Refused(422, str(exc)) from None
                 return self._send(201, {"card": card})
             if rest == ["cards"]:
                 if method != "GET":
@@ -1861,7 +1880,7 @@ def make_handler(
                     with contextlib.closing(mastery_factory()) as ms:
                         cards = ms.list_cards(tool_name=tool_name, verdict=verdict, limit=limit)
                 except ToolMasteryInvalid as exc:
-                    raise _Refused(400, str(exc)) from None
+                    raise _Refused(422, str(exc)) from None
                 return self._send(200, {"cards": cards, "count": len(cards)})
             raise _Refused(404, "not found")
 

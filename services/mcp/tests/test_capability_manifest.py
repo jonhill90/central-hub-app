@@ -3,27 +3,37 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 
 from hub_mcp import capability_manifest, loop_control, server
 
 
-def test_scrub_secrets_redacts_nested_sensitive_keys() -> None:
+def test_scrub_secrets_redacts_nested_sensitive_keys_and_values() -> None:
     raw = {
         "schema_version": "1",
         "secret_value": "top-secret",
         "access_token": "tok-123",
+        "access_key": "ak-1",
+        "signing_key": "sk-1",
+        "client_secret": "cs-1",
         "db_password": "pw",
         "auth_header": "Bearer abc",
+        "bearer": "b",
+        "cookie": "c",
+        "jwt": "j",
+        "dsn": "postgres://u:p@h/db",
+        "note": "leaked AIzaSyDummyKey12345 and xoxb-123456-abcdef and Bearer mytok",
         "credentials": {"api_key": "k1", "private_key": "pk"},
         "packs": [{"id": "demo", "token": "t", "key": "raw-k"}],
     }
     clean = capability_manifest.scrub_secrets(raw)
     assert clean["schema_version"] == "1"
-    assert clean["secret_value"] == "[REDACTED]"
-    assert clean["access_token"] == "[REDACTED]"
-    assert clean["db_password"] == "[REDACTED]"
-    assert clean["auth_header"] == "[REDACTED]"
-    assert clean["credentials"] == "[REDACTED]"
+    for k in ("secret_value", "access_token", "access_key", "signing_key", "client_secret",
+              "db_password", "auth_header", "bearer", "cookie", "jwt", "dsn", "credentials"):
+        assert clean[k] == "[REDACTED]"
+    assert "AIzaSyDummyKey12345" not in clean["note"]
+    assert "xoxb-123456-abcdef" not in clean["note"]
+    assert "mytok" not in clean["note"]
     assert clean["packs"][0] == {"id": "demo", "token": "[REDACTED]", "key": "[REDACTED]"}
 
 
@@ -54,11 +64,21 @@ def test_capability_manifest_upstream_round_trip_scrubbed(monkeypatch) -> None:
     )
     result = capability_manifest.get_manifest()
     assert result["ok"] is True
-    assert result["result"]["connectors"][0]["api_key"] == "[REDACTED]"
-    assert result["result"]["connectors"][0]["token"] == "[REDACTED]"
+    assert result["manifest"]["connectors"][0]["api_key"] == "[REDACTED]"
+    assert result["manifest"]["connectors"][0]["token"] == "[REDACTED]"
 
 
-def test_capability_manifest_opt_in_registration() -> None:
+def test_capability_manifest_opt_in_registration(monkeypatch) -> None:
     names = [t.name for t in asyncio.run(server.mcp.list_tools())]
     assert "capability_manifest" not in names  # default 39-tool contract preserved
     assert capability_manifest.enabled() is False
+
+    monkeypatch.setenv(capability_manifest.ENABLED_ENV, "1")
+    importlib.reload(server)
+    try:
+        assert capability_manifest.enabled() is True
+        enabled_names = [t.name for t in asyncio.run(server.mcp.list_tools())]
+        assert "capability_manifest" in enabled_names
+    finally:
+        monkeypatch.delenv(capability_manifest.ENABLED_ENV, raising=False)
+        importlib.reload(server)

@@ -21,7 +21,18 @@ TOOLS = ("capability_manifest",)
 REDACTED = "[REDACTED]"
 
 _SENSITIVE_KEY_RE = re.compile(
-    r"(secrets?|tokens?|passwords?|passwd|api[_-]?keys?|private[_-]?keys?|credentials?|auth[_-]?headers?|authorization|\bkey\b)",
+    r"(secrets?|tokens?|passwords?|passwd|api[_-]?keys?|access[_-]?keys?|signing[_-]?keys?"
+    r"|private[_-]?keys?|client[_-]?secrets?|credentials?|auth[_-]?headers?|authorization"
+    r"|bearer|cookie|jwt|dsn|\bkey\b)",
+    re.I,
+)
+_SECRET_VALUE_RE = re.compile(
+    r"(Bearer\s+\S+"
+    r"|gh[pousr]_[A-Za-z0-9_]+"
+    r"|sk-[A-Za-z0-9_-]+"
+    r"|AIza[A-Za-z0-9_-]+"
+    r"|xox[baprs]-[A-Za-z0-9-]+"
+    r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)",
     re.I,
 )
 
@@ -32,7 +43,7 @@ def enabled() -> bool:
 
 
 def scrub_secrets(value: Any) -> Any:
-    """Recursively redact any dict key matching secret/token/password/key/credential/auth_header."""
+    """Recursively redact sensitive dict keys and secret-like string values."""
     if isinstance(value, dict):
         cleaned: dict[str, Any] = {}
         for k, v in value.items():
@@ -46,6 +57,8 @@ def scrub_secrets(value: Any) -> Any:
         return [scrub_secrets(item) for item in value]
     if isinstance(value, tuple):
         return [scrub_secrets(item) for item in value]
+    if isinstance(value, str):
+        return _SECRET_VALUE_RE.sub(REDACTED, value)
     return value
 
 
@@ -87,5 +100,5 @@ def get_manifest() -> dict[str, Any]:
         admin=False,
     )
     if answer.get("ok") is True:
-        return scrub_secrets(answer)
+        return scrub_secrets({"ok": True, "manifest": answer.get("result")})
     return scrub_secrets({"ok": True, "manifest": _local_fallback(), "upstream_reason": answer.get("reason")})

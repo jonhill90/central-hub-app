@@ -109,9 +109,11 @@ def build_skill_md_draft(
         "- Never store or log secrets, tokens, or credentials in skill drafts.",
         "- Verify tool behavior in an isolated sandbox before enabling in production.",
     ])
-    if len(lines) > MAX_SKILL_MD_LINES:
-        lines = lines[:MAX_SKILL_MD_LINES]
-    return "\n".join(lines) + "\n"
+    rendered = "\n".join(lines)
+    rendered_lines = rendered.splitlines()
+    if len(rendered_lines) > MAX_SKILL_MD_LINES:
+        rendered_lines = rendered_lines[:MAX_SKILL_MD_LINES]
+    return "\n".join(rendered_lines) + "\n"
 
 
 def _compute_config_hash(
@@ -178,6 +180,8 @@ class ToolMasteryStore:
             if clean_url:
                 _reject_secret(clean_url, "source_url")
 
+        if description is not None and not isinstance(description, str):
+            raise ToolMasteryInvalid("description must be a string")
         clean_desc = (description or f"Automated mastery skill draft for {clean_name}.").strip()
         if len(clean_desc) > 1000:
             raise ToolMasteryInvalid("description must be <= 1000 characters")
@@ -193,9 +197,15 @@ class ToolMasteryStore:
                 _reject_secret(item, f"capabilities[{idx}]")
                 clean_caps.append(item.strip())
 
-        clean_verdict = str(verdict).strip().upper()
+        if not isinstance(verdict, str):
+            raise ToolMasteryInvalid("verdict must be a string")
+        clean_verdict = verdict.strip().upper()
         if clean_verdict not in VALID_VERDICTS:
             raise ToolMasteryInvalid(f"verdict must be one of {sorted(VALID_VERDICTS)}")
+        if clean_verdict == "PASS":
+            raise ToolMasteryInvalid(
+                "verdict='PASS' requires recorded stage evidence; use 'PENDING' until sandbox_probe completes"
+            )
 
         stages = [
             {"stage": "ingest", "status": "planned", "summary": f"Ingest docs/schema for {clean_name}"},

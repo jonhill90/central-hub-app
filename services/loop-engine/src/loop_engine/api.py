@@ -411,6 +411,7 @@ from .handoffs import LIST_DEFAULT as HANDOFFS_DEFAULT
 from .handoffs import LIST_MAX as HANDOFFS_MAX
 from .handoffs import resume_payload
 from .intake import IntakeInvalid, IntakeStore
+from .tool_mastery import ToolMasteryInvalid, ToolMasteryStore
 from .leases import LIST_MAX as LEASES_MAX
 from .leases import SynergyRefused
 from .synergy import SynergyStore
@@ -602,7 +603,33 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
         return True, False
     if parts == ["api", "v1", "intake"] and method == "POST":
         return True, True
+    if parts == ["api", "v1", "capabilities", "manifest"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "mastery", "cards"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "mastery", "plan"] and method == "POST":
+        return True, True
     return False, False
+
+
+_SENSITIVE_KEY_RE = re.compile(
+    r"(secrets?|tokens?|passwords?|passwd|api[_-]?keys?|private[_-]?keys?|credentials?|auth[_-]?headers?|authorization|\bkey\b)",
+    re.I,
+)
+
+
+def _scrub_secrets(value: Any) -> Any:
+    """Recursively redact dict keys matching secret/token/password/key/credential/auth_header patterns."""
+    if isinstance(value, dict):
+        return {
+            str(k): "[REDACTED]" if _SENSITIVE_KEY_RE.search(str(k)) else _scrub_secrets(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrub_secrets(item) for item in value]
+    if isinstance(value, tuple):
+        return [_scrub_secrets(item) for item in value]
+    return value
 
 
 def _is_verified_mcp_actor(actor: str) -> bool:
@@ -707,6 +734,7 @@ def make_handler(
     synergy_factory: Callable[[], SynergyStore] | None = None,
     mcp_token: str | None = None,
     intake_factory: Callable[[], IntakeStore] | None = None,
+    mastery_factory: Callable[[], ToolMasteryStore] | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -902,6 +930,10 @@ def make_handler(
                 return self._signals(method, parts[2:], url.query)
             if parts == ["api", "v1", "intake"]:
                 return self._intake(method, url.query)
+            if parts == ["api", "v1", "capabilities", "manifest"]:
+                return self._capabilities_manifest(method, url.query)
+            if parts[:3] == ["api", "v1", "mastery"]:
+                return self._mastery(method, parts[3:], url.query)
             if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
                 return self._synergy(method, parts[1], parts[2:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
@@ -1728,6 +1760,110 @@ def make_handler(
             except IntakeInvalid as exc:
                 raise _Refused(400, str(exc)) from None
             return self._send(200, result)
+
+        # --- live capability manifest & tool mastery (W27-S3) ----------------------------------------------------------
+
+        def _capabilities_manifest(self, method: str, query: str) -> None:
+            if method != "GET":
+                raise _Refused(405, "method not allowed")
+            if query:
+                raise _Refused(400, "GET /api/v1/capabilities/manifest takes no query")
+            try:
+                packs_list = list_packs()
+            except PackValidationError:
+                packs_list = []
+            connectors_list: list[dict[str, Any]] = []
+            if workbench_factory is not None:
+                try:
+                    with contextlib.closing(workbench_factory()) as wb:
+                        connectors_list = [
+                            {
+                                "id": c.get("id"),
+                                "name": c.get("name"),
+                                "kind": c.get("kind"),
+                                "enabled": bool(c.get("enabled", True)),
+                                "status": c.get("status"),
+                            }
+                            for c in wb.list_connectors()
+                        ]
+                except Exception:
+                    connectors_list = []
+            mastery_cards: list[dict[str, Any]] = []
+            if mastery_factory is not None:
+                try:
+                    with contextlib.closing(mastery_factory()) as ms:
+                        mastery_cards = ms.list_cards(limit=200)
+                except Exception:
+                    mastery_cards = []
+            manifest = {
+                "schema_version": "1",
+                "memory_providers": ["http_facade", "sqlite"],
+                "packs": [
+                    {
+                        "id": p.get("id"),
+                        "name": p.get("name"),
+                        "version": p.get("version"),
+                        "license": p.get("license"),
+                    }
+                    for p in packs_list
+                ],
+                "connectors": connectors_list,
+                "flags": {
+                    "equipped": {
+                        "memory_providers": True,
+                        "packs": bool(packs_list),
+                        "connectors": bool(connectors_list),
+                    },
+                    "available": {
+                        "memory_providers": True,
+                        "packs": True,
+                        "connectors": workbench_factory is not None,
+                        "mastery_runner": mastery_factory is not None,
+                    },
+                    "evaluated": {
+                        "mastery_cards": len(mastery_cards),
+                        "tools": sorted({str(c["tool_name"]) for c in mastery_cards if c.get("tool_name")}),
+                    },
+                },
+            }
+            return self._send(200, _scrub_secrets(manifest))
+
+        def _mastery(self, method: str, rest: list[str], query: str) -> None:
+            if mastery_factory is None:
+                raise _Refused(503, "tool mastery runner is off: serve was started without a mastery store")
+            if rest == ["plan"]:
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                body = self._body(limit=MAX_BODY)
+                try:
+                    with contextlib.closing(mastery_factory()) as ms:
+                        card = ms.plan(
+                            body.get("tool_name", ""),
+                            source_url=body.get("source_url"),
+                            description=body.get("description"),
+                            capabilities=body.get("capabilities"),
+                            verdict=body.get("verdict", "PENDING"),
+                        )
+                except ToolMasteryInvalid as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(201, {"card": card})
+            if rest == ["cards"]:
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                params = urllib.parse.parse_qs(query, keep_blank_values=True)
+                unknown = set(params) - {"tool_name", "verdict", "limit"}
+                if unknown or any(len(v) != 1 for v in params.values()):
+                    raise _Refused(400, "the query takes tool_name, verdict and limit, once each")
+                tool_name = params.get("tool_name", [None])[0]
+                verdict = params.get("verdict", [None])[0]
+                limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
+                try:
+                    with contextlib.closing(mastery_factory()) as ms:
+                        cards = ms.list_cards(tool_name=tool_name, verdict=verdict, limit=limit)
+                except ToolMasteryInvalid as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(200, {"cards": cards, "count": len(cards)})
+            raise _Refused(404, "not found")
 
         # --- research & signal radar -----------------------------------------------------------------------------------
 
@@ -2835,6 +2971,7 @@ def make_server(
     synergy_factory: Callable[[], SynergyStore] | None = None,
     mcp_token: str | None = None,
     intake_factory: Callable[[], IntakeStore] | None = None,
+    mastery_factory: Callable[[], ToolMasteryStore] | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -2864,7 +3001,8 @@ def make_server(
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
-                     signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory),
+                     signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory,
+                     mastery_factory),
     )
     server.daemon_threads = True
     return server

@@ -816,3 +816,10 @@ The end-to-end test, `tests/test_wave5_e2e.py`, drives one goal through all of i
 | `schemas/graph.schema.json` | The published JSON Schema, draft 2020-12, generated |
 | `graphs/` | The five starter graphs |
 | `tests/` | pytest: the checks, the schema's agreement with jsonschema, the command line, a termination property over random graphs, the runner on scripted executors, the OmniRoute adapter against a loopback mock, the PostgreSQL schema, store and run lock on a real server, the CLI builder in real git worktrees, `run` with the builder across processes, `migrate` and `emit-facts` against `facts-db`'s tables (`tests/facts_db_tables.sql`), the API with `POST /runs` on loopback, and the two newer graphs and `GET /graphs` (`tests/test_graph_catalog.py`) |
+
+## Step timing & bottleneck detection (W28-S2)
+
+- `POST /api/v1/timings/span`: upsert a timing span (`span_id`, `run_id`, `wave_id`, `slice_id`, `step_name`, `category`, `started_at`, `ended_at`, `duration_ms`, `status`). Allowed categories: `intake`, `build`, `ci`, `review`, `deploy`, `wait`. Open/unmeasured spans keep `duration_ms: null` (never coerced to `0`).
+- `GET /api/v1/timings/summary`: optional filters `run_id`, `wave_id`, `slice_id`. Returns per-category shares and flags `bottleneck: true` when unrounded share is `>= 40.0%`. Categories with `0` measured spans report `duration_ms: null` and `share_pct: null`.
+- `GET /api/v1/speedrun` includes `timing_summary` from the step timing store (`null` when `step_timing_factory` is not configured).
+- `LOOP_ENGINE_STEP_TIMING_DB`: optional SQLite path override for the step timing store (defaults to `--db` or `<tempdir>/step_timing.sqlite`).

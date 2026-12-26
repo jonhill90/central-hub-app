@@ -148,3 +148,8 @@ The chart is `hosts/kubernetes/home/c1/apps/hub-mcp` in `jonhill90/central-hub`.
 - A dependency: edit `pyproject.toml`, move `exclude-newer` in its `[tool.uv]` table forward to a time at least 14 days ago ([AGENTS.md](../../AGENTS.md) rule 6), run `uv lock`, then `uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt -o requirements.txt`, and add any new package to the `hub-mcp` Python packages row of [the component register](../../docs/standards/0001-components.md). CI fails when `uv.lock` no longer matches `pyproject.toml` or `requirements.txt` differs from the lock's export. The pytest CI installs is exported from the lock's `dev` group at run time.
 - A new kind for `c1_read`: add it to `INCLUSTER_RESOURCES` in `c1.py` here, and, in a pull request to `jonhill90/central-hub`, to the chart's ClusterRole and to the allowlist in `.github/hosts-check/run.sh`. That check no longer imports `c1.py`: it compares the rendered ClusterRole with its own allowlist (get and list only, never Secrets, ConfigMaps or ServiceAccounts), so a kind added only here is refused on c1 and is not caught by either repository's CI.
 - A new version on c1: set `source.commit` in the chart's values to a commit of main.
+
+## Step timing summary tool (W28-S2)
+
+- `HUB_MCP_STEP_TIMING_ENABLED`: set to `1` to register the opt-in read-only `timing_summary` tool (off by default to preserve the default 39-tool contract).
+- `timing_summary(run_id=None, wave_id=None, slice_id=None)`: calls `GET /api/v1/timings/summary` via `loop_control._control`.

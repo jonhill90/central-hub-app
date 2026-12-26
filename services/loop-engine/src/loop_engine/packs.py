@@ -72,11 +72,15 @@ class PackValidationError(PackError):
 
 
 def default_packs_dir() -> Path:
-    """Resolve the packs root directory from ``HUB_PACKS_DIR`` or the repo ``packs/`` dir."""
+    """Resolve the packs root directory from ``HUB_PACKS_DIR``, repo checkout, or container default."""
     env = os.environ.get(PACKS_DIR_ENV)
     if env:
         return Path(env)
-    return Path(__file__).resolve().parents[4] / "packs"
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / "packs"
+        if candidate.is_dir():
+            return candidate
+    return Path("/app/packs")
 
 
 def _check_no_secrets(value: Any, path: str = "$", *, sensitive_key: bool = False) -> None:

@@ -352,10 +352,10 @@ export function sanitizeSubagentMessage(raw: unknown, index: number): SubagentMe
       : 'assistant'
   const rawText = typeof m.text === 'string' ? m.text : typeof m.content === 'string' ? m.content : ''
   return {
-    id: typeof m.id === 'string' ? m.id : `msg-${index}`,
+    id: typeof m.id === 'string' ? scrubSecrets(m.id) : `msg-${index}`,
     role,
     author: typeof m.author === 'string' ? scrubSecrets(m.author) : role,
-    timestamp: typeof m.timestamp === 'string' ? m.timestamp : null,
+    timestamp: typeof m.timestamp === 'string' ? scrubSecrets(m.timestamp) : null,
     text: scrubSecrets(rawText),
     ...(typeof m.toolName === 'string' ? { toolName: scrubSecrets(m.toolName) } : {}),
   }
@@ -422,9 +422,9 @@ export async function probeSubagentChatFeed(options?: {
           subagentName: typeof item.title === 'string' ? scrubSecrets(item.title) : scrubSecrets(String(item.id)),
           source: item.source === 'acpx' || item.source === 'rex' || item.source === 'loop_engine' ? item.source : 'agy',
           status,
-          provenance: measured ? 'measured_live' : 'unmeasured',
+          provenance: !measured ? 'unmeasured' : status === 'offline' ? 'offline' : 'measured_live',
           model: typeof item.model === 'string' ? scrubSecrets(item.model) : 'unspecified',
-          updatedAt: typeof item.updated_at === 'string' ? item.updated_at : null,
+          updatedAt: typeof item.updated_at === 'string' ? scrubSecrets(item.updated_at) : null,
           messageCount: typeof item.message_count === 'number' && Number.isFinite(item.message_count)
             ? item.message_count
             : messages.length,

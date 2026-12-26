@@ -23,6 +23,10 @@ def test_scrub_secrets_redacts_nested_sensitive_keys_and_values() -> None:
         "jwt": "j",
         "dsn": "postgres://u:p@h/db",
         "note": "leaked AIzaSyDummyKey12345 and xoxb-123456-abcdef and Bearer mytok",
+        "safe_slug": "task-runner",
+        "aws": "AKIA1234567890ABCDEF",
+        "gh_pat": "github_pat_1234567890abcdef",
+        "pem": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
         "credentials": {"api_key": "k1", "private_key": "pk"},
         "packs": [{"id": "demo", "token": "t", "key": "raw-k"}],
     }
@@ -34,6 +38,11 @@ def test_scrub_secrets_redacts_nested_sensitive_keys_and_values() -> None:
     assert "AIzaSyDummyKey12345" not in clean["note"]
     assert "xoxb-123456-abcdef" not in clean["note"]
     assert "mytok" not in clean["note"]
+    assert clean["safe_slug"] == "task-runner"
+    assert clean["aws"] == "[REDACTED]"
+    assert clean["gh_pat"] == "[REDACTED]"
+    assert "MIIEowIBAAKCAQEA" not in clean["pem"]
+    assert clean["pem"] == "[REDACTED]"
     assert clean["packs"][0] == {"id": "demo", "token": "[REDACTED]", "key": "[REDACTED]"}
 
 

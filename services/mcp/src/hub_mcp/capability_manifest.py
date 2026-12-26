@@ -27,12 +27,14 @@ _SENSITIVE_KEY_RE = re.compile(
     re.I,
 )
 _SECRET_VALUE_RE = re.compile(
-    r"(Bearer\s+\S+"
-    r"|gh[pousr]_[A-Za-z0-9_]+"
-    r"|sk-[A-Za-z0-9_-]+"
-    r"|AIza[A-Za-z0-9_-]+"
-    r"|xox[baprs]-[A-Za-z0-9-]+"
-    r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)",
+    r"(\bBearer\s+\S+"
+    r"|\bgh[pousr]_[A-Za-z0-9_]+"
+    r"|\bgithub_pat_[A-Za-z0-9_]+"
+    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"
+    r"|\bsk-[A-Za-z0-9_-]{12,}"
+    r"|\bAIza[A-Za-z0-9_-]+"
+    r"|\bxox[baprs]-[A-Za-z0-9-]+"
+    r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$))",
     re.I,
 )
 

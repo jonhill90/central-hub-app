@@ -78,6 +78,10 @@ def test_scrub_secrets_recursive() -> None:
         "jwt": "j",
         "dsn": "postgres://user:pass@host/db",
         "note": "Authorization Bearer tok123 and sk-abc123456789 and ghp_1234567890abcdef",
+        "safe_slug": "task-runner",
+        "aws": "AKIA1234567890ABCDEF",
+        "gh_pat": "github_pat_1234567890abcdef",
+        "pem": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
         "nested": {
             "token": "secret-tok",
             "password": "pw",
@@ -99,6 +103,11 @@ def test_scrub_secrets_recursive() -> None:
     assert "tok123" not in scrubbed["note"]
     assert "sk-abc123456789" not in scrubbed["note"]
     assert "ghp_1234567890abcdef" not in scrubbed["note"]
+    assert scrubbed["safe_slug"] == "task-runner"
+    assert scrubbed["aws"] == "[REDACTED]"
+    assert scrubbed["gh_pat"] == "[REDACTED]"
+    assert "MIIEowIBAAKCAQEA" not in scrubbed["pem"]
+    assert scrubbed["pem"] == "[REDACTED]"
     assert scrubbed["nested"]["token"] == "[REDACTED]"
     assert scrubbed["nested"]["password"] == "[REDACTED]"
     assert scrubbed["nested"]["auth_header"] == "[REDACTED]"

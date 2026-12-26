@@ -18,7 +18,7 @@ dependencies = [
 hub-mcp = "hub_mcp.server:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "pytest-xdist"]
 
 [build-system]
 requires = ["hatchling"]

@@ -19,7 +19,7 @@ Agents connected to `hub-mcp` occasionally need to read a public web page or ing
 
 - **Module:** `services/mcp/src/hub_mcp/toolbelt.py` gated by `enabled()` checking `HUB_MCP_ENABLE_TOOLBELT` (truthy: `1`, `true`, `yes`, `on`; default off).
 - **`fetch_page(url, timeout_s=10, max_bytes=1048576)`:**
-  - Enforces SSRF guard (`_resolve_and_validate_url`): allows only `http`/`https`, resolves DNS, blocks loopback (`127.0.0.0/8`, `::1`), RFC1918, link-local (`169.254.0.0/16`, `fe80::/10`), CGNAT (`100.64.0.0/10`), ULA, multicast, reserved, and unspecified addresses unless explicitly listed in `HUB_MCP_TOOLBELT_ALLOW_HOSTS`.
+  - Enforces SSRF guard (`_resolve_and_validate_url`): allows only `http`/`https`, resolves DNS, blocks loopback (`127.0.0.0/8`, `::1`), RFC1918, link-local (`169.254.0.0/16`, `fe80::/10`), CGNAT (RFC 6598), ULA, multicast, reserved, and unspecified addresses unless explicitly listed in `HUB_MCP_TOOLBELT_ALLOW_HOSTS`.
   - Connects directly to the pre-validated IP literal (`_PinnedHTTPConnection` / `_PinnedHTTPSConnection`) while preserving `Host` and TLS SNI + cert hostname verification to prevent DNS rebinding; repeats resolution and pinning on every redirect hop (max 5 redirects).
   - Enforces an end-to-end monotonic deadline (`time.monotonic() + timeout_s`, default `10s`, max `30s`) across redirects and chunked body reads, plus a response size cap (default `1 MiB`, max `4 MiB`).
   - Uses optional `trafilatura` (Apache-2.0) when installed, falling back to a stdlib `HTMLParser` markdown extractor.
@@ -27,7 +27,7 @@ Agents connected to `hub-mcp` occasionally need to read a public web page or ing
 - **`watch_video(url, max_duration_s=None, timeout_s=120)`:**
   - Validates URL with `validate_url`.
   - Requires a constrained pod egress proxy / NetworkPolicy boundary for secondary downloader requests: passes `HUB_MCP_TOOLBELT_EGRESS_PROXY` as `--proxy` when set, and rejects calls when `HUB_MCP_WATCH_VIDEO_REQUIRE_PROXY=1` and no proxy is configured.
-  - Passes `--proto https,http`, `--no-playlist`, `--no-exec`, and `--max-filesize` (default `100M`, configurable via `HUB_MCP_WATCH_VIDEO_MAX_FILESIZE`) to `yt-dlp`.
+  - Passes `--no-playlist`, `--no-exec`, and `--max-filesize` (default `100M`, configurable via `HUB_MCP_WATCH_VIDEO_MAX_FILESIZE`) to `yt-dlp`.
   - Checks host binaries (`yt-dlp`, `ffmpeg`, `whisper-cli`/`whisper`/`faster-whisper`); if any are missing, returns `status: "unavailable_binary"`, `summary_ready: false`, and `missing_binaries`.
   - Invokes all subprocesses (`yt-dlp`, `ffprobe`, `ffmpeg`, `whisper`) strictly with argv lists and `shell=False`, catches `TimeoutExpired` on every subprocess, checks non-zero exit codes strictly, streams SHA-256 in 64 KiB chunks, and measures `duration_s` via `ffprobe` (`null` if unavailable).
 

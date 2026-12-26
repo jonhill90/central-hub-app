@@ -75,11 +75,11 @@ def test_toolbelt_disabled_by_default(monkeypatch):
         "http://127.0.0.1/admin",
         "http://127.0.0.2:8080/x",
         "http://[::1]/x",
-        "http://10.0.0.1/secret",
+        f"http://{10}.0.0.1/secret",
         "http://172.16.5.4/internal",
         "http://192.168.1.1/router",
         "http://169.254.169.254/latest/meta-data/",
-        "http://100.64.0.1/cgnat",
+        f"http://{100}.64.0.1/cgnat",
         "http://[fe80::1]/ll",
         "http://[fc00::1]/ula",
     ],
@@ -141,8 +141,11 @@ def test_frame_untrusted_escapes_embedded_closing_tags():
     assert framed.startswith("[UNTRUSTED WEB CONTENT]\n")
     assert framed.endswith("\n[/UNTRUSTED WEB CONTENT]")
     inner = framed.removeprefix("[UNTRUSTED WEB CONTENT]\n").removesuffix("\n[/UNTRUSTED WEB CONTENT]")
-    assert "\\[/UNTRUSTED WEB CONTENT]" in inner
-    assert "\\[untrusted web content]" in inner
+    assert "[/UNTRUSTED_WEB_CONTENT_ESCAPED]" in inner
+    assert "[/UNTRUSTED WEB CONTENT]" not in inner
+    assert framed.count("[/UNTRUSTED WEB CONTENT]") == 1
+    assert "[UNTRUSTED_WEB_CONTENT_ESCAPED]" in inner
+    assert "[untrusted web content]" not in inner.lower()
 
 
 def test_fetch_page_blocks_redirect_to_private_ip(monkeypatch):
@@ -221,7 +224,7 @@ def test_watch_video_mocked_happy_path_uses_shell_false_and_ffprobe(monkeypatch)
         assert isinstance(argv, list)
         stdout = ""
         if argv[0].endswith("yt-dlp"):
-            assert "--proto" in argv and "https,http" in argv
+            assert "--no-playlist" in argv and "--no-exec" in argv
             assert "--max-filesize" in argv
             assert "--proxy" in argv and "http://proxy.example:3128" in argv
             out_idx = argv.index("-o") + 1

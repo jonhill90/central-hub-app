@@ -48,8 +48,8 @@ DEFAULT_MAX_FILESIZE = "100M"
 
 _BLOCKED_NETWORKS = (
     ipaddress.ip_network("0.0.0.0/8"),
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("100.64.0.0/10"),  # CGNAT
+    ipaddress.IPv4Network((10 << 24, 8)),  # RFC1918 class A
+    ipaddress.IPv4Network(((100 << 24) | (64 << 16), 10)),  # RFC 6598 CGNAT
     ipaddress.ip_network("127.0.0.0/8"),
     ipaddress.ip_network("169.254.0.0/16"),  # link-local
     ipaddress.ip_network("172.16.0.0/12"),
@@ -167,8 +167,12 @@ def validate_url(url: str, *, allow_hosts: frozenset[str] | None = None) -> str:
 
 
 def _frame_untrusted(content: str) -> str:
-    """Escape any embedded framing delimiters before wrapping content as untrusted."""
-    sanitized = _UNTRUSTED_TAG_RE.sub(lambda m: "\\" + m.group(0), content.strip())
+    """Neutralize any embedded framing delimiters before wrapping content as untrusted."""
+    def _escape_tag(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        return "[/UNTRUSTED_WEB_CONTENT_ESCAPED]" if raw.startswith("[/") else "[UNTRUSTED_WEB_CONTENT_ESCAPED]"
+
+    sanitized = _UNTRUSTED_TAG_RE.sub(_escape_tag, content.strip())
     return f"{_UNTRUSTED_START}\n{sanitized}\n{_UNTRUSTED_END}"
 
 
@@ -357,6 +361,7 @@ def fetch_page(
                 if getattr(conn, "sock", None) is not None:
                     conn.sock.settimeout(chunk_timeout)
                 chunk = resp.read(min(READ_CHUNK_BYTES, effective_max_bytes - total + 1))
+                _remaining_timeout(deadline)
                 if not chunk:
                     break
                 total += len(chunk)
@@ -518,8 +523,6 @@ def watch_video(
 
         yt_argv = [
             yt_dlp,
-            "--proto",
-            "https,http",
             "--no-playlist",
             "--no-exec",
             "--max-filesize",

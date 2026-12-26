@@ -8,6 +8,7 @@ fail-open local OpenAI-compatible GPU rewrite (`LOCAL_PROMPT_COMPILER_URL`).
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -163,7 +164,14 @@ def _try_local_gpu_compile(
             if getattr(resp, "status", 200) != 200:
                 return None
             data = json.loads(resp.read(64 * 1024).decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+    except (
+        http.client.HTTPException,
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+    ):
         return None
     choices = data.get("choices") if isinstance(data, dict) else None
     if not isinstance(choices, list) or not choices:

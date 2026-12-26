@@ -1,8 +1,26 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { BrandIcon } from '../BrandIcon'
 import type { NormalizedAgentProfile, ProfileTab } from './AgentProfileData'
+
+interface RotiSummaryRow {
+  harness: string
+  model: string
+  effort: string
+  pr_count: number
+  pass_at_1_rate: number | null
+  avg_roti_score: number | null
+  avg_wall_seconds: number | null
+  missing_telemetry_count: number
+}
+
+const fmtNum = (value: number | null, suffix = '') =>
+  value === null ? '—' : `${value}${suffix}`
+
+const fmtRate = (value: number | null) =>
+  value === null ? '—' : `${Math.round(value * 100)}%`
 
 export interface AgentExperienceTabProps {
   profile: NormalizedAgentProfile
@@ -16,6 +34,26 @@ const pct = (value: number | null, sampleSize: number) =>
 
 export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabProps) {
   const { projects, skillsDistilled, boxScore, multiplier, antiResume, peerReviews } = profile.experience
+  const [rotiSummary, setRotiSummary] = useState<RotiSummaryRow[]>([])
+  const [rotiState, setRotiState] = useState<'loading' | 'ready' | 'error'>('loading')
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/v1/telemetry/roti', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((data) => {
+        if (!active) return
+        setRotiSummary(Array.isArray(data?.summary) ? data.summary : [])
+        setRotiState('ready')
+      })
+      .catch(() => {
+        if (!active) return
+        setRotiState('error')
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   return (
     <div className="apg-tab-layout">
@@ -84,6 +122,48 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
             ))}
           </section>
         </div>
+
+        <section className="apg-panel is-static" aria-label="Passive real-PR ROTI telemetry">
+          <div className="apg-panel-head">
+            <div className="apg-panel-titles">
+              <h3 className="apg-panel-title">Passive real-PR ROTI telemetry</h3>
+              <span className="apg-panel-meta">by (harness, model, effort)</span>
+            </div>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="apg-table">
+              <thead>
+                <tr>
+                  <th>Harness</th>
+                  <th>Model</th>
+                  <th>Effort</th>
+                  <th className="apg-num">PRs</th>
+                  <th className="apg-num">Pass@1</th>
+                  <th className="apg-num">Avg ROTI</th>
+                  <th className="apg-num">Avg wall (s)</th>
+                  <th className="apg-num">Missing</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rotiState === 'loading' && <tr><td colSpan={8} className="apg-muted">Loading ROTI telemetry…</td></tr>}
+                {rotiState === 'error' && <tr><td colSpan={8} className="apg-muted">ROTI telemetry unavailable.</td></tr>}
+                {rotiState === 'ready' && rotiSummary.length === 0 && <tr><td colSpan={8} className="apg-muted">No passive PR ROTI records yet.</td></tr>}
+                {rotiState === 'ready' && rotiSummary.map((row) => (
+                  <tr key={`${row.harness}:${row.model}:${row.effort}`}>
+                    <td className="apg-wrap">{row.harness}</td>
+                    <td className="apg-wrap apg-mono">{row.model}</td>
+                    <td className="apg-wrap">{row.effort}</td>
+                    <td className="apg-num">{row.pr_count}</td>
+                    <td className="apg-num">{fmtRate(row.pass_at_1_rate)}</td>
+                    <td className="apg-num">{fmtNum(row.avg_roti_score)}</td>
+                    <td className="apg-num">{fmtNum(row.avg_wall_seconds)}</td>
+                    <td className="apg-num">{row.missing_telemetry_count}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
         <section className="apg-panel is-static" aria-label="Externally audited box score">
           <div className="apg-panel-head">

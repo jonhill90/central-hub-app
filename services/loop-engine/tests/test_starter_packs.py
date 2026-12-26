@@ -1,4 +1,4 @@
-"""Validation and live HTTP smoke tests for the 4 starter Dual-Unlock Integration Packs."""
+"""Validation and live HTTP smoke tests for the 19 Dual-Unlock Integration Packs."""
 
 from __future__ import annotations
 
@@ -10,7 +10,28 @@ from pathlib import Path
 
 from loop_engine import api, packs
 
-EXPECTED_IDS = ["antigravity", "docker", "github", "mem0-qdrant"]
+EXPECTED_IDS = [
+    "antigravity",
+    "claude-code",
+    "codex",
+    "docker",
+    "github",
+    "herdr",
+    "hermes",
+    "keycloak",
+    "kubernetes",
+    "local-gpu",
+    "mem0-qdrant",
+    "obsidian-notebook",
+    "openbao",
+    "openclaw",
+    "paperclip",
+    "proxmox",
+    "rex",
+    "t3-code",
+    "tailscale-dns",
+]
+ALLOWED_LICENSES = {"AGPL-3.0-only", "Apache-2.0", "BSD-3-Clause", "MIT", "MPL-2.0"}
 
 
 def _repo_packs_dir() -> Path:
@@ -20,13 +41,13 @@ def _repo_packs_dir() -> Path:
 def test_starter_packs_load_and_validate():
     root = _repo_packs_dir()
     listed = packs.list_packs(packs_dir=root)
-    assert len(listed) == 4
+    assert len(listed) == 19
     assert [p["id"] for p in listed] == EXPECTED_IDS
 
     for pack_id in EXPECTED_IDS:
         pack = packs.get_pack(pack_id, packs_dir=root)
         assert pack["schema_version"] == "1"
-        assert pack["license"] in {"MIT", "Apache-2.0"}
+        assert pack["license"] in ALLOWED_LICENSES
         assert pack["connector"]["mode"] == "connect-existing"
         assert pack["connector"]["read_only"] is True
         assert all(action["read_only"] is True for action in pack["connector"]["actions"])
@@ -45,7 +66,7 @@ def test_starter_packs_served_over_live_http(monkeypatch):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/packs") as resp:
             assert resp.status == 200
             data = json.loads(resp.read().decode("utf-8"))
-            assert data["count"] == 4
+            assert data["count"] == 19
             assert [p["id"] for p in data["packs"]] == EXPECTED_IDS
 
         for pack_id in EXPECTED_IDS:

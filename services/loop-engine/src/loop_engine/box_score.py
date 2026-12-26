@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+import threading
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -26,11 +27,20 @@ from typing import Any
 
 MIN_SAMPLE_FOR_PCT = 50
 ALLOWED_VERDICTS = ("PASS", "FAIL", "BLOCKED", "ESCALATE")
+MAX_TOKENS_USED = 1_000_000_000_000
+MAX_WALL_CLOCK_SEC = 31_536_000.0
+MAX_COST_USD = 1_000_000.0
+
+
+class BoxScoreInvalid(ValueError):
+    """Raised when a run receipt payload fails validation or bounds checks."""
+
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS run_receipts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     receipt_id TEXT NOT NULL UNIQUE,
+    run_id TEXT UNIQUE,
     agent_id TEXT NOT NULL,
     config_hash TEXT NOT NULL,
     task_class TEXT NOT NULL,
@@ -60,23 +70,30 @@ def _utc_now() -> str:
 
 def _require_non_empty_str(value: Any, field_name: str, *, max_len: int = 200) -> str:
     if not isinstance(value, str):
-        raise ValueError(f"{field_name} must be a non-empty string")
+        raise BoxScoreInvalid(f"{field_name} must be a non-empty string")
     cleaned = value.strip()
     if not cleaned or len(cleaned) > max_len or "\x00" in cleaned:
-        raise ValueError(f"{field_name} must be 1 to {max_len} characters with no NUL byte")
+        raise BoxScoreInvalid(f"{field_name} must be 1 to {max_len} characters with no NUL byte")
     return cleaned
 
 
 def _require_bool(value: Any, field_name: str) -> bool:
     if not isinstance(value, bool):
-        raise ValueError(f"{field_name} must be a boolean")
+        raise BoxScoreInvalid(f"{field_name} must be a boolean")
     return value
 
 
 def validate_receipt_payload(payload: Any) -> dict[str, Any]:
     """Validate and normalize an incoming ``POST /api/v1/receipts/run`` payload."""
     if not isinstance(payload, dict):
-        raise ValueError("body must be a JSON object")
+        raise BoxScoreInvalid("body must be a JSON object")
+
+    raw_run_id = payload.get("run_id")
+    run_id: str | None
+    if raw_run_id is None:
+        run_id = None
+    else:
+        run_id = _require_non_empty_str(raw_run_id, "run_id", max_len=128)
 
     agent_id = _require_non_empty_str(payload.get("agent_id"), "agent_id", max_len=128)
     config_hash = _require_non_empty_str(payload.get("config_hash"), "config_hash", max_len=128)
@@ -90,29 +107,32 @@ def validate_receipt_payload(payload: Any) -> dict[str, Any]:
     verifier_family = _require_non_empty_str(payload.get("verifier_family"), "verifier_family", max_len=128)
 
     if builder_family.strip().lower() == verifier_family.strip().lower():
-        raise ValueError(
+        raise BoxScoreInvalid(
             f"same-family self-verification rejected: builder_family '{builder_family}' "
             f"cannot equal verifier_family '{verifier_family}'"
         )
 
     raw_verdict = payload.get("verifier_verdict")
     if not isinstance(raw_verdict, str) or raw_verdict.strip().upper() not in ALLOWED_VERDICTS:
-        raise ValueError(f"verifier_verdict must be one of {', '.join(ALLOWED_VERDICTS)}")
+        raise BoxScoreInvalid(f"verifier_verdict must be one of {', '.join(ALLOWED_VERDICTS)}")
     verifier_verdict = raw_verdict.strip().upper()
 
     raw_wall_clock = payload.get("wall_clock_sec")
     if isinstance(raw_wall_clock, bool) or not isinstance(raw_wall_clock, (int, float)):
-        raise ValueError("wall_clock_sec must be a non-negative number")
-    wall_clock_sec = float(raw_wall_clock)
-    if not math.isfinite(wall_clock_sec) or wall_clock_sec < 0.0:
-        raise ValueError("wall_clock_sec must be a finite non-negative number")
+        raise BoxScoreInvalid("wall_clock_sec must be a non-negative number")
+    try:
+        wall_clock_sec = float(raw_wall_clock)
+    except OverflowError as exc:
+        raise BoxScoreInvalid("wall_clock_sec overflows finite float") from exc
+    if not math.isfinite(wall_clock_sec) or wall_clock_sec < 0.0 or wall_clock_sec > MAX_WALL_CLOCK_SEC:
+        raise BoxScoreInvalid(f"wall_clock_sec must be a finite number between 0 and {int(MAX_WALL_CLOCK_SEC)}")
 
     raw_tokens = payload.get("tokens_used")
     tokens_used: int | None
     if raw_tokens is None:
         tokens_used = None
-    elif isinstance(raw_tokens, bool) or not isinstance(raw_tokens, int) or raw_tokens < 0:
-        raise ValueError("tokens_used must be a non-negative integer or null")
+    elif isinstance(raw_tokens, bool) or not isinstance(raw_tokens, int) or raw_tokens < 0 or raw_tokens > MAX_TOKENS_USED:
+        raise BoxScoreInvalid(f"tokens_used must be an integer between 0 and {MAX_TOKENS_USED}, or null")
     else:
         tokens_used = raw_tokens
 
@@ -121,14 +141,18 @@ def validate_receipt_payload(payload: Any) -> dict[str, Any]:
     if raw_cost is None:
         cost_usd = None
     elif isinstance(raw_cost, bool) or not isinstance(raw_cost, (int, float)):
-        raise ValueError("cost_usd must be a non-negative number or null")
+        raise BoxScoreInvalid("cost_usd must be a non-negative number or null")
     else:
-        cost_val = float(raw_cost)
-        if not math.isfinite(cost_val) or cost_val < 0.0:
-            raise ValueError("cost_usd must be a finite non-negative number or null")
+        try:
+            cost_val = float(raw_cost)
+        except OverflowError as exc:
+            raise BoxScoreInvalid("cost_usd overflows finite float") from exc
+        if not math.isfinite(cost_val) or cost_val < 0.0 or cost_val > MAX_COST_USD:
+            raise BoxScoreInvalid(f"cost_usd must be a finite number between 0 and {int(MAX_COST_USD)}, or null")
         cost_usd = cost_val
 
     return {
+        "run_id": run_id,
         "agent_id": agent_id,
         "config_hash": config_hash,
         "task_class": task_class,
@@ -149,6 +173,7 @@ class RunReceipt:
     """Persisted passive run receipt."""
 
     receipt_id: str
+    run_id: str | None
     agent_id: str
     config_hash: str
     task_class: str
@@ -179,6 +204,7 @@ class BoxScoreStore:
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = str(db_path)
+        self._lock = threading.Lock()
         self._conn = sqlite3.connect(self.db_path, timeout=5.0)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
@@ -186,15 +212,38 @@ class BoxScoreStore:
         self._conn.commit()
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
+
+    def _row_to_receipt(self, row: sqlite3.Row) -> RunReceipt:
+        return RunReceipt(
+            receipt_id=row["receipt_id"],
+            run_id=row["run_id"],
+            agent_id=row["agent_id"],
+            config_hash=row["config_hash"],
+            task_class=row["task_class"],
+            claimed_done=bool(row["claimed_done"]),
+            verified_done=bool(row["verified_done"]),
+            first_pass_ci=bool(row["first_pass_ci"]),
+            builder_family=row["builder_family"],
+            verifier_family=row["verifier_family"],
+            verifier_verdict=row["verifier_verdict"],
+            wall_clock_sec=float(row["wall_clock_sec"]),
+            tokens_used=row["tokens_used"],
+            cost_usd=row["cost_usd"],
+            actor=row["actor"],
+            recorded_at=row["recorded_at"],
+        )
 
     def record_receipt(self, payload: dict[str, Any], *, actor: str | None = None) -> dict[str, Any]:
         """Validate and persist one run receipt, returning the receipt and its current bucket summary."""
         clean = validate_receipt_payload(payload)
         receipt_id = f"rcpt-{uuid.uuid4().hex[:16]}"
         recorded_at = _utc_now()
+        deduplicated = False
         receipt = RunReceipt(
             receipt_id=receipt_id,
+            run_id=clean["run_id"],
             agent_id=clean["agent_id"],
             config_hash=clean["config_hash"],
             task_class=clean["task_class"],
@@ -210,41 +259,55 @@ class BoxScoreStore:
             actor=actor,
             recorded_at=recorded_at,
         )
-        with self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO run_receipts (
-                    receipt_id, agent_id, config_hash, task_class,
-                    claimed_done, verified_done, first_pass_ci,
-                    builder_family, verifier_family, verifier_verdict,
-                    wall_clock_sec, tokens_used, cost_usd, actor, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    receipt.receipt_id,
-                    receipt.agent_id,
-                    receipt.config_hash,
-                    receipt.task_class,
-                    int(receipt.claimed_done),
-                    int(receipt.verified_done),
-                    int(receipt.first_pass_ci),
-                    receipt.builder_family,
-                    receipt.verifier_family,
-                    receipt.verifier_verdict,
-                    receipt.wall_clock_sec,
-                    receipt.tokens_used,
-                    receipt.cost_usd,
-                    receipt.actor,
-                    receipt.recorded_at,
-                ),
-            )
+        with self._lock:
+            try:
+                with self._conn:
+                    self._conn.execute(
+                        """
+                        INSERT INTO run_receipts (
+                            receipt_id, run_id, agent_id, config_hash, task_class,
+                            claimed_done, verified_done, first_pass_ci,
+                            builder_family, verifier_family, verifier_verdict,
+                            wall_clock_sec, tokens_used, cost_usd, actor, recorded_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            receipt.receipt_id,
+                            receipt.run_id,
+                            receipt.agent_id,
+                            receipt.config_hash,
+                            receipt.task_class,
+                            int(receipt.claimed_done),
+                            int(receipt.verified_done),
+                            int(receipt.first_pass_ci),
+                            receipt.builder_family,
+                            receipt.verifier_family,
+                            receipt.verifier_verdict,
+                            receipt.wall_clock_sec,
+                            receipt.tokens_used,
+                            receipt.cost_usd,
+                            receipt.actor,
+                            receipt.recorded_at,
+                        ),
+                    )
+            except sqlite3.IntegrityError:
+                if receipt.run_id is None:
+                    raise
+                existing = self._conn.execute(
+                    "SELECT * FROM run_receipts WHERE run_id = ?",
+                    (receipt.run_id,),
+                ).fetchone()
+                if existing is None:
+                    raise
+                receipt = self._row_to_receipt(existing)
+                deduplicated = True
         buckets = self.get_box_scores(
             agent_id=receipt.agent_id,
             task_class=receipt.task_class,
             include_stale=True,
         )["buckets"]
         current_bucket = next(b for b in buckets if b["config_hash"] == receipt.config_hash)
-        return {"receipt": receipt.to_dict(), "bucket": current_bucket}
+        return {"receipt": receipt.to_dict(), "bucket": current_bucket, "deduplicated": deduplicated}
 
     def get_box_scores(
         self,
@@ -264,45 +327,52 @@ class BoxScoreStore:
             params.append(task_class)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
-        latest_rows = self._conn.execute(
-            f"""
-            SELECT agent_id, task_class, config_hash, MAX(id) AS latest_id
-            FROM run_receipts
-            {where}
-            GROUP BY agent_id, task_class
-            """,
-            params,
-        ).fetchall()
+        with self._lock:
+            self._conn.execute("BEGIN")
+            try:
+                latest_rows = self._conn.execute(
+                    f"""
+                    SELECT agent_id, task_class, config_hash, MAX(id) AS latest_id
+                    FROM run_receipts
+                    {where}
+                    GROUP BY agent_id, task_class
+                    """,
+                    params,
+                ).fetchall()
+                rows = self._conn.execute(
+                    f"""
+                    SELECT
+                        agent_id,
+                        task_class,
+                        config_hash,
+                        COUNT(*) AS sample_size,
+                        SUM(claimed_done) AS claimed_done_count,
+                        SUM(verified_done) AS verified_done_count,
+                        SUM(first_pass_ci) AS first_pass_ci_count,
+                        SUM(CASE WHEN verifier_verdict = 'PASS' THEN 1 ELSE 0 END) AS verifier_pass_count,
+                        AVG(wall_clock_sec) AS avg_wall_clock_sec,
+                        SUM(tokens_used) AS total_tokens_used,
+                        COUNT(tokens_used) AS tokens_reported_count,
+                        SUM(cost_usd) AS total_cost_usd,
+                        COUNT(cost_usd) AS cost_reported_count,
+                        MIN(recorded_at) AS first_recorded_at,
+                        MAX(recorded_at) AS last_recorded_at,
+                        MAX(id) AS max_id
+                    FROM run_receipts
+                    {where}
+                    GROUP BY agent_id, task_class, config_hash
+                    ORDER BY agent_id ASC, task_class ASC, max_id DESC
+                    """,
+                    params,
+                ).fetchall()
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
         latest_config: dict[tuple[str, str], str] = {
             (r["agent_id"], r["task_class"]): r["config_hash"] for r in latest_rows
         }
-
-        rows = self._conn.execute(
-            f"""
-            SELECT
-                agent_id,
-                task_class,
-                config_hash,
-                COUNT(*) AS sample_size,
-                SUM(claimed_done) AS claimed_done_count,
-                SUM(verified_done) AS verified_done_count,
-                SUM(first_pass_ci) AS first_pass_ci_count,
-                SUM(CASE WHEN verifier_verdict = 'PASS' THEN 1 ELSE 0 END) AS verifier_pass_count,
-                AVG(wall_clock_sec) AS avg_wall_clock_sec,
-                SUM(tokens_used) AS total_tokens_used,
-                COUNT(tokens_used) AS tokens_reported_count,
-                SUM(cost_usd) AS total_cost_usd,
-                COUNT(cost_usd) AS cost_reported_count,
-                MIN(recorded_at) AS first_recorded_at,
-                MAX(recorded_at) AS last_recorded_at,
-                MAX(id) AS max_id
-            FROM run_receipts
-            {where}
-            GROUP BY agent_id, task_class, config_hash
-            ORDER BY agent_id ASC, task_class ASC, max_id DESC
-            """,
-            params,
-        ).fetchall()
 
         buckets: list[dict[str, Any]] = []
         for row in rows:

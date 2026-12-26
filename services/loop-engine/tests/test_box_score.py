@@ -208,3 +208,52 @@ def test_api_receipts_run_and_box_score_roundtrip(tmp_path: Path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_numeric_bounds_and_overflow_rejected(tmp_path: Path):
+    store = BoxScoreStore(tmp_path / "bs.db")
+    try:
+        for bad in (
+            {"tokens_used": 1_000_000_000_001},
+            {"wall_clock_sec": 31_536_001},
+            {"wall_clock_sec": float("inf")},
+            {"wall_clock_sec": float("nan")},
+            {"wall_clock_sec": 10**400},
+            {"cost_usd": 1_000_001},
+            {"cost_usd": float("inf")},
+            {"cost_usd": float("nan")},
+            {"cost_usd": 10**400},
+        ):
+            with pytest.raises(ValueError):
+                store.record_receipt(_base_receipt(**bad))
+    finally:
+        store.close()
+
+
+def test_run_id_idempotent_dedupe(tmp_path: Path):
+    store = BoxScoreStore(tmp_path / "bs.db")
+    try:
+        r1 = store.record_receipt(_base_receipt(run_id="run-abc-123"))
+        r2 = store.record_receipt(_base_receipt(run_id="run-abc-123", first_pass_ci=False))
+        assert r1["deduplicated"] is False
+        assert r2["deduplicated"] is True
+        assert r2["receipt"]["receipt_id"] == r1["receipt"]["receipt_id"]
+        assert r2["bucket"]["sample_size"] == 1
+    finally:
+        store.close()
+
+
+def test_cli_box_score_factory_wires_store(tmp_path: Path, monkeypatch):
+    import argparse
+    from loop_engine import cli
+
+    db_file = tmp_path / "cli_bs.sqlite"
+    monkeypatch.setenv("LOOP_ENGINE_BOX_SCORE_DB", str(db_file))
+    factory = cli._box_score_factory(argparse.Namespace(db=None))
+    store = factory()
+    try:
+        res = store.record_receipt(_base_receipt(run_id="cli-run-1"))
+        assert res["bucket"]["sample_size"] == 1
+    finally:
+        store.close()
+

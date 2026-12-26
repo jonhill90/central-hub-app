@@ -403,6 +403,16 @@ def _trigger_bus(args: argparse.Namespace) -> Any:
     if not db_path:
         db_path = getattr(args, "db", None) or os.path.join(tempfile.gettempdir(), "trigger_events.sqlite")
     return TriggerBus(db_path)
+def _box_score_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's passive agent box score SQLite store, opened per request."""
+    import tempfile
+
+    from .box_score import BoxScoreStore
+
+    db_path = os.environ.get("LOOP_ENGINE_BOX_SCORE_DB", "").strip()
+    if not db_path:
+        db_path = getattr(args, "db", None) or os.path.join(tempfile.gettempdir(), "box_score.sqlite")
+    return lambda: BoxScoreStore(db_path)
 
 
 def _signals_factory(args: argparse.Namespace) -> Callable[[], Any]:
@@ -780,6 +790,7 @@ def _serve(args: argparse.Namespace) -> int:
             intake_factory=_intake_factory(args),
             mastery_factory=_mastery_factory(args),
             trigger_bus=trigger_bus,
+            box_score_factory=_box_score_factory(args),
             synergy_factory=_synergy_factory(args), mcp_token=mcp_token,
         )
     except (_Usage, StartupError, CheckpointError) as exc:

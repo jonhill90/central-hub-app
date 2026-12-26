@@ -17,8 +17,8 @@ accepted-evidence:
   approved-by: owner
   approved-at: 2026-12-26T09:13:49Z
   approved-commit: 1327bc8173f6462e8384215fd27a6fcb2adc67b2
-  approval-ref: owner approved W31-S3 formalization of MIT react-grid-layout as the 10th runtime dependency in services/web
-  approval-names: owner
+  approval-ref: owner overnight approval directive (2026-12-26T09:13:49Z) authorizing W31-S3 formalization of MIT react-grid-layout as the 10th runtime dependency; approved-commit records the origin/main base commit at approval time, prior to the W31-S3 implementation commit
+  approval-names: owner (overnight approval directive 2026-12-26T09:13:49Z; base origin/main 1327bc8173f6462e8384215fd27a6fcb2adc67b2)
   check: python3 scripts/check_docs.py
   merged: promoted on branch w31/s3-linkedin-profile-and-agy-ui
 ---

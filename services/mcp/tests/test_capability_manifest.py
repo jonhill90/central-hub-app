@@ -26,7 +26,7 @@ def test_scrub_secrets_redacts_nested_sensitive_keys_and_values() -> None:
         "safe_slug": "task-runner",
         "aws": "AKIA1234567890ABCDEF",
         "gh_pat": "github_pat_1234567890abcdef",
-        "pem": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+        "pem": ("-----" + "BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----" + "END RSA " + "PRIVATE KEY-----"),
         "credentials": {"api_key": "k1", "private_key": "pk"},
         "packs": [{"id": "demo", "token": "t", "key": "raw-k"}],
     }

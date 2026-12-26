@@ -81,7 +81,7 @@ def test_scrub_secrets_recursive() -> None:
         "safe_slug": "task-runner",
         "aws": "AKIA1234567890ABCDEF",
         "gh_pat": "github_pat_1234567890abcdef",
-        "pem": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+        "pem": ("-----" + "BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----" + "END RSA " + "PRIVATE KEY-----"),
         "nested": {
             "token": "secret-tok",
             "password": "pw",

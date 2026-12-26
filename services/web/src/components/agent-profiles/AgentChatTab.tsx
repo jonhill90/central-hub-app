@@ -5,6 +5,7 @@ import { BrandIcon } from '../BrandIcon'
 import { RichMessage } from '../ChatWorkspace'
 import { roleOf } from '../RolePictogram'
 import { AgentAvatar } from './AgentAvatar'
+import { SubagentChatFeed } from '../SubagentChatFeed'
 import type { NormalizedAgentProfile } from './AgentProfileData'
 import {
   AGY_CONVERSATIONS_OFFLINE,
@@ -289,6 +290,7 @@ function ChatConsole({ profile, activeLaneId, onSelectLane }: AgentChatTabProps)
               <button type="submit" className="apg-btn apg-btn-primary apg-btn-sm" disabled={!thread || !draft.trim()}>Send</button>
             </div>
           </form>
+          <SubagentChatFeed agentId={profile.id} />
         </section>
       </div>
     </div>

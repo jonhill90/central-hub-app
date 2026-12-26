@@ -208,6 +208,13 @@ def test_effort_router_explicit_low_class_not_escalated_by_description() -> None
         assert res["downshift_warning"] is not None
 
 
+def test_effort_router_inflected_stems() -> None:
+    assert route_effort({"description": "architectural review"})["complexity_tier"] == "high"
+    assert route_effort({"description": "migrating db"})["complexity_tier"] == "med"
+    assert route_effort({"description": "integrating billing"})["complexity_tier"] == "med"
+    assert route_effort({"description": "fix typos"})["complexity_tier"] == "none"
+
+
 def test_cli_wires_trigger_bus(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
     from loop_engine import cli
@@ -257,6 +264,15 @@ def test_http_routing_and_events_endpoints(tmp_path: Path) -> None:
         assert emitted["dispatched_subscribers"] == 1
         assert emitted["dispatch_ms"] < 50.0
         assert len(received) == 1
+
+        status, bad = _http_json(
+            f"{base_url}/api/v1/events/emit",
+            method="POST",
+            body={"event_type": "verifier.passed", "paylod": {"pr": 123}},
+            headers=headers,
+        )
+        assert status == 400
+        assert "unknown fields" in bad["error"]
 
         status, recent = _http_json(
             f"{base_url}/api/v1/events/recent?event_type=verifier.passed&limit=5",

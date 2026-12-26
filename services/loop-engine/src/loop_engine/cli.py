@@ -396,11 +396,12 @@ def _mastery_factory(args: argparse.Namespace) -> Callable[[], Any]:
 
 def _trigger_bus(args: argparse.Namespace) -> Any:
     """serve's SQLite-backed in-process event trigger bus (W27-S2)."""
+    import tempfile
     from .trigger_bus import TriggerBus
 
     db_path = os.environ.get("LOOP_ENGINE_TRIGGER_BUS_DB", "").strip()
     if not db_path:
-        db_path = getattr(args, "db", None) or "trigger_events.sqlite"
+        db_path = getattr(args, "db", None) or os.path.join(tempfile.gettempdir(), "trigger_events.sqlite")
     return TriggerBus(db_path)
 
 

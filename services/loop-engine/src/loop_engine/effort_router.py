@@ -31,15 +31,15 @@ _NONE_CLASSES = frozenset({"trivial", "lint", "format", "typo", "rename", "looku
 _LOW_CLASSES = frozenset({"routine", "triage", "bugfix", "docs", "test", "chore", "config"})
 
 _HIGH_KEYWORDS = re.compile(
-    r"\b(architect(?:ure)?|novel|rfc|adr|multi-region|zero-trust|consensus|distributed|protocol|schema redesign)\b",
+    r"\b(architect(?:ure|ural|ing|s)?|novel|rfc|adr|multi-region|zero-trust|consensus|distributed|protocol|schema redesign)\b",
     re.IGNORECASE,
 )
 _MED_KEYWORDS = re.compile(
-    r"\b(integrat(?:e|ion)|refactor|migrat(?:e|ion)|multi-file|endpoint|workflow|pipeline|adapter)\b",
+    r"\b(integrat(?:e|es|ed|ing|ion|ions)?|refactor(?:s|ed|ing)?|migrat(?:e|es|ed|ing|ion|ions)?|multi-file|endpoint(?:s)?|workflow(?:s)?|pipeline(?:s)?|adapter(?:s)?)\b",
     re.IGNORECASE,
 )
 _NONE_KEYWORDS = re.compile(
-    r"\b(typo|format(?:ting)?|lint|rename|whitespace|comment only|read-only|lookup)\b",
+    r"\b(typo(?:s)?|format(?:ting)?|lint(?:ing)?|rename(?:d|s|ing)?|whitespace|comment only|read-only|lookup)\b",
     re.IGNORECASE,
 )
 

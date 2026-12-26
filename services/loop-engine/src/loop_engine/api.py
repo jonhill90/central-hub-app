@@ -1931,6 +1931,9 @@ def make_handler(
             body = self._body(limit=MAX_BODY)
             if not isinstance(body, dict):
                 raise _Refused(400, "body must be a JSON object")
+            extra = set(body) - {"event_type", "payload"}
+            if extra:
+                raise _Refused(400, "unknown fields are not allowed")
             try:
                 result = trigger_bus.emit(
                     body.get("event_type"),  # type: ignore[arg-type]

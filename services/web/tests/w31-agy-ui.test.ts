@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { proxyAgyGet, proxyPromptCompile } from '@/lib/agy-proxy'
+import { proxyAgyGet, proxyAgyPostConversation, proxyPromptCompile, sanitizeAgyStatus } from '@/lib/agy-proxy'
 import {
   AGY_CONVERSATIONS_OFFLINE,
   AGY_STATUS_OFFLINE,
@@ -215,6 +215,81 @@ describe('W31-S3 in-app agy client and graceful fallback', () => {
       for (const call of calls) {
         expect(call.init?.redirect).toBe('error')
       }
+    })
+
+    it('strictly allowlists live_telemetry keys and caps string lengths to 240 chars', () => {
+      const longSummary = 'x'.repeat(400)
+      const sanitized = sanitizeAgyStatus({
+        harness: 'antigravity',
+        status: 'connected',
+        measured: true,
+        connected: true,
+        mode: 'remote_worker',
+        worker_id: 'worker-1',
+        workers_online: 1,
+        models: ['gemini-helium-low'],
+        live_telemetry: {
+          pack_id: 'pack-1',
+          status: 'ok',
+          checked_at: '2026-12-26T22:00:00Z',
+          latency_ms: 42,
+          summary: longSummary,
+          worker_id: 'worker-1',
+          source: 'probe',
+          age_seconds: 5,
+          fresh: true,
+          secret_token: 'must-strip',
+          arbitrary_nested: { nope: true },
+        },
+      })
+      const lt = sanitized.live_telemetry as Record<string, unknown>
+      expect(lt).toBeDefined()
+      expect(lt).not.toHaveProperty('secret_token')
+      expect(lt).not.toHaveProperty('arbitrary_nested')
+      expect((lt.summary as string).length).toBe(240)
+      expect(lt.pack_id).toBe('pack-1')
+      expect(lt.latency_ms).toBe(42)
+      expect(lt.fresh).toBe(true)
+    })
+
+    it('enforces sameOrigin and rejects non-admin/unauthenticated POST /api/v1/harnesses/agy/conversations with 403/401', async () => {
+      process.env.LOOP_ENGINE_API_URL = 'http://127.0.0.1:8080'
+      const fetchSpy = vi.fn()
+      vi.stubGlobal('fetch', fetchSpy)
+
+      // Missing X-Central-Hub-Action header -> 403 forbidden_cross_origin
+      const crossOriginRes = await proxyAgyPostConversation(
+        new Request('http://127.0.0.1:3000/api/v1/harnesses/agy/conversations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: 'hi' }),
+        }),
+      )
+      expect(crossOriginRes.status).toBe(403)
+      expect(((await crossOriginRes.json()) as { reason?: string }).reason).toBe('forbidden_cross_origin')
+
+      // Valid same-origin header, no session -> 401 sign_in_required
+      const unauthRes = await proxyAgyPostConversation(
+        new Request('http://127.0.0.1:3000/api/v1/harnesses/agy/conversations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-central-hub-action': '1' },
+          body: JSON.stringify({ prompt: 'hi' }),
+        }),
+      )
+      expect(unauthRes.status).toBe(401)
+      expect(((await unauthRes.json()) as { reason?: string }).reason).toBe('sign_in_required')
+      expect(fetchSpy).not.toHaveBeenCalled()
+    })
+
+    it('refuses plain HTTP non-loopback non-svc LOOP_ENGINE_API_URL without calling fetch', async () => {
+      process.env.LOOP_ENGINE_API_URL = 'http://example.com:8080'
+      const fetchSpy = vi.fn()
+      vi.stubGlobal('fetch', fetchSpy)
+
+      const res = await proxyAgyGet('/api/v1/harnesses/agy/status', { ...AGY_STATUS_OFFLINE })
+      expect(res.status).toBe(200)
+      expect(((await res.json()) as { reason?: string }).reason).toBe('loop_control_not_configured')
+      expect(fetchSpy).not.toHaveBeenCalled()
     })
   })
 })

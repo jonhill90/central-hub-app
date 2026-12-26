@@ -1,18 +1,37 @@
 import { NextResponse } from 'next/server'
-import { readBearerToken } from './loop-control'
+import { SESSION_COOKIE } from './auth/guard'
+import {
+  REASONS,
+  Refused,
+  baseUrl,
+  configured,
+  cookieValue,
+  isAdmin,
+  readBearerToken,
+  sameOrigin,
+  sessionFrom,
+} from './loop-control'
 
-const URL_ENV = 'LOOP_ENGINE_API_URL'
 const TIMEOUT_MS = 3000
+const TELEMETRY_STR_MAX = 240
 export const AGY_JOB_ID_RE = /^hj-[0-9a-f]{8,64}$/
 
-function loopEngineBaseUrl(): string | null {
-  const raw = process.env[URL_ENV]?.trim()
-  if (!raw) return null
+const ALLOWED_LIVE_TELEMETRY_KEYS = new Set([
+  'pack_id',
+  'status',
+  'checked_at',
+  'latency_ms',
+  'summary',
+  'worker_id',
+  'source',
+  'age_seconds',
+  'fresh',
+])
+
+function resolveLoopEngineBase(): string | null {
+  if (!configured(process.env)) return null
   try {
-    const parsed = new URL(raw)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-    if (parsed.username || parsed.password) return null
-    return parsed.origin
+    return baseUrl(process.env).base
   } catch {
     return null
   }
@@ -25,11 +44,14 @@ function loopEngineHeaders(extra: Record<string, string> = {}): Record<string, s
   return headers
 }
 
-function sanitizeLiveTelemetry(raw: unknown): Record<string, string | number | boolean | null> | null {
+function sanitizeLiveTelemetry(raw: unknown): Record<string, string | number | boolean> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const out: Record<string, string | number | boolean | null> = {}
+  const out: Record<string, string | number | boolean> = {}
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === 'string' || typeof v === 'boolean' || v === null) {
+    if (!ALLOWED_LIVE_TELEMETRY_KEYS.has(k)) continue
+    if (typeof v === 'string') {
+      out[k] = v.length > TELEMETRY_STR_MAX ? v.slice(0, TELEMETRY_STR_MAX) : v
+    } else if (typeof v === 'boolean') {
       out[k] = v
     } else if (typeof v === 'number' && Number.isFinite(v)) {
       out[k] = v
@@ -157,7 +179,7 @@ export async function proxyAgyGet(
   path: '/api/v1/harnesses/agy/status' | '/api/v1/harnesses/agy/conversations',
   fallback: Record<string, unknown>,
 ) {
-  const base = loopEngineBaseUrl()
+  const base = resolveLoopEngineBase()
   if (!base) {
     return NextResponse.json({ ...fallback, reason: 'loop_control_not_configured' }, { status: 200 })
   }
@@ -182,20 +204,38 @@ export async function proxyAgyGet(
 }
 
 export async function proxyAgyPostConversation(req: Request) {
-  let body: unknown
+  const env = process.env
   try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: 'invalid_json' }, { status: 400 })
-  }
-  const base = loopEngineBaseUrl()
-  if (!base) {
-    return NextResponse.json(
-      { ok: false, status: 'not_connected', reason: 'loop_control_not_configured' },
-      { status: 503 },
-    )
-  }
-  try {
+    if (!configured(env)) {
+      throw new Refused(503, 'loop_control_not_configured')
+    }
+    if (!sameOrigin(req.headers, req.url, env)) {
+      throw new Refused(403, 'forbidden_cross_origin')
+    }
+    const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env)
+    if (!session) {
+      throw new Refused(401, 'sign_in_required')
+    }
+    if (!isAdmin(session, env)) {
+      throw new Refused(403, 'forbidden_admin_required')
+    }
+    const contentType = (req.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (contentType !== 'application/json') {
+      throw new Refused(400, 'bad_request', 'the body must be application/json')
+    }
+    let body: unknown
+    try {
+      body = await req.json()
+    } catch {
+      throw new Refused(400, 'bad_request', 'invalid JSON body')
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new Refused(400, 'bad_request', 'body must be a JSON object')
+    }
+    const base = resolveLoopEngineBase()
+    if (!base) {
+      throw new Refused(503, 'loop_control_misconfigured')
+    }
     const res = await fetch(`${base}/api/v1/harnesses/agy/conversations`, {
       method: 'POST',
       headers: loopEngineHeaders({ 'Content-Type': 'application/json' }),
@@ -207,17 +247,23 @@ export async function proxyAgyPostConversation(req: Request) {
     const text = await res.text()
     try {
       const raw = JSON.parse(text) as unknown
-      return NextResponse.json(raw, { status: res.status })
+      return NextResponse.json(raw, { status: res.status, headers: { 'cache-control': 'no-store' } })
     } catch {
       return NextResponse.json(
         { ok: false, status: 'not_connected', reason: `upstream_${res.status}` },
-        { status: 502 },
+        { status: 502, headers: { 'cache-control': 'no-store' } },
       )
     }
-  } catch {
+  } catch (e) {
+    if (e instanceof Refused) {
+      return NextResponse.json(
+        { error: e.detail ?? REASONS[e.reason], reason: e.reason },
+        { status: e.status, headers: { 'cache-control': 'no-store' } },
+      )
+    }
     return NextResponse.json(
       { ok: false, status: 'not_connected', reason: 'loop_api_unreachable' },
-      { status: 503 },
+      { status: 503, headers: { 'cache-control': 'no-store' } },
     )
   }
 }
@@ -226,7 +272,7 @@ export async function proxyAgyJobGet(jobId: string) {
   if (!AGY_JOB_ID_RE.test(jobId)) {
     return NextResponse.json({ error: 'invalid_job_id' }, { status: 400 })
   }
-  const base = loopEngineBaseUrl()
+  const base = resolveLoopEngineBase()
   if (!base) {
     return NextResponse.json(
       { ok: false, status: 'not_connected', reason: 'loop_control_not_configured' },
@@ -266,7 +312,7 @@ export async function proxyPromptCompile(req: Request) {
   } catch {
     return NextResponse.json({ error: 'invalid_json' }, { status: 400 })
   }
-  const base = loopEngineBaseUrl()
+  const base = resolveLoopEngineBase()
   if (!base) {
     return NextResponse.json(
       {

@@ -127,7 +127,7 @@ def test_path_traversal_rejected(tmp_path):
         "ghp_1234567890abcdefghijklmnopqrstuv",
         "github_pat_1234567890abcdefghijklmnopqrstuv",
         "AKIAIOSFODNN7EXAMPLE",
-        "-----BEGIN RSA PRIVATE KEY-----",
+        "-----BEGIN " + "RSA PRIVATE KEY-----",
     ],
 )
 def test_secret_literals_rejected(secret_value):

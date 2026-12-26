@@ -98,6 +98,11 @@ def _check_no_secrets(value: Any, path: str = "$", *, sensitive_key: bool = Fals
             child_path = f"{path}.{key_str}"
             is_sensitive = sensitive_key or bool(SECRET_KEY_RE.search(key_str))
             _check_no_secrets(item, child_path, sensitive_key=is_sensitive)
+        return
+    if sensitive_key and value is not None:
+        raise PackValidationError(
+            f"{path}: inline credential value must be an env-var placeholder like ${{ENV_VAR}}"
+        )
 
 
 def validate_pack(

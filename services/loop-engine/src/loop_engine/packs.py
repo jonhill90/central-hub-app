@@ -268,3 +268,35 @@ def get_pack(pack_id: str, packs_dir: Path | str | None = None) -> dict[str, Any
     if not manifest.is_file():
         raise PackNotFoundError(f"pack not found: {pack_id}")
     return _load_manifest(manifest, expected_id=pack_id)
+
+
+def list_pack_widgets(packs_dir: Path | str | None = None) -> list[dict[str, Any]]:
+    """Aggregate typed widget specs and connector probe metadata across all loaded packs."""
+    items: list[dict[str, Any]] = []
+    for pack in list_packs(packs_dir=packs_dir):
+        connector = pack.get("connector", {})
+        probe = connector.get("probe", {}) if isinstance(connector, dict) else {}
+        mode = connector.get("mode") if isinstance(connector, dict) else None
+        read_only = bool(connector.get("read_only", True)) if isinstance(connector, dict) else True
+        widgets = [
+            {
+                "id": w["id"],
+                "primitive": w["primitive"],
+                "title": w["title"],
+                **({k: v for k, v in w.items() if k not in {"id", "primitive", "title"}}),
+            }
+            for w in pack.get("widgets", [])
+        ]
+        items.append({
+            "pack_id": pack["id"],
+            "name": pack["name"],
+            "version": pack["version"],
+            "mode": mode,
+            "read_only": read_only,
+            "status": "manifest_ready",
+            "measured": False,
+            "probe": probe,
+            "widgets": widgets,
+            "widget_count": len(widgets),
+        })
+    return items

@@ -375,7 +375,7 @@ from .marketplace_import import MarketplaceImport
 from .reachability import c1_egress, provider_c1_egress
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import catalog as skills_catalog, marketplace
-from .packs import PackNotFoundError, PackValidationError, get_pack, list_packs
+from .packs import PackNotFoundError, PackValidationError, get_pack, list_pack_widgets, list_packs
 from .harness_dispatch import (
     HarnessRefused,
     check_job_id,
@@ -938,6 +938,19 @@ def make_handler(
                     return self._send(200, {"packs": packs, "count": len(packs)})
                 if len(parts) == 4:
                     pack_id = urllib.parse.unquote(parts[3])
+                    if pack_id == "widgets":
+                        try:
+                            items = list_pack_widgets()
+                        except PackValidationError as exc:
+                            raise _Refused(500, str(exc)) from None
+                        return self._send(
+                            200,
+                            {
+                                "packs": items,
+                                "count": len(items),
+                                "widget_count": sum(item["widget_count"] for item in items),
+                            },
+                        )
                     try:
                         pack = get_pack(pack_id)
                     except PackNotFoundError:

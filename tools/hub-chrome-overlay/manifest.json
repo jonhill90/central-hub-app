@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Central Hub Mineable Blocks Overlay",
+  "version": "0.1.0",
+  "permissions": ["activeTab"],
+  "host_permissions": ["http://127.0.0.1:3000/*", "http://localhost:3000/*", "http://127.0.0.1:3789/*"],
+  "action": {"default_title": "Toggle Hub Overlay and enable screenshots"},
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1:3000/*", "http://localhost:3000/*"],
+    "js": ["content.js"]
+  }],
+  "web_accessible_resources": [{
+    "resources": ["overlay.css"],
+    "matches": ["http://127.0.0.1:3000/*", "http://localhost:3000/*"]
+  }]
+}

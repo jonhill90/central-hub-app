@@ -1,0 +1,62 @@
+{
+  "schema_version": "1",
+  "id": "keycloak",
+  "name": "Keycloak",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Read-only Keycloak OIDC identity provider integration for realm discovery, readiness checks, and client metadata.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/health/ready",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "oidc-client-credentials",
+      "url_env": "${KEYCLOAK_URL}",
+      "client_id_env": "${KEYCLOAK_CLIENT_ID}",
+      "client_secret": "${KEYCLOAK_CLIENT_SECRET}"
+    },
+    "actions": [
+      {
+        "id": "keycloak_health",
+        "summary": "Check Keycloak readiness and OIDC discovery metadata (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "keycloak_realms",
+        "summary": "List permitted realm metadata and issuer URLs (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "keycloak-stats",
+      "primitive": "stat-strip",
+      "title": "Identity Status"
+    },
+    {
+      "id": "keycloak-realms",
+      "primitive": "status-list",
+      "title": "Realms & Issuers"
+    }
+  ],
+  "room": {
+    "slug": "keycloak"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "keycloak",
+    "oidc",
+    "identity",
+    "sso",
+    "foss"
+  ]
+}

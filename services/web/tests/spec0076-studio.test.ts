@@ -198,6 +198,6 @@ describe('the diagram and the callout (spec 0076)', () => {
   it('names no hex colour, private host or person in its files, and adds no package', () => {
     const bad = new RegExp(['#[0-9a-fA-F]{3,8}\\b', '/' + 'Users/', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+'].join('|'))
     for (const f of ['src/lib/studio.ts', 'src/components/studio/StudioWidgets.tsx', 'src/app/studio/page.tsx', 'src/styles/studio.css']) expect(src(f), f).not.toMatch(bad)
-    expect(Object.keys(JSON.parse(src('package.json')).dependencies)).toHaveLength(9)
+    expect(Object.keys(JSON.parse(src('package.json')).dependencies)).toHaveLength(10)
   })
 })

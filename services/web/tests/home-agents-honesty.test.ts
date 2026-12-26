@@ -300,20 +300,13 @@ describe('/agents density: AgentsActivityDeck idle collapse & page layout', () =
     expect(activeHtml).toContain('xr-atwork-card')
   })
 
-  it('keeps AgentSheetForge as the 3rd top-bar tab (Profile Builder, ?view=builder) with the roster deck first in the Roster tab', () => {
+  it('draws the roster as the only /agents view: no builder, graph or split sheet (W25)', () => {
     const page = src('src/app/agents/page.tsx')
     expect(page).toContain('<AgentsActivityDeck')
-    expect(page).toContain('<AgentSheetForge')
-    // No collapsed <details> builder on the page any more: the builder is a slot of AgentsStudioClient's tab.
-    expect(page).not.toContain('agents-profile-builder')
-    expect(page).not.toMatch(/<details[^>]*agents-profile-builder/)
     expect(page).toContain('roster={roster}')
-    expect(page).toContain('builder={<AgentSheetForge')
-    expect(page.indexOf('const roster = <AgentsActivityDeck')).toBeLessThan(page.indexOf('<AgentSheetForge'))
+    for (const gone of ['<AgentSheetForge', 'initialView', 'initialLayout']) expect(page).not.toContain(gone)
     const client = src('src/components/AgentsStudioClient.tsx')
-    expect(client).toContain("{ id: 'builder' as const, label: 'Profile Builder' }")
-    expect(client).toContain("mode === 'builder' && builder")
-    expect(client).toContain('data-testid="agents-profile-builder"')
+    for (const gone of ['PageViewSwitcher', 'CoordinationGraphView', 'AgentRosterSheet']) expect(client).not.toContain(gone)
     expect(client.indexOf('data-testid="agents-roster-pane"')).toBeLessThan(client.indexOf('{roster}'))
   })
 })

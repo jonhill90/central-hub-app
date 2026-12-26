@@ -308,6 +308,7 @@ describe('/loops v2 UI: HUD, quick-switcher, nested-loop bulk controls & static 
       'pg',
       'react',
       'react-dom',
+      'react-grid-layout',
       'yaml',
     ])
 

@@ -18,7 +18,7 @@
 .lx-select:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
 .lx-pos { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lx-note { margin: -4px 0 0; }
-.lx-body { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 14px; align-items: start; min-width: 0; }
+.lx-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; min-width: 0; }
 .lx-rail { position: sticky; top: 72px; max-height: calc(100vh - 96px); overflow: auto; min-width: 0; padding: 8px; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
 .lx-rail ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .lx-card { display: grid; gap: 3px; width: 100%; padding: 8px 10px; text-align: left; color: var(--text); background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius); cursor: pointer; }

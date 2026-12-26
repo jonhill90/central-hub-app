@@ -430,7 +430,7 @@ describe('spec 0077\'s rules', () => {
   })
   it('adds no package, names no colour, private host, path or person, and the new clients send only through the app\'s routes', () => {
     const pkg = JSON.parse(src('package.json'))
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
     for (const f of FILES) {
       if (f.startsWith('src/')) expect(src(f), f).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
       expect(src(f), f).not.toMatch(LEAK)

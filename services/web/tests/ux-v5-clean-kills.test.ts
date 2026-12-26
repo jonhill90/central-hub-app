@@ -8,7 +8,7 @@ import { DEFAULT_PREFS } from '@/lib/profile-prefs'
 import { SIGNED_OFF, type Viewer } from '@/lib/viewer'
 import { DEFAULT_NAV_GROUPS, DEFAULT_NAV_ITEMS, DEFAULT_WORKSPACE_DOC, LEGACY_V4_NAV_GROUPS, LEGACY_V4_NAV_ITEMS, migrateWorkspaceDoc, type HubNavItem } from '@/lib/hub-workspace-doc'
 import { API_SURFACE } from '@/lib/api-surface'
-import { isLegacyApiView, parseAgentTabView, parseAgentsView, parseDeveloperView, parseLoopsView } from '@/lib/page-views'
+import { isLegacyApiView, parseAgentTabView, parseDeveloperView, parseLoopsView } from '@/lib/page-views'
 import { buildNav } from '@/lib/nav'
 import { loadCatalog } from '@/lib/catalog'
 
@@ -89,7 +89,7 @@ describe('IA v5 -> v6 navigation: Preferences stays out of the drawers, API & De
     expect(byId.get('architecture')).toMatchObject({ href: '/harness', group: 'system' })
     expect(byId.get('developer-api')).toMatchObject({ href: '/developer/api', group: 'build' })
     // the edited Systems item keeps its v5 Infrastructure drawer; the custom drawer stays; unused untouched drawers go
-    expect(out.navGroups.map((g) => g.id)).toEqual(['build', 'operate', 'system', 'infra', 'team-links'])
+    expect(out.navGroups.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system', 'infra', 'team-links'])
   })
   it('v4 -> v6: a profile item the user edited stays', () => {
     const edited: HubNavItem = { ...LEGACY_V4_NAV_ITEMS.find((i) => i.id === 'profile')!, label: 'My Settings' }
@@ -106,7 +106,7 @@ describe('/developer/api', () => {
     expect(isLegacyApiView('api')).toBe(true)
     expect(isLegacyApiView('overview')).toBe(false)
   })
-  it('lists every checked operation and the 39 hub-mcp tools, with the Workflows / agents parsers in step', async () => {
+  it('lists every checked operation and the 39 hub-mcp tools, with the Workflows / agent tab parsers in step', async () => {
     const { default: Page } = await import('@/app/developer/api/page')
     const rest = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }))
     expect(rest).toContain('<h1>')
@@ -118,9 +118,6 @@ describe('/developer/api', () => {
     expect(mcp.match(/data-mcp-tool="/g)).toHaveLength(39)
     expect(mcp).toContain('25 read-only and 14 admin-gated')
     expect(parseLoopsView('blueprints')).toBe('graphs')
-    expect(parseAgentsView('studio')).toBe('roster')
-    expect(parseAgentsView('graph')).toBe('graph')
-    expect(parseAgentsView('builder')).toBe('builder')
     expect(parseAgentTabView('stats')).toBe('activity')
     expect(parseAgentTabView('raw')).toBe('overview')
     expect(parseAgentTabView('skills')).toBe('skills')

@@ -126,7 +126,7 @@ describe('Screenfit opt-in', () => {
       ['components/ProfileClient.tsx', 'profile-grid hub-sf-scroll'],
       ['components/studio/HubPageView.tsx', 'hub-sf-scroll'],
       ['components/AgentsStudioClient.tsx', 'hub-sf-scroll'],
-      ['components/AgentCharacterView.tsx', 'hub-sf-scroll'],
+      ['app/agents/[agent]/page.tsx', 'hub-sf-page'],
       ['components/DeveloperApiClient.tsx', 'hub-sf-fill'],
       ['app/runs/page.tsx', 'hub-sf-scroll'],
       ['app/signals/page.tsx', 'hub-sf-scroll'],

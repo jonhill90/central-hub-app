@@ -6,8 +6,6 @@
 
 export type ArchitectureView = 'overview' | 'c4'
 export type DeveloperView = 'rest' | 'mcp' | 'webhooks' | 'architecture'
-export type AgentsView = 'roster' | 'graph' | 'builder'
-export type AgentsRosterLayout = 'cards' | 'sheet'
 export type AgentTabView = 'overview' | 'model' | 'skills' | 'activity'
 export type LoopsView = 'graphs' | 'schedules'
 export type SignalsTab = 'feed' | 'graph' | 'sources'
@@ -39,20 +37,6 @@ export function parseLoopsView(raw?: string | null): LoopsView {
   if (k === 'schedules' || k === 'schedule' || k === 'triggers' || k === 'cron') return 'schedules'
   // `blueprints` is the tab's name; the stored id stays `graphs` so old `?view=graphs` links keep working.
   return 'graphs'
-}
-
-/** `/agents?view=`: the roster (default; `studio` is its old name), the coordination graph, or the profile builder. */
-export function parseAgentsView(raw?: string | null): AgentsView {
-  const k = (raw ?? '').trim().toLowerCase()
-  if (k === 'graph' || k === 'coordination') return 'graph'
-  if (k === 'builder' || k === 'profile' || k === 'profiles' || k === 'profile-builder') return 'builder'
-  return 'roster'
-}
-
-/** `/agents?layout=`: full roster cards grid (default) or the 6A master-detail split sheet (`sheet`). */
-export function parseAgentsRosterLayout(raw?: string | null): AgentsRosterLayout {
-  const k = (raw ?? '').trim().toLowerCase()
-  return k === 'sheet' || k === 'split' ? 'sheet' : 'cards'
 }
 
 /** `/agents/[agent]?tab=`: Overview & Instructions (default), Model & Limits, Skills & Tools, Activity. */

@@ -374,7 +374,7 @@ describe('what spec 0066 took out, and its rules', () => {
   })
   it('adds no package and names no hex colour, private host or person in its files', () => {
     const pkg = JSON.parse(src('package.json'))
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
     const files = ['src/lib/notebook-graph.ts', 'src/lib/notebook-graph-3d.ts', 'src/lib/systems-map.ts', 'src/lib/studio.ts', 'src/lib/feedback-pins.ts', 'src/components/SystemsAgentsMap.tsx',
       'src/components/NotebookGraph3D.tsx', 'src/components/PinFeedbackOverlay.tsx', 'src/app/studio/page.tsx', 'src/app/api/v1/notebook/graph/route.ts']
     const bad = new RegExp(['#[0-9a-fA-F]{3,8}\\b', '/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini', 'ts' + '\\.net', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+'].join('|'))

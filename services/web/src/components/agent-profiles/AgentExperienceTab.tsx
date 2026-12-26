@@ -1,0 +1,168 @@
+'use client'
+
+import Link from 'next/link'
+import { BrandIcon } from '../BrandIcon'
+import type { NormalizedAgentProfile, ProfileTab } from './AgentProfileData'
+
+export interface AgentExperienceTabProps {
+  profile: NormalizedAgentProfile
+  onSelectTab: (tab: ProfileTab) => void
+}
+
+const VERDICT_BADGE = { PASS: 'apg-badge-green', WARN: 'apg-badge-amber', FLAG: 'apg-badge-red' } as const
+
+const pct = (value: number | null, sampleSize: number) =>
+  value === null ? (sampleSize < 50 ? 'unmeasured (n<50)' : 'unmeasured') : `${value}%`
+
+export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabProps) {
+  const { projects, skillsDistilled, boxScore, multiplier, antiResume, peerReviews } = profile.experience
+
+  return (
+    <div className="apg-tab-layout">
+      <div className="apg-overview-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <section className="apg-kpi-strip-4" aria-label="Track record summary" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))' }}>
+          {[
+            ['7d multiplier', multiplier.factorLabel, `${multiplier.humanMinutes7d} human min vs ${multiplier.aiMinutes7d} AI min`],
+            ['Tasks completed 7d', String(multiplier.tasksCompleted7d), 'Reported for the last 7 days'],
+            ['Projects', String(projects.length), 'Repositories contributed to'],
+            ['Skills distilled', String(skillsDistilled.length), `${skillsDistilled.filter((s) => s.status === 'promoted').length} promoted`],
+          ].map(([label, value, note]) => (
+            <div key={label} className="apg-kpi-card" style={{ cursor: 'default' }}>
+              <span className="apg-kpi-copy">
+                <span className="apg-kpi-lbl">{label}</span>
+                <span className="apg-kpi-val">{value}</span>
+                <span className="apg-kpi-delta">{note}</span>
+              </span>
+            </div>
+          ))}
+        </section>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))', gap: 12, alignItems: 'start', flexShrink: 0 }}>
+          <section className="apg-panel is-static" aria-label="Projects and repositories">
+            <div className="apg-panel-head">
+              <h3 className="apg-panel-title">Projects and repos contributed to</h3>
+              <button type="button" className="apg-btn apg-btn-sm" onClick={() => onSelectTab('work')}>Open work</button>
+            </div>
+            {projects.length === 0 && <div className="apg-list-row apg-muted">No projects recorded.</div>}
+            {projects.map((p) => (
+              <div key={p.id} className="apg-list-row" style={{ alignItems: 'flex-start', justifyContent: 'flex-start' }}>
+                <span className="apg-brand-box apg-brand-box-sm"><BrandIcon slug={p.brand} size={14} /></span>
+                <div className="apg-grow" style={{ overflowWrap: 'anywhere' }}>
+                  <strong>{p.name}</strong> <span className="apg-muted apg-mono">{p.repo}</span>
+                  <div className="apg-muted">{p.role} · {p.activeRange} · {p.prsMerged} PRs merged</div>
+                  <div>{p.summary}</div>
+                  <div className="apg-muted">Systems touched: {p.systemsTouched.join(', ') || 'none recorded'}</div>
+                </div>
+              </div>
+            ))}
+          </section>
+
+          <section className="apg-panel is-static" aria-label="Skills distilled from learnings">
+            <div className="apg-panel-head">
+              <h3 className="apg-panel-title">Skills distilled from its learnings</h3>
+              <button type="button" className="apg-btn apg-btn-sm" onClick={() => onSelectTab('skills')}>Open skills</button>
+            </div>
+            {skillsDistilled.length === 0 && <div className="apg-list-row apg-muted">No skills distilled yet.</div>}
+            {skillsDistilled.map((s) => (
+              <div key={s.id} style={{ padding: '8px 12px', borderBottom: '1px solid var(--border-subtle)', overflowWrap: 'anywhere' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <strong className="apg-min0">{s.name}</strong>
+                  <span className="apg-state">
+                    <span className={`apg-dot ${s.status === 'promoted' ? 'is-ok' : 'is-warn'}`} />{s.status}
+                  </span>
+                </div>
+                <div>{s.summary}</div>
+                <div className="apg-muted">From run {s.originRun} · used {s.usesCount} times</div>
+                <div className="apg-chip-wrap" style={{ marginTop: 4 }}>
+                  {([['Equipped', s.equipped], ['Available', s.available], ['Evaluated', s.evaluated]] as const).map(([label, on]) => (
+                    <span key={label} className={`apg-badge ${on ? 'apg-badge-green' : 'apg-muted'}`}>
+                      {label}: {on ? 'yes' : 'no'}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </section>
+        </div>
+
+        <section className="apg-panel is-static" aria-label="Externally audited box score">
+          <div className="apg-panel-head">
+            <div className="apg-panel-titles">
+              <h3 className="apg-panel-title">Externally audited box score</h3>
+              <span className="apg-panel-meta">by task class</span>
+            </div>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="apg-table">
+              <thead>
+                <tr>
+                  <th>Task class</th>
+                  <th className="apg-num">Claimed done</th>
+                  <th className="apg-num">Verified done</th>
+                  <th className="apg-num">First-pass CI</th>
+                  <th className="apg-num">Verifier pass</th>
+                  <th className="apg-num">Honesty gate catches</th>
+                </tr>
+              </thead>
+              <tbody>
+                {boxScore.length === 0 && <tr><td colSpan={6} className="apg-muted">No audited tasks.</td></tr>}
+                {boxScore.map((row) => (
+                  <tr key={row.taskClass}>
+                    <td className="apg-wrap">{row.taskClass}</td>
+                    <td className="apg-num">{row.claimedDone}</td>
+                    <td className="apg-num">{row.verifiedDone}</td>
+                    <td className="apg-num">{pct(row.firstPassCiPct, row.sampleSize)}</td>
+                    <td className="apg-num">{pct(row.verifierPassPct, row.sampleSize)}</td>
+                    <td className="apg-num">{row.honestyGateCatches}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))', gap: 12, alignItems: 'start', flexShrink: 0 }}>
+          <section className="apg-panel is-static" aria-label="Known failure modes and hard exclusions">
+            <div className="apg-panel-head">
+              <h3 className="apg-panel-title">Known failure modes and hard exclusions</h3>
+              <span className="apg-panel-meta">Anti-resume</span>
+            </div>
+            {antiResume.length === 0 && <div className="apg-list-row apg-muted">None recorded. This is not proof of none.</div>}
+            {antiResume.map((item) => (
+              <div key={item.id} className="apg-list-row" style={{ alignItems: 'flex-start' }}>
+                <div className="apg-grow">
+                  <strong>{item.failureMode}</strong>
+                  <div className="apg-muted">Counter-check: {item.counterCheck}</div>
+                </div>
+                <span className={`apg-badge ${item.hardExclusion ? 'apg-badge-red' : 'apg-badge-amber'}`}>
+                  {item.hardExclusion ? 'Hard exclusion' : 'Known failure'}
+                </span>
+              </div>
+            ))}
+          </section>
+
+          <section className="apg-panel is-static" aria-label="Artifact-backed peer reviews">
+            <div className="apg-panel-head">
+              <h3 className="apg-panel-title">Artifact-backed peer reviews</h3>
+              <span className="apg-panel-meta">Presentation only</span>
+            </div>
+            {peerReviews.length === 0 && <div className="apg-list-row apg-muted">No peer reviews.</div>}
+            {peerReviews.map((r) => (
+              <div key={r.id} className="apg-list-row" style={{ alignItems: 'flex-start' }}>
+                <div className="apg-grow" style={{ overflowWrap: 'anywhere' }}>
+                  <strong>{r.reviewer}</strong> <span className="apg-muted">{r.reviewerFamily} · {r.when}</span>
+                  <div>{r.note}</div>
+                  {r.artifactRef.startsWith('/')
+                    ? <Link href={r.artifactRef} className="apg-mono">{r.artifactRef}</Link>
+                    : <span className="apg-mono apg-muted">{r.artifactRef}</span>}
+                </div>
+                <span className={`apg-badge ${VERDICT_BADGE[r.verdict]}`}>{r.verdict}</span>
+              </div>
+            ))}
+            <div className="apg-card-foot">Reviews are shown for reading. They do not grant access or change routing.</div>
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}

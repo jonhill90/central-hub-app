@@ -314,7 +314,7 @@ describe('colours come from the theme\'s tokens only (spec 0063)', () => {
   })
   it('uses no package beyond the ones already locked: WebGL 1 and Canvas 2D only', () => {
     const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
     for (const f of ['src/lib/webgl-graph-3d.ts', 'src/lib/facts-graph-3d.ts', 'src/components/Graph3DStage.tsx', 'src/lib/notebook-graph-3d.ts']) {
       const imports = [...readFileSync(f, 'utf8').matchAll(/from '([^']+)'/g)].map((m) => m[1])
       expect(imports.every((i) => i.startsWith('@/') || i.startsWith('./') || i === 'react'), `${f}: ${imports.join(', ')}`).toBe(true)

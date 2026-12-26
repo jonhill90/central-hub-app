@@ -33,12 +33,12 @@ const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticM
 const src = (f: string) => readFileSync(f, 'utf8')
 const ids = (items: readonly HubNavItem[], group: string) => items.filter((i) => i.group === group).map((i) => i.id)
 
-describe('the knowledge routes in the IA v6 Build drawer (schemaVersion 6)', () => {
-  it('Build holds Notebook, Library & Context, Memories, Dictionary, Fact Graph and Signals; core is the four pins', () => {
+describe('the knowledge routes in the IA v6 Knowledge drawer (schemaVersion 6)', () => {
+  it('Knowledge holds Notebook, Library & Context, Memories, Dictionary, Fact Graph and Signals; core is the four pins', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'operate', 'system'])
-    const build = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'build')
-    expect(build.slice(4).map((i) => [i.label, i.href])).toEqual([
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system'])
+    const knowledge = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'knowledge')
+    expect(knowledge.map((i) => [i.label, i.href])).toEqual([
       ['Notebook', '/notebook'],
       ['Library & Context', '/knowledge/library'],
       ['Memories', '/knowledge/memories'],
@@ -95,8 +95,8 @@ describe('the knowledge routes in the IA v6 Build drawer (schemaVersion 6)', () 
     expect(byId.get('signals')).toEqual(hiddenSignals)
     // untouched defaults move to the v6 definition
     expect(byId.get('loops')).toMatchObject({ label: 'Workflows', group: 'build' })
-    expect(byId.get('facts')).toMatchObject({ label: 'Fact Graph', group: 'build' })
-    expect(byId.get('notebook')).toMatchObject({ href: '/notebook', group: 'build' })
+    expect(byId.get('facts')).toMatchObject({ label: 'Fact Graph', group: 'knowledge' })
+    expect(byId.get('notebook')).toMatchObject({ href: '/notebook', group: 'knowledge' })
     expect(byId.get('connect-sys')).toMatchObject({ label: 'Service Integrations', group: 'system' })
     expect(byId.get('connect-id')).toMatchObject({ label: 'Identity & SSO', group: 'system' })
     expect(byId.has('knowledge')).toBe(false)
@@ -107,7 +107,7 @@ describe('the knowledge routes in the IA v6 Build drawer (schemaVersion 6)', () 
     expect(byId.get('sandboxes')?.href).toBe('/systems/sandboxes')
     // the custom group stays after the v6 drawers; the untouched v5 drawers no item uses any more are gone
     const groupIds = out.navGroups.map((g) => g.id)
-    expect(groupIds).toEqual(['build', 'operate', 'system', 'mine'])
+    expect(groupIds).toEqual(['build', 'knowledge', 'operate', 'system', 'mine'])
   })
 
   it('keeps the Build drawer while an edited item still lives in it, and never re-adds a default the user deleted', () => {

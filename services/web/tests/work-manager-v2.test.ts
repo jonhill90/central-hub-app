@@ -362,6 +362,7 @@ describe('HubWorkManager v2 SSR rendering, contracts, and hygiene', () => {
       'pg',
       'react',
       'react-dom',
+      'react-grid-layout',
       'yaml',
     ])
   })

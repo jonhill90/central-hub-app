@@ -407,6 +407,7 @@ describe('CSS swatch scoping, zero hex literals, zero private leaks, and locked 
       'pg',
       'react',
       'react-dom',
+      'react-grid-layout',
       'yaml',
     ])
   })

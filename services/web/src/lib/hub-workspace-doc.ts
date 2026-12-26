@@ -390,11 +390,13 @@ export const LEGACY_V5_NAV_ITEMS: HubNavItem[] = [
 
 /**
  * IA v6 (schemaVersion 6, design spec fnv1a-7e19f85e 1A): four pinned core links (Home, Chat, Runs, Agents) that render
- * open on SSR, and three collapsible drawers, Build, Operate and System. Every item keeps its v5 id and unique pathname.
+ * open on SSR, and four collapsible drawers, Build, Knowledge, Operate and System (W25 gave the knowledge pages their
+ * own drawer again). Every item keeps its v5 id and unique pathname.
  * `Preferences` (`/profile`) stays in the top-right avatar menu.
  */
 export const DEFAULT_NAV_GROUPS: HubNavGroup[] = [
   { id: 'build', label: 'Build', icon: 'hammer', defaultOpen: false },
+  { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
   { id: 'operate', label: 'Operate', icon: 'activity', defaultOpen: false },
   { id: 'system', label: 'System', icon: 'server', defaultOpen: false },
 ]
@@ -409,12 +411,12 @@ export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
   { id: 'loops', label: 'Workflows', href: '/loops', icon: 'workflow', group: 'build' },
   { id: 'dashboards', label: 'Studio', href: '/studio', icon: 'dashboard', group: 'build', pageId: 'studio-overview' },
   { id: 'developer-api', label: 'API & Developer', href: '/developer/api', icon: 'code', group: 'build' },
-  { id: 'notebook', label: 'Notebook', href: '/notebook', icon: 'book', group: 'build' },
-  { id: 'library', label: 'Library & Context', href: '/knowledge/library', icon: 'database', group: 'build' },
-  { id: 'memories', label: 'Memories', href: '/knowledge/memories', icon: 'sparkles', group: 'build' },
-  { id: 'dictionary', label: 'Dictionary', href: '/dictionary', icon: 'booka', group: 'build' },
-  { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'build' },
-  { id: 'signals', label: 'Signals', href: '/signals', icon: 'radar', group: 'build' },
+  { id: 'notebook', label: 'Notebook', href: '/notebook', icon: 'book', group: 'knowledge' },
+  { id: 'library', label: 'Library & Context', href: '/knowledge/library', icon: 'database', group: 'knowledge' },
+  { id: 'memories', label: 'Memories', href: '/knowledge/memories', icon: 'sparkles', group: 'knowledge' },
+  { id: 'dictionary', label: 'Dictionary', href: '/dictionary', icon: 'booka', group: 'knowledge' },
+  { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'knowledge' },
+  { id: 'signals', label: 'Signals', href: '/signals', icon: 'radar', group: 'knowledge' },
 
   { id: 'approvals', label: 'Approvals', href: '/operations/approvals', icon: 'bell', group: 'operate' },
   { id: 'connect-ai', label: 'AI Models', href: '/connect', icon: 'cpu', group: 'operate' },
@@ -1357,6 +1359,28 @@ export function upgradeV5ToV6(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion
 }
 
 /**
+ * A schemaVersion 6 doc saved before the Knowledge drawer existed: each knowledge page still exactly as it shipped under
+ * Build moves to Knowledge. Edited items stay where they are. A doc that already has a `knowledge` drawer, or has nothing
+ * to move, is returned as is, so a page the user later puts back under Build stays there.
+ */
+function addKnowledgeDrawer(doc: HubWorkspaceDoc): HubWorkspaceDoc {
+  if (!Array.isArray(doc.navGroups) || !Array.isArray(doc.navItems)) return doc
+  if (doc.navGroups.some((g) => g.id === 'knowledge')) return doc
+  let moved = false
+  const navItems = doc.navItems.map((item) => {
+    const next = DEFAULT_NAV_ITEMS.find((d) => d.id === item.id && d.group === 'knowledge')
+    if (!next || !sameJson(item, { ...next, group: 'build' })) return item
+    moved = true
+    return next
+  })
+  if (!moved) return doc
+  const navGroups = [...doc.navGroups]
+  const buildAt = navGroups.findIndex((g) => g.id === 'build')
+  navGroups.splice(buildAt < 0 ? navGroups.length : buildAt + 1, 0, DEFAULT_NAV_GROUPS.find((g) => g.id === 'knowledge')!)
+  return { ...doc, navGroups, navItems }
+}
+
+/**
  * Upgrades a stored schemaVersion 1..5 workspace doc to schemaVersion 6 (IA v6: four pins and Build, Operate, System drawers).
  * Each step runs in turn (v1 -> v2 -> ... -> v5 -> v6); see `upgradeV5ToV6` for the last.
  * - Untouched v1..v4 nav is replaced wholesale by the v5 defaults.
@@ -1375,7 +1399,7 @@ export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
   const v = raw.schemaVersion
   if (v !== 1 && v !== 2 && v !== 3 && v !== 4 && v !== 5 && v !== 6) return null
   if (!Array.isArray(raw.pages) || raw.pages.length === 0) return null
-  if (v === 6) return raw as HubWorkspaceDoc
+  if (v === 6) return addKnowledgeDrawer(raw as HubWorkspaceDoc)
 
   type WithPages = Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }
   let doc = raw as WithPages

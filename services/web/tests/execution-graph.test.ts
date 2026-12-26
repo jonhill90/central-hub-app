@@ -764,6 +764,7 @@ describe('ExecutionGraphView & /signals?view=graph SSR rendering and hygiene inv
       'pg',
       'react',
       'react-dom',
+      'react-grid-layout',
       'yaml',
     ])
   })

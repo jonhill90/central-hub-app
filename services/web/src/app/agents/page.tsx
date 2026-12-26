@@ -13,8 +13,6 @@ import { STARTER_BLUEPRINTS } from '@/lib/starter-blueprints'
 import { chipName, graphAgents, rosterCards } from '@/lib/agent-roster'
 import { roleOf } from '@/components/RolePictogram'
 import type { AgentView } from '@/lib/sheet'
-import { AgentSheetForge } from '@/components/studio/AgentSheetForge'
-import { parseAgentsRosterLayout, parseAgentsView } from '@/lib/page-views'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,9 +21,8 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 
 // Spec 0036: the A1 Agents Studio. The workbench's agents, models and usage come from loop-engine on this request; the
 // agent sheets from the catalog are listed too, read-only, so the page says something true with loop control off.
-// Spec 0043: ?view=graph opens the Coordination Graph, drawn from the same read and the /work board's tasks.
-// Spec 0050: the graph shows the Live Coordination Timeline, drawn from the same board read and the most recently changed
-// loop runs. Spec 0067: the Box Builder & Templates moved to /systems; an old ?view=boxes link is sent on there.
+// W25: the page always renders the roster; the old ?view=graph, ?view=builder and ?layout=sheet addresses are ignored.
+// Spec 0067: the Box Builder & Templates moved to /systems; an old ?view=boxes link is sent on there.
 // Spec 0058: HUB_ENABLE_BOX_TTY is read here, on each request, and passed down: the Box tab's terminal and watch view.
 // Spec 0071 (ROUTE-AGENTS): the page opens on the roster, one ghost-node card per agent (rosterCards: the workbench's
 // agents, the sheets, the starter blueprints not yet taken), drawn from the same reads and woken by the same stream.
@@ -45,7 +42,6 @@ export default async function Agents({ searchParams }: { searchParams: Search })
   // Spec 0054: every known agent (its sheet or its workbench entry) and what each is doing, from the same reads.
   const activity = await activityView({ runs, tasks: work.tasks, workEvents: work.events })
   const known = [...new Set([...(view.agents ?? []).map((a) => a.agent_id), ...sheets.list.map((s) => s.id)])]
-  const asked = one(sp.view)
   const map = graphAgents(BUNDLED_GRAPHS)
   // Each sheet's model, skills and tools: the roster cards' and (design spec 6A) the master-detail sheet's Tools tab.
   const sheetRefs = sheets.full.map((a) => {
@@ -63,8 +59,7 @@ export default async function Agents({ searchParams }: { searchParams: Search })
       </div>
       <VpsFleetStrip section="agents" enabled={view.state === 'on'} />
       <AgentsStudioClient view={view} sheets={sheetRefs} sheetsNote={sheets.note} initialAgent={one(sp.agent)} initialTab={agentTab(one(sp.tab))} initialNew={one(sp.new) === '1'}
-        work={work} initialView={parseAgentsView(asked)} initialFilter={one(sp.filter)} initialLayout={parseAgentsRosterLayout(one(sp.layout))} runs={runs} boxTty={boxTtyEnabled()}
-        roster={roster} builder={<AgentSheetForge compact />} agentGraphs={map} />
+        boxTty={boxTtyEnabled()} roster={roster} />
     </div>
   )
 }

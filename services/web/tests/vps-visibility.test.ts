@@ -75,6 +75,6 @@ describe('VPS Paperclip live visibility contract & UI strip', () => {
       expect(content, `${rel} private network check`).not.toMatch(/ts\.net|\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+/i)
     }
     const pkg = JSON.parse(readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'))
-    expect(Object.keys(pkg.dependencies)).toHaveLength(9)
+    expect(Object.keys(pkg.dependencies)).toHaveLength(10)
   })
 })

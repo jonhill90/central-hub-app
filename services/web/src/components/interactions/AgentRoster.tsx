@@ -1,3 +1,5 @@
+'use client'
+
 // Spec 0071: the agents' roster and sheet interactions, each drawn from real reads and replayed HubActivityEvents.
 //   RosterGrid (ROUTE-AGENTS)     /agents' first screen: one ghost-node card per agent (a sheet, a workbench agent, or a
 //                                 starter blueprint not yet activated, dashed): its role picture in a status aura, its
@@ -16,7 +18,8 @@ import type { ReactNode } from 'react'
 import { ArrowRight, Box, Cpu, Hammer, Repeat, Wrench } from 'lucide-react'
 import { SEGMENTS, ago, type AgentScene } from '@/lib/hub-activity-stream'
 import { rosterState, type AgentSession, type I1Row, type RosterCard, type RosterState } from '@/lib/agent-roster'
-import { RolePictogram } from '../RolePictogram'
+import { AgentAvatar } from '../agent-profiles/AgentAvatar'
+import { DataModeToggle, useLiveTelemetry } from '../agent-profiles/useLiveTelemetry'
 import { BotHead, IdleNote, VerbPill } from './parts'
 
 const KIND_TEXT: Record<RosterCard['kind'], string> = { sheet: 'agent sheet', workbench: 'workbench agent', blueprint: 'blueprint · not yet activated' }
@@ -40,10 +43,39 @@ function Chip({ Icon, children, title }: { Icon: typeof Cpu; children: ReactNode
  *  agent's run count, `cursor` the agent the cursor lands on. */
 export function RosterGrid({ cards, scenes, sessions, cursor, now = null }: { cards: readonly RosterCard[]; scenes: readonly AgentScene[]
   sessions: Readonly<Record<string, number>>; cursor: string | null; now?: number | null }) {
+  const { mode, setMode, telemetry, loading } = useLiveTelemetry()
   if (!cards.length) return <IdleNote>No agent is known yet: a sheet, a workbench agent or a starter blueprint each gets a card here.</IdleNote>
   const sceneOf = new Map(scenes.map((s) => [s.agent.toLowerCase(), s]))
+  const summary = telemetry?.summary
+  const isLive = mode === 'live'
   return (
-    <ul className="ar-grid" aria-label="Agent roster">
+    <>
+      <div className="ar-telemetry-bar" data-testid="roster-telemetry-bar" data-mode={mode}>
+        <div className="ar-telemetry-pills">
+          {isLive ? (
+            <>
+              <span className={`ar-telemetry-pill${summary?.quotaHeadroomPct != null ? ' is-live' : ' is-unmeasured'}`}>
+                Quota headroom: <strong>{summary?.quotaHeadroomPct != null ? `${summary.quotaHeadroomPct}%` : loading ? 'loading' : 'unmeasured'}</strong>
+              </span>
+              <span className={`ar-telemetry-pill${summary?.activeRexWindows != null ? ' is-live' : ' is-unmeasured'}`}>
+                Rex lanes: <strong>{summary?.activeRexWindows != null ? summary.activeRexWindows : loading ? 'loading' : 'unmeasured'}</strong>
+              </span>
+              <span className={`ar-telemetry-pill${summary?.loopEngineStatus === 'connected' ? ' is-live' : ' is-unmeasured'}`}>
+                Loop engine: <strong>{summary?.loopEngineStatus ?? (loading ? 'loading' : 'not connected')}</strong>
+              </span>
+              <span className="ar-telemetry-pill is-unmeasured">
+                Live sources: <strong>{summary ? `${summary.connectedSources}/3` : 'unmeasured'}</strong>
+              </span>
+            </>
+          ) : (
+            <span className="ar-telemetry-pill">
+              <strong>Dev Mock</strong> · sample preview data
+            </span>
+          )}
+        </div>
+        <DataModeToggle mode={mode} onChange={setMode} compact />
+      </div>
+      <ul className="ar-grid" aria-label="Agent roster">
       {cards.map((c) => {
         const s = sceneOf.get(c.id.toLowerCase()) ?? null
         const state = rosterState(c, s)
@@ -55,7 +87,7 @@ export function RosterGrid({ cards, scenes, sessions, cursor, now = null }: { ca
             <div className="ar-top">
               <span className="ar-node" aria-hidden="true">
                 <span className={`ar-aura${awake ? ' hub-beacon' : ''}`} />
-                <RolePictogram role={c.role} size={52} />
+                <AgentAvatar agentId={c.id} name={c.name} defaultRole={c.role} size={52} />
                 <span className={`ar-bot${awake ? ' hub-step' : ''}`}><BotHead agent={c.id} awake={awake} /></span>
               </span>
               <div className="ar-id">
@@ -85,7 +117,8 @@ export function RosterGrid({ cards, scenes, sessions, cursor, now = null }: { ca
           </li>
         )
       })}
-    </ul>
+      </ul>
+    </>
   )
 }
 

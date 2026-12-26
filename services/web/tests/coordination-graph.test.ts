@@ -8,13 +8,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { deriveKey, seal } from '@/lib/auth/crypto'
 import {
+  nodeId, type CgFilter,
   activeTasks, buildCoordinationGraph, cgFilter, clip, filterCount, filterGraph, graphNotes, layoutCoordinationGraph, neighborhood,
   type CoordinationInput, type CoordinationWork,
 } from '@/lib/coordination-graph'
 import { loadCoordinationWork } from '@/lib/work-board'
 import { isPinnedSkill, type WbAgent, type WbConnector, type WbModel, type WbProvider, type WorkbenchView } from '@/lib/workbench-catalog'
 import type { WorkEvent, WorkTask } from '@/lib/work-board-catalog'
-import { AgentsStudioClient } from '@/components/AgentsStudioClient'
 import { CoordinationGraphView } from '@/components/CoordinationGraphSvg'
 
 // Spec 0043: the Agent Coordination & Capability Graph on /agents: the pure graph and its layout, the filter, the honest
@@ -242,27 +242,12 @@ describe('empty and sparse states say what is true (spec 0043)', () => {
   })
 })
 
-describe('/agents renders the view switch and ?view=graph draws the graph and its inspector (spec 0043)', () => {
-  const studio = (extra: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(AgentsStudioClient, { view: LIVE, sheets: [], sheetsNote: null, work: WORK, ...extra }))
-
-  it('shows the Roster | Coordination Graph switch (PageViewSwitcher), the studio directly when no roster slot is given', () => {
-    const html = studio()
-    expect(html).toContain('data-testid="agents-view-switcher"')
-    expect(html).toContain('data-active-view="roster"')
-    expect(html).toMatch(/role="tablist" aria-label="Agents views"/)
-    expect(html).toMatch(/id="agents-tab-roster"[^>]*aria-selected="true"/)
-    expect(html).toMatch(/id="agents-tab-graph"[^>]*aria-selected="false"/)
-    expect(html).toContain('<span>Roster</span>')
-    expect(html).not.toContain('Roster &amp; Studio')
-    expect(html).not.toContain('id="agents-tab-builder"')
-    expect(html).toContain('class="wb-studio"')
-    expect(html).not.toContain('class="cg-svg"')
-  })
+describe('the graph view draws the graph and its inspector (spec 0043); /agents no longer routes to it (W25)', () => {
+  const graph = (extra: { initialFilter?: CgFilter; initialSelected?: string } = {}) =>
+    renderToStaticMarkup(createElement(CoordinationGraphView, { view: LIVE, agents: AGENTS, work: WORK, onEdit: () => {}, ...extra }))
 
   it('with the graph view, draws the SVG with focusable nodes, the filter bar with counts and the empty Node Inspector', () => {
-    const html = studio({ initialView: 'graph' })
-    expect(html).toMatch(/id="agents-tab-graph"[^>]*aria-selected="true"/)
-    expect(html).not.toContain('class="wb-studio"')
+    const html = graph()
     expect(html).toContain('<svg class="cg-svg"')
     expect(html).toMatch(/<g class="cg-node k-agent" transform="translate\([\d.]+,[\d.]+\)" role="button" tabindex="0" aria-pressed="false" data-node="agent:builder" aria-label="Agent Builder/)
     expect(html).toMatch(/class="cg-filter" aria-pressed="true">All<span class="cg-n">15<\/span>/)
@@ -272,7 +257,7 @@ describe('/agents renders the view switch and ?view=graph draws the graph and it
   })
 
   it('with an agent named, selects it: its neighbourhood lit, the rest dimmed, and the inspector shows its skills, model, box, tasks and actions', () => {
-    const html = studio({ initialView: 'graph', initialAgent: 'reviewer' })
+    const html = graph({ initialSelected: nodeId('agent', 'reviewer') })
     expect(html).toMatch(/class="cg-node k-agent sel"[^>]*data-node="agent:reviewer"/)
     expect(html).toMatch(/class="cg-node k-agent dim"[^>]*data-node="agent:scout"/)
     expect(html).toMatch(/class="cg-node k-skill near"[^>]*data-node="skill:tdd"/)
@@ -286,7 +271,7 @@ describe('/agents renders the view switch and ?view=graph draws the graph and it
   })
 
   it('opens on the filter the address names, drawing only the agents lane for Agents & Handoffs', () => {
-    const html = studio({ initialView: 'graph', initialFilter: 'handoffs' })
+    const html = graph({ initialFilter: 'handoffs' })
     expect(html).toMatch(/class="cg-filter" aria-pressed="true">Agents &amp; Handoffs/)
     expect(html).not.toContain('data-node="skill:tdd"')
     expect(html).toContain('data-node="agent:scout"')
@@ -329,39 +314,32 @@ describe('the page reads the board on the server for the graph (spec 0043)', () 
   })
   afterEach(() => { for (const k of KEYS) delete process.env[k] })
 
-  it('with loop control off, reads no cookie, calls nothing and says tasks are unavailable', async () => {
+  it('with loop control off, /agents?view=graph draws the roster, reads no cookie and calls nothing', async () => {
     expect(await loadCoordinationWork(undefined)).toEqual({ tasks: null, events: [], eventsFrom: 0, note: 'loop control is off' })
     const html = renderToStaticMarkup(await AgentsPage({ searchParams: Promise.resolve({ view: 'graph' }) }))
-    expect(html).toMatch(/id="agents-tab-graph"[^>]*aria-selected="true"/)
-    expect(html).toContain('Tasks unavailable: loop control is off')
+    expect(html).toContain('data-testid="agents-roster-pane"')
+    expect(html).not.toContain('class="cg-svg"')
     expect(jar.reads).toBe(0)
     expect(calls).toEqual([])
   })
 
-  it('signed in, reads the workbench with its connectors and the tasks with their handoff timelines on one cookie read, and draws the handoff', async () => {
+  it('signed in, reads the workbench with its connectors and the tasks with their handoff timelines on one cookie read', async () => {
     process.env.LOOP_ENGINE_API_URL = BASE
     jar.value = session(['lab-viewers'])
-    const html = renderToStaticMarkup(await AgentsPage({ searchParams: Promise.resolve({ view: 'graph', agent: 'scout' }) }))
+    const html = renderToStaticMarkup(await AgentsPage({ searchParams: Promise.resolve({}) }))
     expect(jar.reads).toBe(1)
     expect(calls).toContain('GET /workbench/connectors')
     expect(calls).toContain('GET /workbench/tasks?limit=200')
     expect(calls.filter((c) => c.startsWith('GET /workbench/tasks/')).sort()).toEqual(['GET /workbench/tasks/t-build', 'GET /workbench/tasks/t-done', 'GET /workbench/tasks/t-review', 'GET /workbench/tasks/t-scout'])
-    expect(html).toContain('<svg class="cg-svg"')
-    expect(html).toMatch(/class="cg-edge k-handoff between lit"/)
-    expect(html).toContain('data-node="connector:grafana"')
-    expect(html).toMatch(/class="cg-node k-agent sel"[^>]*data-node="agent:scout"/)
+    expect(html).toContain('data-testid="agents-roster-pane"')
   })
 
-  it('when the task list fails, still draws the agents and says why tasks are unavailable', async () => {
+  it('when the task list fails, says why tasks are unavailable', async () => {
     process.env.LOOP_ENGINE_API_URL = BASE
     replies['/workbench/tasks'] = { status: 503, body: { error: 'internal', reason: 'loop_api_unavailable' } }
     const w = await loadCoordinationWork(session(['lab-viewers']))
     expect(w.tasks).toBeNull()
     expect(w.note).toBe('loop-engine or its workbench store is unavailable')
-    jar.value = session(['lab-viewers'])
-    const html = renderToStaticMarkup(await AgentsPage({ searchParams: Promise.resolve({ view: 'graph' }) }))
-    expect(html).toContain('data-node="agent:builder"')
-    expect(html).toContain('Tasks unavailable: loop-engine or its workbench store is unavailable')
   })
 })
 

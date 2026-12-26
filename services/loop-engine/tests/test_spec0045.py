@@ -751,9 +751,11 @@ def test_serve_syncs_the_projection_at_its_start_and_names_its_vault(tmp_path):
     try:
         line = proc.stdout.readline()
         assert re.search(r"listening on http://127\.0\.0\.1:\d+", line), line
+        startup_err = proc.stderr.readline() + proc.stderr.readline()
     finally:
         proc.terminate()
-        _, err = proc.communicate(timeout=30)
+        _, rest_err = proc.communicate(timeout=30)
+    err = startup_err + rest_err
     assert "ontology 2.0 projection written" in err and "secret vault file" in err
     with SqliteWorkbenchStore(db) as store:
         assert store._rows("SELECT sha256 FROM ontology_meta", ())[0]["sha256"] == source_sha256()

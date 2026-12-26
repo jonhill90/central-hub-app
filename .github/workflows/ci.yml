@@ -556,8 +556,13 @@ jobs:
           TEST_PG_DSN: host=127.0.0.1 port=5432 dbname=postgres user=postgres password=hub-mcp-ci-throwaway sslmode=disable
           HUB_MCP_REQUIRE_PG: "1"
         run: |
-          PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -n auto -q -p no:cacheprovider -rs --ignore=tests/test_graph_pg.py
-          PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs tests/test_graph_pg.py
+          PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -n auto -q -p no:cacheprovider -rs \
+            --ignore=tests/test_graph_pg.py \
+            --ignore=tests/test_knowledge.py \
+            --ignore=tests/test_loops_read.py \
+            --ignore=tests/test_work_board.py
+          PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs \
+            tests/test_graph_pg.py tests/test_knowledge.py tests/test_loops_read.py tests/test_work_board.py
   loop-engine:
     needs: changes
     if: needs.changes.outputs.loop_engine == 'true'

@@ -31,6 +31,7 @@ ALLOWED_STATUSES = frozenset({"live", "degraded", "offline", "unconfigured"})
 ALLOWED_TONES = frozenset({"ok", "warn", "error", "muted"})
 PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 WORKER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_PRIVATE_HOST_SUFFIX_RE = re.compile(r"\.(?:internal|local|lan|ts\.net|home\.arpa)$", re.I)
 MAX_PACKS = 64
 MAX_METRICS = 12
 MAX_ITEMS = 25
@@ -162,7 +163,10 @@ class PackTelemetryStore:
             received_at = record.get("received_at")
             entry = record.get("telemetry")
             if isinstance(received_at, (int, float)) and isinstance(entry, dict) and PACK_ID_RE.fullmatch(pack_id):
-                loaded[pack_id] = (float(received_at), entry)
+                sanitized_entry = dict(entry)
+                if "worker_id" in sanitized_entry:
+                    sanitized_entry["worker_id"] = _scrub_private_refs(str(sanitized_entry["worker_id"]))
+                loaded[pack_id] = (float(received_at), sanitized_entry)
         self._entries = loaded
 
     def _save_locked(self) -> None:
@@ -191,6 +195,8 @@ class PackTelemetryStore:
         worker_id = payload.get("worker_id")
         if not isinstance(worker_id, str) or not WORKER_ID_RE.fullmatch(worker_id):
             raise PackTelemetryError("worker_id is 1 to 64 lower-case letters, digits, '.', '_' or '-'")
+        if _PRIVATE_HOST_SUFFIX_RE.search(worker_id):
+            raise PackTelemetryError("worker_id must not be a private hostname")
         collected_raw = payload.get("collected_at")
         collected_at = _clean_text(collected_raw, 64) if isinstance(collected_raw, str) and collected_raw.strip() else _iso_now()
         packs_raw = payload.get("packs")
@@ -247,7 +253,10 @@ class PackTelemetryStore:
                 del self._entries[pack_id]
                 self._save_locked()
                 return None
-            return {**entry, "age_seconds": age, "fresh": True}
+            safe_entry = dict(entry)
+            if "worker_id" in safe_entry:
+                safe_entry["worker_id"] = _scrub_private_refs(str(safe_entry["worker_id"]))
+            return {**safe_entry, "age_seconds": age, "fresh": True}
 
     def snapshot_all(self) -> dict[str, dict[str, Any]]:
         """Return all fresh live telemetry snapshots keyed by ``pack_id``."""
@@ -255,6 +264,13 @@ class PackTelemetryStore:
         with self._lock:
             self._prune_expired_locked(now)
             return {
-                pack_id: {**entry, "age_seconds": max(0, int(now - ts)), "fresh": True}
+                pack_id: {
+                    **{
+                        **entry,
+                        **({"worker_id": _scrub_private_refs(str(entry["worker_id"]))} if "worker_id" in entry else {}),
+                    },
+                    "age_seconds": max(0, int(now - ts)),
+                    "fresh": True,
+                }
                 for pack_id, (ts, entry) in self._entries.items()
             }

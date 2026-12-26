@@ -603,6 +603,7 @@ def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
         )
     note_count = 0
     timed_out = False
+    capped = False
     for _root, dirs, files in os.walk(vault):
         if time.monotonic() >= deadline:
             timed_out = True
@@ -615,13 +616,25 @@ def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
             if name.endswith(".md"):
                 note_count += 1
                 if note_count >= 5000:
+                    capped = True
                     break
-        if timed_out or note_count >= 5000:
+        if timed_out or capped:
             break
     now = time.monotonic()
     if now >= deadline:
         timed_out = True
     ms = int((now - started) * 1000)
+    if capped:
+        return _result(
+            "obsidian-notebook",
+            "degraded",
+            latency_ms=ms,
+            summary="Notebook vault scan capped at 5000+ markdown notes",
+            metrics=[
+                {"label": "Notes", "value": "5000+", "tone": "warn"},
+                {"label": "Status", "value": "capped", "tone": "warn"},
+            ],
+        )
     if timed_out:
         return _result(
             "obsidian-notebook",

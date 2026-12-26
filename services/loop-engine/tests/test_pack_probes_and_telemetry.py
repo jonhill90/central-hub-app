@@ -535,6 +535,55 @@ def test_obsidian_notebook_enforces_timeout(tmp_path: Path, monkeypatch) -> None
     assert res2["status"] == "degraded"
     assert "truncated" in res2["summary"].lower()
 
+    # Cap at 5000 notes reports degraded 5000+
+    capped_dir = tmp_path / "capped"
+    capped_dir.mkdir()
+    monkeypatch.setenv("OBSIDIAN_NOTEBOOK_DIR", str(capped_dir))
+    fake_walk = [(str(capped_dir), [], [f"n{i}.md" for i in range(5005)])]
+    with patch.object(pack_probes.os, "walk", return_value=fake_walk):
+        res3 = pack_probes._probe_obsidian_notebook(5.0)
+    assert res3["status"] == "degraded"
+    assert res3["summary"] == "Notebook vault scan capped at 5000+ markdown notes"
+    assert any(m["label"] == "Notes" and m["value"] == "5000+" for m in res3["metrics"])
+
+
+def test_pack_telemetry_rejects_and_scrubs_private_worker_id(tmp_path: Path) -> None:
+    store_path = tmp_path / "worker.json"
+    store = pack_telemetry.PackTelemetryStore(path=store_path, ttl_seconds=60.0)
+    for bad_id in ("box.internal", "mac.local", "dev.lan", "gpu.ts.net", "gw.home.arpa"):
+        with pytest.raises(pack_telemetry.PackTelemetryError, match="private hostname"):
+            store.record_snapshot({"worker_id": bad_id, "packs": []})
+
+    # Persisted file with a legacy private hostname worker_id is scrubbed on load/read
+    store_path.write_text(
+        json.dumps(
+            {
+                "docker": {
+                    "received_at": 10**12,
+                    "telemetry": {
+                        "pack_id": "docker",
+                        "status": "live",
+                        "checked_at": "2026-12-26T00:00:00Z",
+                        "latency_ms": 1,
+                        "summary": "ok",
+                        "metrics": [],
+                        "items": [],
+                        "worker_id": "node1.ts.net",
+                        "source": "workstation-probe",
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    reloaded = pack_telemetry.PackTelemetryStore(path=store_path, ttl_seconds=60.0, clock=lambda: 10**12 + 1)
+    entry = reloaded.get_pack_telemetry("docker")
+    assert entry is not None
+    assert "ts.net" not in entry["worker_id"]
+    assert entry["worker_id"] == "[HOST_REDACTED]"
+    all_entries = reloaded.snapshot_all()
+    assert all_entries["docker"]["worker_id"] == "[HOST_REDACTED]"
+
 
 def test_pack_telemetry_fails_closed_when_tokens_unconfigured(tmp_path: Path) -> None:
     db = tmp_path / "unauth.db"

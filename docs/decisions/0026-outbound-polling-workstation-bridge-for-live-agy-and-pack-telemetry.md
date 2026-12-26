@@ -1,7 +1,7 @@
 ---
 id: D-0026
 kind: adr
-title: Use outbound-polling workstation bridge for live agy and pack telemetry
+title: Outbound-polling workstation bridge for live agy and pack telemetry
 status: proposed
 date: 2026-12-26
 created: 2026-12-26
@@ -15,7 +15,7 @@ superseded-by:
 revisit-when: workstations require direct streaming WebSockets or multi-replica telemetry coordination beyond single-node JSON persistence
 ---
 
-# Use outbound-polling workstation bridge for live agy and pack telemetry
+# Outbound-polling workstation bridge for live agy and pack telemetry
 
 ## Context and Problem Statement
 

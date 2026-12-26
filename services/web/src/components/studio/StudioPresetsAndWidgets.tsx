@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import {
   DEFAULT_STUDIO_ROOM_ID,
+  MAX_STUDIO_HISTORY,
   STUDIO_PRESETS,
   applyAppearanceAttributes,
   applyRoomOpLocal,
@@ -79,10 +80,12 @@ export function StudioPresetsAndWidgets({
     () => (initialWidgets ? [...initialWidgets] : [...STUDIO_PRESETS[0].widgets]),
   )
   const [history, setHistory] = useState<StudioRoomWidget[][]>([])
+  const [liveUndoGroups, setLiveUndoGroups] = useState<number[]>([])
   const [revision, setRevision] = useState(0)
   const [historyDepth, setHistoryDepth] = useState(0)
   const [syncMode, setSyncMode] = useState<SyncMode>(initialWidgets ? 'local' : 'loading')
   const [notice, setNotice] = useState<string | null>(null)
+  const [noticeError, setNoticeError] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const [packs, setPacks] = useState<PackWidgetGroup[]>(() => (initialPacks ? [...initialPacks] : []))
@@ -92,6 +95,11 @@ export function StudioPresetsAndWidgets({
 
   const themeMode = resolveQuickThemeMode(doc.theme)
   const density = doc.density
+
+  const showNotice = useCallback((msg: string | null, isError = false) => {
+    setNotice(msg)
+    setNoticeError(Boolean(msg) && isError)
+  }, [])
 
   const selectTheme = (mode: 'hill90' | 'light') => {
     setDoc((prev) => ({ ...prev, theme: mode }))
@@ -107,11 +115,32 @@ export function StudioPresetsAndWidgets({
     }
   }
 
+  const resyncRoom = useCallback(async (targetRoomId: string) => {
+    try {
+      const r = await fetch(`/api/v1/studio/rooms/${encodeURIComponent(targetRoomId)}/layout`, { cache: 'no-store' })
+      if (!r.ok) return
+      const data = await r.json()
+      if (data?.available && Array.isArray(data.widgets)) {
+        setWidgets(data.widgets as StudioRoomWidget[])
+        setRevision(typeof data.revision === 'number' ? data.revision : 0)
+        setHistoryDepth(typeof data.history_depth === 'number' ? data.history_depth : 0)
+      }
+    } catch {
+      /* ignore resync failure */
+    }
+  }, [])
+
   // Load room layout from backend (falls back cleanly to localStorage / preset default).
+  // Always resets undo history on room change or fetch failure so room A history cannot affect room B.
   useEffect(() => {
     if (initialWidgets) return
     let active = true
     setSyncMode('loading')
+    setHistory([])
+    setLiveUndoGroups([])
+    setHistoryDepth(0)
+    setRevision(0)
+    showNotice(null)
     fetch(`/api/v1/studio/rooms/${encodeURIComponent(roomId)}/layout`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -125,21 +154,22 @@ export function StudioPresetsAndWidgets({
         }
         const local = readLocalRoom(roomId)
         setWidgets(local ?? [...(STUDIO_PRESETS.find((p) => p.roomId === roomId)?.widgets ?? STUDIO_PRESETS[0].widgets)])
-        setHistory([])
-        setHistoryDepth(0)
-        setRevision(0)
         setSyncMode('local')
       })
       .catch(() => {
         if (!active) return
         const local = readLocalRoom(roomId)
         setWidgets(local ?? [...(STUDIO_PRESETS.find((p) => p.roomId === roomId)?.widgets ?? STUDIO_PRESETS[0].widgets)])
+        setHistory([])
+        setLiveUndoGroups([])
+        setHistoryDepth(0)
+        setRevision(0)
         setSyncMode('local')
       })
     return () => {
       active = false
     }
-  }, [roomId, initialWidgets])
+  }, [roomId, initialWidgets, showNotice])
 
   // Load dynamic Pack Widgets catalog across all 19 packs (SPEC-0092).
   useEffect(() => {
@@ -163,8 +193,51 @@ export function StudioPresetsAndWidgets({
 
   const dispatchOp = useCallback(
     async (op: StudioLayoutOp, label?: string): Promise<boolean> => {
-      setNotice(null)
+      showNotice(null)
       if (syncMode === 'live') {
+        if (op.op === 'undo_layout') {
+          const steps = liveUndoGroups.length > 0 ? liveUndoGroups[liveUndoGroups.length - 1] : 1
+          let undoneCount = 0
+          for (let i = 0; i < steps; i += 1) {
+            try {
+              const res = await fetch(`/api/v1/studio/rooms/${encodeURIComponent(roomId)}/layout`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Central-Hub-Action': '1',
+                },
+                body: JSON.stringify({ op: 'undo_layout' }),
+              })
+              if (res.status === 503) {
+                setSyncMode('local')
+                showNotice('Backend unavailable; switched to local preview mode.', true)
+                return false
+              }
+              const data = await res.json().catch(() => ({}))
+              if (!res.ok) {
+                showNotice(typeof data.error === 'string' ? data.error : `Undo failed (HTTP ${res.status})`, true)
+                await resyncRoom(roomId)
+                return false
+              }
+              if (Array.isArray(data.widgets)) {
+                setWidgets(data.widgets as StudioRoomWidget[])
+                setRevision(typeof data.revision === 'number' ? data.revision : revision + 1)
+                setHistoryDepth(typeof data.history_depth === 'number' ? data.history_depth : 0)
+              }
+              undoneCount += 1
+            } catch {
+              setSyncMode('local')
+              showNotice('Backend unreachable; switched to local preview mode.', true)
+              return false
+            }
+          }
+          if (liveUndoGroups.length > 0) {
+            setLiveUndoGroups((prev) => prev.slice(0, -1))
+          }
+          showNotice(undoneCount > 1 ? `Undid preset (${undoneCount} steps)` : (label ?? 'Undid last layout change'))
+          return true
+        }
+
         try {
           const res = await fetch(`/api/v1/studio/rooms/${encodeURIComponent(roomId)}/layout`, {
             method: 'POST',
@@ -174,26 +247,37 @@ export function StudioPresetsAndWidgets({
             },
             body: JSON.stringify(op),
           })
-          if (res.ok) {
-            const data = await res.json()
+          // Only fall back to local preview mode on HTTP 503 (service unavailable / not configured).
+          if (res.status === 503) {
+            setSyncMode('local')
+            showNotice('Backend unavailable; switched to local preview mode.', true)
+          } else {
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok) {
+              // Never fake success on 400/401/403/404/422 or other HTTP rejections.
+              showNotice(typeof data.error === 'string' ? data.error : `Request refused (HTTP ${res.status})`, true)
+              return false
+            }
             if (Array.isArray(data.widgets)) {
               setWidgets(data.widgets as StudioRoomWidget[])
               setRevision(typeof data.revision === 'number' ? data.revision : revision + 1)
               setHistoryDepth(typeof data.history_depth === 'number' ? data.history_depth : historyDepth)
-              if (label) setNotice(label)
+              setLiveUndoGroups((prev) => [...prev.slice(-(MAX_STUDIO_HISTORY - 1)), 1])
+              if (label) showNotice(label)
               return true
             }
+            showNotice('Unexpected backend response for room layout update.', true)
+            return false
           }
-          // Fall back to local state if backend became unreachable
-          if (res.status === 503) setSyncMode('local')
         } catch {
           setSyncMode('local')
+          showNotice('Backend unreachable; switched to local preview mode.', true)
         }
       }
 
       const next = applyRoomOpLocal(widgets, history, op)
       if (next.error) {
-        setNotice(next.error)
+        showNotice(next.error, true)
         return false
       }
       setWidgets(next.widgets)
@@ -201,56 +285,78 @@ export function StudioPresetsAndWidgets({
       setHistoryDepth(next.history.length)
       setRevision((r) => r + 1)
       writeLocalRoom(roomId, next.widgets)
-      if (label) setNotice(label)
+      if (label) showNotice(label)
       return true
     },
-    [syncMode, roomId, revision, historyDepth, widgets, history],
+    [syncMode, roomId, revision, historyDepth, widgets, history, liveUndoGroups, resyncRoom, showNotice],
   )
 
   const applyPreset = async (preset: StudioPreset) => {
     setBusy(true)
-    setNotice(null)
+    showNotice(null)
     if (syncMode === 'live') {
       const ops = buildPresetOps(widgets, preset)
-      let ok = true
+      if (ops.length > MAX_STUDIO_HISTORY) {
+        showNotice(`Preset requires ${ops.length} ops, exceeding max undo depth (${MAX_STUDIO_HISTORY}).`, true)
+        setBusy(false)
+        return
+      }
+      let appliedSteps = 0
       for (const op of ops) {
-        const res = await fetch(`/api/v1/studio/rooms/${encodeURIComponent(roomId)}/layout`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Central-Hub-Action': '1',
-          },
-          body: JSON.stringify(op),
-        }).catch(() => null)
-        if (!res || !res.ok) {
-          ok = false
-          break
+        let res: Response
+        try {
+          res = await fetch(`/api/v1/studio/rooms/${encodeURIComponent(roomId)}/layout`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Central-Hub-Action': '1',
+            },
+            body: JSON.stringify(op),
+          })
+        } catch {
+          setSyncMode('local')
+          showNotice('Backend unreachable while applying preset; resync before retrying.', true)
+          setBusy(false)
+          return
         }
-        const data = await res.json()
+        if (res.status === 503) {
+          setSyncMode('local')
+          showNotice('Backend unavailable while applying preset; switched to local preview mode.', true)
+          setBusy(false)
+          return
+        }
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          showNotice(typeof data.error === 'string' ? data.error : `Preset failed (HTTP ${res.status})`, true)
+          await resyncRoom(roomId)
+          setBusy(false)
+          return
+        }
         if (Array.isArray(data.widgets)) {
           setWidgets(data.widgets as StudioRoomWidget[])
           setRevision(typeof data.revision === 'number' ? data.revision : revision + 1)
           setHistoryDepth(typeof data.history_depth === 'number' ? data.history_depth : historyDepth)
         }
+        appliedSteps += 1
       }
-      if (ok) {
-        setNotice(`Applied preset: ${preset.label}`)
-        setBusy(false)
-        return
+      if (appliedSteps > 0) {
+        setLiveUndoGroups((prev) => [...prev.slice(-(MAX_STUDIO_HISTORY - 1)), appliedSteps])
       }
-      setSyncMode('local')
+      showNotice(`Applied preset: ${preset.label}`)
+      setBusy(false)
+      return
     }
 
     // Local atomic preset apply with single-step undo snapshot
     const snapshot = widgets.map((w) => ({ ...w, props: { ...w.props } }))
     const nextWidgets = preset.widgets.map((w) => ({ ...w, props: { ...w.props } }))
-    const nextHistory = [...history.slice(-19), snapshot]
+    const nextHistory = [...history.slice(-(MAX_STUDIO_HISTORY - 1)), snapshot]
     setWidgets(nextWidgets)
     setHistory(nextHistory)
     setHistoryDepth(nextHistory.length)
     setRevision((r) => r + 1)
     writeLocalRoom(roomId, nextWidgets)
-    setNotice(`Applied preset: ${preset.label}`)
+    showNotice(`Applied preset: ${preset.label}`)
     setBusy(false)
   }
 
@@ -368,7 +474,12 @@ export function StudioPresetsAndWidgets({
       </header>
 
       {notice && (
-        <div className="spw-notice" role="status" data-testid="studio-notice">
+        <div
+          className={`spw-notice${noticeError ? ' error' : ''}`}
+          role={noticeError ? 'alert' : 'status'}
+          data-testid="studio-notice"
+          data-error={noticeError ? 'true' : 'false'}
+        >
           {notice}
         </div>
       )}

@@ -129,12 +129,12 @@ export const STUDIO_PRESETS: readonly StudioPreset[] = [
       {
         id: 'preset-mem0-status',
         type: 'pack-widget',
-        title: 'Memory Store',
+        title: 'Memory Collections',
         x: 8,
         y: 0,
         w: 4,
         h: 3,
-        props: { pack_id: 'mem0-qdrant', widget_id: 'collection-stats', primitive: 'stat-strip', read_only: true },
+        props: { pack_id: 'mem0-qdrant', widget_id: 'memory-stats', primitive: 'stat-strip', read_only: true },
       },
       {
         id: 'preset-k8s-table',
@@ -167,22 +167,22 @@ export const STUDIO_PRESETS: readonly StudioPreset[] = [
       {
         id: 'preset-agy-sessions',
         type: 'pack-widget',
-        title: 'Antigravity Sessions',
+        title: 'Antigravity Health',
         x: 0,
         y: 0,
         w: 6,
         h: 4,
-        props: { pack_id: 'antigravity', widget_id: 'active-sessions', primitive: 'status-list', read_only: true },
+        props: { pack_id: 'antigravity', widget_id: 'agy-health', primitive: 'status-list', read_only: true },
       },
       {
         id: 'preset-hermes-fleet',
         type: 'pack-widget',
-        title: 'Hermes Fleet',
+        title: 'Hermes Sessions',
         x: 6,
         y: 0,
         w: 6,
         h: 4,
-        props: { pack_id: 'hermes', widget_id: 'fleet-status', primitive: 'status-list', read_only: true },
+        props: { pack_id: 'hermes', widget_id: 'hermes-sessions-table', primitive: 'data-table', read_only: true },
       },
       {
         id: 'preset-gpu-stats',
@@ -371,17 +371,20 @@ export function nextOpenY(widgets: readonly StudioRoomWidget[]): number {
   )
 }
 
-/** Build a StudioRoomWidget from a pack widget manifest entry. */
+/** Build a StudioRoomWidget from a pack widget manifest entry with guaranteed unique ID <= 64 chars. */
 export function buildPackWidget(
   pack: Pick<PackWidgetGroup, 'pack_id' | 'name' | 'read_only' | 'status' | 'measured'>,
   spec: PackWidgetSpec,
   existing: readonly StudioRoomWidget[],
 ): StudioRoomWidget {
   const baseId = toSafeSlug(`pw-${pack.pack_id}-${spec.id}`, 'pack-widget')
+  const taken = new Set(existing.map((w) => w.id))
   let widgetId = baseId
   let suffix = 2
-  while (existing.some((w) => w.id === widgetId)) {
-    widgetId = toSafeSlug(`${baseId}-${suffix}`, `pack-widget-${suffix}`)
+  while (taken.has(widgetId)) {
+    const tail = `-${suffix}`
+    const stem = baseId.slice(0, Math.max(1, 64 - tail.length)).replace(/-+$/, '') || 'w'
+    widgetId = `${stem}${tail}`
     suffix += 1
   }
   return {

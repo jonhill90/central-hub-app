@@ -3686,6 +3686,12 @@ body {
   font-size: 12px;
 }
 
+.spw-notice.error {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .spw-section {
   display: flex;
   flex-direction: column;

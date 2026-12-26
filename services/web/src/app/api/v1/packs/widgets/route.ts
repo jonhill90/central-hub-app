@@ -1,31 +1,22 @@
 import { NextResponse } from 'next/server'
 import { loadPackWidgets } from '@/lib/hub'
+import { call, callDeps, configured } from '@/lib/loop-control'
 import type { PackWidgetGroup, PackWidgetsResponse } from '@/lib/studio-presets'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * GET /api/v1/packs/widgets (SPEC-0092 / SPEC-0097)
- * Proxies to loop-engine's GET /api/v1/packs/widgets when LOOP_ENGINE_API_URL is set.
+ * Uses lib/loop-control.ts (LOOP_ENGINE_API_URL + LOOP_ENGINE_API_TOKEN_FILE + redaction + redirect blocking).
  * Falls back cleanly to reading local packs/<id>/pack.json manifests via hub.ts/catalog.ts
  * with honest status='manifest_ready' and measured=false metadata when the backend is unavailable.
  */
 export async function GET(): Promise<Response> {
-  const baseUrl = (process.env.LOOP_ENGINE_API_URL || '').trim().replace(/\/+$/, '')
-  const token = (process.env.LOOP_ENGINE_API_TOKEN || '').trim()
-
-  if (baseUrl) {
+  if (configured(process.env)) {
     try {
-      const headers: Record<string, string> = { Accept: 'application/json' }
-      if (token) headers.Authorization = `Bearer ${token}`
-      const res = await fetch(`${baseUrl}/api/v1/packs/widgets`, {
-        method: 'GET',
-        headers,
-        cache: 'no-store',
-        signal: AbortSignal.timeout(4000),
-      })
-      if (res.ok) {
-        const data = (await res.json()) as { packs?: PackWidgetGroup[]; count?: number; widget_count?: number }
+      const a = await call('/api/v1/packs/widgets', null, callDeps(process.env, {}), 'GET')
+      if (a.body.ok === true && a.body.result && typeof a.body.result === 'object') {
+        const data = a.body.result as { packs?: PackWidgetGroup[]; count?: number; widget_count?: number }
         if (Array.isArray(data.packs)) {
           const payload: PackWidgetsResponse = {
             available: true,

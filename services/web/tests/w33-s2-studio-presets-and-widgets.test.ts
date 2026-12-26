@@ -3,7 +3,9 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import {
   ALLOWED_STUDIO_WIDGET_TYPES,
   MAX_STUDIO_HISTORY,
@@ -20,6 +22,10 @@ import {
 } from '@/lib/studio-presets'
 import { parseStudioView } from '@/lib/page-views'
 import { GET as getPackWidgets } from '@/app/api/v1/packs/widgets/route'
+import { roomLayoutRequest } from '@/lib/studio-room-control'
+import { deriveKey, seal } from '@/lib/auth/crypto'
+import { loadConfig } from '@/lib/auth/config'
+import { SESSION_COOKIE } from '@/lib/auth/guard'
 import { StudioPresetsAndWidgets } from '@/components/studio/StudioPresetsAndWidgets'
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
@@ -134,6 +140,24 @@ describe('Studio presets and 5-tool client layout store (SPEC-0097)', () => {
     expect(hState).toHaveLength(MAX_STUDIO_HISTORY)
   })
 
+  it('keeps buildPackWidget IDs unique and <= 64 chars even when base ID is max length', () => {
+    const longPack = {
+      pack_id: 'a'.repeat(40),
+      name: 'Long Pack',
+      read_only: true,
+      status: 'manifest_ready',
+      measured: false,
+    }
+    const longSpec = { id: 'b'.repeat(40), primitive: 'stat-strip', title: 'Long Widget' }
+    const existing: StudioRoomWidget[] = []
+    for (let i = 0; i < 4; i += 1) {
+      const w = buildPackWidget(longPack, longSpec, existing)
+      expect(w.id.length).toBeLessThanOrEqual(64)
+      expect(existing.some((x) => x.id === w.id)).toBe(false)
+      existing.push(w)
+    }
+  })
+
   it('builds valid preset transition op sequences', () => {
     const initial = [...STUDIO_PRESETS[0].widgets]
     const target = STUDIO_PRESETS[2]
@@ -241,6 +265,134 @@ describe('GET /api/v1/packs/widgets and StudioPresetsAndWidgets rendering (SPEC-
     expect(attrs.get('data-theme')).toBe('dark')
     expect(attrs.get('data-density')).toBe('comfortable')
   })
+  it('aligns preset pack widget IDs with real pack manifests', async () => {
+    const prev = process.env.LOOP_ENGINE_API_URL
+    delete process.env.LOOP_ENGINE_API_URL
+    try {
+      const data = (await (await getPackWidgets()).json()) as { packs: PackWidgetGroup[] }
+      const byPack = new Map(data.packs.map((p) => [p.pack_id, new Set(p.widgets.map((w) => w.id))]))
+      for (const preset of STUDIO_PRESETS) {
+        for (const w of preset.widgets) {
+          if (w.type === 'pack-widget') {
+            const pid = String(w.props.pack_id)
+            const wid = String(w.props.widget_id)
+            expect(byPack.get(pid)?.has(wid), `${preset.id}: ${pid}/${wid}`).toBe(true)
+          }
+        }
+      }
+    } finally {
+      if (prev !== undefined) process.env.LOOP_ENGINE_API_URL = prev
+    }
+  })
+})
+
+describe('POST /api/v1/studio/rooms/[roomId]/layout security gates (SPEC-0097)', () => {
+  const SECRET = 'test-oidc-client-secret-0123456789'
+  const tmpDir = mkdtempSync(path.join(tmpdir(), 'hub-w33-s2-'))
+  const secretFile = path.join(tmpDir, 'client-secret')
+  const tokenFile = path.join(tmpDir, 'loop-token')
+  writeFileSync(secretFile, SECRET)
+  writeFileSync(tokenFile, 'loop-secret-token\n')
+  const ENV = {
+    HUB_AUTH: 'oidc',
+    HUB_PUBLIC_URLS: 'https://hub.example.test',
+    HUB_OIDC_ISSUER: 'https://idp.example.test/realms/lab',
+    HUB_OIDC_CLIENT_ID: 'central-hub-app',
+    HUB_OIDC_CLIENT_SECRET_FILE: secretFile,
+    LOOP_ENGINE_API_URL: 'https://loop.example.test',
+    LOOP_ENGINE_API_TOKEN_FILE: tokenFile,
+    LOOP_ENGINE_ADMIN_GROUPS: 'lab-admins',
+  }
+  const makeCookie = (groups: string[]) => {
+    const cfg = loadConfig(ENV)
+    if (cfg.mode !== 'oidc') throw new Error('expected oidc config')
+    const exp = Math.floor(Date.now() / 1000) + 600
+    const token = seal({ sub: 'alice', name: 'Alice', groups, exp }, deriveKey(cfg, 'session'))
+    return `${SESSION_COOKIE}=${token}`
+  }
+  const makePost = (headers: Record<string, string>, body: unknown = { op: 'undo_layout' }) =>
+    new Request('https://hub.example.test/api/v1/studio/rooms/studio-main/layout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    })
+
+  it('rejects missing action header, cross-origin, unauthenticated, non-admin, bad room, and bad op', async () => {
+    const unconfigured = await roomLayoutRequest(makePost({ 'x-central-hub-action': '1' }), 'POST', 'studio-main', { env: {} })
+    expect(unconfigured.status).toBe(503)
+
+    const noHeader = await roomLayoutRequest(makePost({ origin: 'https://hub.example.test' }), 'POST', 'studio-main', { env: ENV })
+    expect(noHeader.status).toBe(403)
+    expect(noHeader.body.reason).toBe('forbidden_cross_origin')
+
+    const crossOrigin = await roomLayoutRequest(
+      makePost({ 'x-central-hub-action': '1', origin: 'https://evil.example.test' }),
+      'POST',
+      'studio-main',
+      { env: ENV },
+    )
+    expect(crossOrigin.status).toBe(403)
+
+    const noAuth = await roomLayoutRequest(
+      makePost({ 'x-central-hub-action': '1', origin: 'https://hub.example.test' }),
+      'POST',
+      'studio-main',
+      { env: ENV },
+    )
+    expect(noAuth.status).toBe(401)
+
+    const viewer = await roomLayoutRequest(
+      makePost({ 'x-central-hub-action': '1', origin: 'https://hub.example.test', cookie: makeCookie(['lab-viewers']) }),
+      'POST',
+      'studio-main',
+      { env: ENV },
+    )
+    expect(viewer.status).toBe(403)
+    expect(viewer.body.reason).toBe('forbidden_admin_required')
+
+    const badRoom = await roomLayoutRequest(
+      makePost({ 'x-central-hub-action': '1', origin: 'https://hub.example.test', cookie: makeCookie(['lab-admins']) }),
+      'POST',
+      '../escape',
+      { env: ENV },
+    )
+    expect(badRoom.status).toBe(400)
+
+    const badOp = await roomLayoutRequest(
+      makePost({ 'x-central-hub-action': '1', origin: 'https://hub.example.test', cookie: makeCookie(['lab-admins']) }, { op: 'exec_shell' }),
+      'POST',
+      'studio-main',
+      { env: ENV },
+    )
+    expect(badOp.status).toBe(400)
+  })
+
+  it('forwards admin POST using LOOP_ENGINE_API_TOKEN_FILE Bearer token and X-Central-Hub-Actor', async () => {
+    let seenAuth = ''
+    let seenActor = ''
+    const res = await roomLayoutRequest(
+      makePost({ 'x-central-hub-action': '1', origin: 'https://hub.example.test', cookie: makeCookie(['lab-admins']) }),
+      'POST',
+      'studio-main',
+      {
+        env: ENV,
+        readFile: () => Buffer.from('loop-secret-token\n'),
+        fetchFn: async (_url, init) => {
+          const hdrs = (init?.headers ?? {}) as Record<string, string>
+          seenAuth = hdrs.authorization ?? ''
+          seenActor = hdrs['x-central-hub-actor'] ?? ''
+          return new Response(
+            JSON.stringify({ room_id: 'studio-main', revision: 2, widgets: [], history_depth: 1, undone: true }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        },
+      },
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.available).toBe(true)
+    expect(seenAuth).toBe('Bearer loop-secret-token')
+    expect(seenActor).toMatch(/^web:/)
+  })
 })
 
 describe('SPEC-0097 hygiene, zero hex literals, and locked runtime deps', () => {
@@ -249,6 +401,7 @@ describe('SPEC-0097 hygiene, zero hex literals, and locked runtime deps', () => 
   )
   const FILES = [
     'src/lib/studio-presets.ts',
+    'src/lib/studio-room-control.ts',
     'src/lib/page-views.ts',
     'src/app/api/v1/packs/widgets/route.ts',
     'src/app/api/v1/studio/rooms/[roomId]/layout/route.ts',
